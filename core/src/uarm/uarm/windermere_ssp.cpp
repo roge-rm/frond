@@ -10,6 +10,7 @@ void WinSsp::write(uint32_t value) {
     else if (phase == 2) in = uint8_t((result & 0x1f) << 3);
     ++phase;
     if (out & 0x80) {
+        lastCommand = out;
         result = channel[(out >> 4) & 7] & 0xfff;
         ++conversions;
         ++channelConversions[(out >> 4) & 7];

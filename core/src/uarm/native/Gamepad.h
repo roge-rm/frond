@@ -18,20 +18,20 @@ struct GamepadInput {
 // sticks don't come back to zero. Past it the travel starts from nothing, so small pushes still count.
 constexpr float gamepadStickRest = 0.12f;
 
-// The core's key for a Palm button in a controller map; keyInvalid for none.
-inline KeyId palmKeyToKeyId(PalmKey key) {
+// The core key for a controller action. Psion arrows and Power use the same matrix spots as the keyboard.
+inline KeyId palmKeyToKeyId(PalmKey key, bool psionKeyboard = false) {
     switch (key) {
-        case PalmKey::up: return keyIdUp;
-        case PalmKey::down: return keyIdDown;
-        case PalmKey::left: return keyIdLeft;
-        case PalmKey::right: return keyIdRight;
+        case PalmKey::up: return psionKeyboard ? revoKey(7, 3) : keyIdUp;
+        case PalmKey::down: return psionKeyboard ? revoKey(5, 0) : keyIdDown;
+        case PalmKey::left: return psionKeyboard ? revoKey(7, 1) : keyIdLeft;
+        case PalmKey::right: return psionKeyboard ? revoKey(7, 0) : keyIdRight;
         case PalmKey::centre: return keyIdSelect;
         case PalmKey::app1: return keyIdHard1;
         case PalmKey::app2: return keyIdHard2;
         case PalmKey::app3: return keyIdHard3;
         case PalmKey::app4: return keyIdHard4;
         case PalmKey::home: return keyIdHome;
-        case PalmKey::power: return keyIdPower;
+        case PalmKey::power: return psionKeyboard ? revoKey(2, 6) : keyIdPower;
         case PalmKey::voice: return keyIdVoice;
         case PalmKey::jogUp: return keyIdJogUp;
         case PalmKey::jogDown: return keyIdJogDown;
@@ -52,6 +52,26 @@ inline KeyId palmKeyToKeyId(PalmKey key) {
         case PalmKey::padHome: return keyIdPadHome;
         case PalmKey::padMenu: return keyIdPadMenu;
         case PalmKey::padHold: return keyIdPadHold;
+        case PalmKey::psionEnter: return revoKey(3, 0);
+        case PalmKey::psionRecord: return revoKey(0, 6);
+        case PalmKey::psionPlay: return revoKey(1, 6);
+        case PalmKey::psionStop: return revoKey(7, 5);
+        default: return keyInvalid;
+    }
+}
+
+// Android sends controller actions as SDL keycodes without physical keyboard scancodes.
+inline KeyId psionControllerKey(SDL_Keycode key) {
+    switch (key) {
+        case SDLK_UP: return palmKeyToKeyId(PalmKey::up, true);
+        case SDLK_DOWN: return palmKeyToKeyId(PalmKey::down, true);
+        case SDLK_LEFT: return palmKeyToKeyId(PalmKey::left, true);
+        case SDLK_RIGHT: return palmKeyToKeyId(PalmKey::right, true);
+        case SDLK_ESCAPE: return palmKeyToKeyId(PalmKey::power, true);
+        case SDLK_RETURN: return palmKeyToKeyId(PalmKey::psionEnter, true);
+        case SDLK_INSERT: return palmKeyToKeyId(PalmKey::psionRecord, true);
+        case SDLK_HOME: return palmKeyToKeyId(PalmKey::psionPlay, true);
+        case SDLK_PAGEUP: return palmKeyToKeyId(PalmKey::psionStop, true);
         default: return keyInvalid;
     }
 }
@@ -83,7 +103,7 @@ inline PalmKey clieDetachedKey(PalmKey key) {
 // buttons reach it only while it is attached (padAttached); detached, its arrows, Home, X, Y and Hold
 // press the CLIÉ's own Up, Down, Home and second to fourth app buttons, as on Android.
 inline GamepadInput gamepadInput(const ControllerMap& map, PadKeyMask held, int16_t stickX, int16_t stickY, bool zodiac,
-                                 bool padAttached, GamepadDirections* directions = nullptr) {
+                                 bool padAttached, GamepadDirections* directions = nullptr, bool psionKeyboard = false) {
     GamepadInput input;
     const uint64_t pressed = map.pressed(held);
     auto on = [&](PalmKey key) { return ((pressed >> int(key)) & 1) != 0; };
@@ -95,7 +115,7 @@ inline GamepadInput gamepadInput(const ControllerMap& map, PadKeyMask held, int1
             if (const KeyId id = palmKeyToKeyId(clieDetachedKey(key))) input.keys |= deviceKeyBit(id);
             continue;
         }
-        if (const KeyId id = palmKeyToKeyId(key)) input.keys |= deviceKeyBit(id);
+        if (const KeyId id = palmKeyToKeyId(key, psionKeyboard)) input.keys |= deviceKeyBit(id);
     }
     if (!zodiac) return input;
     const float x = std::max(stickX / 32767.0f, -1.0f), y = std::max(stickY / 32767.0f, -1.0f);

@@ -45,6 +45,9 @@ enum DeviceType5 {
     deviceTypeAkita = 40,
     deviceTypeBorzoi = 41,
     deviceTypeTerrier = 42,
+    deviceTypePsion5mx = 43,
+    deviceTypePsionMc218 = 44,
+    deviceTypePsion5mxPro = 45,
     deviceTypeInvalid = -1
 };
 
@@ -55,6 +58,14 @@ inline constexpr bool deviceTypeIsZaurus5(int deviceType) {
 
 inline constexpr bool deviceTypeHasZaurusMicrodrive5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) && deviceType != deviceTypeAkita;
+}
+
+constexpr bool deviceTypeIsPsion5mxFamily5(int deviceType) {
+    return deviceType == deviceTypePsion5mx || deviceType == deviceTypePsionMc218 || deviceType == deviceTypePsion5mxPro;
+}
+
+constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
+    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType);
 }
 
 #endif  // _DEVICE_TYPE5_H_

@@ -64,13 +64,15 @@ inline SdResult sdInRam(std::vector<uint8_t>& image, unsigned slot = 0) {
 
 inline constexpr const char* sdNeedsFolder = "SD cards above 128 MiB need a saved session.";
 
-// Replaces the card with a new formatted one. Up to 128 MiB it lives in RAM; above that it is a
-// candidate sidecar in `folder` on a random identity. The old card stays if this fails.
+// Fresh CF in a machine folder uses a locked candidate until its first save.
+// Other cards up to 128 MiB and CF on a bare ROM can use RAM.
 inline SdResult createSdCard(const std::filesystem::path& folder, int32_t deviceType, unsigned mib,
-                             const frondSdCandidate::Progress& progress = {}, unsigned slot = 0) {
-    if (!sdCreateAllowed(deviceType, mib)) return frondSdCandidate::fail("size", sdCreateSizes(deviceType));
+                             const frondSdCandidate::Progress& progress = {}, unsigned slot = 0,
+                             bool compactFlash = false) {
+    if (compactFlash ? !frondSd::validCardMib(mib) : !sdCreateAllowed(deviceType, mib))
+        return frondSdCandidate::fail("size", compactFlash ? "Choose a supported CompactFlash size." : sdCreateSizes(deviceType));
     const uint64_t bytes = uint64_t(mib) << 20;
-    if (bytes <= frondSdCandidate::ramMaxBytes) {
+    if (bytes <= frondSdCandidate::ramMaxBytes && (!compactFlash || folder.empty())) {
         auto image = frondSd::create(mib);
         return sdInRam(image, slot);
     }
@@ -86,7 +88,7 @@ inline SdResult createSdCard(const std::filesystem::path& folder, int32_t device
     return {true, "inserted", {}};
 }
 
-// Replaces the card with a copy of a raw image. Images above 128 MiB stream into a candidate.
+// Copies a raw image into a candidate or RAM, as for a new card.
 inline SdResult loadSdImage(const std::filesystem::path& folder, int32_t deviceType,
                             const std::filesystem::path& source, const frondSdCandidate::Progress& progress = {},
                             unsigned slot = 0, bool compactFlash = false) {
@@ -95,7 +97,7 @@ inline SdResult loadSdImage(const std::filesystem::path& folder, int32_t deviceT
         return frondSdCandidate::fail("read", "Could not read the card image.");
     const uint64_t bytes = uint64_t(st.st_size);
     if (!(compactFlash ? frondSdFile::validPayloadSize(bytes) : sdImageFits(deviceType, bytes))) return frondSdCandidate::fail("size", "sd card image has bad size");
-    if (bytes <= frondSdCandidate::ramMaxBytes) {
+    if (bytes <= frondSdCandidate::ramMaxBytes && (!compactFlash || folder.empty())) {
         std::vector<uint8_t> image;
         if (!frondMachine::readBytes(source, image) || image.size() != bytes)
             return frondSdCandidate::fail("read", "Could not read the card image.");

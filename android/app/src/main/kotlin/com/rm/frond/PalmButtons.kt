@@ -23,7 +23,7 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
             val scancode = padScancode(routed)
             if (scancode != 0) { pushScancode(scancode, down); return }
         }
-        if (button.id !in device.buttons) return
+        if (button !in PalmButton.listed(device)) return
         val key = sdlKey(button, device)
         if (key != 0) {
             push(key, down)
@@ -98,6 +98,10 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
             PalmButton.CENTRE -> scancodeKey(119) // SDLK_SELECT
             PalmButton.POWER -> SDLK_ESCAPE
             PalmButton.VOICE -> scancodeKey(62) // F5
+            PalmButton.PSION_ENTER -> 13
+            PalmButton.PSION_RECORD -> scancodeKey(73) // Insert
+            PalmButton.PSION_PLAY -> scancodeKey(74) // Home
+            PalmButton.PSION_STOP -> scancodeKey(75) // Page Up
             PalmButton.HOME -> if (device?.zaurus == true) scancodeKey(63) else device?.homeKey ?: 0
             PalmButton.MENU -> 0
             // Page Up, Page Down, End and Home, which frond-68k turns into the Jog Dial and Back.

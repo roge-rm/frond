@@ -16,7 +16,7 @@ The 68k Palms (the Palm IIIx and the rest of the 68k group in the README's Devic
 | `-v`, `--version` | Print the version and exit. |
 | `-n`, `--nand FILE` | NAND image, for devices that have one. |
 | `--device NAME` | Device for raw firmware, such as `palm-tx`, `palm-e2`, `palm-zire-72`, `sony-clie-tg50`, `sharp-zaurus-sl-c3000`, `psion-revo`, `psion-revo-plus` or `psion-revo-618c`. The E2 is also found from its NOR header. |
-| `--engine exact\|fast` | CPU engine: `exact` is the interpreter, `fast` is the JIT where it's built in. Default `exact`, or `fast` on the Zaurus and the Psion Revos. `FROND_JIT` overrides it. |
+| `--engine exact\|fast` | CPU engine: `exact` is the interpreter, `fast` is the JIT where it's built in. Default `exact`, or `fast` on the Zaurus and the Psions. `FROND_JIT` overrides it. |
 | `--psion-model revo-plus\|mako` | For the Psion Revo Plus, the model: the UK Revo Plus or the Diamond Mako (US locale). A saved machine takes it at its next reset. |
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
 | `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72 or Zaurus. |
@@ -29,7 +29,9 @@ The 68k Palms (the Palm IIIx and the rest of the 68k group in the README's Devic
 | `--microdrive-writable` | Keep the Zaurus's writes to the internal disk. Use a working copy. |
 | `--spitz-prom FILE` | Use an 8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources. Direct boot reads the kernel from NAND. |
 | `--zaurus-factory-reset` | Initialise the guest home partition and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200. Use working copies. |
-| `--cf FILE` | A raw card image for the Zaurus's external CF slot. |
+| `--boot-nand FILE` | Cold boot from a Palm Z22 NAND dump with `frond-run.py`. |
+| `--cf FILE` | A raw 512-byte-sector card image for the external CompactFlash slot on the Zaurus and Series 5mx family. For Pro startup, it needs `SYS$ROM.BIN` in its FAT root. |
+| `--psion-os FILE` | With the Series 5mx Pro v1.09 bootloader and a work folder, create a 32 MiB FAT16 boot card from the German or patched English 319 OS image. Supply one boot source. |
 | `--cf-protected` | Write-protect the external CF card. |
 | `--zaurus-usb-probe` | Attach a virtual USB host and log enumeration. |
 | `--zaurus-usb-storage-probe` | In stock Zaurus Drive mode, read capacity and the first sector of the selected device. |
@@ -59,7 +61,7 @@ The 68k Palms (the Palm IIIx and the rest of the 68k group in the README's Devic
 | `--fast-audio`, `--experimental-fast-audio` | Preview one qualified TX, E2, E3 or Zire 72 stereo stream before the firmware audio queue. The E3 and E2 de-NVFS image use the HAL path with an ARM stream-start verifier and no Thumb queue hooks. |
 | `--low-latency-queue` | The `--fast-audio` queue limits without the preview, on any device and firmware: low startup thresholds, and the 120 Hz slice and pending caps of 6 and 4 host periods (3072/2048 frames at the default 512) while non-silent frames were queued in the last 100 ms. The frontends pass it for Low-latency audio on ARM devices with sound when the firmware is not qualified for the preview, including modified E3 images, the TG50 and the rx1950. |
 | `--gdb PORT` | Wait for GDB on 127.0.0.1:PORT before running, see [GDB and PACE monitor](#gdb-and-pace-monitor). |
-| `--serial off\|pty\|tcp:PORT\|unix:PATH` | Connect the serial port to a host PTY, a loopback TCP listener or a Unix socket, see [Connections](#connections) (one client at a time). On the Psion Revos it is the dock port, and also takes `modem` (the core's Hayes modem) and `printer` (Frond Printer). |
+| `--serial off\|pty\|tcp:PORT\|unix:PATH` | Connect the serial port to a host PTY, a loopback TCP listener or a Unix socket, see [Connections](#connections) (one client at a time). The Psions also take `modem`, `printer` (raw serial) and `plp-printer` (Printer via PC). |
 | `--usb off\|pty\|tcp:PORT\|unix:PATH` | Same for the USB HotSync port, through a built-in USB host. |
 | `--irda off\|pty\|tcp:PORT\|unix:PATH\|phone\|printer\|sync` | Same for infrared SIR bytes, or `phone` for the core's mobile phone (the `irPhone` capability), `printer` for its IrDA printer or `sync` for IR HotSync to the Sync Manager (Palm OS devices). Not with the infrared keyboard. |
 | `--bluetooth off\|SOCKET` | Connect the virtual radio to a local H4 controller Unix socket (such as `btvirt`). |
@@ -360,6 +362,8 @@ State commands take no argument. Mode commands change the setting and reply with
 | `gamepad-key` | `up`, `down`, `left`, `right`, `a`, `b`, `x`, `y`, `home`, `menu` or `hold`, space, `d` or `u` | `gamepad`; `detached` with no pad. `hold d` moves the Hold slide |
 | `battery-state` | | `battery`: setting and charging state, or `unavailable` on devices without battery control. |
 | `battery` | Same setting as `--battery` | `battery`: apply the setting and return it. |
+| `psion-keyboard-state` | No argument | `layout` returns `uk` or `german` for the Series 5mx Pro. It sends the `psion-keyboard` event at startup and when the layout changes. |
+| `psion-case` | None to read, `open` or `closed` to set | `hardware`: the Series 5mx family case switch. F11 toggles it in the stand-alone runner. |
 | `headphones-state`, `headphones` | None to read, `in` or `out` to set | `headphones`: `in`, `out` or `unavailable` for a read on devices without this control. |
 | `cradle-state`, `cradle-setting` | | `cradle`: `attached`, `detached` or `unavailable`. The first reads whether the guest is docked, including by USB. The second reads the manual setting. |
 | `cradle` | `attached` or `detached` | `cradle`: change the manual setting and return whether the guest is docked. |
@@ -395,9 +399,9 @@ State commands take no argument. Mode commands change the setting and reply with
 
 The Zire 72 camera starts on the test pattern each run and goes back to it on a save, sleep, reset, a load and leaving the app; its source is never saved. The core crops the centre of each picture to the size the camera asks for and scales it. With `camera-mode frames` the core makes `.camera-frames` in the machine folder (deleted when the core quits) and the frontend writes into it: 64 header bytes, little-endian, then the pixels. The header is `FrondCam`, version 1, capacity (1280 x 960 x 4 bytes), a sequence the writer makes odd before writing and even after, then format (1 RGB24, 2 RGBA, 3 I420, 4 NV21, 5 YUYV), width, height, a clockwise rotation (0, 90, 180, 270) and flags (1 mirror, 2 limited-range YUV). The core reads the newest whole frame each time the camera takes one.
 
-### Psion Revo
+### Psion PLP
 
-Commands for the Psion Revos (`psion-revo`, `psion-revo-plus`, `psion-revo-618c`), all over the PLP link on the dock port. On other devices they answer `argument` or `command`. `install` and `launch-app` also work on the Revo, with different arguments. Each job takes the dock port for as long as it runs, so they fail with `busy` while `serial-mode` has the port (turn it off first), and they need the Revo's Remote link on, its default. The guest runs until the job ends: 15 s of guest time to answer, and a limit that starts at 600 s and grows with the bytes moved. A job that writes loads its checkpoint if it fails, so the Psion is as it was before. Paths are absolute on C:, like `/Documents/Notes`, without `\ : * ? " < > |`. A file path or folder on the host is absolute too. Files up to 16 MB.
+The Revo family and the Series 5mx family (`psion-5mx`, `psion-mc218`, `psion-5mx-pro`) run these commands over PLP. Set Remote link to Cable at 115200 in EPOC System and Frond's Serial setting to Off. Each job takes the serial port as it runs and answers `busy` if another endpoint holds it. The guest has 15 s of guest time to answer, and the job limit starts at 600 s and grows with the bytes moved. A failed write job restores its checkpoint. Use absolute paths on C:, like `/Documents/Notes`, without `\ : * ? " < > |`, and absolute host paths. Files can be up to 16 MB.
 
 | Command | Argument | Success reply |
 | --- | --- | --- |
@@ -412,6 +416,7 @@ Commands for the Psion Revos (`psion-revo`, `psion-revo-plus`, `psion-revo-618c`
 | `psion-restore` | host folder with backup.txt | `done`: writes the backed up files back, closing and restarting programs the same way |
 | `psion-sync` | | `done`: Contacts and Agenda with the Sync Manager profile, see below |
 | `serialprinter` | `status`, `save ABSOLUTE_PATH` or `clear` | `serialprinter`: for `--serial printer`, the held output as `irprinter` does for the infrared printer. The job ends when DTR drops or after 5 s of guest time with no data. A job over 16 MB waits |
+| `wprt-printer` | `status`, `save ABSOLUTE_PATH` or `clear` | Holds completed Printer via PC jobs for `--serial plp-printer`. Raw export stores each reply as a 32-bit little-endian byte count followed by the reply. |
 
 `psion-sync` takes no argument. With the profile from `--sync-profile`, else the machine's assignment, else Default (the device key is `--sync-machine`, else `psion:` and the Psion's creation date), it reads `C:\System\Data\Contacts.cdb` and `C:\Documents\Agenda` with Contacts, Agenda and the other programs closed, keeps the Psion's copies in the profile, merges both ways and writes a changed file as `.frond`, deletes the original and renames it in. The profile's changes are kept only once the whole job has worked, programs restarted included. If it fails or is cancelled, the checkpoint loads and the profile goes back too. `cancel-files` with the job ID cancels it. Contacts.cdb has to exist, so a Psion that never opened Contacts says to open it once. The reply message says what moved, for example `Contacts synced: 2 to the Psion, 5 from it, 1 deleted.` and the same for Agenda, or why the Agenda was left as it is.
 
@@ -433,6 +438,7 @@ The positional firmware argument accepts a Sharp NAND backup. Use the matching d
 | `zaurus-cf-network` | None to read, `ethernet`, `wifi` or `off` to set | `zaurus-cf-network`. The network card needs the external slot free. |
 | `zaurus-install` | `sd` or `cf` followed by an absolute IPK path | Stage to `Documents/Install_Files` on an ejected writable card and save the machine. The guest installs the package after reinsertion. |
 | `cf-state` | | `card`: `none`, `inserted` or `ejected`. |
+| `cf-create` | Card size in MiB | Create and insert a FAT CompactFlash card in the Series 5mx family. |
 | `cf-insert`, `cf-export` | Absolute image path | Import a raw external CF image or export an ejected CF image. |
 | `cf-eject`, `cf-reinsert` | | `ejected` or `inserted`. |
 | `cf-protection`, `cf-protect` | None to read, `on` or `off` to set | `protection`: `read-only` or `writable`. Change protection with the card ejected. |
@@ -1116,11 +1122,14 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `FROND_ZODIAC_SESSION` | Zodiac session for the second core in `tests/link-irda-cores.py`. |
 | `BT`, `EARLY`, `STEPS`, `TAPS` | Zodiac Bluetooth test harness settings for the radio socket, early boot trace hooks, scripted steps and timed taps. |
 | `FROND_MIGRATE` | Pass `sessions\|machine\|old` to the desktop Dana card migration test. |
+| `BENCH_SPITZ_PROM` | An 8 MiB CS0 dump for the Zaurus benchmark. It also supplies fonts for the sibling models. |
+| `BENCH_MICRODRIVE_WRITABLE` | `1` lets the Zaurus benchmark write to its `--microdrive` image. Use a disposable copy. |
+| `BENCH_PC_SAMPLES` | A file for fixed clock-interval PC samples in the Z22 benchmark. |
 | `BENCH_DUMP_RAM` | `1` makes `benchmark-replay` write guest RAM at the start and end. |
 | `BENCH_ZODIAC_LOAD` | A Zodiac state file saved by `BENCH_ZODIAC_SAVE`; `benchmark-replay` loads it and starts there. |
 | `BENCH_ZODIAC_SD2` | An SD image `benchmark-replay` puts in the Zodiac's second slot from the start, in memory. The run's end lists the sectors that differ from the file on stderr. |
 | `BENCH_ZODIAC_SAVE` | `MS:FILE` makes `benchmark-replay` save the Zodiac's state to FILE at guest time MS and stop. |
-| `BENCH_REVO_SAVE` | `MS:FOLDER` makes `benchmark-replay` save a Psion Revo as a machine folder at guest time MS and stop, for the Revo recipes' sessions. |
+| `BENCH_REVO_SAVE` | `MS:FOLDER` makes `benchmark-replay` save a Windermere Psion as a machine folder at guest time MS and stop, for the Revo recipes' sessions. |
 | `BENCH_ZODIAC_SAVE_CONTINUE` | `1` makes `benchmark-replay` carry on after a `BENCH_ZODIAC_SAVE`. |
 | `BENCH_ZODIAC_MUSIC_HOOKS` | `1` turns the Zodiac music hooks on in `benchmark-replay` with the events counted, `log` also prints them. |
 | `BENCH_ZODIAC_TRACE` | Makes `benchmark-replay` print the Zodiac's state every N guest ms (250 when empty) with the YMF768 ready register reads so far, screen on and off times, and at the end the chip registers, the memory and PCM hashes, the guest time of the last ready register read and the ready register reads. |
@@ -1135,6 +1144,10 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `TEST_TIMEOUT` | Seconds each `make test` recipe line may run before it's killed and fails. Default 300; a target can set its own. |
 | `TEST_KILL_GRACE` | Seconds between TERM and KILL when a test line times out. Default 10. |
 | `E2_SESSION`, `TX_SESSION`, `ZIRE72_SESSION`, `TG50_SESSION` | Smoke session files for the `e2-busy`, `tx-media`, `zire72-busy` and `tg50-busy` recipes of `make count-check`. No default; a recipe without one is skipped. |
+| `FROND_PLP_PTY` | The PTY path that `frond-plp.py` passes to its modem-line shim. |
+| `FROND_REVO_WPRT_SPOOL` | Raw two-page Word spool for the desktop Printer via PC test. |
+| `FROND_PSION_SMOKE` | Private firmware and reference LCD images for the Qt `fiveMxPickerSmoke` test. |
+| `FROND_PSION_IMAGES` | Private Series 5mx firmware folder for `tests/smoke.py` and the four Series 5mx count recipes. Name the files `5mx.bin`, `mc218.bin`, `pro.bin` (v1.09), `pro-de.bin` (German 319 OS for setup), `pro-de.img` and `pro-en.img` (raw cards containing German and patched English 319). Use `COUNT_ARGS="--only 5mx-boot-word,mc218-boot-word,5mx-pro-de-boot-word,5mx-pro-en-boot-word --timing"` to time both engines at Original. |
 | `REVO_SESSION`, `REVO_PLUS_SESSION`, `REVO_618C_SESSION` | Psion Revo, Revo Plus and 618c sessions at the desktop (from `BENCH_REVO_SAVE` 30 s after a cold boot) for the `revo-busy`, `revo-plus-busy` and `revo-618c-busy` recipes of `make count-check`. No default; a recipe without one is skipped. |
 | `ZODIAC_CARDS` | Folder of Zodiac SD card images for the Zodiac game recipes of `make count-check`: `s2/doom2.img`, `s2/origo.img`, `s2/animated-dudes.img`, `s2/mtx-mototrax.img` and `s2/firehammer.img` with PopAccess, `s1/zuma.img`. No default; those recipes are skipped without it. |
 | `ZODIAC_ROM` | The Zodiac 1.1 ROM for `make test-zodiac-twgfx`. Default `Tapwave/Zodiac-2/Tapwave-Zodiac-2-v1.1.rom` under `FROND_DEVICE_IMAGES`; the test skips without it. |
@@ -1179,6 +1192,7 @@ All in `tools/`. Most take `--help`.
 
 | Tool | What it does |
 | --- | --- |
+| `frond-plp.py` | Run Linux plptools against Frond’s Terminal (PTY) serial endpoint. Build the modem-line shim with `make frond-plp`. |
 | `frond-run.py` | Developer runner, see above. |
 | `pace-report.py` | PACE report with program identity and symbols. |
 | `revo-boot-probe.cpp` | Psion Revo boot probe, see [Psion Revo boot probe](#psion-revo-boot-probe). |
@@ -1239,6 +1253,7 @@ The embedded desktop SL-C3000 creation check uses X11 and takes private inputs a
 | `out/frond-68k` | The 68k Palm runner. |
 | `frond-jit` | Copy of `out/frond` for runs that name the JIT. |
 | `desktop` | The Qt app, `out/frond-desktop`, and `out/installer-shims` when the MinGW-w64 compilers are installed. |
+| `test-zaurus-nand`, `test-zaurus-pc-link` | Check Zaurus NAND identity and the native PC Link transport. |
 | `test-zaurus-art` | Clamshell and folded layout, key hit areas and art. Optional `ZAURUS_ART_OUT` writes preview PNGs. |
 | `test-revo-art` | The Psion Revo art: lid, icon bar, keyboard and US and UK legends. Optional `REVO_ART_OUT` writes preview PNGs. |
 | `revo-boot-probe` | Build the Psion Revo boot probe. |
@@ -1272,6 +1287,7 @@ The embedded desktop SL-C3000 creation check uses X11 and takes private inputs a
 | `rx1950-boot`, `test-rx1950-boot` | Build the HP iPAQ rx1950 boot tool, or run it until the file system writes to NAND (skips without the firmware). Outside `make test`. |
 | `test-zodiac-code-hooks` | Stop at ARM and Thumb code hooks, then continue after clearing the hooks. Outside `make test`. |
 | `test-zodiac-guest-exceptions` | Synthetic guest data and prefetch aborts, undefined instructions and alignment faults in Exact and Fast. |
+| `test-zodiac-clock` | Check Zodiac guest time, including save and reopen against the host clock. |
 | `test-zodiac-faster` | Zodiac guest clock and execution checks at Faster speed. |
 | `test-zodiac-mmu` | ARM920 TTBR/DACR, abort/reset and retained instruction-cache checks in Exact and Fast. |
 | `test-zodiac` | All the Zodiac tests below that are in `make test`. |

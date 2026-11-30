@@ -41,6 +41,7 @@ class Remote {
     virtual void Programs(char drive, std::function<void(int32_t, std::vector<Rpcs::Process>)> done) = 0;
     virtual void CommandLine(const std::string& id, std::function<void(int32_t, std::string)> done) = 0;
     virtual void Stop(const std::string& id, Done done) = 0;
+    virtual void AfterGuestTime(uint64_t, std::function<void()> done) { done(); }
 };
 
 // Remote over a Host: RFSV and RPCS open on first use.
@@ -61,6 +62,9 @@ class HostRemote final : public Remote {
     void Programs(char drive, std::function<void(int32_t, std::vector<Rpcs::Process>)> done) override;
     void CommandLine(const std::string& id, std::function<void(int32_t, std::string)> done) override;
     void Stop(const std::string& id, Done done) override;
+    void AfterGuestTime(uint64_t nanoseconds, std::function<void()> done) override {
+        host.AfterGuestTime(nanoseconds, std::move(done));
+    }
 
    private:
     void OpenFiles();

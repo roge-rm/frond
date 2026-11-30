@@ -21,6 +21,7 @@
 class CardBacking;
 class CardSnapshot;
 struct FileCardIoHooks;
+namespace frondStorage { struct Fd; }
 
 // A card store: one card's bytes on a backing (RAM or a .frondsd file), its dirty pages and id.
 // Slot 0 is the store every device has; the sdCard* functions below act on it. The Zodiac's
@@ -34,7 +35,8 @@ class SdCardStore {
 
     void initialize(size_t sectors, const char* id);
     void initializeWithData(size_t sectors, void* buf, const char* id);
-    bool initializeFromFile(const char* path, uint64_t payloadBytes, uint64_t payloadOffset, const char* id);
+    bool initializeFromFile(const char* path, uint64_t payloadBytes, uint64_t payloadOffset, const char* id,
+                            bool exclusive = false);
     void initializeWithBytes(std::vector<uint8_t>&& bytes, const char* id);
     void rekey(const char* id);
     bool commit();
@@ -48,17 +50,18 @@ class SdCardStore {
                        const std::function<bool(uint64_t offset, uint64_t length, const uint8_t* data)>& fn);
     bool setChunkCrcs(std::vector<uint32_t> table);
     void trustChunks(const std::vector<uint64_t>& chunks);
-    bool adoptSaved(const char* path, uint64_t payloadBytes, uint64_t payloadOffset);
+    bool adoptSaved(const char* path, uint64_t payloadBytes, uint64_t payloadOffset, bool exclusive = false);
     bool adoptSavedFromRam(const char* path, uint64_t payloadBytes, uint64_t payloadOffset);
 #ifdef _WIN32
     // The same with a std::filesystem path's wchar_t c_str().
-    bool initializeFromFile(const wchar_t* path, uint64_t payloadBytes, uint64_t payloadOffset, const char* id) {
-        return initializeFromFile(frondPosix::Narrow(path).c_str(), payloadBytes, payloadOffset, id);
+    bool initializeFromFile(const wchar_t* path, uint64_t payloadBytes, uint64_t payloadOffset, const char* id,
+                            bool exclusive = false) {
+        return initializeFromFile(frondPosix::Narrow(path).c_str(), payloadBytes, payloadOffset, id, exclusive);
     }
     bool backedBy(const wchar_t* path) const { return backedBy(frondPosix::Narrow(path).c_str()); }
     bool runsOn(const wchar_t* path) const { return runsOn(frondPosix::Narrow(path).c_str()); }
-    bool adoptSaved(const wchar_t* path, uint64_t payloadBytes, uint64_t payloadOffset) {
-        return adoptSaved(frondPosix::Narrow(path).c_str(), payloadBytes, payloadOffset);
+    bool adoptSaved(const wchar_t* path, uint64_t payloadBytes, uint64_t payloadOffset, bool exclusive = false) {
+        return adoptSaved(frondPosix::Narrow(path).c_str(), payloadBytes, payloadOffset, exclusive);
     }
     bool adoptSavedFromRam(const wchar_t* path, uint64_t payloadBytes, uint64_t payloadOffset) {
         return adoptSavedFromRam(frondPosix::Narrow(path).c_str(), payloadBytes, payloadOffset);
@@ -91,6 +94,7 @@ class SdCardStore {
 
     size_t sectorsTotal = 0;
     bool dirty = false;
+    std::unique_ptr<frondStorage::Fd> backingLock;
     std::unique_ptr<CardBacking> backing;
     // A save moved the sidecar on but the card couldn't follow; it isn't backed by any sidecar
     // until it's replaced or adopted, so the next save copies it whole.

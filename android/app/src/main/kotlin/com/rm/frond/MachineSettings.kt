@@ -115,6 +115,7 @@ data class MachineSettings(
     val fastAudio: Boolean = false,
     val microphone: Boolean = false,
     val showKeyboard: Boolean = true,
+    val screenOnly: Boolean = false,
     // New machines put the jog controls left of the keyboard.
     val jogControls: JogControls = JogControls.KEYBOARD,
     // CLIE with the game controller: the jog controls in landscape.
@@ -171,6 +172,7 @@ data class MachineSettings(
         .put("showJogControls", jogControls != JogControls.HIDDEN).put("jogControlsLandscape", jogLandscape.arg)
         .put("engine", engine.arg).put("speed", speed.arg).put("barShown", barShown).put("barMode", barMode.arg).put("infrared", infrared).put("serial", serial).put("bluetooth", bluetooth).put("danaView", danaView.json()).put("usbPort", usbPort).put("usbPrinter", usbPort == UsbPort.PRINTER).put("wifiModule", wifiModule).put("rumble", rumble).also { if (contrastSet) it.put("contrast", contrast); gamepad?.let { on -> it.put("gamepad", on) }
         // Saved only when not the default.
+        if (screenOnly) it.put("screenOnly", true)
         if (batteryMode != BatteryMode.MAX) it.put("batteryMode", batteryMode.arg)
         if (batteryLevel != DEFAULT_BATTERY_LEVEL) it.put("batteryLevel", batteryLevel)
         if (!batteryCharging) it.put("batteryCharging", false)
@@ -189,14 +191,14 @@ data class MachineSettings(
     // tg50Controls: Show keyboard and the jog controls; jogControls: the jog controls on their own.
     fun arguments(soundSupported: Boolean = true, tg50Controls: Boolean = false, m68k: Boolean = false, colourLcd: Boolean = false,
                   jogControls: Boolean = tg50Controls, gamepadSupported: Boolean = false, touchHidden: Boolean = false,
-                  headphonesSupported: Boolean = false): List<String> = buildList {
+                  headphonesSupported: Boolean = false, screenOnlySupported: Boolean = false): List<String> = buildList {
         addAll(listOf("--window-fit", this@MachineSettings.size.arg))
         if (gamepadSupported) this@MachineSettings.gamepad?.let { addAll(listOf("--gamepad", if (it) "on" else "off")) }
         if (smoothing) add("--smooth-lcd")
         if (tg50Controls && !showKeyboard) add("--hide-keyboard")
         if (jogControls) addAll(listOf("--jog-controls", if (touchHidden) JogControls.HIDDEN.arg else this@MachineSettings.jogControls.arg))
         if (gamepadSupported) addAll(listOf("--jog-controls-landscape", if (touchHidden) JogLandscape.HIDDEN.arg else jogLandscape.arg))
-        if (touchHidden) add("--hide-buttons")
+        if (touchHidden || screenOnlySupported && screenOnly) add("--hide-buttons")
         if (!soundSupported || !sound) add("--no-sound")
         if (headphonesSupported && headphonesIn) add("--headphones-in")
         if (m68k) {
@@ -231,13 +233,14 @@ data class MachineSettings(
 
     // The core's display command argument, for changing these while it runs.
     fun displayArgument(tg50Controls: Boolean = false, m68k: Boolean = false, colourLcd: Boolean = false,
-                        jogControls: Boolean = tg50Controls, gamepadSupported: Boolean = false, touchHidden: Boolean = false): String = buildString {
+                        jogControls: Boolean = tg50Controls, gamepadSupported: Boolean = false, touchHidden: Boolean = false,
+                        screenOnlySupported: Boolean = false): String = buildString {
         append("fit=${this@MachineSettings.size.arg} smooth=${if (smoothing) "on" else "off"}")
         if (tg50Controls) append(" keyboard=${if (showKeyboard) "on" else "off"}")
         if (jogControls) append(" jog=${if (touchHidden) JogControls.HIDDEN.arg else this@MachineSettings.jogControls.arg}")
         if (gamepadSupported) append(" jog-landscape=${if (touchHidden) JogLandscape.HIDDEN.arg else jogLandscape.arg}")
         if (m68k && !colourLcd) append(" contrast=$contrast")
-        append(" buttons=${if (touchHidden) "off" else "on"}")
+        append(" buttons=${if (touchHidden || screenOnlySupported && screenOnly) "off" else "on"}")
     }
 
     // The pad state the core reports, as the setting, so a session loaded with its own state starts
@@ -251,10 +254,12 @@ data class MachineSettings(
     fun forDevice(from: Device, to: Device): MachineSettings =
         copy(
             engine = if (engine == from.defaultEngine) to.defaultEngine else engine,
+            screenOnly = screenOnly && to.screenOnlyChoice,
             serial = when {
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
                 serial == InfraredChoice.SYNC_MANAGER && !(to.serialPort && SyncProtocol.cradleHotSync(to)) -> InfraredChoice.OFF
                 serial == InfraredChoice.KEYBOARD && !to.serialKeyboard -> InfraredChoice.OFF
+                serial == InfraredChoice.PLP_PRINTER && !(to.epoc && to.serialPort) -> InfraredChoice.OFF
                 else -> serial
             },
             infrared = if (infrared == InfraredChoice.SYNC_MANAGER && !(to.infrared && SyncProtocol.forDevice(to) == SyncProtocol.HOT_SYNC))
@@ -285,6 +290,7 @@ data class MachineSettings(
                 fastAudio = json.optBoolean("fastAudio", fallback.fastAudio),
                 microphone = json.optBoolean("microphone", fallback.microphone),
                 showKeyboard = json.optBoolean("showKeyboard", true),
+                screenOnly = json.optBoolean("screenOnly", fallback.screenOnly),
                 jogControls = jogControls(json),
                 jogLandscape = JogLandscape.entries.firstOrNull { it.arg == json.optString("jogControlsLandscape") } ?: fallback.jogLandscape,
                 engine = Engine.entries.firstOrNull { it.arg == json.optString("engine") } ?: fallback.engine,

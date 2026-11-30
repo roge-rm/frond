@@ -4,9 +4,9 @@
 // A Windermere machine (the Psion Revo) on the ARM710T; guest time is the CPU's clocks at the clock PWRCNT
 // picks. Exact runs the interpreter with the ARM710T cost model. Fast runs Dynarmic blocks and the lean path
 // over DRAM and ROM, with the interpreter for register accesses, CP15 writes, aborts and interrupts, and
-// charges a flat 3.5 clocks an instruction. Physical map: CS0 and CS1 ROM at 0 and 0x10000000, each
-// repeating through its 256 MiB; the Windermere registers at 0x80000000; DRAM at 0xc0000000 repeating
-// through its bank, with the other three banks (0xd0000000 up) empty for the bootstrap's sizing. Any other
+// charges a flat 3.5 clocks an instruction. CS0 and CS1 ROM repeat through their 256 MiB windows.
+// The 5mx Pro has only 128 KiB boot flash at 0. Windermere registers start at 0x80000000. DRAM starts at
+// 0xc0000000 and repeats through its bank, with the other three banks empty for the bootstrap's sizing. Any other
 // access, and any Windermere register not modelled, stops the run with the address and pc.
 
 #include <cstdint>
@@ -17,6 +17,7 @@
 
 #include "HostUartPort.h"
 #include "memory_buffer.h"
+#include "psion_etna.h"
 #include "revo_board.h"
 #include "revo_eeprom.h"
 #include "revo_gauge.h"
@@ -56,8 +57,7 @@ class WindermereMachine {
     // Power on: every block to its reset state, the CPU at 0 in SVC with the MMU off, PWRSR's cold start
     // flag set. With options.keepClockOnColdStart EPOC's first clock setting is dropped (WinRtc::keepNextSet).
     void start() { boot(true); }
-    // The reset button: as start() with DRAM and the RTC kept and no cold start flag, so EPOC warm boots
-    // with C: as it was.
+    // The reset button keeps DRAM and the RTC so EPOC warm boots and keeps C:.
     void softReset();
     // A cold start, as for all power taken away: DRAM cleared (C: goes with it), the RTC at rtcSeconds, then
     // start().
@@ -102,10 +102,17 @@ class WindermereMachine {
     // Inputs. A key at its matrix spot (revoKeys); Esc also drives the wake-up pin (the On key).
     void setKey(unsigned column, unsigned row, bool down);
     bool keyDown(unsigned column, unsigned row) const { return column < 8 && row < 7 && (matrix[column] >> row) & 1; }
+    void setCaseOpen(bool open);
+    bool caseOpen() const { return lidOpen; }
     // The pen on the panel at LCD pixel x, y (outside the LCD for the panel around it): EINT3 follows it
     // and the touch channels read the point (revoBoard::touchReading).
     void setPen(bool down, int x = 0, int y = 0);
     bool penDown() const { return pen; }
+    bool insertCompactFlash(bool writeProtected);
+    void ejectCompactFlash();
+    bool compactFlashInserted() const { return options.series5mx && etna.present(); }
+    void setCompactFlashWriteProtect(bool locked);
+    void setCompactFlashSwapOnLoad(bool allow) { cfSwapOnLoad = allow; }
     // The battery and mains inputs (revo_power.h): the battery and reference channels, PWRSR's mains bit, PB7
     // (charger running), the battery low FIQ on the line's rise and again after a reset while it's up, and the
     // gauge's charge. They stay through resets; a state load keeps the ones set here but takes the battery low
@@ -115,6 +122,10 @@ class WindermereMachine {
     const revoPower::Inputs& power() const { return powerIn; }
     // Screen contrast, 0 to 31: the guest's setting plus the user's offset, clamped.
     unsigned contrast() const;
+    bool backlightOn() const;
+    bool recorderLightOn() const;
+    uint32_t codecGain() const;
+    std::function<uint8_t()> microphoneSample;
     int userContrast = 0;
     // Accesses to the empty DRAM banks (the bootstrap's sizing makes some).
     uint64_t emptyBankAccesses = 0;
@@ -145,6 +156,7 @@ class WindermereMachine {
     // Reads physical DRAM (the first bank and its copies); false outside it.
     bool readDram(uint32_t address, void* data, size_t n) const;
     bool writeDram(uint32_t address, const void* data, size_t n);
+    bool englishProKeyboard() const;
     // The frame the LCD shows now (winLcdDecode); false if DBAR1 isn't in DRAM or the depth isn't known.
     bool screen(WinFrame& out) const;
     // The frame as greys at contrast() (revoBoard::shade), width x height bytes.
@@ -181,6 +193,9 @@ class WindermereMachine {
 
    private:
     explicit WindermereMachine(const WindermereOptions& options);
+    bool wakeKeyDown() const;
+    void applyCase();
+    bool lidOpen = true;
     void boot(bool cold);
     static bool access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data);
     bool mmio(uint32_t offset, unsigned size, bool write, uint32_t& value);
@@ -201,6 +216,10 @@ class WindermereMachine {
 
     WindermereOptions options;
     WinStopInfo stopped;
+    PsionEtna etna;
+    bool cfSwapOnLoad = false;
+    void updateEtnaLines();
+    bool etnaAccess(uint32_t offset, unsigned size, bool write, uint32_t& value);
     std::vector<uint8_t> romImage;
     uint32_t romCrc = 0;
     ArmCpu* cpuCore = nullptr;

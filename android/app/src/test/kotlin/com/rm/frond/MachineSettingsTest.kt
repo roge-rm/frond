@@ -218,6 +218,27 @@ class MachineSettingsTest {
             MachineSettings(jogControls = JogControls.SCREEN).displayArgument(jogControls = true))
     }
 
+    @Test fun screenOnlyPersistsAndUsesTheBareDisplay() {
+        val fiveMx = Device.byId("psion-5mx")!!
+        val old = MachineSettings(showKeyboard = false)
+        val screen = mergeSettingsChange(old, old, old.copy(screenOnly = true), fiveMx)
+        val restored = settings(metadata("screen", screen))
+        assertEquals(screen, restored)
+        assertFalse(settings(metadata("old", old)).screenOnly)
+        assertEquals(listOf("--window-fit", "fit", "--hide-keyboard", "--hide-buttons"),
+            restored.arguments(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls,
+                screenOnlySupported = fiveMx.screenOnlyChoice))
+        assertEquals("fit=fit smooth=off keyboard=off buttons=off",
+            restored.displayArgument(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls,
+                screenOnlySupported = fiveMx.screenOnlyChoice))
+        assertEquals("fit=fit smooth=off keyboard=off buttons=on",
+            restored.copy(screenOnly = false).displayArgument(tg50Controls = fiveMx.keyboardChoice,
+                jogControls = fiveMx.jogControls, screenOnlySupported = fiveMx.screenOnlyChoice))
+        assertTrue(restored.copy(screenOnly = false).displayArgument(touchHidden = true, screenOnlySupported = true).endsWith("buttons=off"))
+        assertFalse("--hide-buttons" in restored.arguments(screenOnlySupported = Device.TX.screenOnlyChoice))
+        assertFalse(restored.forDevice(fiveMx, Device.TX).screenOnly)
+    }
+
     @Test fun launchArgumentsFollowThisMachineAfterReload() {
         val file = metadata("machine", legacy)
         assertEquals(listOf("--window-fit", "whole", "--smooth-lcd", "--no-sound"), settings(file).arguments())

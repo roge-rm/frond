@@ -131,6 +131,7 @@ struct Preferences {
     frondDana::Preferences danaView;
     // ARM devices: a MIPS readout in the corner of the Palm.
     bool showMips{false};
+    bool screenOnly{false};
     // Zodiac: rumble on game controllers, or a tag in the window without one.
     bool rumble{true};
     // Zodiac in Fast: the ROM takes each stick sample as it is (the core's --direct-stick).
@@ -212,6 +213,7 @@ inline bool readPreferences(const QString& path, Preferences* result) {
     if (const auto name = object.value("speedMultiplier").toString(); validMultiplier(name) && !result->uncapped) result->multiplier = name;
     result->barShown = object.value("barShown").toBool(true);
     result->showMips = object.value("showMips").toBool(false);
+    result->screenOnly = object.value("screenOnly").toBool(false);
     if (const auto mode = object.value("batteryMode").toString(); mode == "level" || mode == "host") result->batteryMode = mode;
     result->batteryLevel = std::clamp(object.value("batteryLevel").toInt(100), 0, 100);
     result->batteryCharging = object.value("batteryCharging").toBool(true);
@@ -253,6 +255,7 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (!prefs.uncapped && validMultiplier(prefs.multiplier)) object.insert("speedMultiplier", prefs.multiplier);
     if (!prefs.barShown) object.insert("barShown", false);
     if (prefs.showMips) object.insert("showMips", true);
+    if (prefs.screenOnly) object.insert("screenOnly", true);
     if (prefs.batteryMode != "max") object.insert("batteryMode", prefs.batteryMode);
     if (prefs.batteryLevel != 100) object.insert("batteryLevel", std::clamp(prefs.batteryLevel, 0, 100));
     if (!prefs.batteryCharging) object.insert("batteryCharging", false);
@@ -365,9 +368,12 @@ inline constexpr auto zaurusProm = "zaurus-prom.bin";
 inline constexpr auto zaurusExternalCf = "cf.frondcf";
 inline constexpr auto zaurusExternalCfSlot = "cf-slot.json";
 
+inline bool compactFlashFileName(const QString& name) {
+    return name == zaurusExternalCf || name == zaurusExternalCfSlot;
+}
 inline bool zaurusFileName(const QString& name) {
     return name == zaurusCf || name == zaurusCfId || name == zaurusCfCommit || name == zaurusNand || name == zaurusProm ||
-           name == zaurusExternalCf || name == zaurusExternalCfSlot;
+           compactFlashFileName(name);
 }
 
 inline bool validZaurusNand(QFile& nand, frondFirmware::Device device) {
@@ -453,9 +459,10 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
     if (!file.open(QIODevice::ReadOnly)) return QStringLiteral("Couldn't read that file.");
     const auto head = file.read(8 + 32);
     if (head.size() < 8) return QStringLiteral("Couldn't read that file.");
-    const bool zaurus = head.size() == 40 && frondFirmware::isZaurus(
-        frondFirmware::deviceFromId(QString::fromLatin1(head.mid(8).constData())));
-    if (QFileInfo::exists(dir + '/' + zaurusExternalCf) && !zaurus) return mismatch;
+    const auto device = head.size() == 40 ? QString::fromLatin1(head.mid(8).constData()) : QString{};
+    const bool hasCf = frondFirmware::hasCompactFlash(device);
+    if (!hasCf && (QFileInfo::exists(dir + '/' + zaurusExternalCf) || QFileInfo::exists(dir + '/' + zaurusExternalCfSlot)))
+        return mismatch;
     const auto version = le32(head, 4);
     if (version != 7 && version != 8 && version != 9) return {};
     const int descSize = version == 7 ? 92 : 100;
@@ -481,7 +488,7 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
             const auto physical = le64(desc, 84);
             const quint64 generation = descSize == 100 ? le64(desc, 92) : 0;
             if (kind == 1 || kind == 5 || kind == 6) {
-                if ((kind == 6 && (!zaurus || version != 9)) ||
+                if ((kind == 6 && (!hasCf || version != 9)) ||
                     name != QLatin1String(kind == 1 ? "sd.frondsd" : kind == 5 ? "sd2.frondsd" : zaurusExternalCf) ||
                     logical != physical || physical < 512 || physical % 512 || (kind == 6 && physical > (2ull << 30)))
                     return mismatch;
@@ -522,7 +529,7 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
             else cards.append({kind, le64(hdr, 16), le32(hdr, 8) == 2 ? le64(hdr, 28) : 0});
         }
     }
-    if (zaurus && cfSwap) {
+    if (hasCf && cfSwap) {
         cards.removeIf([](const Card& card) { return card.kind == 6; });
         QFile cf(dir + '/' + zaurusExternalCf);
         if (cf.exists()) {
@@ -653,6 +660,15 @@ inline bool ignoredName(const QString& name) {
            name.startsWith("microdrive.journal-") || name.startsWith(".microdrive.journal-") ||
            name.startsWith(".dup-");
 }
+inline constexpr auto psionProBootOs = "psion-pro-os.bin";
+inline constexpr auto psionProBootCard = "psion-pro-boot.img";
+inline bool psionProBootInput(const QString& name) {
+    return name == psionProBootOs || name == psionProBootCard;
+}
+inline void clearPsionProBootInputs(const QString& dir) {
+    QFile::remove(dir + '/' + psionProBootOs);
+    QFile::remove(dir + '/' + psionProBootCard);
+}
 inline bool packableName(const QString& name) {
     if (ignoredName(name) || name.contains('/')) return false;
     return name == "sd.frondsd" || name == "sd2.frondsd" || name == "ms.frondms" || name == "ms.frondmsp" || name == "nand.frondnand" ||
@@ -668,7 +684,7 @@ inline bool tempName(const QString& name) {
 // Files Frond keeps in a machine folder, saved or working.
 inline bool machineFileName(const QString& name) {
     return zaurusFileName(name) || packableName(name) || ignoredName(name) || name.endsWith(".frond.lock") || name.endsWith(".frond.new") ||
-           name.endsWith(".frond.work") || name.endsWith(".frond.core");
+           name.endsWith(".frond.work") || name.endsWith(".frond.core") || psionProBootInput(name);
 }
 inline QString packableDestName(const QString& name, const QString& sessionName) {
     if (name.endsWith(".frond.settings.json")) return sessionName + ".frond.settings.json";
@@ -1155,7 +1171,9 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
     const auto frond = sessionFrondIn(fromDir);
     if (!checkedArchive && frondDanaSession::inspect(frond).wrapped)
         return QStringLiteral("This session has independent cards. Open it and export a portable folder.");
-    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(readHeader(frond).device));
+    const auto id = readHeader(frond).device;
+    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(id));
+    const bool hasCf = frondFirmware::hasCompactFlash(id);
     if (zaurus) {
         if (const auto error = checkZaurusCompanions(fromDir, true, frondFirmware::deviceFromId(readHeader(frond).device)); !error.isEmpty()) return error;
     }
@@ -1164,8 +1182,10 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
     const auto settle = sdSettleOf(fromDir, sessionFrondIn(fromDir));
     const auto nandSettle = sdSettleOf(fromDir, sessionFrondIn(fromDir), true);
     const auto sd2Settle = sdSettleOf(fromDir, frond, false, true);
-    const bool cfSwap = zaurus && zaurusCfSwapOf(fromDir).has_value();
-    const auto cfSettle = zaurus ? sdSettleOf(fromDir, frond, false, false, true) : SdSettle{};
+    const bool cfSwap = hasCf && zaurusCfSwapOf(fromDir).has_value();
+    if (hasCf && QFileInfo::exists(fromDir + '/' + zaurusExternalCfSlot) && !cfSwap)
+        return QStringLiteral("The removable CF card state is invalid.");
+    const auto cfSettle = hasCf ? sdSettleOf(fromDir, frond, false, false, true) : SdSettle{};
     const QString nandName = QStringLiteral("nand.frondnand");
     QList<QPair<QString, QString>> jobs;  // source, destination
     QString packFrom;                     // the NAND to pack, a source file or the settled copy
@@ -1183,8 +1203,10 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         total += QFileInfo(source).size();
     };
     for (const auto& entry : QDir(fromDir).entryInfoList(QDir::Files)) {
-        if (!packableName(entry.fileName()) && !(zaurus && zaurusFileName(entry.fileName()))) continue;
-        if (zaurus && entry.isSymLink()) return failed;
+        const auto name = entry.fileName();
+        const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name));
+        if (!packableName(name) && !companion) continue;
+        if ((zaurus || companion) && entry.isSymLink()) return failed;
         if (zaurus && entry.fileName().endsWith(".frond") && entry.absoluteFilePath() != frond) continue;
         if (zaurus && entry.fileName().endsWith(".frond.settings.json") && entry.absoluteFilePath() != preferencesPath(frond))
             continue;
@@ -1222,15 +1244,16 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
     };
     for (const auto& [source, target] : jobs) {
         QFile::remove(target);
-        const bool companion = zaurus && zaurusFileName(QFileInfo(target).fileName());
+        const auto name = QFileInfo(target).fileName();
+        const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name));
         if (!copyChunked(source, target, &done, total, watch, companion)) return cancelled ? cancelledText() : failed;
-        if (zaurus && !QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return failed;
+        if ((zaurus || companion) && !QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return failed;
     }
     if (!settle.journal.isEmpty() && !applySdJournalCopy(settle.journal, toDir + '/' + settle.sibling)) return failed;
     if (!nandSettle.journal.isEmpty() && !applySdJournalCopy(nandSettle.journal, toDir + '/' + nandSettle.sibling))
         return failed;
     if (!sd2Settle.journal.isEmpty() && !applySdJournalCopy(sd2Settle.journal, toDir + '/' + sd2Settle.sibling)) return failed;
-    if (zaurus) {
+    if (hasCf) {
         const auto error = finishZaurusCfCopy(fromDir, toDir + '/' + newName + ".frond", cfSettle, cfSwap);
         if (!error.isEmpty()) return error;
     }
@@ -1419,7 +1442,8 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     lock.setStaleLockTime(0);
     if (!tryLockSession(lock, info.path)) return QStringLiteral("This session is open in another Frond.");
     const auto fromDir = machineDirOf(info.path);
-    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device));
+    const auto device = frondFirmware::deviceFromId(info.device);
+    const bool zaurus = frondFirmware::isZaurus(device), hasCf = frondFirmware::hasCompactFlash(info.device);
     if (zaurus) {
         if (const auto error = checkZaurusCompanions(fromDir, info.saved, frondFirmware::deviceFromId(info.device)); !error.isEmpty()) return error;
     }
@@ -1508,11 +1532,20 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         if (!marker.open(QIODevice::WriteOnly) || marker.write(info.device.toUtf8()) < 0) return fail(failed);
         const auto prefs = preferencesPath(info.path);
         if (QFileInfo::exists(prefs)) jobs.append({prefs, preferencesPath(frond)});
+        if (frondFirmware::isPsionPro(device)) {
+            const QFileInfo card(fromDir + '/' + psionProBootCard);
+            const QFileInfo os(fromDir + '/' + psionProBootOs);
+            const auto& input = os.isFile() ? os : card;
+            if (!input.isFile() || input.isSymLink()) return fail(QStringLiteral("The Series 5mx Pro boot image is missing."));
+            jobs.append({input.absoluteFilePath(), dest + '/' + input.fileName()});
+            total += input.size();
+        }
     }
     qint64 sparseBytes = 0, allocatedBytes = 0;
-    if (zaurus) {
+    if (hasCf) {
         if (info.saved) cfSettle = sdSettleOf(fromDir, info.path, false, false, true);
         for (const auto* companion : {zaurusCf, zaurusCfId, zaurusCfCommit, zaurusNand, zaurusProm, zaurusExternalCf, zaurusExternalCfSlot}) {
+            if (!zaurus && !compactFlashFileName(QLatin1String(companion))) continue;
             const auto source = companion == zaurusExternalCf && !cfSettle.full.isEmpty()
                 ? cfSettle.full : fromDir + '/' + companion;
             const QFileInfo file(source);
@@ -1543,10 +1576,12 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     };
     // The copy keeps each file's mode, so a private (0600) session stays private.
     for (const auto& [source, target] : jobs) {
-        const bool companion = zaurus && zaurusFileName(QFileInfo(target).fileName());
+        const auto name = QFileInfo(target).fileName();
+        const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name)) ||
+                               psionProBootInput(name);
         if (!copyChunked(source, target, &done, total, watch, companion))
             return fail(cancelled ? QStringLiteral("Duplicate cancelled.") : failed);
-        if (zaurus) {
+        if (zaurus || companion) {
             if (!QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) return fail(failed);
         } else {
             QFile::setPermissions(target, QFile::permissions(source));
@@ -1555,7 +1590,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     if (!settle.journal.isEmpty() && !applySdJournalCopy(settle.journal, dest + '/' + settle.sibling)) return fail(failed);
     if (!nandSettle.journal.isEmpty() && !applySdJournalCopy(nandSettle.journal, dest + '/' + nandSettle.sibling)) return fail(failed);
     if (!sd2Settle.journal.isEmpty() && !applySdJournalCopy(sd2Settle.journal, dest + '/' + sd2Settle.sibling)) return fail(failed);
-    if (zaurus) {
+    if (hasCf) {
         const auto error = finishZaurusCfCopy(fromDir, frond, cfSettle, zaurusCfSwapOf(dest).has_value());
         if (!error.isEmpty()) return fail(error);
     }
@@ -1580,7 +1615,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         if (choice == CardChoice::link) copySlot.link = c.linkTo;
         if (info.saved && (c.slot.present || had || listed) && !frondCards::writeSlot(dest, copySlot, n)) return fail(failed);
     }
-    if (zaurus && info.saved) {
+    if (hasCf && info.saved) {
         if (const auto error = checkImportedSiblings(dest, frond, copySlots[0].swap || copySlots[1].swap,
                                                      zaurusCfSwapOf(dest).has_value()); !error.isEmpty()) return fail(error);
     }
@@ -1707,27 +1742,27 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
         return QStringLiteral("Importing an independent-card session isn't available yet. Keep its complete portable folder.");
     const auto header = readHeader(frond);
     if (const auto error = importError(header); !error.isEmpty()) return error;
-    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(header.device));
+    const auto device = frondFirmware::deviceFromId(header.device);
+    const bool zaurus = frondFirmware::isZaurus(device), hasCf = frondFirmware::hasCompactFlash(header.device);
     QLockFile sourceLock(frond + ".lock");
     sourceLock.setStaleLockTime(0);
-    if (zaurus) {
-        if (!tryLockSession(sourceLock, frond) && (sourceLock.error() != QLockFile::PermissionError || coreRunning(frond)))
-            return QStringLiteral("That session is open in another Frond.");
-        if (const auto error = checkZaurusCompanions(from, true, frondFirmware::deviceFromId(header.device)); !error.isEmpty()) return error;
-    }
+    if (hasCf && !tryLockSession(sourceLock, frond) && (sourceLock.error() != QLockFile::PermissionError || coreRunning(frond)))
+        return QStringLiteral("That session is open in another Frond.");
+    if (zaurus)
+        if (const auto error = checkZaurusCompanions(from, true, device); !error.isEmpty()) return error;
     if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the session.");
     if (wrapped.wrapped) {
         if (const auto error = checkAndroidCards(from, frond, wrapped, progress); !error.isEmpty()) return error;
     }
     auto base = cleanName(archiveName.isEmpty() ? QFileInfo(from).fileName() : archiveName);
-    if (base.isEmpty()) base = frondFirmware::deviceName(frondFirmware::deviceFromId(header.device));
+    if (base.isEmpty()) base = frondFirmware::deviceName(device);
     const auto name = reserve(folder, base, header.device);
     if (name.isEmpty()) return QStringLiteral("Couldn't save the session.");
     const auto dest = machineDir(folder, name);
     const auto target = filePath(folder, name);
     QLockFile targetLock(target + ".lock");
     targetLock.setStaleLockTime(0);
-    if (zaurus && !tryLockSession(targetLock, target)) return QStringLiteral("That session is open in another Frond.");
+    if (hasCf && !tryLockSession(targetLock, target)) return QStringLiteral("That session is open in another Frond.");
     QFile::remove(markerPath(target));
     // One count for the copy, then the NAND unpack.
     const qint64 packedBytes = QFileInfo::exists(from + "/nand.frondnand") ? 0 : QFileInfo(from + "/nand.frondnand.gz").size();
@@ -1748,7 +1783,7 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
         return error;
     }
     if (const auto error = checkImportedSiblings(dest, target, frondCards::readSlot(dest).swap || frondCards::readSlot(dest, 1).swap,
-                                                 zaurus && zaurusCfSwapOf(dest).has_value());
+                                                 hasCf && zaurusCfSwapOf(dest).has_value());
         !error.isEmpty()) {
         QDir(dest).removeRecursively();
         return error;
@@ -1815,9 +1850,11 @@ inline QString importArchive(const QString& folder, const QString& from, QString
             return write.cancelled ? cancelledText() : invalid;
     }
     if (sessions != 1) return invalid;
-    if (!frondFirmware::isZaurus(frondFirmware::deviceFromId(readHeader(staged.filePath("session.frond")).device))) {
-        for (const auto& entry : QDir(staged.path()).entryList(QDir::Files))
-            if (zaurusFileName(entry)) return invalid;
+    const auto id = readHeader(staged.filePath("session.frond")).device;
+    const auto device = frondFirmware::deviceFromId(id);
+    for (const auto& name : QDir(staged.path()).entryList(QDir::Files)) {
+        if (zaurusFileName(name) && !frondFirmware::isZaurus(device) &&
+            !(compactFlashFileName(name) && frondFirmware::hasCompactFlash(id))) return invalid;
     }
     return importFolder(folder, staged.path(), newName, progress, QFileInfo(from).completeBaseName());
 }
@@ -1832,10 +1869,10 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
         return QStringLiteral("Importing an independent-card session isn't available yet. Keep its complete portable folder.");
     const auto header = readHeader(from);
     if (const auto error = importError(header); !error.isEmpty()) return error;
-    if (frondFirmware::isZaurus(frondFirmware::deviceFromId(header.device))) {
+    if (frondFirmware::hasCompactFlash(header.device)) {
         const auto dir = machineDirOf(from);
         if (QFileInfo(sessionFrondIn(dir)).canonicalFilePath() != QFileInfo(from).canonicalFilePath())
-            return QStringLiteral("Choose the session from its complete Zaurus machine folder.");
+            return QStringLiteral("Choose the session from its complete machine folder.");
         return importFolder(folder, dir, newName, progress);
     }
     if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the session.");
@@ -1917,14 +1954,17 @@ inline bool isMachineFolder(const QString& dir) {
     if (!info.isDir() || info.isSymLink()) return false;
     const auto entries = QDir(dir).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
     QString stem;
-    bool zaurus = false;
+    bool zaurus = false, hasCf = false, psionPro = false;
     for (const auto& candidate : {info.fileName(), QStringLiteral("session")}) {
         const auto file = dir + '/' + candidate + ".frond";
         const QFileInfo session(file);
         if (!session.isFile() || session.isSymLink()) continue;
         const auto header = readHeader(file);
         if (!header.readable || header.magic != magic) return false;
-        zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(header.device));
+        const auto device = frondFirmware::deviceFromId(header.device);
+        zaurus = frondFirmware::isZaurus(device);
+        hasCf = frondFirmware::hasCompactFlash(header.device);
+        psionPro = frondFirmware::isPsionPro(device);
         stem = candidate;
         break;
     }
@@ -1932,7 +1972,11 @@ inline bool isMachineFolder(const QString& dir) {
     for (const auto& entry : entries) {
         const auto name = entry.fileName();
         if (!entry.isFile() || entry.isSymLink() || !machineFileName(name)) return false;
-        if (zaurusFileName(name) && !zaurus) return false;
+        if (psionProBootInput(name)) {
+            if (!psionPro) return false;
+            continue;
+        }
+        if (zaurusFileName(name) && !zaurus && !(hasCf && compactFlashFileName(name))) return false;
         if (zaurusFileName(name) || ignoredName(name) || name == "sd.frondsd" || name == "sd2.frondsd" || name == "ms.frondms" || name == "ms.frondmsp" || name == "nand.frondnand" ||
             name == "nand.frondnand.gz" ||
             name == "slot.json" || name == "slot2.json")
@@ -2100,9 +2144,11 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     // for a running machine. One held already is a running machine, which they leave alone anyway.
     QLockFile sourceLock(info.path + ".lock");
     sourceLock.setStaleLockTime(0);
-    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device));
-    if (!tryLockSession(sourceLock, info.path) && zaurus)
-        return QStringLiteral("Stop the Zaurus before exporting its session.");
+    const bool hasCf = frondFirmware::hasCompactFlash(info.device);
+    if (!tryLockSession(sourceLock, info.path) && hasCf)
+        return frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device))
+            ? QStringLiteral("Stop the Zaurus before exporting its session.")
+            : QStringLiteral("Stop the machine before exporting its session.");
     const auto staging = makeStaging(destDir);
     if (staging.isEmpty()) return QStringLiteral("Couldn't export the session.");
     const auto part = staging + '/' + destName;
@@ -2110,7 +2156,7 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
         removeStaging(staging);
         return error;
     }
-    if (zaurus) {
+    if (hasCf) {
         const auto error = checkImportedSiblings(part, part + '/' + destName + ".frond",
                                                  frondCards::readSlot(part).swap || frondCards::readSlot(part, 1).swap,
                                                  zaurusCfSwapOf(part).has_value(), true);
@@ -2133,7 +2179,7 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     const auto stagedLock = part + '/' + destName + ".frond.lock";
     const auto oldLockName = QFileInfo(destFrond).fileName() + ".lock";
     const auto oldNameInStage = part + '/' + oldLockName;
-    if (zaurus && targetLock.isLocked() &&
+    if (hasCf && targetLock.isLocked() &&
         (!QFile::copy(destFrond + ".lock", stagedLock) ||
          (oldNameInStage != stagedLock && !QFile::copy(destFrond + ".lock", oldNameInStage)))) {
         removeStaging(staging);
@@ -2143,7 +2189,7 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
         removeStaging(staging);
         return error;
     }
-    if (zaurus && targetLock.isLocked()) {
+    if (hasCf && targetLock.isLocked()) {
         targetLock.unlock();
         if (oldNameInStage != stagedLock) QFile::remove(destDir + '/' + destName + ".frond.lock");
     }

@@ -33,6 +33,7 @@ import com.rm.frond.SyncProtocol
 import com.rm.frond.supportsNetworkHotSync
 import com.rm.frond.LinkStore
 import com.rm.frond.MachineRows
+import com.rm.frond.PsionProImages
 import com.rm.frond.ZaurusCf
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,6 +47,7 @@ fun MachineSettingsScreen(model: HomeModel) {
     if (syncOpen && syncId != null) SyncDeviceDialog(syncId, onClose = { syncOpen = false },
         protocol = SyncProtocol.forDevice(draft.device), networkHotSync = draft.device.supportsNetworkHotSync())
     val zSetup = !editing && draft.device.zaurus
+    val proSetup = !editing && draft.device.psion5mxPro
     val ready = if (zSetup) draft.zaurus.ready(draft.device) else model.firmwareReady[draft.device] == true
     val pickNand = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseZaurusImages { it.copy(nand = uri.toString()) }
@@ -59,7 +61,10 @@ fun MachineSettingsScreen(model: HomeModel) {
     val pickHdd1 = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseZaurusImages { it.copy(hdd1 = uri.toString()) }
     }
-    if (zSetup) CopyingDialog(model)
+    val pickPsionBoot = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.choosePsionBoot { it.copy(uri = uri.toString()) }
+    }
+    if (zSetup || proSetup) CopyingDialog(model)
     model.alert?.let { (title, text) ->
         AlertDialog(onDismissRequest = { model.alert = null }, title = { Text(title) }, text = { Text(text) },
             confirmButton = { TextButton(onClick = { model.alert = null }) { Text("OK") } })
@@ -73,7 +78,8 @@ fun MachineSettingsScreen(model: HomeModel) {
                 },
                 actions = {
                     TextButton(onClick = { model.saveMachine() },
-                        enabled = !model.copying && !model.running && (!zSetup || ready)) {
+                        enabled = !model.copying && !model.running && (!zSetup || ready) &&
+                            (!proSetup || !ready || draft.psionBoot.uri != null)) {
                         Text(if (editing) "Save" else if (ready || zSetup) "Add" else "Import firmware")
                     }
                 },
@@ -82,10 +88,21 @@ fun MachineSettingsScreen(model: HomeModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             if (!editing) DeviceChoice("Device", draft.device) { model.chooseMachine(it) }
+            if (proSetup) {
+                val pick = draft.psionBoot
+                Header("Boot images")
+                TextButton(onClick = { model.openFirmware(draft.device) }, enabled = !model.copying) {
+                    Text(draft.device.firmwareLabel + if (ready) " (imported)" else " (choose file)")
+                }
+                Choice("Boot source", pick.source, PsionProImages.Source.entries, { it.label }) { source ->
+                    if (pick.source != source) model.choosePsionBoot { PsionProImages.Pick(source) }
+                }
+                SetupImagePicker(pick.source.inputLabel, pick.uri) { pickPsionBoot.launch(arrayOf("*/*")) }
+            }
             if (zSetup) {
                 val picks = draft.zaurus
                 Header("Zaurus images")
-                ZaurusImagePicker("NAND backup", picks.nand) { pickNand.launch(arrayOf("*/*")) }
+                SetupImagePicker("NAND backup", picks.nand) { pickNand.launch(arrayOf("*/*")) }
                 val device = draft.device
                 val c3000 = device.id == Device.ZAURUS_ID
                 val archive = if (c3000) "HDD1 archive" else "HDD1 or SYSPART archive"
@@ -95,7 +112,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                         model.chooseZaurusImages { it.copy(create = create) }
                     }
                     if (picks.create) {
-                        ZaurusImagePicker(archive, picks.hdd1) { pickHdd1.launch(arrayOf("*/*")) }
+                        SetupImagePicker(archive, picks.hdd1) { pickHdd1.launch(arrayOf("*/*")) }
                         Choice("Size", picks.sizeGb, ZaurusCf.sizes(device.id).toList(), ZaurusCf::sizeName) { size ->
                             model.chooseZaurusImages { it.copy(sizeGb = size) }
                         }
@@ -105,7 +122,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                                 modifier = Modifier.padding(horizontal = 16.dp))
                         }
                     } else {
-                        ZaurusImagePicker("Existing CF image", picks.cf) { pickCf.launch(arrayOf("*/*")) }
+                        SetupImagePicker("Existing CF image", picks.cf) { pickCf.launch(arrayOf("*/*")) }
                     }
                 } else {
                     TextButton(onClick = {}, enabled = false) { Text("Internal CF") }
@@ -116,7 +133,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                     c3000 -> "CS0 boot PROM"
                     else -> "CS0 dump"
                 }
-                ZaurusImagePicker("$promLabel (optional)", picks.prom) { pickProm.launch(arrayOf("*/*")) }
+                SetupImagePicker("$promLabel (optional)", picks.prom) { pickProm.launch(arrayOf("*/*")) }
                 if (picks.prom != null)
                     TextButton(onClick = { model.chooseZaurusImages { it.copy(prom = null) } }) {
                         Text(if (fontOnly) "Remove font source" else if (c3000) "Remove boot PROM" else "Remove CS0 dump")
@@ -148,7 +165,9 @@ fun MachineSettingsScreen(model: HomeModel) {
             if (draft.device.voiceKey) MachineRecordKeyRow(draft.settings, false) { model.changeMachineSettings(it) }
             if (draft.device.zodiac) MachineMusicRows(draft.settings, { model.changeMachineSettings(it) }) { model.importSoundFont(it) }
             Header("Battery", Modifier.padding(top = 16.dp))
-            MachineBatteryRows(draft.settings, false, null) { model.changeMachineSettings(it) }
+            MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.psion5mxFamily) {
+                model.changeMachineSettings(it)
+            }
             if (rows.speed || rows.engine) Header("Speed", Modifier.padding(top = 16.dp))
             if (rows.speed) MachineSpeedRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
             if (rows.engine) MachineEngineRow(draft.settings, false) { model.changeMachineSettings(it) }
@@ -169,7 +188,8 @@ fun MachineSettingsScreen(model: HomeModel) {
                 val choices = remember(draft.device, draft.settings.serial) {
                     InfraredChoice.serialChoices(draft.settings.serial, LinkStore.choices(InfraredChoice.folder(context)),
                         draft.device.modem, SyncProtocol.cradleHotSync(draft.device), ppp = draft.device.directPpp,
-                        keyboard = draft.device.serialKeyboard, listenPort = com.rm.frond.SerialRelay.defaultPort)
+                        keyboard = draft.device.serialKeyboard, listenPort = com.rm.frond.SerialRelay.defaultPort,
+                        plpPrinter = draft.device.epoc)
                 }
                 val current = draft.settings.serial.takeIf { value -> choices.any { it.first == value } } ?: InfraredChoice.OFF
                 Choice("Serial port", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
@@ -191,7 +211,7 @@ fun MachineSettingsScreen(model: HomeModel) {
 }
 
 @Composable
-private fun ZaurusImagePicker(label: String, uri: String?, pick: () -> Unit) {
+private fun SetupImagePicker(label: String, uri: String?, pick: () -> Unit) {
     val resolver = LocalContext.current.contentResolver
     val name = remember(resolver, uri) { uri?.let { HostFiles.displayName(resolver, android.net.Uri.parse(it)) } }
     TextButton(onClick = pick) {

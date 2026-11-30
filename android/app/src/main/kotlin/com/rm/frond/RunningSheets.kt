@@ -8,7 +8,8 @@ object RunningSheets {
     // The sheets with a button on the bar, in order.
     // Storage is on every machine: Internal always, the slot where the device has one.
     @Suppress("UNUSED_PARAMETER")
-    fun barSheets(device: Device): List<Sheet> = listOf(Sheet.APPLICATIONS, Sheet.CARD)
+    fun barSheets(device: Device): List<Sheet> =
+        if (device.epoc && !device.serialPort) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
 
     // The sheet a menu row opens, if any.
     fun menuSheet(id: RunningMenu.Id): Sheet? = when (id) {
@@ -54,13 +55,13 @@ object RunningSheets {
         SdCard.State.UNKNOWN -> CardIcon.NONE
     }
 
-    enum class CardRow { SLOT, LINKED, INSERT_LINKED, FILES, EJECT, INSERT, EXPORT_IMAGE, IMPORT_CF_IMAGE, TRY_AGAIN, WRITE_PROTECT, INSERT_PALM_WIFI, EJECT_PALM_WIFI, UNLINK }
+    enum class CardRow { SLOT, LINKED, INSERT_LINKED, FILES, EJECT, INSERT, EXPORT_IMAGE, CREATE_CF, IMPORT_CF_IMAGE, TRY_AGAIN, WRITE_PROTECT, INSERT_PALM_WIFI, EJECT_PALM_WIFI, UNLINK }
 
     // linked: the empty slot has a linked card; linkedFree: that card can go in now.
     // `n` is the slot: 1 for the second SD slot. `oldPlace`: a frond-68k card not in Cards yet,
     // which doesn't open in Files. `unlinkable`: the slot is linked to a card, in or out.
     fun cardRows(device: Device, state: SdCard.State, linked: Boolean, linkedFree: Boolean, n: Int = 0, oldPlace: Boolean = false, unlinkable: Boolean = false): List<CardRow> {
-        val cf = device.zaurus && n == 1
+        val cf = device.compactFlash && n == 1
         if (!cf && (!device.cardSupported || !Cards.hasSlot(device, n))) return emptyList()
         if (state == SdCard.State.PALM_WIFI) return listOf(CardRow.SLOT, CardRow.EJECT_PALM_WIFI)
         val rows = mutableListOf(CardRow.SLOT)
@@ -79,10 +80,10 @@ object RunningSheets {
             SdCard.State.UNKNOWN -> rows += CardRow.TRY_AGAIN
         }
         if (oldPlace || device.zaurus && state == SdCard.State.INSERTED) rows -= CardRow.FILES
-        if (cf && (state == SdCard.State.NONE || state == SdCard.State.EJECTED)) rows += CardRow.IMPORT_CF_IMAGE
+        if (cf && (state == SdCard.State.NONE || state == SdCard.State.EJECTED)) rows += listOf(CardRow.CREATE_CF, CardRow.IMPORT_CF_IMAGE)
         if (unlinkable && !oldPlace && state != SdCard.State.UNKNOWN) rows += CardRow.UNLINK
         // frond-68k's stick takes its protection from Cards when it goes in.
-        if (((device.memoryStick && !device.runs68k && n == 0) || device.sdWriteProtection) &&
+        if ((cf || (device.memoryStick && !device.runs68k && n == 0) || device.sdWriteProtection) &&
             state != SdCard.State.NONE && state != SdCard.State.UNKNOWN) rows += CardRow.WRITE_PROTECT
         if (n == 0 && device.palmWifiCard && (state == SdCard.State.NONE || state == SdCard.State.EJECTED))
             rows += CardRow.INSERT_PALM_WIFI
@@ -94,7 +95,7 @@ object RunningSheets {
 
     // ---- Display and audio ----
 
-    enum class DisplayRow { SIZE, SMOOTH, CONTRAST, SHOW_KEYBOARD, JOG, SPEED, CAMERA }
+    enum class DisplayRow { SIZE, SMOOTH, CONTRAST, SCREEN_ONLY, SHOW_KEYBOARD, JOG, SPEED, CAMERA }
     enum class AudioRow { SOUND, HEADPHONES, MICROPHONE, AUDIO_PREVIEW, RUMBLE, RECORD_KEY }
 
     // The groups of the settings sheet, in the desktop's order. Game controller is where the controller keys are set.
@@ -112,6 +113,7 @@ object RunningSheets {
     fun displayRows(device: Device): List<DisplayRow> {
         val rows = mutableListOf(DisplayRow.SIZE, DisplayRow.SMOOTH)
         if (device.lcdContrast) rows += DisplayRow.CONTRAST
+        if (device.screenOnlyChoice) rows += DisplayRow.SCREEN_ONLY
         if (device.keyboardChoice) rows += DisplayRow.SHOW_KEYBOARD
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED

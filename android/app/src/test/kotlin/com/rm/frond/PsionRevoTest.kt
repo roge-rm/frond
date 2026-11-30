@@ -172,6 +172,7 @@ class PsionRevoTest {
             file.setLength(size)
             le32(file, 0, 0xea00003eL)
             le32(file, 4, 0xea0003ccL)
+            if (size == 16L shl 20) le32(file, 0x80, 0x000e0801L)
             le32(file, 0x8c, 0x50000000L)
             le32(file, 0x90, sizeWord)
         }
@@ -195,6 +196,16 @@ class PsionRevoTest {
         assertEquals(Firmware.EpocRom.SIXTEEN, Firmware.epocRom(big))
         assertEquals(r618c, Firmware.detect(big))
         assertNull(Firmware.check(r618c, big, null))
+        val mx = epocRom(16L shl 20)
+        RandomAccessFile(mx, "rw").use {
+            le32(it, 0x80, 0x01040501L)
+            le32(it, 0x84, 0xbde61000L)
+        }
+        assertEquals(Firmware.EpocRom.SERIES_5MX, Firmware.epocRom(mx))
+        val series5mx = Device.byId(Device.PSION_5MX_ID)!!
+        assertEquals(series5mx, Firmware.detect(mx))
+        assertNull(Firmware.check(series5mx, mx, null))
+        assertEquals("This ROM is for the Psion Series 5mx. Choose Psion Series 5mx.", Firmware.check(r618c, mx, null))
         val sixteen = "This is a Psion Revo 618c ROM. Choose Psion Revo 618c."
         for (d in listOf(revo, plus, Device.TX)) assertEquals(sixteen, Firmware.check(d, big, null))
         for (bad in listOf(epocRom(8L shl 20, 16L shl 20), epocRom(4L shl 20), tmp.newFile().apply { writeBytes(ByteArray(8 shl 20)) })) {
@@ -202,6 +213,45 @@ class PsionRevoTest {
             assertEquals("This file isn't a Psion Revo ROM.", Firmware.check(revo, bad, null))
         }
         for (d in listOf(plus, r618c)) assertTrue(d.epoc && d.group == "Psion" && d.keyboardChoice && !d.infraredKeyboard)
+    }
+
+    @Test fun mc218FirmwareRecognisesOnlyTheStockEnglishHeader() {
+        val mc218 = Device.byId(Device.PSION_MC218_ID)!!
+        val rom = epocRom(12L shl 20, 16L shl 20)
+        RandomAccessFile(rom, "rw").use {
+            le32(it, 0x80, 0x01030501L)
+            le32(it, 0x84, 0xba96d000L)
+        }
+        assertEquals(Firmware.EpocRom.MC218, Firmware.epocRom(rom))
+        assertEquals(mc218, Firmware.detect(rom))
+        assertNull(Firmware.check(mc218, rom, null))
+        assertEquals("This ROM is for the Ericsson MC218. Choose Ericsson MC218.", Firmware.check(revo, rom, null))
+        assertEquals(Engine.FAST, mc218.defaultEngine)
+        assertEquals(RevoKeys.Layout.MC218, RevoKeys.layout(mc218, PsionModel.REVO_PLUS))
+        RandomAccessFile(rom, "rw").use {
+            le32(it, 0x80, 0x01000501L)
+            le32(it, 0x84, 0x5f691000L)
+        }
+        assertEquals(Firmware.EpocRom.NONE, Firmware.epocRom(rom))
+    }
+
+    @Test fun fiveMxProRecognisesV109ButRefusesAnAlteredBootFlash() {
+        val pro = Device.byId(Device.PSION_5MX_PRO_ID)!!
+        val flash = tmp.newFile()
+        RandomAccessFile(flash, "rw").use {
+            it.setLength(pro.norSize)
+            le32(it, 0, 0xea000006L)
+            le32(it, 4, 0xea000006L)
+            le32(it, 0x18, 0xea00199bL)
+            le32(it, 0x278, 0xeb0033edL)
+        }
+        assertEquals(Firmware.EpocRom.SERIES_5MX_PRO, Firmware.epocRom(flash))
+        assertEquals(pro, Firmware.detect(flash))
+        assertEquals("This bootloader is for the Psion Series 5mx Pro. Choose Psion Series 5mx Pro.", Firmware.check(revo, flash, null))
+        assertEquals("Choose the Series 5mx Pro v1.09 bootloader.", Firmware.check(pro, flash, null))
+        assertEquals(RevoKeys.Layout.GERMAN, RevoKeys.layout(pro, PsionModel.REVO_PLUS))
+        RandomAccessFile(flash, "rw").use { le32(it, 0x278, 0xeb0033ebL) }
+        assertEquals(Firmware.EpocRom.NONE, Firmware.epocRom(flash))
     }
 
     // The Revo Plus's Model: Revo Plus (UK) or Diamond Mako (US), saved with the machine and passed to the core.
