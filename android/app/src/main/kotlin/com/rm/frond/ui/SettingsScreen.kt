@@ -80,6 +80,8 @@ private fun SettingsList(model: HomeModel) {
                 model.update(s.copy(orientation = v))
             }
             SwitchRow("Immersive mode", s.immersive) { v -> model.update(s.copy(immersive = v)) }
+            Header("Startup", Modifier.padding(top = 16.dp))
+            SwitchRow("Resume last session on startup", s.resume) { v -> model.update(s.copy(resume = v)) }
             Header("Connections", Modifier.padding(top = 16.dp))
             SwitchRow("Allow incoming Frond links over the network", s.linkNetwork) { v -> model.update(s.copy(linkNetwork = v)) }
             Text("Applies when the link service next starts.", style = MaterialTheme.typography.bodyMedium)

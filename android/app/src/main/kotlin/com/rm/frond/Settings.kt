@@ -46,6 +46,8 @@ data class Settings(
     val debuggerPort: Int = DebugLink.DEFAULT_PORT,
     val debuggerNetwork: Boolean = false,
     val linkNetwork: Boolean = false,
+    // Opening the app starts the machine used last.
+    val resume: Boolean = false,
 ) {
     // HomeActivity passes these to FrondActivity, which runs in its own process.
     fun putInto(intent: Intent): Intent = intent
@@ -74,6 +76,7 @@ data class Settings(
         private const val EXTRA_DEBUGGER_PORT = "debuggerPort"
         private const val EXTRA_DEBUGGER_NETWORK = "debuggerNetwork"
         private const val LINK_NETWORK = "linkNetwork"
+        private const val RESUME = "resume"
 
         // Reads the file again when the other process wrote it: Home and the emulator run in their own
         // processes and both change Sound.
@@ -91,6 +94,7 @@ data class Settings(
                 debuggerPort = NetRelay.port(p.getInt(EXTRA_DEBUGGER_PORT, DebugLink.DEFAULT_PORT).toString()) ?: DebugLink.DEFAULT_PORT,
                 debuggerNetwork = p.getBoolean(EXTRA_DEBUGGER_NETWORK, false),
                 linkNetwork = linkNetwork(p, context.filesDir),
+                resume = p.getBoolean(RESUME, false),
             )
         }
 
@@ -137,6 +141,7 @@ data class Settings(
                 .putInt(EXTRA_DEBUGGER_PORT, settings.debuggerPort)
                 .putBoolean(EXTRA_DEBUGGER_NETWORK, settings.debuggerNetwork)
                 .putBoolean(LINK_NETWORK, settings.linkNetwork)
+                .putBoolean(RESUME, settings.resume)
                 .apply()
         }
 
@@ -155,6 +160,7 @@ data class Settings(
                 debuggerPort = extras.getInt(EXTRA_DEBUGGER_PORT, saved.debuggerPort),
                 debuggerNetwork = extras.getBoolean(EXTRA_DEBUGGER_NETWORK, saved.debuggerNetwork),
                 linkNetwork = saved.linkNetwork,
+                resume = saved.resume,
             )
         }
 

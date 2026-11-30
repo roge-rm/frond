@@ -41,7 +41,7 @@ class MachineSettings : public QWidget {
     QComboBox* batteryMode;
     QSlider* batteryLevel;
     QCheckBox* batteryCharging;
-    QCheckBox *smoothLcd, *showMips, *audio, *fastAudio, *rumble, *showKeyboard;
+    QCheckBox *smoothLcd, *showMips, *audio, *headphonesIn, *fastAudio, *rumble, *showKeyboard;
     // Psion Revo Plus: Revo Plus or Diamond Mako.
     QComboBox* psionModel;
     QLabel* psionModelLabel;
