@@ -1987,7 +1987,8 @@ for line in s.makefile('rb'):
             };
             inPanel(0, {"installApp", "otherApp", "exportRam"}, {});
             inPanel(1, {}, {"storageHeading", "sdState", "cardPick", "sdRetry"});
-            inPanel(2, {"runningContrast", "sound"}, {"rotate", "microphone"});
+            inPanel(2, {"runningContrast", "sound", "setControls"}, {"microphone"});
+            QVERIFY(!window.findChild<QAction*>("barRotate")->isVisible());
             inPanel(3, {"hotsync", "serialMode", "irdaMode"}, {"usbMode", "usbPort", "bluetoothMode", "bluetoothSocket"});
             if (QTest::currentTestFailed()) return;
             for (const char* name : {"machineReset", "machineSave", "machineSaveCopy", "machineHardReset"})
@@ -3845,7 +3846,7 @@ for line in s.makefile('rb'):
         QStringList headings;
         auto* panelHost = window.findChild<PanelHost*>("panelHost");
         for (int page = 0; page < 4; ++page) { panelHost->open(page); headings << window.findChild<QLabel*>("panelTitle")->text(); }
-        QCOMPARE(headings, QStringList({"Applications", "Storage", "Display", "Connections"}));
+        QCOMPARE(headings, QStringList({"Applications", "Storage", "Settings", "Connections"}));
         panelHost->open(1);
         const auto shown = [&](const char* name) { return window.findChild<QPushButton*>(name)->isVisibleTo(&window); };
         QVERIFY(shown("internalFiles"));
@@ -3854,7 +3855,7 @@ for line in s.makefile('rb'):
         QVERIFY(!sd->isVisibleTo(&window));
         // Contrast is for 68k devices; the E2 keeps Rotate and has the HotSync button.
         panelHost->open(2);
-        QVERIFY(shown("rotate") && !window.findChild<QSlider*>("runningContrast")->isVisibleTo(&window));
+        QVERIFY(window.findChild<QAction*>("barRotate")->isVisible() && !window.findChild<QSlider*>("runningContrast")->isVisibleTo(&window));
         panelHost->open(3);
         QVERIFY(shown("hotsync"));
         QTRY_VERIFY(window.findChild<QPushButton*>("installApp")->isEnabled());

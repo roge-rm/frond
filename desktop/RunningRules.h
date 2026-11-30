@@ -35,6 +35,8 @@ struct Traits {
     bool voiceKey{false};
     // Show keyboard setting: the TG50's and the Revo's.
     bool keyboardChoice{false};
+    // The screen can rotate: every device but the 68k ones and the Psion.
+    bool rotate{false};
 };
 
 // powerSupported is false for firmware whose core ignores the Power button (the de-NVFS E2).
@@ -62,12 +64,13 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.gamepad = profile.frontend.clieGamepad;
     t.controls = !controllerPalmKeys(profile).empty();
     t.voiceKey = frondFirmware::hasVoiceKey(device);
+    t.rotate = !t.runs68k && !frondFirmware::isPsion(device);
     t.keyboardChoice = device == frondFirmware::deviceFromId("sony-clie-tg50") || frondFirmware::isPsion(device);
     return t;
 }
 
 enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, SyncManager, Display, Connections, Screenshot, HideBar, FullScreen,
-                Save, SaveCopy, Log, Reset, HardReset, SaveStop, Controls };
+                Save, SaveCopy, Log, Reset, HardReset, SaveStop };
 
 struct Row {
     Id id;
@@ -117,9 +120,8 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     if (has(t.network)) out.push_back({Id::Network, QObject::tr("Network"), std::nullopt, s.network,
                                        ready && t.network && !s.network.isEmpty(), false, 0});
     if (t.syncManager) out.push_back({Id::SyncManager, QObject::tr("Sync Manager…"), std::nullopt, {}, true, false, 0});
-    out.push_back({Id::Display, QObject::tr("Display…"), std::nullopt, {}, true, false, 1});
+    out.push_back({Id::Display, QObject::tr("Settings…"), std::nullopt, {}, true, false, 1});
     out.push_back({Id::Connections, QObject::tr("Connections…"), std::nullopt, {}, true, false, 1});
-    if (t.controls) out.push_back({Id::Controls, QObject::tr("Controls…"), std::nullopt, {}, true, false, 1});
     out.push_back({Id::Screenshot, QObject::tr("Screenshot"), std::nullopt, {}, ready, false, 1});
     out.push_back({Id::HideBar, s.barShown ? QObject::tr("Hide bar") : QObject::tr("Show bar"), std::nullopt, {}, true, false, 2});
     out.push_back({Id::FullScreen, s.fullScreen ? QObject::tr("Leave full screen") : QObject::tr("Full screen"), std::nullopt, {},
@@ -266,6 +268,7 @@ inline CardIcon cardIcon(bool slot, bool known, bool present, bool inserted) {
 
 // What the toolbar shows beyond the menu's rows.
 struct Buttons {
+    bool rotate{false}, rotateEnabled{false};
     bool card{false}, power{false}, keyboard{false}, applications{true}, record{false}, recordEnabled{false};
     bool soundEnabled{false}, powerEnabled{false}, cardEnabled{false};
 };
@@ -273,6 +276,8 @@ inline Buttons buttons(const Traits& t, const State& s) {
     Buttons b;
     // Storage: the slot where there is one, and Internal on every machine.
     b.card = true;
+    b.rotate = t.rotate;
+    b.rotateEnabled = s.ready && t.rotate;
     b.applications = true;
     b.power = t.powerKey;
     b.record = t.voiceKey;

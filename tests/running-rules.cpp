@@ -60,15 +60,12 @@ class RunningRulesTest : public QObject {
         QCOMPARE(has(list, Id::Microphone), t.microphone);
         QCOMPARE(has(list, Id::Network), t.network);
     }
+    // Controls are set in the Settings panel's Game controller group, where a controller can press buttons.
     void controlsShowWhereAControllerCanPressButtons() {
-        for (auto* id : {"palm-tx", "palm-e2", "sony-clie-tg50", "tapwave-zodiac-2", "palm-iiix", "sony-clie-t415"}) {
-            const auto list = ids(traitsFor(named(id)));
-            QVERIFY2(has(list, Id::Controls), id);
-            // Right after Connections.
-            QVERIFY2(std::find(list.begin(), list.end(), Id::Controls) - std::find(list.begin(), list.end(), Id::Connections) == 1, id);
-        }
+        for (auto* id : {"palm-tx", "palm-e2", "sony-clie-tg50", "tapwave-zodiac-2", "palm-iiix", "sony-clie-t415"})
+            QVERIFY2(traitsFor(named(id)).controls, id);
         // The Dana lists no buttons, as on Android.
-        QVERIFY(!has(ids(traitsFor(named("alphasmart-dana"))), Id::Controls));
+        QVERIFY(!traitsFor(named("alphasmart-dana")).controls);
     }
     void otherDevicesGreyOutWhatIsMissing() {
         for (auto* id : {"palm-tx", "palm-e2"}) {
