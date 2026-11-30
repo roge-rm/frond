@@ -504,11 +504,13 @@ class HomeActivity : ComponentActivity() {
             HomeWork.resumeHandled = true
             if (Settings.load(this).resume && !model.emulatorRunning()) {
                 val app = applicationContext
+                val asked = HomeWork.starts.asked
                 lifecycleScope.launch {
                     val last = withContext(Dispatchers.IO) {
                         Sessions.list(app).filter { !it.old && it.device != null && it.used > 0 }.maxByOrNull { it.used }
                     }
-                    if (last != null && !model.emulatorRunning()) model.start(last)
+                    // A session tapped while the list was read wins.
+                    if (last != null && HomeWork.starts.asked == asked && !model.emulatorRunning()) model.start(last)
                 }
             }
         }
