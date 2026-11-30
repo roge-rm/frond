@@ -3836,7 +3836,7 @@ for line in s.makefile('rb'):
         QVERIFY(!window.findChild<RunningBar*>("runningBar")->isVisible());
         QStringList items;
         for (auto* action : window.menuBar()->actions().first()->menu()->actions()) if (!action->isSeparator()) items << action->text();
-        QCOMPARE(items, QStringList({"&Import session…", "C&ards…", "Sync Manager…", "&Pairing…", "&Firmware…", "&Settings…", "&Quit"}));
+        QCOMPARE(items, QStringList({"&Import session…", "C&ards…", "&Connections…", "Sync Manager…", "&Firmware…", "&Settings…", "&Quit"}));
         auto* list = window.findChild<QListWidget*>("sessionList");
         emit list->itemActivated(list->item(0));
         auto* sd = window.findChild<QLabel*>("sdState");

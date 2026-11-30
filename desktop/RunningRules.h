@@ -128,7 +128,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
                    s.embedded, false, 2});
     out.push_back({Id::Save, QObject::tr("Save"), std::nullopt, {}, ready, false, 2});
     out.push_back({Id::SaveCopy, QObject::tr("Save a copy…"), std::nullopt, {}, ready && t.saveCopy, false, 2});
-    out.push_back({Id::Log, QObject::tr("Emulator log"), std::nullopt, {}, true, false, 2});
+    out.push_back({Id::Log, QObject::tr("Emulator log…"), std::nullopt, {}, true, false, 2});
     out.push_back({Id::Reset, QObject::tr("Reset…"), std::nullopt, {}, ready, false, 3});
     out.push_back({Id::HardReset, QObject::tr("Hard reset…"), std::nullopt, {}, ready && t.hardReset, true, 3});
     out.push_back({Id::SaveStop, QObject::tr("Save and Stop"), std::nullopt, {}, s.running && ready, false, 4});

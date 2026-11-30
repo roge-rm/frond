@@ -737,7 +737,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     irda->addItem(tr("Wait for a peer"),"tcp");
     irda->addItem(tr("Printer"),"printer");
     irda->addItem(tr("Sync Manager"),"sync");
-    irda->setToolTip(tr("Pick a connection to beam to another Frond. Pair them in File > Pairing."));
+    irda->setToolTip(tr("Pick a connection to beam to another Frond. Pair them in File > Connections."));
     irdaPort=new QSpinBox(root);irdaPort->setObjectName("irdaPort");
     irdaPort->setRange(1,65535);irdaPort->setPrefix(tr("Port "));loadIrdaSettings();
     label(tr("Infrared beaming"), 8, grid); grid->addLayout(stack(irda, irdaPort), 8, 1, 1, 2);
@@ -967,7 +967,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
 
     auto* saveButton = button(tr("Save"), "save");
     auto* copyButton = button(tr("Save a copy…"), "saveCopy");
-    auto* logButton = button(tr("Emulator log"), "emulatorLog", true);
+    auto* logButton = button(tr("Emulator log…"), "emulatorLog", true);
     auto* hardReset = button(tr("Hard reset"), "hardReset");
     this->saveButton = saveButton; saveCopyButton = copyButton; this->logButton = logButton; hardResetButton = hardReset;
         connect(saveButton, &QPushButton::clicked, this, [this] { save(); });
@@ -1058,15 +1058,15 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     importAction = file->addAction(tr("&Import session…"), this, &MainWindow::importSessionDialog);
     importAction->setShortcut(QKeySequence::Open);
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
+    file->addAction(tr("&Connections…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
-    file->addAction(tr("&Pairing…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
     file->addAction(tr("&Settings…"), this, [this] { settingsDialog->exec(); });
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
     auto* help = menuBar()->addMenu(tr("&Help"));
     helpMenu = help;
-    help->addAction(tr("Hardware &Keyboard Controls"), this, [this] {
+    help->addAction(tr("Hardware &Keyboard Controls…"), this, [this] {
         QMessageBox::information(this, tr("Hardware Keyboard Controls"),
             tr("With the device window focused and the infrared keyboard detached:\n\n"
                "Arrow keys: five-way navigation\nEnter: centre select\n"
