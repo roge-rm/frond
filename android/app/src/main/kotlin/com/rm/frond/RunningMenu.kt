@@ -56,7 +56,7 @@ object RunningMenu {
         rows += Row(Id.HIDE_BAR, "Hide bar", group = 2)
         rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.zaurus, group = 2)
         rows += Row(Id.LOG, "Emulator log", group = 2)
-        rows += Row(Id.RESET, "Reset", group = 3)
+        rows += Row(Id.RESET, "Reset…", group = 3)
         rows += Row(Id.HARD_RESET, "Hard reset…", enabled = device.hardResetWorks, destructive = true, group = 3)
         return rows
     }

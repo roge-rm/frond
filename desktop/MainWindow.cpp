@@ -194,7 +194,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* root = drivers;
     auto* appsLayout = panels->addPage(tr("Applications"));
     auto* cardLayout = panels->addPage(tr("Storage"));
-    auto* displayLayout = panels->addPage(tr("Display"));
+    auto* displayLayout = panels->addPage(tr("Settings"));
     auto* connectionsLayout = panels->addPage(tr("Connections"));
     settingsDialog = new SettingsDialog(this);
     settingsDialog->resume->setChecked(settings.value("resume", true).toBool());
@@ -549,7 +549,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(cardReadOnly, &QCheckBox::clicked, this, [this](bool on) { send(cardCommand("read-only", 0), on ? "on" : "off"); });
 
     danaControls = new DanaViewControls(root);
-    displayLayout->addWidget(danaControls);
     connect(danaControls, &DanaViewControls::changed, this, [this] { danaView.choose(danaControls->values()); });
     connect(&danaView, &DanaViewController::changed, this, [this] { danaControls->setValues(danaView.values()); refresh(); });
     connect(&danaView, &DanaViewController::error, this, [this](const QString& message) { failure(message); });
@@ -561,11 +560,24 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         return error;
     };
 
-    auto* displayGrid = new QGridLayout;
-    displayLayout->addLayout(displayGrid);
+    // Android's groups, in its order. Each is a titled box with one grid.
+    auto settingsGroup = [&](const QString& title, QGridLayout** into) {
+        auto* box = new QGroupBox(title, root);
+        *into = new QGridLayout(box);
+        (*into)->setHorizontalSpacing(12);
+        displayLayout->addWidget(box);
+        return box;
+    };
+    QGridLayout *displayGrid, *audioGrid, *controllerGrid, *batteryGrid, *speedGrid;
+    settingsGroup(tr("Display"), &displayGrid);
+    settingsGroup(tr("Audio"), &audioGrid);
+    controllerGroup = settingsGroup(tr("Game controller"), &controllerGrid);
+    settingsGroup(tr("Battery"), &batteryGrid);
+    settingsGroup(tr("Speed"), &speedGrid);
     auto* grid = new QGridLayout;  // the Connections panel
     connectionsLayout->addLayout(grid);
-    for (auto* g : {displayGrid, grid}) g->setHorizontalSpacing(12);
+    grid->setHorizontalSpacing(12);
+    displayGrid->addWidget(danaControls, 1, 0, 1, 3);
     auto label = [&](const QString& text, int row, QGridLayout* into = nullptr) {
         auto* l = new QLabel(text, root);
         if (into) into->addWidget(l, row, 0);
@@ -579,25 +591,25 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         return v;
     };
     // One row per device: label, control, and the port beside it. Readout rows hide while empty.
-    soundToggle = new QCheckBox(tr("On"), root);
+    soundToggle = new QCheckBox(tr("Sound"), root);
     soundToggle->setObjectName("sound");
-    label(tr("Sound"), 1, displayGrid); displayGrid->addWidget(soundToggle, 1, 1, 1, 2);
+    audioGrid->addWidget(soundToggle, 0, 0, 1, 3);
     headphonesToggle = new QCheckBox(tr("Headphones in"), root);
     headphonesToggle->setObjectName("headphonesIn");
-    displayGrid->addWidget(headphonesToggle, 14, 0, 1, 3);
+    audioGrid->addWidget(headphonesToggle, 1, 0, 1, 3);
     connect(headphonesToggle, &QCheckBox::clicked, this, [this](bool in) {
         if (!send("headphones", in ? "in" : "out")) refresh();
     });
     zaurusRemoteToggle = new QCheckBox(tr("CE-RH2 remote in"), root);
     zaurusRemoteToggle->setObjectName("zaurusRemote");
-    displayGrid->addWidget(zaurusRemoteToggle, 15, 0, 1, 3);
+    audioGrid->addWidget(zaurusRemoteToggle, 2, 0, 1, 3);
     connect(zaurusRemoteToggle, &QCheckBox::clicked, this, [this](bool in) {
         if (!send("zaurus-remote", in ? "in" : "out")) refresh();
     });
     zaurusRemoteKeys = new QWidget(root);
     auto* remoteLayout = new QGridLayout(zaurusRemoteKeys);
     remoteLayout->setContentsMargins(0, 0, 0, 0);
-    displayGrid->addWidget(zaurusRemoteKeys, 16, 0, 1, 3);
+    audioGrid->addWidget(zaurusRemoteKeys, 3, 0, 1, 3);
     const QPair<QString, QString> remoteKeys[] = {
         {"play", tr("Play / pause")}, {"stop", tr("Stop")},
         {"previous", tr("Previous")}, {"next", tr("Next")},
@@ -628,10 +640,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
         });
     }
-    microphoneToggle = new QCheckBox(tr("On"), root);
+    microphoneToggle = new QCheckBox(tr("Microphone"), root);
     microphoneToggle->setObjectName("microphone");
-    microphoneLabel = label(tr("Microphone"), 2, displayGrid); displayGrid->addWidget(microphoneToggle, 2, 1, 1, 2);
-    microphoneState = new QLabel(root); displayGrid->addWidget(microphoneState, 3, 1, 1, 2);
+    audioGrid->addWidget(microphoneToggle, 4, 0, 1, 3);
+    microphoneState = new QLabel(root); audioGrid->addWidget(microphoneState, 5, 0, 1, 3);
     connect(microphoneToggle, &QCheckBox::clicked, this, [this](bool on) {
         send("microphone-mode", on ? "on" : "off");
     });
@@ -639,9 +651,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     camera->beforePopup = [this] { fillCamera(); };
     cameraBox = camera;
     cameraBox->setObjectName("camera");
-    cameraLabel = label(tr("Camera"), 8, displayGrid); displayGrid->addWidget(cameraBox, 8, 1, 1, 2);
+    cameraLabel = label(tr("Camera"), 9, displayGrid); displayGrid->addWidget(cameraBox, 9, 1, 1, 2);
     cameraState = new QLabel(root); cameraState->setObjectName("cameraState"); cameraState->setWordWrap(true);
-    displayGrid->addWidget(cameraState, 9, 1, 1, 2);
+    displayGrid->addWidget(cameraState, 10, 1, 1, 2);
     fillCamera();
     connect(cameraBox, qOverload<int>(&QComboBox::activated), this, [this](int index) { chooseCamera(index); });
     network = new QComboBox(root);
@@ -774,68 +786,67 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("hold", on ? "on" : "off");
     });
     // 68k devices: LCD contrast, sent live and kept in the machine settings and the session.
-    contrastLabel = label(tr("Contrast"), 0, displayGrid);
+    contrastLabel = label(tr("Contrast"), 5, displayGrid);
     contrast = new QSlider(Qt::Horizontal, root);
     contrast->setObjectName("runningContrast");
     contrast->setRange(0, 100);
     contrast->setPageStep(10);
     contrast->setTracking(false);
-    displayGrid->addWidget(contrast, 0, 1, 1, 2);
+    displayGrid->addWidget(contrast, 5, 1, 1, 2);
     runningButtons << contrast;
     connect(contrast, &QSlider::valueChanged, this, [this](int value) {
         if (client.available() && frondFirmware::runs68k(runningDevice) && value != runningPreferences.contrast)
             { contrastPending = true; send("display", "contrast=" + QString::number(value)); }
     });
     // Settings the core changes while it runs. Each is kept in the machine settings first.
-    sizeLabel = label(tr("Size"), 3, displayGrid);
+    sizeLabel = label(tr("Size"), 2, displayGrid);
     sizeSlider = new QSlider(Qt::Horizontal, root);
     sizeSlider->setObjectName("runningSize");
     sizeSlider->setRange(4, 8);
     sizeSlider->setPageStep(1);
     sizeSlider->setTracking(false);
-    displayGrid->addWidget(sizeSlider, 3, 1, 1, 2);
+    displayGrid->addWidget(sizeSlider, 2, 1, 1, 2);
     smoothToggle = new QCheckBox(tr("Smooth pixels"), root);
     smoothToggle->setObjectName("runningSmooth");
-    displayGrid->addWidget(smoothToggle, 4, 0, 1, 3);
+    displayGrid->addWidget(smoothToggle, 3, 0, 1, 3);
     mipsToggle = new QCheckBox(tr("Show speed"), root);
     mipsToggle->setObjectName("runningShowMips");
-    displayGrid->addWidget(mipsToggle, 8, 0, 1, 3);
+    displayGrid->addWidget(mipsToggle, 4, 0, 1, 3);
     keyboardShow = new QCheckBox(tr("Show keyboard"), root);
     keyboardShow->setObjectName("runningShowKeyboard");
-    displayGrid->addWidget(keyboardShow, 5, 0, 1, 3);
-    jogLabel = label(tr("Jog controls"), 6, displayGrid);
+    displayGrid->addWidget(keyboardShow, 6, 0, 1, 3);
+    jogLabel = label(tr("Jog controls"), 7, displayGrid);
     jogBox = new QComboBox(root);
     jogBox->setObjectName("runningJogControls");
     for (auto jog : {frondSessions::JogControls::hidden, frondSessions::JogControls::screen, frondSessions::JogControls::keyboard})
         jogBox->addItem(frondSessions::jogControlsLabel(jog, false), int(jog));
-    displayGrid->addWidget(jogBox, 6, 1, 1, 2);
-    // Row 7 is only for the jog landscape choice.
-    jogLandscapeLabel = label(tr("Jog in landscape"), 7, displayGrid);
+    displayGrid->addWidget(jogBox, 7, 1, 1, 2);
+    jogLandscapeLabel = label(tr("Jog in landscape"), 8, displayGrid);
     jogLandscapeBox = new QComboBox(root);
     jogLandscapeBox->setObjectName("runningJogLandscape");
     for (auto jog : {frondSessions::JogLandscape::hidden, frondSessions::JogLandscape::beside,
                      frondSessions::JogLandscape::under, frondSessions::JogLandscape::over})
         jogLandscapeBox->addItem(frondSessions::jogLandscapeLabel(jog), int(jog));
-    displayGrid->addWidget(jogLandscapeBox, 7, 1, 1, 2);
-    speedLabel = label(tr("Speed"), 13, displayGrid);
+    displayGrid->addWidget(jogLandscapeBox, 8, 1, 1, 2);
+    speedLabel = label(tr("Speed"), 0, speedGrid);
     speedBox = new QComboBox(root);
     speedBox->setObjectName("runningSpeed");
     fillSpeedBox(speedBox, false, "original");
-    displayGrid->addWidget(speedBox, 13, 1, 1, 2);
-    psionModelLabel = label(tr("Model"), 17, displayGrid);
+    speedGrid->addWidget(speedBox, 0, 1, 1, 2);
+    psionModelLabel = label(tr("Model"), 0, displayGrid);
     psionModelBox = new QComboBox(root);
     psionModelBox->setObjectName("runningPsionModel");
     psionModelBox->addItem(tr("Revo Plus"), QStringLiteral("revo-plus"));
     psionModelBox->addItem(tr("Diamond Mako"), QStringLiteral("mako"));
     psionModelBox->setToolTip(tr("Applies at next start"));
-    displayGrid->addWidget(psionModelBox, 17, 1, 1, 2);
+    displayGrid->addWidget(psionModelBox, 0, 1, 1, 2);
     rumbleToggle = new QCheckBox(tr("Rumble"), root);
     rumbleToggle->setObjectName("runningRumble");
-    displayGrid->addWidget(rumbleToggle, 18, 0, 1, 3);
+    audioGrid->addWidget(rumbleToggle, 7, 0, 1, 3);
     fastAudioToggle = new QCheckBox(tr("Low-latency audio"), root);
     fastAudioToggle->setObjectName("runningFastAudio");
     fastAudioToggle->setToolTip(tr("Applies at next start"));
-    displayGrid->addWidget(fastAudioToggle, 19, 0, 1, 3);
+    audioGrid->addWidget(fastAudioToggle, 6, 0, 1, 3);
     for (auto* w : std::initializer_list<QWidget*>{psionModelBox, rumbleToggle, fastAudioToggle}) runningButtons << w;
     // These only change the machine's settings; the core reads them when it starts.
     auto savedSetting = [this](auto change) {
@@ -854,23 +865,23 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(fastAudioToggle, &QCheckBox::clicked, this, [this, savedSetting](bool on) {
         savedSetting([on](auto& prefs) { prefs.fastAudio = on; });
     });
-    batteryLabel = label(tr("Battery"), 10, displayGrid);
+    batteryLabel = label(tr("Battery"), 0, batteryGrid);
     batteryBox = new QComboBox(root);
     batteryBox->setObjectName("runningBattery");
     batteryBox->addItem(tr("Maximum"), "max");
     batteryBox->addItem(tr("Set level"), "level");
     batteryBox->addItem(tr("Host battery"), "host");
-    displayGrid->addWidget(batteryBox, 10, 1, 1, 2);
-    batteryLevelLabel = label({}, 11, displayGrid);
+    batteryGrid->addWidget(batteryBox, 0, 1, 1, 2);
+    batteryLevelLabel = label({}, 1, batteryGrid);
     batteryLevel = new QSlider(Qt::Horizontal, root);
     batteryLevel->setObjectName("runningBatteryLevel");
     batteryLevel->setRange(0, 100);
     batteryLevel->setPageStep(10);
     batteryLevel->setTracking(false);
-    displayGrid->addWidget(batteryLevel, 11, 1, 1, 2);
+    batteryGrid->addWidget(batteryLevel, 1, 1, 1, 2);
     batteryCharging = new QCheckBox(tr("Charging"), root);
     batteryCharging->setObjectName("runningBatteryCharging");
-    displayGrid->addWidget(batteryCharging, 12, 0, 1, 3);
+    batteryGrid->addWidget(batteryCharging, 2, 0, 1, 3);
     connect(batteryBox, qOverload<int>(&QComboBox::activated), this, [this] { batteryChanged(); });
     connect(batteryLevel, &QSlider::valueChanged, this, [this] { batteryChanged(); });
     connect(batteryLevel, &QSlider::sliderMoved, this, [this](int value) { batteryLevelLabel->setText(tr("Level: %1").arg(value)); });
@@ -890,10 +901,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(jogBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("jog"); });
     connect(jogLandscapeBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("jogLandscape"); });
     connect(speedBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("speed"); });
+    auto* setControls = new QPushButton(tr("Set controls"), root);
+    setControls->setObjectName("setControls");
+    controllerGrid->addWidget(setControls, 0, 0, 1, 3);
+    connect(setControls, &QPushButton::clicked, this, [this] { showControls(); });
     auto* reset = button(tr("Reset"), "reset");
     resetButton = reset;
-    auto* rotate = button(tr("Rotate"), "rotate");
-    rotateButton = rotate;
     cradleToggle = new QCheckBox(tr("Cradle attached"), root);
     cradleToggle->setObjectName("cradleAttached");
     connectionsLayout->addWidget(cradleToggle, 0, Qt::AlignLeft);
@@ -901,20 +914,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!send("cradle", attached ? "attached" : "detached")) refresh();
     });
     hotSyncButton = button(tr("HotSync"), "hotsync");
-    displayLayout->addWidget(rotate, 0, Qt::AlignLeft);
     zaurusLidLabel = new QLabel(tr("Lid"), root);
     zaurusLid = new QComboBox(root);
     zaurusLid->setObjectName("zaurusLid");
-    zaurusLid->addItem(tr("Open"), "open");
-    zaurusLid->addItem(tr("Closed"), "closed");
-    zaurusLid->addItem(tr("Folded portrait"), "folded");
+    zaurusLid->addItem(tr("Open lid"), "open");
+    zaurusLid->addItem(tr("Close lid"), "closed");
+    zaurusLid->addItem(tr("Fold to portrait"), "folded");
     zaurusLid->setCurrentIndex(-1);
     zaurusLidLabel->setBuddy(zaurusLid);
-    displayLayout->addWidget(zaurusLidLabel);
-    displayLayout->addWidget(zaurusLid);
+    displayGrid->addWidget(zaurusLidLabel, 11, 0);
+    displayGrid->addWidget(zaurusLid, 11, 1, 1, 2);
     zaurusBatteryDoor = new QCheckBox(tr("Battery door locked"), root);
     zaurusBatteryDoor->setObjectName("zaurusBatteryDoor");
-    displayLayout->addWidget(zaurusBatteryDoor);
+    batteryGrid->addWidget(zaurusBatteryDoor, 3, 0, 1, 3);
     connect(zaurusLid, qOverload<int>(&QComboBox::activated), this, [this](int i) {
         send("zaurus-lid", zaurusLid->itemData(i).toString());
     });
@@ -940,7 +952,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(reset, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel())) == QMessageBox::Yes) send("reset");
     });
-    connect(rotate, &QPushButton::clicked, this, [this] { send("rotate"); });
     connect(soundToggle, &QCheckBox::clicked, this, [this](bool enabled) {
         if (!frondFirmware::capabilities(runningDevice).sound) return;
         auto prefs = runningPreferences;
@@ -2004,7 +2015,7 @@ void MainWindow::refresh() {
     shown(!listsPresentOnly || infraredKeyboard, {keyboardLabel, keyboard});
     shown(!listsPresentOnly || caps.usb, {usbLabel, usb, usbPort});
     shown(!listsPresentOnly || caps.bluetooth, {bluetoothLabel, bluetooth, bluetoothSocket});
-    shown(!listsPresentOnly || caps.microphone, {microphoneLabel, microphoneToggle});
+    shown(!listsPresentOnly || caps.microphone, {microphoneToggle});
     shown(frondFirmware::profile(currentDevice()).frontend.camera, {cameraLabel, cameraBox});
     if (!frondFirmware::profile(currentDevice()).frontend.camera) cameraState->setVisible(false);
     if (listsPresentOnly) for (auto* state : {usbState, bluetoothState}) state->setVisible(false);
@@ -2032,7 +2043,7 @@ void MainWindow::refresh() {
     cradleToggle->setChecked(cradleSetting == "attached");
     shown(frondFirmware::hasHotSyncButton(currentDevice()), {hotSyncButton});
     hotSyncButton->setEnabled(enabled && !(cradleSetting == "detached"));
-    shown(!m68k && !frondFirmware::isPsion(currentDevice()), {rotateButton});
+    controllerGroup->setVisible(runningRules::traitsFor(currentDevice()).controls);
     shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
@@ -2709,7 +2720,6 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::Microphone: microphoneToggle->click(); break;
         case Id::Display: panels->open(2); break;
         case Id::Connections: panels->open(3); break;
-        case Id::Controls: showControls(); break;
         case Id::Screenshot: screenshot(); break;
         case Id::HideBar: setBarShown(!runningBar->barShown()); break;
         case Id::Save: saveButton->click(); break;
@@ -2762,6 +2772,7 @@ void MainWindow::barPressed(RunningBar::Button button) {
         case RunningBar::Button::Card: togglePanel(1); break;
         case RunningBar::Button::Sync: startSync(); break;
         case RunningBar::Button::Sound: soundToggle->click(); break;
+        case RunningBar::Button::Rotate: send("rotate"); break;
         case RunningBar::Button::Power: replay(runningRules::powerReplay(runningDevice), "power"); break;
         case RunningBar::Button::ForceStop: forceButton->click(); break;
     }
