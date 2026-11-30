@@ -23,7 +23,8 @@ inline KeyId clieGamepadHostKey(SDL_Scancode scan) {
 
 // The Psion Revo's keyboard from the host's, by key position (the Revo's own layout, UK or US, makes
 // the characters). Alt is Fn, the Menu key Menu; keys the Revo only has under Fn aren't mapped.
-inline KeyId revoHostKey(SDL_Scancode scan) {
+// The 5mx family (recorder true) adds its recorder buttons on Insert (Record), Home (Play) and Page Up (Stop).
+inline KeyId revoHostKey(SDL_Scancode scan, bool recorder = false) {
     constexpr std::string_view letters[] = {
         "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
         "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"
@@ -50,10 +51,15 @@ inline KeyId revoHostKey(SDL_Scancode scan) {
         case SDL_SCANCODE_DOWN: name = "down"; break;
         case SDL_SCANCODE_LEFT: name = "left"; break;
         case SDL_SCANCODE_RIGHT: name = "right"; break;
+        case SDL_SCANCODE_INSERT: name = recorder ? "record" : ""; break;
+        case SDL_SCANCODE_HOME: name = recorder ? "play" : ""; break;
+        case SDL_SCANCODE_PAGEUP: name = recorder ? "stop" : ""; break;
         default: return keyInvalid;
     }
-    const int index = revoKeyIndex(RevoLegends::uk, name);
-    return index < 0 ? keyInvalid : revoArtKey(revoArt(RevoLegends::uk).keys[index]);
+    // Every key sits at the same matrix spot in both families' art.
+    const RevoLegends legends = recorder ? RevoLegends::series5mx : RevoLegends::uk;
+    const int index = name.empty() ? -1 : revoKeyIndex(legends, name);
+    return index < 0 ? keyInvalid : revoArtKey(revoArt(legends).keys[index]);
 }
 
 inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {

@@ -8,7 +8,7 @@
 int main() {
     SdCardStore card;
     card.initialize(32 * 1024 * 1024 / SD_SECTOR_SIZE, "zaurus-package-test");
-    frondNative::ZaurusCardBlocks blocks(card);
+    frondNative::CardStoreBlocks blocks(card);
     frondStorage::FatImage::format(blocks);
     const char* path = "/Documents/Install_Files/test.ipk";
 

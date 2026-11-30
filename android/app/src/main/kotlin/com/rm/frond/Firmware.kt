@@ -203,9 +203,11 @@ object Firmware {
 
     fun detect(nor: File): Device? {
         if (z22Nand(nor)) return Device.byId("palm-z22")
-        when (try { epocRom(nor) } catch (e: IOException) { return null }) {
+        when (val kind = try { epocRom(nor) } catch (e: IOException) { return null }) {
             EpocRom.REVO -> return Device.byId(EPOC_REVO)
             EpocRom.SIXTEEN -> return Device.byId(EPOC_618C)
+            EpocRom.SERIES_5MX, EpocRom.MC218, EpocRom.SERIES_5MX_PRO ->
+                return Device.shown.firstOrNull { takesEpocRom(it, kind) }
             EpocRom.NONE -> {}
         }
         val info = try { inspect(nor) } catch (e: IOException) { return null }
@@ -216,16 +218,17 @@ object Firmware {
 
     const val NOT_DETECTED = "Frond can't tell which device this firmware is for. Choose the device."
 
-    // A Psion Revo family ROM image, read like common/device_profile5.h's deviceProfileEpocRom5: the reset and
-    // undefined branches at 0, the ROM base 0x50000000 at 0x8c and the image size at 0x90. The 8 MiB images run
-    // on the Revo and Revo Plus (detected as the Revo), the 16 MiB ones on the 618c.
-    enum class EpocRom { NONE, REVO, SIXTEEN }
+    // The EPOC ROM header follows deviceProfileEpocRom5.
+    enum class EpocRom { NONE, REVO, SIXTEEN, SERIES_5MX, MC218, SERIES_5MX_PRO }
     private const val EPOC_REVO = "psion-revo"
     private const val EPOC_PLUS = "psion-revo-plus"
     private const val EPOC_618C = "psion-revo-618c"
     fun takesEpocRom(device: Device, rom: EpocRom): Boolean = when (rom) {
         EpocRom.REVO -> device.id == EPOC_REVO || device.id == EPOC_PLUS
         EpocRom.SIXTEEN -> device.id == EPOC_618C
+        EpocRom.SERIES_5MX -> device.id == Device.PSION_5MX_ID
+        EpocRom.MC218 -> device.id == Device.PSION_MC218_ID
+        EpocRom.SERIES_5MX_PRO -> device.psion5mxPro
         EpocRom.NONE -> false
     }
 
@@ -237,21 +240,49 @@ object Firmware {
     }
 
     internal fun epocRom(size: Long, read: (Long, Int) -> ByteArray): EpocRom {
-        if (size != 8L shl 20 && size != 16L shl 20) return EpocRom.NONE
+        val revoSize = 8L shl 20
+        val mc218Size = 12L shl 20
+        val fullSize = 16L shl 20
         fun word(at: Long) = read(at, 4).let { b -> b.indices.fold(0L) { v, i -> v or ((b[i].toLong() and 0xff) shl (8 * i)) } }
-        if (word(0) != 0xea00003eL || word(4) != 0xea0003ccL || word(0x8c) != 0x50000000L || word(0x90) != size) return EpocRom.NONE
-        return if (size == 8L shl 20) EpocRom.REVO else EpocRom.SIXTEEN
+        if (size == 128L shl 10) {
+            return if (word(0) == 0xea000006L && word(4) == 0xea000006L && word(0x18) == 0xea00199bL && word(0x278) == 0xeb0033edL)
+                EpocRom.SERIES_5MX_PRO else EpocRom.NONE
+        }
+        if (size != revoSize && size != mc218Size && size != fullSize) return EpocRom.NONE
+        val logicalSize = if (size == mc218Size) fullSize else size
+        if (word(0) != 0xea00003eL || word(4) != 0xea0003ccL || word(0x8c) != 0x50000000L ||
+            word(0x90) != logicalSize) return EpocRom.NONE
+        if (size == revoSize) return EpocRom.REVO
+        if (size == mc218Size)
+            return if (word(0x80) == 0x01030501L && word(0x84) == 0xba96d000L) EpocRom.MC218 else EpocRom.NONE
+        return when (word(0x80)) {
+            0x000e0801L -> EpocRom.SIXTEEN
+            0x01040501L -> if (word(0x84) == 0xbde61000L) EpocRom.SERIES_5MX else EpocRom.NONE
+            else -> EpocRom.NONE
+        }
     }
 
     // Which device to choose for an EPOC ROM another device was picked for, as the desktop says it.
-    private fun epocChoice(rom: EpocRom): String =
-        if (rom == EpocRom.SIXTEEN) "This is a Psion Revo 618c ROM. Choose Psion Revo 618c."
-        else "This is a Psion Revo ROM. Choose Psion Revo or Psion Revo Plus."
+    private fun fiveMxChoice(id: String): String {
+        val device = checkNotNull(Device.byId(id))
+        val image = if (device.psion5mxPro) "bootloader" else "ROM"
+        return "This $image is for the ${device.label}. Choose ${device.label}."
+    }
+
+    private fun epocChoice(rom: EpocRom): String = when (rom) {
+        EpocRom.SIXTEEN -> "This is a Psion Revo 618c ROM. Choose Psion Revo 618c."
+        EpocRom.SERIES_5MX -> fiveMxChoice(Device.PSION_5MX_ID)
+        EpocRom.MC218 -> fiveMxChoice(Device.PSION_MC218_ID)
+        EpocRom.SERIES_5MX_PRO -> fiveMxChoice(Device.PSION_5MX_PRO_ID)
+        else -> "This is a Psion Revo ROM. Choose Psion Revo or Psion Revo Plus."
+    }
 
     private fun checkEpoc(device: Device, rom: File, nand: File?): String? {
         if (!rom.canRead()) return "Couldn't read the ROM image."
         val kind = try { epocRom(rom) } catch (e: IOException) { return "Couldn't read the ROM image." }
         return when {
+            device.psion5mxPro && kind in listOf(EpocRom.NONE, EpocRom.SERIES_5MX_PRO) && !matches(rom, psionProBootFlash) ->
+                "Choose the Series 5mx Pro v1.09 bootloader."
             kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM."
             !takesEpocRom(device, kind) -> epocChoice(kind)
             nand != null -> "The ${device.label} has no NAND. Leave the NAND image empty."
@@ -579,7 +610,7 @@ object Firmware {
     // All or nothing per device: when any file with an .old is missing, the import was stopped, so the
     // new files go and every .old comes back. Otherwise the import finished and the .old files go.
     fun recover(context: Context) = synchronized(lock) {
-        for (device in Device.entries) recover(listOf(primaryFirmware(context, device), nand(context, device)))
+        for (device in Device.shown) recover(listOf(primaryFirmware(context, device), nand(context, device)))
     }
 
     internal fun recover(targets: List<File>) {

@@ -84,6 +84,8 @@ PrinterPanel::PrinterPanel(QWidget* parent, bool bannerOnly) : QWidget(parent) {
     connect(raw, &QPushButton::clicked, this, &PrinterPanel::rawRequested);
     connect(discard, &QPushButton::clicked, this, &PrinterPanel::discardRequested);
 }
+void PrinterPanel::setRawOnlyNote(const QString& text) { note->setText(text); }
+
 void PrinterPanel::setSupported(bool printer, bool wifi) {
     const QSignalBlocker blocked(portBox);
     const auto current = port();

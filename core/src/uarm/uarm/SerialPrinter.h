@@ -15,10 +15,14 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 
 #include "HostUartPort.h"
 #include "RawPrintJob.h"
+#include "plp/PlpServices.h"
 
 class SerialPrinter {
    public:
@@ -35,6 +39,7 @@ class SerialPrinter {
         }
         this->port = port;
         clock = clockMark = 0;
+        reconnectAt = 0;
         Now();
         dtrSeen = dtr;
         edges = port->DtrEdges(drops, rises);
@@ -46,6 +51,8 @@ class SerialPrinter {
         if (port && attached) port->Detach();
         attached = false;
         port = nullptr;
+        plp.reset();
+        plpReady = plpFailed = false;
         job.abort();
     }
     bool Active() const { return port != nullptr; }
@@ -53,6 +60,10 @@ class SerialPrinter {
     // Between slices: attaches, sets the lines and ends a job on a DTR drop or idle.
     void Service() {
         if (!port) return;
+        if (pcClock) {
+            ServiceWprt();
+            return;
+        }
         if (!attached) {
             if (!port->Attach(Read, Write, Pending, Detached, this)) return;
             attached = true;
@@ -111,10 +122,90 @@ class SerialPrinter {
     unsigned Overflows() const { return overflows; }
     // A job over limit is being refused until its end.
     bool Refusing() const { return refusing; }
+    std::string Status() const {
+        // WPRT marks the end of a job, so completed jobs need no idle wait.
+        return std::string(Active() || HeldBytes() ? "attached " : "off ") +
+               (Receiving() ? "receiving" : plpReady ? "ready" : "waiting") +
+               " bytes=" + std::to_string(HeldBytes()) + " receiving=" + std::to_string(ReceivingBytes()) +
+               " last=none idle=" + (HeldBytes() ? "5000" : "-1");
+    }
 
-    SerialPrinter() { held.begin(); }
+    explicit SerialPrinter(std::function<uint32_t()> pcClock = {}) : pcClock(std::move(pcClock)) { held.begin(); }
 
    private:
+    void ServiceWprt() {
+        const auto now = Now();
+        // Stock Word can stop sending on Cancel without marking the last reply.
+        if ((Receiving() || refusing) && now - lastByte >= idleNs) plpFailed = true;
+        if (!attached || plpFailed || (plp && plp->link.GetState() == frondPlp::Link::State::down)) {
+            if (attached) port->Detach();
+            DetachedWprt(this);
+            plp.reset();
+            plpReady = plpFailed = false;
+            if (now < reconnectAt) return;
+            reconnectAt = now + 1000000000;
+            plp = std::make_unique<frondPlp::Host>([this] { return Now(); });
+            plp->ncp.hostTime = pcClock;
+            if (!port->Attach(
+                    [](void* c) { return frondPlp::Host::ReadByte(static_cast<SerialPrinter*>(c)->plp.get()); },
+                    [](uint_fast16_t b, void* c) { frondPlp::Host::WriteByte(b, static_cast<SerialPrinter*>(c)->plp.get()); },
+                    [](void* c) { return frondPlp::Host::HasBytes(static_cast<SerialPrinter*>(c)->plp.get()); },
+                    DetachedWprt, this)) {
+                plp.reset();
+                return;
+            }
+            attached = true;
+            port->SetInputs(hostUartCts | hostUartDsr | hostUartDcd);
+            plp->ncp.ready = [this] {
+                plp->wprt.Open([this](bool opened) {
+                    if (!opened) { plpFailed = true; return; }
+                    plp->wprt.Init([this](bool ready) {
+                        plpReady = ready;
+                        plpFailed = !ready;
+                        if (ready) GetWprt();
+                    });
+                });
+            };
+            plp->Start();
+        }
+        plp->Service();
+        if (plp->link.Pending()) port->Kick();
+    }
+    static void DetachedWprt(void* context) {
+        auto& self = *static_cast<SerialPrinter*>(context);
+        self.plpReady = false;
+        Detached(&self);
+    }
+    void GetWprt() {
+        plp->wprt.Get([this](int32_t status, const frondPlp::Bytes& packet) {
+            using frondPlp::Wprt;
+            if (status || packet.empty() || (packet[0] != Wprt::morePacket && packet[0] != Wprt::lastPacket)) {
+                plpFailed = true;
+                return;
+            }
+            lastByte = Now();
+            if (Wprt::Cancelled(packet)) {
+                job.abort();
+                refusing = false;
+            } else {
+                if (!Receiving() && !refusing) job.begin();
+                // Keep reply boundaries for pages split over several WPRT packets.
+                const auto size = uint32_t(packet.size());
+                const uint8_t prefix[] = {uint8_t(size), uint8_t(size >> 8), uint8_t(size >> 16), uint8_t(size >> 24)};
+                if (!refusing && (!job.append(prefix, sizeof prefix) || !job.append(packet.data(), packet.size()))) {
+                    ++dropped;
+                    ++overflows;
+                    refusing = true;
+                }
+                if (packet[0] == Wprt::lastPacket) {
+                    End();
+                    refusing = false;
+                }
+            }
+            ++activity;
+            GetWprt();
+        });
+    }
     // Guest nanoseconds at the port, carried on across a load that moves the clock back.
     uint64_t Now() {
         uint64_t t = 0;
@@ -219,6 +310,10 @@ class SerialPrinter {
     }
 
     HostUartPort* port{nullptr};
+    std::function<uint32_t()> pcClock;
+    std::unique_ptr<frondPlp::Host> plp;
+    uint64_t reconnectAt{0};
+    bool plpReady{false}, plpFailed{false};
     bool attached{false};
     RawPrintJob job{limit}, held{limit};
     unsigned heldJobs{0}, dropped{0}, overflows{0};

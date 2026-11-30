@@ -23,7 +23,8 @@ enum class PalmButton(val id: String) {
     FUNCTION("function"), TRIGGER_LEFT("trigger-left"), TRIGGER_RIGHT("trigger-right"), STICK_PRESS("stick-press"),
     // The CLIE game controller's A, B, X, Y and Hold. Its arrows are UP, DOWN, LEFT and RIGHT, and its Home
     // and Menu are HOME and MENU; they reach the pad only while it's plugged in.
-    PAD_A("pad-a"), PAD_B("pad-b"), PAD_X("pad-x"), PAD_Y("pad-y"), PAD_HOLD("pad-hold");
+    PAD_A("pad-a"), PAD_B("pad-b"), PAD_X("pad-x"), PAD_Y("pad-y"), PAD_HOLD("pad-hold"),
+    PSION_ENTER("psion-enter"), PSION_RECORD("psion-record"), PSION_PLAY("psion-play"), PSION_STOP("psion-stop");
 
     val gamepadOnly: Boolean get() = this in PAD
 
@@ -51,6 +52,10 @@ enum class PalmButton(val id: String) {
         PAD_X -> "Game controller X"
         PAD_Y -> "Game controller Y"
         PAD_HOLD -> "Game controller Hold"
+        PSION_ENTER -> "Enter"
+        PSION_RECORD -> "Record"
+        PSION_PLAY -> "Play"
+        PSION_STOP -> "Stop"
     }
 
     // The Action keys go by place: bottom, right, left, top.
@@ -76,6 +81,7 @@ enum class PalmButton(val id: String) {
 
         // What the Zodiac's controller settings list.
         val ZODIAC = listOf(UP, DOWN, LEFT, RIGHT, STICK_PRESS, APP1, APP2, APP3, APP4, HOME, FUNCTION, TRIGGER_LEFT, TRIGGER_RIGHT)
+        private val PSION_5MX = listOf(UP, DOWN, LEFT, RIGHT, PSION_ENTER, POWER, PSION_RECORD, PSION_PLAY, PSION_STOP)
 
         // The CLIE game controller's buttons and the arrows and Menu it adds to the TG50's own.
         val PAD = listOf(PAD_A, PAD_B, PAD_X, PAD_Y, PAD_HOLD)
@@ -88,13 +94,17 @@ enum class PalmButton(val id: String) {
         // The buttons a controller map may hold for a device. The game controller's extra ones keep their
         // default keys and aren't listed (see listed).
         fun on(device: Device): List<PalmButton> =
-            if (device.zodiac) ZODIAC else device.buttons.mapNotNull { byId(it) }.let { own ->
-                if (device.clieGamepad) own + PAD_SHARED.filter { it !in own } + PAD else own
+            own(device).let { buttons ->
+                if (device.clieGamepad) buttons + PAD_SHARED.filter { it !in buttons } + PAD else buttons
             }
 
         // The buttons the settings list, in order: the device's own, without the ones only the game controller uses.
         fun listed(device: Device): List<PalmButton> = own(device)
-        private fun own(device: Device): List<PalmButton> = if (device.zodiac) ZODIAC else device.buttons.mapNotNull { byId(it) }
+        private fun own(device: Device): List<PalmButton> = when {
+            device.zodiac -> ZODIAC
+            device.psion5mxFamily -> PSION_5MX
+            else -> device.buttons.mapNotNull { byId(it) }
+        }
     }
 }
 
@@ -206,6 +216,15 @@ data class ControllerMap(
         // B does nothing; Palm OS has no back, and B would otherwise fall back to Android's Back.
         fun defaults(device: Device): ControllerMap {
             if (device.zodiac) return zodiacDefaults()
+            if (device.psion5mxFamily) return ControllerMap(mapOf(
+                KeyEvent.KEYCODE_DPAD_UP to PalmButton.UP,
+                KeyEvent.KEYCODE_DPAD_DOWN to PalmButton.DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT to PalmButton.LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT to PalmButton.RIGHT,
+                KeyEvent.KEYCODE_DPAD_CENTER to PalmButton.PSION_ENTER,
+                KeyEvent.KEYCODE_BUTTON_A to PalmButton.PSION_ENTER,
+                KeyEvent.KEYCODE_BUTTON_MODE to PalmButton.POWER,
+            ))
             val keys = mutableMapOf(
                 KeyEvent.KEYCODE_DPAD_UP to PalmButton.UP,
                 KeyEvent.KEYCODE_DPAD_DOWN to PalmButton.DOWN,
@@ -563,7 +582,7 @@ class RightStickAxes {
     }
 }
 
-// The machines Settings lists for their controls: every saved machine of a shown device, in Device.shown
+// The machines Settings lists for their controls, in device
 // order, then by name.
 internal fun controllerMachines(sessions: List<Session>): List<Session> = sessions
     .filter { !it.old && it.device != null && it.device in Device.shown }

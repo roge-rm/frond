@@ -26,6 +26,20 @@ inline int32_t alaw(uint8_t byte) {
     return a & 0x80 ? t : -t;
 }
 
+inline uint8_t encodeAlaw(int16_t sample) {
+    int magnitude = sample < 0 ? -int(sample) - 1 : sample;
+    unsigned segment = 0;
+    if (magnitude >= 256) {
+        segment = 1;
+        while (magnitude >= 512) {
+            magnitude >>= 1;
+            ++segment;
+        }
+    }
+    const unsigned quantized = (magnitude >> 4) & 15;
+    return uint8_t((segment << 4 | quantized) ^ (sample < 0 ? 0x55 : 0xd5));
+}
+
 // The codec's gain on the speaker as 16.16: PD0 (codec power) and PD1 (amplifier) both driven high, as Esdrv
 // sets them, else 0. ECust's volume (0x500800e4, levels 0-3) drives PE0-1 with 3 - level. ASSUMPTION "Revo
 // volume steps": each step on PE0-1 is 6 dB quieter, the buzzer doesn't go through it or the amplifier
@@ -154,9 +168,9 @@ struct RevoSpeaker {
     RevoSound sound;
     RevoSound::Push out;
 
-    void attach(Windermere& soc) {
-        soc.codecSent = [this, &soc](uint8_t byte, uint64_t ns) {
-            const int32_t level = int32_t(int64_t(revoSound::alaw(byte)) * revoSound::codecGain(soc.gpio) / 65536);
+    void attach(Windermere& soc, std::function<uint32_t()> gain = {}) {
+        soc.codecSent = [this, &soc, gain](uint8_t byte, uint64_t ns) {
+            const int32_t level = int32_t(int64_t(revoSound::alaw(byte)) * (gain ? gain() : revoSound::codecGain(soc.gpio)) / 65536);
             sound.codec(ns, level, out);
         };
         soc.buzzerChanged = [this, &soc] { buzzerNow(soc); };

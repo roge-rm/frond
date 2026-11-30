@@ -1,27 +1,30 @@
-// Check refused-state rollback and continued input on a private saved PXA machine.
+// Check refused-state rollback and continued input on a private saved machine.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 #include "CPEndian.h"
 #include "NandFile.h"
 #include "device_profile5.h"
+#include "machine_state_archive.h"
 #include "session/session_file5.h"
 #include "soc_PXA.h"
+#include "soc_Revo.h"
 
 static void require(bool value, const char *message) {
     if (!value) throw std::runtime_error(message);
 }
-static std::vector<uint8_t> save(SocPXA &soc) {
+static std::vector<uint8_t> save(SoC &soc) {
     require(soc.Save(), "cannot save checkpoint");
     auto state = soc.GetSavestate();
     return {static_cast<uint8_t *>(state.data), static_cast<uint8_t *>(state.data) + state.size};
 }
-static std::vector<uint32_t> frame(SocPXA &soc, const DeviceProfile5 &profile) {
+static std::vector<uint32_t> frame(SoC &soc, const DeviceProfile5 &profile) {
     uint32_t first{}, last{};
     auto *pixels = soc.GetPendingFrame(first, last);
     require(pixels != nullptr, "guest has no display frame");
@@ -29,6 +32,66 @@ static std::vector<uint32_t> frame(SocPXA &soc, const DeviceProfile5 &profile) {
     return {pixels + 40 * profile.frontend.width,
             pixels + profile.frontend.width * profile.frontend.height};
 }
+
+static void checkRevo(SessionFile5& session, const DeviceProfile5& profile) {
+    std::string error;
+    std::unique_ptr<SocRevo> soc(SocRevo::Create(static_cast<const uint8_t*>(session.GetNor()),
+                                               session.GetNorSize(), profile.deviceType, 0, false, error));
+    if (!soc) throw std::runtime_error(error);
+    soc->SetHostTimeLimit(false);
+    require(session.GetSavestateSize() &&
+                soc->Load(session.GetSavestateSize(), const_cast<void*>(session.GetSavestate())),
+            "Revo session load failed");
+    constexpr uint64_t hz = 100000000;
+    soc->Run(hz / 10, hz);
+    const auto originalFrame = frame(*soc, profile);
+    auto before = save(*soc);
+    auto truncated = before;
+    truncated.pop_back();
+    require(!soc->Load(truncated.size(), truncated.data()), "truncated Revo state was accepted");
+    require(save(*soc) == before, "truncated load changed the Revo");
+
+    StateContainerReader source;
+    require(source.open(before.data(), before.size()) == StateContainerError::ok, "invalid saved Revo state");
+    std::vector<uint8_t> bad;
+    StateContainerWriter target(bad, source.coreRevision, source.layoutFingerprint, source.flags);
+    constexpr uint32_t sections[] = {
+        stateFourcc("WINI"), stateFourcc("CPU "), stateFourcc("ICAC"), stateFourcc("TLB "),
+        stateFourcc("C710"), stateFourcc("DRAM"), stateFourcc("BLKS"), stateFourcc("EEPR"),
+        stateFourcc("BQ18"), stateFourcc("CODC"), stateFourcc("MACH"),
+    };
+    for (const auto id : sections) {
+        const auto* section = source.find(id);
+        require(section != nullptr, "missing Revo section");
+        const auto size = size_t(section->size) - (id == stateFourcc("MACH") ? 1 : 0);
+        target.begin(id, section->version).DoBuffer(before.data() + section->offset, size);
+        target.end();
+    }
+    target.finish();
+    require(!soc->Load(bad.size(), bad.data()), "malformed Revo machine counts were accepted");
+    require(save(*soc) == before, "late refused load changed the Revo");
+    soc->PenDown(339, 184);
+    soc->Run(hz / 5, hz);
+    soc->PenUp();
+    soc->Run(hz, hz);
+    require(frame(*soc, profile) != originalFrame, "new input did not change the resumed Revo");
+
+    // An IME can queue both strokes before the guest runs.
+    const auto key = KeyId(keyIdKeyboard + 3 * 7 + 1);  // L
+    for (int n = 0; n < 2; ++n) {
+        soc->KeyDown(key);
+        soc->KeyUp(key);
+    }
+    soc->Run(hz / 100, hz);
+    require(soc->Machine().keyDown(3, 1), "the first Revo key press did not reach the matrix");
+    soc->Run(hz / 10, hz);
+    require(!soc->Machine().keyDown(3, 1), "the Revo key was not released between presses");
+    soc->Run(hz / 10, hz);
+    require(soc->Machine().keyDown(3, 1), "the second Revo key press did not reach the matrix");
+    soc->Run(hz / 10, hz);
+    require(!soc->Machine().keyDown(3, 1), "the second Revo key press stayed down");
+}
+
 int main(int argc, char **argv) {
     try {
         require(argc == 2, "usage: test-device-session session");
@@ -40,6 +103,11 @@ int main(int argc, char **argv) {
         SessionFile5 session;
         require(session.Deserialize(data.size(), data.data()), "invalid session");
         const auto *profile = deviceProfileNamed5(session.GetDeviceName().c_str());
+        if (profile && deviceTypeIsPsionRevo5(profile->deviceType)) {
+            checkRevo(session, *profile);
+            printf("PASS: %s truncated/late-corrupt state rollback and continued guest input\n", profile->name);
+            return 0;
+        }
         require(profile && deviceProfileRunnerEligible5(profile->deviceType), "unknown session device");
         if (profile->board == DeviceBoard5::paravirtual) return 77;
         require(!session.GetSdSize(), "embedded card is not supported by this check");

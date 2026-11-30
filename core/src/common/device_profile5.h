@@ -13,7 +13,7 @@
 enum class DisplayMode {
     mode_160x160 = 1, mode_160x220 = 2, mode_240x240 = 3, mode_240x320 = 4,
     mode_320x320 = 5, mode_320x480 = 6, mode_480x480 = 7, mode_480x720 = 8, mode_560x160 = 9,
-    mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12
+    mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13
 };
 
 enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand };
@@ -34,7 +34,7 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        revo, pilotPersonal, pilot1000, pilot5000, palmZ22 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
-// modem: a Hayes modem for the serial port, snap-on on the Palms and on the dock cable on the Revo (the core's
+// modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
 // own, through PPP to slirp).
 // irPhone: a mobile phone with a data modem on the infrared port (the core's IrDA peer, same PPP).
 struct DeviceCapabilities5 {
@@ -551,6 +551,30 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "revo", 480, 160, 50, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "revo"},
      0, 0, 36864000},
+    {deviceTypePsion5mx, "psion-5mx", "Psion Series 5mx", DeviceGroup5::psion, 199906,
+     DeviceCohort5::epoc, DeviceSupport5::experimentalDesktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::windermereRevo, DeviceArt::revo,
+     {false, true, true, false, false, true, false, true, true, false, true, true, false, false, false, 3},
+     16u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_640x240, 1u << 13, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "5mx", 640, 240, 0, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "5mx"},
+     0, 0, 36864000},
+    {deviceTypePsionMc218, "psion-mc218", "Ericsson MC218", DeviceGroup5::psion, 199906,
+     DeviceCohort5::epoc, DeviceSupport5::experimentalDesktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::windermereRevo, DeviceArt::revo,
+     {false, true, true, false, false, true, false, true, true, false, true, true, false, false, false, 3},
+     12u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_640x240, 1u << 13, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "5mx", 640, 240, 0, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "5mx"},
+     0, 0, 36864000},
+    {deviceTypePsion5mxPro, "psion-5mx-pro", "Psion Series 5mx Pro", DeviceGroup5::psion, 199911,
+     DeviceCohort5::epoc, DeviceSupport5::experimentalDesktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::windermereRevo, DeviceArt::revo,
+     {false, true, true, false, false, true, false, true, true, false, true, true, false, false, false, 3},
+     128u << 10, 0, 32u << 20, 32u << 20, DisplayMode::mode_640x240, 1u << 13, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "5mx", 640, 240, 0, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "5mx"},
+     0, 0, 36864000},
     {deviceTypeInvalid, "hp-ipaq-h4350", "HP iPAQ h4350", DeviceGroup5::none, 0, DeviceCohort5::reserved, DeviceSupport5::reserved,
      DeviceDetect5::none, 0, 0, DeviceBoard5::none, DeviceArt::hpIpaqH4350, {},
      0, 0, 0, 0, DisplayMode::mode_240x320, 0, false},
@@ -568,6 +592,12 @@ inline constexpr DeviceFirmwareFile5 rx1950Cebl5{
     "CEBL.nbf", 264794, "33807007a49ab40e8190f2fdb20080d1d7efe6d3a56a6b551422373271a94b3f", 0x7cd1403a};
 inline constexpr DeviceFirmwareFile5 rx1950Ceos5{
     "CEOS.nbf", 67095130, "764807c7aacd780876462b62a9ca2555226d2f11acccc69e0785fc159be20f6e", 0x6b53ffbe};
+inline constexpr DeviceFirmwareFile5 psion5mxProBootFlash5{
+    "s5mx_blge_v109.bin", 128u << 10, "5e7d7467eef1301589755747ea4d4dc64476df864c1003949d28f06514b17aa9", 0x95b6d2b0};
+inline constexpr DeviceFirmwareFile5 psion5mxProGermanOs5{
+    "sys$rom.bin", 0x9fd000, "7aa02a695f00827d4f9ba78e13f99e0f3e4eb770a3a66e3f4ffdf3bc46545d62", 0xa4e8ace2};
+inline constexpr DeviceFirmwareFile5 psion5mxProEnglishOs5{
+    "sys$rom.bin", 0xa4cb7c, "10660c75be69a7e74270574efa54b6295a73243479573b5e82314ac89177829d", 0xf22d9868};
 
 // Firmware variants keep their board's device and session identity.
 struct DeviceFirmwareVariant5 {
@@ -633,6 +663,10 @@ inline bool deviceTypeIsZodiac5(int32_t deviceType) {
 // The Revo, Revo Plus and 618c: the Windermere board behind SocRevo.
 inline bool deviceTypeIsPsionRevo5(int32_t deviceType) {
     return deviceType == deviceTypePsionRevo || deviceType == deviceTypePsionRevoPlus || deviceType == deviceTypePsionRevo618c;
+}
+
+inline bool deviceTypeIsWindermere5(int32_t deviceType) {
+    return deviceTypeIsPsionRevo5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType);
 }
 
 // Identify the Z22 by the IPL and SPL on the statically mapped boot pages. The user store
@@ -953,29 +987,42 @@ inline Device68kRomInfo5 deviceProfileInspect68kRom5(uint64_t size, Reader read)
     return info;
 }
 
-// A Psion Revo family ROM image (EPOC Release 5 on the Windermere): the reset and undefined branches at 0, the ROM
-// base 0x50000000 at 0x8c and the image size at 0x90. The 8 MiB images run on the Revo and Revo Plus, the
-// 16 MiB ones on the 618c. Only the first 0x94 bytes are read; size is the whole image's.
-enum class DeviceEpocRom5 { none, revo, revo618c };
+// Header bytes for EPOC ROMs and the Series 5mx Pro v1.09 boot flash.
+inline constexpr size_t psion5mxProBootHeaderBytes5 = 0x27c;
+enum class DeviceEpocRom5 { none, revo, revo618c, series5mx, mc218, series5mxPro };
 inline DeviceEpocRom5 deviceProfileEpocRom5(const uint8_t* data, size_t size) {
-    if (!data || (size != (8u << 20) && size != (16u << 20))) return DeviceEpocRom5::none;
+    constexpr size_t revoSize = 8u << 20, mc218Size = 12u << 20, fullSize = 16u << 20;
+    if (!data) return DeviceEpocRom5::none;
     auto word = [&](size_t at) {
         return uint32_t(data[at]) | uint32_t(data[at + 1]) << 8 | uint32_t(data[at + 2]) << 16 | uint32_t(data[at + 3]) << 24;
     };
-    if (word(0) != 0xea00003e || word(4) != 0xea0003cc || word(0x8c) != 0x50000000 || word(0x90) != size)
+    if (size == psion5mxProBootFlash5.bytes)
+        return word(0) == 0xea000006 && word(4) == 0xea000006 && word(0x18) == 0xea00199b && word(0x278) == 0xeb0033ed
+            ? DeviceEpocRom5::series5mxPro : DeviceEpocRom5::none;
+    if (size != revoSize && size != mc218Size && size != fullSize) return DeviceEpocRom5::none;
+    // The MC218 has 12 MiB of physical ROM in a 16 MiB logical ROM image.
+    if (word(0) != 0xea00003e || word(4) != 0xea0003cc || word(0x8c) != 0x50000000 ||
+        word(0x90) != (size == mc218Size ? fullSize : size))
         return DeviceEpocRom5::none;
-    return size == (8u << 20) ? DeviceEpocRom5::revo : DeviceEpocRom5::revo618c;
+    if (size == revoSize) return DeviceEpocRom5::revo;
+    if (size == mc218Size)
+        return word(0x80) == 0x01030501 && word(0x84) == 0xba96d000 ? DeviceEpocRom5::mc218 : DeviceEpocRom5::none;
+    if (word(0x80) == 0x01040501 && word(0x84) == 0xbde61000) return DeviceEpocRom5::series5mx;
+    if (word(0x80) == 0x000e0801) return DeviceEpocRom5::revo618c;
+    return DeviceEpocRom5::none;
 }
 
-// The device an EPOC ROM image belongs to when none is chosen: the Revo for 8 MiB, the 618c for 16 MiB.
-// deviceProfileTakesEpocRom5 says which devices may run it.
+// The default device for a recognised EPOC ROM.
 inline DeviceType5 deviceProfileEpocDevice5(DeviceEpocRom5 rom) {
     return rom == DeviceEpocRom5::revo ? deviceTypePsionRevo
-           : rom == DeviceEpocRom5::revo618c ? deviceTypePsionRevo618c : deviceTypeInvalid;
+           : rom == DeviceEpocRom5::revo618c ? deviceTypePsionRevo618c
+           : rom == DeviceEpocRom5::series5mx ? deviceTypePsion5mx
+           : rom == DeviceEpocRom5::mc218 ? deviceTypePsionMc218
+           : rom == DeviceEpocRom5::series5mxPro ? deviceTypePsion5mxPro : deviceTypeInvalid;
 }
 inline bool deviceProfileTakesEpocRom5(int32_t deviceType, DeviceEpocRom5 rom) {
     if (rom == DeviceEpocRom5::revo) return deviceType == deviceTypePsionRevo || deviceType == deviceTypePsionRevoPlus;
-    return rom == DeviceEpocRom5::revo618c && deviceType == deviceTypePsionRevo618c;
+    return rom != DeviceEpocRom5::none && deviceType == deviceProfileEpocDevice5(rom);
 }
 
 // Whether a chosen 68k device can take a ROM whose header named info.profile. The IIIx, IIIxe, V, Vx, IIIe,
@@ -1176,7 +1223,7 @@ inline bool deviceProfileSupportsRam5(int32_t deviceType, uint32_t bytes) {
 
 inline bool deviceProfileSupportsDisplay5(int32_t deviceType, int32_t mode) {
     const auto* profile = deviceProfile5(deviceType);
-    return profile && mode >= 1 && mode <= 12 && (profile->displayModes & (1u << mode));
+    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_640x240) && (profile->displayModes & (1u << mode));
 }
 
 enum class DeviceFirmwareError5 { none, unknownDevice, norSize, explicitNand, nandSize, norLayout };

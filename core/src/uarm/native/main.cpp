@@ -27,6 +27,8 @@
 #include "WindowId.h"
 #include "CardSwap.h"
 #include "CardTool.h"
+#include "CPCrc.h"
+#include "PsionProBootCard.h"
 #include "storage/ZaurusCf.h"
 #include "FileUtil.h"
 #include "FrondPerformance.h"
@@ -163,6 +165,7 @@ struct Options {
     optional<string> microdrive;
     bool microdriveWritable;
     optional<string> compactFlash;
+    optional<string> psionOs;
     bool compactFlashProtected;
     bool spitzMmc;
     bool spitzFactoryReset;
@@ -178,6 +181,10 @@ struct Options {
 namespace {
 // The art for a Revo: the Revo Plus shows the Mako's legends while EPOC runs with the US locale.
 RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
+    if (device == deviceTypePsion5mx) return RevoVariant::series5mx;
+    if (device == deviceTypePsionMc218) return RevoVariant::mc218;
+    if (device == deviceTypePsion5mxPro)
+        return soc.EnglishProKeyboard() ? RevoVariant::series5mxProEnglish : RevoVariant::series5mxPro;
     if (device == deviceTypePsionRevo618c) return RevoVariant::psion618c;
     if (device != deviceTypePsionRevoPlus) return RevoVariant::revo;
     return soc.Locale() == 2 ? RevoVariant::mako : RevoVariant::revoPlus;
@@ -352,6 +359,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "separate NAND image cannot be used with session file" << endl;
             return false;
         }
+        if (options.psionOs) {
+            cerr << "--psion-os creates a boot card for a new Series 5mx Pro machine" << endl;
+            return false;
+        }
         const auto records = frondNative::parseSessionMetadata(contents.metadata);
         sessionAnyFirmware = records.anyFirmware;
         sessionSavedAt = records.savedAt;
@@ -439,7 +450,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         for (const auto& media : contents.media) {
             if (media.kind != frondMachine::kindCf) continue;
-            if (!deviceTypeIsZaurus5(profile->deviceType) || options.compactFlash ||
+            if (!deviceTypeHasCompactFlash5(profile->deviceType) || options.compactFlash ||
                 !frondNative::attachFolderMedia(contents, folder, frondMachine::kindCf)) {
                 cerr << "session CF card is unsupported, missing or unreadable" << endl;
                 return false;
@@ -618,20 +629,22 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             return true;
         } else if (const auto epoc = deviceProfileEpocRom5(norOrSessionData.get(), norOrSessionLen);
-                   deviceTypeIsPsionRevo5(requestedDevice) ||
+                   deviceTypeIsWindermere5(requestedDevice) ||
                    (requestedDevice == deviceTypeInvalid && epoc != DeviceEpocRom5::none)) {
-            // A Psion Revo family ROM image, told by its EPOC header: 8 MiB for the Revo and Revo Plus, 16 MiB
-            // for the 618c. None of them has NAND.
             if (requestedDevice == deviceTypeInvalid) requestedDevice = deviceProfileEpocDevice5(epoc);
             if (!deviceProfileTakesEpocRom5(requestedDevice, epoc)) {
-                cerr << (epoc == DeviceEpocRom5::revo618c ? "This is a Psion Revo 618c ROM image (16 MiB); choose the Psion Revo 618c"
-                         : epoc == DeviceEpocRom5::revo   ? "This is a Psion Revo ROM image (8 MiB); choose the Psion Revo or Revo Plus"
-                                                          : "Expected a Psion Revo ROM image (EPOC Release 5)")
-                     << endl;
+                if (epoc == DeviceEpocRom5::none && requestedDevice == deviceTypePsion5mxPro)
+                    cerr << "Expected the Series 5mx Pro v1.09 bootloader image" << endl;
+                else if (epoc == DeviceEpocRom5::none) cerr << "Expected a supported EPOC ROM image" << endl;
+                else if (epoc == DeviceEpocRom5::revo)
+                    cerr << "This is a Psion Revo ROM image. Choose Psion Revo or Revo Plus." << endl;
+                else cerr << "This ROM requires " << deviceProfile5(deviceProfileEpocDevice5(epoc))->displayName << endl;
                 return false;
             }
             if (options.nand) {
-                cerr << "The Psion Revo has no NAND" << endl;
+                if (requestedDevice == deviceTypePsion5mxPro)
+                    cerr << "The Series 5mx Pro takes its OS image on CompactFlash. Use --psion-os or --cf." << endl;
+                else cerr << "Psion EPOC machines use a single ROM image" << endl;
                 return false;
             }
             ramSize = 0;
@@ -734,9 +747,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // modem: the core's Hayes modem on the serial port, on devices with capabilities.modem.
         const bool serialModem = options.serial && *options.serial == "modem";
         // printer: Frond Printer on the serial port, on boards whose port gives guest time (HostUartPort::ModemSide).
-        const bool serialPrinter = options.serial && *options.serial == "printer";
+        const bool wprtPrinter = options.serial && *options.serial == "plp-printer";
+        const bool serialPrinter = options.serial && (*options.serial == "printer" || wprtPrinter);
         if (options.serial && !serialModem && !serialPrinter && !HostSerial::Parse(*options.serial, serialConfig)) {
-            cerr << "--serial must be off, pty, tcp:PORT (PORT 0..65535), unix:PATH, sync, modem or printer" << endl;
+            cerr << "--serial must be off, pty, tcp:PORT (PORT 0..65535), unix:PATH, sync, modem, printer or plp-printer" << endl;
             return false;
         }
         HostSerial::Config infraredConfig;
@@ -844,18 +858,34 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool spitz = deviceTypeIsZaurus5(deviceType);
         const bool hasMicrodrive = deviceTypeHasZaurusMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
-        const bool revo = deviceTypeIsPsionRevo5(deviceType);
+        const bool revo = deviceTypeIsWindermere5(deviceType);
+        const bool psionPro = deviceType == deviceTypePsion5mxPro;
+        const bool startWithCf = options.compactFlash || options.psionOs;
+        if (psionPro && crc::CRC32(static_cast<const uint8_t*>(nor.data), nor.size) != psion5mxProBootFlash5.crc32) {
+            cerr << "Expected the Series 5mx Pro v1.09 bootloader image" << endl;
+            return false;
+        }
+        if (options.psionOs && (!psionPro || options.compactFlash)) {
+            cerr << "--psion-os requires Series 5mx Pro bootloader firmware and takes the place of --cf" << endl;
+            return false;
+        }
+        const bool psionLink = revo && deviceProfile5(deviceType)->capabilities.serial;
+        if (wprtPrinter && !psionLink) {
+            cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
+            return false;
+        }
         const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
-        if ((!spitz && (options.spitzProm || options.microdrive || options.compactFlash)) ||
-            (options.compactFlashProtected && !options.compactFlash) ||
-            (options.compactFlash && cfSwapped) ||
+        if ((!spitz && (options.spitzProm || options.microdrive)) ||
+            (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
+            (options.compactFlashProtected && !startWithCf) ||
+            (startWithCf && cfSwapped) ||
             (options.spitzMmc && (!spitz || !options.sd || sessionDevice != deviceTypeInvalid)) ||
             (options.spitzFactoryReset && (!spitz || deviceType == deviceTypeSpitz || sessionDevice != deviceTypeInvalid)) ||
             (options.microdrive && !hasMicrodrive) ||
             (options.microdriveWritable && !options.microdrive) ||
             (options.spitzProm && sessionDevice != deviceTypeInvalid)) {
-            cerr << "Zaurus boot and storage options require the matching device and input files" << endl;
+            cerr << "Boot and storage options require the matching device and input files" << endl;
             return false;
         }
         if (!spitz && romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) &&
@@ -894,7 +924,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
         } else if (revo) {
-            cerr << "device: " << deviceName5(deviceType) << " (Psion Revo ROM, " << nor.size << " bytes)" << endl;
+            cerr << "device: " << deviceName5(deviceType) << (psionPro ? " (boot flash, " : " (EPOC ROM, ")
+                 << nor.size << " bytes)" << endl;
         } else if (z22) {
             cerr << "device: palm-z22 (raw NAND, " << nand.size << " bytes)" << endl;
         } else if (!rx1950 && !spitz) {
@@ -1019,8 +1050,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
 
-        if (options.compactFlash) {
-            const auto loaded = frondNative::loadSdImage(sessionFolder, deviceType, *options.compactFlash, {}, 1, true);
+        if (startWithCf) {
+            const auto loaded = options.psionOs ? frondNative::createPsionProBootCard(sessionFolder, *options.psionOs)
+                : frondNative::loadSdImage(sessionFolder, deviceType, *options.compactFlash, {}, 1, true);
             if (!loaded.ok) {
                 cerr << "CF: " << loaded.message << endl;
                 return false;
@@ -1029,7 +1061,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !spitz && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !spitz && !revo && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -1038,10 +1070,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         InputReplay replay;
         string replayError;
-        // The Revo's pen also reaches the panel around its LCD.
+        // The Psion pen also reaches the printed controls around the LCD.
+        int penLeft, penTop, penRight, penBottom;
+        SocRevo::PanelBounds(deviceType, penLeft, penTop, penRight, penBottom);
         if (options.inputReplay &&
-            !(revo ? replay.Load(*options.inputReplay, SocRevo::penRight + 1, SocRevo::penBottom + 1, replayError,
-                                 SocRevo::penLeft, SocRevo::penTop, true)
+            !(revo ? replay.Load(*options.inputReplay, penRight + 1, penBottom + 1, replayError, penLeft, penTop, true)
                    : replay.Load(*options.inputReplay, displayConfiguration.width,
                                  displayConfiguration.height + displayConfiguration.graffitiHeight, replayError))) {
             cerr << replayError << endl;
@@ -1134,7 +1167,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Palm Z22: the Fast engine is not available here, running Exact" << endl;
         } else if (board == DeviceBoard5::windermereRevo) {
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
-                cerr << "--gdb and the low-latency audio options are not available on the Psion Revo" << endl;
+                cerr << "--gdb and the low-latency audio options are unavailable on " << deviceProfile5(deviceType)->displayName << endl;
                 return false;
             }
             // Its machine sets the engine itself.
@@ -1155,11 +1188,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             soc = SocRevo::Create(static_cast<const uint8_t*>(nor.data), nor.size, deviceType,
                                   now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why);
             if (!soc) {
-                cerr << "Psion Revo: " << why << endl;
+                cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
                 return false;
             }
             if (fastEngine && !static_cast<SocRevo*>(soc)->FastEngine())
-                cerr << "Psion Revo: the Fast engine is not available here, running Exact" << endl;
+                cerr << deviceProfile5(deviceType)->displayName << ": the Fast engine is not available here, running Exact" << endl;
             // On emulated time each Run ends on guest time only, so replayed input lands at the same guest times.
             static_cast<SocRevo*>(soc)->SetHostTimeLimit(!options.emulatedTime);
         } else {
@@ -1220,8 +1253,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         // The Revo's DRAM, C: with it, is only in the saved state: without one the next save would replace
         // C: with a fresh ROM boot's.
-        if (deviceTypeIsPsionRevo5(sessionDevice) && !savestate.size) {
-            cerr << "Psion Revo session has no saved machine state" << endl;
+        if (deviceTypeIsWindermere5(sessionDevice) && !savestate.size) {
+            cerr << deviceProfile5(sessionDevice)->displayName << " session has no saved machine state" << endl;
             return false;
         }
 
@@ -1296,9 +1329,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "session second SD card could not be put in" << endl;
             return false;
         }
-        if (spitz) {
-            socPxa->SetCompactFlashSwapOnLoad(cfSwapped);
-            if (cfIn && !socPxa->InsertCompactFlash(frondNative::slotCards().cfProtected)) {
+        if (soc->HasCompactFlashSlot()) {
+            soc->SetCompactFlashSwapOnLoad(cfSwapped);
+            if (cfIn && !soc->InsertCompactFlash(frondNative::slotCards().cfProtected)) {
                 cerr << "session CF card could not be inserted" << endl;
                 return false;
             }
@@ -1323,8 +1356,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Could not recover the matching Zaurus Microdrive generation" << endl;
                 return false;
             }
-            socPxa->SetCompactFlashSwapOnLoad(false);
-            if (options.compactFlash && !socPxa->InsertCompactFlash(options.compactFlashProtected)) {
+        }
+        if (soc->HasCompactFlashSlot()) {
+            soc->SetCompactFlashSwapOnLoad(false);
+            if (startWithCf && !soc->InsertCompactFlash(options.compactFlashProtected)) {
                 cerr << "CF card could not be inserted" << endl;
                 return false;
             }
@@ -1480,8 +1515,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         struct sigaction terminate{};
         const bool savedTerminate = sigaction(SIGTERM, nullptr, &terminate) == 0;
 #endif
+        auto initialWindowView = controlView;
+        // A fitted 5mx window starts at the same size with either display style.
+        if (fitted && controlView.revo && revoFiveMx(*controlView.revo)) initialWindowView.bare = false;
         SDL_Window* window = initSdl(windowTitle.c_str(), displayConfiguration, scale, frameRotation(rotation),
-                                     deviceControls(deviceType, controlView), controlView, fitted,
+                                     deviceControls(deviceType, initialWindowView), initialWindowView, fitted,
                                      options.windowHidden);
 #if defined(__linux__) && !defined(__ANDROID__)
         // Keep SDL's SIGINT cleanup and restore the process's SIGTERM disposition.
@@ -1637,7 +1675,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         microphone.detach = [&] { if (hasMicrophone) soc->SetMicrophoneSource(nullptr); };
         const auto microphoneSource = microphone.Source();
         microphone.prepare = [&] {
-            if (!hasMicrophone) return false;
+            if (!hasMicrophone || soc->PowerSleeping()) return false;
             soc->SetMicrophoneSource(&microphoneSource);
             return !soc->PowerSleeping();
         };
@@ -1660,7 +1698,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         SerialModem modem;
         commandContext.modem = &modem;
         SerialPrinter printer;
+        auto* psion = psionLink ? static_cast<SocRevo*>(soc) : nullptr;
+        std::function<uint32_t()> pcClock;
+        if (psion) pcClock = [psion] { return frondNative::psionUnixTime(psion->Machine()); };
+        SerialPrinter pcPrinter(std::move(pcClock));
         commandContext.serialPrinter = &printer;
+        if (psion) commandContext.wprtPrinter = &pcPrinter;
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (soc->GetDeviceType() == DeviceType5::deviceTypeTX || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeTG50) {
@@ -1691,11 +1734,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cout << "serial: " << modem.Describe() << endl;
         }
         if (serialPrinter) {
-            if (!printer.Start(commandContext.serialPort, commandContext.serialError)) {
+            auto& selected = wprtPrinter ? pcPrinter : printer;
+            if (!selected.Start(commandContext.serialPort, commandContext.serialError)) {
                 cerr << "--serial printer: " << commandContext.serialError << endl;
                 return false;
             }
-            cout << "serial: " << printer.Describe() << endl;
+            cout << "serial: " << (wprtPrinter ? "plp-printer " : "") << selected.Describe() << endl;
         }
         // --gamepad (the machine setting) wins over the session's at start unless host serial,
         // infrared or USB is set (handled above). It plugs in without the plug-in pulse and
@@ -2010,10 +2054,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 uint32_t firstDirtyLine = 0, lastDirtyLine = 0;
                 const uint32_t* frame = soc->GetPendingFrame(firstDirtyLine, lastDirtyLine);
                 optional<ZaurusViewState> zaurus;
-                // A reset that takes a new locale changes the Revo Plus's legends.
+                // The Revo Plus can change locale on reset, and the Pro uses the OS's legends.
                 optional<RevoVariant> revoArt;
-                if (revo && revoVariant(deviceType, *static_cast<SocRevo*>(soc)) != revoShown)
-                    revoArt = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
+                if (revo) {
+                    const auto variant = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
+                    if (variant != revoShown) revoArt = variant;
+                }
                 if (spitz) {
                     if (frame) lastSpitzFrame = frame;
                     const bool wasHolding = swivel.HoldFrame();
@@ -2076,7 +2122,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     }
                     if (revoSoc) {
                         const WindermereMachine& m = revoSoc->Machine();
-                        cout << "Psion Revo: " << m.nanoseconds() / 1000000 << " ms guest time in " << (now - startedAt) / 1000
+                        cout << deviceProfile5(deviceType)->displayName << ": " << m.nanoseconds() / 1000000 << " ms guest time in " << (now - startedAt) / 1000
                              << " ms, " << m.cycles() << " clocks (" << m.idleCycles() << " idle), CPU at " << m.runHz()
                              << " Hz, " << m.pollSkips() << " poll skips" << endl;
                     }
@@ -2097,8 +2143,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     throw runtime_error("HP iPAQ rx1950: the machine stopped: " + rx1950Soc->StopText());
                 if (z22Soc && z22Soc->Halted())
                     throw runtime_error("Palm Z22: the machine stopped: " + z22Soc->StopText());
-                if (auto* revoSoc = dynamic_cast<SocRevo*>(soc); revoSoc && revoSoc->Halted())
-                    throw runtime_error("Psion Revo: the machine stopped: " + revoSoc->StopText());
+                // A Pro can stop after handing off to an invalid card image. Keep its card and reset controls.
+                if (auto* revoSoc = dynamic_cast<SocRevo*>(soc); revoSoc && revoSoc->Halted() && !psionPro)
+                    throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + revoSoc->StopText());
 
                 link.TakeInputs(inputs);
                 for (const auto& input : inputs) {
@@ -2196,6 +2243,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 serial.Service();
                 modem.Service();
                 printer.Service();
+                pcPrinter.Service();
                 usb.Service();
                 infrared.Service();
                 if (spitz) swivel.Observe(soc->SpitzSwivelled(), soc->GetTime());
@@ -2247,6 +2295,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 serial.Service();
                 modem.Service();
                 printer.Service();
+                pcPrinter.Service();
                 usb.Service();
                 infrared.Service();
                 for (const auto& message : usb.TakeMessages()) cout << message << endl;
@@ -2361,6 +2410,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (desktop) desktop->usbChanged(commandContext);
                 if (desktop) desktop->infraredChanged(commandContext);
                 if (desktop) desktop->bluetoothChanged(commandContext);
+                if (desktop && psionPro) desktop->psionKeyboardChanged(*static_cast<SocRevo*>(soc));
                 if (desktop && desktop->poll(commandContext)) break;
                 if (!options.runFor && !desktop && cli::Execute(&commandContext)) break;
 
@@ -2512,6 +2562,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         infrared.Stop();
         modem.Stop();
         printer.Stop();
+        pcPrinter.Stop();
         serial.Stop();
         if (const auto* host = usb.Host()) {
             const auto& c = host->GetCounters();
@@ -2636,7 +2687,9 @@ int main(int argc, char** argv) {
     program.add_argument("--microdrive").help("Zaurus internal Microdrive disk image").metavar("<disk image>");
     program.add_argument("--microdrive-writable").help("Let the Zaurus write to the Microdrive image").default_value(false).implicit_value(true);
 
-    program.add_argument("--cf").help("Raw image for the external Zaurus CF slot").metavar("<disk image>");
+    program.add_argument("--cf").help("Raw image for the CompactFlash slot").metavar("<disk image>");
+    program.add_argument("--psion-os").help("Series 5mx Pro OS file to copy onto a new CompactFlash boot card")
+        .metavar("<OS image>");
     program.add_argument("--cf-protected").help("Write-protect the CF card").default_value(false).implicit_value(true);
     program.add_argument("--mmc").help("Use a legacy MMC for the Zaurus --sd image on cold boot")
         .default_value(false).implicit_value(true);
@@ -2885,10 +2938,11 @@ int main(int argc, char** argv) {
         .default_value(false).implicit_value(true);
 
     program.add_argument("--serial")
-        .help("connect the TX serial port to a host PTY (pty), a TCP listener on 127.0.0.1 "
+        .help("connect the serial port to a host PTY (pty), a TCP listener on 127.0.0.1 "
               "(tcp:PORT), a Unix socket (unix:PATH, in a 0700 folder you own), one client at a time, or the "
-              "built-in sync manager (sync), or the core's Hayes modem (modem) on devices with one, or Frond Printer (printer) on the Psion Revo's dock port; default off")
-        .metavar("<off|pty|tcp:PORT|unix:PATH|sync|modem|printer>");
+              "built-in sync manager (sync), the Hayes modem (modem), or a printer on a Psion "
+              "(printer for raw serial, plp-printer for Printer via PC). Default off")
+        .metavar("<off|pty|tcp:PORT|unix:PATH|sync|modem|printer|plp-printer>");
 
     program.add_argument("--bluetooth")
         .help("connect the virtual Bluetooth radio to a local H4 controller Unix socket; default off")
@@ -3047,6 +3101,7 @@ int main(int argc, char** argv) {
                        .microdrive = program.present("--microdrive"),
                        .microdriveWritable = program.get<bool>("--microdrive-writable"),
                        .compactFlash = program.present("--cf"),
+                       .psionOs = program.present("--psion-os"),
                        .compactFlashProtected = program.get<bool>("--cf-protected"),
                        .spitzMmc = program.get<bool>("--mmc"),
                        .spitzFactoryReset = program.get<bool>("--zaurus-factory-reset"),

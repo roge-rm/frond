@@ -232,7 +232,8 @@ class Control:
                 if fields[:3] in (['0', 'event', 'serial'], ['0', 'event', 'usb'],
                                   ['0', 'event', 'infrared'], ['0', 'event', 'bluetooth'], ['0', 'event', 'microphone'],
                                   ['0', 'event', 'sd-progress'], ['0', 'event', 'attention'],
-                                  ['0', 'event', 'rumble'], ['0', 'event', 'dana-view'], ['0', 'event', 'sync']):
+                                  ['0', 'event', 'rumble'], ['0', 'event', 'dana-view'], ['0', 'event', 'sync'],
+                                  ['0', 'event', 'psion-keyboard']):
                     continue  # asynchronous status, card progress, LED and rumble, never a command reply
                 if fields[:3] == ['0', 'event', 'card'] and len(fields) == 4:
                     self.events.append(('card', bytes.fromhex(fields[3]).decode()))

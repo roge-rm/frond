@@ -13,7 +13,7 @@ import java.io.InputStream
 
 // Files… on a Psion: its C: drive over Frond's PLP link, through the core's psion-files, psion-get,
 // psion-put, psion-mkdir, psion-delete and psion-rename commands, like the desktop's. Each command takes the
-// dock port for its length. Files pass through private copies in the app cache, as the core only takes paths.
+// serial port for its length. Files pass through private copies in the app cache, as the core only takes paths.
 // One job at a time, off the main thread; the folder is read again after each one while the view is open.
 // Back up and Restore copy C: to and from a host folder through psion-backup and psion-restore.
 // Back up, Restore and copies run as link jobs, as psion-sync does: the busy dialog with Cancel, which sends

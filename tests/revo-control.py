@@ -125,7 +125,7 @@ def check_psion_jobs(c, root):
     assert text.endswith('The Psion is as it was before.'), text
     # Not while something else holds the dock port.
     c.ok('serial-mode', 'printer', code='serial')
-    assert 'dock port is in use' in c.fails('psion-files', '/', code='busy')
+    assert 'serial port is in use' in c.fails('psion-files', '/', code='busy')
     c.ok('serial-mode', 'off', code='serial')
 
 

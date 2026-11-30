@@ -211,7 +211,9 @@ class Host {
     Wprt wprt;
 
     void Start() { link.Start(clock()); }
-    void Service() { link.Service(clock()); }
+    void Service();
+    // A link job can leave the guest running until its next request.
+    void AfterGuestTime(uint64_t nanoseconds, std::function<void()> done);
 
     // HostUartPort's read, write and active callbacks with this as the context.
     static uint_fast16_t ReadByte(void* host);
@@ -220,6 +222,8 @@ class Host {
 
    private:
     std::function<uint64_t()> clock;
+    uint64_t deferredAt{0};
+    std::function<void()> deferred;
 };
 
 // Little-endian helpers for building requests.

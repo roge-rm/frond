@@ -256,6 +256,18 @@ fun CardPickerDialogs(model: RunningModel) {
 
 enum class LinkKind { BEAM, BLUETOOTH, SERIAL, USB }
 
+@Composable
+private fun rememberPrintPermissionRequest(): () -> Unit {
+    val context = LocalContext.current
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    return {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
+
 // The chooser for one of the links: a connection, or for USB off, wait for a peer or connect to an address.
 @Composable
 fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit) {
@@ -270,15 +282,12 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             // Leaving Printer with output that isn't saved asks first.
             var leaving by remember { mutableStateOf<String?>(null) }
             // The notification for a print that arrives in the background needs this on Android 13 and later.
-            val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+            val ask = rememberPrintPermissionRequest()
             ConnectionChoiceDialog("Infrared beaming", current, onDismiss, choices) {
                 if (current == InfraredChoice.PRINTER && it != current && model.irPrinter?.unsaved == true) leaving = it
                 else {
                     onDismiss(); model.changeBeam(it)
-                    if (it == InfraredChoice.PRINTER && android.os.Build.VERSION.SDK_INT >= 33 &&
-                        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                        ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    }
+                    if (it == InfraredChoice.PRINTER) ask()
                 }
             }
             leaving?.let { next ->
@@ -294,11 +303,17 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
         LinkKind.SERIAL -> {
             val sync = SyncProtocol.cradleHotSync(model.device)
             val current = if (model.serialSync) InfraredChoice.SYNC_MANAGER else model.serial.choice
-            val choices = remember(current, sync) {
+            val choices = remember(current, sync, model.device) {
                 InfraredChoice.serialChoices(current, LinkStore.choices(InfraredChoice.folder(context)), model.device.modem, sync,
-                    ppp = model.device.directPpp, keyboard = model.device.serialKeyboard, listenPort = SerialRelay.defaultPort)
+                    ppp = model.device.directPpp, keyboard = model.device.serialKeyboard, listenPort = SerialRelay.defaultPort,
+                    plpPrinter = model.plpPrinter != null)
             }
-            ConnectionChoiceDialog("Serial port", current, onDismiss, choices) { onDismiss(); model.changeSerial(it) }
+            val ask = rememberPrintPermissionRequest()
+            ConnectionChoiceDialog("Serial port", current, onDismiss, choices) {
+                onDismiss()
+                if (it != InfraredChoice.PLP_PRINTER || it != current || model.serial.error != null) model.changeSerial(it)
+                if (it == InfraredChoice.PLP_PRINTER) ask()
+            }
         }
         LinkKind.USB -> if (model.device.zaurus) {
             val current = model.zaurusUsbCable ?: return

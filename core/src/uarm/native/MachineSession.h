@@ -335,13 +335,13 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
         temps.emplace_back();  // published by completeSdSave
         contents.media.push_back(std::move(media));
     }
-    // The second SD slot's card, from its own store, the same three steps.
-    const bool spitz = pxa && deviceTypeIsZaurus5(soc.GetDeviceType());
-    if (sdCardStore(1).initialized() && (soc.HasSecondSdSlot() || spitz)) {
+    // The second card store is used by either SD slot 2 or CompactFlash.
+    const bool cf = soc.HasCompactFlashSlot();
+    if (sdCardStore(1).initialized() && (soc.HasSecondSdSlot() || cf)) {
         frondMachine::Media media;
-        const auto kind = spitz ? frondMachine::kindCf : frondMachine::kindSd2;
-        const bool inserted = spitz ? pxa->CompactFlashInserted() : soc.Sd2Inserted();
-        const bool protect = spitz ? slotCards().cfProtected : slotCards().sd2Protected;
+        const auto kind = cf ? frondMachine::kindCf : frondMachine::kindSd2;
+        const bool inserted = cf ? soc.CompactFlashInserted() : soc.Sd2Inserted();
+        const bool protect = cf ? slotCards().cfProtected : slotCards().sd2Protected;
         if (!beginSdSave(folder, media, inserted, sd2, kind, protect, nullptr, rollbackCardSlot == 1))
             return fail("the second card save could not start");
         temps.emplace_back();  // published by completeSdSave
@@ -460,7 +460,7 @@ inline bool attachFolderMedia(const frondSession::Contents& contents, const std:
             char id[SD_CARD_ID_MAX_LEN + 1]{};
             std::memcpy(id, media.identity.data(), SD_CARD_ID_MAX_LEN);
             if (!cardStore(media.kind).initializeFromFile((folder / media.name).c_str(), media.physicalSize,
-                                                          frondSdFile::headerBytes, id))
+                                                          frondSdFile::headerBytes, id, media.kind == frondMachine::kindCf))
                 return false;
         }
     }

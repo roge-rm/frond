@@ -38,6 +38,8 @@ class EpocStore {
     bool Changed() const { return !changed.empty(); }
     // The loaded file with the changed streams and a new TOC appended.
     Bytes Save() const;
+    // Keep every live stream and TOC slot, dropping earlier file generations when that saves space.
+    Bytes SaveCompacted() const;
     // A new store with streams 1..n and root as its root stream.
     static Bytes Create(uint32_t uid2, uint32_t uid3, uint32_t root, const std::vector<Bytes>& streams);
 
@@ -46,6 +48,7 @@ class EpocStore {
         uint8_t handle{0};
         int32_t position{-1};
     };
+    void WriteToc(Bytes& out, const std::vector<Entry>& entries, int32_t backupReference) const;
     Bytes file;
     uint32_t uids[3]{};
     uint32_t root{0};
@@ -54,6 +57,7 @@ class EpocStore {
     std::vector<Entry> toc;
     std::map<uint32_t, Bytes> streams;
     std::set<uint32_t> changed;
+    bool canCompact{false};
 };
 
 // EPOC's TCardinality: 1, 2 or 4 bytes.

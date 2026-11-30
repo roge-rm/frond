@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "PrintJob.h"
+#include "PrintWprt.h"
 #include "PrinterPanel.h"
 
 class DesktopPrint : public QObject {
@@ -251,6 +252,55 @@ class DesktopPrint : public QObject {
             QCOMPARE(qRound(m.captured(4).toDouble() - m.captured(2).toDouble()), 792);
         }
         QCOMPARE(boxes, 3);
+    }
+    void positionedPdf() {
+        frond::PrintRun run;
+        run.font = "Sans";
+        run.text = "Revo print";
+        run.xTwips = 1000;
+        run.yTwips = 1200;
+        run.widthTwips = 3000;
+        run.alignment = frond::PrintAlignment::centre;
+        frond::PrintText text;
+        text.positionedPages = {{11900, 16840, {run}}, {12240, 15840, {run}}};
+        QTemporaryDir dir;
+        const auto path = dir.filePath("revo.pdf");
+        QPrinter printer(QPrinter::HighResolution);
+        frondPrint::pdfOutput(&printer, path);
+        QCOMPARE(frondPrint::drawPages(&printer, text), 2);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        QCOMPARE(bytes.count("/Type /Page\n"), 2);
+        static const QRegularExpression box(R"(/MediaBox \[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\])");
+        auto boxes = box.globalMatch(QString::fromLatin1(bytes));
+        QVERIFY(boxes.hasNext());
+        auto page = boxes.next();
+        QCOMPARE(qRound(page.captured(1).toDouble()), 595);
+        QCOMPARE(qRound(page.captured(2).toDouble()), 842);
+        QVERIFY(boxes.hasNext());
+        page = boxes.next();
+        QCOMPARE(qRound(page.captured(1).toDouble()), 612);
+        QCOMPARE(qRound(page.captured(2).toDouble()), 792);
+    }
+    void stockPsionPdf() {
+        const auto spool = qEnvironmentVariable("FROND_REVO_WPRT_SPOOL");
+        if (spool.isEmpty()) QSKIP("Set FROND_REVO_WPRT_SPOOL to a stock two-page Word job.");
+        QFile input(spool);
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        const auto raw = input.readAll();
+        const auto job = frond::renderWprtText(reinterpret_cast<const uint8_t*>(raw.constData()), size_t(raw.size()));
+        QVERIFY2(job.renderable, job.reason.c_str());
+        QCOMPARE(job.positionedPages.size(), size_t(2));
+        QTemporaryDir dir;
+        QFile pdf(dir.filePath("word.pdf"));
+        QPrinter printer(QPrinter::HighResolution);
+        frondPrint::pdfOutput(&printer, pdf.fileName());
+        QCOMPARE(frondPrint::drawPages(&printer, job), 2);
+        QVERIFY(pdf.open(QIODevice::ReadOnly));
+        const auto output = pdf.readAll();
+        QVERIFY(output.startsWith("%PDF"));
+        QCOMPARE(output.count("/Type /Page\n"), 2);
     }
 };
 QTEST_MAIN(DesktopPrint)

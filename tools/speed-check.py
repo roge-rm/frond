@@ -31,6 +31,7 @@ the guest showed (Speedy's three times, FrondBench's four, ZQuake's timedemo lin
 
   FROND_DEVICE_IMAGES   firmware folder (deviceimages/palm) for the cold-boot recipes
   ZODIAC_CARDS          folder of Zodiac game cards for the recipes with a card (s1/, s2/)
+  FROND_PSION_IMAGES    private Series 5mx firmware and Pro raw CF images
   BIKE_SESSION, ...     session files for the session recipes, named by each recipe's "session"
   SPEED_LOCK            a lock file (tinydeck: /var/lib/lab/frond-speed/.speed-lock): count runs
                         hold it shared, wall-clock rounds exclusive
@@ -268,9 +269,8 @@ def digest(path):
     return h.hexdigest()[:16]
 
 
-def images_path(name):
-    """A file under FROND_DEVICE_IMAGES."""
-    return Path(os.environ.get('FROND_DEVICE_IMAGES', '')) / name
+def images_path(name, variable='FROND_DEVICE_IMAGES'):
+    return Path(os.environ.get(variable, '')) / name
 
 
 def card_path(name):
@@ -283,6 +283,8 @@ def recipe_key(r, path):
     key = digest(path)
     if 'nand' in r:
         key = hashlib.sha256((key + digest(images_path(r['nand']))).encode()).hexdigest()[:16]
+    if 'psion_cf' in r:
+        key = hashlib.sha256((key + digest(images_path(r['psion_cf'], 'FROND_PSION_IMAGES'))).encode()).hexdigest()[:16]
     if 'card' in r:
         key = hashlib.sha256((key + digest(card_path(r['card']))).encode()).hexdigest()[:16]
     return key
@@ -291,10 +293,10 @@ def recipe_key(r, path):
 def recipe_input(r):
     """The recipe's session or ROM path, or (None, why it's skipped)."""
     if 'rom' in r:
-        images = os.environ.get('FROND_DEVICE_IMAGES')
-        if not images:
-            return None, 'set FROND_DEVICE_IMAGES'
-        path = Path(images) / r['rom']
+        variable = r.get('images', 'FROND_DEVICE_IMAGES')
+        if not os.environ.get(variable):
+            return None, f'set {variable}'
+        path = images_path(r['rom'], variable)
     else:
         value = os.environ.get(r['session'])
         if not value:
@@ -304,6 +306,8 @@ def recipe_input(r):
         return None, f'{CORE_68K} is missing (set SPEED_68K or use a tools/commit-build.sh folder)'
     if 'nand' in r and not images_path(r['nand']).exists():
         return None, f"{images_path(r['nand'])} is missing"
+    if 'psion_cf' in r and not images_path(r['psion_cf'], 'FROND_PSION_IMAGES').exists():
+        return None, f"{images_path(r['psion_cf'], 'FROND_PSION_IMAGES')} is missing"
     if 'card' in r:
         if not os.environ.get('ZODIAC_CARDS'):
             return None, 'set ZODIAC_CARDS'
@@ -366,7 +370,8 @@ def replay_run(bench, r, path, engine, out, exclusive, asynchronous=False):
     replay = r.get('replay', '-')
     cmd = [str(bench), *(['--device', r['device']] if 'rom' in r else []),
            *(['--nand', str(images_path(r['nand']))] if 'nand' in r else []),
-           *(['--sd', str(card_path(r['card']))] if 'card' in r else []), str(path),
+           *(['--sd', str(card_path(r['card']))] if 'card' in r else []),
+           *(['--cf', str(images_path(r['psion_cf'], 'FROND_PSION_IMAGES'))] if 'psion_cf' in r else []), str(path),
            replay if replay == '-' else str(FIXTURES / replay), str(r['ms']), str(r['mips']),
            r.get('sound', 'on'), str(out)]
     with Lock(exclusive):

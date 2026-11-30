@@ -23,6 +23,8 @@
 #include "SerialPrinter.h"
 #include "ir/Sir.h"
 #include "machine_state_archive.h"
+#include "mem.h"
+#include "psion_5mx_board.h"
 #include "revo_board.h"
 #include "revo_gauge.h"
 #include "revo_power.h"
@@ -38,15 +40,248 @@ void wr(WindermereMachine& m, uint32_t off, uint32_t v, unsigned size = 4) {
     assert(m.soc.access(off, size, true, v) == WinAccess::ok);
 }
 
-std::unique_ptr<WindermereMachine> make(std::vector<uint32_t> program = {0xeafffffe}) {
+std::unique_ptr<WindermereMachine> make(std::vector<uint32_t> program = {0xeafffffe},
+                                      WindermereOptions options = revoBoard::revo(0)) {
     std::vector<uint8_t> rom(program.size() * 4);
     for (size_t i = 0; i < program.size(); ++i)
         for (unsigned b = 0; b < 4; ++b) rom[4 * i + b] = uint8_t(program[i] >> (8 * b));
     std::string error;
-    auto m = WindermereMachine::create(revoBoard::revo(0), rom, false, error);
+    auto m = WindermereMachine::create(options, rom, false, error);
     if (!m) std::fprintf(stderr, "machine: %s\n", error.c_str());
     assert(m);
     return m;
+}
+
+void testMc218Rom() {
+    const auto options = psion5mxBoard::options(0, psion5mxBoard::Model::mc218);
+    assert(options.romChipBytes == 8u << 20 && options.cs1Bytes() == 4u << 20 && options.ramBytes == 16u << 20);
+    const auto& eeprom = options.eeprom.bytes;
+    constexpr std::string_view name = "Ericsson MC 218", key = "PSIONPSIONPSION";
+    assert(revoEeprom::valid(options.eeprom) && eeprom[0x28] == name.size());
+    for (size_t i = 0; i < name.size(); ++i) assert((eeprom[0x29 + i] ^ key[i]) == name[i]);
+    assert(eeprom[0x38] == 1 && eeprom[0x39] == 1);
+
+    // Read the first word of CS1 through its second mirror in both engines.
+    constexpr uint32_t program[] = {0xe59f0004, 0xe5901000, 0xeafffffe, 0x10400000};
+    constexpr uint32_t marker = 0x21825900;
+    std::vector<uint8_t> rom(options.romChipBytes + options.cs1Bytes());
+    for (size_t i = 0; i < std::size(program); ++i)
+        for (unsigned b = 0; b < 4; ++b) rom[4 * i + b] = uint8_t(program[i] >> (8 * b));
+    for (unsigned b = 0; b < 4; ++b) rom[options.romChipBytes + b] = uint8_t(marker >> (8 * b));
+    std::string error;
+    auto m = WindermereMachine::create(options, rom, false, error);
+    assert(m && m->run(1000) == WinStop::budget && cpuGetRegisters(m->cpu())[1] == marker);
+    m->softReset();
+    assert(m->setFastEngine(true) && m->run(1000) == WinStop::budget && cpuGetRegisters(m->cpu())[1] == marker);
+}
+
+void testFiveMxProBootBoard() {
+    const auto options = psion5mxBoard::options(0, psion5mxBoard::Model::series5mxPro);
+    assert(options.bootFlash && options.romChipBytes == 128u << 10 && options.cs1Bytes() == 0);
+    assert(options.ramBytes == 32u << 20);
+    // Load from just past the boot flash and from the empty CS1 window.
+    auto m = make({0xe59f000c, 0xe5901000, 0xe59f0008, 0xe5902000, 0xeafffffe, 0x20000, 0x10000000}, options);
+    for (bool fast : {false, true}) {
+        assert(m->setFastEngine(fast));
+        assert(m->run(1000) == WinStop::budget);
+        assert(cpuGetRegisters(m->cpu())[1] == UINT32_MAX && cpuGetRegisters(m->cpu())[2] == UINT32_MAX);
+        m->softReset();
+        assert(rd(*m, 0x400) & WinPower::warmStart);
+    }
+    m->hardReset(0);
+    assert((rd(*m, 0x400) & (WinPower::coldStart | WinPower::warmStart)) == WinPower::coldStart);
+    auto osWord = [&](uint32_t offset, uint32_t value) {
+        assert(m->writeDram(WindermereMachine::dramBase + offset, &value, sizeof(value)));
+    };
+    assert(!m->englishProKeyboard());
+    osWord(0x80, 0x013f0501);
+    osWord(0x84, 0x4fcbb000);
+    osWord(0x90, 0x00b00000);
+    assert(!m->englishProKeyboard());  // An OS header can arrive before the loader finishes.
+    osWord(0x08, 0xabbadaba);
+    assert(m->englishProKeyboard());
+    osWord(0x90, 0x01000000);
+    assert(!m->englishProKeyboard());
+    osWord(0x90, 0x00b00000);
+    m->softReset();
+    assert(m->englishProKeyboard());
+    std::string error;
+    std::vector<uint8_t> state;
+    assert(m->saveState(state, error));
+    m->hardReset(0);
+    assert(!m->englishProKeyboard());
+    assert(m->loadState(state.data(), state.size(), error) && m->englishProKeyboard());
+    auto access = [&](uint32_t address, bool write = false, uint32_t value = 0) {
+        assert(memAccess(cpuGetMem(m->cpu()), address, 1, write, &value));
+        return value;
+    };
+    constexpr uint32_t etna = psion5mxBoard::etnaBase;
+    assert(access(etna + 0x0a) & 1);
+    auto& store = sdCardStore(1);
+    store.initialize(16384, "0123456789abcdef0123456789abcdef");
+    assert(m->insertCompactFlash(false));
+    assert(access(etna + 0x0a) == 0x38);
+    access(etna + 0x0b, true, 1);
+    assert(access(etna + 0x0a) == 0xb8);
+    constexpr uint32_t cis = PsionEtna::cardBase;
+    assert(access(cis + 10) == 0x18 && access(cis + 14) == 0xdf && access(cis + 16) == 1);
+    m->ejectCompactFlash();
+    store.reset();
+}
+
+void testFiveMxPeripherals() {
+    auto m = make({0xeafffffe}, psion5mxBoard::options(0));
+    constexpr uint32_t eint2 = 1u << winIrq::eint2;
+    assert(m->caseOpen() && !(rd(*m, 0xe04) & 0x40));
+    m->setCaseOpen(false);
+    assert(!m->caseOpen() && (rd(*m, 0xe04) & 0x40) && !(rd(*m, 0x504) & eint2));
+    m->setKey(0, 6, true);
+    assert(m->soc.power.wakeLevel && (rd(*m, 0x504) & eint2));
+    m->setKey(1, 6, true);
+    m->setKey(0, 6, false);
+    assert(m->soc.power.wakeLevel);
+    m->setKey(1, 6, false);
+    assert(!m->soc.power.wakeLevel);
+    assert(!m->backlightOn());
+    wr(*m, 0xe08, 0x10);
+    wr(*m, 0x200, 1);
+    assert(m->backlightOn());
+    wr(*m, 0xe0c, 0x13);
+    assert(m->recorderLightOn() && m->codecGain() == 65536);
+
+    BatteryPower battery;
+    assert(BatteryPower::Parse("level 50 battery", battery));
+    m->setPower(psion5mxBoard::powerInputs(battery));
+    assert(m->soc.ssp.channel[2] == 2550 && m->soc.ssp.channel[6] == psion5mxBoard::backupBattery);
+    assert(!(rd(*m, 0x400) & 0x80) && !m->power().chargeLight);
+    battery.charging = true;
+    m->setPower(psion5mxBoard::powerInputs(battery));
+    assert((rd(*m, 0x400) & 0x80) && !(rd(*m, 0xe04) & 0x80));
+
+    m->microphoneSample = [] { return uint8_t(0xaa); };
+    wr(*m, 0xa04, 2);
+    m->soc.advance(64, 0, 0);
+    std::vector<uint8_t> saved;
+    std::string error;
+    assert(m->saveState(saved, error));
+    m->setCaseOpen(true);
+    assert(rd(*m, 0xa00) == 0xaa && (rd(*m, 0xa08) & 1));
+    assert(m->loadState(saved.data(), saved.size(), error));
+    assert(!m->caseOpen() && m->backlightOn() && rd(*m, 0xa00) == 0xaa);
+    m->soc.rtc.match = 5;
+    m->forwardClock(4);
+    assert(m->soc.rtc.seconds == 4 && !(rd(*m, 0x504) & (1u << winIrq::rtcMatch)));
+    m->forwardClock(2);
+    assert(m->soc.rtc.seconds == 6 && (rd(*m, 0x504) & (1u << winIrq::rtcMatch)));
+
+    auto sleep = [&] {
+        wr(*m, 0x40c, 0);
+        assert(m->run(16) == WinStop::budget && m->inStandby());
+    };
+    sleep();
+    m->setKey(0, 6, true);
+    assert(!m->inStandby() && (m->soc.power.flags & Windermere::wuon));
+    m->setKey(0, 6, false);
+    wr(*m, 0xb0c, 0xe500);
+    sleep();
+    m->setPen(true, 310, 120);
+    assert(m->inStandby());
+    m->setPen(false);
+    wr(*m, 0xb0c, 0xe400);
+    m->setPen(true, 310, 120);
+    assert(!m->inStandby());
+    m->setPen(false);
+    sleep();
+    m->setCaseOpen(true);
+    assert(m->inStandby());
+    m->setCaseOpen(false);
+    wr(*m, 0xe04, 0x40);
+    wr(*m, 0xe14, 0x40);
+    m->setCaseOpen(true);
+    assert(!m->inStandby());
+}
+
+void testCompactFlash() {
+    auto m = make({0xeafffffe}, psion5mxBoard::options(0));
+    auto* memory = cpuGetMem(m->cpu());
+    constexpr uint32_t etna = psion5mxBoard::etnaBase;
+    constexpr uint32_t cf = PsionEtna::cardBase;
+    constexpr uint32_t io = cf + 3 * PsionEtna::windowSize;
+    constexpr uint32_t doorIrq = 1u << winIrq::mediaChange, ataIrq = 1u << winIrq::eint1;
+    auto read = [&](uint32_t address, unsigned size = 1) {
+        uint32_t value = 0;
+        assert(memAccess(memory, address, size, false, &value));
+        return value;
+    };
+    auto write = [&](uint32_t address, uint32_t value, unsigned size = 1) {
+        assert(memAccess(memory, address, size, true, &value));
+    };
+    auto raw = [&] { return read(Windermere::base + 0x504, 4); };
+    auto& store = sdCardStore(1);
+    assert(read(etna + 9) & 1);
+    assert(!m->insertCompactFlash(false));
+    constexpr char id[] = "0123456789abcdef0123456789abcdef";
+    store.initialize(16384, id);
+    const std::array<uint8_t, 512> blank{};
+    assert(store.write(8, blank.data()));
+    assert(m->insertCompactFlash(false));
+    assert(raw() == doorIrq && read(etna + 9) == 0x38 && read(cf) == 0xff);
+    write(Windermere::base + 0x414, 0, 4);
+    assert(raw() == 0);
+    write(etna + 0xb, 3);
+    assert(read(etna + 9) == 0x38 && read(cf) == 0xff);
+    write(etna + 0xb, 1);
+    assert(read(etna + 9) == 0xb8 && read(cf) == 1 && read(cf + 1) == 0xff);
+    write(cf + CfConfig::base, 0x41);
+
+    write(io + 7, 0xec);
+    assert(read(etna + 6) == 1 && raw() == 0);
+    write(etna + 7, 1);
+    assert(raw() == ataIrq && (read(io + 0xe) & 8) && raw() == ataIrq);
+    write(etna + 8, 1);
+    assert(raw() == 0 && read(etna + 6) == 0);
+    assert(read(io + 7) & 8);
+    assert(read(io, 2) == 0x848a);
+    for (unsigned i = 2; i < 512; i += 2) read(io, 2);
+    assert((read(io + 7) & 8) == 0);
+
+    auto beginWrite = [&] {
+        write(io + 2, 1);
+        write(io + 3, 8);
+        write(io + 4, 0);
+        write(io + 5, 0);
+        write(io + 6, 0xe0);
+        write(io + 7, 0x30);
+    };
+    beginWrite();
+    write(io, 0xa5b6, 2);
+    std::string error;
+    std::vector<uint8_t> saved;
+    assert(m->saveState(saved, error));
+    m->ejectCompactFlash();
+    assert(raw() == doorIrq && read(etna + 6) == 0 && read(io, 2) == 0xffff);
+    std::array<uint8_t, 512> sector;
+    assert(store.read(8, sector.data()) && sector == blank);
+    assert(!m->loadState(saved.data(), saved.size(), error) && !m->compactFlashInserted());
+    assert(m->insertCompactFlash(false) && m->loadState(saved.data(), saved.size(), error));
+    for (unsigned i = 2; i < 512; i += 2) write(io, 0x7856, 2);
+    assert(store.read(8, sector.data()) && sector[0] == 0xb6 && sector[1] == 0xa5);
+    for (unsigned i = 2; i < 512; i += 2) assert(sector[i] == 0x56 && sector[i + 1] == 0x78);
+    assert(raw() == ataIrq);
+    write(etna + 8, 1);
+
+    m->setCompactFlashWriteProtect(true);
+    beginWrite();
+    assert((read(io + 7) & 9) == 1 && (read(io + 1) & 4) && raw() == ataIrq);
+    std::array<uint8_t, 512> protectedSector;
+    assert(store.read(8, protectedSector.data()) && protectedSector == sector);
+    write(etna + 0xb, 0);
+    assert(raw() == 0 && read(io + 7) == 0xff);
+    m->ejectCompactFlash();
+    m->setCompactFlashSwapOnLoad(true);
+    assert(m->loadState(saved.data(), saved.size(), error));
+    assert(!m->compactFlashInserted() && raw() == doorIrq);
+    store.reset();
 }
 
 // The LCD as EPOC sets it up: 480 x 160, frame at 0xc000d000.
@@ -1124,6 +1359,10 @@ int main() {
     testReset();
     testColdStartClock();
     testState();
+    testCompactFlash();
+    testFiveMxPeripherals();
+    testMc218Rom();
+    testFiveMxProBootBoard();
     testCodecState();
     testClockMultiplier();
     testPower();

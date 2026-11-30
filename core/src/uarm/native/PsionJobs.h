@@ -1,7 +1,7 @@
 #ifndef FROND_PSION_JOBS_H
 #define FROND_PSION_JOBS_H
 
-// The runner's Psion jobs (install, launch, files, backup and restore) on the Revo's dock port: Frond's PLP
+// The runner's Psion jobs (install, launch, files, backup and restore) on the serial port. Frond's PLP
 // link takes the port for the job's length, the guest runs until the job ends, and a failed job that could
 // have changed the Psion loads the checkpoint taken before it. Runs on the emulation thread.
 
@@ -54,16 +54,19 @@ inline bool psionPath(const std::string& path, char drive, std::string& out, boo
     return true;
 }
 
-// Runs job with the link on soc's dock port. checkpoint: a failure loads the state from before the job.
+// Runs job with the link on soc's serial port. checkpoint: a failure loads the state from before the job.
 // cancelled is asked between slices. The job's guest time limit grows with the bytes it moves over the link
 // (frondPlp::JobLimitNs), starting from expectedBytes. settle, when given, runs once the link is gone: with true
 // after a job that worked (false back fails the job, so the checkpoint is loaded), with false after one that
 // didn't, once the checkpoint is loaded.
 using PsionSettle = std::function<bool(bool ok, std::string& message)>;
+// The Psion's own clock as Unix time, so the link doesn't move it.
+inline uint32_t psionUnixTime(WindermereMachine& machine) { return uint32_t(machine.soc.rtc.seconds + 946684800u); }
+
 inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpoint, const std::function<bool()>& cancelled,
                                  uint64_t expectedBytes = 0, const PsionSettle& settle = {}) {
     HostUartPort* port = soc.SerialHostPort();
-    if (!port) return {false, "unsupported", "This device has no dock port."};
+    if (!port) return {false, "unsupported", "This device has no serial port."};
     std::vector<uint8_t> saved;
     if (checkpoint) {
         if (!soc.Save()) return {false, "checkpoint", "The machine couldn't be checkpointed before the job."};
@@ -72,8 +75,7 @@ inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpo
     }
     WindermereMachine& machine = soc.Machine();
     auto host = std::make_unique<frondPlp::Host>([&machine] { return machine.uartTimeNs(); });
-    // The Psion's own clock (RTC seconds from 2000), as Unix time, so the link doesn't move it.
-    host->ncp.hostTime = [&machine] { return uint32_t(machine.soc.rtc.seconds + 946684800u); };
+    host->ncp.hostTime = [&machine] { return psionUnixTime(machine); };
     bool detached = false, started = false, finished = false;
     frondPlp::JobResult result{-1, ""};
     std::unique_ptr<frondPlp::HostRemote> remote;
@@ -96,7 +98,7 @@ inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpo
         },
         [](void* c) { return frondPlp::Host::HasBytes(static_cast<Context*>(c)->host); },
         [](void* c) { *static_cast<Context*>(c)->detached = true; }, &context);
-    if (!attached) return {false, "busy", "The dock port can't take the link just now."};
+    if (!attached) return {false, "busy", "The serial port can't take the link just now."};
     port->SetInputs(hostUartCts | hostUartDsr | hostUartDcd);
     host->ncp.ready = [&] {
         // NCP comes up again after the Psion restarts the link; the job runs once.
@@ -132,7 +134,7 @@ inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpo
         const uint64_t now = soc.GetTime() - start;
         if (!started && now >= answerNs) {
             reply = {false, "no-link",
-                     "The Psion didn't answer on the dock port. Turn Remote link on in its Control panel (Cable, 115200)."};
+                     "The Psion didn't answer on the serial port. In System, open Tools > Remote link and select Cable at 115200."};
             break;
         }
         if (now >= frondPlp::JobLimitNs(std::max(expectedBytes, context.moved))) {

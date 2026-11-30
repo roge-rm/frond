@@ -75,7 +75,20 @@ def outputs(profiles):
                 kotlin += '            ),\n'
             kotlin += '        ),\n'
         kotlin += '    ),\n'
-    kotlin += ')\n\n// The groups of the device picker, in order.\ninternal val deviceGroups = listOf(' + ', '.join(json.dumps(g, ensure_ascii=False) for g in profiles.get('groups', [])) + ')\n'
+    kotlin += ')\n'
+
+    kotlin += '\n// The groups of the device picker, in order.\ninternal val deviceGroups = listOf(' + ', '.join(json.dumps(g, ensure_ascii=False) for g in profiles.get('groups', [])) + ')\n'
+    firmware = profiles.get('psion_pro_firmware', {})
+    if firmware:
+        kotlin += '\n'
+    for key, symbol in {'boot_flash': 'psionProBootFlash', 'german_os': 'psionProGermanOs',
+                        'english_os': 'psionProEnglishOs'}.items():
+        if key not in firmware:
+            continue
+        file = firmware[key]
+        name = json.dumps(file['name']).replace('$', r'\$')
+        kotlin += (f'internal val {symbol} = Firmware.KnownFile({name}, '
+                   f'{file["bytes"]}L, {json.dumps(file["sha256"])})\n')
     return {
         ROOT / 'tools/device-profiles.json': json.dumps(profiles, ensure_ascii=False, indent=2) + '\n',
         ROOT / 'android/app/src/main/kotlin/com/rm/frond/DeviceInventory.kt': kotlin,

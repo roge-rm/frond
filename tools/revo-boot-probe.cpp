@@ -1,6 +1,6 @@
 // Boots a Psion Revo ROM on the Windermere machine and reports how far it gets.
 //
-//   revo-boot-probe --rom ROM.bin [--model revo|revo-plus|mako|618c] [--ram MIB] [--locale N] [--engine exact|fast] [--seconds S] [--ticks N] [--mmio-trace N]
+//   revo-boot-probe --rom ROM.bin [--model revo|revo-plus|mako|618c|5mx|mc218] [--ram MIB] [--locale N] [--engine exact|fast] [--seconds S] [--ticks N] [--mmio-trace N]
 //                   [--trace FILE] [--history N] [--history-from S] [--break PC] [--digest] [--every N]
 //                   [--any-rom] [--peek VA]... [--adc CH,VALUE]... [--screenshot PNG] [--shot T,PNG]...
 //                   [--key T,NAME[,MS]]... [--tap T,X,Y[,MS]]... [--contrast N]
@@ -97,7 +97,8 @@
 #include "SerialModem.h"
 #pragma GCC diagnostic pop
 #include "SerialPrinter.h"
-#include "revo_board.h"
+#include "device_profile5.h"
+#include "psion_5mx_board.h"
 #include "revo_sound.h"
 #include "windermere_machine.h"
 
@@ -105,7 +106,7 @@ namespace {
 // One end of the air between two Revos (--peer-load), or the Revo's side in front of the IR phone.
 struct IrEnd {
     WindermereMachine* m = nullptr;
-    IrEnd* far = nullptr;
+    IrEnd* peer = nullptr;
     uint64_t start = 0;
     const char* name = "";
     // Bytes on their way in, each with the time (this machine's) its last bit arrives.
@@ -390,23 +391,39 @@ int main(int argc, char** argv) {
     std::ifstream in(romPath, std::ios::binary);
     std::vector<uint8_t> rom((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (rom.empty()) { std::fprintf(stderr, "%s: can't read it\n", romPath.c_str()); return 1; }
-    if (const std::string why = revoBoard::checkRom(rom); !why.empty() && !anyRom) {
+    const auto romKind = deviceProfileEpocRom5(rom.data(), rom.size());
+    if (const std::string why = revoBoard::checkRom(rom);
+        romKind != DeviceEpocRom5::mc218 && !why.empty() && !anyRom) {
         std::fprintf(stderr, "%s: %s\n", romPath.c_str(), why.c_str());
         return 1;
     }
 
-    // The model: --model, else the Revo for an 8 MiB image and the 618c for a 16 MiB one.
+    const bool mc218 = modelName == "mc218" || (modelName.empty() && romKind == DeviceEpocRom5::mc218);
+    const bool series5mx = mc218 || modelName == "5mx" || (modelName.empty() && romKind == DeviceEpocRom5::series5mx);
+    // The Revo variants use one board with different ROM and RAM sizes.
     revoBoard::RevoModel model = rom.size() == (16u << 20) ? revoBoard::RevoModel::r618c : revoBoard::RevoModel::revo;
     if (modelName == "revo") model = revoBoard::RevoModel::revo;
     else if (modelName == "revo-plus") model = revoBoard::RevoModel::revoPlus;
     else if (modelName == "mako") model = revoBoard::RevoModel::mako;
     else if (modelName == "618c") model = revoBoard::RevoModel::r618c;
-    else if (!modelName.empty()) { std::fprintf(stderr, "--model is revo, revo-plus, mako or 618c\n"); return 2; }
-    if (!anyRom && rom.size() != revoBoard::romBytes(model)) {
-        std::fprintf(stderr, "%s: the wrong ROM size for --model %s\n", romPath.c_str(), modelName.c_str());
+    else if (!modelName.empty() && !series5mx) {
+        std::fprintf(stderr, "--model is revo, revo-plus, mako, 618c, 5mx or mc218\n");
+        return 2;
+    }
+    const auto familyRom = mc218 ? DeviceEpocRom5::mc218 : DeviceEpocRom5::series5mx;
+    if (!anyRom && (series5mx ? romKind != familyRom
+                             : rom.size() != revoBoard::romBytes(model) || romKind == DeviceEpocRom5::series5mx ||
+                                   romKind == DeviceEpocRom5::mc218)) {
+        std::fprintf(stderr, "%s: ROM does not match --model %s\n", romPath.c_str(), modelName.c_str());
         return 1;
     }
-    WindermereOptions options = revoBoard::options(model, rtcStart);
+    const auto familyModel = mc218 ? psion5mxBoard::Model::mc218 : psion5mxBoard::Model::series5mx;
+    WindermereOptions options = series5mx ? psion5mxBoard::options(rtcStart, familyModel)
+                                         : revoBoard::options(model, rtcStart);
+    if (series5mx && (ramMib || localeSet >= 0)) {
+        std::fprintf(stderr, "The 5mx and MC218 use their stock RAM and locale settings\n");
+        return 2;
+    }
     if (ramMib) options.ramBytes = ramMib << 20;
     if (ramMib || localeSet >= 0) {
         const uint8_t locale = localeSet >= 0 ? uint8_t(localeSet) : uint8_t(options.eeprom.bytes[0x3a] & 0xf);
@@ -452,7 +469,7 @@ int main(int argc, char** argv) {
             if (peak) ++pcmLoud;
             pcmPeak = std::max(pcmPeak, peak);
         };
-        speaker.attach(machine->soc);
+        speaker.attach(machine->soc, [&] { return machine->codecGain(); });
         speaker.restart(machine->soc);
     }
     // The second Revo for --peer-load, and the air between the two UART1s.
@@ -483,7 +500,7 @@ int main(int argc, char** argv) {
             hooks.write = [](uint_fast16_t value, void* c) {
                 IrEnd& self = *static_cast<IrEnd*>(c);
                 const uint8_t byte = uint8_t(value);
-                self.far->in.push_back({self.m->nanoseconds() - self.start + self.far->start, byte});
+                self.peer->in.push_back({self.m->nanoseconds() - self.start + self.peer->start, byte});
                 logIr(self, byte);
             };
             hooks.pending = [](void* c) {
@@ -920,7 +937,7 @@ int main(int argc, char** argv) {
     auto batteriesDue = [&] {
         while (nextBattery < batteries.size() && machine->nanoseconds() >= uint64_t(std::max(0.0, batteries[nextBattery].at) * 1e9)) {
             const BatteryPower& b = batteries[nextBattery++].spec;
-            machine->setPower(revoPower::inputs(b));
+            machine->setPower(options.series5mx ? psion5mxBoard::powerInputs(b) : revoPower::inputs(b));
             std::printf("%.6f s: battery %s, channel 2 %u\n", machine->nanoseconds() / 1e9, b.Describe().c_str(),
                         unsigned(machine->power().battery));
         }

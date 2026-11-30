@@ -264,7 +264,7 @@ class MainWindow : public QMainWindow {
     bool panelWasOpen{false};
     int baseWidth{0};  // the window's width with no panel open, while the Palm is embedded
     bool contrastPending{false};
-    QCheckBox *smoothToggle{nullptr}, *mipsToggle{nullptr}, *keyboardShow{nullptr};
+    QCheckBox *smoothToggle{nullptr}, *mipsToggle{nullptr}, *keyboardShow{nullptr}, *screenOnlyToggle{nullptr};
     // Saved to the machine and used at the next start: Revo Plus model, Rumble or Vibrate, Low-latency audio.
     QLabel* psionModelLabel{nullptr};
     QComboBox* psionModelBox{nullptr};
@@ -344,7 +344,7 @@ class MainWindow : public QMainWindow {
     bool batteryKnown{false}, batterySupported{false}, batteryChargingSupported{true};
     QString speedText;
     void updateBarMachine();
-    PrintSource usbPrint, irPrint;
+    PrintSource usbPrint, irPrint, pcPrint;
     QLineEdit* bluetoothSocket;
     QComboBox* bluetooth;
     QLabel* bluetoothState;
@@ -373,6 +373,9 @@ class MainWindow : public QMainWindow {
     QSlider* contrast;
     QPushButton *hotSyncButton;
     QGroupBox* controllerGroup{};
+    QPushButton* psionCaseButton{nullptr};
+    QString psionCase;
+    void showPsionCase(const QString& state);
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};
     QCheckBox* zaurusBatteryDoor{nullptr};
@@ -382,7 +385,7 @@ class MainWindow : public QMainWindow {
     QString zaurusRemoteState, zaurusRemoteKey;
     QWidget* zaurusCfPanel{};
     QLabel* zaurusCfState{};
-    QPushButton *zaurusCfAttach{}, *zaurusCfReinsert{}, *zaurusCfEject{}, *zaurusCfFiles{}, *zaurusCfExport{}, *zaurusCfRetry{};
+    QPushButton *cfCreate{}, *zaurusCfAttach{}, *zaurusCfReinsert{}, *zaurusCfEject{}, *zaurusCfFiles{}, *zaurusCfExport{}, *zaurusCfRetry{};
     QCheckBox* zaurusCfProtect{};
     QPushButton *zaurusEthernet{}, *zaurusWifi{}, *zaurusCfNetworkEject{}, *zaurusCfReconnect{};
     QString zaurusCfNetwork, zaurusCfNetworkStatus;

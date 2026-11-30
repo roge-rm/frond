@@ -80,7 +80,8 @@ static void lists() {
         for (auto key : keys) {
             const KeyId id = palmKeyToKeyId(key);
             // The Zaurus keys are on its own panel, not a strip.
-            bool found = key == PalmKey::power || key == PalmKey::voice || profile.deviceType == deviceTypeSpitz ||
+            bool found = key == PalmKey::power || key == PalmKey::voice || deviceTypeIsZaurus5(profile.deviceType) ||
+                         deviceTypeIsPsion5mxFamily5(profile.deviceType) ||
                          (zodiacController(profile) && key <= PalmKey::right);  // the Zodiac's stick
             for (size_t i = 0; i < strip.count; ++i) found |= strip.buttons[i].key == id;
             if (!found) std::fprintf(stderr, "%s: %s isn't on its strip\n", profile.name, palmKeyId(key));
@@ -101,6 +102,29 @@ static void lists() {
     assert(!rx1950.keys.count(PadKey::b) && !rx1950.keys.count(PadKey::back));
     const auto zire72 = controllerDefaults(named("palm-zire-72"));
     assert(zire72.keys.size() == 9 && !zire72.keys.count(PadKey::start));
+}
+
+static void psionControls() {
+    for (const char* name : {"psion-5mx", "psion-mc218", "psion-5mx-pro"}) {
+        const auto& profile = named(name);
+        const auto defaults = controllerDefaults(profile);
+        assert(defaults.encode() == "a:psion-enter,guide:power,dpup:up,dpdown:down,dpleft:left,dpright:right");
+        const auto custom = decodeControllerMap("a:psion-record,b:psion-play,x:psion-stop", profile);
+        assert(custom.keys.size() == 3);
+        auto fired = [](const auto& map, PadKey button) {
+            return gamepadInput(map, padKeyBit(button), 0, 0, false, false, nullptr, true).keys;
+        };
+        const std::tuple<PadKey, SDL_Keycode, KeyId> recorder[] = {
+            {PadKey::a, SDLK_INSERT, revoKey(0, 6)}, {PadKey::b, SDLK_HOME, revoKey(1, 6)},
+            {PadKey::x, SDLK_PAGEUP, revoKey(7, 5)}};
+        for (const auto& [pad, keycode, matrix] : recorder)
+            assert(fired(custom, pad) == deviceKeyBit(matrix) && psionControllerKey(keycode) == matrix);
+        assert(fired(defaults, PadKey::a) == deviceKeyBit(psionControllerKey(SDLK_RETURN)));
+        assert(fired(defaults, PadKey::dpadUp) == deviceKeyBit(psionControllerKey(SDLK_UP)));
+        assert(fired(defaults, PadKey::guide) == deviceKeyBit(psionControllerKey(SDLK_ESCAPE)));
+        assert(psionControllerKey(SDLK_F5) == keyInvalid);
+    }
+    assert(decodeControllerMap("a:psion-record", named("psion-revo")).keys.empty());
 }
 
 // The defaults press what the fixed mapping did before maps.
@@ -363,6 +387,7 @@ static void runner68k() {
 int main() {
     text();
     lists();
+    psionControls();
     zodiacDefaults();
     zodiacStick();
     zodiacStickAxes();

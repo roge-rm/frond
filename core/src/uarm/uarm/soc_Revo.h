@@ -20,6 +20,7 @@
 // penRight, penTop to penBottom in LCD pixels).
 class SocRevo : public SoC {
    public:
+    static void PanelBounds(DeviceType5 device, int& left, int& top, int& right, int& bottom);
     static constexpr int penLeft = -46, penTop = -18, penRight = 512, penBottom = 210;
 
     // device is the Revo, Revo Plus or 618c. rtcStart is the RTC's seconds at power on, from 2000-01-01 00:00
@@ -28,12 +29,19 @@ class SocRevo : public SoC {
     // doesn't take.
     static SocRevo* Create(const uint8_t* rom, size_t size, DeviceType5 device, uint32_t rtcStart, bool fast,
                            std::string& error);
+    bool HasCompactFlashSlot() const override { return deviceTypeHasCompactFlash5(device); }
+    bool InsertCompactFlash(bool writeProtected) override { return machine->insertCompactFlash(writeProtected); }
+    void EjectCompactFlash() override { machine->ejectCompactFlash(); }
+    bool CompactFlashInserted() const override { return machine->compactFlashInserted(); }
+    void SetCompactFlashWriteProtect(bool locked) override { machine->setCompactFlashWriteProtect(locked); }
+    void SetCompactFlashSwapOnLoad(bool allow) override { machine->setCompactFlashSwapOnLoad(allow); }
     bool FastEngine() const { return machine->fastEngine(); }
     // The locale EPOC booted with, from the EEPROM: 0 UK, 2 US (a Revo Plus with US is the Diamond Mako).
     // EPOC reads it only as it boots, so SetLocale on a machine that has run or loaded a state keeps the new
     // one until the next Reset or HardReset, and Locale stays the running one until then.
     uint8_t Locale() const;
     void SetLocale(uint8_t locale);
+    bool EnglishProKeyboard() const { return machine->englishProKeyboard(); }
 
     // The reset button: a warm boot with C: kept.
     void Reset() override;
@@ -56,7 +64,7 @@ class SocRevo : public SoC {
     uint32_t* GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) override;
     void ResetPendingFrame() override;
     DeviceType5 GetDeviceType() override { return device; }
-    DisplayMode GetDisplayMode() override { return DisplayMode::mode_480x160; }
+    DisplayMode GetDisplayMode() override { return deviceConfigurationDefaultDisplayMode(device); }
     void SuspendTimerInterrupts(bool) override {}
     // Off in standby or with the panel off.
     bool LcdEnabled() override { return !machine->inStandby() && machine->soc.lcd.on(); }
@@ -68,13 +76,15 @@ class SocRevo : public SoC {
     // The battery setting on the ADC, mains, the charger and the gauge (revo_power.h).
     bool BatterySupported() const override { return true; }
     bool SetBattery(const BatteryPower& value) override;
-    // The dock's red charge light while charging.
+    // The Revo's charge light or the 5mx's power and recording lights.
     Attention GuestAttention() override;
     void ForwardClock(uint64_t seconds) override;
     // The codec and buzzer to the audio queue (revo_sound.h); pcm-capture writes every frame made.
     bool SetPcmCapture(const std::string& path) override;
     std::string PcmCaptureSummary() const override;
     void SetAudioOutputFenced(bool fenced) override { audioFenced = fenced; }
+    AudioInputDemand MicrophoneDemand() override;
+    void SetMicrophoneSource(const AudioInputSource* source) override;
     bool PenPanel(int& left, int& top, int& right, int& bottom) const override;
 
     // Run stops after about 12 ms of host time, or when host input is waiting, even short of the time asked
@@ -85,6 +95,7 @@ class SocRevo : public SoC {
     WindermereMachine& Machine() { return *machine; }
 
    protected:
+    std::function<void()> CapturePeripheralInput() override;
     void OnSetFramebufferDirty() override { redraw = true; }
     bool OnSleep() override { return false; }
     void OnWakeup() override {}
@@ -121,6 +132,8 @@ class SocRevo : public SoC {
     // quick host click still reaches EKeyb's scan and Exyin's readings.
     static constexpr uint64_t minHoldNs = 80000000;
     uint64_t penDownAt{0}, keyDownAt[8][7]{};
+    // Leave time for EKeyb to see the release before the same matrix key goes down again.
+    uint64_t keyMayRepeatAt[8][7]{};
     // Keys held through JamKey, let go when guest time reaches untilNs.
     struct Jam { KeyId key; uint64_t untilNs; };
     std::vector<Jam> jams;
@@ -134,6 +147,12 @@ class SocRevo : public SoC {
     // skipped, so the stream is the same either way.
     RevoSpeaker speaker;
     bool audioFenced{false};
+    const AudioInputSource* microphone{nullptr};
+    unsigned microphoneFences{0};
+    bool microphoneDisarmPending{false};
+    void FenceMicrophone(bool on);
+    void DisarmMicrophone();
+    uint8_t ReadMicrophone();
     void PushFrame(uint32_t frame);
     FILE* capture{nullptr};
     uint64_t captureFrames{0}, captureLoud{0};

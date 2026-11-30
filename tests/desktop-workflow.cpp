@@ -477,10 +477,13 @@ static QString fakeInstallCore(const QString& where) {
     core.write(R"PY(#!/usr/bin/python3
 import os,pathlib,socket,sys
 log=pathlib.Path(sys.argv[0]).parent/'installs'
+log.with_name('launch-args').write_text('\n'.join(sys.argv[1:]))
 s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[sys.argv.index('--desktop-socket')+1])
 s.sendall(b'0\tevent\tready\t\n')
 for line in s.makefile('rb'):
     i,cmd,arg=line.rstrip(b'\n').split(b'\t')
+    if cmd==b'display':
+        with log.with_name('display-commands').open('ab') as f: f.write(bytes.fromhex(arg.decode())+b'\n')
     if cmd==b'install':
         name=bytes.fromhex(arg.decode()).decode()
         with log.open('a') as f: f.write(name+'\n')
@@ -2411,7 +2414,7 @@ for line in s.makefile('rb'):
             emit menu->aboutToShow();
             QStringList top;
             for (auto* a : menu->actions()) top << a->text();
-            QCOMPARE(top, QStringList({"Detect from the NOR image", "Palm OS 5", "Palm classic", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Psion"}));
+            QCOMPARE(top, QStringList({"Detect from the firmware", "Palm OS 5", "Palm classic", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Psion"}));
             QStringList tapwave;
             QAction* zodiac1 = nullptr;
             for (auto* a : menu->actions())
@@ -2421,7 +2424,9 @@ for line in s.makefile('rb'):
             QStringList psion;
             for (auto* a : menu->actions())
                 if (a->text() == "Psion") for (auto* b : a->menu()->actions()) psion << b->text();
-            QCOMPARE(psion, QStringList({"Psion Revo", "Psion Revo Plus", "Psion Revo 618c"}));
+            const QStringList expectedPsion{"Psion Series 5mx", "Ericsson MC218", "Psion Revo", "Psion Series 5mx Pro",
+                                            "Psion Revo Plus", "Psion Revo 618c"};
+            QCOMPARE(psion, expectedPsion);
             zodiac1->trigger();
             QCOMPARE(device->currentData().toString(), QString("tapwave-zodiac-1"));
             QCOMPARE(dialog.findChild<QPushButton*>("deviceButton")->text(), QString("Tapwave Zodiac 1"));
@@ -2962,6 +2967,264 @@ with output.open('wb') as image:
             QVERIFY(size->isVisible());
             QCOMPARE(size->value(), device == Device::zaurusC3200 ? 6 : 4);
         }
+    }
+
+    void fiveMxStorageSessions() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto source = root.filePath("5mx");
+        const auto path = source + "/5mx.frond";
+        const auto sidecar = QLatin1String(frondSessions::zaurusExternalCf);
+        const auto id = QByteArray(32, 'c');
+        constexpr int cfSize = 2 << 20;
+        const auto headers = QList<TestMedia>{TestMedia{6, cfSize, cfSize, 1, id}};
+        writeFrond(path, "psion-5mx", headers, 9);
+        const auto writeCard = [&](char fill, quint64 generation) {
+            QFile file(source + '/' + sidecar);
+            const auto data = frondCardFile::encodeV2(QByteArray(cfSize, fill), generation);
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+        };
+        QVERIFY(writeCard('X', 1));
+        QVERIFY(frondSessions::isMachineFolder(source));
+        QCOMPARE(frondSessions::checkImportedSiblings(source, path), QString());
+        const auto copy = root.filePath("Copy");
+        QCOMPARE(frondSessions::copyPackable(source, copy, "Copy"), QString());
+        QCOMPARE(frondSessions::checkImportedSiblings(copy, copy + "/Copy.frond"), QString());
+        QCOMPARE(digest(copy + '/' + sidecar), digest(source + '/' + sidecar));
+
+        QVERIFY(writeCard('Y', 2));
+        QVERIFY(frondSessions::writeZaurusCfSwap(source, {id.toHex(), true, false}));
+        const auto recovered = root.filePath("Recovered");
+        QCOMPARE(frondSessions::copyPackable(source, recovered, "Recovered"), QString());
+        QCOMPARE(frondSessions::checkImportedSiblings(recovered, recovered + "/Recovered.frond", false, true), QString());
+        QCOMPARE(digest(recovered + '/' + sidecar), digest(source + '/' + sidecar));
+
+        writeFrond(path, "psion-revo", headers, 9);
+        QVERIFY(!frondSessions::isMachineFolder(source));
+        QVERIFY(!frondSessions::checkImportedSiblings(source, path, false, true).isEmpty());
+    }
+
+    void psionProBootSetup() {
+        QTemporaryDir root;
+        const auto folder = root.filePath("sessions");
+        const auto name = frondSessions::reserve(folder, "Pro", "psion-5mx-pro");
+        QVERIFY(!name.isEmpty());
+        const auto path = frondSessions::filePath(folder, name);
+        const auto raw = frondSessions::machineDirOf(path) + '/' + frondSessions::psionProBootCard;
+        QFile card(raw);
+        QVERIFY(card.open(QIODevice::WriteOnly));
+        QCOMPARE(card.write(QByteArray(513, '\0')), 513);
+        card.close();
+        QVERIFY(!frondFirmware::validatePsionProBoot(raw, true).isEmpty());
+        QVERIFY(card.open(QIODevice::WriteOnly));
+        QCOMPARE(card.write(QByteArray("FRONDCF") + QByteArray(505, '\0')), 512);
+        card.close();
+        QVERIFY(!frondFirmware::validatePsionProBoot(raw, true).isEmpty());
+        QVERIFY(card.open(QIODevice::WriteOnly));
+        QCOMPARE(card.write(QByteArray(512, '\0')), 512);
+        card.close();
+        QCOMPARE(frondFirmware::validatePsionProBoot(raw, true), QString());
+        QVERIFY(!frondFirmware::validatePsionProBoot(raw, false).isEmpty());
+        QVERIFY(!frondFirmware::validatePsionProBoot({}, false).isEmpty());
+        QString duplicate;
+        const auto setup = frondSessions::describe(path);
+        QVERIFY(!setup.saved && setup.device == "psion-5mx-pro");
+        QCOMPARE(frondSessions::duplicate(folder, setup, &duplicate), QString());
+        const auto duplicateDir = frondSessions::machineDir(folder, duplicate);
+        QCOMPARE(digest(duplicateDir + '/' + frondSessions::psionProBootCard), digest(raw));
+    }
+
+    void fiveMxPickerSmoke_data() {
+        QTest::addColumn<QString>("id");
+        QTest::addColumn<QString>("firmwareName");
+        QTest::addColumn<QString>("bootImage");
+        QTest::addColumn<bool>("useCard");
+        QTest::newRow("5mx") << QString("psion-5mx") << QString("5mx.bin") << QString() << false;
+        QTest::newRow("MC218") << QString("psion-mc218") << QString("mc218.bin") << QString() << false;
+        QTest::newRow("Pro OS") << QString("psion-5mx-pro") << QString("pro.bin") << QString("pro-de.bin") << false;
+        QTest::newRow("Pro CF") << QString("psion-5mx-pro") << QString("pro.bin") << QString("pro-en.img") << true;
+    }
+
+    void fiveMxPickerSmoke() {
+        const auto smoke = qEnvironmentVariable("FROND_PSION_SMOKE");
+        if (smoke.isEmpty())
+            QSKIP("Set FROND_PSION_SMOKE to the private firmware fixtures.");
+        QFETCH(QString, id);
+        QFETCH(QString, firmwareName);
+        QFETCH(QString, bootImage);
+        QFETCH(bool, useCard);
+        const QDir fixtures(smoke);
+        const auto firmware = fixtures.filePath(firmwareName);
+        const QImage expected(fixtures.filePath((bootImage.isEmpty() ? firmwareName : bootImage) + ".png"));
+        QVERIFY(QFileInfo(firmware).isReadable() && !expected.isNull());
+        QVERIFY(bootImage.isEmpty() || QFileInfo(fixtures.filePath(bootImage)).isReadable());
+        QVERIFY(QFileInfo(cardsCore()).isExecutable());
+        cardsReset();
+        QSettings().clear();
+        QSettings().setValue("resume", false);
+        MainWindow window(cardsCore());
+        window.show();
+        bool picked = false;
+        whenShown<FirmwareDialog>([&](FirmwareDialog* dialog) {
+            const auto end = qScopeGuard([&] { if (!picked) dialog->reject(); });
+            auto* menu = dialog->findChild<QPushButton*>("deviceButton")->menu();
+            const auto group = menu->findChild<QMenu*>(QString("deviceGroup%1").arg(int(DeviceGroup5::psion)));
+            QVERIFY(group);
+            const auto options = group->actions();
+            const auto at = std::find_if(options.cbegin(), options.cend(), [&](const QAction* action) { return action->data() == id; });
+            QVERIFY(at != options.cend());
+            (*at)->trigger();
+            dialog->findChild<QLineEdit*>("nor")->setText(firmware);
+            QVERIFY(!dialog->findChild<QLineEdit*>("nand")->isVisible());
+            QCOMPARE(dialog->machineSettings->engine->currentData().toBool(), true);
+            auto* mode = dialog->findChild<QComboBox*>("psionBootMode");
+            QCOMPARE(mode->isVisible(), !bootImage.isEmpty());
+            if (!bootImage.isEmpty()) {
+                mode->setCurrentIndex(int(useCard));
+                QVERIFY(!dialog->importImages().isEmpty());
+                dialog->findChild<QLineEdit*>("psionBoot")->setText(fixtures.filePath(bootImage));
+            }
+            QString error;
+            QTimer closeError;
+            connect(&closeError, &QTimer::timeout, dialog, [&] {
+                if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                    error = box->text();
+                    box->reject();
+                }
+            });
+            closeError.start(50);
+            dialog->findChild<QPushButton*>("import")->click();
+            picked = dialog->result() == QDialog::Accepted;
+            QVERIFY2(picked, qPrintable(error));
+        });
+        window.findChild<QPushButton*>("addDevice")->click();
+        QVERIFY(picked);
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("stop")->isEnabled(), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QLabel*>("cfState")->text().contains(bootImage.isEmpty() ? "No card" : "Inserted"), 10000);
+        QVERIFY(!window.findChild<QPushButton*>("internalFiles")->isHidden());
+        QVERIFY(!window.findChild<QPushButton*>("psionBackup")->isHidden());
+        QVERIFY(!window.findChild<QPushButton*>("psionRestore")->isHidden());
+        QVERIFY(!window.findChild<QCheckBox*>("runningScreenOnly")->isHidden());
+        QVERIFY(window.findChild<QAction*>("barSync")->isVisible());
+        const QDir captures(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/Frond");
+        const auto existing = captures.entryList({"*.png"}, QDir::Files);
+        auto* capture = window.findChild<QAction*>("machineScreenshot");
+        QVERIFY(capture);
+        QElapsedTimer wait;
+        wait.start();
+        QImage actual;
+        bool matches = false;
+        do {
+            capture->trigger();
+            QTest::qWait(3500);
+            for (const auto& name : captures.entryList({"*.png"}, QDir::Files, QDir::Time)) {
+                if (existing.contains(name)) continue;
+                actual = QImage(captures.filePath(name));
+                if (actual.size() != expected.size()) break;
+                int foreground = 0, matched = 0, toolbar = 0, matchedToolbar = 0;
+                for (int y = 0; y < expected.height(); ++y)
+                    for (int x = 0; x < expected.width(); ++x) {
+                        const bool expectedInk = qGray(expected.pixel(x, y)) < 96;
+                        const bool actualInk = qGray(actual.pixel(x, y)) < 96;
+                        foreground += expectedInk || actualInk;
+                        matched += expectedInk && actualInk;
+                        if (x >= 570) {
+                            toolbar += expectedInk || actualInk;
+                            matchedToolbar += expectedInk && actualInk;
+                        }
+                    }
+                matches = foreground > 100 && matched * 100 >= foreground * 87;
+                // The English boot card can list the desktop files in a different order.
+                if (useCard && foreground > 100 && toolbar > 100)
+                    matches |= matched * 100 >= foreground * 70 && matchedToolbar * 100 >= toolbar * 90;
+                break;
+            }
+        } while (!matches && wait.elapsed() < 75000);
+        if (!actual.isNull()) QVERIFY(actual.save(fixtures.filePath((bootImage.isEmpty() ? firmwareName : bootImage) + ".qt.png")));
+        QVERIFY2(matches, "Firmware did not reach the stock desktop");
+        auto* caseButton = window.findChild<QPushButton*>("psionCase");
+        QVERIFY(caseButton && !caseButton->isHidden());
+        QTRY_VERIFY_WITH_TIMEOUT(caseButton->isEnabled(), 10000);
+        QCOMPARE(caseButton->text(), QString("Close case"));
+        caseButton->click();
+        QTRY_COMPARE(caseButton->text(), QString("Open case"));
+        QTRY_VERIFY(caseButton->isEnabled());
+        caseButton->click();
+        QTRY_COMPARE(caseButton->text(), QString("Close case"));
+        window.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 15000);
+        const auto saved = QDir(cardsSessions()).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(saved.size(), 1);
+        const auto path = QDir(cardsSessions()).filePath(saved.front() + '/' + saved.front() + ".frond");
+        const auto info = frondSessions::describe(path);
+        QVERIFY(info.saved && info.device == id);
+        QVERIFY(!QFileInfo::exists(frondSessions::machineDirOf(path) + '/' + frondSessions::psionProBootOs));
+        QVERIFY(!QFileInfo::exists(frondSessions::machineDirOf(path) + '/' + frondSessions::psionProBootCard));
+    }
+
+    void fiveMxScreenOnly_data() {
+        QTest::addColumn<QString>("deviceId");
+        QTest::newRow("5mx") << QString("psion-5mx");
+        QTest::newRow("MC218") << QString("psion-mc218");
+        QTest::newRow("5mx Pro") << QString("psion-5mx-pro");
+    }
+
+    void fiveMxScreenOnly() {
+        QFETCH(QString, deviceId);
+        cardsReset();
+        QSettings().clear();
+        QSettings().setValue("resume", false);
+        QCOMPARE(frondFirmware::deviceFromId(deviceId) != frondFirmware::Device::automatic,
+                 frondFirmware::pickerOffers(deviceTypeNamed5(deviceId.toLatin1().constData())));
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto core = fakeInstallCore(files.path());
+        {
+            QFile id(files.filePath("device"));
+            QVERIFY(id.open(QIODevice::WriteOnly));
+            id.write(deviceId.toLatin1());
+        }
+        const auto path = cardsMachine("5mx", false, deviceId) + "/5mx.frond";
+        const auto info = frondSessions::describe(path);
+        QVERIFY(info.saved && !info.old && info.device == deviceId);
+        frondSessions::Preferences prefs;
+        prefs.fastEngine = false;
+        prefs.peripheralsSet = true;
+        prefs.serial = "plp-printer";
+        prefs.infrared = "phone";
+        prefs.showKeyboard = false;
+        prefs.screenOnly = true;
+        QCOMPARE(frondSessions::writePreferences(path, prefs), QString());
+        auto read = [&](const char* name) {
+            QFile file(files.filePath(name));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+        };
+        MainWindow window(core);
+        window.show();
+        window.openSession(path, true);
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("stop")->isEnabled(), 20000);
+        auto* screen = window.findChild<QCheckBox*>("runningScreenOnly");
+        QVERIFY(screen && !screen->isHidden() && screen->isChecked());
+        const auto args = read("launch-args");
+        QVERIFY(args.contains("--hide-buttons") && args.contains("--hide-keyboard") && args.contains("--window-fit\nfit"));
+        QVERIFY(args.contains("--engine\nexact") && args.contains("--serial\nplp-printer") && args.contains("--irda\nphone"));
+        QVERIFY(!args.contains("--no-sound") && args.contains("--sync-machine\n"));
+        auto* serial = window.findChild<QComboBox*>("serialMode");
+        auto* infrared = window.findChild<QComboBox*>("irdaMode");
+        QVERIFY(serial && serial->findData("plp-printer") >= 0 && serial->findData("modem") >= 0);
+        QVERIFY(infrared && infrared->findData("phone") >= 0 && infrared->findData("printer") >= 0);
+        screen->click();
+        QTRY_VERIFY(read("display-commands").contains("buttons=on\n"));
+        QVERIFY(frondSessions::readPreferences(path, &prefs) && !prefs.screenOnly && !prefs.showKeyboard);
+        QTRY_VERIFY(screen->isEnabled());
+        screen->click();
+        QTRY_VERIFY(read("display-commands").contains("buttons=off\n"));
+        QVERIFY(frondSessions::readPreferences(path, &prefs) && prefs.screenOnly && !prefs.showKeyboard);
+        QTRY_VERIFY(screen->isEnabled());
+        window.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 10000);
+        QDir(managedFolder()).removeRecursively();
+        QSettings().clear();
     }
 
     void zaurusStorageSessions() {
@@ -5641,7 +5904,10 @@ for line in s.makefile('rb'):
         auto rom = [&](int mib) {
             QByteArray bytes(mib << 20, '\0');
             auto put = [&](int at, quint32 v) { for (int i = 0; i < 4; ++i) bytes[at + i] = char(v >> (8 * i)); };
-            put(0, 0xea00003e); put(4, 0xea0003cc); put(0x8c, 0x50000000); put(0x90, quint32(mib) << 20);
+            put(0, 0xea00003e); put(4, 0xea0003cc); put(0x8c, 0x50000000);
+            put(0x90, quint32(mib == 12 ? 16 : mib) << 20);
+            if (mib == 16) put(0x80, 0x000e0801);
+            if (mib == 12) { put(0x80, 0x01030501); put(0x84, 0xba96d000); }
             const auto path = root.filePath(QString("epoc%1.bin").arg(mib));
             QFile f(path); f.open(QIODevice::WriteOnly); f.write(bytes);
             return path;
@@ -5651,6 +5917,19 @@ for line in s.makefile('rb'):
         QVERIFY(revo != frondFirmware::Device::automatic && plus != frondFirmware::Device::automatic &&
                 r618c != frondFirmware::Device::automatic);
         const auto eight = rom(8), sixteen = rom(16);
+        const auto mc218 = rom(12);
+        QCOMPARE(frondFirmware::detectDevice(mc218), static_cast<frondFirmware::Device>(deviceTypePsionMc218));
+        QCOMPARE(frondFirmware::validateFiles(revo, mc218, {}), QString("This is a Ericsson MC218 ROM image. Choose Ericsson MC218."));
+        QByteArray boot(psion5mxProBootFlash5.bytes, '\0');
+        const auto put = [&](int at, quint32 v) { for (int i = 0; i < 4; ++i) boot[at + i] = char(v >> (8 * i)); };
+        put(0, 0xea000006); put(4, 0xea000006); put(0x18, 0xea00199b); put(0x278, 0xeb0033ed);
+        QFile pro(root.filePath("pro.bin"));
+        QVERIFY(pro.open(QIODevice::WriteOnly));
+        QCOMPARE(pro.write(boot), qint64(boot.size()));
+        pro.close();
+        const auto proModel = static_cast<frondFirmware::Device>(deviceTypePsion5mxPro);
+        QCOMPARE(frondFirmware::detectDevice(pro.fileName()), proModel);
+        QCOMPARE(frondFirmware::validateFiles(proModel, pro.fileName(), {}), QString("Choose the Series 5mx Pro v1.09 bootloader image."));
         QCOMPARE(frondFirmware::detectDevice(eight), revo);
         QCOMPARE(frondFirmware::detectDevice(sixteen), r618c);
         frondFirmware::Device resolved = frondFirmware::Device::automatic;
@@ -9135,6 +9414,13 @@ int main(int argc, char** argv) {
 #endif
     qputenv("XDG_CONFIG_HOME", (directory.path() + "/config").toUtf8());
     qputenv("XDG_DATA_HOME", data.toUtf8());
+#ifdef Q_OS_LINUX
+    if (!QDir().mkpath(directory.filePath("config"))) return 1;
+    QFile userDirs(directory.filePath("config/user-dirs.dirs"));
+    if (!userDirs.open(QIODevice::WriteOnly) ||
+        userDirs.write("XDG_PICTURES_DIR=\"" + directory.filePath("pictures").toUtf8() + "\"\n") < 0) return 1;
+    userDirs.close();
+#endif
     // The link hub a window starts runs here too, on its own ports.
     // A unix socket path is limited to 107 characters, so the runtime folder is a short one under
     // the system temp folder.

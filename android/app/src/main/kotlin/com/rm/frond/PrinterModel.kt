@@ -112,6 +112,4 @@ class PrinterModel(
         val state = PrintJob.parsePort(reply.message)
         if (reply.ok && state.port == UsbPort.WIFI) host.runOnUiThread { if (port == UsbPort.WIFI) wifiText = PrintJob.wifiReadout(state) }
     }
-
-    fun close() = jobs.close()
 }

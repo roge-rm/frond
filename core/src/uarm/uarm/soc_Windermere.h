@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <vector>
 
 namespace winIrq {
@@ -214,11 +215,12 @@ struct WinSsp {
     uint8_t rx[16]{};
     uint32_t rxHead = 0, rxCount = 0;
     uint16_t result = 0;
+    uint8_t lastCommand = 0xff;
     uint32_t phase = 0;  // frames since the last command
     uint64_t conversions = 0, channelConversions[8]{};
     // The ADC's eight inputs, 12 bits each, set by the board.
     uint16_t channel[8]{};
-    void reset() { sscr0 = sscr1 = sssr = 0; rxHead = rxCount = 0; phase = 0; result = 0; }
+    void reset() { sscr0 = sscr1 = sssr = 0; rxHead = rxCount = 0; phase = 0; result = 0; lastCommand = 0xff; }
     void write(uint32_t value);
     uint32_t read();
     uint32_t status() const { return (sssr & ~0xcu) | (rxCount ? 4u : 0u); }
@@ -240,8 +242,8 @@ struct WinSsp {
 // "Windermere codec FIFO": the interrupt at half full, the last byte sent again when the FIFO runs dry, a byte
 // written to a full FIFO dropped, the FIFO emptied and the sample clock started afresh when CONFG turns it on
 // or off (on also starts from 0x55, so a new sound doesn't begin with the last one's byte), an interrupt
-// already raised staying up after CONFG turns it off until COEOI, COLFG's other bits 0, and CODR reads as 0x55
-// (the Revo has no microphone).
+// already raised staying up after CONFG turns it off until COEOI. Boards with a codec input use
+// CONFG bit 0 for playback and bit 1 for recording, with a separate FIFO for samples from the ADC.
 struct WinCodec {
     static constexpr unsigned depth = 8, ticksPerSample = 64;
     static constexpr uint8_t silence = 0x55;
@@ -252,16 +254,33 @@ struct WinCodec {
     uint32_t head = 0, count = 0, phase = 0;
     uint8_t out = silence;
     uint64_t played = 0, underruns = 0, overruns = 0;
+    std::function<uint8_t()> capture;
+    uint8_t received[2 * depth]{};
+    uint32_t rxHead = 0, rxCount = 0;
     void reset() {
         confg = lastSample = 0;
         samples = 0;
         clearFifo();
+        clearRecord();
         out = silence;
         played = underruns = overruns = 0;
     }
     void clearFifo() { head = count = phase = 0; }
+    void clearRecord() {
+        for (auto& value : received) value = 0;
+        rxHead = rxCount = 0;
+    }
     bool on() const { return confg & 3; }
-    uint32_t flags() const { return count >= depth ? 2u : 0u; }
+    bool recording() const { return capture && (confg & 2); }
+    uint32_t flags() const { return (count >= depth ? 2u : 0u) | (capture && !rxCount ? 1u : 0u); }
+    uint8_t read() {
+        if (!rxCount) return silence;
+        const uint8_t value = received[rxHead];
+        received[rxHead] = 0;
+        rxHead = (rxHead + 1) % std::size(received);
+        --rxCount;
+        return value;
+    }
     void write(uint8_t byte) {
         lastSample = byte;
         ++samples;
@@ -271,9 +290,11 @@ struct WinCodec {
     }
     void setConfig(uint32_t v) {
         const bool was = on();
+        const bool wasRecording = recording();
         confg = v & 0xff;
         if (was != on()) clearFifo();
         if (!was && on()) out = silence;
+        if (wasRecording != recording()) clearRecord();
     }
     // 512 kHz ticks to the next sample, UINT64_MAX while off.
     uint64_t ticksToEvent() const { return on() ? ticksPerSample - phase : UINT64_MAX; }
@@ -283,16 +304,26 @@ struct WinCodec {
         while (ticks >= ticksPerSample - phase) {
             ticks -= ticksPerSample - phase;
             phase = 0;
-            if (count) {
-                out = fifo[head];
-                head = (head + 1) % depth;
-                --count;
-            } else {
-                ++underruns;
+            if (!capture || (confg & 1)) {
+                if (count) {
+                    out = fifo[head];
+                    head = (head + 1) % depth;
+                    --count;
+                } else {
+                    ++underruns;
+                }
+                ++played;
+                if (count <= depth / 2) intc.raise(winIrq::codec);
+                sent(out, ticks);
             }
-            ++played;
-            if (count <= depth / 2) intc.raise(winIrq::codec);
-            sent(out, ticks);
+            if (recording()) {
+                const uint8_t sample = capture();
+                if (rxCount < std::size(received)) {
+                    received[(rxHead + rxCount) % std::size(received)] = sample;
+                    ++rxCount;
+                }
+                if (rxCount >= depth) intc.raise(winIrq::codec);
+            }
         }
         phase += uint32_t(ticks);
     }
@@ -302,6 +333,10 @@ struct WinCodec {
     template <class A> void stateFifo(A& a) {
         a.DoBuffer(fifo, depth).Do32(head).Do32(count).Do32(phase).Do8(out).Do64(played).Do64(underruns).Do64(overruns);
         a.Require(head < depth && count <= depth && phase < ticksPerSample, "codec fifo");
+    }
+    template <class A> void stateRecord(A& a) {
+        a.DoBuffer(received, sizeof received).Do32(rxHead).Do32(rxCount);
+        a.Require(rxHead < std::size(received) && rxCount <= std::size(received), "codec input fifo");
     }
 };
 
@@ -350,7 +385,7 @@ struct WinPower {
     // the wake-up pin, bit 8 (WUDR) reads the pin; EKern's standby loop (0x5000e2c4) reads both after an
     // EINT2 wake and only wakes for good with WUON set. ASSUMPTION "Windermere WUON and WUDR": the
     // ARM7100 family's SYSFLG layout, WUON cleared by STFCLR.
-    static constexpr uint32_t coldStart = 0x2000;
+    static constexpr uint32_t coldStart = 0x2000, warmStart = 0x0800;
     uint32_t flags = 0;
     bool wakeLevel = false;
     // PWRSR bit 7 (DCDET): mains in. A board input, set by the machine; not reset and not saved.

@@ -1,5 +1,8 @@
 #include "windermere_machine.h"
 
+#include "psion_5mx_board.h"
+#include "revo_sound.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -82,9 +85,12 @@ namespace {
 
 std::unique_ptr<WindermereMachine> WindermereMachine::create(const WindermereOptions& options, std::vector<uint8_t> rom,
                                                              bool fast, std::string& error) {
-    const uint32_t chip = options.romChipBytes;
-    if (!chip || (chip & (chip - 1)) || chip > csSize || rom.size() > 2 * uint64_t(chip) || rom.size() % 4 || rom.empty()) {
-        error = "the ROM must fit two chip selects of a power of two each";
+    const uint32_t chip = options.romChipBytes, chip1 = options.cs1Bytes();
+    const auto validChip = [](uint32_t bytes) { return bytes && !(bytes & (bytes - 1)) && bytes <= csSize; };
+    const size_t romBytes = size_t(chip) + chip1;
+    if (!validChip(chip) || (!options.bootFlash && !validChip(chip1)) || rom.size() > romBytes ||
+        rom.size() % 4 || rom.empty()) {
+        error = "the firmware does not fit the mapped chips";
         return nullptr;
     }
     if (!options.ramBytes || (options.ramBytes & (options.ramBytes - 1)) || options.ramBytes > bankSize ||
@@ -98,8 +104,8 @@ std::unique_ptr<WindermereMachine> WindermereMachine::create(const WindermereOpt
         return nullptr;
     }
     std::unique_ptr<WindermereMachine> m(new WindermereMachine(options));
-    // Each chip select holds romChipBytes; a short image reads as 0xff past its end.
-    m->romImage.assign(2 * size_t(chip), 0xff);
+    // A short image reads as 0xff past its end.
+    m->romImage.assign(romBytes, 0xff);
     std::memcpy(m->romImage.data(), rom.data(), rom.size());
     m->romCrc = crc::CRC32(m->romImage.data(), m->romImage.size());
     m->mem = memInit();
@@ -191,6 +197,10 @@ uint64_t WindermereMachine::runHz() const {
 }
 
 WindermereMachine::WindermereMachine(const WindermereOptions& options) : options(options) {
+    if (options.series5mx)
+        soc.codec.capture = [this] {
+            return microphoneSample ? microphoneSample() : WinCodec::silence;
+        };
     for (unsigned n = 0; n < 2; ++n)
         soc.uarts[n].sink = [this, n](uint8_t byte, uint64_t at) {
             PeerTime t(*this, at);
@@ -214,7 +224,7 @@ void WindermereMachine::setPower(const revoPower::Inputs& in) {
     const bool wasLow = powerIn.batteryLow;
     powerIn = in;
     applyPower(!wasLow);
-    gauge.setCharge(in.gaugeCounts, revoPower::chargeEfficiency);
+    if (!options.series5mx) gauge.setCharge(in.gaugeCounts, revoPower::chargeEfficiency);
 }
 
 // The inputs on the blocks; with rise, a battery low line that is up raises its FIQ. The line is a level: it
@@ -224,7 +234,7 @@ void WindermereMachine::applyPower(bool rise) {
     soc.ssp.channel[revoPower::referenceChannel] = powerIn.reference;
     soc.power.mains = powerIn.mains;
     uint8_t& b = soc.gpio.input[WinGpio::b];
-    b = uint8_t(powerIn.charger ? b | 0x80 : b & ~0x80);
+    if (!options.series5mx) b = uint8_t(powerIn.charger ? b | 0x80 : b & ~0x80);
     if (rise && powerIn.batteryLow) soc.intc.raise(winIrq::batteryLow);
     updateLines();
 }
@@ -442,11 +452,15 @@ WindermereMachine::~WindermereMachine() {
 // Guest time and the clock counts carry on through a reset; they start at 0 with the machine.
 void WindermereMachine::boot(bool cold) {
     soc.reset(options.rtcStart);
+    etna.reset();
     if (cold) {
         soc.power.flags |= WinPower::coldStart;
         soc.rtc.keepNextSet = options.keepClockOnColdStart;
+    } else if (options.bootFlash) {
+        soc.power.flags |= WinPower::warmStart;
     }
     for (unsigned p = 0; p < WinGpio::count; ++p) soc.gpio.input[p] = options.pinLevels[p];
+    if (options.series5mx) applyCase();
     for (unsigned c = 0; c < 8; ++c) soc.ssp.channel[c] = options.adc[c];
     applyPower(true);
     eeprom.resetPins();
@@ -462,7 +476,7 @@ void WindermereMachine::boot(bool cold) {
     irqLine = fiqLine = halt = standby = false;
     // Keys held and the pen stay where they are across a reset. On held through it is only the pin's level:
     // no press was seen, so WUON and EINT2 stay clear.
-    soc.power.wakeLevel = keyDown(revoBoard::onColumn, revoBoard::onRow);
+    soc.power.wakeLevel = wakeKeyDown();
     if (pen) {
         soc.ssp.channel[revoBoard::touchXChannel] = touchRaw[0];
         soc.ssp.channel[revoBoard::touchYChannel] = touchRaw[1];
@@ -479,6 +493,7 @@ void WindermereMachine::boot(bool cold) {
     // The lines are as the host left them; a reset has no change to latch.
     setSerialInputs(serialInputs);
     soc.uarts[1].modemChanged = false;
+    if (options.series5mx) updateEtnaLines();
     soc.uartLines();
     updateLines();
 }
@@ -497,7 +512,14 @@ void WindermereMachine::hardReset(uint32_t rtcSeconds) {
 }
 
 void WindermereMachine::forwardClock(uint64_t seconds) {
+    const uint32_t untilMatch = soc.rtc.match - soc.rtc.seconds;
+    // A saved machine's RTC can pass its match while the session is closed.
     soc.rtc.seconds = uint32_t(soc.rtc.seconds + seconds);
+    if (soc.rtc.halvesSet) soc.rtc.keptSeconds = uint32_t(soc.rtc.keptSeconds + seconds);
+    if (seconds >= (untilMatch ? uint64_t(untilMatch) : (uint64_t(1) << 32))) {
+        soc.intc.raise(winIrq::rtcMatch);
+        updateLines();
+    }
 }
 
 uint32_t WindermereMachine::pc() const { return cpuGetRegisters(cpuCore)[15]; }
@@ -529,6 +551,19 @@ bool WindermereMachine::writeDram(uint32_t address, const void* data, size_t n) 
     return true;
 }
 
+bool WindermereMachine::englishProKeyboard() const {
+    if (!options.bootFlash) return false;
+    const auto word = [this](uint32_t offset) {
+        uint32_t value = 0;
+        readDram(dramBase + offset, &value, sizeof(value));
+        return value;
+    };
+    // The stock loader writes the handoff word at +8 after either CF or serial recovery.
+    // Build 319's English patch has an 11 MiB logical ROM, where the German image has 16 MiB.
+    return word(0x08) == 0xabbadaba && word(0x80) == 0x013f0501 && word(0x84) == 0x4fcbb000 &&
+           word(0x90) == 0x00b00000;
+}
+
 bool WindermereMachine::screenGrey(std::vector<uint8_t>& grey, unsigned& width, unsigned& height) const {
     WinFrame frame;
     if (!screen(frame)) return false;
@@ -545,12 +580,56 @@ unsigned WindermereMachine::contrast() const {
     return unsigned(c < 0 ? 0 : c > 31 ? 31 : c);
 }
 
+bool WindermereMachine::backlightOn() const {
+    return options.series5mx && !standby && soc.lcd.on() && soc.gpio.output(WinGpio::c, 4) &&
+           soc.gpio.pin(WinGpio::c, 4);
+}
+
+bool WindermereMachine::recorderLightOn() const {
+    return options.series5mx && soc.gpio.output(WinGpio::d, 4) && soc.gpio.pin(WinGpio::d, 4);
+}
+
+uint32_t WindermereMachine::codecGain() const {
+    const auto& gpio = soc.gpio;
+    if (!options.series5mx) return revoSound::codecGain(gpio);
+    if ((gpio.driven(WinGpio::d) & gpio.data[WinGpio::d] & 3) != 3) return 0;
+    // VOLO and VOL1 are in the ETNA port rather than Windermere port E.
+    return (4u - (etna.port & 3u)) * 16384;
+}
+
 void WindermereMachine::setKey(unsigned column, unsigned row, bool down) {
     if (column >= 8 || row >= 7) return;
     if (down) matrix[column] |= uint8_t(1u << row);
     else matrix[column] &= uint8_t(~(1u << row));
-    if (column == revoBoard::onColumn && row == revoBoard::onRow) {
-        soc.wakePin(down);
+    const bool wake = wakeKeyDown();
+    if (wake != soc.power.wakeLevel) {
+        soc.wakePin(wake);
+        // The 5mx standby path masks EINT2. The wake pin still starts the core.
+        if (options.series5mx && wake) standby = false;
+        updateLines();
+    }
+}
+
+bool WindermereMachine::wakeKeyDown() const {
+    return keyDown(revoBoard::onColumn, revoBoard::onRow) ||
+           (options.series5mx && (keyDown(0, 6) || keyDown(1, 6) || keyDown(7, 5)));
+}
+
+void WindermereMachine::applyCase() {
+    auto& pins = soc.gpio.input[WinGpio::b];
+    // ECust reads PB6 high for a closed case. EPOC polls it for automatic switch-off.
+    pins = uint8_t(lidOpen ? pins & ~0x40 : pins | 0x40);
+}
+
+void WindermereMachine::setCaseOpen(bool open) {
+    if (!options.series5mx || open == lidOpen) return;
+    lidOpen = open;
+    applyCase();
+    // ECust drives PB6 high before standby when opening the case should wake the machine.
+    if (open && standby && soc.gpio.output(WinGpio::b, 6) && soc.gpio.pin(WinGpio::b, 6)) {
+        soc.wakePin(true);
+        soc.wakePin(wakeKeyDown());
+        standby = false;
         updateLines();
     }
 }
@@ -567,15 +646,49 @@ uint8_t WindermereMachine::keyboardRows(uint8_t kscan) const {
 }
 
 void WindermereMachine::setPen(bool down, int x, int y) {
+    const bool pressed = down && !pen;
     pen = down;
     if (down) {
-        revoBoard::touchReading(x, y, touchRaw[0], touchRaw[1]);
+        if (options.series5mx) psion5mxBoard::touchReading(x, y, touchRaw[0], touchRaw[1]);
+        else revoBoard::touchReading(x, y, touchRaw[0], touchRaw[1]);
         soc.ssp.channel[revoBoard::touchXChannel] = touchRaw[0];
         soc.ssp.channel[revoBoard::touchYChannel] = touchRaw[1];
-        soc.intc.raise(winIrq::eint3);
+        // The 5mx ADC's power-down mode enables PENIRQ only with PD1 and PD0 clear.
+        const bool penWake = (soc.ssp.lastCommand & 3) == 0;
+        if (!options.series5mx || !standby || penWake) soc.intc.raise(winIrq::eint3);
+        if (options.series5mx && pressed && penWake) standby = false;
     } else {
         soc.intc.clear(winIrq::eint3);
     }
+    updateLines();
+}
+
+bool WindermereMachine::insertCompactFlash(bool writeProtected) {
+    if (!options.series5mx || !etna.attach(writeProtected)) return false;
+    soc.intc.raise(winIrq::mediaChange);
+    updateEtnaLines();
+    return true;
+}
+
+void WindermereMachine::ejectCompactFlash() {
+    if (!compactFlashInserted()) return;
+    etna.detach();
+    soc.intc.raise(winIrq::mediaChange);
+    updateEtnaLines();
+}
+
+void WindermereMachine::setCompactFlashWriteProtect(bool locked) {
+    if (!compactFlashInserted()) return;
+    etna.setWriteProtected(locked);
+    updateEtnaLines();
+}
+
+void WindermereMachine::updateEtnaLines() {
+    auto& input = soc.gpio.input[WinGpio::d];
+    input = uint8_t((input & ~0x80u) | (etna.present() ? 0x80u : 0));
+    // Stock 5mx binds ETNA's child interrupts under IrqExt1. MCEOI acknowledges the separate door edge.
+    if (etna.interrupt()) soc.intc.raise(winIrq::eint1);
+    else soc.intc.clear(winIrq::eint1);
     updateLines();
 }
 
@@ -630,12 +743,18 @@ std::string WindermereMachine::stopText() const {
 
 bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
     auto& m = *static_cast<WindermereMachine*>(context);
-    const uint32_t chip = m.options.romChipBytes;
     // ROM copies: each chip select repeats its chip.
     if (address < 2 * csSize) {
-        const uint32_t at = (address >= cs1Base ? chip : 0) + (address & (chip - 1));
+        if (m.options.bootFlash) {
+            if (!write) std::memset(data, 0xff, size);
+            return true;
+        }
+        const bool second = address >= cs1Base;
+        const uint32_t chip = second ? m.options.cs1Bytes() : m.options.romChipBytes;
+        const uint32_t offset = address & (chip - 1);
         if (write) return m.refuse(address, size, write, 0, "write to ROM");
-        if ((address & (chip - 1)) + size > chip) return m.refuse(address, size, write, 0, "ROM access across a copy");
+        if (offset + size > chip) return m.refuse(address, size, write, 0, "ROM access across a copy");
+        const uint32_t at = (second ? m.options.romChipBytes : 0) + offset;
         std::memcpy(data, m.romImage.data() + at, size);
         return true;
     }
@@ -663,9 +782,50 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
         if (!write) std::memcpy(data, &value, size);
         return true;
     }
+    if (m.options.series5mx && address >= psion5mxBoard::etnaBase &&
+        address < psion5mxBoard::etnaBase + psion5mxBoard::etnaSize && size <= 4) {
+        uint32_t value = 0;
+        if (write) std::memcpy(&value, data, size);
+        if (!m.etnaAccess(address - psion5mxBoard::etnaBase, size, write, value)) return false;
+        if (!write) std::memcpy(data, &value, size);
+        return true;
+    }
+    if (m.options.series5mx && address >= PsionEtna::cardBase &&
+        address < PsionEtna::cardBase + 4 * PsionEtna::windowSize && (size == 1 || size == 2 || size == 4)) {
+        m.catchUp();
+        cpuSetSlowPath(m.cpuCore, SLOW_PATH_REASON_RESCHEDULE);
+        m.mmioSeen = true;
+        m.etna.accessCard(address - PsionEtna::cardBase, size, write, static_cast<uint8_t*>(data));
+        m.updateEtnaLines();
+        if (m.mmioTrace) {
+            uint32_t value = 0;
+            std::memcpy(&value, data, size);
+            m.mmioTrace(cpuGetCurInstrPC(m.cpuCore), address, size, write, value);
+        }
+        return true;
+    }
     uint32_t value = 0;
     if (write && size <= 4) std::memcpy(&value, data, size);
     return m.refuse(address, size, write, value, "nothing is mapped here");
+}
+
+bool WindermereMachine::etnaAccess(uint32_t offset, unsigned size, bool write, uint32_t& value) {
+    if ((size != 1 && size != 2 && size != 4) || offset >= 0x10 || (offset & (size - 1)))
+        return refuse(psion5mxBoard::etnaBase + offset, size, write, value, "unmapped ETNA register");
+    catchUp();
+    cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
+    mmioSeen = true;
+    if (write) {
+        for (unsigned i = 0; i < size; ++i) etna.writeReg(offset + i, uint8_t(value >> (8 * i)));
+        if (offset <= PsionEtna::portA && offset + size > PsionEtna::portA) pins();
+    } else {
+        value = 0;
+        for (unsigned i = 0; i < size; ++i)
+            value |= uint32_t(etna.readReg(offset + i, eeprom.dataOut(), options.bootFlash)) << (8 * i);
+    }
+    updateEtnaLines();
+    if (mmioTrace) mmioTrace(cpuGetCurInstrPC(cpuCore), psion5mxBoard::etnaBase + offset, size, write, value);
+    return true;
 }
 
 bool WindermereMachine::mmio(uint32_t offset, unsigned size, bool write, uint32_t& value) {
@@ -676,7 +836,7 @@ bool WindermereMachine::mmio(uint32_t offset, unsigned size, bool write, uint32_
     mmioSeen = true;
     soc.timeNs = elapsedNs;
     // PD7 reads the line: the gauge's level where the host lets go.
-    if (offset == 0xe0c && !write) {
+    if (!options.series5mx && offset == 0xe0c && !write) {
         uint8_t& d = soc.gpio.input[WinGpio::d];
         d = uint8_t(gauge.released(elapsedNs) ? d | 0x80 : d & ~0x80);
     }
@@ -693,16 +853,23 @@ bool WindermereMachine::mmio(uint32_t offset, unsigned size, bool write, uint32_
         for (unsigned n = 0; n < sizeof pollLoops / sizeof pollLoops[0]; ++n)
             if ((pollLoopsFound >> n & 1) && pollLoops[n].readPc == pc && pollLoops[n].lr == lr) pollHit = n + 1;
     }
-    updateLines();
+    if (options.series5mx && write && (offset == 0xe04 || offset == 0xe14)) updateEtnaLines();
+    else updateLines();
     return true;
 }
 
 // The board's pins after a GPIO change: the EEPROM on PB0 (CS), PB1 (clock), PE2 (data in), PE3 (data out),
 // and the gauge on PD7, which the host pulls low where it drives the pin with a 0.
 void WindermereMachine::pins() {
-    revoEepromPins(soc, eeprom);
-    gauge.setRate(soc.cpuHz(), runHz());
-    gauge.host(soc.gpio.output(WinGpio::d, 7) && !(soc.gpio.data[WinGpio::d] & 0x80), elapsedNs);
+    if (options.series5mx) {
+        const auto& g = soc.gpio;
+        eeprom.pins(g.pin(WinGpio::b, 0), g.pin(WinGpio::b, 1), true, (etna.port & 4) != 0);
+        etna.setPowerDisabled(g.output(WinGpio::b, 7) && (g.data[WinGpio::b] & 0x80));
+    } else {
+        revoEepromPins(soc, eeprom);
+        gauge.setRate(soc.cpuHz(), runHz());
+        gauge.host(soc.gpio.output(WinGpio::d, 7) && !(soc.gpio.data[WinGpio::d] & 0x80), elapsedNs);
+    }
     infraredChanged();
     const bool dtr = serialPowered() && serialDtr();
     if (dtr != cableDtr) {
@@ -961,8 +1128,10 @@ uint8_t* WindermereMachine::leanPage(void* context, uint32_t pa, bool write, boo
         return m.ramBuffer + ((pa - dramBase) & (m.options.ramBytes - 1) & ~0xfffu);
     }
     if (write || pa >= 2 * csSize) return nullptr;
-    const uint32_t chip = m.options.romChipBytes;
-    return m.romImage.data() + (pa >= cs1Base ? chip : 0) + (pa & (chip - 1) & ~0xfffu);
+    if (m.options.bootFlash) return pa < m.options.romChipBytes ? m.romImage.data() + (pa & ~0xfffu) : nullptr;
+    const bool second = pa >= cs1Base;
+    const uint32_t chip = second ? m.options.cs1Bytes() : m.options.romChipBytes;
+    return m.romImage.data() + (second ? m.options.romChipBytes : 0) + (pa & (chip - 1) & ~0xfffu);
 }
 
 // Every instruction class the lean path asks about runs there as in the interpreter.
@@ -1065,7 +1234,8 @@ namespace {
     constexpr uint32_t secIdentity = stateFourcc("WINI"), secCpu = stateFourcc("CPU "), secIcache = stateFourcc("ICAC"),
                        secTlb = stateFourcc("TLB "), secCost = stateFourcc("C710"), secDram = stateFourcc("DRAM"),
                        secBlocks = stateFourcc("BLKS"), secEeprom = stateFourcc("EEPR"), secMachine = stateFourcc("MACH"),
-                       secGauge = stateFourcc("BQ18"), secCodec = stateFourcc("CODC");
+                       secGauge = stateFourcc("BQ18"), secCodec = stateFourcc("CODC"), secEtna = stateFourcc("ETNA"),
+                       secPsion5mx = stateFourcc("5MXP");
     constexpr uint64_t layoutFor(uint32_t version) {
         return stateLayoutMix(stateLayoutMix(0xcbf29ce484222325ull, 0x57494e44), version);
     }
@@ -1111,6 +1281,10 @@ bool WindermereMachine::saveState(std::vector<uint8_t>& out, std::string& why) {
         auto a = file.begin(secIdentity, stateVersion);
         uint32_t ram = options.ramBytes, chip = options.romChipBytes, rom = romCrc;
         a.Fixed32(ram).Fixed32(chip).Fixed32(rom);
+        if (options.romChip1Bytes) {
+            uint32_t chip1 = options.cs1Bytes();
+            a.Fixed32(chip1);
+        }
         file.end();
     }
     { auto a = file.begin(secCpu, winCpuVersion); cpu->stateCpu(a); file.end(); }
@@ -1137,6 +1311,16 @@ bool WindermereMachine::saveState(std::vector<uint8_t>& out, std::string& why) {
         f.touch[1] = touchRaw[1];
         f.contrast = uint32_t(userContrast);
         f.state(a);
+        file.end();
+    }
+    if (options.series5mx) {
+        auto a = file.begin(secEtna, 2);
+        etna.state(a);
+        file.end();
+        auto board = file.begin(secPsion5mx, 2);
+        soc.codec.stateRecord(board);
+        board.DoBool(lidOpen);
+        board.Do8(soc.ssp.lastCommand);
         file.end();
     }
     file.finish();
@@ -1171,6 +1355,10 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     if (!open(secIdentity, version, a)) { why = "not a saved Windermere machine"; return false; }
     uint32_t ram = options.ramBytes, chip = options.romChipBytes, rom = romCrc;
     a.Fixed32(ram).Fixed32(chip).Fixed32(rom);
+    if (options.romChip1Bytes) {
+        uint32_t chip1 = options.cs1Bytes();
+        a.Fixed32(chip1);
+    }
     if (!done(a, "machine")) return false;
 
     auto cpu = std::make_unique<Arm920SavedState>();
@@ -1223,6 +1411,16 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
         codecState.stateFifo(a);
         if (!done(a, "codec")) return false;
     }
+    bool savedLidOpen = true;
+    uint8_t adcCommand = 0xff;
+    if (options.series5mx && file.find(secPsion5mx)) {
+        const bool current = open(secPsion5mx, 2, a);
+        if (!current && !open(secPsion5mx, 1, a)) { why = "unsupported saved 5mx board version"; return false; }
+        codecState.stateRecord(a);
+        a.DoBool(savedLidOpen);
+        if (current) a.Do8(adcCommand);
+        if (!done(a, "5mx board")) return false;
+    }
 
     MachineFields f;
     if (!open(secMachine, version, a)) { why = "no saved machine counts"; return false; }
@@ -1232,7 +1430,30 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     const int contrastOffset = int32_t(f.contrast);
     if (contrastOffset < -31 || contrastOffset > 31) { why = "the saved contrast doesn't fit"; return false; }
 
-    // Nothing from here on can fail. No cpuIrq call: the CPU's saved lines match irqLine and fiqLine.
+    PsionEtna savedEtna;
+    bool swapped = false;
+    if (options.series5mx) {
+        if (open(secEtna, 2, a)) {
+            if (!savedEtna.restore(a, etna, cfSwapOnLoad, swapped)) {
+                why = "the saved CompactFlash state doesn't match the card";
+                return false;
+            }
+            if (!done(a, "ETNA registers")) return false;
+        } else {
+            if (!open(secEtna, 1, a)) { why = "no saved ETNA registers"; return false; }
+            if (etna.present() && !cfSwapOnLoad) { why = "the saved machine has no CompactFlash card"; return false; }
+            if (etna.present()) {
+                savedEtna = etna;
+                savedEtna.reset();
+                swapped = true;
+            }
+            a.Do8(savedEtna.port).Do8(savedEtna.wake);
+            if (!done(a, "ETNA registers")) return false;
+        }
+    }
+
+    // Nothing from here on can fail. The CPU's saved lines match irqLine and fiqLine.
+    etna = savedEtna;
     cpuArm920ApplyState(cpuCore, *cpu);
     cpuArm710CostApply(cpuCore, costState);
     std::memcpy(ramBuffer, dram.data(), dram.size());
@@ -1249,8 +1470,10 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
         std::vector<uint8_t> bytes;
         StateWriter w(bytes);
         codecState.stateFifo(w);
+        codecState.stateRecord(w);
         StateReader r(bytes.data(), bytes.size());
         soc.codec.stateFifo(r);
+        soc.codec.stateRecord(r);
     }
     eeprom.restore(chipState);
     gauge = gaugeState;
@@ -1266,6 +1489,11 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     // differs from it (setPower after the load) or a reset raises it again.
     powerIn.batteryLow = f.flags[5];
     applyPower(false);
+    if (options.series5mx) {
+        lidOpen = savedLidOpen;
+        soc.ssp.lastCommand = adcCommand;
+        applyCase();
+    }
     std::memcpy(matrix, f.matrix, sizeof matrix);
     touchRaw[0] = f.touch[0];
     touchRaw[1] = f.touch[1];
@@ -1281,5 +1509,9 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     infraredReplaced();
     serialReplaced();
     setSerialInputs(serialInputs);
+    if (options.series5mx) {
+        if (swapped) soc.intc.raise(winIrq::mediaChange);
+        updateEtnaLines();
+    }
     return true;
 }

@@ -322,6 +322,31 @@ void testCodec() {
     assert(!w.codec.on() && !w.codec.count && !w.codec.played && !w.codec.samples);
 }
 
+void testCodecRecording() {
+    Windermere w;
+    w.reset(0);
+    unsigned pulled = 0, played = 0;
+    w.codec.capture = [&] { return uint8_t(++pulled); };
+    w.codecSent = [&](uint8_t, uint64_t) { ++played; };
+    constexpr unsigned irq = 1u << winIrq::codec;
+    wr(w, 0xa04, 2);
+    assert(rd(w, 0xa08) == 1 && rd(w, 0xa00) == WinCodec::silence);
+    w.advance(7 * 64, 0, 0);
+    assert(pulled == 7 && !played && !(w.intc.raw & irq));
+    w.advance(64, 0, 0);
+    assert(w.intc.raw & irq);
+    for (unsigned i = 1; i <= 8; ++i) {
+        assert(!(rd(w, 0xa08) & 1));
+        assert(rd(w, 0xa00) == i);
+    }
+    assert(rd(w, 0xa08) & 1);
+    wr(w, 0xa04, 1);
+    w.advance(64, 0, 0);
+    assert(pulled == 8 && played == 1);
+    for (int sample : {-32768, -1024, -128, 0, 128, 1024, 32767})
+        assert(std::abs(revoSound::alaw(revoSound::encodeAlaw(int16_t(sample))) - sample) <= 512);
+}
+
 // The buzzer callback follows BZCONT and TC1's LOAD and CTRL writes, not TC2's or other registers.
 void testBuzzerWrites() {
     Windermere w;
@@ -535,6 +560,7 @@ int main() {
     testReset();
     testEeprom();
     testCodec();
+    testCodecRecording();
     testBuzzerWrites();
     testSpeaker();
     std::printf("windermere-blocks: ok\n");

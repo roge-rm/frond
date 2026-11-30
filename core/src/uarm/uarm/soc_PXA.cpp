@@ -682,6 +682,8 @@ uint32_t *SocPXA::GetPendingFrame(uint32_t &firstDirtyLine, uint32_t &lastDirtyL
 
 void SocPXA::ResetPendingFrame() { return pxaLcdResetPendingFrame(lcd); }
 
+bool SocPXA::HasCompactFlashSlot() const { return deviceTypeIsZaurus5(deviceGetType(dev)); }
+
 DeviceType5 SocPXA::GetDeviceType() { return deviceGetType(dev); }
 
 DisplayMode SocPXA::GetDisplayMode() {

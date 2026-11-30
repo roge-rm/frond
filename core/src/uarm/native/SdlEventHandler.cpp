@@ -10,6 +10,7 @@
 #include "ShortcutKeys.h"
 #include "IrKeyboardMapping.h"
 #include "BuiltInKeyboardMapping.h"
+#include "soc_Revo.h"
 
 namespace {
     enum KeyId mapKey(SDL_Keycode keysym) {
@@ -167,7 +168,7 @@ SdlEventHandler::SdlEventHandler(SoC* soc, const DeviceControlProfile& controls,
     : soc(soc), shownControls(&controls), inputControls(&controls), controlView(controlView), scale(scale),
       rotation(controlView.revo ? Rotation::portrait_0 : rotation) {
     if (const auto* profile = deviceProfile5(soc->GetDeviceType())) controllerMap = controllerDefaults(*profile);
-    revo = deviceTypeIsPsionRevo5(soc->GetDeviceType());
+    revo = deviceTypeIsWindermere5(soc->GetDeviceType());
     padAttachedSeen = soc->GamepadAttached();
     width = deviceDisplayConfiguration.width;
     height = deviceDisplayConfiguration.height + deviceDisplayConfiguration.graffitiHeight;
@@ -316,6 +317,14 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_KEYDOWN: {
+                if (!shortcutSink && deviceTypeIsPsion5mxFamily5(soc->GetDeviceType()) &&
+                    event.key.keysym.scancode == SDL_SCANCODE_F11) {
+                    if (!event.key.repeat) {
+                        auto& machine = static_cast<SocRevo*>(soc)->Machine();
+                        machine.setCaseOpen(!machine.caseOpen());
+                    }
+                    break;
+                }
                 if (shortcutSink) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
                                                        controlView.zaurus.has_value() || revo)) {
@@ -346,7 +355,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 }
                 KeyId builtIn = soc->GamepadAttached() ? clieGamepadHostKey(scan) : keyInvalid;
                 if (!builtIn) builtIn = controlView.zaurus ? zaurusKeyboardKey(scan)
-                                      : revo ? revoHostKey(scan) : builtInKeyboardKey(*inputControls, scan);
+                                      : revo ? revoHostKey(scan, controlView.revo && revoFiveMx(*controlView.revo)) : builtInKeyboardKey(*inputControls, scan);
                 if (scan > SDL_SCANCODE_UNKNOWN && size_t(scan) < builtInHeld.size() && builtIn) {
                     if (!builtInHeld[scan]) {
                         builtInHeld[scan] = builtIn;
@@ -356,8 +365,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     }
                     break;
                 }
-                const KeyId key = controlView.zaurus ? zaurusControllerKey(event.key.keysym) : RevoFallback(hostKey(event.key.keysym.sym, *inputControls));
-                if (key >= keyIdFunction && !hasKey((*inputControls), key)) break;
+                const KeyId key = FallbackKey(event.key.keysym);
+                if (key >= keyIdFunction && !(revo && key >= keyIdKeyboard) && !hasKey((*inputControls), key)) break;
                 if (stickKeyBit(key) && hasStick(*inputControls)) {
                     stickKeys |= stickKeyBit(key);
                     UpdateStick();
@@ -393,7 +402,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     if (--codeHolds[code] == 0) soc->KeyboardKey(code, false);
                     break;
                 }
-                const KeyId key = controlView.zaurus ? zaurusControllerKey(event.key.keysym) : RevoFallback(hostKey(event.key.keysym.sym, *inputControls));
+                const KeyId key = FallbackKey(event.key.keysym);
                 if (stickKeyBit(key) && hasStick(*inputControls)) {
                     stickKeys &= uint8_t(~stickKeyBit(key));
                     UpdateStick();
@@ -528,14 +537,20 @@ int SdlEventHandler::ScreenWidth() const {
 int SdlEventHandler::ScreenHeight() const {
     return rotation==Rotation::landscape_90 || rotation==Rotation::landscape_270 ? width : height;
 }
-// On the Revo the Palm host keys would land on keyboard matrix spots (keyIdVoice is revoKey(6,0), n):
-// only Power is kept, the rest come through revoHostKey.
-KeyId SdlEventHandler::RevoFallback(KeyId key) const { return revo && key != keyIdPower ? keyInvalid : key; }
+KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
+    if (controlView.zaurus) return zaurusControllerKey(event);
+    // Android's controller events have no physical scancode and are held separately.
+    if (event.scancode == SDL_SCANCODE_UNKNOWN && controlView.revo && revoFiveMx(*controlView.revo))
+        if (const auto key = psionControllerKey(event.sym)) return key;
+    const auto key = hostKey(event.sym, *inputControls);
+    // Palm hard keys can overlap the Psion matrix. Power is the one shared shortcut.
+    return revo && key != keyIdPower ? keyInvalid : key;
+}
 bool SdlEventHandler::OnScreen(int x,int y) const {
     // The Revo's touch panel runs past the LCD for the icon bar.
     if (controlView.revo && !controlView.bare) {
         int penX, penY;
-        return revoGuestPen(revoDeviceLayout(controlView.keyboard, scale), x, y, penX, penY);
+        return revoGuestPen(revoDeviceLayout(controlView.keyboard, scale, *controlView.revo), x, y, penX, penY);
     }
     const auto screen = ScreenRect();
     const SDL_Point point{x, y};
@@ -544,7 +559,7 @@ bool SdlEventHandler::OnScreen(int x,int y) const {
 SDL_Rect SdlEventHandler::ScreenRect() const {
     if (controlView.zaurus && !controlView.bare)
         return zaurusDeviceLayout(ScreenWidth(), ScreenHeight(), *controlView.zaurus, scale).screen;
-    if (controlView.revo && !controlView.bare) return revoDeviceLayout(controlView.keyboard, scale).screen;
+    if (controlView.revo && !controlView.bare) return revoDeviceLayout(controlView.keyboard, scale, *controlView.revo).screen;
     return {int(scale * deviceScreenLeft(*shownControls, controlView)),
             int(scale * deviceScreenTop(*shownControls, controlView)),
             int(scale * ScreenWidth()), int(scale * ScreenHeight())};
@@ -557,8 +572,8 @@ KeyId SdlEventHandler::ControlAt(int x, int y, KeyId* also) const {
         return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index]);
     }
     if (controlView.revo && !controlView.bare) {
-        const int index = revoKeyAt(revoDeviceLayout(controlView.keyboard, scale), x, y);
-        return index < 0 ? keyInvalid : revoArtKey(revoArt(RevoLegends::uk).keys[index]);
+        const int index = revoKeyAt(revoDeviceLayout(controlView.keyboard, scale, *controlView.revo), x, y);
+        return index < 0 ? keyInvalid : revoArtKey(revoArt(revoDefaultLegends(*controlView.revo)).keys[index]);
     }
     return deviceControlAt(*shownControls, ScreenWidth(), ScreenHeight(),
                            int((x + 0.5f) / scale), int((y + 0.5f) / scale), controlView, also);
@@ -573,7 +588,9 @@ int SdlEventHandler::TabletKeyAt(int x, int y) const {
 bool SdlEventHandler::MovePen(int x, int y) {
     if (controlView.revo && !controlView.bare) {
         int penX, penY;
-        if (!revoGuestPen(revoDeviceLayout(controlView.keyboard, scale), x, y, penX, penY)) return false;
+        const auto layout = revoDeviceLayout(controlView.keyboard, scale, *controlView.revo);
+        if (!revoGuestPen(layout, x, y, penX, penY)) return false;
+        revoIcon = revoKeyAt(layout, x, y);
         soc->PenDown(penX, penY);
         return true;
     }
@@ -595,7 +612,11 @@ void SdlEventHandler::ReleasePointer() {
         if (!hardKeys[pointerKey] && !builtInHolds[pointerKey]) soc->KeyUp(pointerKey);
         pointerKey=keyInvalid; redrawRequested=true;
     }
-    if (penDown) { soc->PenUp();penDown=false; }
+    if (penDown) {
+        soc->PenUp();
+        penDown = false;
+        revoIcon = -1;
+    }
     Capture(false);
 }
 void SdlEventHandler::Capture(bool on) {
@@ -625,7 +646,10 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
     auto release = [&] {
         unpress(finger->key);
         unpress(finger->also);
-        if (finger->pen) soc->PenUp();
+        if (finger->pen) {
+            soc->PenUp();
+            revoIcon = -1;
+        }
         const bool stickFinger = finger->stick;
         *finger = {}; redrawRequested = true;
         if (stickFinger) UpdateStick();
@@ -704,7 +728,10 @@ void SdlEventHandler::ReleaseFingers() {
         if (!finger.active) continue;
         for (const KeyId key : {finger.key, finger.also})
             if (key && --builtInHolds[key] == 0 && !hardKeys[key] && pointerKey != key) soc->KeyUp(key);
-        if (finger.pen) soc->PenUp();
+        if (finger.pen) {
+            soc->PenUp();
+            revoIcon = -1;
+        }
         finger = {};
     }
     UpdateStick();
@@ -845,7 +872,8 @@ void SdlEventHandler::UpdateGamepad() {
         if (!found) found = pushed(entry.second);
     }
     const GamepadInput input = gamepadInput(controllerMap, held, stickX, stickY,
-                                            zodiac, soc->GamepadAttached(), &padDirections);
+                                            zodiac, soc->GamepadAttached(), &padDirections,
+                                            controlView.revo && revoFiveMx(*controlView.revo));
     for (unsigned key = 1; key < keyIdCount; ++key) {
         const DeviceKeyMask bit = deviceKeyBit(KeyId(key));
         if ((input.keys & bit) == (padKeys & bit)) continue;

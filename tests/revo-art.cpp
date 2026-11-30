@@ -1,7 +1,8 @@
 // Psion Revo family art: keys against the Windermere keyboard matrix, icon bar geometry, hit
 // testing, pen mapping, held keys, the charge light and the layouts. With an output folder it
-// also writes preview PNGs.
+// also writes preview PNGs. The same for the Series 5mx family.
 #include "DeviceControls.h"
+#include "AttentionState.h"
 #include <SDL_image.h>
 #include <cassert>
 #include <cstdio>
@@ -42,7 +43,7 @@ void blankLcd(Image& image, const SDL_Rect& r) {
 }
 
 void draw(Image& image, const RevoLayout& l, RevoVariant variant, const RevoKeysHeld& held, bool charge) {
-    drawRevoControls(image.renderer,l,variant,held,charge);
+    drawRevoControls(image.renderer,l,variant,held,charge ? AttentionState::red : 0);
     blankLcd(image,l.screen);
 }
 
@@ -61,6 +62,236 @@ std::pair<int,int> diff(const Image& a, const Image& b, const SDL_Rect& r, const
         else if(!SDL_PointInRect(&p,&near))++stray;
     }
     return {changed,stray};
+}
+
+// The 5mx family: the three legend sets share keys and places, keys sit on the Revo's matrix
+// places, the recorder buttons on the dictaphone ones, the icons tile the 695x280 panel round the
+// 640x240 LCD, and layouts, pen points, hit testing and held keys work on the wider body.
+int fiveMxChecks(const std::string& out) {
+    const auto& revo=revoArt(RevoLegends::uk);
+    const auto& base=revoArt(RevoLegends::series5mx);
+    const auto& g=revoGeometryFiveMx;
+    assert(revoDefaultLegends(RevoVariant::series5mx)==RevoLegends::series5mx);
+    assert(revoDefaultLegends(RevoVariant::mc218)==RevoLegends::mc218);
+    assert(revoDefaultLegends(RevoVariant::series5mxPro)==RevoLegends::german);
+    assert(revoDefaultLegends(RevoVariant::series5mxProEnglish)==RevoLegends::series5mx);
+    for(auto v : {RevoVariant::series5mx,RevoVariant::mc218,RevoVariant::series5mxPro,RevoVariant::series5mxProEnglish})
+        assert(revoFiveMx(v) && &revoGeometry(v)==&revoGeometryFiveMx);
+    assert(!revoFiveMx(RevoVariant::revo) && !revoFiveMx(RevoVariant::psion618c));
+    assert(base.count==56+14 && base.count<=128);
+    for(auto legends : {RevoLegends::mc218,RevoLegends::german}) {
+        const auto& art=revoArt(legends);
+        assert(art.count==base.count);
+        int differ=0;
+        for(size_t i=0;i<art.count;++i) {
+            const auto& a=base.keys[i];const auto& b=art.keys[i];
+            assert(std::strcmp(a.name,b.name)==0 && a.part==b.part && a.row==b.row && a.column==b.column);
+            assert(SDL_RectEquals(&a.bounds,&b.bounds) && SDL_RectEquals(&a.lower,&b.lower));
+            assert(revoKeyIndex(legends,a.name)==int(i));
+            if(std::strcmp(a.legend,b.legend) || std::strcmp(a.upper,b.upper) || std::strcmp(a.fn,b.fn) || a.mark!=b.mark)++differ;
+        }
+        assert(differ>=(legends==RevoLegends::german ? 30 : 12));
+    }
+    // German: QWERTZ on the same matrix places.
+    {
+        const auto& de=revoArt(RevoLegends::german);
+        const auto& y=de.keys[revoKeyIndex(RevoLegends::german,"y")];
+        const auto& z=de.keys[revoKeyIndex(RevoLegends::german,"z")];
+        assert(std::strcmp(y.legend,"Z")==0 && std::strcmp(z.legend,"Y")==0 && y.row==0 && y.column==2 && z.row==5 && z.column==6);
+    }
+    // The 5mx's UK differences from the Revo's: @ under Fn on 4, ~ shifted and : under Fn on the quote key.
+    {
+        const auto& four=base.keys[revoKeyIndex(RevoLegends::series5mx,"4")];
+        const auto& quote=base.keys[revoKeyIndex(RevoLegends::series5mx,"quote")];
+        assert(std::strcmp(four.upper,"$")==0 && std::strcmp(four.fn,"@")==0);
+        assert(std::strcmp(quote.upper,"~")==0 && std::strcmp(quote.fn,":")==0);
+    }
+    {
+        const auto& mc218=revoArt(RevoLegends::mc218);
+        auto cap=[&](const char* name) -> const RevoKeyArt& {return mc218.keys[revoKeyIndex(RevoLegends::mc218,name)];};
+        assert(std::strcmp(cap("4").upper,"^")==0 && std::strcmp(cap("4").fn,"$")==0);
+        assert(std::strcmp(cap("2").fn,"@")==0 && std::strcmp(cap("comma").upper,"*")==0);
+        assert(std::strcmp(cap("h").fn,"contrast-")==0 && std::strcmp(cap("j").fn,"contrast+")==0);
+        assert(std::strcmp(cap("dot").fn,"\xc2\xbf")==0);
+    }
+    std::set<std::pair<int,int>> matrix;
+    std::set<std::string> names;
+    int icons=0,iconArea=0;
+    const SDL_Rect lcd{g.lcdX,g.lcdY,g.lcdWidth,g.lcdHeight};
+    const SDL_Rect panel{g.panelX,g.panelY,g.digitiserWidth,g.digitiserHeight};
+    for(size_t i=0;i<base.count;++i) {
+        const auto& k=base.keys[i];
+        assert(names.insert(k.name).second);
+        if(k.part==RevoPart::silkscreen) {
+            ++icons;
+            assert(k.row<0 && inside(k.bounds,g.digitiserWidth,g.digitiserHeight) && !SDL_HasIntersection(&k.bounds,&lcd));
+            iconArea+=k.bounds.w*k.bounds.h;
+        } else {
+            assert(matrix.insert({k.row,k.column}).second);
+            const int r=revoKeyIndex(RevoLegends::uk,k.name);
+            if(k.part==RevoPart::keyboard) {
+                assert(r>=0 && revo.keys[r].row==k.row && revo.keys[r].column==k.column);
+                assert(inside(k.bounds,g.bodyWidth,g.keyboardHeight) && !SDL_HasIntersection(&k.bounds,&g.chargeLight));
+                assert(k.bounds.w>=40 && k.bounds.h>=40);
+                if(k.lower.w>0)assert(inside(k.lower,g.bodyWidth,g.keyboardHeight) && k.lower.y==k.bounds.y+k.bounds.h);
+            } else {
+                assert(r<0 && k.part==RevoPart::lid);
+                assert(inside(k.bounds,g.bodyWidth,g.lidHeight) && !SDL_HasIntersection(&k.bounds,&panel));
+                // A small row in the top bezel above the panel, still a usable size.
+                assert(k.bounds.y+k.bounds.h<=g.panelY-3 && k.bounds.w>=24 && k.bounds.h>=16);
+            }
+        }
+        for(size_t j=i+1;j<base.count;++j) {
+            const auto& b=base.keys[j];
+            if(b.part!=k.part)continue;
+            for(const auto* r : {&k.bounds,&k.lower})for(const auto* t : {&b.bounds,&b.lower})
+                if(r->w>0 && t->w>0)assert(!SDL_HasIntersection(r,t));
+        }
+    }
+    assert(icons==14 && matrix.size()==56 && iconArea==45*245+695*35);
+    auto at=[&](const char* name) {const auto& k=base.keys[revoKeyIndex(RevoLegends::series5mx,name)];return std::pair{k.row,k.column};};
+    assert(at("record")==std::pair(6,0) && at("play")==std::pair(6,1) && at("stop")==std::pair(5,7));
+
+    // Layouts at several views, keyboard shown and hidden.
+    for(auto variant : {RevoVariant::series5mx,RevoVariant::mc218,RevoVariant::series5mxPro,RevoVariant::series5mxProEnglish})
+    for(auto view : {SDL_Point{1080,2400},SDL_Point{2400,1080},SDL_Point{1920,1080},SDL_Point{723,616}}) {
+        for(bool keyboard : {true,false}) {
+            const auto l=revoLayout(view.x,view.y,keyboard,variant);
+            const auto& art=revoArt(revoDefaultLegends(variant));
+            assert(l.variant==variant && inside(l.body,view.x,view.y));
+            assert(l.body.w>=view.x-1 || l.body.h>=view.y-1);
+            assert(std::abs(l.screen.w*3-l.screen.h*8)<=12);
+            SDL_Rect u;
+            SDL_UnionRect(&l.panel,&l.screen,&u);assert(SDL_RectEquals(&u,&l.panel));
+            SDL_UnionRect(&l.lid,&l.panel,&u);assert(SDL_RectEquals(&u,&l.lid));
+            assert(keyboard==(l.keyboard.w>0));
+            for(size_t i=0;i<art.count;++i) {
+                const auto r=revoKeyRect(l,art.keys[i]);
+                const bool shown=art.keys[i].part!=RevoPart::keyboard || keyboard;
+                assert(shown==(r.w>0));
+                if(!shown)continue;
+                assert(revoKeyAt(l,r.x+r.w/2,r.y+r.h/2)==int(i));
+                const auto lower=revoKeyLowerRect(l,art.keys[i]);
+                if(lower.w>0)assert(revoKeyAt(l,lower.x+lower.w/2,lower.y+lower.h/2)==int(i));
+                int px,py;
+                // Lid buttons are off the touch panel; icons' centres land in their own areas.
+                if(art.keys[i].part==RevoPart::lid)assert(!revoPenPoint(l,r.x+r.w/2,r.y+r.h/2,px,py));
+                if(art.keys[i].part==RevoPart::silkscreen) {
+                    assert(revoPenPoint(l,r.x+r.w/2,r.y+r.h/2,px,py));
+                    const SDL_Point pen{px,py};
+                    assert(SDL_PointInRect(&pen,&art.keys[i].bounds));
+                }
+            }
+            const int cx=l.screen.x+l.screen.w/2,cy=l.screen.y+l.screen.h/2;
+            assert(revoKeyAt(l,cx,cy)<0);
+            int px,py;
+            assert(revoPenPoint(l,l.panel.x,l.panel.y,px,py) && px==0 && py==0);
+            assert(revoPenPoint(l,l.panel.x+l.panel.w-1,l.panel.y+l.panel.h-1,px,py));
+            assert(px==g.digitiserWidth-1 && py==g.digitiserHeight-1);
+            assert(!revoPenPoint(l,l.panel.x-1,cy,px,py) && !revoPenPoint(l,cx,l.panel.y+l.panel.h,px,py));
+        }
+    }
+    for(float scale : {1.f,2.f}) {
+        for(bool keyboard : {true,false}) {
+            const auto l=revoDeviceLayout(keyboard,scale,RevoVariant::series5mx);
+            const auto size=revoDeviceSize(keyboard,RevoVariant::series5mx);
+            assert(size.x==723 && size.y==324+(keyboard ? 292 : 0));
+            assert(l.screen.w==int(640*scale) && l.screen.h==int(240*scale));
+            int px,py;
+            assert(revoGuestPen(l,l.screen.x,l.screen.y,px,py) && px==0 && py==0);
+            assert(revoGuestPen(l,l.screen.x+l.screen.w-1,l.screen.y+l.screen.h-1,px,py) && px==639 && py==239);
+            assert(revoGuestPen(l,l.panel.x,l.panel.y,px,py) && px==-45 && py==-5);
+            assert(revoGuestPen(l,l.panel.x+l.panel.w-1,l.panel.y+l.panel.h-1,px,py) && px==649 && py==274);
+        }
+    }
+    {
+        DeviceControlView v;v.revo=RevoVariant::mc218;
+        assert(deviceControlSize(DeviceControlProfile{},640,240,v).y==324+292);
+        v.keyboard=false;
+        assert(deviceControlSize(DeviceControlProfile{},640,240,v).y==324);
+    }
+
+    // Held keys, icons and buttons change the picture near them only; the variants differ.
+    const int W=1140,H=W*(324+292)/723;
+    const auto l=revoLayout(W,H,true,RevoVariant::series5mx);
+    Image released(W,H);
+    draw(released,l,RevoVariant::series5mx,RevoKeysHeld(RevoLegends::series5mx),false);
+    for(size_t i=0;i<base.count;++i) {
+        RevoKeysHeld one(RevoLegends::series5mx);assert(one.Set(base.keys[i].name,true) && one.Count()==1);
+        Image pressed(W,H);
+        draw(pressed,l,RevoVariant::series5mx,one,false);
+        const auto r=revoKeyRect(l,base.keys[i]);
+        const auto [changed,stray]=diff(released,pressed,r,revoKeyLowerRect(l,base.keys[i]),12);
+        if(stray || changed<8) {
+            std::fprintf(stderr,"5mx %s: %d changed, %d stray\n",base.keys[i].name,changed,stray);
+            return 1;
+        }
+    }
+    {
+        Image lit(W,H), mains(W,H);
+        draw(lit,l,RevoVariant::series5mx,RevoKeysHeld(RevoLegends::series5mx),true);
+        drawRevoControls(mains.renderer,l,RevoVariant::series5mx,RevoKeysHeld(RevoLegends::series5mx),AttentionState::green);
+        const auto light=revoScaledRect(l,RevoPart::keyboard,g.chargeLight);
+        const auto [changed,stray]=diff(released,lit,light,{0,0,0,0},int(l.keyboard.w*10/g.bodyWidth)+2);
+        if(stray || changed<8) {std::fprintf(stderr,"5mx charge light: %d changed, %d stray\n",changed,stray);return 1;}
+        const auto* green = mains.pixel(light.x+light.w/2, light.y+light.h/2);
+        assert(green[1] > green[0]);
+    }
+    for(auto v : {RevoVariant::mc218,RevoVariant::series5mxPro}) {
+        Image other(W,H);
+        draw(other,revoLayout(W,H,true,v),v,RevoKeysHeld(revoDefaultLegends(v)),false);
+        int changed=0;
+        for(int y=0;y<H;++y)for(int x=0;x<W;++x)changed+=std::memcmp(released.pixel(x,y),other.pixel(x,y),3)!=0;
+        assert(changed>(v==RevoVariant::mc218 ? W*H/50 : 2000));
+    }
+    {
+        Image pro(W,H);
+        const auto v=RevoVariant::series5mxProEnglish;
+        const auto layout=revoLayout(W,H,true,v);
+        draw(pro,layout,v,RevoKeysHeld(revoDefaultLegends(v)),false);
+        // UK caps and touch controls, with the Pro badge on the lid.
+        const auto badge=revoScaledRect(layout,RevoPart::lid,{g.panelX+2,g.panelY-13,30,11});
+        const auto [changed,stray]=diff(released,pro,badge,{0,0,0,0},2);
+        assert(changed>8 && stray==0);
+    }
+    std::printf("5mx art: %zu keys, buttons and icons, legend sets, matrix, geometry, layouts, pen points and held keys pass\n",base.count);
+    if(out.empty())return 0;
+
+    // Previews: each variant open and with the keyboard hidden, a held chord, and the keyboards at 2x.
+    struct Preview { const char* name; RevoVariant variant; };
+    for(const auto& p : {Preview{"series-5mx",RevoVariant::series5mx},Preview{"mc218",RevoVariant::mc218},
+                         Preview{"series-5mx-pro",RevoVariant::series5mxPro},
+                         Preview{"series-5mx-pro-english",RevoVariant::series5mxProEnglish}}) {
+        const auto legends=revoDefaultLegends(p.variant);
+        {
+            const int w=1520,h=w*(324+292)/723;
+            Image image(w,h);
+            draw(image,revoLayout(w,h,true,p.variant),p.variant,RevoKeysHeld(legends),false);
+            image.save(out+"/"+p.name+".png");
+        }
+        {
+            const int w=1520,h=w*(324+292)/723;
+            Image image(w,h);
+            RevoKeysHeld chord(legends);
+            for(const char* name : {"lshift","q","enter","fn","up","icon-agenda","icon-zoom-in","play"})chord.Set(name,true);
+            draw(image,revoLayout(w,h,true,p.variant),p.variant,chord,true);
+            image.save(out+"/"+p.name+"-held.png");
+        }
+        {
+            const int w=1920,h=1080;
+            Image image(w,h);
+            draw(image,revoLayout(w,h,false,p.variant),p.variant,RevoKeysHeld(legends),false);
+            image.save(out+"/"+p.name+"-lid-only.png");
+        }
+        {
+            const int w=2*723,h=2*292;
+            Image image(w,h);
+            RevoLayout k{{0,0,w,h},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,w,h},p.variant};
+            drawRevoControls(image.renderer,k,p.variant,RevoKeysHeld(legends),false);
+            image.save(out+"/"+p.name+"-keyboard-2x.png");
+        }
+    }
+    return 0;
 }
 }  // namespace
 
@@ -213,6 +444,7 @@ int main(int argc, char** argv) {
         assert(changed>0);
     }
     std::printf("revo art: %zu keys and icons, matrix, geometry, layouts, pen points, held keys and charge light pass\n",uk.count);
+    if(const int failed=fiveMxChecks(out))return failed;
     if(out.empty())return 0;
 
     // Previews: each variant whole, the Revo charging, keys and icons held, and the keyboard
@@ -231,11 +463,11 @@ int main(int argc, char** argv) {
     {
         const int w=3*revoBodyWidth,h=3*revoKeyboardHeight;
         Image image(w,h);
-        RevoLayout k{{0,0,w,h},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,w,h}};
+        RevoLayout k{{0,0,w,h},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,w,h},RevoVariant::revo};
         drawRevoControls(image.renderer,k,RevoVariant::revo,RevoKeysHeld{},false);
         image.save(out+"/keyboard-3x-uk.png");
         Image us3(w,h);
-        drawRevoControls(us3.renderer,k,RevoVariant::mako,RevoKeysHeld{},true);
+        drawRevoControls(us3.renderer,k,RevoVariant::mako,RevoKeysHeld{},AttentionState::red);
         us3.save(out+"/keyboard-3x-us-charging.png");
     }
     {

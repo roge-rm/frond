@@ -19,7 +19,8 @@ object ZaurusImages {
     const val EXTERNAL_CF = "cf.frondcf"
     const val CF_SLOT = "cf-slot.json"
     const val MAX_EXTERNAL_CF_BYTES = 2L shl 30
-    val companions = listOf(NAND, CF, PROM, CF_ID, CF_COMMIT, EXTERNAL_CF, CF_SLOT)
+    val removableCfFiles = listOf(EXTERNAL_CF, CF_SLOT)
+    val companions = listOf(NAND, CF, PROM, CF_ID, CF_COMMIT) + removableCfFiles
 
     private const val RAW_NAND_BYTES = 1024L * 32 * 528
     private const val DBK_BYTES = RAW_NAND_BYTES + 1025 * 16

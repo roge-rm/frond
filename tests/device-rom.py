@@ -354,7 +354,7 @@ def suite(args):
             if result.returncode == 77:
                 if self.contract is not None:
                     self.fail('explicit fault qualification requires supported running-state rollback')
-                self.skipTest('running-state rollback probe supports PXA boards')
+                self.skipTest('running-state rollback probe does not support this board')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('continued guest input', result.stdout)
             self.check_phase('rollback', self.root / 'rollback.log')

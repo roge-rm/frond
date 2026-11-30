@@ -5,6 +5,7 @@
 #include "SessionIo.h"
 #include "pxa_DMA.h"
 #include "sdcard.h"
+#include "storage/Io.h"
 
 #include <cassert>
 #include <cstdio>
@@ -722,6 +723,38 @@ static void Arguments() {
     std::printf("card swap arguments ok\n");
 }
 
+static void CompactFlashLock() {
+    const auto folder = Machine("compact-flash-lock");
+    const auto sidecar = folder / frondMachine::cfSibling;
+    auto& store = sdCardStore(1);
+    assert(frondNative::createSdCard(folder, deviceTypePsion5mx, 32, {}, 1, true).ok);
+    auto saveCard = [](const fs::path& target) {
+        Media media;
+        frondNative::SdSave save;
+        assert(frondNative::beginSdSave(target, media, true, save, frondMachine::kindCf));
+        auto contents = Contents("psion-5mx");
+        contents.media = {media};
+        bool published = false;
+        assert(frondSession::saveFolderFromTemps(target, contents, {fs::path()}, &published) && published);
+        assert(frondNative::completeSdSave(target, save));
+        return media.identity;
+    };
+    const auto copy = Machine("compact-flash-copy");
+    const auto liveBacking = store.backingPath();
+    const auto copied = saveCard(copy);
+    assert(store.backingPath() == liveBacking);
+    assert(saveCard(folder) == copied);
+    assert(store.backedBy(sidecar.c_str()));
+    {
+        frondStorage::Fd host(open(sidecar.c_str(), O_RDWR));
+        assert(host.fd >= 0 && !frondStorage::tryLock(host.fd));
+    }
+    CardIdentity identity{};
+    assert(frondNative::takeOutFileCard(folder, frondMachine::kindCf, false, identity).ok);
+    frondStorage::Fd host(open(sidecar.c_str(), O_RDWR));
+    assert(!store.initialized() && identity == copied && host.fd >= 0 && frondStorage::tryLock(host.fd));
+}
+
 int main() {
     Arguments();
     FileCardLoads(frondMachine::kindSd, 32u << 20);
@@ -732,6 +765,7 @@ int main() {
     SdCounter();
     ClassicCounter();
     SecondSlot();
+    CompactFlashLock();
     fs::remove_all(Root());
     std::printf("card swap ok\n");
 }

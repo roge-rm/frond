@@ -945,6 +945,23 @@ def revo_setup(core, root):
     core.wait_frame(root / 'boot-frame.png', revo_desktop, 240)
 
 
+def five_mx_desktop(rows):
+    """System or Desktop on the stock 640×240 5mx family ROMs."""
+    if rows is None or len(rows) != 240 or any(len(row) != 640 * 4 for row in rows):
+        return False
+
+    def dark(left, right, bottom):
+        return sum(pixel < 128 for row in rows[:bottom] for pixel in row[4 * left:4 * right:4])
+
+    return (2550 <= dark(0, 20, 240) <= 2800 and
+            3900 <= dark(572, 640, 240) <= 4500 and
+            220 <= dark(575, 640, 18) <= 330)
+
+
+def five_mx_setup(core, root):
+    core.wait_frame(root / 'boot-frame.png', five_mx_desktop, 240)
+
+
 def revo_reset(core, root, hard):
     # Soft: the reset button, a warm boot with C: kept. Hard: a cold start with DRAM cleared.
     # frond prints nothing for either; both go through the splash screen before the desktop.
@@ -975,7 +992,7 @@ def setup_device(device, core, root, variant=None):
 SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, 'e3': e3_setup,
                  'zire': zire_setup, 'zire31': zire31_setup, 'z22': z22_setup, 'tg50': tg50_setup, 'iiix': iiix_setup, 'iiix-hires': iiix_hires_setup,
                  'iii': iii_setup, 'pilot': pilot_setup, 'palmpilot': palmpilot_setup,
-                 'dana': dana_setup, 'revo': revo_setup}
+                 'dana': dana_setup, 'revo': revo_setup, '5mx': five_mx_setup}
 
 
 def launcher_check(device, variant=None):
@@ -991,7 +1008,7 @@ LAUNCHER_CHECKS = {'wallpaper': launcher_wallpaper,
                    'wallpaper-upper': upper_wallpaper_launcher, 'tg50-clie': tg50_launcher,
                    'iiix': iiix_launcher, 'iii': iii_launcher, 'iiix-hires': iiix_hires_launcher, 'dana': dana_launcher,
                    'pilot': pilot_launcher, 'palmpilot': palmpilot_launcher,
-                   'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop}
+                   'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop, '5mx': five_mx_desktop}
 
 
 def tg50_date_time_prefs(rows):
