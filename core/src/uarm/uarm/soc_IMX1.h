@@ -29,7 +29,9 @@
 // The machine's options. Every button is released from reset: the pins read high, A7 to A10 and
 // D7 to D10 and D12 to D14. The other levels are the bring-up's. A saved state only loads into a
 // machine made with these, or with imx1StateAllowBootInputs when only the button levels differ.
-Imx1ProbeOptions zodiacMachineOptions(Imx1I2cBus* eeprom, DeviceType5 device = deviceTypeZodiac2);
+// clock: the RTC's time of day from these Palm OS seconds (local time from 1904); 0 for the fixed 12:34:56 that
+// runs which must repeat use.
+Imx1ProbeOptions zodiacMachineOptions(Imx1I2cBus* eeprom, DeviceType5 device = deviceTypeZodiac2, uint64_t clock = 0);
 
 // How long a hard reset holds power, in ms of guest time. ROM facts: right after reset the boot ROM (20003948)
 // makes A7, A10 and D12 inputs, waits, then reads Home (A7), power (A10) and Function (D12) in that order, low
@@ -61,6 +63,18 @@ inline constexpr uint16_t zodiacStickFilterCode[] = {
     0xd101, 0x6261, 0xe001, 0x3001, 0x6260, 0x2000, 0xe7bf};
 inline constexpr uint32_t zodiacStickWeightsData[] = {27, 46, 27};
 
+// Facts of the 1.1 ROM for the clock. The DAL keeps the time as a count of hours from 1904 at the last midnight,
+// plus the RTC's HOURMIN and SECONDS, plus 24 hours while a day event waits (its reader, Thumb 20096fae). DAYR is
+// only used for the alarm. The day interrupt adds 24 to the count (20097156). The count is at +4 of a block the DAL
+// finds through its globals (zodiacDalGlobals +16, then +12). A copy is in write-protected low memory,
+// zodiacSavedClock: the count's complement then the count, which the DAL writes each time the count changes
+// (2009774c). At start (the call returning to zodiacSavedClockStart) the DAL reads that copy through
+// zodiacSavedClockRead (Thumb, leaf, the count in r0 or 0 when the two words don't match): with a count it takes it
+// and the RTC as they are, without one it sets 2004-01-01 09:00:01.
+inline constexpr uint32_t zodiacSavedClockRead = 0x2009773a, zodiacSavedClockStart = 0x20097560, zodiacSavedClock = 0x464,
+                          zodiacDalGlobals = 0x10004a54;
+inline constexpr uint16_t zodiacSavedClockReadCode[] = {0x2111, 0x0189, 0x6a88, 0x6a49, 0x43c9, 0x4288, 0xd000, 0x2000, 0x4770};
+
 // Facts of the 1.1 ROM for the Bluetooth shim (zodiac_bluetooth.cpp): BtlsLib's start, stop, write and read
 // (ARM), the DAL's doze (Thumb) and the IRQ handler's call of the DAL's interrupt dispatch (ARM, SVC mode), where
 // received bytes are handed to the serial driver, and the receive callback's wait for its port (Thumb).
@@ -70,7 +84,10 @@ inline constexpr uint32_t zodiacBluetoothHooks[] = {0x200f778c, 0x200f77c8, 0x20
 class SocIMX1 : public SoC, public RomPace {
    public:
     // nullptr with the reason in error when the ROM can't run.
-    static SocIMX1* Create(const uint8_t* rom, size_t size, std::string& error, DeviceType5 device = deviceTypeZodiac2);
+    // clock: Palm OS seconds (local time from 1904) the new Zodiac's clock starts at, through the RTC and the DAL's
+    // saved count as a Zodiac that kept its time has them; 0 for the ROM's own 2004-01-01, as runs that must repeat use.
+    static SocIMX1* Create(const uint8_t* rom, size_t size, std::string& error, DeviceType5 device = deviceTypeZodiac2,
+                           uint64_t clock = 0);
 
     void Reset() override;
     // A reset through RESET_IN with power held from it on for zodiacHardResetHoldMs of guest time.
@@ -151,6 +168,12 @@ class SocIMX1 : public SoC, public RomPace {
     // again after every load and reset.
     // The i.MX1 RTC on by the time a session was closed.
     void ForwardClock(uint64_t seconds) override;
+    // The guest's clock set to clock (Palm OS seconds), between runs: the RTC's time of day and the DAL's count of
+    // hours. A later time moves the RTC on as ForwardClock does, so the events it passes are set. False with nothing
+    // changed when the DAL's count can't be found (the OS not started yet, or another ROM).
+    bool SetClock(uint64_t clock);
+    // The guest's clock in Palm OS seconds as the DAL reads it, or 0 when its count can't be found. For tests.
+    uint64_t GuestClock();
     bool BatterySupported() const override { return true; }
     bool SetBattery(const BatteryPower& value) override;
     // The battery inputs the machine has now, for tests: the ASP U word, the mode 1 sample and GPIO B14 (low
@@ -336,6 +359,11 @@ class SocIMX1 : public SoC, public RomPace {
     // A run ended on a code hook: Bluetooth takes it, or the instruction runs.
     void CodeHookHit();
     std::vector<uint32_t> traceHooks;
+    // Hours from 1904 at the last midnight that the DAL's first start reads as its saved count, through a code hook at
+    // zodiacSavedClockRead; 0 for none. Set by Create, dropped at the start and by a load.
+    uint32_t clockSeedHours{0};
+    // The DAL's block with the count of hours, 0 when the count can't be found.
+    uint32_t DalClockBlock();
     // Host only, never saved: a reset or load drops the guest's opens and handles.
     struct Music {
         bool on{false}, log{false}, searched{false}, found{false};

@@ -85,6 +85,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "soc_PXA.h"
 #include "soc_pv.h"
 #include "soc_IMX1.h"
+#include "timeutil.h"
 #include "soc_PalmZ22.h"
 #include "soc_S3C2442.h"
 #include "soc_Revo.h"
@@ -1029,8 +1030,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             // Its machine has an engine of its own, set below; the JIT isn't used.
             cpuSetFastEngine(false);
+            // A new Zodiac's clock is the host's local time, or the ROM's own 2004-01-01 where runs must repeat.
+            const bool repeatable = options.emulatedTime || options.runFor || options.script;
             string why;
-            soc = SocIMX1::Create(static_cast<const uint8_t*>(nor.data), nor.size, why, deviceType);
+            soc = SocIMX1::Create(static_cast<const uint8_t*>(nor.data), nor.size, why, deviceType,
+                                  repeatable ? 0 : palmEpochSeconds());
             if (!soc) {
                 cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
                 return false;
@@ -1281,11 +1285,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         if (savestate.size && savestate.data) {
             // A saved machine opened again: its clock moves on by the time it was closed, as a device asleep that
-            // long. Runs on guest time, timed runs (--run-for) and scripts keep the saved one so they repeat, as do
-            // sessions saved without the time.
+            // long. The Zodiac's is set to the host's local time, as the other devices read it. Runs on guest time,
+            // timed runs (--run-for) and scripts keep the saved one so they repeat, as do sessions saved without the
+            // time.
             const int64_t now = int64_t(std::time(nullptr));
-            if (sessionSavedAt && !options.emulatedTime && !options.runFor && !options.script && now > *sessionSavedAt)
-                soc->ForwardClock(uint64_t(now - *sessionSavedAt));
+            if (!options.emulatedTime && !options.runFor && !options.script) {
+                auto* const zodiac = dynamic_cast<SocIMX1*>(soc);
+                if (!(zodiac && zodiac->SetClock(palmEpochSeconds())) && sessionSavedAt && now > *sessionSavedAt)
+                    soc->ForwardClock(uint64_t(now - *sessionSavedAt));
+            }
         }
         // A swapped slot is ejected now and its card goes in later, in the guest loop below. The
         // stick's detect line drops here, after the restore, so a guest asleep at the save wakes
