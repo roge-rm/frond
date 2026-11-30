@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QProgressDialog>
 #include "DesktopClient.h"
+#include "GdbRelay.h"
 #include "DanaViewController.h"
 #include "SdExchange.h"
 #include "FirmwareInput.h"
@@ -314,6 +315,7 @@ class MainWindow : public QMainWindow {
     QString bluetoothSent;  // the bluetooth-mode argument waiting for its reply
     bool irdaQueued = false;  // an infrared choice waiting for the core to finish a request
     QSettings settings;
+    GdbRelay gdbRelay;
     QString core, core68k, sessionPath, savingPath, pendingCopy, copyStaging;
     bool hardResetAfterSave{false};
     std::unique_ptr<QLockFile> sessionLock, copyLock;

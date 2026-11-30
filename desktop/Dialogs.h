@@ -147,4 +147,5 @@ class SettingsDialog : public QDialog {
     QCheckBox* resume;
     QCheckBox* gdbServer;
     QSpinBox* gdbPort;
+    QCheckBox* gdbNetwork;
 };

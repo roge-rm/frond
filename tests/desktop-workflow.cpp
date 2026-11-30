@@ -6028,7 +6028,42 @@ for line in s.makefile('rb'):
         QVERIFY(dialog->gdbPort->isEnabled());
         QVERIFY(QSettings().value("gdbServer").toBool());
         QCOMPARE(QSettings().value("gdbPort").toInt(), 2200);
+        QVERIFY(dialog->gdbNetwork && dialog->gdbNetwork->isEnabled() && !dialog->gdbNetwork->isChecked());
+        dialog->gdbNetwork->setChecked(true);
+        QVERIFY(QSettings().value("gdbNetwork").toBool());
+        dialog->gdbServer->setChecked(false);
+        QVERIFY(!dialog->gdbNetwork->isEnabled());
         QSettings().clear();
+    }
+    // The relay joins a gdb to the core's loopback port both ways, ends gdb when the core closes and takes the next.
+    void gdbRelay() {
+        QTcpServer core;
+        QVERIFY(core.listen(QHostAddress::LocalHost, 0));
+        const quint16 port = GdbRelay::freeLoopbackPort();
+        QVERIFY(port);
+        GdbRelay relay;
+        QVERIFY(relay.start(port, core.serverPort()));
+        for (int round = 0; round < 2; ++round) {
+            QTcpSocket gdb;
+            gdb.connectToHost(QHostAddress::LocalHost, port);
+            QVERIFY(gdb.waitForConnected(3000));
+            gdb.write("$qSupported#37");
+            QTRY_VERIFY(core.hasPendingConnections());
+            QTcpSocket* inner = core.nextPendingConnection();
+            QTRY_COMPARE(inner->bytesAvailable(), qint64(14));
+            QCOMPARE(inner->readAll(), QByteArray("$qSupported#37"));
+            inner->write("+$PacketSize=4000#00");
+            QTRY_COMPARE(gdb.bytesAvailable(), qint64(20));
+            QCOMPARE(gdb.readAll(), QByteArray("+$PacketSize=4000#00"));
+            inner->write("$W00#b7");
+            inner->disconnectFromHost();
+            QTRY_COMPARE(gdb.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(gdb.readAll(), QByteArray("$W00#b7"));
+            QTRY_VERIFY(!relay.connected());
+            delete inner;
+        }
+        relay.stop();
+        QVERIFY(!relay.listening());
     }
     // Optional actual frontend run; private firmware/session and captures stay outside the repo.
     void linkPairing() {

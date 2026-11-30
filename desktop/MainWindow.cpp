@@ -203,6 +203,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     settingsDialog->gdbPort->setValue(settings.value("gdbPort", 2159).toInt());
     connect(settingsDialog->gdbServer, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("gdbServer", enabled); });
     connect(settingsDialog->gdbPort, qOverload<int>(&QSpinBox::valueChanged), this, [this](int port) { settings.setValue("gdbPort", port); });
+    settingsDialog->gdbNetwork->setChecked(settings.value("gdbNetwork", false).toBool());
+    connect(settingsDialog->gdbNetwork, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("gdbNetwork", enabled); });
     auto button = [&](const QString& text, const char* name, bool plain = false) {
         auto* b = new QPushButton(text, root);
         b->setObjectName(name);
@@ -1155,6 +1157,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else send("device-state");
     });
     connect(&client, &DesktopClient::finished, this, [this] {
+        gdbRelay.stop();
         zaurusPcLink->machineStopped();
         zaurusRemoteRelease->stop();
         zaurusRemoteKey.clear();
@@ -3513,8 +3516,22 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // If Frond goes without stopping the Palm, the core saves the working session itself.
     arguments << "--save-on-disconnect" << QFileInfo(target).absoluteFilePath();
     // With the gdb server on, the core listens on this computer's loopback and the Palm waits for gdb.
+    // Over the network, the core takes a free loopback port and gdbRelay takes gdb on the chosen port of every address.
     const bool gdbWanted = settings.value("gdbServer", false).toBool();
-    if (gdbWanted) arguments << "--gdb" << QString::number(settings.value("gdbPort", 2159).toInt());
+    const quint16 gdbPort = quint16(settings.value("gdbPort", 2159).toInt());
+    QString gdbWhere = QStringLiteral("127.0.0.1:%1").arg(gdbPort), gdbError;
+    gdbRelay.stop();
+    // When the relay can't listen, gdb stays on loopback and the notice says why.
+    const quint16 corePort = gdbWanted && settings.value("gdbNetwork", false).toBool() ? GdbRelay::freeLoopbackPort() : 0;
+    if (corePort && gdbRelay.start(gdbPort, corePort, &gdbError)) {
+        arguments << "--gdb" << QString::number(corePort);
+        QStringList where;
+        for (const auto& address : GdbRelay::addresses())
+            where << (address.contains(':') ? QStringLiteral("[%1]:%2") : QStringLiteral("%1:%2")).arg(address).arg(gdbPort);
+        if (!where.isEmpty()) gdbWhere = where.join(QStringLiteral(", "));
+    } else if (gdbWanted) {
+        arguments << "--gdb" << QString::number(gdbPort);
+    }
     stopping = closeAfterStop = allowClose = false;
     log->clear(); busy = true;
     const QString host = frondInstallerRunner::conduitHostPath();
@@ -3524,10 +3541,11 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         environment.insert(QStringLiteral("FROND_PALM_CONDUIT_HOST"), host);
     }
     const bool launched = client.start(coreFor(startDevice), arguments, environment);
-    if (!launched) { busy = false; sessionLock.reset(); }
+    if (!launched) { busy = false; sessionLock.reset(); gdbRelay.stop(); }
     else { attachInfrared(); attachSerial(); attachBluetooth(); }
     refresh();
-    notify(!launched ? tr("Could not start the device.") : gdbWanted ? tr("Waiting for gdb at 127.0.0.1:%1").arg(settings.value("gdbPort", 2159).toInt())
+    notify(!launched ? tr("Could not start the device.") : !gdbError.isEmpty() ? tr("gdb over the network: %1. Waiting for gdb at %2").arg(gdbError, gdbWhere)
+                     : gdbWanted ? tr("Waiting for gdb at %1").arg(gdbWhere)
                                                                       : tr("Starting the device…"));
 }
 QString MainWindow::bluetoothChoice() const {
