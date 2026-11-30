@@ -1,11 +1,15 @@
 // The Zodiac's clock on the real 1.1 ROM (ZODIAC_ROM): a new machine given a host time starts at it, SetClock moves
 // it on or back, and with no time the ROM's own 2004-01-01 09:00:01 stays. Each check asks the DAL's own clock
-// reader. One machine per process, so the argument picks the case: new (default), zodiac1, rom-default.
+// reader. save writes a machine made with no host time (as repeatable runs, earlier sessions and saved bench states
+// are); load takes a saved one into a machine made with a given host time, as opening a session and BENCH_ZODIAC_LOAD
+// do, checks its clock went on from the save, catches it up and saves it again. One machine per process, so the
+// arguments pick the case: new (default), zodiac1, rom-default, save OUT, load IN OUT CLOCK.
 // Skips without ZODIAC_ROM.
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -84,6 +88,47 @@ int main(int argc, char** argv) {
         SocIMX1* soc = start(rom, deviceTypeZodiac2, 0);
         expect(*soc, romDefault, 0, "no host time");
         std::printf("zodiac clock rom-default: PASS\n");
+        return 0;
+    }
+    // One machine per process, so a state goes through a file, after the guest time and clock it was saved at.
+    if (mode == "save" || mode == "load") {
+        if (argc < (mode == "save" ? 3 : 5)) {
+            std::fprintf(stderr, "usage: save OUT | load IN OUT CLOCK\n");
+            return 2;
+        }
+        SocIMX1* soc = nullptr;
+        if (mode == "save") {
+            soc = start(rom, deviceTypeZodiac2, 0);
+        } else {
+            const auto file = readFile(argv[2]);
+            assert(file.size() > 16);
+            uint64_t savedAt, savedClock;
+            std::memcpy(&savedAt, file.data(), 8);
+            std::memcpy(&savedClock, file.data() + 8, 8);
+            std::vector<uint8_t> state(file.begin() + 16, file.end());
+            std::string why;
+            soc = SocIMX1::Create(rom.data(), rom.size(), why, deviceTypeZodiac2, std::strtoull(argv[4], nullptr, 10));
+            if (!soc) { std::fprintf(stderr, "create: %s\n", why.c_str()); return 1; }
+            soc->SetHostTimeLimit(false);
+            if (!soc->Load(state.size(), state.data())) { std::fprintf(stderr, "load refused\n"); return 1; }
+            expect(*soc, savedClock, savedAt, "loaded");
+            if (soc->GuestCallPending()) soc->Run(hz / 1000, hz);
+            const uint64_t setAt = soc->GetTime();
+            assert(soc->SetClock(hostTime));
+            expect(*soc, hostTime, setAt, "caught up");
+            runFor(*soc, 2000);
+            expect(*soc, hostTime, setAt, "caught up, running");
+        }
+        if (soc->GuestCallPending()) soc->Run(hz / 1000, hz);
+        const uint64_t savedAt = soc->GetTime(), savedClock = soc->GuestClock();
+        assert(soc->Save());
+        const auto buffer = soc->GetSavestate();
+        std::ofstream out(argv[mode == "save" ? 2 : 3], std::ios::binary);
+        out.write(reinterpret_cast<const char*>(&savedAt), 8);
+        out.write(reinterpret_cast<const char*>(&savedClock), 8);
+        out.write(static_cast<const char*>(buffer.data), std::streamsize(buffer.size));
+        assert(out.flush());
+        std::printf("zodiac clock %s: PASS\n", mode.c_str());
         return 0;
     }
     SocIMX1* soc = start(rom, mode == "zodiac1" ? deviceTypeZodiac1 : deviceTypeZodiac2, hostTime);

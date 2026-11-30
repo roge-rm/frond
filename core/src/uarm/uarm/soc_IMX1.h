@@ -29,9 +29,7 @@
 // The machine's options. Every button is released from reset: the pins read high, A7 to A10 and
 // D7 to D10 and D12 to D14. The other levels are the bring-up's. A saved state only loads into a
 // machine made with these, or with imx1StateAllowBootInputs when only the button levels differ.
-// clock: the RTC's time of day from these Palm OS seconds (local time from 1904); 0 for the fixed 12:34:56 that
-// runs which must repeat use.
-Imx1ProbeOptions zodiacMachineOptions(Imx1I2cBus* eeprom, DeviceType5 device = deviceTypeZodiac2, uint64_t clock = 0);
+Imx1ProbeOptions zodiacMachineOptions(Imx1I2cBus* eeprom, DeviceType5 device = deviceTypeZodiac2);
 
 // How long a hard reset holds power, in ms of guest time. ROM facts: right after reset the boot ROM (20003948)
 // makes A7, A10 and D12 inputs, waits, then reads Home (A7), power (A10) and Function (D12) in that order, low
@@ -359,9 +357,9 @@ class SocIMX1 : public SoC, public RomPace {
     // A run ended on a code hook: Bluetooth takes it, or the instruction runs.
     void CodeHookHit();
     std::vector<uint32_t> traceHooks;
-    // Hours from 1904 at the last midnight that the DAL's first start reads as its saved count, through a code hook at
-    // zodiacSavedClockRead; 0 for none. Set by Create, dropped at the start and by a load.
-    uint32_t clockSeedHours{0};
+    // A new machine's host clock (Palm OS seconds, 0 for none) and the guest time (ns) it was taken at. The code hook
+    // at zodiacSavedClockRead hands it to the DAL's first start; dropped then and by a load.
+    uint64_t clockSeed{0}, clockSeedAt{0};
     // The DAL's block with the count of hours, 0 when the count can't be found.
     uint32_t DalClockBlock();
     // Host only, never saved: a reset or load drops the guest's opens and handles.
