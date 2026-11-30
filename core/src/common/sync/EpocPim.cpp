@@ -567,7 +567,7 @@ bool EpocContacts::Save(Bytes& out, std::string& error) {
     }
     if (groupsChanged && !db.Write(*groupTable, groups, error)) return false;
     removed.clear();
-    out = store.Save();
+    out = store.SaveCompacted();
     return true;
 }
 

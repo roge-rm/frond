@@ -120,12 +120,13 @@ inline SdResult openFileCard(const std::filesystem::path& folder, uint32_t kind,
     const bool fits = kind == frondMachine::kindMsPro
                           ? msProCreateAllowed(deviceType, frondMsPro::mibOfBytes(media.physicalSize))
                       : kind == frondMachine::kindCf
-                          ? deviceTypeIsZaurus5(deviceType) && frondSdFile::validPayloadSize(media.physicalSize)
+                          ? deviceTypeHasCompactFlash5(deviceType) && frondSdFile::validPayloadSize(media.physicalSize)
                           : sdImageFits(deviceType, media.physicalSize);
     if (!fits) return frondSdCandidate::fail("size", "This machine doesn't take a card of that size.");
     char id[SD_CARD_ID_MAX_LEN + 1]{};
     std::memcpy(id, identity.data(), SD_CARD_ID_MAX_LEN);
-    if (!store.initializeFromFile((folder / name).c_str(), media.physicalSize, frondSdFile::headerBytes, id))
+    if (!store.initializeFromFile((folder / name).c_str(), media.physicalSize, frondSdFile::headerBytes, id,
+                                  kind == frondMachine::kindCf))
         return frondSdCandidate::fail("card", "Could not open the card file.");
     noteTakenOut(name, false);
     return {true, "opened", {}};

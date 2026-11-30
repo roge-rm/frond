@@ -11,6 +11,7 @@
 #include <iostream>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <memory>
@@ -78,6 +79,12 @@ class DesktopControl {
         const auto state = ctx.camera ? ctx.camera->State() : "pattern";
         if (state == lastCamera || (state == "pattern" && lastCamera.empty())) return;
         lastCamera = state; event("camera", state);
+    }
+    void psionKeyboardChanged(const SocRevo& soc) {
+        const bool english = soc.EnglishProKeyboard();
+        if (lastPsionKeyboard == english) return;
+        lastPsionKeyboard = english;
+        event("psion-keyboard", english ? "uk" : "german");
     }
     // Pushes the serial state when it changes, for example on a peer connect or hangup.
     void serialChanged(commands::Context& ctx) {
@@ -180,7 +187,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || command.rfind("psion-", 0) == 0 ||
+                const bool work = command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -265,6 +272,7 @@ class DesktopControl {
     AttentionState lastAttention{};
     bool attentionSent{false};
     std::string lastMicrophone, lastCamera, lastSerial, lastUsb, lastInfrared, lastBluetooth, lastSync;
+    std::optional<bool> lastPsionKeyboard;
     const UsbHostBridge* syncPressBridge{nullptr};
     uint64_t syncPressRoute{0};
     bool syncPressAfterSync{false};
@@ -344,6 +352,7 @@ class DesktopControl {
     }
     static std::string SerialState(commands::Context& ctx) {
         if (ctx.modem && ctx.modem->Active()) return ctx.modem->Describe();
+        if (ctx.wprtPrinter && ctx.wprtPrinter->Active()) return "plp-printer " + ctx.wprtPrinter->Status();
         if (ctx.serialPrinter && ctx.serialPrinter->Active()) return ctx.serialPrinter->Describe();
         if (!ctx.serial) return "off";
         const auto state = ctx.serial->Describe();
@@ -576,28 +585,34 @@ class DesktopControl {
         }
         return {false, "command", "Unknown second SD slot command."};
     }
-    Reply dispatchCompactFlash(commands::Context& ctx, SocPXA& soc, const std::string& command,
+    Reply dispatchCompactFlash(commands::Context& ctx, SoC& soc, const std::string& command,
                                const std::string& path, const std::string& job) {
         auto& store = sdCardStore(1);
         auto& protect = frondNative::slotCards().cfProtected;
+        const auto device = soc.GetDeviceType();
         const bool inserted = soc.CompactFlashInserted();
         const bool file = command == "cf-insert" || command == "cf-export";
         if (file && !frondPosix::IsAbsolutePath(path))
             return {false, "argument", "An absolute file path is required."};
-        if (!file && command != "cf-put-in" && command != "cf-protect" && !path.empty())
+        if (!file && command != "cf-create" && command != "cf-put-in" && command != "cf-protect" && !path.empty())
             return {false, "argument", "This command takes no argument."};
         if (command == "cf-state")
             return {true, "card", !store.initialized() ? "none" : inserted ? "inserted" : "ejected"};
         const bool puttingIn = command == "cf-put-in" && !frondMachine::endsWith(path, " ejected");
-        if (soc.GetSpitzCfNetwork() != SpitzCfNetwork::off &&
-            (command == "cf-insert" || command == "cf-reinsert" || puttingIn))
+        if (deviceTypeIsZaurus5(device) && static_cast<SocPXA&>(soc).GetSpitzCfNetwork() != SpitzCfNetwork::off &&
+            (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
             return {false, "busy", "Eject the CF network card first."};
-        if (command == "cf-insert") {
+        if (command == "cf-create" || command == "cf-insert") {
             if (inserted) return {false, "busy", "Eject the current CF card before replacing it."};
-            const auto result = frondNative::loadSdImage(ctx.sessionFolder, ctx.soc->GetDeviceType(), path, sdProgress(job), 1, true);
+            if (command == "cf-create" && (path.empty() || path.size() > 4 || path.find_first_not_of("0123456789") != std::string::npos))
+                return {false, "size", "Enter the CompactFlash card size in MiB."};
+            const auto result = command == "cf-create"
+                ? frondNative::createSdCard(ctx.sessionFolder, device, unsigned(std::stoul(path)), sdProgress(job), 1, true)
+                : frondNative::loadSdImage(ctx.sessionFolder, device, path, sdProgress(job), 1, true);
             if (!result.ok) return {false, result.code, result.message};
             protect = false;
         } else if (command == "cf-put-in") {
+            if (inserted) return {false, "busy", "Eject the current CF card before replacing it."};
             frondNative::CardIdentity identity{};
             bool readOnly = false;
             const std::string_view suffix = " ejected";
@@ -605,14 +620,15 @@ class DesktopControl {
             const auto description = ejected ? path.substr(0, path.size() - suffix.size()) : path;
             if (!frondNative::parsePutIn(description, identity, readOnly))
                 return {false, "argument", "Use the card's 64-digit identity, then protected or writable."};
-            const auto result = frondNative::openFileCard(ctx.sessionFolder, frondMachine::kindCf, ctx.soc->GetDeviceType(), identity);
+            const auto result = frondNative::openFileCard(ctx.sessionFolder, frondMachine::kindCf, device, identity);
             if (!result.ok) return {false, result.code, result.message};
             protect = readOnly;
             if (ejected) return {true, "ejected", "CF card is ready to reinsert."};
         } else if (!store.initialized()) {
             return {false, "empty", "This session has no CF card."};
         }
-        if (command == "cf-insert" || command == "cf-put-in" || command == "cf-reinsert") {
+        if (command == "cf-create" || command == "cf-insert" || command == "cf-put-in" || command == "cf-reinsert") {
+            if (inserted) return {false, "busy", "The CF card is already inserted."};
             frondNative::settleEject(soc, true);
             if (!soc.InsertCompactFlash(protect)) return {false, "card", "Could not insert the CF card."};
             return {true, "inserted", "CF card inserted."};
@@ -660,8 +676,8 @@ class DesktopControl {
         return {false, "not-ready", "Wait for Palm OS to reach a supported application boundary."};
     }
 
-    // The Revo's install, launch, files, backup and restore over Frond's PLP link on the dock port
-    // (PsionJobs.h). Files paths are as for ms-files: "/Documents/Notes" on C:, two hexadecimal ones for get,
+    // Install, launch, files, backup and restore over Frond's PLP link on the Psion's serial port.
+    // Files paths are as for ms-files: "/Documents/Notes" on C:, two hexadecimal ones for get,
     // put and rename.
     Reply dispatchPsion(commands::Context& ctx, SocRevo& revo, const std::string& command, const std::string& path,
                         const std::string& job) {
@@ -669,7 +685,7 @@ class DesktopControl {
         using frondPlp::Remote;
         const std::string state = SerialState(ctx);
         if (state != "off" && state.rfind("off ", 0) != 0)
-            return {false, "busy", "The dock port is in use (" + state + "). Turn it off with serial-mode off first."};
+            return {false, "busy", "The serial port is in use (" + state + "). Set Serial to Off first."};
         // A closed channel counts as cancelled here, so the job lets go of the port before the throw.
         const auto cancelled = [this, job] {
             try {
@@ -680,6 +696,8 @@ class DesktopControl {
         };
         auto run = [&](frondNative::PsionJob work, bool checkpoint, uint64_t bytes = 0,
                        const frondNative::PsionSettle& settle = {}) {
+            if (ctx.wprtPrinter && ctx.wprtPrinter->Active())
+                return Reply{false, "busy", "Turn off Printer via PC to use the serial link."};
             auto r = frondNative::runPsionJob(revo, work, checkpoint, cancelled, bytes, settle);
             revo.SetFramebufferDirty();
             return Reply{r.ok, r.code, r.message};
@@ -813,11 +831,15 @@ class DesktopControl {
             auto result = zaurusPcLink.Command(*ctx.usb, static_cast<SocPXA&>(*ctx.soc), command, path);
             return {result.ok, std::move(result.code), std::move(result.message)};
         }
-        if (command.rfind("cf-", 0) == 0 || command == "zaurus-install") {
+        if (command.rfind("cf-", 0) == 0) {
+            if (!ctx.soc->HasCompactFlashSlot())
+                return {false, "unsupported", "This device has no CompactFlash slot."};
+            return dispatchCompactFlash(ctx, *ctx.soc, command, path, job);
+        }
+        if (command == "zaurus-install") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
                 return {false, "unsupported", "This command requires a Zaurus SL-C3000."};
             auto& spitz = static_cast<SocPXA&>(*ctx.soc);
-            if (command != "zaurus-install") return dispatchCompactFlash(ctx, spitz, command, path, job);
             if (ctx.sessionFolder.empty()) return {false, "folder", "Save the machine before queuing an IPK."};
             auto& store = sdCardStore(path.rfind("cf ", 0) == 0 ? 1 : 0);
             auto before = store.snapshot();
@@ -842,8 +864,26 @@ class DesktopControl {
                 return {false, "save", "Could not finish saving the package queue."};
             return {true, result.code, result.message};
         }
+        if (command == "psion-case") {
+            if (!deviceTypeIsPsion5mxFamily5(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "This device has no Psion case switch."};
+            auto& psion = static_cast<SocRevo*>(ctx.soc)->Machine();
+            if (!path.empty()) {
+                if (path != "open" && path != "closed")
+                    return {false, "argument", "Use open or closed."};
+                psion.setCaseOpen(path == "open");
+            }
+            return {true, "hardware", psion.caseOpen() ? "open" : "closed"};
+        }
+        if (command == "psion-keyboard-state") {
+            if (ctx.soc->GetDeviceType() != deviceTypePsion5mxPro)
+                return {false, "unsupported", "This device has a fixed keyboard layout."};
+            if (!path.empty()) return {false, "argument", "This command takes no argument."};
+            const bool english = static_cast<const SocRevo*>(ctx.soc)->EnglishProKeyboard();
+            return {true, "layout", english ? "uk" : "german"};
+        }
         if (auto* revo = dynamic_cast<SocRevo*>(ctx.soc);
-            revo && (command == "install" || command == "launch-app" || command.rfind("psion-", 0) == 0))
+            revo && revo->SerialHostPort() && (command == "install" || command == "launch-app" || command.rfind("psion-", 0) == 0))
             return dispatchPsion(ctx, *revo, command, path, job);
         if (command == "zaurus-usb-host") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
@@ -924,7 +964,7 @@ class DesktopControl {
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install-copy" && !ctx.soc->InstallsToCard())
             return {false, "unsupported", "Install to SD is unavailable for this device."};
         if ((command == "install" || command == "install-copy") && ctx.soc->InstallsToCard()) {
@@ -1046,23 +1086,25 @@ class DesktopControl {
         if (command == "irda-state") return {true,"infrared",ctx.infrared ? ctx.infrared->Describe() : "off"};
         if (command == "printer") return {false,"unsupported","This device has no USB printer."};
         // Frond Printer on the serial port: status, save ABSOLUTE_PATH (the held jobs) or clear.
-        if (command == "serialprinter") {
-            auto* printer = ctx.serialPrinter && ctx.serialPrinter->Active() ? ctx.serialPrinter : nullptr;
+        if (command == "serialprinter" || command == "wprt-printer") {
+            const bool viaPc = command == "wprt-printer";
+            auto* printer = viaPc ? ctx.wprtPrinter : ctx.serialPrinter;
+            if (!viaPc && printer && !printer->Active()) printer = nullptr;
             const auto split=path.find(' ');
             const std::string action=path.substr(0,split), argument=split==std::string::npos?"":path.substr(split+1);
             if (action == "save") {
                 if (!printer || !printer->HeldBytes())
-                    return {false,"serialprinter",printer ? "Nothing to save." : "The serial printer is off."};
+                    return {false,command,printer ? "Nothing to save." : "The serial printer is off."};
                 RawPrintFile output(argument);
                 const bool ok=printer->Save(RawPrintFile::Output,&output) == RawPrintJob::State::published;
-                return {ok,"serialprinter",ok ? "Saved." : output.error};
+                return {ok,command,ok ? "Saved." : output.error};
             }
             if (action == "clear") {
-                if (!printer) return {false,"serialprinter","The serial printer is off."};
+                if (!printer) return {false,command,"The serial printer is off."};
                 printer->Clear();
             } else if (action != "status" && !action.empty())
                 return {false,"argument","Use status, save PATH or clear."};
-            return {true,"serialprinter",printer ? printer->Describe() : "off"};
+            return {true,command,printer ? (viaPc ? printer->Status() : printer->Describe()) : "off"};
         }
         if (command == "irprinter") {
             if (!ctx.infrared || !caps.infrared) return {false,"unsupported","This device has no infrared port."};
@@ -1148,6 +1190,7 @@ class DesktopControl {
                 ctx.serial->Stop();
                 if (ctx.modem) ctx.modem->Stop();
                 if (ctx.serialPrinter) ctx.serialPrinter->Stop();
+                if (ctx.wprtPrinter) ctx.wprtPrinter->Stop();
                 ctx.serialError.clear();
                 if (!device->StartSerialActiveSync()) return {false, "serial", "Couldn't attach the serial ActiveSync cable."};
                 return {true, "sync", "Starting ActiveSync over serial."};
@@ -1209,7 +1252,7 @@ class DesktopControl {
             }
             if (!serialSync) {
                 if (!caps.serial || !ctx.serial || ctx.serial->GetConfig().kind != Kind::off || (ctx.modem && ctx.modem->Active()) ||
-                    (ctx.serialPrinter && ctx.serialPrinter->Active()))
+                    (ctx.serialPrinter && ctx.serialPrinter->Active()) || (ctx.wprtPrinter && ctx.wprtPrinter->Active()))
                     return {false, "busy", "Serial and USB are in use. Set one of them to sync first."};
                 ctx.serialError.clear();
                 if (!(ctx.serialPort ? ctx.serial->Start(ctx.serialPort, config, ctx.serialError)
@@ -1345,9 +1388,10 @@ class DesktopControl {
         if (command == "serial-state") return {true, "serial", SerialState(ctx)};
         if (command == "serial-mode") {
             // What holds the port now, put back if the new one won't start.
-            enum class Held { none, serial, modem, printer } held = Held::none;
+            enum class Held { none, serial, modem, printer, wprt } held = Held::none;
             HostSerial::Config heldConfig;
-            if (ctx.serialPrinter && ctx.serialPrinter->Active()) held = Held::printer;
+            if (ctx.wprtPrinter && ctx.wprtPrinter->Active()) held = Held::wprt;
+            else if (ctx.serialPrinter && ctx.serialPrinter->Active()) held = Held::printer;
             else if (ctx.modem && ctx.modem->Active()) held = Held::modem;
             else if (ctx.serial && ctx.serial->GetConfig().kind != HostSerial::Kind::off) {
                 held = Held::serial;
@@ -1357,6 +1401,7 @@ class DesktopControl {
                 std::string ignored;
                 bool back = true;
                 if (held == Held::printer) back = ctx.serialPrinter->Start(ctx.serialPort, ignored);
+                else if (held == Held::wprt) back = ctx.wprtPrinter->Start(ctx.serialPort, ignored);
                 else if (held == Held::modem) back = ctx.modem->Start(ctx.serialPort, ignored);
                 else if (held == Held::serial)
                     back = ctx.serialPort ? ctx.serial->Start(ctx.serialPort, heldConfig, ignored)
@@ -1365,13 +1410,17 @@ class DesktopControl {
                 if (held == Held::none || !back) return {false, "serial", why};
                 return {false, "serial", why + (!why.empty() && why.back() == '.' ? " " : ". ") + "The serial port is as it was."};
             };
-            if (path == "printer") {
-                if (!ctx.serialPrinter || !ctx.serial) return {false, "unsupported", "This serial port takes no printer."};
+            if (path == "printer" || path == "plp-printer") {
+                auto* printer = path == "printer" ? ctx.serialPrinter : ctx.wprtPrinter;
+                if (!printer || !ctx.serial) return {false, "unsupported", "This serial port takes no printer."};
+                if (path == "plp-printer" && printer->Active()) return {true, "serial", SerialState(ctx)};
                 ctx.serial->Stop();
                 if (ctx.modem) ctx.modem->Stop();
                 ctx.serialError.clear();
                 std::string error;
-                if (!ctx.serialPrinter->Start(ctx.serialPort, error)) return restore(error);
+                if (ctx.serialPrinter) ctx.serialPrinter->Stop();
+                if (ctx.wprtPrinter) ctx.wprtPrinter->Stop();
+                if (!printer->Start(ctx.serialPort, error)) return restore(error);
                 return {true, "serial", SerialState(ctx)};
             }
             if (path == "modem") {
@@ -1379,6 +1428,7 @@ class DesktopControl {
                     return {false, "unsupported", std::string("The ") + deviceProfile5(ctx.soc->GetDeviceType())->displayName + " has no modem."};
                 ctx.serial->Stop();
                 if (ctx.serialPrinter) ctx.serialPrinter->Stop();
+                if (ctx.wprtPrinter) ctx.wprtPrinter->Stop();
                 ctx.serialError.clear();
                 std::string error;
                 if (!ctx.modem->Start(ctx.serialPort, error)) return restore(error);
@@ -1391,6 +1441,7 @@ class DesktopControl {
                 return {false, "argument", "Use activesync-start serial."};
             if (ctx.modem) ctx.modem->Stop();
             if (ctx.serialPrinter) ctx.serialPrinter->Stop();
+            if (ctx.wprtPrinter) ctx.wprtPrinter->Stop();
             if (auto* device = dynamic_cast<SocS3C2442*>(ctx.soc)) device->StopSerialActiveSync();
             // A new endpoint detaches the old one first; queued bytes are dropped.
             ctx.serialError.clear();
@@ -1841,7 +1892,7 @@ class DesktopControl {
             if (!ctx.changeDisplay) return {false, "unsupported", "There is no window to change."};
             DisplayChange change;
             std::string error;
-            if (!parseDisplayChange(path, ctx.soc->GetDeviceType() == deviceTypeTG50 || deviceTypeIsPsionRevo5(ctx.soc->GetDeviceType()), change, error))
+            if (!parseDisplayChange(path, ctx.soc->GetDeviceType() == deviceTypeTG50 || deviceTypeIsWindermere5(ctx.soc->GetDeviceType()), change, error))
                 return {false, "argument", error};
             ctx.changeDisplay(change);
             return {true, "display", "queued"};
@@ -1862,7 +1913,7 @@ class DesktopControl {
         }
         else if (command == "hard-reset") ctx.soc->HardReset();
         else if (command == "rotate") {
-            if (deviceTypeIsPsionRevo5(ctx.soc->GetDeviceType())) return {false, "unsupported", "The Revo's screen doesn't turn."};
+            if (deviceTypeIsWindermere5(ctx.soc->GetDeviceType())) return {false, "unsupported", "This Psion has a fixed screen orientation."};
             ctx.rotation = Rotation((int(ctx.rotation) + 1) % 4);
         }
         else if (command == "audio-on") { ctx.audioDriver.SetMuted(false); ctx.audioDriver.Start(); sound = true; }

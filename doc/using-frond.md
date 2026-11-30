@@ -34,6 +34,8 @@ Which ROM each 68k device and the Zodiac take:
 - Zodiac 1 (32 MiB) and Zodiac 2 (128 MiB) use the same 1.1 ROM. Choose **Tapwave Zodiac 1** when adding that model. Automatic detection picks the Zodiac 2. For either model, pick Tapwave's `Zodiac_1.1_ROM_Update.zip` (or the `.prc` in it) as the NOR image and Frond takes the ROM out of it. `tools/zodiac-rom.py UPDATE OUT.rom` does the same on its own.
 - The Psion Revo and Revo Plus take an 8 MiB EPOC ROM file and the 618c a 16 MiB one. Frond picks the Revo for an 8 MiB ROM, so choose Psion Revo Plus yourself for that one. A ROM for another Psion is refused with the name of the right device.
 
+- The Series 5mx takes the UK build 260 ROM and the MC218 takes the English build 259 ROM. The Series 5mx Pro takes a bootloader and an OS or boot card. See [Psion Series 5mx family](#psion-series-5mx-family).
+
 A session has your firmware, installed apps and personal data in it. Keep it to yourself.
 
 ### Sharp Zaurus SL-C3000
@@ -164,7 +166,8 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Top bar (Android) | Auto-hide or Own space. See above. |
 | Smooth pixels | Softens the LCD. Pixels are sharp by default. |
 | Show speed | Not on the 68k Palms and Dana. Shows the clock in MHz the emulated device is running at (the Zodiac shows million instructions a second), in a small box at the bottom right of the screen, updated every second. Where the device can't be embedded in the window (Wayland, Windows, macOS) it follows the engine under the machine name instead, like "Fast · 312 MHz". Off by default. It is in the Display panel too and is saved with the machine. |
-| Show keyboard | TG50 and the Revos. On the Revo it draws the keyboard under the screen. |
+| Screen only | Series 5mx family. Hides the frame, printed shortcuts and recorder controls and scales the LCD into the available space. |
+| Show keyboard | TG50 and the Psions. On the Psions it draws the keyboard under the screen. |
 | Jog controls, Jog in landscape | TG50 only. Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
 | Low-latency audio | Less delay between a tap and the sound. See below. |
@@ -379,7 +382,7 @@ A classic Memory Stick opens in Files only when its last write is finished; if n
 
 Internal lists the databases in the device's RAM by file name, with their type and creator, while the machine runs. Add files installs PRC and PDB files (on Linux a dropped folder installs the files in it), Export… writes the selected databases to a folder as PRC and PDB files, and Delete removes them. There are no folders, so Add folder, Cut, Copy, Paste, Rename and New folder aren't there. As in Applications, the Palm refuses a database that is open or in ROM.
 
-On a Psion Revo, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
+On a Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
 
 ## Connections
 
@@ -634,17 +637,16 @@ endpoint direction, depending on packet size, across all common-host devices.
 
 ### Psion sync
 
-On a Psion Revo the top bar has a **Sync** button. Click it to sync the Revo's Contacts and Agenda with a Sync Manager profile, the same one a Palm or Windows Mobile device can use, so they share records. Frond asks for a profile the first time. Open **Sync settings**, in **Edit settings** or **Connections**, to change the profile or pick a direction for **Contacts**, **Calendar** and **Tasks**. The Agenda gives the Calendar and Tasks, and there are no Memos. A Revo has no connection choice and Sync Manager hides its Backups and Install queue.
+On a Psion the top bar has a **Sync** button. Click it to sync the Psion’s Contacts and Agenda with a Sync Manager profile, the same one a Palm or Windows Mobile device can use, so they share records. Frond asks for a profile the first time. Open **Sync settings**, in **Edit settings** or **Connections**, to change the profile or pick a direction for **Contacts**, **Calendar** and **Tasks**. The Agenda gives the Calendar and Tasks, and there are no Memos. A Psion has no connection choice and Sync Manager hides its Backups and Install queue.
 
-- Open Contacts on the Revo once first, so its file exists. The Agenda is C:\Documents\Agenda. If that doesn't exist yet, only Contacts sync.
-- Frond closes Contacts, Agenda and the other programs during the sync and starts them again. A new alarm only reaches the alarm server when Agenda is next opened.
+- Open Contacts on the Revo once first, so its file exists. Frond reads the document selected by Agenda on C: and uses C:\Documents\Agenda when there are no Agenda settings. A byte-for-byte move keeps its sync links. If you switch to a different document, only Contacts syncs.
+- Frond closes Contacts, Agenda and the other programs during sync and starts them again afterwards. If an alarm changes, Frond briefly opens and closes the updated Agenda so EPOC registers it.
 - The profile only keeps its changes once the whole sync has worked. If it fails or you cancel, the Revo and the profile both go back to how they were. Cancel is in the busy dialog on Android and on Linux. Backup, restore and file copies have the same Cancel.
 - The result line says how many went each way, for example "Contacts synced: 2 to the Psion, 5 from it, 1 deleted." A change made on both sides is kept as a copy. The Agenda line also says what it left alone.
 - Contacts map title, names, company, job title, web page, notes, both addresses and the phone and e-mail fields. The Birthday, the display name and fields Frond doesn't know stay on the Revo as they are.
 - The Agenda maps timed and untimed entries, events, anniversaries, repeats a Palm can hold (with their exceptions), alarms on timed entries, titles and notes, and private entries as secret. To-dos become tasks, with the to-do list as the category. Repeating entries a Palm can't express, entries over several days, repeating to-dos and alarms over 99 minutes, hours or days stay on the Revo, and the result line counts them.
 - Titles and notes with formatting are read as plain text. They are kept as they are until you change the text on the Palm side, then they're written plain.
-- The Contacts file grows a few kilobytes with each sync that changes something, as it isn't compacted.
-- An Agenda file kept somewhere else through Agenda.ini isn't found.
+- When updating Contacts, Frond removes obsolete copies of store data if it can verify the compacted file.
 
 ### Infrared
 
@@ -750,24 +752,37 @@ Microphone (Zire 72, TG50 and rx1950) is off each time it starts. Turn it on und
 The Revo, Revo Plus and 618c run EPOC R5 from the ROM file, with no NAND and no card. They have sound (the speaker and the buzzer, no microphone), infrared, the dock's serial port, a battery and a red charge light, and no backlight, Bluetooth, USB or Wi-Fi. Fast is the default engine, and Exact is there too. The speed setting works as on the other ARM devices. The screen doesn't rotate.
 
 - Revo Plus: it has a Model setting, Revo Plus or Diamond Mako. The Mako has the US locale and key legends. A running machine takes a change at its next start; on the desktop it is in the Display panel too.
-- 618c: it starts in Chinese. Switch input with Fn+R English, Fn+H Zhuyin and Fn+J Cangjie, or tap the A icon at the bottom right of the screen. Zhuyin and Cangjie type. Pinyin isn't checked.
+- 618c: it starts in Chinese. Switch input with Fn+R for English, Fn+H for Zhuyin, Fn+J for Cangjie or Fn+T for Pinyin. You can also tap the A icon at the bottom right. In Pinyin, type a syllable followed by its tone number. Type `ni3` for candidates including 你.
 - Desktop: the window draws the Revo with its icon bar and keyboard. Click the screen, the icons round it and the keys, or type. Esc is On and wakes it, Backspace and Delete are Del, Alt is Fn and Menu or F1 is Menu. Ctrl shortcuts go to the Revo.
 - Android: tap the screen and icons, or type on the phone's keyboard or an attached one. The letters, digits and the Revo's symbols are typed, with Shift or Fn for the ones on shifted keys. Characters the Revo has no key for are dropped. The Show keyboard row draws the Revo's keyboard, on Linux too (Display panel and Edit settings).
 - Beam, on Android, and Infrared on Linux: Off, Mobile phone, Printer or a connection. See [Mobile phone over infrared](#mobile-phone-over-infrared) and [Printing over infrared](#printing-over-infrared).
 - Serial is the dock port: Off, Modem or a connection on Android, and on Linux also the endpoint choices.
 
-Install, files and backup run over the PLP link on the dock port, so the Revo has to be running, its Remote link on (the default), and Serial left on Off. A job that fails leaves C: as it was.
+Install, files and backup run over the PLP link on the dock port. Leave Frond's Serial setting on Off and the Revo running. In the Revo's System screen, open Tools > Remote link (Ctrl+L) and leave it set to Cable at 115200. A job that fails leaves C: as it was.
 
 - Install: Install on Linux and **Applications** on Android take a `.sis` file up to 16 MB. They read EPOC R5 `.sis` files with simple file lists. Ones with options, conditions or Unicode, and EPOC 6 ones, are refused. Files go to C:, and programs the `.sis` runs on install go last.
 - Files: see [Files](#files). On C: you work with paths like `/Documents/Notes`.
-- Back up…: in the Storage panel on Linux and the **C: drive** part of the Storage sheet on Android. Pick a folder. Frond closes the programs that have files open, copies every file on C: to it with a `backup.txt` and starts the programs again. Files still in use are listed in the message. On Android the backup goes in a new folder, named after the machine and the time, inside the one you pick.
+- Back up…: in the Storage panel on Linux and the **C: drive** part of the Storage sheet on Android. Pick a folder. Frond closes the programs that have files open, copies the files on C: to it with a `backup.txt` and starts the programs again. It lists files that were in use or disappeared during the backup. On Android the backup goes in a new folder, named after the machine and the time, inside the one you pick.
 - Restore…: pick a folder with a `backup.txt`. It asks first, then writes the files back and restarts the programs.
 - Sync: see [Psion sync](#psion-sync).
-- PLP link: Frond answers the Revo's link on the dock port itself, for Files, Install, Backup and Sync. plptools' `ncpd` and `plpftp` should work too with Serial on a PTY, but that isn't tried yet. Frond's own jobs and Serial can't use the port together.
+- PLP link: Frond answers the Revo's link on the dock port itself, for Files, Install, Backup and Sync. Frond's own jobs and Serial can't use the port together.
+- External PLP on Linux: install plptools, then run `make frond-plp` in a Frond checkout. In Connections, set Serial to Terminal (PTY) and run `python3 tools/frond-plp.py /dev/pts/N` with the path Frond shows. The helper runs `ncpd` in the foreground and supplies the modem lines for that PTY. Use `plpftp` in another terminal. If port 7501 is in use, pick another port with `--port` and pass it to `plpftp -p` too.
 - Online through an infrared phone: set Beam or Infrared to Mobile phone. In the Revo's Control panel turn smart dialling off in the dialling settings, dial any number from Email and Frond answers as a phone with a modem, with PPP to the network, as on the other devices.
 - Online through the dock modem: turn the Revo's Remote link off first, since it uses the same port. In its Control panel, Modems, make a new modem with Connect via Serial and make it the current one, turn smart dialling off, set Serial to Modem, then dial any number. See [Dial-up modem](#dial-up-modem).
-- Printing: Printer over infrared. Printer via PC isn't rendered yet.
+- Printing: use Printer over infrared or set Serial to Printer via PC and select Printer via PC in the Revo's print dialog. Frond offers Print, Save as PDF and Save raw file in the same print panel. Jobs with unsupported drawing commands can be saved as raw files.
 - Battery: the battery setting moves the Revo's level, which shows after about 16 seconds. Level 0 on battery switches it off, and On wakes it again.
+
+### Psion Series 5mx family
+
+Choose a model under **Add device → Psion**. The Series 5mx takes the 16 MiB UK EPOC 1.05 (260) ROM. The Ericsson MC218 takes the 12 MiB English 1.05 (259) ROM. Both start at their stock System or Desktop screen.
+
+For the 32 MiB Series 5mx Pro, choose the 128 KiB v1.09 bootloader. Choose **OS image** and pick `SYS$ROM.BIN` to make a 32 MiB FAT16 boot card, or choose **CompactFlash boot card** and pick a raw card image with that file in its root. The qualified OS images are stock German 1.05 (319) and the community-patched English 319. German uses QWERTZ and English uses UK QWERTY. The v1.08 bootloader and other Series 5mx and MC218 ROM builds are outside the qualified set.
+
+- **Storage → CompactFlash** has card creation, import, insert, eject, Files and raw image export. EPOC mounts the card as D:. Use Files when the card is out of the running device. New cards are FAT16. Guest transfers have been checked with 32 MiB cards.
+- **Display → Screen only** gives the LCD the whole device area. Turn it off to use the printed app shortcuts and the three recorder buttons at the top. On an attached keyboard, Insert is Record, Home is Play and Page Up is Stop. Fn+Space toggles the backlight.
+- **Display → Close case** or **Open case** operates the case switch. Set the guest's switch-off and switch-on behaviour in EPOC. Battery settings include External power. Turn on the microphone from the running Audio settings when you want to record.
+- The Psion Revo instructions for `.sis` installs, C: Files, backup, sync, modem and printing also apply. On German Pro firmware, open Extras → Kommunikation (Strg+T) to set the Cable link. [Psion Revo](#psion-revo)
+- For a Pro recovery, keep the boot card or an exported copy. A soft reset can restart the OS already in RAM. A hard reset clears C: and starts the bootloader again. If the boot card is missing or unusable, insert a working one with Storage and let the loader retry. The v1.09 loader can also receive the OS by serial YMODEM at 115200 baud.
 
 ## Troubleshooting
 

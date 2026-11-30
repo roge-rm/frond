@@ -98,6 +98,7 @@ Dan
 | Psion Revo | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
 | Psion Revo Plus, Diamond Mako | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
 | Psion Revo 618c | EPOC R5, Chinese | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
+| Psion Series 5mx, Ericsson MC218, Series 5mx Pro | EPOC R5 | 640×240 grey | CompactFlash | yes | yes | | IR phone or modem | PLP link |
 | **Linux, ARM** | | | | | | | | |
 | Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
@@ -107,7 +108,7 @@ Dan
 - The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. Pick one in each machine's [Settings](doc/using-frond.md#settings).
 - The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](doc/using-frond.md#68k-palm-serial-and-ppp).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](doc/using-frond.md#activesync).
-- The Psion Revos run EPOC R5. They install `.sis` files, back up and restore their C: drive and sync Contacts and Agenda over the PLP link, see [Psion Revo](doc/using-frond.md#psion-revo).
+- The Psions install `.sis` files, back up and restore C: and sync Contacts and Agenda over PLP. The Series 5mx family also has CompactFlash and a recorder. See [Psion Revo](doc/using-frond.md#psion-revo) and [Psion Series 5mx family](doc/using-frond.md#psion-series-5mx-family).
 - The Zaurus clamshells run Sharp's Qtopia on Linux. Each takes its own NAND backup. The SL-C3000, SL-C3100 and SL-C3200 also need an internal CF image, which Frond can build. See [Sharp Zaurus setup](doc/using-frond.md#sharp-zaurus-sl-c3000).
 
 What each device has, and what isn't done yet, is in [Availability and limits](doc/using-frond.md#availability-and-limits) and its [Device notes](doc/using-frond.md#device-notes).
@@ -165,6 +166,9 @@ These builds are made as is and I haven't tried them. Get them from [Releases](h
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
 | Psion Revo and Revo Plus | one 8 MiB EPOC ROM file | none |
 | Psion Revo 618c | one 16 MiB EPOC ROM file | none |
+| Psion Series 5mx | 16 MiB UK EPOC 1.05 (260) ROM | none |
+| Ericsson MC218 | 12 MiB English EPOC 1.05 (259) ROM | none |
+| Psion Series 5mx Pro | 128 KiB v1.09 bootloader | German EPOC 1.05 (319) or community-patched English 319, supplied as `SYS$ROM.BIN` or on a raw CompactFlash boot card |
 | Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |

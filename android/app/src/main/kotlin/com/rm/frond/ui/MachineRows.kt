@@ -87,8 +87,7 @@ fun <T> MachineChoiceRow(
     }
 }
 
-// Model on the Revo Plus, Size, Smooth pixels, Contrast on 68k grey LCDs, Top bar, Show keyboard on the TG50 and the Revo,
-// Jog controls on CLIEs with them and Jog in landscape on CLIEs that take the game controller.
+// Display settings shared by the running sheet and the machine editor.
 @Composable
 fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
     if (device.id == MachineSettings.PSION_REVO_PLUS) {
@@ -111,8 +110,14 @@ fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boo
     if (!device.runs68k) MachineSwitchRow("Show speed", settings.showMips, listStyle) { onChange(settings.copy(showMips = it)) }
     if (device.lcdContrast) MachineContrastRow(settings, listStyle, onChange)
     MachineChoiceRow("Top bar", settings.barMode, BarMode.entries, { it.label }, listStyle) { onChange(settings.copy(barMode = it)) }
+    val screenOnly = device.screenOnlyChoice && settings.screenOnly
+    if (device.screenOnlyChoice) {
+        MachineSwitchRow("Screen only", screenOnly, listStyle) { onChange(settings.copy(screenOnly = it)) }
+    }
     if (device.keyboardChoice) {
-        MachineSwitchRow("Show keyboard", settings.showKeyboard, listStyle) { onChange(settings.copy(showKeyboard = it)) }
+        MachineSwitchRow("Show keyboard", settings.showKeyboard, listStyle, enabled = !screenOnly) {
+            onChange(settings.copy(showKeyboard = it))
+        }
     }
     if (device.jogControls) {
         MachineChoiceRow("Jog controls", settings.jogControls, JogControls.entries, { it.label(device.jogBesideButtons) }, listStyle) {
@@ -208,7 +213,7 @@ fun MachineContrastRow(settings: MachineSettings, listStyle: Boolean, onChange: 
 // the core said about the running machine: nothing changes until it answers, and an unavailable battery greys all of
 // it; a machine that can't charge greys Charging, keeping the saved choice. Edit settings passes null.
 @Composable
-fun MachineBatteryRows(settings: MachineSettings, listStyle: Boolean, info: BatteryInfo?, onChange: (MachineSettings) -> Unit) {
+fun MachineBatteryRows(settings: MachineSettings, listStyle: Boolean, info: BatteryInfo?, externalPower: Boolean = false, onChange: (MachineSettings) -> Unit) {
     val usable = info == null || (info.known && info.supported)
     val faded = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     if (usable) {
@@ -218,7 +223,8 @@ fun MachineBatteryRows(settings: MachineSettings, listStyle: Boolean, info: Batt
     }
     if (settings.batteryMode == BatteryMode.LEVEL) MachineBatteryLevelRow(settings, listStyle, usable, onChange)
     if (settings.batteryMode != BatteryMode.HOST) {
-        MachineSwitchRow("Charging", settings.batteryCharging, listStyle, usable && (info?.chargingSupported ?: true)) {
+        MachineSwitchRow(if (externalPower) "External power" else "Charging", settings.batteryCharging, listStyle,
+            usable && (info?.chargingSupported ?: true)) {
             onChange(settings.copy(batteryCharging = it))
         }
     }

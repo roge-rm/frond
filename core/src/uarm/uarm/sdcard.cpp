@@ -2,6 +2,7 @@
 
 #include "CardBacking.h"
 #include "FileCardBacking.h"
+#include "storage/Io.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +14,12 @@
 
 namespace {
     using Tracked = std::vector<std::pair<uint32_t, std::vector<uint8_t>>>;
+
+    std::unique_ptr<frondStorage::Fd> lockBacking(const std::filesystem::path& path) {
+        auto file = std::make_unique<frondStorage::Fd>(::open(path.c_str(), O_RDWR | O_CLOEXEC));
+        if (file->fd < 0 || !frondStorage::tryLock(file->fd)) return {};
+        return file;
+    }
 
     // Writes the tracked sectors over the saved file's bytes in the backing the card moves onto.
     bool replayTracked(CardBacking& fresh, const Tracked& sectors) {
@@ -114,6 +121,7 @@ void SdCardStore::rekey(const char* id) {
 void SdCardStore::reset() {
     ++epochCount;
     backing.reset();
+    backingLock.reset();
     backingStale = false;
     dataView.clear();
     dataViewValid = false;
@@ -180,8 +188,10 @@ bool SdCardStore::write(uint32_t sector, const void* buf) {
 }
 
 bool SdCardStore::initializeFromFile(const char* path, uint64_t payloadBytes, uint64_t payloadOffset,
-                                     const char* id) {
+                                     const char* id, bool exclusive) {
     if (!path || payloadBytes % SD_SECTOR_SIZE || !payloadBytes) return false;
+    auto lock = exclusive ? lockBacking(path) : nullptr;
+    if (exclusive && !lock) return false;
     FileCardOptions options;
     options.recoverRootlessBase = true;
     options.identity = id ? id : "";
@@ -190,6 +200,7 @@ bool SdCardStore::initializeFromFile(const char* path, uint64_t payloadBytes, ui
     if (!file) return false;
     reset();
     const size_t sectors = static_cast<size_t>(payloadBytes / SD_SECTOR_SIZE);
+    backingLock = std::move(lock);
     backing = std::move(file);
     sectorsTotal = sectors;
     dirty = false;
@@ -220,9 +231,12 @@ std::string SdCardStore::backingPath() const {
     return file ? file->DurablePath().string() : std::string();
 }
 
-bool SdCardStore::adoptSaved(const char* path, uint64_t payloadBytes, uint64_t payloadOffset) {
+bool SdCardStore::adoptSaved(const char* path, uint64_t payloadBytes, uint64_t payloadOffset, bool exclusive) {
     auto* file = dynamic_cast<FileCardBacking*>(backing.get());
     if (!file || file->Pinned() || payloadBytes != file->Size()) return false;
+    const bool needsLock = backingLock ? !file->DurableIs(path) : exclusive;
+    auto lock = needsLock ? lockBacking(path) : nullptr;
+    if (needsLock && !lock) return false;
     FileCardOptions options;
     options.recoverRootlessBase = true;
     options.identity = cardId;
@@ -243,6 +257,7 @@ bool SdCardStore::adoptSaved(const char* path, uint64_t payloadBytes, uint64_t p
     }
     if (!held.Drop()) std::fprintf(stderr, "frond: could not remove the held card generations\n");
     backing = std::move(fresh);
+    if (lock) backingLock = std::move(lock);
     backingStale = false;
     dataViewValid = false;
     return true;

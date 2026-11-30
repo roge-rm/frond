@@ -99,11 +99,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool WriteMicrodriveBase(uint64_t offset, const void* data, size_t count);
     bool ResetMicrodriveOverlay();
     // The external CF socket uses the card in sdCardStore(1).
-    bool InsertCompactFlash(bool writeProtected);
-    void EjectCompactFlash();
-    bool CompactFlashInserted() const;
-    void SetCompactFlashWriteProtect(bool locked);
-    void SetCompactFlashSwapOnLoad(bool allow);
+    bool HasCompactFlashSlot() const override;
+    bool InsertCompactFlash(bool writeProtected) override;
+    void EjectCompactFlash() override;
+    bool CompactFlashInserted() const override;
+    void SetCompactFlashWriteProtect(bool locked) override;
+    void SetCompactFlashSwapOnLoad(bool allow) override;
     bool SetSpitzCfNetwork(SpitzCfNetwork mode);
     bool SetSpitzUsbDrive(const std::string& path);
     bool SpitzUsbDriveAttached() const;

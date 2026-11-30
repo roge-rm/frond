@@ -237,7 +237,8 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
     ClearWindow();
     DrawSilkscreen();
     // The Revo's lid paints its LCD area too, so it goes under the frame.
-    if (controlView.revo && !controlView.bare) DrawRevo(buttons, controlsChanged, stick.lamp & AttentionState::red);
+    if (controlView.revo && !controlView.bare)
+        DrawRevo(buttons, controlsChanged, stick.lamp, stick.revoIcon);
 
     if (frameTextureValid && lcdEnabled) {
         // The jog tab turned over the screen moves it down; that only comes with the upright frame.
@@ -362,7 +363,7 @@ SDL_Rect SdlRenderer::ScreenRect() const {
     const auto& controls = deviceControls(deviceType, controlView);
     if (controlView.zaurus && !controlView.bare)
         return zaurusDeviceLayout(landscape ? height : width, landscape ? width : height, *controlView.zaurus, scale).screen;
-    if (controlView.revo && !controlView.bare) return revoDeviceLayout(controlView.keyboard, scale).screen;
+    if (controlView.revo && !controlView.bare) return revoDeviceLayout(controlView.keyboard, scale, *controlView.revo).screen;
     return {int(scale * deviceScreenLeft(controls, controlView)), int(scale * deviceScreenTop(controls, controlView)),
             int(scale * (landscape ? height : width)), int(scale * (landscape ? width : height))};
 }
@@ -408,21 +409,22 @@ void SdlRenderer::DrawZaurus(DeviceKeyMask buttons, bool changed) {
     }
 }
 
-void SdlRenderer::DrawRevo(DeviceKeyMask buttons, bool changed, bool chargeLight) {
-    const auto size = revoDeviceSize(controlView.keyboard);
+void SdlRenderer::DrawRevo(DeviceKeyMask buttons, bool changed, uint8_t light, int icon) {
+    const auto size = revoDeviceSize(controlView.keyboard, *controlView.revo);
     if (!controlsTexture) {
         controlsTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET,
                                             int(std::lround(size.x * artworkScale)), int(std::lround(size.y * artworkScale)));
         if (controlsTexture) SDL_SetTextureScaleMode(controlsTexture, SDL_ScaleModeLinear);
     }
     const auto paint = [&](float at) {
-        RevoKeysHeld held;
-        const auto& art = revoArt(revoDefaultLegends(*controlView.revo));
+        const RevoLegends legends = revoDefaultLegends(*controlView.revo);
+        RevoKeysHeld held(legends);
+        const auto& art = revoArt(legends);
         for (size_t i = 0; i < art.count; ++i) {
             const KeyId key = revoArtKey(art.keys[i]);
-            held.Set(art.keys[i].name, key && (buttons & deviceKeyBit(key)));
+            held.Set(art.keys[i].name, int(i) == icon || (key && (buttons & deviceKeyBit(key))));
         }
-        drawRevoControls(renderer, revoDeviceLayout(controlView.keyboard, at), *controlView.revo, held, chargeLight);
+        drawRevoControls(renderer, revoDeviceLayout(controlView.keyboard, at, *controlView.revo), *controlView.revo, held, light);
     };
     if (!controlsTexture) {
         paint(scale);

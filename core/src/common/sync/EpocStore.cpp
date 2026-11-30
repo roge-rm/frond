@@ -163,6 +163,7 @@ bool EpocStore::Load(const Bytes& data, std::string& error) {
     avail = int32_t(Get32(table, 4));
     const uint32_t count = Get32(table, 8);
     if (count > (table.size() - 12) / 5) return false;
+    canCompact = table.size() == 12 + size_t(count) * 5;
     for (uint32_t i = 0; i < count; ++i) {
         Entry e;
         e.handle = table[12 + 5 * i];
@@ -170,8 +171,12 @@ bool EpocStore::Load(const Bytes& data, std::string& error) {
         toc.push_back(e);
         Bytes stream;
         // Free entries hold a link rather than a position; they don't read as a data frame.
-        if (e.position >= 0 && ReadFrames(data, uint32_t(e.position), frameData, stream))
-            streams[i + 1] = std::move(stream);
+        if (e.position >= 0) {
+            if (ReadFrames(data, uint32_t(e.position), frameData, stream))
+                streams[i + 1] = std::move(stream);
+            else
+                canCompact = false;
+        }
     }
     file = data;
     // The last frame must end where it says, or appending would extend it, and leave room for a frame.
@@ -220,6 +225,32 @@ Bytes EpocStore::Save() const {
         const size_t start = AppendFrames(out, frameData, streams.at(id));
         entries[id - 1].position = int32_t(Logical(start));
     }
+    WriteToc(out, entries, reference);
+    return out;
+}
+
+Bytes EpocStore::SaveCompacted() const {
+    if (!Changed()) return file;
+    auto appended = Save();
+    if (!canCompact) return appended;
+
+    Bytes out(file.begin(), file.begin() + headerEnd);
+    auto entries = toc;
+    for (const auto& [id, stream] : streams) {
+        if (stream.empty()) return appended;
+        const auto start = AppendFrames(out, frameData, stream);
+        entries[id - 1].position = int32_t(Logical(start));
+    }
+    WriteToc(out, entries, 0);
+    if (out.size() >= appended.size()) return appended;
+
+    EpocStore check;
+    std::string error;
+    if (!check.Load(out, error) || check.streams != streams) return appended;
+    return out;
+}
+
+void EpocStore::WriteToc(Bytes& out, const std::vector<Entry>& entries, int32_t backupReference) const {
     Bytes table;
     Put32(table, root);
     Put32(table, uint32_t(avail));
@@ -229,11 +260,10 @@ Bytes EpocStore::Save() const {
         Put32(table, uint32_t(e.position));
     }
     const int32_t newReference = int32_t(Logical(AppendFrames(out, frameToc, table))) + 12;
-    Set32(out, 16, uint32_t(reference ? reference : newReference) << 1);
+    Set32(out, 16, uint32_t(backupReference ? backupReference : newReference) << 1);
     Set32(out, 20, 0);
     Set32(out, 24, uint32_t(newReference));
     Set16(out, 28, HeaderCrc(newReference));
-    return out;
 }
 
 Bytes EpocStore::Create(uint32_t uid2, uint32_t uid3, uint32_t rootId, const std::vector<Bytes>& list) {

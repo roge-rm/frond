@@ -383,7 +383,8 @@ inline void afterSdPublish(const std::filesystem::path& folder, uint32_t kind = 
     // Opened from sd.frondsd: a journal applied in place, or a full copy renamed over it. If the
     // card can't move onto the file now there, the next save copies it whole.
     if (store.runsOn(sidecar.c_str())) {
-        if (!sdAdoptFailForTest() && store.adoptSaved(sidecar.c_str(), bytes, frondSdFile::headerBytes)) return;
+        if (!sdAdoptFailForTest() &&
+            store.adoptSaved(sidecar.c_str(), bytes, frondSdFile::headerBytes, kind == frondMachine::kindCf)) return;
         store.markStale();
         std::fprintf(stderr, "frond: the card couldn't move onto the saved file; the next save copies it\n");
         return;
@@ -399,7 +400,7 @@ inline void afterSdPublish(const std::filesystem::path& folder, uint32_t kind = 
     const unsigned slot = cardStoreSlot(kind);
     if (frondSdCandidate::liveIn(folder, slot) &&
         store.backedBy(frondSdCandidate::live(slot).path.c_str()) &&
-        store.adoptSaved(sidecar.c_str(), bytes, frondSdFile::headerBytes))
+        store.adoptSaved(sidecar.c_str(), bytes, frondSdFile::headerBytes, kind == frondMachine::kindCf))
         frondSdCandidate::releaseUnused(slot);
 }
 

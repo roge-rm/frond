@@ -3576,7 +3576,9 @@ test-rx1950-boot: $(OBJ_ROOT)/rx1950-boot
 WINDERMERE_SOURCES = core/src/uarm/uarm/soc_Windermere.cpp core/src/uarm/uarm/windermere_timers.cpp \
 	core/src/uarm/uarm/windermere_ssp.cpp core/src/uarm/uarm/windermere_lcd.cpp
 WINDERMERE_HEADERS = core/src/uarm/uarm/soc_Windermere.h core/src/uarm/uarm/windermere_machine.h \
-	core/src/uarm/uarm/revo_board.h core/src/uarm/uarm/revo_eeprom.h core/src/uarm/uarm/Microwire64x16.h \
+	core/src/uarm/uarm/revo_board.h core/src/uarm/uarm/psion_5mx_board.h core/src/uarm/uarm/revo_eeprom.h \
+	core/src/uarm/uarm/psion_etna.h core/src/uarm/uarm/cf_ata.h \
+	core/src/uarm/uarm/Microwire64x16.h \
 	core/src/uarm/uarm/revo_gauge.h core/src/uarm/uarm/revo_power.h core/src/uarm/uarm/SerialModem.h \
 	core/src/uarm/uarm/SerialPrinter.h core/src/uarm/uarm/revo_sound.h
 .PHONY: revo-boot-probe test-windermere-blocks test-windermere-machine
@@ -3615,6 +3617,15 @@ PLP_SOURCES = core/src/common/plp/PlpLink.cpp core/src/common/plp/PlpNcp.cpp cor
 PLP_HEADERS = core/src/common/plp/PlpLink.h core/src/common/plp/PlpNcp.h core/src/common/plp/PlpServices.h
 PLP_JOB_SOURCES = $(PLP_SOURCES) core/src/common/plp/PlpSis.cpp core/src/common/sync/PsionBackup.cpp
 PLP_JOB_HEADERS = $(PLP_HEADERS) core/src/common/plp/PlpSis.h core/src/common/sync/PsionBackup.h
+ifeq ($(HOST_OS),linux)
+.PHONY: frond-plp
+frond-plp: out/frond-plp-pty.so
+out/frond-plp-pty.so: tools/frond-plp-pty.c
+	mkdir -p out
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -shared -fPIC $< -ldl -o $@.new
+	mv -f $@.new $@
+endif
+
 .PHONY: test-plp
 test: test-plp
 test-plp: prepare tests/plp-link.cpp $(PLP_SOURCES) $(PLP_HEADERS)

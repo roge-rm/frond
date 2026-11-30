@@ -10,6 +10,7 @@
 #include "Dcf660w.h"
 #include "FileCardBacking.h"
 #include "PosixCompat.h"
+#include "cf_ata.h"
 #include "mem.h"
 #include "pxa_GPIO.h"
 #include "savestate/savestateAll.h"
@@ -38,16 +39,8 @@ constexpr uint16_t socketEmpty = 0x04;
 constexpr uint16_t batteryGood = 0x30;
 constexpr uint16_t noXVoltage = 0x80;
 
-constexpr uint8_t driveBusy = 0x80, driveReady = 0x40, driveSeekDone = 0x10;
-constexpr uint8_t driveDrq = 0x08, driveError = 0x01;
-constexpr uint8_t ataAbort = 0x04, ataIdNotFound = 0x10, ataUncorrectable = 0x40;
-constexpr uint8_t disableIrq = 0x02, softwareReset = 0x04;
-constexpr unsigned sectorBytes = 512;
-constexpr uint32_t cylinderSectors = 16 * 63;
-constexpr uint32_t maxSectors = 1u << 28;
-constexpr uint8_t maxMultiple = 16;
-constexpr uint32_t configBase = 0x200;
-constexpr uint8_t configReset = 0x80, configModeMask = 0x3f;
+constexpr auto sectorBytes = CfAta::sectorBytes;
+constexpr auto maxSectors = CfAta::maxSectors;
 constexpr uint32_t savestateVersion = 4;
 using MediaId = std::array<uint8_t, SD_CARD_ID_MAX_LEN>;
 
@@ -64,72 +57,6 @@ bool syncFile(int fd) {
     return result == 0;
 }
 
-enum class Transfer : uint8_t { none, identify, read, write };
-
-// CF fixed-disk, flat 16-port I/O mode. Attribute bytes appear at even bus addresses.
-constexpr uint8_t microdriveCis[] = {
-    0x01, 3, 0xdb, 0x01, 0xff,  // DEVICE, 2 KiB function-specific
-    0x15, 22, 4, 1, 'H','I','T','A','C','H','I', 0,
-                    'm','i','c','r','o','d','r','i','v','e', 0, 0xff,
-    0x21, 2, 4, 1,              // FUNCID, fixed disk
-    0x22, 2, 1, 1,              // FUNCE, ATA interface
-    0x1a, 5, 1, 1, 0, 2, 0x0f, // CONFIG, registers at 0x200
-    0x1b, 8, 0xc1, 0x41, 0x19, 1, 0xb5, 0x1e, 0x64, 0x20, // CFTABLE, 3.3 V, level IRQ
-    0x14, 0,                   // NO_LINK
-    0xff,
-};
-
-constexpr uint8_t compactFlashCis[] = {
-    0x01, 3, 0xdb, 0x01, 0xff,
-    0x15, 22, 4, 1, 'F','r','o','n','d', 0,
-                    'C','o','m','p','a','c','t','F','l','a','s','h', 0, 0xff,
-    0x21, 2, 4, 1,
-    0x22, 2, 1, 1,
-    0x1a, 5, 1, 1, 0, 2, 0x0f,
-    0x1b, 8, 0xc1, 0x41, 0x19, 1, 0xb5, 0x1e, 0x64, 0x20,
-    0x14, 0,
-    0xff,
-};
-
-struct TaskFile {
-    uint8_t features = 0;
-    uint8_t error = 1;
-    uint8_t count = 1;
-    uint8_t sector = 1;
-    uint8_t cylinderLow = 0;
-    uint8_t cylinderHigh = 0;
-    uint8_t drive = 0xa0;
-    uint8_t status = driveReady | driveSeekDone;
-    uint8_t control = 0;
-    uint8_t multiple = 0;
-    uint8_t transfer = uint8_t(Transfer::none);
-    uint8_t blockSize = 1;
-    uint8_t inBlock = 0;
-    uint16_t position = 0;
-    uint16_t remaining = 0;
-    uint32_t lba = 0;
-    bool irq = false;
-    std::array<uint8_t, sectorBytes> data{};
-
-    template <typename T>
-    void SaveLoad(T& chunk) {
-        chunk.Do8(features).Do8(error).Do8(count).Do8(sector)
-            .Do8(cylinderLow).Do8(cylinderHigh).Do8(drive).Do8(status).Do8(control)
-            .Do8(multiple).Do8(transfer).Do8(blockSize).Do8(inBlock)
-            .Do16(position).Do16(remaining).Do32(lba).DoBool(irq)
-            .DoBuffer(data.data(), data.size());
-    }
-};
-
-void identifyWord(TaskFile& ata, unsigned word, uint16_t value) {
-    ata.data[2 * word] = uint8_t(value);
-    ata.data[2 * word + 1] = uint8_t(value >> 8);
-}
-
-void identifyString(TaskFile& ata, unsigned word, unsigned bytes, std::string_view text) {
-    for (unsigned i = 0; i < bytes; ++i)
-        ata.data[2 * word + (i ^ 1)] = i < text.size() ? text[i] : ' ';
-}
 struct Socket {
     PxaGpio* gpio;
     unsigned slot;
@@ -141,8 +68,8 @@ struct Socket {
     uint32_t sectors = 0;
     bool writable = false;
     uint16_t scoop[11]{};
-    uint8_t option = 0, configStatus = 0, pins = 0, socketCopy = 0;
-    TaskFile ata{};
+    CfConfig config{};
+    CfAta ata{};
     std::optional<SpitzCfEthernet> ethernet{};
     std::optional<Dcf660w> wifi{};
 
@@ -152,21 +79,21 @@ struct Socket {
         return Removable() ? sectors && cardEpoch == sdCardStore(1).epoch() : disk >= 0;
     }
     bool Powered() const { return Present() && (scoop[cpr] & cardVoltage); }
-    bool CardReset() const { return (scoop[ccr] & cardReset) || (wifi ? wifi->InReset() : option & configReset); }
+    bool CardReset() const { return (scoop[ccr] & cardReset) || (wifi ? wifi->InReset() : config.ResetAsserted()); }
     bool Ready() const { return Powered() && !CardReset(); }
 
-    bool ReadSector() {
-        if (Removable()) return sdCardStore1Read(ata.lba, ata.data.data());
-        const uint64_t offset = uint64_t(ata.lba) * sectorBytes;
-        if (overlay) return overlay->Read(offset, sectorBytes, ata.data.data());
-        return frondStorage::readAllAt(disk, ata.data.data(), sectorBytes, offset);
+    bool ReadSector(uint32_t lba, uint8_t* data) {
+        if (Removable()) return sdCardStore1Read(lba, data);
+        const uint64_t offset = uint64_t(lba) * sectorBytes;
+        if (overlay) return overlay->Read(offset, sectorBytes, data);
+        return frondStorage::readAllAt(disk, data, sectorBytes, offset);
     }
 
-    bool WriteSector() {
-        if (Removable()) return sdCardStore1Write(ata.lba, ata.data.data());
-        const uint64_t offset = uint64_t(ata.lba) * sectorBytes;
-        if (overlay) return overlay->Write(offset, sectorBytes, ata.data.data());
-        return frondStorage::writeAllAt(disk, ata.data.data(), sectorBytes, offset);
+    bool WriteSector(uint32_t lba, const uint8_t* data) {
+        if (Removable()) return sdCardStore1Write(lba, data);
+        const uint64_t offset = uint64_t(lba) * sectorBytes;
+        if (overlay) return overlay->Write(offset, sectorBytes, data);
+        return frondStorage::writeAllAt(disk, data, sectorBytes, offset);
     }
 
     bool Flush() const {
@@ -179,9 +106,8 @@ struct Socket {
     void UpdatePins() {
         pxaGpioSetState(gpio, detectPin[slot], !Present());
         // READY is active high in memory mode. IREQ is active low in I/O mode.
-        const bool request = wifi ? wifi->IrqAsserted() : ethernet ? ethernet->Irq()
-                                                 : ata.irq && !(ata.control & (disableIrq | softwareReset));
-        const bool io = (scoop[mcr] & ioCard) || (wifi ? wifi->IoConfigured() : option & configModeMask);
+        const bool request = wifi ? wifi->IrqAsserted() : ethernet ? ethernet->Irq() : ata.Irq();
+        const bool io = (scoop[mcr] & ioCard) || (wifi ? wifi->IoConfigured() : config.IoMode());
         pxaGpioSetState(gpio, readyPin[slot], io ? !Ready() || !request : Ready());
     }
 
@@ -193,252 +119,20 @@ struct Socket {
     }
 
     void ResetCard() {
-        option = configStatus = pins = socketCopy = 0;
+        config = {};
         ResetAta();
     }
 
-    void Complete(uint8_t error = 0) {
-        ata.transfer = uint8_t(Transfer::none);
-        ata.remaining = ata.position = 0;
-        ata.error = error;
-        ata.status = driveReady | driveSeekDone | (error ? driveError : 0);
-        ata.irq = true;
-        UpdatePins();
-    }
-
-    uint16_t Cylinders() const {
-        return std::max(1u, std::min(16383u, sectors / cylinderSectors));
-    }
-
-    void Identify() {
-        ata.data.fill(0);
-        const uint16_t cylinders = Cylinders();
-        const uint32_t chsSectors = cylinders * cylinderSectors;
-        identifyWord(ata, 0, 0x848a);  // CompactFlash ATA device
-        identifyWord(ata, 1, cylinders);
-        identifyWord(ata, 3, 16);
-        identifyWord(ata, 6, 63);
-        identifyString(ata, 10, 20, Removable() ? "00000002" : "00000001");
-        identifyString(ata, 23, 8, "1.0");
-        identifyString(ata, 27, 40, Removable() ? "Frond CompactFlash" : "Frond Microdrive");
-        identifyWord(ata, 47, 0x8000 | maxMultiple);
-        identifyWord(ata, 49, 1 << 9);  // LBA
-        identifyWord(ata, 51, 2 << 8);  // PIO mode 2
-        identifyWord(ata, 53, 1);
-        identifyWord(ata, 54, cylinders);
-        identifyWord(ata, 55, 16);
-        identifyWord(ata, 56, 63);
-        identifyWord(ata, 57, chsSectors);
-        identifyWord(ata, 58, chsSectors >> 16);
-        identifyWord(ata, 59, 0x100 | ata.multiple);
-        identifyWord(ata, 60, sectors);
-        identifyWord(ata, 61, sectors >> 16);
-        identifyWord(ata, 80, 0x001e);  // ATA-1 through ATA-4
-        ata.transfer = uint8_t(Transfer::identify);
-        ata.position = 0;
-        ata.status = driveReady | driveSeekDone | driveDrq;
-        ata.irq = true;
-        UpdatePins();
-    }
-
-    uint32_t CurrentLba() const {
-        const uint32_t cylinder = uint16_t(ata.cylinderHigh) << 8 | ata.cylinderLow;
-        const uint32_t head = ata.drive & 0x0f;
-        if (ata.drive & 0x40) return (head << 24) | (cylinder << 8) | ata.sector;
-        if (!ata.sector || ata.sector > 63) return maxSectors;
-        return cylinder * cylinderSectors + head * 63 + ata.sector - 1;
-    }
-
-    void Advance() {
-        if (!--ata.remaining) return;
-        ++ata.lba;
-        --ata.count;
-        if (ata.drive & 0x40) {
-            ata.sector = ata.lba;
-            ata.cylinderLow = ata.lba >> 8;
-            ata.cylinderHigh = ata.lba >> 16;
-            ata.drive = (ata.drive & 0xf0) | (ata.lba >> 24);
-        } else {
-            const auto cylinder = ata.lba / cylinderSectors;
-            ata.cylinderLow = cylinder;
-            ata.cylinderHigh = cylinder >> 8;
-            ata.drive = (ata.drive & 0xf0) | (ata.lba / 63 % 16);
-            ata.sector = ata.lba % 63 + 1;
-        }
-    }
-
-    void BeginSector(bool interrupt) {
-        ata.position = 0;
-        if (ata.transfer == uint8_t(Transfer::read) && !ReadSector()) {
-            Complete(ataUncorrectable);
-            return;
-        }
-        ata.status = driveReady | driveSeekDone | driveDrq;
-        if (interrupt) {
-            ata.irq = true;
-            UpdatePins();
-        }
-    }
-
-    void FinishSector() {
-        if (ata.transfer == uint8_t(Transfer::identify)) {
-            ata.transfer = uint8_t(Transfer::none);
-            ata.position = 0;
-            ata.status = driveReady | driveSeekDone;
-            return;
-        }
-        const bool write = ata.transfer == uint8_t(Transfer::write);
-        if (write && !WriteSector()) {
-            Complete(ataUncorrectable);
-            return;
-        }
-        Advance();
-        if (!ata.remaining) {
-            ata.transfer = uint8_t(Transfer::none);
-            ata.position = 0;
-            ata.status = driveReady | driveSeekDone;
-            ata.count = 0;
-            if (write) {
-                ata.irq = true;
-                UpdatePins();
-            }
-            return;
-        }
-        const bool newBlock = ++ata.inBlock == ata.blockSize;
-        if (newBlock) ata.inBlock = 0;
-        BeginSector(newBlock);
-    }
-
-    void StartTransfer(bool write, bool multiple) {
-        const auto lba = CurrentLba();
-        const unsigned count = ata.count ? ata.count : 256;
-        if ((write && !writable) || (multiple && !ata.multiple)) {
-            Complete(ataAbort);
-            return;
-        }
-        if (lba >= sectors || count > sectors - lba) {
-            Complete(ataIdNotFound);
-            return;
-        }
-        ata.lba = lba;
-        ata.remaining = count;
-        ata.inBlock = 0;
-        ata.blockSize = multiple ? ata.multiple : 1;
-        ata.transfer = uint8_t(write ? Transfer::write : Transfer::read);
-        BeginSector(!write);
-    }
-
-    void Command(uint8_t op) {
-        ata.irq = false;
-        ata.error = 0;
-        UpdatePins();
-
-        switch (op) {
-            case 0xec:
-                Identify();
-                break;
-            case 0x20: case 0x21:
-                StartTransfer(false, false);
-                break;
-            case 0x30: case 0x31:
-                StartTransfer(true, false);
-                break;
-            case 0xc4:
-                StartTransfer(false, true);
-                break;
-            case 0xc5:
-                StartTransfer(true, true);
-                break;
-            case 0xc6:  // SET MULTIPLE MODE
-                if (ata.count <= maxMultiple && !(ata.count & (ata.count - 1))) {
-                    ata.multiple = ata.count;
-                    Complete();
-                } else {
-                    Complete(ataAbort);
-                }
-                break;
-            case 0x40: case 0x41: {  // READ VERIFY
-                const auto lba = CurrentLba();
-                const unsigned count = ata.count ? ata.count : 256;
-                Complete(lba < sectors && count <= sectors - lba ? 0 : ataIdNotFound);
-                break;
-            }
-            case 0xe7:  // FLUSH CACHE
-                Complete(Flush() ? 0 : ataUncorrectable);
-                break;
-            case 0xe5:  // CHECK POWER MODE
-                ata.count = 0xff;
-                Complete();
-                break;
-            case 0x10: case 0x70: case 0x91:  // RECALIBRATE, SEEK, INITIALIZE DEVICE PARAMETERS
-                Complete();
-                break;
-            case 0xef:  // SET FEATURES, PIO transfer mode
-                Complete(ata.features == 0x03 && (ata.count <= 1 || (ata.count >= 8 && ata.count <= 12))
-                             ? 0 : ataAbort);
-                break;
-            default:
-                Complete(ataAbort);
-                break;
-        }
-    }
-
-    void DataAccess(uint_fast8_t size, bool write, uint8_t* bytes) {
-        while (size) {
-            const auto transfer = Transfer(ata.transfer);
-            if ((write && transfer != Transfer::write) ||
-                (!write && transfer != Transfer::identify && transfer != Transfer::read)) {
-                if (!write) memset(bytes, 0xff, size);
-                return;
-            }
-            const unsigned count = std::min(unsigned(size), sectorBytes - ata.position);
-            auto* position = ata.data.data() + ata.position;
-            if (write) memcpy(position, bytes, count);
-            else memcpy(bytes, position, count);
-            ata.position += count;
-            if (ata.position == sectorBytes) FinishSector();
-            bytes += count;
-            size -= count;
-        }
-    }
-
-    uint8_t ReadRegister(uint32_t reg) {
-        if (reg == 7) {
-            ata.irq = false;
-            UpdatePins();
-        }
-        if (ata.drive & 0x10) return reg == 7 || reg == 0xe ? 0 : 0xff;
-        if (ata.control & softwareReset) return driveBusy;
-        switch (reg) {
-            case 1: case 0xd: return ata.error;
-            case 2: return ata.count;
-            case 3: return ata.sector;
-            case 4: return ata.cylinderLow;
-            case 5: return ata.cylinderHigh;
-            case 6: return ata.drive;
-            case 7: case 0xe: return ata.status;
-            case 0xf: return 0xc2 | (((~unsigned(ata.drive)) << 2) & 0x3c);
-            default: return 0xff;
-        }
-    }
-
-    void WriteRegister(uint32_t reg, uint8_t value) {
-        if (reg == 0xe) {
-            if ((ata.control ^ value) & softwareReset) ResetAta();
-            ata.control = value;
-            UpdatePins();
-        } else if (reg == 6) {
-            ata.drive = value;
-        } else if (!(ata.control & softwareReset) && !(ata.drive & 0x10)) {
-            switch (reg) {
-                case 1: case 0xd: ata.features = value; break;
-                case 2: ata.count = value; break;
-                case 3: ata.sector = value; break;
-                case 4: ata.cylinderLow = value; break;
-                case 5: ata.cylinderHigh = value; break;
-                case 7: Command(value); break;
-            }
-        }
+    CfAta::Bus AtaBus() {
+        return {sectors, writable, Removable(), this,
+                [](void* context, uint32_t lba, uint8_t* data) {
+                    return static_cast<Socket*>(context)->ReadSector(lba, data);
+                },
+                [](void* context, uint32_t lba, const uint8_t* data) {
+                    return static_cast<Socket*>(context)->WriteSector(lba, data);
+                },
+                [](void* context) { return static_cast<Socket*>(context)->Flush(); },
+                [](void* context) { static_cast<Socket*>(context)->UpdatePins(); }};
     }
 
     uint8_t Attribute(uint32_t offset, bool write, uint8_t value) {
@@ -451,54 +145,29 @@ struct Socket {
             }
             return wifi->ReadAttribute(offset);
         }
-        switch (offset) {
-            case configBase:
-                if (write) {
-                    option = value;
-                    if (option & configReset) ResetAta();
-                    UpdatePins();
-                }
-                return option;
-            case configBase + 2:
-                if (write) configStatus = value & 0x74;
-                return configStatus | ((ethernet ? ethernet->Irq() : ata.irq) ? 0x02 : 0);
-            case configBase + 4:
-                if (write) pins = value & 0x02;
-                return pins | (Ready() ? 0x20 : 0);
-            case configBase + 6:
-                if (write) socketCopy = value & 0x0f;
-                return socketCopy;
-            default: {
-                const auto index = offset / 2;
-                if (!Ready()) return 0xff;
-                if (ethernet) return ethernet->Attribute(offset);
-                if (Removable())
-                    return index < sizeof(compactFlashCis) ? compactFlashCis[index] : 0xff;
-                return index < sizeof(microdriveCis) ? microdriveCis[index] : 0xff;
-            }
+        const bool isConfigRegister = offset >= CfConfig::base && offset <= CfConfig::base + 6;
+        if (ethernet && !isConfigRegister) return Ready() ? ethernet->Attribute(offset) : 0xff;
+        const uint8_t result = config.Attribute(offset, write, value, true, Ready(),
+                                                ethernet ? ethernet->Irq() : ata.PendingIrq(), !Removable());
+        if (write && offset == CfConfig::base) {
+            if (config.ResetAsserted()) ResetAta();
+            UpdatePins();
         }
+        return result;
     }
 
     template <typename T>
     void SaveLoad(T& chunk) {
-        chunk.Do8(option).Do8(configStatus).Do8(pins).Do8(socketCopy);
+        config.SaveLoad(chunk);
         ata.SaveLoad(chunk);
     }
 
     void SetWriteProtect(bool locked) {
         writable = !locked;
-        if (locked && ata.transfer == uint8_t(Transfer::write)) Complete(ataAbort);
+        if (locked) ata.AbortWrite(AtaBus());
     }
 
-    bool ValidTransfer() const {
-        if (ata.transfer > uint8_t(Transfer::write) || ata.position >= sectorBytes ||
-            !ata.blockSize || ata.blockSize > maxMultiple || ata.inBlock >= ata.blockSize)
-            return false;
-        if (ata.transfer != uint8_t(Transfer::read) && ata.transfer != uint8_t(Transfer::write))
-            return true;
-        return ata.remaining && ata.remaining <= 256 && ata.lba < sectors &&
-               ata.remaining <= sectors - ata.lba;
-    }
+    bool ValidTransfer() const { return ata.ValidTransfer(sectors); }
 };
 }  // namespace
 
@@ -604,7 +273,7 @@ bool socketAccess(void* context, uint32_t pa, uint_fast8_t size, bool write, voi
         }
         return true;
     }
-    const auto mode = socket.option & configModeMask;
+    const auto mode = socket.config.IoMode();
     if (socket.ethernet) {
         if (space == 0 && mode == 1 && socket.Ready()) {
             socket.ethernet->Access(offset, write, data, size, pcmcia.ethernetTransmit, pcmcia.ethernetContext);
@@ -622,18 +291,7 @@ bool socketAccess(void* context, uint32_t pa, uint_fast8_t size, bool write, voi
         if (!write) memset(data, 0xff, size);
         return true;
     }
-    if (offset == 0 || offset == 8 || offset == 9) {
-        if (socket.ata.drive & 0x10) {
-            if (!write) memset(data, 0xff, size);
-        } else {
-            socket.DataAccess(size, write, data);
-        }
-    } else if (write) {
-        socket.WriteRegister(offset, data[0]);
-    } else {
-        memset(data, 0, size);
-        data[0] = socket.ReadRegister(offset);
-    }
+    socket.ata.Access(socket.AtaBus(), offset, size, write, data);
     return true;
 }
 }  // namespace
@@ -837,7 +495,7 @@ bool spitzPcmciaEthernetInserted(const SpitzPcmcia* pcmcia) {
 
 bool spitzPcmciaEthernetReceive(SpitzPcmcia* pcmcia, const uint8_t* frame, size_t size) {
     auto& socket = pcmcia->sockets[cfSlot];
-    if (!socket.ethernet || !socket.Ready() || (socket.option & configModeMask) != 1) return false;
+    if (!socket.ethernet || !socket.Ready() || socket.config.IoMode() != 1) return false;
     const bool accepted = socket.ethernet->Receive(frame, size);
     socket.UpdatePins();
     return accepted;
@@ -998,12 +656,12 @@ void spitzPcmciaLoad(SpitzPcmcia* pcmcia, T& loader, bool resetting) {
     }
     if (chunk->HasError() || !internal.ValidTransfer() ||
         (sameExternal && !external.ValidTransfer()) ||
-        (internal.ata.transfer == uint8_t(Transfer::write) && !internal.writable)) {
+        (internal.ata.Writing() && !internal.writable)) {
         loader.NotifyError();
         return;
     }
     if (!sameExternal || version == 1 || (resetting && (external.ethernet || external.wifi))) {
-        external.option = external.configStatus = external.pins = external.socketCopy = 0;
+        external.config = {};
         external.ata = {};
         if (!resetting) external.scoop[cpr] &= ~cardVoltage;
     }
@@ -1018,8 +676,7 @@ void spitzPcmciaLoad(SpitzPcmcia* pcmcia, T& loader, bool resetting) {
     if (pcmcia->sockets[cfSlot].wifi) configureWifiHost(pcmcia);
     for (unsigned i = 0; i < pcmcia->socketCount; ++i) pcmcia->sockets[i].UpdatePins();
     auto& liveExternal = pcmcia->sockets[cfSlot];
-    if (!liveExternal.writable && liveExternal.ata.transfer == uint8_t(Transfer::write))
-        liveExternal.Complete(ataAbort);
+    if (!liveExternal.writable) liveExternal.ata.AbortWrite(liveExternal.AtaBus());
 }
 
 template void spitzPcmciaSave(SpitzPcmcia*, Savestate<ChunkType>&);

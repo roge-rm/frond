@@ -2,40 +2,16 @@
 #define FROND_ZAURUS_PACKAGE_H
 
 #include "CardInstall.h"
+#include "CardStoreBlocks.h"
 
 namespace frondNative {
-
-// FAT edits go into the ejected card's overlay. The next machine save journals the overlay
-// with the session, just like guest writes. An unsuccessful edit rolls back to the pin.
-class ZaurusCardBlocks final : public frondStorage::Blocks {
-public:
-    explicit ZaurusCardBlocks(SdCardStore& store) : store(store) {}
-
-    int64_t length() const override { return int64_t(store.sectorCount()) * SD_SECTOR_SIZE; }
-    void read(int64_t offset, char* data, int64_t n) override {
-        if (offset < 0 || n < 0 || !store.readBytes(offset, n, data))
-            throw frondStorage::Error("Couldn't read the card.");
-    }
-    void write(int64_t offset, const char* data, int64_t n) override {
-        if (offset < 0 || n < 0 || !store.writeBytes(offset, n, data))
-            throw frondStorage::Error("Couldn't write the card.");
-    }
-    void sync() override {}
-    void commit(const frondStorage::Sectors& sectors) override {
-        for (const auto& sector : sectors)
-            write(sector.first, reinterpret_cast<const char*>(sector.second.data()), sector.second.size());
-    }
-
-private:
-    SdCardStore& store;
-};
 
 inline CardInstallResult stageZaurusPackage(SdCardStore& store, const std::string& name, int64_t size,
                                              const std::function<int64_t(char*, int64_t)>& input) {
     const auto pin = store.snapshot();
     if (!pin) return {false, "card", "Could not prepare the card for editing."};
     try {
-        ZaurusCardBlocks blocks(store);
+        CardStoreBlocks blocks(store);
         frondStorage::FatImage fat(blocks);
         const std::string queue = "/Documents/Install_Files";
         if (!fat.find("/Documents")) fat.makeFolder("/", "Documents");

@@ -117,6 +117,15 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     nor = field(tr("Firmware image"), "nor", &norLabel, images);
     nand = field(tr("NAND image (optional)"), "nand", &nandLabel, images);
     if (initialSettings) {
+        psionBootMode = new QComboBox(this);
+        psionBootMode->setObjectName("psionBootMode");
+        psionBootMode->addItem(tr("OS image"));
+        psionBootMode->addItem(tr("CompactFlash boot card"));
+        form->addRow(tr("Boot source"), psionBootMode);
+        psionBoot = field(tr("OS image (SYS$ROM.BIN)"), "psionBoot", &psionBootLabel,
+                          tr("Boot images (*.bin *.img *.raw);;All files (*)"));
+        connect(psionBootMode, &QComboBox::currentIndexChanged, psionBoot, &QLineEdit::clear);
+
         cfMode = new QComboBox(this);
         cfMode->setObjectName("zaurusCfMode");
         cfMode->addItem(tr("Use an existing CF image"));
@@ -136,27 +145,34 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     form->addRow(QString(), anyFirmware);
     auto nandShown = [this] {
         auto selected = frondFirmware::deviceFromId(device->currentData().toString());
-        if (selected == Device::automatic && deviceProfile5(deviceTypePalmZ22)->frontend.available) {
-            QFile file(nor->text());
-            if (QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly) && frondFirmware::z22Nand(file))
-                selected = Device::z22;
+        if (selected == Device::automatic) {
+            const auto detected = frondFirmware::detectDevice(nor->text());
+            if (frondFirmware::isPsion(detected) || detected == Device::z22) selected = detected;
         }
         const bool zaurus = frondFirmware::isZaurus(selected);
+        const bool psionPro = frondFirmware::isPsionPro(selected);
         const bool bootNand = frondFirmware::nandBootDevice(selected);
         const bool none = bootNand || frondFirmware::profile(selected).nandSize == 0;
-        form->setRowVisible(nandLabel, !bootNand);
+        form->setRowVisible(nandLabel, !bootNand && !frondFirmware::isPsion(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
         const bool microdrive = frondFirmware::hasZaurusMicrodrive(selected);
         const bool create = microdrive && cfMode && cfMode->currentIndex() == 1;
         norLabel->setText(zaurus ? (create ? tr("CS0 font source (optional)") : tr("CS0 dump (optional)"))
                                  : bootNand ? tr("NAND image")
+                                 : psionPro ? tr("Bootloader image (v1.09)")
                                  : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ? tr("ROM image")
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         if (anyFirmware) anyFirmware->setVisible(rx1950);
         nandLabel->setText(zaurus ? tr("NAND backup") :
                            rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional)"));
+        if (psionBootMode) {
+            form->setRowVisible(psionBootMode, psionPro);
+            form->setRowVisible(psionBootLabel, psionPro);
+            psionBootLabel->setText(psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
+            nor->setPlaceholderText(psionPro && frondFirmware::ready(this->root, selected) ? tr("Use imported bootloader") : QString());
+        }
         if (cfMode) {
             form->setRowVisible(cfMode, microdrive);
             form->setRowVisible(cfImageLabel, microdrive && !create);
@@ -172,6 +188,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     });
     connect(nor, &QLineEdit::textChanged, this, nandShown);
     if (cfMode) connect(cfMode, &QComboBox::currentIndexChanged, this, nandShown);
+    if (psionBootMode) connect(psionBootMode, &QComboBox::currentIndexChanged, this, nandShown);
     nandShown();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     auto* import = buttons->addButton(tr("Import"), QDialogButtonBox::AcceptRole);
@@ -249,8 +266,25 @@ QStringList FirmwareDialog::chosenCards() const {
     if (!cards[0] || !cards[0]->isVisibleTo(this)) return {};
     return {cards[0]->currentData().toString(), cards[1]->currentData().toString()};
 }
+QString FirmwareDialog::psionBootSource() const { return psionBoot ? psionBoot->text() : QString(); }
+bool FirmwareDialog::psionBootUsesCard() const { return psionBootMode && psionBootMode->currentIndex() == 1; }
+
 QString FirmwareDialog::importImages() {
     auto chosen = frondFirmware::deviceFromId(device->currentData().toString());
+    const auto detected = chosen == Device::automatic ? frondFirmware::detectDevice(nor->text()) : chosen;
+    if (frondFirmware::isPsionPro(detected) && psionBootMode) {
+        const bool reuse = nor->text().isEmpty() && frondFirmware::ready(root, detected);
+        if (!reuse) {
+            const auto error = frondFirmware::validateFiles(detected, nor->text(), {});
+            if (!error.isEmpty()) return error;
+        }
+        if (const auto error = frondFirmware::validatePsionProBoot(psionBootSource(), psionBootUsesCard()); !error.isEmpty())
+            return error;
+        if (reuse) {
+            stored = detected;
+            return {};
+        }
+    }
     const auto error = frondFirmware::isZaurus(chosen) ? prepareZaurus() :
         frondFirmware::importImages(root, chosen, nor->text(), nand->isEnabled() ? nand->text() : QString(), &chosen,
                                     anyFirmware->isVisibleTo(this) && anyFirmware->isChecked());
@@ -456,6 +490,10 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
 
     showKeyboard = new QCheckBox(tr("Show keyboard"), display);
     showKeyboard->setObjectName("showKeyboard");
+    screenOnly = new QCheckBox(tr("Screen only"), display);
+    screenOnly->setObjectName("screenOnly");
+    screenOnly->setChecked(prefs.screenOnly);
+    connect(screenOnly, &QCheckBox::toggled, this, [this](bool screen) { showKeyboard->setDisabled(screen); });
     jogControlsLabel = new QLabel(tr("Jog controls"), display);
     jogControls = new QComboBox(display);
     jogControls->setObjectName("jogControls");
@@ -481,6 +519,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     displayLayout->addWidget(showMips);
     displayLayout->addWidget(contrastLabel);
     displayLayout->addWidget(contrast);
+    displayLayout->addWidget(screenOnly);
     displayLayout->addWidget(showKeyboard);
     auto* jogRow = new QHBoxLayout;
     jogRow->addWidget(jogControlsLabel);
@@ -658,6 +697,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     infrared->setCurrentIndex(std::max(0, infrared->findData(prefs.infrared.startsWith("tcp:") ? QString("tcp") : prefs.infrared)));
     if (prefs.infrared == "phone") { frondLink::setPhoneChoice(infrared, true); infrared->setCurrentIndex(infrared->findData("phone")); }
     if (prefs.serial == "modem") { frondLink::setModemChoice(serial, true); serial->setCurrentIndex(serial->findData("modem")); }
+    if (prefs.serial == "plp-printer") { frondLink::setPcPrinterChoice(serial, true); serial->setCurrentIndex(serial->findData("plp-printer")); }
     if (prefs.serial == "ppp") { frondLink::setPppChoice(serial, true); serial->setCurrentIndex(serial->findData("ppp")); }
     if (prefs.serial == "keyboard") { frondLink::setKeyboardChoice(serial, true, true); serial->setCurrentIndex(serial->findData("keyboard")); }
     bluetoothLabel = new QLabel(tr("Bluetooth"), peripherals);
@@ -758,6 +798,9 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         const bool hidden = jog == frondSessions::JogControls::hidden, beside = keyboard && jog == frondSessions::JogControls::keyboard;
         width = hidden || beside ? 320 : 358;
         height = keyboard ? (beside ? 518 : hidden ? 544 : 571) : (hidden ? 368 : 374);
+    } else if (frondFirmware::screenOnlyChoice(device)) {
+        width = 723;
+        height = keyboard ? 324 + 292 : 324;
     } else if (frondFirmware::isPsion(device)) {
         // The core's Revo body: 551 across, the lid 246 high and the keyboard 188 more.
         width = 551;
@@ -801,6 +844,7 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.midiOutPort = midiPort->currentData().toString();
     }
     prefs.showKeyboard = showKeyboard->isChecked();
+    prefs.screenOnly = screenOnly->isChecked();
     if (device == frondFirmware::deviceFromId("psion-revo-plus")) prefs.mako = psionModel->currentData() == "mako";
     prefs.jogControls = frondSessions::JogControls(jogControls->currentData().toInt());
     prefs.jogLandscape = frondSessions::JogLandscape(jogLandscape->currentData().toInt());
@@ -884,6 +928,7 @@ void MachineSettings::setDevice(Device device) {
         const QSignalBlocker blocked(serial);
         const auto mode = serial->currentData();
         frondLink::setModemChoice(serial, known && frondFirmware::capabilities(device).modem);
+        frondLink::setPcPrinterChoice(serial, known && frondFirmware::psionLink(device));
         frondLink::setPppChoice(serial, hasSerial && frondFirmware::directPpp(device));
         frondLink::setKeyboardChoice(serial, known && frondFirmware::runs68k(device) && frondFirmware::capabilities(device).serial,
                                      known && frondFirmware::serialKeyboard(device));
@@ -898,6 +943,9 @@ void MachineSettings::setDevice(Device device) {
     const bool tg50 = device == frondFirmware::deviceFromId("sony-clie-tg50");
     const auto& frontend = frondFirmware::profile(device).frontend;
     showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device));
+    batteryCharging->setText(deviceTypeIsPsion5mxFamily5(int(device)) ? tr("External power") : tr("Charging"));
+    screenOnly->setVisible(frondFirmware::screenOnlyChoice(device));
+    showKeyboard->setDisabled(frondFirmware::screenOnlyChoice(device) && screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
     psionModelLabel->setVisible(revoPlus);
     psionModel->setVisible(revoPlus);

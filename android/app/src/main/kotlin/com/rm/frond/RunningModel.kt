@@ -46,12 +46,13 @@ class RunningModel(
         private set
     private var secondWriteProtected by mutableStateOf<Boolean?>(null)
     fun protectionOf(n: Int) = if (n == 0) writeProtected else secondWriteProtected
-    override val title get() = if (device.zaurus && cardSlot == 1) "CompactFlash" else device.cardLabel
-    override val canWrite get() = (!device.memoryStick && !device.sdWriteProtection) || protectionOf(cardSlot) == false
-    override val leaveLabel get() = if (device.zaurus) "Done" else "Insert"
+    override val title get() = if (device.compactFlash && cardSlot == 1) "CompactFlash" else device.cardLabel
+    override val canWrite get() =
+        (!(device.compactFlash && cardSlot == 1) && !device.memoryStick && !device.sdWriteProtection) || protectionOf(cardSlot) == false
+    override val leaveLabel get() = if (device.zaurus || device.compactFlash && cardSlot == 1) "Done" else "Insert"
     override val prompt = ClashPrompt()
     // The second slot takes SD on the Zodiac and Dana, and CompactFlash on the Zaurus.
-    val twoSlots = Cards.hasSlot(device, 1) || device.zaurus
+    val twoSlots = Cards.hasSlot(device, 1) || device.compactFlash
     var secondState by mutableStateOf(SdCard.State.UNKNOWN)
         private set
     var secondShown by mutableStateOf(SlotShown("No card"))
@@ -94,7 +95,7 @@ class RunningModel(
         var s = c.stateOf(n)
         // Only the first read the core answers counts.
         if (s == SdCard.State.UNKNOWN || startPutIns[n] || SdCard.editing != null) return s
-        if (device.zaurus && n == 1) {
+        if (device.compactFlash && n == 1) {
             val saved = machineDir?.let { ZaurusCfSlot.read(it) }
             if (saved != null) {
                 try {
@@ -264,7 +265,7 @@ class RunningModel(
     // The card's state without a busy dialog, for the bar's icon.
     fun readCard() {
         val c = card ?: return
-        if (busy != null || waitingForGdb || !device.cardSupported) return
+        if (busy != null || waitingForGdb || (!device.cardSupported && !device.compactFlash)) return
         activity.lifecycleScope.launch {
             val s = withContext(Dispatchers.IO) { slotState(c, 0) }
             val protection = withContext(Dispatchers.IO) { c.protection(0, s == SdCard.State.INSERTED || s == SdCard.State.EJECTED) }
@@ -331,7 +332,7 @@ class RunningModel(
         private set
 
     private fun slotInfo(s: SdCard.State, n: Int = 0): SlotShown {
-        if (device.zaurus && n == 1) return SlotShown(if (s == SdCard.State.NONE) "No card" else "CompactFlash card")
+        if (device.compactFlash && n == 1) return SlotShown(if (s == SdCard.State.NONE) "No card" else "CompactFlash card")
         val dir = machineDir
         val pending = n == 0 && SdCard.pendingFor(activity.applicationContext, FrondActivity.running?.session) != null
         if (s == SdCard.State.PALM_WIFI) return SlotShown("Palm Wi-Fi Card")
@@ -365,7 +366,7 @@ class RunningModel(
     @Volatile private var cardCancel: java.util.concurrent.atomic.AtomicBoolean? = null
 
     fun openPicker(select: String? = null, n: Int = cardSlot) {
-        if (device.zaurus && n == 1) return
+        if (device.compactFlash && n == 1) return
         val dir = machineDir ?: return
         if (busy != null || waiting() || stateOf(n) == SdCard.State.PALM_WIFI ||
             shownOf(n).pending || shownOf(n).oldPlace || !selectSlot(n)) return
@@ -433,8 +434,13 @@ class RunningModel(
         }
     }
 
+    fun createCompactFlash(mib: Int) {
+        if (!device.compactFlash || !selectSlot(1)) return
+        job("Creating", "Couldn't create the CompactFlash card", cancellable = true) { it.createCompactFlash(mib) }
+    }
+
     fun insertCompactFlash(uri: Uri) {
-        if (!device.zaurus || !selectSlot(1)) return
+        if (!device.compactFlash || !selectSlot(1)) return
         job("Copying", "Couldn't insert the CompactFlash card", cancellable = true) { it.insertCompactFlash(uri) }
     }
 
@@ -827,7 +833,7 @@ class RunningModel(
     var settings by mutableStateOf(machineSettings())
         private set
 
-    // The one background notification for both printers.
+    // The one background notification for all printers.
     private val printNotices = PrintNotices(activity.applicationContext, device)
 
     // The Dana's USB printer; null on any other device.
@@ -838,9 +844,19 @@ class RunningModel(
     // The infrared printer's jobs, on every device with infrared; polled while the infrared choice is Printer.
     val irPrinter: PrintJobs? = if (device.infrared && link != null)
         PrintJobs(activity, device, link, "irprinter", "print-ir", "infrared printer", printNotices, { FrondActivity.running?.inBackground == true },
-            { if (printer?.plugged == true) "infrared printer" else null }) { alert = "Infrared printer" to it }
+            { if (printer?.plugged == true || settings.serial == InfraredChoice.PLP_PRINTER) "infrared printer" else null }) { alert = "Infrared printer" to it }
             .also { it.startPolling { settings.infrared == InfraredChoice.PRINTER } }
     else null
+
+    // Completed jobs can still be waiting after the serial mode changes.
+    val plpPrinter: PrintJobs? = if (device.epoc && device.serialPort && link != null)
+        PrintJobs(activity, device, link, "wprt-printer", "print-wprt", "Printer via PC", printNotices,
+            { FrondActivity.running?.inBackground == true },
+            { if (settings.infrared == InfraredChoice.PRINTER) "Printer via PC" else null }) { alert = "Printer via PC" to it }
+            .also { it.startPolling { true } }
+    else null
+
+    val printSources = listOfNotNull(printer?.jobs, irPrinter, plpPrinter)
 
     // The core's Dana view changed (keyboard button, pan, zoom); keeps the sheet's choices current.
     fun acceptDanaView(view: DanaView) {
@@ -1107,12 +1123,19 @@ class RunningModel(
     fun changeSerial(choice: String) {
         val attachedSync = serialSync
         device("Changing the serial port", "Couldn't change the serial port", false) { l ->
-            sessionId?.let { id -> Sessions.updateSettings(activity.applicationContext, id) { it.copy(serial = choice) } }
-            activity.runOnUiThread { settings = settings.copy(serial = choice) }
+            val before = settings.serial
             if (InfraredChoice.linkId(choice) != null) FrondActivity.running?.askLocalNetwork()
-            SerialLink.apply(activity.applicationContext, l, choice, name, device.label,
+            fun remember() {
+                sessionId?.let { id -> Sessions.updateSettings(activity.applicationContext, id) { it.copy(serial = choice) } }
+                activity.runOnUiThread { settings = settings.copy(serial = choice) }
+            }
+            val printerChange = before == InfraredChoice.PLP_PRINTER || choice == InfraredChoice.PLP_PRINTER
+            if (!printerChange) remember()
+            val error = SerialLink.apply(activity.applicationContext, l, choice, name, device.label,
                 attachedSync = attachedSync, modemSync = sessionId != null && device.runs68k)
-                .also { if (device.serialKeyboard) activity.runOnUiThread { FrondActivity.running?.readKeyboard() } }
+            if (printerChange && error == null) remember()
+            if (device.serialKeyboard) activity.runOnUiThread { FrondActivity.running?.readKeyboard() }
+            error
         }
     }
 
@@ -1451,6 +1474,24 @@ class RunningModel(
             }
         }
 
+    var psionCase by mutableStateOf<String?>(null)
+        private set
+
+    fun readPsionCase() {
+        val l = link ?: return
+        if (!device.psion5mxFamily || waitingForGdb) return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("psion-case", timeoutSeconds = 5) }
+            if (reply.ok && link === l) psionCase = reply.message
+        }
+    }
+
+    fun changePsionCase(open: Boolean) = device("Moving case", "Couldn't move the case", false) { l ->
+        val reply = l.request("psion-case", if (open) "open" else "closed", timeoutSeconds = 5)
+        if (reply.ok) activity.runOnUiThread { psionCase = reply.message }
+        if (reply.ok) null else reply.message
+    }
+
     var zaurusLid by mutableStateOf<String?>(null)
         private set
     var zaurusDoorLocked by mutableStateOf<Boolean?>(null)
@@ -1564,7 +1605,7 @@ class RunningModel(
     }
 
     fun refresh() {
-        if (device.cardSupported) job("Reading", "Couldn't read the card") { }
+        if (device.cardSupported || device.compactFlash) job("Reading", "Couldn't read the card") { }
     }
 
     // Lists the open folder again after a change.
@@ -1668,8 +1709,8 @@ class RunningModel(
     var internal by mutableStateOf<InternalFiles?>(null)
         private set
 
-    // A Psion's C: drive over the dock's PLP link: Files…, Install, Back up and Restore.
-    val psion: PsionFiles? = if (device.epoc && link != null) PsionFiles(activity, link, object : PsionFiles.Jobs {
+    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
+    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, object : PsionFiles.Jobs {
         override fun beginLinkJob(label: String, cancel: () -> Unit) = this@RunningModel.beginLinkJob(label, cancel)
         override fun relabelLinkJob(label: String) { if (linkCancel != null) busy = label }
         override fun endLinkJob() = this@RunningModel.endLinkJob()
@@ -1712,6 +1753,7 @@ internal fun mergeSettingsChange(cur: MachineSettings, old: MachineSettings, nex
     if (next.speed != old.speed) s = s.copy(speed = next.speed)
     if (next.sound != old.sound && device.sound) s = s.copy(sound = next.sound)
     if (next.showKeyboard != old.showKeyboard) s = s.copy(showKeyboard = next.showKeyboard)
+    if (next.screenOnly != old.screenOnly && device.screenOnlyChoice) s = s.copy(screenOnly = next.screenOnly)
     if (next.jogControls != old.jogControls) s = s.copy(jogControls = next.jogControls)
     if (next.jogLandscape != old.jogLandscape) s = s.copy(jogLandscape = next.jogLandscape)
     if (next.barMode != old.barMode) s = s.copy(barMode = next.barMode)

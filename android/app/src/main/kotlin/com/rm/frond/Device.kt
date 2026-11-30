@@ -123,12 +123,13 @@ data class Device internal constructor(
     val hardResetWorks: Boolean get() = palmOs || rx1950 || epoc
     // The USB link is a network (RNDIS): on or off, with no endpoint.
     val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc
-    // The Psion Revo family (EPOC Release 5): its own keyboard, C: over the dock's PLP link, no card slot.
+    // EPOC Release 5: its own keyboard and C: over the PLP link.
     val epoc: Boolean get() = os == "epoc"
     // Lists only the hardware it has; the others grey out what isn't done yet.
     val listsPresentOnly: Boolean get() = runs68k || epoc
     // A drawn keyboard the Show keyboard setting hides: the TG50's and the Revo's.
     val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc
+    val screenOnlyChoice: Boolean get() = epoc && compactFlash
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
 
@@ -165,6 +166,7 @@ data class Device internal constructor(
     val hasSecondaryNand: Boolean get() = hasNand && !nandBoot
     val firmwareLabel: String get() = when {
         nandBoot -> "NAND image"
+        psion5mxPro -> "Bootloader image (v1.09)"
         runs68k || epoc -> "ROM image"
         else -> "NOR image"
     }
@@ -187,6 +189,9 @@ data class Device internal constructor(
     val rx1950: Boolean get() = id == RX1950_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
+    val psion5mxFamily: Boolean get() = isPsion5mxFamily(id)
+    val psion5mxPro: Boolean get() = id == PSION_5MX_PRO_ID
+    val compactFlash: Boolean get() = zaurus || psion5mxFamily
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id == "palm-tx" || id == "palm-zire-72") Engine.FAST else Engine.EXACT
     // These cores need an explicit Exact override.
@@ -206,6 +211,11 @@ data class Device internal constructor(
         const val ZAURUS_ID = "sharp-zaurus-sl-c3000"
         const val ZAURUS_C1000_ID = "sharp-zaurus-sl-c1000"
         const val ZAURUS_C3200_ID = "sharp-zaurus-sl-c3200"
+        const val PSION_5MX_ID = "psion-5mx"
+        const val PSION_MC218_ID = "psion-mc218"
+        const val PSION_5MX_PRO_ID = "psion-5mx-pro"
+        private fun isPsion5mxFamily(id: String) = id == PSION_5MX_ID || id == PSION_MC218_ID || id == PSION_5MX_PRO_ID
+        fun hasCompactFlash(id: String?) = byId(id)?.compactFlash == true
         fun sizeLabel(mib: Int) = if (mib >= 1024) "${(mib + 512) / 1024} GB" else "$mib MB"
         fun sizeLabel(bytes: Long) = if (bytes >= 1L shl 30) "${bytes shr 30} GB" else "${bytes shr 20} MB"
         // Classic Memory Stick physical bytes: each MB is 2048 pages of 512 + 9 bytes.

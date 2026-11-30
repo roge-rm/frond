@@ -41,7 +41,7 @@ class MachineSettings : public QWidget {
     QComboBox* batteryMode;
     QSlider* batteryLevel;
     QCheckBox* batteryCharging;
-    QCheckBox *smoothLcd, *showMips, *audio, *headphonesIn, *fastAudio, *rumble, *showKeyboard;
+    QCheckBox *smoothLcd, *showMips, *audio, *headphonesIn, *fastAudio, *rumble, *showKeyboard, *screenOnly;
     // Psion Revo Plus: Revo Plus or Diamond Mako.
     QComboBox* psionModel;
     QLabel* psionModelLabel;
@@ -119,6 +119,8 @@ class FirmwareDialog : public QDialog {
     // `sessions`; chosenCards() has a card id or an empty string per slot.
     void offerCards(const QString& sessions);
     QStringList chosenCards() const;
+    QString psionBootSource() const;
+    bool psionBootUsesCard() const;
     QString storeZaurus(QString& path);
  private:
     QString prepareZaurus();
@@ -129,6 +131,9 @@ class FirmwareDialog : public QDialog {
     QComboBox* device;
     QLineEdit *nor, *nand;
     QComboBox* cfMode{nullptr};
+    QComboBox* psionBootMode{nullptr};
+    QLineEdit* psionBoot{nullptr};
+    QLabel* psionBootLabel{nullptr};
     QLineEdit *cfImage{nullptr}, *cfArchive{nullptr};
     QSpinBox* cfSize{nullptr};
     std::unique_ptr<QTemporaryDir> zaurusStage;

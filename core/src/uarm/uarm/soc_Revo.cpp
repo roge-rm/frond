@@ -9,7 +9,7 @@
 #include "audio_queue.h"
 
 #include "device_configuration.h"
-#include "revo_board.h"
+#include "psion_5mx_board.h"
 
 namespace {
 // Each machine run covers up to sliceNs of guest time, so input lands within a millisecond of it.
@@ -18,15 +18,16 @@ constexpr uint64_t sliceNs = 1000000;
 constexpr auto runHostLimit = std::chrono::milliseconds(12);
 
 uint32_t abgr(uint8_t grey) { return 0xff000000u | uint32_t(grey) << 16 | uint32_t(grey) << 8 | grey; }
+uint32_t litLcd(uint8_t grey) {
+    return 0xff000000u | uint32_t(grey * 199 / 255) << 16 | uint32_t(grey) << 8 | uint32_t(grey * 168 / 255);
+}
 }  // namespace
 
 SocRevo* SocRevo::Create(const uint8_t* data, size_t size, DeviceType5 device, uint32_t rtcStart, bool fast,
                          std::string& error) {
     const auto epoc = deviceProfileEpocRom5(data, size);
     if (!deviceProfileTakesEpocRom5(device, epoc)) {
-        error = epoc == DeviceEpocRom5::revo618c ? "a Revo 618c ROM image (16 MiB); choose the Psion Revo 618c"
-                : epoc == DeviceEpocRom5::revo   ? "a Revo ROM image (8 MiB); choose the Psion Revo or Revo Plus"
-                                                 : "not a Psion Revo ROM image (EPOC Release 5)";
+        error = "firmware does not match the selected Psion";
         return nullptr;
     }
     const auto model = device == deviceTypePsionRevo618c ? revoBoard::RevoModel::r618c
@@ -35,13 +36,20 @@ SocRevo* SocRevo::Create(const uint8_t* data, size_t size, DeviceType5 device, u
     std::unique_ptr<SocRevo> soc(new SocRevo());
     soc->device = device;
     soc->rom.assign(data, data + size);
-    soc->machine = WindermereMachine::create(revoBoard::options(model, rtcStart), soc->rom, fast, error);
+    const auto seriesModel = device == deviceTypePsionMc218 ? psion5mxBoard::Model::mc218
+                             : device == deviceTypePsion5mxPro ? psion5mxBoard::Model::series5mxPro
+                                                               : psion5mxBoard::Model::series5mx;
+    const auto options = deviceTypeIsPsion5mxFamily5(device) ? psion5mxBoard::options(rtcStart, seriesModel)
+                                                          : revoBoard::options(model, rtcStart);
+    soc->machine = WindermereMachine::create(options, soc->rom, fast, error);
     if (!soc->machine) return nullptr;
-    soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(device, DisplayMode::mode_480x160);
+    soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(device, soc->GetDisplayMode());
     soc->ramSize = soc->machine->dramBytes();
-    soc->machine->setPower(revoPower::inputs(soc->battery));
+    soc->SetBattery(soc->battery);
     soc->speaker.out = [s = soc.get()](uint32_t frame) { s->PushFrame(frame); };
-    soc->speaker.attach(soc->machine->soc);
+    soc->speaker.attach(soc->machine->soc, [s = soc.get()] { return s->machine->codecGain(); });
+    if (deviceTypeIsPsion5mxFamily5(device))
+        soc->machine->microphoneSample = [s = soc.get()] { return s->ReadMicrophone(); };
     soc->StateChanged();
     // The owner keeps it for the life of the process, like the machine inside.
     return soc.release();
@@ -104,6 +112,7 @@ void SocRevo::StateChanged() {
     if (machine->penDown()) machine->setPen(false);
     penDownAt = 0;
     for (auto& column : keyDownAt) std::fill(std::begin(column), std::end(column), 0);
+    for (auto& column : keyMayRepeatAt) std::fill(std::begin(column), std::end(column), 0);
     redraw = true;
     pending = false;
     // The sound starts again from the new state.
@@ -140,6 +149,7 @@ std::string SocRevo::PcmCaptureSummary() const {
 
 void SocRevo::Reset() {
     SoC::Reset();
+    DisarmMicrophone();
     TakeResetLocale();
     machine->softReset();
     StateChanged();
@@ -147,6 +157,7 @@ void SocRevo::Reset() {
 
 void SocRevo::HardReset() {
     SoC::Reset();
+    DisarmMicrophone();
     TakeResetLocale();
     // The RTC runs on through it, as its own battery would keep it.
     machine->hardReset(machine->soc.rtc.seconds);
@@ -172,20 +183,71 @@ bool SocRevo::Load(size_t savestateSize, void* savestateData) {
     }
     booted = true;
     // The gauge's counts take the change from the saved charge to the setting's.
-    machine->setPower(revoPower::inputs(battery));
+    SetBattery(battery);
+    if (!RestoringCheckpoint()) DisarmMicrophone();
     StateChanged();
     return true;
 }
 
 bool SocRevo::SetBattery(const BatteryPower& value) {
     battery = value;
-    machine->setPower(revoPower::inputs(battery));
+    machine->setPower(deviceTypeIsPsion5mxFamily5(device) ? psion5mxBoard::powerInputs(battery) : revoPower::inputs(battery));
     return true;
+}
+
+AudioInputDemand SocRevo::MicrophoneDemand() {
+    if (!deviceTypeIsPsion5mxFamily5(device)) return {};
+    const auto& gpio = machine->soc.gpio;
+    return {!halted && !PowerSleeping() && machine->soc.codec.recording() &&
+                gpio.output(WinGpio::d, 0) && gpio.pin(WinGpio::d, 0),
+            microphoneFences != 0, AudioInputRoute::internalMic, 8000, 1};
+}
+
+uint8_t SocRevo::ReadMicrophone() {
+    const auto demand = MicrophoneDemand();
+    if (!demand.active || demand.fenced || !microphone || !microphone->pull) return WinCodec::silence;
+    return revoSound::encodeAlaw(microphone->pull(microphone->context, demand.route, demand.rateNumerator,
+                                                 demand.rateDenominator));
+}
+
+void SocRevo::SetMicrophoneSource(const AudioInputSource* source) {
+    if (!deviceTypeIsPsion5mxFamily5(device) || source == microphone) return;
+    if (microphone && microphone->disarm) microphone->disarm(microphone->context);
+    microphone = source;
+    if (source && microphoneFences && source->fence) source->fence(source->context, true);
+}
+
+void SocRevo::DisarmMicrophone() {
+    microphoneDisarmPending = microphoneFences != 0;
+    if (!microphoneDisarmPending) SetMicrophoneSource(nullptr);
+}
+
+void SocRevo::FenceMicrophone(bool on) {
+    const bool was = microphoneFences != 0;
+    if (on) ++microphoneFences;
+    else --microphoneFences;
+    const bool fenced = microphoneFences != 0;
+    if (was != fenced && microphone && microphone->fence) microphone->fence(microphone->context, fenced);
+    if (!fenced && microphoneDisarmPending) DisarmMicrophone();
+}
+
+std::function<void()> SocRevo::CapturePeripheralInput() {
+    if (!deviceTypeIsPsion5mxFamily5(device)) return SoC::CapturePeripheralInput();
+    const bool previous = microphoneDisarmPending;
+    const std::weak_ptr<int> lifetime = checkpointLifetime;
+    FenceMicrophone(true);
+    std::shared_ptr<SocRevo> fence(this, [lifetime](SocRevo* soc) {
+        if (!lifetime.expired()) soc->FenceMicrophone(false);
+    });
+    return [fence, lifetime, previous] {
+        if (!lifetime.expired()) fence->microphoneDisarmPending = previous;
+    };
 }
 
 SoC::Attention SocRevo::GuestAttention() {
     Attention attention;
-    if (machine->power().chargeLight) attention.ledColour = ledRed;
+    if (machine->power().chargeLight || machine->recorderLightOn()) attention.ledColour = ledRed;
+    else if (deviceTypeIsPsion5mxFamily5(device) && machine->power().mains) attention.ledColour = ledGreen;
     return attention;
 }
 
@@ -194,11 +256,22 @@ void SocRevo::ForwardClock(uint64_t seconds) {
     machine->forwardClock(seconds);
 }
 
-bool SocRevo::PenPanel(int& left, int& top, int& right, int& bottom) const {
+void SocRevo::PanelBounds(DeviceType5 device, int& left, int& top, int& right, int& bottom) {
+    if (deviceTypeIsPsion5mxFamily5(device)) {
+        left = psion5mxBoard::penLeft;
+        top = psion5mxBoard::penTop;
+        right = psion5mxBoard::penRight;
+        bottom = psion5mxBoard::penBottom;
+        return;
+    }
     left = penLeft;
     top = penTop;
     right = penRight;
     bottom = penBottom;
+}
+
+bool SocRevo::PenPanel(int& left, int& top, int& right, int& bottom) const {
+    PanelBounds(device, left, top, right, bottom);
     return true;
 }
 
@@ -209,8 +282,7 @@ void SocRevo::JamKey(enum KeyId key, uint32_t durationMsec) {
     jams.push_back({key, machine->nanoseconds() + uint64_t(durationMsec) * 1000000});
 }
 
-// Hands queued host input to the machine. An up for a key or the pen that went down less than minHoldNs ago
-// waits, with everything after it, for a later call.
+// Leave enough guest time between key transitions for EKeyb to scan them.
 void SocRevo::PumpInput() {
     const uint64_t now = machine->nanoseconds();
     for (auto it = jams.begin(); it != jams.end();) {
@@ -223,9 +295,16 @@ void SocRevo::PumpInput() {
         const KeyEvent event = keyEventQueue->Peek();
         unsigned column, row;
         if (KeySpot(event.key, column, row)) {
-            if (!event.keyDown && machine->keyDown(column, row) && now < keyDownAt[column][row] + minHoldNs) break;
-            if (event.keyDown && !machine->keyDown(column, row)) keyDownAt[column][row] = now;
-            machine->setKey(column, row, event.keyDown);
+            if (event.keyDown != machine->keyDown(column, row)) {
+                if (event.keyDown) {
+                    if (now < keyMayRepeatAt[column][row]) break;
+                    keyDownAt[column][row] = now;
+                } else {
+                    if (now < keyDownAt[column][row] + minHoldNs) break;
+                    keyMayRepeatAt[column][row] = now + minHoldNs;
+                }
+                machine->setKey(column, row, event.keyDown);
+            }
         }
         keyEventQueue->Pop();
     }
@@ -233,10 +312,13 @@ void SocRevo::PumpInput() {
         const PenEvent event = penEventQueue->Peek();
         if (!event.penDown && machine->penDown() && now < penDownAt + minHoldNs) break;
         if (event.penDown && !machine->penDown()) penDownAt = now;
-        if (event.penDown)
-            machine->setPen(true, std::clamp(event.x, penLeft, penRight), std::clamp(event.y, penTop, penBottom));
-        else
+        if (event.penDown) {
+            int left, top, right, bottom;
+            PanelBounds(device, left, top, right, bottom);
+            machine->setPen(true, std::clamp(event.x, left, right), std::clamp(event.y, top, bottom));
+        } else {
             machine->setPen(false);
+        }
         penEventQueue->Pop();
     }
 }
@@ -259,10 +341,12 @@ uint64_t SocRevo::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     const auto started = std::chrono::steady_clock::now();
     for (;;) {
         PumpInput();
+        const bool wasAsleep = PowerSleeping();
         const uint64_t hz = machine->runHz();
         const uint64_t left = before + wanted - std::min(before + wanted, machine->nanoseconds());
         const uint64_t ns = std::min(sliceNs, std::max<uint64_t>(left, 1));
         const WinStop stop = machine->run(std::max<uint64_t>(1, uint64_t(__uint128_t(ns) * hz / 1000000000)));
+        if (!wasAsleep && PowerSleeping()) DisarmMicrophone();
         speaker.advanceTo(machine->nanoseconds());
         if (stop != WinStop::budget) {
             halted = true;
@@ -291,11 +375,12 @@ uint32_t* SocRevo::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirty
     std::vector<uint8_t> grey;
     unsigned w = 0, h = 0;
     const bool on = LcdEnabled() && machine->screenGrey(grey, w, h) && w == width && h == height;
+    const auto colour = machine->backlightOn() ? litLcd : abgr;
     for (unsigned y = 0; y < height; ++y) {
         uint32_t* line = pixels.data() + size_t(y) * width;
         bool changed = false;
         for (unsigned x = 0; x < width; ++x) {
-            const uint32_t p = on ? abgr(grey[size_t(y) * width + x]) : abgr(0);
+            const uint32_t p = on ? colour(grey[size_t(y) * width + x]) : abgr(0);
             if (line[x] != p) {
                 line[x] = p;
                 changed = true;

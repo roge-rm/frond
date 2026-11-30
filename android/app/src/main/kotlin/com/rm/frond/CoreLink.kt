@@ -43,6 +43,7 @@ open class CoreLink(
             }
             choice == InfraredChoice.PHONE -> callText("Mobile phone")
             choice == InfraredChoice.PRINTER && error == null && title == "Infrared" -> "Printer"
+            choice == InfraredChoice.PLP_PRINTER -> "Printer via PC"
             InfraredChoice.listen(choice) != null -> "$title: Wait for a peer"
             !active && InfraredChoice.linkId(choice) != null -> "$title: Unknown connection"
             !active -> "Off"
@@ -81,6 +82,14 @@ open class CoreLink(
     fun apply(context: Context, control: ControlLink, choice: String, machine: String, device: String,
               attachedSync: Boolean = false, modemSync: Boolean = false): String? {
         synchronized(lock) {
+            val before = state.value
+            fun modeFailure(error: String): Status {
+                if (before.choice == InfraredChoice.PLP_PRINTER) {
+                    val serial = control.request("serial-state", timeoutSeconds = 5)
+                    if (serial.ok && serial.message.startsWith("${InfraredChoice.PLP_PRINTER} ")) return before
+                }
+                return Status(choice, error = error, title = title)
+            }
             val listen = InfraredChoice.listen(choice)
             val wasListening = InfraredChoice.listen(state.value.choice) != null
             // The relay lets go of its port; the mode command below moves the core.
@@ -98,6 +107,7 @@ open class CoreLink(
                 choice == InfraredChoice.PPP && modeCommand == "serial-mode" -> "ppp"
                 choice == InfraredChoice.SYNC_MANAGER -> "sync"
                 choice == InfraredChoice.KEYBOARD && modeCommand == "serial-mode" -> "keyboard"
+                choice == InfraredChoice.PLP_PRINTER && modeCommand == "serial-mode" -> InfraredChoice.PLP_PRINTER
                 choice == InfraredChoice.PHONE && modeCommand == "irda-mode" -> "phone"
                 choice == InfraredChoice.PRINTER && modeCommand == "irda-mode" -> "printer"
                 else -> null
@@ -105,7 +115,7 @@ open class CoreLink(
             if (listen != null && relay != null) {
                 detach()
                 val error = relay.set(context, control, listen)
-                state.value = if (error == null) Status(choice, title = title) else Status(choice, error = error, title = title)
+                state.value = if (error == null) Status(choice, title = title) else modeFailure(error)
                 return error
             }
             if (own != null) {
@@ -114,7 +124,7 @@ open class CoreLink(
                 if (!reply.ok && own == "modem" && modemSync)
                     control.request("modem-sync", "off", timeoutSeconds = 30)
                 state.value = if (reply.ok) Status(choice, title = title, native = reply.message)
-                    else Status(choice, error = reply.message, title = title)
+                    else modeFailure(reply.message)
                 return if (reply.ok) null else reply.message
             }
             val id = InfraredChoice.active(choice, LinkStore.choices(InfraredChoice.folder(context)))
@@ -122,20 +132,23 @@ open class CoreLink(
                 detach()
                 val wasOn = attachedSync || wasListening || state.value.active || state.value.choice in
                     listOf(InfraredChoice.MODEM, InfraredChoice.PPP, InfraredChoice.PHONE, InfraredChoice.PRINTER, InfraredChoice.SYNC_MANAGER,
-                        InfraredChoice.KEYBOARD)
+                        InfraredChoice.KEYBOARD, InfraredChoice.PLP_PRINTER)
                 state.value = Status(choice, title = title)
                 if (wasOn) {
                     val reply = control.request(modeCommand, "off", timeoutSeconds = 30)
-                    if (!reply.ok) return reply.message
+                    if (!reply.ok) {
+                        if (before.choice == InfraredChoice.PLP_PRINTER) state.value = modeFailure(reply.message)
+                        return reply.message
+                    }
                 }
                 return null
             }
             val path = socketPath(context)
-                ?: return "Couldn't make a folder for the ${title.lowercase()} socket.".also { state.value = Status(choice, error = it, title = title) }
+                ?: return "Couldn't make a folder for the ${title.lowercase()} socket.".also { state.value = modeFailure(it) }
             val reply = control.request(modeCommand, "unix:$path", timeoutSeconds = 30)
             if (!reply.ok) {
                 detach()
-                state.value = Status(choice, error = reply.message, title = title)
+                state.value = modeFailure(reply.message)
                 return reply.message
             }
             state.value = Status(choice, active = true, title = title)

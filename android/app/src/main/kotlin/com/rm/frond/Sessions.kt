@@ -195,9 +195,9 @@ object Sessions {
             val device = Device.byId(JSONObject(meta(context, id).readText()).optString("device"))
             Settings.legacyMachine(context, device)
         }
-        val device = Device.byId(json.getString("device"))
         val folder = machine(context, id)
         val file = sessionPathIn(folder)
+        val device = Device.byId(json.getString("device"))?.takeIf { file.isFile || it in Device.shown }
         val old = device == null || (file.isFile && (header(file)?.version ?: 0L) < FIRST_NAMED_VERSION)
         Session(id, json.getString("name"), device, json.getLong("created"), json.optLong("used"), folder, old,
             MachineSettings.from(json.optJSONObject("settings")))
@@ -230,16 +230,28 @@ object Sessions {
     }
 
     internal fun createZaurus(context: Context, device: Device, settings: MachineSettings, picks: ZaurusImages.Picks,
-                              cancelled: () -> Boolean, progress: (Long, Long) -> Unit): Session {
+                              cancelled: () -> Boolean, progress: (Long, Long) -> Unit): Session =
+        createWithImages(context, device, settings, listOf(ZaurusImages.NAND, ZaurusImages.CF, ZaurusImages.PROM), cancelled) {
+            ZaurusImages.stage(context.contentResolver, device, picks, it, cancelled, progress)
+        }
+
+    internal fun createPsionPro(context: Context, device: Device, settings: MachineSettings, pick: PsionProImages.Pick,
+                                cancelled: () -> Boolean, progress: (Long, Long) -> Unit): Session =
+        createWithImages(context, device, settings, listOf(pick.source.file), cancelled) {
+            PsionProImages.stage(context.contentResolver, pick, it, cancelled, progress)
+        }
+
+    private fun createWithImages(context: Context, device: Device, settings: MachineSettings, images: List<String>,
+                                 cancelled: () -> Boolean, stage: (File) -> Unit): Session {
         val id = UUID.randomUUID().toString()
         val dest = machine(context, id)
         val staged = File(dest, ".import.part")
         activeImports.add(id)
         try {
             if (!staged.mkdirs()) throw IOException("Couldn't create the machine folder.")
-            ZaurusImages.stage(context.contentResolver, device, picks, staged, cancelled, progress)
+            stage(staged)
             if (cancelled()) throw kotlinx.coroutines.CancellationException()
-            for (name in listOf(ZaurusImages.NAND, ZaurusImages.CF, ZaurusImages.PROM)) {
+            for (name in images) {
                 val file = File(staged, name)
                 if (file.isFile && !file.renameTo(File(dest, name))) throw IOException("Couldn't move $name into the machine folder.")
             }
@@ -267,7 +279,7 @@ object Sessions {
         try {
             val lock = Cards.tryRunLock(s.folder) ?: return "Stop ${s.name} first."
             lock.use {
-                if (device.zaurus) prepareZaurusCopy(s)?.let { return it }
+                if (device.compactFlash) prepareCompactFlashCopy(s)?.let { return it }
                 val error = duplicateMachine(folder(context), s.folder, dest, cancelled, choice)
                 if (error != null) return error
                 return try {
@@ -352,10 +364,10 @@ object Sessions {
         val open = { context.contentResolver.openOutputStream(to, "wt") }
         val delete = { refuseOutput(context, to, "Couldn't export the session."); Unit }
         val lock = Cards.tryRunLock(s.folder)
-        if (s.device?.zaurus == true) {
+        if (s.device?.compactFlash == true) {
             if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use {
-                prepareZaurusCopy(s)?.let { return refuseOutput(context, to, it) }
+                prepareCompactFlashCopy(s)?.let { return refuseOutput(context, to, it) }
                 Cards.reconcile(sessions, s.folder)?.let { return refuseOutput(context, to, it) }
                 return exportPackable(s.folder, open, delete)
             }
@@ -380,10 +392,12 @@ object Sessions {
         }
     }
 
-    private fun prepareZaurusCopy(s: Session): String? {
+    private fun prepareCompactFlashCopy(s: Session): String? {
         val device = requireNotNull(s.device)
-        ZaurusImages.portableError(s.folder, s.saved, device)?.let { return it }
-        if (ZaurusCfSlot.read(s.folder) != null) {
+        if (device.zaurus) ZaurusImages.portableError(s.folder, s.saved, device)?.let { return it }
+        val marker = File(s.folder, ZaurusImages.CF_SLOT)
+        if (marker.exists()) {
+            if (ZaurusCfSlot.read(s.folder) == null) return "The removable CF card state is invalid."
             val settle = sdSettleOf(s.folder, cf = true)
             val cf = File(s.folder, settle.sibling)
             if (settle.full == null && settle.journal == null && (!cf.isFile || !CardFile.settle(cf)))
@@ -538,7 +552,7 @@ object Sessions {
                 header.magic != MAGIC -> "That isn't a Frond session."
                 header.version > VERSION -> "That session is from a newer Frond."
                 header.version < FIRST_NAMED_VERSION -> "That session is from an older Frond and can't be opened."
-                device == null || device !in Device.shown -> "That session is for a device Frond can't run here yet."
+                device == null -> "That session is for a device Frond can't run here yet."
                 else -> null
             }
             if (error != null) return error
@@ -551,12 +565,16 @@ object Sessions {
             device ?: return "That session is for a device Frond can't run here yet."
             if (device.zaurus) {
                 ZaurusImages.portableError(files, saved = true, device = device)?.let { return it }
-            } else if (ZaurusImages.companions.any { File(files, it).exists() }) {
-                return "That session contains Zaurus images for another device."
+            } else if (ZaurusImages.companions.any { name ->
+                    File(files, name).exists() && !(device.compactFlash && name in ZaurusImages.removableCfFiles)
+                }) {
+                return "That session contains storage images for another device."
             }
+            if (device.compactFlash && File(files, ZaurusImages.CF_SLOT).exists() && ZaurusCfSlot.read(files) == null)
+                return "The removable CF card state is invalid."
             if (!linked && header.version >= 7L) {
                 checkImportedSiblings(staged, frond, Cards.readSlot(staged).swap || Cards.readSlot(staged, 1).swap,
-                    cfSwap = device.zaurus && ZaurusCfSlot.read(staged) != null)?.let { return it }
+                    cfSwap = device.compactFlash && ZaurusCfSlot.read(staged) != null)?.let { return it }
             }
             if (frond != File(dest, "session.frond") && !frond.renameTo(File(dest, "session.frond")))
                 return "Couldn't save the session."
@@ -630,6 +648,7 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
     if (bytes.size < 8) return "Couldn't read that file."
     val version = le32(bytes, 4)
     if (version != 7L && version != 8L && version != 9L) return null
+    val hasCf = bytes.size >= 40 && Device.hasCompactFlash(String(bytes, 8, 32, Charsets.US_ASCII).substringBefore('\u0000'))
     val descSize = if (version == 7L) 92 else 100
     data class Card(val kind: Long, val physical: Long, val generation: Long)
     val cards = mutableListOf<Card>()
@@ -669,7 +688,7 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
                     continue
                 }
                 6L -> {
-                    if (version != 9L || cf != null || name != ZaurusImages.EXTERNAL_CF || logical != physical ||
+                    if (!hasCf || version != 9L || cf != null || name != ZaurusImages.EXTERNAL_CF || logical != physical ||
                         physical !in 512..ZaurusImages.MAX_EXTERNAL_CF_BYTES || physical % 512 != 0L)
                         return mismatch
                     cf = Card(kind, physical, generation)
@@ -746,7 +765,7 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
     if (!expectPro && File(dir, "ms.frondmsp").isFile) return mismatch
     if (expectMs && expectPro) return mismatch
     val cfFile = File(dir, ZaurusImages.EXTERNAL_CF)
-    if (cf != null || cfSwap) {
+    if (hasCf && (cf != null || cfSwap)) {
         val info = CardFile.info(cfFile, checked = true) ?: return mismatch
         if (info.kind != 0 || info.side != 0L || info.payload !in 512..ZaurusImages.MAX_EXTERNAL_CF_BYTES ||
             info.payload % 512 != 0L || (!cfSwap && (cf == null || info.payload != cf.physical || info.generation != cf.generation)))
@@ -1015,10 +1034,12 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
     if (dest.exists()) return "Couldn't duplicate the session."
     val settles = listOfNotNull(if (copyCard) sdSettleOf(from) else null, sdSettleOf(from, nand = true),
         if (copyCard) sdSettleOf(from, second = true) else null, sdSettleOf(from, cf = true))
-    // slot.json and slot2.json are written by the duplicate; card files only when the card is copied.
-    val files = from.listFiles()?.filter { it.isFile && packableName(it.name) && it.name != "slot.json" && it.name != "slot2.json" &&
-        (copyCard || (it.name !in Cards.cardFiles && it.name != "sd2.frondsd")) }.orEmpty()
     val frond = sessionFile(from)
+    // A Pro's setup input is needed until its first save embeds RAM and links the card.
+    val setupFiles = if (frond == null) PsionProImages.Source.entries.map { it.file } else emptyList()
+    // slot.json and slot2.json are written by the duplicate; card files only when the card is copied.
+    val files = from.listFiles()?.filter { it.isFile && (it.name in setupFiles || packableName(it.name)) &&
+        it.name != "slot.json" && it.name != "slot2.json" && (copyCard || (it.name !in Cards.cardFiles && it.name != "sd2.frondsd")) }.orEmpty()
     val entries = (files.map { file ->
         val source = settles.firstOrNull { it.full != null && file.name == it.sibling }?.full ?: file
         val name = when {
@@ -1036,9 +1057,10 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
         for ((name, source) in entries) {
             if (cancelled()) throw CancellationException()
             val target = File(dest, name)
-            if (name == ZaurusImages.CF) {
+            if (name == ZaurusImages.CF || name == PsionProImages.Source.BOOT_CARD.file) {
                 source.inputStream().use {
-                    ZaurusImages.copyImage(it, target, ZaurusImages.limit(name), length = source.length(), cancelled = {
+                    val limit = if (name == ZaurusImages.CF) ZaurusImages.limit(name) else ZaurusImages.MAX_EXTERNAL_CF_BYTES
+                    ZaurusImages.copyImage(it, target, limit, length = source.length(), cancelled = {
                         if (cancelled()) throw CancellationException()
                         false
                     })

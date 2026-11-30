@@ -53,6 +53,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rm.frond.BatteryInfo
+import com.rm.frond.Device
 import com.rm.frond.FrondActivity
 import com.rm.frond.InfraredChoice
 import com.rm.frond.NetRelay
@@ -106,6 +107,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
 private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     if (model.device.zaurus) { ZaurusApplications(model); return }
     model.psion?.let { PsionApplications(it); return }
+    if (model.device.epoc) return
     if (!model.device.palmOs) { WindowsCeApplications(model); return }
     // While the list says the Palm is asleep, ask again every 2 s (a plain list never wakes it).
     LaunchedEffect(Unit) {
@@ -297,7 +299,11 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
         model.readZaurusUsbDrive()
         if (model.device.zaurus) model.loadUsbCable()
     }
-    model.psion?.let { PsionStorage(model, it); return }
+    model.psion?.let {
+        PsionStorage(model, it)
+        if (model.device.compactFlash) CardSlotRows(model, 1)
+        return
+    }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
     if (model.device.linkedCards && !model.device.memoryStick) {
         val savePortable = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -323,7 +329,7 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
             }
             null -> SheetAction("Try again", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readZaurusUsbDrive() }
         }
-    } else {
+    } else if (!model.device.epoc) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
     }
@@ -336,7 +342,9 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     var confirmEject by remember { mutableStateOf(false) }
     var confirmFiles by remember { mutableStateOf(false) }
     var confirmReplace by remember { mutableStateOf(false) }
-    val cf = model.device.zaurus && n == 1
+    var creatingCf by remember { mutableStateOf(false) }
+    val cf = model.device.compactFlash && n == 1
+    val cfNetworkSlot = cf && model.device.zaurus
     val pickCf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.insertCompactFlash(uri)
     }
@@ -356,7 +364,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         model.twoSlots && !device.zaurus -> "Card ${n + 1}"
         else -> device.cardLabel
     }
-    if (cf) {
+    if (cfNetworkSlot) {
         val network = model.zaurusCfNetwork
         val mode = network?.substringBefore(' ')
         val adapter = when (mode) {
@@ -409,8 +417,12 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         CardRow.INSERT -> SheetAction("Insert", R.drawable.ic_card_in) {
             if (model.selectSlot(n)) model.job("Inserting", "Couldn't insert the card") { it.reinsert() }
         }
-        CardRow.IMPORT_CF_IMAGE -> SheetAction(if (state == SdCard.State.NONE) "Insert image…" else "Replace image…", enabled = model.busy == null) {
-            if (state == SdCard.State.NONE) pickCf.launch(arrayOf("*/*")) else confirmReplace = true
+        CardRow.CREATE_CF -> SheetAction("New card…", enabled = model.busy == null) { creatingCf = true }
+        CardRow.IMPORT_CF_IMAGE -> {
+            val label = if (state == SdCard.State.NONE) "Import image…" else "Replace image…"
+            SheetAction(label, enabled = model.busy == null) {
+                if (state == SdCard.State.NONE) pickCf.launch(arrayOf("*/*")) else confirmReplace = true
+            }
         }
         CardRow.EXPORT_IMAGE -> SheetAction("Export image", R.drawable.ic_export) {
             // frond-68k exports a card file.
@@ -425,7 +437,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         }
         CardRow.TRY_AGAIN -> SheetAction("Try again", icon = Icons.Default.Refresh) {
             model.refresh()
-            if (cf) model.readZaurusCfNetwork()
+            if (cfNetworkSlot) model.readZaurusCfNetwork()
         }
         CardRow.WRITE_PROTECT -> {
             val on = model.protectionOf(n)
@@ -442,16 +454,34 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             )
         }
     }
-    if (cf && model.zaurusCfNetwork == null && state != SdCard.State.UNKNOWN) {
+    if (cfNetworkSlot && model.zaurusCfNetwork == null && state != SdCard.State.UNKNOWN) {
         SheetAction("Refresh CF card", icon = Icons.Default.Refresh) { model.readZaurusCfNetwork() }
     }
-    if (cf && model.zaurusCfNetwork == "off" && (state == SdCard.State.NONE || state == SdCard.State.EJECTED)) {
+    if (cfNetworkSlot && model.zaurusCfNetwork == "off" && (state == SdCard.State.NONE || state == SdCard.State.EJECTED)) {
         SheetAction("Insert Billionton BIL-10BT Ethernet", R.drawable.ic_card_in, enabled = model.busy == null) {
             model.changeZaurusCfNetwork("ethernet")
         }
         SheetAction("Insert D-Link DCF-660W Wi-Fi", R.drawable.ic_card_in, enabled = model.busy == null) {
             model.changeZaurusCfNetwork("wifi")
         }
+    }
+    if (creatingCf) {
+        AlertDialog(
+            onDismissRequest = { creatingCf = false },
+            title = { Text("New CompactFlash card") },
+            text = {
+                Column {
+                    if (state == SdCard.State.EJECTED) Text("The current card image will be replaced.")
+                    Device.SD_SIZES.forEach { size ->
+                        TextButton(onClick = { creatingCf = false; model.createCompactFlash(size) }) {
+                            Text(Device.sizeLabel(size))
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { creatingCf = false }) { Text("Cancel") } },
+        )
     }
     if (device.zaurus && n == 0) {
         val mmc = model.zaurusMmc
@@ -476,6 +506,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         model.readMicrophone()
         model.readCamera()
         model.readZaurusHardware()
+        model.readPsionCase()
         model.readZaurusRemote()
     }
     val groups = RunningSheets.groups(device)
@@ -491,6 +522,11 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.DISPLAY -> {
             MachineDisplayRows(device, model.settings, true) { model.changeSettings(it) }
             if (DisplayRow.CAMERA in rows) CameraRow(model)
+            if (device.psion5mxFamily) {
+                val closed = model.psionCase == "closed"
+                SheetAction(if (closed) "Open case" else "Close case",
+                    enabled = model.psionCase != null && model.busy == null) { model.changePsionCase(closed) }
+            }
             if (device.zaurus) {
                 for ((mode, title) in listOf("open" to "Open lid", "closed" to "Close lid", "folded" to "Fold to portrait")) {
                     SheetAction(title, enabled = model.zaurusLid != null && model.zaurusLid != mode && model.busy == null) {
@@ -516,7 +552,8 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
             }
         }
         RunningSheets.Group.BATTERY -> {
-            MachineBatteryRows(model.settings, true, FrondActivity.running?.battery?.info ?: BatteryInfo()) { model.changeSettings(it) }
+            MachineBatteryRows(model.settings, true, FrondActivity.running?.battery?.info ?: BatteryInfo(),
+                externalPower = device.psion5mxFamily) { model.changeSettings(it) }
             if (device.zaurus)
                 MachineSwitchRow("Battery door locked", model.zaurusDoorLocked == true, true,
                     enabled = model.zaurusDoorLocked != null && model.busy == null, onChange = model::changeZaurusDoor)
@@ -565,7 +602,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     if (state.syncProtocol != null) SheetAction("Sync settings") { actions.closeSheet(); state.syncSettings = true }
     val debuggerShown = model.debugger.phase != NetRelay.Phase.OFF || model.debugger.error != null
     // Prints waiting for a choice come first, one row each, so the prints notice's Show lands on them.
-    val ready = listOfNotNull(model.printer?.jobs, model.irPrinter).filter { it.held != null }
+    val ready = model.printSources.filter { it.held != null }
     if (ready.isNotEmpty()) {
         Header("Prints", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
         for (jobs in ready) HeldRow(jobs, ready.size > 1)
@@ -587,7 +624,17 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                 )
             }
             ConnRow.BLUETOOTH -> ConnItem("Bluetooth", device.bluetooth, if (device.bluetooth) bluetoothText(model.bluetooth, model.radio) else null) { choosing = LinkKind.BLUETOOTH }
-            ConnRow.SERIAL -> ConnItem("Serial port", device.serialPort, if (device.serialPort) (if (model.serialSync) "Sync Manager" else portText(model.serial, model.serialRelay)) else null) { choosing = LinkKind.SERIAL }
+            ConnRow.SERIAL -> {
+                val jobs = model.plpPrinter
+                val text = when {
+                    !device.serialPort -> null
+                    model.serialSync -> "Sync Manager"
+                    model.serial.choice == InfraredChoice.PLP_PRINTER && model.serial.error == null && jobs != null ->
+                        "Printer via PC, ${jobs.bytes} bytes received"
+                    else -> portText(model.serial, model.serialRelay)
+                }
+                ConnItem("Serial port", device.serialPort, text) { choosing = LinkKind.SERIAL }
+            }
             ConnRow.USB -> if (device.usbNetwork) ConnItem("USB", device.usb, if (device.usb) (if (model.usbCable) "On" else "Off") else null) { choosing = LinkKind.USB }
                 else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else null) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {

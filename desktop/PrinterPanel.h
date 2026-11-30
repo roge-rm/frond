@@ -14,6 +14,7 @@ class PrinterPanel : public QWidget {
     explicit PrinterPanel(QWidget* parent = nullptr, bool bannerOnly = false);
     // Names the printer in the banner; empty when there is only one it could be.
     void setSource(const QString& name);
+    void setRawOnlyNote(const QString& text);
     // The row shows on a device with a USB printer or a Wi-Fi adapter, and lists what it has.
     void setSupported(bool printer, bool wifi);
     // The built-in Wi-Fi module's row (On or Off and a readout), for the Dana Wireless.

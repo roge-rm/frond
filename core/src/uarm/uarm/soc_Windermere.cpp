@@ -121,7 +121,7 @@ WinAccess Windermere::access(uint32_t offset, unsigned size, bool write, uint32_
             case 0x900: rw(pumpcon); break;
             case 0xa00:
                 if (write) codec.write(uint8_t(v));
-                else v = WinCodec::silence;
+                else v = codec.read();
                 break;
             case 0xa04:
                 if (write) codec.setConfig(v);

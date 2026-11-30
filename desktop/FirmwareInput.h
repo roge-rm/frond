@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <vector>
 #include "device_profile5.h"
+#include "storage/Container.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -21,11 +22,20 @@ enum class Device { automatic = -1, tx = deviceTypeTX, e2 = deviceTypeE2, zire31
 // The Dana and the Dana Wireless share one board, ROM, art and keyboard.
 inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)); }
 inline bool hasZaurusMicrodrive(Device device) { return deviceTypeHasZaurusMicrodrive5(int(device)); }
+inline bool hasCompactFlash(Device device) { return deviceTypeHasCompactFlash5(int(device)); }
+inline bool hasCompactFlash(const QString& id) {
+    const auto* profile = deviceProfileNamed5(id.toLatin1().constData());
+    return profile && deviceTypeHasCompactFlash5(profile->deviceType);
+}
 inline bool isDana(Device device) { return device != Device::automatic && deviceTypeIsDana5(int(device)); }
+inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
+inline bool pickerOffers(int type) {
+    return deviceProfileSupportsDesktop5(type) || deviceTypeIsZaurus5(type);
+}
 inline const auto devices = [] {
     std::vector<Device> result;
     for (const auto& p : deviceProfiles5)
-        if (p.frontend.available || deviceTypeIsZaurus5(p.deviceType)) result.push_back(static_cast<Device>(p.deviceType));
+        if (pickerOffers(p.deviceType)) result.push_back(static_cast<Device>(p.deviceType));
     return result;
 }();
 
@@ -122,12 +132,16 @@ inline bool installsToCard(Device device) {
 inline bool isPsion(Device device) {
     return device != Device::automatic && profile(device).board == DeviceBoard5::windermereRevo;
 }
+inline bool screenOnlyChoice(Device device) { return isPsion(device) && hasCompactFlash(device); }
+inline bool psionLink(Device device) { return isPsion(device) && capabilities(device).serial; }
 // Windows CE hard reset: a clean boot with the user store wiped (the rx1950 only so far).
 inline bool ceHardReset(Device device) { return installsToCard(device); }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
 inline bool usbNetwork(Device device) { return device != Device::automatic && !palmOs(device); }
 // These cores start on Fast and need an explicit Exact override.
-inline bool coreDefaultsFast(Device device) { return isZaurus(device) || device == Device::zire31 || nandBootDevice(device); }
+inline bool coreDefaultsFast(Device device) {
+    return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsion5mxFamily5(int(device));
+}
 
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
@@ -154,6 +168,22 @@ inline bool firmwareFileMatches(const QString& path, const DeviceFirmwareFile5& 
         it = hashes.insert(key, {info.size(), modified, hash.result().toHex()});
     }
     return it->sha256 == QByteArray(expected.sha256);
+}
+
+inline QString validatePsionProBoot(const QString& path, bool cardImage) {
+    if (path.isEmpty()) return cardImage ? QStringLiteral("Choose a CompactFlash boot card image.")
+                                        : QStringLiteral("Choose a Series 5mx Pro OS image (SYS$ROM.BIN).");
+    if (!cardImage) {
+        if (firmwareFileMatches(path, psion5mxProGermanOs5) || firmwareFileMatches(path, psion5mxProEnglishOs5)) return {};
+        return QStringLiteral("Choose an intact Series 5mx Pro 1.05 (319) OS image.");
+    }
+    QFile file(path);
+    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) || !frondSdFile::validPayloadSize(file.size()))
+        return QStringLiteral("Choose a raw CompactFlash image with 512-byte sectors, up to 2 GiB.");
+    const auto header = file.peek(7);
+    if (header == "FRONDCF" || header == "FRONDSD")
+        return QStringLiteral("Choose a raw CompactFlash image with 512-byte sectors, up to 2 GiB.");
+    return {};
 }
 
 // The rx1950's OS image: HP's CEOS.nbf (by SHA-256), another .nbf that rx1950NandImage can lay out (a header, then
@@ -241,24 +271,28 @@ inline bool z22Nand(QFile& file) {
     });
 }
 
-// An EPOC ROM image's kind from its header (deviceProfileEpocRom5); only 8 and 16 MiB files are read.
+// An EPOC ROM image's kind from its header (deviceProfileEpocRom5).
 inline DeviceEpocRom5 epocRom(QFile& rom) {
     const qint64 size = rom.size();
-    if (size != (8 << 20) && size != (16 << 20)) return DeviceEpocRom5::none;
-    // The check reads the first 0x94 bytes only.
+    const bool bootFlash = size == qint64(psion5mxProBootFlash5.bytes);
+    if (!bootFlash && size != (8 << 20) && size != (12 << 20) && size != (16 << 20)) return DeviceEpocRom5::none;
     if (!rom.seek(0)) return DeviceEpocRom5::none;
-    const QByteArray header = rom.read(0x94);
-    return header.size() == 0x94 ? deviceProfileEpocRom5(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size))
-                                 : DeviceEpocRom5::none;
+    const qint64 headerBytes = bootFlash ? psion5mxProBootHeaderBytes5 : 0x94;
+    const QByteArray header = rom.read(headerBytes);
+    return header.size() == headerBytes ? deviceProfileEpocRom5(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size))
+                                        : DeviceEpocRom5::none;
 }
 
-// A Psion's ROM image: the Revo and Revo Plus take the 8 MiB images, the 618c the 16 MiB ones.
+// Check a Psion ROM against the chosen machine.
 inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString& nandPath) {
     const auto name = deviceName(device);
     if (rom == DeviceEpocRom5::none) return QStringLiteral("This file isn't a %1 ROM image.").arg(name);
-    if (!deviceProfileTakesEpocRom5(int(device), rom))
-        return rom == DeviceEpocRom5::revo618c ? QStringLiteral("This is a Psion Revo 618c ROM image. Choose Psion Revo 618c.")
-                                               : QStringLiteral("This is a Psion Revo ROM image. Choose Psion Revo or Psion Revo Plus.");
+    if (!deviceProfileTakesEpocRom5(int(device), rom)) {
+        if (rom == DeviceEpocRom5::revo)
+            return QStringLiteral("This is a Psion Revo ROM image. Choose Psion Revo or Psion Revo Plus.");
+        const auto required = deviceName(static_cast<Device>(deviceProfileEpocDevice5(rom)));
+        return QStringLiteral("This is a %1 ROM image. Choose %1.").arg(required);
+    }
     if (!nandPath.isEmpty()) return QStringLiteral("The %1 has no NAND. Leave the NAND image empty.").arg(name);
     return {};
 }
@@ -267,7 +301,8 @@ inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
     if (deviceProfile5(deviceTypePalmZ22)->frontend.available && z22Nand(nor)) return Device::z22;
-    if (const auto epoc = deviceProfileEpocDevice5(epocRom(nor)); epoc != deviceTypeInvalid) return static_cast<Device>(epoc);
+    if (const auto epoc = deviceProfileEpocDevice5(epocRom(nor)); epoc != deviceTypeInvalid)
+        return pickerOffers(epoc) ? static_cast<Device>(epoc) : Device::automatic;
     const auto info = inspectNor(nor);
     if (info.profile && info.profile->frontend.available) return static_cast<Device>(info.profile->deviceType);
     const auto rom68k = inspectRom68k(nor);
@@ -303,7 +338,8 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     const QString norPath = anyRx1950 && norPicked.isEmpty() ? storedNorPath : norPicked;
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly))
-        return nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
+        return isPsionPro(chosen) ? QStringLiteral("Choose the Series 5mx Pro v1.09 bootloader image.")
+                 : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                                       : QStringLiteral("Choose a readable firmware file.");
     const bool bootNand = z22Nand(nor);
     if (bootNand || nandBootDevice(chosen)) {
@@ -320,6 +356,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     const auto detected = inspectNor(nor).profile;
     if (detected && !detected->frontend.available)
         return QStringLiteral("The %1 isn't supported yet.").arg(QString::fromUtf8(detected->displayName));
+    const auto epoc = epocRom(nor);
     Device device = chosen;
     if (device == Device::automatic) {
         device = detectDevice(norPath);
@@ -341,10 +378,14 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         if (error.isEmpty() && resolved) *resolved = device;
         return error;
     }
-    if (const auto epoc = epocRom(nor); isPsion(device) || epoc != DeviceEpocRom5::none) {
+    if (isPsion(device) || epoc != DeviceEpocRom5::none) {
         const auto error = validateEpocRom(device, epoc, nandPath);
-        if (error.isEmpty() && resolved) *resolved = device;
-        return error;
+        if (isPsionPro(device) && (epoc == DeviceEpocRom5::none ||
+                                   (error.isEmpty() && !firmwareFileMatches(norPath, psion5mxProBootFlash5))))
+            return QStringLiteral("Choose the Series 5mx Pro v1.09 bootloader image.");
+        if (!error.isEmpty()) return error;
+        if (resolved) *resolved = device;
+        return {};
     }
     if (const auto rom68k = inspectRom68k(nor); rom68k.profile && rom68k.profile->frontend.available)
         return QStringLiteral("This is a %1 ROM. Choose %1.").arg(QString::fromUtf8(rom68k.profile->displayName));

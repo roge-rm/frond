@@ -11,15 +11,38 @@
 // become U+FFFD, and 0xa0 becomes a plain space. Lines are UTF-8.
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace frond {
 
+enum class PrintAlignment { left, centre, right };
+
+struct PrintClip {
+    int leftTwips, topTwips, rightTwips, bottomTwips;
+};
+
+struct PrintRun {
+    std::string text, font;
+    int fontTwips = 200;
+    int xTwips = 0, yTwips = 0, widthTwips = 0;
+    PrintAlignment alignment = PrintAlignment::left;
+    bool bold = false, italic = false, underline = false, strikeout = false;
+    uint32_t rgb = 0;
+    std::optional<PrintClip> clip;
+};
+
+struct PositionedPrintPage {
+    int widthTwips = 0, heightTwips = 0;
+    std::vector<PrintRun> runs;
+};
+
 struct PrintText {
     bool renderable = true;
     std::string reason;
     std::vector<std::vector<std::string>> pages;
+    std::vector<PositionedPrintPage> positionedPages;
 };
 
 constexpr int kPrintColumns = 80;

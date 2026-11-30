@@ -52,12 +52,13 @@ inline bool padKeyFromId(const std::string& id, PadKey& key) {
     return false;
 }
 
-// A Palm button a controller can press; ids as Android's PalmButton. The CLIÉ game controller's
+// A device button a controller can press, with ids as Android's PalmButton. The CLIÉ game controller's
 // arrows, Home and Menu are buttons of their own here, as they only reach the pad while it's attached.
 enum class PalmKey : int {
     up, down, left, right, centre, app1, app2, app3, app4, home, power, voice,
     jogUp, jogDown, jogPress, back, function, triggerLeft, triggerRight, stickPress,
     padUp, padDown, padLeft, padRight, padA, padB, padX, padY, padHome, padMenu, padHold,
+    psionEnter, psionRecord, psionPlay, psionStop,
     count
 };
 inline const char* palmKeyId(PalmKey key) {
@@ -65,7 +66,7 @@ inline const char* palmKeyId(PalmKey key) {
         "up", "down", "left", "right", "centre", "app1", "app2", "app3", "app4", "home", "power", "voice",
         "jog-up", "jog-down", "jog-press", "back", "function", "trigger-left", "trigger-right", "stick-press",
         "pad-up", "pad-down", "pad-left", "pad-right", "pad-a", "pad-b", "pad-x", "pad-y", "pad-home", "pad-menu",
-        "pad-hold"};
+        "pad-hold", "psion-enter", "psion-record", "psion-play", "psion-stop"};
     static_assert(sizeof(ids) / sizeof(ids[0]) == size_t(PalmKey::count), "a name per Palm button");
     return int(key) >= 0 && key < PalmKey::count ? ids[int(key)] : "";
 }
@@ -86,6 +87,8 @@ inline std::vector<PalmKey> controllerPalmKeys(const DeviceProfile5& profile) {
     if (zodiacController(profile))
         return {K::up, K::down, K::left, K::right, K::stickPress, K::app1, K::app2, K::app3, K::app4, K::home,
                 K::function, K::triggerLeft, K::triggerRight};
+    if (deviceTypeIsPsion5mxFamily5(profile.deviceType))
+        return {K::up, K::down, K::left, K::right, K::psionEnter, K::power, K::psionRecord, K::psionPlay, K::psionStop};
     std::vector<PalmKey> keys;
     const std::string text = profile.frontend.buttons ? profile.frontend.buttons : "";
     size_t start = 0;
@@ -160,6 +163,10 @@ inline std::string palmKeyLabel(PalmKey key, const DeviceProfile5& profile) {
         case K::padHome: return "Game controller Home";
         case K::padMenu: return "Game controller Menu";
         case K::padHold: return "Game controller Hold";
+        case K::psionEnter: return "Enter";
+        case K::psionRecord: return "Record";
+        case K::psionPlay: return "Play";
+        case K::psionStop: return "Stop";
         default: return palmKeyId(key);
     }
 }
@@ -300,6 +307,9 @@ inline ControllerMap controllerDefaults(const DeviceProfile5& profile) {
                     {P::rightDown, K::app1}, {P::rightRight, K::app2}, {P::rightLeft, K::app3}, {P::rightUp, K::app4},
                     {P::start, K::home}, {P::guide, K::home}, {P::back, K::function},
                     {P::leftShoulder, K::triggerLeft}, {P::rightShoulder, K::triggerRight}};
+    } else if (deviceTypeIsPsion5mxFamily5(profile.deviceType)) {
+        map.keys = {{P::dpadUp, K::up}, {P::dpadDown, K::down}, {P::dpadLeft, K::left}, {P::dpadRight, K::right},
+                    {P::a, K::psionEnter}, {P::guide, K::power}};
     } else if (profile.frontend.clieGamepad && !deviceProfileRuns68k5(int(profile.deviceType))) {
         map.keys = {{P::a, K::padA}, {P::b, K::padB}, {P::x, K::padX}, {P::y, K::padY},
                     {P::start, K::padHome}, {P::guide, K::padHome}, {P::back, K::padMenu}, {P::rightShoulder, K::padHold},

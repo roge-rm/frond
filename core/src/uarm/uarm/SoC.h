@@ -245,6 +245,14 @@ class SoC {
     virtual bool Sd2Inserted() const { return false; }
     virtual void SetSd2WriteProtect(bool) {}
 
+    // Removable CompactFlash uses the shared card store in slot 1.
+    virtual bool HasCompactFlashSlot() const { return false; }
+    virtual bool InsertCompactFlash(bool) { return false; }
+    virtual void EjectCompactFlash() {}
+    virtual bool CompactFlashInserted() const { return false; }
+    virtual void SetCompactFlashWriteProtect(bool) {}
+    virtual void SetCompactFlashSwapOnLoad(bool) {}
+
     virtual void DumpMMU() = 0;
 
     struct ArmCpu *GetCpu() { return cpu; }
