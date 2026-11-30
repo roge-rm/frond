@@ -138,7 +138,7 @@
         "exact": {
           "guest_ns": 1000000000,
           "cycles": 100000000,
-          "instructions": 115040489,
+          "instructions": 115040733,
           "jit_instructions": 0,
           "lcd_frames": 8,
           "changed_frames": 4,
@@ -150,8 +150,8 @@
         "fast": {
           "guest_ns": 1000000000,
           "cycles": 100000000,
-          "instructions": 91053506,
-          "jit_instructions": 89081598,
+          "instructions": 91053815,
+          "jit_instructions": 89096002,
           "lcd_frames": 8,
           "changed_frames": 4,
           "pcm_frames": 18156,
@@ -175,13 +175,13 @@
         "fast": {
           "guest_ns": 124000000000,
           "cycles": 12400000000,
-          "instructions": 2701235509,
-          "jit_instructions": 2462360815,
+          "instructions": 2701346780,
+          "jit_instructions": 2462366692,
           "lcd_frames": 596,
           "changed_frames": 198,
           "pcm_frames": 5243228,
-          "frame_sequence_hash": "3957d815b6b86dc2",
-          "pcm_hash": "1925237c15c7f728",
+          "frame_sequence_hash": "126e54e44841da0d",
+          "pcm_hash": "5099e856bafdd890",
           "input": "50629746ed5a9b4d"
         }
       }
@@ -200,13 +200,13 @@
         "fast": {
           "guest_ns": 112000000000,
           "cycles": 11200000000,
-          "instructions": 2279111310,
-          "jit_instructions": 2215019067,
+          "instructions": 2279138502,
+          "jit_instructions": 2214934042,
           "lcd_frames": 931,
           "changed_frames": 783,
-          "pcm_frames": 4714028,
-          "frame_sequence_hash": "d2775567cdab4870",
-          "pcm_hash": "227c690e902d7b70",
+          "pcm_frames": 4714029,
+          "frame_sequence_hash": "d471ae17eb563dd3",
+          "pcm_hash": "33348f1538b227ba",
           "input": "61439da03b3a48a5"
         }
       }
@@ -225,12 +225,12 @@
         "fast": {
           "guest_ns": 135000000000,
           "cycles": 13500000000,
-          "instructions": 4381287025,
-          "jit_instructions": 4173301913,
+          "instructions": 4381342933,
+          "jit_instructions": 4173271676,
           "lcd_frames": 1784,
           "changed_frames": 153,
           "pcm_frames": 5728328,
-          "frame_sequence_hash": "656d42d72fe0d456",
+          "frame_sequence_hash": "43bff080f22d4a1b",
           "pcm_hash": "f4f757217d747239",
           "input": "bfe0084c852e07f2"
         }
@@ -250,13 +250,13 @@
         "fast": {
           "guest_ns": 170000000000,
           "cycles": 17000000000,
-          "instructions": 5165724893,
-          "jit_instructions": 3308226423,
+          "instructions": 5165790317,
+          "jit_instructions": 3308273620,
           "lcd_frames": 4154,
           "changed_frames": 915,
           "pcm_frames": 7271829,
-          "frame_sequence_hash": "3854d1ae8d32bb86",
-          "pcm_hash": "e55c4097acf15562",
+          "frame_sequence_hash": "aaf1ea48a072fc97",
+          "pcm_hash": "2efb82f9a2da368a",
           "input": "3ee3771c3485f9d7"
         }
       }
@@ -275,13 +275,13 @@
         "fast": {
           "guest_ns": 160000000000,
           "cycles": 16000000000,
-          "instructions": 5761264189,
-          "jit_instructions": 5044253501,
+          "instructions": 5761457686,
+          "jit_instructions": 5044354442,
           "lcd_frames": 2795,
           "changed_frames": 1675,
-          "pcm_frames": 6830828,
-          "frame_sequence_hash": "174d13667c76b9ed",
-          "pcm_hash": "7b9a77139595bf15",
+          "pcm_frames": 6830829,
+          "frame_sequence_hash": "93b3232b532e3338",
+          "pcm_hash": "b578ef1e430db0d1",
           "input": "3fd73abe78f92c90"
         }
       }
@@ -300,12 +300,12 @@
         "fast": {
           "guest_ns": 136000000000,
           "cycles": 13600000000,
-          "instructions": 2960445048,
-          "jit_instructions": 2876644862,
+          "instructions": 2960804722,
+          "jit_instructions": 2876587660,
           "lcd_frames": 1165,
           "changed_frames": 890,
           "pcm_frames": 5772429,
-          "frame_sequence_hash": "74af7bdac26777b8",
+          "frame_sequence_hash": "33fd9629f6e1420b",
           "pcm_hash": "283d39e22b424ea5",
           "input": "73072af5d72fe69c"
         }
