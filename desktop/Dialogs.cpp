@@ -967,9 +967,14 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     gdbPort->setValue(2159);
     gdbPort->setPrefix(tr("Port "));
     gdbPort->setEnabled(false);
+    gdbNetwork = new QCheckBox(tr("Allow gdb over the network"), debugger);
+    gdbNetwork->setObjectName("gdbNetwork");
+    gdbNetwork->setEnabled(false);
     connect(gdbServer, &QCheckBox::toggled, gdbPort, &QWidget::setEnabled);
+    connect(gdbServer, &QCheckBox::toggled, gdbNetwork, &QWidget::setEnabled);
     debuggerLayout->addWidget(gdbServer);
     debuggerLayout->addWidget(gdbPort);
+    debuggerLayout->addWidget(gdbNetwork);
     layout->addWidget(debugger);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
