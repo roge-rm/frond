@@ -74,6 +74,14 @@ inline bool isZodiac(Device device) {
     return device != Device::automatic && profile(device).board == DeviceBoard5::imx1Zodiac;
 }
 
+// The cores take --gdb on the PXA devices and the 68k ones; the Zodiac, rx1950, Z22 and Revo machines have no gdb stub.
+inline bool gdbServer(Device device) {
+    if (device == Device::automatic) return true;
+    const auto board = profile(device).board;
+    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
+           board != DeviceBoard5::s3c2410Z22 && board != DeviceBoard5::windermereRevo;
+}
+
 // Which settings a device supports, from the device table.
 using Capabilities = DeviceCapabilities5;
 inline Capabilities capabilities(Device device) { return profile(device).capabilities; }

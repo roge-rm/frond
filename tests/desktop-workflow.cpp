@@ -6062,6 +6062,21 @@ for line in s.makefile('rb'):
             QTRY_VERIFY(!relay.connected());
             delete inner;
         }
+        // A gdb that comes before the core listens waits for it.
+        const quint16 later = GdbRelay::freeLoopbackPort();
+        QVERIFY(later && relay.start(port, later));
+        QTcpSocket gdb;
+        gdb.connectToHost(QHostAddress::LocalHost, port);
+        QVERIFY(gdb.waitForConnected(3000));
+        gdb.write("$g#67");
+        QTest::qWait(600);
+        QCOMPARE(gdb.state(), QAbstractSocket::ConnectedState);
+        QTcpServer slow;
+        QVERIFY(slow.listen(QHostAddress::LocalHost, later));
+        QTRY_VERIFY(slow.hasPendingConnections());
+        QTcpSocket* inner = slow.nextPendingConnection();
+        QTRY_COMPARE(inner->bytesAvailable(), qint64(5));
+        QCOMPARE(inner->readAll(), QByteArray("$g#67"));
         relay.stop();
         QVERIFY(!relay.listening());
     }
