@@ -339,7 +339,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     sdEject = button(tr("Eject"), "sdEject", true);
     sdExport = button(tr("Export image"), "sdExport", true);
     sdRetry = button(tr("Try again"), "sdRetry", true);
-    for (auto* b : {sdReinsert, sdExchange, sdEject, sdExport, sdRetry}) cardRow->addWidget(b);
+    sdUnlink = button(tr("Unlink"), "sdUnlink", true);
+    for (auto* b : {sdReinsert, sdExchange, sdEject, sdExport, sdRetry, sdUnlink}) cardRow->addWidget(b);
     cardLayout->addLayout(cardRow);
     palmWifiCard = button(tr("Insert Palm Wi-Fi Card"), "palmWifiCard", true);
     cardLayout->addWidget(palmWifiCard);
@@ -387,7 +388,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     sd2Eject = button(tr("Eject"), "sd2Eject", true);
     sd2Export = button(tr("Export image"), "sd2Export", true);
     sd2Retry = button(tr("Try again"), "sd2Retry", true);
-    for (auto* b : {sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry}) card2Row->addWidget(b);
+    sd2Unlink = button(tr("Unlink"), "sd2Unlink", true);
+    for (auto* b : {sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, sd2Unlink}) card2Row->addWidget(b);
     cardLayout->addLayout(card2Row);
     auto* linked2Row = new QHBoxLayout;
     linked2State = new QLabel(root);
@@ -417,6 +419,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         connect(n ? sd2Reinsert : sdReinsert, &QPushButton::clicked, this, [this, n] { send(cardCommand("reinsert", n)); });
         connect(n ? sd2Exchange : sdExchange, &QPushButton::clicked, this, [this, n] { beginExchange(n); });
         connect(n ? sd2Retry : sdRetry, &QPushButton::clicked, this, [this, n] { send(cardCommand("state", n)); });
+        // Takes this slot off its card's links and leaves the other machines' links.
+        connect(n ? sd2Unlink : sdUnlink, &QPushButton::clicked, this, [this, n] {
+            if (busy || cardMove.stage != CardMove::None || exchangeStage != ExchangeStage::None) return;
+            const auto id = frondCards::readSlot(runningMachineDir(), n).link;
+            if (id.isEmpty()) return;
+            const auto mine = frondCards::slotKey(runningMachineDir(), n);
+            QStringList keep;
+            for (const auto& m : frondCards::machineSlots(sessionFolder(), runningMachineDir()))
+                if (m.slot.link == id && frondCards::slotKey(m.dir, m.n) != mine) keep << frondCards::slotKey(m.dir, m.n);
+            const auto error = frondCards::setLinks(sessionFolder(), id, keep, runningMachineDir());
+            if (!error.isEmpty()) failure(tr("Couldn't unlink the card"), error);
+            refresh();
+        });
     }
     connect(sd2Export, &QPushButton::clicked, this, [this] {
         const bool m68k = frondFirmware::runs68k(runningDevice);
@@ -2209,6 +2224,8 @@ void MainWindow::refresh() {
     linkedState->setText(linkedText);
     linkedState->setVisible(!linkedText.isEmpty() && supported);
     linkedInsert->setVisible(linkedFree && supported);
+    sdUnlink->setVisible(known && !slot.link.isEmpty() && supported);
+    sdUnlink->setEnabled(enabled);
     for (auto* b : {cardPick, sdReinsert, sdExchange, sdEject, sdExport, sdRetry, linkedInsert}) {
         if (!supported) b->setVisible(false);
         b->setEnabled(enabled && supported);
@@ -2223,7 +2240,7 @@ void MainWindow::refresh() {
     // A frond-68k card still linked from where an older Frond kept it (it couldn't be moved into
     // Cards) can be ejected, put back and exported, but not changed or opened in Files.
     const auto oldPlace = [&](int n) { return m68k && running && present(n) && frondCards::cardFileIn(runningMachineDir(), n).isEmpty(); };
-    if (oldPlace(0)) for (auto* b : {cardPick, sdExchange}) b->setEnabled(false);
+    if (oldPlace(0)) { for (auto* b : {cardPick, sdExchange}) b->setEnabled(false); sdUnlink->setVisible(false); }
     // Slot 2, as slot 1 above.
     const bool known2 = sd2Known && running && second;
     storage2Heading->setVisible(second);
@@ -2255,8 +2272,10 @@ void MainWindow::refresh() {
     linked2State->setText(linked2Text);
     linked2State->setVisible(second && !linked2Text.isEmpty());
     linked2Insert->setVisible(second && linked2Free);
+    sd2Unlink->setVisible(second && known2 && !slot2.link.isEmpty());
+    sd2Unlink->setEnabled(enabled);
     for (auto* b : {card2Pick, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, linked2Insert}) b->setEnabled(enabled && second);
-    if (oldPlace(1)) for (auto* b : {card2Pick, sd2Exchange}) b->setEnabled(false);
+    if (oldPlace(1)) { for (auto* b : {card2Pick, sd2Exchange}) b->setEnabled(false); sd2Unlink->setVisible(false); }
     // frond-68k's stick takes its protection from Cards when it goes in.
     cardReadOnly->setVisible((memoryStick || sdWriteProtection) && supported && known && cardPresent && !m68k);
     cardReadOnly->setEnabled(enabled && protectionKnown && !cardInserted);
