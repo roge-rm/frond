@@ -111,14 +111,14 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     machineMenu->setObjectName("machineMenu");
     static const std::pair<Id, const char*> names[] = {
         {Id::Hold, "machineHold"}, {Id::Keyboard, "machineKeyboard"}, {Id::Gamepad, "machineGamepad"}, {Id::Microphone, "machineMicrophone"},
-        {Id::Network, "machineNetwork"}, {Id::SyncManager, "machineSyncManager"}, {Id::Display, "machineDisplay"}, {Id::Connections, "machineConnections"}, {Id::Controls, "machineControls"},
+        {Id::Network, "machineNetwork"}, {Id::SyncManager, "machineSyncManager"}, {Id::Display, "machineDisplay"}, {Id::Connections, "machineConnections"}, {Id::PcLink, "machinePcLink"},
         {Id::Screenshot, "machineScreenshot"}, {Id::HideBar, "machineHideBar"}, {Id::FullScreen, "machineFullScreen"},
         {Id::Save, "machineSave"}, {Id::SaveCopy, "machineSaveCopy"}, {Id::Log, "machineLog"},
         {Id::Reset, "machineReset"}, {Id::HardReset, "machineHardReset"}, {Id::SaveStop, "machineSaveStop"}};
     int group = 0;
     // Every row is made here; apply() shows the ones a device has.
     runningRules::Traits all;
-    all.holdPresent = all.holdSupported = all.keyboard = all.microphone = all.network = all.gamepad = all.syncManager = all.controls = true;
+    all.holdPresent = all.holdSupported = all.keyboard = all.microphone = all.network = all.gamepad = all.syncManager = all.controls = all.pcLink = true;
     for (const auto& row : runningRules::rows(all, {})) {
         if (row.group != group) { machineMenu->addSeparator(); group = row.group; }
         QAction* action;
@@ -182,6 +182,8 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     syncAction->setVisible(false);
     soundAction = button("sound-on", "barSound", tr("Sound"), Button::Sound);
     soundAction->setCheckable(true);
+    rotateAction = button("rotate", "barRotate", tr("Rotate"), Button::Rotate);
+    rotateAction->setVisible(false);
     recordAction = addAction(frondIcons::icon("mic"), tr("Record"));
     recordAction->setObjectName("barRecord");
     recordAction->setToolTip(tr("Record"));
@@ -287,6 +289,8 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
     cardAction->setIcon(frondIcons::icon(icons[int(card)]));
     cardAction->setToolTip(card == runningRules::CardIcon::None ? tr("Storage (Ctrl+2)")
                                                                 : tr("Storage: %1 (Ctrl+2)").arg(tr(tips[int(card)])));
+    rotateAction->setVisible(buttons.rotate);
+    rotateAction->setEnabled(buttons.rotateEnabled);
     recordAction->setVisible(buttons.record);
     recordAction->setEnabled(buttons.recordEnabled);
     powerAction->setVisible(buttons.power);

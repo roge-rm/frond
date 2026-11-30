@@ -194,11 +194,17 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* root = drivers;
     auto* appsLayout = panels->addPage(tr("Applications"));
     auto* cardLayout = panels->addPage(tr("Storage"));
-    auto* displayLayout = panels->addPage(tr("Display"));
+    auto* displayLayout = panels->addPage(tr("Settings"));
     auto* connectionsLayout = panels->addPage(tr("Connections"));
     settingsDialog = new SettingsDialog(this);
     settingsDialog->resume->setChecked(settings.value("resume", true).toBool());
     connect(settingsDialog->resume, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("resume", enabled); });
+    settingsDialog->gdbServer->setChecked(settings.value("gdbServer", false).toBool());
+    settingsDialog->gdbPort->setValue(settings.value("gdbPort", 2159).toInt());
+    connect(settingsDialog->gdbServer, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("gdbServer", enabled); });
+    connect(settingsDialog->gdbPort, qOverload<int>(&QSpinBox::valueChanged), this, [this](int port) { settings.setValue("gdbPort", port); });
+    settingsDialog->gdbNetwork->setChecked(settings.value("gdbNetwork", false).toBool());
+    connect(settingsDialog->gdbNetwork, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("gdbNetwork", enabled); });
     auto button = [&](const QString& text, const char* name, bool plain = false) {
         auto* b = new QPushButton(text, root);
         b->setObjectName(name);
@@ -339,7 +345,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     sdEject = button(tr("Eject"), "sdEject", true);
     sdExport = button(tr("Export image"), "sdExport", true);
     sdRetry = button(tr("Try again"), "sdRetry", true);
-    for (auto* b : {sdReinsert, sdExchange, sdEject, sdExport, sdRetry}) cardRow->addWidget(b);
+    sdUnlink = button(tr("Unlink"), "sdUnlink", true);
+    for (auto* b : {sdReinsert, sdExchange, sdEject, sdExport, sdRetry, sdUnlink}) cardRow->addWidget(b);
     cardLayout->addLayout(cardRow);
     palmWifiCard = button(tr("Insert Palm Wi-Fi Card"), "palmWifiCard", true);
     cardLayout->addWidget(palmWifiCard);
@@ -387,7 +394,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     sd2Eject = button(tr("Eject"), "sd2Eject", true);
     sd2Export = button(tr("Export image"), "sd2Export", true);
     sd2Retry = button(tr("Try again"), "sd2Retry", true);
-    for (auto* b : {sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry}) card2Row->addWidget(b);
+    sd2Unlink = button(tr("Unlink"), "sd2Unlink", true);
+    for (auto* b : {sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, sd2Unlink}) card2Row->addWidget(b);
     cardLayout->addLayout(card2Row);
     auto* linked2Row = new QHBoxLayout;
     linked2State = new QLabel(root);
@@ -417,6 +425,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         connect(n ? sd2Reinsert : sdReinsert, &QPushButton::clicked, this, [this, n] { send(cardCommand("reinsert", n)); });
         connect(n ? sd2Exchange : sdExchange, &QPushButton::clicked, this, [this, n] { beginExchange(n); });
         connect(n ? sd2Retry : sdRetry, &QPushButton::clicked, this, [this, n] { send(cardCommand("state", n)); });
+        // Takes this slot off its card's links and leaves the other machines' links.
+        connect(n ? sd2Unlink : sdUnlink, &QPushButton::clicked, this, [this, n] {
+            if (busy || cardMove.stage != CardMove::None || exchangeStage != ExchangeStage::None) return;
+            const auto id = frondCards::readSlot(runningMachineDir(), n).link;
+            if (id.isEmpty()) return;
+            const auto mine = frondCards::slotKey(runningMachineDir(), n);
+            QStringList keep;
+            for (const auto& m : frondCards::machineSlots(sessionFolder(), runningMachineDir()))
+                if (m.slot.link == id && frondCards::slotKey(m.dir, m.n) != mine) keep << frondCards::slotKey(m.dir, m.n);
+            const auto error = frondCards::setLinks(sessionFolder(), id, keep, runningMachineDir());
+            if (!error.isEmpty()) failure(tr("Couldn't unlink the card"), error);
+            refresh();
+        });
     }
     connect(sd2Export, &QPushButton::clicked, this, [this] {
         const bool m68k = frondFirmware::runs68k(runningDevice);
@@ -532,8 +553,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     cardLayout->addWidget(internalHeading);
     internalButton = button(tr("Files…"), "internalFiles", true);
     cardLayout->addWidget(internalButton);
-    zaurusPcLinkButton = button(tr("PC Link…"), "zaurusPcLink", true);
-    cardLayout->addWidget(zaurusPcLinkButton);
     // A Psion's C: drive backs up to a host folder over the PLP link and restores from one.
     psionBackupButton = button(tr("Back up…"), "psionBackup", true);
     psionRestoreButton = button(tr("Restore…"), "psionRestore", true);
@@ -542,14 +561,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(psionBackupButton, &QPushButton::clicked, this, [this] { psionBackup(false); });
     connect(psionRestoreButton, &QPushButton::clicked, this, [this] { psionBackup(true); });
     zaurusPcLink = new ZaurusPcLinkDialog(client, this);
-    connect(zaurusPcLinkButton, &QPushButton::clicked, zaurusPcLink, &ZaurusPcLinkDialog::browse);
     cardLayout->addStretch();
     connect(internalButton, &QPushButton::clicked, this, &MainWindow::openInternal);
     connect(cardsButton, &QPushButton::clicked, this, [this] { showCards(); });
     connect(cardReadOnly, &QCheckBox::clicked, this, [this](bool on) { send(cardCommand("read-only", 0), on ? "on" : "off"); });
 
     danaControls = new DanaViewControls(root);
-    displayLayout->addWidget(danaControls);
     connect(danaControls, &DanaViewControls::changed, this, [this] { danaView.choose(danaControls->values()); });
     connect(&danaView, &DanaViewController::changed, this, [this] { danaControls->setValues(danaView.values()); refresh(); });
     connect(&danaView, &DanaViewController::error, this, [this](const QString& message) { failure(message); });
@@ -561,11 +578,24 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         return error;
     };
 
-    auto* displayGrid = new QGridLayout;
-    displayLayout->addLayout(displayGrid);
+    // Android's groups, in its order. Each is a titled box with one grid.
+    auto settingsGroup = [&](const QString& title, QGridLayout** into) {
+        auto* box = new QGroupBox(title, root);
+        *into = new QGridLayout(box);
+        (*into)->setHorizontalSpacing(12);
+        displayLayout->addWidget(box);
+        return box;
+    };
+    QGridLayout *displayGrid, *audioGrid, *controllerGrid, *batteryGrid, *speedGrid;
+    settingsGroup(tr("Display"), &displayGrid);
+    settingsGroup(tr("Audio"), &audioGrid);
+    controllerGroup = settingsGroup(tr("Game controller"), &controllerGrid);
+    settingsGroup(tr("Battery"), &batteryGrid);
+    settingsGroup(tr("Speed"), &speedGrid);
     auto* grid = new QGridLayout;  // the Connections panel
     connectionsLayout->addLayout(grid);
-    for (auto* g : {displayGrid, grid}) g->setHorizontalSpacing(12);
+    grid->setHorizontalSpacing(12);
+    displayGrid->addWidget(danaControls, 1, 0, 1, 3);
     auto label = [&](const QString& text, int row, QGridLayout* into = nullptr) {
         auto* l = new QLabel(text, root);
         if (into) into->addWidget(l, row, 0);
@@ -579,25 +609,25 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         return v;
     };
     // One row per device: label, control, and the port beside it. Readout rows hide while empty.
-    soundToggle = new QCheckBox(tr("On"), root);
+    soundToggle = new QCheckBox(tr("Sound"), root);
     soundToggle->setObjectName("sound");
-    label(tr("Sound"), 1, displayGrid); displayGrid->addWidget(soundToggle, 1, 1, 1, 2);
+    audioGrid->addWidget(soundToggle, 0, 0, 1, 3);
     headphonesToggle = new QCheckBox(tr("Headphones in"), root);
     headphonesToggle->setObjectName("headphonesIn");
-    displayGrid->addWidget(headphonesToggle, 14, 0, 1, 3);
+    audioGrid->addWidget(headphonesToggle, 1, 0, 1, 3);
     connect(headphonesToggle, &QCheckBox::clicked, this, [this](bool in) {
         if (!send("headphones", in ? "in" : "out")) refresh();
     });
     zaurusRemoteToggle = new QCheckBox(tr("CE-RH2 remote in"), root);
     zaurusRemoteToggle->setObjectName("zaurusRemote");
-    displayGrid->addWidget(zaurusRemoteToggle, 15, 0, 1, 3);
+    audioGrid->addWidget(zaurusRemoteToggle, 2, 0, 1, 3);
     connect(zaurusRemoteToggle, &QCheckBox::clicked, this, [this](bool in) {
         if (!send("zaurus-remote", in ? "in" : "out")) refresh();
     });
     zaurusRemoteKeys = new QWidget(root);
     auto* remoteLayout = new QGridLayout(zaurusRemoteKeys);
     remoteLayout->setContentsMargins(0, 0, 0, 0);
-    displayGrid->addWidget(zaurusRemoteKeys, 16, 0, 1, 3);
+    audioGrid->addWidget(zaurusRemoteKeys, 3, 0, 1, 3);
     const QPair<QString, QString> remoteKeys[] = {
         {"play", tr("Play / pause")}, {"stop", tr("Stop")},
         {"previous", tr("Previous")}, {"next", tr("Next")},
@@ -628,10 +658,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
         });
     }
-    microphoneToggle = new QCheckBox(tr("On"), root);
+    microphoneToggle = new QCheckBox(tr("Microphone"), root);
     microphoneToggle->setObjectName("microphone");
-    microphoneLabel = label(tr("Microphone"), 2, displayGrid); displayGrid->addWidget(microphoneToggle, 2, 1, 1, 2);
-    microphoneState = new QLabel(root); displayGrid->addWidget(microphoneState, 3, 1, 1, 2);
+    audioGrid->addWidget(microphoneToggle, 4, 0, 1, 3);
+    microphoneState = new QLabel(root); audioGrid->addWidget(microphoneState, 5, 0, 1, 3);
     connect(microphoneToggle, &QCheckBox::clicked, this, [this](bool on) {
         send("microphone-mode", on ? "on" : "off");
     });
@@ -639,9 +669,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     camera->beforePopup = [this] { fillCamera(); };
     cameraBox = camera;
     cameraBox->setObjectName("camera");
-    cameraLabel = label(tr("Camera"), 8, displayGrid); displayGrid->addWidget(cameraBox, 8, 1, 1, 2);
+    cameraLabel = label(tr("Camera"), 9, displayGrid); displayGrid->addWidget(cameraBox, 9, 1, 1, 2);
     cameraState = new QLabel(root); cameraState->setObjectName("cameraState"); cameraState->setWordWrap(true);
-    displayGrid->addWidget(cameraState, 9, 1, 1, 2);
+    displayGrid->addWidget(cameraState, 10, 1, 1, 2);
     fillCamera();
     connect(cameraBox, qOverload<int>(&QComboBox::activated), this, [this](int index) { chooseCamera(index); });
     network = new QComboBox(root);
@@ -725,7 +755,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     irda->addItem(tr("Wait for a peer"),"tcp");
     irda->addItem(tr("Printer"),"printer");
     irda->addItem(tr("Sync Manager"),"sync");
-    irda->setToolTip(tr("Pick a connection to beam to another Frond. Pair them in File > Pairing."));
+    irda->setToolTip(tr("Pick a connection to beam to another Frond. Pair them in File > Connections."));
     irdaPort=new QSpinBox(root);irdaPort->setObjectName("irdaPort");
     irdaPort->setRange(1,65535);irdaPort->setPrefix(tr("Port "));loadIrdaSettings();
     label(tr("Infrared beaming"), 8, grid); grid->addLayout(stack(irda, irdaPort), 8, 1, 1, 2);
@@ -774,68 +804,67 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("hold", on ? "on" : "off");
     });
     // 68k devices: LCD contrast, sent live and kept in the machine settings and the session.
-    contrastLabel = label(tr("Contrast"), 0, displayGrid);
+    contrastLabel = label(tr("Contrast"), 5, displayGrid);
     contrast = new QSlider(Qt::Horizontal, root);
     contrast->setObjectName("runningContrast");
     contrast->setRange(0, 100);
     contrast->setPageStep(10);
     contrast->setTracking(false);
-    displayGrid->addWidget(contrast, 0, 1, 1, 2);
+    displayGrid->addWidget(contrast, 5, 1, 1, 2);
     runningButtons << contrast;
     connect(contrast, &QSlider::valueChanged, this, [this](int value) {
         if (client.available() && frondFirmware::runs68k(runningDevice) && value != runningPreferences.contrast)
             { contrastPending = true; send("display", "contrast=" + QString::number(value)); }
     });
     // Settings the core changes while it runs. Each is kept in the machine settings first.
-    sizeLabel = label(tr("Size"), 3, displayGrid);
+    sizeLabel = label(tr("Size"), 2, displayGrid);
     sizeSlider = new QSlider(Qt::Horizontal, root);
     sizeSlider->setObjectName("runningSize");
     sizeSlider->setRange(4, 8);
     sizeSlider->setPageStep(1);
     sizeSlider->setTracking(false);
-    displayGrid->addWidget(sizeSlider, 3, 1, 1, 2);
+    displayGrid->addWidget(sizeSlider, 2, 1, 1, 2);
     smoothToggle = new QCheckBox(tr("Smooth pixels"), root);
     smoothToggle->setObjectName("runningSmooth");
-    displayGrid->addWidget(smoothToggle, 4, 0, 1, 3);
+    displayGrid->addWidget(smoothToggle, 3, 0, 1, 3);
     mipsToggle = new QCheckBox(tr("Show speed"), root);
     mipsToggle->setObjectName("runningShowMips");
-    displayGrid->addWidget(mipsToggle, 8, 0, 1, 3);
+    displayGrid->addWidget(mipsToggle, 4, 0, 1, 3);
     keyboardShow = new QCheckBox(tr("Show keyboard"), root);
     keyboardShow->setObjectName("runningShowKeyboard");
-    displayGrid->addWidget(keyboardShow, 5, 0, 1, 3);
-    jogLabel = label(tr("Jog controls"), 6, displayGrid);
+    displayGrid->addWidget(keyboardShow, 6, 0, 1, 3);
+    jogLabel = label(tr("Jog controls"), 7, displayGrid);
     jogBox = new QComboBox(root);
     jogBox->setObjectName("runningJogControls");
     for (auto jog : {frondSessions::JogControls::hidden, frondSessions::JogControls::screen, frondSessions::JogControls::keyboard})
         jogBox->addItem(frondSessions::jogControlsLabel(jog, false), int(jog));
-    displayGrid->addWidget(jogBox, 6, 1, 1, 2);
-    // Row 7 is only for the jog landscape choice.
-    jogLandscapeLabel = label(tr("Jog in landscape"), 7, displayGrid);
+    displayGrid->addWidget(jogBox, 7, 1, 1, 2);
+    jogLandscapeLabel = label(tr("Jog in landscape"), 8, displayGrid);
     jogLandscapeBox = new QComboBox(root);
     jogLandscapeBox->setObjectName("runningJogLandscape");
     for (auto jog : {frondSessions::JogLandscape::hidden, frondSessions::JogLandscape::beside,
                      frondSessions::JogLandscape::under, frondSessions::JogLandscape::over})
         jogLandscapeBox->addItem(frondSessions::jogLandscapeLabel(jog), int(jog));
-    displayGrid->addWidget(jogLandscapeBox, 7, 1, 1, 2);
-    speedLabel = label(tr("Speed"), 13, displayGrid);
+    displayGrid->addWidget(jogLandscapeBox, 8, 1, 1, 2);
+    speedLabel = label(tr("Speed"), 0, speedGrid);
     speedBox = new QComboBox(root);
     speedBox->setObjectName("runningSpeed");
     fillSpeedBox(speedBox, false, "original");
-    displayGrid->addWidget(speedBox, 13, 1, 1, 2);
-    psionModelLabel = label(tr("Model"), 17, displayGrid);
+    speedGrid->addWidget(speedBox, 0, 1, 1, 2);
+    psionModelLabel = label(tr("Model"), 0, displayGrid);
     psionModelBox = new QComboBox(root);
     psionModelBox->setObjectName("runningPsionModel");
     psionModelBox->addItem(tr("Revo Plus"), QStringLiteral("revo-plus"));
     psionModelBox->addItem(tr("Diamond Mako"), QStringLiteral("mako"));
     psionModelBox->setToolTip(tr("Applies at next start"));
-    displayGrid->addWidget(psionModelBox, 17, 1, 1, 2);
+    displayGrid->addWidget(psionModelBox, 0, 1, 1, 2);
     rumbleToggle = new QCheckBox(tr("Rumble"), root);
     rumbleToggle->setObjectName("runningRumble");
-    displayGrid->addWidget(rumbleToggle, 18, 0, 1, 3);
+    audioGrid->addWidget(rumbleToggle, 7, 0, 1, 3);
     fastAudioToggle = new QCheckBox(tr("Low-latency audio"), root);
     fastAudioToggle->setObjectName("runningFastAudio");
     fastAudioToggle->setToolTip(tr("Applies at next start"));
-    displayGrid->addWidget(fastAudioToggle, 19, 0, 1, 3);
+    audioGrid->addWidget(fastAudioToggle, 6, 0, 1, 3);
     for (auto* w : std::initializer_list<QWidget*>{psionModelBox, rumbleToggle, fastAudioToggle}) runningButtons << w;
     // These only change the machine's settings; the core reads them when it starts.
     auto savedSetting = [this](auto change) {
@@ -854,23 +883,23 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(fastAudioToggle, &QCheckBox::clicked, this, [this, savedSetting](bool on) {
         savedSetting([on](auto& prefs) { prefs.fastAudio = on; });
     });
-    batteryLabel = label(tr("Battery"), 10, displayGrid);
+    batteryLabel = label(tr("Battery"), 0, batteryGrid);
     batteryBox = new QComboBox(root);
     batteryBox->setObjectName("runningBattery");
     batteryBox->addItem(tr("Maximum"), "max");
     batteryBox->addItem(tr("Set level"), "level");
     batteryBox->addItem(tr("Host battery"), "host");
-    displayGrid->addWidget(batteryBox, 10, 1, 1, 2);
-    batteryLevelLabel = label({}, 11, displayGrid);
+    batteryGrid->addWidget(batteryBox, 0, 1, 1, 2);
+    batteryLevelLabel = label({}, 1, batteryGrid);
     batteryLevel = new QSlider(Qt::Horizontal, root);
     batteryLevel->setObjectName("runningBatteryLevel");
     batteryLevel->setRange(0, 100);
     batteryLevel->setPageStep(10);
     batteryLevel->setTracking(false);
-    displayGrid->addWidget(batteryLevel, 11, 1, 1, 2);
+    batteryGrid->addWidget(batteryLevel, 1, 1, 1, 2);
     batteryCharging = new QCheckBox(tr("Charging"), root);
     batteryCharging->setObjectName("runningBatteryCharging");
-    displayGrid->addWidget(batteryCharging, 12, 0, 1, 3);
+    batteryGrid->addWidget(batteryCharging, 2, 0, 1, 3);
     connect(batteryBox, qOverload<int>(&QComboBox::activated), this, [this] { batteryChanged(); });
     connect(batteryLevel, &QSlider::valueChanged, this, [this] { batteryChanged(); });
     connect(batteryLevel, &QSlider::sliderMoved, this, [this](int value) { batteryLevelLabel->setText(tr("Level: %1").arg(value)); });
@@ -890,10 +919,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(jogBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("jog"); });
     connect(jogLandscapeBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("jogLandscape"); });
     connect(speedBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("speed"); });
+    auto* setControls = new QPushButton(tr("Set controls"), root);
+    setControls->setObjectName("setControls");
+    controllerGrid->addWidget(setControls, 0, 0, 1, 3);
+    connect(setControls, &QPushButton::clicked, this, [this] { showControls(); });
     auto* reset = button(tr("Reset"), "reset");
     resetButton = reset;
-    auto* rotate = button(tr("Rotate"), "rotate");
-    rotateButton = rotate;
     cradleToggle = new QCheckBox(tr("Cradle attached"), root);
     cradleToggle->setObjectName("cradleAttached");
     connectionsLayout->addWidget(cradleToggle, 0, Qt::AlignLeft);
@@ -901,20 +932,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!send("cradle", attached ? "attached" : "detached")) refresh();
     });
     hotSyncButton = button(tr("HotSync"), "hotsync");
-    displayLayout->addWidget(rotate, 0, Qt::AlignLeft);
     zaurusLidLabel = new QLabel(tr("Lid"), root);
     zaurusLid = new QComboBox(root);
     zaurusLid->setObjectName("zaurusLid");
-    zaurusLid->addItem(tr("Open"), "open");
-    zaurusLid->addItem(tr("Closed"), "closed");
-    zaurusLid->addItem(tr("Folded portrait"), "folded");
+    zaurusLid->addItem(tr("Open lid"), "open");
+    zaurusLid->addItem(tr("Close lid"), "closed");
+    zaurusLid->addItem(tr("Fold to portrait"), "folded");
     zaurusLid->setCurrentIndex(-1);
     zaurusLidLabel->setBuddy(zaurusLid);
-    displayLayout->addWidget(zaurusLidLabel);
-    displayLayout->addWidget(zaurusLid);
+    displayGrid->addWidget(zaurusLidLabel, 11, 0);
+    displayGrid->addWidget(zaurusLid, 11, 1, 1, 2);
     zaurusBatteryDoor = new QCheckBox(tr("Battery door locked"), root);
     zaurusBatteryDoor->setObjectName("zaurusBatteryDoor");
-    displayLayout->addWidget(zaurusBatteryDoor);
+    batteryGrid->addWidget(zaurusBatteryDoor, 3, 0, 1, 3);
     connect(zaurusLid, qOverload<int>(&QComboBox::activated), this, [this](int i) {
         send("zaurus-lid", zaurusLid->itemData(i).toString());
     });
@@ -940,7 +970,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(reset, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel())) == QMessageBox::Yes) send("reset");
     });
-    connect(rotate, &QPushButton::clicked, this, [this] { send("rotate"); });
     connect(soundToggle, &QCheckBox::clicked, this, [this](bool enabled) {
         if (!frondFirmware::capabilities(runningDevice).sound) return;
         auto prefs = runningPreferences;
@@ -956,7 +985,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
 
     auto* saveButton = button(tr("Save"), "save");
     auto* copyButton = button(tr("Save a copy…"), "saveCopy");
-    auto* logButton = button(tr("Emulator log"), "emulatorLog", true);
+    auto* logButton = button(tr("Emulator log…"), "emulatorLog", true);
     auto* hardReset = button(tr("Hard reset"), "hardReset");
     this->saveButton = saveButton; saveCopyButton = copyButton; this->logButton = logButton; hardResetButton = hardReset;
         connect(saveButton, &QPushButton::clicked, this, [this] { save(); });
@@ -1047,15 +1076,15 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     importAction = file->addAction(tr("&Import session…"), this, &MainWindow::importSessionDialog);
     importAction->setShortcut(QKeySequence::Open);
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
+    file->addAction(tr("&Connections…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
-    file->addAction(tr("&Pairing…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
     file->addAction(tr("&Settings…"), this, [this] { settingsDialog->exec(); });
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
     auto* help = menuBar()->addMenu(tr("&Help"));
     helpMenu = help;
-    help->addAction(tr("Hardware &Keyboard Controls"), this, [this] {
+    help->addAction(tr("Hardware &Keyboard Controls…"), this, [this] {
         QMessageBox::information(this, tr("Hardware Keyboard Controls"),
             tr("With the device window focused and the infrared keyboard detached:\n\n"
                "Arrow keys: five-way navigation\nEnter: centre select\n"
@@ -1128,6 +1157,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else send("device-state");
     });
     connect(&client, &DesktopClient::finished, this, [this] {
+        gdbRelay.stop();
         zaurusPcLink->machineStopped();
         zaurusRemoteRelease->stop();
         zaurusRemoteKey.clear();
@@ -2004,7 +2034,7 @@ void MainWindow::refresh() {
     shown(!listsPresentOnly || infraredKeyboard, {keyboardLabel, keyboard});
     shown(!listsPresentOnly || caps.usb, {usbLabel, usb, usbPort});
     shown(!listsPresentOnly || caps.bluetooth, {bluetoothLabel, bluetooth, bluetoothSocket});
-    shown(!listsPresentOnly || caps.microphone, {microphoneLabel, microphoneToggle});
+    shown(!listsPresentOnly || caps.microphone, {microphoneToggle});
     shown(frondFirmware::profile(currentDevice()).frontend.camera, {cameraLabel, cameraBox});
     if (!frondFirmware::profile(currentDevice()).frontend.camera) cameraState->setVisible(false);
     if (listsPresentOnly) for (auto* state : {usbState, bluetoothState}) state->setVisible(false);
@@ -2032,7 +2062,7 @@ void MainWindow::refresh() {
     cradleToggle->setChecked(cradleSetting == "attached");
     shown(frondFirmware::hasHotSyncButton(currentDevice()), {hotSyncButton});
     hotSyncButton->setEnabled(enabled && !(cradleSetting == "detached"));
-    shown(!m68k && !frondFirmware::isPsion(currentDevice()), {rotateButton});
+    controllerGroup->setVisible(runningRules::traitsFor(currentDevice()).controls);
     shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
@@ -2121,12 +2151,6 @@ void MainWindow::refresh() {
     psionRestoreButton->setVisible(psion);
     psionBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
-#ifdef Q_OS_WIN
-    zaurusPcLinkButton->setVisible(false);
-#else
-    zaurusPcLinkButton->setVisible(zaurus);
-#endif
-    zaurusPcLinkButton->setEnabled(enabled && !zaurusUsbCableAttached && !zaurusUsbDriveAttached);
     zaurusUsbDrivePanel->setVisible(zaurus);
     zaurusUsbDrivePanel->setEnabled(enabled);
     zaurusUsbDriveState->setText(!zaurusUsbDriveKnown ? tr("Not known") :
@@ -2199,6 +2223,8 @@ void MainWindow::refresh() {
     linkedState->setText(linkedText);
     linkedState->setVisible(!linkedText.isEmpty() && supported);
     linkedInsert->setVisible(linkedFree && supported);
+    sdUnlink->setVisible(known && !slot.link.isEmpty() && supported);
+    sdUnlink->setEnabled(enabled);
     for (auto* b : {cardPick, sdReinsert, sdExchange, sdEject, sdExport, sdRetry, linkedInsert}) {
         if (!supported) b->setVisible(false);
         b->setEnabled(enabled && supported);
@@ -2213,7 +2239,7 @@ void MainWindow::refresh() {
     // A frond-68k card still linked from where an older Frond kept it (it couldn't be moved into
     // Cards) can be ejected, put back and exported, but not changed or opened in Files.
     const auto oldPlace = [&](int n) { return m68k && running && present(n) && frondCards::cardFileIn(runningMachineDir(), n).isEmpty(); };
-    if (oldPlace(0)) for (auto* b : {cardPick, sdExchange}) b->setEnabled(false);
+    if (oldPlace(0)) { for (auto* b : {cardPick, sdExchange}) b->setEnabled(false); sdUnlink->setVisible(false); }
     // Slot 2, as slot 1 above.
     const bool known2 = sd2Known && running && second;
     storage2Heading->setVisible(second);
@@ -2245,8 +2271,10 @@ void MainWindow::refresh() {
     linked2State->setText(linked2Text);
     linked2State->setVisible(second && !linked2Text.isEmpty());
     linked2Insert->setVisible(second && linked2Free);
+    sd2Unlink->setVisible(second && known2 && !slot2.link.isEmpty());
+    sd2Unlink->setEnabled(enabled);
     for (auto* b : {card2Pick, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, linked2Insert}) b->setEnabled(enabled && second);
-    if (oldPlace(1)) for (auto* b : {card2Pick, sd2Exchange}) b->setEnabled(false);
+    if (oldPlace(1)) { for (auto* b : {card2Pick, sd2Exchange}) b->setEnabled(false); sd2Unlink->setVisible(false); }
     // frond-68k's stick takes its protection from Cards when it goes in.
     cardReadOnly->setVisible((memoryStick || sdWriteProtection) && supported && known && cardPresent && !m68k);
     cardReadOnly->setEnabled(enabled && protectionKnown && !cardInserted);
@@ -2263,6 +2291,7 @@ void MainWindow::refresh() {
     state.beamOff = irda->currentData() == "off";
     state.microphone = microphoneArmed ? "on" : microphoneState->text().isEmpty() ? "off" : "off " + microphoneState->text();
     state.network = network->currentData().toString();
+    state.pcLinkUse = zaurusUsbDriveAttached ? tr("USB flash drive inserted") : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     state.barShown = runningBar->barShown();
     state.embedded = embedded;
     state.fullScreen = fullScreenOn;
@@ -2710,7 +2739,6 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::Microphone: microphoneToggle->click(); break;
         case Id::Display: panels->open(2); break;
         case Id::Connections: panels->open(3); break;
-        case Id::Controls: showControls(); break;
         case Id::Screenshot: screenshot(); break;
         case Id::HideBar: setBarShown(!runningBar->barShown()); break;
         case Id::Save: saveButton->click(); break;
@@ -2721,6 +2749,7 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::SaveStop: stopButton->click(); break;
         case Id::FullScreen: toggleFullScreen(); break;
         case Id::SyncManager: showSyncManager(); break;
+        case Id::PcLink: zaurusPcLink->browse(); break;
         case Id::Network: break;
     }
 }
@@ -2763,6 +2792,7 @@ void MainWindow::barPressed(RunningBar::Button button) {
         case RunningBar::Button::Card: togglePanel(1); break;
         case RunningBar::Button::Sync: startSync(); break;
         case RunningBar::Button::Sound: soundToggle->click(); break;
+        case RunningBar::Button::Rotate: send("rotate"); break;
         case RunningBar::Button::Power: replay(runningRules::powerReplay(runningDevice), "power"); break;
         case RunningBar::Button::ForceStop: forceButton->click(); break;
     }
@@ -3487,6 +3517,33 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << "--card-swap";
     // If Frond goes without stopping the Palm, the core saves the working session itself.
     arguments << "--save-on-disconnect" << QFileInfo(target).absoluteFilePath();
+    // With the gdb server on, the core listens on this computer's loopback and the Palm waits for gdb. Over the
+    // network, the core takes a free loopback port and gdbRelay takes gdb on the chosen port of every address; when
+    // the relay can't listen, gdb stays on that loopback port and the notice says why.
+    const bool gdbWanted = settings.value("gdbServer", false).toBool() && frondFirmware::gdbServer(startDevice);
+    const quint16 gdbPort = quint16(settings.value("gdbPort", 2159).toInt());
+    QString gdbWhere = QStringLiteral("127.0.0.1:%1").arg(gdbPort), gdbError;
+    gdbRelay.stop();
+    if (gdbWanted && settings.value("gdbNetwork", false).toBool()) {
+        const quint16 corePort = GdbRelay::freeLoopbackPort();
+        if (!corePort) {
+            gdbError = tr("no free port");
+            arguments << "--gdb" << QString::number(gdbPort);
+        } else if (gdbRelay.start(gdbPort, corePort, &gdbError)) {
+            arguments << "--gdb" << QString::number(corePort);
+            QStringList where;
+            for (const auto& address : GdbRelay::addresses())
+                where << (address.contains(':') ? QStringLiteral("[%1]:%2") : QStringLiteral("%1:%2")).arg(address).arg(gdbPort);
+            if (!where.isEmpty()) gdbWhere = where.join(QStringLiteral(", "));
+        } else {
+            arguments << "--gdb" << QString::number(corePort);
+            gdbWhere = QStringLiteral("127.0.0.1:%1").arg(corePort);
+        }
+    } else if (gdbWanted) {
+        arguments << "--gdb" << QString::number(gdbPort);
+    }
+    // The ARM core waits for gdb before it answers the control link; frond-68k runs the Palm and answers first.
+    client.setWaitsBeforeLink(gdbWanted && !frondFirmware::runs68k(startDevice));
     stopping = closeAfterStop = allowClose = false;
     log->clear(); busy = true;
     const QString host = frondInstallerRunner::conduitHostPath();
@@ -3496,9 +3553,12 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         environment.insert(QStringLiteral("FROND_PALM_CONDUIT_HOST"), host);
     }
     const bool launched = client.start(coreFor(startDevice), arguments, environment);
-    if (!launched) { busy = false; sessionLock.reset(); }
+    if (!launched) { busy = false; sessionLock.reset(); gdbRelay.stop(); }
     else { attachInfrared(); attachSerial(); attachBluetooth(); }
-    refresh(); notify(launched ? tr("Starting the device…") : tr("Could not start the device."));
+    refresh();
+    notify(!launched ? tr("Could not start the device.") : !gdbError.isEmpty() ? tr("gdb over the network: %1. Waiting for gdb at %2").arg(gdbError, gdbWhere)
+                     : gdbWanted ? tr("Waiting for gdb at %1").arg(gdbWhere)
+                                                                      : tr("Starting the device…"));
 }
 QString MainWindow::bluetoothChoice() const {
     const auto mode = bluetooth->currentData().toString();

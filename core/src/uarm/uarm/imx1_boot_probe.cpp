@@ -4456,6 +4456,18 @@ bool imx1MachineForwardRtc(Imx1Machine* machine, uint64_t seconds) {
     if (p->stopped || p->terminal || !p->options.bootstrapPeripherals) return false;
     return p->peripherals.forwardRtc(seconds);
 }
+bool imx1MachineRtcTimeOfDay(Imx1Machine* machine, uint32_t& seconds, bool& dayPending) {
+    if (!machine) return false;
+    auto* p = machine->probe;
+    if (p->bounds || p->stopped || p->terminal || !p->options.bootstrapPeripherals) return false;
+    return p->peripherals.rtcTimeOfDay(seconds, dayPending);
+}
+bool imx1MachineSetRtcTimeOfDay(Imx1Machine* machine, uint32_t seconds, bool dayEvent) {
+    if (!machine) return false;
+    auto* p = machine->probe;
+    if (p->bounds || p->stopped || p->terminal || !p->options.bootstrapPeripherals) return false;
+    return p->peripherals.setRtcTimeOfDay(seconds, dayEvent);
+}
 bool imx1MachineUsbOutReady(const Imx1Machine* machine, uint8_t endpoint) {
     return machine && machine->probe->cs5Configuration.usbState().endpointOutReady(endpoint);
 }

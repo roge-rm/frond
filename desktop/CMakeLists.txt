@@ -33,7 +33,7 @@ set_target_properties(frond-linkproto PROPERTIES C_STANDARD 99 POSITION_INDEPEND
 add_library(frond-hub STATIC LinkStore.cpp LinkLines.cpp LinkHub.cpp LinkClient.cpp ConnectionsWindow.cpp)
 target_link_libraries(frond-hub PUBLIC frond-linkproto Qt6::Network Qt6::Widgets)
 target_include_directories(frond-hub PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-add_library(frond-client STATIC DesktopClient.cpp DanaViewController.cpp)
+add_library(frond-client STATIC DesktopClient.cpp DanaViewController.cpp GdbRelay.cpp)
 target_link_libraries(frond-client PUBLIC Qt6::Network)
 target_include_directories(frond-client PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Card files edited in place (the storage library through CardStorage.h, the file manager's operations).

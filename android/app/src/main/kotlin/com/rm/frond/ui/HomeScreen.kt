@@ -106,31 +106,31 @@ fun HomeScreen(model: HomeModel) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Import session") }, onClick = {
+                            DropdownMenuItem(text = { Text("Import session…") }, onClick = {
                                 menu = false
                                 importSession.launch(arrayOf("*/*"))
                             })
-                            DropdownMenuItem(text = { Text("Cards") }, onClick = {
+                            DropdownMenuItem(text = { Text("Cards…") }, onClick = {
                                 menu = false
                                 model.openCards()
                             })
-                            DropdownMenuItem(text = { Text("Connections") }, onClick = {
+                            DropdownMenuItem(text = { Text("Connections…") }, onClick = {
                                 menu = false
                                 model.openConnections()
                             })
-                            DropdownMenuItem(text = { Text("Sync Manager") }, onClick = {
+                            DropdownMenuItem(text = { Text("Sync Manager…") }, onClick = {
                                 menu = false
                                 model.syncManagerOpen = true
                             })
-                            DropdownMenuItem(text = { Text("Firmware") }, onClick = {
+                            DropdownMenuItem(text = { Text("Firmware…") }, onClick = {
                                 menu = false
                                 model.openFirmware()
                             })
-                            DropdownMenuItem(text = { Text("Settings") }, onClick = {
+                            DropdownMenuItem(text = { Text("Settings…") }, onClick = {
                                 menu = false
                                 model.settingsOpen = true
                             })
-                            DropdownMenuItem(text = { Text("About") }, onClick = {
+                            DropdownMenuItem(text = { Text("About…") }, onClick = {
                                 menu = false
                                 model.aboutOpen = true
                             })

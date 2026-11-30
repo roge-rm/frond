@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QProgressDialog>
 #include "DesktopClient.h"
+#include "GdbRelay.h"
 #include "DanaViewController.h"
 #include "SdExchange.h"
 #include "FirmwareInput.h"
@@ -25,6 +26,7 @@ class CardsWindow;
 class SyncWindow;
 class CardFilesWindow;
 class ZaurusPcLinkDialog;
+class QGroupBox;
 class QFileSystemWatcher;
 class QDialog;
 class QMessageBox;
@@ -313,6 +315,7 @@ class MainWindow : public QMainWindow {
     QString bluetoothSent;  // the bluetooth-mode argument waiting for its reply
     bool irdaQueued = false;  // an infrared choice waiting for the core to finish a request
     QSettings settings;
+    GdbRelay gdbRelay;
     QString core, core68k, sessionPath, savingPath, pendingCopy, copyStaging;
     bool hardResetAfterSave{false};
     std::unique_ptr<QLockFile> sessionLock, copyLock;
@@ -360,15 +363,16 @@ class MainWindow : public QMainWindow {
     QAction* installBenchAction = nullptr;
     QAction* saveBenchAction = nullptr;
     std::unique_ptr<QTemporaryDir> benchDir;  // holds the PRC the core installs from
-    QPushButton *cardPick, *sdEject, *sdReinsert, *sdExport, *sdExchange, *sdRetry, *linkedInsert;
+    QPushButton *cardPick, *sdEject, *sdReinsert, *sdExport, *sdExchange, *sdRetry, *sdUnlink, *linkedInsert;
     QLabel* linkedState;
     // The second SD slot (the Zodiac's): the same row as the first.
-    QPushButton *card2Pick, *sd2Eject, *sd2Reinsert, *sd2Export, *sd2Exchange, *sd2Retry, *linked2Insert;
+    QPushButton *card2Pick, *sd2Eject, *sd2Reinsert, *sd2Export, *sd2Exchange, *sd2Retry, *sd2Unlink, *linked2Insert;
     QLabel *linked2State, *sd2Status, *storage2Heading;
     QCheckBox *microphoneToggle, *soundToggle, *headphonesToggle, *holdToggle, *cardReadOnly, *card2ReadOnly;
-    QLabel *serialLabel, *networkLabel, *keyboardLabel, *usbLabel, *bluetoothLabel, *microphoneLabel, *contrastLabel;
+    QLabel *serialLabel, *networkLabel, *keyboardLabel, *usbLabel, *bluetoothLabel, *contrastLabel;
     QSlider* contrast;
-    QPushButton *rotateButton, *hotSyncButton;
+    QPushButton *hotSyncButton;
+    QGroupBox* controllerGroup{};
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};
     QCheckBox* zaurusBatteryDoor{nullptr};
@@ -383,7 +387,6 @@ class MainWindow : public QMainWindow {
     QPushButton *zaurusEthernet{}, *zaurusWifi{}, *zaurusCfNetworkEject{}, *zaurusCfReconnect{};
     QString zaurusCfNetwork, zaurusCfNetworkStatus;
     QWidget* zaurusUsbDrivePanel{};
-    QPushButton* zaurusPcLinkButton{};
     ZaurusPcLinkDialog* zaurusPcLink{};
     QLabel* zaurusUsbDriveState{};
     QPushButton *zaurusUsbDriveInsert{}, *zaurusUsbDriveEject{}, *zaurusUsbDriveRetry{};

@@ -26,6 +26,7 @@
 #include "session/session_file5.h"
 #include "soc_IMX1.h"
 #include "soc_PalmZ22.h"
+#include "timeutil.h"
 #include "soc_PXA.h"
 #include "soc_Revo.h"
 #include "device.h"
@@ -306,7 +307,8 @@ void runZodiac(std::vector<uint8_t>& rom, DeviceType5 device, const char* replay
     if (mkdir(output.c_str(),0700)) throw std::runtime_error("output must be a new directory in an existing parent");
     cpuSetFastEngine(false);
     std::string why;
-    std::unique_ptr<SocIMX1> soc(SocIMX1::Create(rom.data(),rom.size(),why,device));
+    // Its clock starts at the replay's fixed time (palm-epoch-seconds), as the PXA boards' RTC reads it.
+    std::unique_ptr<SocIMX1> soc(SocIMX1::Create(rom.data(),rom.size(),why,device,palmEpochSeconds()));
     if (!soc) throw std::runtime_error(std::string(deviceProfile5(device)->displayName)+": "+why);
     const char* jit=std::getenv("FROND_JIT");
     const bool fast=jit && std::string(jit)=="1";

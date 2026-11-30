@@ -36,8 +36,12 @@ object EmulatorStart {
 class LatestStart(private val scope: CoroutineScope) {
     private var job: Job? = null
     private var id: String? = null
+    // Starts asked for so far, so a start decided later (Resume last session) can see one came first.
+    var asked = 0
+        private set
 
     fun start(sessionId: String, block: suspend CoroutineScope.() -> Unit) {
+        asked++
         if (job?.isActive == true && id == sessionId) return
         job?.cancel()
         id = sessionId

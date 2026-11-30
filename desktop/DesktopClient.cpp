@@ -13,6 +13,7 @@ DesktopClient::DesktopClient(QObject* parent) : QObject(parent) {
         if (socket) { connection->deleteLater(); return; }
         socket = connection;
         server.close();
+        if (waitsBeforeLink && !ready) deadline.start(30000);
         connect(socket, &QLocalSocket::readyRead, this, [this, connection] {
             // Replies are handled from the event loop, never inside the socket's own signal, so a
             // slot may run a nested loop that frees the socket.
@@ -66,7 +67,7 @@ bool DesktopClient::start(const QString& core, const QStringList& arguments, con
     process.setProcessEnvironment(environment);
     process.setProgram(core);
     process.setArguments(arguments + QStringList{"--desktop-socket", server.fullServerName()});
-    deadline.start(30000);
+    if (!waitsBeforeLink) deadline.start(30000);
     process.start();
     return true;
 }

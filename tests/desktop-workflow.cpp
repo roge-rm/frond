@@ -1987,7 +1987,8 @@ for line in s.makefile('rb'):
             };
             inPanel(0, {"installApp", "otherApp", "exportRam"}, {});
             inPanel(1, {}, {"storageHeading", "sdState", "cardPick", "sdRetry"});
-            inPanel(2, {"runningContrast", "sound"}, {"rotate", "microphone"});
+            inPanel(2, {"runningContrast", "sound", "setControls"}, {"microphone"});
+            QVERIFY(!window.findChild<QAction*>("barRotate")->isVisible());
             inPanel(3, {"hotsync", "serialMode", "irdaMode"}, {"usbMode", "usbPort", "bluetoothMode", "bluetoothSocket"});
             if (QTest::currentTestFailed()) return;
             for (const char* name : {"machineReset", "machineSave", "machineSaveCopy", "machineHardReset"})
@@ -3868,7 +3869,7 @@ for line in s.makefile('rb'):
         QVERIFY(!window.findChild<RunningBar*>("runningBar")->isVisible());
         QStringList items;
         for (auto* action : window.menuBar()->actions().first()->menu()->actions()) if (!action->isSeparator()) items << action->text();
-        QCOMPARE(items, QStringList({"&Import session…", "C&ards…", "Sync Manager…", "&Pairing…", "&Firmware…", "&Settings…", "&Quit"}));
+        QCOMPARE(items, QStringList({"&Import session…", "C&ards…", "&Connections…", "Sync Manager…", "&Firmware…", "&Settings…", "&Quit"}));
         auto* list = window.findChild<QListWidget*>("sessionList");
         emit list->itemActivated(list->item(0));
         auto* sd = window.findChild<QLabel*>("sdState");
@@ -3878,7 +3879,7 @@ for line in s.makefile('rb'):
         QStringList headings;
         auto* panelHost = window.findChild<PanelHost*>("panelHost");
         for (int page = 0; page < 4; ++page) { panelHost->open(page); headings << window.findChild<QLabel*>("panelTitle")->text(); }
-        QCOMPARE(headings, QStringList({"Applications", "Storage", "Display", "Connections"}));
+        QCOMPARE(headings, QStringList({"Applications", "Storage", "Settings", "Connections"}));
         panelHost->open(1);
         const auto shown = [&](const char* name) { return window.findChild<QPushButton*>(name)->isVisibleTo(&window); };
         QVERIFY(shown("internalFiles"));
@@ -3887,7 +3888,7 @@ for line in s.makefile('rb'):
         QVERIFY(!sd->isVisibleTo(&window));
         // Contrast is for 68k devices; the E2 keeps Rotate and has the HotSync button.
         panelHost->open(2);
-        QVERIFY(shown("rotate") && !window.findChild<QSlider*>("runningContrast")->isVisibleTo(&window));
+        QVERIFY(window.findChild<QAction*>("barRotate")->isVisible() && !window.findChild<QSlider*>("runningContrast")->isVisibleTo(&window));
         panelHost->open(3);
         QVERIFY(shown("hotsync"));
         QTRY_VERIFY(window.findChild<QPushButton*>("installApp")->isEnabled());
@@ -6054,7 +6055,78 @@ for line in s.makefile('rb'):
         QVERIFY(!dialog->findChild<QCheckBox*>("audio"));
         dialog->resume->setChecked(true);
         QVERIFY(QSettings().value("resume").toBool());
+        QVERIFY(dialog->gdbServer && !dialog->gdbServer->isChecked() && !dialog->gdbPort->isEnabled());
+        dialog->gdbServer->setChecked(true);
+        dialog->gdbPort->setValue(2200);
+        QVERIFY(dialog->gdbPort->isEnabled());
+        QVERIFY(QSettings().value("gdbServer").toBool());
+        QCOMPARE(QSettings().value("gdbPort").toInt(), 2200);
+        QVERIFY(dialog->gdbNetwork && dialog->gdbNetwork->isEnabled() && !dialog->gdbNetwork->isChecked());
+        dialog->gdbNetwork->setChecked(true);
+        QVERIFY(QSettings().value("gdbNetwork").toBool());
+        dialog->gdbServer->setChecked(false);
+        QVERIFY(!dialog->gdbNetwork->isEnabled());
         QSettings().clear();
+    }
+    // The relay joins a gdb to the core's loopback port both ways, ends gdb when the core closes and takes the next.
+    void gdbRelay() {
+        QTcpServer core;
+        QVERIFY(core.listen(QHostAddress::LocalHost, 0));
+        const quint16 port = GdbRelay::freeLoopbackPort();
+        QVERIFY(port);
+        GdbRelay relay;
+        QVERIFY(relay.start(port, core.serverPort()));
+        for (int round = 0; round < 2; ++round) {
+            QTcpSocket gdb;
+            gdb.connectToHost(QHostAddress::LocalHost, port);
+            QVERIFY(gdb.waitForConnected(3000));
+            gdb.write("$qSupported#37");
+            QTRY_VERIFY(core.hasPendingConnections());
+            QTcpSocket* inner = core.nextPendingConnection();
+            QTRY_COMPARE(inner->bytesAvailable(), qint64(14));
+            QCOMPARE(inner->readAll(), QByteArray("$qSupported#37"));
+            inner->write("+$PacketSize=4000#00");
+            QTRY_COMPARE(gdb.bytesAvailable(), qint64(20));
+            QCOMPARE(gdb.readAll(), QByteArray("+$PacketSize=4000#00"));
+            inner->write("$W00#b7");
+            inner->disconnectFromHost();
+            QTRY_COMPARE(gdb.state(), QAbstractSocket::UnconnectedState);
+            QCOMPARE(gdb.readAll(), QByteArray("$W00#b7"));
+            QTRY_VERIFY(!relay.connected());
+            delete inner;
+        }
+        // A relay that goes while gdb is joined to the core ends both cleanly.
+        relay.stop();
+        QTcpSocket* joined = nullptr;
+        {
+            GdbRelay going;
+            QVERIFY(going.start(port, core.serverPort()));
+            QTcpSocket gdb;
+            gdb.connectToHost(QHostAddress::LocalHost, port);
+            QVERIFY(gdb.waitForConnected(3000));
+            QTRY_VERIFY(core.hasPendingConnections());
+            QTRY_VERIFY(going.connected());
+            joined = core.nextPendingConnection();
+        }
+        QTRY_COMPARE(joined->state(), QAbstractSocket::UnconnectedState);
+        delete joined;
+        // A gdb that comes before the core listens waits for it.
+        const quint16 later = GdbRelay::freeLoopbackPort();
+        QVERIFY(later && relay.start(port, later));
+        QTcpSocket gdb;
+        gdb.connectToHost(QHostAddress::LocalHost, port);
+        QVERIFY(gdb.waitForConnected(3000));
+        gdb.write("$g#67");
+        QTest::qWait(600);
+        QCOMPARE(gdb.state(), QAbstractSocket::ConnectedState);
+        QTcpServer slow;
+        QVERIFY(slow.listen(QHostAddress::LocalHost, later));
+        QTRY_VERIFY(slow.hasPendingConnections());
+        QTcpSocket* inner = slow.nextPendingConnection();
+        QTRY_COMPARE(inner->bytesAvailable(), qint64(5));
+        QCOMPARE(inner->readAll(), QByteArray("$g#67"));
+        relay.stop();
+        QVERIFY(!relay.listening());
     }
     // Optional actual frontend run; private firmware/session and captures stay outside the repo.
     void linkPairing() {

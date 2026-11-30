@@ -1745,7 +1745,7 @@ open class FrondActivity : SDLActivity() {
     // With the debugger on in Settings: a loopback port for the core's --gdb, gdb's port on the network through
     // DebugLink, and a note over the emulator while the core waits for gdb before it runs the Palm.
     private fun startDebugger() {
-        if (!settings.debugger || launchDevice().nandBoot) return
+        if (!settings.debugger || !launchDevice().gdbServer) return
         val reserved = DebugLink.reservePort()
         if (reserved == null) {
             Log.e(TAG, "debugger: no free loopback port")

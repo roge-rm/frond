@@ -299,6 +299,12 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     }
     model.psion?.let { PsionStorage(model, it); return }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
+    if (model.device.linkedCards && !model.device.memoryStick) {
+        val savePortable = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            if (uri != null) model.exportPortable(uri)
+        }
+        SheetAction("Export portable folder…", enabled = model.busy == null) { savePortable.launch("${model.device.label}.zip") }
+    }
     if (model.device.zaurus) {
         val pickUsb = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) model.insertZaurusUsbDrive(uri)
