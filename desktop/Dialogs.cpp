@@ -486,6 +486,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     fastAudio = new QCheckBox(tr("Low-latency audio"), sound);
     fastAudio->setObjectName("fastAudio");
     soundLayout->addWidget(audio);
+    headphonesIn = new QCheckBox(tr("Headphones in"), sound);
+    headphonesIn->setObjectName("headphonesIn");
+    soundLayout->addWidget(headphonesIn);
     soundLayout->addWidget(fastAudio);
     rumble = new QCheckBox(tr("Rumble"), sound);
     rumble->setObjectName("rumble");
@@ -678,6 +681,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     showMips->setChecked(prefs.showMips);
     audio->setChecked(prefs.audio);
     fastAudio->setChecked(prefs.fastAudio);
+    headphonesIn->setChecked(prefs.headphonesIn);
     rumble->setChecked(prefs.rumble);
     connect(windowScale, &QSlider::valueChanged, this, [this](int value) {
         this->automaticScale = false;
@@ -775,6 +779,7 @@ frondSessions::Preferences MachineSettings::values() const {
     prefs.batteryCharging = batteryCharging->isChecked();
     prefs.audio = audio->isChecked();
     prefs.fastAudio = fastAudio->isChecked();
+    prefs.headphonesIn = headphonesIn->isChecked();
     prefs.rumble = rumble->isChecked();
     prefs.controllerMapSet = controllerPrefs.controllerMapSet;
     prefs.controllerMap = controllerPrefs.controllerMap;
@@ -892,6 +897,7 @@ void MachineSettings::setDevice(Device device) {
         frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(frontend)));
     const bool m68k = frondFirmware::runs68k(device);
     fastAudio->setVisible(!m68k);
+    headphonesIn->setVisible(known && (frondFirmware::isZaurus(device) || deviceProfileHasPalmBoardInputs5(int(device))));
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     rumble->setVisible(known && frondFirmware::capabilities(device).vibrate);
     showMusic();

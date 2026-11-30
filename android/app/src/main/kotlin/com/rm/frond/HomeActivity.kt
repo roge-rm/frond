@@ -50,6 +50,8 @@ internal object HomeWork {
     var progress by mutableStateOf<Float?>(null)
     var job: Job? = null
     var model: HomeModel? = null
+    // Resume last session runs once each time the app is opened from the launcher.
+    var resumeHandled = false
     val starts = LatestStart(scope)
 }
 
@@ -492,6 +494,12 @@ class HomeActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             val app = applicationContext
             Thread({ Cards.startUp(Sessions.folder(app)) }, "FrondCards").start()
+        }
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN && !HomeWork.resumeHandled) {
+            HomeWork.resumeHandled = true
+            if (Settings.load(this).resume && !model.emulatorRunning()) {
+                Sessions.list(this).filter { !it.old && it.device != null && it.used > 0 }.maxByOrNull { it.used }?.let { model.start(it) }
+            }
         }
         enableEdgeToEdge()
         setContent {
