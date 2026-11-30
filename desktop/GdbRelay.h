@@ -12,6 +12,8 @@ class GdbRelay : public QObject {
     Q_OBJECT
  public:
     explicit GdbRelay(QObject* parent = nullptr);
+    // Ends any gdb first, while the members its sockets' signals reach are still there.
+    ~GdbRelay() override;
     // Listens for gdb on port and relays to 127.0.0.1:corePort. False with the reason in error when the port is taken.
     bool start(quint16 port, quint16 corePort, QString* error = nullptr);
     void stop();

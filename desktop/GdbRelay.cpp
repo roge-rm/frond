@@ -8,6 +8,8 @@ GdbRelay::GdbRelay(QObject* parent) : QObject(parent) {
     connect(&server, &QTcpServer::newConnection, this, &GdbRelay::take);
 }
 
+GdbRelay::~GdbRelay() { stop(); }
+
 bool GdbRelay::start(quint16 port, quint16 to, QString* error) {
     stop();
     corePort = to;
