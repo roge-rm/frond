@@ -129,7 +129,7 @@ static_assert(zodiacControlFor(keyIdHome) == int(Imx1ZodiacControl::home) && zod
               zodiacControlFor(keyIdFunction) == int(Imx1ZodiacControl::function) && zodiacControlFor(keyIdBluetooth) == int(Imx1ZodiacControl::bluetooth) &&
               zodiacControlFor(keyIdHard1) == int(Imx1ZodiacControl::actionDown));
 
-Imx1ProbeOptions zodiacMachineOptions(Imx1I2cBus* eeprom, DeviceType5 device) {
+Imx1ProbeOptions zodiacMachineOptions(Imx1I2cBus* eeprom, DeviceType5 device, uint64_t clock) {
     Imx1ProbeOptions o;
     o.bootstrapPeripherals = true; o.assumeMpllSettled = true; o.assumeSpllSettled = true;
     o.assumeI2cSingleMaster = true; o.i2cBus = eeprom; o.aspPx1HighFromReset = true;
@@ -139,6 +139,10 @@ Imx1ProbeOptions zodiacMachineOptions(Imx1I2cBus* eeprom, DeviceType5 device) {
     o.ramMiB = deviceProfile5(device)->minRam >> 20;
     o.cs4Port0InputKnown = true; o.cs4Port0Input = 0;
     o.rtcInitialTimeKnown = true; o.rtcInitialTime = {1, 12, 34, 56};
+    if (clock) {
+        const uint32_t day = uint32_t(clock % 86400);
+        o.rtcInitialTime = {1, day / 3600, day / 60 % 60, day % 60};
+    }
     o.aspUSampleKnown = true; o.aspUSample = 0x9b00;
     o.graphicsProfile = Imx1GraphicsProfile::virtual5744Compatible8MiB;
     o.gpioAInputMaskedKnown = true; o.gpioAInput = buttonPinsA; o.gpioAInputMask = 0xffffdfff;
@@ -317,7 +321,7 @@ void SocIMX1::ApplyUartLines() {
     if (infraredPort) infraredPort->Replaced();
 }
 
-SocIMX1* SocIMX1::Create(const uint8_t* romData, size_t size, std::string& error, DeviceType5 device) {
+SocIMX1* SocIMX1::Create(const uint8_t* romData, size_t size, std::string& error, DeviceType5 device, uint64_t clock) {
     if (!deviceTypeIsZodiac5(device)) {
         error = "this device is not a Tapwave Zodiac";
         return nullptr;
@@ -332,12 +336,18 @@ SocIMX1* SocIMX1::Create(const uint8_t* romData, size_t size, std::string& error
     soc->eeprom = std::make_unique<Imx1I2cReadWindow>(image);
     Imx1ProbeResult failure{};
     soc->machine = imx1MachineCreate(soc->rom.data(), uint32_t(size), Imx1ProbeEntry::physicalFlash, false,
-                                     zodiacMachineOptions(soc->eeprom.get(), device), nullptr, nullptr, &failure);
+                                     zodiacMachineOptions(soc->eeprom.get(), device, clock), nullptr, nullptr, &failure);
     if (!soc->machine) {
         error = std::string("the i.MX1 machine could not be made: ") + imx1ProbeStopName(failure.stop);
         return nullptr;
     }
     imx1MachineEnableYmf768(soc->machine);
+    // The DAL takes the RTC's time of day and this count at its first start, as from a Zodiac that kept its time.
+    if (clock && clock / 3600 <= 0xffff0000u &&
+        soc->RomHas(zodiacSavedClockRead, zodiacSavedClockReadCode, sizeof zodiacSavedClockReadCode)) {
+        soc->clockSeedHours = uint32_t(clock / 3600 - clock / 3600 % 24);
+        soc->ApplyCodeHooks();
+    }
     inputTrace::setGuestClock([](void* m) { return imx1MachineGetStatus(static_cast<Imx1Machine*>(m)).time.ticks; },
                               soc->machine);
     // Aborts and undefined instructions go to the guest's own handlers, as on a real Zodiac.
@@ -642,6 +652,11 @@ bool SocIMX1::LoadState(const uint8_t* data, size_t size, uint32_t flags) {
         return false;
     }
     SoC::Reset();
+    // A saved machine is past the DAL's start, unless a checkpoint from before it, which the hook still serves.
+    if (clockSeedHours && !RestoringCheckpoint()) {
+        clockSeedHours = 0;
+        ApplyCodeHooks();
+    }
     // A saved machine is taken as past its boot.
     orientationTracker.Loaded(imx1MachineStartups(machine));
     if (!RestoringCheckpoint() && info.bluetoothAddress != std::array<uint8_t, 6>{})
@@ -711,6 +726,43 @@ bool SocIMX1::LoadBringUpState(const uint8_t* data, size_t size) {
 void SocIMX1::ForwardClock(uint64_t seconds) {
     if (!seconds || halted) return;
     if (!imx1MachineForwardRtc(machine, seconds)) std::cerr << "zodiac: the clock was left as saved" << std::endl;
+}
+
+uint32_t SocIMX1::DalClockBlock() {
+    if (halted || !RomHas(zodiacSavedClockRead, zodiacSavedClockReadCode, sizeof zodiacSavedClockReadCode)) return 0;
+    uint32_t saved[2], globals = 0, block = 0, hours = 0;
+    if (!ReadGuest(zodiacSavedClock, saved, sizeof saved) || saved[0] != ~saved[1] ||
+        !ReadGuest(zodiacDalGlobals + 16, &globals, 4) || !ReadGuest(globals + 12, &block, 4) ||
+        !ReadGuest(block + 4, &hours, 4) || hours != saved[1])
+        return 0;
+    return block;
+}
+
+uint64_t SocIMX1::GuestClock() {
+    const uint32_t block = DalClockBlock();
+    uint32_t hours = 0, seconds = 0;
+    bool dayPending = false;
+    if (!block || !ReadGuest(block + 4, &hours, 4) || !imx1MachineRtcTimeOfDay(machine, seconds, dayPending)) return 0;
+    return (uint64_t(hours) + (dayPending ? 24 : 0)) * 3600 + seconds;
+}
+
+bool SocIMX1::SetClock(uint64_t clock) {
+    const uint32_t block = DalClockBlock();
+    const uint64_t now = GuestClock();
+    if (!block || !now || clock / 3600 > 0xffff0000u || clock / 3600 < 24) return false;
+    // Forward through the RTC, so an alarm or tick passed on the way is due as after a sleep that long.
+    if (clock > now && !imx1MachineForwardRtc(machine, clock - now)) return false;
+    // The count goes a day short with a day event waiting, so the guest reads the new time at once and its day
+    // interrupt adds the day and saves the count to low memory, which the host can't write. With the RTC's day
+    // interrupt off, the count is set whole and low memory keeps the old one until the next day.
+    const uint32_t hours = uint32_t(clock / 3600 - clock / 3600 % 24);
+    uint32_t seconds = 0;
+    bool dayPending = false;
+    if (!imx1MachineSetRtcTimeOfDay(machine, uint32_t(clock % 86400), true) ||
+        !imx1MachineRtcTimeOfDay(machine, seconds, dayPending))
+        return false;
+    const uint32_t count = dayPending ? hours - 24 : hours;
+    return WriteGuest(block + 4, &count, 4);
 }
 
 bool SocIMX1::SetBattery(const BatteryPower& value) {
@@ -1145,6 +1197,7 @@ void SocIMX1::ApplyCodeHooks() {
     if (BluetoothHooksOn())
         pcs.insert(pcs.end(), std::begin(zodiacBluetoothHooks), std::end(zodiacBluetoothHooks));
     if (DirectStickOn()) pcs.push_back(zodiacStickFilterHook);
+    if (clockSeedHours) pcs.push_back(zodiacSavedClockRead);
     if (music.on) {
         if (pcs.size() + zodiac_music::callCount > imx1MachineMaximumCodeHooks) {
             // The music hooks all go in or none do.
@@ -1186,6 +1239,18 @@ void SocIMX1::CodeHookHit() {
         std::cout << std::endl;
     }
     if (pc == zodiacStickFilterHook && DirectStickOn()) DirectStickHook(r);
+    if (pc == zodiacSavedClockRead && clockSeedHours) {
+        // The reader returns the seed when the guest has no count of its own (the DAL takes 0 as none too), as from a
+        // Zodiac that kept its time; the DAL saves it to low memory itself. The hook goes once the DAL's start has it.
+        uint32_t saved[2];
+        const bool served = ReadGuest(zodiacSavedClock, saved, sizeof saved) && (saved[0] != ~saved[1] || !saved[1]) &&
+                            SetGuestRegister(0, clockSeedHours) && JumpGuest(r[14]);
+        if (r[14] == (zodiacSavedClockStart | 1)) {
+            clockSeedHours = 0;
+            ApplyCodeHooks();
+        }
+        if (served) return;
+    }
     // The music hooks only read, so the call runs on, and Bluetooth's may still take it.
     if (music.on) MusicHook(pc, r);
     if (BluetoothHooksOn() && BluetoothHook(pc, r)) return;

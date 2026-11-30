@@ -78,6 +78,18 @@ bool Imx1Rtc::forwardSeconds(uint64_t seconds) {
     advanceTicks(seconds * divisor());
     return true;
 }
+bool Imx1Rtc::timeOfDay(uint32_t& seconds, bool& dayPending) const {
+    if (!known) return false;
+    seconds = tod % 86400;
+    dayPending = status & 8;
+    return true;
+}
+bool Imx1Rtc::setTimeOfDay(uint32_t seconds, bool dayEvent) {
+    if (!known || !(control & 0x80) || seconds >= 86400) return false;
+    tod = tod / 86400 * 86400 + seconds;
+    status = (status & ~uint32_t(8)) | (dayEvent ? enable & 8 : 0);
+    return true;
+}
 void Imx1Rtc::advanceTicks(uint64_t ticks) {
     if (!ticks) return;
     for (unsigned bit = 8; bit < 16; ++bit) {
