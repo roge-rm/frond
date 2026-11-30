@@ -144,7 +144,7 @@ fun RunningBarView(state: RunningBarState, actions: RunningBarActions) {
             if (!pcLinkOpen) {
                 if (state.shown) Bar(state, actions) else Handle(actions, Modifier.align(Alignment.TopCenter))
                 state.sheet?.let { SheetLayer(it, state, actions) }
-                val printers = state.model?.let { listOfNotNull(it.printer?.jobs, it.irPrinter) }.orEmpty()
+                val printers = state.model?.printSources.orEmpty()
                 if (printers.isNotEmpty()) PrinterPrompt(printers, if (state.shown) RunningBar.heightDp(state.portrait).dp else 24.dp) {
                     actions.openSheet(RunningSheets.Sheet.CONNECTIONS)
                 }
@@ -184,7 +184,7 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
                 RunningSheets.Sheet.APPLICATIONS -> BarButton({ actions.openSheet(sheet) }, button) { Icon(painterResource(R.drawable.ic_apps), contentDescription = "Applications") }
                 RunningSheets.Sheet.CARD -> BarButton({ actions.openSheet(sheet) }, button) {
                     val model = state.model
-                    val icon = if (!device.cardSupported) RunningSheets.CardIcon.IN
+                    val icon = if (!device.cardSupported && !device.compactFlash) RunningSheets.CardIcon.IN
                     // Slot 1, or slot 2 when slot 1 is empty and slot 2 has a card.
                     else if (model != null && model.twoSlots && model.state == SdCard.State.NONE &&
                         (model.secondState == SdCard.State.INSERTED || model.secondState == SdCard.State.EJECTED))

@@ -111,6 +111,7 @@ struct FakePsion final : Remote {
     std::map<std::string, std::string> names;  // the same keys, the names as made
     std::vector<std::string> execs;
     std::set<std::string> inUse;
+    std::set<std::string> goneOnRead;
     struct Program {
         std::string id, file, arguments;
         std::vector<std::string> files;  // keys held in use
@@ -155,6 +156,7 @@ struct FakePsion final : Remote {
     void Read(const std::string& path, std::function<void(int32_t, Bytes)> done) override {
         if (dropReads) return;
         if (readError) return done(readError, {});
+        if (goneOnRead.count(Key(path))) return done(errNotFound, {});
         auto it = nodes.find(Key(path));
         if (it == nodes.end() || it->second.folder) return done(errNotFound, {});
         if (inUse.count(Key(path))) return done(errInUse, {});
@@ -301,6 +303,8 @@ void TestBackupRestore(const fs::path& work) {
     psion.MakeDir("C:\\System\\Data\\", [](int32_t) {});
     psion.Write("C:\\System\\Data\\open.db", Of("busy"), [](int32_t) {});
     psion.inUse.insert(FakePsion::Key("C:\\System\\Data\\open.db"));
+    psion.Write("C:\\System\\Data\\Mru.bak", Of("old"), [](int32_t) {});
+    psion.goneOnRead.insert(FakePsion::Key("C:\\System\\Data\\Mru.bak"));
     // Agenda holds its file until it's closed; Stubborn won't close and holds open.db.
     psion.Write("C:\\Documents\\Agenda", Of("diary"), [](int32_t) {});
     psion.inUse.insert(FakePsion::Key("C:\\Documents\\Agenda"));
@@ -316,6 +320,8 @@ void TestBackupRestore(const fs::path& work) {
     BackupDrive(psion, 'C', folder.string(), [&](JobResult r) { result = r; });
     assert(result.ok() && result.message.find("Backed up 3 files, 9 bytes.") == 0 &&
            result.message.find("System\\Data\\open.db") != std::string::npos);
+    assert(result.message.find("Skipped, disappeared during backup:\nSystem\\Data\\Mru.bak") != std::string::npos);
+    assert(!fs::exists(folder / "C" / "System" / "Data" / "Mru.bak"));
     // Agenda was closed for it and started again with its file; Stubborn wasn't started twice.
     assert(psion.stops.size() == 2 && psion.execs.size() == 1 &&
            psion.execs[0] == "Z:\\System\\Apps\\Agenda\\Agenda.app C:\\Documents\\Agenda");

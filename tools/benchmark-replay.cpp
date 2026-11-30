@@ -36,6 +36,8 @@
 #include "rom_info5.h"
 #include "MachineSession.h"
 #include "MsProCards.h"
+#include "SdCards.h"
+#include "psion_5mx_board.h"
 #include "sdcard.h"
 #include "NandFile.h"
 #include "host-profile.h"
@@ -136,6 +138,7 @@ struct Machine {
     std::vector<uint8_t> nor, nand, memory, savestate;
     std::vector<frondMachine::Media> media;
     std::filesystem::path folder;  // the work copy a folder session's cards and NAND run from
+    bool cfSwapped{};
     bool legacy{};                 // a v6 TX session, restored as this tool always did
 };
 
@@ -179,14 +182,17 @@ Machine loadSession(const char* path, const std::vector<uint8_t>& data, const st
     if (!frondSession::loadPath(std::filesystem::absolute(path),contents,folder,frondSession::msPhysicalBytes,work))
         throw std::runtime_error("session did not load");
     const auto* profile=deviceProfileNamed5(contents.deviceName.c_str());
-    const bool revo=profile && deviceTypeIsPsionRevo5(profile->deviceType);
-    if (!profile || (!revo && (!deviceProfileRunnerEligible5(profile->deviceType) || !pxaBoard(profile->board))))
+    const bool psion=profile && deviceTypeIsWindermere5(profile->deviceType);
+    if (!profile || (!psion && (!deviceProfileRunnerEligible5(profile->deviceType) || !pxaBoard(profile->board))))
         throw std::runtime_error("this session's device runs in frond-68k or has no board: "+contents.deviceName);
     m.device=DeviceType5(profile->deviceType);
-    // A Revo's DRAM is in its saved state.
-    if (revo) {
+    // The Psion's DRAM is in its saved state.
+    if (psion) {
         m.nor=std::move(contents.nor); m.savestate=std::move(contents.savestate);
-        if (m.nor.empty() || m.savestate.empty()) throw std::runtime_error("Psion Revo session has no ROM or saved state");
+        if (m.nor.empty() || m.savestate.empty()) throw std::runtime_error("Psion session has no firmware or saved state");
+        if (!frondNative::attachFolderMedia(contents,folder,frondMachine::kindCf))
+            throw std::runtime_error("the session's CompactFlash card did not open");
+        m.media=std::move(contents.media); m.cfSwapped=contents.cfSwapped;
         return m;
     }
     m.ramSize=contents.ramSize?contents.ramSize:ramSizeFromMemorySize(contents.memory.size());
@@ -610,22 +616,29 @@ void runZ22(std::vector<uint8_t>& nand, const char* replayArg, uint64_t duration
     SoC::SetEventClock(nullptr);
     clockSoc=nullptr;
 }
-// A Psion Revo, Revo Plus or 618c: a cold boot from its ROM (m.savestate empty) or a session. Counts and hashes
+// A Windermere Psion: a cold boot from firmware or a saved session. Counts and hashes
 // as for the PXA boards. The machine is on guest time only (no host time limit) and its RTC starts at
 // 2000-01-01 00:00 on a cold boot, so runs repeat. cycles are the CPU's clocks, halted time included; Fast
 // counts its instructions (blocks, lean path and interpreter, jit_instructions the blocks'), Exact doesn't
 // count them, so its instructions are its busy clocks (clocks less halted ones).
 // BENCH_REVO_SAVE=MS:FOLDER saves the machine as a session (a machine folder) at the first 1 ms slice
 // boundary at or after MS and stops there.
-void runRevo(Machine& m, bool coldBoot, const char* replayArg, uint64_t duration, const char* mipsArg, bool sound,
-             const std::filesystem::path& output) {
+std::vector<Event> psionReplay(DeviceType5 device, const char* path, uint64_t duration) {
+    if (deviceTypeIsPsion5mxFamily5(device))
+        return replay(path,duration,psion5mxBoard::penRight+1,psion5mxBoard::penBottom+1,
+                      false,psion5mxBoard::penLeft,psion5mxBoard::penTop);
+    return replay(path,duration,SocRevo::penRight+1,SocRevo::penBottom+1,false,SocRevo::penLeft,SocRevo::penTop);
+}
+
+void runPsion(Machine& m, bool coldBoot, const char* replayArg, uint64_t duration, const char* mipsArg, bool sound,
+              const std::filesystem::path& output, const std::string& cfPath = {}) {
     const DeviceType5 device=m.device;
     const bool original=std::string(mipsArg)=="original";
     const uint64_t mips=original?0:number(mipsArg,3000);
     if (!original && !mips) throw std::runtime_error("MHz must be positive");
-    const auto events=replay(replayArg,duration,SocRevo::penRight+1,SocRevo::penBottom+1,false,SocRevo::penLeft,SocRevo::penTop);
+    const auto events=psionReplay(device,replayArg,duration);
     for (const auto& e : events)
-        if (e.kind.rfind("keyboard-",0)==0) throw std::runtime_error("the Revo's keys are key-down and key-up with their key ids");
+        if (e.kind.rfind("keyboard-",0)==0) throw std::runtime_error("Psion keys use key-down and key-up with their key ids");
     uint64_t saveAt=UINT64_MAX;
     std::filesystem::path savePath;
     if (const char* save=std::getenv("BENCH_REVO_SAVE")) {
@@ -639,9 +652,23 @@ void runRevo(Machine& m, bool coldBoot, const char* replayArg, uint64_t duration
     std::string why;
     std::unique_ptr<SocRevo> soc(SocRevo::Create(m.nor.data(),m.nor.size(),device,0,fast,why));
     if (!soc) throw std::runtime_error(std::string(deviceProfile5(device)->displayName)+": "+why);
-    if (fast && !soc->FastEngine()) throw std::runtime_error("the Revo's Fast engine isn't built in");
+    if (fast && !soc->FastEngine()) throw std::runtime_error("the Psion Fast engine isn't built in");
     soc->SetHostTimeLimit(false);
     soc->SetFollowCoreClock(original);
+    if (!cfPath.empty()) {
+        const auto cardFolder=output/"machine";
+        if (mkdir(cardFolder.c_str(),0700)) throw std::runtime_error("cannot make the card work folder");
+        const auto imported=frondNative::loadSdImage(cardFolder,device,cfPath,{},1,true);
+        if (!imported.ok || !soc->InsertCompactFlash(false))
+            throw std::runtime_error("cannot insert the CompactFlash image: "+imported.message);
+    }
+    soc->SetCompactFlashSwapOnLoad(m.cfSwapped);
+    for (const auto& media : m.media) {
+        if (media.kind!=frondMachine::kindCf) continue;
+        frondNative::slotCards().cfProtected=media.writeProtected;
+        if (media.inserted && !soc->InsertCompactFlash(media.writeProtected))
+            throw std::runtime_error("cannot insert the saved CompactFlash card");
+    }
     if (!coldBoot && !soc->Load(m.savestate.size(),m.savestate.data())) throw std::runtime_error("restore failed");
     m.savestate={};
     WindermereMachine& machine=soc->Machine();
@@ -650,7 +677,8 @@ void runRevo(Machine& m, bool coldBoot, const char* replayArg, uint64_t duration
     clockStart=soc->GetTime(); clockSoc=soc.get();
     auto queue=audioQueueCreate(8192);
     soc->SetAudioQueue(queue); soc->SetPcmOutputEnabled(sound); soc->SetPcmSuspended(false);
-    const int width=480, height=160;
+    const auto display=deviceConfigurationDisplayConfigForDevice(device,deviceConfigurationDefaultDisplayMode(device));
+    const int width=display.width, height=display.height;
     std::vector<uint32_t> frame(size_t(width)*height);
     uint64_t lastHash=hashInit, frameSequence=hashInit, pcmHash=hashInit, frameCount=0, changed=0, pcmFrames=0;
     unsigned snapshots=0;
@@ -749,8 +777,8 @@ int main(int argc, char** argv) {
             if (argc==5 && (!profile || profile->deviceType==deviceTypeInvalid)) throw std::runtime_error(std::string("unknown device ")+argv[4]);
             if (!profile) { replay(argv[2],number(argv[3],600000)); return 0; }
             const auto device=DeviceType5(profile->deviceType);
-            if (deviceTypeIsPsionRevo5(device)) {
-                replay(argv[2],number(argv[3],600000),SocRevo::penRight+1,SocRevo::penBottom+1,false,SocRevo::penLeft,SocRevo::penTop);
+            if (deviceTypeIsWindermere5(device)) {
+                psionReplay(device,argv[2],number(argv[3],600000));
                 return 0;
             }
             const auto display=deviceConfigurationDisplayConfigForDevice(device,deviceConfigurationDefaultDisplayMode(device));
@@ -758,19 +786,20 @@ int main(int argc, char** argv) {
             replay(argv[2],number(argv[3],600000),display.width,display.height+(zodiac?0:display.graffitiHeight),zodiac);
             return 0;
         }
-        std::string deviceName, nandPath, sdPath, microdrivePath;
+        std::string deviceName, nandPath, sdPath, microdrivePath, cfPath;
         int skip=0;
         while (argc>skip+2 && (std::string(argv[skip+1])=="--device" || std::string(argv[skip+1])=="--nand" ||
-                               std::string(argv[skip+1])=="--sd" || std::string(argv[skip+1])=="--microdrive")) {
+                               std::string(argv[skip+1])=="--sd" || std::string(argv[skip+1])=="--microdrive" ||
+                               std::string(argv[skip+1])=="--cf")) {
             const std::string option=argv[skip+1];
-            (option=="--device"?deviceName:option=="--nand"?nandPath:option=="--sd"?sdPath:microdrivePath)=argv[skip+2];
+            (option=="--device"?deviceName:option=="--nand"?nandPath:option=="--sd"?sdPath:option=="--cf"?cfPath:microdrivePath)=argv[skip+2];
             skip+=2;
         }
         pxaRtcUnixNow=benchUnixNow;
         char** arg=argv+skip;  // arg[1] is SESSION
         const int count=argc-skip;
         if (count!=7 && count!=8)
-            throw std::runtime_error("usage: benchmark-replay [--device NAME] [--nand NAND] [--sd CARD (Zodiac)] [--microdrive IMAGE (Zaurus)] SESSION|NOR REPLAY|- MILLISECONDS MHZ|original on|off NEW-output-dir [palm-epoch-seconds]");
+            throw std::runtime_error("usage: benchmark-replay [--device NAME] [--nand NAND] [--sd CARD (Zodiac)] [--microdrive IMAGE (Zaurus)] [--cf IMAGE (Psion)] SESSION|NOR REPLAY|- MILLISECONDS MHZ|original on|off NEW-output-dir [palm-epoch-seconds]");
         const auto duration=number(arg[3],600000);
         if (!duration) throw std::runtime_error("duration must be positive");
         const std::string soundArg=arg[5];
@@ -784,6 +813,8 @@ int main(int argc, char** argv) {
         const bool coldBoot=!folderSession && !frondSession::peekHeader(data.data(),data.size(),version,headerDevice);
         if (!coldBoot && (!deviceName.empty() || !nandPath.empty()))
             throw std::runtime_error("--device and --nand are for a NOR image; a session names its device");
+        if (!cfPath.empty() && (!coldBoot || !deviceTypeIsPsion5mxFamily5(deviceTypeNamed5(deviceName.c_str()))))
+            throw std::runtime_error("--cf is for a Series 5mx family cold boot");
         Machine m;
         if (coldBoot && !deviceName.empty()) {
             const auto* profile=deviceProfileNamed5(deviceName.c_str());
@@ -799,11 +830,12 @@ int main(int argc, char** argv) {
         }
         if (coldBoot && !deviceName.empty()) {
             const auto* profile=deviceProfileNamed5(deviceName.c_str());
-            if (profile && deviceTypeIsPsionRevo5(profile->deviceType)) {
-                if (!nandPath.empty() || !sdPath.empty()) throw std::runtime_error("the Revo has no NAND or SD");
+            if (profile && deviceTypeIsWindermere5(profile->deviceType)) {
+                if (!nandPath.empty() || !sdPath.empty() || !microdrivePath.empty())
+                    throw std::runtime_error("the Psion has no NAND, SD or Microdrive");
                 if (mkdir(output.c_str(),0700)) throw std::runtime_error("output must be a new directory in an existing parent");
                 m.device=DeviceType5(profile->deviceType); m.nor=std::move(data);
-                runRevo(m,true,arg[2],duration,arg[4],sound,output);
+                runPsion(m,true,arg[2],duration,arg[4],sound,output,cfPath);
                 return 0;
             }
         }
@@ -846,7 +878,7 @@ int main(int argc, char** argv) {
         // Atomic exclusive mkdir, private from creation (unlike create_directory + chmod).
         if (mkdir(output.c_str(),0700)) throw std::runtime_error("output must be a new directory in an existing parent");
         if (!coldBoot) { m=loadSession(arg[1],data,output); data={}; }
-        if (deviceTypeIsPsionRevo5(m.device)) { runRevo(m,false,arg[2],duration,arg[4],sound,output); return 0; }
+        if (deviceTypeIsWindermere5(m.device)) { runPsion(m,false,arg[2],duration,arg[4],sound,output); return 0; }
         const auto device=m.device;
         const auto [mips,events]=checkInputs(device);
         const auto display=deviceConfigurationDisplayConfigForDevice(device,deviceConfigurationDefaultDisplayMode(device));

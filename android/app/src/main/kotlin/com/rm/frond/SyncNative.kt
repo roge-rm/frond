@@ -37,7 +37,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         fun forDevice(device: Device): SyncProtocol? = when {
             cradleHotSync(device) || usbHotSync(device) || device.palmOs && device.infrared && !device.isDana() -> HOT_SYNC
             device.rx1950 && device.usb -> ACTIVE_SYNC
-            device.epoc -> PSION
+            device.epoc && device.serialPort -> PSION
             else -> null
         }
 

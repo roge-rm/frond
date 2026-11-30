@@ -212,6 +212,7 @@ open class FrondActivity : SDLActivity() {
     private var inputListener: InputManager.InputDeviceListener? = null
     // The Palm infrared keyboard, as the core last said.
     @Volatile private var keyboardAttached = false
+    @Volatile private var psionProEnglish = false
     @Volatile private var stopped = false
     val inBackground get() = stopped
     // One save at a time: the background save and the save on back.
@@ -269,7 +270,11 @@ open class FrondActivity : SDLActivity() {
         runningDevice = device.unresolvedFirmware()
         settings = machineSettings.applyTo(Settings.from(this, intent))
         sound = launchDevice().sound && settings.sound
-        display = machineSettings.displayArgument(tg50Controls = launchDevice().keyboardChoice, jogControls = launchDevice().jogControls, gamepadSupported = launchDevice().clieGamepad, m68k = launchDevice().runs68k, colourLcd = launchDevice().colourLcd, touchHidden = launchTouchHidden())
+        display = machineSettings.displayArgument(
+            tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
+            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(),
+            screenOnlySupported = device.screenOnlyChoice,
+        )
         requestedOrientation = orientationRequest()
         midiOutId = midiOutDevice()
         File(filesDir, START_ERROR).delete()
@@ -285,6 +290,7 @@ open class FrondActivity : SDLActivity() {
             }
             if (name == "serial") SerialLink.acceptNativeState(state)
             if (name == "infrared") IrLink.acceptNativeState(state)
+            if (name == "psion-keyboard" && device.psion5mxPro) psionProEnglish = state == "uk"
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
                 // The core turns capture off and on by itself too, around a TG50 sleep.
@@ -363,7 +369,8 @@ open class FrondActivity : SDLActivity() {
         val serialWired = InfraredChoice.linkId(machineSettings.serial) != null && launchDevice().serialPort
         val serialKeyboard = machineSettings.serial == InfraredChoice.KEYBOARD && launchDevice().serialKeyboard
         val serialListen = InfraredChoice.listen(machineSettings.serial) != null && launchDevice().serialPort
-        val serialLink = serialWired || serialModem || serialPpp || serialSync || serialKeyboard || serialListen
+        val serialPrinter = machineSettings.serial == InfraredChoice.PLP_PRINTER && launchDevice().epoc && launchDevice().serialPort
+        val serialLink = serialWired || serialModem || serialPpp || serialSync || serialKeyboard || serialListen || serialPrinter
         val bluetoothLink = machineSettings.bluetooth != BluetoothChoice.OFF && launchDevice().bluetooth
         if (infraredLink || serialLink || bluetoothLink) {
             if ((infraredLink && !infraredPhone && !infraredPrinter && !infraredSync && !infraredListen) || serialWired || InfraredChoice.linkId(machineSettings.bluetooth) != null) askLocalNetwork()
@@ -420,6 +427,7 @@ open class FrondActivity : SDLActivity() {
             arguments += device.coreFlags
             arguments += nor
             if (!device.nandBoot && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (device.psion5mxPro && machineFolder != null) arguments += PsionProImages.arguments(machineFolder)
             if (extras?.getString(EXTRA_NOR) == null && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
             // A new machine runs in its own folder, where cards above 128 MB live until the first save.
             if (!device.runs68k) session?.let { File(it).parentFile }?.takeIf { (it.isDirectory || it.mkdirs()) && it.canonicalFile != Sessions.folder(this).canonicalFile }?.let {
@@ -432,9 +440,12 @@ open class FrondActivity : SDLActivity() {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }
         if (device.coreDefaultsFast && machineSettings.engine == Engine.EXACT) arguments += listOf("--engine", "exact")
-        arguments += machineSettings.arguments(soundSupported = launchDevice().sound,
-            tg50Controls = launchDevice().keyboardChoice, jogControls = launchDevice().jogControls, gamepadSupported = launchDevice().clieGamepad, m68k = launchDevice().runs68k, colourLcd = launchDevice().colourLcd,
-            touchHidden = launchTouchHidden(), headphonesSupported = launchDevice().headphonesSupported)
+        arguments += machineSettings.arguments(
+            soundSupported = device.sound, tg50Controls = device.keyboardChoice, jogControls = device.jogControls,
+            gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
+            touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported,
+            screenOnlySupported = device.screenOnlyChoice,
+        )
         if (launchDevice().isDana()) {
             arguments += listOf("--dana-view", machineSettings.danaView.argument() + " " + currentDanaEnvironment())
         }
@@ -509,7 +520,7 @@ open class FrondActivity : SDLActivity() {
             startRefused = start.error
             start.heldBy?.let { Log.i(TAG, "linked card is in $it") }
             start.heldBy2?.let { Log.i(TAG, "linked card 2 is in $it") }
-            if (device.zaurus && ZaurusCfSlot.read(folder) != null && "--card-swap" !in start.arguments)
+            if (device.compactFlash && ZaurusCfSlot.read(folder) != null && "--card-swap" !in start.arguments)
                 start.arguments + "--card-swap"
             else start.arguments
         } catch (e: Exception) {
@@ -523,7 +534,10 @@ open class FrondActivity : SDLActivity() {
     fun savedMachine() {
         if (runLock == null) return
         // Not while the file view has the card out: the slot must load swapped until it's back.
-        machineFolder()?.let { Cards.clearSwap(it, if (it.canonicalFile == SdCard.editing?.canonicalFile) SdCard.editingSlot else null) }
+        machineFolder()?.let {
+            Cards.clearSwap(it, if (it.canonicalFile == SdCard.editing?.canonicalFile) SdCard.editingSlot else null)
+            if (launchDevice().psion5mxPro && sessionFile(it) != null) PsionProImages.discard(it)
+        }
     }
 
     // The core refuses to start with --fast-audio unless the NOR it runs is the qualified one for its
@@ -717,9 +731,10 @@ open class FrondActivity : SDLActivity() {
             else if (event.action == android.view.KeyEvent.ACTION_UP) holdRecord(false)
             return true
         }
-        // A phone key the Revo has no key for types its character on the Revo's keyboard instead.
+        // Type characters from phone keys that have no position on the Psion keyboard.
         if (launchDevice().epoc && !leaving && !ControllerMap.fromController(event)) {
-            RevoKeys.hardwareKey(event.keyCode, event.metaState, event.unicodeChar, RevoKeys.usKeyboard(launchDevice(), machineSettings.psionModel))?.let { key ->
+            val psionLayout = RevoKeys.layout(launchDevice(), machineSettings.psionModel, psionProEnglish)
+            RevoKeys.hardwareKey(event.keyCode, event.metaState, event.unicodeChar, psionLayout)?.let { key ->
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) PalmKeyboard.press(key, RevoKeys.heldModifiers(event.metaState))
                 return true
             }
@@ -1078,8 +1093,10 @@ open class FrondActivity : SDLActivity() {
     private fun addKeyboard() {
         val layout = SDLActivity.getContentView() as? RelativeLayout ?: return
         if (!launchDevice().isDana()) {
-            val us = RevoKeys.usKeyboard(launchDevice(), machineSettings.psionModel)
-            val input = if (launchDevice().epoc) PalmKeyboard(this) { RevoKeys.forText(it, us) } else PalmKeyboard(this)
+            val device = launchDevice()
+            val input = if (device.epoc) {
+                PalmKeyboard(this) { RevoKeys.forText(it, RevoKeys.layout(device, machineSettings.psionModel, psionProEnglish)) }
+            } else PalmKeyboard(this)
             layout.addView(input, RelativeLayout.LayoutParams(1, 1))
             keyboard = input
         }
@@ -1156,14 +1173,19 @@ open class FrondActivity : SDLActivity() {
         }
     }
 
-    // Applies the running machine's Size, Smooth pixels and TG50 controls. The core changes the
+    // Applies the running machine's display settings. The core changes the
     // window once the Palm shows again.
     fun applyDisplay() {
         val saved = Sessions.forPath(this, sessionPath)?.settings ?: return
-        if (launchDevice().isDana() && saved.danaView != (danaState?.view ?: machineSettings.danaView)) {
+        val device = launchDevice()
+        if (device.isDana() && saved.danaView != (danaState?.view ?: machineSettings.danaView)) {
             changeDanaView(saved.danaView) { _, error -> if (error != null) Log.w(TAG, "dana-view: $error") }
         }
-        val wanted = saved.displayArgument(tg50Controls = launchDevice().keyboardChoice, jogControls = launchDevice().jogControls, gamepadSupported = launchDevice().clieGamepad, m68k = launchDevice().runs68k, colourLcd = launchDevice().colourLcd, touchHidden = touchHidden)
+        val wanted = saved.displayArgument(
+            tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
+            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = touchHidden,
+            screenOnlySupported = device.screenOnlyChoice,
+        )
         if (wanted == display) return
         display = wanted
         link.whenConnected {
@@ -2014,8 +2036,7 @@ open class FrondActivity : SDLActivity() {
         battery.stop()
         zodiacMidi?.close()
         rumble?.stop()
-        menuModel?.printer?.close()
-        menuModel?.irPrinter?.close()
+        menuModel?.printSources?.forEach(PrintJobs::close)
         stopCameraFeed()
         menuModel?.pcLink?.dispose()
         barOwner?.destroy()

@@ -27,11 +27,11 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     private val stickDevice = device.storageSlot == "memory-stick"
     private val memoryStick get() = stickDevice && slot == 0
     private val m68k = device.runs68k
-    private val compactFlash get() = device.zaurus && slot == 1
+    private val compactFlash get() = device.compactFlash && slot == 1
     private fun command(operation: String, n: Int = slot): String {
         val op = if (!m68k) operation else when (operation) { "reinsert" -> "insert"; "put-in" -> "attach"; else -> operation }
         return when {
-            n == 1 && device.zaurus -> "cf-$op"
+            n == 1 && device.compactFlash -> "cf-$op"
             n != 0 -> "sd2-$op"
             stickDevice -> "ms-$op"
             else -> "sd-$op"
@@ -90,6 +90,7 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     fun state(): State = stateOf(slot)
 
     fun stateOf(n: Int): State {
+        if (n == 0 && !device.cardSupported) return State.NONE
         val reply = link.request(command("state", n), timeoutSeconds = 30)
         if (!reply.ok) return State.UNKNOWN
         return parseState(reply.message, m68k)
@@ -152,7 +153,7 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     }
     // While Files… has the stick taken out the slot is empty, so the take-out's answer stands.
     fun protection(n: Int, present: Boolean): Boolean? {
-        if (!(stickDevice && n == 0) && !device.sdWriteProtection) return null
+        if (!(n == 0 && stickDevice) && !(n == 1 && device.compactFlash) && !device.sdWriteProtection) return null
         if (cardFile != null && n == slot) return protectedCard
         if (!present) return null
         if (m68k) {
@@ -168,8 +169,13 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
         }
     }
     fun protect(on: Boolean) {
-        if (!memoryStick && !device.sdWriteProtection) throw Failed("Write protection is not available for this card.")
+        if (!compactFlash && !memoryStick && !device.sdWriteProtection) throw Failed("Write protection is not available for this card.")
         run(command(if (compactFlash) "protect" else "read-only"), if (on) "on" else "off")
+    }
+
+    fun createCompactFlash(mib: Int) {
+        if (!compactFlash) throw Failed("Choose the CompactFlash slot.")
+        run("cf-create", mib.toString())
     }
 
     fun insertCompactFlash(uri: Uri) {
@@ -275,7 +281,7 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     // Puts the card file back in the slot, ejected again if it was out when the view opened.
     private fun putBack() {
         val id = identity ?: throw Failed("Couldn't put the card back in.")
-        val holdEjected = device.zaurus && !wasInserted
+        val holdEjected = (device.zaurus || compactFlash) && !wasInserted
         try {
             if (holdEjected) {
                 val mode = if (protectedCard) "protected" else "writable"

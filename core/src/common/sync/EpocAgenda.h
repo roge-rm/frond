@@ -1,7 +1,7 @@
 #ifndef FROND_SYNC_EPOC_AGENDA_H
 #define FROND_SYNC_EPOC_AGENDA_H
 
-// The Psion Revo's (EPOC ER5) Agenda file, C:\Documents\Agenda, read and written on the host, and merged with
+// The Psion's EPOC ER5 Agenda file, C:\Documents\Agenda, read and written on the host, and merged with
 // a sync profile's Date Book and To Do records by the same rules as the Contacts.
 //
 // The file is a permanent store. Entries sit in entry-set streams of up to 16, listed in model stream 3; an
@@ -40,7 +40,7 @@ class EpocAgenda {
     std::vector<Item> Items() const;
     // Every entry on the Psion, mapped or not.
     bool Has(uint32_t uid) const;
-    // What stays the same while an entry lives (to-do or not, creation date); empty if there's no such entry.
+    // What stays the same while an entry lives (to-do or not, creation date if stored); empty if there's no such entry.
     // Each Item's hash starts with it, so a link can tell a new file's entry from the one it was made for.
     std::string BirthOf(uint32_t uid) const;
     // Entries that stay on the Psion only.
@@ -52,6 +52,7 @@ class EpocAgenda {
     bool Put(uint32_t uid, const PimRecord& record, uint32_t& newUid, std::string& hash, std::string& error);
     bool Remove(uint32_t uid);
     bool Changed() const { return changed; }
+    bool AlarmsChanged() const { return alarmsChanged; }
     // Profile records Put couldn't store, in full or in part, since Load.
     struct PutNotes {
         unsigned longRepeats{0};  // repeat interval over 99: not on the Psion
@@ -86,6 +87,10 @@ class EpocAgenda {
         Bytes title, note;  // EPOC text, no final paragraph end
         bool hasNote{false};
     };
+    struct Extension {
+        Bytes bytes;
+        uint16_t creationDay{0};
+    };
     struct Entry {
         uint8_t type{0};  // 0 appointment, 1 to-do, 2 event, 3 anniversary
         uint32_t id{0}, uid{0};
@@ -102,7 +107,7 @@ class EpocAgenda {
         uint32_t list{0};
         uint16_t due{0xffff}, crossedDate{0}, warning{0}, todoTime{0};
         uint8_t dated{0}, priority{1}, todoTail{0};
-        Bytes extension;
+        Extension extension;
     };
 
    private:
@@ -135,7 +140,7 @@ class EpocAgenda {
     std::map<uint32_t, Bytes> listRest;  // each list's stream after its entry ids
     std::map<uint32_t, std::string> listNames;
     uint32_t lastUid{0};
-    bool changed{false};
+    bool changed{false}, alarmsChanged{false};
     PutNotes notes;
 };
 
@@ -150,13 +155,14 @@ class EpocAgendaSync {
     const std::string& Skipped() const { return skipped; }
     // What stayed on one side only, for the result line; empty when everything synced.
     const std::string& Note() const { return note; }
+    bool AlarmsChanged() const { return alarmsChanged; }
     // Marks the actions done, after the caller's commit.
     bool Finish(std::string& error);
 
    private:
     SyncProfile& profile;
     std::string deviceKey, scope;
-    bool ran{false};
+    bool ran{false}, alarmsChanged{false};
     std::string skipped, note;
     PimAction actions[2]{PimAction::synchronize, PimAction::synchronize};
 };

@@ -20,8 +20,8 @@ import java.io.IOException
 // arriving for PrintJob.PAUSE_MS the core saves the job to a private temp file, which is appended to the held
 // file, so more printing adds to the same job until it is printed, saved or discarded. Held bytes stay in
 // private storage and go on Discard, after a raw save and at the next machine start. command is the core's
-// printer command (printer or irprinter), folder the private folder under files/ and printerName what the
-// notification calls it (USB printer or infrared printer). source names this printer in the texts when another one
+// printer command, folder the private folder under files/ and printerName what the notification calls it.
+// source names this printer in the texts when another one
 // could also have sent the job, and is null otherwise. notices holds the one notification for every printer.
 class PrintJobs(
     private val host: ModelHost,
@@ -52,6 +52,7 @@ class PrintJobs(
         link.request(command, argument, timeoutSeconds = if (argument == "status") 5 else 30)
     }
     private var lastError = ""
+    private val wprt = command == "wprt-printer"
 
     init {
         store.sweep()
@@ -85,8 +86,14 @@ class PrintJobs(
 
     // Updates the held state in the order the store changed the file.
     private fun publish(size: Long, version: Int) {
-        val h = if (size > 0) Held(size, if (size > MAX_RENDER) PrintJob.Pages(false, PrintJob.NOT_TEXT, emptyList())
-            else PrintJob.render(store.heldBytes()), version, source(), printerName) else null
+        val h = if (size > 0) {
+            val pages = when {
+                size > MAX_RENDER -> PrintJob.Pages(false, if (wprt) PrintJob.NOT_WPRT_TEXT else PrintJob.NOT_TEXT, emptyList())
+                wprt -> WprtPrint.render(store.heldBytes())
+                else -> PrintJob.render(store.heldBytes())
+            }
+            Held(size, pages, version, source(), printerName)
+        } else null
         host.runOnUiThread {
             held = h
             if (h == null) choosing = false
@@ -120,9 +127,9 @@ class PrintJobs(
         val manager = activity.getSystemService(Context.PRINT_SERVICE) as PrintManager
         val name = "${device.label} print"
         var job: android.print.PrintJob? = null
-        job = manager.print(name, PagesAdapter(activity, name, h.pages.pages) { wrote ->
+        job = manager.print(name, PagesAdapter(activity, name, h.pages) { wrote ->
             if (wrote && wentAhead(job?.info?.state)) host.lifecycleScope.launch(Dispatchers.IO) { store.dropIfVersion(h.version, ::publish) }
-        }, PagesAdapter.letter())
+        }, PagesAdapter.paper(h.pages))
     }
 
     // Copies the held job to the chosen file, then deletes it. A failed copy deletes the new file and keeps the job.

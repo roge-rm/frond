@@ -149,7 +149,7 @@ The detection fields tell the desktop, the core and the Python tools which devic
 
 Checks only cover size, layout and identity where a header exists. They can't tell two dumps of the same size apart and don't show a file boots. Unknown names, firmware for another device, wrong sizes, a missing required NAND, bad RAM and display values, and damaged sessions are all refused before the machine is built, with no fallback to another device. Check these with sparse synthetic files in the tests; the repo never holds firmware.
 
-The Psion Revos have no Palm card header. `epocRom` reads the EPOC ROM header: branches at words 0 and 1 (`0xea00003e` and `0xea0003cc`), the ROM base `0x50000000` at 0x8c and the ROM size at 0x90. An 8 MiB ROM is the Revo (the Revo Plus takes the same ROM, so pick it yourself) and a 16 MiB ROM is the 618c. Each frontend and the runner refuse a ROM on the wrong device and name the right one.
+The Psion Revos have no Palm card header. `epocRom` reads the EPOC ROM header: branches at words 0 and 1 (`0xea00003e` and `0xea0003cc`), the ROM base `0x50000000` at 0x8c and the ROM size at 0x90. An 8 MiB ROM is the Revo (the Revo Plus takes the same ROM, so pick it yourself) and a 16 MiB ROM is the 618c. The Series 5mx and MC218 use the EPOC header build and time as well as the physical sizes (16 and 12 MiB) to distinguish them from the 618c. The Pro starts from a 128 KiB v1.09 boot flash with its own fingerprint and loads the OS from CF into RAM. Each frontend and the runner refuse a ROM on the wrong device and name the right one.
 
 `tests/device-profiles.cpp` (`make test-device-profiles`) and `tests/firmware-input.cpp` cover the table. Rejection without firmware:
 
@@ -378,6 +378,14 @@ Keep firmware, sessions, installed Palm applications, raw PCM and captures out o
 - Speed skips (both engines, same results): HALT and standby idle, and the poll skip for the gauge's two HDQ waits and the TC2 wait, each only where the ROM holds its known code. `FROND_POLL_SKIP=0` turns it off.
 - The dock's PLP link (`core/src/common/plp/`) is Frond's own host side: framing with CRC-16, the NCP channels, RFSV32 for files and RPCS for machine and owner information. Install, backup, files and sync are jobs on it, see the developer reference.
 - Check a change with `make test-windermere-blocks test-windermere-machine test-arm710-cpu test-plp test-plp-jobs test-epoc-pim`, and the boot probe on a ROM: `revo-boot-probe --rom ROM --engine exact --digest` against `--engine fast`.
+
+#### Series 5mx, MC218 and Series 5mx Pro
+
+- These use the Windermere blocks with a 640×240 display, a 695×280 pen panel, a backlight, a case switch and 8 kHz microphone capture. The shared controls use each model's keyboard and printed shortcuts. The Pro reads the installed OS identity from RAM to select UK or German legends.
+- The Series 5mx maps 8 MiB of ROM to each of CS0 and CS1. The MC218 maps 8 MiB to CS0 and 4 MiB to CS1. Both have 16 MiB DRAM. The Pro starts from 128 KiB flash at CS0, with 32 MiB DRAM and no CS1 ROM.
+- Psion ETNA maps CompactFlash as ATA PIO. The Psion socket and the Zaurus PC Card controller share the ATA transfer code and file-backed card store. Keep timing, power, address decoding and interrupt routing in the board controller. The sidecar is part of the session.
+- Pro recovery uses the stock loader by FAT CF or serial YMODEM. Keep firmware and boot cards private. [User guide](using-frond.md#psion-series-5mx-family)
+- Use the `5mx` setup and launcher recipes, the four Series 5mx entries of `tests/smoke.py` and their Original-clock count recipes. On changes to media or state, include a saved Revo and the affected Palm or Zaurus path.
 
 ### DragonBall EZ (Palm IIIx)
 

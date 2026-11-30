@@ -18,6 +18,7 @@
 #include "ZaurusPcLinkDialog.h"
 #include "RunningRules.h"
 #include "RunningPanels.h"
+#include "PrintWprt.h"
 #include <QCursor>
 #include <QCoreApplication>
 #include <QFileSystemWatcher>
@@ -218,7 +219,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             installFiles(QFileDialog::getOpenFileNames(this, tr("Queue IPK packages"), {}, tr("Qtopia packages (*.ipk)")));
             return;
         }
-        if (frondFirmware::isPsion(currentDevice())) {
+        if (frondFirmware::psionLink(currentDevice())) {
             installFiles(QFileDialog::getOpenFileNames(this, tr("Install application"), {}, tr("EPOC installers (*.sis);;All files (*)")));
             return;
         }
@@ -273,14 +274,22 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     // The infrared printer has only the received-job choices; its mode is the Infrared beaming picker.
     irPrint = PrintSource{"irprinter", new PrinterPanel(root, true)};
     connectionsLayout->addWidget(irPrint.panel);
-    for (auto* source : {&usbPrint, &irPrint}) {
+    pcPrint = PrintSource{"wprt-printer", new PrinterPanel(root, true)};
+    pcPrint.panel->setObjectName("pcPrinterPanel");
+    for (auto* widget : pcPrint.panel->findChildren<QWidget*>())
+        if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("pc" + widget->objectName().mid(2));
+    pcPrint.panel->setRawOnlyNote(tr("This job can be saved as a raw file."));
+    pcPrint.panel->hide();
+    connectionsLayout->addWidget(pcPrint.panel);
+    for (auto* source : {&usbPrint, &irPrint, &pcPrint}) {
         auto* panel = source->panel;
         connect(panel, &PrinterPanel::pdfRequested, this, [this, source] { printerSavePdf(*source); });
         connect(panel, &PrinterPanel::printRequested, this, [this, source] { printerPrint(*source); });
         connect(panel, &PrinterPanel::rawRequested, this, [this, source] { printerSaveRaw(*source); });
         connect(panel, &PrinterPanel::discardRequested, this, [this, source] {
             printerClearHeld(*source);
-            if (source == &usbPrint ? !printerPanel->plugged() : runningPreferences.infrared != "printer") return;
+            if (source == &usbPrint && !printerPanel->plugged()) return;
+            if (source == &irPrint && runningPreferences.infrared != "printer") return;
             source->stage = PrinterStage::Discard;
             if (!send(source->command, "clear")) source->stage = PrinterStage::None;
         });
@@ -300,6 +309,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "activesync-answer" && !ok) log->appendPlainText(command + ": " + message);
         if (command == "cradle-setting") showCradle(ok ? message : QString());
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
+        if (command == "psion-case" && ok) showPsionCase(message);
         if (command == "zaurus-remote-state" && zaurusRemoteState.isEmpty()) {
             zaurusRemoteState = ok ? message : QStringLiteral("unavailable");
             refresh();
@@ -468,7 +478,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusCfPanel = new QWidget(root);
     auto* cfLayout = new QVBoxLayout(zaurusCfPanel);
     cfLayout->setContentsMargins(0, 0, 0, 0);
-    cfLayout->addWidget(new QLabel(tr("External CF"), zaurusCfPanel));
+    cfLayout->addWidget(new QLabel(tr("CompactFlash"), zaurusCfPanel));
     zaurusCfState = new QLabel(zaurusCfPanel);
     zaurusCfState->setObjectName("cfState");
     cfLayout->addWidget(zaurusCfState);
@@ -482,6 +492,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(zaurusWifi, &QPushButton::clicked, this, [this] { send("zaurus-cf-network", "wifi"); });
     connect(zaurusCfReconnect, &QPushButton::clicked, this, [this] { send("zaurus-cf-network", zaurusCfNetwork); });
     connect(zaurusCfNetworkEject, &QPushButton::clicked, this, [this] { send("zaurus-cf-network", "off"); });
+    cfCreate = button(tr("New card…"), "cfCreate", true);
     zaurusCfAttach = button(tr("Import image…"), "cfAttach", true);
     zaurusCfReinsert = button(tr("Insert"), "cfReinsert", true);
     zaurusCfEject = button(tr("Eject"), "cfEject", true);
@@ -490,10 +501,20 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusCfRetry = button(tr("Try again"), "cfRetry", true);
     zaurusCfProtect = new QCheckBox(tr("Write protected"), zaurusCfPanel);
     zaurusCfProtect->setObjectName("cfProtect");
-    for (auto* row : {zaurusCfAttach, zaurusCfReinsert, zaurusCfEject, zaurusCfFiles, zaurusCfExport, zaurusCfRetry})
+    for (auto* row : {cfCreate, zaurusCfAttach, zaurusCfReinsert, zaurusCfEject, zaurusCfFiles, zaurusCfExport, zaurusCfRetry})
         cfLayout->addWidget(row);
     cfLayout->addWidget(zaurusCfProtect);
     cardLayout->addWidget(zaurusCfPanel);
+    connect(cfCreate, &QPushButton::clicked, this, [this] {
+        const QStringList sizes{"32", "64", "128", "256", "512", "1024", "1886"};
+        bool accepted = false;
+        const auto size = QInputDialog::getItem(this, tr("New CompactFlash card"), tr("Size (MiB)"), sizes, 0, false, &accepted);
+        if (!accepted || !client.available() || zaurusCfInserted) return;
+        if (zaurusCfPresent && QMessageBox::question(this, tr("Replace the CompactFlash card?"),
+                tr("The current card image will be replaced."), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+                != QMessageBox::Yes) return;
+        send("cf-create", size);
+    });
     connect(zaurusCfAttach, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, tr("Import an external CF image"), {}, tr("Disk images (*.img);;All files (*)"));
         if (path.isEmpty() || !client.available() || zaurusCfInserted) return;
@@ -504,7 +525,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(zaurusCfReinsert, &QPushButton::clicked, this, [this] { send("cf-reinsert"); });
     connect(zaurusCfEject, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, tr("Eject the CF card?"), tr("Unmount the CF card in the Zaurus before ejecting it here."),
+        const auto message = frondFirmware::isZaurus(runningDevice)
+            ? tr("Unmount the CF card in the Zaurus before ejecting it here.")
+            : tr("Close any files on the CompactFlash card before ejecting it.");
+        if (QMessageBox::question(this, tr("Eject the CF card?"), message,
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) send("cf-eject");
     });
     connect(zaurusCfFiles, &QPushButton::clicked, this, [this] { beginExchange(compactFlashSlot); });
@@ -513,7 +537,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!path.isEmpty()) send("cf-export", path);
     });
     connect(zaurusCfRetry, &QPushButton::clicked, this, [this] {
-        send(zaurusCfNetwork.isEmpty() && zaurusCfKnown ? "zaurus-cf-network" : "cf-state");
+        send(frondFirmware::isZaurus(runningDevice) && zaurusCfNetwork.isEmpty() && zaurusCfKnown
+             ? "zaurus-cf-network" : "cf-state");
     });
     connect(zaurusCfProtect, &QCheckBox::clicked, this, [this](bool enabled) { send("cf-protect", enabled ? "on" : "off"); });
 
@@ -833,6 +858,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     keyboardShow = new QCheckBox(tr("Show keyboard"), root);
     keyboardShow->setObjectName("runningShowKeyboard");
     displayGrid->addWidget(keyboardShow, 6, 0, 1, 3);
+    screenOnlyToggle = new QCheckBox(tr("Screen only"), root);
+    screenOnlyToggle->setObjectName("runningScreenOnly");
+    displayGrid->addWidget(screenOnlyToggle, 5, 0, 1, 3);
     jogLabel = label(tr("Jog controls"), 7, displayGrid);
     jogBox = new QComboBox(root);
     jogBox->setObjectName("runningJogControls");
@@ -911,11 +939,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         hostBattery = hostWatcher->result();
         applyBattery();
     });
-    for (auto* w : std::initializer_list<QWidget*>{sizeSlider, smoothToggle, mipsToggle, keyboardShow, jogBox, jogLandscapeBox, speedBox}) runningButtons << w;
+    for (auto* w : std::initializer_list<QWidget*>{sizeSlider, smoothToggle, mipsToggle, keyboardShow, screenOnlyToggle, jogBox, jogLandscapeBox, speedBox}) runningButtons << w;
     connect(sizeSlider, &QSlider::valueChanged, this, [this](int value) { liveDisplay("size"); (void)value; });
     connect(smoothToggle, &QCheckBox::clicked, this, [this] { liveDisplay("smooth"); });
     connect(mipsToggle, &QCheckBox::clicked, this, [this] { liveDisplay("mips"); });
     connect(keyboardShow, &QCheckBox::clicked, this, [this] { liveDisplay("keyboard"); });
+    connect(screenOnlyToggle, &QCheckBox::clicked, this, [this] { liveDisplay("screenOnly"); });
     connect(jogBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("jog"); });
     connect(jogLandscapeBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("jogLandscape"); });
     connect(speedBox, qOverload<int>(&QComboBox::activated), this, [this] { liveDisplay("speed"); });
@@ -942,6 +971,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusLidLabel->setBuddy(zaurusLid);
     displayGrid->addWidget(zaurusLidLabel, 11, 0);
     displayGrid->addWidget(zaurusLid, 11, 1, 1, 2);
+    psionCaseButton = button(tr("Close case"), "psionCase");
+    displayGrid->addWidget(psionCaseButton, 11, 0, 1, 3);
+    connect(psionCaseButton, &QPushButton::clicked, this, [this] {
+        send("psion-case", psionCase == "open" ? "closed" : "open");
+    });
     zaurusBatteryDoor = new QCheckBox(tr("Battery door locked"), root);
     zaurusBatteryDoor->setObjectName("zaurusBatteryDoor");
     batteryGrid->addWidget(zaurusBatteryDoor, 3, 0, 1, 3);
@@ -1342,6 +1376,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "zaurus-remote-key" && !zaurusRemoteKey.isEmpty())
             zaurusRemoteRelease->start(ok ? 400 : 0);
+        if (command == "psion-case") {
+            if (ok) showPsionCase(message);
+            else failure(message);
+            return;
+        }
         if (command == "zaurus-lid" || command == "zaurus-battery-door") {
             if (ok) showZaurusHardware(message);
             else failure(message);
@@ -1404,6 +1443,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "irprinter") {
             printerResult(irPrint, ok, message);
+            if (stopping) save();
+            return;
+        }
+        if (command == "wprt-printer") {
+            printerResult(pcPrint, ok, message);
             if (stopping) save();
             return;
         }
@@ -1607,6 +1651,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("hold-state");
             return;
         }
+        if (!stopping && deviceTypeIsPsion5mxFamily5(int(runningDevice)) &&
+            (command == "reset" || command == "hard-reset"))
+            client.requestBackground("psion-case");
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
             (command == "cradle" || command == "reset" || command == "hard-reset") && send("cradle-setting")) return;
         if (!stopping && frondFirmware::isZaurus(runningDevice) &&
@@ -1667,7 +1714,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             zaurusCfKnown = word == "none" || word == "inserted" || word == "ejected";
             zaurusCfPresent = zaurusCfKnown && word != "none";
             zaurusCfInserted = word == "inserted";
-        } else if (command == "cf-insert" || command == "cf-reinsert" || command == "cf-put-in") {
+        } else if (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || command == "cf-put-in") {
             zaurusCfKnown = zaurusCfPresent = true;
             zaurusCfInserted = code != "ejected" && word != "ejected";
         } else if (command == "cf-eject") {
@@ -1682,7 +1729,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (cardMove.stage != CardMove::None && continueCardMove(command, message)) return;
         if (exchangeStage != ExchangeStage::None) { exchangeResult(true, message); return; }
         if (command.startsWith("cf-")) refresh();
-        if (command == "cf-state" && !stopping && zaurusCfNetwork == "off") {
+        if (command == "cf-state" && !stopping && (!frondFirmware::isZaurus(runningDevice) || zaurusCfNetwork == "off")) {
             const auto dir = runningMachineDir();
             const auto slot = frondSessions::zaurusCfSwapOf(dir);
             if (slot && zaurusCfPresent && !zaurusCfInserted && slot->inserted && send("cf-reinsert")) return;
@@ -1690,11 +1737,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 send("cf-put-in", putInArgument(compactFlashSlot, QString::fromLatin1(slot->identity),
                                                slot->writeProtected, slot->inserted))) return;
         }
-        if (!stopping && zaurusCfPresent && (command == "cf-state" || command == "cf-insert" || command == "cf-put-in" || command == "cf-eject" ||
+        if (!stopping && zaurusCfPresent && (command == "cf-state" || command == "cf-create" || command == "cf-insert" || command == "cf-put-in" || command == "cf-eject" ||
                                                      command == "cf-reinsert") &&
             send("cf-protection")) return;
-        if (!stopping && zaurusSdFamilyState.isEmpty() &&
-            (command == "cf-state" || command == "cf-protection") && send("zaurus-sd-family")) return;
+        if (!stopping && (command == "cf-state" || command == "cf-protection")) {
+            if (frondFirmware::isZaurus(runningDevice)) {
+                if (zaurusSdFamilyState.isEmpty() && send("zaurus-sd-family")) return;
+            } else if (send("network-state")) return;
+        }
         if (command == "network-state" || command == "network-mode") {
             const auto index = network->findData(message);
             if (index >= 0) network->setCurrentIndex(index);
@@ -1849,6 +1899,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         const bool savedWorkingCopy = command == "save" && savingPath == sessionPath;
         if (command == "save") {
             if (savedWorkingCopy) {
+                if (frondFirmware::isPsionPro(runningDevice))
+                    frondSessions::clearPsionProBootInputs(runningMachineDir());
                 // While Files has the card out, the slot keeps swap until it's back in.
                 if (exchangeStage == ExchangeStage::None) {
                     const auto dir = frondSessions::machineDirOf(sessionPath);
@@ -1976,6 +2028,7 @@ void MainWindow::refresh() {
     printerPanel->setModuleSupported(caps.builtInWifi);
     printerPanel->setEnabled(running && !stopping);
     irPrint.panel->setEnabled(running && !stopping);
+    pcPrint.panel->setEnabled(running && !stopping);
     const bool linkedStick = linkedCards && deviceProfileLinkedStick5(frondFirmware::profile(currentDevice()));
     portableExport->setVisible(linkedCards && !linkedStick && running);
     portableExport->setEnabled(client.available() && !busy && !stopping && exchangeStage == ExchangeStage::None);
@@ -2042,6 +2095,8 @@ void MainWindow::refresh() {
     shown(!m68k, {mipsToggle});
     shown(embedded, {sizeLabel, sizeSlider});
     shown(runningRules::traitsFor(currentDevice()).keyboardChoice, {keyboardShow});
+    shown(frondFirmware::screenOnlyChoice(currentDevice()), {screenOnlyToggle});
+    keyboardShow->setEnabled(enabled && !(frondFirmware::screenOnlyChoice(currentDevice()) && runningPreferences.screenOnly));
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
     shown(caps.vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
@@ -2063,6 +2118,8 @@ void MainWindow::refresh() {
     shown(frondFirmware::hasHotSyncButton(currentDevice()), {hotSyncButton});
     hotSyncButton->setEnabled(enabled && !(cradleSetting == "detached"));
     controllerGroup->setVisible(runningRules::traitsFor(currentDevice()).controls);
+    shown(deviceTypeIsPsion5mxFamily5(int(currentDevice())), {psionCaseButton});
+    psionCaseButton->setEnabled(enabled && !psionCase.isEmpty());
     shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
@@ -2136,7 +2193,7 @@ void MainWindow::refresh() {
     auto traits = runningRules::traitsFor(currentDevice(), powerSupported);
     traits.syncManager = protocol != frondDesktopSync::Protocol::none;
     const bool guest = traits.guestServices;
-    const bool sisInstall = frondFirmware::isPsion(currentDevice());
+    const bool sisInstall = frondFirmware::psionLink(currentDevice());
     appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall));
     appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall);
     appsPanel->setPackageQueue(zaurus);
@@ -2145,10 +2202,10 @@ void MainWindow::refresh() {
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
-    internalHeading->setVisible(!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice()));
-    internalButton->setVisible(!zaurus);
-    psionBackupButton->setVisible(psion);
-    psionRestoreButton->setVisible(psion);
+    internalHeading->setVisible((!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
+    internalButton->setVisible(!zaurus && (!psion || sisInstall));
+    psionBackupButton->setVisible(sisInstall);
+    psionRestoreButton->setVisible(sisInstall);
     psionBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     zaurusUsbDrivePanel->setVisible(zaurus);
@@ -2159,32 +2216,34 @@ void MainWindow::refresh() {
     zaurusUsbDriveInsert->setVisible(zaurusUsbDriveKnown && !zaurusUsbDriveAttached);
     zaurusUsbDriveInsert->setEnabled(!zaurusUsbCableAttached);
     zaurusUsbDriveEject->setVisible(zaurusUsbDriveKnown && zaurusUsbDriveAttached);
-    zaurusCfPanel->setVisible(zaurus);
+    zaurusCfPanel->setVisible(frondFirmware::hasCompactFlash(currentDevice()));
     zaurusCfPanel->setEnabled(enabled);
     const bool cfNetworkAttached = zaurusCfNetwork == "ethernet" || zaurusCfNetwork == "wifi";
-    const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && zaurusCfNetwork == "off";
-    zaurusEthernet->setVisible(cfSlotFree);
-    zaurusWifi->setVisible(cfSlotFree);
+    const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!zaurus || zaurusCfNetwork == "off");
+    zaurusEthernet->setVisible(zaurus && cfSlotFree);
+    zaurusWifi->setVisible(zaurus && cfSlotFree);
     zaurusCfNetworkEject->setVisible(cfNetworkAttached);
     zaurusCfReconnect->setVisible(cfNetworkAttached && zaurusCfNetworkStatus == "offline");
     zaurusCfState->setText(zaurusCfNetwork == "ethernet" ? tr("Billionton BIL-10BT Ethernet") :
                            zaurusCfNetwork == "wifi" ? tr("D-Link DCF-660W Wi-Fi") :
                            !zaurusCfKnown ? tr("Not known") : !zaurusCfPresent ? tr("No card")
                            : zaurusCfInserted ? tr("Inserted") : tr("Ejected"));
-    zaurusCfRetry->setVisible(!zaurusCfKnown || zaurusCfNetwork.isEmpty() ||
+    zaurusCfRetry->setVisible(!zaurusCfKnown || (zaurus && zaurusCfNetwork.isEmpty()) ||
                              (zaurusCfPresent && !zaurusCfProtectKnown));
     zaurusCfAttach->setText(zaurusCfPresent ? tr("Replace image…") : tr("Import image…"));
+    cfCreate->setVisible(cfSlotFree);
     zaurusCfAttach->setVisible(cfSlotFree);
     zaurusCfReinsert->setVisible(zaurusCfPresent && cfSlotFree);
     zaurusCfEject->setVisible(zaurusCfInserted);
-    zaurusCfFiles->setVisible(zaurusCfPresent && cfSlotFree);
+    zaurusCfFiles->setVisible(zaurusCfPresent && (cfSlotFree || (!zaurus && zaurusCfInserted)));
     zaurusCfExport->setVisible(zaurusCfPresent && cfSlotFree);
     zaurusCfProtect->setVisible(zaurusCfPresent && cfSlotFree);
     zaurusCfProtect->setEnabled(zaurusCfProtectKnown);
     installBenchAction->setEnabled(enabled && guest);
     hardResetButton->setEnabled(runningRules::hardResetEnabled(enabled, traits));
     hardResetButton->setToolTip(traits.hardReset ? QString() : reason);
-    storageHeading->setVisible(!listsPresentOnly || linkedCards);
+    const bool cfOnly = frondFirmware::hasCompactFlash(currentDevice()) && !supported;
+    storageHeading->setVisible(!cfOnly && (!listsPresentOnly || linkedCards));
     storageHeading->setEnabled(supported);
     sdStatus->setEnabled(supported);
     const bool known = sdKnown && running && supported;
@@ -2193,7 +2252,7 @@ void MainWindow::refresh() {
     palmWifiCard->setText(palmWifiInserted ? tr("Eject Palm Wi-Fi Card") : tr("Insert Palm Wi-Fi Card"));
     sdStatus->setText(!supported ? tr("Not available yet") : !known ? tr("Not known") : !cardPresent ? tr("No card") : cardInserted ? tr("Inserted") : tr("Ejected"));
     // The picker button already says "No card" or the card's name, and Eject shows it's in.
-    sdStatus->setVisible((!listsPresentOnly || linkedCards) && (!known || (cardPresent && !cardInserted)));
+    sdStatus->setVisible(!cfOnly && (!listsPresentOnly || linkedCards) && (!known || (cardPresent && !cardInserted)));
     sdReinsert->setVisible(known && cardPresent && !cardInserted);
     sdExchange->setVisible(known && cardPresent && (!zaurus || !cardInserted));
     sdEject->setVisible(known && cardInserted);
@@ -2463,7 +2522,8 @@ void MainWindow::setBarShown(bool shown) {
 // embedding; on its own it goes back to following the Palm's size (Rotate, keyboard, jog).
 // frond-68k can't change that live and has no rotation.
 void MainWindow::afterEmbedding() {
-    if (!embedded && !stopping && !frondFirmware::runs68k(runningDevice) && send("display", "fit=none")) {
+    if (!embedded && !stopping && !frondFirmware::runs68k(runningDevice) &&
+        !frondFirmware::screenOnlyChoice(runningDevice) && send("display", "fit=none")) {
         fitOffPending = true;
         return;
     }
@@ -2509,6 +2569,7 @@ void MainWindow::liveDisplay(const QString& what) {
         mipsToggle->setChecked(runningPreferences.showMips);
         updateMips();
         keyboardShow->setChecked(runningPreferences.showKeyboard);
+        screenOnlyToggle->setChecked(runningPreferences.screenOnly);
         {
             const QSignalBlocker g(psionModelBox), h(rumbleToggle), i(fastAudioToggle);
             psionModelBox->setCurrentIndex(runningPreferences.mako ? 1 : 0);
@@ -2534,6 +2595,7 @@ void MainWindow::liveDisplay(const QString& what) {
         return;
     }
     else if (what == "keyboard") { prefs.showKeyboard = keyboardShow->isChecked(); argument = "keyboard=" + onOff(prefs.showKeyboard); }
+    else if (what == "screenOnly") { prefs.screenOnly = screenOnlyToggle->isChecked(); argument = "buttons=" + onOff(!prefs.screenOnly); }
     else if (what == "rumble") { prefs.rumble = rumbleToggle->isChecked(); command = "rumble"; argument = onOff(prefs.rumble); }
     else if (what == "jog") {
         prefs.jogControls = frondSessions::JogControls(jogBox->currentData().toInt());
@@ -2604,6 +2666,7 @@ void MainWindow::showBattery() {
     batteryLevel->setValue(runningPreferences.batteryLevel);
     batteryLevelLabel->setText(tr("Level: %1").arg(runningPreferences.batteryLevel));
     batteryCharging->setChecked(runningPreferences.batteryCharging);
+    batteryCharging->setText(deviceTypeIsPsion5mxFamily5(int(runningDevice)) ? tr("External power") : tr("Charging"));
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
     batteryLevel->setVisible(level);
@@ -2676,6 +2739,7 @@ void MainWindow::chooseCamera(int index) {
 void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.
     batteryTimer->start(1000);
+    if (deviceTypeIsPsion5mxFamily5(int(runningDevice))) client.requestBackground("psion-case");
     batteryTick();
     const auto protocol = frondDesktopSync::protocol(runningDevice);
     if (frondFirmware::runs68k(runningDevice) && frondFirmware::capabilities(runningDevice).infrared &&
@@ -2694,7 +2758,8 @@ void MainWindow::afterIrSync() {
 }
 void MainWindow::afterCradle() {
     send(frondFirmware::profile(runningDevice).frontend.holdPresent ? "hold-state" :
-         storageSupported() ? cardCommand("state", 0) : "network-state");
+         storageSupported() ? cardCommand("state", 0) :
+         frondFirmware::hasCompactFlash(runningDevice) ? "cf-state" : "network-state");
 }
 // A cradle device out of its cradle has no cable or HotSync button to sync with; network HotSync stays.
 bool MainWindow::outOfCradle() const {
@@ -2862,14 +2927,14 @@ void MainWindow::refreshSessions(const QString& select) {
     sessionList->clear();
     int row = 0, selectRow = -1;
     for (const auto& info : frondSessions::list(sessionFolder())) {
+        const auto device = frondFirmware::deviceFromId(info.device);
         if (!info.old && !QFileInfo::exists(frondSessions::preferencesPath(info.path))) {
             QLockFile lock(info.path + ".lock"); lock.setStaleLockTime(0);
             if (frondSessions::tryLockSession(lock, info.path)) {
                 frondSessions::Preferences prefs;
-                loadPreferences(info.path, frondFirmware::deviceFromId(info.device), &prefs);
+                loadPreferences(info.path, device, &prefs);
             }
         }
-        const auto device = frondFirmware::deviceFromId(info.device);
         const auto label = info.old && device == frondFirmware::Device::automatic ? QString() : frondFirmware::deviceName(device);
         QStringList parts;
         if (!label.isEmpty()) parts << label;
@@ -3219,19 +3284,47 @@ void MainWindow::addDevice() {
         return;
     }
     const auto chosenCards = dialog.chosenCards();
-    settings.setValue("recentDevices", frondFirmware::pushRecentDevice(
-        settings.value("recentDevices").toStringList(), frondFirmware::deviceId(device)));
     const auto name = frondSessions::reserve(sessionFolder(), frondFirmware::deviceName(device), frondFirmware::deviceId(device));
     if (name.isEmpty())
         return failure(tr("Could not create the session storage directory."));
     const auto path = frondSessions::filePath(sessionFolder(), name);
     QLockFile lock(path + ".lock"); lock.setStaleLockTime(0);
     if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This session is open in another Frond."));
+    if (frondFirmware::isPsionPro(device)) {
+        const auto source = dialog.psionBootSource();
+        const bool card = dialog.psionBootUsesCard();
+        const auto dir = frondSessions::machineDirOf(path);
+        const auto target = dir + '/' + (card ? frondSessions::psionProBootCard : frondSessions::psionProBootOs);
+        const auto pending = path + ".tmp-psion-boot";
+        auto error = runCardJob(this, tr("Copying boot image…"), [&](const frondSessions::CopyProgress& progress) {
+            qint64 done = 0;
+            bool cancelled = false;
+            const auto watch = [&](qint64 copied, qint64 total) {
+                cancelled = !progress(copied, total);
+                return !cancelled;
+            };
+            if (!frondSessions::copyChunked(source, pending, &done, QFileInfo(source).size(), watch, card) ||
+                !QFile::setPermissions(pending, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+                return cancelled ? frondSessions::cancelledText() : tr("Couldn't copy the boot image.");
+            return QString();
+        });
+        if (error.isEmpty()) error = frondFirmware::validatePsionProBoot(pending, card);
+        if (error.isEmpty() && !QFile::rename(pending, target)) error = tr("Couldn't save the boot image.");
+        if (!error.isEmpty()) {
+            lock.unlock();
+            frondSessions::removeMachineFolder(dir);
+            if (error != frondSessions::cancelledText()) failure(error);
+            return;
+        }
+    }
     if (const auto error = frondSessions::writePreferences(path, dialog.machineSettings->values()); !error.isEmpty()) {
-        QFile::remove(frondSessions::markerPath(path));
+        lock.unlock();
+        frondSessions::removeMachineFolder(frondSessions::machineDirOf(path));
         return failure(error);
     }
     lock.unlock();
+    settings.setValue("recentDevices", frondFirmware::pushRecentDevice(
+        settings.value("recentDevices").toStringList(), frondFirmware::deviceId(device)));
     refreshSessions(path);
     startSession(infoFor(path));
     if (client.running()) startCards = chosenCards;
@@ -3332,6 +3425,13 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     }
     if (!QDir().mkpath(sessionFolder())) return failure(tr("Could not create the session storage directory."));
     const auto folder = frondSessions::machineDirOf(canonicalSession(info.path));
+    if (frondFirmware::isPsionPro(device) && !info.saved) {
+        const QFileInfo card(folder + '/' + frondSessions::psionProBootCard);
+        const QFileInfo os(folder + '/' + frondSessions::psionProBootOs);
+        if (os.isFile() && !os.isSymLink()) arguments << "--psion-os" << os.absoluteFilePath();
+        else if (card.isFile() && !card.isSymLink()) arguments << "--cf" << card.absoluteFilePath();
+        else return failure(tr("The machine's Series 5mx Pro boot image is missing."));
+    }
     if (frondFirmware::isZaurus(device)) {
         const QFileInfo cf(folder + '/' + frondSessions::zaurusCf);
         const bool microdrive = frondFirmware::hasZaurusMicrodrive(device);
@@ -3361,6 +3461,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     cradleSetting.clear();
     cradleStartupPending = false;
     zaurusLid->setCurrentIndex(-1);
+    psionCase.clear();
     zaurusRemoteRelease->stop();
     zaurusRemoteState.clear();
     zaurusRemoteKey.clear();
@@ -3458,7 +3559,10 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     embedWanted = runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED"));
     embedTried = embedded = false;
     // fit, so the Palm takes the window's size at the quarter steps too; whole would floor 1.25x to 1x.
-    if (embedWanted) arguments << "--window-fit" << "fit" << "--window-hidden";
+    const bool screenOnlyChoice = frondFirmware::screenOnlyChoice(startDevice);
+    if (embedWanted || screenOnlyChoice) arguments << "--window-fit" << "fit";
+    if (embedWanted) arguments << "--window-hidden";
+    if (screenOnlyChoice && runningPreferences.screenOnly) arguments << "--hide-buttons";
     runningBar->setBarShown(runningPreferences.barShown);
     if (runningPreferences.smooth) arguments << "--smooth-lcd";
     if (m68k) {
@@ -3513,7 +3617,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << frondCards::outsideArguments(arguments.value(0), sessionFolder(),
                                                  QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/dana-cards"));
     }
-    if (frondFirmware::isZaurus(startDevice) && frondSessions::zaurusCfSwapOf(machine) && !arguments.contains("--card-swap"))
+    if (frondFirmware::hasCompactFlash(startDevice) && frondSessions::zaurusCfSwapOf(machine) && !arguments.contains("--card-swap"))
         arguments << "--card-swap";
     // If Frond goes without stopping the Palm, the core saves the working session itself.
     arguments << "--save-on-disconnect" << QFileInfo(target).absoluteFilePath();
@@ -3816,7 +3920,11 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
         QMessageBox::warning(parent, tr("Sync settings"), error.isEmpty() ? syncMachineError : error);
         return false;
     }
-    const auto device = client.running() ? runningDevice : frondFirmware::deviceFromId(infoFor(session).device);
+    auto device = runningDevice;
+    if (!client.running()) {
+        const auto info = infoFor(session);
+        device = frondFirmware::deviceFromId(info.device);
+    }
     if (!frondDesktopSync::editMachine(parent, id, frondDesktopSync::protocol(device),
                                        frondDesktopSync::cradleHotSync(device) &&
                                            deviceProfileNetworkHotSync5(frondFirmware::profile(device)))) return false;
@@ -3989,6 +4097,7 @@ void MainWindow::showSerial(const QString& state) {
                              : phase == "asleep" ? tr("Keyboard: no driver answered") : tr("Keyboard: low power"));
     }
     else if (parts[0] == "ppp") serialState->setText(parts.size() > 1 ? tr("Direct PPP: %1").arg(state.mid(4)) : tr("Direct PPP"));
+    else if (parts[0] == "plp-printer") printerShow(pcPrint);
     else if (parts[0] == "modem" && parts.size() > 1) {
         // "modem STATE [SPEED]; hotsync pty /dev/pts/N connected|waiting" with a HotSync link.
         const auto modem = state.section("; ", 0, 0).split(' ');
@@ -4006,6 +4115,7 @@ void MainWindow::loadSerialSettings() {
     const auto& value = runningPreferences.serial;
     const QSignalBlocker blocked(serial);
     frondLink::setModemChoice(serial, frondFirmware::capabilities(runningDevice).modem);
+    frondLink::setPcPrinterChoice(serial, frondFirmware::psionLink(runningDevice));
     frondLink::setPppChoice(serial, frondFirmware::directPpp(runningDevice) && frondFirmware::capabilities(runningDevice).serial);
     frondLink::setKeyboardChoice(serial, frondFirmware::runs68k(runningDevice) && frondFirmware::capabilities(runningDevice).serial,
                                  frondFirmware::serialKeyboard(runningDevice));
@@ -4047,8 +4157,10 @@ void MainWindow::loadUsbSettings() {
     const auto value = frondFirmware::isZaurus(runningDevice) ? QStringLiteral("off") : runningPreferences.usb;
     usb->setCurrentIndex(std::max(0, usb->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
     usbPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5024);
-    for (auto* source : {&usbPrint, &irPrint}) { source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
+    for (auto* source : {&usbPrint, &irPrint, &pcPrint}) { source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
     irPrint.panel->hideReceived();
+    pcPrint.panel->hideReceived();
+    pcPrint.panel->hide();
     usbPortStart = usbPortResync = false;
     printerPanel->setPort(runningPreferences.usbPort);
     moduleStartSent = moduleStartPending = false;
@@ -4063,18 +4175,20 @@ void MainWindow::printerPoll() {
     const auto port = printerPanel->port();
     // One request at a time: every source that's wanted takes a turn of the poll, the Dana Wireless's
     // module, the USB Wi-Fi adapter or printer and the IR printer.
-    enum class Poll { Module, UsbWifi, UsbPrinter, IrPrinter };
+    enum class Poll { Module, UsbWifi, UsbPrinter, IrPrinter, PcPrinter };
     QList<Poll> wanted;
     if (caps.builtInWifi && moduleStartSent) wanted << Poll::Module;
     if (port == "wifi" && caps.usbWifi) wanted << Poll::UsbWifi;
     if (port == "printer" && caps.usbPrinter) wanted << Poll::UsbPrinter;
     if (runningPreferences.infrared == "printer" && caps.infrared) wanted << Poll::IrPrinter;
+    if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter;
     if (wanted.isEmpty()) return;
     switch (wanted[pollTurn++ % unsigned(wanted.size())]) {
         case Poll::Module: client.request("wifi-module-state"); break;
         case Poll::UsbWifi: client.request("usb-port-state"); break;
         case Poll::UsbPrinter: usbPrint.stage = PrinterStage::None; client.request("printer", "status"); break;
         case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request("irprinter", "status"); break;
+        case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request("wprt-printer", "status"); break;
     }
 }
 // The reply to usb-port or usb-port-state. A switch has taken effect; a state reply updates the readout, and
@@ -4092,17 +4206,27 @@ void MainWindow::usbPortReply(bool switched, const QString& message) {
     if (switched && !stopping) notify(tr("Running. Sessions save automatically on close."));
 }
 frond::PrintText MainWindow::printerText(const PrintSource& src) const {
-    return frond::renderPrintText(reinterpret_cast<const uint8_t*>(src.held.constData()), size_t(src.held.size()));
+    const auto* bytes = reinterpret_cast<const uint8_t*>(src.held.constData());
+    return &src == &pcPrint ? frond::renderWprtText(bytes, size_t(src.held.size()))
+                            : frond::renderPrintText(bytes, size_t(src.held.size()));
 }
 void MainWindow::printerShow(PrintSource& src) {
     const qint64 total = src.held.size() + (src.status.valid ? src.status.bytes : 0);
     if (&src == &irPrint) {
         if (irdaChoice() == "printer")
             irdaState->setText(total > 0 ? tr("Printer: %n byte(s) received", nullptr, int(total)) : tr("Printer: ready"));
+    } else if (&src == &pcPrint) {
+        if (serialChoice() == "plp-printer")
+            serialState->setText(tr("Printer via PC: %1").arg(
+                src.status.state == "ready" ? tr("Ready") :
+                src.status.state == "receiving" ? tr("Receiving") : tr("Waiting for Remote link")));
     } else if (src.panel->plugged()) src.panel->setReadout(src.status.attached, total);
     // Say which printer a job came from only when the Dana has both.
-    const bool both = frondFirmware::capabilities(runningDevice).usbPrinter && irdaChoice() == "printer";
-    src.panel->setSource(!both ? QString() : &src == &irPrint ? tr("infrared printer") : tr("USB printer"));
+    const bool both = irdaChoice() == "printer" &&
+                      (frondFirmware::capabilities(runningDevice).usbPrinter || frondFirmware::psionLink(runningDevice));
+    src.panel->setSource(!both ? QString() : &src == &irPrint ? tr("infrared printer") :
+                         &src == &pcPrint ? tr("PC printer") : tr("USB printer"));
+    if (&src == &pcPrint) src.panel->setVisible(!src.held.isEmpty());
     if (src.held.isEmpty()) src.panel->hideReceived();
     else src.panel->showReceived(src.held.size(), printerText(src).renderable);
 }
@@ -4309,7 +4433,10 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
 void MainWindow::openInternal() {
     if (!client.running()) return;
     if (internalFiles) { internalFiles->raise(); internalFiles->activateWindow(); return; }
-    if (frondFirmware::isPsion(runningDevice)) { openPsionFiles(); return; }
+    if (frondFirmware::isPsion(runningDevice)) {
+        if (frondFirmware::psionLink(runningDevice)) openPsionFiles();
+        return;
+    }
     CardFilesWindow::Databases d;
     d.list = [this] { internalListWanted = true; listInternal(); };
     d.install = [this](const QStringList& files) {
@@ -4405,7 +4532,7 @@ void MainWindow::psionFilesReply(bool ok, const QString& message) {
     internalFiles->setDriveFiles(psionListPath, entries, used, total);
 }
 void MainWindow::psionBackup(bool restore) {
-    if (!client.available() || busy || stopping || internalJob.active || !frondFirmware::isPsion(runningDevice)) return;
+    if (!client.available() || busy || stopping || internalJob.active || !frondFirmware::psionLink(runningDevice)) return;
     const auto folder = QFileDialog::getExistingDirectory(this, restore ? tr("Restore C: from a backup folder") : tr("Back up C: to a folder"));
     if (folder.isEmpty()) return;
     if (restore && QMessageBox::question(this, tr("Restore"), tr("Replace the files on C: with the backup's?"),
@@ -4584,13 +4711,13 @@ bool MainWindow::installDropAllowed() const {
     const auto device = currentDevice();
     return client.running() && ((frondFirmware::palmOs(device) && frondFirmware::guestServices(device)) ||
                                 frondFirmware::installsToCard(device) || frondFirmware::isZaurus(device) ||
-                                frondFirmware::isPsion(device));
+                                frondFirmware::psionLink(device));
 }
 // Palm databases, or any file for a device that installs onto its SD card.
 QStringList MainWindow::installPaths(const QMimeData* data) const {
     const auto device = currentDevice();
     const bool anyFile = frondFirmware::installsToCard(device);
-    const bool psion = frondFirmware::isPsion(device);
+    const bool psion = frondFirmware::psionLink(device);
     const bool zaurus = frondFirmware::isZaurus(device);
     QStringList out;
     for (const auto& url : data->urls()) {
@@ -4704,7 +4831,7 @@ bool MainWindow::send(const QString& command, const QString& argument) {
     if (!client.request(command, argument)) return false;
     busy = true; refresh(); notify(tr("Working…"));
     const bool msCard = command == "ms-create" || command == "ms-insert" || command == "ms-export";
-    const bool cfCard = command == "cf-insert" || command == "cf-export";
+    const bool cfCard = command == "cf-create" || command == "cf-insert" || command == "cf-export";
     if (command == "sd-create" || command == "sd-insert" || command == "sd-export" || msCard || cfCard) {
         // Large cards take a while; the core reports each percent and stops on cancel.
         delete cardProgress;
@@ -4712,7 +4839,7 @@ bool MainWindow::send(const QString& command, const QString& argument) {
                                            command.endsWith("-insert") ? tr("Inserting the image…") : tr("Exporting the image…"),
                                            tr("Cancel"), 0, 1000, this);
         cardProgress->setObjectName("cardProgress");
-        cardProgress->setWindowTitle(msCard ? tr("Memory Stick") : cfCard ? tr("External CF") : tr("SD card"));
+        cardProgress->setWindowTitle(msCard ? tr("Memory Stick") : cfCard ? tr("CompactFlash") : tr("SD card"));
         cardProgress->setWindowModality(Qt::WindowModal);
         cardProgress->setAutoClose(false); cardProgress->setAutoReset(false);
         cardProgress->setMinimumDuration(500);
@@ -4767,6 +4894,13 @@ bool MainWindow::event(QEvent* event) {
     if (event->type() == QEvent::ScreenChangeInternal) danaView.setDensity(devicePixelRatioF());
     return QMainWindow::event(event);
 }
+void MainWindow::showPsionCase(const QString& state) {
+    if (state != "open" && state != "closed") return;
+    psionCase = state;
+    psionCaseButton->setText(state == "open" ? tr("Close case") : tr("Open case"));
+    refresh();
+}
+
 void MainWindow::showZaurusHardware(const QString& state) {
     if (!frondFirmware::isZaurus(runningDevice)) return;
     const auto lid = zaurusLid->findData(state.section(' ', 0, 0));
@@ -4912,6 +5046,7 @@ void MainWindow::exchangeResult(bool ok, const QString& message) {
         QFile::remove(frondSessions::markerPath(sessionPath));
         QFile::remove(frondSessions::workPath(sessionPath));
         const auto dir = runningMachineDir();
+        if (frondFirmware::isPsionPro(runningDevice)) frondSessions::clearPsionProBootInputs(dir);
         if (cardSlot == compactFlashSlot) {
             const auto cards = frondCards::descriptorsOf(sessionPath);
             const auto cf = std::find_if(cards.cbegin(), cards.cend(), [](const auto& d) { return d.kind == 6; });
@@ -4934,13 +5069,15 @@ void MainWindow::exchangeResult(bool ok, const QString& message) {
         exchangeStage = ExchangeStage::Open;
         openExchangeCard();
     } else if (stage == ExchangeStage::PutIn) {
-        if (!exchangeWasInserted && !frondFirmware::isZaurus(runningDevice)) {
+        if (!exchangeWasInserted && cardSlot != compactFlashSlot && !frondFirmware::isZaurus(runningDevice)) {
             exchangeStage = ExchangeStage::EjectAgain;
             if (!send(cardCommand("eject"))) exchangeResult(false, tr("Couldn't reach the emulator."));
             return;
         }
+        const bool compactFlash = cardSlot == compactFlashSlot;
         endExchange();
-        notify(exchangeWasInserted ? tr("Card put back in.") : tr("Card put back in, ejected."));
+        if (compactFlash) save();
+        else notify(exchangeWasInserted ? tr("Card put back in.") : tr("Card put back in, ejected."));
     } else if (stage == ExchangeStage::EjectAgain) {
         endExchange();
         notify(tr("Card put back in, ejected."));
@@ -5000,7 +5137,7 @@ QString MainWindow::runningMachineDir() const {
 QString MainWindow::runningCardName(int n) const {
     // Files names the card while it's taken out for the exchange.
     if (!present(n) && (exchangeStage == ExchangeStage::None || cardSlot != n)) return tr("No card");
-    if (n == compactFlashSlot) return tr("External CF");
+    if (n == compactFlashSlot) return frondFirmware::isZaurus(runningDevice) ? tr("External CF") : tr("CompactFlash");
     const auto dir = runningMachineDir();
     const auto slot = frondCards::readSlot(dir, n);
     frondCards::Card card;

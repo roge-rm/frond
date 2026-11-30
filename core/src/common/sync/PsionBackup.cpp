@@ -395,7 +395,7 @@ struct Backup : std::enable_shared_from_this<Backup> {
     std::ofstream manifest;
     std::deque<std::string> folders{""};  // below the root, each ending in a backslash ("" is the root)
     std::deque<std::pair<std::string, DirEntry>> pending;
-    std::vector<std::string> skipped, refused;
+    std::vector<std::string> skipped, vanished, refused;
     uint64_t count{0}, bytes{0};
     bool finished{false};
     std::function<void(JobResult)> done;
@@ -445,6 +445,10 @@ struct Backup : std::enable_shared_from_this<Backup> {
             message += " Skipped, in use on the Psion:";
             for (const auto& s : skipped) message += "\n" + s;
         }
+        if (!vanished.empty()) {
+            message += " Skipped, disappeared during backup:";
+            for (const auto& s : vanished) message += "\n" + s;
+        }
         if (!refused.empty()) {
             message += " Skipped, names the host can't use safely:";
             for (const auto& s : refused) message += "\n" + s;
@@ -454,6 +458,10 @@ struct Backup : std::enable_shared_from_this<Backup> {
     void Store(const std::string& below, const DirEntry& entry, int32_t s, const Bytes& data) {
         if (s == errInUse || s == -21) {
             skipped.push_back(Latin1ToUtf8(below));
+            return Step();
+        }
+        if (s == errNotFound || s == errPathNotFound) {
+            vanished.push_back(Latin1ToUtf8(below));
             return Step();
         }
         if (s != errNone) return Finish({s, Latin1ToUtf8(below) + ": " + ErrorText(s)});

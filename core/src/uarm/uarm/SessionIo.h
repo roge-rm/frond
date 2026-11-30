@@ -6,6 +6,7 @@
 #include "BackgroundJob.h"
 #include "FileCardBacking.h"
 #include "MachineFolder.h"
+#include "device_profile5.h"
 #include "md5.h"
 #include "session/session_file5.h"
 #include "storage/Io.h"
@@ -880,7 +881,7 @@ inline bool resolveCardSwap(const std::filesystem::path& folder, Contents& parse
             cards.push_back(media);
         }
     std::error_code cfError;
-    const bool allowCfSwap = zaurus &&
+    const bool allowCfSwap = deviceTypeHasCompactFlash5(deviceTypeNamed5(parsed.deviceName.c_str())) &&
         std::filesystem::is_regular_file(folder / frondMachine::cfSlotFile, cfError);
     bool describedCf = false;
     for (const auto& media : parsed.media) {

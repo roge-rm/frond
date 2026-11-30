@@ -28,7 +28,17 @@ int main() {
     std::cout << "{\"validation\":\"geometry only; boot compatibility requires separate evidence\",\"groups\":[";
     for (size_t n = 0; n < sizeof(deviceGroups5) / sizeof(deviceGroups5[0]); ++n)
         std::cout << (n ? "," : "") << std::quoted(deviceGroupName5(deviceGroups5[n]));
-    std::cout << "],\"profiles\":[";
+    std::cout << "],\"psion_pro_firmware\":{";
+    auto firmware = [](const char* key, const DeviceFirmwareFile5& file) {
+        std::cout << std::quoted(key) << ":{\"name\":" << std::quoted(file.name) << ",\"bytes\":"
+                  << file.bytes << ",\"sha256\":" << std::quoted(file.sha256) << '}';
+    };
+    firmware("boot_flash", psion5mxProBootFlash5);
+    std::cout << ',';
+    firmware("german_os", psion5mxProGermanOs5);
+    std::cout << ',';
+    firmware("english_os", psion5mxProEnglishOs5);
+    std::cout << "},\"profiles\":[";
     bool first = true;
     for (const auto& p : deviceProfiles5) {
         if (!first) std::cout << ',';

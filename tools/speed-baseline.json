@@ -1,5 +1,5 @@
 {
-  "note": "Recipes for tools/speed-check.py --counts. A recipe runs in benchmark-replay, or in frond-68k with runner frond-68k; engines limits the engines it runs in. A cold boot without nand gets a blank NAND where the device has one. rom is under FROND_DEVICE_IMAGES (the Z22's is its boot NAND), card (a Zodiac SD image) under ZODIAC_CARDS, session names the variable holding a session path, replay is in tests/fixtures. results are per engine; input is the start of the SHA-256 of the ROM or session they came from. Refresh with --update after a change that's meant to move them. A recipe with measure set runs and prints what it read (read: speedy takes Speedy 7.1's detail form from RAM) but has no results to compare. Psion Revo recipes (revo-boot, revo-busy, revo-plus-busy and revo-618c-busy) run on guest time with the RTC at 2000-01-01; their rom is beside the Palm folder (../psion/...), cycles are CPU clocks with halted time and, as Exact doesn't count instructions, Exact's instructions are its busy clocks.",
+  "note": "Recipes for tools/speed-check.py --counts. A recipe runs in benchmark-replay, or in frond-68k with runner frond-68k; engines limits the engines it runs in. A cold boot without nand gets a blank NAND where the device has one. rom is under FROND_DEVICE_IMAGES (the Z22's is its boot NAND), card (a Zodiac SD image) under ZODIAC_CARDS, session names the variable holding a session path, replay is in tests/fixtures. results are per engine; input is the start of the SHA-256 of the ROM or session they came from. Refresh with --update after a change that's meant to move them. A recipe with measure set runs and prints what it read (read: speedy takes Speedy 7.1's detail form from RAM) but has no results to compare. Windermere Psion recipes run on guest time with the RTC at 2000-01-01; the Revo ROM is beside the Palm folder (../psion/...) and the 5mx-family ROMs and boot cards are under FROND_PSION_IMAGES, cycles are CPU clocks with halted time and, as Exact doesn't count instructions, Exact's instructions are its busy clocks.",
   "recipes": {
     "tg50-boot": {
       "rom": "Sony/CLIE-TG50/Sony-Clie-TG50-nor.bin",
@@ -646,6 +646,144 @@
           "frame_sequence_hash": "f5344ed18db35450",
           "pcm_hash": "8e4ef9c4a9a944d1",
           "input": "f32d30f449d72f5d"
+        }
+      }
+    },
+    "5mx-boot-word": {
+      "device": "psion-5mx",
+      "images": "FROND_PSION_IMAGES",
+      "rom": "5mx.bin",
+      "replay": "5mx-word.replay",
+      "ms": 45000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 45000500081,
+          "cycles": 1658897874,
+          "instructions": 738984874,
+          "jit_instructions": 0,
+          "lcd_frames": 66,
+          "changed_frames": 66,
+          "pcm_frames": 10057,
+          "frame_sequence_hash": "72195a99860dd7dc",
+          "pcm_hash": "cfb681908377a48d",
+          "input": "21ed450c7b840d3a"
+        },
+        "fast": {
+          "guest_ns": 45000810844,
+          "cycles": 1658909615,
+          "instructions": 210300424,
+          "jit_instructions": 177877177,
+          "lcd_frames": 67,
+          "changed_frames": 67,
+          "pcm_frames": 10057,
+          "frame_sequence_hash": "f88744143bc4514a",
+          "pcm_hash": "85b6b0703f3c3ec9",
+          "input": "21ed450c7b840d3a"
+        }
+      }
+    },
+    "mc218-boot-word": {
+      "device": "psion-mc218",
+      "images": "FROND_PSION_IMAGES",
+      "rom": "mc218.bin",
+      "replay": "mc218-word.replay",
+      "ms": 45000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 45000984212,
+          "cycles": 1658915721,
+          "instructions": 288829200,
+          "jit_instructions": 0,
+          "lcd_frames": 47,
+          "changed_frames": 47,
+          "pcm_frames": 10057,
+          "frame_sequence_hash": "136f71bdfff4ebb1",
+          "pcm_hash": "697872a36967b1f5",
+          "input": "d80c257442d9706e"
+        },
+        "fast": {
+          "guest_ns": 45000317870,
+          "cycles": 1658891442,
+          "instructions": 82959271,
+          "jit_instructions": 66425415,
+          "lcd_frames": 51,
+          "changed_frames": 51,
+          "pcm_frames": 10058,
+          "frame_sequence_hash": "b836c18488bd43dd",
+          "pcm_hash": "c6aa837e2e90488d",
+          "input": "d80c257442d9706e"
+        }
+      }
+    },
+    "5mx-pro-de-boot-word": {
+      "device": "psion-5mx-pro",
+      "images": "FROND_PSION_IMAGES",
+      "rom": "pro.bin",
+      "psion_cf": "pro-de.img",
+      "replay": "5mx-word.replay",
+      "ms": 45000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 45000950330,
+          "cycles": 1658914960,
+          "instructions": 904477588,
+          "jit_instructions": 0,
+          "lcd_frames": 232,
+          "changed_frames": 232,
+          "pcm_frames": 100127,
+          "frame_sequence_hash": "ecf55dabb2919d92",
+          "pcm_hash": "2ddca21d0bbb975d",
+          "input": "8a33a2608341baf8"
+        },
+        "fast": {
+          "guest_ns": 45000957627,
+          "cycles": 1658915267,
+          "instructions": 250573114,
+          "jit_instructions": 210997019,
+          "lcd_frames": 195,
+          "changed_frames": 195,
+          "pcm_frames": 100127,
+          "frame_sequence_hash": "7457237d4f535c2",
+          "pcm_hash": "b10b2d0c974a74a5",
+          "input": "8a33a2608341baf8"
+        }
+      }
+    },
+    "5mx-pro-en-boot-word": {
+      "device": "psion-5mx-pro",
+      "images": "FROND_PSION_IMAGES",
+      "rom": "pro.bin",
+      "psion_cf": "pro-en.img",
+      "replay": "5mx-word.replay",
+      "ms": 45000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 45000814941,
+          "cycles": 1658909969,
+          "instructions": 868321169,
+          "jit_instructions": 0,
+          "lcd_frames": 240,
+          "changed_frames": 240,
+          "pcm_frames": 100128,
+          "frame_sequence_hash": "5a7883d8e9581f07",
+          "pcm_hash": "2b81145a83c6e521",
+          "input": "8cc812b0a1fc3a23"
+        },
+        "fast": {
+          "guest_ns": 45000920870,
+          "cycles": 1658913912,
+          "instructions": 240791444,
+          "jit_instructions": 201685984,
+          "lcd_frames": 198,
+          "changed_frames": 198,
+          "pcm_frames": 100127,
+          "frame_sequence_hash": "877a479fec6c629a",
+          "pcm_hash": "651dd92be240d9ed",
+          "input": "8cc812b0a1fc3a23"
         }
       }
     },

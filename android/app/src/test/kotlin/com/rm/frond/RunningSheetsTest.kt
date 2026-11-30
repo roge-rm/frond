@@ -161,6 +161,16 @@ class RunningSheetsTest {
         }
     }
 
+    @Test fun fiveMxUsesTheCompactFlashSlotForStorage() {
+        val fiveMx = Device.byId("psion-5mx")!!
+        fun rows(n: Int, state: SdCard.State) = RunningSheets.cardRows(fiveMx, state, false, false, n)
+        assertEquals(emptyList<CardRow>(), rows(0, SdCard.State.NONE))
+        assertEquals(listOf(CardRow.SLOT, CardRow.CREATE_CF, CardRow.IMPORT_CF_IMAGE), rows(1, SdCard.State.NONE))
+        assertTrue(CardRow.FILES in rows(1, SdCard.State.INSERTED))
+        assertTrue(CardRow.WRITE_PROTECT in rows(1, SdCard.State.EJECTED))
+        assertTrue(CardRow.EXPORT_IMAGE in rows(1, SdCard.State.EJECTED))
+    }
+
     @Test fun bothZodiacSdSlotsShowWriteProtection() {
         for (id in listOf("tapwave-zodiac-1", "tapwave-zodiac-2")) {
             val zodiac = Device.byId(id)!!
@@ -204,6 +214,28 @@ class RunningSheetsTest {
         val rows = RunningSheets.displayRows(clie)
         assertTrue(DisplayRow.JOG in rows && DisplayRow.SHOW_KEYBOARD !in rows)
         for (device in Device.entries) assertEquals(device.id, device.sideTabWidth > 0, device.jogControls)
+    }
+
+    @Test fun fiveMxOffersScreenOnlyInDisplaySettings() {
+        val fiveMx = Device.byId("psion-5mx")!!
+        val revo = Device.byId("psion-revo")!!
+        val zaurus = Device.byId(Device.ZAURUS_ID)!!
+        assertTrue(DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(fiveMx))
+        assertTrue(fiveMx in Device.shown)
+        for (device in listOf(revo, zaurus, Device.TX))
+            assertFalse(device.id, DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(device))
+    }
+
+    @Test fun fiveMxUsesThePsionServicesInSavedMachines() {
+        for (id in listOf("psion-5mx", Device.PSION_MC218_ID, Device.PSION_5MX_PRO_ID)) {
+            val device = Device.byId(id)!!
+            assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
+            assertEquals(SyncProtocol.PSION, SyncProtocol.forDevice(device))
+            assertEquals(listOf(AudioRow.SOUND, AudioRow.MICROPHONE), RunningSheets.audioRows(device))
+            assertTrue(device.serialPort && device.modem && device.infrared && device.irPhone)
+            assertEquals(listOf(ConnRow.BEAM, ConnRow.SERIAL), RunningSheets.connectionRows(device, NetRelay.Phase.OFF, false))
+            assertTrue(DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(device))
+        }
     }
 
     @Test fun onlyTheZire72HasACameraRow() {

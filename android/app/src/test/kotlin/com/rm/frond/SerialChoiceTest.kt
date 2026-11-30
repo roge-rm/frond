@@ -212,6 +212,22 @@ class SerialChoiceTest {
         assertEquals("Printer", CoreLink.Status("printer", title = "Infrared").text)
     }
 
+    @Test fun printerViaPcIsOnlyOfferedOnRevoDocks() {
+        val choice = InfraredChoice.PLP_PRINTER
+        val revo = requireNotNull(Device.byId("psion-revo"))
+        val plus = requireNotNull(Device.byId("psion-revo-plus"))
+        val settings = MachineSettings(serial = choice)
+        assertEquals(choice, MachineSettings.from(settings.json()).serial)
+        assertEquals(choice, settings.forDevice(revo, plus).serial)
+        assertEquals("off", settings.forDevice(revo, Device.TX).serial)
+        assertEquals("off", MachineSettings.from(JSONObject().put("infrared", choice)).infrared)
+        assertEquals(listOf("off" to "Off", choice to "Printer via PC"),
+            InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = revo.epoc))
+        assertEquals(listOf("off" to "Off"),
+            InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = Device.TX.epoc))
+        assertEquals("Printer via PC", CoreLink.Status(choice, title = "Serial").text)
+    }
+
     @Test fun statusLine() {
         assertEquals("Off", CoreLink.Status(title = "Serial").text)
         assertEquals("Serial: Unknown connection", CoreLink.Status("link:cc33", title = "Serial").text)

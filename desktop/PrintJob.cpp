@@ -64,7 +64,60 @@ void pdfOutput(QPrinter* printer, const QString& path) {
     printer->setPageOrientation(QPageLayout::Portrait);
 }
 
+static void setPaper(QPrinter* printer, const frond::PositionedPrintPage& page) {
+    if (printer->outputFormat() == QPrinter::PdfFormat)
+        printer->setPageSize(QPageSize(QSizeF(page.widthTwips / 20.0, page.heightTwips / 20.0), QPageSize::Point));
+}
+
+static int drawPositionedPages(QPrinter* printer, const std::vector<frond::PositionedPrintPage>& pages) {
+    setPaper(printer, pages.front());
+    QPainter painter(printer);
+    if (!painter.isActive()) return 0;
+    int drawn = 0;
+    for (const auto& page : pages) {
+        if (drawn) {
+            setPaper(printer, page);
+            if (!printer->newPage()) break;
+        }
+        const auto area = printer->pageLayout().paintRectPixels(printer->resolution());
+        const double scale = std::min(double(area.width()) / page.widthTwips, double(area.height()) / page.heightTwips);
+        painter.save();
+        // A QPrinter painter already starts at the printable area's top left.
+        painter.translate((area.width() - page.widthTwips * scale) / 2, (area.height() - page.heightTwips * scale) / 2);
+        painter.scale(scale, scale);
+        painter.setClipRect(QRectF(0, 0, page.widthTwips, page.heightTwips));
+        for (const auto& run : page.runs) {
+            QFont font(QString::fromStdString(run.font));
+            font.setPixelSize(run.fontTwips);
+            font.setBold(run.bold);
+            font.setItalic(run.italic);
+            font.setUnderline(run.underline);
+            font.setStrikeOut(run.strikeout);
+            const auto text = QString::fromStdString(run.text);
+            const double advance = QFontMetricsF(font, printer).horizontalAdvance(text);
+            double x = run.xTwips;
+            if (run.alignment == frond::PrintAlignment::centre) x += (run.widthTwips - advance) / 2;
+            if (run.alignment == frond::PrintAlignment::right) x += run.widthTwips - advance;
+            painter.save();
+            if (run.clip) {
+                const auto& clip = *run.clip;
+                painter.setClipRect(QRectF(QPointF(clip.leftTwips, clip.topTwips),
+                                           QPointF(clip.rightTwips, clip.bottomTwips)), Qt::IntersectClip);
+            }
+            painter.setFont(font);
+            painter.setPen(QColor::fromRgb(run.rgb));
+            painter.drawText(QPointF(x, run.yTwips), text);
+            painter.restore();
+        }
+        painter.restore();
+        ++drawn;
+    }
+    return drawn;
+}
+
 int drawPages(QPrinter* printer, const frond::PrintText& text) {
+    if (!text.renderable) return 0;
+    if (!text.positionedPages.empty()) return drawPositionedPages(printer, text.positionedPages);
     QPainter painter;
     if (!painter.begin(printer)) return 0;
     const auto area = printer->pageLayout().paintRectPixels(printer->resolution());

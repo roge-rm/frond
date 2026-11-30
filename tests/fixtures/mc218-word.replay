@@ -1,0 +1,5 @@
+# Stock EPOC reaches System (Desktop on the MC218), then the printed Word shortcut opens Word.
+38000 snapshot system.png
+40500 pen-down 457 258
+40700 pen-up
+44000 snapshot word.png

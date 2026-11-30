@@ -1,7 +1,10 @@
 // Rules of the shared Generic (6.0) text renderer in print/PrintText.h.
 #include "../print/PrintText.h"
+#include "../print/PrintWprt.h"
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 using namespace frond;
@@ -12,7 +15,111 @@ static int failures = 0;
 
 static PrintText r(const std::string &s) { return renderPrintText(reinterpret_cast<const uint8_t *>(s.data()), s.size()); }
 
-int main() {
+using Bytes = std::vector<uint8_t>;
+
+static void word(Bytes& bytes, uint32_t value) {
+    for (unsigned i = 0; i < 4; ++i) bytes.push_back(uint8_t(value >> (i * 8)));
+}
+
+static void packet(Bytes& spool, const Bytes& payload) {
+    word(spool, uint32_t(payload.size()));
+    spool.insert(spool.end(), payload.begin(), payload.end());
+}
+
+static void wprtPages() {
+    Bytes draw{0x07, 0x16, 'A', 'r', 'i', 'a', 'l', 1, 0, 0};
+    word(draw, 3);    // bold and italic
+    word(draw, 240);  // type size
+    word(draw, 5);    // baseline offset
+    draw.insert(draw.end(), {0x09, 1, 0x0d, 0x13, 0x34, 0x56, 0x28, 0x12, 'c', 'a', 'f', 0xe9});
+    for (int value : {100, 200, 900, 600, 240}) word(draw, value);
+    draw.push_back(2);
+    word(draw, 20);
+    draw.push_back(0x01);
+
+    Bytes spool;
+    packet(spool, {0x2a, 0x2a, 9, 0, 0, 0, 0xd0, 0x2f, 0, 0, 0xe0, 0x3d, 0, 0, 0});
+    const size_t layoutSize = spool.size();
+    Bytes first{0x2a, 0xff};
+    word(first, uint32_t(draw.size() + 8));
+    word(first, 1000);
+    word(first, 1000);
+    first.insert(first.end(), draw.begin(), draw.begin() + 3);
+    packet(spool, first);
+    Bytes second{0x2a};
+    second.insert(second.end(), draw.begin() + 3, draw.end());
+    packet(spool, second);
+    packet(spool, {0xff, 0xff, 9, 0, 0, 0, 0xe8, 3, 0, 0, 0xe8, 3, 0, 0, 0x01});
+
+    auto pages = renderWprtText(spool.data(), spool.size());
+    CHECK(pages.renderable && pages.pages.empty() && pages.positionedPages.size() == 2);
+    if (pages.positionedPages.size() == 2) {
+        const auto& p = pages.positionedPages[0];
+        CHECK(p.widthTwips == 12240 && p.heightTwips == 15840 && p.runs.size() == 1);
+        if (p.runs.size() == 1) {
+            const auto& run = p.runs[0];
+            CHECK(run.text == "caf\xc3\xa9" && run.font == "Arial");
+            CHECK(run.fontTwips == 240 && run.bold && run.italic && run.underline && !run.strikeout);
+            CHECK(run.xTwips == 100 && run.yTwips == 445 && run.widthTwips == 780);
+            CHECK(run.alignment == PrintAlignment::right && run.rgb == 0x133456);
+        }
+        CHECK(pages.positionedPages[1].runs.empty());
+    }
+
+    const auto withoutLayout = renderWprtText(spool.data() + layoutSize, spool.size() - layoutSize);
+    CHECK(withoutLayout.renderable && withoutLayout.positionedPages.size() == 2);
+    if (!withoutLayout.positionedPages.empty()) {
+        CHECK(withoutLayout.positionedPages[0].widthTwips == 11907);
+        CHECK(withoutLayout.positionedPages[0].heightTwips == 16840);
+    }
+
+    auto held = spool;
+    held.insert(held.end(), spool.begin() + layoutSize, spool.end());
+    const auto bothJobs = renderWprtText(held.data(), held.size());
+    CHECK(bothJobs.renderable && bothJobs.positionedPages.size() == 4);
+    if (bothJobs.positionedPages.size() == 4) {
+        CHECK(bothJobs.positionedPages[1].widthTwips == 12240);
+        CHECK(bothJobs.positionedPages[2].widthTwips == 11907);
+    }
+
+    for (size_t i = 0; i < spool.size(); ++i)
+        CHECK(!renderWprtText(spool.data(), i).renderable);
+    spool.back() = 0x25;  // A bitmap needs a page renderer that draws it.
+    const auto unsupported = renderWprtText(spool.data(), spool.size());
+    CHECK(!unsupported.renderable && unsupported.positionedPages.empty() && !unsupported.reason.empty());
+}
+
+// Optional private two-packet Word capture, without the spool's frame lengths.
+static void capturedWprt(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    const Bytes capture((std::istreambuf_iterator<char>(file)), {});
+    CHECK(capture.size() == 442);
+    if (capture.size() != 442) return;
+    Bytes spool;
+    packet(spool, Bytes(capture.begin(), capture.begin() + 15));
+    packet(spool, Bytes(capture.begin() + 15, capture.end()));
+    const auto result = renderWprtText(spool.data(), spool.size());
+    CHECK(result.renderable && result.positionedPages.size() == 1);
+    if (result.positionedPages.size() == 1) {
+        const auto& p = result.positionedPages[0];
+        CHECK(p.widthTwips == 11907 && p.heightTwips == 16840 && p.runs.size() == 1);
+        if (!p.runs.empty()) {
+            CHECK(p.runs[0].text == "Hello from Frond's clipboard, caf\xc3\xa9");
+            CHECK(p.runs[0].xTwips == 1474 && p.runs[0].yTwips == 1310);
+        }
+    }
+}
+
+static void capturedWprtSpool(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    const Bytes spool((std::istreambuf_iterator<char>(file)), {});
+    const auto result = renderWprtText(spool.data(), spool.size());
+    CHECK(result.renderable && result.positionedPages.size() == 2);
+    for (const auto& page : result.positionedPages)
+        CHECK(page.widthTwips == 11907 && page.heightTwips == 16840 && !page.runs.empty());
+}
+
+int main(int argc, char** argv) {
     // Line ends: CR, LF, CRLF (once) and a mixed run.
     CHECK(r("a\r\nb\r\n").pages == (std::vector<Lines>{{"a", "b"}}));
     CHECK(r("a\nb").pages == (std::vector<Lines>{{"a", "b"}}));
@@ -69,6 +176,9 @@ int main() {
     CHECK(t.renderable && t.pages.size() == 1);
     CHECK((t.pages[0] == Lines{"Palm OS Test Page", "", "Generic printer", "  tab   here"}));
 
+    wprtPages();
+    if (argc > 1) capturedWprt(argv[1]);
+    if (argc > 2) capturedWprtSpool(argv[2]);
     if(failures) return 1;
     std::puts("print-text ok");
     return 0;

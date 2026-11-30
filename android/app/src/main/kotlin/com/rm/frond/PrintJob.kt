@@ -27,6 +27,7 @@ object PrintJob {
     const val COLUMNS = 80
     const val LINES_PER_PAGE = 66
     const val NOT_TEXT = "Only the Generic printer profile can be shown as pages"
+    const val NOT_WPRT_TEXT = "This Printer via PC job can be saved as raw data"
 
     // A job counts as received when bytes have come in and then stopped for this long.
     const val PAUSE_MS = 3000L
@@ -60,7 +61,12 @@ object PrintJob {
         else -> wifiReadout(parsePort("wifi $state"))
     }
 
-    class Pages(val renderable: Boolean, val reason: String, val pages: List<List<String>>)
+    data class Clip(val left: Int, val top: Int, val right: Int, val bottom: Int)
+    data class Run(val font: String, val text: String, val x: Int, val y: Int, val width: Int,
+        val fontSize: Int, val alignment: Int, val rgb: Int, val flags: Int, val clip: Clip?)
+    data class PositionedPage(val width: Int, val height: Int, val runs: List<Run>)
+    class Pages(val renderable: Boolean, val reason: String, val pages: List<List<String>>,
+        val positioned: List<PositionedPage> = emptyList())
 
     private val high = intArrayOf(
         0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x2666, 0x2663, 0x2665,

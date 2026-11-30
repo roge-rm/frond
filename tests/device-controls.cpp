@@ -3312,17 +3312,21 @@ static void revoControls() {
         guest.noPen();
     }
     for(const auto& a:areas) {
-        const auto r=revoKeyRect(layout,art.keys[revoKeyIndex(RevoLegends::uk,a.name)]);
+        const int index=revoKeyIndex(RevoLegends::uk,a.name);
+        const auto r=revoKeyRect(layout,art.keys[index]);
         int px,py;
         assert(revoGuestPen(layout,r.x+r.w/2,r.y+r.h/2,px,py));
         click(r.x+r.w/2,r.y+r.h/2,true);
         guest.pen(true,px,py);
+        assert(input.Stick().revoIcon==index);
         click(r.x+r.w/2,r.y+r.h/2,false);
         guest.pen(false);
+        assert(input.Stick().revoIcon==-1);
         guest.expect({});
     }
     click(layout.screen.x+100,layout.screen.y+50,true);
     guest.pen(true,100,50);
+    assert(input.Stick().revoIcon==-1);
     click(layout.screen.x+100,layout.screen.y+50,false);
     guest.pen(false);
     // Palm host keys don't reach the matrix: F5 (Voice) would be revoKey(6,0), n.
@@ -3355,6 +3359,26 @@ static void revoControls() {
         const int index=revoKeyIndex(RevoLegends::uk,name);
         if(index<0){std::fprintf(stderr,"no Revo key %s\n",name);assert(false);}
         assert(revoHostKey(scan)==revoArtKey(art.keys[index]));
+        assert(revoHostKey(scan,true)==revoArtKey(art.keys[index]));
+    }
+    Guest series5mx(deviceTypePsion5mx);
+    DisplayConfiguration wideDisplay{640,240,0,0};
+    series5mx.setDisplay(wideDisplay);
+    DeviceControlView wideView;
+    wideView.revo = RevoVariant::series5mx;
+    SdlEventHandler wideInput(&series5mx, 1, wideDisplay, Rotation::portrait_0, wideView);
+    // The host key and the recorder keys reach their matrix positions through SDL.
+    for (const auto [scan, column, row] : {std::tuple{SDL_SCANCODE_A, 4, 4}, std::tuple{SDL_SCANCODE_INSERT, 0, 6},
+                                          std::tuple{SDL_SCANCODE_HOME, 1, 6}, std::tuple{SDL_SCANCODE_PAGEUP, 7, 5}}) {
+        for (bool down : {true, false}) {
+            SDL_Event e{};
+            e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+            e.key.keysym.sym = SDL_GetKeyFromScancode(scan);
+            e.key.keysym.scancode = scan;
+            wideInput.HandleEvent(e);
+        }
+        series5mx.expect({{revoKey(column,row),true},{revoKey(column,row),false}});
+        if (scan != SDL_SCANCODE_A) assert(revoHostKey(scan) == keyInvalid);
     }
 }
 static void zaurusSwivelPanel() {
@@ -3523,6 +3547,9 @@ int main(int argc,char** argv) {
     }
     if(argc==2 && std::strcmp(argv[1],"--clie-gamepad")==0) {
         clieGamepad();SDL_Quit();puts("PASS: TG50 game controller below and around, keys, hit areas, jog tab placements and pressed art");return 0;
+    }
+    if(argc==2 && std::strcmp(argv[1],"--revo")==0) {
+        revoControls();SDL_Quit();puts("PASS: Revo keys, icons, pen and host keys");return 0;
     }
     if(argc==2 && std::strcmp(argv[1],"--tg50-layout")==0) {
         tg50RuntimeTab();SDL_Quit();puts("PASS: TG50 sidebar/LCD pixel boundaries and pen bounds at fractional scales and four rotations");return 0;

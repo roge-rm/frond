@@ -612,6 +612,21 @@ void Wprt::Answer(const Bytes& m) {
 Host::Host(std::function<uint64_t()> clock, const Link::Options& options)
     : link(options), ncp(link), rfsv(ncp), rpcs(ncp), rclip(ncp), wprt(ncp), clock(std::move(clock)) {}
 
+void Host::Service() {
+    const uint64_t now = clock();
+    link.Service(now);
+    if (deferred && now >= deferredAt) {
+        std::function<void()> ready;
+        ready.swap(deferred);
+        ready();
+    }
+}
+
+void Host::AfterGuestTime(uint64_t nanoseconds, std::function<void()> done) {
+    deferredAt = clock() + nanoseconds;
+    deferred = std::move(done);
+}
+
 uint_fast16_t Host::ReadByte(void* p) {
     auto* h = static_cast<Host*>(p);
     h->Service();

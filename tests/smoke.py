@@ -8,7 +8,9 @@ Sessions, firmware copies and everything made here stay private under build/smok
 ready session or firmware is skipped with the command that makes it. A new device is an entry in SMOKE.
 FROND_CORE picks another core binary, like build/out/frond-jit (make frond-jit) for the Fast engine.
 FROND_DEVICE_IMAGES is the firmware folder (the deviceimages/palm layout, with Palm/TX/ and so on below it); the
-firmware steps are skipped without it. Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
+firmware steps are skipped without it. FROND_PSION_IMAGES supplies the private 5mx.bin, mc218.bin,
+pro.bin (v1.09 flash), pro-de.bin (German OS) and pro-en.img (raw CF with the patched English OS).
+Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
 """
 import argparse
 import array
@@ -26,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 import palm_boot
-from palm_boot import DEVICES
+from palm_boot import ROM_DEVICES
 from sd_results import ControlError, export_if_ready, read_log
 
 spec = importlib.util.spec_from_file_location('frond_run', ROOT / 'tools/frond-run.py')
@@ -37,6 +39,7 @@ CORE = Path(os.environ.get('FROND_CORE') or ROOT / 'out/frond').absolute()
 OUT = ROOT / 'build/smoke'
 # FROND_DEVICE_IMAGES points at another copy of the firmware folder (deviceimages/palm).
 PALM = palm_boot.palm_images() / 'Palm'
+PSION = Path(os.environ.get('FROND_PSION_IMAGES', '/nonexistent/set-FROND_PSION_IMAGES')).absolute()
 SDK = Path.home() / 'Projects/palm/palm-os-sdk/sdk-5r3'
 
 # nor or boot_nand, and optional nand: read-only firmware under PALM. setup takes a cold boot to
@@ -69,6 +72,13 @@ SMOKE = {
                        'nand': None, 'setup': 'tg50_setup', 'app': 'Date Book',
                        'taps': [(100, 100)], 'area': (0, 0, 320, 320),
                        'media': 'memory-stick-focused-qualification', 'audio': 'sony-general'},
+    'psion-revo': {'nor': PALM.absolute().parents[1] / 'psion/Psion/Revo/Revo_v1.06(390)_eng.bin',
+                   'nand': None, 'setup': 'revo_setup', 'area': (0, 0, 480, 160)},
+    'psion-5mx': {'nor': PSION / '5mx.bin', 'psion': True, 'word': 72},
+    'psion-mc218': {'nor': PSION / 'mc218.bin', 'psion': True, 'word': 457},
+    'psion-5mx-pro': {'nor': PSION / 'pro.bin', 'os': PSION / 'pro-de.bin', 'psion': True, 'word': 72},
+    'psion-5mx-pro-en': {'device': 'psion-5mx-pro', 'nor': PSION / 'pro.bin',
+                        'cf': PSION / 'pro-en.img', 'psion': True, 'word': 72},
 }
 PROBES = {'sd': 'FrondSDProbe.prc', 'audio': 'FrondAudioProbe.prc'}
 SD_MIB = 32
@@ -116,6 +126,9 @@ class Run:
             boot = ['--device', cfg.get('device', device), str(PALM / primary)]
             if cfg.get('nand'):
                 boot += ['--nand', str(PALM / cfg['nand'])]
+            for source, flag in (('os', '--psion-os'), ('cf', '--cf')):
+                if cfg.get(source):
+                    boot += [flag, str(cfg[source]), '--work-folder', str(work)]
         env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy')
         # Fast compiles in sync mode, so a run repeats; FROND_JIT_SYNC=0 tries the compile thread.
         env.setdefault('FROND_JIT_SYNC', '1')
@@ -304,9 +317,11 @@ def missing(device, action):
         return None
     if cfg.get('optional') and not cfg['nor']:
         return 'set FROND_TEST_E2_DENVFS_NOR to the 6 MiB E2 de-NVFS NOR'
-    if not os.environ.get('FROND_DEVICE_IMAGES') and not cfg.get('optional'):
+    if cfg.get('psion') and not os.environ.get('FROND_PSION_IMAGES'):
+        return 'set FROND_PSION_IMAGES to the private Series 5mx fixtures'
+    if not cfg.get('psion') and not os.environ.get('FROND_DEVICE_IMAGES') and not cfg.get('optional'):
         return 'set FROND_DEVICE_IMAGES to the firmware folder (deviceimages/palm)'
-    for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand')):
+    for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand'), cfg.get('os'), cfg.get('cf')):
         if name and not (PALM / name).is_file():
             return f'firmware {PALM / name} is missing'
     return None
@@ -323,8 +338,13 @@ def make_session(device):
     work = workdir(device)
     run = Run(device, work)
     try:
-        getattr(palm_boot, SMOKE[device]['setup'])(run.boot, work)
-        run.ready()
+        cfg = SMOKE[device]
+        if cfg.get('psion'):
+            palm_boot.setup_device(cfg.get('device', device), run.boot, work)
+        else:
+            getattr(palm_boot, cfg['setup'])(run.boot, work)
+            if device != 'psion-revo':
+                run.ready()
         time.sleep(1)
         session = OUT / 'machines' / device
         shutil.rmtree(session, ignore_errors=True)
@@ -354,6 +374,77 @@ def clear_reminder(device, work, session):
         return cleared, 'setup reminder dismissed'
     finally:
         run.close()
+
+
+def smoke_revo(device):
+    work = workdir(device)
+    area = SMOKE[device]['area']
+    run = Run(device, work, session_path(device), extra=('--emulated-time',))
+    try:
+        desktop = run.boot.wait_frame(work / 'system.png', palm_boot.revo_desktop, 60)
+        # Calc is on the icon strip below the LCD, in guest pen coordinates.
+        run.boot.tap(work, 340, 195)
+        # Wait for the operator buttons to finish painting before comparing saved frames.
+        def calc_ready(rows):
+            return palm_boot.revo_geometry(rows) and differing(desktop, rows, area) > .05 and sum(
+                rows[y][4 * x] < 128 for y in range(65, 147) for x in range(345, 416)
+            ) > 500
+
+        calc = run.boot.wait_frame(work / 'calc.png',
+                                   calc_ready, 30)
+        run.require('save', work / 'saved.session')
+    finally:
+        run.close()
+    run = Run(device, work, work / 'saved.session', extra=('--emulated-time',))
+    try:
+        run.boot.wait_frame(work / 'reloaded.png',
+                            lambda rows: palm_boot.revo_geometry(rows) and differing(calc, rows, area) < .01,
+                            30)
+    finally:
+        run.close()
+    return ['Calc', 'save+reload']
+
+
+def smoke_five_mx(device):
+    """Open a stock app and verify both engine transitions and the shared CF sidecar."""
+    work = workdir(device)
+    cfg = SMOKE[device]
+    launcher = palm_boot.launcher_check(cfg.get('device', device))
+    session = work / 'source'
+    shutil.copytree(session_path(device), session)
+    first = None
+    area = (0, 0, 570, 240)
+    for engine, previous in (('exact', None), ('fast', 'exact'), ('exact', 'fast')):
+        target = work / f'saved-{previous or "source"}'
+        run = Run(device, work, session, extra=('--engine', engine, '--speed', 'uncapped', '--emulated-time'))
+        try:
+            if previous is None:
+                desktop = run.wait_frame(work / 'system.png', launcher, 60)
+                start = time.monotonic()
+                run.tap(work, cfg['word'], 258)
+                first = run.wait_frame(work / 'word.png',
+                                       lambda rows: rows and not launcher(rows) and differing(desktop, rows, area) > .12, 60)
+                print(f'     {device} Word from System in {time.monotonic() - start:.2f} wall s', flush=True)
+                if run.request('cf-state') == 'none':
+                    run.require('cf-create', '32')
+            else:
+                run.wait_frame(work / f'{previous}-to-{engine}.png',
+                               lambda rows: rows and differing(first, rows, area) < .02, 60)
+            need(run.request('cf-state') == 'inserted', 'saved CompactFlash is missing')
+            if previous == 'fast':
+                run.require('cf-eject')
+                before = time.monotonic()
+                exported = work / 'card.img'
+                run.require('cf-export', exported)
+                need(exported.stat().st_size >= 32 << 20, 'incomplete CF export')
+                print(f'     {device} CF export ({exported.stat().st_size >> 20} MiB) in '
+                      f'{time.monotonic() - before:.2f} wall s', flush=True)
+            else:
+                run.require('save', target)
+                session = target
+        finally:
+            run.close()
+    return ['Word', 'Exact → Fast → Exact', 'CompactFlash export']
 
 
 def smoke(device, probes):
@@ -449,7 +540,7 @@ def main():
     p.add_argument('devices', nargs='*', choices=list(SMOKE))
     args = p.parse_args()
     for device in SMOKE:
-        need(SMOKE[device].get('device', device) in DEVICES, f'{device} is not in tools/palm_boot.py')
+        need(SMOKE[device].get('device', device) in ROM_DEVICES, f'{device} is not in tools/palm_boot.py')
     need(CORE.is_file(), 'build the core first: make')
     OUT.mkdir(parents=True, exist_ok=True)
     OUT.chmod(0o700)
@@ -473,9 +564,14 @@ def main():
                     failed.append(device)
                 continue
             cfg = SMOKE[device]
-            if cfg.get('media', 'sd') == 'sd' or cfg.get('audio', 'sndstream') == 'sndstream':
-                probes = probes or build_probes()
-            steps = smoke(device, probes or {})
+            if device == 'psion-revo':
+                steps = smoke_revo(device)
+            elif cfg.get('psion'):
+                steps = smoke_five_mx(device)
+            else:
+                if cfg.get('media', 'sd') == 'sd' or cfg.get('audio', 'sndstream') == 'sndstream':
+                    probes = probes or build_probes()
+                steps = smoke(device, probes or {})
             print(f'ok   {device}: {", ".join(steps)} ({time.monotonic() - started:.0f} s)', flush=True)
         except (Fail, ControlError, frond_run.RunError, AssertionError, OSError, subprocess.CalledProcessError) as error:
             print(f'FAIL {device}: {error} ({time.monotonic() - started:.0f} s; see build/smoke/work/{device}/)', flush=True)

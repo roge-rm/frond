@@ -35,7 +35,11 @@ class SdlEventHandler {
 
     DeviceKeyMask PressedButtons() const;
     // Where the analogue stick is held, for drawing; centred when let go.
-    DeviceStick Stick() const { return stick; }
+    DeviceStick Stick() const {
+        auto view = stick;
+        view.revoIcon = revoIcon;
+        return view;
+    }
     // Rumbles every open game controller while on, as the guest's vibrate motor (the Zodiac's rumble).
     // Call it once a slice with the motor's state; nowUsec is host time.
     // Returns whether an open game controller can rumble.
@@ -152,7 +156,7 @@ class SdlEventHandler {
     const DeviceControlProfile* inputControls;
     bool followsDevice{false};
     // The Psion Revo: the host keyboard is its keyboard (revoHostKey), Ctrl shortcuts go to the guest.
-    KeyId RevoFallback(KeyId key) const;
+    KeyId FallbackKey(const SDL_Keysym& key) const;
     bool revo{false};
     DeviceControlView controlView;
     KeyId pointerKey{keyInvalid};
@@ -178,6 +182,7 @@ class SdlEventHandler {
     DeviceStick padStick{};
     DeviceStick stick{};
     bool penDown{false};
+    int revoIcon{-1};
     // A Zaurus Power tap holds the key (one built-in hold) for zaurusPowerHoldMs of guest time from
     // powerTapAt (guest ns). An input replay's Power is another built-in hold. Losing focus keeps
     // both: they let go by themselves.

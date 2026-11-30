@@ -12,9 +12,14 @@
 #include "revo_eeprom.h"
 
 struct WindermereOptions {
-    // Bytes of ROM on each of CS0 and CS1: the image's first half goes on CS0 (0x00000000), the second on
-    // CS1 (0x10000000), each repeating through its 256 MiB.
+    bool series5mx = false;
+    bool bootFlash = false;
+    // CS0 starts at 0x00000000 and CS1 at 0x10000000. The image holds the two chips in that order.
+    // Each ROM chip repeats through its own 256 MiB window. The 5mx Pro maps only its boot flash.
+    // For ROM boards a zero CS1 size means both chips are the same size.
     uint32_t romChipBytes = 4u << 20;
+    uint32_t romChip1Bytes = 0;
+    uint32_t cs1Bytes() const { return bootFlash ? 0 : romChip1Bytes ? romChip1Bytes : romChipBytes; }
     // DRAM on the first bank (0xc0000000), repeating through its 256 MiB; the other three banks are empty.
     uint32_t ramBytes = 8u << 20;
     // Board inputs on ports A to E where the pin isn't driven (keys come in through keyboardRows).

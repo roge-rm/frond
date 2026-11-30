@@ -35,7 +35,8 @@ import java.io.File
 
 // `cards`: Add device's card per slot of a two-slot machine, a drawer card's id or "" for none.
 data class MachineDraft(val device: Device, val settings: MachineSettings = MachineSettings(), val sessionId: String? = null,
-                        val cards: List<String> = listOf("", ""), val zaurus: ZaurusImages.Picks = ZaurusImages.Picks())
+                        val cards: List<String> = listOf("", ""), val zaurus: ZaurusImages.Picks = ZaurusImages.Picks(),
+                        val psionBoot: PsionProImages.Pick = PsionProImages.Pick())
 
 // Import, export and duplicate run here, so a recreated activity doesn't cancel them or leave the
 // Copying dialog up. The state is shared with whichever HomeModel is current.
@@ -109,7 +110,7 @@ class HomeModel(private val activity: HomeActivity) {
         controls = null
     }
 
-    // Devices with at least one session, in Device.shown order.
+    // Devices with at least one session, including staged boards that can reopen saved sessions.
     val added get() = Device.shown.filter { d -> sessions.any { it.device == d } }
     // Machines whose controller map Settings can set, by device in Device.shown order, then by name.
     val controllerMachines get() = controllerMachines(sessions)
@@ -291,6 +292,10 @@ class HomeModel(private val activity: HomeActivity) {
             alert = "No firmware" to "Import the ${device.label} firmware first."
             return
         }
+        if (device.psion5mxPro && !session.saved && PsionProImages.arguments(session.folder).isEmpty()) {
+            alert = "Missing boot image" to "Choose an OS image or CompactFlash boot card when adding a Series 5mx Pro."
+            return
+        }
         Sessions.markUsed(activity, session)
         activity.startActivity(
             session.settings.applyTo(settings).putInto(Intent(activity, Emulators.activity(device)))
@@ -321,13 +326,14 @@ class HomeModel(private val activity: HomeActivity) {
     }
 
     fun cancelMachine() {
-        if (copying && machineDraft?.device?.zaurus == true) return
+        if (copying && machineDraft?.device?.let { it.zaurus || it.psion5mxPro } == true) return
         val picked = machineDraft?.settings?.soundFont
         machineDraft = null
         if (!picked.isNullOrEmpty()) pruneSoundFonts()
     }
 
     fun chooseMachine(device: Device) {
+        if (copying || device !in Device.shown) return
         machineDraft?.takeIf { it.sessionId == null }?.let {
             val picks = if (it.device == device) it.zaurus
                 else ZaurusImages.Picks(sizeGb = ZaurusCf.defaultSizeGb(device.id))
@@ -339,6 +345,26 @@ class HomeModel(private val activity: HomeActivity) {
         val draft = machineDraft ?: return
         if (draft.device.zaurus && draft.sessionId == null)
             machineDraft = draft.copy(zaurus = change(draft.zaurus))
+    }
+
+    fun choosePsionBoot(change: (PsionProImages.Pick) -> PsionProImages.Pick) {
+        val draft = machineDraft ?: return
+        if (!copying && draft.device.psion5mxPro && draft.sessionId == null)
+            machineDraft = draft.copy(psionBoot = change(draft.psionBoot))
+    }
+
+    private fun addPsionPro(draft: MachineDraft) {
+        if (draft.psionBoot.uri == null) return
+        val app = activity.applicationContext
+        lateinit var session: Session
+        runJob("Copying the boot image", "Couldn't add the Series 5mx Pro", null, cancellable = true, onSuccess = { current ->
+            DevicePicker.remember(app, draft.device)
+            current.machineDraft = null
+            current.start(session)
+        }) { cancelled, progress ->
+            session = Sessions.createPsionPro(app, draft.device, draft.settings, draft.psionBoot, cancelled, progress)
+            null
+        }
     }
 
     private fun addZaurus(draft: MachineDraft) {
@@ -420,6 +446,8 @@ class HomeModel(private val activity: HomeActivity) {
                 addZaurus(draft)
             } else if (firmwareReady[draft.device] != true) {
                 openFirmware(draft.device)
+            } else if (draft.device.psion5mxPro) {
+                addPsionPro(draft)
             } else {
                 val cards = if (Cards.hasSlot(draft.device, 1)) draft.cards else emptyList()
                 if (cards.size == 2 && cards[0].isNotEmpty() && cards[0] == cards[1]) {
@@ -449,19 +477,22 @@ class HomeModel(private val activity: HomeActivity) {
         if (state == null) return
         state.getString("machineDraft")?.let {
             val json = org.json.JSONObject(it)
-            val device = Device.byId(json.optString("device")) ?: return@let
+            val id = json.optString("sessionId").takeIf(String::isNotEmpty)
+            val device = Device.byId(json.optString("device"))?.takeIf { id != null || it in Device.shown } ?: return@let
             machineDraft = MachineDraft(device, MachineSettings.from(json.optJSONObject("settings")),
-                json.optString("sessionId").takeIf(String::isNotEmpty), zaurus = ZaurusImages.Picks.from(json, device.id))
+                id, zaurus = ZaurusImages.Picks.from(json, device.id), psionBoot = PsionProImages.Pick.from(json))
         }
         firmwareOpen = state.getBoolean("firmwareOpen")
-        startAfterImport = Device.byId(state.getString("startAfterImport"))
+        startAfterImport = Device.byId(state.getString("startAfterImport"))?.takeIf { it in Device.shown }
         syncManagerOpen = state.getBoolean("syncManagerOpen")
     }
 
     fun saveState(state: Bundle) {
         machineDraft?.let {
-            state.putString("machineDraft", it.zaurus.putInto(org.json.JSONObject().put("device", it.device.id)
-                .put("settings", it.settings.json()).put("sessionId", it.sessionId)).toString())
+            val json = org.json.JSONObject().put("device", it.device.id).put("settings", it.settings.json()).put("sessionId", it.sessionId)
+            it.zaurus.putInto(json)
+            it.psionBoot.putInto(json)
+            state.putString("machineDraft", json.toString())
         }
         state.putBoolean("firmwareOpen", firmwareOpen)
         state.putString("startAfterImport", startAfterImport?.id)

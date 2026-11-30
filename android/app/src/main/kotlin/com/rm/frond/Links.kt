@@ -416,6 +416,7 @@ object InfraredChoice {
     const val PHONE = "phone"
 
     const val PRINTER = "printer"
+    const val PLP_PRINTER = "plp-printer"
 
     fun linkId(value: String): String? = value.removePrefix("link:").takeIf { value.startsWith("link:") && it.isNotEmpty() && it != "local" }
 
@@ -442,6 +443,7 @@ object InfraredChoice {
         PPP -> PPP
         SYNC_MANAGER -> SYNC_MANAGER
         KEYBOARD -> KEYBOARD
+        PLP_PRINTER -> PLP_PRINTER
         else -> normalise(value)
     }
 
@@ -456,8 +458,9 @@ object InfraredChoice {
     // listenPort: offer Wait for a peer after Off, starting on that port.
     fun serialChoices(current: String, paired: List<Pair<String, String>>, modem: Boolean,
                       sync: Boolean = false, ppp: Boolean = false, keyboard: Boolean = false,
-                      listenPort: Int? = null): List<Pair<String, String>> =
+                      listenPort: Int? = null, plpPrinter: Boolean = false): List<Pair<String, String>> =
         choices(current, paired).toMutableList().also {
+            if (plpPrinter) it.add(1, PLP_PRINTER to "Printer via PC")
             if (keyboard) it.add(1, KEYBOARD to "Palm Portable Keyboard")
             if (ppp) it.add(1, PPP to "Direct PPP")
             if (modem) it.add(1, MODEM to "Modem")

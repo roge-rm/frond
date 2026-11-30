@@ -13,6 +13,7 @@ namespace {
 
 constexpr uint32_t agendaUid3 = 0x10000084, fileUid2 = 0x1000006d;
 constexpr uint32_t modelIds = 0x100000f1;
+constexpr uint32_t modelSeries5mx = 0x008e0101, modelRevo = 0x00900101;
 constexpr uint16_t forever = 0xaca2;  // the last day Agenda takes, 2100-12-31
 constexpr uint16_t noDate = 0xffff;
 constexpr uint16_t lastPalmDay = 0x4bf4;  // 2031-12-31, the last date a Palm stores
@@ -92,6 +93,10 @@ struct In {
         Bytes out(b.begin() + long(at), b.begin() + long(at + n));
         at += n;
         return out;
+    }
+    void Skip(size_t n) {
+        Need(n);
+        at += n;
     }
 };
 
@@ -550,18 +555,26 @@ void WriteEntry(Bytes& b, const EpocAgenda::Entry& e) {
     }
 }
 
-// The extension block every entry Agenda writes has: an id, two empty strings, no records, a date and a zero.
-Bytes ReadExtension(In& in) {
+// Keep the optional properties as written by Agenda. Only the creation day goes into Frond's links.
+EpocAgenda::Extension ReadExtension(In& in) {
     const size_t start = in.at;
-    if (in.U32() != 0x110000f1 || in.U32() || in.U32() || in.U32()) throw std::runtime_error("entry extension");
-    in.U16();
-    if (in.U8()) throw std::runtime_error("entry extension");
-    return Bytes(in.b.begin() + long(start), in.b.begin() + long(in.at));
+    if (in.U32() != 0x110000f1) throw std::runtime_error("entry extension");
+    in.Skip(in.U32());
+    in.Skip(in.U32());
+    const auto count = in.U32();
+    if (count > (in.b.size() - in.at) / 8) throw std::runtime_error("entry extension record count");
+    for (uint32_t i = 0; i < count; ++i) {
+        in.Skip(4);
+        in.Skip(in.U32());
+    }
+    const auto date = uint16_t(in.U16());
+    in.Skip(in.U8());
+    return {{in.b.begin() + long(start), in.b.begin() + long(in.at)}, date};
 }
-Bytes NewExtension(uint16_t today) {
+EpocAgenda::Extension NewExtension(uint16_t today) {
     Bytes b;
     P32(b, 0x110000f1), P32(b, 0), P32(b, 0), P32(b, 0), P16(b, today), P8(b, 0);
-    return b;
+    return {std::move(b), today};
 }
 
 uint8_t KindOf(const EpocAgenda::Entry& e) {
@@ -577,7 +590,7 @@ Bytes WriteSet(uint8_t kind, const std::vector<EpocAgenda::Entry>& entries) {
     P8(b, uint32_t(entries.size()));
     for (const auto& e : entries) WriteEntry(b, e);
     for (const auto& e : entries)
-        if (e.flags & hasExtension) Append(b, e.extension);
+        if (e.flags & hasExtension) Append(b, e.extension.bytes);
     return b;
 }
 
@@ -613,7 +626,8 @@ bool EpocAgenda::Load(const Bytes& file, std::string& error) {
             if (uid == modelIds) idStream = id;
         }
         In ids{store.Stream(idStream)};
-        if (ids.U32() != 0x00900101) throw std::runtime_error("model");
+        const uint32_t format = ids.U32();
+        if (format != modelSeries5mx && format != modelRevo) throw std::runtime_error("model");
         for (auto& m : model) m = ids.U32();
         In listIn{store.Stream(model[0])};
         for (uint32_t n = listIn.Card(), i = 0; i < n; ++i) lists.push_back(listIn.U32());
@@ -720,7 +734,7 @@ std::string EpocAgenda::ListName(uint32_t list) const {
 // What doesn't change while an entry lives: to-do or not, and the creation date in its extension block.
 std::string EpocAgenda::Birth(const Entry& e) {
     std::string birth = e.type == todo ? "t" : "c";
-    if (e.extension.size() >= 18) birth += std::to_string(e.extension[16] | e.extension[17] << 8);
+    if (e.flags & hasExtension) birth += std::to_string(e.extension.creationDay);
     return birth;
 }
 
@@ -734,7 +748,7 @@ std::string EpocAgenda::BirthOf(uint32_t uid) const {
 std::string EpocAgenda::Hash(const Entry& e) const {
     Bytes b;
     WriteEntry(b, e);
-    Append(b, e.extension);
+    Append(b, e.extension.bytes);
     if (e.text.inStream) Append(b, store.Stream(e.text.stream));
     return Birth(e) + ":" + Sha256Hex(b.data(), b.size());
 }
@@ -1059,7 +1073,7 @@ bool EpocAgenda::ApplyCalendar(const PimRecord& r, const Entry& before, Entry& e
             e.startTime = from, e.endTime = to;
         } else {
             e.flags |= dayNote | dateOnly;
-            e.startTime = e.endTime = 0;
+            if (!(before.flags & dayNote)) e.startTime = e.endTime = 0;
         }
     }
     const auto& oldExceptions = (e.flags & repeats) ? e.repeat.exceptions : std::vector<uint16_t>();
@@ -1137,13 +1151,14 @@ bool EpocAgenda::Put(uint32_t uid, const PimRecord& record, uint32_t& newUid, st
         e.type = todo;
         e.flags = hasExtension | dateOnly | textInEntry;
         e.list = lists.front();
-        for (const auto list : lists)
-            if (ListName(list) == record.category) e.list = list;
     } else {
         e.type = appointment;
         e.flags = hasExtension | textInEntry;
     }
     const Entry before = e;
+    if (record.kind == PimKind::tasks)
+        for (const auto list : lists)
+            if (ListName(list) == record.category) e.list = list;
     PutNote left = PutNote::none;
     const bool ok = record.kind == PimKind::tasks ? ApplyTask(record, e, today) : ApplyCalendar(record, before, e, left);
     if (!ok) {
@@ -1163,6 +1178,7 @@ bool EpocAgenda::Put(uint32_t uid, const PimRecord& record, uint32_t& newUid, st
         hash = Hash(*found);
         return true;
     }
+    alarmsChanged |= AlarmStored(before) || AlarmStored(e);
     e.changedDate = today;
     e.changedTime = minutes;
     if (!found) {
@@ -1170,6 +1186,11 @@ bool EpocAgenda::Put(uint32_t uid, const PimRecord& record, uint32_t& newUid, st
         e.extension = NewExtension(today);
     }
     if (found && KindOf(e) == sets[setIndex].kind) {
+        if (e.type == todo && e.list != before.list) {
+            auto& oldList = listEntries[before.list];
+            oldList.erase(std::remove(oldList.begin(), oldList.end(), e.id), oldList.end());
+            listEntries[e.list].push_back(e.id);
+        }
         *found = e;
     } else {
         if (found) {
@@ -1190,6 +1211,7 @@ bool EpocAgenda::Remove(uint32_t uid) {
     size_t setIndex;
     Entry* e = Find(uid, &setIndex);
     if (!e) return false;
+    alarmsChanged |= AlarmStored(*e);
     if (e->type == todo)
         for (auto& [list, ids] : listEntries) ids.erase(std::remove(ids.begin(), ids.end(), e->id), ids.end());
     Unlist(setIndex, size_t(e - sets[setIndex].entries.data()));
@@ -1287,6 +1309,7 @@ bool EpocAgendaSync::Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std
     out.clear();
     skipped.clear();
     note.clear();
+    alarmsChanged = false;
     const PimKind kinds[2] = {PimKind::calendar, PimKind::tasks};
     for (int k = 0; k < 2; ++k) actions[k] = profile.GetPimAction(deviceKey, kinds[k]);
     if (actions[0] == PimAction::skip && actions[1] == PimAction::skip) return true;
@@ -1390,7 +1413,8 @@ bool EpocAgendaSync::Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std
                 } else {
                     PimRecord projected = local;
                     EpocAgenda::ApplyMapped(guest.record, projected, &listNames);
-                    if (projected.fields == local.fields && projected.secret == local.secret) {
+                    if (projected.fields == local.fields && projected.secret == local.secret &&
+                        projected.category == local.category) {
                         check(profile.SavePimLink(linkScope, {id, local.id, local.revision, guest.hash}, error));
                         continue;
                     }
@@ -1440,6 +1464,7 @@ bool EpocAgendaSync::Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std
         }
         ran = true;
         if (book.Changed() && !book.Save(out, error)) throw std::runtime_error(error);
+        alarmsChanged = book.AlarmsChanged();
         check(profile.SetDeviceValue(deviceKey, highKey, std::to_string(book.LastUid()), &error));
         const auto plural = [](unsigned n, const char* one, const char* many) {
             return std::to_string(n) + " " + (n == 1 ? one : many);

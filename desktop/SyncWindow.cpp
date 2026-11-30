@@ -307,7 +307,7 @@ namespace frondDesktopSync {
 Protocol protocol(frondFirmware::Device device) {
     if (device == frondFirmware::Device::automatic) return Protocol::none;
     if (int(device) == deviceTypeRx1950) return Protocol::activeSync;
-    if (frondFirmware::isPsion(device)) return Protocol::psion;
+    if (frondFirmware::psionLink(device)) return Protocol::psion;
     const auto caps = frondFirmware::capabilities(device);
     // The Dana's ROM has no IR connection for HotSync.
     const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared && !frondFirmware::isDana(device);
