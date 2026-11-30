@@ -3515,23 +3515,33 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << "--card-swap";
     // If Frond goes without stopping the Palm, the core saves the working session itself.
     arguments << "--save-on-disconnect" << QFileInfo(target).absoluteFilePath();
-    // With the gdb server on, the core listens on this computer's loopback and the Palm waits for gdb.
-    // Over the network, the core takes a free loopback port and gdbRelay takes gdb on the chosen port of every address.
-    const bool gdbWanted = settings.value("gdbServer", false).toBool();
+    // With the gdb server on, the core listens on this computer's loopback and the Palm waits for gdb. Over the
+    // network, the core takes a free loopback port and gdbRelay takes gdb on the chosen port of every address; when
+    // the relay can't listen, gdb stays on that loopback port and the notice says why.
+    const bool gdbWanted = settings.value("gdbServer", false).toBool() && frondFirmware::gdbServer(startDevice);
     const quint16 gdbPort = quint16(settings.value("gdbPort", 2159).toInt());
     QString gdbWhere = QStringLiteral("127.0.0.1:%1").arg(gdbPort), gdbError;
     gdbRelay.stop();
-    // When the relay can't listen, gdb stays on loopback and the notice says why.
-    const quint16 corePort = gdbWanted && settings.value("gdbNetwork", false).toBool() ? GdbRelay::freeLoopbackPort() : 0;
-    if (corePort && gdbRelay.start(gdbPort, corePort, &gdbError)) {
-        arguments << "--gdb" << QString::number(corePort);
-        QStringList where;
-        for (const auto& address : GdbRelay::addresses())
-            where << (address.contains(':') ? QStringLiteral("[%1]:%2") : QStringLiteral("%1:%2")).arg(address).arg(gdbPort);
-        if (!where.isEmpty()) gdbWhere = where.join(QStringLiteral(", "));
+    if (gdbWanted && settings.value("gdbNetwork", false).toBool()) {
+        const quint16 corePort = GdbRelay::freeLoopbackPort();
+        if (!corePort) {
+            gdbError = tr("no free port");
+            arguments << "--gdb" << QString::number(gdbPort);
+        } else if (gdbRelay.start(gdbPort, corePort, &gdbError)) {
+            arguments << "--gdb" << QString::number(corePort);
+            QStringList where;
+            for (const auto& address : GdbRelay::addresses())
+                where << (address.contains(':') ? QStringLiteral("[%1]:%2") : QStringLiteral("%1:%2")).arg(address).arg(gdbPort);
+            if (!where.isEmpty()) gdbWhere = where.join(QStringLiteral(", "));
+        } else {
+            arguments << "--gdb" << QString::number(corePort);
+            gdbWhere = QStringLiteral("127.0.0.1:%1").arg(corePort);
+        }
     } else if (gdbWanted) {
         arguments << "--gdb" << QString::number(gdbPort);
     }
+    // The ARM core waits for gdb before it answers the control link; frond-68k runs the Palm and answers first.
+    client.setWaitsBeforeLink(gdbWanted && !frondFirmware::runs68k(startDevice));
     stopping = closeAfterStop = allowClose = false;
     log->clear(); busy = true;
     const QString host = frondInstallerRunner::conduitHostPath();

@@ -25,10 +25,13 @@ class GdbRelay : public QObject {
 
  private:
     void take();
-    void close();
+    // Ends both sides; drain lets gdb have what was written to it first.
+    void close(bool drain);
     QTcpServer server;
     QPointer<QTcpSocket> peer, core;
     quint16 corePort = 0;
+    // Connection attempts to the core's port for this gdb.
+    int tries = 0;
     // gdb's bytes from before the core's port answered.
     QByteArray early;
 };

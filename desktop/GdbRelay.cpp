@@ -2,6 +2,7 @@
 
 #include <QHostAddress>
 #include <QNetworkInterface>
+#include <QTimer>
 
 GdbRelay::GdbRelay(QObject* parent) : QObject(parent) {
     connect(&server, &QTcpServer::newConnection, this, &GdbRelay::take);
@@ -17,21 +18,31 @@ bool GdbRelay::start(quint16 port, quint16 to, QString* error) {
 
 void GdbRelay::stop() {
     server.close();
-    close();
+    close(false);
 }
 
-void GdbRelay::close() {
+void GdbRelay::close(bool drain) {
     early.clear();
-    // Taken first, so the disconnect each abort sends doesn't come back here.
+    tries = 0;
+    // Taken first, so the disconnect each close sends doesn't come back here.
     QTcpSocket* const gdb = peer;
     QTcpSocket* const target = core;
     peer = nullptr;
     core = nullptr;
-    for (QTcpSocket* socket : {gdb, target}) {
-        if (!socket) continue;
-        socket->disconnect(this);
-        socket->abort();
-        socket->deleteLater();
+    if (target) {
+        target->disconnect(this);
+        target->abort();
+        target->deleteLater();
+    }
+    if (!gdb) return;
+    gdb->disconnect(this);
+    if (drain && gdb->state() == QAbstractSocket::ConnectedState) {
+        // Closes once what's written has gone out.
+        connect(gdb, &QTcpSocket::disconnected, gdb, &QObject::deleteLater);
+        gdb->disconnectFromHost();
+    } else {
+        gdb->abort();
+        gdb->deleteLater();
     }
 }
 
@@ -45,6 +56,7 @@ void GdbRelay::take() {
         }
         peer = next;
         core = new QTcpSocket(this);
+        tries = 0;
         connect(peer, &QTcpSocket::readyRead, this, [this] {
             if (!peer || !core) return;
             const QByteArray bytes = peer->readAll();
@@ -60,14 +72,21 @@ void GdbRelay::take() {
             if (peer && core) peer->write(core->readAll());
         });
         // Either side going ends both, after what the core sent last has reached gdb.
-        connect(peer, &QTcpSocket::disconnected, this, &GdbRelay::close);
+        connect(peer, &QTcpSocket::disconnected, this, [this] { close(false); });
         connect(core, &QTcpSocket::disconnected, this, [this] {
             if (peer && core) peer->write(core->readAll());
-            if (peer) peer->flush();
-            close();
+            close(true);
         });
         connect(core, &QTcpSocket::errorOccurred, this, [this](QAbstractSocket::SocketError e) {
-            if (e != QAbstractSocket::RemoteHostClosedError) close();
+            if (e == QAbstractSocket::RemoteHostClosedError) return;
+            // Just after a launch the core may not be listening yet: try again for about 10 s.
+            if (e == QAbstractSocket::ConnectionRefusedError && core && ++tries < 50) {
+                QTimer::singleShot(200, this, [this, attempt = core.data()] {
+                    if (core == attempt) core->connectToHost(QHostAddress::LocalHost, corePort);
+                });
+                return;
+            }
+            close(true);
         });
         core->connectToHost(QHostAddress::LocalHost, corePort);
     }
