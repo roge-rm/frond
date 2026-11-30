@@ -19,6 +19,13 @@ class Imx1Rtc {
     // again): the events it passes set their status bits. The prescaler and the alarm are kept. False with the time
     // not known or the RTC off.
     bool forwardSeconds(uint64_t seconds);
+    // The time of day in seconds from HOURMIN and SECONDS, and whether a day event (RTCISR DAY) is waiting. False
+    // with the time not known.
+    bool timeOfDay(uint32_t& seconds, bool& dayPending) const;
+    // Sets HOURMIN and SECONDS, for a host that keeps the days in the OS's own count: a waiting day event is dropped,
+    // or with dayEvent one is set when its interrupt is on. DAYR, the prescaler and the alarm are kept. False with the
+    // time not known, the RTC off or seconds a day or more.
+    bool setTimeOfDay(uint32_t seconds, bool dayEvent);
     // Elapsed CLK32 periods, independent of System PLL output edges.
     void advanceReference(uint64_t numerator, uint64_t denominator);
     // Steps of numerator/denominator CLK32 periods until a status bit can next be set.

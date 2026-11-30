@@ -53,8 +53,8 @@ const std::array<const char*, 4> kindNames{
     QT_TRANSLATE_NOOP("SyncWindow", "Contacts"), QT_TRANSLATE_NOOP("SyncWindow", "Calendar"),
     QT_TRANSLATE_NOOP("SyncWindow", "Tasks"), QT_TRANSLATE_NOOP("SyncWindow", "Memos")};
 const std::array<const char*, 4> actionNames{
-    QT_TRANSLATE_NOOP("SyncWindow", "Synchronize"), QT_TRANSLATE_NOOP("SyncWindow", "Computer overwrites handheld"),
-    QT_TRANSLATE_NOOP("SyncWindow", "Handheld overwrites computer"), QT_TRANSLATE_NOOP("SyncWindow", "Do nothing")};
+    QT_TRANSLATE_NOOP("SyncWindow", "Synchronise"), QT_TRANSLATE_NOOP("SyncWindow", "Profile overwrites device"),
+    QT_TRANSLATE_NOOP("SyncWindow", "Device overwrites profile"), QT_TRANSLATE_NOOP("SyncWindow", "Skip")};
 
 QString kindName(PimKind kind) { return QCoreApplication::translate("SyncWindow", kindNames[size_t(kind)]); }
 

@@ -741,6 +741,27 @@ class RunningModel(
         activity.runOnUiThread { note = if (name == null) "RAM databases exported" else "$name exported" }
     }
 
+    // Saves this machine with its cards as a portable folder, zipped to `to`.
+    fun exportPortable(to: android.net.Uri) = device("Exporting", "Couldn't export the portable folder", false) { l ->
+        val temp = File.createTempFile("portable-", "", activity.cacheDir).also { it.delete() }
+        try {
+            val reply = l.request("export-portable", File(temp, "portable").also { temp.mkdirs() }.path, timeoutSeconds = 600)
+            if (!reply.ok) return@device reply.message
+            val out = activity.contentResolver.openOutputStream(to) ?: return@device "Couldn't write the file."
+            java.util.zip.ZipOutputStream(out).use { zip ->
+                for (f in File(temp, "portable").walkTopDown().filter { it.isFile }) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(f.relativeTo(File(temp, "portable")).path))
+                    f.inputStream().use { it.copyTo(zip, 1 shl 20) }
+                    zip.closeEntry()
+                }
+            }
+            activity.runOnUiThread { note = "Portable folder exported" }
+            null
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
+
     // Device menu work through the control link; returns to the Palm when done if back is set.
     private fun device(label: String, failTitle: String, back: Boolean, work: (ControlLink) -> String?) {
         val l = link ?: return

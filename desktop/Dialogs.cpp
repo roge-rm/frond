@@ -115,7 +115,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         return edit;
     };
     nor = field(tr("Firmware image"), "nor", &norLabel, images);
-    nand = field(tr("NAND image (optional for the E2)"), "nand", &nandLabel, images);
+    nand = field(tr("NAND image (optional)"), "nand", &nandLabel, images);
     if (initialSettings) {
         cfMode = new QComboBox(this);
         cfMode->setObjectName("zaurusCfMode");
@@ -156,7 +156,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         if (anyFirmware) anyFirmware->setVisible(rx1950);
         nandLabel->setText(zaurus ? tr("NAND backup") :
-                           rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional for the E2)"));
+                           rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional)"));
         if (cfMode) {
             form->setRowVisible(cfMode, microdrive);
             form->setRowVisible(cfImageLabel, microdrive && !create);
@@ -433,9 +433,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     auto* modelRow = new QHBoxLayout;
     modelRow->addWidget(psionModelLabel);
     modelRow->addWidget(psionModel, 1);
-    layout->addLayout(modelRow);
     auto* display = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QVBoxLayout(display);
+    displayLayout->addLayout(modelRow);
     scaleLabel = new QLabel(display);
     windowScale = new QSlider(Qt::Horizontal, display);
     windowScale->setObjectName("windowScale");
@@ -498,6 +498,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     fastAudio = new QCheckBox(tr("Low-latency audio"), sound);
     fastAudio->setObjectName("fastAudio");
     soundLayout->addWidget(audio);
+    headphonesIn = new QCheckBox(tr("Headphones in"), sound);
+    headphonesIn->setObjectName("headphonesIn");
+    soundLayout->addWidget(headphonesIn);
     soundLayout->addWidget(fastAudio);
     rumble = new QCheckBox(tr("Rumble"), sound);
     rumble->setObjectName("rumble");
@@ -650,7 +653,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
         spin->setVisible(combo->currentData() == "tcp");
     };
     row(0, tr("Infrared"), "machineInfrared", prefs.infrared, 5030, infraredLabel, infrared, infraredPort);
-    row(1, tr("Serial"), "machineSerial", prefs.serial, 5023, serialLabel, serial, serialPort);
+    row(1, tr("Serial port"), "machineSerial", prefs.serial, 5023, serialLabel, serial, serialPort);
     infrared->insertItem(infrared->findData("tcp") + 1, tr("Printer"), "printer");
     infrared->setCurrentIndex(std::max(0, infrared->findData(prefs.infrared.startsWith("tcp:") ? QString("tcp") : prefs.infrared)));
     if (prefs.infrared == "phone") { frondLink::setPhoneChoice(infrared, true); infrared->setCurrentIndex(infrared->findData("phone")); }
@@ -690,6 +693,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     showMips->setChecked(prefs.showMips);
     audio->setChecked(prefs.audio);
     fastAudio->setChecked(prefs.fastAudio);
+    headphonesIn->setChecked(prefs.headphonesIn);
     rumble->setChecked(prefs.rumble);
     connect(windowScale, &QSlider::valueChanged, this, [this](int value) {
         this->automaticScale = false;
@@ -787,6 +791,7 @@ frondSessions::Preferences MachineSettings::values() const {
     prefs.batteryCharging = batteryCharging->isChecked();
     prefs.audio = audio->isChecked();
     prefs.fastAudio = fastAudio->isChecked();
+    prefs.headphonesIn = headphonesIn->isChecked();
     prefs.rumble = rumble->isChecked();
     prefs.controllerMapSet = controllerPrefs.controllerMapSet;
     prefs.controllerMap = controllerPrefs.controllerMap;
@@ -845,7 +850,7 @@ void MachineSettings::offerSync(bool serialSync, bool infraredSync) {
         }
         if (saved == "sync") combo->setCurrentIndex(at);
     };
-    offer(serial, serialSync, originalPreferences.serial, {"tcp", "modem", "ppp", "keyboard"});
+    offer(serial, serialSync, originalPreferences.serial, {"tcp"});
     offer(infrared, infraredSync, originalPreferences.infrared, {"tcp", "printer", "phone"});
 }
 void MachineSettings::showPeripherals(bool shown) {
@@ -904,6 +909,7 @@ void MachineSettings::setDevice(Device device) {
         frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(frontend)));
     const bool m68k = frondFirmware::runs68k(device);
     fastAudio->setVisible(!m68k);
+    headphonesIn->setVisible(known && (frondFirmware::isZaurus(device) || deviceProfileHasPalmBoardInputs5(int(device))));
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     rumble->setVisible(known && frondFirmware::capabilities(device).vibrate);
     showMusic();
@@ -963,6 +969,25 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     resume = new QCheckBox(tr("Resume last session on startup"), this);
     resume->setObjectName("resume");
     layout->addWidget(resume);
+    auto* debugger = new QGroupBox(tr("Debugger"), this);
+    auto* debuggerLayout = new QVBoxLayout(debugger);
+    gdbServer = new QCheckBox(tr("gdb server"), debugger);
+    gdbServer->setObjectName("gdbServer");
+    gdbPort = new QSpinBox(debugger);
+    gdbPort->setObjectName("gdbPort");
+    gdbPort->setRange(1, 65535);
+    gdbPort->setValue(2159);
+    gdbPort->setPrefix(tr("Port "));
+    gdbPort->setEnabled(false);
+    gdbNetwork = new QCheckBox(tr("Allow gdb over the network"), debugger);
+    gdbNetwork->setObjectName("gdbNetwork");
+    gdbNetwork->setEnabled(false);
+    connect(gdbServer, &QCheckBox::toggled, gdbPort, &QWidget::setEnabled);
+    connect(gdbServer, &QCheckBox::toggled, gdbNetwork, &QWidget::setEnabled);
+    debuggerLayout->addWidget(gdbServer);
+    debuggerLayout->addWidget(gdbPort);
+    debuggerLayout->addWidget(gdbNetwork);
+    layout->addWidget(debugger);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);

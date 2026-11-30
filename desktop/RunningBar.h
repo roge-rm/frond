@@ -11,7 +11,7 @@ class QTimer;
 class RunningBar : public QToolBar {
     Q_OBJECT
  public:
-    enum class Button { Stop, Applications, Card, Sync, Sound, Power, ForceStop };
+    enum class Button { Stop, Applications, Card, Sync, Sound, Rotate, Power, ForceStop };
     explicit RunningBar(QWidget* parent = nullptr);
     QMenu* menu() const { return machineMenu; }
     void setMachine(const QString& name, const QString& subtitle);
@@ -41,6 +41,6 @@ class RunningBar : public QToolBar {
     std::map<runningRules::Id, QAction*> actions;
     std::map<runningRules::Id, QString> keyText;  // the keys shown beside a row
     QString syncIcon = "hotsync";
-    QAction *stopAction, *applicationsAction, *cardAction, *syncAction, *soundAction, *powerAction, *recordAction, *keyboardAction, *forceAction;
+    QAction *stopAction, *applicationsAction, *cardAction, *syncAction, *soundAction, *rotateAction, *powerAction, *recordAction, *keyboardAction, *forceAction;
     bool shown{true}, wantVisible{false};
 };

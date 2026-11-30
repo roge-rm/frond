@@ -181,6 +181,8 @@ data class Device internal constructor(
     // The Tapwave Zodiac: a landscape screen, an engine of its own that runs best on Fast, and an
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
+    // The cores take --gdb on the PXA devices and the 68k ones; the Zodiac, rx1950, Z22 and Revo machines have no gdb stub.
+    val gdbServer: Boolean get() = !zodiac && !rx1950 && !nandBoot && !epoc
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val rx1950: Boolean get() = id == RX1950_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"

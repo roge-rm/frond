@@ -152,6 +152,12 @@ class Imx1Bootstrap {
     uint32_t lcdcContrastControl() const { return pwmr; }
     bool setRtcInitialTime(Imx1RtcTime time) { SourceChange change(*this); syncReference(); return rtc.initialise(time); }
     bool forwardRtc(uint64_t seconds) { SourceChange change(*this); syncReference(); return rtc.forwardSeconds(seconds); }
+    bool rtcTimeOfDay(uint32_t& seconds, bool& dayPending) { syncReference(); return rtc.timeOfDay(seconds, dayPending); }
+    bool setRtcTimeOfDay(uint32_t seconds, bool dayEvent) {
+        SourceChange change(*this);
+        syncReference();
+        return rtc.setTimeOfDay(seconds, dayEvent);
+    }
     void setI2cScenario(bool enabled) { SourceChange change(*this); i2c.setSingleMasterScenario(enabled); }
     void setI2cBus(Imx1I2cBus* bus) { SourceChange change(*this); i2c.setBus(bus); }
     void setI2cObserver(Imx1I2cObserver observer, void* context) { SourceChange change(*this); i2c.setObserver(observer, context); }

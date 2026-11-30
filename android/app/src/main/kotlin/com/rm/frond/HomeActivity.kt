@@ -50,6 +50,9 @@ internal object HomeWork {
     var progress by mutableStateOf<Float?>(null)
     var job: Job? = null
     var model: HomeModel? = null
+    // Resume last session runs once each time the app is opened from the launcher: set by the first Home of an
+    // open, cleared when that Home is closed.
+    var resumeHandled = false
     val starts = LatestStart(scope)
 }
 
@@ -483,7 +486,11 @@ class HomeActivity : ComponentActivity() {
     override fun onDestroy() {
         if (HomeWork.model === model) HomeWork.model = null
         // A card open in Files stays open across a recreate and closes when the screen really goes.
-        if (isFinishing && !isChangingConfigurations) CardImageFiles.current?.close()
+        if (isFinishing && !isChangingConfigurations) {
+            CardImageFiles.current?.close()
+            // The next open from the launcher resumes again.
+            HomeWork.resumeHandled = false
+        }
         super.onDestroy()
     }
 
@@ -497,6 +504,20 @@ class HomeActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             val app = applicationContext
             Thread({ Cards.startUp(Sessions.folder(app)) }, "FrondCards").start()
+        }
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN && !HomeWork.resumeHandled) {
+            HomeWork.resumeHandled = true
+            if (Settings.load(this).resume && !model.emulatorRunning()) {
+                val app = applicationContext
+                val asked = HomeWork.starts.asked
+                lifecycleScope.launch {
+                    val last = withContext(Dispatchers.IO) {
+                        Sessions.list(app).filter { !it.old && it.device != null && it.used > 0 }.maxByOrNull { it.used }
+                    }
+                    // A session tapped while the list was read wins.
+                    if (last != null && HomeWork.starts.asked == asked && !model.emulatorRunning()) model.start(last)
+                }
+            }
         }
         enableEdgeToEdge()
         setContent {

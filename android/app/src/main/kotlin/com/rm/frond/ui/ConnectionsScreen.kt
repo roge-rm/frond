@@ -118,6 +118,10 @@ fun ConnectionsScreen(home: HomeModel, model: ConnectionsModel) {
                     trailingContent = { TextButton(onClick = { renamingSelf = true }, enabled = model.loaded) { Text("Rename") } },
                 )
             }
+            item(key = "net") {
+                SwitchRow("Allow incoming Frond links over the network", home.settings.linkNetwork) { v -> home.update(home.settings.copy(linkNetwork = v)) }
+                Text("Applies when the link service next starts.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium)
+            }
             item(key = "hc") { Header("Connections", Modifier.padding(start = 16.dp, top = 8.dp)) }
             if (!model.loaded) item(key = "loading") { Progress() }
             else if (model.rows.isEmpty()) item(key = "ec") { EmptyNote("No connections.") }

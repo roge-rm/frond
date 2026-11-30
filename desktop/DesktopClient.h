@@ -13,6 +13,9 @@ class DesktopClient : public QObject {
     ~DesktopClient();
     bool start(const QString& core, const QStringList& arguments,
                const QProcessEnvironment& environment = QProcessEnvironment(QProcessEnvironment::InheritFromParent));
+    // For the next start: the core may wait without limit (for gdb) before it connects the control link, so the
+    // 30 s start deadline counts from the connection instead of the launch.
+    void setWaitsBeforeLink(bool waits) { waitsBeforeLink = waits; }
     bool request(const QString& command, const QString& argument = {});
     // A read-only query that doesn't take the request slot: available() and the pending command are
     // untouched, and the answer comes as backgroundResult. Sent only when the slot is free and no other
@@ -58,6 +61,7 @@ class DesktopClient : public QObject {
     QLocalSocket* socket{nullptr};
     std::unique_ptr<QTemporaryDir> directory;
     QTimer deadline;
+    bool waitsBeforeLink = false;
     QTimer lostConnection;  // the socket closed while the core still runs
     QByteArray input;
     QString pending;

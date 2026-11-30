@@ -1394,6 +1394,26 @@ test-zodiac-battery: out/frond
 	$(OBJ_ROOT)/test-zodiac-battery halted
 	$(OBJ_ROOT)/test-zodiac-battery waiting
 
+.PHONY: test-zodiac-clock
+# The Zodiac's clock on the real ROM (ZODIAC_ROM): a new machine starts at the host time it's given, SetClock moves
+# it, and with none the ROM's own 2004-01-01 stays; a saved machine loads whatever clock the new one has. Skipped
+# without the ROM.
+test-zodiac-clock: out/frond
+	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' > $(OBJ_ROOT)/zodiac-clock-core.rsp
+	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter \
+		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common \
+		tests/zodiac-clock.cpp @$(OBJ_ROOT)/zodiac-clock-core.rsp $(COMMON_LIB) \
+		$(CPU_TEST_LDLIBS) -lz -o $(OBJ_ROOT)/test-zodiac-clock
+	ZODIAC_ROM="$(ZODIAC_ROM)" $(OBJ_ROOT)/test-zodiac-clock
+	ZODIAC_ROM="$(ZODIAC_ROM)" $(OBJ_ROOT)/test-zodiac-clock zodiac1
+	ZODIAC_ROM="$(ZODIAC_ROM)" $(OBJ_ROOT)/test-zodiac-clock rom-default
+	@mkdir -p -m 700 $(OBJ_ROOT)/zodiac-clock
+	ZODIAC_ROM="$(ZODIAC_ROM)" $(OBJ_ROOT)/test-zodiac-clock save $(OBJ_ROOT)/zodiac-clock/plain
+	ZODIAC_ROM="$(ZODIAC_ROM)" $(OBJ_ROOT)/test-zodiac-clock load $(OBJ_ROOT)/zodiac-clock/plain $(OBJ_ROOT)/zodiac-clock/host 3878896830
+	ZODIAC_ROM="$(ZODIAC_ROM)" $(OBJ_ROOT)/test-zodiac-clock load $(OBJ_ROOT)/zodiac-clock/plain $(OBJ_ROOT)/zodiac-clock/none 0
+	ZODIAC_ROM="$(ZODIAC_ROM)" $(OBJ_ROOT)/test-zodiac-clock load $(OBJ_ROOT)/zodiac-clock/host $(OBJ_ROOT)/zodiac-clock/again 3878983230
+	rm -rf $(OBJ_ROOT)/zodiac-clock
+
 .PHONY: test-zodiac-guest-calls
 # Hard reset and guest calls on the real ROM from a bring-up state with a 68k app open (ZODIAC_ROM, ZODIAC_STATE),
 # Exact and Fast: install FrondBench, list it and export it back.
