@@ -361,10 +361,10 @@ class MainWindow : public QMainWindow {
     QAction* installBenchAction = nullptr;
     QAction* saveBenchAction = nullptr;
     std::unique_ptr<QTemporaryDir> benchDir;  // holds the PRC the core installs from
-    QPushButton *cardPick, *sdEject, *sdReinsert, *sdExport, *sdExchange, *sdRetry, *linkedInsert;
+    QPushButton *cardPick, *sdEject, *sdReinsert, *sdExport, *sdExchange, *sdRetry, *sdUnlink, *linkedInsert;
     QLabel* linkedState;
     // The second SD slot (the Zodiac's): the same row as the first.
-    QPushButton *card2Pick, *sd2Eject, *sd2Reinsert, *sd2Export, *sd2Exchange, *sd2Retry, *linked2Insert;
+    QPushButton *card2Pick, *sd2Eject, *sd2Reinsert, *sd2Export, *sd2Exchange, *sd2Retry, *sd2Unlink, *linked2Insert;
     QLabel *linked2State, *sd2Status, *storage2Heading;
     QCheckBox *microphoneToggle, *soundToggle, *headphonesToggle, *holdToggle, *cardReadOnly, *card2ReadOnly;
     QLabel *serialLabel, *networkLabel, *keyboardLabel, *usbLabel, *bluetoothLabel, *contrastLabel;
