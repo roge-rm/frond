@@ -115,7 +115,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         return edit;
     };
     nor = field(tr("Firmware image"), "nor", &norLabel, images);
-    nand = field(tr("NAND image (optional for the E2)"), "nand", &nandLabel, images);
+    nand = field(tr("NAND image (optional)"), "nand", &nandLabel, images);
     if (initialSettings) {
         cfMode = new QComboBox(this);
         cfMode->setObjectName("zaurusCfMode");
@@ -155,7 +155,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         if (anyFirmware) anyFirmware->setVisible(rx1950);
         nandLabel->setText(zaurus ? tr("NAND backup (SYSTC300.DBK)") :
-                           rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional for the E2)"));
+                           rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional)"));
         if (cfMode) {
             form->setRowVisible(cfMode, zaurus);
             form->setRowVisible(cfImageLabel, zaurus && !create);
@@ -421,9 +421,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     auto* modelRow = new QHBoxLayout;
     modelRow->addWidget(psionModelLabel);
     modelRow->addWidget(psionModel, 1);
-    layout->addLayout(modelRow);
     auto* display = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QVBoxLayout(display);
+    displayLayout->addLayout(modelRow);
     scaleLabel = new QLabel(display);
     windowScale = new QSlider(Qt::Horizontal, display);
     windowScale->setObjectName("windowScale");
@@ -638,7 +638,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
         spin->setVisible(combo->currentData() == "tcp");
     };
     row(0, tr("Infrared"), "machineInfrared", prefs.infrared, 5030, infraredLabel, infrared, infraredPort);
-    row(1, tr("Serial"), "machineSerial", prefs.serial, 5023, serialLabel, serial, serialPort);
+    row(1, tr("Serial port"), "machineSerial", prefs.serial, 5023, serialLabel, serial, serialPort);
     infrared->insertItem(infrared->findData("tcp") + 1, tr("Printer"), "printer");
     infrared->setCurrentIndex(std::max(0, infrared->findData(prefs.infrared.startsWith("tcp:") ? QString("tcp") : prefs.infrared)));
     if (prefs.infrared == "phone") { frondLink::setPhoneChoice(infrared, true); infrared->setCurrentIndex(infrared->findData("phone")); }
@@ -833,7 +833,7 @@ void MachineSettings::offerSync(bool serialSync, bool infraredSync) {
         }
         if (saved == "sync") combo->setCurrentIndex(at);
     };
-    offer(serial, serialSync, originalPreferences.serial, {"tcp", "modem", "ppp", "keyboard"});
+    offer(serial, serialSync, originalPreferences.serial, {"tcp"});
     offer(infrared, infraredSync, originalPreferences.infrared, {"tcp", "printer", "phone"});
 }
 void MachineSettings::showPeripherals(bool shown) {
