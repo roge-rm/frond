@@ -547,8 +547,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     cardLayout->addWidget(internalHeading);
     internalButton = button(tr("Files…"), "internalFiles", true);
     cardLayout->addWidget(internalButton);
-    zaurusPcLinkButton = button(tr("PC Link…"), "zaurusPcLink", true);
-    cardLayout->addWidget(zaurusPcLinkButton);
     // A Psion's C: drive backs up to a host folder over the PLP link and restores from one.
     psionBackupButton = button(tr("Back up…"), "psionBackup", true);
     psionRestoreButton = button(tr("Restore…"), "psionRestore", true);
@@ -557,7 +555,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(psionBackupButton, &QPushButton::clicked, this, [this] { psionBackup(false); });
     connect(psionRestoreButton, &QPushButton::clicked, this, [this] { psionBackup(true); });
     zaurusPcLink = new ZaurusPcLinkDialog(client, this);
-    connect(zaurusPcLinkButton, &QPushButton::clicked, zaurusPcLink, &ZaurusPcLinkDialog::browse);
     cardLayout->addStretch();
     connect(internalButton, &QPushButton::clicked, this, &MainWindow::openInternal);
     connect(cardsButton, &QPushButton::clicked, this, [this] { showCards(); });
@@ -2146,12 +2143,6 @@ void MainWindow::refresh() {
     psionRestoreButton->setVisible(psion);
     psionBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
-#ifdef Q_OS_WIN
-    zaurusPcLinkButton->setVisible(false);
-#else
-    zaurusPcLinkButton->setVisible(zaurus);
-#endif
-    zaurusPcLinkButton->setEnabled(enabled && !zaurusUsbCableAttached && !zaurusUsbDriveAttached);
     zaurusUsbDrivePanel->setVisible(zaurus);
     zaurusUsbDrivePanel->setEnabled(enabled);
     zaurusUsbDriveState->setText(!zaurusUsbDriveKnown ? tr("Not known") :
@@ -2292,6 +2283,7 @@ void MainWindow::refresh() {
     state.beamOff = irda->currentData() == "off";
     state.microphone = microphoneArmed ? "on" : microphoneState->text().isEmpty() ? "off" : "off " + microphoneState->text();
     state.network = network->currentData().toString();
+    state.pcLinkUse = zaurusUsbDriveAttached ? tr("USB flash drive inserted") : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     state.barShown = runningBar->barShown();
     state.embedded = embedded;
     state.fullScreen = fullScreenOn;
@@ -2749,6 +2741,7 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::SaveStop: stopButton->click(); break;
         case Id::FullScreen: toggleFullScreen(); break;
         case Id::SyncManager: showSyncManager(); break;
+        case Id::PcLink: zaurusPcLink->browse(); break;
         case Id::Network: break;
     }
 }

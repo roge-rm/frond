@@ -385,7 +385,6 @@ class MainWindow : public QMainWindow {
     QPushButton *zaurusEthernet{}, *zaurusWifi{}, *zaurusCfNetworkEject{}, *zaurusCfReconnect{};
     QString zaurusCfNetwork, zaurusCfNetworkStatus;
     QWidget* zaurusUsbDrivePanel{};
-    QPushButton* zaurusPcLinkButton{};
     ZaurusPcLinkDialog* zaurusPcLink{};
     QLabel* zaurusUsbDriveState{};
     QPushButton *zaurusUsbDriveInsert{}, *zaurusUsbDriveEject{}, *zaurusUsbDriveRetry{};
