@@ -323,6 +323,8 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
     var installFor by rememberSaveable { mutableStateOf<String?>(null) }
     var exportRequest by rememberSaveable { mutableStateOf<String?>(null) }
     var importRequest by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPrivate by rememberSaveable { mutableStateOf(false) }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var installerChoice by remember { mutableStateOf<InstallerChoice?>(null) }
 
@@ -492,11 +494,17 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
                                 }) { Text(if (kind == SyncKind.CONTACTS) "vCard" else "iCalendar") }
                             }
                         }
+                        if (kind != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(showPrivate, { showPrivate = it })
+                            Text("Show private")
+                            Checkbox(showArchived, { showArchived = it })
+                            Text("Show archived")
+                        }
                         if (section == SyncSection.INSTALLS) TextButton(enabled = !work.busy, onClick = { installFor = "" }) { Text("Queue install") }
                     }
                 }
             }
-            if (selected != null) items(rows) { row ->
+            if (selected != null) items(rows.filter { section.kind == null || (showPrivate || !it.optBoolean("private")) && (showArchived || !it.optBoolean("archived")) }) { row ->
                 when (section) {
                     SyncSection.BACKUPS -> ListItem(
                         headlineContent = { Text(row.optString("name")) },
