@@ -199,6 +199,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     settingsDialog = new SettingsDialog(this);
     settingsDialog->resume->setChecked(settings.value("resume", true).toBool());
     connect(settingsDialog->resume, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("resume", enabled); });
+    settingsDialog->gdbServer->setChecked(settings.value("gdbServer", false).toBool());
+    settingsDialog->gdbPort->setValue(settings.value("gdbPort", 2159).toInt());
+    connect(settingsDialog->gdbServer, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("gdbServer", enabled); });
+    connect(settingsDialog->gdbPort, qOverload<int>(&QSpinBox::valueChanged), this, [this](int port) { settings.setValue("gdbPort", port); });
     auto button = [&](const QString& text, const char* name, bool plain = false) {
         auto* b = new QPushButton(text, root);
         b->setObjectName(name);
@@ -3508,6 +3512,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << "--card-swap";
     // If Frond goes without stopping the Palm, the core saves the working session itself.
     arguments << "--save-on-disconnect" << QFileInfo(target).absoluteFilePath();
+    // With the gdb server on, the core listens on this computer's loopback and the Palm waits for gdb.
+    const bool gdbWanted = settings.value("gdbServer", false).toBool();
+    if (gdbWanted) arguments << "--gdb" << QString::number(settings.value("gdbPort", 2159).toInt());
     stopping = closeAfterStop = allowClose = false;
     log->clear(); busy = true;
     const QString host = frondInstallerRunner::conduitHostPath();
@@ -3519,7 +3526,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     const bool launched = client.start(coreFor(startDevice), arguments, environment);
     if (!launched) { busy = false; sessionLock.reset(); }
     else { attachInfrared(); attachSerial(); attachBluetooth(); }
-    refresh(); notify(launched ? tr("Starting the device…") : tr("Could not start the device."));
+    refresh();
+    notify(!launched ? tr("Could not start the device.") : gdbWanted ? tr("Waiting for gdb at 127.0.0.1:%1").arg(settings.value("gdbPort", 2159).toInt())
+                                                                      : tr("Starting the device…"));
 }
 QString MainWindow::bluetoothChoice() const {
     const auto mode = bluetooth->currentData().toString();

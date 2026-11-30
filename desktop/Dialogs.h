@@ -145,4 +145,6 @@ class SettingsDialog : public QDialog {
  public:
     explicit SettingsDialog(QWidget* parent = nullptr);
     QCheckBox* resume;
+    QCheckBox* gdbServer;
+    QSpinBox* gdbPort;
 };

@@ -6022,6 +6022,12 @@ for line in s.makefile('rb'):
         QVERIFY(!dialog->findChild<QCheckBox*>("audio"));
         dialog->resume->setChecked(true);
         QVERIFY(QSettings().value("resume").toBool());
+        QVERIFY(dialog->gdbServer && !dialog->gdbServer->isChecked() && !dialog->gdbPort->isEnabled());
+        dialog->gdbServer->setChecked(true);
+        dialog->gdbPort->setValue(2200);
+        QVERIFY(dialog->gdbPort->isEnabled());
+        QVERIFY(QSettings().value("gdbServer").toBool());
+        QCOMPARE(QSettings().value("gdbPort").toInt(), 2200);
         QSettings().clear();
     }
     // Optional actual frontend run; private firmware/session and captures stay outside the repo.

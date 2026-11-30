@@ -37,6 +37,15 @@ class RunningRulesTest : public QObject {
             QVERIFY2(found == fixed, id);
         }
     }
+    void pcLinkIsAZaurusRowThatWaitsForTheUsbPort() {
+        for (auto* id : devices()) QVERIFY2(!has(ids(traitsFor(named(id))), Id::PcLink), id);
+        Traits t; t.pcLink = true;
+        State s; s.ready = true;
+        QVERIFY(row(t, s, Id::PcLink).enabled);
+        s.pcLinkUse = "USB cable connected";
+        QVERIFY(!row(t, s, Id::PcLink).enabled);
+        QCOMPARE(row(t, s, Id::PcLink).value, s.pcLinkUse);
+    }
     void holdShowsOnlyWhereTheDeviceHasIt() {
         QVERIFY(has(ids(traitsFor(named("sony-clie-tg50"))), Id::Hold));
         for (auto* id : {"palm-tx", "palm-iiix", "palm-e2"}) QVERIFY2(!has(ids(traitsFor(named(id))), Id::Hold), id);
