@@ -301,8 +301,8 @@ int main(int argc, char** argv) {
     const auto& uk=revoArt(RevoLegends::uk);
     const auto& us=revoArt(RevoLegends::us);
 
-    // Both legend sets list the same keys in the same places; US differs on seven caps, as EPOC's US key
-    // map types them.
+    // Both legend sets list the same keys in the same places; US differs on eight caps, as a US Mako
+    // prints them.
     assert(uk.count==us.count && uk.count<=128);
     int differ=0;
     for(size_t i=0;i<uk.count;++i) {
@@ -311,12 +311,13 @@ int main(int argc, char** argv) {
         assert(SDL_RectEquals(&a.bounds,&b.bounds) && a.lower.w==b.lower.w);
         if(std::strcmp(a.legend,b.legend) || std::strcmp(a.upper,b.upper) || std::strcmp(a.fn,b.fn))++differ;
     }
-    assert(differ==7);
+    assert(differ==8);
     for(size_t i=0;i<us.count;++i) {
         const std::string name=us.keys[i].name;
         if(name=="comma") assert(std::strcmp(us.keys[i].upper,"?")==0);
         if(name=="dot") assert(std::strcmp(us.keys[i].upper,"'")==0);
-        if(name=="l") assert(std::strcmp(us.keys[i].fn,"|")==0);
+        if(name=="l") assert(*us.keys[i].fn==0);
+        if(name=="tab") assert(*us.keys[i].legend==0 && us.keys[i].mark==RevoMark::tab && std::strcmp(us.keys[i].fn,"Caps")==0);
     }
     assert(revoDefaultLegends(RevoVariant::revo)==RevoLegends::uk && revoDefaultLegends(RevoVariant::revoPlus)==RevoLegends::uk);
     assert(revoDefaultLegends(RevoVariant::mako)==RevoLegends::us && revoDefaultLegends(RevoVariant::psion618c)==RevoLegends::us);
