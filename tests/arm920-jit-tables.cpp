@@ -520,6 +520,7 @@ void testKeptDomain() {
 void testSuspendedRelist() {
     constexpr uint32_t slot = 0x02000000, otherSlot = 0x04000000;
     constexpr uint32_t slotTable = l2 + 0x400, slotPte = slotTable + 8;
+    constexpr uint32_t freshTable = l2 + 0x1000, freshPte = freshTable + 8;
     constexpr uint32_t original = 0x102ff2, replacement = 0x202ff2;
     constexpr uint32_t kernel = 0xc0000400, park = 0xc0000440;
     Machine exact;
@@ -528,6 +529,7 @@ void testSuspendedRelist() {
         machine->setup();
         machine->word(ttb + (slot >> 20) * 4, slotTable | 0x11);
         machine->word(slotPte, original);
+        machine->word(freshPte, replacement);
         machine->word(0x102000, 0xe2822c01);  // ADD r2, r2, #0x100
         machine->word(0x102004, movPc(8));
         machine->word(0x202000, 0xe2822801);  // ADD r2, r2, #0x10000
@@ -535,9 +537,11 @@ void testSuspendedRelist() {
         machine->word(0x400, mcr(13, 0));
         machine->word(0x404, str(0, 13));
         machine->word(0x408, tlbFlush);
+        machine->word(0x40c, str(0, 12));
         machine->word(0x440, loop);
         cpuSetReg(machine->cpu, 2, 0);
         cpuSetReg(machine->cpu, 8, park);
+        cpuSetReg(machine->cpu, 12, 0xd0300000 + (slot >> 20) * 4);
         cpuSetReg(machine->cpu, 13, 0xd0300000 + slotPte - ttb);
     }
     enableJit(fast);
@@ -589,6 +593,28 @@ void testSuspendedRelist() {
     run(0x2000);
     assert(fast.reg(2) == 0x10300);
     assert(cpuJitMapDrops() == drops + 1);
+
+    // Suspend the replacement block, then point its L1 entry at a fresh L2 table while the owner is away.
+    step(kernel, otherSlot);
+    step(kernel + 4, 0);
+    step(kernel + 8);
+    run(park);
+    step(kernel + 12, freshTable | 0x11);
+    step(kernel + 8);
+    run(park);
+    // The guard resumes the block and first watches the fresh PTE outside the mapping check.
+    const uint64_t resumes = cpuJitPageResumes();
+    step(kernel, slot);
+    run(0x2000);
+    assert(cpuJitPageResumes() == resumes + 1);
+    assert(fast.reg(2) == 0x20300);
+    // Model a direct translated store still using its host pointer when the PTE first becomes watched.
+    // Its notification is bypassed, so the mapping check needs the line queued by the guard's walk.
+    for (auto* machine : {&exact, &fast}) machine->word(freshPte, original);
+    step(kernel + 8);
+    run(0x2000);
+    assert(fast.reg(2) == 0x20400);
+    assert(cpuJitMapDrops() == drops + 2);
 }
 
 // The RAM repeats at ramSize. The code page's table entry is stored through the second copy, then through the

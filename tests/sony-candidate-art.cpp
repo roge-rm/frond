@@ -219,12 +219,15 @@ void t615c(const std::string& out) {
     assert(keyAt(d,l+160,top+72,besideLcd)==keyIdDown && keyAt(d,l+283,top+59,besideLcd)==keyIdHard4);
     assert(keyAt(d,l+140,top+59,besideLcd)==keyInvalid && keyAt(d,l+160,top+20,besideLcd)==keyInvalid);
 
-    // Colours at 2x: the black silkscreen with pale tiles, the light brightness mark, the
-    // chrome slats and the silver body.
+    // Colours at 2x: the black silkscreen with pale tiles and the smoky grey Graffiti pane, the
+    // light brightness mark, the chrome slats and the silver body.
+    assert(silk.filledGraffiti);
     Image image(imageWidth(d,2,besideLcd),imageHeight(d,2,besideLcd));
     drawDevice(image,d,2,0,besideLcd);
     auto pixel=[&](float x,float y) {return image.at(int((x+l)*2),int(y*2));};
-    assert(brightness(pixel(110,380))<120 && brightness(pixel(5,338))>400 && brightness(pixel(285,339))>400);
+    const int pane=brightness(pixel(110,380)),panel=brightness(pixel(110,438));
+    assert(pane>70 && pane<170 && panel<70 && pane>panel+40);
+    assert(brightness(pixel(5,338))>400 && brightness(pixel(285,339))>400);
     assert(count(image,{l+2,320+98,8,10},2,[](SDL_Color c) {return brightness(c)>450;})>4);
     assert(brightness(pixel(37,top+50))>400 && brightness(pixel(160,top+98))>400);
     assert(brightness(image.at(10,40))>400);
@@ -271,6 +274,14 @@ void n710c(const std::string& out) {
     for(KeyId key:{keyIdHard1,keyIdHard2,keyIdHard3,keyIdHard4,keyIdUp,keyIdDown,keyIdJogUp,keyIdJogPress,keyIdBack})
         checkHeld(d,key,1,besideLcd);
     checkHeld(d,keyIdBack,1,besideButtons);
+    // Beside the buttons the Hold slide's light knob still shows under Back, on the black body.
+    Image below(imageWidth(d,2,besideButtons),imageHeight(d,2,besideButtons));
+    drawDevice(below,d,2,0,besideButtons);
+    for(size_t i=0;i<p.count;++i)if(p.buttons[i].key==keyIdBack) {
+        const auto r=deviceButtonRect(p,p.buttons[i],320,464,besideButtons);
+        assert(count(below,{r.x+4,r.y+r.h+1,10,10},2,[](SDL_Color c) {return brightness(c)>450;})>8);
+        assert(brightness(below.at((r.x+r.w/2+6)*2,(r.y+r.h+6)*2))<200);
+    }
 }
 void nx70v(const std::string& out) {
     const Device d{"nx70v",DeviceArt::nx70v,320,480};
@@ -322,6 +333,9 @@ void nx70v(const std::string& out) {
     assert(brightness(pixel(70,70))>550 && brightness(pixel(33,170))>600);
     assert(count(image,{l+33,top+168,16,16},2,[](SDL_Color c) {return brightness(c)<300;})>8);
     assert(count(image,{l+42,top+189,14,12},2,[](SDL_Color c) {return c.b>c.r+50;})>4);
+    // Power's green mark and pale pill on the barrel, and Capture's chrome at its left end.
+    assert(count(image,{l+113,top+21,12,10},2,[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+30;})>6);
+    assert(brightness(pixel(140,24))>550 && brightness(pixel(10,23))>550 && brightness(pixel(13,34))<300);
     const auto panel=pixel(160,140);
     assert(brightness(panel)>420 && brightness(panel)<620);
     assert(brightness(image.at(8,400))>400);
