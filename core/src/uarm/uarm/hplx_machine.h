@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cf_ata.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "BatteryPower.h"
 #include "sh7707_soc.h"
 
 namespace HpLx {
@@ -28,6 +30,7 @@ class Machine {
     uint64_t batchedClockSteps() const { return deferredSteps; }
     uint64_t clockBatches() const { return deferredBatches; }
     bool fastEngine() const { return bool(fastCode); }
+    uint64_t retiredInstructions() const { return retiredCount; }
     uint64_t compiledInstructions() const { return jitInstructions; }
     uint64_t shortPlanInstructions() const { return shortInstructions; }
     uint64_t skippedLoopInstructions() const { return loopInstructions; }
@@ -39,7 +42,32 @@ class Machine {
     bool saveState(std::vector<uint8_t>& out, std::string& why) const;
     bool loadState(const uint8_t* data, size_t size, std::string& why);
 
-    void setEnter(bool down);
+    // Keys use the indices in the HP keyboard art.
+    void setKey(unsigned key, bool down);
+    void setPowerKey(bool down);
+    void setBattery(const BatteryPower& value);
+    bool powerSleeping() const;
+    void setAudioOutput(void* context, void (*output)(void*, uint32_t));
+    static constexpr unsigned infraredChannel = 1;
+    static constexpr unsigned serialChannel = 2;
+    using SerialOutput = void (*)(void*, uint8_t);
+    void setSerialOutput(void* context, SerialOutput output);
+    void setInfraredOutput(void* context, SerialOutput output, void (*changed)(void*));
+    void setSerialInputs(bool cable, bool cts);
+    bool serialDtr() const;
+    static constexpr unsigned pcCardSocket = 0, compactFlashSocket = 1;
+    struct IoCard {
+        void* context{};
+        void (*access)(void*, bool attribute, uint32_t offset, bool write, uint8_t*, unsigned){};
+        void (*reset)(void*){};
+        bool (*irq)(void*){};
+    };
+    bool insertStorage(unsigned socket, CfAta::Bus bus);
+    bool insertIoCard(IoCard card);
+    void ejectCard(unsigned socket);
+    void setStorageWritable(unsigned socket, bool writable);
+    bool cardInserted(unsigned socket) const;
+    void refreshCardPins(unsigned socket);
     void setPen(bool down, int x = 0, int y = 0);
     Sh7707::Soc& soc() { return chip; }
     const Sh7707::Soc& soc() const { return chip; }
@@ -50,6 +78,8 @@ class Machine {
 
     bool readPhysical(uint32_t address, unsigned size, uint32_t& value) const;
     bool displayActive() const;
+    bool backlightOn() const;
+    static uint32_t panelPixel(uint8_t grey, bool backlight);
     bool screen(std::vector<uint8_t>& grey) const;
 
    private:
@@ -79,12 +109,39 @@ class Machine {
     Sh7707::ClockRates deferredRates{};
     bool mayDeferUntilDeadline{};
     bool previousQuietStep{};
-    bool enterDown{};
+    std::array<uint16_t, 8> keysByRow{};
+    bool keysHeld{};
+    enum class PowerKey { released, chord, contact };
+    PowerKey powerKey{};
+    bool spaceWake{};
+    BatteryPower battery{};
     bool penDown{};
     uint16_t penX{};
     uint16_t penY{};
+    void* audioContext{};
+    void (*audioOutput)(void*, uint32_t){};
+    uint64_t audioPhase{};
+    uint8_t audioLevel{};
+    bool audioActive{};
+    bool serialCable{}, serialCts{};
+    void* serialContext{};
+    SerialOutput serialOutput{};
+    void* infraredContext{};
+    SerialOutput infraredOutput{};
+    void (*infraredChanged)(void*){};
+    struct Card {
+        CfAta ata{};
+        CfConfig config{};
+        CfAta::Bus storage{};
+        IoCard io{};
+    };
+    std::array<Card, 2> cards{};
     Sh7707::Soc chip;
+    bool accessCard(uint32_t address, unsigned size, bool write, uint32_t& value);
+    void resetCard(unsigned socket);
+    void cardControlChanged(unsigned socket, uint8_t old, uint8_t value);
     std::unique_ptr<Sh3::FastCode> fastCode;
+    uint64_t retiredCount{};
     uint64_t jitInstructions{};
     uint64_t shortInstructions{};
     uint64_t loopInstructions{};
@@ -93,7 +150,11 @@ class Machine {
     bool write(uint32_t address, unsigned size, uint32_t value);
     void initialiseInputs();
     void reset(bool cold);
-    void updateEnter();
+    void updateKeys();
+    void updateBatteryPins();
+    bool onKeyDown() const { return spaceWake || powerKey == PowerKey::contact; }
+    void updatePowerKey(bool wasOn);
+    void updateAudio(uint64_t halfTicks);
     void updatePen();
     uint16_t adcSample(unsigned channel) const;
     uint64_t clockTicks(uint64_t& phase, uint32_t rate, uint64_t halfTicks) const;

@@ -8,12 +8,12 @@
 
 // The keys of the Palm window that belong to the desktop app: F11, F12, and Ctrl with a letter or
 // digit (Shift allowed, Alt not). With the infrared keyboard attached, only F11 and F12 go to
-// the desktop. On the Zaurus, the desktop also takes Ctrl+Q and the built-in keyboard gets other Ctrl keys.
-inline std::optional<std::string> shortcutName(SDL_Keycode sym, Uint16 mod, bool keyboardAttached, bool zaurus = false) {
+// the desktop. With a built-in keyboard, Ctrl+Q is a desktop shortcut and the other Ctrl keys go to the guest.
+inline std::optional<std::string> shortcutName(SDL_Keycode sym, Uint16 mod, bool keyboardAttached, bool builtInKeyboard = false) {
     if (sym == SDLK_F11) return "f11";
     if (sym == SDLK_F12) return "f12";
     if (keyboardAttached || !(mod & KMOD_CTRL) || (mod & (KMOD_ALT | KMOD_GUI))) return std::nullopt;
-    if (zaurus) {
+    if (builtInKeyboard) {
         if (sym == SDLK_q && !(mod & KMOD_SHIFT)) return "ctrl+q";
         return std::nullopt;
     }

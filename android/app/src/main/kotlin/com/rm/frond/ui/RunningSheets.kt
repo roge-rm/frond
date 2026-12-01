@@ -294,6 +294,7 @@ private fun OtherDatabaseDialog(model: RunningModel, onLaunch: (String) -> Unit,
 private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     LaunchedEffect(Unit) {
         model.readCard()
+        model.readHpCards()
         model.readZaurusSdFamily()
         model.readZaurusCfNetwork()
         model.readZaurusUsbDrive()
@@ -329,7 +330,7 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
             }
             null -> SheetAction("Try again", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readZaurusUsbDrive() }
         }
-    } else if (!model.device.epoc) {
+    } else if (!model.device.epoc && !model.device.hp360lx) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
     }
@@ -388,6 +389,13 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         }
     }
     if (rows.isNotEmpty()) Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = if (n == 0) 8.dp else 16.dp))
+    if (cf && device.hp360lx) {
+        val adapter = model.hpCfSocket == "pc-card"
+        val slotFree = state == SdCard.State.EJECTED || state == SdCard.State.NONE
+        MachineSwitchRow("Use PC Card adapter", adapter, true,
+            enabled = model.busy == null && slotFree && model.hpCfSocket != null &&
+                model.hpPcCard in listOf("off", "storage"), onChange = model::changeHpCfSocket)
+    }
     for (row in rows) when (row) {
         CardRow.SLOT -> {
             val usable = !cf && RunningSheets.slotUsable(state, model.busy != null, shown.pending) && !shown.oldPlace
@@ -521,6 +529,12 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
     when (groups[index]) {
         RunningSheets.Group.DISPLAY -> {
             MachineDisplayRows(device, model.settings, true) { model.changeSettings(it) }
+            if (device.hp360lx) {
+                val ready = model.busy == null && !model.waitingForGdb
+                SheetAction("Backlight", enabled = ready) { model.pressHpPanelKey("backlight") }
+                SheetAction("Decrease contrast", enabled = ready) { model.pressHpPanelKey("contrast-down") }
+                SheetAction("Increase contrast", enabled = ready) { model.pressHpPanelKey("contrast-up") }
+            }
             if (DisplayRow.CAMERA in rows) CameraRow(model)
             if (DisplayRow.PSION_CASE in rows) {
                 val closed = model.psionCase == "closed"
@@ -553,7 +567,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         }
         RunningSheets.Group.BATTERY -> {
             MachineBatteryRows(model.settings, true, FrondActivity.running?.battery?.info ?: BatteryInfo(),
-                externalPower = device.psion5mxFamily) { model.changeSettings(it) }
+                externalPower = device.psion5mxFamily || device.hp360lx) { model.changeSettings(it) }
             if (device.zaurus)
                 MachineSwitchRow("Battery door locked", model.zaurusDoorLocked == true, true,
                     enabled = model.zaurusDoorLocked != null && model.busy == null, onChange = model::changeZaurusDoor)
@@ -595,6 +609,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         model.readZaurusUsbDrive()
         model.readCradle()
         model.readSyncPorts()
+        model.readHpCards()
         onDispose { model.stopBluetoothRefresh() }
     }
     var choosing by remember { mutableStateOf<LinkKind?>(null) }
@@ -661,6 +676,14 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                 onChange = model::changeCradle)
             ConnRow.HOTSYNC -> SheetAction("HotSync", enabled = !model.outOfCradle) { actions.closeSheet(); model.hotSync() }
         }
+    }
+    if (device.hp360lx) {
+        val adapter = model.hpCfSocket == "pc-card"
+        val ready = model.busy == null && !model.waitingForGdb && model.hpCfSocket != null
+        MachineSwitchRow("PC Card modem", model.hpPcCard == "modem", true,
+            enabled = ready && !adapter && model.hpPcCard in listOf("off", "modem"),
+            onChange = model::changeHpPcCard)
+        ConnItem("PC Card Ethernet", false, null) { }
     }
     if (model.device.pendingUsb.isNotEmpty()) ConnItem(model.device.pendingUsb, false, null) { }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }

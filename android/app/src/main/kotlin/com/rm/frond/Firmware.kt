@@ -201,7 +201,49 @@ object Firmware {
         } catch (e: IOException) { false }
     }
 
+    // The Windows CE reset stub and ROMHDR match the native HP flash check.
+    private fun hp360lxRom(image: File): Boolean {
+        val romBytes = 0x9086a8L
+        val header = 0x9066acL
+        val base = 0x80000000L
+        if (image.length() != romBytes && image.length() != (32L shl 20)) return false
+        return try {
+            RandomAccessFile(image, "r").use { file ->
+                fun word(at: Long): Long {
+                    file.seek(at)
+                    return Integer.reverseBytes(file.readInt()).toLong() and 0xffffffffL
+                }
+                if (word(0) != 0x00090009L || word(4) != 0x0009d001L || word(8) != 0x0009402bL ||
+                    word(12) != 0x8000b578L || word(header + 8) != base || word(header + 12) != base + romBytes ||
+                    word(header + 16) != 125L || word(header + 48) != 146L)
+                    return false
+                val boardModule = "hplib.dll\u0000".toByteArray(Charsets.US_ASCII)
+                val nameBytes = ByteArray(boardModule.size)
+                for (i in 0 until 125) {
+                    val entry = header + 0x54 + i * 32L
+                    val name = word(entry + 16) - base
+                    if (name !in 0L..(romBytes - boardModule.size)) continue
+                    file.seek(name)
+                    file.readFully(nameBytes)
+                    if (!nameBytes.contentEquals(boardModule)) continue
+                    if (word(entry + 20) - base !in 0L..(romBytes - 0x60) ||
+                        word(entry + 24) - base !in 0L..(romBytes - 24))
+                        return false
+                    file.seek(romBytes)
+                    val padding = ByteArray(32 * 1024)
+                    while (true) {
+                        val count = file.read(padding)
+                        if (count < 0) return true
+                        for (at in 0 until count) if (padding[at] != (-1).toByte()) return false
+                    }
+                }
+                false
+            }
+        } catch (_: IOException) { false }
+    }
+
     fun detect(nor: File): Device? {
+        if (hp360lxRom(nor)) return Device.shown.firstOrNull { it.hp360lx }
         if (z22Nand(nor)) return Device.byId("palm-z22")
         when (val kind = try { epocRom(nor) } catch (e: IOException) { return null }) {
             EpocRom.REVO -> return Device.byId(EPOC_REVO)
@@ -521,6 +563,13 @@ object Firmware {
             else -> null
         }
         if (nand != null && z22Nand(nand)) return "This NAND image is for the Palm Z22."
+        val hpRom = hp360lxRom(nor)
+        if (hpRom || device.hp360lx) return when {
+            !device.hp360lx -> "This is an HP 360LX ROM. Choose HP 360LX."
+            !hpRom -> "Choose a stock Windows CE 2.0 ROM or a full HP 360LX flash dump."
+            nand != null -> "The HP 360LX takes one ROM image."
+            else -> null
+        }
         if (device.epoc) return checkEpoc(device, nor, nand)
         val epoc = try { epocRom(nor) } catch (e: IOException) { EpocRom.NONE }
         if (epoc != EpocRom.NONE) return epocChoice(epoc)

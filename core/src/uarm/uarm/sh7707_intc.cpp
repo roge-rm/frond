@@ -243,8 +243,10 @@ void Intc::advance(uint64_t inputClockCycles) {
 }
 
 Intc::Request Intc::arbitrate(bool standby, bool standbyClock) const {
-    if (control1 & maskAll) return {};
-    if (nmiEdge) return {nmiEvent, nmiEvent, 16, bool(control1 & blockMask) || standby};
+    // ICR1.MAI masks the other requests while the NMI pin is low.
+    if ((control1 & maskAll) && !nmiLevel) return {};
+    if (nmiEdge && !(standby && (control1 & maskAll)))
+        return {nmiEvent, nmiEvent, 16, bool(control1 & blockMask) || standby};
     if (standby && !standbyClock) return {};
 
     Request request{};

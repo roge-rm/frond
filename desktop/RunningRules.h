@@ -33,7 +33,7 @@ struct Traits {
     bool controls{false};
     // Has a voice or record key (keyIdVoice).
     bool voiceKey{false};
-    // Show keyboard setting: the TG50's and the Revo's.
+    // The device has a separate keyboard panel.
     bool keyboardChoice{false};
     // The screen can rotate: every device but the 68k ones and the Psion.
     bool rotate{false};
@@ -51,7 +51,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.holdSupported = profile.frontend.holdSupported;
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
     // The Psion's keyboard is built in; the Dana keeps the Palm infrared keyboard row, as on Android.
-    t.keyboard = caps.keyboard && !frondFirmware::isPsion(device);
+    t.keyboard = caps.keyboard && !frondFirmware::isPsion(device) && !frondFirmware::isHp360lx(device);
     t.microphone = caps.microphone;
     t.network = caps.network;
     t.sound = caps.sound;
@@ -70,7 +70,8 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
 #ifndef Q_OS_WIN
     t.pcLink = frondFirmware::isZaurus(device);
 #endif
-    t.keyboardChoice = device == frondFirmware::deviceFromId("sony-clie-tg50") || frondFirmware::isPsion(device);
+    t.keyboardChoice = device == frondFirmware::deviceFromId("sony-clie-tg50") ||
+                       frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device);
     return t;
 }
 
@@ -352,7 +353,7 @@ inline QString snapshotReplay(const QString& path) {
     return "0 snapshot \"" + quoted + "\"\n";
 }
 inline QString powerReplay(frondFirmware::Device device = frondFirmware::Device::automatic) {
-    const int holdMs = frondFirmware::isZaurus(device) ? 2750 : 80;
+    const int holdMs = frondFirmware::isZaurus(device) ? 2750 : frondFirmware::isHp360lx(device) ? 250 : 80;
     return QStringLiteral("0 key-down power\n%1 key-up power\n").arg(holdMs);
 }
 

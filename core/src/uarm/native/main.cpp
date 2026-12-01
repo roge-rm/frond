@@ -1524,10 +1524,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         DeviceControlView controlView = deviceType == deviceTypeTG50
             ? deviceControlView(display.keyboard, display.jog) : DeviceControlView{};
         if (spitz) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
-        if (revo) {
-            controlView.revo = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
-            controlView.keyboard = display.keyboard;
-        }
+        if (revo) controlView.revo = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
+        if (revo || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
         controlView.bare = !display.buttons;
@@ -2559,7 +2557,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo) controlView.keyboard = display.keyboard;
+                    if (revo || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
@@ -2908,7 +2906,7 @@ int main(int argc, char** argv) {
         .default_value(false).implicit_value(true);
 
     program.add_argument("--hide-keyboard")
-        .help("hide the TG50 keyboard")
+        .help("hide the device keyboard panel")
         .default_value(false).implicit_value(true);
     program.add_argument("--hide-buttons")
         .help("start without the device's button bar art and keys")

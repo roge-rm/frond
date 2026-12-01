@@ -38,6 +38,22 @@ Which ROM each 68k device and the Zodiac take:
 
 A session has your firmware, installed apps and personal data in it. Keep it to yourself.
 
+### HP 360LX
+
+Choose **Add device → HP 360LX** and pick your Windows CE 2.0 ROM. A raw `nk.bin` is 9,471,656 bytes. To dump your own handheld, run Gadgetoid's romdump on the HP and save the full 32 MiB dump to CompactFlash. Frond imports the full dump if the rest after the ROM is erased. The same Windows CE 2.0 image is used in the 320LX and 360LX. [ROM dump notes](https://github.com/Gadgetoid/sh3-emu/blob/f9c35750d57b68c65bed8944481be23a9388eda3/docs/machines/hp-320lx.md#L18)
+
+Follow the Handheld PC Setup Wizard. Tap each of the five calibration targets, accept the calibration and finish the time and owner setup. The default engine is **Fast**. **Exact** uses the SH-3 interpreter. **Show keyboard** puts the US keyboard below the LCD. US and French AZERTY host keyboards can type on the US guest keyboard.
+
+Use **Power** or Fn+Space to suspend in Windows CE. Press **Power** or Space to wake. The running controls also have **Backlight** and two contrast buttons.
+
+A saved session keeps the firmware and the RAM where Windows CE stores its files, installed apps and settings. Opening it boots Windows CE with that RAM. A soft reset keeps the RAM and a hard reset clears it and starts the Setup Wizard again.
+
+Under **Storage**, insert or create a CompactFlash image. Choose the built-in CF slot or the PC Card adapter while the image is ejected. The PC Card adapter and the PC Card modem share one slot. Use Explorer in Windows CE to open files on the card.
+
+- For serial dial-up, choose **Dial-up modem** under **Connections → Serial port**, then use **Remote Networking** in Windows CE with **Hayes Compatible on COM1**. Terminal uses the same COM1 connection. For the PC Card modem, insert it under **Connections → PC Card** and select **Frond-PC_Card_Modem** in Remote Networking.
+- For infrared file transfer, connect two Fronds over infrared. In Explorer choose **File → Send To → Infrared Recipient**, and choose **File → Receive** on the receiving handheld.
+- **PC Link** can start the Windows CE serial or infrared connection. The guest reaches the first PPP negotiation with the legacy SynCE handshake. File sync still needs the legacy Linux SynCE stack and has yet to be verified. Infrared modem calls and PC Card Ethernet in Windows CE also remain unverified.
+
 ### Sharp Zaurus SL-C3000
 
 Choose **Add device → Sharp Zaurus SL-C3000**. Pick an SL-C3000 `SYSTC300.DBK` backup or raw NAND dump with spare bytes, and supply the internal disk. Frond keeps its own copies of these images.
@@ -167,7 +183,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Smooth pixels | Softens the LCD. Pixels are sharp by default. |
 | Show speed | Not on the 68k Palms and Dana. Shows the clock in MHz the emulated device is running at (the Zodiac shows million instructions a second), in a small box at the bottom right of the screen, updated every second. Where the device can't be embedded in the window (Wayland, Windows, macOS) it follows the engine under the machine name instead, like "Fast · 312 MHz". Off by default. It is in the Display panel too and is saved with the machine. |
 | Screen only | Series 5mx family. Hides the frame, printed shortcuts and recorder controls and scales the LCD into the available space. |
-| Show keyboard | TG50 and the Psions. On the Psions it draws the keyboard under the screen. |
+| Show keyboard | TG50, HP 360LX and the Psions. It draws the keyboard under the screen on the HP 360LX and the Psions. |
 | Jog controls, Jog in landscape | TG50 only. Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
 | Low-latency audio | Less delay between a tap and the sound. See below. |
@@ -702,22 +718,22 @@ Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted De
 
 What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus.
 
-| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo | Psion 5mx family |
-|---|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes |
-| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |
-| Microphone | | | | yes | yes | | yes |  | yes |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem |
-| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes |
-| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | | |  | |
-| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes | yes |
-| Dial-up modem | | | | | | yes, not m100, m105 | | yes | yes |
-| Bluetooth | yes | yes | | yes | yes | | |  | |
-| Camera | | | | yes | | | |  | |
-| Hold | | | | | yes | | |  | |
-| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none | CompactFlash |
+| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo | Psion 5mx family | HP 360LX |
+|---|---|---|---|---|---|---|---|---|---| --- |
+| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes | yes |
+| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |  |
+| Microphone | | | | yes | yes | | yes |  | yes |  |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem | Serial and PC Card dial-up |
+| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes | yes |
+| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |  |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Infrared keyboard | yes | yes | yes | yes | yes | | |  | |  |
+| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes | yes |  |
+| Dial-up modem | | | | | | yes, not m100, m105 | | yes | yes | yes |
+| Bluetooth | yes | yes | | yes | yes | | |  | |  |
+| Camera | | | | yes | | | |  | |  |
+| Hold | | | | | yes | | |  | |  |
+| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none | CompactFlash | CompactFlash, PC Card |
 
 ### Device notes
 

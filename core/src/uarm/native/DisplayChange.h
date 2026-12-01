@@ -55,9 +55,9 @@ struct DisplaySettings {
 
 // Parses "fit=none|fit|whole|fill smooth=on|off keyboard=on|off jog=hidden|screen|keyboard
 // jog-landscape=hidden|beside|under|over buttons=on|off", each field optional but at least one given. keyboard
-// and the jog fields need a device with them
-// (controls). Returns false with error set for anything else.
-inline bool parseDisplayChange(const std::string& text, bool controls, DisplayChange& change, std::string& error) {
+// and jog settings are only accepted on devices with those controls.
+inline bool parseDisplayChange(const std::string& text, bool keyboardControls, bool jogControls,
+                               DisplayChange& change, std::string& error) {
     change = {};
     std::istringstream words(text);
     std::string word;
@@ -83,7 +83,7 @@ inline bool parseDisplayChange(const std::string& text, bool controls, DisplayCh
         } else if (ok && name == "buttons") {
             ok = onOff(value, change.buttons);
         } else if (ok && (name == "keyboard" || name == "jog" || name == "jog-landscape")) {
-            if (!controls) {
+            if (!(name == "keyboard" ? keyboardControls : jogControls)) {
                 error = "This device has no " + name + " controls.";
                 return false;
             }

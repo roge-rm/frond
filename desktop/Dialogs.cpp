@@ -161,7 +161,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         norLabel->setText(zaurus ? (create ? tr("CS0 font source (optional)") : tr("CS0 dump (optional)"))
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
-                                 : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ? tr("ROM image")
+                                 : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ||
+                                   frondFirmware::isHp360lx(selected) ? tr("ROM image")
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         if (anyFirmware) anyFirmware->setVisible(rx1950);
@@ -806,6 +807,9 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         // The core's Revo body: 551 across, the lid 246 high and the keyboard 188 more.
         width = 551;
         height = keyboard ? 246 + 188 : 246;
+    } else if (frondFirmware::isHp360lx(device) && !keyboard) {
+        // The HP art uses 124 rows for the keyboard.
+        height = display.height + display.stripHeight - 124;
     } else if (frondSessions::jogBesideButtons(display)) {
         // Hidden takes the tab off; beside the buttons the LCD spans the width and the silkscreen
         // and strip shrink beside the tab, rounded as the core does: the silkscreen to whole rows,
@@ -944,8 +948,9 @@ void MachineSettings::setDevice(Device device) {
     windowScale->setVisible(!dana); scaleLabel->setVisible(!dana);
     const bool tg50 = device == frondFirmware::deviceFromId("sony-clie-tg50");
     const auto& frontend = frondFirmware::profile(device).frontend;
-    showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device));
-    batteryCharging->setText(deviceTypeIsPsion5mxFamily5(int(device)) ? tr("External power") : tr("Charging"));
+    showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device));
+    const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeHp360lx;
+    batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     screenOnly->setVisible(frondFirmware::screenOnlyChoice(device));
     showKeyboard->setDisabled(frondFirmware::screenOnlyChoice(device) && screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");

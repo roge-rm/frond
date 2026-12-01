@@ -622,7 +622,7 @@ HPLX_PROBE_OPT ?= -O3 -flto
 HPLX_SOURCES := $(SH7707_DIR)/hplx_machine.cpp $(SH7707_DIR)/jit_sh3_dynarmic.cpp $(SH7707_SOURCES) $(SH3_SOURCES) core/src/common/CPCrc.cpp
 HPLX_INCLUDE = -I$(SH3_DIR) -I$(SH7707_DIR) -Icore/src/common
 HPLX_HEADERS := $(wildcard $(SH7707_DIR)/hplx_*.h) $(SH7707_HEADERS) $(SH3_HEADERS) \
-	core/src/common/hplx_firmware.h $(SH7707_DIR)/machine_state_archive.h core/src/common/sync/Sha256.h
+	core/src/common/hplx_firmware.h $(SH7707_DIR)/machine_state_archive.h core/src/common/sync/Sha256.h core/src/common/BatteryPower.h
 
 .PHONY: hplx-boot-probe
 hplx-boot-probe: $(OBJ_ROOT)/hplx-boot-probe
@@ -1060,7 +1060,7 @@ test-device-controls: out/frond
 		core/src/uarm/native/DeviceControls.cpp core/src/uarm/native/SdlRenderer.cpp \
 		core/src/uarm/native/Silkscreen.cpp @$(OBJ_ROOT)/controls-core-objects.rsp \
 		$(COMMON_LIB) $(CPU_TEST_LDLIBS) $(shell sdl2-config --libs) -lSDL2_image -o $(OBJ_ROOT)/test-device-controls
-	$(OBJ_ROOT)/test-device-controls
+	$(OBJ_ROOT)/test-device-controls $(DEVICE_CONTROLS_TEST_ARGS)
 
 # Fingers on the buttons and pen, ARM (T|X, E2) and 68k (IIIx): several held at once, no private sessions.
 .PHONY: test-68k-frame-bounds
@@ -1218,7 +1218,7 @@ test-pace-debug: $(OBJ_ROOT)/test-gdbstub-target
 benchmark-replay: out/frond
 	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' ! -name timeutil.o > $(OBJ_ROOT)/replay-core.rsp
 	$(CXX) -std=c++17 -O2 -g $(shell sdl2-config --cflags) \
-		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common \
+		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common -Icore/src/sh3 \
 		tools/benchmark-replay.cpp @$(OBJ_ROOT)/replay-core.rsp $(COMMON_LIB) \
 		$(CPU_TEST_LDLIBS) $(shell pkg-config --libs sdl2 SDL2_image) -o $(OBJ_ROOT)/benchmark-replay
 
@@ -1970,10 +1970,10 @@ test-earlier-audio: out/frond
 test: test-irda-endpoint
 test-irda-endpoint: out/frond
 	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' > $(OBJ_ROOT)/irda-core.rsp
-	$(CXX) -std=c++17 -O1 -g -Icore/src/uarm/native -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
+	$(CXX) -std=c++17 -O1 -g -Icore/src/uarm/native -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common -Icore/src/sh3 \
 		tests/irda-endpoint.cpp @$(OBJ_ROOT)/irda-core.rsp $(COMMON_LIB) \
 		$(CPU_TEST_LDLIBS) -o $(OBJ_ROOT)/test-irda-endpoint
-	$(OBJ_ROOT)/test-irda-endpoint
+	$(OBJ_ROOT)/test-irda-endpoint $(IRDA_ENDPOINT_TEST_ARGS)
 
 .PHONY: test-irda-results
 test: test-irda-results

@@ -6,7 +6,22 @@
 class SocHpLx final : public SoC {
    public:
     explicit SocHpLx(std::vector<uint8_t> rom, bool emulatedTime, bool fastEngine);
+    ~SocHpLx();
+    HostUartPort* SerialHostPort() override;
+    HostInfraredPort* InfraredHostPort() override;
+    bool HasCompactFlashSlot() const override { return true; }
+    bool InsertCompactFlash(bool writeProtected) override;
+    void EjectCompactFlash() override;
+    bool CompactFlashInserted() const override;
+    void SetCompactFlashWriteProtect(bool locked) override;
+    bool SetPcCard(const std::string& type);
+    bool SetCfInPcCard(bool value);
+    bool CfInPcCard() const { return cfInPcCard; }
+    std::string PcCardState() const;
     bool FastEngine() const { return machine.fastEngine(); }
+    uint64_t BoardTicks() const { return machine.ticks(); }
+    uint64_t RetiredInstructions() const { return machine.retiredInstructions(); }
+    uint64_t JitInstructions() const { return machine.compiledInstructions(); }
 
     void Reset() override;
     void HardReset() override;
@@ -25,8 +40,11 @@ class SocHpLx final : public SoC {
     DeviceType5 GetDeviceType() override { return deviceTypeHp360lx; }
     DisplayMode GetDisplayMode() override { return deviceConfigurationDefaultDisplayMode(deviceTypeHp360lx); }
     bool LcdEnabled() override { return machine.displayActive(); }
-    bool PowerSleeping() const override { return machine.soc().power() == Sh7707::Cpg::Power::standby; }
-    bool PowerButtonSupported() const override { return false; }
+    bool PowerSleeping() const override { return machine.powerSleeping(); }
+    uint64_t PowerWakes() const override { return wakes; }
+    bool BatterySupported() const override { return true; }
+    bool SetBattery(const BatteryPower& value) override;
+    bool PenPanel(int& left, int& top, int& right, int& bottom) const override;
     uint32_t* GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) override;
     void ResetPendingFrame() override;
     void JamKey(KeyId key, uint32_t durationMsec) override;
@@ -42,23 +60,41 @@ class SocHpLx final : public SoC {
     void OnSetFramebufferDirty() override {}
     bool OnSleep() override { return false; }
     void OnWakeup() override {}
-    void OnSetAudioQueue(AudioQueue*) override {}
-    void OnSetPcmOutputEnabled() override {}
-    void OnSetPcmSuspended() override {}
+    void OnSetAudioQueue(AudioQueue*) override { UpdateAudioSink(); }
+    void OnSetPcmOutputEnabled() override { UpdateAudioSink(); }
+    void OnSetPcmSuspended() override { UpdateAudioSink(); }
     void OnSdInsert() override {}
     void OnSdRemount() override {}
     void OnSdEject() override {}
 
    private:
+    struct SerialPort;
+    struct InfraredPort;
+    struct PcCard;
     HpLx::Machine machine;
+    std::unique_ptr<SerialPort> serial;
+    std::unique_ptr<InfraredPort> infrared;
+    std::unique_ptr<PcCard> pcCard;
     const bool emulatedTime;
     std::vector<uint8_t> saved, grey;
     std::vector<uint32_t> pixels;
     uint32_t dirtyFirst{UINT32_MAX}, dirtyLast{};
-    uint64_t enterRelease{}, enterRepeat{}, penRelease{}, jamRelease{};
-    bool enterDown{}, penHeld{};
+    struct KeyHold {
+        uint64_t nextChange{}, jamRelease{};
+        bool down{};
+    };
+    std::array<KeyHold, hp360lxKeyCount + 1> keys{};
+    uint64_t cfEpoch{};
+    bool cfInPcCard{};
+    unsigned CfSocket() const {
+        return cfInPcCard ? HpLx::Machine::pcCardSocket : HpLx::Machine::compactFlashSocket;
+    }
+    uint64_t wakes{};
+    uint64_t penRelease{};
+    bool penHeld{};
 
+    void SetKey(unsigned index, bool down);
     void ClearInputAndFrame();
     void PumpInput();
-    void SetEnter(bool down);
+    void UpdateAudioSink();
 };
