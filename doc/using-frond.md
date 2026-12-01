@@ -756,7 +756,7 @@ The Revo, Revo Plus and 618c run EPOC R5 from the ROM file, with no NAND and no 
 - Desktop: the window draws the Revo with its icon bar and keyboard. Click the screen, the icons round it and the keys, or type. Esc is On and wakes it, Backspace and Delete are Del, Alt is Fn and Menu or F1 is Menu. Ctrl shortcuts go to the Revo.
 - Android: tap the screen and icons, or type on the phone's keyboard or an attached one. The letters, digits and the Revo's symbols are typed, with Shift or Fn for the ones on shifted keys. Characters the Revo has no key for are dropped. The Show keyboard row draws the Revo's keyboard, on Linux too (Display panel and Edit settings).
 - Beam, on Android, and Infrared on Linux: Off, Mobile phone, Printer or a connection. See [Mobile phone over infrared](#mobile-phone-over-infrared) and [Printing over infrared](#printing-over-infrared).
-- Serial is the dock port: Off, Modem or a connection on Android, and on Linux also the endpoint choices.
+- Serial is the dock port: Off, Modem, Printer, Printer via PC or a connection on Android, and on Linux also the endpoint choices.
 
 Install, files and backup run over the PLP link on the dock port. Leave Frond's Serial setting on Off and the Revo running. In the Revo's System screen, open Tools > Remote link (Ctrl+L) and leave it set to Cable at 115200. A job that fails leaves C: as it was.
 
@@ -769,7 +769,7 @@ Install, files and backup run over the PLP link on the dock port. Leave Frond's 
 - External PLP on Linux: install plptools, then run `make frond-plp` in a Frond checkout. In Connections, set Serial to Terminal (PTY) and run `python3 tools/frond-plp.py /dev/pts/N` with the path Frond shows. The helper runs `ncpd` in the foreground and supplies the modem lines for that PTY. Use `plpftp` in another terminal. If port 7501 is in use, pick another port with `--port` and pass it to `plpftp -p` too.
 - Online through an infrared phone: set Beam or Infrared to Mobile phone. In the Revo's Control panel turn smart dialling off in the dialling settings, dial any number from Email and Frond answers as a phone with a modem, with PPP to the network, as on the other devices.
 - Online through the dock modem: turn the Revo's Remote link off first, since it uses the same port. In its Control panel, Modems, make a new modem with Connect via Serial and make it the current one, turn smart dialling off, set Serial to Modem, then dial any number. See [Dial-up modem](#dial-up-modem).
-- Printing: use Printer over infrared or set Serial to Printer via PC and select Printer via PC in the Revo's print dialog. Frond offers Print, Save as PDF and Save raw file in the same print panel. Jobs with unsupported drawing commands can be saved as raw files.
+- Printing: use Printer over infrared, set Serial to Printer and print to the serial port from the Revo's print setup, or set Serial to Printer via PC and select Printer via PC in the Revo's print dialog. Frond offers Print, Save as PDF and Save raw file in the same print panel. Jobs with unsupported drawing commands can be saved as raw files. Changing Serial while a print is still coming in asks first, as it cuts the print off.
 - Battery: the battery setting moves the Revo's level, which shows after about 16 seconds. Level 0 on battery switches it off, and On wakes it again.
 - **Display → Close case** or **Open case** operates the case switch. Set the guest's switch-off and switch-on behaviour in the Control panel under Switch on/off.
 
