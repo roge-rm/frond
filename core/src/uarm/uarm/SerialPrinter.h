@@ -123,9 +123,9 @@ class SerialPrinter {
     // A job over limit is being refused until its end.
     bool Refusing() const { return refusing; }
     std::string Status() const {
-        // WPRT marks the end of a job, so completed jobs need no idle wait.
+        // WPRT marks the end of a job, so completed jobs need no idle wait. A raw printer is ready once on.
         return std::string(Active() || HeldBytes() ? "attached " : "off ") +
-               (Receiving() ? "receiving" : plpReady ? "ready" : "waiting") +
+               (Receiving() ? "receiving" : plpReady || (!pcClock && Active()) ? "ready" : "waiting") +
                " bytes=" + std::to_string(HeldBytes()) + " receiving=" + std::to_string(ReceivingBytes()) +
                " last=none idle=" + (HeldBytes() ? "5000" : "-1");
     }
