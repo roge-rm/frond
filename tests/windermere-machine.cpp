@@ -5,9 +5,11 @@
 // ROM is a few hand-made instructions; registers are reached through soc.access as the guest would.
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <string>
@@ -1407,6 +1409,85 @@ void testSerialPrinterLimit() {
     assert(printer.HeldJobs() == 1 && printer.HeldBytes() == 1);
 }
 
+// The 5mx Pro bootloader's CompactFlash sector copy (copyPass) on a hand-made loader: the same six-instruction loop
+// at 0x8280, set-up code of its own before it and a word at 0x826c, never run, that gives the range the CRC the
+// skip looks for. A run with the skip and one without leave the same registers, clocks and DRAM, in both engines,
+// in one long run and in short slices.
+void testCopySkip() {
+    const auto options = psion5mxBoard::options(0, psion5mxBoard::Model::series5mxPro);
+    std::vector<uint8_t> rom(options.romChipBytes);
+    auto put = [&](uint32_t at, std::vector<uint32_t> words) {
+        for (uint32_t w : words) {
+            for (unsigned b = 0; b < 4; ++b) rom[at + b] = uint8_t(w >> (8 * b));
+            at += 4;
+        }
+    };
+    put(0, {0xea00209a});  // B 0x8270
+    put(0x826c, {0xe1dd7bc2,  // the CRC word
+                 0xe3a02103,  // MOV r2, #0xc0000000
+                 0xe3a0e444,  // MOV lr, #0x44000000 (window 1's data port)
+                 0xe3a03080,  // MOV r3, #128
+                 0xe1a00000,  // NOP
+                 0xe1de00b0,  // 0x8280 LDRH r0, [lr]
+                 0xe0c200b2,  // STRH r0, [r2], #2
+                 0xe1de00b0,  // LDRH r0, [lr]
+                 0xe0c200b2,  // STRH r0, [r2], #2
+                 0xe2533001,  // SUBS r3, r3, #1
+                 0x8afffff9,  // BHI 0x8280
+                 0xeafffffe});
+    std::array<uint8_t, 512> sector;
+    for (unsigned i = 0; i < sector.size(); ++i) sector[i] = uint8_t(i * 7 + 3);
+    auto& store = sdCardStore(1);
+    store.initialize(16384, "0123456789abcdef0123456789abcdef");
+    assert(store.write(8, sector.data()));
+
+    struct Result {
+        std::array<uint32_t, 16> regs;
+        uint32_t cpsr;
+        uint64_t cycles, skips;
+        std::array<uint8_t, 512> dram;
+    };
+    auto runOnce = [&](bool fast, bool skip, uint64_t slice) {
+        std::string error;
+        auto m = WindermereMachine::create(options, rom, false, error);
+        assert(m);
+        m->pollSkip = skip;
+        assert(m->setFastEngine(fast));
+        auto* memory = cpuGetMem(m->cpu());
+        auto write = [&](uint32_t address, uint32_t value) { assert(memAccess(memory, address, 1, true, &value)); };
+        constexpr uint32_t io = PsionEtna::cardBase + 3 * PsionEtna::windowSize;
+        assert(m->insertCompactFlash(false));
+        write(psion5mxBoard::etnaBase + 0xb, 1);
+        write(PsionEtna::cardBase + CfConfig::base, 0x41);
+        // READ SECTORS, one sector at LBA 8.
+        write(io + 2, 1);
+        write(io + 3, 8);
+        write(io + 4, 0);
+        write(io + 5, 0);
+        write(io + 6, 0xe0);
+        write(io + 7, 0x20);
+        for (uint64_t done = 0; done < 40000; done += slice) assert(m->run(slice) == WinStop::budget);
+        Result r{};
+        std::memcpy(r.regs.data(), cpuGetRegisters(m->cpu()), sizeof r.regs);
+        r.cpsr = cpuGetRegExternal(m->cpu(), ARM_REG_NUM_CPSR);
+        r.cycles = m->cycles();
+        r.skips = m->copySkips();
+        assert(m->readDram(WindermereMachine::dramBase, r.dram.data(), r.dram.size()));
+        m->ejectCompactFlash();
+        return r;
+    };
+    for (bool fast : {false, true}) {
+        for (uint64_t slice : {40000u, 997u}) {
+            const Result with = runOnce(fast, true, slice), without = runOnce(fast, false, slice);
+            assert(with.skips > 0 && without.skips == 0);
+            assert(with.regs == without.regs && with.cpsr == without.cpsr && with.cycles == without.cycles);
+            assert(with.dram == sector && without.dram == sector);
+            assert(with.regs[3] == 0 && with.regs[2] == WindermereMachine::dramBase + 512);
+        }
+    }
+    store.reset();
+}
+
 int main() {
     testFrame();
     testContrast();
@@ -1433,6 +1514,7 @@ int main() {
     testDockModem();
     testDockPrinter();
     testSerialPrinterLimit();
+    testCopySkip();
     std::puts("windermere-machine: ok");
     return 0;
 }
