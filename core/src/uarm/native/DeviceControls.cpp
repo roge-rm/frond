@@ -2841,6 +2841,13 @@ void paintNx70vControls(Canvas& canvas, const DeviceControlProfile& profile, Dev
         },[](float,float,Rgb) {return Rgb{110,112,120};});
     }
 
+    if(view.sideTab && !deviceSideTabBelowScreen(profile,view)) {
+        // The jog on the base's side, left of the strip; the part above the strip's top is on the sidebar.
+        const float y0=canvas.originY,clipLeft=canvas.clipLeft,clipRight=canvas.clipRight;
+        canvas.originY+=deviceSideTabRaise(profile,view)*profile.unit;
+        paintClieJog(canvas,profile,0,pressed);
+        canvas.originY=y0;canvas.clipLeft=clipLeft;canvas.clipRight=clipRight;
+    }
     if(!view.keyboard)return;
     // The keyboard's tray, lighter than the body with a shaded rim, then its keys.
     const SDL_Rect tray{3,156,314,202};
@@ -5853,8 +5860,8 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
     canvas.w=int(left*scale);
     canvas.pixels.resize(size_t(canvas.w)*canvas.h);
     canvas.originX=left*profile.unit;
-    canvas.originY=screenHeight*profile.unit;
     const DeviceControlTransform transform(profile,screenWidth,view);
+    canvas.originY=(screenHeight+transform.sidebarTop)*profile.unit;
     if(profile.style==DeviceControlStyle::t415)paintT415Controls(canvas,profile,screenWidth*profile.unit,pressed,true);
     else if(profile.style==DeviceControlStyle::n710c)paintN710cControls(canvas,profile,screenWidth*profile.unit,pressed,true);
     else if(profile.style==DeviceControlStyle::nx70v)paintNx70vControls(canvas,profile,pressed,view,transform,true);
