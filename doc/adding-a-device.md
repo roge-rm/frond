@@ -25,6 +25,51 @@ Work the same way earlier devices were done: a plan with milestones, a read of t
 
 When a change touches a shared path, run the focused tests for the devices that already use it too.
 
+## Device standard
+
+A device is finished, and can be offered in both apps, when all of these hold. Plan every new device against this list, and check devices already in Frond against it when they're changed.
+
+**Speed**
+- Original runs at the real device's speed in both engines, from its real clocks, and is checked against the real device's timings where they can be had. Faster (1.5x to 8x) and Uncapped work as on every device.
+- In Fast, busy seconds at Original reach at least 1.5x real speed on the Galaxy Tab A11+, the slowest target. Exact's figure is recorded even if it falls short.
+- Any speed gain over 1% stays.
+
+**Engines**
+- Exact is the interpreter. It never gets a JIT, and only takes changes that give identical results. Changes that move Exact counts land together, with one rebaseline.
+- Fast is the JIT. A new ARM device gets it right after its first boot, before the screen, power or peripherals, and it's the device's default.
+- A new CPU family needs both engines too. Fast can be a faster interpreter in place of a JIT only if a measured run clears the Tab floor above.
+
+**Speed skips**
+- Every device is checked for an idle loop, timer delay loops, flash, NAND and card waits, and any hot loop the profile ranks high (see Speed skips below).
+- Each skip is Fast-only or gives identical results in Exact, has a focused test, and is written up in the device's plan along with what was looked at and not skipped.
+
+**Peripherals**
+- Every peripheral the real device has is listed, from its public specs and a ROM hardware survey: keys, touch, screen and backlight, sound and microphone, storage, power and battery, serial, infrared, USB, Bluetooth, radios, modem, case switches and accessories that plug in.
+- Each one works, or is greyed out in both apps with the reason in its tooltip.
+- A greyed-out peripheral that Frond already does on another device gets added. One that would be new to Frond needs my say-so first: add it, or leave it greyed.
+- Use the real path where there is one (PPP over the serial port, an emulated modem, the device's own sync) over an emulator shortcut.
+
+**Art**
+- The button bar and silkscreen are core vector art (see Button bar and silkscreen art below): a recognisable approximation of the real device, no logos and no reference photos bundled. No power key unless the real one sits in the bar.
+- Labels and legends are in the device's own language and script.
+
+**Apps**
+- Desktop and Android offer the same settings, choices and wording for the device, and behave the same.
+- No "experimental" or "work in progress" labels once it ships.
+- Sessions save and reload, and soft and hard reset work.
+
+**Docs**
+- The device has its row in the README's Devices table and columns in the sessions, firmware and Availability tables of using-frond.md. No separate per-device manual.
+- Its plan, survey and evidence stay local, under `doc/step-*-plan.md` and `build/`.
+
+**Tests**
+- Profile, detection and rejection tests, a smoke entry and setup recipe, count-check recipes in Exact and Fast, and a speed baseline entry.
+- Each milestone runs only its own build and focused tests. When the device is done, a reviewer reads the whole diff and the blockers and majors are fixed before it merges.
+- Wider runs, Tab timing at Original and real-device checks go on the before-release list in the handoff and run once, before the release.
+
+**Questions**
+- Public facts (clocks, screen, greys, RAM, ports) are looked up before anything is asked. Hardware behaviour comes from the ROM, read with REA. Only what neither can settle, or what's a genuine choice, goes to me.
+
 ## Steps
 
 First check the existing profiles, board dispatch and ROM detection. A device may already have an inherited model with no frontend. Keep its fixed name and extend that model. If it shares a board with a supported device, start from that board's working paths and list the differences in firmware, display, controls and peripherals.
