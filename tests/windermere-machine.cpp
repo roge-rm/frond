@@ -490,6 +490,65 @@ void testStandby() {
 }
 }
 
+// The Revo's case switch on PB6, as on the 5mx: high when closed, kept in a save, open from a save made
+// before it had one, and opening wakes standby only while ECust drives PB6 high.
+void testRevoCase() {
+    // mov r0, #0x80000000; mov r1, #0x40; str r1, [r0, #0x508] (INTENS EINT2); str r1, [r0, #0x40c] (STBY);
+    // mov r2, #1; b .
+    const std::vector<uint32_t> program = {0xe3a00102, 0xe3a01040, 0xe5801508, 0xe580140c, 0xe3a02001, 0xeafffffe};
+    auto m = make(program);
+    assert(m->caseOpen() && !(rd(*m, 0xe04) & 0x40));
+    revoPower::Inputs power = m->power();
+    power.charger = true;
+    m->setPower(power);
+    m->setCaseOpen(false);
+    assert(!m->caseOpen() && (rd(*m, 0xe04) & 0xc0) == 0xc0);
+    m->setCaseOpen(true);
+    assert(m->caseOpen() && (rd(*m, 0xe04) & 0xc0) == 0x80);
+    m->setCaseOpen(false);
+
+    std::string why;
+    std::vector<uint8_t> saved;
+    assert(m->saveState(saved, why));
+    auto loaded = make(program);
+    assert(loaded->caseOpen());
+    assert(loaded->loadState(saved.data(), saved.size(), why));
+    assert(!loaded->caseOpen() && (rd(*loaded, 0xe04) & 0x40));
+    // The same state without the REVB section loads open.
+    {
+        StateContainerReader file;
+        assert(file.open(saved.data(), saved.size()) == StateContainerError::ok);
+        assert(file.find(stateFourcc("REVB")));
+        std::vector<uint8_t> old;
+        StateContainerWriter writer(old, file.coreRevision, file.layoutFingerprint, file.flags);
+        for (const char* name : {"WINI", "CPU ", "ICAC", "TLB ", "C710", "DRAM", "BLKS", "EEPR", "BQ18", "CODC", "MACH"}) {
+            const char fourcc[5] = {name[0], name[1], name[2], name[3], 0};
+            const StateSection* s = file.find(stateFourcc(fourcc));
+            assert(s);
+            StateWriter w = writer.begin(s->fourcc, s->version);
+            w.DoBuffer(const_cast<uint8_t*>(saved.data() + s->offset), size_t(s->size));
+            writer.end();
+        }
+        writer.finish();
+        auto before = make(program);
+        before->setCaseOpen(false);
+        assert(before->loadState(old.data(), old.size(), why));
+        assert(before->caseOpen() && !(rd(*before, 0xe04) & 0x40));
+    }
+
+    // Closed, standby, PB6 an input: opening doesn't wake it.
+    assert(m->run(36864) == WinStop::budget && m->inStandby());
+    m->setCaseOpen(true);
+    assert(m->inStandby() && !(rd(*m, 0xe04) & 0x40));
+    // Closed again with PB6 driven high: opening wakes it and the CPU goes on.
+    m->setCaseOpen(false);
+    wr(*m, 0xe04, 0x40);
+    wr(*m, 0xe14, 0x40);
+    m->setCaseOpen(true);
+    assert(!m->inStandby() && (m->soc.power.flags & Windermere::wuon));
+    assert(m->run(36864) == WinStop::budget && cpuGetRegisters(m->cpu())[2] == 1);
+}
+
 // A source raised but masked (the pen's EINT3 with INTENS only letting EINT2 through) leaves the machine in
 // standby; enabling it wakes it.
 void testMaskedWake() {
@@ -1355,6 +1414,7 @@ int main() {
     testOnKey();
     testPen();
     testStandby();
+    testRevoCase();
     testMaskedWake();
     testReset();
     testColdStartClock();
