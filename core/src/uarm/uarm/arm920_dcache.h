@@ -3,6 +3,8 @@
 
 #include <cstdint>
 
+#include "MMU.h"
+
 struct ArmMem;
 // A successful check promises ordinary, infallible backing accesses, without issuing one.
 using Arm920MemoryCheck = bool (*)(void*, uint32_t, uint32_t, bool);
@@ -39,6 +41,21 @@ struct Arm920DataCache {
     bool clean(Line& line);
     void invalidate();
     bool maintain(uint32_t operand, bool index, bool clean, bool invalidate);
+    // A read from the newest way needs no guard callback or change to the replacement order.
+    template <unsigned size>
+    bool readRecent(uint32_t va, uint64_t translation, void* data) const {
+        static_assert(size == 1 || size == 2 || size == 4);
+        if (guard.active || lean || !MMU_TRANSLATE_RESULT_CACHEABLE(translation)) return false;
+        const unsigned segment = (va >> 5) & 7;
+        const auto& line = lines[segment][recent[segment][0] & 63];
+        if (!line.valid || line.va != (va & ~31u) || line.bufferable != bool(MMU_TRANSLATE_RESULT_BUFFERABLE(translation)))
+            return false;
+        const uint32_t value = line.words[(va & 31) / 4] >> ((va & 3) * 8);
+        if constexpr (size == 1) *static_cast<uint8_t*>(data) = value;
+        if constexpr (size == 2) *static_cast<uint16_t*>(data) = value;
+        if constexpr (size == 4) *static_cast<uint32_t*>(data) = value;
+        return true;
+    }
     Arm920DataResult access(uint32_t va, uint64_t translation, unsigned size, bool write,
                            void* data, bool enabled, bool roundRobin);
 };
