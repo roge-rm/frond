@@ -73,7 +73,8 @@ class Guest : public SoC {
     bool Load(size_t,void*) override{return true;}
     void DumpMMU() override{}
     void JamKey(KeyId,uint32_t) override{}
-    uint64_t GetTime() override{return 0;}
+    uint64_t time{0};
+    uint64_t GetTime() override{return time;}
     std::vector<uint32_t> frame;
     uint32_t* GetPendingFrame(uint32_t& first,uint32_t& last) override {
         if(frame.empty())return nullptr;
@@ -1911,20 +1912,20 @@ static void tg50Visibility() {
 // the way the SDL and guest threads do: held controls release and hit areas follow.
 static void tg50LiveDisplay() {
     DisplayChange change;std::string error;
-    assert(parseDisplayChange("fit=fill smooth=on keyboard=off jog=keyboard",true,change,error));
+    assert(parseDisplayChange("fit=fill smooth=on keyboard=off jog=keyboard",true,true,change,error));
     assert(change.fit==WindowFit::fill && change.smooth==true && change.keyboard==false && change.jog==JogPlacement::keyboard);
-    assert(parseDisplayChange("smooth=off",false,change,error) && !change.fit && change.smooth==false && !change.keyboard && !change.jog);
-    assert(parseDisplayChange("fit=none",false,change,error) && change.fit==WindowFit::none);
+    assert(parseDisplayChange("smooth=off",false,false,change,error) && !change.fit && change.smooth==false && !change.keyboard && !change.jog);
+    assert(parseDisplayChange("fit=none",false,false,change,error) && change.fit==WindowFit::none);
     for(const char* bad : {"","fit=big","smooth=yes","keyboard","jog=left","size=fit","fit=fit extra"})
-        assert(!parseDisplayChange(bad,true,change,error) && !error.empty());
-    assert(!parseDisplayChange("keyboard=on",false,change,error) && !parseDisplayChange("jog=hidden",false,change,error));
+        assert(!parseDisplayChange(bad,true,true,change,error) && !error.empty());
+    assert(!parseDisplayChange("keyboard=on",false,false,change,error) && !parseDisplayChange("jog=hidden",false,false,change,error));
     // buttons= works on any device and leaves the button bar art out of the layout, except the TG50's.
-    assert(parseDisplayChange("buttons=off",false,change,error) && change.buttons==false);
-    assert(parseDisplayChange("buttons=on fit=fit",false,change,error) && change.buttons==true);
-    assert(!parseDisplayChange("buttons=maybe",false,change,error));
+    assert(parseDisplayChange("buttons=off",false,false,change,error) && change.buttons==false);
+    assert(parseDisplayChange("buttons=on fit=fit",false,false,change,error) && change.buttons==true);
+    assert(!parseDisplayChange("buttons=maybe",false,false,change,error));
     {
         DisplaySettings shown;assert(shown.buttons);
-        DisplayChange off;assert(parseDisplayChange("buttons=off",false,off,error));
+        DisplayChange off;assert(parseDisplayChange("buttons=off",false,false,off,error));
         shown.Apply(off);assert(!shown.buttons);
         for(DeviceType5 device : {deviceTypeZodiac2,deviceTypeTX,deviceTypeTG50}) {
             DeviceControlView view;
@@ -1949,7 +1950,7 @@ static void tg50LiveDisplay() {
     }
     DisplaySettings settings{WindowFit::fit,false,true,JogPlacement::screen};
     DisplayChange first,second;
-    assert(parseDisplayChange("fit=whole keyboard=off",true,first,error) && parseDisplayChange("fit=fill jog=hidden",true,second,error));
+    assert(parseDisplayChange("fit=whole keyboard=off",true,true,first,error) && parseDisplayChange("fit=fill jog=hidden",true,true,second,error));
     first.Merge(second);settings.Apply(first);
     assert(settings.fit==WindowFit::fill && !settings.smooth && !settings.keyboard && settings.jog==JogPlacement::hidden);
 
@@ -2302,14 +2303,14 @@ static void clieGamepadJog(const char* directory) {
     assert(parseJogLandscape("over",parsed) && parsed==JogLandscape::over && !parseJogLandscape("left",parsed));
     {
         DisplayChange change;std::string error;
-        assert(parseDisplayChange("jog-landscape=under",true,change,error) && change.jogLandscape==JogLandscape::under && !change.jog);
+        assert(parseDisplayChange("jog-landscape=under",true,true,change,error) && change.jogLandscape==JogLandscape::under && !change.jog);
         DisplaySettings settings;
         assert(settings.jogLandscape==JogLandscape::beside);
         settings.Apply(change);assert(settings.jogLandscape==JogLandscape::under);
-        DisplayChange later;assert(parseDisplayChange("jog=keyboard jog-landscape=over",true,later,error));
+        DisplayChange later;assert(parseDisplayChange("jog=keyboard jog-landscape=over",true,true,later,error));
         change.Merge(later);assert(change.jogLandscape==JogLandscape::over && change.jog==JogPlacement::keyboard);
-        assert(!parseDisplayChange("jog-landscape=left",true,change,error));
-        assert(!parseDisplayChange("jog-landscape=under",false,change,error));
+        assert(!parseDisplayChange("jog-landscape=left",true,true,change,error));
+        assert(!parseDisplayChange("jog-landscape=under",false,false,change,error));
     }
     for(auto jog:{JogLandscape::hidden,JogLandscape::beside,JogLandscape::under,JogLandscape::over}) {
         auto view=deviceControlView(true,JogPlacement::hidden);
@@ -3534,8 +3535,106 @@ static void zaurusSwivelRepaint() {
     assert(!restored.Update(100 * ms, folded.data(), true));
     assert(restored.Update(750 * ms, nullptr, true) == portrait);
 }
+static void hp360lxKeyboard() {
+    const auto& profile = deviceControls(deviceTypeHp360lx);
+    DeviceControlView controls;
+    assert(deviceControlsUnits(profile, controls) == 172);
+    DisplayChange change;
+    std::string error;
+    assert(parseDisplayChange("keyboard=off", true, false, change, error) && change.keyboard == false);
+    controls.keyboard = *change.keyboard;
+    assert(deviceControlsUnits(profile, controls) == 48);
+    assert(!parseDisplayChange("jog=hidden", true, false, change, error));
+    assert(parseDisplayChange("keyboard=on", true, false, change, error) && change.keyboard == true);
+    Guest guest(deviceTypeHp360lx);
+    DisplayConfiguration display{640, 240, 0, 172};
+    guest.setDisplay(display);
+    SdlEventHandler input(&guest, 1, display, Rotation::portrait_0);
+    std::vector<std::string> shortcuts;
+    input.SetShortcutSink([&](const std::string& name) { shortcuts.push_back(name); });
+    const auto host = [&](bool down, SDL_Scancode scan, SDL_Keycode sym, Uint16 modifiers = 0) {
+        SDL_Event event{};
+        event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+        event.key.keysym = {scan, sym, modifiers, 0};
+        input.HandleEvent(event);
+    };
+    const auto tap = [&](SDL_Scancode scan, SDL_Keycode sym, Uint16 modifiers = 0) {
+        host(true, scan, sym, modifiers);
+        host(false, scan, sym, modifiers);
+    };
+    tap(SDL_SCANCODE_A, SDLK_a);
+    tap(SDL_SCANCODE_Q, SDLK_a);           // A on AZERTY.
+    tap(SDL_SCANCODE_SEMICOLON, SDLK_m);   // M on AZERTY.
+    tap(SDL_SCANCODE_6, SDLK_MINUS);       // French top row uses physical digit positions.
+    tap(SDL_SCANCODE_KP_0, SDLK_KP_0);
+    tap(SDL_SCANCODE_KP_9, SDLK_KP_9);
+    guest.expect({{hp360lxKey(29), true}, {hp360lxKey(29), false},
+                  {hp360lxKey(29), true}, {hp360lxKey(29), false},
+                  {hp360lxKey(48), true}, {hp360lxKey(48), false},
+                  {hp360lxKey(6), true}, {hp360lxKey(6), false},
+                  {hp360lxKey(10), true}, {hp360lxKey(10), false},
+                  {hp360lxKey(9), true}, {hp360lxKey(9), false}});
+
+    host(true, SDL_SCANCODE_LCTRL, SDLK_LCTRL, KMOD_LCTRL);
+    tap(SDL_SCANCODE_C, SDLK_c, KMOD_LCTRL);
+    tap(SDL_SCANCODE_V, SDLK_v, KMOD_LCTRL);
+    tap(SDL_SCANCODE_X, SDLK_x, KMOD_LCTRL);
+    tap(SDL_SCANCODE_Q, SDLK_q, KMOD_LCTRL);
+    host(false, SDL_SCANCODE_LCTRL, SDLK_LCTRL);
+    guest.expect({{hp360lxKey(54), true}, {hp360lxKey(44), true}, {hp360lxKey(44), false},
+                  {hp360lxKey(45), true}, {hp360lxKey(45), false}, {hp360lxKey(43), true},
+                  {hp360lxKey(43), false}, {hp360lxKey(54), false}});
+    assert(shortcuts == std::vector<std::string>{"ctrl+q"});
+    tap(SDL_SCANCODE_POWER, SDLK_POWER);
+    tap(SDL_SCANCODE_SLEEP, SDLK_SLEEP);
+    guest.expect({{keyIdPower, true}, {keyIdPower, false}, {keyIdPower, true}, {keyIdPower, false}});
+
+    InputReplay replay;
+    const KeyId comma = hp360lxKey(49);
+    const auto dispatch = [&](uint64_t elapsed) {
+        replay.Dispatch(elapsed, guest, {}, [&](KeyId key, bool down) { return input.ReplayKey(key, down); });
+    };
+    for (const auto& modifier : {std::pair{SDL_SCANCODE_LALT, SDLK_LALT}, std::pair{SDL_SCANCODE_RALT, SDLK_RALT}}) {
+        const KeyId key = hp360lxHostKey({modifier.first, modifier.second, 0, 0});
+        host(true, modifier.first, modifier.second);
+        replay.LoadKeyPress(comma, key);
+        dispatch(100);
+        guest.expect({{key, true}, {comma, true}});
+        input.ReleaseReplayKeys();
+        guest.expect({{comma, false}});
+        host(false, modifier.first, modifier.second);
+        guest.expect({{key, false}});
+    }
+
+    const KeyId alt = hp360lxKey(56);
+    replay.LoadKeyPress(comma, alt);
+    dispatch(100);
+    guest.expect({{alt, true}, {comma, true}});
+    guest.time = 100000000;
+    input.ServiceHolds();
+    guest.time = 0;
+    input.ServiceHolds();
+    guest.expect({{comma, false}, {alt, false}});
+    dispatch(500);
+    guest.expect({});
+
+    host(true, SDL_SCANCODE_UP, SDLK_UP);
+    guest.expect({{hp360lxKey(52), true}});
+    assert(input.ReplayKey(keyIdUp, true));
+    input.ReleaseReplayKeys();
+    guest.expect({});
+    host(false, SDL_SCANCODE_UP, SDLK_UP);
+    guest.expect({{hp360lxKey(52), false}});
+}
+
 int main(int argc,char** argv) {
     SDL_setenv("SDL_VIDEODRIVER","dummy",1);assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)==0);
+    if (argc == 2 && std::strcmp(argv[1], "--hp-keyboard") == 0) {
+        hp360lxKeyboard();
+        SDL_Quit();
+        puts("PASS: HP 360LX host keyboard and desktop shortcut routing");
+        return 0;
+    }
     if(argc==2 && std::strcmp(argv[1],"--tg50-visibility")==0) {
         tg50Visibility();SDL_Quit();puts("PASS: TG50 independent keyboard/jog visibility, app row, mouse/touch releases, rotations and fitted/fractional layouts");return 0;
     }
@@ -3599,5 +3698,6 @@ int main(int argc,char** argv) {
     clieGamepad();
     zodiacRightStick();
     revoControls();
+    hp360lxKeyboard();
     SDL_Quit();puts("PASS: TX, E2 and Zire 72 device buttons, holds/chords, focus/drag/rotation release, touch isolation, scales, pressed rendering and E2 and Zire 72 silkscreens; Zire 72, m515, IIIx, m125 and TG50 hit areas, the Palm III, IIIe, IIIxe, IIIc, V, Vx, m100, m105, m130, m500, c500, m505 and m520 art, pressed art and silkscreens; TG50 keyboard and side tab hiding; Zodiac arrangements, stick and keys; iPAQ 210, rx1950 and h4350 bars and h4350 keyboard hiding; T415 art, jog tab and silkscreen; TG50 game controller art; Revo keys, icons, pen and host keys");
 }

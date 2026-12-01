@@ -32,6 +32,8 @@ the guest showed (Speedy's three times, FrondBench's four, ZQuake's timedemo lin
   FROND_DEVICE_IMAGES   firmware folder (deviceimages/palm) for the cold-boot recipes
   ZODIAC_CARDS          folder of Zodiac game cards for the recipes with a card (s1/, s2/)
   FROND_PSION_IMAGES    private Series 5mx firmware and Pro raw CF images
+  FROND_HPLX_IMAGES     private Windows CE firmware folder (deviceimages/winmobile)
+  HPLX_SESSION         a calibrated HP 360LX stock desktop session, without a card inserted
   BIKE_SESSION, ...     session files for the session recipes, named by each recipe's "session"
   SPEED_LOCK            a lock file (tinydeck: /var/lib/lab/frond-speed/.speed-lock): count runs
                         hold it shared, wall-clock rounds exclusive

@@ -202,6 +202,8 @@ The Psion Revos have no Palm card header. `epocRom` reads the EPOC ROM header: b
 python3 tests/device-rom.py --device sony-clie-tg50 --synthetic-rejection
 ```
 
+For the HP 360LX, `HpLx::firmwareSize` in `core/src/common/hplx_firmware.h` checks the SH-3 reset stub, CE 2.0 ROM header and `hplib.dll` entry. It accepts the 9,471,656-byte ROM and trims erased padding from a 32 MiB dump before opening the machine. The stock 320LX and 360LX use the same ROM. Use the selected board profile for their hardware differences.
+
 ## Board bring-up
 
 New devices are ARM boards on the `SocPXA` base (`soc_PXA.cpp`) with a device file for the board's chips, like `devicePalmTungstenE2.cpp` and `deviceSonyTG50.cpp`. Port the smallest change that gives an ordinary cold boot, then check display, touch, setup and launcher on real firmware, then soft and hard reset. Measure screen predicates and tap coordinates, don't rely on fixed delays.
@@ -384,6 +386,12 @@ For the quick check after shared changes, add an entry to `SMOKE` in `tests/smok
 Keep firmware, sessions, installed Palm applications, raw PCM and captures out of git. Public tests build synthetic headers, geometry and sessions.
 
 ## Hardware notes per SoC
+
+### SH7707 (HP 360LX)
+
+`core/src/sh3/` has the Exact engine, MMU and pipeline timing. The SH-3 frontend in Dynarmic uses the same bus, exception and clock model in Fast. `core/src/uarm/uarm/sh7707_soc.cpp` ties the INTC, CPG, timers, bus controller, DMA and I/O together. `hplx_machine.cpp` supplies the Spitfire board's 60 MHz clock, 8 MiB RAM, LCD, keyboard matrix, pen and battery inputs. `soc_HpLx.cpp` attaches the app's serial and IrDA endpoints, audio queue and PC Card devices. Both card sockets use the shared ATA PIO and card store for CF.
+
+Run the CPU and JIT differential, SH7707 and HP machine tests for changes to these blocks. Build with `make hplx-boot-probe`. Check the stock Setup Wizard with `build/out/hplx-boot-probe ROM --seconds=24 --engine=exact` and repeat with `--engine=fast`. For count-check, set `FROND_HPLX_IMAGES` to the private Windows CE firmware directory and `HPLX_SESSION` to a stock session saved after the Setup Wizard and at the desktop, with no card inserted. Run `make count-check COUNT_ARGS=--only=hp360lx-boot,hp360lx-desktop`. Both recipes use Original speed. HP counts use board ticks and retired SH-3 instructions in both engines. Record a new baseline if you change the private fixture.
 
 ### PXA270 (Palm TX, Zire 72)
 

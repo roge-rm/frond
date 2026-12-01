@@ -16,6 +16,8 @@
 
 namespace {
 
+constexpr unsigned powerHoldMs = 250;
+
 struct Options {
     std::string_view rom;
     HpLx::Board board = HpLx::Board::spitfire;
@@ -27,6 +29,12 @@ struct Options {
     bool digest = false;
     bool timing = false;
     std::vector<uint32_t> watch;
+    struct PowerPress {
+        unsigned atMs;
+        bool nmi;
+    };
+    std::vector<PowerPress> power;
+    BatteryPower battery;
     std::string_view pgm;
 };
 
@@ -45,7 +53,8 @@ Options parse(int argc, char** argv) {
     if (argc < 2) throw std::runtime_error(
         "usage: hplx-boot-probe ROM [--board=luke|spitfire] [--seconds=N] "
         "[--engine=exact|fast|interpreter] [--timing] [--digest] "
-        "[--oracle-timing] [--trace-pc] [--watch-pc=HEX] [--pgm=FILE]");
+        "[--oracle-timing] [--trace-pc] [--watch-pc=HEX] [--pgm=FILE] "
+        "[--power-at=MS] [--nmi-at=MS] [--battery=SPEC]");
     Options options;
     options.rom = argv[1];
     for (int i = 2; i < argc; ++i) {
@@ -64,11 +73,25 @@ Options parse(int argc, char** argv) {
         else if (key == "--board" && value == "luke") options.board = HpLx::Board::luke;
         else if (key == "--board" && value == "spitfire") options.board = HpLx::Board::spitfire;
         else if (key == "--seconds") options.seconds = number<unsigned>(value, 10);
+        else if (key == "--power-at" || key == "--nmi-at")
+            options.power.push_back({number<unsigned>(value, 10), key == "--nmi-at"});
+        else if (key == "--battery") {
+            if (!BatteryPower::Parse(std::string(value), options.battery))
+                throw std::runtime_error("invalid battery setting");
+        }
         else if (key == "--watch-pc") options.watch.push_back(number<uint32_t>(value, 16));
         else if (key == "--pgm" && !value.empty()) options.pgm = value;
         else throw std::runtime_error("unknown or invalid option " + std::string(arg));
     }
     if (!options.seconds) throw std::runtime_error("seconds must be positive");
+    std::sort(options.power.begin(), options.power.end(),
+              [](const auto& a, const auto& b) { return a.atMs < b.atMs; });
+    for (size_t i = 0; i < options.power.size(); ++i) {
+        const uint64_t release = uint64_t(options.power[i].atMs) + powerHoldMs;
+        if (release >= uint64_t(options.seconds) * 1000 ||
+            (i + 1 < options.power.size() && release >= options.power[i + 1].atMs))
+            throw std::runtime_error("the 250 ms power presses must not overlap or reach the end");
+    }
     return options;
 }
 
@@ -139,13 +162,19 @@ int run(const Options& options) {
                           options.fastEngine);
     if (options.fastEngine && !machine.fastEngine())
         throw std::runtime_error("Fast requires Dynarmic and board timing");
+    machine.setBattery(options.battery);
     auto& soc = machine.soc();
     auto& cpu = soc.cpu();
     const uint64_t hz = machine.clockHz();
     uint64_t nextTrace = 0;
     size_t debugOffset = 0;
     std::optional<uint32_t> previousPc;
-    bool firstInterrupt = false, lcdOn = false;
+    bool firstInterrupt = false, lcdOn = false, sleeping = false, powerDown = false;
+    size_t powerIndex = 0;
+    const auto powerTick = [&] {
+        if (powerIndex == options.power.size()) return UINT64_MAX;
+        return (uint64_t(options.power[powerIndex].atMs) + (powerDown ? powerHoldMs : 0)) * hz / 1000;
+    };
     std::printf("board=%s timing=%s clock=%llu\n", options.board == HpLx::Board::luke ? "luke" : "spitfire",
                 options.oracleTiming ? "oracle" : "board", static_cast<unsigned long long>(hz));
 
@@ -168,7 +197,15 @@ int run(const Options& options) {
         }
 
         previousPc = pc;
-        uint64_t boundary = options.timing ? nextSample : stop;
+        if (machine.ticks() >= powerTick()) {
+            powerDown = !powerDown;
+            const bool nmi = options.power[powerIndex].nmi;
+            if (nmi) soc.setNmi(!powerDown);
+            else machine.setPowerKey(powerDown);
+            std::printf("%s t=%.6f %s\n", nmi ? "NMI" : "ON", seconds(), powerDown ? "down" : "up");
+            if (!powerDown) ++powerIndex;
+        }
+        uint64_t boundary = std::min(options.timing ? nextSample : stop, powerTick());
         if (options.tracePc) boundary = std::min(boundary, nextTrace);
         const auto step = machine.step(options.watch.empty() ? boundary - machine.ticks() : 1, options.watch.empty() && !options.oracleTiming && options.modelCost);
         if (step == Sh7707::Soc::Step::retired) retired += cpu.retiredInstructions();
@@ -197,6 +234,10 @@ int run(const Options& options) {
             if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
             std::printf("debug: %.*s\n", int(line.size()), line.data());
             debugOffset = debug.size();
+        }
+        if (machine.powerSleeping() != sleeping) {
+            sleeping = machine.powerSleeping();
+            std::printf("power t=%.6f %s\n", seconds(), sleeping ? "standby" : "awake");
         }
         const bool visible = machine.displayActive();
         if (visible != lcdOn) {

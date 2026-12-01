@@ -39,6 +39,47 @@ class FirmwareDetectTest {
         assertNotNull(Firmware.check(device, nand, null))
         assertFalse(Firmware.ready(device, nand, secondary))
     }
+    @Test fun hp360lxTakesStockRomAndErasedFlashPadding() {
+        val hp = Device.shown.first { it.hp360lx }
+        assertEquals("ROM image", hp.firmwareLabel)
+        assertTrue(hp.keyboardChoice)
+        val rom = tmp.newFile()
+        val header = 0x9066acL
+        val size = 0x9086a8L
+        val base = 0x80000000L
+        val module = header + 0x54
+        RandomAccessFile(rom, "rw").use { file ->
+            file.setLength(size)
+            listOf(0x00090009L, 0x0009d001L, 0x0009402bL, 0x8000b578L)
+                .forEachIndexed { index, word -> le32(file, index * 4L, word) }
+            le32(file, header + 8, base)
+            le32(file, header + 12, base + size)
+            le32(file, header + 16, 125)
+            le32(file, header + 48, 146)
+            le32(file, module + 16, base + 0x100)
+            le32(file, module + 20, base + 0x200)
+            le32(file, module + 24, base + 0x300)
+            file.seek(0x100)
+            file.write("hplib.dll\u0000".toByteArray())
+        }
+        assertEquals(hp, Firmware.detect(rom))
+        assertNull(Firmware.check(hp, rom, null))
+        assertNotNull(Firmware.check(hp, rom, rom))
+        assertNotNull(Firmware.check(Device.TX, rom, null))
+        RandomAccessFile(rom, "rw").use { file ->
+            val dump = 32L shl 20
+            val padding = ByteArray(32768) { -1 }
+            file.seek(size)
+            while (file.filePointer < dump) {
+                file.write(padding, 0, minOf(dump - file.filePointer, padding.size.toLong()).toInt())
+            }
+            assertEquals(hp, Firmware.detect(rom))
+            file.seek(dump - 1)
+            file.write(0)
+        }
+        assertNotNull(Firmware.check(hp, rom, null))
+    }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private fun le32(file: RandomAccessFile, at: Long, value: Long) {

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <vector>
 #include "device_profile5.h"
+#include "hplx_firmware.h"
 #include "storage/Container.h"
 
 namespace frondFirmware {
@@ -28,6 +29,7 @@ inline bool hasCompactFlash(const QString& id) {
     return profile && deviceTypeHasCompactFlash5(profile->deviceType);
 }
 inline bool isDana(Device device) { return device != Device::automatic && deviceTypeIsDana5(int(device)); }
+inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool pickerOffers(int type) {
     return deviceProfileSupportsDesktop5(type) || deviceTypeIsZaurus5(type);
@@ -87,21 +89,22 @@ inline bool isZodiac(Device device) {
     return device != Device::automatic && profile(device).board == DeviceBoard5::imx1Zodiac;
 }
 
-// The cores take --gdb on the PXA devices and the 68k ones; the Zodiac, rx1950, Z22 and Revo machines have no gdb stub.
+// The cores take --gdb on the PXA devices and the 68k ones.
 inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
-           board != DeviceBoard5::s3c2410Z22 && board != DeviceBoard5::windermereRevo;
+           board != DeviceBoard5::s3c2410Z22 && board != DeviceBoard5::windermereRevo && !isHp360lx(device);
 }
 
 // Which settings a device supports, from the device table.
 using Capabilities = DeviceCapabilities5;
 inline Capabilities capabilities(Device device) { return profile(device).capabilities; }
-// The Psion's keyboard flag is its own built-in keyboard, so neither it nor the Dana takes the Palm infrared one.
+// The Dana, Psion and HP 360LX use their built-in keyboards.
 inline bool infraredKeyboard(Device device) {
     return capabilities(device).keyboard && !isDana(device) &&
-           !(device != Device::automatic && profile(device).board == DeviceBoard5::windermereRevo);
+           !(device != Device::automatic && (profile(device).board == DeviceBoard5::windermereRevo ||
+                                             profile(device).board == DeviceBoard5::sh7707HpLx));
 }
 // The Palm Portable Keyboard on the serial port.
 inline bool directPpp(Device device) { return device != Device::automatic && deviceProfileDirectPpp5(int(device)); }
@@ -298,10 +301,19 @@ inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString&
     return {};
 }
 
+inline bool hp360lxRom(QFile& rom) {
+    if (rom.size() != qint64(HpLx::romBytes) && rom.size() != qint64(HpLx::dumpBytes)) return false;
+    if (!rom.seek(0)) return false;
+    const auto bytes = rom.readAll();
+    return bytes.size() == rom.size() &&
+           HpLx::firmwareSize(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+}
+
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
     if (deviceProfile5(deviceTypePalmZ22)->frontend.available && z22Nand(nor)) return Device::z22;
+    if (pickerOffers(deviceTypeHp360lx) && hp360lxRom(nor)) return static_cast<Device>(deviceTypeHp360lx);
     if (const auto epoc = deviceProfileEpocDevice5(epocRom(nor)); epoc != deviceTypeInvalid)
         return pickerOffers(epoc) ? static_cast<Device>(epoc) : Device::automatic;
     const auto info = inspectNor(nor);
@@ -351,6 +363,17 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         if (!bootNand) return QStringLiteral("Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes.");
         if (!nandPath.isEmpty()) return QStringLiteral("The Palm Z22 takes one NAND image.");
         if (resolved) *resolved = Device::z22;
+        return {};
+    }
+    const bool hpRom = hp360lxRom(nor);
+    if (hpRom || isHp360lx(chosen)) {
+        const auto hp = static_cast<Device>(deviceTypeHp360lx);
+        if (!hpRom) return QStringLiteral("Choose a stock Windows CE 2.0 ROM or a full HP 360LX flash dump.");
+        if (!pickerOffers(deviceTypeHp360lx)) return QStringLiteral("The HP 360LX isn't available yet.");
+        if (chosen != Device::automatic && chosen != hp)
+            return QStringLiteral("This is an HP 360LX ROM. Choose HP 360LX.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The HP 360LX takes one ROM image.");
+        if (resolved) *resolved = hp;
         return {};
     }
     const auto header = norHeader(nor);

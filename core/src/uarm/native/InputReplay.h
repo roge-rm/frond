@@ -20,6 +20,7 @@ class InputReplay {
               bool revoKeys = false);
     // With the SoC's pen reach: its panel where it has one (SoC::PenPanel), else width x height.
     bool Load(const std::string& path, const SoC* soc, int width, int height, std::string& error);
+    void LoadKeyPress(KeyId key, KeyId modifier = keyInvalid);
     // Different for each Load, so the main loop can tell when a replay replaced another.
     uint64_t Id() const { return id; }
     // Delivers due events. Snapshot failures are recorded in SnapshotResults, not returned.
@@ -43,6 +44,7 @@ class InputReplay {
     const std::vector<std::string>& SnapshotResults() const { return snapshots; }
 
    private:
+    void Reset();
     uint64_t id{0};
     enum class Kind { penDown, penUp, keyDown, keyUp, keyboardDown, keyboardUp, keyboardAttach, gamepadAttach, snapshot, stick, pause };
     struct Event {

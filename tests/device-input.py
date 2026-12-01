@@ -161,7 +161,9 @@ class DeviceInputTest(unittest.TestCase):
         self.assertEqual(by_name['hp-ipaq-210']['status'], 'reserved')
         self.assertEqual(by_name['hp-ipaq-rx1950']['status'], 'experimental-desktop')
         self.assertEqual(by_name['hp-ipaq-h4350']['status'], 'reserved')
-        self.assertEqual(by_name['hp-360lx']['status'], 'staged')
+        hp360lx = by_name['hp-360lx']
+        self.assertEqual((hp360lx['status'], hp360lx['available'], hp360lx['runner_eligible']),
+                         ('experimental-desktop', True, False))
         self.assertEqual(by_name['sharp-zaurus-sl-c3000']['status'], 'staged')
         zaurus = by_name['sharp-zaurus-sl-c3000']
         for model in ('c1000', 'c3100', 'c3200'):

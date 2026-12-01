@@ -277,6 +277,28 @@ void testSocDmaNmi() {
     assert(soc.step() == Soc::Step::retired && soc.cpu().registers().r[0] == 2);
 }
 
+void testSocRtcAlarmWake() {
+    Sh7707Machine machine;
+    auto& soc = machine.soc;
+    machine.store(0xfffffee2, 1, 0x000f);  // RTC priority
+    machine.store(0xfffffed0, 0, 0x81);    // Alarm at one second.
+    machine.store(0xfffffedc, 0, 0x08);    // Enable alarm interrupt.
+    machine.store(0xfffffede, 0, 0x09);
+    machine.store(0xa4000010, 1, 0xa000);  // NMI masked in standby.
+    machine.store(0xffffff82, 0, 0x80);
+    machine.store(0xffffff84, 1, 0x5aff);
+    machine.prepare(0x001b, 0, 0, 0x500000e0);
+    assert(soc.step() == Soc::Step::retired);
+    const auto limits = soc.standbyLimits();
+    assert(limits && limits->rtc < 32768);
+    soc.advance(0, 0, limits->rtc);
+    assert(soc.power() == Cpg::Power::standby);
+    soc.advance(0, 0, 1);
+    assert(soc.power() == Cpg::Power::waking);
+    soc.advance(1, 0, 0);
+    assert(soc.step() == Soc::Step::exception && soc.cpu().lastEvent() == 0x480);
+}
+
 void testSocRtcWake() {
     Sh7707Machine machine;
     auto& soc = machine.soc;
@@ -492,6 +514,7 @@ int main() {
     testSocStandby();
     testSocDmaNmi();
     testSocRtcWake();
+    testSocRtcAlarmWake();
     testSocDma();
     testTimedDma();
     testSocTimedBus();

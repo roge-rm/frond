@@ -143,7 +143,13 @@ bool Io::write(uint32_t address, unsigned size, uint32_t value) {
         const unsigned socket = (reg >> 4) & 1;
         auto& card = cards[socket];
         switch (reg & 0xf) {
-            case 2: card.control = value & (socket == 0 ? 0xef : 0xcf); return true;
+            case 2: {
+                const uint8_t old = card.control;
+                card.control = value & (socket == 0 ? 0xef : 0xcf);
+                if (old != card.control && hooks.cardControlChanged)
+                    hooks.cardControlChanged(hooks.context, socket, old, card.control);
+                return true;
+            }
             case 4: card.change = (value & 0x80) | (card.change & value & 0x3f); return true;
             case 6:
                 if ((card.enable ^ value) & 0x60) card.change &= ~0x20;
@@ -153,7 +159,8 @@ bool Io::write(uint32_t address, unsigned size, uint32_t value) {
         }
     }
     if (reg >= 0xc0 && reg <= 0xce && size == 2) return writeLcd(reg, value);
-    if (size != 1) return false;
+    // The HP suspend handler clears the byte-wide DACR with a word store.
+    if (size != 1 && !(reg == 0xa4 && size == 2)) return false;
     switch (reg) {
         case 0x90: {
             const bool wasRunning = adcStatus & adcStart;
@@ -220,6 +227,7 @@ void Io::advance(uint64_t peripheralCycles, uint8_t newStbcr, uint8_t newStbcr2)
     if (!peripheralCycles && newStbcr == stbcr && newStbcr2 == stbcr2 && !(serialAccesses & stopped))
         return;
     const bool dacWasStopped = stbcr2 & dacModuleStop;
+    const bool infraredClockChanged = (stbcr2 ^ newStbcr2) & 1;
     if ((stbcr2 ^ newStbcr2) & (adcModuleStop | cardModuleStop)) ++irqGeneration;
     const unsigned oldStopped = (stbcr & 1) | ((stbcr2 & 3) << 1);
     stbcr = newStbcr;
@@ -229,6 +237,7 @@ void Io::advance(uint64_t peripheralCycles, uint8_t newStbcr, uint8_t newStbcr2)
         if (stopped & bit) {
             // Stopped ports reset on clock gating or after a register access.
             if ((~oldStopped | serialAccesses) & bit) {
+                if (serial[channel].control & rxEnable) ++serialDisables[channel];
                 serial[channel] = Serial(channel == 0);
                 ++irqGeneration;
                 serialAccesses &= ~bit;
@@ -237,6 +246,7 @@ void Io::advance(uint64_t peripheralCycles, uint8_t newStbcr, uint8_t newStbcr2)
             advanceSerial(channel, peripheralCycles);
         }
     }
+    if (infraredClockChanged) infraredChanged();
     if (!standby && !(stbcr2 & adcModuleStop)) advanceAdc(peripheralCycles);
     if (dacWasStopped && !(stbcr2 & dacModuleStop)) {
         reportDac(0);
@@ -253,9 +263,12 @@ void Io::resetAdc() {
 }
 
 void Io::enterStandby() {
+    for (unsigned channel = 0; channel < serial.size(); ++channel)
+        if (serial[channel].control & rxEnable) ++serialDisables[channel];
     standby = true;
     ++irqGeneration;
     serial = {Serial(true), Serial(), Serial()};
+    infraredChanged();
     resetAdc();
 }
 
@@ -263,12 +276,14 @@ void Io::reset(bool powerOn) {
     const uint64_t nextGeneration = inputGeneration + 1;
     const uint64_t nextIrqGeneration = irqGeneration + 1;
     const uint8_t oldDacControl = dacControl;
+    for (auto& count : serialDisables) ++count;
     if (powerOn) {
         const auto input = portInputs;
         const auto driven = portDriven;
         const auto card0 = cards[0].pins;
         const auto card1 = cards[1].pins;
         const auto cts = serialCts;
+        const auto disables = serialDisables;
         const auto trigger = adcTrigger;
         *this = Io(hooks);
         portInputs = input;
@@ -277,6 +292,7 @@ void Io::reset(bool powerOn) {
         cards[0].pins = card0;
         cards[1].pins = card1;
         serialCts = cts;
+        serialDisables = disables;
         adcTrigger = trigger;
     } else {
         serial = {Serial(true), Serial(), Serial()};
@@ -293,6 +309,7 @@ void Io::reset(bool powerOn) {
     irqGeneration = nextIrqGeneration;
     if (oldDacControl & 0x40) reportDac(0);
     if (oldDacControl & 0x80) reportDac(1);
+    infraredChanged();
 }
 
 void Io::setAdcTrigger(bool high) {
@@ -338,6 +355,10 @@ void Io::advanceAdc(uint64_t clocks) {
         adcRemaining = adcMode & adcFast ? 128 : 256;
         adcSampleAt = adcRemaining - (adcMode & adcFast ? 32 : 65);
     }
+}
+
+bool Io::dacOutputEnabled(unsigned channel) const {
+    return !standby && !(stbcr2 & dacModuleStop) && (dacControl & (0x40 << channel));
 }
 
 void Io::reportDac(unsigned channel) {
@@ -411,7 +432,11 @@ void Io::setCardPins(unsigned socket, uint8_t levels) {
     if (standby || (stbcr2 & cardModuleStop)) return;
     if (changed & 0x0c) {
         card.change |= 0x08;
-        if (!(levels & 0x0c) && (card.enable & 0x80)) card.control = 0;
+        if (!(levels & 0x0c) && (card.enable & 0x80) && card.control) {
+            const auto oldControl = card.control;
+            card.control = 0;
+            if (hooks.cardControlChanged) hooks.cardControlChanged(hooks.context, socket, oldControl, 0);
+        }
     }
     if (card.control & 0x20) {
         if ((old & 1) && !(levels & 1)) card.change |= 0x10;
@@ -613,10 +638,16 @@ bool Io::writeSerial(unsigned channel, unsigned reg, unsigned size, uint32_t val
     switch (reg) {
         case 0:
             port.mode = value & (sci || (channel == 1 && (value & 0x80)) ? 0xff : 0x7b);
+            if (channel == 1) infraredChanged();
             return true;
-        case 2: port.rate = value; return true;
-        case 4:
+        case 2:
+            port.rate = value;
+            if (channel == 1) infraredChanged();
+            return true;
+        case 4: {
+            const bool enabled = serialMode(channel).receive;
             port.control = value & (sci ? 0xff : 0xf3);
+            if (enabled && !serialMode(channel).receive) ++serialDisables[channel];
             if (!(port.control & txEnable)) {
                 port.txRemaining = 0;
                 port.status |= sci ? 0x84 : 0x40;
@@ -624,7 +655,9 @@ bool Io::writeSerial(unsigned channel, unsigned reg, unsigned size, uint32_t val
             } else {
                 startSerialTransmit(channel);
             }
+            if (channel == 1) infraredChanged();
             return true;
+        }
         case 6:
             if (sci) {
                 port.dataOut = value;
@@ -659,6 +692,7 @@ bool Io::writeSerial(unsigned channel, unsigned reg, unsigned size, uint32_t val
         }
         case 12:
             if (sci) return false;
+            if ((value & rxFifoReset) && serialMode(channel).receive) ++serialDisables[channel];
             port.fifoControl = value;
             if (value & txFifoReset) {
                 port.tx = {};
@@ -671,6 +705,7 @@ bool Io::writeSerial(unsigned channel, unsigned reg, unsigned size, uint32_t val
                 port.status &= ~0x03;
                 port.statusRead &= ~0x03;
             }
+            if (channel == 1) infraredChanged();
             return true;
         default: return false;
     }
@@ -684,10 +719,33 @@ bool Io::irdaMode(unsigned channel) const {
     return channel == 1 && (serial[channel].mode & 0x80);
 }
 
+void Io::infraredChanged() const {
+    if (hooks.infraredChanged) hooks.infraredChanged(hooks.context);
+}
+
 unsigned Io::serialBitCycles(unsigned channel) const {
     const auto& port = serial[channel];
     const unsigned divisor = channel == 0 && (port.mode & 0x80) ? 4 : 32;
     return divisor * (port.rate + 1u) * (1u << ((port.mode & 3) * 2));
+}
+
+unsigned Io::serialFrameBits(unsigned channel) const {
+    const auto mode = serial[channel].mode;
+    if (irdaMode(channel)) return 10;
+    if (!channel && (mode & 0x80)) return 8;
+    return 10 - bool(mode & 0x40) + bool((mode & 0x20) || (!channel && (mode & 0x04))) +
+           bool(mode & 0x08);
+}
+
+Io::SerialMode Io::serialMode(unsigned channel) const {
+    const auto& port = serial[channel];
+    const bool powered = !standby && !serialStopped(channel) && !(port.control & externalClock);
+    const bool receive = powered && (port.control & rxEnable) &&
+                         !(channel && (port.fifoControl & rxFifoReset)) &&
+                         !(irdaMode(channel) && (port.control & txEnable));
+    return {serialBitCycles(channel), serialFrameBits(channel), port.mode, receive,
+            powered && (port.control & txEnable), receive &&
+            (channel ? port.rx.count < port.rx.data.size() : !(port.status & 0x40))};
 }
 
 bool Io::serialTransmitReady(unsigned channel) const {
@@ -713,19 +771,9 @@ void Io::startSerialTransmit(unsigned channel) {
         port.statusRead &= ~0x40;
         if (port.tx.count <= transmitTrigger[(port.fifoControl >> 4) & 3]) port.status |= 0x20;
     }
-    const bool irda = irdaMode(channel);
-    unsigned bits = 10;
-    if (sci && (port.mode & 0x80)) {
-        bits = 8;
-    } else if (!irda) {
-        if (port.mode & 0x40) {
-            --bits;
-            port.shiftOut &= 0x7f;
-        }
-        if ((port.mode & 0x20) || (sci && (port.mode & 0x04))) ++bits;
-        if (port.mode & 0x08) ++bits;
-    }
-    port.txRemaining = bits * serialBitCycles(channel);
+    if (!irdaMode(channel) && (port.mode & 0x40) && (channel || !(port.mode & 0x80)))
+        port.shiftOut &= 0x7f;
+    port.txRemaining = serialFrameBits(channel) * serialBitCycles(channel);
 }
 
 void Io::advanceSerial(unsigned channel, uint64_t clocks) {

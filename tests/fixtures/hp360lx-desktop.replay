@@ -1,0 +1,13 @@
+# Calibrated stock desktop. Open My Documents, suspend, then wake with Power.
+20000 snapshot "desktop.png"
+21000 pen-down 35 88
+21100 pen-up
+21210 pen-down 35 88
+21310 pen-up
+23000 snapshot "explorer.png"
+24000 key-down power
+24250 key-up power
+27000 snapshot "standby.png"
+29000 key-down power
+29250 key-up power
+32000 snapshot "after-wake.png"

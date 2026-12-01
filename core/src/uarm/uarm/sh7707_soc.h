@@ -38,6 +38,7 @@ class Soc {
         uint64_t rtc;
     };
     std::optional<IdleLimits> idleLimits();
+    std::optional<IdleLimits> standbyLimits();
     std::optional<IdleLimits> runningLimits() const;
     uint64_t deadlineGeneration() const { return scheduleGeneration + ports.deadlineGeneration(); }
     std::optional<IdleLimits> settlingLimits() const;
