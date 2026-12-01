@@ -1,6 +1,6 @@
 // Boots a Psion Revo ROM on the Windermere machine and reports how far it gets.
 //
-//   revo-boot-probe --rom ROM.bin [--model revo|revo-plus|mako|618c|5mx|mc218] [--ram MIB] [--locale N] [--engine exact|fast] [--seconds S] [--ticks N] [--mmio-trace N]
+//   revo-boot-probe --rom ROM.bin [--model revo|revo-plus|mako|618c|5mx|mc218|pro] [--cf IMAGE] [--ram MIB] [--locale N] [--engine exact|fast] [--seconds S] [--ticks N] [--mmio-trace N]
 //                   [--trace FILE] [--history N] [--history-from S] [--break PC] [--digest] [--every N]
 //                   [--any-rom] [--peek VA]... [--adc CH,VALUE]... [--screenshot PNG] [--shot T,PNG]...
 //                   [--key T,NAME[,MS]]... [--tap T,X,Y[,MS]]... [--contrast N]
@@ -11,7 +11,8 @@
 //
 // --model picks the board (revoBoard::RevoModel; the Revo for an 8 MiB image, the 618c for 16 MiB), --ram
 // sets its DRAM in MiB and --locale the EEPROM's locale nibble (0 UK, 2 US), also over a --load, for trying
-// other boards.
+// other boards. --cf puts a raw CompactFlash image in the 5mx family's socket, read into memory (the Pro's
+// v1.09 flash boots from one with the 319 OS on it); the image file isn't written.
 // The ROM is read from where it is and never copied. --seconds stops at that guest time (2 by default),
 // --ticks once EKern has taken that many 64 Hz ticks (TEOI writes). Every N ticks taken (--every, 16 by
 // default) a line gives the guest time, ticks raised and taken, the pc and the mode. --mmio-trace keeps the
@@ -100,6 +101,7 @@
 #include "device_profile5.h"
 #include "psion_5mx_board.h"
 #include "revo_sound.h"
+#include "sdcard.h"
 #include "windermere_machine.h"
 
 namespace {
@@ -232,7 +234,7 @@ int main(int argc, char** argv) {
     int plpPrintJob = 0;
     std::function<void()> plpPrintNext;
     std::deque<std::string> plpActions;
-    std::string modelName;
+    std::string modelName, cfPath;
     uint32_t ramMib = 0;
     int localeSet = -1;
     for (int i = 1; i < argc; ++i) {
@@ -248,6 +250,7 @@ int main(int argc, char** argv) {
         };
         if (a == "--rom") romPath = next();
         else if (a == "--model") modelName = next();
+        else if (a == "--cf") cfPath = next();
         else if (a == "--ram") ramMib = uint32_t(std::strtoul(next(), nullptr, 0));
         else if (a == "--locale") localeSet = int(std::strtol(next(), nullptr, 0));
         else if (a == "--engine") {
@@ -393,13 +396,15 @@ int main(int argc, char** argv) {
     if (rom.empty()) { std::fprintf(stderr, "%s: can't read it\n", romPath.c_str()); return 1; }
     const auto romKind = deviceProfileEpocRom5(rom.data(), rom.size());
     if (const std::string why = revoBoard::checkRom(rom);
-        romKind != DeviceEpocRom5::mc218 && !why.empty() && !anyRom) {
+        romKind != DeviceEpocRom5::mc218 && romKind != DeviceEpocRom5::series5mxPro && !why.empty() && !anyRom) {
         std::fprintf(stderr, "%s: %s\n", romPath.c_str(), why.c_str());
         return 1;
     }
 
     const bool mc218 = modelName == "mc218" || (modelName.empty() && romKind == DeviceEpocRom5::mc218);
-    const bool series5mx = mc218 || modelName == "5mx" || (modelName.empty() && romKind == DeviceEpocRom5::series5mx);
+    const bool pro = modelName == "pro" || (modelName.empty() && romKind == DeviceEpocRom5::series5mxPro);
+    const bool series5mx =
+        mc218 || pro || modelName == "5mx" || (modelName.empty() && romKind == DeviceEpocRom5::series5mx);
     // The Revo variants use one board with different ROM and RAM sizes.
     revoBoard::RevoModel model = rom.size() == (16u << 20) ? revoBoard::RevoModel::r618c : revoBoard::RevoModel::revo;
     if (modelName == "revo") model = revoBoard::RevoModel::revo;
@@ -407,17 +412,19 @@ int main(int argc, char** argv) {
     else if (modelName == "mako") model = revoBoard::RevoModel::mako;
     else if (modelName == "618c") model = revoBoard::RevoModel::r618c;
     else if (!modelName.empty() && !series5mx) {
-        std::fprintf(stderr, "--model is revo, revo-plus, mako, 618c, 5mx or mc218\n");
+        std::fprintf(stderr, "--model is revo, revo-plus, mako, 618c, 5mx, mc218 or pro\n");
         return 2;
     }
-    const auto familyRom = mc218 ? DeviceEpocRom5::mc218 : DeviceEpocRom5::series5mx;
+    const auto familyRom = mc218 ? DeviceEpocRom5::mc218 : pro ? DeviceEpocRom5::series5mxPro : DeviceEpocRom5::series5mx;
     if (!anyRom && (series5mx ? romKind != familyRom
                              : rom.size() != revoBoard::romBytes(model) || romKind == DeviceEpocRom5::series5mx ||
                                    romKind == DeviceEpocRom5::mc218)) {
         std::fprintf(stderr, "%s: ROM does not match --model %s\n", romPath.c_str(), modelName.c_str());
         return 1;
     }
-    const auto familyModel = mc218 ? psion5mxBoard::Model::mc218 : psion5mxBoard::Model::series5mx;
+    const auto familyModel = mc218 ? psion5mxBoard::Model::mc218
+                           : pro   ? psion5mxBoard::Model::series5mxPro
+                                   : psion5mxBoard::Model::series5mx;
     WindermereOptions options = series5mx ? psion5mxBoard::options(rtcStart, familyModel)
                                          : revoBoard::options(model, rtcStart);
     if (series5mx && (ramMib || localeSet >= 0)) {
@@ -436,6 +443,16 @@ int main(int argc, char** argv) {
     if (!machine) { std::fprintf(stderr, "machine: %s\n", error.c_str()); return 1; }
     machine->userContrast = userContrast;
     if (noSkip) machine->pollSkip = false;
+    if (!cfPath.empty()) {
+        std::ifstream cf(cfPath, std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+        if (!series5mx || bytes.empty() || bytes.size() % 512 ||
+            (sdCardStore(1).initializeWithBytes(std::move(bytes), "FROND-PROBE-CF-00000000000000000"),
+             !machine->insertCompactFlash(false))) {
+            std::fprintf(stderr, "%s: can't use it as the 5mx family's CompactFlash\n", cfPath.c_str());
+            return 1;
+        }
+    }
     machine->setClockMultiplier(speedNum, speedDen);
     // A state saved by --save: the run carries on from its time, and times given are still from power on.
     if (!loadPath.empty()) {
@@ -1138,7 +1155,8 @@ int main(int argc, char** argv) {
     const uint32_t cpsr = cpuGetRegExternal(machine->cpu(), ARM_REG_NUM_CPSR);
     std::printf("time %.6f s, %" PRIu64 " clocks (%" PRIu64 " halted), CPU at %u Hz\n", machine->nanoseconds() / 1e9,
                 machine->cycles(), machine->idleCycles(), machine->soc.cpuHz());
-    std::printf("poll skips %" PRIu64 ", %" PRIu64 " clocks\n", machine->pollSkips(), machine->pollSkipClocks());
+    std::printf("poll skips %" PRIu64 ", %" PRIu64 " clocks; copy skips %" PRIu64 ", %" PRIu64 " clocks\n", machine->pollSkips(),
+                machine->pollSkipClocks(), machine->copySkips(), machine->copySkipClocks());
     if (machine->fastEngine())
         std::printf("engine fast: %" PRIu64 " instructions translated, %" PRIu64 " lean, %" PRIu64 " stepped\n",
                     machine->jitRetired(), machine->leanRetired(), machine->stepRetired());
