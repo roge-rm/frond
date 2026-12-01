@@ -2513,11 +2513,33 @@ void paintT415Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
                  [&](float,float,Rgb) {return Rgb{150,148,146};});
 }
 
+// The N710C's Hold slide, unlocked: a dark slot with its light ridged knob at the top, centred on cx
+// from y down. Turned, the slot lies across at y with the knob at its left, for the short room
+// under Back beside the buttons; there it gets a grey rim to show on the black body.
+void paintN710cHold(Canvas& canvas, float cx, float y, bool turned=false) {
+    const SDL_Rect slot=turned ? SDL_Rect{int(cx-10),int(y-3),20,6} : SDL_Rect{int(cx-4),int(y),8,20};
+    const SDL_Rect knob=turned ? SDL_Rect{int(cx-10),int(y-4),9,8} : SDL_Rect{int(cx-5),int(y),10,10};
+    const float x0=slot.x-3,y0=slot.y-3,x1=slot.x+slot.w+3,y1=slot.y+slot.h+3;
+    if(turned) {
+        canvas.paint(x0,y0,x1,y1,[&](float x,float py) {return canvas.edge(deviceRoundedDistance(slot,3,x,py)-1.2f);},
+                     [](float,float,Rgb) {return Rgb{104,106,112};});
+    }
+    canvas.paint(x0,y0,x1,y1,[&](float x,float py) {return canvas.edge(deviceRoundedDistance(slot,turned ? 3 : 4,x,py));},
+                 [](float,float,Rgb) {return Rgb{40,40,44};});
+    canvas.paint(knob.x-2,knob.y-2,knob.x+knob.w+2,knob.y+knob.h+2,
+                 [&](float x,float py) {return canvas.edge(deviceRoundedDistance(knob,3,x,py));},[&](float x,float py,Rgb) {
+        const Rgb c=mix(Rgb{240,240,244},Rgb{150,152,158},clamp01((py-knob.y)/knob.h));
+        const float along=turned ? x-knob.x : py-knob.y,across=turned ? py-knob.y-knob.h*0.5f : x-cx;
+        return c*(1-0.25f*float(std::fmod(std::fabs(along),2.5f)<0.8f && std::fabs(across)<3.4f));
+    });
+}
+
 // T415 and N710C side tab beside the silkscreen and strip, in side tab units: the black body they sit in,
 // with the silkscreen's dark top edge, then the strip's metal foot under one rounded bottom
-// corner. stripTop is the strip's top on this canvas and k its window pixels per strip unit.
+// corner. stripTop is the strip's top on this canvas and k its window pixels per strip unit. hold
+// draws the N710C's Hold slide turned across under Back.
 void paintT415BesideTab(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
-                        float stripTop, float k, Rgb body=t415Body) {
+                        float stripTop, float k, Rgb body=t415Body, bool hold=false) {
     const float left=-canvas.originX,right=canvas.w/canvas.s-canvas.originX;
     const float top=-canvas.originY,bottom=canvas.h/canvas.s-canvas.originY;
     const float H=profile.height;
@@ -2546,6 +2568,13 @@ void paintT415BesideTab(Canvas& canvas, const DeviceControlProfile& profile, Dev
                  [](float,float,Rgb) {return Rgb{86,88,94};});
     if(profile.sideTabWidth>0) {
         paintClieJog(canvas,profile,0,pressed);
+        for(size_t i=0;hold && i<profile.count;++i) {
+            const SDL_Rect r=profile.buttons[i].bounds;
+            if(profile.buttons[i].key!=keyIdBack)continue;
+            // Midway between Back and the surround's foot, if a knob fits there.
+            const float y0=float(r.y+r.h),y1=stripTop+89*k;
+            if(y1-y0>=10)paintN710cHold(canvas,r.x+r.w*0.5f,(y0+y1)*0.5f,true);
+        }
     }
 }
 
@@ -2580,16 +2609,8 @@ void paintN710cControls(Canvas& canvas, const DeviceControlProfile& profile, int
                      [&](float,float y,Rgb) {return mix(Rgb{244,245,248},Rgb{132,134,140},clamp01((y-jy+6)/12));});
         canvas.paint(cx-9,jy-9,cx+9,jy+9,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-jy)-3.8f);},
                      [](float,float,Rgb) {return Rgb{14,14,16};});
-        // Hold: a dark slot under Back with its light knob at the top, unlocked.
-        const float hy=float(profile.sideTab.y+184);
-        const SDL_Rect slot{int(cx-4),int(hy),8,20},knob{int(cx-5),int(hy),10,10};
-        canvas.paint(cx-7,hy-2,cx+7,hy+23,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(slot,4,x,y));},
-                     [](float,float,Rgb) {return Rgb{40,40,44};});
-        canvas.paint(cx-7,hy-2,cx+7,hy+13,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(knob,3,x,y));},
-                     [&](float x,float y,Rgb) {
-            const Rgb c=mix(Rgb{240,240,244},Rgb{150,152,158},clamp01((y-hy)/10));
-            return c*(1-0.25f*float(std::fmod(std::fabs(y-hy),2.5f)<0.8f && std::fabs(x-cx)<3.4f));
-        });
+        // Hold, under Back.
+        paintN710cHold(canvas,cx,float(profile.sideTab.y+184));
         paintClieJog(canvas,profile,ox,pressed);
         return;
     }
@@ -5705,7 +5726,8 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
         tab.originY=(lcdBottom-screenHeight-transform.sidebarTop)*-u;
         if(profile.style==DeviceControlStyle::t415 || profile.style==DeviceControlStyle::n710c)
             paintT415BesideTab(tab,profile,pressed,float((transform.top-transform.sidebarTop)*u),transform.scale*u,
-                               profile.style==DeviceControlStyle::n710c ? n710cBody : t415Body);
+                               profile.style==DeviceControlStyle::n710c ? n710cBody : t415Body,
+                               profile.style==DeviceControlStyle::n710c);
         else paintTg50Controls(tab,profile,profile.width,pressed,view,transform,true);
         if(auto* texture=canvasTexture(renderer,tab)) {
             const SDL_Rect dest{0,int(std::lround(lcdBottom*scale)),tab.w,tab.h};

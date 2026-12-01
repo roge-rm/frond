@@ -274,6 +274,14 @@ void n710c(const std::string& out) {
     for(KeyId key:{keyIdHard1,keyIdHard2,keyIdHard3,keyIdHard4,keyIdUp,keyIdDown,keyIdJogUp,keyIdJogPress,keyIdBack})
         checkHeld(d,key,1,besideLcd);
     checkHeld(d,keyIdBack,1,besideButtons);
+    // Beside the buttons the Hold slide's light knob still shows under Back, on the black body.
+    Image below(imageWidth(d,2,besideButtons),imageHeight(d,2,besideButtons));
+    drawDevice(below,d,2,0,besideButtons);
+    for(size_t i=0;i<p.count;++i)if(p.buttons[i].key==keyIdBack) {
+        const auto r=deviceButtonRect(p,p.buttons[i],320,464,besideButtons);
+        assert(count(below,{r.x+4,r.y+r.h+1,10,10},2,[](SDL_Color c) {return brightness(c)>450;})>8);
+        assert(brightness(below.at((r.x+r.w/2+6)*2,(r.y+r.h+6)*2))<200);
+    }
 }
 void nx70v(const std::string& out) {
     const Device d{"nx70v",DeviceArt::nx70v,320,480};
