@@ -522,7 +522,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.DISPLAY -> {
             MachineDisplayRows(device, model.settings, true) { model.changeSettings(it) }
             if (DisplayRow.CAMERA in rows) CameraRow(model)
-            if (device.psion5mxFamily) {
+            if (DisplayRow.PSION_CASE in rows) {
                 val closed = model.psionCase == "closed"
                 SheetAction(if (closed) "Open case" else "Close case",
                     enabled = model.psionCase != null && model.busy == null) { model.changePsionCase(closed) }
@@ -630,7 +630,9 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     !device.serialPort -> null
                     model.serialSync -> "Sync Manager"
                     model.serial.choice == InfraredChoice.PLP_PRINTER && model.serial.error == null && jobs != null ->
-                        "Printer via PC, ${jobs.bytes} bytes received"
+                        RunningSheets.pcPrinterText(jobs.state)
+                    model.serial.choice == InfraredChoice.PRINTER && model.serial.error == null && model.serialPrinterJobs != null ->
+                        RunningSheets.serialPrinterText(model.serialPrinterJobs.state)
                     else -> portText(model.serial, model.serialRelay)
                 }
                 ConnItem("Serial port", device.serialPort, text) { choosing = LinkKind.SERIAL }

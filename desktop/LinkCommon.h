@@ -112,11 +112,21 @@ inline void setModemChoice(QComboBox* combo, bool present) {
     if (!present && at >= 0) combo->removeItem(at);
     if (present && at < 0) combo->insertItem(std::max(combo->findData("sync"), std::max(0, combo->findData("tcp"))) + 1, QCoreApplication::translate("frondLink", "Modem"), "modem");
 }
+// Shows Printer (data "printer", the core's serial printer) before Printer via PC.
+inline void setPrinterChoice(QComboBox* combo, bool present) {
+    const int at = combo->findData("printer");
+    if (!present && at >= 0) combo->removeItem(at);
+    if (present && at < 0) {
+        const int pc = combo->findData("plp-printer");
+        combo->insertItem(pc >= 0 ? pc : std::max({combo->findData("modem"), combo->findData("sync"), std::max(0, combo->findData("tcp"))}) + 1,
+                          QCoreApplication::translate("frondLink", "Printer"), "printer");
+    }
+}
 inline void setPcPrinterChoice(QComboBox* combo, bool present) {
     const int at = combo->findData("plp-printer");
     if (!present && at >= 0) combo->removeItem(at);
     if (present && at < 0)
-        combo->insertItem(combo->findData("modem") + 1,
+        combo->insertItem(std::max({combo->findData("printer"), combo->findData("modem")}) + 1,
                           QCoreApplication::translate("frondLink", "Printer via PC"), "plp-printer");
 }
 // Shows Direct PPP (data "ppp") after Modem on a serial picker, for the 68k Palms.

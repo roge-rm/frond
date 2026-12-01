@@ -865,7 +865,7 @@ class DesktopControl {
             return {true, result.code, result.message};
         }
         if (command == "psion-case") {
-            if (!deviceTypeIsPsion5mxFamily5(ctx.soc->GetDeviceType()))
+            if (!deviceTypeIsWindermere5(ctx.soc->GetDeviceType()))
                 return {false, "unsupported", "This device has no Psion case switch."};
             auto& psion = static_cast<SocRevo*>(ctx.soc)->Machine();
             if (!path.empty()) {
@@ -1085,11 +1085,11 @@ class DesktopControl {
         }
         if (command == "irda-state") return {true,"infrared",ctx.infrared ? ctx.infrared->Describe() : "off"};
         if (command == "printer") return {false,"unsupported","This device has no USB printer."};
-        // Frond Printer on the serial port: status, save ABSOLUTE_PATH (the held jobs) or clear.
+        // Frond Printer on the serial port (serialprinter) or Printer via PC (wprt-printer): status, save ABSOLUTE_PATH (the held jobs) or clear.
+        // The status line is the one the apps read for the other printers.
         if (command == "serialprinter" || command == "wprt-printer") {
             const bool viaPc = command == "wprt-printer";
             auto* printer = viaPc ? ctx.wprtPrinter : ctx.serialPrinter;
-            if (!viaPc && printer && !printer->Active()) printer = nullptr;
             const auto split=path.find(' ');
             const std::string action=path.substr(0,split), argument=split==std::string::npos?"":path.substr(split+1);
             if (action == "save") {
@@ -1104,7 +1104,7 @@ class DesktopControl {
                 printer->Clear();
             } else if (action != "status" && !action.empty())
                 return {false,"argument","Use status, save PATH or clear."};
-            return {true,command,printer ? (viaPc ? printer->Status() : printer->Describe()) : "off"};
+            return {true,command,printer ? printer->Status() : "off waiting bytes=0 receiving=0 last=none idle=-1"};
         }
         if (command == "irprinter") {
             if (!ctx.infrared || !caps.infrared) return {false,"unsupported","This device has no infrared port."};

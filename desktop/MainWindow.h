@@ -159,6 +159,7 @@ class MainWindow : public QMainWindow {
     frond::PrintText printerText(const PrintSource& src) const;
     // Asks before the infrared printer's unsaved output is thrown away by another choice.
     bool leavePrinterOk();
+    bool leaveSerialPrinterOk();
     // Which wanted source printerPoll asks next.
     unsigned pollTurn{0};
     // Peripheral choices are per machine, in its settings file; machines from before take the
@@ -314,6 +315,7 @@ class MainWindow : public QMainWindow {
     QString bluetoothCoreChoice{"off"};  // the choice that gave it
     QString bluetoothSent;  // the bluetooth-mode argument waiting for its reply
     bool irdaQueued = false;  // an infrared choice waiting for the core to finish a request
+    bool serialQueued = false;  // the same for a serial choice
     QSettings settings;
     GdbRelay gdbRelay;
     QString core, core68k, sessionPath, savingPath, pendingCopy, copyStaging;
@@ -344,7 +346,7 @@ class MainWindow : public QMainWindow {
     bool batteryKnown{false}, batterySupported{false}, batteryChargingSupported{true};
     QString speedText;
     void updateBarMachine();
-    PrintSource usbPrint, irPrint, pcPrint;
+    PrintSource usbPrint, irPrint, pcPrint, serialPrint;
     QLineEdit* bluetoothSocket;
     QComboBox* bluetooth;
     QLabel* bluetoothState;

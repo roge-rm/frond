@@ -110,6 +110,15 @@ class PsionEtna {
         }
     }
 
+    // Bytes reads at offset can take from the ATA data register before its sector ends, 0 where they don't
+    // reach it (accessCard's routing).
+    unsigned cardDataReadable(uint32_t offset) const {
+        const unsigned window = offset / windowSize, reg = offset % windowSize & 15;
+        if (window == 0 || !ready() || !(window == 1 || config.IoMode()) || (reg != 0 && reg != 8 && reg != 9))
+            return 0;
+        return ata.ReadableBytes();
+    }
+
     template <typename A>
     void state(A& a) {
         uint32_t count = present() ? sectors : 0;

@@ -95,7 +95,7 @@ object RunningSheets {
 
     // ---- Display and audio ----
 
-    enum class DisplayRow { SIZE, SMOOTH, CONTRAST, SCREEN_ONLY, SHOW_KEYBOARD, JOG, SPEED, CAMERA }
+    enum class DisplayRow { SIZE, SMOOTH, CONTRAST, SCREEN_ONLY, SHOW_KEYBOARD, JOG, SPEED, CAMERA, PSION_CASE }
     enum class AudioRow { SOUND, HEADPHONES, MICROPHONE, AUDIO_PREVIEW, RUMBLE, RECORD_KEY }
 
     // The groups of the settings sheet, in the desktop's order. Game controller is where the controller keys are set.
@@ -118,6 +118,7 @@ object RunningSheets {
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED
         if (device.camera) rows += DisplayRow.CAMERA
+        if (device.epoc) rows += DisplayRow.PSION_CASE
         return rows
     }
 
@@ -132,6 +133,13 @@ object RunningSheets {
     }
 
     // ---- Connections ----
+
+    // The serial port's printer readouts from the core's status state, worded as on the desktop.
+    fun serialPrinterText(state: String) = "Printer: " + if (state == "receiving") "receiving" else "ready"
+    fun pcPrinterText(state: String) = "Printer via PC: " + when (state) {
+        "ready", "receiving" -> state
+        else -> "waiting for Remote link"
+    }
 
     enum class ConnRow { BEAM, BLUETOOTH, SERIAL, USB, ZAURUS_USB, USB_RETRY, USB_PORT, WIFI_MODULE, DEBUGGER, CRADLE, HOTSYNC }
 
