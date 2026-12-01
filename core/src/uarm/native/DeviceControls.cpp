@@ -295,10 +295,10 @@ void paintNavigator(Canvas& canvas, const DeviceControlProfile& profile, int ox,
                     const NavigatorLook& look) {
     SDL_Rect nav=profile.navigator,pill=profile.select;
     nav.x+=ox;pill.x+=ox;
-    const float corner=profile.navigatorCorner,pr=profile.selectCorner>0 ? profile.selectCorner : pill.h*0.5f;
+    const float pr=profile.selectCorner>0 ? profile.selectCorner : pill.h*0.5f;
     const float cy=nav.y+nav.h*0.5f;
     const float x0=nav.x-4,y0=nav.y-3,x1=nav.x+nav.w+4,y1=nav.y+nav.h+5;
-    auto dn=[&](float x,float y) {return deviceRoundedDistance(nav,corner,x,y);};
+    auto dn=[&](float x,float y) {return deviceNavigatorDistance(profile,nav,x,y);};
     auto dp=[&](float x,float y) {return deviceRoundedDistance(pill,pr,x,y);};
     // Soft drop shadow and a dark seam round the ring.
     canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return clamp01((2.5f-dn(x,y-1.8f))/5)*look.shadow;},
@@ -3174,12 +3174,50 @@ const TreoLegend treo650Legends[35]={
     {"Alt","",TreoMark::none,false},{"","",TreoMark::shift,false},
 };
 
-// Treo 650: silver-grey metal, the light screen surround, then a chrome band whose lower edge
-// dips under the five-way, holding silver keys with navy icons (the Phone handset green, End
-// red). Below it the keyboard: pearl letter keys with black legends and navy number keys with
-// white ones, each Alt character small at its upper right. Hidden, the strip ends under the band.
+// Colours of one Treo 650 finish: the body (and keyboard deck) from top to bottom, the dark rails
+// down its sides, the light screen surround, the chrome band, the bar keys, the five-way and the
+// letter and number keys.
+struct Treo650Look {
+    Rgb bodyTop, bodyBottom, rail;
+    float railWidth;
+    Rgb surroundTop, surroundBottom, bandTop, bandBottom;
+    float bandDark;
+    Rgb seam;
+    SilverKeyLook barKey;
+    NavigatorLook navigator;
+    Rgb arrow, arrowHeld;
+    SilverKeyLook letter, number;
+};
+// The silver GSM unit: silver-grey metal, pearl letter keys and navy number keys.
+const Treo650Look treo650Look{
+    Rgb{156,162,170},Rgb{112,118,128},Rgb{112,118,128},0,
+    Rgb{214,217,220},Rgb{184,188,193},Rgb{236,239,243},Rgb{150,156,166},0.38f,Rgb{56,60,68},
+    {Rgb{70,74,84},Rgb{246,248,251},Rgb{176,182,192},Rgb{14,14,16},Rgb{250,251,253},Rgb{40,50,84},Rgb{36,42,66},1.3f,0.7f,0.12f},
+    {Rgb{60,64,74},Rgb{250,251,253},Rgb{170,176,188},Rgb{208,212,220},Rgb{168,174,184},Rgb{255,255,255},7,0.4f,0.25f,0.7f,
+     Rgb{34,36,44},Rgb{92,96,106},Rgb{186,190,198},Rgb{236,238,242}},
+    Rgb{40,56,120},Rgb{30,40,80},
+    {Rgb{58,62,70},Rgb{248,246,240},Rgb{204,202,196},Rgb{10,10,10},Rgb{176,182,192},Rgb{20,22,28},Rgb{20,22,28},1.1f,0.72f,0.14f},
+    {Rgb{30,34,44},Rgb{62,78,112},Rgb{22,30,52},Rgb{26,30,40},Rgb{150,158,172},Rgb{236,240,246},Rgb{236,240,246},1.1f,0.65f,0.14f},
+};
+// The Sprint (CDMA) unit: near-black rails and a smoky dark chrome band round the same silver
+// face, a slate blue keyboard deck, pale blue-silver letter keys and teal-blue number keys.
+const Treo650Look treo650SprintLook{
+    Rgb{112,130,148},Rgb{70,86,102},Rgb{22,26,30},7,
+    Rgb{206,212,214},Rgb{170,178,182},Rgb{150,156,162},Rgb{40,44,50},0.5f,Rgb{14,16,20},
+    {Rgb{24,28,34},Rgb{240,244,246},Rgb{168,176,184},Rgb{14,14,16},Rgb{150,158,166},Rgb{40,50,84},Rgb{36,42,66},1.3f,0.7f,0.12f},
+    {Rgb{18,20,24},Rgb{246,250,250},Rgb{168,178,182},Rgb{214,222,224},Rgb{170,180,184},Rgb{255,255,255},7,0.45f,0.25f,0.7f,
+     Rgb{12,14,18},Rgb{60,64,72},Rgb{170,176,186},Rgb{236,238,242}},
+    Rgb{40,56,120},Rgb{30,40,80},
+    {Rgb{36,44,54},Rgb{226,232,238},Rgb{168,178,188},Rgb{12,14,16},Rgb{150,168,184},Rgb{30,36,48},Rgb{30,36,48},1.1f,0.7f,0.14f},
+    {Rgb{18,30,40},Rgb{70,126,152},Rgb{26,70,96},Rgb{24,30,36},Rgb{130,160,180},Rgb{232,240,244},Rgb{232,240,244},1.1f,0.65f,0.14f},
+};
+
+// Treo 650: the body, the light screen surround, then a chrome band whose lower edge dips under
+// the egg-shaped five-way, holding silver keys with navy icons (the Phone handset green, End
+// red). Below it the keyboard: light letter keys with dark legends and dark number keys with
+// light ones, each Alt character small at its upper right. Hidden, the strip ends under the band.
 void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
-                          const DeviceControlView& view) {
+                          const DeviceControlView& view, const Treo650Look& look) {
     const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
     const float W=width;
     const int ox=(width-profile.width)/2;
@@ -3193,36 +3231,42 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
     };
     canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{18,19,22};});
     canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
-        Rgb c=mix(Rgb{156,162,170},Rgb{112,118,128},clamp01(y/profile.height));
+        Rgb c=mix(look.bodyTop,look.bodyBottom,clamp01(y/profile.height));
         c=c+Rgb{2.5f,2.5f,2.5f}*std::sin(y*7.9f+std::sin(x*0.27f)*0.8f);
         const float t=std::fabs(x-W*0.5f)/(W*0.5f);
+        // Dark rails down the sides and round the lower corners, with a faint lit edge.
+        if(look.railWidth>0) {
+            const float rail=clamp01((body(x,y)+look.railWidth)*canvas.s/1.5f+0.5f);
+            c=mix(c,look.rail+Rgb{30,32,36}*canvas.edge(std::fabs(body(x,y)+look.railWidth*0.45f)-0.4f),rail);
+        }
         return c*(1-0.14f*t*t)*(1-0.3f*clamp01(1+body(x,y)/5));
     });
     // The light grey screen surround, its edge against the screen and its rounded lower lip.
     const float cx=W*0.5f;
     auto surroundBottom=[&](float x) {const float u=(x-cx)/(W*0.5f);return 22-6*u*u;};
-    canvas.paint(0,0,W,24,[&](float x,float y) {return canvas.edge(y-surroundBottom(x));},[&](float x,float y,Rgb) {
-        return mix(Rgb{214,217,220},Rgb{184,188,193},clamp01(y/22))+Rgb{3,3,3}*speckle(x,y);
+    // Inside the rails, if the finish has them.
+    auto inner=[&](float x,float y) {return canvas.edge(body(x,y)+look.railWidth);};
+    canvas.paint(0,0,W,24,[&](float x,float y) {return canvas.edge(y-surroundBottom(x))*inner(x,y);},[&](float x,float y,Rgb) {
+        return mix(look.surroundTop,look.surroundBottom,clamp01(y/22))+Rgb{3,3,3}*speckle(x,y);
     });
     canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.4f);},[](float,float,Rgb) {return Rgb{40,42,46};});
     // Chrome band: bright along its top, a dark reflection across the middle, lit again below.
     auto bandBottom=[&](float x) {return 93+12*std::exp(-std::pow((x-cx)/64,2.f));};
     auto band=[&](float x,float y) {return std::max(surroundBottom(x)-y,y-bandBottom(x));};
     const float bandEnd=std::min(H,110.f);
-    canvas.paint(0,10,W,bandEnd,[&](float x,float y) {return canvas.edge(band(x,y))*canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+    canvas.paint(0,10,W,bandEnd,[&](float x,float y) {return canvas.edge(band(x,y))*inner(x,y);},[&](float x,float y,Rgb) {
         const float t=clamp01((y-surroundBottom(x))/(bandBottom(x)-surroundBottom(x)));
-        Rgb c=mix(Rgb{236,239,243},Rgb{150,156,166},t);
-        c=c*(1-0.38f*std::exp(-std::pow((t-0.52f)/0.13f,2.f)));
+        Rgb c=mix(look.bandTop,look.bandBottom,t);
+        c=c*(1-look.bandDark*std::exp(-std::pow((t-0.52f)/0.13f,2.f)));
         c=c+Rgb{24,24,26}*std::exp(-std::pow((t-0.86f)/0.07f,2.f));
         return c+Rgb{3,3,3}*std::sin(x*0.9f+y*0.2f);
     });
     // Dark seams above and below the band.
     canvas.paint(0,10,W,bandEnd,[&](float x,float y) {
         return std::max(canvas.edge(std::fabs(y-surroundBottom(x))-0.5f)*0.7f,canvas.edge(std::fabs(y-bandBottom(x))-0.6f)*0.8f);
-    },[](float,float,Rgb) {return Rgb{56,60,68};});
+    },[&](float,float,Rgb) {return look.seam;});
 
-    const SilverKeyLook silver{Rgb{70,74,84},Rgb{246,248,251},Rgb{176,182,192},Rgb{14,14,16},Rgb{250,251,253},
-                               Rgb{40,50,84},Rgb{36,42,66},1.3f,0.7f,0.12f};
+    const SilverKeyLook& silver=look.barKey;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         if(b.section!=DeviceControlSection::main || deviceNavigatorButton(profile,b))continue;
@@ -3239,10 +3283,8 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
             return canvas.edge(iconDistance(b.icon,(x-kcx)/k,(y-kcy)/k)*k-w*k);
         },[&](float,float,Rgb) {return held ? ink*0.7f : ink;});
     }
-    // Five-way: a silver ring with printed navy arrows round a chrome oval select key.
-    paintNavigator(canvas,profile,ox,pressed,{Rgb{60,64,74},Rgb{250,251,253},Rgb{170,176,188},Rgb{208,212,220},
-                                              Rgb{168,174,184},Rgb{255,255,255},7,0.4f,0.25f,0.7f,
-                                              Rgb{40,44,54},Rgb{226,230,236},Rgb{110,116,128},Rgb{255,255,255}});
+    // Five-way: a silver egg with printed navy outline arrows round a dark chrome select key.
+    paintNavigator(canvas,profile,ox,pressed,look.navigator);
     {
         SDL_Rect n=profile.navigator;n.x+=ox;
         const float ncx=n.x+n.w*0.5f,ncy=n.y+n.h*0.5f;
@@ -3252,19 +3294,18 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
         for(int i=0;i<4;++i) {
             const auto& a=arrows[i];
             const float ca=std::cos(a.a),sa=std::sin(a.a);
-            const Rgb ink=down(keys[i]) ? Rgb{30,40,80} : Rgb{40,56,120};
-            canvas.paint(a.x-5,a.y-5,a.x+5,a.y+5,[&](float x,float y) {
+            const Rgb ink=down(keys[i]) ? look.arrowHeld : look.arrow;
+            canvas.paint(a.x-6,a.y-6,a.x+6,a.y+6,[&](float x,float y) {
                 const float px=(x-a.x)*ca+(y-a.y)*sa,py=-(x-a.x)*sa+(y-a.y)*ca;
-                return canvas.edge(std::max(-px-1.8f,px*0.5f+std::fabs(py)*0.87f-1.4f)-0.1f);
+                const float d=std::max(-px-2.2f,px*0.5f+std::fabs(py)*0.87f-1.8f);
+                return canvas.edge(std::fabs(d+0.35f)-0.45f);
             },[&](float,float,Rgb) {return ink;});
         }
     }
     if(!view.keyboard)return;
 
-    const SilverKeyLook pearl{Rgb{58,62,70},Rgb{248,246,240},Rgb{204,202,196},Rgb{10,10,10},Rgb{176,182,192},
-                              Rgb{20,22,28},Rgb{20,22,28},1.1f,0.72f,0.14f};
-    const SilverKeyLook navy{Rgb{30,34,44},Rgb{62,78,112},Rgb{22,30,52},Rgb{26,30,40},Rgb{150,158,172},
-                             Rgb{236,240,246},Rgb{236,240,246},1.1f,0.65f,0.14f};
+    const SilverKeyLook& pearl=look.letter;
+    const SilverKeyLook& navy=look.number;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         const int index=b.key-keyIdKeyboard;
@@ -5316,7 +5357,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ipaq210: paintIpaq210Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::rx1950: paintRx1950Controls(canvas,profile,width*u,pressed,stick);break;
         case DeviceControlStyle::h4350: paintH4350Controls(canvas,profile,width*u,pressed,view);break;
-        case DeviceControlStyle::treo650: paintTreo650Controls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::treo650: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650Look);break;
+        case DeviceControlStyle::treo650Sprint:
+            paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650SprintLook);
+            break;
         case DeviceControlStyle::zire31: paintZire31Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::palmZ22: paintPalmZ22Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::pilot:
