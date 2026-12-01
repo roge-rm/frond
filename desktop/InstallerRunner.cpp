@@ -534,6 +534,7 @@ struct ArchiveScan {
     qint64 total = 0;
     qint64 nestedBytes = 0;
     size_t nestedCount = 0;
+    bool missingUnshield = false;
 
     bool reserveNested(qint64 bytes) {
         if (nestedCount >= 8 || bytes > maxTotalSize - nestedBytes) return false;
@@ -583,8 +584,13 @@ struct ArchiveScan {
 
             if (!collectDirect(attempt, program, installer, direct, files, total)) return false;
 #ifdef Q_OS_UNIX
-            if (!unshield.isEmpty() && !unpackInstallShield(attempt, program, installer, members, unshield, syncRoot, files, total))
-                return false;
+            if (!unshield.isEmpty()) {
+                if (!unpackInstallShield(attempt, program, installer, members, unshield, syncRoot, files, total)) return false;
+            } else if (std::any_of(members.begin(), members.end(), [](const ArchiveMember& member) {
+                           return member.leaf.compare("data1.hdr", Qt::CaseInsensitive) == 0;
+                       })) {
+                missingUnshield = true;
+            }
 #endif
         }
 
@@ -816,9 +822,11 @@ QString stageLegacyWinZipSetup(const QString& installer, const QString& root) {
 #endif
 
 bool unpackWith7z(const ExtractionAttempt& attempt, const QString& program, const QString& installer, const QString& syncRoot,
-                 std::vector<frondSync::InstallerFile>& files, bool& inspectedMsiMedia) {
+                 std::vector<frondSync::InstallerFile>& files, bool& inspectedMsiMedia, bool& missingUnshield) {
     ArchiveScan scan{attempt, program, syncRoot, QStandardPaths::findExecutable("unshield"), files};
-    return scan.unpack(installer, 0, inspectedMsiMedia) && !files.empty();
+    const bool opened = scan.unpack(installer, 0, inspectedMsiMedia);
+    missingUnshield = scan.missingUnshield;
+    return opened && !files.empty();
 }
 
 }  // namespace
@@ -1065,6 +1073,9 @@ RunResult run(QWidget* parent, const QString& installer, const QString& user, bo
     env.insert("FROND_INSTALL_STAGE", windowsPath(stage.path()));
     env.insert("FROND_INSTALL_SHIMS", windowsPath(folder));
     env.insert("FROND_INSTALL_USER", user);
+    // Pocket PC installers copy their files under this folder; it goes with the stage.
+    if (windowsMobile && QDir(stage.path()).mkpath("installed")) env.insert("FROND_INSTALL_DIR", windowsPath(stage.filePath("installed")));
+    else env.remove("FROND_INSTALL_DIR");
     env.insert("FROND_INSTALL_KIND", windowsMobile ? "winmo" : "palm");
     if (manageConduits) env.insert("FROND_PALM_CONDUIT_STAGE", windowsPath(registrations.path()));
     else env.remove("FROND_PALM_CONDUIT_STAGE");
@@ -1307,7 +1318,8 @@ static bool unpackFiles(const ExtractionAttempt& attempt, const QString& install
     }
     std::vector<frondSync::InstallerFile> unpacked;
     bool inspectedMsiMedia = false;
-    if (!program.isEmpty() && unpackWith7z(attempt, program, installer, syncRoot, unpacked, inspectedMsiMedia)) {
+    bool missingUnshield = false;
+    if (!program.isEmpty() && unpackWith7z(attempt, program, installer, syncRoot, unpacked, inspectedMsiMedia, missingUnshield)) {
         files = std::move(unpacked);
         return true;
     }
@@ -1325,6 +1337,8 @@ static bool unpackFiles(const ExtractionAttempt& attempt, const QString& install
     if (!inspectedMsiMedia && frondSync::UnpackInstaller(info.fileName().toStdString(), bytes, files, problem, true,
                                     [&] { return attempt.stopped(); })) return true;
     error = QString::fromStdString(problem);
+    if (program.isEmpty() && suffix != "zip") error = QObject::tr("Install 7-Zip (the 7z or 7zz program) to open this installer.");
+    else if (missingUnshield) error = QObject::tr("Install unshield to open this InstallShield installer.");
     return false;
 }
 
