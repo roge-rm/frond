@@ -8362,6 +8362,51 @@ for line in s.makefile('rb'):
         qputenv("PATH", savedPath);
         QVERIFY2(error.contains("7-Zip"), qPrintable(error));
     }
+    // A Pocket PC installer that writes under the registered InstalledDir works with a read-only helper folder (Wine).
+    void installerReadOnlyShims() {
+        if (QStandardPaths::findExecutable("wine").isEmpty() || QStandardPaths::findExecutable("wineserver").isEmpty()) QSKIP("Wine isn't installed.");
+        const QString compiler = QStandardPaths::findExecutable("i686-w64-mingw32-g++");
+        if (compiler.isEmpty()) QSKIP("The MinGW-w64 compiler isn't installed.");
+        const QString repo = QDir::cleanPath(QString(FROND_TEST_OUT) + "/..");
+        const QString helpers = QCoreApplication::applicationDirPath() + "/installer-shims";
+        if (!QFileInfo::exists(helpers + "/RunInstaller.exe")) {
+            QProcess make;
+            make.setWorkingDirectory(repo);
+            make.start("make", {"installer-shims", "WINDOWS_SHIM_OUT=" + helpers});
+            QVERIFY(make.waitForFinished(300000) && make.exitCode() == 0);
+        }
+        QTemporaryDir work(repo + "/build/readonly-shims-XXXXXX");
+        QVERIFY(work.isValid());
+        const QString installer = work.filePath("installer.exe");
+        QProcess build;
+        build.start(compiler, {"-std=c++17", "-O2", "-static", "-municode", repo + "/tests/installer-install-dir.cpp", "-o", installer});
+        QVERIFY(build.waitForFinished(120000) && build.exitCode() == 0);
+
+        const auto setWritable = [&](bool writable) {
+            QDirIterator it(helpers, QDir::AllEntries | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+            QList<QString> paths{helpers};
+            while (it.hasNext()) paths << it.next();
+            for (const auto& path : paths) {
+                const bool dir = QFileInfo(path).isDir();
+                QFileDevice::Permissions mode = QFileDevice::ReadOwner;
+                if (dir || QFileInfo(path).isExecutable()) mode |= QFileDevice::ExeOwner;
+                if (writable) mode |= QFileDevice::WriteOwner;
+                QFile::setPermissions(path, mode);
+            }
+        };
+        const auto prefix = qgetenv("WINEPREFIX");
+        qputenv("WINEPREFIX", work.filePath("wine").toUtf8());
+        const auto sync = work.filePath("sync");
+        QVERIFY(QDir().mkpath(sync));
+        setWritable(false);
+        const auto result = frondInstallerRunner::run(nullptr, installer, "Test", true, sync);
+        setWritable(true);
+        if (prefix.isEmpty()) qunsetenv("WINEPREFIX");
+        else qputenv("WINEPREFIX", prefix);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.files.size(), size_t(1));
+        QCOMPARE(QString::fromStdString(result.files.front().name), QString("test.cab"));
+    }
     // Run Windows installer… is greyed with the reason as its tooltip and under the Install queue: Wine first, then the helpers.
     void installerMissing() {
         const auto path = qgetenv("PATH");
