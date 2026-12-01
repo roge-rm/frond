@@ -21,7 +21,7 @@ enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, ri
                                calendarGrid, menu, phoneEnd };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
-                                nx70v, pilotPersonal, pilotEarly, palmZ22 };
+                                nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -65,6 +65,9 @@ struct DeviceControlProfile {
     // Silkscreen units between the LCD and the strip. A device with a side tab and no keyboard
     // can put the tab beside the silkscreen and strip, which are then drawn narrower.
     int silkscreenHeight{0};
+    // Five-way outline: 0 for the rounded rectangle above; above 0 an egg filling the navigator
+    // rectangle, its upper half this much wider than its lower half (the Treo 650's).
+    float navigatorEgg{0};
 };
 // The CLIÉ Jog Dial and Back, the same on every Sony device: a side tab clieJogWidth units wide
 // with the jog up, press and down keys and Back at fixed places from its top. A device gives only
@@ -170,6 +173,14 @@ constexpr int treoKeyCount=36;
 // maps them.
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
+// HP 360LX keyboard key n, 0-63 by rows from the top left, as placeholders until a board maps
+// them. Ids are only unique within this device: 42-49 share ids with Hold, HotSync, Function,
+// Bluetooth and other devices' keys, and 50-63 sit after the PEGA-GC10's, where the Zaurus
+// keyboard's ids also reach. A bring-up has to map them before any frontend sends them.
+constexpr KeyId hp360lxKey(int n) { return KeyId(n<50 ? keyIdKeyboard + n : keyIdPadHold + 1 + (n - 50)); }
+constexpr int hp360lxKeyCount=64;
+static_assert(hp360lxKey(49)<keyIdPadUp && hp360lxKey(hp360lxKeyCount-1)<keyIdCount,
+              "HP 360LX placeholder keys miss the game controller's and fit the key ids");
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
@@ -619,8 +630,42 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {treoKey(33), {207,221,32,24}, "Alt", DeviceControlIcon::legend, 0, kb},
         {treoKey(34), {246,219,38,24}, "Shift", DeviceControlIcon::legend, 0, kb},
     };
-    static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{102,36,106,70},35,{135,58,40,26},
-                                                     DeviceControlStyle::treo650,0.42f,1,0,144};
+    static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{99,36,112,70},35,{133,55,44,30},
+                                                     DeviceControlStyle::treo650,0.42f,1,0,144,{0,0,0,0},0,0,0,0,0.1f};
+    // HP 360LX under its 640x240 screen, 1 unit per pixel: the lid's lower bezel with a small
+    // light at each corner and the hinge barrel, then the keyboard (hideable) in five rows of
+    // light keys with dark modifiers, from photos of Dan's US unit and a French one. The real
+    // keyboard is about 15% wider than the screen, so it is pulled in to fit; rows are 19 units
+    // apart with 15-unit keys. Legends are in hp360lxLegends, in this order.
+    static const DeviceButton hp360lx[] = {
+#define LX(n,x,y,w,label) {hp360lxKey(n), {x,y,w,15}, label, DeviceControlIcon::legend, 0, kb}
+        LX(0,22,58,31,"Esc"),LX(1,65,58,31,"1"),LX(2,108,58,31,"2"),LX(3,151,58,31,"3"),LX(4,194,58,31,"4"),
+        LX(5,237,58,31,"5"),LX(6,280,58,31,"6"),LX(7,322,58,31,"7"),LX(8,365,58,31,"8"),LX(9,408,58,31,"9"),
+        LX(10,451,58,31,"0"),LX(11,494,58,31,"Minus"),LX(12,537,58,31,"Equals"),LX(13,580,58,31,"Backspace"),
+        LX(14,18,77,31,"Grave"),LX(15,62,77,31,"Q"),LX(16,105,77,31,"W"),LX(17,148,77,31,"E"),LX(18,191,77,31,"R"),
+        LX(19,234,77,31,"T"),LX(20,276,77,31,"Y"),LX(21,319,77,31,"U"),LX(22,362,77,31,"I"),LX(23,405,77,31,"O"),
+        LX(24,448,77,31,"P"),LX(25,491,77,31,"Left bracket"),LX(26,534,77,31,"Right bracket"),
+        LX(27,577,77,31,"Backslash"),
+        LX(28,15,96,47,"Tab"),LX(29,76,96,31,"A"),LX(30,119,96,31,"S"),LX(31,162,96,31,"D"),LX(32,205,96,31,"F"),
+        LX(33,248,96,31,"G"),LX(34,291,96,31,"H"),LX(35,333,96,31,"J"),LX(36,376,96,31,"K"),LX(37,419,96,31,"L"),
+        LX(38,462,96,31,"Semicolon"),LX(39,505,96,31,"Apostrophe"),LX(40,562,96,57,"Enter"),
+        LX(41,13,115,68,"Shift"),LX(42,95,115,31,"Z"),LX(43,138,115,31,"X"),LX(44,181,115,31,"C"),
+        LX(45,224,115,31,"V"),LX(46,267,115,31,"B"),LX(47,310,115,31,"N"),LX(48,352,115,31,"M"),
+        LX(49,395,115,31,"Comma"),LX(50,438,115,31,"Full stop"),LX(51,481,115,31,"Slash"),LX(52,527,115,31,"Up"),
+        LX(53,573,115,42,"Caps"),
+        LX(54,13,134,40,"Ctrl"),LX(55,67,134,31,"Windows"),LX(56,113,134,42,"Alt"),LX(57,170,134,30,"Backlight"),
+        LX(58,217,134,183,"Space and on"),LX(59,414,134,30,"Fn"),LX(60,459,134,31,"Del"),LX(61,503,134,31,"Left"),
+        LX(62,547,134,31,"Down"),LX(63,594,134,32,"Right"),
+#undef LX
+    };
+    static const DeviceControlProfile hp360lxProfile{640,172,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
+                                                     DeviceControlStyle::hp360lx,0.27f,1,0,124};
+    // The Sprint (CDMA) Treo 650: the same keys in Sprint's darker finish.
+    static const DeviceControlProfile treo650SprintProfile=[] {
+        auto p=treo650Profile;
+        p.style=DeviceControlStyle::treo650Sprint;
+        return p;
+    }();
     // Zire 31 on a 160-wide screen, 2 units per pixel: a raised panel on the blue body with
     // Calendar and Contacts as dark rounded squares either side of a black rounded-square
     // five-way with an oval select key. The power key with its green light sits outside the
@@ -727,8 +772,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // the lid's lower edge, the hinge barrel with the camera lens, then a raised panel with round
     // Date Book and Memo Pad keys either side of a round rocker split across its middle and Address
     // and To Do below between them, then the thumb keyboard of round keys in five rows. The Jog
-    // Dial and Back are on the base's left side by the keyboard's top. Power is on the hinge, so it
-    // isn't drawn.
+    // Dial and Back are on the base's left side by the keyboard's top. Power and Capture on the
+    // hinge are drawn but have no key.
     static const DeviceButton nx70v[] = {
         {keyIdHard1, {64,62,34,34}, "Date Book", DeviceControlIcon::calendar, 17},
         {keyIdUp, {141,58,38,21}, "Up", DeviceControlIcon::up, 19, DeviceControlSection::main, {141,58,38,42}},
@@ -808,6 +853,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tg50: return gamepad ? tg50GamepadProfile : tg50Profile;
         case DeviceArt::t415: return t415Profile;
         case DeviceArt::treo650: return treo650Profile;
+        case DeviceArt::treo650Sprint: return treo650SprintProfile;
         case DeviceArt::zire31: return zire31Profile;
         case DeviceArt::palmZ22: return palmZ22Profile;
         case DeviceArt::pilotProfessional: return pilotProfile;
@@ -821,6 +867,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
         case DeviceArt::hpIpaqH4350: return h4350Profile;
+        case DeviceArt::hp360lx: return hp360lxProfile;
         default: return empty;
     }
 }
@@ -955,10 +1002,30 @@ inline float deviceRoundedDistance(const SDL_Rect& r, float radius, float x, flo
     const float qy=std::fabs(y-r.y-r.h*0.5f)-r.h*0.5f+radius;
     return std::hypot(std::max(qx,0.f),std::max(qy,0.f))+std::min(std::max(qx,qy),0.f)-radius;
 }
+// Signed distance from (x,y) to an egg filling n, broad end up: an ellipse whose half width runs
+// from (1+taper) at the top to (1-taper) at the bottom, scaled back to n's width. Distance is the
+// implicit function over its gradient, close to exact near the outline.
+inline float deviceEggDistance(const SDL_Rect& n, float taper, float x, float y) {
+    const float a=n.w*0.5f,b=n.h*0.5f,cx=n.x+a,cy=n.y+b;
+    // Widest point of (1-taper*v)*sqrt(1-v*v), so the egg just touches n's sides.
+    const float vw=taper>0 ? (1-std::sqrt(1+8*taper*taper))/(4*taper) : 0;
+    const float widest=(1-taper*vw)*std::sqrt(1-vw*vw);
+    auto f=[&](float px,float py) {
+        const float v=(py-cy)/b,rx=a*(1-taper*std::max(-1.f,std::min(1.f,v)))/widest;
+        return std::hypot((px-cx)/rx,v)-1;
+    };
+    const float e=0.25f,f0=f(x,y),gx=(f(x+e,y)-f(x-e,y))/(2*e),gy=(f(x,y+e)-f(x,y-e))/(2*e);
+    return f0/std::max(1e-4f,std::hypot(gx,gy));
+}
+// Signed distance from (x,y) to a five-way's outline placed at n (the profile's navigator, maybe moved).
+inline float deviceNavigatorDistance(const DeviceControlProfile& profile, const SDL_Rect& n, float x, float y) {
+    return profile.navigatorEgg>0 ? deviceEggDistance(n,profile.navigatorEgg,x,y)
+                                  : deviceRoundedDistance(n,profile.navigatorCorner,x,y);
+}
 // Five-way part at a strip point: the select pill, else the ring split along its diagonals.
 inline KeyId deviceNavigatorAt(const DeviceControlProfile& profile, float x, float y) {
     const auto& n=profile.navigator;
-    if(n.w<=0 || deviceRoundedDistance(n,profile.navigatorCorner,x,y)>0)return keyInvalid;
+    if(n.w<=0 || deviceNavigatorDistance(profile,n,x,y)>0)return keyInvalid;
     const auto& s=profile.select;
     if(deviceRoundedDistance(s,profile.selectCorner>0 ? profile.selectCorner : s.h*0.5f,x,y)<=1)return keyIdSelect;
     const float dx=x-n.x-n.w*0.5f,dy=y-n.y-n.h*0.5f;
@@ -1635,6 +1702,8 @@ struct DeviceSilkscreen {
     SilkscreenStyle style{SilkscreenStyle::e2};
     // Silkscreen units per LCD pixel, as for the strip.
     int unit{1};
+    // The Graffiti box is a filled dark grey pane on the panel, not only an outline (T615C).
+    bool filledGraffiti{false};
 };
 inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     // The E2 ROM's 'aslk' 19000 rectangles, in LCD pixels (twice the Palm OS
@@ -1807,7 +1876,7 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         {{0,94,4,18}, "Brightness", SilkscreenIcon::brightness},
     };
     static const DeviceSilkscreen t615cSilkscreen{320,120,t615c,std::size(t615c),{54,14,118,94},{174,14,88,94},
-                                                  SilkscreenStyle::t415,1};
+                                                  SilkscreenStyle::t415,1,true};
     // N710C: the 4.1 ROM's own 'silk' 10000, doubled from row 160, printed like the T415's with the
     // Brightness spot (key 0x122) under Menu. abc and 123 sit below the writing area, at Palm OS
     // row 220, and the panel ends at row 232, just below them.
