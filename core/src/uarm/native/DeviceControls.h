@@ -521,12 +521,12 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                     DeviceControlStyle::rx1950,0.5f,2,14};
     // iPAQ h4350 on a 240-wide screen, the body scaled to the strip's width: four round keys
     // (Calendar, Contacts, Inbox, Task switcher), the outer ones higher, round a chrome five-way
-    // in a blue chrome band, then the thumb keyboard on a slate panel: ten columns on a 46-unit
+    // in a chrome band, then the thumb keyboard on a slate panel: ten columns on a 46-unit
     // pitch in four rows 44 units apart, each row sagging 24 units in the middle. Hiding the
     // keyboard leaves the row. The keyboard keys take placeholder ids from the keyboard range
     // until a board maps them.
     static const DeviceButton h4350[] = {
-        {keyIdHard1, {48,42,44,44}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard1, {48,42,44,44}, "Calendar", DeviceControlIcon::calendarGrid},
         {keyIdHard2, {120,52,44,44}, "Contacts", DeviceControlIcon::contacts},
         {keyIdHard3, {316,52,44,44}, "Inbox", DeviceControlIcon::inbox},
         {keyIdHard4, {388,42,44,44}, "Task switcher", DeviceControlIcon::taskSwitch},
