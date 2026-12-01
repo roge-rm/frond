@@ -65,7 +65,7 @@ class FirmwareInputTest : public QObject {
             "palm-m100", "palm-m105", "palm-m500", "palm-m505", "palm-m125", "palm-m515", "palm-m130", "palm-m520"}));
         QCOMPARE(ids(DeviceGroup5::sonyClie), QStringList({"sony-clie-t415", "sony-clie-tg50"}));
         QCOMPARE(ids(DeviceGroup5::tapwave), QStringList({"tapwave-zodiac-1", "tapwave-zodiac-2"}));
-        QCOMPARE(ids(DeviceGroup5::hp), QStringList({"hp-ipaq-rx1950"}));
+        QCOMPARE(ids(DeviceGroup5::hp), QStringList({"hp-360lx", "hp-ipaq-rx1950"}));
         QCOMPARE(ids(DeviceGroup5::alphaSmart), QStringList({"alphasmart-dana", "alphasmart-dana-wireless"}));
         QCOMPARE(ids(DeviceGroup5::ibm), QStringList({"ibm-workpad-c500"}));
         QCOMPARE(ids(DeviceGroup5::sharp), QStringList({"sharp-zaurus-sl-c3000", "sharp-zaurus-sl-c1000",
