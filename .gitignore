@@ -20,3 +20,4 @@ __pycache__/
 /core/src/*/.deps-*/
 /core/src/cloudpilot/frond-68k
 /core/src/uarm/cp-uarm-zodiac-developer
+paseo.json
