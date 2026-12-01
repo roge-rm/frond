@@ -1,5 +1,7 @@
 #include "sh7707_dmac.h"
 
+#include "sh7707_intc.h"
+
 #include <algorithm>
 
 namespace Sh7707 {
@@ -117,10 +119,22 @@ bool Dmac::interrupt(unsigned channel) const {
     return (flags & (transferEnd | interruptEnable)) == (transferEnd | interruptEnable);
 }
 
-bool Dmac::idle() const {
-    if (timed.phase != TransferPhase::idle) return false;
-    for (unsigned channel = 0; channel < channels.size(); ++channel) {
-        if (enabled(channel)) return false;
+uint32_t Dmac::moduleInterrupts() const {
+    uint32_t sources = 0;
+    for (unsigned i = 0; i < channels.size(); ++i) {
+        if (interrupt(i)) sources |= Intc::sourceBit(0x800 + i * 0x20);
+    }
+    return sources;
+}
+
+bool Dmac::idle(bool allowWaitingCmt) const {
+    if (transferUnitActive()) return false;
+    if ((operation & 3) != 1) return true;
+    for (const auto& channel : channels) {
+        if ((channel.control & 3) == 1 &&
+            (!allowWaitingCmt || requestOf(channel.control) != Request::cmt ||
+             channel.requests || channel.burstActive))
+            return false;
     }
     return true;
 }
@@ -153,13 +167,17 @@ void Dmac::setExternalRequest(unsigned channel, bool high) {
     externalHigh[channel] = high;
 }
 
-void Dmac::queue(Request request, uint64_t pulses) {
-    if (!pulses) return;
+bool Dmac::queue(Request request, uint64_t pulses) {
+    if (!pulses) return false;
+    bool becamePending = false;
     for (unsigned index = 0; index < channels.size(); ++index) {
         auto& ch = channels[index];
-        if (enabled(index) && requestOf(ch.control) == request)
+        if (enabled(index) && requestOf(ch.control) == request) {
+            becamePending |= ch.requests == 0;
             ch.requests += std::min(pulses, uint64_t(countMask + 1) - ch.requests);
+        }
     }
+    return becamePending;
 }
 
 void Dmac::setRequest(Request request, bool high) {
@@ -168,7 +186,19 @@ void Dmac::setRequest(Request request, bool high) {
     sourceLevels = high ? sourceLevels | bit : sourceLevels & ~bit;
 }
 
-void Dmac::requestCmt(uint64_t matches) { queue(Request::cmt, matches); }
+void Dmac::setPeripheralRequests(uint16_t levels) {
+    constexpr auto firstSource = unsigned(Request::irdaTx);
+    constexpr auto lastSource = unsigned(Request::adc);
+    constexpr uint16_t mask = (2u << lastSource) - (1u << firstSource);
+    const uint16_t rising = levels & mask & ~sourceLevels;
+    sourceLevels = (sourceLevels & ~mask) | (levels & mask);
+    if (!rising) return;
+    for (unsigned bit = firstSource; bit <= lastSource; ++bit) {
+        if (rising & (1u << bit)) queue(Request(bit), 1);
+    }
+}
+
+bool Dmac::requestCmt(uint64_t matches) { return queue(Request::cmt, matches); }
 
 bool Dmac::ready(unsigned channel) const {
     if (!enabled(channel)) return false;
@@ -213,6 +243,7 @@ void Dmac::finishTransfer(unsigned index, unsigned size, uint32_t control, bool 
         ch.reloadCount = 0;
     }
     if (!ch.count && signalEnd) {
+        if ((ch.control & (transferEnd | interruptEnable)) == interruptEnable) irqChanged = true;
         ch.control |= transferEnd;
         ch.endRead = false;
         cancel(index);

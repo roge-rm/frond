@@ -23,19 +23,24 @@ class Cpg {
     enum class WatchdogReset { none, powerOn, manual };
     enum class Power { running, sleep, standby, waking };
 
-    explicit Cpg(ClockInput input = {}) : input(input) {}
+    explicit Cpg(ClockInput input = {});
 
     void reset(bool powerOn, bool watchdog = false);
     bool read(uint32_t address, unsigned size, uint32_t& value) const;
     bool write(uint32_t address, unsigned size, uint32_t value);
-    ClockRates clocks() const;
+    ClockRates clocks() const {
+        if (mode == Power::running && !pllSettling) return runningClocks;
+        return stoppedClocks();
+    }
     uint64_t idlePeripheralLimit() const;
     WatchdogReset advance(uint64_t peripheralCycles);
     void enterSleep();
     void beginWake();
     void finishSleep();
     bool settling() const { return pllSettling; }
-    bool quarterBus() const;
+    bool quarterBus() const {
+        return mode == Power::sleep && input.mode >= 3 && (frqcr & 0x200);
+    }
     bool stopsPeripheralsWhileSettling() const { return pllSettling && input.mode < 3; }
     bool watchdogInterrupt() const { return (wtcsr & 0x48) == 0x08; }
     Power power() const { return mode; }
@@ -45,6 +50,7 @@ class Cpg {
 
    private:
     ClockInput input;
+    ClockRates runningClocks{};
     Power mode = Power::running;
     uint16_t frqcr = 0x0102;
     uint8_t stbcr = 0;
@@ -58,7 +64,9 @@ class Cpg {
     bool wakeAwaitingHandler = false;
 
     unsigned multiplier(uint16_t control) const;
-    unsigned watchdogDivider() const;
+    void updateRunningClocks();
+    ClockRates stoppedClocks() const;
+    unsigned watchdogShift() const;
 };
 
 }  // namespace Sh7707

@@ -110,6 +110,13 @@ void testInterruptController() {
     assert(intc.write(icr1, 2, 0x2000));
     intc.acknowledge(0x1c0);
     assert(intc.pending().event2 == 0x9e0);
+
+    intc.setModuleSources(Sh7707::Intc::sourceBit(0x400), 0);
+    assert(intc.pending().event2 == 0x400);
+    assert(intc.write(ipra, 2, 0));
+    assert(!intc.pending().event);
+    intc.setModuleSources(0, 0x0008);
+    assert(intc.pending().event2 == 0x9c0);
 }
 
 void testBusController() {

@@ -25,7 +25,7 @@ constexpr uint8_t cks = 0x38;
 constexpr uint8_t ovf = 0x04;
 constexpr uint8_t ovie = 0x02;
 constexpr uint8_t lmts = 0x01;
-constexpr unsigned refreshDivisors[] = {0, 4, 16, 64, 256, 1024, 2048, 4096};
+constexpr unsigned refreshDivisorShifts[] = {0, 2, 4, 6, 8, 10, 11, 12};
 constexpr unsigned waitCounts[] = {0, 1, 2, 3, 4, 6, 8, 10};
 constexpr unsigned burstPitch[] = {2, 2, 3, 4, 4, 6, 8, 10};
 constexpr unsigned waitShifts[] = {0, 0, 3, 5, 7, 10, 13};
@@ -63,6 +63,7 @@ bool Bsc::write(uint32_t address, unsigned size, uint32_t value) {
     switch (address) {
         case bcr1Address:
             bcr1 = (bcr1 & endian) | (value & 0x17ff);
+            updateRefreshMode();
             for (unsigned area : {2u, 3u})
                 if (!dram(area)) selfRefreshExitAreas &= ~(1u << area);
             return true;
@@ -109,14 +110,15 @@ Bsc::RefreshMode Bsc::refreshMode(unsigned area) const {
     return control & 2 ? RefreshMode::selfRefresh : RefreshMode::casBeforeRas;
 }
 
-bool Bsc::casBeforeRas() const {
-    return refreshMode(2) == RefreshMode::casBeforeRas || refreshMode(3) == RefreshMode::casBeforeRas;
+void Bsc::updateRefreshMode() {
+    casBeforeRas = refreshMode(2) == RefreshMode::casBeforeRas || refreshMode(3) == RefreshMode::casBeforeRas;
 }
 
 void Bsc::setDramControl(uint16_t& control, uint16_t value) {
     const unsigned area = &control == &dcr ? 2 : 3;
     const bool wasSelfRefresh = refreshMode(area) == RefreshMode::selfRefresh;
     control = value;
+    updateRefreshMode();
     if (refreshMode(area) == RefreshMode::selfRefresh) selfRefreshExitAreas &= ~(1u << area);
     else if (wasSelfRefresh) selfRefreshExitAreas |= 1u << area;
 }
@@ -145,10 +147,9 @@ unsigned Bsc::ticksUntilCompare() const {
 }
 
 uint64_t Bsc::clocksBeforeCompare(bool quarterClock) const {
-    const unsigned divisor = refreshDivisors[(rtcsr & cks) >> 3];
-    if (!divisor) return UINT64_MAX;
-    const unsigned quantum = quarterClock ? 4 : 1;
-    return (ticksUntilCompare() * divisor - refreshPhase - 1) / quantum;
+    const unsigned shift = refreshDivisorShifts[(rtcsr & cks) >> 3];
+    if (!shift) return UINT64_MAX;
+    return ((ticksUntilCompare() << shift) - refreshPhase - 1) >> (quarterClock ? 2 : 0);
 }
 
 uint64_t Bsc::idleBusLimit(bool quarterClock) const {
@@ -157,14 +158,16 @@ uint64_t Bsc::idleBusLimit(bool quarterClock) const {
 }
 
 void Bsc::advanceRefreshTimer(uint64_t busCycles, bool quarterClock) {
-    const unsigned divisor = refreshDivisors[(rtcsr & cks) >> 3];
-    if (!divisor) return;
+    const unsigned shift = refreshDivisorShifts[(rtcsr & cks) >> 3];
+    if (!shift) return;
 
-    const unsigned quantum = quarterClock ? 4 : 1;
-    const unsigned inputDivisor = divisor / quantum;
-    const unsigned fraction = refreshPhase + (busCycles % inputDivisor) * quantum;
-    const uint64_t ticks = busCycles / inputDivisor + fraction / divisor;
-    refreshPhase = fraction % divisor;
+    const unsigned quantumShift = quarterClock ? 2 : 0;
+    const unsigned inputShift = shift - quantumShift;
+    const unsigned inputMask = (1u << inputShift) - 1;
+    const unsigned fraction = refreshPhase + ((busCycles & inputMask) << quantumShift);
+    const uint64_t ticks = (busCycles >> inputShift) + (fraction >> shift);
+    refreshPhase = fraction & ((1u << shift) - 1);
+    if (!ticks) return;
 
     const unsigned untilMatch = ticksUntilCompare();
     if (ticks < untilMatch) {
@@ -176,11 +179,13 @@ void Bsc::advanceRefreshTimer(uint64_t busCycles, bool quarterClock) {
     const uint64_t afterFirstMatch = ticks - untilMatch;
     const uint64_t matches = 1 + afterFirstMatch / period;
     rtcnt = afterFirstMatch % period;
+    if ((rtcsr & (cmf | cmie)) == cmie) irqChanged = true;
     rtcsr |= cmf;
 
     const unsigned limit = rtcsr & lmts ? 512 : 1024;
     const unsigned untilOverflow = rfcr < limit ? limit - rfcr : 1;
     if (matches >= untilOverflow) {
+        if ((rtcsr & (ovf | ovie)) == ovie) irqChanged = true;
         rtcsr |= ovf;
         rfcr = (matches - untilOverflow) % limit;
     } else {
@@ -196,7 +201,10 @@ uint64_t Bsc::advance(uint64_t busCycles, bool quarterClock, bool busAvailable) 
             if (refreshBusy) {
                 ++started;
                 selfRefreshExitAreas = 0;
-                if (casBeforeRas()) rtcsr &= ~cmf;
+                if (casBeforeRas) {
+                    if (compareInterrupt()) irqChanged = true;
+                    rtcsr &= ~cmf;
+                }
             }
         }
 
@@ -204,7 +212,7 @@ uint64_t Bsc::advance(uint64_t busCycles, bool quarterClock, bool busAvailable) 
         if (refreshBusy) {
             span = std::min<uint64_t>(span, refreshBusy);
             refreshBusy -= span;
-        } else if (busAvailable && casBeforeRas()) {
+        } else if (span > 1 && busAvailable && casBeforeRas) {
             const auto before = clocksBeforeCompare(quarterClock);
             if (span - 1 > before) span = before + 1;
         }

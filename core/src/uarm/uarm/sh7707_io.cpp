@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "sh7707_intc.h"
+
 namespace Sh7707 {
 namespace {
 
@@ -36,6 +38,15 @@ constexpr uint8_t lcdDisplayOff = 0x10;
 constexpr uint8_t lcdTransferStop = 0x08;
 constexpr uint8_t cardModuleStop = 0x04;
 
+uint16_t gpioPinMask(uint32_t control) {
+    // Pack the low bit of each two-bit pin field.
+    control &= 0x55555555;
+    control = (control | (control >> 1)) & 0x33333333;
+    control = (control | (control >> 2)) & 0x0f0f0f0f;
+    control = (control | (control >> 4)) & 0x00ff00ff;
+    return uint16_t(control | (control >> 8));
+}
+
 }  // namespace
 
 void Io::Fifo::push(uint8_t value) {
@@ -52,6 +63,7 @@ uint8_t Io::Fifo::pop() {
 }
 
 bool Io::read(uint32_t address, unsigned size, uint32_t& value) {
+    ++inputGeneration;
     address = physicalRegister(address);
     if (address >= 0xfffffe80 && address <= 0xfffffe8a)
         return readSerial(0, address - 0xfffffe80, size, value);
@@ -104,6 +116,8 @@ bool Io::read(uint32_t address, unsigned size, uint32_t& value) {
 }
 
 bool Io::write(uint32_t address, unsigned size, uint32_t value) {
+    ++inputGeneration;
+    ++irqGeneration;
     address = physicalRegister(address);
     if (address >= 0xfffffe80 && address <= 0xfffffe8a)
         return writeSerial(0, address - 0xfffffe80, size, value);
@@ -114,12 +128,14 @@ bool Io::write(uint32_t address, unsigned size, uint32_t value) {
     if (reg >= 0x120 && reg <= 0x136 && size == 1) {
         const unsigned port = (reg - 0x120) / 2;
         portData[port] = value & portWritable[port];
+        if (port < 2) updatePintPins();
         if (hooks.gpioChanged) hooks.gpioChanged(hooks.context, static_cast<Port>(port));
         return true;
     }
     if (reg >= 0x100 && reg <= 0x116 && size == 2) {
         const unsigned port = (reg - 0x100) / 2;
         portControl[port] = value;
+        if (port < 2) updatePintPins();
         if (hooks.gpioChanged) hooks.gpioChanged(hooks.context, static_cast<Port>(port));
         return true;
     }
@@ -181,6 +197,8 @@ bool Io::dmaRead(uint32_t address, unsigned size, uint32_t& value) {
 uint64_t Io::idlePeripheralLimit() const {
     uint64_t limit = UINT64_MAX;
     if (standby) return limit;
+    const unsigned stopped = (stbcr & 1) | ((stbcr2 & 3) << 1);
+    if (serialAccesses & stopped) return 0;
     if (adcRemaining && !(stbcr2 & adcModuleStop)) {
         const unsigned untilSample = adcRemaining > adcSampleAt ? adcRemaining - adcSampleAt : adcRemaining;
         limit = untilSample - 1;
@@ -198,12 +216,23 @@ uint64_t Io::idlePeripheralLimit() const {
 }
 
 void Io::advance(uint64_t peripheralCycles, uint8_t newStbcr, uint8_t newStbcr2) {
+    const unsigned stopped = (newStbcr & 1) | ((newStbcr2 & 3) << 1);
+    if (!peripheralCycles && newStbcr == stbcr && newStbcr2 == stbcr2 && !(serialAccesses & stopped))
+        return;
     const bool dacWasStopped = stbcr2 & dacModuleStop;
+    if ((stbcr2 ^ newStbcr2) & (adcModuleStop | cardModuleStop)) ++irqGeneration;
+    const unsigned oldStopped = (stbcr & 1) | ((stbcr2 & 3) << 1);
     stbcr = newStbcr;
     stbcr2 = newStbcr2;
     for (unsigned channel = 0; !standby && channel < serial.size(); ++channel) {
-        if (serialStopped(channel)) {
-            serial[channel] = Serial(channel == 0);
+        const unsigned bit = 1u << channel;
+        if (stopped & bit) {
+            // Stopped ports reset on clock gating or after a register access.
+            if ((~oldStopped | serialAccesses) & bit) {
+                serial[channel] = Serial(channel == 0);
+                ++irqGeneration;
+                serialAccesses &= ~bit;
+            }
         } else if (!(serial[channel].control & externalClock)) {
             advanceSerial(channel, peripheralCycles);
         }
@@ -225,11 +254,14 @@ void Io::resetAdc() {
 
 void Io::enterStandby() {
     standby = true;
+    ++irqGeneration;
     serial = {Serial(true), Serial(), Serial()};
     resetAdc();
 }
 
 void Io::reset(bool powerOn) {
+    const uint64_t nextGeneration = inputGeneration + 1;
+    const uint64_t nextIrqGeneration = irqGeneration + 1;
     const uint8_t oldDacControl = dacControl;
     if (powerOn) {
         const auto input = portInputs;
@@ -241,6 +273,7 @@ void Io::reset(bool powerOn) {
         *this = Io(hooks);
         portInputs = input;
         portDriven = driven;
+        updatePintPins();
         cards[0].pins = card0;
         cards[1].pins = card1;
         serialCts = cts;
@@ -256,11 +289,14 @@ void Io::reset(bool powerOn) {
         stbcr = stbcr2 = 0;
         standby = false;
     }
+    inputGeneration = nextGeneration;
+    irqGeneration = nextIrqGeneration;
     if (oldDacControl & 0x40) reportDac(0);
     if (oldDacControl & 0x80) reportDac(1);
 }
 
 void Io::setAdcTrigger(bool high) {
+    if (adcTrigger != high) ++inputGeneration;
     if (!standby && adcTrigger && !high && (adcControl & 0xc0) == 0xc0 &&
         !(stbcr2 & adcModuleStop) && !(adcStatus & adcStart)) {
         adcStatus |= adcStart;
@@ -288,6 +324,7 @@ void Io::advanceAdc(uint64_t clocks) {
         if (adcRemaining) return;
         adcResults[adcChannel & 3] = adcSample << 6;
         if (adcChannel == (adcMode & 7)) {
+            if ((adcStatus & (adcEnd | adcIrqEnable)) == adcIrqEnable) ++irqGeneration;
             adcStatus |= adcEnd;
             adcEndRead = false;
             if (!(adcMode & adcScan)) {
@@ -310,11 +347,7 @@ void Io::reportDac(unsigned channel) {
 
 uint8_t Io::gpioInputMask(Port port) const {
     const unsigned index = static_cast<unsigned>(port);
-    uint8_t result = 0;
-    for (unsigned pin = 0; pin < 8; ++pin) {
-        const unsigned mode = (portControl[index] >> (2 * pin)) & 3;
-        if (mode >= 2) result |= 1u << pin;
-    }
+    uint8_t result = gpioPinMask(portControl[index] >> 1);
     if (port == Port::sc) {
         for (unsigned channel = 0; channel < serial.size(); ++channel) {
             const unsigned pin = 2 * channel;
@@ -327,10 +360,8 @@ uint8_t Io::gpioInputMask(Port port) const {
 
 uint8_t Io::gpioOutputMask(Port port) const {
     const unsigned index = static_cast<unsigned>(port);
-    uint8_t result = 0;
-    for (unsigned pin = 0; pin < 8; ++pin) {
-        if (((portControl[index] >> (2 * pin)) & 3) == 1) result |= 1u << pin;
-    }
+    const unsigned control = portControl[index];
+    uint8_t result = gpioPinMask(control & ~(control >> 1));
     if (port == Port::sc) {
         for (unsigned channel = 0; channel < serial.size(); ++channel) {
             if (serial[channel].control & txEnable) result &= ~(1u << (2 * channel));
@@ -347,33 +378,35 @@ void Io::setGpioInput(Port port, uint8_t mask, uint8_t levels) {
     const unsigned index = static_cast<unsigned>(port);
     portInputs[index] = (portInputs[index] & ~mask) | (levels & mask);
     portDriven[index] |= mask;
+    if (index < 2) updatePintPins();
 }
 
 uint8_t Io::readGpio(Port port) const {
     const unsigned index = static_cast<unsigned>(port);
-    uint8_t floating = 0;
-    for (unsigned pin = 0; pin < 8; ++pin) {
-        if (((portControl[index] >> (2 * pin)) & 3) == 2) floating |= 1u << pin;
-    }
-    if (port == Port::l) floating = 0;
+    const unsigned control = portControl[index];
+    const uint8_t floating = port == Port::l ? 0 : gpioPinMask((control >> 1) & ~control);
     const uint8_t inputs = gpioInputMask(port);
     const uint8_t levels = portInputs[index] | (floating & ~portDriven[index]);
     return (inputs & levels) | (portData[index] & ~inputs);
 }
 
-uint16_t Io::gpioPintLevels() const {
-    return readGpio(Port::a) | (uint16_t{readGpio(Port::b)} << 8);
-}
-
-uint16_t Io::gpioPintInputMask() const {
-    return gpioInputMask(Port::a) | (uint16_t{gpioInputMask(Port::b)} << 8);
+void Io::updatePintPins() {
+    const uint32_t control = portControl[0] | (uint32_t{portControl[1]} << 16);
+    const uint16_t inputs = gpioPinMask(control >> 1);
+    const uint16_t floating = gpioPinMask((control >> 1) & ~control);
+    const uint16_t pinLevels = portInputs[0] | (uint16_t{portInputs[1]} << 8);
+    const uint16_t driven = portDriven[0] | (uint16_t{portDriven[1]} << 8);
+    const uint16_t outputs = portData[0] | (uint16_t{portData[1]} << 8);
+    pintPins = {uint16_t(((pinLevels | (floating & ~driven)) & inputs) | (outputs & ~inputs)), inputs};
 }
 
 void Io::setCardPins(unsigned socket, uint8_t levels) {
     if (socket >= cards.size()) return;
+    ++inputGeneration;
     auto& card = cards[socket];
     const uint8_t old = card.pins;
     const uint8_t changed = old ^ levels;
+    if (changed) ++irqGeneration;
     card.pins = levels;
     if (standby || (stbcr2 & cardModuleStop)) return;
     if (changed & 0x0c) {
@@ -415,6 +448,10 @@ uint8_t Io::pccInterrupts(unsigned socket) const {
     if ((status & 0x20) && (card.enable & 0x60)) active |= 0x20;
     if ((status & 0x80) && (card.enable & 0x08)) active |= socket == 0 ? 0x40 : 0x10;
     return active;
+}
+
+uint16_t Io::pccInterruptFlags() const {
+    return pccInterrupts(0) | (uint16_t{pccInterrupts(1)} << 8);
 }
 
 bool Io::readLcd(unsigned reg, uint32_t& value) const {
@@ -479,7 +516,7 @@ Io::LcdTiming Io::lcdTiming() const {
     if (standby || (stbcr2 & lcdDisplayOff) || divider > 4 || lcdDisplay[5] >= lcdDisplay[4])
         return {};
     const uint64_t lineDots = ((lcdDisplay[2] & 0xff) + 1) * 4;
-    return {(lcdDisplay[4] + 1) * lineDots, (lcdDisplay[5] + 1) * lineDots, 1u << divider};
+    return {(lcdDisplay[4] + 1) * lineDots, (lcdDisplay[5] + 1) * lineDots, divider};
 }
 
 uint64_t Io::lcdDotsUntilRetrace(const LcdTiming& timing) const {
@@ -491,19 +528,24 @@ uint64_t Io::idleBusLimit() const {
     if (!lcdIrqEnable || lcdInterrupt) return UINT64_MAX;
     const auto timing = lcdTiming();
     if (!timing.frameDots) return UINT64_MAX;
-    return (lcdDotsUntilRetrace(timing) * timing.cycleDivisor - lcdRemainder - 1) / 2;
+    return ((lcdDotsUntilRetrace(timing) << timing.cycleShift) - lcdRemainder - 1) / 2;
 }
 
 void Io::advanceLcd(uint64_t busCycles) {
     if (!busCycles) return;
     const auto timing = lcdTiming();
     if (!timing.frameDots) return;
-    const uint64_t frameCycles = timing.frameDots * timing.cycleDivisor / 2;
-    const uint64_t clocks = (busCycles % frameCycles) * 2 + lcdRemainder;
-    const uint64_t dots = clocks / timing.cycleDivisor;
-    lcdRemainder = clocks % timing.cycleDivisor;
-    if (busCycles >= frameCycles || dots >= lcdDotsUntilRetrace(timing)) lcdInterrupt = true;
-    lcdDot = (lcdDot + dots) % timing.frameDots;
+    const uint64_t frameCycles = (timing.frameDots << timing.cycleShift) / 2;
+    const bool fullFrame = busCycles >= frameCycles;
+    const uint64_t clocks = (fullFrame ? busCycles % frameCycles : busCycles) * 2 + lcdRemainder;
+    const uint64_t dots = clocks >> timing.cycleShift;
+    lcdRemainder = clocks & ((1u << timing.cycleShift) - 1);
+    if (!lcdInterrupt && (fullFrame || dots >= lcdDotsUntilRetrace(timing))) {
+        lcdInterrupt = true;
+        if (lcdIrqEnable) ++irqGeneration;
+    }
+    lcdDot += dots;
+    if (lcdDot >= timing.frameDots) lcdDot -= timing.frameDots;
 }
 
 bool Io::readSerial(unsigned channel, unsigned reg, unsigned size, uint32_t& value) {
@@ -519,6 +561,7 @@ bool Io::readSerial(unsigned channel, unsigned reg, unsigned size, uint32_t& val
             value = port.dataOut;
             return true;
         case 8:
+            serialAccesses |= 1u << channel;
             value = port.status;
             port.statusRead |= port.status;
             if (!sci && port.rxErrors.count) {
@@ -534,6 +577,8 @@ bool Io::readSerial(unsigned channel, unsigned reg, unsigned size, uint32_t& val
             }
             return true;
         case 10:
+            serialAccesses |= 1u << channel;
+            ++irqGeneration;
             if (sci) {
                 value = port.dataIn;
                 port.status &= ~0x40;
@@ -563,6 +608,7 @@ bool Io::readSerial(unsigned channel, unsigned reg, unsigned size, uint32_t& val
 bool Io::writeSerial(unsigned channel, unsigned reg, unsigned size, uint32_t value) {
     const bool sci = channel == 0;
     if (reg & 1 || size != ((!sci && reg == 8) ? 2u : 1u)) return false;
+    serialAccesses |= 1u << channel;
     auto& port = serial[channel];
     switch (reg) {
         case 0:
@@ -654,6 +700,7 @@ bool Io::serialTransmitReady(unsigned channel) const {
 
 void Io::startSerialTransmit(unsigned channel) {
     if (!serialTransmitReady(channel)) return;
+    ++irqGeneration;
     auto& port = serial[channel];
     const bool sci = channel == 0;
     if (sci) {
@@ -685,8 +732,10 @@ void Io::advanceSerial(unsigned channel, uint64_t clocks) {
     if (!clocks || channel >= serial.size()) return;
     auto& port = serial[channel];
     startSerialTransmit(channel);
-    if (channel && port.rx.count >= receiveTrigger[port.fifoControl >> 6])
+    if (channel && !(port.status & 0x02) && port.rx.count >= receiveTrigger[port.fifoControl >> 6]) {
         port.status |= 0x02;
+        ++irqGeneration;
+    }
     while (clocks && (port.rxTimeout || port.txRemaining)) {
         uint64_t elapsed = clocks;
         if (port.rxTimeout) elapsed = std::min(elapsed, port.rxTimeout);
@@ -697,11 +746,13 @@ void Io::advanceSerial(unsigned channel, uint64_t clocks) {
             if (!port.rxTimeout && port.rx.count &&
                 port.rx.count < receiveTrigger[port.fifoControl >> 6]) {
                 port.status |= 0x01;
+                ++irqGeneration;
             }
         }
         if (port.txRemaining) {
             port.txRemaining -= elapsed;
             if (!port.txRemaining) {
+                ++irqGeneration;
                 const uint8_t byte = port.shiftOut;
                 if (channel && (port.fifoControl & 1)) {
                     receiveSerial(channel, byte);
@@ -724,14 +775,17 @@ void Io::clockSerial(unsigned channel, uint64_t bitClocks) {
     if (channel >= serial.size() || standby || serialStopped(channel) ||
         !(serial[channel].control & externalClock)) return;
     const auto scale = serialBitCycles(channel);
+    ++inputGeneration;
     advanceSerial(channel, std::min(bitClocks, UINT64_MAX / scale) * scale);
 }
 
 void Io::receiveSerial(unsigned channel, uint8_t data, bool framingError, bool parityError) {
     if (channel >= serial.size() || standby || serialStopped(channel)) return;
+    ++inputGeneration;
     auto& port = serial[channel];
     const bool irda = irdaMode(channel);
     if (!(port.control & rxEnable) || (irda && (port.control & txEnable))) return;
+    ++irqGeneration;
     if (!irda && (port.mode & 0x40) && (channel || !(port.mode & 0x80))) data &= 0x7f;
     if (channel == 0) {
         if (port.status & 0x38) return;
@@ -759,47 +813,73 @@ void Io::receiveSerial(unsigned channel, uint8_t data, bool framingError, bool p
     port.rxTimeout = 15 * serialBitCycles(channel);
 }
 
-bool Io::interruptPending(uint16_t event2) const {
+bool Io::adcInterrupt() const {
+    return !(stbcr2 & adcModuleStop) &&
+           (adcStatus & (adcEnd | adcIrqEnable)) == (adcEnd | adcIrqEnable);
+}
+
+uint32_t Io::moduleInterrupts() const {
+    uint32_t sources = 0;
     const auto& sci = serial[0];
-    switch (event2) {
-        case 0x4e0: return (sci.control & rxInterruptEnable) && (sci.status & 0x38);
-        case 0x500: return (sci.control & rxInterruptEnable) && (sci.status & 0x40);
-        case 0x520: return (sci.control & txInterruptEnable) && (sci.status & 0x80);
-        case 0x540: return (sci.control & 0x04) && (sci.status & 0x04);
-        case 0x980:
-            return !(stbcr2 & adcModuleStop) &&
-                   (adcStatus & (adcEnd | adcIrqEnable)) == (adcEnd | adcIrqEnable);
-        case 0x9a0: return lcdIrqEnable && lcdInterrupt;
-        case 0x9c0: return pccInterrupts(0) != 0;
-        case 0x9e0: return pccInterrupts(1) != 0;
+    if (sci.control & rxInterruptEnable) {
+        if (sci.status & 0x38) sources |= Intc::sourceBit(0x4e0);
+        if (sci.status & 0x40) sources |= Intc::sourceBit(0x500);
     }
-    if (event2 < 0x880 || event2 > 0x960 || (event2 & 0x1f)) return false;
-    const auto& port = serial[event2 < 0x900 ? 1 : 2];
-    switch (event2 & 0x60) {
-        case 0x00: return (port.control & rxInterruptEnable) && (port.status & 0x80);
-        case 0x20: return (port.control & rxInterruptEnable) && (port.status & 0x03);
-        case 0x40: return (port.control & rxInterruptEnable) && (port.status & 0x10);
-        default: return (port.control & txInterruptEnable) && (port.status & 0x20);
+    if ((sci.control & txInterruptEnable) && (sci.status & 0x80)) sources |= Intc::sourceBit(0x520);
+    if (sci.control & sci.status & 0x04) sources |= Intc::sourceBit(0x540);
+    for (unsigned channel = 1; channel != serial.size(); ++channel) {
+        const auto& port = serial[channel];
+        const uint16_t event = channel == 1 ? 0x880 : 0x900;
+        if (port.control & rxInterruptEnable) {
+            if (port.status & 0x80) sources |= Intc::sourceBit(event);
+            if (port.status & 0x03) sources |= Intc::sourceBit(event + 0x20);
+            if (port.status & 0x10) sources |= Intc::sourceBit(event + 0x40);
+        }
+        if ((port.control & txInterruptEnable) && (port.status & 0x20))
+            sources |= Intc::sourceBit(event + 0x60);
     }
+    if (adcInterrupt()) sources |= Intc::sourceBit(0x980);
+    if (lcdIrqEnable && lcdInterrupt) sources |= Intc::sourceBit(0x9a0);
+    return sources;
+}
+
+bool Io::interruptPending(uint16_t event2) const {
+    if (event2 == 0x9c0 || event2 == 0x9e0) return pccInterrupts((event2 - 0x9c0) / 0x20) != 0;
+    return (moduleInterrupts() & Intc::sourceBit(event2)) != 0;
+}
+
+uint16_t Io::dmaRequests() const {
+    // SH7707 DMAC request bits 10 through 14.
+    return (uint16_t(dmaRequested(0x8e0)) << 10) | (uint16_t(dmaRequested(0x8a0)) << 11) |
+           (uint16_t(dmaRequested(0x960)) << 12) | (uint16_t(dmaRequested(0x920)) << 13) |
+           (uint16_t(dmaRequested(0x980)) << 14);
 }
 
 bool Io::dmaRequested(uint16_t event2) const {
     switch (event2) {
         case 0x8a0: return (serial[1].control & rxInterruptEnable) && (serial[1].status & 0x02);
         case 0x920: return (serial[2].control & rxInterruptEnable) && (serial[2].status & 0x02);
-        case 0x8e0:
-        case 0x960:
-        case 0x980: return interruptPending(event2);
+        case 0x8e0: return (serial[1].control & txInterruptEnable) && (serial[1].status & 0x20);
+        case 0x960: return (serial[2].control & txInterruptEnable) && (serial[2].status & 0x20);
+        case 0x980: return adcInterrupt();
         default: return false;
     }
 }
 
 void Io::dmaAcknowledged(uint16_t event2) {
+    ++irqGeneration;
     switch (event2) {
-        case 0x8a0: serial[1].status &= ~0x02; serial[1].statusRead &= ~0x02; break;
-        case 0x920: serial[2].status &= ~0x02; serial[2].statusRead &= ~0x02; break;
-        case 0x8e0: serial[1].status &= ~0x20; serial[1].statusRead &= ~0x20; break;
-        case 0x960: serial[2].status &= ~0x20; serial[2].statusRead &= ~0x20; break;
+        case 0x8a0:
+        case 0x920:
+        case 0x8e0:
+        case 0x960: {
+            const unsigned channel = event2 < 0x900 ? 1 : 2;
+            const unsigned flag = event2 & 0x40 ? 0x20 : 0x02;
+            serialAccesses |= 1u << channel;
+            serial[channel].status &= ~flag;
+            serial[channel].statusRead &= ~flag;
+            break;
+        }
         case 0x980: adcStatus &= ~adcEnd; adcEndRead = false; break;
     }
 }

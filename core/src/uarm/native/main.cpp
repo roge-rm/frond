@@ -905,7 +905,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
-        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22;
+        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 ||
+                                   deviceType == deviceTypeHp360lx;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if ((!spitz && (options.spitzProm || options.microdrive)) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
@@ -1205,11 +1206,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cpuSetFastEngine(false);
             const auto* image = static_cast<const uint8_t*>(nor.data);
-            soc = new SocHpLx(vector<uint8_t>(image, image + nor.size), options.emulatedTime);
+            auto* hp = new SocHpLx(vector<uint8_t>(image, image + nor.size), options.emulatedTime, fastEngine);
+            soc = hp;
             if (sessionDevice == deviceTypeInvalid) delete[] image;
             else free(nor.data);
             nor = {};
-            if (fastEngine) cerr << "HP 360LX: the Fast engine is unavailable, running Exact" << endl;
+            if (fastEngine && !hp->FastEngine()) cerr << "HP 360LX: the Fast engine is unavailable, running Exact" << endl;
         } else if (board == DeviceBoard5::windermereRevo) {
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
                 cerr << "--gdb and the low-latency audio options are unavailable on " << deviceProfile5(deviceType)->displayName << endl;

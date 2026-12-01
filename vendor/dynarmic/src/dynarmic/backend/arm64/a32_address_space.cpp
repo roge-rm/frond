@@ -314,11 +314,18 @@ CodePtr A32AddressSpace::GetOrEmitIfWanted(IR::LocationDescriptor descriptor) {
 }
 
 CodePtr A32AddressSpace::GetOrEmitInPlace(IR::LocationDescriptor descriptor) {
+    // Repeated synthetic steps use the guest thread's dispatch table when no worker emits code.
+    const bool cachedStep = fast_dispatch_table && !compile_thread && A32::LocationDescriptor{descriptor}.SingleStepping();
+    if (cachedStep) {
+        const auto& slot = FastDispatchSlot(descriptor);
+        if (slot.location_descriptor == descriptor.Value()) return slot.code_ptr;
+    }
     std::lock_guard lock{code_mutex};
     if (compile_thread && GetRemainingSize() < 1024 * 1024) {
         ClearCacheHeld();
     }
     const CodePtr entry = GetOrEmit(descriptor);
+    if (cachedStep) FillFastDispatch(descriptor, entry);
     code_space_remaining.store(GetRemainingSize(), std::memory_order_release);
     return entry;
 }

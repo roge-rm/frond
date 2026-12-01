@@ -62,6 +62,19 @@ bool idleSkipEnabled() {
     return !value || std::string_view(value) != "0";
 }
 
+template <size_t Count>
+bool romWords(const std::vector<uint8_t>& rom, uint32_t offset, const uint16_t (&words)[Count]) {
+    if (rom.size() < offset + Count * 2) return false;
+    for (size_t i = 0; i < Count; ++i)
+        if ((rom[offset + i * 2] | (rom[offset + i * 2 + 1] << 8)) != words[i]) return false;
+    return true;
+}
+
+constexpr uint32_t delayLoopAddress = 0x8000b5f6;
+constexpr uint32_t fillLoopAddress = 0x8000c3a0;
+constexpr uint16_t delayWords[] = {0x7101, 0x3143, 0x8bfc};
+constexpr uint16_t fillWords[] = {0x2668, 0x8905, 0x6143, 0x7404, 0x2182, 0x76fc, 0xaff8, 0x0009};
+
 bool dramAddress(uint32_t address) { return address - ramBase < ramWindow; }
 
 bool emptyCardAddress(uint32_t address) { return address >= cfBase && address < cardEnd; }
@@ -110,14 +123,18 @@ bool asicRegister(unsigned offset) {
 
 }  // namespace
 
-Machine::Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming, bool modelCost)
+Machine::Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming, bool modelCost, bool fastEngine)
     : board(board),
       cpuHz(oracleTiming ? oracleCpuHz : boardClock(board)),
       oracleTiming(oracleTiming),
       idleSkip(!oracleTiming && idleSkipEnabled()),
       flash(std::move(rom)),
       romHash(frondSync::Sha256Hex(flash.data(), flash.size())),
+      delayLoop(idleSkip && romWords(flash, delayLoopAddress & 0x1fffffff, delayWords)),
+      fillLoop(idleSkip && romWords(flash, fillLoopAddress & 0x1fffffff, fillWords)),
       ram(ramBytes),
+      readMap{{{{ram.data(), ramBase, ramWindow, ramBytes - 1},
+                {flash.data(), 0, uint32_t(std::min<size_t>(flash.size(), flashSize)), UINT32_MAX}}}},
       chip({
                this,
                [](void* context, uint32_t address, unsigned size, uint32_t& value) {
@@ -125,6 +142,30 @@ Machine::Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming, bool 
                },
                [](void* context, uint32_t address, unsigned size, uint32_t value) {
                    return static_cast<Machine*>(context)->write(address, size, value);
+               },
+               nullptr,
+               [](void* context, uint32_t address, unsigned size, uint32_t& value) {
+                   return static_cast<const Machine*>(context)->readPhysical(address, size, value);
+               },
+               [](void* context, uint32_t address, unsigned words, uint32_t value) {
+                   if (!dramAddress(address) || !dramAddress(address + words * 4 - 1)) return false;
+                   auto& ram = static_cast<Machine*>(context)->ram;
+                   auto* out = ram.data() + (address - ramBase) % ramBytes;
+                   for (unsigned i = 0; i < words * 4; ++i)
+                       out[i] = uint8_t(value >> ((i & 3) * 8));
+                   return true;
+               },
+               [](void* context, uint32_t address, Sh3::Bus::CodeLine& words) {
+                   const auto& machine = *static_cast<const Machine*>(context);
+                   if (address & 15) return false;
+                   const uint8_t* line;
+                   if (dramAddress(address)) line = machine.ram.data() + (address - ramBase) % ramBytes;
+                   else if (address < flashSize && address + 16 <= machine.flash.size())
+                       line = machine.flash.data() + address;
+                   else return false;
+                   for (unsigned i = 0; i < words.size(); ++i)
+                       words[i] = line[i * 2] | (uint16_t{line[i * 2 + 1]} << 8);
+                   return true;
                },
            },
            boardClockInput(board, oracleTiming),
@@ -134,7 +175,8 @@ Machine::Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming, bool 
                 auto& machine = *static_cast<Machine*>(context);
                 if (machine.enterDown && port == Sh7707::Io::Port::b) machine.updateEnter();
                 if (machine.penDown && port == Sh7707::Io::Port::h) machine.updatePen();
-            }}, !oracleTiming && modelCost) {
+            }}, !oracleTiming && modelCost, &readMap),
+      fastCode(!oracleTiming && modelCost && fastEngine ? Sh3::makeFastCode() : nullptr) {
     initialiseInputs();
 }
 
@@ -155,7 +197,8 @@ void Machine::reset(bool cold) {
     asic.fill(0);
     debug.clear();
     lastRunningHalfTicks = 2;
-    peripheralPhase = busPhase = rtcPhase = 0;
+    peripheralPhase = busPhase = rtcPhase = executionDeadline = 0;
+    previousQuietStep = false;
     initialiseInputs();
 }
 
@@ -221,6 +264,7 @@ bool Machine::loadState(const uint8_t* data, size_t size, std::string& why) {
 }
 
 void Machine::setEnter(bool down) {
+    flushClocks();
     enterDown = down;
     updateEnter();
 }
@@ -233,6 +277,7 @@ void Machine::updateEnter() {
 }
 
 void Machine::setPen(bool down, int x, int y) {
+    flushClocks();
     penDown = down;
     penX = touchReading(x, screenWidth);
     penY = touchReading(y, screenHeight);
@@ -249,9 +294,8 @@ uint16_t Machine::adcSample(unsigned channel) const {
     channel &= 3;
     if (channel >= 2) return 0x3a0;
     if (!penDown) return 0;
-    const auto& io = chip.io();
-    if (!(io.gpioOutput(Port::h) & touchDrive)) return channel == 0 ? 0x3ff : 0;
-    const uint8_t axis = io.gpioOutput(Port::k) & (touchX | touchY);
+    if (!(chip.gpioOutput(Port::h) & touchDrive)) return channel == 0 ? 0x3ff : 0;
+    const uint8_t axis = chip.gpioOutput(Port::k) & (touchX | touchY);
     if (axis == touchX && channel == 0) return penX;
     if (axis == touchY && channel == 1) return penY;
     return 0;
@@ -261,78 +305,177 @@ uint64_t Machine::clockTicks(uint64_t& phase, uint32_t rate, uint64_t halfTicks)
     const uint64_t timebaseHz = 2ull * cpuHz;
     phase += rate * halfTicks;
     if (phase < timebaseHz) return 0;
+    if (phase < 2 * timebaseHz) {
+        phase -= timebaseHz;
+        return 1;
+    }
     const auto clocks = phase / timebaseHz;
     phase %= timebaseHz;
     return clocks;
 }
 
 uint64_t Machine::idleDuration(uint64_t budgetTicks, Sh7707::ClockRates rates) {
-    const auto limits = chip.idleLimits();
+    auto limits = chip.settlingLimits();
+    if (!limits) limits = chip.idleLimits();
     if (!limits) return 0;
-    const uint64_t timebaseHz = 2ull * cpuHz;
     // Host input and replay deadlines can shorten a sleep interval.
-    uint64_t halfTicks = 2 * std::min<uint64_t>(budgetTicks, cpuHz) - (elapsedHalfTicks & 1);
-    const auto cap = [&](uint64_t ticks, uint64_t phase, uint32_t rate) {
-        if (!rate || ticks == UINT64_MAX || (phase + halfTicks * rate) / timebaseHz <= ticks) return;
-        halfTicks = ((ticks + 1) * timebaseHz - 1 - phase) / rate;
-    };
-    cap(limits->peripheral, peripheralPhase, rates.peripheral);
-    cap(limits->bus, busPhase, rates.bus);
-    cap(limits->rtc, rtcPhase, rates.rtc);
+    const uint64_t budget = 2 * std::min<uint64_t>(budgetTicks, cpuHz) - (elapsedHalfTicks & 1);
+    const uint64_t halfTicks = timeBeforeEvent(*limits, rates, budget);
     return halfTicks / lastRunningHalfTicks * lastRunningHalfTicks;
 }
 
-void Machine::advance(Sh7707::ClockRates rates, uint64_t halfTicks) {
+uint64_t Machine::timeBeforeEvent(const Sh7707::Soc::IdleLimits& limits, Sh7707::ClockRates rates,
+                                  uint64_t halfTicks) const {
+    const uint64_t timebaseHz = 2ull * cpuHz;
+    const auto cap = [&](uint64_t ticks, uint64_t phase, uint32_t rate) {
+        if (!rate || ticks == UINT64_MAX || (rate <= timebaseHz && ticks >= halfTicks) ||
+            (phase + halfTicks * rate) / timebaseHz <= ticks) return;
+        halfTicks = ((ticks + 1) * timebaseHz - 1 - phase) / rate;
+    };
+    cap(limits.peripheral, peripheralPhase, rates.peripheral);
+    cap(limits.bus, busPhase, rates.bus);
+    cap(limits.rtc, rtcPhase, rates.rtc);
+    return halfTicks;
+}
+
+void Machine::advanceClocks(Sh7707::ClockRates rates, uint64_t halfTicks) {
     const auto peripheral = clockTicks(peripheralPhase, rates.peripheral, halfTicks);
     const auto bus = clockTicks(busPhase, rates.bus, halfTicks);
     const auto rtc = clockTicks(rtcPhase, rates.rtc, halfTicks);
     if (peripheral || bus || rtc) chip.advance(peripheral, bus, rtc, rates.quarterBus);
-    elapsedHalfTicks += halfTicks;
 }
 
-Sh7707::Soc::Step Machine::step(uint64_t budgetTicks) {
-    const auto rates = chip.clocks();
+bool Machine::updateDeadline(Sh7707::ClockRates rates) {
+    if (deferredHalfTicks && elapsedHalfTicks < executionDeadline) return true;
+    const auto generation = chip.deadlineGeneration();
+    if (elapsedHalfTicks < executionDeadline && generation == deadlineGeneration) return true;
+
+    flushClocks();
+    const auto limits = chip.runningLimits();
+    if (!limits) return false;
+    constexpr uint64_t maxHalfTicks = 2 * 65536;
+    executionDeadline = elapsedHalfTicks + timeBeforeEvent(*limits, rates, maxHalfTicks);
+    deadlineGeneration = generation;
+    // A peripheral can change at zero input clocks, e.g. starting serial TX.
+    mayDeferUntilDeadline = limits->peripheral != 0;
+    return true;
+}
+
+bool Machine::deferClocks(Sh7707::ClockRates rates, uint64_t halfTicks) {
+    if ((!deferredHalfTicks && (!updateDeadline(rates) || !mayDeferUntilDeadline)) ||
+        halfTicks > executionDeadline - elapsedHalfTicks) return false;
+    if (!deferredHalfTicks) {
+        deferredRates = rates;
+        chip.deferClocks([](void* context) {
+            auto& machine = *static_cast<Machine*>(context);
+            const auto elapsed = machine.deferredHalfTicks;
+            machine.deferredHalfTicks = 0;
+            ++machine.deferredBatches;
+            machine.advanceClocks(machine.deferredRates, elapsed);
+        });
+    }
+    deferredHalfTicks += halfTicks;
+    ++deferredSteps;
+    return true;
+}
+
+Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
+    if (!batchClocks) flushClocks();
+    const bool clocksDeferred = deferredHalfTicks != 0;
+    // Clock changes flush the window before touching the clock generator.
+    const auto rates = clocksDeferred ? deferredRates : chip.clocks();
     const uint64_t timebaseHz = 2ull * cpuHz;
-    if (!oracleTiming && rates.cpu)
+    if (!clocksDeferred && !oracleTiming && rates.cpu)
         lastRunningHalfTicks = rates.cpu == cpuHz ? 2 : timebaseHz / rates.cpu;
 
-    if (idleSkip && budgetTicks > 1 && chip.cpu().sleeping()) {
+    if (idleSkip && budgetTicks > 1 && !rates.cpu) {
         const uint64_t duration = idleDuration(budgetTicks, rates);
         if (duration >= 2 * lastRunningHalfTicks) {
             idleSteps += duration / lastRunningHalfTicks;
             chip.clearBusTiming();
-            advance(rates, duration);
+            advanceClocks(rates, duration);
+            elapsedHalfTicks += duration;
+            previousQuietStep = false;
             return chip.busFault() ? Sh7707::Soc::Step::busFault : Sh7707::Soc::Step::halted;
         }
     }
 
-    const auto result = chip.step();
+    struct Context {
+        Machine& machine;
+        Sh7707::ClockRates rates;
+        uint64_t budget;
+    };
+    const auto pc = chip.cpu().registers().pc;
+    const auto loop = delayLoop && pc == delayLoopAddress ? Sh3::RomLoop::delay :
+                      fillLoop && pc == fillLoopAddress ? Sh3::RomLoop::fill : Sh3::RomLoop::none;
+    constexpr uint64_t delayLoopLimit = 65536;
+    const uint64_t limit = loop == Sh3::RomLoop::delay ? delayLoopLimit :
+                           (loop == Sh3::RomLoop::none && fastCode) ? 256 : 64;
+    Context context{*this, rates, std::min(budgetTicks, limit)};
+    const auto result = chip.step(fastCode.get(), {&context, [](void* opaque) {
+        const auto& context = *static_cast<Context*>(opaque);
+        auto& machine = context.machine;
+        if (context.budget < 2) return 0u;
+        const auto now = machine.elapsedHalfTicks;
+        if (!machine.updateDeadline(context.rates)) return 0u;
+        // Leave the boundary instruction to the interpreter if it could cross the
+        // requested stop tick. This also preserves the probe's end-of-run state.
+        const auto budget = 2 * context.budget - (now & 1) - 1;
+        return unsigned(std::min(budget, machine.executionDeadline - now) / machine.lastRunningHalfTicks);
+    }, loop, true});
+    if (result == Sh7707::Soc::Step::retired) {
+        const auto& cpu = chip.cpu();
+        const auto native = cpu.compiledInstructions();
+        const auto shortPlan = cpu.shortPlanInstructions();
+        if (native || shortPlan) {
+            jitInstructions += native;
+            shortInstructions += shortPlan;
+        } else if (cpu.retiredInstructions() > 1) {
+            loopInstructions += cpu.retiredInstructions();
+        }
+    }
     if (result == Sh7707::Soc::Step::busFault) return result;
     uint64_t duration = lastRunningHalfTicks;
     if (result != Sh7707::Soc::Step::halted) {
         duration *= chip.cpuCycles();
         if (chip.busCycles() && rates.bus) duration += chip.busCycles() * (timebaseHz / rates.bus);
     }
-    advance(rates, duration);
+    if (deferredHalfTicks && result == Sh7707::Soc::Step::retired &&
+        duration <= executionDeadline - elapsedHalfTicks) {
+        deferredHalfTicks += duration;
+        ++deferredSteps;
+        elapsedHalfTicks += duration;
+        return result;
+    }
+
+    const bool quiet = batchClocks && result == Sh7707::Soc::Step::retired &&
+                       (deferredHalfTicks || chip.runningClocksCanWait());
+    if (!(quiet && previousQuietStep && deferClocks(rates, duration))) {
+        flushClocks();
+        advanceClocks(rates, duration);
+    }
+    previousQuietStep = quiet;
+    elapsedHalfTicks += duration;
     return chip.busFault() ? Sh7707::Soc::Step::busFault : result;
 }
 
 bool Machine::readPhysical(uint32_t address, unsigned size, uint32_t& value) const {
-    if ((size != 1 && size != 2 && size != 4) || address % size) return false;
-    if (address >= flashSize && !dramAddress(address)) return false;
+    if ((size != 1 && size != 2 && size != 4) || (address & (size - 1))) return false;
+
+    if (readMap.read(address, size, value)) return true;
+    if (address >= flashSize) return false;
 
     value = 0;
     for (unsigned i = 0; i < size; ++i) {
-        const auto byte = address < flashSize
-                              ? (address + i < flash.size() ? flash[address + i] : uint8_t{0xff})
-                              : ram[(address + i - ramBase) % ramBytes];
-        value |= uint32_t{byte} << (i * 8);
+        const uint32_t offset = address + i;
+        value |= uint32_t(offset < flash.size() ? flash[offset] : 0xff) << (i * 8);
     }
     return true;
 }
 
-bool Machine::read(uint32_t address, unsigned size, uint32_t& value) const {
+bool Machine::read(uint32_t address, unsigned size, uint32_t& value) {
     if (readPhysical(address, size, value)) return true;
+    flushClocks();
     if (emptyCardAddress(address)) {
         value = 0xffffffffu >> ((4 - size) * 8);
         return true;
@@ -356,6 +499,7 @@ bool Machine::write(uint32_t address, unsigned size, uint32_t value) {
             ram[(address + i - ramBase) % ramBytes] = uint8_t(value >> (i * 8));
         return true;
     }
+    flushClocks();
     if (emptyCardAddress(address)) return true;
 
     const unsigned offset = address - asicBase;
@@ -368,11 +512,10 @@ bool Machine::write(uint32_t address, unsigned size, uint32_t value) {
     return true;
 }
 
-bool Machine::displayActive() const { return activeFrame(chip.io().lcdFrame()); }
+bool Machine::displayActive() const { return activeFrame(chip.lcdFrame()); }
 
 bool Machine::screen(std::vector<uint8_t>& grey) const {
-    const auto& io = chip.io();
-    const auto frame = io.lcdFrame();
+    const auto frame = chip.lcdFrame();
     if (!activeFrame(frame)) return false;
 
     const unsigned pixelsPerByte = 8 / frame.bitsPerPixel;
@@ -386,7 +529,7 @@ bool Machine::screen(std::vector<uint8_t>& grey) const {
         return false;
 
     grey.resize(screenWidth * screenHeight);
-    const auto& palette = io.lcdPalette();
+    const auto& palette = chip.lcdPalette();
     const unsigned byteXor = frame.linearByteAddress ? 0 : 3;
     const unsigned pixelMask = (1u << frame.bitsPerPixel) - 1;
     for (unsigned y = 0; y < screenHeight; ++y) {

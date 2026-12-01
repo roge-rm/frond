@@ -24,14 +24,22 @@ bool validAccess(uint32_t address, unsigned size) {
 
 }  // namespace
 
-Soc::Soc(Sh3::Bus external, ClockInput input, Io::Hooks hooks, bool modelCost)
+Soc::Soc(Sh3::Bus external, ClockInput input, Io::Hooks hooks, bool modelCost, const ReadMap* readMap)
     : external(external),
+      readMap(readMap),
       modelCost(modelCost),
       rtcOscillator(input.rtcOscillator),
       processor({
           this,
-          [](void* soc, uint32_t address, unsigned size, uint32_t& value) {
-              return static_cast<Soc*>(soc)->read(address, size, value, false);
+          readMap ? +[](void* context, uint32_t address, unsigned size, uint32_t& value) {
+              auto& soc = *static_cast<Soc*>(context);
+              // Bus accounting can advance DMA and raise a fault before the CPU reads.
+              if (!soc.fault && validAccess(address, size) && !onChip(address) &&
+                  soc.readMap->read(address, size, value))
+                  return true;
+              return soc.read(address, size, value, false);
+          } : +[](void* context, uint32_t address, unsigned size, uint32_t& value) {
+              return static_cast<Soc*>(context)->read(address, size, value, false);
           },
           [](void* soc, uint32_t address, unsigned size, uint32_t value) {
               return static_cast<Soc*>(soc)->write(address, size, value, false);
@@ -39,11 +47,28 @@ Soc::Soc(Sh3::Bus external, ClockInput input, Io::Hooks hooks, bool modelCost)
           modelCost ? +[](void* soc, uint32_t address, unsigned size, bool write) {
               static_cast<Soc*>(soc)->accountTransfer(address, size, write);
           } : nullptr,
+          external.peekCode ? +[](void* context, uint32_t address, unsigned size, uint32_t& value) {
+              const auto& bus = static_cast<Soc*>(context)->external;
+              return bus.peekCode(bus.context, address, size, value);
+          } : nullptr,
+          external.fillWords ? +[](void* context, uint32_t address, unsigned words, uint32_t value) {
+              const auto& bus = static_cast<Soc*>(context)->external;
+              return bus.fillWords(bus.context, address, words, value);
+          } : nullptr,
+          external.peekCodeLine ? +[](void* context, uint32_t address, Sh3::Bus::CodeLine& words) {
+              const auto& bus = static_cast<Soc*>(context)->external;
+              return bus.peekCodeLine(bus.context, address, words);
+          } : nullptr,
+          readMap,
+          &fault,
       }, modelCost),
       cpg(input),
       ports(hooks) {}
 
-void Soc::reset(bool powerOn) { reset(powerOn, false); }
+void Soc::reset(bool powerOn) {
+    flushClocks();
+    reset(powerOn, false);
+}
 
 void Soc::reset(bool powerOn, bool watchdog) {
     processor.reset(0xa0000000, powerOn);
@@ -56,6 +81,9 @@ void Soc::reset(bool powerOn, bool watchdog) {
     dmac = {};
     fault.reset();
     wakeRequest = {};
+    interruptSourcesDirty = true;
+    dmaIoGeneration = UINT64_MAX;
+    ++scheduleGeneration;
     clearBusTiming();
     cpuBusTicksAhead = 0;
     previousBusAccess = previousDmaAccess = false;
@@ -81,13 +109,6 @@ Sh3::Bus Soc::dmaMemory() {
             return static_cast<Soc*>(soc)->write(address, size, value, true);
         },
     };
-}
-
-void Soc::syncDmaRequests() {
-    for (unsigned i = 0; i < sizeof(serialDmaEvents) / sizeof(*serialDmaEvents); ++i) {
-        dmac.setRequest(static_cast<Dmac::Request>(firstDmaSource + i),
-                        ports.dmaRequested(serialDmaEvents[i]));
-    }
 }
 
 void Soc::acknowledgeDma(void* context, Dmac::Request request) {
@@ -147,7 +168,10 @@ void Soc::advanceExactBus(uint64_t ticks, bool quarterBus) {
 void Soc::accountTransfer(uint32_t address, unsigned size, bool write) {
     unsigned cycles = bsc.accessCycles(address, size, write);
     if (!cycles) return;
+    flushClocks();
 
+    // Bus accesses advance the controller before the board clock accounts for them.
+    ++scheduleGeneration;
     // Finish the current owner and any pending refresh before the CPU touches memory.
     const bool quarterBus = cpg.quarterBus();
     uint64_t stalled = 0;
@@ -210,12 +234,22 @@ bool Soc::read(uint32_t address, unsigned size, uint32_t& value, bool dma) {
     const uint32_t physical = dma ? address & 0x1fffffff : address;
     if (!fault && validAccess(physical, size)) {
         if (onChip(physical)) {
-            if (readOnChip(physical, size, value, dma)) return true;
+            if (!dma) {
+                flushClocks();
+                clockBatchBarrier = true;
+            }
+            if (readOnChip(physical, size, value, dma)) {
+                ++scheduleGeneration;
+                return true;
+            }
         } else if (external.read && external.read(external.context, physical, size, value)) {
             return true;
         }
     }
-    if (!fault) fault = BusFault{address, size, false, dma};
+    if (!fault) {
+        if (!dma) flushClocks();
+        fault = BusFault{address, size, false, dma};
+    }
     return false;
 }
 
@@ -223,45 +257,63 @@ bool Soc::write(uint32_t address, unsigned size, uint32_t value, bool dma) {
     const uint32_t physical = dma ? address & 0x1fffffff : address;
     if (!fault && validAccess(physical, size)) {
         if (onChip(physical)) {
-            if (dma ? ports.write(physical, size, value) : writeOnChip(physical, size, value)) return true;
+            if (!dma) {
+                flushClocks();
+                clockBatchBarrier = true;
+            }
+            if (dma ? ports.write(physical, size, value) : writeOnChip(physical, size, value)) {
+                ++scheduleGeneration;
+                interruptSourcesDirty = true;
+                return true;
+            }
         } else if (external.write && external.write(external.context, physical, size, value)) {
             return true;
         }
     }
-    if (!fault) fault = BusFault{address, size, true, dma};
+    if (!fault) {
+        if (!dma) flushClocks();
+        fault = BusFault{address, size, true, dma};
+    }
     return false;
 }
 
 void Soc::setNmi(bool high) {
+    flushClocks();
+    ++scheduleGeneration;
     if (intc.setNmi(high)) dmac.nmi();
 }
 
 void Soc::setTimerClockPin(bool high) {
+    flushClocks();
+    ++scheduleGeneration;
     const bool running = cpg.power() == Cpg::Power::running || cpg.power() == Cpg::Power::sleep;
     timers.setTimerClockPin(high, running && !(cpg.standbyControl() & tmuStop));
 }
 
 void Soc::updateInterrupts() {
-    const bool deepSleep = cpg.power() == Cpg::Power::standby || cpg.power() == Cpg::Power::waking;
-    for (unsigned channel = 0; channel < 3; ++channel) {
-        const bool clocked = timers.tmuUsesRtc(channel) || (!deepSleep && !(cpg.standbyControl() & tmuStop));
-        intc.setSource(0x400 + channel * 0x20, clocked && timers.tmuInterrupt(channel));
+    const bool watchdog = cpg.watchdogInterrupt();
+    const auto ioGeneration = ports.interruptGeneration();
+    if (interruptSourcesDirty || watchdog != watchdogPending || ioGeneration != irqIoGeneration ||
+        timers.interruptsChanged() || bsc.interruptsChanged() || dmac.interruptsChanged()) {
+        const bool deepSleep = cpg.power() == Cpg::Power::standby || cpg.power() == Cpg::Power::waking;
+        const bool tmuClock = !deepSleep && !(cpg.standbyControl() & tmuStop);
+        uint32_t sources = ports.moduleInterrupts() | timers.moduleInterrupts(tmuClock);
+        if (watchdog) sources |= Intc::sourceBit(0x560);
+        if (bsc.compareInterrupt()) sources |= Intc::sourceBit(0x580);
+        if (bsc.overflowInterrupt()) sources |= Intc::sourceBit(0x5a0);
+        if (!(cpg.moduleControl() & dmaStop)) sources |= dmac.moduleInterrupts();
+        intc.setModuleSources(sources, ports.pccInterruptFlags());
+        interruptSourcesDirty = false;
+        watchdogPending = watchdog;
+        irqIoGeneration = ioGeneration;
+        timers.clearInterruptChange();
+        bsc.clearInterruptChange();
+        dmac.clearInterruptChange();
     }
-    intc.setSource(0x460, !deepSleep && !(cpg.standbyControl() & tmuStop) && timers.tmuCaptureInterrupt());
-    intc.setSource(0x480, timers.rtcAlarmInterrupt());
-    intc.setSource(0x4a0, timers.rtcPeriodicInterrupt());
-    intc.setSource(0x4c0, timers.rtcCarryInterrupt());
-    for (uint16_t event = 0x4e0; event <= 0x540; event += 0x20)
-        intc.setSource(event, ports.interruptPending(event));
-    intc.setSource(0x560, cpg.watchdogInterrupt());
-    intc.setSource(0x580, bsc.compareInterrupt());
-    intc.setSource(0x5a0, bsc.overflowInterrupt());
-    for (unsigned channel = 0; channel < 4; ++channel)
-        intc.setSource(0x800 + channel * 0x20, !(cpg.moduleControl() & dmaStop) && dmac.interrupt(channel));
-    for (uint16_t event = 0x880; event <= 0x9a0; event += 0x20)
-        intc.setSource(event, ports.interruptPending(event));
-    for (unsigned slot = 0; slot < 2; ++slot) intc.setPccInterrupts(slot, ports.pccInterrupts(slot));
-    intc.setPintPins(ports.gpioPintLevels(), ports.gpioPintInputMask());
+    if (intc.pintEnabled()) {
+        const auto pins = ports.gpioPintPins();
+        intc.setPintPins(pins.levels, pins.inputs);
+    }
 }
 
 void Soc::armWake() {
@@ -276,43 +328,54 @@ void Soc::armWake() {
 }
 
 void Soc::enterSleep() {
+    ++scheduleGeneration;
     cpg.enterSleep();
     if (cpg.power() == Cpg::Power::standby) {
         wakeRequest = {};
+        interruptSourcesDirty = true;
         timers.enterStandby();
         ports.enterStandby();
     }
 }
 
-Soc::Step Soc::step() {
+Soc::Step Soc::step(Sh3::FastCode* fast, Sh3::RunBudget budget) {
+    clockBatchBarrier = false;
     if (!stepBusCycles) previousBusAccess = false;
     stepBusCycles = 0;
     if (fault) return Step::busFault;
-    updateInterrupts();
-    armWake();
-    if (cpg.settling() || cpg.power() == Cpg::Power::standby || cpg.power() == Cpg::Power::waking)
-        return Step::halted;
+    // No device source changes before the end of a deferred clock window.
+    // Cpu::step still checks masks and delay slots at every boundary.
+    if (!flushDeferredClocks) {
+        updateInterrupts();
+        armWake();
+        if (cpg.settling() || cpg.power() == Cpg::Power::standby || cpg.power() == Cpg::Power::waking)
+            return Step::halted;
 
-    // Let timers and input advance between units of a long DMA burst.
-    if (modelCost && !(cpg.moduleControl() & dmaStop) && dmac.longBurstPending())
-        return Step::halted;
+        // Let timers and input advance between units of a long DMA burst.
+        if (modelCost && !(cpg.moduleControl() & dmaStop) && dmac.longBurstPending())
+            return Step::halted;
 
-    const auto pending = intc.pending();
-    const auto request = wakeRequest.event ? wakeRequest : pending;
-    processor.setInterrupt(request.event, request.event2, request.priority, request.ignoreBlock);
+        stepRequest = wakeRequest.event ? wakeRequest : intc.pending();
+        processor.setInterrupt(stepRequest.event, stepRequest.event2,
+                               stepRequest.priority, stepRequest.ignoreBlock);
+    }
 
     const bool wasAsleep = processor.sleeping();
-    const auto result = processor.step();
+    const auto result = processor.step(fast, budget);
     if (fault) return Step::busFault;
     if (result == Sh3::StepResult::exception) {
-        if (request.event && processor.lastEvent() == request.event) {
-            intc.acknowledge(request.event2);
+        flushClocks();
+        if (stepRequest.event && processor.lastEvent() == stepRequest.event) {
+            intc.acknowledge(stepRequest.event2);
             wakeRequest = {};
         }
         if (wasAsleep && !processor.sleeping()) cpg.finishSleep();
         return Step::exception;
     }
-    if (!wasAsleep && processor.sleeping()) enterSleep();
+    if (!wasAsleep && processor.sleeping()) {
+        flushClocks();
+        enterSleep();
+    }
     return result == Sh3::StepResult::retired ? Step::retired : Step::halted;
 }
 
@@ -327,16 +390,32 @@ std::optional<Soc::IdleLimits> Soc::idleLimits() {
     if (request.event && (request.event == nmiEvent || request.priority > mask))
         return std::nullopt;
 
-    const bool busRuns = modelCost || !cpg.sleepStopsBusController();
-    if (busRuns && !(cpg.moduleControl() & dmaStop) && !dmac.idle())
+    return clockLimits(modelCost || !cpg.sleepStopsBusController());
+}
+
+std::optional<Soc::IdleLimits> Soc::runningLimits() const {
+    if (cpg.power() != Cpg::Power::running || cpg.settling()) return std::nullopt;
+    // The peripheral limit ends the window before another CMT request.
+    return clockLimits(true, modelCost);
+}
+
+std::optional<Soc::IdleLimits> Soc::settlingLimits() const {
+    if (fault || cpg.power() != Cpg::Power::running || !cpg.settling()) return std::nullopt;
+    return clockLimits(true);
+}
+
+std::optional<Soc::IdleLimits> Soc::clockLimits(bool busRuns, bool allowWaitingCmt) const {
+    if (busRuns && !(cpg.moduleControl() & dmaStop) && !dmac.idle(allowWaitingCmt))
         return std::nullopt;
 
     const auto watchdogLimit = cpg.idlePeripheralLimit();
-    if (!watchdogLimit) return std::nullopt;
+    const auto ioLimit = ports.idlePeripheralLimit();
+    // Stopped serial can reset on a bus or RTC advance with no peripheral ticks.
+    if (!watchdogLimit || !ioLimit) return std::nullopt;
     return IdleLimits{
         std::min({watchdogLimit, intc.idlePeripheralLimit(),
                   timers.idlePeripheralLimit(!(cpg.standbyControl() & tmuStop)),
-                  ports.idlePeripheralLimit()}),
+                  ioLimit}),
         busRuns ? std::min(bsc.idleBusLimit(cpg.quarterBus()), ports.idleBusLimit()) : UINT64_MAX,
         timers.idleRtcLimit(),
     };
@@ -345,7 +424,6 @@ std::optional<Soc::IdleLimits> Soc::idleLimits() {
 void Soc::advance(uint64_t peripheralCycles, uint64_t busCycles, uint64_t rtcCycles, bool quarterBus) {
     if (fault) return;
     if (!rtcOscillator) rtcCycles = 0;
-    updateInterrupts();
     const auto before = cpg.power();
     const bool deepSleep = before == Cpg::Power::standby || before == Cpg::Power::waking;
     const bool peripheralsRun = !deepSleep && !cpg.stopsPeripheralsWhileSettling();
@@ -357,32 +435,45 @@ void Soc::advance(uint64_t peripheralCycles, uint64_t busCycles, uint64_t rtcCyc
         reset(watchdog == Cpg::WatchdogReset::powerOn, true);
         return;
     }
-    if (before == Cpg::Power::waking && cpg.power() == Cpg::Power::running) ports.leaveStandby();
+    if (before == Cpg::Power::waking && cpg.power() == Cpg::Power::running) {
+        ports.leaveStandby();
+        interruptSourcesDirty = true;
+    }
     const auto accountedBusTicks = std::min<uint64_t>(busCycles, cpuBusTicksAhead);
     cpuBusTicksAhead -= accountedBusTicks;
-    if (busRuns && modelCost) advanceExactBus(busCycles - accountedBusTicks, quarterBus);
+    if (busRuns && modelCost && busCycles != accountedBusTicks)
+        advanceExactBus(busCycles - accountedBusTicks, quarterBus);
 
-    const auto pulses = timers.advance(peripheralsRun ? peripheralCycles : 0, rtcCycles,
-                                       peripheralsRun && !(cpg.standbyControl() & tmuStop), peripheralsRun);
+    const auto timerPeripheral = peripheralsRun ? peripheralCycles : 0;
+    const auto pulses = timerPeripheral || rtcCycles ?
+                            timers.advance(timerPeripheral, rtcCycles,
+                                           peripheralsRun && !(cpg.standbyControl() & tmuStop), peripheralsRun) :
+                            0;
     if (peripheralsRun) ports.advance(peripheralCycles, cpg.standbyControl(), cpg.moduleControl());
     if (busRuns) {
         const bool dmaRuns = !(cpg.moduleControl() & dmaStop);
         if (dmaRuns) {
-            syncDmaRequests();
-            dmac.requestCmt(pulses);
+            const auto ioGeneration = ports.interruptGeneration();
+            if (ioGeneration != dmaIoGeneration) {
+                dmac.setPeripheralRequests(ports.dmaRequests());
+                dmaIoGeneration = ioGeneration;
+            }
+            if (pulses && dmac.requestCmt(pulses)) ++scheduleGeneration;
         }
         if (!modelCost) {
             bsc.advance(busCycles, quarterBus);
             if (dmaRuns) dmac.advance(busCycles, dmaMemory(), &Soc::acknowledgeDma, this);
         }
-        ports.advanceLcd(busCycles);
+        if (busCycles) ports.advanceLcd(busCycles);
     }
     if (before != Cpg::Power::standby && cpg.power() == Cpg::Power::standby) {
         processor.enterSleep();
         enterSleep();
     }
-    updateInterrupts();
-    armWake();
+    if (cpg.power() == Cpg::Power::standby || cpg.power() == Cpg::Power::waking) {
+        updateInterrupts();
+        armWake();
+    }
 }
 
 }  // namespace Sh7707

@@ -19,8 +19,18 @@ class Machine {
     static constexpr unsigned screenHeight = 240;
     static constexpr uint32_t ramBytes = 8u << 20;
 
-    Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming = false, bool modelCost = true);
-    Sh7707::Soc::Step step(uint64_t budgetTicks = 1);
+    Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming = false, bool modelCost = true,
+            bool fastEngine = false);
+    // A run loop can defer device clocks between steps. Flush before handing
+    // control back to the host or using a borrowed device reference.
+    Sh7707::Soc::Step step(uint64_t budgetTicks = 1, bool batchClocks = false);
+    void flushClocks() { chip.flushClocks(); }
+    uint64_t batchedClockSteps() const { return deferredSteps; }
+    uint64_t clockBatches() const { return deferredBatches; }
+    bool fastEngine() const { return bool(fastCode); }
+    uint64_t compiledInstructions() const { return jitInstructions; }
+    uint64_t shortPlanInstructions() const { return shortInstructions; }
+    uint64_t skippedLoopInstructions() const { return loopInstructions; }
     uint64_t skippedIdleSteps() const { return idleSteps; }
     void softReset();
     void hardReset();
@@ -49,7 +59,10 @@ class Machine {
     const bool idleSkip;
     const std::vector<uint8_t> flash;
     const std::string romHash;
+    const bool delayLoop;
+    const bool fillLoop;
     std::vector<uint8_t> ram;
+    const Sh7707::ReadMap readMap;
     std::array<uint8_t, 0x101> asic{};
     std::string debug;
     uint64_t elapsedHalfTicks{};
@@ -58,13 +71,25 @@ class Machine {
     uint64_t peripheralPhase{};
     uint64_t busPhase{};
     uint64_t rtcPhase{};
+    uint64_t executionDeadline{};
+    uint64_t deadlineGeneration{};
+    uint64_t deferredHalfTicks{};
+    uint64_t deferredSteps{};
+    uint64_t deferredBatches{};
+    Sh7707::ClockRates deferredRates{};
+    bool mayDeferUntilDeadline{};
+    bool previousQuietStep{};
     bool enterDown{};
     bool penDown{};
     uint16_t penX{};
     uint16_t penY{};
     Sh7707::Soc chip;
+    std::unique_ptr<Sh3::FastCode> fastCode;
+    uint64_t jitInstructions{};
+    uint64_t shortInstructions{};
+    uint64_t loopInstructions{};
 
-    bool read(uint32_t address, unsigned size, uint32_t& value) const;
+    bool read(uint32_t address, unsigned size, uint32_t& value);
     bool write(uint32_t address, unsigned size, uint32_t value);
     void initialiseInputs();
     void reset(bool cold);
@@ -73,7 +98,11 @@ class Machine {
     uint16_t adcSample(unsigned channel) const;
     uint64_t clockTicks(uint64_t& phase, uint32_t rate, uint64_t halfTicks) const;
     uint64_t idleDuration(uint64_t budgetTicks, Sh7707::ClockRates rates);
-    void advance(Sh7707::ClockRates rates, uint64_t halfTicks);
+    uint64_t timeBeforeEvent(const Sh7707::Soc::IdleLimits& limits, Sh7707::ClockRates rates,
+                             uint64_t halfTicks) const;
+    void advanceClocks(Sh7707::ClockRates rates, uint64_t halfTicks);
+    bool updateDeadline(Sh7707::ClockRates rates);
+    bool deferClocks(Sh7707::ClockRates rates, uint64_t halfTicks);
 };
 
 }  // namespace HpLx

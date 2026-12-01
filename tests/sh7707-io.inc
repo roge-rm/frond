@@ -71,6 +71,24 @@ void testIo() {
     assert(!io.write(gpio + 24, 2, 0));
     assert(!io.dmaRead(adc + 2, 4, value));
 
+    io.advance(0, 1);
+    write(uart0, 1, 0x10);
+    io.advance(1, 1);
+    assert(read(uart0, 1) == 0);
+    assert(read(uart0 + 8, 1) == 0x84);
+    io.advance(1, 1);
+    io.advance(0);
+    write(uart0 + 8, 1, 0);
+    assert(read(uart0 + 8, 1) == 0x84);
+
+    io.advance(0, 0, 2);  // Stop SCIF2.
+    assert(io.idlePeripheralLimit() == UINT64_MAX);
+    write(uart2 + 4, 1, 0x80);
+    assert(io.interruptPending(0x960) && io.idlePeripheralLimit() == 0);
+    io.advance(0, 0, 2);
+    assert(!io.interruptPending(0x960) && io.idlePeripheralLimit() == UINT64_MAX);
+    io.advance(0);
+
     assert(read(adc + 0x12, 1) == 0x3f);
     write(adc + 0x10, 1, 0x6a);
     io.advance(40);
@@ -118,9 +136,13 @@ void testIo() {
     write(pfc, 2, 0x0009);
     write(gpio, 1, 3);
     assert(io.gpioOutputMask(Port::a) == 1 && io.gpioOutput(Port::a) == 1);
-    assert(io.gpioPintInputMask() == 2 && io.gpioPintLevels() == 3);
+    const auto pins = io.gpioPintPins();
+    assert(pins.inputs == 2 && pins.levels == 3);
     io.setGpioInput(Port::a, 2, 0);
     assert(read(gpio, 1) == 1);
+    write(pfc + 2, 2, 0x8000);
+    const auto upperPins = io.gpioPintPins();
+    assert(upperPins.inputs == 0x8002 && upperPins.levels == 0x8001);
     io.setGpioInput(Port::l, 0xff, 0x32);
     assert(read(gpio + 0x14, 1) == 0);
     write(pfc + 0x14, 2, 0x0f00);

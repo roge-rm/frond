@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 
 #include "sh3_cpu.h"
@@ -12,22 +13,20 @@
 
 namespace Sh7707 {
 
+using ReadMap = Sh3::ReadMap;
+
 class Soc {
    public:
     enum class Step { retired, exception, halted, busFault };
-    struct BusFault {
-        uint32_t address;
-        unsigned size;
-        bool write;
-        bool dma;
-    };
+    using BusFault = Sh3::BusFault;
 
-    explicit Soc(Sh3::Bus external, ClockInput input = {}, Io::Hooks hooks = {}, bool modelCost = false);
+    explicit Soc(Sh3::Bus external, ClockInput input = {}, Io::Hooks hooks = {}, bool modelCost = false,
+                 const ReadMap* readMap = nullptr);
     Soc(const Soc&) = delete;
     Soc& operator=(const Soc&) = delete;
 
     void reset(bool powerOn = true);
-    Step step();
+    Step step(Sh3::FastCode* fast = nullptr, Sh3::RunBudget budget = {});
     unsigned cpuCycles() const { return processor.pipelineCycles(); }
     uint64_t busCycles() const { return stepBusCycles; }
     void clearBusTiming() { stepBusCycles = 0; }
@@ -39,6 +38,20 @@ class Soc {
         uint64_t rtc;
     };
     std::optional<IdleLimits> idleLimits();
+    std::optional<IdleLimits> runningLimits() const;
+    uint64_t deadlineGeneration() const { return scheduleGeneration + ports.deadlineGeneration(); }
+    std::optional<IdleLimits> settlingLimits() const;
+    bool runningClocksCanWait() const {
+        return !clockBatchBarrier && !stepBusCycles && !cpuBusTicksAhead && cpg.power() == Cpg::Power::running &&
+               !cpg.settling();
+    }
+    void deferClocks(void (*flush)(void*)) { flushDeferredClocks = flush; }
+    void flushClocks() const {
+        if (auto flush = flushDeferredClocks) {
+            flushDeferredClocks = nullptr;
+            flush(external.context);
+        }
+    }
     ClockRates clocks() const { return cpg.clocks(); }
     Cpg::Power power() const { return cpg.power(); }
 
@@ -51,17 +64,43 @@ class Soc {
     const std::optional<BusFault>& busFault() const { return fault; }
 
     Sh3::Cpu& cpu() { return processor; }
-    Io& io() { return ports; }
-    const Io& io() const { return ports; }
-    const Bsc& busController() const { return bsc; }
+    Io& io() {
+        flushClocks();
+        return ports;
+    }
+    const Io& io() const {
+        flushClocks();
+        return ports;
+    }
+    // Panel configuration does not depend on elapsed scan clocks.
+    uint8_t gpioOutput(Io::Port port) const { return ports.gpioOutput(port); }
+    Io::LcdFrame lcdFrame() const { return ports.lcdFrame(); }
+    const auto& lcdPalette() const { return ports.lcdPalette(); }
+    const Bsc& busController() const {
+        flushClocks();
+        return bsc;
+    }
     void setNmi(bool high);
-    void setIrq(unsigned pin, bool high) { intc.setIrq(pin, high); }
-    void setIrl(unsigned pins) { intc.setIrl(pins); }
-    void setDreq(unsigned channel, bool high) { dmac.setExternalRequest(channel, high); }
+    void setIrq(unsigned pin, bool high) {
+        flushClocks();
+        ++scheduleGeneration;
+        intc.setIrq(pin, high);
+    }
+    void setIrl(unsigned pins) {
+        flushClocks();
+        ++scheduleGeneration;
+        intc.setIrl(pins);
+    }
+    void setDreq(unsigned channel, bool high) {
+        flushClocks();
+        ++scheduleGeneration;
+        dmac.setExternalRequest(channel, high);
+    }
     void setTimerClockPin(bool high);
 
    private:
     Sh3::Bus external;
+    const ReadMap* const readMap;
     const bool modelCost;
     bool rtcOscillator;
     Sh3::Cpu processor;
@@ -73,6 +112,16 @@ class Soc {
     Dmac dmac;
     std::optional<BusFault> fault;
     Intc::Request wakeRequest{};
+    Intc::Request stepRequest{};
+    bool interruptSourcesDirty{true};
+    bool watchdogPending{};
+    // IRQ arbitration and DMA sample I/O on separate boundaries.
+    uint64_t irqIoGeneration{};
+    uint64_t dmaIoGeneration{UINT64_MAX};
+    // Clock advance alone respects the current limits. An access or input can move them.
+    uint64_t scheduleGeneration{};
+    mutable void (*flushDeferredClocks)(void*){};
+    bool clockBatchBarrier{};
     uint64_t stepBusCycles{};
     uint32_t previousBusAddress{};
     bool previousBusWrite{};
@@ -91,7 +140,6 @@ class Soc {
     void advanceExactBus(uint64_t ticks, bool quarterBus);
     void advanceDmaCycle(bool quarterBus);
     Sh3::Bus dmaMemory();
-    void syncDmaRequests();
     static void acknowledgeDma(void* context, Dmac::Request request);
     bool readOnChip(uint32_t address, unsigned size, uint32_t& value, bool dma);
     bool writeOnChip(uint32_t address, unsigned size, uint32_t value);
@@ -99,6 +147,7 @@ class Soc {
     bool rtcRunning() const { return rtcOscillator && timers.rtcOscillatorEnabled(); }
     void updateInterrupts();
     void armWake();
+    std::optional<IdleLimits> clockLimits(bool busRuns, bool allowWaitingCmt = false) const;
     void enterSleep();
 };
 

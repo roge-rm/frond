@@ -103,6 +103,71 @@ struct Sh7707Machine {
     }
 };
 
+void testSocPintEnable() {
+    Sh7707Machine machine;
+    auto& soc = machine.soc;
+    machine.store(0x04000100, 1, 0x0002);  // PA0 input with pull-up.
+    machine.store(0x04000018, 1, 0x5000);  // PINT0-7 priority.
+    soc.io().setGpioInput(Sh7707::Io::Port::a, 1, 0);
+    assert(!(machine.load(0x04000004, 0) & 0x80));
+    machine.store(0x04000014, 1, 1);       // Enable active-low PINT0.
+    assert(machine.load(0x04000004, 0, 0x400000f0) & 0x80);
+    machine.prepare(0x0009);
+    assert(soc.step() == Soc::Step::exception);
+    assert(soc.cpu().lastEvent() == 0x340);
+    soc.io().setGpioInput(Sh7707::Io::Port::a, 1, 1);
+    assert(!(machine.load(0x04000004, 0) & 0x80));
+}
+
+void testSocInterruptSources() {
+    Sh7707Machine machine;
+    auto& soc = machine.soc;
+    auto& io = soc.io();
+    machine.store(0x0400001a, 1, 0x0087);  // SCIF2 priority 8, ADC priority 7.
+    machine.store(0x0400001c, 1, 0x0060);  // PCC0 priority 6.
+    assert(io.write(0x040000e6, 1, 0x08));
+    assert(io.write(0x04000154, 1, 0x50));  // Enable SCIF2 receive and its interrupt.
+    assert(io.write(0x0400015c, 1, 0));
+    assert(io.write(0x04000090, 1, 0x68));  // Start fast ADC conversion with interrupts enabled.
+
+    const auto expect = [&](uint16_t source = 0) {
+        machine.prepare(0x0009);
+        assert(soc.step() == (source ? Soc::Step::exception : Soc::Step::retired));
+        if (source) assert(machine.load(0xa4000000, 1, 0x50000000) == source);
+    };
+    expect();
+    soc.advance(133, 0, 0);
+    expect();
+    soc.advance(1, 0, 0);
+    expect(0x980);
+    expect(0x980);  // The level remains active after CPU acknowledgement.
+
+    io.setCardPins(0, 0xf3);
+    io.receiveSerial(2, 0x41);
+    expect(0x920);
+    assert(io.dmaRequested(0x920));
+    io.dmaAcknowledged(0x920);
+    expect(0x980);
+    uint32_t value;
+    assert(io.read(0x04000090, 1, value) && (value & 0x80));
+    assert(io.write(0x04000090, 1, 0x40));
+    expect(0x9c0);
+    assert(io.write(0x040000e4, 1, 0));
+    expect();
+}
+
+void testSocBusCompareInterrupt() {
+    Sh7707Machine machine(true);
+    auto& soc = machine.soc;
+    machine.store(0xfffffee4, 1, 0x0700);
+    machine.store(0xffffff72, 1, 0xa501);
+    machine.store(0xffffff6e, 1, 0xa548);
+    machine.prepare(0x0009);
+    assert(soc.step() == Soc::Step::retired);
+    assert(soc.busCycles() >= 4);
+    assert(soc.step() == Soc::Step::exception && soc.cpu().lastEvent() == 0x580);
+}
+
 void testSocInterrupts() {
     Sh7707Machine machine;
     auto& soc = machine.soc;
@@ -420,6 +485,9 @@ int main() {
     testIo();
     testTimers();
     testSocInterrupts();
+    testSocPintEnable();
+    testSocInterruptSources();
+    testSocBusCompareInterrupt();
     testSocSleepDeadlines();
     testSocStandby();
     testSocDmaNmi();

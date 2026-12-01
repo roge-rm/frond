@@ -1,5 +1,7 @@
 #include "sh7707_timers.h"
 
+#include "sh7707_intc.h"
+
 #include <algorithm>
 
 namespace Sh7707 {
@@ -9,9 +11,9 @@ namespace {
 constexpr uint32_t tmuBase = 0xfffffe90;
 constexpr uint32_t rtcBase = 0xfffffec0;
 constexpr uint32_t cmtBase = 0x04000070;
-constexpr std::array<unsigned, 4> tmuDivisors{4, 16, 64, 256};
-constexpr std::array<unsigned, 4> cmtDivisors{4, 8, 16, 64};
-constexpr std::array<unsigned, 8> rtcPeriods{0, 128, 512, 2048, 8192, 16384, 32768, 65536};
+constexpr std::array<unsigned, 4> tmuDivisorShifts{2, 4, 6, 8};
+constexpr std::array<unsigned, 4> cmtDivisorShifts{2, 3, 4, 6};
+constexpr std::array<unsigned, 8> rtcPeriodShifts{0, 7, 9, 11, 13, 14, 15, 16};
 constexpr std::array<uint8_t, 7> calendarMasks{0x7f, 0x7f, 0x3f, 0x07, 0x3f, 0x1f, 0xff};
 constexpr std::array<unsigned, 12> monthLengths{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
@@ -22,16 +24,19 @@ constexpr uint8_t rtcAlarmFlag = 0x01;
 constexpr uint8_t rtcCarryFlag = 0x80;
 constexpr uint8_t rtcCarryEnable = 0x10;
 constexpr uint8_t rtcPeriodicFlag = 0x80;
-constexpr unsigned rtcClock = 32768;
+constexpr unsigned rtcClockShift = 15;
+constexpr unsigned rtcClock = 1u << rtcClockShift;
 
 enum CalendarField : unsigned { second, minute, hour, weekday, day, month, year };
 
-uint64_t dividerEdges(unsigned phase, uint64_t cycles, unsigned divisor) {
-    return cycles / divisor + (phase % divisor + cycles % divisor) / divisor;
+uint64_t dividerEdges(unsigned phase, uint64_t cycles, unsigned shift) {
+    const unsigned mask = (1u << shift) - 1;
+    return (cycles >> shift) + (((phase & mask) + (cycles & mask)) >> shift);
 }
 
-uint64_t cyclesBeforeEdge(unsigned phase, unsigned divisor, uint64_t ticks = 1) {
-    return ticks * divisor - phase % divisor - 1;
+uint64_t cyclesBeforeEdge(unsigned phase, unsigned shift, uint64_t ticks = 1) {
+    const unsigned mask = (1u << shift) - 1;
+    return (ticks << shift) - (phase & mask) - 1;
 }
 
 bool edgeSelected(uint16_t control, bool high) {
@@ -134,14 +139,17 @@ bool Timers::writeTmu(uint32_t address, unsigned size, uint32_t value) {
     return true;
 }
 
-void Timers::TmuChannel::count(uint64_t ticks) {
+bool Timers::TmuChannel::count(uint64_t ticks) {
     if (ticks <= counter) {
         counter -= uint32_t(ticks);
     } else {
         uint64_t afterUnderflow = ticks - counter - 1;
         counter = reload - uint32_t(afterUnderflow % (uint64_t(reload) + 1));
+        const bool newInterrupt = (control & (underflowFlag | 0x20)) == 0x20;
         control |= underflowFlag;
+        return newInterrupt;
     }
+    return false;
 }
 
 void Timers::stopTmuPeripheralInputs() {
@@ -167,13 +175,14 @@ void Timers::setTimerClockPin(bool high, bool tmuEnabled) {
         (captureChannel.control & 7) <= 4 && edgeSelected(captureChannel.control, high)) {
         timerCapture = captureChannel.counter;
         captureChannel.control |= captureFlag;
+        irqChanged = true;
     }
 
     for (unsigned i = 0; i < tmu.size(); ++i) {
         auto& channel = tmu[i];
         if ((timerStart & (1u << i)) && (channel.control & 7) == 5 &&
             edgeSelected(channel.control, high))
-            channel.count(1);
+            irqChanged |= channel.count(1);
     }
 }
 
@@ -189,6 +198,19 @@ bool Timers::tmuInterrupt(unsigned channel) const {
 bool Timers::tmuCaptureInterrupt() const {
     constexpr uint16_t mask = captureFlag | 0xc0;
     return (tmu[2].control & mask) == mask;
+}
+
+uint32_t Timers::moduleInterrupts(bool tmuClock) const {
+    uint32_t sources = 0;
+    for (unsigned channel = 0; channel < tmu.size(); ++channel) {
+        if (tmuInterrupt(channel) && (tmuClock || tmuUsesRtc(channel)))
+            sources |= Intc::sourceBit(0x400 + channel * 0x20);
+    }
+    if (tmuClock && tmuCaptureInterrupt()) sources |= Intc::sourceBit(0x460);
+    if (rtcAlarmInterrupt()) sources |= Intc::sourceBit(0x480);
+    if (rtcPeriodicInterrupt()) sources |= Intc::sourceBit(0x4a0);
+    if (rtcCarryInterrupt()) sources |= Intc::sourceBit(0x4c0);
+    return sources;
 }
 
 bool Timers::readRtc(uint32_t address, unsigned size, uint32_t& value) const {
@@ -277,19 +299,28 @@ void Timers::checkAlarm() {
         if ((alarm[i] & 0x7f) != calendar[i]) return;
         anyEnabled = true;
     }
-    if (anyEnabled) rtcControl1 |= rtcAlarmFlag;
+    if (anyEnabled) {
+        if ((rtcControl1 & 0x09) == 0x08) irqChanged = true;
+        rtcControl1 |= rtcAlarmFlag;
+    }
 }
 
 uint64_t Timers::advanceRtc(uint64_t cycles) {
     if (!rtcOscillatorEnabled() || !cycles) return 0;
 
-    uint64_t timerTicks = dividerEdges(rtcPhase, cycles, 2);
-    if (dividerEdges(rtcPhase, cycles, 256)) rtcControl1 |= rtcCarryFlag;
+    uint64_t timerTicks = dividerEdges(rtcPhase, cycles, 1);
+    if (dividerEdges(rtcPhase, cycles, 8)) {
+        if ((rtcControl1 & (rtcCarryFlag | rtcCarryEnable)) == rtcCarryEnable) irqChanged = true;
+        rtcControl1 |= rtcCarryFlag;
+    }
 
-    unsigned period = rtcPeriods[(rtcControl2 >> 4) & 7];
-    if (period && dividerEdges(rtcPhase, cycles, period)) rtcControl2 |= rtcPeriodicFlag;
+    unsigned periodShift = rtcPeriodShifts[(rtcControl2 >> 4) & 7];
+    if (periodShift && !(rtcControl2 & rtcPeriodicFlag) && dividerEdges(rtcPhase, cycles, periodShift)) {
+        rtcControl2 |= rtcPeriodicFlag;
+        irqChanged = true;
+    }
 
-    uint64_t seconds = dividerEdges(rtcPhase, cycles, rtcClock);
+    uint64_t seconds = dividerEdges(rtcPhase, cycles, rtcClockShift);
     rtcPhase = uint16_t(rtcPhase + (cycles % (2 * rtcClock)));
     if (rtcControl2 & 1) {
         for (uint64_t i = 0; i < seconds; ++i) {
@@ -357,14 +388,14 @@ unsigned Timers::cmtTicksUntilCompare() const {
 uint64_t Timers::idlePeripheralLimit(bool tmuEnabled) const {
     uint64_t limit = UINT64_MAX;
     if (cmtStart)
-        limit = cyclesBeforeEdge(cmtPhase, cmtDivisors[cmtControl & 3], cmtTicksUntilCompare());
+        limit = cyclesBeforeEdge(cmtPhase, cmtDivisorShifts[cmtControl & 3], cmtTicksUntilCompare());
 
     if (!tmuEnabled) return limit;
     for (unsigned i = 0; i < tmu.size(); ++i) {
         const auto& channel = tmu[i];
         const unsigned select = channel.control & 7;
-        if ((timerStart & (1u << i)) && select < tmuDivisors.size() && !tmuInterrupt(i)) {
-            limit = std::min(limit, cyclesBeforeEdge(tmuPhase, tmuDivisors[select],
+        if ((timerStart & (1u << i)) && select < tmuDivisorShifts.size() && !tmuInterrupt(i)) {
+            limit = std::min(limit, cyclesBeforeEdge(tmuPhase, tmuDivisorShifts[select],
                                                     uint64_t(channel.counter) + 1));
         }
     }
@@ -373,25 +404,26 @@ uint64_t Timers::idlePeripheralLimit(bool tmuEnabled) const {
 
 uint64_t Timers::idleRtcLimit() const {
     if (!rtcOscillatorEnabled()) return UINT64_MAX;
-    uint64_t limit = rtcControl2 & 1 ? cyclesBeforeEdge(rtcPhase, rtcClock) : UINT64_MAX;
+    uint64_t limit = rtcControl2 & 1 ? cyclesBeforeEdge(rtcPhase, rtcClockShift) : UINT64_MAX;
     if ((rtcControl1 & rtcCarryEnable) && !rtcCarryInterrupt())
-        limit = std::min(limit, cyclesBeforeEdge(rtcPhase, 256));
-    const unsigned period = rtcPeriods[(rtcControl2 >> 4) & 7];
-    if (period && !rtcPeriodicInterrupt())
-        limit = std::min(limit, cyclesBeforeEdge(rtcPhase, period));
+        limit = std::min(limit, cyclesBeforeEdge(rtcPhase, 8));
+    const unsigned periodShift = rtcPeriodShifts[(rtcControl2 >> 4) & 7];
+    if (periodShift && !rtcPeriodicInterrupt())
+        limit = std::min(limit, cyclesBeforeEdge(rtcPhase, periodShift));
 
     for (unsigned i = 0; i < tmu.size(); ++i) {
         if ((timerStart & (1u << i)) && tmuUsesRtc(i) && !tmuInterrupt(i))
-            limit = std::min(limit, cyclesBeforeEdge(rtcPhase, 2, uint64_t(tmu[i].counter) + 1));
+            limit = std::min(limit, cyclesBeforeEdge(rtcPhase, 1, uint64_t(tmu[i].counter) + 1));
     }
     return limit;
 }
 
 uint64_t Timers::advanceCmt(uint64_t cycles) {
-    unsigned divisor = cmtDivisors[cmtControl & 3];
-    uint64_t ticks = dividerEdges(cmtPhase, cycles, divisor);
+    const unsigned phase = cmtPhase;
     cmtPhase = (cmtPhase + (cycles % 64)) % 64;
-    if (!cmtStart || !ticks) return 0;
+    if (!cmtStart) return 0;
+    uint64_t ticks = dividerEdges(phase, cycles, cmtDivisorShifts[cmtControl & 3]);
+    if (!ticks) return 0;
 
     const unsigned firstMatch = cmtTicksUntilCompare();
     if (ticks < firstMatch) {
@@ -414,9 +446,9 @@ uint64_t Timers::advance(uint64_t peripheralCycles, uint64_t rtcCycles, bool tmu
         auto& channel = tmu[i];
         unsigned select = channel.control & 7;
         if (select == 4) {
-            channel.count(rtcTicks);
-        } else if (tmuEnabled && select < tmuDivisors.size()) {
-            channel.count(dividerEdges(tmuPhase, peripheralCycles, tmuDivisors[select]));
+            irqChanged |= channel.count(rtcTicks);
+        } else if (tmuEnabled && select < tmuDivisorShifts.size()) {
+            irqChanged |= channel.count(dividerEdges(tmuPhase, peripheralCycles, tmuDivisorShifts[select]));
         }
     }
     if (tmuEnabled) tmuPhase = (tmuPhase + (peripheralCycles % 256)) % 256;

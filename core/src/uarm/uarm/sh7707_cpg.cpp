@@ -15,10 +15,12 @@ constexpr uint8_t watchdogMode = 0x40;
 constexpr uint8_t manualReset = 0x20;
 constexpr uint8_t watchdogOverflow = 0x10;
 constexpr uint8_t intervalOverflow = 0x08;
-constexpr unsigned divisors[] = {1, 2, 4, 1};
-constexpr unsigned watchdogDivisors[] = {1, 4, 16, 32, 64, 256, 1024, 4096};
+constexpr unsigned clockShifts[] = {0, 1, 2, 0};
+constexpr unsigned watchdogShifts[] = {0, 2, 4, 5, 6, 8, 10, 12};
 
 }  // namespace
+
+Cpg::Cpg(ClockInput input) : input(input) { updateRunningClocks(); }
 
 void Cpg::reset(bool powerOn, bool watchdog) {
     mode = Power::running;
@@ -29,19 +31,16 @@ void Cpg::reset(bool powerOn, bool watchdog) {
         if (!watchdog) {
             frqcr = 0x0102;
             wtcnt = wtcsr = 0;
+            updateRunningClocks();
         }
     }
 }
 
 unsigned Cpg::multiplier(uint16_t control) const {
-    return (input.mode < 3 || (control & 0x80)) ? divisors[(control >> 4) & 3] : 1;
+    return (input.mode < 3 || (control & 0x80)) ? 1u << clockShifts[(control >> 4) & 3] : 1;
 }
 
-bool Cpg::quarterBus() const {
-    return mode == Power::sleep && input.mode >= 3 && (frqcr & 0x200);
-}
-
-ClockRates Cpg::clocks() const {
+void Cpg::updateRunningClocks() {
     uint32_t base = input.hz;
     switch (input.mode) {
         case 1: base *= 4; break;
@@ -50,14 +49,18 @@ ClockRates Cpg::clocks() const {
         case 7: base = 11'075'600; break;
     }
     const uint32_t pll = base * multiplier(frqcr);
-    const uint32_t rtc = input.rtcOscillator ? 32'768 : 0;
-    if (mode == Power::standby) return {0, 0, 0, rtc};
+    runningClocks = {
+        pll >> clockShifts[(frqcr >> 2) & 3],
+        base,
+        (input.mode < 3 ? pll : base) >> clockShifts[frqcr & 3],
+        input.rtcOscillator ? 32'768u : 0,
+    };
+}
 
-    const uint32_t peripheral = (input.mode < 3 ? pll : base) / divisors[frqcr & 3];
+ClockRates Cpg::stoppedClocks() const {
+    if (mode == Power::standby) return {0, 0, 0, runningClocks.rtc};
     const bool quarter = quarterBus();
-    const uint32_t bus = base / (quarter ? 4 : 1);
-    const uint32_t cpu = mode == Power::running && !pllSettling ? pll / divisors[(frqcr >> 2) & 3] : 0;
-    return {cpu, bus, peripheral, rtc, quarter};
+    return {0, runningClocks.bus >> (quarter ? 2 : 0), runningClocks.peripheral, runningClocks.rtc, quarter};
 }
 
 bool Cpg::read(uint32_t address, unsigned size, uint32_t& value) const {
@@ -100,6 +103,7 @@ bool Cpg::write(uint32_t address, unsigned size, uint32_t value) {
                 pllSettling = true;
             }
             frqcr = control;
+            updateRunningClocks();
             return true;
         }
         case wtcntAddress:
@@ -144,16 +148,16 @@ void Cpg::finishSleep() {
     }
 }
 
-unsigned Cpg::watchdogDivider() const {
-    return stbcr3 & 1 ? 65536 : watchdogDivisors[wtcsr & 7];
+unsigned Cpg::watchdogShift() const {
+    return stbcr3 & 1 ? 16 : watchdogShifts[wtcsr & 7];
 }
 
 uint64_t Cpg::idlePeripheralLimit() const {
     if (standbyGuard) return 0;
-    if (wakeAwaitingHandler || !(wtcsr & watchdogEnable)) return UINT64_MAX;
-    const unsigned divider = watchdogDivider();
-    if (watchdogPhase >= divider) return 0;
-    return uint64_t(256 - wtcnt) * divider - watchdogPhase - 1;
+    if (!pllSettling && (wakeAwaitingHandler || !(wtcsr & watchdogEnable))) return UINT64_MAX;
+    const unsigned shift = watchdogShift();
+    if (watchdogPhase >= (1u << shift)) return 0;
+    return (uint64_t(256 - wtcnt) << shift) - watchdogPhase - 1;
 }
 
 Cpg::WatchdogReset Cpg::advance(uint64_t peripheralCycles) {
@@ -161,11 +165,11 @@ Cpg::WatchdogReset Cpg::advance(uint64_t peripheralCycles) {
         !(pllSettling || mode == Power::waking || standbyGuard || (wtcsr & watchdogEnable)))
         return WatchdogReset::none;
 
-    const unsigned divider = watchdogDivider();
-    uint64_t ticks = peripheralCycles / divider;
-    watchdogPhase += peripheralCycles % divider;
-    ticks += watchdogPhase / divider;
-    watchdogPhase %= divider;
+    const unsigned shift = watchdogShift();
+    const unsigned mask = (1u << shift) - 1;
+    watchdogPhase += peripheralCycles & mask;
+    const uint64_t ticks = (peripheralCycles >> shift) + (watchdogPhase >> shift);
+    watchdogPhase &= mask;
     const unsigned toOverflow = 256 - wtcnt;
     if (pllSettling) {
         if (ticks >= toOverflow) {

@@ -23,6 +23,9 @@ class Timers {
 
     bool tmuUsesRtc(unsigned channel) const;
     bool tmuInterrupt(unsigned channel) const;
+    uint32_t moduleInterrupts(bool tmuClock) const;
+    bool interruptsChanged() const { return irqChanged; }
+    void clearInterruptChange() { irqChanged = false; }
     bool tmuCaptureInterrupt() const;
     bool rtcOscillatorEnabled() const;
     bool rtcAlarmInterrupt() const;
@@ -35,7 +38,7 @@ class Timers {
         uint32_t counter{0xffffffff};
         uint16_t control{};
 
-        void count(uint64_t ticks);
+        bool count(uint64_t ticks);
     };
 
     std::array<TmuChannel, 3> tmu{};
@@ -44,6 +47,7 @@ class Timers {
     unsigned tmuPhase{};
     uint32_t timerCapture{};
     bool timerClockHigh{};
+    bool irqChanged{};
 
     uint16_t cmtStart{};
     uint16_t cmtControl{};

@@ -22,6 +22,7 @@ struct Options {
     unsigned seconds = 9;
     bool oracleTiming = false;
     bool modelCost = true;
+    bool fastEngine = false;
     bool tracePc = false;
     bool digest = false;
     bool timing = false;
@@ -43,7 +44,7 @@ T number(std::string_view input, int base) {
 Options parse(int argc, char** argv) {
     if (argc < 2) throw std::runtime_error(
         "usage: hplx-boot-probe ROM [--board=luke|spitfire] [--seconds=N] "
-        "[--engine=exact|interpreter] [--timing] [--digest] "
+        "[--engine=exact|fast|interpreter] [--timing] [--digest] "
         "[--oracle-timing] [--trace-pc] [--watch-pc=HEX] [--pgm=FILE]");
     Options options;
     options.rom = argv[1];
@@ -56,8 +57,10 @@ Options parse(int argc, char** argv) {
         else if (arg == "--trace-pc") options.tracePc = true;
         else if (arg == "--timing") options.timing = true;
         else if (arg == "--digest") options.digest = true;
-        else if (key == "--engine" && value == "exact") options.modelCost = true;
-        else if (key == "--engine" && value == "interpreter") options.modelCost = false;
+        else if (key == "--engine" && (value == "exact" || value == "fast" || value == "interpreter")) {
+            options.modelCost = value != "interpreter";
+            options.fastEngine = value == "fast";
+        }
         else if (key == "--board" && value == "luke") options.board = HpLx::Board::luke;
         else if (key == "--board" && value == "spitfire") options.board = HpLx::Board::spitfire;
         else if (key == "--seconds") options.seconds = number<unsigned>(value, 10);
@@ -132,7 +135,10 @@ void printDigest(const HpLx::Machine& machine, const Sh3::Cpu& cpu, uint64_t ret
 }
 
 int run(const Options& options) {
-    HpLx::Machine machine(options.board, readRom(options.rom), options.oracleTiming, options.modelCost);
+    HpLx::Machine machine(options.board, readRom(options.rom), options.oracleTiming, options.modelCost,
+                          options.fastEngine);
+    if (options.fastEngine && !machine.fastEngine())
+        throw std::runtime_error("Fast requires Dynarmic and board timing");
     auto& soc = machine.soc();
     auto& cpu = soc.cpu();
     const uint64_t hz = machine.clockHz();
@@ -164,8 +170,8 @@ int run(const Options& options) {
         previousPc = pc;
         uint64_t boundary = options.timing ? nextSample : stop;
         if (options.tracePc) boundary = std::min(boundary, nextTrace);
-        const auto step = machine.step(boundary - machine.ticks());
-        retired += step == Sh7707::Soc::Step::retired;
+        const auto step = machine.step(options.watch.empty() ? boundary - machine.ticks() : 1, options.watch.empty() && !options.oracleTiming && options.modelCost);
+        if (step == Sh7707::Soc::Step::retired) retired += cpu.retiredInstructions();
         exceptions += step == Sh7707::Soc::Step::exception;
         if (step == Sh7707::Soc::Step::busFault) {
             const auto& fault = *soc.busFault();
@@ -201,6 +207,7 @@ int run(const Options& options) {
         }
 
         if (options.timing && machine.ticks() >= nextSample) {
+            machine.flushClocks();
             const auto now = Clock::now();
             const double host = std::chrono::duration<double>(now - lastSample).count();
             const double guest = double(machine.ticks() - lastTicks) / hz;
@@ -216,10 +223,19 @@ int run(const Options& options) {
     if (options.timing) {
         const double host = std::chrono::duration<double>(lastSample - start).count();
         const double guest = double(machine.ticks()) / hz;
-        std::printf("timing engine=%s host=%.6f guest=%.6f rate=%.3fx skipped_steps=%llu\n",
-                    options.oracleTiming ? "oracle" : options.modelCost ? "exact" : "interpreter",
-                    host, guest, guest / host, static_cast<unsigned long long>(machine.skippedIdleSteps()));
+        std::printf("timing engine=%s host=%.6f guest=%.6f rate=%.3fx skipped_steps=%llu loop_instructions=%llu compiled=%llu short_plan=%llu\n",
+                    options.oracleTiming ? "oracle" : machine.fastEngine() ? "fast" :
+                    options.modelCost ? "exact" : "interpreter",
+                    host, guest, guest / host, static_cast<unsigned long long>(machine.skippedIdleSteps()),
+                    static_cast<unsigned long long>(machine.skippedLoopInstructions()),
+                    static_cast<unsigned long long>(machine.compiledInstructions()),
+                    static_cast<unsigned long long>(machine.shortPlanInstructions()));
     }
+    machine.flushClocks();
+    if (options.timing)
+        std::printf("clock batches steps=%llu batches=%llu\n",
+                    static_cast<unsigned long long>(machine.batchedClockSteps()),
+                    static_cast<unsigned long long>(machine.clockBatches()));
     if (options.digest) printDigest(machine, cpu, retired, exceptions);
     if (!options.pgm.empty()) saveScreen(machine, options.pgm);
     std::printf("end t=%.3f ", double(machine.ticks()) / hz);

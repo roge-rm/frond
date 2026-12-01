@@ -5,11 +5,6 @@
 namespace Sh3 {
 namespace {
 
-constexpr uint32_t physicalMask = 0x1fffffff;
-constexpr uint32_t vpnMask = 0xfffffc00;
-constexpr uint32_t asidMask = 0xff;
-constexpr uint32_t ptehMask = vpnMask | asidMask;
-constexpr uint32_t tlbTagMask = ptehMask & ~0x1f000;
 constexpr uint32_t tlbValid = 0x100;
 constexpr uint32_t tlbUser = 0x40;
 constexpr uint32_t tlbWritable = 0x20;
@@ -18,23 +13,16 @@ constexpr uint32_t tlbCacheable = 0x08;
 constexpr uint32_t tlbDirty = 0x04;
 constexpr uint32_t tlbShared = 0x02;
 constexpr uint32_t ptelMask = 0xfffffd7e;
-constexpr uint32_t mmuTranslate = 0x01;
 constexpr uint32_t mmuHashIndex = 0x02;
 constexpr uint32_t mmuFlush = 0x04;
 constexpr uint32_t mmuWayMask = 0x30;
 constexpr unsigned mmuWayShift = 4;
 constexpr uint32_t mmuSingleVirtual = 0x100;
-constexpr uint32_t mmucrMask = mmuTranslate | mmuHashIndex | mmuWayMask | mmuSingleVirtual;
-constexpr uint32_t cacheEnabled = 0x01;
 constexpr uint32_t cacheP1WriteThrough = 0x04;
 constexpr uint32_t cacheWriteThrough = 0x02;
 constexpr uint32_t cacheFlush = 0x08;
-constexpr uint32_t cacheRam = 0x20;
 constexpr uint32_t ccrMask = 0x27;
-constexpr uint32_t cacheValid = 0x01;
-constexpr uint32_t cacheUpdated = 0x02;
 constexpr uint32_t cacheLruMask = 0x3f0;
-constexpr uint32_t cacheTagMask = physicalMask & vpnMask;
 
 constexpr uint32_t intevt2Address = 0x04000000;
 constexpr uint32_t traAddress = 0xffffffd0;
@@ -50,7 +38,6 @@ constexpr uint32_t teaAddress = 0xfffffffc;
 constexpr uint16_t generalVector = 0x100;
 constexpr uint16_t missVector = 0x400;
 
-unsigned cacheIndex(uint32_t address) { return (address >> 4) & 127; }
 unsigned lineWord(uint32_t address) { return (address >> 2) & 3; }
 
 uint32_t accessMask(uint32_t address, unsigned bytes) {
@@ -69,6 +56,7 @@ void Mmu::reset(bool powerOn) {
     }
 
     // A manual reset leaves the TLB and cache arrays in place.
+    clearSoftTlb();
     mmucr = 0;
     ccr = 0;
     setExceptionEvent(0x20);
@@ -96,12 +84,13 @@ bool Mmu::tlbMatch(const TlbEntry& entry, uint32_t va, uint32_t asid, bool privi
 }
 
 void Mmu::loadTlb() {
+    clearSoftTlb();
     tlb[tlbIndex(pteh)][replacementWay()] = {pteh & tlbTagMask, ptel};
 }
 
 void Mmu::addressError(uint32_t va) {
     tea = va;
-    pteh = (va & vpnMask) | (pteh & asidMask);
+    pteh = (va & pageMask) | (pteh & asidMask);
 }
 
 Translation Mmu::tlbFault(uint32_t va, uint16_t event, uint16_t vector, unsigned way) {
@@ -110,7 +99,7 @@ Translation Mmu::tlbFault(uint32_t va, uint16_t event, uint16_t vector, unsigned
     return {0, event, vector};
 }
 
-Translation Mmu::translate(uint32_t va, Access access, bool privileged) {
+Translation Mmu::translateSlow(uint32_t va, Access access, bool privileged) {
     const bool write = access == Access::write;
     if ((va >= 0x80000000 && !privileged) || (va >= 0xe0000000 && access == Access::fetch)) {
         addressError(va);
@@ -119,9 +108,12 @@ Translation Mmu::translate(uint32_t va, Access access, bool privileged) {
     if (va >= 0xe0000000 || ramAddress(va)) return {va, 0, 0, true};
 
     const unsigned region = va >> 29;
-    uint32_t address = va & physicalMask;
+    uint32_t address = va & physicalAddressMask;
     bool cacheable = region != 5;
-    if ((mmucr & mmuTranslate) && region != 4 && region != 5) {
+    SoftTranslation* memo = nullptr;
+    const uint32_t page = (va & pageMask) | unsigned(privileged);
+    if ((mmucr & translateEnabled) && region != 4 && region != 5) {
+        memo = &softTlb[unsigned(access)][(va >> 10) & 31];
         const auto& set = tlb[tlbIndex(va)];
         const auto noWay = set.size();
         auto matchedWay = noWay;
@@ -153,7 +145,7 @@ Translation Mmu::translate(uint32_t va, Access access, bool privileged) {
         if (write && !(data & tlbDirty)) return tlbFault(va, 0x80, generalVector, matchedWay);
 
         const uint32_t offsetMask = data & tlbLarge ? 0xfff : 0x3ff;
-        address = (data & physicalMask & ~offsetMask) | (va & offsetMask);
+        address = (data & physicalAddressMask & ~offsetMask) | (va & offsetMask);
         cacheable = data & tlbCacheable;
     }
 
@@ -163,14 +155,40 @@ Translation Mmu::translate(uint32_t va, Access access, bool privileged) {
         return {0, 0xe0, generalVector};
     }
     const bool internal = address == intevt2Address;
-    return {address, 0, 0, internal, cacheable && !internal && bool(ccr & cacheEnabled)};
+    cacheable = cacheable && !internal && bool(ccr & cacheEnabled);
+    if (memo && (address < 0x04000000 || address >= 0x08000000))
+        *memo = {page, address & pageMask, cacheable};
+    return {address, 0, 0, internal, cacheable};
 }
 
-void Mmu::accountBusAccess(const Bus& bus, uint32_t va, Translation translated, unsigned size, Access access) {
-    if (!bus.transfer) return;
-    const uint32_t address = translated.address;
-    if ((address >= 0x04000000 && address < 0x08000000) || address >= 0x1c000000) return;
+bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical) {
+    const auto oldPteh = pteh, oldTea = tea, oldMmucr = mmucr;
+    const auto mapping = translateSlow(va, access, privileged);
+    if (mapping.event) {
+        pteh = oldPteh;
+        tea = oldTea;
+        mmucr = oldMmucr;
+        return false;
+    }
+    if (!mapping.cacheable || mapping.internal || mapping.address >= 0x1c000000) return false;
+    if (!timingMruHit(va, mapping.address)) return false;
+    physical = mapping.address;
+    return true;
+}
 
+bool Mmu::isDirectWriteBackHit(uint32_t va, uint32_t codePc) const {
+    if (va >> 29 != 4 || !(ccr & cacheEnabled) || (ccr & cacheP1WriteThrough) ||
+        cacheIndex(va) == cacheIndex(codePc))
+        return false;
+    const auto tag = ((va & physicalAddressMask) & ~15u) | cacheValid;
+    const auto& set = timingCache[cacheIndex(va)];
+    for (unsigned way = 0; way < cacheWayCount(); ++way)
+        if ((set.tags[way] & ~cacheUpdated) == tag) return true;
+    return false;
+}
+
+void Mmu::accountBusAccessSlow(const Bus& bus, uint32_t va, Translation translated, unsigned size, Access access) {
+    const uint32_t address = translated.address;
     const bool write = access == Access::write;
     if (!translated.cacheable) {
         if (access == Access::fetch) {
@@ -189,10 +207,11 @@ void Mmu::accountBusAccess(const Bus& bus, uint32_t va, Translation translated, 
     }
     if (access == Access::fetch) clearFetchPair();
 
-    const bool writeThrough = ccr & ((va >> 29) == 4 ? cacheP1WriteThrough : cacheWriteThrough);
-    auto& set = timingCache[cacheIndex(va)];
-    const auto ways = cacheWayCount();
+    const auto index = cacheIndex(va);
+    auto& set = timingCache[index];
     const auto base = address & ~15u;
+    const bool writeThrough = write && (ccr & ((va >> 29) == 4 ? cacheP1WriteThrough : cacheWriteThrough));
+    const auto ways = cacheWayCount();
     unsigned rank = 0;
     while (rank < ways && (set.tags[set.order[rank]] & ~cacheUpdated) != (base | cacheValid)) ++rank;
     if (rank == ways) {
@@ -211,6 +230,7 @@ void Mmu::accountBusAccess(const Bus& bus, uint32_t va, Translation translated, 
     const auto way = set.order[rank];
     for (; rank; --rank) set.order[rank] = set.order[rank - 1];
     set.order[0] = way;
+    timingMruTags[index] = base | cacheValid;
     if (write) {
         if (writeThrough) bus.transfer(bus.context, address, size, true);
         else set.tags[way] |= cacheUpdated;
@@ -228,10 +248,6 @@ void Mmu::prefetch(const Bus& bus, uint32_t va, bool privileged) {
     } else if (result.cacheable) {
         accountBusAccess(bus, va, result, 4, Access::read);
     }
-}
-
-bool Mmu::ramAddress(uint32_t address) const {
-    return (ccr & cacheRam) && (address >> 24) == 0x7f;
 }
 
 unsigned Mmu::cacheWayCount() const {
@@ -324,11 +340,13 @@ void Mmu::writeTlbAddress(uint32_t address, uint32_t value) {
         if (match == set.end()) return;
         entry = &*match;
     }
+    clearSoftTlb();
     entry->tag = value & tlbTagMask;
     entry->data = (entry->data & ~tlbValid) | (value & tlbValid);
 }
 
 void Mmu::writeCacheAddress(uint32_t address, uint32_t value, const Bus& bus, Translation& fault) {
+    constexpr auto cacheTagMask = physicalAddressMask & pageMask;
     const auto index = cacheIndex(address);
     auto& set = cache[index];
     const unsigned ways = cacheWayCount();
@@ -336,8 +354,8 @@ void Mmu::writeCacheAddress(uint32_t address, uint32_t value, const Bus& bus, Tr
     const bool valid = value & cacheValid;
     uint32_t physicalTag = value & cacheTagMask;
     // Direct invalidation selects the entry by set and way, even with the MMU on.
-    if ((mmucr & mmuTranslate) && (associative || valid)) {
-        const uint32_t va = (value & vpnMask) | ((index & 63) << 4);
+    if ((mmucr & translateEnabled) && (associative || valid)) {
+        const uint32_t va = (value & pageMask) | ((index & 63) << 4);
         const auto translated = translate(va, Access::read, true);
         if (translated.event) {
             fault = translated;
@@ -392,6 +410,7 @@ void Mmu::writeCacheAddress(uint32_t address, uint32_t value, const Bus& bus, Tr
         } else {
             update(timing.tags[(address >> 11) & (ways - 1)]);
         }
+        timingMruTags[index] = timing.tags[timing.order[0]] & ~cacheUpdated;
     }
 
     if (!line) return;
@@ -418,15 +437,20 @@ bool Mmu::writeInternal(uint32_t address, unsigned bytes, uint32_t value, const 
         case expevtAddress: setExceptionEvent(value & 0xfff); return true;
         case intevtAddress: intevt = value & 0xfff; return true;
         case mmucrAddress:
-            mmucr = value & mmucrMask;
+            clearSoftTlb();
+            mmucr = value & (translateEnabled | mmuHashIndex | mmuWayMask | mmuSingleVirtual);
             if (value & mmuFlush) {
                 for (auto& set : tlb)
                     for (auto& entry : set) entry.data &= ~tlbValid;
             }
             return true;
         case ccrAddress:
+            if ((ccr ^ value) & (cacheEnabled | cacheRam)) clearSoftTlb();
             clearFetchPair();
-            if (bus.transfer && ((ccr ^ value) & cacheRam || (value & cacheFlush))) timingCache = {};
+            if (bus.transfer && ((ccr ^ value) & cacheRam || (value & cacheFlush))) {
+                timingCache = {};
+                timingMruTags.fill(0);
+            }
             ccr = value & ccrMask;
             if (value & cacheFlush) {
                 for (auto& set : cache) {
@@ -435,7 +459,10 @@ bool Mmu::writeInternal(uint32_t address, unsigned bytes, uint32_t value, const 
                 }
             }
             return true;
-        case ptehAddress: pteh = value & ptehMask; return true;
+        case ptehAddress:
+            if ((pteh ^ value) & asidMask) clearSoftTlb();
+            pteh = value & (pageMask | asidMask);
+            return true;
         case ptelAddress: ptel = value & ptelMask; return true;
         case ttbAddress: ttb = value; return true;
         case teaAddress: tea = value; return true;
@@ -450,6 +477,7 @@ bool Mmu::writeInternal(uint32_t address, unsigned bytes, uint32_t value, const 
         }
         case 0xf2: writeTlbAddress(address, value); return true;
         case 0xf3:
+            clearSoftTlb();
             tlb[tlbIndex(address)][(address >> 8) & 3].data = value & ptelMask;
             return true;
     }

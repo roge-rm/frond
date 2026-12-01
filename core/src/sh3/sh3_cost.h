@@ -19,6 +19,9 @@ struct PipelineInstruction {
 class Pipeline {
    public:
     unsigned cycles() const { return stepCycles; }
+    bool sameDependencies(const Pipeline& other) const {
+        return loadTarget == other.loadTarget && statusDelay == other.statusDelay && macReadDelay == other.macReadDelay;
+    }
     void idle() { stepCycles = 1; }
     void flush() { loadTarget = statusDelay = macReadDelay = 0; }
     void exception() {

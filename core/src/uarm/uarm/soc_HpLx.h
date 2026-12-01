@@ -5,7 +5,8 @@
 
 class SocHpLx final : public SoC {
    public:
-    explicit SocHpLx(std::vector<uint8_t> rom, bool emulatedTime);
+    explicit SocHpLx(std::vector<uint8_t> rom, bool emulatedTime, bool fastEngine);
+    bool FastEngine() const { return machine.fastEngine(); }
 
     void Reset() override;
     void HardReset() override;
