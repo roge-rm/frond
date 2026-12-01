@@ -132,10 +132,10 @@ void checkHeld(const Device& d, KeyId key, float scale) {
     assert(changed>20 && stray==0);
 }
 
-// Each device whole at 1x and 3x, and with a key held at 3x.
+// Each device whole at 1x, 2x and 3x, and with a key held at 3x.
 void renders(const Device& d, const std::string& out, KeyId held) {
     if(out.empty())return;
-    for(float scale:{1.f,3.f}) {
+    for(float scale:{1.f,2.f,3.f}) {
         Image image(int(d.lcdWidth*scale),imageHeight(d,scale));
         drawDevice(image,d,scale,0);
         image.save(out+"/"+d.name+"-"+std::to_string(int(scale))+"x.png");

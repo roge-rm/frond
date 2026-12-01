@@ -1762,22 +1762,24 @@ void paintPilotSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
             }
             return canvas.edge(d*R/19);
         },[&](float,float,Rgb) {return glyph;});
-        // Upper-case label, each letter turned to sit on a circle round the disc.
+        // Upper-case label, each letter turned to sit on a circle round the disc, as big as the
+        // cell allows with tight spacing. Strokes stay at least about 0.7 px wide so the words
+        // still read at small scales.
         const char* label=button.label;
-        const float size=0.52f,base=R+2.2f;
+        const float size=0.85f,base=R+2,track=1.f;
         float total=0;
-        for(const char* c=label;*c;++c)total+=tg50Glyph(*c).advance*size;
-        const float reach=base+6*size+1;
+        for(const char* c=label;*c;++c)total+=(tg50Glyph(*c).advance-track)*size;
+        const float reach=base+6*size+1,weight=std::max(0.5f,0.36f/canvas.s);
         canvas.paint(cx-reach,cy-reach,cx+reach,cy,[&](float x,float y) {
             float d=1e9f,pen=-total*0.5f;
             for(const char* c=label;*c;++c) {
-                const float adv=tg50Glyph(*c).advance*size,a=degrees(-90)+(pen+adv*0.5f)/base;
+                const float adv=(tg50Glyph(*c).advance-track)*size,a=degrees(-90)+(pen+adv*0.5f)/base;
                 pen+=adv;
                 const float nx=std::cos(a),ny=std::sin(a),qx=x-cx,qy=y-cy;
                 const char one[2]={char(std::toupper(*c)),0};
                 d=std::min(d,tg50TextDistance(one,-qx*ny+qy*nx,6*size-(qx*nx+qy*ny-base),size));
             }
-            return canvas.edge(d-0.45f);
+            return canvas.edge(d-weight);
         },[&](float,float,Rgb) {return ink;});
     }
 }
