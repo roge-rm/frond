@@ -576,6 +576,75 @@ test-instruction-cache: out/frond
 		$(CPU_TEST_LDLIBS) -o $(OBJ_ROOT)/test-instruction-cache
 	$(OBJ_ROOT)/test-instruction-cache
 
+SH3_DIR := core/src/sh3
+SH3_SOURCES := $(addprefix $(SH3_DIR)/,sh3_cpu.cpp sh3_mmu.cpp sh3_disasm.cpp)
+SH3_HEADERS := $(wildcard $(SH3_DIR)/*.h)
+
+.PHONY: test-sh3-cpu sh3-oracle-probe
+test: test-sh3-cpu
+
+test-sh3-cpu: $(OBJ_ROOT)/test-sh3-cpu
+	$(OBJ_ROOT)/test-sh3-cpu
+
+$(OBJ_ROOT)/test-sh3-cpu: tests/sh3-cpu.cpp $(SH3_SOURCES) $(SH3_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(SH3_DIR) $(filter %.cpp,$^) -o $@
+
+sh3-oracle-probe: $(OBJ_ROOT)/sh3-oracle-probe
+
+$(OBJ_ROOT)/sh3-oracle-probe: tests/sh3-oracle-probe.cpp $(SH3_SOURCES) $(SH3_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(SH3_DIR) $(filter %.cpp,$^) -o $@
+
+SH7707_DIR := core/src/uarm/uarm
+SH7707_SOURCES := $(wildcard $(SH7707_DIR)/sh7707_*.cpp)
+SH7707_HEADERS := $(wildcard $(SH7707_DIR)/sh7707_*.h)
+SH7707_TESTS := $(wildcard tests/sh7707-*.inc)
+
+.PHONY: test-sh7707-blocks
+test: test-sh7707-blocks
+
+test-sh7707-blocks: $(OBJ_ROOT)/test-sh7707-blocks
+	$(OBJ_ROOT)/test-sh7707-blocks
+
+$(OBJ_ROOT)/test-sh7707-blocks: tests/sh7707-blocks.cpp $(SH7707_TESTS) $(SH7707_SOURCES) $(SH7707_HEADERS) $(SH3_SOURCES) $(SH3_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(SH3_DIR) -I$(SH7707_DIR) $(filter %.cpp,$^) -o $@
+
+.PHONY: test-sh3-cost
+test: test-sh3-cost
+
+test-sh3-cost: $(OBJ_ROOT)/test-sh3-cost
+	$(OBJ_ROOT)/test-sh3-cost
+
+$(OBJ_ROOT)/test-sh3-cost: tests/sh3-cost.cpp tests/sh3-bus-cost.cpp $(SH3_SOURCES) $(SH3_HEADERS) \
+		$(SH7707_DIR)/sh7707_bsc.cpp $(SH7707_DIR)/sh7707_bsc.h
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(SH3_DIR) -I$(SH7707_DIR) $(filter %.cpp,$^) -o $@
+
+HPLX_PROBE_OPT ?= -O3 -flto
+HPLX_SOURCES := $(SH7707_DIR)/hplx_machine.cpp $(SH7707_SOURCES) $(SH3_SOURCES) core/src/common/CPCrc.cpp
+HPLX_INCLUDE = -I$(SH3_DIR) -I$(SH7707_DIR) -Icore/src/common
+HPLX_HEADERS := $(wildcard $(SH7707_DIR)/hplx_*.h) $(SH7707_HEADERS) $(SH3_HEADERS) \
+	core/src/common/hplx_firmware.h $(SH7707_DIR)/machine_state_archive.h core/src/common/sync/Sha256.h
+
+.PHONY: hplx-boot-probe
+hplx-boot-probe: $(OBJ_ROOT)/hplx-boot-probe
+
+$(OBJ_ROOT)/hplx-boot-probe: tools/hplx-boot-probe.cpp $(HPLX_SOURCES) $(HPLX_HEADERS)
+	$(CXX) -std=c++17 $(HPLX_PROBE_OPT) -g -Wall -Wextra $(HPLX_INCLUDE) $(filter %.cpp,$^) -o $@
+
+.PHONY: test-hplx-machine test-hplx-firmware
+test: test-hplx-machine test-hplx-firmware
+
+test-hplx-machine: $(OBJ_ROOT)/test-hplx-machine
+	$(OBJ_ROOT)/test-hplx-machine
+
+$(OBJ_ROOT)/test-hplx-machine: tests/hplx-machine.cpp $(HPLX_SOURCES) $(HPLX_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra $(HPLX_INCLUDE) $(filter %.cpp,$^) -o $@
+
+test-hplx-firmware: $(OBJ_ROOT)/test-hplx-firmware
+	$(OBJ_ROOT)/test-hplx-firmware
+
+$(OBJ_ROOT)/test-hplx-firmware: tests/hplx-firmware.cpp core/src/common/hplx_firmware.h
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Icore/src/common $< -o $@
+
 .PHONY: test-gdbstub
 $(OBJ_ROOT)/test-gdbstub-target: out/frond tests/gdbstub-target.cpp
 	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' > $(OBJ_ROOT)/gdbstub-core.rsp

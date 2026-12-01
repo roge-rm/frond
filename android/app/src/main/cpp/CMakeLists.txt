@@ -85,6 +85,8 @@ set(UARM "${FROND_CORE}/src/uarm")
 set(COMMON "${FROND_CORE}/src/common")
 core_sources("${UARM}" SOURCE_C_NATIVE uarm_c)
 core_sources("${UARM}" SOURCE_CXX_NATIVE uarm_cxx)
+core_sources("${UARM}" SOURCE_CXX_SH3 sh3_cxx)
+list(APPEND uarm_cxx ${sh3_cxx})
 core_sources("${COMMON}" SOURCE_C common_c)
 core_sources("${COMMON}" SOURCE_CXX common_cxx)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -105,7 +107,7 @@ target_compile_options(frondcommon PRIVATE -O2 -g -Wno-unused-parameter)
 
 add_library(frondcore STATIC ${uarm_c} ${uarm_cxx})
 target_include_directories(frondcore PUBLIC
-    "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse")
+    "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3")
 target_link_libraries(frondcore PUBLIC frondcommon)
 set(network "${FROND_NETWORK_ROOT}/${ANDROID_ABI}/install")
 add_library(slirp STATIC IMPORTED)

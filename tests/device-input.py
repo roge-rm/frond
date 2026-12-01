@@ -147,7 +147,7 @@ class DeviceInputTest(unittest.TestCase):
                           zire['display_mode_mask']), (32 << 20, 32 << 20, 5, 1 << 5))
         self.assertEqual({p['cohort'] for p in data['profiles']},
                          {'tx-nor-nand', 'e2-nor-nand', 'patched-e2', 'paravirtual', 'zire31-nor', 'z22-nand', 'zire72-nor', 'tg50-nor', 'reserved',
-                          'ez68k-rom', 'vz68k-rom', 'zodiac-nor', 'rx1950-nand', 'spitz-nand', 'epoc-rom'})
+                          'ez68k-rom', 'vz68k-rom', 'zodiac-nor', 'rx1950-nand', 'spitz-nand', 'epoc-rom', 'hplx-rom'})
         z22 = by_name['palm-z22']
         self.assertEqual((z22['cohort'], z22['status'], z22['nor_bytes'], z22['raw_nand_bytes'],
                           z22['available'], z22['explicit_raw_nand']),
@@ -161,7 +161,7 @@ class DeviceInputTest(unittest.TestCase):
         self.assertEqual(by_name['hp-ipaq-210']['status'], 'reserved')
         self.assertEqual(by_name['hp-ipaq-rx1950']['status'], 'experimental-desktop')
         self.assertEqual(by_name['hp-ipaq-h4350']['status'], 'reserved')
-        self.assertEqual(by_name['hp-360lx']['status'], 'reserved')
+        self.assertEqual(by_name['hp-360lx']['status'], 'staged')
         self.assertEqual(by_name['sharp-zaurus-sl-c3000']['status'], 'staged')
         zaurus = by_name['sharp-zaurus-sl-c3000']
         for model in ('c1000', 'c3100', 'c3200'):
