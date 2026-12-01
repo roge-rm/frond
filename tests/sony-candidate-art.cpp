@@ -333,6 +333,9 @@ void nx70v(const std::string& out) {
     assert(brightness(pixel(70,70))>550 && brightness(pixel(33,170))>600);
     assert(count(image,{l+33,top+168,16,16},2,[](SDL_Color c) {return brightness(c)<300;})>8);
     assert(count(image,{l+42,top+189,14,12},2,[](SDL_Color c) {return c.b>c.r+50;})>4);
+    // Power's green mark and pale pill on the barrel, and Capture's chrome at its left end.
+    assert(count(image,{l+113,top+21,12,10},2,[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+30;})>6);
+    assert(brightness(pixel(140,24))>550 && brightness(pixel(10,23))>550 && brightness(pixel(13,34))<300);
     const auto panel=pixel(160,140);
     assert(brightness(panel)>420 && brightness(panel)<620);
     assert(brightness(image.at(8,400))>400);
