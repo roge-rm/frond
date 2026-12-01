@@ -344,7 +344,7 @@ class MainWindow : public QMainWindow {
     bool batteryKnown{false}, batterySupported{false}, batteryChargingSupported{true};
     QString speedText;
     void updateBarMachine();
-    PrintSource usbPrint, irPrint, pcPrint;
+    PrintSource usbPrint, irPrint, pcPrint, serialPrint;
     QLineEdit* bluetoothSocket;
     QComboBox* bluetooth;
     QLabel* bluetoothState;
