@@ -702,22 +702,22 @@ Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted De
 
 What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus.
 
-| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo |
-|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes |
-| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  |
-| Microphone | | | | yes | yes | | yes |  |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem |
-| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock |
-| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | | |  |
-| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes |
-| Dial-up modem | | | | | | yes, not m100, m105 | | yes |
-| Bluetooth | yes | yes | | yes | yes | | |  |
-| Camera | | | | yes | | | |  |
-| Hold | | | | | yes | | |  |
-| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none |
+| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo | Psion 5mx family |
+|---|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes |
+| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |
+| Microphone | | | | yes | yes | | yes |  | yes |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem |
+| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes |
+| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Infrared keyboard | yes | yes | yes | yes | yes | | |  | |
+| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes | yes |
+| Dial-up modem | | | | | | yes, not m100, m105 | | yes | yes |
+| Bluetooth | yes | yes | | yes | yes | | |  | |
+| Camera | | | | yes | | | |  | |
+| Hold | | | | | yes | | |  | |
+| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none | CompactFlash |
 
 ### Device notes
 
