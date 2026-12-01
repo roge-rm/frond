@@ -174,9 +174,9 @@ constexpr int treoKeyCount=36;
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
 // HP 360LX keyboard key n, 0-63 by rows from the top left, as placeholders until a board maps
-// them. There are more keys than the keyboard range holds: 42-49 share ids with the Zire 72's
-// Voice, Hold, HotSync and the Zodiac's keys, and 50-63 take the free ids after the PEGA-GC10's
-// (whose keys hit-test differently), so a bring-up has to map them before any frontend sends them.
+// them. Ids are only unique within this device: 42-49 share ids with Hold, HotSync, Function,
+// Bluetooth and other devices' keys, and 50-63 sit after the PEGA-GC10's, where the Zaurus
+// keyboard's ids also reach. A bring-up has to map them before any frontend sends them.
 constexpr KeyId hp360lxKey(int n) { return KeyId(n<50 ? keyIdKeyboard + n : keyIdPadHold + 1 + (n - 50)); }
 constexpr int hp360lxKeyCount=64;
 static_assert(hp360lxKey(49)<keyIdPadUp && hp360lxKey(hp360lxKeyCount-1)<keyIdCount,
