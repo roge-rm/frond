@@ -530,8 +530,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(zaurusCfEject, &QPushButton::clicked, this, [this] {
         const auto message = frondFirmware::isZaurus(runningDevice)
             ? tr("Unmount the CF card in the Zaurus before ejecting it here.")
-            : tr("Close any files on the CompactFlash card before ejecting it.");
-        if (QMessageBox::question(this, tr("Eject the CF card?"), message,
+            : tr("Close any files open on the device first.");
+        if (QMessageBox::question(this, tr("Eject the card?"), message,
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) send("cf-eject");
     });
     connect(zaurusCfFiles, &QPushButton::clicked, this, [this] { beginExchange(compactFlashSlot); });
