@@ -195,9 +195,9 @@ float iconDistance(DeviceControlIcon icon, float x, float y) {
             break;
         }
         case DeviceControlIcon::today:
-            // A handheld seen from the front: its outline and the edges of its screen.
-            d=std::fabs(box(x,y,-4.5f,-7.5f,4.5f,7.5f));
-            line(-4.5f,-4.6f,4.5f,-4.6f);line(-4.5f,4.4f,4.5f,4.4f);
+            // A tall box holding three stacked bars, like the rows of the Today screen.
+            d=std::fabs(box(x,y,-6,-7.5f,6,7.5f));
+            for(float top:{-5.f,-1.4f,2.2f})d=std::min(d,std::fabs(box(x,y,-3.6f,top,3.6f,top+2.8f)));
             break;
         case DeviceControlIcon::menu: {
             // A pull-down: a title bar with a small arrow cut out, over three lines.
@@ -2906,7 +2906,9 @@ void paintIpaqBody(Canvas& canvas, float width, float H, float corner, Rgb top, 
 
 // A round dark key in a raised metal ring, hit by its whole ring: the ring lit from above, a
 // dark groove, a glossy dome with a soft highlight and a light icon. Held keys sink and darken.
-void paintIpaqRoundKey(Canvas& canvas, const SDL_Rect& hit, bool held, DeviceControlIcon icon, float iconScale) {
+// chrome draws a mirror chrome dome with a dark icon instead.
+void paintIpaqRoundKey(Canvas& canvas, const SDL_Rect& hit, bool held, DeviceControlIcon icon, float iconScale,
+                       bool chrome=false) {
     const float cx=hit.x+hit.w*0.5f,cy=hit.y+hit.h*0.5f,R=hit.w*0.5f,dome=R*0.78f,sink=held ? 0.8f : 0;
     const float x0=hit.x-4,y0=hit.y-4,x1=hit.x+hit.w+4,y1=hit.y+hit.h+5;
     auto dr=[&](float x,float y) {return std::hypot(x-cx,y-cy)-R;};
@@ -2924,6 +2926,13 @@ void paintIpaqRoundKey(Canvas& canvas, const SDL_Rect& hit, bool held, DeviceCon
     canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dk(x,y));},[&](float x,float y,Rgb) {
         const float r=std::hypot((x-cx+dome*0.15f)/dome,(y-cy-sink+dome*0.35f)/(dome*0.8f));
         Rgb c=Rgb{38,40,46}+Rgb{40,42,48}*std::pow(clamp01(1-r),1.6f);
+        if(chrome) {
+            // Bright above, a dark reflected band just below the middle, lit again at the bottom.
+            const float t=(y-cy-sink)/dome;
+            c=mix(Rgb{238,241,246},Rgb{150,156,166},clamp01((t+0.8f)/1.1f));
+            c=mix(c,Rgb{92,98,110},std::exp(-std::pow((t-0.35f)/0.22f,2.f)));
+            c=mix(c,Rgb{206,211,220},clamp01((t-0.6f)*3));
+        }
         c=mix(Rgb{16,17,20},c,clamp01(-dk(x,y)/3));
         return held ? c*(0.5f+0.15f*clamp01(-dk(x,y-1.6f)/3)) : c;
     });
@@ -2931,7 +2940,7 @@ void paintIpaqRoundKey(Canvas& canvas, const SDL_Rect& hit, bool held, DeviceCon
     canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
         return canvas.edge(std::fabs(dk(x,y)+1)-0.4f)*(held ? 0.1f : 0.5f)*clamp01((cy-y)/dome);
     },[](float,float,Rgb) {return Rgb{128,132,142};});
-    const Rgb ink=held ? Rgb{96,99,106} : Rgb{206,209,216};
+    const Rgb ink=chrome ? (held ? Rgb{50,52,58} : Rgb{20,22,26}) : held ? Rgb{96,99,106} : Rgb{206,209,216};
     const float k=iconScale,reach=11*k,icy=cy+sink;
     canvas.paint(cx-reach,icy-reach,cx+reach,icy+reach,[&](float x,float y) {
         return canvas.edge(iconDistance(icon,(x-cx)/k,(y-icy)/k)*k-0.6f*k);
@@ -3018,8 +3027,8 @@ void paintRx1950Controls(Canvas& canvas, const DeviceControlProfile& profile, in
 enum class H4350Mark { none, del, enter, up, down, left, right, fn, start, today, accents };
 struct H4350Legend { const char* face; const char* blue; H4350Mark mark; };
 const H4350Legend h4350Legends[39]={
-    {"Q","",H4350Mark::none},{"W","@",H4350Mark::none},{"E","$",H4350Mark::none},{"R","%",H4350Mark::none},
-    {"T","~",H4350Mark::none},{"Y","-",H4350Mark::none},{"U","1",H4350Mark::none},{"I","2",H4350Mark::none},
+    {"Q","~",H4350Mark::none},{"W","@",H4350Mark::none},{"E","$",H4350Mark::none},{"R","%",H4350Mark::none},
+    {"T","_",H4350Mark::none},{"Y","-",H4350Mark::none},{"U","1",H4350Mark::none},{"I","2",H4350Mark::none},
     {"O","3",H4350Mark::none},{"P","/",H4350Mark::none},
     {"A","(",H4350Mark::none},{"S",")",H4350Mark::none},{"D",":",H4350Mark::none},{"F","=",H4350Mark::none},
     {"G","",H4350Mark::up},{"H","+",H4350Mark::none},{"J","4",H4350Mark::none},{"K","5",H4350Mark::none},
@@ -3031,23 +3040,22 @@ const H4350Legend h4350Legends[39]={
     {"","",H4350Mark::accents},{".","*",H4350Mark::none},{",","0",H4350Mark::none},{"?","#",H4350Mark::none},
     {"'","\"",H4350Mark::none}};
 
-// iPAQ h4350: bluish silver above, the round keys and chrome five-way in a recessed blue chrome
-// band, then a slate blue-grey panel whose top edge sags in the middle like the key rows, with
-// pale silver domed keys, black legends and blue function characters. The body tapers a little
-// to big rounded lower corners. Hidden, the row ends in the panel's rounded corners. Everything
-// above the row's lower 32 units is drawn the same either way.
+// iPAQ h4350: bluish silver above, the chrome app keys and five-way in a recessed chrome band,
+// then a slate blue-grey panel whose top edge sags in the middle like the key rows, with pale
+// silver domed keys (the number keys a darker grey), black legends and blue function characters.
+// Straight sides down to big rounded lower corners. Hidden, the row ends in the panel's rounded
+// corners. Everything above the row's lower 32 units is drawn the same either way.
 void paintH4350Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                         const DeviceControlView& view) {
     const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
     const float W=width,row=profile.height-profile.keyboardHeight;
     const int ox=(width-profile.width)/2;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
-    // Body outline: straight sides down the row, then a slight taper and wide lower corners.
+    // Body outline: straight sides and wide lower corners.
     const float corner=view.keyboard ? 40 : 30;
     auto body=[&](float x,float y) {
-        const float inset=view.keyboard ? 5*clamp01((y-row)/(H-row)) : 0;
         const SDL_Rect r{0,-int(corner)-2,int(W),int(H+corner)+2};
-        return deviceRoundedDistance(r,corner,W*0.5f+std::fabs(x-W*0.5f)+inset,y);
+        return deviceRoundedDistance(r,corner,x,y);
     };
     canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
     canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
@@ -3060,7 +3068,7 @@ void paintH4350Controls(Canvas& canvas, const DeviceControlProfile& profile, int
     canvas.paint(0,0,W,8,[&](float,float y) {return canvas.edge(std::fabs(y-3.2f)-1.2f)*0.8f;},
                  [](float,float,Rgb) {return Rgb{242,245,250};});
 
-    // The recessed band: blue chrome with a bright reflection near its top, its sides closing in.
+    // The recessed band: mirror chrome with a bright reflection near its top, its sides closing in.
     const float bandTop=22;
     auto band=[&](float x,float y) {
         const float inset=20+8*clamp01((y-bandTop)/70);
@@ -3070,12 +3078,12 @@ void paintH4350Controls(Canvas& canvas, const DeviceControlProfile& profile, int
     const float bandBottom=std::min(H,110.f);
     canvas.paint(0,bandTop-3,W,bandBottom,[&](float x,float y) {
         return canvas.edge(std::fabs(band(x,y)-0.8f)-0.8f)*0.7f*canvas.edge(body(x,y));
-    },[](float,float,Rgb) {return Rgb{84,94,116};});
+    },[](float,float,Rgb) {return Rgb{90,94,104};});
     canvas.paint(0,bandTop-3,W,bandBottom,[&](float x,float y) {return canvas.edge(band(x,y))*canvas.edge(body(x,y));},
                  [&](float x,float y,Rgb) {
         const float t=clamp01((y-bandTop)/60);
-        Rgb c=mix(Rgb{104,138,186},Rgb{50,78,122},t);
-        c=c+Rgb{70,74,70}*std::exp(-std::pow((y-bandTop-8)/3.5f,2.f));
+        Rgb c=mix(Rgb{196,202,212},Rgb{104,110,124},t);
+        c=c+Rgb{56,54,50}*std::exp(-std::pow((y-bandTop-8)/3.5f,2.f));
         // Shadow under the band's top lip.
         c=c*(1-0.4f*clamp01(1+band(x,y)/3)*clamp01((bandTop+6-y)/6));
         return c+Rgb{4,4,5}*speckle(x,y);
@@ -3097,12 +3105,12 @@ void paintH4350Controls(Canvas& canvas, const DeviceControlProfile& profile, int
         const auto& b=profile.buttons[i];
         if(b.section!=DeviceControlSection::main || deviceNavigatorButton(profile,b))continue;
         SDL_Rect r=b.bounds;r.x+=ox;
-        paintIpaqRoundKey(canvas,r,down(b.key),b.icon,1.f);
+        paintIpaqRoundKey(canvas,r,down(b.key),b.icon,1.f,true);
     }
-    // The five-way sits in a dark rounded-square surround.
+    // The five-way sits in a thin dark rounded-square surround.
     {
-        SDL_Rect s=profile.navigator;s.x+=ox-5;s.y-=5;s.w+=10;s.h+=10;
-        const float sc=profile.navigatorCorner+5;
+        SDL_Rect s=profile.navigator;s.x+=ox-2;s.y-=2;s.w+=4;s.h+=4;
+        const float sc=profile.navigatorCorner+2;
         auto ds=[&](float x,float y) {return deviceRoundedDistance(s,sc,x,y);};
         canvas.paint(s.x-3,s.y-3,s.x+s.w+3,s.y+s.h+5,[&](float x,float y) {return clamp01((2-ds(x,y-1.6f))/4)*0.35f;},
                      [](float,float,Rgb) {return Rgb{0,0,0};});
@@ -3112,14 +3120,21 @@ void paintH4350Controls(Canvas& canvas, const DeviceControlProfile& profile, int
             return canvas.edge(std::fabs(ds(x,y)+0.7f)-0.35f)*0.5f*clamp01((s.y+s.h*0.5f-y)/(s.h*0.5f));
         },[](float,float,Rgb) {return Rgb{140,150,170};});
     }
-    // Chrome that mirrors the blue band: a bright rim, a blue dish and a pale select key.
-    paintNavigator(canvas,profile,ox,pressed,{Rgb{16,18,24},Rgb{228,236,248},Rgb{96,110,136},Rgb{92,122,170},
-                                              Rgb{44,62,98},Rgb{255,255,255},9,0.45f,0.35f,0.6f,
-                                              Rgb{14,16,22},Rgb{214,226,244},Rgb{84,104,140},Rgb{255,255,255}});
+    // Mirror chrome: a bright rim, a darker dish and a chrome select key.
+    paintNavigator(canvas,profile,ox,pressed,{Rgb{16,18,24},Rgb{240,242,246},Rgb{118,122,132},Rgb{186,192,202},
+                                              Rgb{82,88,100},Rgb{255,255,255},9,0.45f,0.35f,0.6f,
+                                              Rgb{14,16,22},Rgb{236,239,244},Rgb{132,138,150},Rgb{255,255,255}});
     if(!view.keyboard)return;
 
     const SilverKeyLook keys{Rgb{40,44,54},Rgb{242,245,250},Rgb{168,176,192},Rgb{14,14,16},Rgb{132,140,158},
                              Rgb{22,24,30},Rgb{22,24,30},1.3f,0.66f};
+    // The number keys (U I O, J K L, N M, 9 and 0) are a darker grey.
+    const SilverKeyLook numberKeys{Rgb{40,44,54},Rgb{190,194,202},Rgb{124,130,144},Rgb{10,10,12},Rgb{132,140,158},
+                                   Rgb{22,24,30},Rgb{22,24,30},1.3f,0.62f};
+    auto numberKey=[](int index) {
+        for(int n:{6,7,8,16,17,18,26,27,28,36})if(index==n)return true;
+        return false;
+    };
     const Rgb blue{26,104,196};
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
@@ -3132,7 +3147,7 @@ void paintH4350Controls(Canvas& canvas, const DeviceControlProfile& profile, int
         auto dk=[&](float x,float y) {return deviceRoundedDistance(r,kc,x,y);};
         canvas.paint(r.x-4,r.y-2,r.x+r.w+4,r.y+r.h+6,[&](float x,float y) {return clamp01((3-dk(x,y-2.2f))/5)*0.4f;},
                      [](float,float,Rgb) {return Rgb{0,0,0};});
-        paintSilverKey(canvas,r,kc,held,b.icon,1,keys,false);
+        paintSilverKey(canvas,r,kc,held,b.icon,1,numberKey(index) ? numberKeys : keys,false);
         const float sink=held ? 0.7f : 0,cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f+sink;
         const Rgb ink=held ? Rgb{58,60,66} : Rgb{22,24,30};
         const Rgb fn=held ? blue*0.6f : blue;
@@ -3157,7 +3172,8 @@ void paintH4350Controls(Canvas& canvas, const DeviceControlProfile& profile, int
             text(legend.face,cx,cy,0.95f,0.55f,ink);
         } else if(*legend.face) {
             text(legend.face,small ? cx+2.5f : cx,small ? cy+1.5f : cy,1.55f,0.8f,ink);
-            if(*legend.blue)text(legend.blue,cx-7.5f,cy-7,0.85f,0.5f,fn);
+            // T's underscore is printed up level with the other function characters.
+            if(*legend.blue)text(legend.blue,cx-7.5f,*legend.blue=='_' ? cy-10 : cy-7,0.85f,0.5f,fn);
         }
         switch(legend.mark) {
             case H4350Mark::del: case H4350Mark::enter: {
