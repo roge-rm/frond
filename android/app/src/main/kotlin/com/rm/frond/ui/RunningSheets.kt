@@ -630,9 +630,9 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     !device.serialPort -> null
                     model.serialSync -> "Sync Manager"
                     model.serial.choice == InfraredChoice.PLP_PRINTER && model.serial.error == null && jobs != null ->
-                        "Printer via PC, ${jobs.bytes} bytes received"
+                        RunningSheets.pcPrinterText(jobs.state)
                     model.serial.choice == InfraredChoice.PRINTER && model.serial.error == null && model.serialPrinterJobs != null ->
-                        "Printer, ${model.serialPrinterJobs?.bytes} bytes received"
+                        RunningSheets.serialPrinterText(model.serialPrinterJobs.state)
                     else -> portText(model.serial, model.serialRelay)
                 }
                 ConnItem("Serial port", device.serialPort, text) { choosing = LinkKind.SERIAL }

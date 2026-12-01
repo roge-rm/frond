@@ -37,9 +37,10 @@ class PrintStore(
 
     sealed class Poll {
         object Idle : Poll()
-        class Bytes(val bytes: Long) : Poll()
+        // state is the status line's: ready, receiving or waiting.
+        class Bytes(val bytes: Long, val state: String) : Poll()
         // A job was added; size is the held file's new size.
-        class Added(val bytes: Long, val size: Long, val version: Int) : Poll()
+        class Added(val bytes: Long, val size: Long, val version: Int, val state: String) : Poll()
         class Failed(val message: String) : Poll()
     }
 
@@ -48,7 +49,7 @@ class PrintStore(
         val status = PrintJob.parseStatus(request("status").message)
         if (!status.valid) return Poll.Idle
         // Bytes counts a job still coming in too, so leaving the printer asks first.
-        if (!status.received) return Poll.Bytes(status.bytes + status.receiving)
+        if (!status.received) return Poll.Bytes(status.bytes + status.receiving, status.state)
         // A fresh name each time: a save that timed out may still be written by the core later.
         val job = File(dir, "job-${++counter}-${System.nanoTime()}.raw")
         // The core won't follow symlinks and /data/user/0 is one inside an app, so it gets the resolved path.
@@ -68,7 +69,7 @@ class PrintStore(
         val size = heldFile.length()
         version++
         onHeld(size, version)
-        Poll.Added(status.bytes, size, version)
+        Poll.Added(status.bytes, size, version, status.state)
     }
 
     // Clears the core's job and the held file. A failed clear keeps the held file.

@@ -134,6 +134,13 @@ object RunningSheets {
 
     // ---- Connections ----
 
+    // The serial port's printer readouts from the core's status state, worded as on the desktop.
+    fun serialPrinterText(state: String) = "Printer: " + if (state == "receiving") "receiving" else "ready"
+    fun pcPrinterText(state: String) = "Printer via PC: " + when (state) {
+        "ready", "receiving" -> state
+        else -> "waiting for Remote link"
+    }
+
     enum class ConnRow { BEAM, BLUETOOTH, SERIAL, USB, ZAURUS_USB, USB_RETRY, USB_PORT, WIFI_MODULE, DEBUGGER, CRADLE, HOTSYNC }
 
     enum class ZaurusUsbMode(val arg: String, val label: String) {
