@@ -138,7 +138,7 @@ class DeviceInputTest(unittest.TestCase):
                           'alphasmart-dana', 'alphasmart-dana-wireless', 'tapwave-zodiac-2', 'tapwave-zodiac-1', 'sony-clie-t415',
                           'hp-ipaq-210', 'hp-ipaq-rx1950', 'sharp-zaurus-sl-c3000', 'sharp-zaurus-sl-c1000',
                           'sharp-zaurus-sl-c3100', 'sharp-zaurus-sl-c3200', 'psion-revo', 'psion-revo-plus', 'psion-revo-618c',
-                          'hp-ipaq-h4350'])
+                          'psion-5mx', 'psion-mc218', 'psion-5mx-pro', 'hp-ipaq-h4350', 'hp-360lx'])
         by_name = {p['name']: p for p in data['profiles']}
         zire = by_name['palm-zire-72']
         self.assertEqual((zire['cohort'], zire['status'], zire['nor_bytes'], zire['raw_nand_bytes']),
@@ -161,6 +161,7 @@ class DeviceInputTest(unittest.TestCase):
         self.assertEqual(by_name['hp-ipaq-210']['status'], 'reserved')
         self.assertEqual(by_name['hp-ipaq-rx1950']['status'], 'experimental-desktop')
         self.assertEqual(by_name['hp-ipaq-h4350']['status'], 'reserved')
+        self.assertEqual(by_name['hp-360lx']['status'], 'reserved')
         self.assertEqual(by_name['sharp-zaurus-sl-c3000']['status'], 'staged')
         zaurus = by_name['sharp-zaurus-sl-c3000']
         for model in ('c1000', 'c3100', 'c3200'):

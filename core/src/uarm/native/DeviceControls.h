@@ -21,7 +21,7 @@ enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, ri
                                calendarGrid, menu, phoneEnd };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
-                                nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint };
+                                nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -173,6 +173,14 @@ constexpr int treoKeyCount=36;
 // maps them.
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
+// HP 360LX keyboard key n, 0-63 by rows from the top left, as placeholders until a board maps
+// them. There are more keys than the keyboard range holds: 42-49 share ids with the Zire 72's
+// Voice, Hold, HotSync and the Zodiac's keys, and 50-63 take the free ids after the PEGA-GC10's
+// (whose keys hit-test differently), so a bring-up has to map them before any frontend sends them.
+constexpr KeyId hp360lxKey(int n) { return KeyId(n<50 ? keyIdKeyboard + n : keyIdPadHold + 1 + (n - 50)); }
+constexpr int hp360lxKeyCount=64;
+static_assert(hp360lxKey(49)<keyIdPadUp && hp360lxKey(hp360lxKeyCount-1)<keyIdCount,
+              "HP 360LX placeholder keys miss the game controller's and fit the key ids");
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
@@ -624,6 +632,34 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{99,36,112,70},35,{133,55,44,30},
                                                      DeviceControlStyle::treo650,0.42f,1,0,144,{0,0,0,0},0,0,0,0,0.1f};
+    // HP 360LX under its 640x240 screen, 1 unit per pixel: the lid's lower bezel with a small
+    // light at each corner and the hinge barrel, then the keyboard (hideable) in five rows of
+    // light keys with dark modifiers, from photos of Dan's US unit and a French one. The real
+    // keyboard is about 15% wider than the screen, so it is pulled in to fit; rows are 19 units
+    // apart with 15-unit keys. Legends are in hp360lxLegends, in this order.
+    static const DeviceButton hp360lx[] = {
+#define LX(n,x,y,w,label) {hp360lxKey(n), {x,y,w,15}, label, DeviceControlIcon::legend, 0, kb}
+        LX(0,22,58,31,"Esc"),LX(1,65,58,31,"1"),LX(2,108,58,31,"2"),LX(3,151,58,31,"3"),LX(4,194,58,31,"4"),
+        LX(5,237,58,31,"5"),LX(6,280,58,31,"6"),LX(7,322,58,31,"7"),LX(8,365,58,31,"8"),LX(9,408,58,31,"9"),
+        LX(10,451,58,31,"0"),LX(11,494,58,31,"Minus"),LX(12,537,58,31,"Equals"),LX(13,580,58,31,"Backspace"),
+        LX(14,18,77,31,"Grave"),LX(15,62,77,31,"Q"),LX(16,105,77,31,"W"),LX(17,148,77,31,"E"),LX(18,191,77,31,"R"),
+        LX(19,234,77,31,"T"),LX(20,276,77,31,"Y"),LX(21,319,77,31,"U"),LX(22,362,77,31,"I"),LX(23,405,77,31,"O"),
+        LX(24,448,77,31,"P"),LX(25,491,77,31,"Left bracket"),LX(26,534,77,31,"Right bracket"),
+        LX(27,577,77,31,"Backslash"),
+        LX(28,15,96,47,"Tab"),LX(29,76,96,31,"A"),LX(30,119,96,31,"S"),LX(31,162,96,31,"D"),LX(32,205,96,31,"F"),
+        LX(33,248,96,31,"G"),LX(34,291,96,31,"H"),LX(35,333,96,31,"J"),LX(36,376,96,31,"K"),LX(37,419,96,31,"L"),
+        LX(38,462,96,31,"Semicolon"),LX(39,505,96,31,"Apostrophe"),LX(40,562,96,57,"Enter"),
+        LX(41,13,115,68,"Shift"),LX(42,95,115,31,"Z"),LX(43,138,115,31,"X"),LX(44,181,115,31,"C"),
+        LX(45,224,115,31,"V"),LX(46,267,115,31,"B"),LX(47,310,115,31,"N"),LX(48,352,115,31,"M"),
+        LX(49,395,115,31,"Comma"),LX(50,438,115,31,"Full stop"),LX(51,481,115,31,"Slash"),LX(52,527,115,31,"Up"),
+        LX(53,573,115,42,"Caps"),
+        LX(54,13,134,40,"Ctrl"),LX(55,67,134,31,"Windows"),LX(56,113,134,42,"Alt"),LX(57,170,134,30,"Backlight"),
+        LX(58,217,134,183,"Space and on"),LX(59,414,134,30,"Fn"),LX(60,459,134,31,"Del"),LX(61,503,134,31,"Left"),
+        LX(62,547,134,31,"Down"),LX(63,594,134,32,"Right"),
+#undef LX
+    };
+    static const DeviceControlProfile hp360lxProfile{640,172,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
+                                                     DeviceControlStyle::hp360lx,0.27f,1,0,124};
     // The Sprint (CDMA) Treo 650: the same keys in Sprint's darker finish.
     static const DeviceControlProfile treo650SprintProfile=[] {
         auto p=treo650Profile;
@@ -831,6 +867,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
         case DeviceArt::hpIpaqH4350: return h4350Profile;
+        case DeviceArt::hp360lx: return hp360lxProfile;
         default: return empty;
     }
 }

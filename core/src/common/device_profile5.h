@@ -31,7 +31,7 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
                        treo650, zire31, pilotProfessional,
                        t615c, n710c, nx70v,
-                       revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint };
+                       revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -578,6 +578,9 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeInvalid, "hp-ipaq-h4350", "HP iPAQ h4350", DeviceGroup5::none, 0, DeviceCohort5::reserved, DeviceSupport5::reserved,
      DeviceDetect5::none, 0, 0, DeviceBoard5::none, DeviceArt::hpIpaqH4350, {},
      0, 0, 0, 0, DisplayMode::mode_240x320, 0, false},
+    {deviceTypeInvalid, "hp-360lx", "HP 360LX", DeviceGroup5::none, 0, DeviceCohort5::reserved, DeviceSupport5::reserved,
+     DeviceDetect5::none, 0, 0, DeviceBoard5::none, DeviceArt::hp360lx, {},
+     0, 0, 0, 0, DisplayMode::mode_640x240, 0, false},
 };
 
 // The HP iPAQ rx1950's firmware Frond runs: HP's WM5 ROM (OS 5.1.1702, ROM 1.01.00 ENG) as the CEBL.nbf

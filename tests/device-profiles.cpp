@@ -42,7 +42,7 @@ int main() {
     std::set<std::string> names;
     std::set<int> types;
     unsigned desktopCount = 0;
-    const std::vector<std::string> reserved{"hp-ipaq-210", "hp-ipaq-h4350"};
+    const std::vector<std::string> reserved{"hp-ipaq-210", "hp-ipaq-h4350", "hp-360lx"};
     for (const auto& p : deviceProfiles5) {
         // Names are unique, short and plain; they go into session headers.
         assert(names.insert(p.name).second && std::strlen(p.name) <= deviceNameMax5);
@@ -139,7 +139,7 @@ int main() {
         nor.resize(at + 12);
         assert(!inspect().profile && !inspect().hasHeader);
     }
-    assert(desktopCount == 41 && names.size() == 48 && types.size() == 46);
+    assert(desktopCount == 41 && names.size() == 49 && types.size() == 46);
     assert(std::string(deviceName5(deviceTypeTX)) == "palm-tx" && std::string(deviceName5(deviceTypeE2)) == "palm-e2");
     assert(deviceProfileNamed5("palm-tx")->capabilities.serial && deviceProfileNamed5("palm-e2")->capabilities.serial);
     // Unknown names are refused, including numbers, old ids, case and prefixes.
@@ -469,11 +469,13 @@ int main() {
             assert(deviceProfileRunnerEligible5(type));
         for (const char* name : {"palm-iiix", "palm-iii", "palm-m515", "palm-iiie", "palm-iiixe", "palm-v", "palm-vx", "palm-m100",
                                   "palm-m105", "palm-m125", "palm-m500", "ibm-workpad-c500", "palm-iiic", "palm-m505",
-                                  "palm-m130", "palm-m520", "sony-clie-t415", "hp-ipaq-210", "hp-ipaq-h4350"})
+                                  "palm-m130", "palm-m520", "sony-clie-t415", "hp-ipaq-210", "hp-ipaq-h4350", "hp-360lx"})
             assert(!deviceProfileRunnerEligible5(deviceProfileNamed5(name)->deviceType));
-        // The other Windows Mobile iPAQs are reserved names with art and their screen's display mode.
+        // The other Windows Mobile iPAQs and the HP 360LX H/PC are reserved names with art and their
+        // screen's display mode.
         const std::pair<const char*, DisplayMode> ipaqs[] = {{"hp-ipaq-210", DisplayMode::mode_480x640},
-                                                             {"hp-ipaq-h4350", DisplayMode::mode_240x320}};
+                                                             {"hp-ipaq-h4350", DisplayMode::mode_240x320},
+                                                             {"hp-360lx", DisplayMode::mode_640x240}};
         for (auto [name, mode] : ipaqs) {
             const auto* p = deviceProfileNamed5(name);
             assert(p && p->deviceType == deviceTypeInvalid && p->board == DeviceBoard5::none && p->defaultDisplay == mode);
@@ -481,7 +483,8 @@ int main() {
         }
         assert(deviceProfileNamed5("hp-ipaq-210")->art == DeviceArt::hpIpaq210 &&
                deviceProfileNamed5("hp-ipaq-rx1950")->art == DeviceArt::hpIpaqRx1950 &&
-               deviceProfileNamed5("hp-ipaq-h4350")->art == DeviceArt::hpIpaqH4350);
+               deviceProfileNamed5("hp-ipaq-h4350")->art == DeviceArt::hpIpaqH4350 &&
+               deviceProfileNamed5("hp-360lx")->art == DeviceArt::hp360lx);
     }
 
     palmIIIx();
