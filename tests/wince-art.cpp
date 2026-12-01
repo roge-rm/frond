@@ -166,10 +166,11 @@ void hp360lx(const std::string& out) {
     for(size_t i:{0u,1u,13u,28u,40u,41u,48u,53u,57u,58u,63u})checkHeld(d,p.buttons[i],1);
 }
 
-// The reserved iPAQs, for renders only; tests/device-controls.cpp checks their geometry.
+// The iPAQs, for renders only; tests/device-controls.cpp checks their geometry.
 void ipaqRenders(const std::string& out) {
     renders({"hp-ipaq-210",DeviceArt::hpIpaq210,480,640},out,keyIdHard1);
     renders({"hp-ipaq-h4350",DeviceArt::hpIpaqH4350,240,320},out,h4350Key(0));
+    renders({"hp-ipaq-rx1950",DeviceArt::hpIpaqRx1950,240,320},out,keyIdHard1);
 }
 }
 

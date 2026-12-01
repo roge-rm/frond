@@ -509,17 +509,17 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // Inbox, Wireless), the outer ones higher, close round a near-square mirror chrome five-way
     // with a dark glossy centre key. Power is on the top edge.
     static const DeviceButton rx1950[] = {
-        {keyIdHard1, {9,51,66,66}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {80,73,66,66}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {334,73,66,66}, "Inbox", DeviceControlIcon::inbox},
-        {keyIdHard4, {405,51,66,66}, "Wireless", DeviceControlIcon::wireless},
-        {keyIdUp, {222,44,36,30}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {222,128,36,30}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {174,84,36,34}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {270,84,36,34}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {214,78,52,46}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {9,27,66,66}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {80,49,66,66}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {334,49,66,66}, "Inbox", DeviceControlIcon::inbox},
+        {keyIdHard4, {405,27,66,66}, "Wireless", DeviceControlIcon::wireless},
+        {keyIdUp, {222,20,36,30}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {222,104,36,30}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {174,60,36,34}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {270,60,36,34}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {214,54,52,46}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile rx1950Profile{480,178,rx1950,std::size(rx1950),{170,40,140,122},40,{214,78,52,46},
+    static const DeviceControlProfile rx1950Profile{480,150,rx1950,std::size(rx1950),{170,16,140,122},40,{214,54,52,46},
                                                     DeviceControlStyle::rx1950,0.5f,2,14};
     // iPAQ h4350 on a 240-wide screen, the body scaled to the strip's width: four round keys
     // (Calendar, Contacts, Inbox, Task switcher), the outer ones higher, round a chrome five-way

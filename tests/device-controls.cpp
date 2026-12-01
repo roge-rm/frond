@@ -1622,7 +1622,7 @@ static void tg50PadAttachWhileHeld();
 static void ipaqArt() {
     struct Case { const char* name; DeviceArt art; int width, height, unit, units; DeviceControlStyle style; };
     const Case cases[]={{"hp-ipaq-210",DeviceArt::hpIpaq210,480,640,1,150,DeviceControlStyle::ipaq210},
-                        {"hp-ipaq-rx1950",DeviceArt::hpIpaqRx1950,240,320,2,178,DeviceControlStyle::rx1950},
+                        {"hp-ipaq-rx1950",DeviceArt::hpIpaqRx1950,240,320,2,150,DeviceControlStyle::rx1950},
                         {"hp-ipaq-h4350",DeviceArt::hpIpaqH4350,240,320,2,324,DeviceControlStyle::h4350}};
     for(const auto& c:cases) {
         assert(deviceArt(c.name)==c.art && !deviceSilkscreen(c.art).count);
