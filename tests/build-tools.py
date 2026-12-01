@@ -18,6 +18,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import package_policy as policy
+import installer_shims
 
 copy_spec = importlib.util.spec_from_file_location('copy_core', ROOT / 'tools/copy-core.py')
 copy_core = importlib.util.module_from_spec(copy_spec)
@@ -37,7 +38,7 @@ class PackageCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='frond-package-cli-') as directory:
             tools = Path(directory) / 'tools'
             tools.mkdir()
-            for name in ('package-deb.py', 'package_policy.py'):
+            for name in ('package-deb.py', 'package_policy.py', 'installer_shims.py'):
                 shutil.copyfile(ROOT / 'tools' / name, tools / name)
             script = tools / 'package-deb.py'
             help_result = subprocess.run([sys.executable, str(script), '--help'], capture_output=True)
@@ -158,6 +159,11 @@ class PackagePolicyTests(unittest.TestCase):
             phone.parent.mkdir(parents=True)
             shutil.copyfile(root / 'out/frond', phone)
             phone.chmod(0o755)
+            # Stand-in Windows installer helpers in the synthetic out/installer-shims.
+            shims = root / 'out/installer-shims'
+            shims.mkdir()
+            for name in installer_shims.REQUIRED:
+                (shims / name).write_text('Synthetic fixture, not a Windows helper.\n')
             # Seed ignored/private data near every tempting broad-copy input.
             for name in ('out/TX.rom', 'out/private.session', 'doc/private.frond', 'firmware.bin'):
                 (root / name).write_text('PRIVATE-MARKER-DO-NOT-PACKAGE')
