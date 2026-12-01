@@ -740,7 +740,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     // While running, the choice is saved only once the core has opened it.
     auto serialChanged = [this] {
         if (client.running()) {
-            if (client.available()) send("serial-mode", serialArgument());
+            if (!leaveSerialPrinterOk()) {
+                const QSignalBlocker blocked(serial);
+                serial->setCurrentIndex(std::max(0, serial->findData(runningPreferences.serial)));
+                return;
+            }
+            // The confirm dialog lets a poll go out, so the switch may have to wait for its reply.
+            if (client.available()) send("serial-mode", serialArgument()); else serialQueued = true;
             return;
         }
         refresh();
@@ -1210,7 +1216,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else endExchange();
         if (cardProgress) { cardProgress->hide(); cardProgress->deleteLater(); cardProgress = nullptr; }
         irSyncWorks = true; irSyncStartupPending = false;
-        holdKnown = holdOn = irdaQueued = false; gamepadState.clear(); cradleSetting.clear(); cradleStartupPending = false; showCamera("pattern");
+        holdKnown = holdOn = irdaQueued = serialQueued = false; gamepadState.clear(); cradleSetting.clear(); cradleStartupPending = false; showCamera("pattern");
         mipsTimer->stop();
         batteryTimer->stop();
         palmHolder->release(); embedded = embedWanted = embedTried = panelWasOpen = fitOffPending = showPending = false;
@@ -1261,6 +1267,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::result, this, [this] { QTimer::singleShot(0, this, [this] {
         applyBluetoothLink();
         if (irdaQueued && client.running() && !stopping && client.available()) { irdaQueued = false; send("irda-mode", irdaArgument()); }
+        if (serialQueued && client.running() && !stopping && client.available()) { serialQueued = false; send("serial-mode", serialArgument()); }
         if (!controllerMapUnsent.isEmpty() && client.running() && !stopping && client.available() &&
             send("controller-map", controllerMapUnsent)) controllerMapUnsent.clear();
         sendAppActive();
@@ -3804,6 +3811,18 @@ bool MainWindow::leavePrinterOk() {
                                  tr("The infrared printer has output you haven't saved or printed. Changing the choice discards it."),
                                  QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
 }
+// Leaving the serial port's Printer or Printer via PC cuts off a job still arriving; held jobs stay.
+bool MainWindow::leaveSerialPrinterOk() {
+    const auto& was = runningPreferences.serial;
+    if ((was != "printer" && was != "plp-printer") || serialChoice() == was) return true;
+    const auto& s = was == "printer" ? serialPrint.status : pcPrint.status;
+    if (!s.valid || (s.receiving <= 0 && s.state != "receiving")) return true;
+    return QMessageBox::question(this, tr("Discard the print?"),
+                                 was == "printer"
+                                     ? tr("The serial printer is receiving a print. Changing the choice discards it.")
+                                     : tr("The PC printer is receiving a print. Changing the choice discards it."),
+                                 QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
+}
 void MainWindow::loadIrdaSettings() {
     const auto& value = runningPreferences.infrared;
     const QSignalBlocker blocked(irda);
@@ -4189,7 +4208,7 @@ void MainWindow::loadUsbSettings() {
     printerPanel->hideReceived();
 }
 void MainWindow::printerPoll() {
-    if (!client.running() || stopping || busy || irdaQueued || !client.available()) return;
+    if (!client.running() || stopping || busy || irdaQueued || serialQueued || !client.available()) return;
     const auto caps = frondFirmware::capabilities(runningDevice);
     const auto port = printerPanel->port();
     // One request at a time: every source that's wanted takes a turn of the poll, the Dana Wireless's
