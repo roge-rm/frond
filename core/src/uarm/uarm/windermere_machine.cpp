@@ -11,6 +11,7 @@
 
 #include "CPCrc.h"
 #include "CPU.h"
+#include "MMU.h"
 #include "arm710_cost.h"
 #include "arm920_state.h"
 #include "machine_state_archive.h"
@@ -74,7 +75,7 @@ namespace {
     // Passes that didn't repeat before a loop is left alone until the next event.
     constexpr unsigned pollRetries = 4;
 
-    // The Pro's v1.09 bootloader reading a CompactFlash sector into DRAM, MMU off, lr the ATA data port:
+    // The Pro's v1.09 bootloader reading a CompactFlash sector into DRAM, lr the ATA data port:
     // 0x8280 LDRH r0,[lr]; STRH r0,[r2],#2; LDRH r0,[lr]; STRH r0,[r2],#2; SUBS r3,r3,#1; BHI 0x8280. A pass
     // from just after the read at 0x8280 to just after the next is 6 instructions: two stores, two reads.
     constexpr uint32_t copyReadPc = 0x8280;
@@ -1350,8 +1351,11 @@ void WindermereMachine::copyPass(uint64_t target) {
     // r3 counts the passes left with this one; the last two stay with the interpreter (BHI falls through).
     passes = std::min<uint64_t>(passes, r[3] < 2 ? 0 : r[3] - 2);
     // Each pass reads 4 bytes; the read that ends the sector (the next sector, the interrupt) stays too.
-    const uint32_t port = r[14] - PsionEtna::cardBase;
-    const unsigned readable = r[14] >= PsionEtna::cardBase ? etna.cardDataReadable(port) : 0;
+    // lr is a virtual address (the bootloader runs with the MMU on, mapped flat); the data port is where it maps.
+    const MMUTranslateResult lr = mmuTranslateInspect(cpuGetMMU(cpuCore), r[14], false);
+    const uint32_t port = MMU_TRANSLATE_RESULT_PA(lr) - PsionEtna::cardBase;
+    const unsigned readable =
+        MMU_TRANSLATE_RESULT_OK(lr) && port < 4 * PsionEtna::windowSize ? etna.cardDataReadable(port) : 0;
     passes = std::min<uint64_t>(passes, readable < 2 ? 0 : (readable - 2) / 4);
     uint32_t pa = 0;
     if (passes < pollMinPasses || !cpuInspectMapping(cpuCore, r[2], uint32_t(4 * passes), pa) || pa < dramBase ||
