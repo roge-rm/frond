@@ -2824,7 +2824,7 @@ for line in s.makefile('rb'):
         const auto directory = QFileInfo(frondSessions::machineDirOf(path)).canonicalFilePath();
         const auto cf = directory + '/' + frondSessions::zaurusCf;
         QCOMPARE(QFileInfo(cf).size(), qint64(4 << 20));
-        QCOMPARE(args().value(args().indexOf("--engine") + 1), QString("exact"));
+        QCOMPARE(args().value(args().indexOf("--engine") + 1), QString("fast"));
         QCOMPARE(frondAudio::lowLatencyOption(zaurus, {}, {}), QString("--low-latency-queue"));
         QVERIFY(args().contains("--microdrive-writable"));
         QCOMPARE(args().value(args().indexOf("--microdrive") + 1), cf);
@@ -3164,13 +3164,35 @@ with output.open('wb') as image:
 
     void fiveMxScreenOnly_data() {
         QTest::addColumn<QString>("deviceId");
-        QTest::newRow("5mx") << QString("psion-5mx");
-        QTest::newRow("MC218") << QString("psion-mc218");
-        QTest::newRow("5mx Pro") << QString("psion-5mx-pro");
+        QTest::addColumn<QString>("serialChoice");
+        QTest::newRow("5mx") << QString("psion-5mx") << QString("plp-printer");
+        QTest::newRow("MC218") << QString("psion-mc218") << QString("printer");
+        QTest::newRow("5mx Pro") << QString("psion-5mx-pro") << QString("printer");
+    }
+
+    void serialPrinterChoice() {
+        for (const char* id : {"psion-revo", "psion-revo-plus", "psion-5mx", "psion-mc218", "psion-5mx-pro"}) {
+            QVERIFY2(frondFirmware::psionLink(frondFirmware::deviceFromId(id)), id);
+        }
+        QVERIFY(!frondFirmware::psionLink(frondFirmware::deviceFromId("sharp-zaurus-sl-c3000")));
+        QComboBox combo;
+        combo.addItem("Off", "off");
+        combo.addItem("Modem", "modem");
+        for (const bool psion : {true, false}) {
+            frondLink::setPrinterChoice(&combo, psion);
+            frondLink::setPcPrinterChoice(&combo, psion);
+            QCOMPARE(combo.findData("printer") >= 0, psion);
+            QCOMPARE(combo.findData("plp-printer") >= 0, psion);
+            if (psion) {
+                QCOMPARE(combo.itemText(combo.findData("printer")), QString("Printer"));
+                QCOMPARE(combo.findData("plp-printer"), combo.findData("printer") + 1);
+            }
+        }
     }
 
     void fiveMxScreenOnly() {
         QFETCH(QString, deviceId);
+        QFETCH(QString, serialChoice);
         cardsReset();
         QSettings().clear();
         QSettings().setValue("resume", false);
@@ -3190,7 +3212,7 @@ with output.open('wb') as image:
         frondSessions::Preferences prefs;
         prefs.fastEngine = false;
         prefs.peripheralsSet = true;
-        prefs.serial = "plp-printer";
+        prefs.serial = serialChoice;
         prefs.infrared = "phone";
         prefs.showKeyboard = false;
         prefs.screenOnly = true;
@@ -3207,11 +3229,12 @@ with output.open('wb') as image:
         QVERIFY(screen && !screen->isHidden() && screen->isChecked());
         const auto args = read("launch-args");
         QVERIFY(args.contains("--hide-buttons") && args.contains("--hide-keyboard") && args.contains("--window-fit\nfit"));
-        QVERIFY(args.contains("--engine\nexact") && args.contains("--serial\nplp-printer") && args.contains("--irda\nphone"));
+        QVERIFY(args.contains("--engine\nexact") && args.contains("--serial\n" + serialChoice.toLatin1()) && args.contains("--irda\nphone"));
         QVERIFY(!args.contains("--no-sound") && args.contains("--sync-machine\n"));
         auto* serial = window.findChild<QComboBox*>("serialMode");
         auto* infrared = window.findChild<QComboBox*>("irdaMode");
-        QVERIFY(serial && serial->findData("plp-printer") >= 0 && serial->findData("modem") >= 0);
+        QVERIFY(serial && serial->findData("plp-printer") >= 0 && serial->findData("printer") >= 0 && serial->findData("modem") >= 0);
+        QCOMPARE(serial->currentData().toString(), serialChoice);
         QVERIFY(infrared && infrared->findData("phone") >= 0 && infrared->findData("printer") >= 0);
         screen->click();
         QTRY_VERIFY(read("display-commands").contains("buttons=on\n"));

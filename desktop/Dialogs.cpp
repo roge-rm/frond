@@ -697,6 +697,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     infrared->setCurrentIndex(std::max(0, infrared->findData(prefs.infrared.startsWith("tcp:") ? QString("tcp") : prefs.infrared)));
     if (prefs.infrared == "phone") { frondLink::setPhoneChoice(infrared, true); infrared->setCurrentIndex(infrared->findData("phone")); }
     if (prefs.serial == "modem") { frondLink::setModemChoice(serial, true); serial->setCurrentIndex(serial->findData("modem")); }
+    if (prefs.serial == "printer") { frondLink::setPrinterChoice(serial, true); serial->setCurrentIndex(serial->findData("printer")); }
     if (prefs.serial == "plp-printer") { frondLink::setPcPrinterChoice(serial, true); serial->setCurrentIndex(serial->findData("plp-printer")); }
     if (prefs.serial == "ppp") { frondLink::setPppChoice(serial, true); serial->setCurrentIndex(serial->findData("ppp")); }
     if (prefs.serial == "keyboard") { frondLink::setKeyboardChoice(serial, true, true); serial->setCurrentIndex(serial->findData("keyboard")); }
@@ -928,6 +929,7 @@ void MachineSettings::setDevice(Device device) {
         const QSignalBlocker blocked(serial);
         const auto mode = serial->currentData();
         frondLink::setModemChoice(serial, known && frondFirmware::capabilities(device).modem);
+        frondLink::setPrinterChoice(serial, known && frondFirmware::psionLink(device));
         frondLink::setPcPrinterChoice(serial, known && frondFirmware::psionLink(device));
         frondLink::setPppChoice(serial, hasSerial && frondFirmware::directPpp(device));
         frondLink::setKeyboardChoice(serial, known && frondFirmware::runs68k(device) && frondFirmware::capabilities(device).serial,
