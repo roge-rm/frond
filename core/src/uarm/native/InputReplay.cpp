@@ -20,14 +20,27 @@ bool InputReplay::Load(const std::string& path, const SoC* soc, int width, int h
     return Load(path, width, height, error);
 }
 
-bool InputReplay::Load(const std::string& path, int width, int height, std::string& error, int left, int top,
-                       bool revoKeys) {
+void InputReplay::Reset() {
     static uint64_t loads = 0;
     id = ++loads;
     events.clear();
     snapshots.clear();
     next = 0;
     paused = false;
+}
+
+void InputReplay::LoadKeyPress(KeyId key, KeyId modifier) {
+    Reset();
+    if (modifier != keyInvalid) events.push_back({0, Kind::keyDown, 0, 0, modifier, {}});
+    const uint64_t press = modifier == keyInvalid ? 0 : 70;
+    events.push_back({press, Kind::keyDown, 0, 0, key, {}});
+    events.push_back({press + 300, Kind::keyUp, 0, 0, key, {}});
+    if (modifier != keyInvalid) events.push_back({press + 370, Kind::keyUp, 0, 0, modifier, {}});
+}
+
+bool InputReplay::Load(const std::string& path, int width, int height, std::string& error, int left, int top,
+                       bool revoKeys) {
+    Reset();
     std::ifstream file(path);
     if (!file) { error = "cannot open input replay: " + path; return false; }
     const std::unordered_map<std::string, KeyId> keys = {

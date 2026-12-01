@@ -66,7 +66,8 @@ constexpr bool deviceTypeIsPsion5mxFamily5(int deviceType) {
 }
 
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
-    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType);
+    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
+           deviceType == deviceTypeHp360lx;
 }
 
 #endif  // _DEVICE_TYPE5_H_

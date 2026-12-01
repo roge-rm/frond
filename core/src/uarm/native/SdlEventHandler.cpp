@@ -199,27 +199,29 @@ bool SdlEventHandler::TapZaurusPower(KeyId key) {
 void SdlEventHandler::ServiceHolds() {
     const uint64_t now = soc->GetTime(), seen = holdsSeenAt;
     holdsSeenAt = now;
-    // A reset puts guest time back: it lets go of the timed holds, so Power isn't down while it boots.
+    // A reset puts guest time back and clears the timed input.
     if (now < seen) {
+        ReleaseReplayKeys();
         ReleaseTimedPower();
         return;
     }
-    if (!powerTapHeld || now - powerTapAt < zaurusPowerHoldMs * 1000000) return;
-    powerTapHeld = false;
-    if (builtInHolds[keyIdPower] && --builtInHolds[keyIdPower] == 0 && !hardKeys[keyIdPower] && pointerKey != keyIdPower)
-        soc->KeyUp(keyIdPower);
-    redrawRequested = true;
+    if (powerTapHeld && now - powerTapAt >= zaurusPowerHoldMs * 1000000) ReleaseTimedPower();
 }
 
 bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
-    if (key != keyIdPower) return false;
-    if (down) {
-        if (!replayPower && ++builtInHolds[key] == 1 && !hardKeys[key] && pointerKey != key) soc->KeyDown(key);
-        replayPower = true;
-    } else if (replayPower) {
-        replayPower = false;
+    if (key != keyIdPower) {
+        if (soc->GetDeviceType() != deviceTypeHp360lx) return false;
+        const int index = hp360lxKeyIndex(key);
+        if (index < 0) return false;
+        key = hp360lxKey(index);
+    }
+    if (down && !replayKeys[key]) {
+        replayKeys.set(key);
+        if (++builtInHolds[key] == 1 && !hardKeys[key] && pointerKey != key) soc->KeyDown(key);
+    } else if (!down && replayKeys[key]) {
+        replayKeys.reset(key);
         if (--builtInHolds[key] == 0 && !hardKeys[key] && pointerKey != key) soc->KeyUp(key);
-    } else if (!builtInHolds[key] && !hardKeys[key] && pointerKey != key) {
+    } else if (!down && key == keyIdPower && !builtInHolds[key] && !hardKeys[key] && pointerKey != key) {
         soc->KeyUp(key);
     }
     redrawRequested = true;
@@ -227,15 +229,17 @@ bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
 }
 
 void SdlEventHandler::ReleaseReplayKeys() {
-    if (replayPower) ReplayKey(keyIdPower, false);
+    if (replayKeys.none()) return;
+    for (unsigned key = 1; key < replayKeys.size(); ++key) {
+        if (replayKeys[key]) ReplayKey(static_cast<KeyId>(key), false);
+    }
 }
 
 void SdlEventHandler::ReleaseTimedPower() {
-    const unsigned timed = unsigned(powerTapHeld) + unsigned(replayPower);
-    if (!timed) return;
-    powerTapHeld = replayPower = false;
-    builtInHolds[keyIdPower] -= std::min(builtInHolds[keyIdPower], timed);
-    if (!builtInHolds[keyIdPower] && !hardKeys[keyIdPower] && pointerKey != keyIdPower) soc->KeyUp(keyIdPower);
+    if (!powerTapHeld) return;
+    powerTapHeld = false;
+    if (--builtInHolds[keyIdPower] == 0 && !hardKeys[keyIdPower] && pointerKey != keyIdPower)
+        soc->KeyUp(keyIdPower);
     redrawRequested = true;
 }
 
@@ -317,6 +321,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_KEYDOWN: {
+                const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
                 if (!shortcutSink && revo &&
                     event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
@@ -327,7 +332,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 }
                 if (shortcutSink) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
-                                                       controlView.zaurus.has_value() || revo)) {
+                                                       controlView.zaurus.has_value() || revo || hp360lx)) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -354,8 +359,12 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 KeyId builtIn = soc->GamepadAttached() ? clieGamepadHostKey(scan) : keyInvalid;
-                if (!builtIn) builtIn = controlView.zaurus ? zaurusKeyboardKey(scan)
-                                      : revo ? revoHostKey(scan, controlView.revo && revoFiveMx(*controlView.revo)) : builtInKeyboardKey(*inputControls, scan);
+                if (!builtIn) {
+                    if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan);
+                    else if (revo) builtIn = revoHostKey(scan, controlView.revo && revoFiveMx(*controlView.revo));
+                    else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
+                    else builtIn = builtInKeyboardKey(*inputControls, scan);
+                }
                 if (scan > SDL_SCANCODE_UNKNOWN && size_t(scan) < builtInHeld.size() && builtIn) {
                     if (!builtInHeld[scan]) {
                         builtInHeld[scan] = builtIn;
@@ -744,8 +753,11 @@ void SdlEventHandler::SetAppActive(bool active) {
     else if (!SDL_GetKeyboardFocus()) ReleaseInputs(true);
 }
 
-void SdlEventHandler::ReleaseInputs(bool keepTimedPower) {
-    if (!keepTimedPower) ReleaseTimedPower();
+void SdlEventHandler::ReleaseInputs(bool keepTimedHolds) {
+    if (!keepTimedHolds) {
+        ReleaseReplayKeys();
+        ReleaseTimedPower();
+    }
     ReleaseFingers();
     ReleasePointer();
     soc->ReleaseKeyboard();
@@ -773,13 +785,12 @@ void SdlEventHandler::ReleaseInputs(bool keepTimedPower) {
     padDirections = {};
     UpdateStick();
     hostKeys.fill(false); codeHolds.fill(0);
-    const unsigned timedPower = unsigned(powerTapHeld) + unsigned(replayPower);
     for (unsigned key=1;key<hardKeys.size();++key) {
-        if ((hardKeys[key] || builtInHolds[key]) && !(key == keyIdPower && timedPower)) soc->KeyUp(static_cast<KeyId>(key));
+        const unsigned timed = unsigned(replayKeys[key]) + unsigned(key == keyIdPower && powerTapHeld);
+        if ((hardKeys[key] || builtInHolds[key]) && !timed) soc->KeyUp(static_cast<KeyId>(key));
         hardKeys[key]=false;
+        builtInHolds[key]=timed;
     }
-    builtInHolds.fill(0);
-    builtInHolds[keyIdPower] = timedPower;
     builtInHeld.fill(keyInvalid);
     redrawRequested=true;
 }

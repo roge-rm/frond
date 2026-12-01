@@ -385,6 +385,9 @@ class MainWindow : public QMainWindow {
     QWidget* zaurusRemoteKeys{};
     QTimer* zaurusRemoteRelease{};
     QString zaurusRemoteState, zaurusRemoteKey;
+    QWidget *hpPanelKeys{}, *hpCfSocketRow{}, *hpPcCardRow{};
+    QComboBox *hpCfSocket{}, *hpPcCard{};
+    QString hpCfSocketState, hpPcCardState;
     QWidget* zaurusCfPanel{};
     QLabel* zaurusCfState{};
     QPushButton *cfCreate{}, *zaurusCfAttach{}, *zaurusCfReinsert{}, *zaurusCfEject{}, *zaurusCfFiles{}, *zaurusCfExport{}, *zaurusCfRetry{};

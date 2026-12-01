@@ -127,16 +127,16 @@ data class Device internal constructor(
     val epoc: Boolean get() = os == "epoc"
     // Lists only the hardware it has; the others grey out what isn't done yet.
     val listsPresentOnly: Boolean get() = runs68k || epoc
-    // A drawn keyboard the Show keyboard setting hides: the TG50's and the Revo's.
-    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc
+    // A drawn keyboard the Show keyboard setting hides.
+    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc || hp360lx
     val screenOnlyChoice: Boolean get() = epoc && compactFlash
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
 
     // The real Zire 72, Zire 31 and Z22 have no serial port (USB only), so it's left out of the list rather than greyed.
     val serialAbsent: Boolean get() = id == "palm-zire-72" || id == "palm-zire-31" || id == "palm-z22"
-    // The Palm infrared keyboard. The Dana's and the Revo's keyboards are built in.
-    val infraredKeyboard: Boolean get() = keyboard && !isDana() && !epoc
+    // The Palm infrared keyboard. The Dana, Psion and HP 360LX have built-in keyboards.
+    val infraredKeyboard: Boolean get() = keyboard && !isDana() && !epoc && !hp360lx
     // A CLIE with the jog side tab gets the Jog controls choice; with a silkscreen it has no
     // keyboard, so the keyboard choice puts them beside the silkscreen and buttons.
     val jogControls: Boolean get() = sideTabWidth > 0
@@ -167,13 +167,13 @@ data class Device internal constructor(
     val firmwareLabel: String get() = when {
         nandBoot -> "NAND image"
         psion5mxPro -> "Bootloader image (v1.09)"
-        runs68k || epoc -> "ROM image"
+        runs68k || epoc || hp360lx -> "ROM image"
         else -> "NOR image"
     }
     val fastAudio: Boolean get() = fastAudioNorMd5 != null || firmwareVariants.any { it.fastAudioNorMd5 != null }
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The Zodiac's
     // sound has neither.
-    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !nandBoot
+    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !nandBoot && !hp360lx
     val coreFlags: List<String> get() = listOf("--device", id)
     // New SD card sizes in MiB, 32 MB to the device's largest card. "2 GB" is 1886 MiB like a real 2 GB card.
     val sdSizes: List<Int> get() = if (!sdSlot) emptyList() else
@@ -183,19 +183,20 @@ data class Device internal constructor(
     // The Tapwave Zodiac: a landscape screen, an engine of its own that runs best on Fast, and an
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
-    // The cores take --gdb on the PXA devices and the 68k ones; the Zodiac, rx1950, Z22 and Revo machines have no gdb stub.
-    val gdbServer: Boolean get() = !zodiac && !rx1950 && !nandBoot && !epoc
+    // The cores take --gdb on the PXA devices and the 68k ones.
+    val gdbServer: Boolean get() = !zodiac && !rx1950 && !nandBoot && !epoc && !hp360lx
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val rx1950: Boolean get() = id == RX1950_ID
+    val hp360lx: Boolean get() = id == HP360LX_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
     val psion5mxFamily: Boolean get() = isPsion5mxFamily(id)
     val psion5mxPro: Boolean get() = id == PSION_5MX_PRO_ID
-    val compactFlash: Boolean get() = zaurus || psion5mxFamily
+    val compactFlash: Boolean get() = zaurus || psion5mxFamily || hp360lx
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id == "palm-tx" || id == "palm-zire-72") Engine.FAST else Engine.EXACT
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || id == HP360LX_ID
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || hp360lx
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

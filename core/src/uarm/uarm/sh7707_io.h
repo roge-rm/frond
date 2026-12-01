@@ -15,6 +15,8 @@ class Io {
         void (*dacOutput)(void*, unsigned channel, uint8_t value, bool enabled){};
         void (*serialTransmit)(void*, unsigned channel, uint8_t value, bool irda){};
         void (*gpioChanged)(void*, Port port){};
+        void (*infraredChanged)(void*){};
+        void (*cardControlChanged)(void*, unsigned, uint8_t, uint8_t){};
     };
 
     struct LcdFrame {
@@ -72,9 +74,18 @@ class Io {
         serialCts = high;
     }
     bool serialRts() const;
+    struct SerialMode {
+        unsigned bitCycles, frameBits, format;
+        bool receive, transmit, receiveRoom;
+    };
+    SerialMode serialMode(unsigned channel) const;
+    bool infraredEnabled() const { return !standby && !serialStopped(1) && irdaMode(1); }
+    uint32_t serialReceiveDisables(unsigned channel) const { return serialDisables[channel]; }
     void clockSerial(unsigned channel, uint64_t bitClocks);
 
     void setAdcTrigger(bool high);
+    uint8_t dacLevel(unsigned channel) const { return dacData[channel]; }
+    bool dacOutputEnabled(unsigned channel) const;
     LcdFrame lcdFrame() const;
     const std::array<uint16_t, 16>& lcdPalette() const { return palette; }
 
@@ -120,6 +131,7 @@ class Io {
     uint64_t irqGeneration{};
     std::array<Serial, 3> serial{Serial(true), Serial(), Serial()};
     bool serialCts{};
+    std::array<uint32_t, 3> serialDisables{};
     std::array<Card, 2> cards{};
     std::array<uint16_t, 12> portControl{
         0, 0, 0xaaaa, 0xaaaa, 0xaaaa, 0xaaaa, 0xaaaa, 0xaaaa, 0, 0, 0, 0xa888};
@@ -164,7 +176,9 @@ class Io {
     bool writeSerial(unsigned channel, unsigned reg, unsigned size, uint32_t value);
     bool serialStopped(unsigned channel) const;
     bool irdaMode(unsigned channel) const;
+    void infraredChanged() const;
     unsigned serialBitCycles(unsigned channel) const;
+    unsigned serialFrameBits(unsigned channel) const;
     bool serialTransmitReady(unsigned channel) const;
     void startSerialTransmit(unsigned channel);
     void advanceSerial(unsigned channel, uint64_t clocks);

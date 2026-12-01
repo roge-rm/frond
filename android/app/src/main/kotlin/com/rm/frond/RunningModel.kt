@@ -262,6 +262,53 @@ class RunningModel(
         }
     }
 
+    var hpCfSocket by mutableStateOf<String?>(null)
+        private set
+    var hpPcCard by mutableStateOf<String?>(null)
+        private set
+
+    fun readHpCards() {
+        if (!device.hp360lx || busy != null || waitingForGdb) return
+        val l = link ?: return
+        activity.lifecycleScope.launch {
+            val (socket, card) = withContext(Dispatchers.IO) {
+                l.request("hp-cf-socket", timeoutSeconds = 10) to l.request("hp-pc-card", timeoutSeconds = 10)
+            }
+            if (busy != null) return@launch
+            if (socket.ok) hpCfSocket = socket.message
+            if (card.ok) hpPcCard = card.message.substringBefore(' ')
+        }
+    }
+
+    fun changeHpCfSocket(adapter: Boolean) {
+        device("Changing CF slot", "Couldn't change the CF slot", false) { l ->
+            val reply = l.request("hp-cf-socket", if (adapter) "pc-card" else "cf", timeoutSeconds = 10)
+            if (!reply.ok) return@device reply.message
+            val card = l.request("hp-pc-card", timeoutSeconds = 10)
+            activity.runOnUiThread {
+                hpCfSocket = reply.message
+                if (card.ok) hpPcCard = card.message.substringBefore(' ')
+            }
+            null
+        }
+    }
+
+    fun changeHpPcCard(insert: Boolean) {
+        device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
+            val reply = l.request("hp-pc-card", if (insert) "modem" else "off", timeoutSeconds = 10)
+            if (!reply.ok) return@device reply.message
+            activity.runOnUiThread { hpPcCard = reply.message.substringBefore(' ') }
+            null
+        }
+    }
+
+    fun pressHpPanelKey(key: String) {
+        device("Pressing key", "Couldn't press the display key", false) { l ->
+            val reply = l.request("hp-panel-key", key, timeoutSeconds = 10)
+            if (reply.ok) null else reply.message
+        }
+    }
+
     // The card's state without a busy dialog, for the bar's icon.
     fun readCard() {
         val c = card ?: return

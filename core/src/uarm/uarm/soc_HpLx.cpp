@@ -4,20 +4,366 @@
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <optional>
 #include <utility>
+
+#include "HostUartPort.h"
+#include "audio_queue.h"
+#include "sdcard.h"
+#include "hplx_pc_uart.h"
+#include "net/WifiRouter.h"
+#include "SerialModem.h"
+#include "spitz_cf_ethernet.h"
 
 namespace {
 
 constexpr uint64_t nsPerSecond = 1000000000;
-constexpr uint64_t inputHoldMs = 100;
+constexpr uint64_t penHoldMs = 100;
+constexpr uint64_t keyHoldMs = 50;
+constexpr int powerKeyIndex = hp360lxKeyCount;
+
+int hpKeyIndex(KeyId key) {
+    return key == keyIdPower ? powerKeyIndex : hp360lxKeyIndex(key);
+}
 constexpr auto hostSlice = std::chrono::milliseconds(12);
 
-bool isEnter(KeyId key) {
-    // The 360LX keyboard art's Enter key.
-    return key == keyIdSelect || key == keyIdKeyboard + 40;
+}  // namespace
+
+struct SocHpLx::SerialPort final : HostUartPort {
+    explicit SerialPort(SocHpLx& soc) : soc(soc) {}
+    static constexpr unsigned channel = HpLx::Machine::serialChannel;
+    SocHpLx& soc;
+    Read read{};
+    Write write{};
+    Active active{};
+    Detached detached{};
+    void* context{};
+    uint64_t nextReceive{};
+    uint_fast16_t receiving{hostUartNone};
+    uint32_t receiveDisables{};
+
+    Sh7707::Io& Io() const { return soc.machine.soc().io(); }
+
+    bool Attach(Read r, Write w, Active a, Detached d, void* c) override {
+        if (context || soc.Halted()) return false;
+        read = r;
+        write = w;
+        active = a;
+        detached = d;
+        context = c;
+        soc.machine.setSerialOutput(this, [](void* self, uint8_t byte) {
+            auto& port = *static_cast<SerialPort*>(self);
+            if (port.write) port.write(byte, port.context);
+        });
+        return true;
+    }
+
+    void Detach() override {
+        soc.machine.setSerialOutput(nullptr, nullptr);
+        soc.machine.setSerialInputs(false, false);
+        read = nullptr;
+        write = nullptr;
+        active = nullptr;
+        detached = nullptr;
+        context = nullptr;
+        receiving = hostUartNone;
+        nextReceive = 0;
+    }
+
+    void Replaced() {
+        if (!context) return;
+        const auto notify = detached;
+        void* const host = context;
+        Detach();
+        if (notify) notify(host);
+    }
+
+    bool SetInputs(uint8_t asserted) override {
+        if (soc.Halted()) return false;
+        soc.machine.setSerialInputs(asserted & hostUartDsr, asserted & hostUartCts);
+        return true;
+    }
+
+    bool WantsInput() const override { return Io().serialMode(channel).receiveRoom; }
+    bool ReceiverEnabled() const override { return Io().serialMode(channel).receive; }
+    uint32_t DisableCount() const override { return Io().serialReceiveDisables(channel); }
+    void Kick() override { if (receiving == hostUartNone) nextReceive = 0; }
+
+    HostUartMode Mode() const override {
+        const auto mode = Io().serialMode(channel);
+        return {soc.machine.soc().clocks().peripheral / mode.bitCycles, mode.format,
+                mode.receive, mode.transmit};
+    }
+
+    bool ModemSide(uint64_t& nowNs, bool& dtr) const override {
+        nowNs = soc.GetTime();
+        dtr = soc.machine.serialDtr();
+        return true;
+    }
+
+    void Pump(uint64_t now) {
+        if (now < nextReceive) return;
+        if (receiving != hostUartNone && DisableCount() == receiveDisables)
+            Io().receiveSerial(channel, uint8_t(receiving));
+        receiving = hostUartNone;
+
+        // Poll idle peers at one millisecond. An incoming byte takes a
+        // complete frame time before the SCIF sees it.
+        const auto hz = soc.CoreHz();
+        nextReceive = now + hz / 1000;
+        const auto mode = Io().serialMode(channel);
+        if (!mode.receiveRoom || (active && !active(context))) return;
+        const uint64_t peripheral = soc.machine.soc().clocks().peripheral;
+        if (!peripheral) return;
+        const auto value = read(context);
+        if (value & ~0xffu) return;
+        receiving = value;
+        receiveDisables = DisableCount();
+        nextReceive = now + (hz * mode.bitCycles * mode.frameBits + peripheral - 1) / peripheral;
+    }
+};
+
+struct SocHpLx::InfraredPort final : HostInfraredPort {
+    explicit InfraredPort(SocHpLx& soc) : soc(soc) {}
+    static constexpr unsigned channel = HpLx::Machine::infraredChannel;
+    SocHpLx& soc;
+    SerialHostHooks hooks{};
+    HostUartMode previousMode{};
+    bool previousPower{};
+    uint32_t receiveDisables{};
+    uint_fast16_t receiving{hostUartNone};
+    uint64_t nextReceive{};
+
+    const Sh7707::Io& Io() const { return soc.machine.soc().io(); }
+
+    uint64_t Time() override { return soc.GetTime(); }
+    bool SetHooks(const SerialHostHooks* next) override {
+        if (next && (hooks.read || soc.Halted())) return false;
+        soc.machine.flushClocks();
+        hooks = next ? *next : SerialHostHooks{};
+        receiving = hostUartNone;
+        nextReceive = 0;
+        if (!next) {
+            soc.machine.setInfraredOutput(nullptr, nullptr, nullptr);
+            return true;
+        }
+        previousMode = Mode();
+        previousPower = PowerEnabled();
+        receiveDisables = Io().serialReceiveDisables(channel);
+        soc.machine.setInfraredOutput(this, [](void* context, uint8_t value) {
+            auto& port = *static_cast<InfraredPort*>(context);
+            if (port.hooks.write) port.hooks.write(value, port.hooks.context);
+        }, [](void* context) {
+            static_cast<InfraredPort*>(context)->ObserveMode();
+        });
+        return true;
+    }
+
+    void Replaced() {
+        if (!hooks.read) return;
+        receiving = hostUartNone;
+        nextReceive = 0;
+        if (hooks.replaced) hooks.replaced(hooks.context);
+    }
+
+    bool PowerEnabled() override { return Io().infraredEnabled(); }
+    bool ReceiveEnabled() override { return PowerEnabled() && Io().serialMode(channel).receive; }
+    HostUartMode Mode() override {
+        if (!PowerEnabled()) return {};
+        const auto mode = Io().serialMode(channel);
+        return {soc.machine.soc().clocks().peripheral / mode.bitCycles, mode.format,
+                mode.receive, mode.transmit};
+    }
+
+    void Kick() override { if (receiving == hostUartNone) nextReceive = 0; }
+    bool HostIoPaused() override { return false; }
+    bool Sleeping() override { return soc.PowerSleeping(); }
+    bool KeyboardAttached() override { return false; }
+
+    void ObserveMode() {
+        const auto mode = Mode();
+        const bool power = PowerEnabled();
+        const bool changed = mode.baud != previousMode.baud || mode.format != previousMode.format ||
+                             mode.receive != previousMode.receive || power != previousPower;
+        const auto disables = Io().serialReceiveDisables(channel);
+        if (changed || disables != receiveDisables) {
+            receiving = hostUartNone;
+            nextReceive = 0;
+        }
+        previousMode = mode;
+        previousPower = power;
+        receiveDisables = disables;
+        if (changed && hooks.modeChanged) hooks.modeChanged(hooks.context);
+    }
+
+    void Pump(uint64_t now) {
+        ObserveMode();
+        if (now < nextReceive) return;
+        auto& io = soc.machine.soc().io();
+        if (receiving != hostUartNone && ReceiveEnabled()) io.receiveSerial(channel, uint8_t(receiving));
+        receiving = hostUartNone;
+        const auto hz = soc.CoreHz();
+        nextReceive = now + hz / 1000;
+        const auto mode = io.serialMode(channel);
+        if (!PowerEnabled() || !mode.receiveRoom || (hooks.pending && !hooks.pending(hooks.context))) return;
+        const uint64_t peripheral = soc.machine.soc().clocks().peripheral;
+        if (!peripheral) return;
+        const auto value = hooks.read(hooks.context);
+        if (value & ~0xffu) return;
+        receiving = value;
+        nextReceive = now + (hz * mode.bitCycles * mode.frameBits + peripheral - 1) / peripheral;
+    }
+};
+
+HostInfraredPort* SocHpLx::InfraredHostPort() {
+    if (!infrared) infrared = std::make_unique<InfraredPort>(*this);
+    return infrared.get();
 }
 
-}  // namespace
+HostUartPort* SocHpLx::SerialHostPort() {
+    if (!serial) serial = std::make_unique<SerialPort>(*this);
+    return serial.get();
+}
+
+struct SocHpLx::PcCard {
+    // The stock CE serial detector looks for an eight-port ISA serial range.
+    static constexpr uint8_t modemCis[] = {
+        0x15, 23, 4, 1, 'F','r','o','n','d',0, 'P','C',' ','C','a','r','d',' ','M','o','d','e','m',0,0xff,
+        0x21, 2, 2, 0,
+        0x22, 4, 0, 2, 0, 0,
+        0x1a, 5, 1, 1, 0, 2, 1,
+        0x1b, 12, 0xc1, 0x41, 0x19, 1, 0xb5, 0x1e, 0xa3, 0x60, 0xf8, 0x02, 7, 0x20,
+        0x14, 0,
+        0xff,
+    };
+    static uint8_t EthernetAttribute(uint32_t offset) {
+        // Socket LP-E identity used by the Windows CE SH-3 miniport.
+        static const auto cis = [] {
+            std::vector<uint8_t> bytes;
+            const auto append = [&bytes](std::initializer_list<uint8_t> values) {
+                bytes.insert(bytes.end(), values);
+            };
+            const auto name = [&bytes](std::string_view value) {
+                bytes.insert(bytes.end(), value.begin(), value.end());
+                bytes.push_back(0);
+            };
+            constexpr std::string_view product = "Low Power Ethernet CF";
+            constexpr std::string_view maker = "Socket Communications, Inc";
+            append({0x01, 2, 0, 0xff, 0x15, uint8_t(product.size() + maker.size() + 5), 4, 1});
+            name(product);
+            name(maker);
+            append({0xff, 0x20, 4, 0x04, 0x01, 0x2e, 0x44, 0x21, 2, 6, 0, 0x22, 8, 4, 6});
+            bytes.insert(bytes.end(), SpitzCfEthernet::mac.begin(), SpitzCfEthernet::mac.end());
+            append({0x1a, 5, 1, 1, 0, 2, 1});
+            // Socket's miniport requests a 32-byte I/O range at 0x300.
+            append({0x1b, 11, 0xc1, 1, 0x18, 0xe5, 0x60, 0x00, 0x03, 0x1f, 0x30, 0xff, 0xff});
+            append({0x14, 0, 0xff});
+            return bytes;
+        }();
+        return !(offset & 1) && offset / 2 < cis.size() ? cis[offset / 2] : 0xff;
+    }
+    explicit PcCard(SocHpLx& soc) : soc(soc), uart(&soc, [](void* context) {
+        return static_cast<SocHpLx*>(context)->GetTime();
+    }) {}
+    ~PcCard() { modem.Stop(); }
+
+    SocHpLx& soc;
+    HpLx::PcUart uart;
+    SerialModem modem;
+    std::unique_ptr<frondNet::WifiRouter> network;
+    std::optional<SpitzCfEthernet> ethernet;
+    uint64_t nextPoll{}, sent{}, received{};
+
+    void Reset() {
+        if (ethernet) ethernet->Reset();
+        else uart.Reset();
+        nextPoll = 0;
+    }
+
+    void Poll(uint64_t now) {
+        if (now < nextPoll) return;
+        nextPoll = now + 1000000;
+        if (ethernet) {
+            network->Poll(now);
+            std::vector<uint8_t> frame;
+            for (unsigned i = 0; i < 64 && network->Receive(frame); ++i)
+                if (ethernet->Receive(frame.data(), frame.size())) ++received;
+        } else {
+            modem.Service();
+            uart.Poll();
+        }
+        soc.machine.refreshCardPins(HpLx::Machine::pcCardSocket);
+    }
+
+    void Access(bool attribute, uint32_t offset, bool write, uint8_t* data, unsigned size) {
+        if (attribute) {
+            if (write || offset & 1) return;
+            if (ethernet) data[0] = EthernetAttribute(offset);
+            else if (offset / 2 < sizeof(modemCis)) data[0] = modemCis[offset / 2];
+            return;
+        }
+        if (ethernet) {
+            const unsigned port = offset & 0x1f;
+            const auto transmit = [](void* context, const uint8_t* frame, size_t count) {
+                auto& card = *static_cast<PcCard*>(context);
+                ++card.sent;
+                card.network->Input(frame, count, card.soc.GetTime());
+            };
+            if (port >= 0x10) {
+                // The LP-E decodes the data and reset ports in eight-byte windows.
+                ethernet->Access(port >= 0x18 ? 0x1f : 0x10, write, data, size, transmit, this);
+            } else {
+                for (unsigned i = 0; i < size && port + i < 0x10; ++i)
+                    ethernet->Access(port + i, write, data + i, 1, transmit, this);
+            }
+            return;
+        }
+        for (unsigned i = 0; i < size; ++i) {
+            const unsigned reg = (offset + i) & 7;
+            if (write) uart.WriteRegister(reg, data[i]);
+            else data[i] = uart.ReadRegister(reg);
+        }
+    }
+};
+
+bool SocHpLx::SetPcCard(const std::string& type) {
+    constexpr unsigned socket = HpLx::Machine::pcCardSocket;
+    if (type == "off") {
+        if (pcCard) machine.ejectCard(socket);
+        pcCard.reset();
+        return true;
+    }
+    if (type != "ethernet" && type != "modem") return false;
+    if (pcCard) return pcCard->ethernet.has_value() == (type == "ethernet");
+
+    auto next = std::make_unique<PcCard>(*this);
+    if (type == "ethernet") {
+        next->network = std::make_unique<frondNet::WifiRouter>();
+        if (!next->network->Valid()) return false;
+        next->ethernet.emplace();
+    } else {
+        std::string error;
+        if (!next->modem.Start(&next->uart, error)) return false;
+    }
+    const HpLx::Machine::IoCard bus{next.get(),
+        [](void* context, bool attribute, uint32_t offset, bool write, uint8_t* data, unsigned size) {
+            static_cast<PcCard*>(context)->Access(attribute, offset, write, data, size);
+        }, [](void* context) {
+            static_cast<PcCard*>(context)->Reset();
+        }, [](void* context) {
+            auto& card = *static_cast<PcCard*>(context);
+            return card.ethernet ? card.ethernet->Irq() : card.uart.Irq();
+        }};
+    if (!machine.insertIoCard(bus)) return false;
+    pcCard = std::move(next);
+    return true;
+}
+
+std::string SocHpLx::PcCardState() const {
+    if (!pcCard) return machine.cardInserted(HpLx::Machine::pcCardSocket) ? "storage" : "off";
+    if (!pcCard->ethernet) return pcCard->modem.Describe();
+    return "ethernet tx=" + std::to_string(pcCard->sent) + " rx=" + std::to_string(pcCard->received);
+}
 
 SocHpLx::SocHpLx(std::vector<uint8_t> rom, bool emulatedTime, bool fastEngine)
     : machine(HpLx::Board::spitfire, std::move(rom), false, true, fastEngine),
@@ -27,9 +373,16 @@ SocHpLx::SocHpLx(std::vector<uint8_t> rom, bool emulatedTime, bool fastEngine)
     displayConfiguration = deviceConfigurationDisplayConfigForDevice(GetDeviceType(), GetDisplayMode());
 }
 
+SocHpLx::~SocHpLx() = default;
+
 void SocHpLx::ClearInputAndFrame() {
-    enterRelease = enterRepeat = penRelease = jamRelease = 0;
-    enterDown = penHeld = false;
+    if (serial) serial->Replaced();
+    if (infrared) infrared->Replaced();
+    keys = {};
+    penRelease = 0;
+    penHeld = false;
+    if (audioQueue) audioQueueClear(audioQueue);
+    UpdateAudioSink();
     ResetPendingFrame();
     SetFramebufferDirty();
 }
@@ -83,32 +436,108 @@ std::string SocHpLx::StopText() const {
     return text;
 }
 
-void SocHpLx::SetEnter(bool down) {
-    if (enterDown == down) return;
-    const uint64_t hold = CoreHz() / 1000 * inputHoldMs;
-    if (down) enterRelease = machine.ticks() + hold;
-    else enterRepeat = machine.ticks() + hold;
-    machine.setEnter(down);
-    enterDown = down;
+bool SocHpLx::SetCfInPcCard(bool value) {
+    if (CompactFlashInserted()) return value == cfInPcCard;
+    if (value && pcCard) return false;
+    cfInPcCard = value;
+    return true;
+}
+
+bool SocHpLx::InsertCompactFlash(bool writeProtected) {
+    const unsigned socket = CfSocket();
+    if (cfInPcCard && pcCard) return false;
+    auto& store = sdCardStore(1);
+    const auto sectors = store.sectorCount();
+    if (!sectors || sectors > CfAta::maxSectors) return false;
+    if (machine.cardInserted(socket) && !CompactFlashInserted()) EjectCompactFlash();
+    const CfAta::Bus bus{uint32_t(sectors), !writeProtected, true, this,
+        [](void* context, uint32_t sector, uint8_t* data) {
+            return static_cast<SocHpLx*>(context)->CompactFlashInserted() && sdCardStore1Read(sector, data);
+        },
+        [](void* context, uint32_t sector, const uint8_t* data) {
+            return static_cast<SocHpLx*>(context)->CompactFlashInserted() && sdCardStore1Write(sector, data);
+        },
+        [](void* context) {
+            return static_cast<SocHpLx*>(context)->CompactFlashInserted() && sdCardStore(1).commit();
+        }, nullptr};
+    if (!machine.insertStorage(socket, bus)) return false;
+    cfEpoch = store.epoch();
+    return true;
+}
+
+bool SocHpLx::CompactFlashInserted() const {
+    return (!cfInPcCard || !pcCard) && machine.cardInserted(CfSocket()) &&
+           cfEpoch == sdCardStore(1).epoch();
+}
+
+void SocHpLx::EjectCompactFlash() {
+    if (!cfInPcCard || !pcCard) machine.ejectCard(CfSocket());
+}
+
+void SocHpLx::SetCompactFlashWriteProtect(bool locked) {
+    machine.setStorageWritable(CfSocket(), !locked);
+}
+
+bool SocHpLx::PenPanel(int& left, int& top, int& right, int& bottom) const {
+    left = top = 0;
+    right = HpLx::Machine::screenWidth - 1;
+    bottom = HpLx::Machine::screenHeight - 1;
+    return true;
+}
+
+void SocHpLx::UpdateAudioSink() {
+    if (audioQueue && pcmEnabled && !pcmSuspended) {
+        machine.setAudioOutput(audioQueue, [](void* context, uint32_t frame) {
+            audioQueuePush(static_cast<AudioQueue*>(context), frame);
+        });
+    } else {
+        machine.setAudioOutput(nullptr, nullptr);
+    }
+}
+
+bool SocHpLx::SetBattery(const BatteryPower& value) {
+    battery = value;
+    machine.setBattery(value);
+    return true;
+}
+
+void SocHpLx::SetKey(unsigned index, bool down) {
+    if (index == powerKeyIndex) machine.setPowerKey(down);
+    else machine.setKey(index, down);
 }
 
 void SocHpLx::JamKey(KeyId key, uint32_t durationMsec) {
-    if (!isEnter(key)) return;
-    SetEnter(true);
-    jamRelease = machine.ticks() + CoreHz() / 1000 * std::max<uint32_t>(inputHoldMs, durationMsec);
+    const int index = hpKeyIndex(key);
+    if (index < 0) return;
+    auto& hold = keys[index];
+    hold.jamRelease = std::max(hold.jamRelease, machine.ticks() + CoreHz() / 1000 *
+                              std::max<uint64_t>(keyHoldMs, durationMsec));
+    SetKey(index, true);
 }
 
 void SocHpLx::PumpInput() {
     const uint64_t now = machine.ticks();
-    if (jamRelease && now >= jamRelease) {
-        jamRelease = 0;
-        SetEnter(false);
+    const uint64_t holdTicks = CoreHz() / 1000 * keyHoldMs;
+    for (unsigned i = 0; i < keys.size(); ++i) {
+        auto& hold = keys[i];
+        if (!hold.jamRelease || now < hold.jamRelease) continue;
+        hold.jamRelease = 0;
+        SetKey(i, hold.down);
+        if (!hold.down) hold.nextChange = now + holdTicks;
     }
     while (keyEventQueue->GetSize()) {
         const auto event = keyEventQueue->Peek();
-        if (isEnter(event.key) && event.keyDown != enterDown) {
-            if (now < (event.keyDown ? enterRepeat : enterRelease) || jamRelease) break;
-            SetEnter(event.keyDown);
+        const int index = hpKeyIndex(event.key);
+        if (index >= 0) {
+            auto& hold = keys[index];
+            if (event.keyDown != hold.down) {
+                if (!hold.jamRelease && now < hold.nextChange) break;
+                hold.down = event.keyDown;
+                if (!hold.jamRelease) {
+                    SetKey(index, hold.down);
+                    hold.nextChange = now + holdTicks;
+                }
+            }
         }
         keyEventQueue->Pop();
     }
@@ -116,7 +545,7 @@ void SocHpLx::PumpInput() {
     while (penEventQueue->GetSize()) {
         const auto event = penEventQueue->Peek();
         if (!event.penDown && penHeld && now < penRelease) break;
-        if (event.penDown && !penHeld) penRelease = now + CoreHz() / 1000 * inputHoldMs;
+        if (event.penDown && !penHeld) penRelease = now + CoreHz() / 1000 * penHoldMs;
         machine.setPen(event.penDown, event.x, event.y);
         penHeld = event.penDown;
         penEventQueue->Pop();
@@ -130,13 +559,30 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     const auto requested = (__uint128_t(maxCycles) * hz + cyclesPerSecond - 1) / cyclesPerSecond;
     const auto deadline = std::chrono::steady_clock::now() + hostSlice;
     do {
+        const bool wasSleeping = PowerSleeping();
         PumpInput();
+        if (pcCard && !wasSleeping) pcCard->Poll(GetTime());
         const auto sliceEnd = std::min<__uint128_t>(requested, machine.ticks() - start + hz / 1000);
         do {
-            const auto budget = uint64_t(sliceEnd - (machine.ticks() - start));
-            if (machine.step(budget, true) == Sh7707::Soc::Step::busFault) return maxCycles;
+            auto stop = sliceEnd;
+            if (serial && serial->read) {
+                serial->Pump(machine.ticks());
+                stop = std::min<__uint128_t>(stop, serial->nextReceive - start);
+            }
+            if (infrared && infrared->hooks.read) {
+                infrared->Pump(machine.ticks());
+                stop = std::min<__uint128_t>(stop, infrared->nextReceive - start);
+            }
+            do {
+                const auto budget = uint64_t(stop - (machine.ticks() - start));
+                if (machine.step(budget, true) == Sh7707::Soc::Step::busFault) {
+                    machine.flushClocks();
+                    return maxCycles;
+                }
+            } while (machine.ticks() - start < stop);
         } while (machine.ticks() - start < sliceEnd);
         machine.flushClocks();
+        if (wasSleeping && !PowerSleeping()) ++wakes;
         if (!emulatedTime && (HostInputPending() || std::chrono::steady_clock::now() >= deadline)) break;
     } while (machine.ticks() - start < requested);
     return uint64_t(std::min<__uint128_t>(maxCycles,
@@ -146,11 +592,12 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
 uint32_t* SocHpLx::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirtyLine) {
     constexpr unsigned width = HpLx::Machine::screenWidth, height = HpLx::Machine::screenHeight;
     const bool visible = machine.screen(grey);
+    const bool backlight = machine.backlightOn();
     for (unsigned y = 0; y < height; ++y) {
         bool changed = framebufferDirty;
         for (unsigned x = 0; x < width; ++x) {
             const size_t index = y * width + x;
-            const uint32_t pixel = 0xff000000u | (visible ? uint32_t(grey[index]) * 0x010101 : 0);
+            const uint32_t pixel = visible ? HpLx::Machine::panelPixel(grey[index], backlight) : 0xff000000u;
             changed |= pixel != pixels[index];
             pixels[index] = pixel;
         }

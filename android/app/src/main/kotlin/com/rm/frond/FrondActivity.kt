@@ -1088,8 +1088,8 @@ open class FrondActivity : SDLActivity() {
         }, "FrondStopSave").start()
     }
 
-    // Dana toggles its native keyboard. Other devices show the IME only for an attached infrared keyboard,
-    // with a keyboard button in the corner. Hardware keys reach the core through SDL either way.
+    // Dana toggles its native keyboard. The Psion and HP 360LX send IME key presses to their
+    // built-in keyboards. Palm devices use the IME when their infrared keyboard is attached.
     private fun addKeyboard() {
         val layout = SDLActivity.getContentView() as? RelativeLayout ?: return
         if (!launchDevice().isDana()) {
@@ -1285,8 +1285,8 @@ open class FrondActivity : SDLActivity() {
             keyboardButton?.visibility = if (leaving || touchHidden) View.GONE else View.VISIBLE
             return
         }
-        // The Revo's keyboard is always there: the soft keyboard types on it.
-        if (launchDevice().epoc) {
+        // The soft keyboard types on the Psion or HP 360LX's built-in keyboard.
+        if (launchDevice().epoc || launchDevice().hp360lx) {
             keyboardAttached = true
             bar.keyboardKey = true
             syncCorner()
@@ -1744,14 +1744,19 @@ open class FrondActivity : SDLActivity() {
         }
     }
 
-    // Presses and releases the Palm's power key by key replay on the control link.
+    // Presses and releases the device's power key over the control link.
     private fun pressPower() {
         if (leaving) return
         Thread({
             // A file of its own per press, so two quick presses never share one.
             val file = File.createTempFile("power", ".replay", cacheDir)
             try {
-                val holdMs = if (launchDevice().zaurus) 2750 else 80
+                val device = launchDevice()
+                val holdMs = when {
+                    device.zaurus -> 2750
+                    device.hp360lx -> 250
+                    else -> 80
+                }
                 file.writeText("0 key-down power\n$holdMs key-up power\n")
                 // The core drops the microphone for input-replay; arm it again if it was on.
                 val wasOn = link.request("microphone-state", timeoutSeconds = 10).message == "on"

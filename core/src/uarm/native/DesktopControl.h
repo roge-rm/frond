@@ -36,6 +36,7 @@
 #include "../../common/sync/ActiveSync.h"
 #include "../../common/sync/SyncManager.h"
 #include "soc_PXA.h"
+#include "soc_HpLx.h"
 #include "soc_S3C2442.h"
 #include "pxa_UART.h"
 #include "native_boundary.h"
@@ -894,6 +895,35 @@ class DesktopControl {
             if (!path.empty() && !spitz.SetSpitzUsbDrive(path == "off" ? std::string{} : path))
                 return {false, "usb-host", "Could not attach the USB drive. Check the disk image and USB connection."};
             return {true, "zaurus-usb-host", spitz.SpitzUsbHostState()};
+        }
+        if (command == "hp-panel-key") {
+            if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
+                return {false, "unsupported", "This command requires an HP 360LX."};
+            if (!ctx.replay.Finished()) return {false, "busy", "Wait for the current key press or replay to finish."};
+            if (path == "backlight") ctx.replay.LoadKeyPress(hp360lxKey(57));
+            else if (path == "contrast-down") ctx.replay.LoadKeyPress(hp360lxKey(49), hp360lxKey(56));
+            else if (path == "contrast-up") ctx.replay.LoadKeyPress(hp360lxKey(50), hp360lxKey(56));
+            else return {false, "argument", "Choose backlight, contrast-down or contrast-up."};
+            ctx.replayStartedAt = commands::replayClockUsec(ctx);
+            return {true, "hp-panel-key", path};
+        }
+        if (command == "hp-cf-socket") {
+            if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
+                return {false, "unsupported", "This command requires an HP 360LX."};
+            auto& hp = static_cast<SocHpLx&>(*ctx.soc);
+            if (!path.empty() && path != "cf" && path != "pc-card")
+                return {false, "argument", "Use cf or pc-card."};
+            if (!path.empty() && !hp.SetCfInPcCard(path == "pc-card"))
+                return {false, "card", "Eject the current card first."};
+            return {true, "hp-cf-socket", hp.CfInPcCard() ? "pc-card" : "cf"};
+        }
+        if (command == "hp-pc-card") {
+            if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
+                return {false, "unsupported", "This command requires an HP 360LX."};
+            auto& hp = static_cast<SocHpLx&>(*ctx.soc);
+            if (!path.empty() && !hp.SetPcCard(path))
+                return {false, "card", "Eject the current card first. Use modem, ethernet or off."};
+            return {true, "hp-pc-card", hp.PcCardState()};
         }
         if (command == "zaurus-cf-network") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
@@ -1892,7 +1922,10 @@ class DesktopControl {
             if (!ctx.changeDisplay) return {false, "unsupported", "There is no window to change."};
             DisplayChange change;
             std::string error;
-            if (!parseDisplayChange(path, ctx.soc->GetDeviceType() == deviceTypeTG50 || deviceTypeIsWindermere5(ctx.soc->GetDeviceType()), change, error))
+            const auto device = ctx.soc->GetDeviceType();
+            const bool jogControls = device == deviceTypeTG50 || deviceTypeIsWindermere5(device);
+            if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx, jogControls,
+                                    change, error))
                 return {false, "argument", error};
             ctx.changeDisplay(change);
             return {true, "display", "queued"};
