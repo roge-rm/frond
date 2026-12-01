@@ -771,6 +771,7 @@ Install, files and backup run over the PLP link on the dock port. Leave Frond's 
 - Online through the dock modem: turn the Revo's Remote link off first, since it uses the same port. In its Control panel, Modems, make a new modem with Connect via Serial and make it the current one, turn smart dialling off, set Serial to Modem, then dial any number. See [Dial-up modem](#dial-up-modem).
 - Printing: use Printer over infrared or set Serial to Printer via PC and select Printer via PC in the Revo's print dialog. Frond offers Print, Save as PDF and Save raw file in the same print panel. Jobs with unsupported drawing commands can be saved as raw files.
 - Battery: the battery setting moves the Revo's level, which shows after about 16 seconds. Level 0 on battery switches it off, and On wakes it again.
+- **Display → Close case** or **Open case** operates the case switch. Set the guest's switch-off and switch-on behaviour in the Control panel under Switch on/off.
 
 ### Psion Series 5mx family
 

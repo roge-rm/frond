@@ -1665,7 +1665,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("hold-state");
             return;
         }
-        if (!stopping && deviceTypeIsPsion5mxFamily5(int(runningDevice)) &&
+        if (!stopping && frondFirmware::isPsion(runningDevice) &&
             (command == "reset" || command == "hard-reset"))
             client.requestBackground("psion-case");
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
@@ -2133,7 +2133,7 @@ void MainWindow::refresh() {
     shown(frondFirmware::hasHotSyncButton(currentDevice()), {hotSyncButton});
     hotSyncButton->setEnabled(enabled && !(cradleSetting == "detached"));
     controllerGroup->setVisible(runningRules::traitsFor(currentDevice()).controls);
-    shown(deviceTypeIsPsion5mxFamily5(int(currentDevice())), {psionCaseButton});
+    shown(frondFirmware::isPsion(currentDevice()), {psionCaseButton});
     psionCaseButton->setEnabled(enabled && !psionCase.isEmpty());
     shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
@@ -2754,7 +2754,7 @@ void MainWindow::chooseCamera(int index) {
 void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.
     batteryTimer->start(1000);
-    if (deviceTypeIsPsion5mxFamily5(int(runningDevice))) client.requestBackground("psion-case");
+    if (frondFirmware::isPsion(runningDevice)) client.requestBackground("psion-case");
     batteryTick();
     const auto protocol = frondDesktopSync::protocol(runningDevice);
     if (frondFirmware::runs68k(runningDevice) && frondFirmware::capabilities(runningDevice).infrared &&

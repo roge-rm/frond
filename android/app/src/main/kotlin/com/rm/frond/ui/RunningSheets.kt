@@ -522,7 +522,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.DISPLAY -> {
             MachineDisplayRows(device, model.settings, true) { model.changeSettings(it) }
             if (DisplayRow.CAMERA in rows) CameraRow(model)
-            if (device.psion5mxFamily) {
+            if (DisplayRow.PSION_CASE in rows) {
                 val closed = model.psionCase == "closed"
                 SheetAction(if (closed) "Open case" else "Close case",
                     enabled = model.psionCase != null && model.busy == null) { model.changePsionCase(closed) }
