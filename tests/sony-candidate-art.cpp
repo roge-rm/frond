@@ -158,7 +158,8 @@ void checkViews(const Device& d) {
         drawDevice(image,d,1,0,*view);
     }
     const auto& p=profileOf(d);
-    assert(deviceControlsWidth(p,d.lcdWidth,besideLcd)==d.lcdWidth+clieJogWidth);
+    // A tab on the base sits left of the keyboard in either placement.
+    assert(deviceControlsWidth(p,d.lcdWidth,besideLcd)==d.lcdWidth+(p.sideTabOnBase ? 0 : clieJogWidth));
     assert(deviceControlsWidth(p,d.lcdWidth,besideButtons)==d.lcdWidth);
     assert(deviceControlsWidth(p,d.lcdWidth,jogHidden)==d.lcdWidth);
     // Hidden, the jog's keys don't hit.
@@ -286,8 +287,8 @@ void n710c(const std::string& out) {
 void nx70v(const std::string& out) {
     const Device d{"nx70v",DeviceArt::nx70v,320,480};
     const auto& p=profileOf(d);
-    assert(p.width==320 && p.height==372 && p.unit==1 && p.keyboardHeight==220 && p.style==DeviceControlStyle::nx70v);
-    assert(!deviceSilkscreen(d.art).count && p.sideTabWidth==clieJogWidth && p.silkscreenHeight==0);
+    assert(p.width==320 && p.height==336 && p.unit==1 && p.keyboardHeight==220 && p.style==DeviceControlStyle::nx70v);
+    assert(!deviceSilkscreen(d.art).count && p.sideTabWidth==clieJogWidth && p.silkscreenHeight==0 && p.sideTabOnBase);
     // Six app keys and rocker halves, 42 keyboard keys and the jog's four.
     assert(p.count==52);
     int keyboard=0;
@@ -303,47 +304,73 @@ void nx70v(const std::string& out) {
     checkKeys(d,noKeyboard);
     checkKeys(d,noKeyboardBelow);
     if(!out.empty()) {
-        Image image(imageWidth(d,1,noKeyboard),imageHeight(d,1,noKeyboard));
-        drawDevice(image,d,1,0,noKeyboard);
-        image.save(out+"/nx70v-no-keyboard-1x.png");
+        for(float scale:{1.f,3.f}) {
+            Image image(imageWidth(d,scale,noKeyboard),imageHeight(d,scale,noKeyboard));
+            drawDevice(image,d,scale,0,noKeyboard);
+            image.save(out+"/nx70v-no-keyboard-"+std::to_string(int(scale))+"x.png");
+        }
     }
-    // Hidden, the keyboard's rows go and its keys don't hit; with the jog set beside the keyboard it
-    // goes beside the LCD.
-    assert(deviceControlsHeight(p,320)==372 && deviceControlsHeight(p,320,noKeyboard)==152);
-    assert(deviceScreenLeft(p,noKeyboardBelow)==clieJogWidth && deviceScreenLeft(p,besideButtons)==0);
-    // Beside the keyboard the strip shrinks to the width right of the side tab.
-    assert(deviceControlsHeight(p,320,besideButtons)==int(std::ceil(372*float(320-clieJogWidth)/320)));
 
+    // With the keyboard shown the jog sits left of the base in either placement: the LCD takes the
+    // window's width with nothing beside it and the strip shrinks to the width right of the tab.
     const int top=480,l=clieJogWidth;
-    assert(keyAt(d,l+81,top+79,besideLcd)==keyIdHard1 && keyAt(d,l+239,top+79,besideLcd)==keyIdHard4);
-    assert(keyAt(d,l+118,top+121,besideLcd)==keyIdHard2 && keyAt(d,l+202,top+121,besideLcd)==keyIdHard3);
-    assert(keyAt(d,l+160,top+66,besideLcd)==keyIdUp && keyAt(d,l+160,top+92,besideLcd)==keyIdDown);
-    assert(keyAt(d,l+120,top+79,besideLcd)==keyInvalid && keyAt(d,l+160,top+26,besideLcd)==keyInvalid);
-    assert(keyAt(d,l+160,top+121,besideLcd)==keyInvalid);
-    assert(keyAt(d,l+41,top+176,besideLcd)==nx70vKey(0) && keyAt(d,l+56,top+176,besideLcd)==keyInvalid);
-    assert(keyAt(d,l+41,top+196,besideLcd)==keyInvalid && keyAt(d,l+250,top+290,besideLcd)==nx70vKey(35));
-    assert(keyAt(d,l+41,top+176,noKeyboard)==keyInvalid);
+    const float k=float(320-l)/320;
+    auto jogAt=[&](KeyId key,const DeviceControlView& view) {
+        for(size_t i=0;i<p.count;++i)if(p.buttons[i].key==key)return deviceButtonRect(p,p.buttons[i],320,top,view);
+        assert(false);
+        return SDL_Rect{};
+    };
+    for(const DeviceControlView* view:{&besideLcd,&besideButtons}) {
+        assert(deviceSideTabBelowScreen(p,*view) && deviceScreenLeft(p,*view)==0);
+        assert(deviceControlsWidth(p,320,*view)==320 && deviceControlsHeight(p,320,*view)==int(std::ceil(336*k)));
+        const SDL_Rect up=jogAt(keyIdJogUp,*view),back=jogAt(keyIdBack,*view);
+        assert(up.x==4 && up.y==top+63 && back.y+back.h==top+233);
+        assert(keyAt(d,19,top+76,*view)==keyIdJogUp && keyAt(d,19,top+220,*view)==keyIdBack);
+        // App keys and keyboard keys hit where drawn, scaled to the strip.
+        auto at=[&](float sx,float sy) {return keyAt(d,int(l+sx*k),int(top+sy*k),*view);};
+        assert(at(81,43)==keyIdHard1 && at(239,43)==keyIdHard4 && at(118,85)==keyIdHard2 && at(202,85)==keyIdHard3);
+        assert(at(160,30)==keyIdUp && at(160,56)==keyIdDown && at(160,85)==keyInvalid && at(160,10)==keyInvalid);
+        assert(at(33,137)==nx70vKey(0) && at(48,137)==keyInvalid && at(291,137)==nx70vKey(9));
+        assert(at(42,177)==nx70vKey(10) && at(41,216)==nx70vKey(19) && at(220,256)==nx70vKey(34));
+        assert(at(267,256)==nx70vKey(35) && at(50,298)==nx70vKey(36) && at(128,298)==nx70vKey(37));
+        assert(at(281,298)==nx70vKey(41) && at(33,155)==keyInvalid);
+    }
+    // Hidden, the keyboard's rows go and its keys don't hit, and the jog goes beside the LCD's lower
+    // half in either placement, ending 60 rows above its foot.
+    for(const DeviceControlView* view:{static_cast<const DeviceControlView*>(&noKeyboard),&noKeyboardBelow}) {
+        assert(!deviceSideTabBelowScreen(p,*view) && deviceScreenLeft(p,*view)==l);
+        assert(deviceControlsHeight(p,320,*view)==116);
+        const SDL_Rect up=jogAt(keyIdJogUp,*view),press=jogAt(keyIdJogPress,*view),back=jogAt(keyIdBack,*view);
+        assert(up.x==4 && up.y==top-230 && press.y==top-198 && back.y+back.h==top-60);
+        assert(keyAt(d,19,top-217,*view)==keyIdJogUp && keyAt(d,19,top-166,*view)==keyIdJogPress);
+        assert(keyAt(d,19,top-115,*view)==keyIdJogDown && keyAt(d,19,top-73,*view)==keyIdBack);
+        assert(keyAt(d,19,top+40,*view)==keyInvalid && keyAt(d,19,100,*view)==keyInvalid);
+        assert(keyAt(d,l+81,top+43,*view)==keyIdHard1 && keyAt(d,l+33,top+110,*view)==keyInvalid);
+    }
+    assert(deviceControlsHeight(p,320,jogHidden)==336 && keyAt(d,33,top+137,jogHidden)==nx70vKey(0));
 
-    // Colours at 2x: the bright barrel and its dark camera, pale app keys and keycaps, dark ink on
-    // Q and the blue 1 printed under it, the grey app panel.
+    // Colours at 2x: the base runs straight from the LCD with no barrel, pale app keys and keycaps,
+    // dark ink on Q and the blue 1 printed under it, blue Fn, the grey app panel and well.
     Image image(imageWidth(d,2,besideLcd),imageHeight(d,2,besideLcd));
     drawDevice(image,d,2,0,besideLcd);
-    auto pixel=[&](float x,float y) {return image.at(int((x+l)*2),int((top+y)*2));};
-    assert(brightness(pixel(160,26))>500 && brightness(pixel(36,30))<150);
-    assert(brightness(pixel(70,70))>550 && brightness(pixel(33,170))>600);
-    assert(count(image,{l+33,top+168,16,16},2,[](SDL_Color c) {return brightness(c)<300;})>8);
-    assert(count(image,{l+42,top+189,14,12},2,[](SDL_Color c) {return c.b>c.r+50;})>4);
-    // Power's green mark and pale pill on the barrel, and Capture's chrome at its left end.
-    assert(count(image,{l+113,top+21,12,10},2,[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+30;})>6);
-    assert(brightness(pixel(140,24))>550 && brightness(pixel(10,23))>550 && brightness(pixel(13,34))<300);
-    const auto panel=pixel(160,140);
-    assert(brightness(panel)>420 && brightness(panel)<620);
-    assert(brightness(image.at(8,400))>400);
+    auto pixel=[&](float x,float y) {return image.at(int((l+x*k)*2),int((top+y*k)*2));};
+    for(float x=4;x<316;x+=4)for(float y=3;y<16;y+=2)assert(brightness(pixel(x,y))>480);
+    assert(brightness(pixel(70,36))>550 && brightness(pixel(26,141))>540);
+    auto area=[&](float x,float y,float w,float h) {
+        return SDL_Rect{int(l+x*k),int(top+y*k),int(std::ceil(w*k)),int(std::ceil(h*k))};
+    };
+    assert(count(image,area(27,130,13,15),2,[](SDL_Color c) {return brightness(c)<300;})>8);
+    assert(count(image,area(35,150,10,10),2,[](SDL_Color c) {return c.b>c.r+50;})>4);
+    assert(count(image,area(60,248,16,15),2,[](SDL_Color c) {return c.b>c.r+50;})>4);
+    const auto panel=pixel(160,104),deck=pixel(160,312);
+    assert(brightness(panel)>420 && brightness(panel)<620 && brightness(deck)>420 && brightness(deck)<620);
+    assert(brightness(image.at(8,(top+250)*2))>400);
 
     for(KeyId key:{keyIdHard1,keyIdHard3,keyIdUp,keyIdDown,nx70vKey(0),nx70vKey(35),nx70vKey(37),keyIdJogPress,keyIdBack})
         checkHeld(d,key,1,besideLcd);
-    for(KeyId key:{nx70vKey(5),keyIdJogUp,keyIdHard4})checkHeld(d,key,1,besideButtons);
+    for(KeyId key:{nx70vKey(5),nx70vKey(38),keyIdJogUp,keyIdHard4})checkHeld(d,key,1,besideButtons);
     checkHeld(d,keyIdDown,1,noKeyboard);
+    for(KeyId key:{keyIdJogUp,keyIdJogPress,keyIdBack})checkHeld(d,key,1,noKeyboard);
 }
 }  // namespace
 
