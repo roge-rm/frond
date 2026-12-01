@@ -5,7 +5,7 @@ CFLAGS_COMMON := \
 	-Wno-visibility -Wno-constant-conversion -Wno-constant-logical-operand \
 	-D_FILE_OFFSET_BITS=64
 
-INCLUDE = -I./uarm -I. -I../common -I../common/zip -I../argparse
+INCLUDE = -I./uarm -I../sh3 -I. -I../common -I../common/zip -I../argparse
 
 STD_C ?= -std=gnu11
 
@@ -59,6 +59,15 @@ SOURCE_CXX =		 					\
 	uarm/acx100.cpp					\
 	uarm/wifi_access_point.cpp			\
 	uarm/rx1950_nand_image.cpp			\
+	uarm/soc_HpLx.cpp \
+	uarm/hplx_machine.cpp \
+	uarm/sh7707_bsc.cpp \
+	uarm/sh7707_cpg.cpp \
+	uarm/sh7707_dmac.cpp \
+	uarm/sh7707_intc.cpp \
+	uarm/sh7707_io.cpp \
+	uarm/sh7707_soc.cpp \
+	uarm/sh7707_timers.cpp \
 	uarm/soc_Revo.cpp				\
 	uarm/windermere_machine.cpp			\
 	uarm/soc_Windermere.cpp			\
@@ -180,7 +189,9 @@ SOURCE_CXX_NATIVE =						\
 	native/main.cpp
 
 # The infrared phone's and Wi-Fi's slirp side (common/net), ahead of libcommon.a.
-OBJECTS_EXTRA_NATIVE = $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
+SOURCE_CXX_SH3 = ../sh3/sh3_cpu.cpp ../sh3/sh3_mmu.cpp
+SH3_OBJECTS = $(SOURCE_CXX_SH3:../sh3/%.cpp=$(BUILDDIR_NATIVE)/sh3/%.o)
+OBJECTS_EXTRA_NATIVE = $(SH3_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
 
 # Fast engine: FROND_DYNARMIC_SRC is a patched Dynarmic source tree and FROND_DYNARMIC_LIBS its
 # built static libraries, in link order. Without them the core builds with the interpreter only.
@@ -192,6 +203,11 @@ endif
 BINARY_NATIVE = cp-uarm$(EXE_SUFFIX)
 
 include ../Makefile.common
+
+$(BUILDDIR_NATIVE)/sh3/%.o: ../sh3/%.cpp
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/sh3
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/sh3/$*.o' -MMD -MP -MF $(DEPDIR_NATIVE)/sh3/$*.d \
+		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
 
 bin: $(BINARY_NATIVE)
 

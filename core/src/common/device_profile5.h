@@ -16,16 +16,16 @@ enum class DisplayMode {
     mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
-// big-endian 68k card header, an EPOC ROM image or a NAND boot header.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot };
+// big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom };
 // Which board model runs it. ez328 and vz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
-                          s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22 };
+                          s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -148,6 +148,7 @@ constexpr DeviceProfile5 zodiacProfile5(DeviceType5 type, const char* name, cons
 
 // Inventory of native models and reserved names, not a list of verified Palm devices.
 inline constexpr size_t palmZ22NandBytes5 = 34603008;
+inline constexpr size_t hp360lxNorBytes5 = 0x9086a8;
 
 inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeTX, "palm-tx", "Palm TX", DeviceGroup5::palmOs5, 200510, DeviceCohort5::txNand, DeviceSupport5::txDesktop,
@@ -578,9 +579,15 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeInvalid, "hp-ipaq-h4350", "HP iPAQ h4350", DeviceGroup5::none, 0, DeviceCohort5::reserved, DeviceSupport5::reserved,
      DeviceDetect5::none, 0, 0, DeviceBoard5::none, DeviceArt::hpIpaqH4350, {},
      0, 0, 0, 0, DisplayMode::mode_240x320, 0, false},
-    {deviceTypeInvalid, "hp-360lx", "HP 360LX", DeviceGroup5::none, 0, DeviceCohort5::reserved, DeviceSupport5::reserved,
-     DeviceDetect5::none, 0, 0, DeviceBoard5::none, DeviceArt::hp360lx, {},
-     0, 0, 0, 0, DisplayMode::mode_640x240, 0, false},
+    // Spitfire with Windows CE 2.0. The keyboard, touch, speaker, serial, IrDA, PC Card and CF
+    // are present. Add their frontend capabilities as their host interfaces are connected.
+    {deviceTypeHp360lx, "hp-360lx", "HP 360LX", DeviceGroup5::hp, 199711,
+     DeviceCohort5::hplxRom, DeviceSupport5::staged, DeviceDetect5::hplxRom, 0, 0,
+     DeviceBoard5::sh7707HpLx, DeviceArt::hp360lx, {},
+     hp360lxNorBytes5, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x240, 1u << 13, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {false, "hp-360lx", 640, 240, 0, 172, "", "", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
+     0, 0, 60000000},
 };
 
 // The HP iPAQ rx1950's firmware Frond runs: HP's WM5 ROM (OS 5.1.1702, ROM 1.01.00 ENG) as the CEBL.nbf
@@ -1077,7 +1084,8 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
     return profile && profile->board != DeviceBoard5::none && profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::s3c2442Rx1950 &&
-           profile->board != DeviceBoard5::pxa270Spitz && profile->board != DeviceBoard5::windermereRevo;
+           profile->board != DeviceBoard5::pxa270Spitz && profile->board != DeviceBoard5::windermereRevo &&
+           profile->board != DeviceBoard5::sh7707HpLx;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -1086,7 +1094,9 @@ enum class DeviceOs5 { palmOs, windowsCe, linuxOs, epoc };
 inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (profile.board == DeviceBoard5::pxa270Spitz) return DeviceOs5::linuxOs;
     if (profile.board == DeviceBoard5::windermereRevo) return DeviceOs5::epoc;
-    return profile.board == DeviceBoard5::s3c2442Rx1950 ? DeviceOs5::windowsCe : DeviceOs5::palmOs;
+    if (profile.board == DeviceBoard5::s3c2442Rx1950 || profile.board == DeviceBoard5::sh7707HpLx)
+        return DeviceOs5::windowsCe;
+    return DeviceOs5::palmOs;
 }
 
 // Devices frond-68k runs instead of frond.

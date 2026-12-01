@@ -91,6 +91,9 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "soc_PalmZ22.h"
 #include "soc_S3C2442.h"
 #include "soc_Revo.h"
+#include "soc_HpLx.h"
+#include "hplx_firmware.h"
+#include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
 #include "spitz_nand.h"
 #include "spitz_font_rom.h"
@@ -363,6 +366,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--psion-os creates a boot card for a new Series 5mx Pro machine" << endl;
             return false;
         }
+        const bool hplx = profile->detect == DeviceDetect5::hplxRom;
+        if (hplx && (contents.nor.size() != HpLx::romBytes ||
+                     !HpLx::firmwareSize(contents.nor.data(), contents.nor.size()) ||
+                     !contents.nand.empty() || !contents.media.empty() ||
+                     !contents.memory.empty() || contents.savestate.empty())) {
+            cerr << "HP 360LX session requires its ROM and saved machine state" << endl;
+            return false;
+        }
         const auto records = frondNative::parseSessionMetadata(contents.metadata);
         sessionAnyFirmware = records.anyFirmware;
         sessionSavedAt = records.savedAt;
@@ -473,6 +484,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
+        if (hplx) return true;
         if (profile->detect == DeviceDetect5::epocRom) {
             if (!deviceProfileTakesEpocRom5(sessionDevice, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))) {
                 cerr << "session device profile does not match ROM" << endl;
@@ -555,6 +567,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cerr << "invalid session image" << endl;
             return false;
+        }
+        const auto hpSize = HpLx::firmwareSize(norOrSessionData.get(), norOrSessionLen);
+        if (hpSize || requestedDevice == deviceTypeHp360lx) {
+            if (!hpSize || (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeHp360lx)) {
+                cerr << "firmware does not match the selected device profile" << endl;
+                return false;
+            }
+            if (options.nand) {
+                cerr << "HP 360LX uses a single flash image" << endl;
+                return false;
+            }
+            const auto* input = norOrSessionData.get();
+            cerr << "HP 360LX input SHA-256 " << frondSync::Sha256Hex(input, norOrSessionLen) << endl;
+            if (norOrSessionLen != hpSize)
+                cerr << "HP 360LX ROM SHA-256 " << frondSync::Sha256Hex(input, hpSize) << endl;
+            nor = {hpSize, norOrSessionData.release()};
+            requestedDevice = deviceTypeHp360lx;
+            return true;
         }
         SpitzNandInfo zaurusInfo;
         const auto zaurusDevice = spitzReadNandInfo(norOrSessionData.get(), norOrSessionLen, zaurusInfo)
@@ -859,6 +889,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasMicrodrive = deviceTypeHasZaurusMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
         const bool revo = deviceTypeIsWindermere5(deviceType);
+        const bool hplx = deviceType == deviceTypeHp360lx;
         const bool psionPro = deviceType == deviceTypePsion5mxPro;
         const bool startWithCf = options.compactFlash || options.psionOs;
         if (psionPro && crc::CRC32(static_cast<const uint8_t*>(nor.data), nor.size) != psion5mxProBootFlash5.crc32) {
@@ -928,11 +959,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                  << nor.size << " bytes)" << endl;
         } else if (z22) {
             cerr << "device: palm-z22 (raw NAND, " << nand.size << " bytes)" << endl;
+        } else if (hplx) {
+            cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (!rx1950 && !spitz) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!spitz && !revo && !z22 && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!spitz && !revo && !z22 && !hplx && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -985,7 +1018,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (ramSize == 0) ramSize = isTx ? (32ul << 20) : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || hplx))
             ramSize = deviceProfile5(deviceType)->minRam;
 
         if (!deviceConfigurationSupportsRamSize(deviceType, ramSize)) {
@@ -1027,8 +1060,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        // The rx1950 and Revo run here but aren't runner devices (frond-run, recipes and count-check are Palm OS only).
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo) {
+        // Windows CE, EPOC and Linux boards also run here.
+        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !hplx) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -1061,7 +1094,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !spitz && !revo && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !spitz && !revo && !hplx && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -1165,6 +1198,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             palm->UseGuestInputTime(options.emulatedTime);
             if (fastEngine && !palm->SetFastEngine(true))
                 cerr << "Palm Z22: the Fast engine is not available here, running Exact" << endl;
+        } else if (board == DeviceBoard5::sh7707HpLx) {
+            if (options.gdbPort || options.lowLatencyQueue) {
+                cerr << "--gdb and --low-latency-queue are unavailable on the HP 360LX" << endl;
+                return false;
+            }
+            cpuSetFastEngine(false);
+            const auto* image = static_cast<const uint8_t*>(nor.data);
+            soc = new SocHpLx(vector<uint8_t>(image, image + nor.size), options.emulatedTime);
+            if (sessionDevice == deviceTypeInvalid) delete[] image;
+            else free(nor.data);
+            nor = {};
+            if (fastEngine) cerr << "HP 360LX: the Fast engine is unavailable, running Exact" << endl;
         } else if (board == DeviceBoard5::windermereRevo) {
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
                 cerr << "--gdb and the low-latency audio options are unavailable on " << deviceProfile5(deviceType)->displayName << endl;
@@ -1651,6 +1696,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         auto* const zodiac = dynamic_cast<SocIMX1*>(soc);
         auto* const rx1950Soc = dynamic_cast<SocS3C2442*>(soc);
         auto* const z22Soc = dynamic_cast<SocPalmZ22*>(soc);
+        auto* const hplxSoc = dynamic_cast<SocHpLx*>(soc);
         const Imx1MachineCheapStatus zodiacStart = zodiac ? zodiac->Status() : Imx1MachineCheapStatus{};
         // The Zodiac's and the rx1950's speed figures over 5 s windows, made here on the SDL thread.
         std::unique_ptr<ZodiacSpeed> zodiacSpeed = zodiac ? std::make_unique<ZodiacSpeed>(5000000)
@@ -1751,7 +1797,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         commandContext.infrared = &infrared;
         // The board's infrared port where it gives one, else the PXA's IR UART.
         auto* const infraredPort = soc->InfraredHostPort();
-        auto* const infraredPxa = infraredPort ? nullptr : static_cast<SocPXA*>(soc);
+        auto* const infraredPxa = infraredPort ? nullptr : socPxa;
         if (infraredPhone) {
             if (!capabilities.irPhone) commandContext.infraredError = "This device has no infrared phone.";
             if (!capabilities.irPhone || !(infraredPort ? infrared.StartPhone(infraredPort,commandContext.infraredError)
@@ -2110,7 +2156,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     auto* revoSoc = dynamic_cast<SocRevo*>(soc);
                     cout << "bounded run complete; PC=0x" << hex
                          << (soc->GetCpu() ? cpuGetRegExternal(soc->GetCpu(), 15)
-                             : revoSoc ? revoSoc->Machine().pc() : z22Soc ? z22Soc->Pc() : 0) << dec
+                             : revoSoc ? revoSoc->Machine().pc() : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : 0) << dec
                          << ", LCD=" << soc->LcdEnabled() << endl;
                     if (spitz) {
                         cout << "Spitz: " << soc->GetTime() / 1000000 << " ms guest time at "
@@ -2143,6 +2189,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     throw runtime_error("HP iPAQ rx1950: the machine stopped: " + rx1950Soc->StopText());
                 if (z22Soc && z22Soc->Halted())
                     throw runtime_error("Palm Z22: the machine stopped: " + z22Soc->StopText());
+                if (hplxSoc && hplxSoc->Halted())
+                    throw runtime_error("HP 360LX: the machine stopped: " + hplxSoc->StopText());
                 // A Pro can stop after handing off to an invalid card image. Keep its card and reset controls.
                 if (auto* revoSoc = dynamic_cast<SocRevo*>(soc); revoSoc && revoSoc->Halted() && !psionPro)
                     throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + revoSoc->StopText());
