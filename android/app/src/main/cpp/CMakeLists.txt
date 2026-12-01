@@ -1,6 +1,38 @@
 cmake_minimum_required(VERSION 3.22)
 project(frond C CXX)
 
+# On a worktree the build folder is a link to the scratch disk, which is outside ccache's base_dir,
+# so ccache's cache keys would name the checkout. The launcher script writes those paths relative
+# to the real build folder, with a src link to the checkout next to it.
+get_filename_component(FROND_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
+get_filename_component(FROND_APP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+get_filename_component(FROND_CXX_REAL "${FROND_APP_DIR}/.cxx" REALPATH)
+if(NOT FROND_CXX_REAL STREQUAL "${FROND_APP_DIR}/.cxx")
+    get_filename_component(FROND_SCRATCH_DIR "${FROND_CXX_REAL}" DIRECTORY)
+    set(FROND_SRC_LINK "${FROND_SCRATCH_DIR}/src")
+    set(FROND_SRC_TARGET "")
+    if(IS_SYMLINK "${FROND_SRC_LINK}")
+        file(READ_SYMLINK "${FROND_SRC_LINK}" FROND_SRC_TARGET)
+    endif()
+    # Leave a link that's already right alone, so configures running at once don't race.
+    # Skip the launcher if src is a real folder.
+    set(FROND_SRC_LINK_OK OFF)
+    if(FROND_SRC_TARGET STREQUAL "${FROND_REPO_ROOT}")
+        set(FROND_SRC_LINK_OK ON)
+    elseif(IS_SYMLINK "${FROND_SRC_LINK}" OR NOT EXISTS "${FROND_SRC_LINK}")
+        file(CREATE_LINK "${FROND_REPO_ROOT}" "${FROND_SRC_LINK}" SYMBOLIC)
+        set(FROND_SRC_LINK_OK ON)
+    endif()
+endif()
+if(FROND_SRC_LINK_OK)
+    foreach(lang C CXX)
+        if(CMAKE_${lang}_COMPILER_LAUNCHER)
+            set(CMAKE_${lang}_COMPILER_LAUNCHER "${CMAKE_CURRENT_SOURCE_DIR}/ccache-launch.sh"
+                "${FROND_REPO_ROOT}" "${FROND_SCRATCH_DIR}" "${CMAKE_BINARY_DIR}" ${CMAKE_${lang}_COMPILER_LAUNCHER})
+        endif()
+    endforeach()
+endif()
+
 # FROND_CORE is the core's source (core/ in the repo), SDL2_SOURCE and
 # SDL2_IMAGE_SOURCE the pinned SDL2 and SDL2_image trees.
 if(NOT IS_DIRECTORY "${FROND_CORE}/src/uarm" OR NOT IS_DIRECTORY "${SDL2_SOURCE}"
