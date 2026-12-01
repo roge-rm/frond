@@ -230,6 +230,42 @@ class FirmwareInputTest : public QObject {
         QVERIFY(frondFirmware::coreDefaultsFast(hp));
         QVERIFY(frondFirmware::fastByDefault(hp));
     }
+    void hp360lxFirmware() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile rom(dir.filePath("ce.rom"));
+        QVERIFY(rom.open(QIODevice::ReadWrite));
+        QVERIFY(rom.resize(HpLx::romBytes));
+        const auto put = [&](qint64 offset, quint32 value) {
+            const char bytes[]{char(value), char(value >> 8), char(value >> 16), char(value >> 24)};
+            QVERIFY(rom.seek(offset));
+            QCOMPARE(rom.write(bytes, sizeof bytes), qint64(sizeof bytes));
+        };
+        constexpr qint64 hdr = 0x9066ac, module = hdr + 0x54;
+        put(0, 0x00090009); put(4, 0x0009d001); put(8, 0x0009402b); put(12, 0x8000b578);
+        put(hdr + 8, 0x80000000); put(hdr + 12, 0x80000000 + HpLx::romBytes);
+        put(hdr + 16, 125); put(hdr + 48, 146);
+        put(module + 16, 0x80000100); put(module + 20, 0x80000200); put(module + 24, 0x80000300);
+        QVERIFY(rom.seek(0x100));
+        QCOMPARE(rom.write("hplib.dll", 10), 10);
+        QVERIFY(rom.flush());
+        const auto hp = static_cast<Device>(deviceTypeHp360lx);
+        QVERIFY(frondFirmware::pickerOffers(deviceTypeHp360lx));
+        QCOMPARE(frondFirmware::detectDevice(rom.fileName()), hp);
+        Device chosen = Device::automatic;
+        QVERIFY(frondFirmware::validateFiles(chosen, rom.fileName(), {}, &chosen).isEmpty());
+        QCOMPARE(chosen, hp);
+        QVERIFY(!frondFirmware::validateFiles(Device::tx, rom.fileName(), {}).isEmpty());
+        QVERIFY(!frondFirmware::validateFiles(hp, rom.fileName(), rom.fileName()).isEmpty());
+        QVERIFY(rom.seek(HpLx::romBytes));
+        QByteArray padding(HpLx::dumpBytes - HpLx::romBytes, char(0xff));
+        QCOMPARE(rom.write(padding), padding.size());
+        QVERIFY(rom.flush());
+        QCOMPARE(frondFirmware::detectDevice(rom.fileName()), hp);
+        put(HpLx::dumpBytes - 4, 0);
+        QVERIFY(rom.flush());
+        QVERIFY(!frondFirmware::validateFiles(hp, rom.fileName(), {}).isEmpty());
+    }
     void txFiles() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

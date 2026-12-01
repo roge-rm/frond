@@ -93,6 +93,25 @@ constexpr KeyId spitzKey(int sense, int strobe) {
     }
 }
 
+// The HP 360LX keyboard, numbered from the top left as shown on its key art.
+constexpr int hp360lxKeyCount = 64;
+constexpr KeyId hp360lxKey(int index) {
+    return KeyId(index < 50 ? keyIdKeyboard + index : keyIdPadHold + 1 + index - 50);
+}
+constexpr int hp360lxKeyIndex(KeyId key) {
+    if (key >= hp360lxKey(0) && key <= hp360lxKey(49)) return key - hp360lxKey(0);
+    if (key >= hp360lxKey(50) && key < hp360lxKey(hp360lxKeyCount)) return 50 + key - hp360lxKey(50);
+    switch (key) {
+        case keyIdSelect: return 40;
+        case keyIdUp: return 52;
+        case keyIdLeft: return 61;
+        case keyIdDown: return 62;
+        case keyIdRight: return 63;
+        default: return -1;
+    }
+}
+static_assert(hp360lxKey(49) < keyIdPadUp && hp360lxKey(hp360lxKeyCount - 1) < keyIdCount);
+
 constexpr int spitzTabletKeyY = 665;
 
 struct Keypad *keypadInit(struct PxaGpio *gpio, bool matrixHasPullUps);

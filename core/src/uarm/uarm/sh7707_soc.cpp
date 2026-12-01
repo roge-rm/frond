@@ -393,6 +393,21 @@ std::optional<Soc::IdleLimits> Soc::idleLimits() {
     return clockLimits(modelCost || !cpg.sleepStopsBusController());
 }
 
+std::optional<Soc::IdleLimits> Soc::standbyLimits() {
+    if (fault || cpg.power() != Cpg::Power::standby) return std::nullopt;
+
+    updateInterrupts();
+    const auto request = intc.pending(true, rtcRunning());
+    const unsigned mask = (processor.registers().sr >> 4) & 15;
+    if (request.event && (request.event == nmiEvent || request.priority > mask))
+        return std::nullopt;
+
+    if (!rtcRunning()) return IdleLimits{UINT64_MAX, UINT64_MAX, UINT64_MAX};
+    // In standby the RTC oscillator also clocks the IRQ pin synchronisers.
+    return IdleLimits{UINT64_MAX, UINT64_MAX,
+                      std::min(intc.idlePeripheralLimit(), timers.idleRtcLimit())};
+}
+
 std::optional<Soc::IdleLimits> Soc::runningLimits() const {
     if (cpg.power() != Cpg::Power::running || cpg.settling()) return std::nullopt;
     // The peripheral limit ends the window before another CMT request.

@@ -1,5 +1,5 @@
 // Fixed guest-time input replay for private workloads. No wall-time governor.
-// Restores a session, or cold boots a NOR image, on any ARM board and runs it headless.
+// Restores a session or cold boots firmware and runs the device headless.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -24,6 +24,8 @@
 #include "IrKeyboardMapping.h"
 #include "audio_queue.h"
 #include "session/session_file5.h"
+#include "hplx_firmware.h"
+#include "soc_HpLx.h"
 #include "soc_IMX1.h"
 #include "soc_PalmZ22.h"
 #include "timeutil.h"
@@ -183,13 +185,14 @@ Machine loadSession(const char* path, const std::vector<uint8_t>& data, const st
         throw std::runtime_error("session did not load");
     const auto* profile=deviceProfileNamed5(contents.deviceName.c_str());
     const bool psion=profile && deviceTypeIsWindermere5(profile->deviceType);
-    if (!profile || (!psion && (!deviceProfileRunnerEligible5(profile->deviceType) || !pxaBoard(profile->board))))
+    const bool hp = profile && profile->deviceType == deviceTypeHp360lx;
+    if (!profile || (!psion && !hp && (!deviceProfileRunnerEligible5(profile->deviceType) || !pxaBoard(profile->board))))
         throw std::runtime_error("this session's device runs in frond-68k or has no board: "+contents.deviceName);
     m.device=DeviceType5(profile->deviceType);
-    // The Psion's DRAM is in its saved state.
-    if (psion) {
+    // The Psion and HP keep DRAM in their saved state.
+    if (psion || hp) {
         m.nor=std::move(contents.nor); m.savestate=std::move(contents.savestate);
-        if (m.nor.empty() || m.savestate.empty()) throw std::runtime_error("Psion session has no firmware or saved state");
+        if (m.nor.empty() || m.savestate.empty()) throw std::runtime_error("session has no firmware or saved state");
         if (!frondNative::attachFolderMedia(contents,folder,frondMachine::kindCf))
             throw std::runtime_error("the session's CompactFlash card did not open");
         m.media=std::move(contents.media); m.cfSwapped=contents.cfSwapped;
@@ -616,11 +619,12 @@ void runZ22(std::vector<uint8_t>& nand, const char* replayArg, uint64_t duration
     SoC::SetEventClock(nullptr);
     clockSoc=nullptr;
 }
-// A Windermere Psion: a cold boot from firmware or a saved session. Counts and hashes
+// A Windermere Psion or HP 360LX from firmware or a saved session. Counts and hashes
 // as for the PXA boards. The machine is on guest time only (no host time limit) and its RTC starts at
 // 2000-01-01 00:00 on a cold boot, so runs repeat. cycles are the CPU's clocks, halted time included; Fast
 // counts its instructions (blocks, lean path and interpreter, jit_instructions the blocks'), Exact doesn't
 // count them, so its instructions are its busy clocks (clocks less halted ones).
+// Both HP engines count retired instructions, with cycles reported as board ticks.
 // BENCH_REVO_SAVE=MS:FOLDER saves the machine as a session (a machine folder) at the first 1 ms slice
 // boundary at or after MS and stops there.
 std::vector<Event> psionReplay(DeviceType5 device, const char* path, uint64_t duration) {
@@ -630,18 +634,20 @@ std::vector<Event> psionReplay(DeviceType5 device, const char* path, uint64_t du
     return replay(path,duration,SocRevo::penRight+1,SocRevo::penBottom+1,false,SocRevo::penLeft,SocRevo::penTop);
 }
 
-void runPsion(Machine& m, bool coldBoot, const char* replayArg, uint64_t duration, const char* mipsArg, bool sound,
-              const std::filesystem::path& output, const std::string& cfPath = {}) {
+void runHandheld(Machine& m, bool coldBoot, const char* replayArg, uint64_t duration, const char* mipsArg, bool sound,
+                 const std::filesystem::path& output, const std::string& cfPath = {}) {
     const DeviceType5 device=m.device;
+    const bool hp=device==deviceTypeHp360lx;
+    const auto display=deviceConfigurationDisplayConfigForDevice(device,deviceConfigurationDefaultDisplayMode(device));
     const bool original=std::string(mipsArg)=="original";
     const uint64_t mips=original?0:number(mipsArg,3000);
     if (!original && !mips) throw std::runtime_error("MHz must be positive");
-    const auto events=psionReplay(device,replayArg,duration);
+    const auto events=hp?replay(replayArg,duration,display.width,display.height):psionReplay(device,replayArg,duration);
     for (const auto& e : events)
-        if (e.kind.rfind("keyboard-",0)==0) throw std::runtime_error("Psion keys use key-down and key-up with their key ids");
+        if (e.kind.rfind("keyboard-",0)==0) throw std::runtime_error("handheld keys use key-down and key-up with their key ids");
     uint64_t saveAt=UINT64_MAX;
     std::filesystem::path savePath;
-    if (const char* save=std::getenv("BENCH_REVO_SAVE")) {
+    if (const char* save=hp?nullptr:std::getenv("BENCH_REVO_SAVE")) {
         const std::string text=save;
         const auto colon=text.find(':');
         if (colon==std::string::npos || colon+1==text.size()) throw std::runtime_error("BENCH_REVO_SAVE needs MS:FOLDER");
@@ -650,10 +656,23 @@ void runPsion(Machine& m, bool coldBoot, const char* replayArg, uint64_t duratio
     const char* jit=std::getenv("FROND_JIT");
     const bool fast=jit && std::string(jit)=="1";
     std::string why;
-    std::unique_ptr<SocRevo> soc(SocRevo::Create(m.nor.data(),m.nor.size(),device,0,fast,why));
-    if (!soc) throw std::runtime_error(std::string(deviceProfile5(device)->displayName)+": "+why);
-    if (fast && !soc->FastEngine()) throw std::runtime_error("the Psion Fast engine isn't built in");
-    soc->SetHostTimeLimit(false);
+    std::unique_ptr<SocHpLx> hplx;
+    std::unique_ptr<SocRevo> psion;
+    if (hp) {
+        const auto size=HpLx::firmwareSize(m.nor.data(),m.nor.size());
+        if (!size) throw std::runtime_error("expected the HP 360LX Windows CE 2.0 ROM");
+        m.nor.resize(size);
+        hplx=std::make_unique<SocHpLx>(std::move(m.nor),true,fast);
+    } else {
+        psion.reset(SocRevo::Create(m.nor.data(),m.nor.size(),device,0,fast,why));
+        if (!psion) throw std::runtime_error(std::string(deviceProfile5(device)->displayName)+": "+why);
+        psion->SetHostTimeLimit(false);
+    }
+    SoC* soc=hp?static_cast<SoC*>(hplx.get()):psion.get();
+    const auto halted=[&] { return hp?hplx->Halted():psion->Halted(); };
+    const auto stopText=[&] { return hp?hplx->StopText():psion->StopText(); };
+    if (fast && !(hp?hplx->FastEngine():psion->FastEngine()))
+        throw std::runtime_error("the Fast engine isn't built in for this device");
     soc->SetFollowCoreClock(original);
     if (!cfPath.empty()) {
         const auto cardFolder=output/"machine";
@@ -671,13 +690,17 @@ void runPsion(Machine& m, bool coldBoot, const char* replayArg, uint64_t duratio
     }
     if (!coldBoot && !soc->Load(m.savestate.size(),m.savestate.data())) throw std::runtime_error("restore failed");
     m.savestate={};
-    WindermereMachine& machine=soc->Machine();
-    const uint64_t cyclesStart=machine.cycles(), idleStart=machine.idleCycles();
-    const uint64_t retiredStart=machine.jitRetired()+machine.leanRetired()+machine.stepRetired(), jitStart=machine.jitRetired();
-    clockStart=soc->GetTime(); clockSoc=soc.get();
+    const auto* machine=psion?&psion->Machine():nullptr;
+    const auto cyclesNow=[&] { return hp?hplx->BoardTicks():machine->cycles(); };
+    const auto jitNow=[&] { return hp?hplx->JitInstructions():machine->jitRetired(); };
+    const auto retiredNow=[&] {
+        return hp?hplx->RetiredInstructions():machine->jitRetired()+machine->leanRetired()+machine->stepRetired();
+    };
+    const uint64_t cyclesStart=cyclesNow(), idleStart=hp?0:machine->idleCycles();
+    const uint64_t retiredStart=retiredNow(), jitStart=jitNow();
+    clockStart=soc->GetTime(); clockSoc=soc;
     auto queue=audioQueueCreate(8192);
     soc->SetAudioQueue(queue); soc->SetPcmOutputEnabled(sound); soc->SetPcmSuspended(false);
-    const auto display=deviceConfigurationDisplayConfigForDevice(device,deviceConfigurationDefaultDisplayMode(device));
     const int width=display.width, height=display.height;
     std::vector<uint32_t> frame(size_t(width)*height);
     uint64_t lastHash=hashInit, frameSequence=hashInit, pcmHash=hashInit, frameCount=0, changed=0, pcmFrames=0;
@@ -704,7 +727,7 @@ void runPsion(Machine& m, bool coldBoot, const char* replayArg, uint64_t duratio
             lastHash=hash; haveFrame=true; ++frameCount;
             soc->ResetPendingFrame();
         }
-        if (soc->Halted()) break;
+        if (halted()) break;
         const auto elapsed=soc->GetTime()-clockStart;
         while (next<events.size() && events[next].ms*1000000<=elapsed) {
             const auto& e=events[next++];
@@ -731,24 +754,29 @@ void runPsion(Machine& m, bool coldBoot, const char* replayArg, uint64_t duratio
         pcmHash=hashBytes(pcmHash,pcm,n*sizeof(uint32_t)); pcmFrames+=n;
     }
     const double wall=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
-    if (soc->Halted()) std::fprintf(stderr,"stopped: %s\n",soc->StopText().c_str());
-    const uint64_t guestNs=soc->GetTime()-clockStart, cycles=machine.cycles()-cyclesStart;
-    const uint64_t busy=cycles-(machine.idleCycles()-idleStart);
-    const uint64_t instructions=fast?machine.jitRetired()+machine.leanRetired()+machine.stepRetired()-retiredStart:busy;
-    const uint64_t jitInstructions=fast?machine.jitRetired()-jitStart:0;
+    if (hp && halted()) throw std::runtime_error(stopText());
+    if (halted()) std::fprintf(stderr,"stopped: %s\n",stopText().c_str());
+    const uint64_t guestNs=soc->GetTime()-clockStart, cycles=cyclesNow()-cyclesStart;
+    const uint64_t busy=hp?0:cycles-(machine->idleCycles()-idleStart);
+    const uint64_t instructions=hp||fast?retiredNow()-retiredStart:busy;
+    const uint64_t jitInstructions=fast?jitNow()-jitStart:0;
     const uint64_t shownMips=original?soc->CoreHz()/1000000:mips;
     std::ofstream result(output/"summary.json");
     result << std::setprecision(12) << "{\"version\":1,\"device\":\"" << deviceName5(device) << "\",\"cold_boot\":" << (coldBoot?"true":"false")
            << ",\"engine\":\"" << (fast?"fast":"exact") << "\",\"jit_async\":false,\"mips\":" << shownMips << ",\"sound\":" << (sound?"true":"false")
-           << ",\"guest_ns\":" << guestNs << ",\"cycles\":" << cycles << ",\"busy_cycles\":" << busy << ",\"instructions\":" << instructions
-           << ",\"jit_instructions\":" << jitInstructions << ",\"halted\":" << (soc->Halted()?"true":"false") << ",\"wall_seconds\":" << wall
+           << ",\"guest_ns\":" << guestNs << ",\"cycles\":" << cycles;
+    if (!hp) result << ",\"busy_cycles\":" << busy;
+    result << ",\"instructions\":" << instructions
+           << ",\"jit_instructions\":" << jitInstructions << ",\"halted\":" << (halted()?"true":"false") << ",\"wall_seconds\":" << wall
            << ",\"lcd_frames\":" << frameCount << ",\"changed_frames\":" << changed << ",\"pcm_frames\":" << pcmFrames
            << ",\"frame_sequence_hash\":\"" << std::hex << frameSequence << "\",\"pcm_hash\":\"" << pcmHash << "\"}\n";
     result.flush(); if (!result) throw std::runtime_error("summary write failed");
-    std::printf("%s %s: guest %.3f s, %llu cycles (%llu busy), wall %.3f s, %llu instructions (%llu in the JIT)%s, %llu frames, "
-                "frame hash %llx, %llu PCM frames, PCM hash %llx\n",deviceName5(device),coldBoot?"cold boot":"session",guestNs/1e9,
-                (unsigned long long)cycles,(unsigned long long)busy,wall,(unsigned long long)instructions,(unsigned long long)jitInstructions,
-                soc->Halted()?", stopped":"",(unsigned long long)frameCount,(unsigned long long)frameSequence,
+    std::printf("%s %s: guest %.3f s, %llu cycles",deviceName5(device),coldBoot?"cold boot":"session",guestNs/1e9,
+                (unsigned long long)cycles);
+    if (!hp) std::printf(" (%llu busy)",(unsigned long long)busy);
+    std::printf(", wall %.3f s, %llu instructions (%llu in the JIT)%s, %llu frames, "
+                "frame hash %llx, %llu PCM frames, PCM hash %llx\n",wall,(unsigned long long)instructions,(unsigned long long)jitInstructions,
+                halted()?", stopped":"",(unsigned long long)frameCount,(unsigned long long)frameSequence,
                 (unsigned long long)pcmFrames,(unsigned long long)pcmHash);
     clockSoc=nullptr;
 }
@@ -830,12 +858,12 @@ int main(int argc, char** argv) {
         }
         if (coldBoot && !deviceName.empty()) {
             const auto* profile=deviceProfileNamed5(deviceName.c_str());
-            if (profile && deviceTypeIsWindermere5(profile->deviceType)) {
+            if (profile && (deviceTypeIsWindermere5(profile->deviceType) || profile->deviceType==deviceTypeHp360lx)) {
                 if (!nandPath.empty() || !sdPath.empty() || !microdrivePath.empty())
-                    throw std::runtime_error("the Psion has no NAND, SD or Microdrive");
+                    throw std::runtime_error("this handheld has no NAND, SD or Microdrive");
                 if (mkdir(output.c_str(),0700)) throw std::runtime_error("output must be a new directory in an existing parent");
                 m.device=DeviceType5(profile->deviceType); m.nor=std::move(data);
-                runPsion(m,true,arg[2],duration,arg[4],sound,output,cfPath);
+                runHandheld(m,true,arg[2],duration,arg[4],sound,output,cfPath);
                 return 0;
             }
         }
@@ -878,7 +906,10 @@ int main(int argc, char** argv) {
         // Atomic exclusive mkdir, private from creation (unlike create_directory + chmod).
         if (mkdir(output.c_str(),0700)) throw std::runtime_error("output must be a new directory in an existing parent");
         if (!coldBoot) { m=loadSession(arg[1],data,output); data={}; }
-        if (deviceTypeIsWindermere5(m.device)) { runPsion(m,false,arg[2],duration,arg[4],sound,output); return 0; }
+        if (deviceTypeIsWindermere5(m.device) || m.device==deviceTypeHp360lx) {
+            runHandheld(m,false,arg[2],duration,arg[4],sound,output);
+            return 0;
+        }
         const auto device=m.device;
         const auto [mips,events]=checkInputs(device);
         const auto display=deviceConfigurationDisplayConfigForDevice(device,deviceConfigurationDefaultDisplayMode(device));

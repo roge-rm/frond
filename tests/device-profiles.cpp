@@ -66,7 +66,7 @@ int main() {
                 p.deviceType == deviceTypeTG50 || deviceTypeIsZodiac5(p.deviceType) ||
                 p.board == DeviceBoard5::ez328 ||
                 p.deviceType == deviceTypeFrankenE2 || p.board == DeviceBoard5::vz328 || p.deviceType == deviceTypeRx1950 ||
-                deviceTypeIsWindermere5(p.deviceType)));
+                deviceTypeIsWindermere5(p.deviceType) || p.deviceType == deviceTypeHp360lx));
         assert((p.deviceType == deviceTypeZire72) == (p.board == DeviceBoard5::pxa270Zire72));
         assert((p.deviceType == deviceTypeZire31) == (p.board == DeviceBoard5::pxa255Zire31));
         assert((p.deviceType == deviceTypePalmZ22) == (p.board == DeviceBoard5::s3c2410Z22));
@@ -140,7 +140,7 @@ int main() {
         nor.resize(at + 12);
         assert(!inspect().profile && !inspect().hasHeader);
     }
-    assert(desktopCount == 41 && names.size() == 49 && types.size() == 47);
+    assert(desktopCount == 42 && names.size() == 49 && types.size() == 47);
     assert(std::string(deviceName5(deviceTypeTX)) == "palm-tx" && std::string(deviceName5(deviceTypeE2)) == "palm-e2");
     assert(deviceProfileNamed5("palm-tx")->capabilities.serial && deviceProfileNamed5("palm-e2")->capabilities.serial);
     // Unknown names are refused, including numbers, old ids, case and prefixes.
@@ -410,16 +410,17 @@ int main() {
                                              deviceTypeIsPsion5mxFamily5(p.deviceType)));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.backgroundPanel == (p.deviceType == deviceTypeTG50));
     // The snap-on modem: the III series and the V series connectors; the m100 series and the T415 (USB cradle) have none.
-    // The Psions use an external modem on the serial cable.
+    // The Psions and HP use a modem on the serial port.
     for (const auto& p : deviceProfiles5)
         assert(p.capabilities.modem == ((p.board == DeviceBoard5::ez328 && p.art != DeviceArt::m100 && p.art != DeviceArt::m105) ||
-                                        (vzPalm(p) && p.deviceType != deviceTypeT415) || deviceTypeIsWindermere5(p.deviceType)));
+                                        (vzPalm(p) && p.deviceType != deviceTypeT415) || deviceTypeIsWindermere5(p.deviceType) ||
+                                        p.deviceType == deviceTypeHp360lx));
     for (const auto& p : deviceProfiles5)
         assert(p.capabilities.irPhone == ((p.board == DeviceBoard5::ez328 && !deviceTypeIsPilot5(p.deviceType)) || vzPalm(p) || p.deviceType == deviceTypeTX ||
                                           p.deviceType == deviceTypeTG50 || p.deviceType == deviceTypeE2 ||
                                           p.deviceType == deviceTypeZire31 || p.deviceType == deviceTypeZire72 || deviceTypeIsZaurus5(p.deviceType) ||
                                           deviceTypeIsZodiac5(p.deviceType) ||
-                                          deviceTypeIsWindermere5(p.deviceType)));
+                                          deviceTypeIsWindermere5(p.deviceType) || p.deviceType == deviceTypeHp360lx));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.usbPrinter == deviceTypeIsDana5(p.deviceType));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.usbWifi == (p.deviceType == deviceTypeDana));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.builtInWifi == (p.deviceType == deviceTypeDanaWireless));
@@ -501,8 +502,8 @@ int main() {
     assert(hp && hp->deviceType == deviceTypeHp360lx && hp->board == DeviceBoard5::sh7707HpLx);
     assert(hp->group == DeviceGroup5::hp && hp->art == DeviceArt::hp360lx);
     assert(hp->cohort == DeviceCohort5::hplxRom && hp->detect == DeviceDetect5::hplxRom);
-    assert(hp->support == DeviceSupport5::staged && deviceProfileOs5(*hp) == DeviceOs5::windowsCe);
-    assert(!hp->frontend.available && !deviceProfileRunnerEligible5(hp->deviceType));
+    assert(hp->support == DeviceSupport5::experimentalDesktop && deviceProfileOs5(*hp) == DeviceOs5::windowsCe);
+    assert(hp->frontend.available && !deviceProfileRunnerEligible5(hp->deviceType));
     assert(hp->norSize == hp360lxNorBytes5 && !hp->nandSize && hp->minRam == (8u << 20) && hp->maxRam == hp->minRam);
     const auto hpDisplay = deviceConfigurationDisplayConfigForDevice(hp->deviceType, hp->defaultDisplay);
     assert(hpDisplay.width == 640 && hpDisplay.height == 240 && !hpDisplay.graffitiHeight);

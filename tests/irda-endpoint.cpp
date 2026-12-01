@@ -8,6 +8,7 @@
 #include <deque>
 #include <fcntl.h>
 #include <memory>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -21,6 +22,7 @@
 #include "pxa_UART.h"
 #include "pxa_PWM.h"
 #include "soc_PXA.h"
+#include "soc_HpLx.h"
 #include "spitz_nand.h"
 struct Machine {
     std::vector<uint8_t> nor,nand;
@@ -98,11 +100,12 @@ struct Machine {
 struct FakePeer {
     std::deque<uint8_t> rx;
     std::vector<uint8_t> tx;
-    unsigned reads{},polls{},replaced{};
+    unsigned reads{},polls{},replaced{},modeChanges{};
     IrHostHooks hooks(){return {this,[](void* p)->uint_fast16_t {auto& s=*static_cast<FakePeer*>(p);++s.reads;if(s.rx.empty())return UART_CHAR_NONE;auto c=s.rx.front();s.rx.pop_front();return c;},
       [](uint_fast16_t c,void* p){static_cast<FakePeer*>(p)->tx.push_back(c);},
       [](void* p){auto& s=*static_cast<FakePeer*>(p);++s.polls;return !s.rx.empty();},
-      [](void* p){auto& s=*static_cast<FakePeer*>(p);++s.replaced;s.rx.clear();}};}
+      [](void* p){auto& s=*static_cast<FakePeer*>(p);++s.replaced;s.rx.clear();},
+      [](void* p){++static_cast<FakePeer*>(p)->modeChanges;}};}
 };
 static void models(DeviceType5 type){
     Machine m(type);FakePeer peer;auto hooks=peer.hooks();
@@ -353,4 +356,67 @@ static void unixEndpoints(){
     assert(rmdir(folder.c_str())==0);
     puts("PASS unix: SIR endpoint: bytes both ways, one client, reconnect, reset and sleep close and reopen, refusals");
 }
-int main(){models(deviceTypeTX);models(deviceTypeE2);models(deviceTypeTG50);models(deviceTypeSpitz);endpoints();unixEndpoints();}
+static void hp360lx() {
+    // A bare SH-3 program echoes each byte through the SCIF1 SIR half-duplex handshake.
+    constexpr uint16_t words[]{
+        0xd10b,                    // SCIF1 address
+        0xe080, 0x2100,             // SIR mode
+        0xe02f, 0x8012,             // SCSMR clock / 48
+        0xe010, 0x8014,             // Receive
+        0x8517, 0xc90f, 0x2008, 0x89fb, // Wait for SCFDR receive count
+        0x841a, 0x6303,             // Read SCFRDR
+        0xe030, 0x8014,             // TE blocks reception even with RE set
+        0x6033, 0x8016,             // Write SCFTDR
+        0x8514, 0xc840, 0x89fc,     // Wait for TEND
+        0xe010, 0x8014,             // Receive again
+        0xafef, 0x0009,             // Repeat
+        0x0140, 0xa400,
+    };
+    std::vector<uint8_t> rom;
+    for (const auto word : words) {
+        rom.push_back(uint8_t(word));
+        rom.push_back(uint8_t(word >> 8));
+    }
+    SocHpLx soc(std::move(rom), true, false);
+    auto* port = soc.InfraredHostPort();
+    FakePeer peer;
+    auto hooks = peer.hooks();
+    assert(port->SetHooks(&hooks) && !port->SetHooks(&hooks));
+    assert(!port->PowerEnabled());
+    const auto runMs = [&](uint64_t ms) {
+        assert(soc.Run(ms * 60000, 60000000) == ms * 60000);
+        assert(!soc.Halted());
+    };
+    runMs(3);
+    const auto mode = port->Mode();
+    assert(port->PowerEnabled() && mode.receive && !mode.transmit && mode.baud > 0);
+    assert(peer.modeChanges > 0 && peer.tx.empty());
+    for (const auto byte : {0xc0, 0x7d, 0xc1, 0xff}) {
+        peer.rx = {static_cast<uint8_t>(byte)};
+        port->Kick();
+        runMs(6);
+        assert(peer.rx.empty() && !peer.tx.empty() && peer.tx.back() == byte);
+        assert(port->ReceiveEnabled());
+    }
+    assert(peer.tx.size() == 4 && peer.modeChanges >= 9);
+    soc.Reset();
+    assert(peer.replaced == 1 && !port->PowerEnabled());
+    runMs(3);
+    assert(port->ReceiveEnabled());
+    port->SetHooks(nullptr);
+    peer.rx = {0x5a};
+    runMs(6);
+    assert(peer.rx.size() == 1 && peer.tx.size() == 4);
+    puts("PASS HP 360LX: SCIF1 SIR byte exchange, direction and reset");
+}
+
+int main(int argc, char** argv) {
+    hp360lx();
+    if (argc == 2 && std::string_view(argv[1]) == "--hp360lx") return 0;
+    models(deviceTypeTX);
+    models(deviceTypeE2);
+    models(deviceTypeTG50);
+    models(deviceTypeSpitz);
+    endpoints();
+    unixEndpoints();
+}

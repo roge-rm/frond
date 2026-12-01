@@ -579,14 +579,14 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeInvalid, "hp-ipaq-h4350", "HP iPAQ h4350", DeviceGroup5::none, 0, DeviceCohort5::reserved, DeviceSupport5::reserved,
      DeviceDetect5::none, 0, 0, DeviceBoard5::none, DeviceArt::hpIpaqH4350, {},
      0, 0, 0, 0, DisplayMode::mode_240x320, 0, false},
-    // Spitfire with Windows CE 2.0. The keyboard, touch, speaker, serial, IrDA, PC Card and CF
-    // are present. Add their frontend capabilities as their host interfaces are connected.
+    // Spitfire with Windows CE 2.0, keyboard, touch, speaker, serial, IrDA, PC Card and CF.
     {deviceTypeHp360lx, "hp-360lx", "HP 360LX", DeviceGroup5::hp, 199711,
-     DeviceCohort5::hplxRom, DeviceSupport5::staged, DeviceDetect5::hplxRom, 0, 0,
-     DeviceBoard5::sh7707HpLx, DeviceArt::hp360lx, {},
+     DeviceCohort5::hplxRom, DeviceSupport5::experimentalDesktop, DeviceDetect5::hplxRom, 0, 0,
+     DeviceBoard5::sh7707HpLx, DeviceArt::hp360lx,
+     {false, true, true, false, false, true, false, true, false, false, true, true},
      hp360lxNorBytes5, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x240, 1u << 13, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {false, "hp-360lx", 640, 240, 0, 172, "", "", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
+     {true, "hp-360lx", 640, 240, 0, 172, "", "power", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
      0, 0, 60000000},
 };
 

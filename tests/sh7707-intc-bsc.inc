@@ -106,7 +106,15 @@ void testInterruptController() {
     assert(intc.pending(true, false).event == 0x1c0);
     assert(!intc.pending().ignoreBlock);
     assert(intc.write(icr1, 2, 0x2000) && intc.pending().ignoreBlock);
-    assert(intc.write(icr1, 2, 0xa000) && !intc.pending().event);
+    assert(intc.write(icr1, 2, 0xa000) && !intc.pending(true).event);
+    // Masked NMI does not hide an RTC alarm while the pin is high.
+    assert(intc.write(ipra, 2, 0xc00f));
+    intc.setSource(0x480, true);
+    assert(intc.pending(true).event == 0x480);
+    assert(!intc.setNmi(false));
+    assert(!intc.pending().event && !intc.pending(true).event);
+    assert(intc.setNmi(true));
+    intc.setSource(0x480, false);
     assert(intc.write(icr1, 2, 0x2000));
     intc.acknowledge(0x1c0);
     assert(intc.pending().event2 == 0x9e0);

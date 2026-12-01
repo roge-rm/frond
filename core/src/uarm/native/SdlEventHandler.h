@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <functional>
 #include <map>
 #include <string>
@@ -66,11 +67,10 @@ class SdlEventHandler {
     void FollowGamepadAttach();
     // Lets go of a Zaurus Power tap once its hold is over. Call it once a loop, on the SoC's thread.
     void ServiceHolds();
-    // An input replay's key (the toolbar's Power): Power shares the hold count with the keys,
-    // fingers and art taps here, so overlapping presses reach the guest as one. Returns false for
-    // the keys it leaves to the SoC.
+    // Replay Power and HP matrix keys share the hold count with the keyboard, pointer and touch.
+    // Returns false for keys the replay sends straight to the SoC.
     bool ReplayKey(KeyId key, bool down);
-    // A new replay replaced the one that held Power: lets go of its hold.
+    // Release the old replay's holds when it is replaced.
     void ReleaseReplayKeys();
 
     void SetRotation(Rotation rotation);
@@ -97,7 +97,7 @@ class SdlEventHandler {
     void Capture(bool on);
     // Losing focus keeps the timed Power holds (a desktop toolbar click takes focus); going to
     // the background or quitting lets go of them too.
-    void ReleaseInputs(bool keepTimedPower = false);
+    void ReleaseInputs(bool keepTimedHolds = false);
     void ReleaseTimedPower();
     bool OnScreen(int x, int y) const;
     SDL_Rect ScreenRect() const;
@@ -184,13 +184,12 @@ class SdlEventHandler {
     bool penDown{false};
     int revoIcon{-1};
     // A Zaurus Power tap holds the key (one built-in hold) for zaurusPowerHoldMs of guest time from
-    // powerTapAt (guest ns). An input replay's Power is another built-in hold. Losing focus keeps
-    // both: they let go by themselves.
+    // powerTapAt (guest ns). Losing focus keeps timed and replay holds until they finish.
     bool powerTapHeld{false};
     uint64_t powerTapAt{0};
     // Guest time at the last ServiceHolds: going back means a reset.
     uint64_t holdsSeenAt{0};
-    bool replayPower{false};
+    std::bitset<keyIdCount> replayKeys;
     float scale{1};
     bool redrawRequested{false};
     bool quitRequested{false};

@@ -485,6 +485,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* cfLayout = new QVBoxLayout(zaurusCfPanel);
     cfLayout->setContentsMargins(0, 0, 0, 0);
     cfLayout->addWidget(new QLabel(tr("CompactFlash"), zaurusCfPanel));
+    hpCfSocketRow = new QWidget(zaurusCfPanel);
+    auto* hpCfSocketLayout = new QHBoxLayout(hpCfSocketRow);
+    hpCfSocketLayout->setContentsMargins(0, 0, 0, 0);
+    hpCfSocketLayout->addWidget(new QLabel(tr("Slot"), hpCfSocketRow));
+    hpCfSocket = new QComboBox(hpCfSocketRow);
+    hpCfSocket->setObjectName("hpCfSocket");
+    hpCfSocket->addItem(tr("Built-in CF"), "cf");
+    hpCfSocket->addItem(tr("PC Card adapter"), "pc-card");
+    hpCfSocketLayout->addWidget(hpCfSocket, 1);
+    cfLayout->addWidget(hpCfSocketRow);
+    connect(hpCfSocket, qOverload<int>(&QComboBox::activated), this,
+            [this] { if (!send("hp-cf-socket", hpCfSocket->currentData().toString())) refresh(); });
     zaurusCfState = new QLabel(zaurusCfPanel);
     zaurusCfState->setObjectName("cfState");
     cfLayout->addWidget(zaurusCfState);
@@ -642,6 +654,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         v->addWidget(control); v->addWidget(port);
         return v;
     };
+    hpPcCardRow = new QWidget(root);
+    auto* hpPcCardLayout = new QHBoxLayout(hpPcCardRow);
+    hpPcCardLayout->setContentsMargins(0, 0, 0, 0);
+    hpPcCardLayout->addWidget(new QLabel(tr("PC Card"), hpPcCardRow));
+    hpPcCard = new QComboBox(hpPcCardRow);
+    hpPcCard->setObjectName("hpPcCard");
+    hpPcCard->addItem(tr("Empty"), "off");
+    hpPcCard->addItem(tr("Modem"), "modem");
+    hpPcCard->addItem(tr("Ethernet"), "ethernet");
+    hpPcCardLayout->addWidget(hpPcCard, 1);
+    connectionsLayout->addWidget(hpPcCardRow);
+    connect(hpPcCard, qOverload<int>(&QComboBox::activated), this,
+            [this] { if (!send("hp-pc-card", hpPcCard->currentData().toString())) refresh(); });
     // One row per device: label, control, and the port beside it. Readout rows hide while empty.
     soundToggle = new QCheckBox(tr("Sound"), root);
     soundToggle->setObjectName("sound");
@@ -856,6 +881,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (client.available() && frondFirmware::runs68k(runningDevice) && value != runningPreferences.contrast)
             { contrastPending = true; send("display", "contrast=" + QString::number(value)); }
     });
+    hpPanelKeys = new QWidget(root);
+    auto* hpKeyLayout = new QVBoxLayout(hpPanelKeys);
+    hpKeyLayout->setContentsMargins(0, 0, 0, 0);
+    const QPair<QString, QString> hpKeys[] = {
+        {tr("Backlight"), "backlight"}, {tr("Decrease contrast"), "contrast-down"},
+        {tr("Increase contrast"), "contrast-up"},
+    };
+    for (const auto& key : hpKeys) {
+        auto* control = new QPushButton(key.first, hpPanelKeys);
+        hpKeyLayout->addWidget(control);
+        connect(control, &QPushButton::clicked, this, [this, key] { send("hp-panel-key", key.second); });
+    }
+    displayGrid->addWidget(hpPanelKeys, 9, 0, 1, 3);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
     sizeSlider = new QSlider(Qt::Horizontal, root);
@@ -1231,6 +1269,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         zaurusSdFamilyState.clear();
         zaurusCfNetwork.clear();
         zaurusCfNetworkStatus.clear();
+        hpCfSocketState.clear();
+        hpPcCardState.clear();
         zaurusUsbDriveKnown = zaurusUsbDriveAttached = zaurusUsbDriveStartup = false;
         zaurusSdFamily->setCurrentIndex(-1);
         card2Present = card2Inserted = sd2Known = secondStartPending = firstStartPending = false; cardSlot = 0; startCards.clear(); runningDevice = frondFirmware::Device::tx;
@@ -1363,6 +1403,17 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 zaurusUsbDriveStartup = send("zaurus-usb-host");
                 if (!zaurusUsbDriveStartup) send("network-state");
             }
+            return;
+        }
+        if (command == "hp-cf-socket" || command == "hp-pc-card") {
+            if (ok) {
+                if (command == "hp-cf-socket") hpCfSocketState = message;
+                else hpPcCardState = message.section(' ', 0, 0);
+            } else if (!stopping) failure(message);
+            refresh();
+            if (stopping) { save(); return; }
+            if (command == "hp-cf-socket" && send("hp-pc-card")) return;
+            if (!zaurusCfKnown) send("cf-state");
             return;
         }
         if (command == "zaurus-cf-network") {
@@ -2224,8 +2275,9 @@ void MainWindow::refresh() {
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
-    internalHeading->setVisible((!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
-    internalButton->setVisible(!zaurus && (!psion || sisInstall));
+    const bool hp = frondFirmware::isHp360lx(currentDevice());
+    internalHeading->setVisible(!hp && (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
+    internalButton->setVisible(!hp && !zaurus && (!psion || sisInstall));
     psionBackupButton->setVisible(sisInstall);
     psionRestoreButton->setVisible(sisInstall);
     psionBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active);
@@ -2240,6 +2292,26 @@ void MainWindow::refresh() {
     zaurusUsbDriveEject->setVisible(zaurusUsbDriveKnown && zaurusUsbDriveAttached);
     zaurusCfPanel->setVisible(frondFirmware::hasCompactFlash(currentDevice()));
     zaurusCfPanel->setEnabled(enabled);
+    hpCfSocketRow->setVisible(hp);
+    hpPcCardRow->setVisible(hp);
+    hpPanelKeys->setVisible(hp);
+    hpPanelKeys->setEnabled(enabled);
+    if (hp) {
+        const bool adapter = hpCfSocketState == "pc-card";
+        const bool modem = hpPcCardState == "modem";
+        const bool ethernet = hpPcCardState == "ethernet";
+        const bool socketKnown = !hpCfSocketState.isEmpty() && !hpPcCardState.isEmpty();
+        const QSignalBlocker cfBlocked(hpCfSocket), pcBlocked(hpPcCard);
+        hpCfSocket->setCurrentIndex(hpCfSocket->findData(hpCfSocketState));
+        hpCfSocket->setEnabled(enabled && socketKnown && zaurusCfKnown && !zaurusCfInserted);
+        qobject_cast<QStandardItemModel*>(hpCfSocket->model())->item(1)->setEnabled(!modem && !ethernet);
+        hpPcCard->setCurrentIndex(adapter ? -1 : hpPcCard->findData(modem ? "modem" : ethernet ? "ethernet" : "off"));
+        hpPcCard->setPlaceholderText(adapter ? tr("CompactFlash adapter") : QString());
+        hpPcCard->setEnabled(enabled && socketKnown && !adapter);
+        auto* items = qobject_cast<QStandardItemModel*>(hpPcCard->model());
+        items->item(1)->setEnabled(!ethernet);
+        items->item(2)->setEnabled(false);
+    }
     const bool cfNetworkAttached = zaurusCfNetwork == "ethernet" || zaurusCfNetwork == "wifi";
     const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!zaurus || zaurusCfNetwork == "off");
     zaurusEthernet->setVisible(zaurus && cfSlotFree);
@@ -2688,7 +2760,8 @@ void MainWindow::showBattery() {
     batteryLevel->setValue(runningPreferences.batteryLevel);
     batteryLevelLabel->setText(tr("Level: %1").arg(runningPreferences.batteryLevel));
     batteryCharging->setChecked(runningPreferences.batteryCharging);
-    batteryCharging->setText(deviceTypeIsPsion5mxFamily5(int(runningDevice)) ? tr("External power") : tr("Charging"));
+    const bool externalPower = deviceTypeIsPsion5mxFamily5(int(runningDevice)) || int(runningDevice) == deviceTypeHp360lx;
+    batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
     batteryLevel->setVisible(level);
@@ -2762,6 +2835,7 @@ void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.
     batteryTimer->start(1000);
     if (frondFirmware::isPsion(runningDevice)) client.requestBackground("psion-case");
+
     batteryTick();
     const auto protocol = frondDesktopSync::protocol(runningDevice);
     if (frondFirmware::runs68k(runningDevice) && frondFirmware::capabilities(runningDevice).infrared &&
@@ -2779,6 +2853,7 @@ void MainWindow::afterIrSync() {
     afterCradle();
 }
 void MainWindow::afterCradle() {
+    if (frondFirmware::isHp360lx(runningDevice) && send("hp-cf-socket")) return;
     send(frondFirmware::profile(runningDevice).frontend.holdPresent ? "hold-state" :
          storageSupported() ? cardCommand("state", 0) :
          frondFirmware::hasCompactFlash(runningDevice) ? "cf-state" : "network-state");
