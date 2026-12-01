@@ -8331,6 +8331,37 @@ for line in s.makefile('rb'):
         QDir(managedFolder()).removeRecursively();
         QSettings().clear();
     }
+    // Extract files finds the CAB inside an InstallShield data1.cab (private fixture, skipped when absent).
+    void installerExtractInstallShield() {
+        auto path = qEnvironmentVariable("FROND_SIMCITY_INSTALLER");
+        if (path.isEmpty()) path = QString(FROND_TEST_OUT) + "/../build/installer-fixtures/simcity2000/SimCity2000.exe";
+        if (!QFileInfo::exists(path)) QSKIP("The SimCity 2000 installer fixture isn't here.");
+        if (QStandardPaths::findExecutable("7z").isEmpty() && QStandardPaths::findExecutable("7zz").isEmpty()) QSKIP("7-Zip isn't installed.");
+        if (QStandardPaths::findExecutable("unshield").isEmpty()) QSKIP("unshield isn't installed.");
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        std::vector<frondSync::InstallerFile> files;
+        QString error;
+        QVERIFY2(frondInstallerRunner::unpack(nullptr, path, root.path(), files, error), qPrintable(error));
+        QCOMPARE(files.size(), size_t(1));
+        QCOMPARE(QString::fromStdString(files.front().name), QString("Simcity 2000.2577.CAB"));
+        QVERIFY(frondSync::IsInstallPayload(files.front()));
+
+        // Without unshield the error names it; without 7-Zip it names that.
+        const auto savedPath = qgetenv("PATH");
+        QTemporaryDir bin;
+        QVERIFY(bin.isValid());
+        QVERIFY(QFile::link(QStandardPaths::findExecutable("7z").isEmpty() ? QStandardPaths::findExecutable("7zz") : QStandardPaths::findExecutable("7z"),
+                            bin.filePath("7z")));
+        qputenv("PATH", bin.path().toUtf8());
+        files.clear();
+        QVERIFY(!frondInstallerRunner::unpack(nullptr, path, root.path(), files, error));
+        QVERIFY2(error.contains("unshield"), qPrintable(error));
+        QFile::remove(bin.filePath("7z"));
+        QVERIFY(!frondInstallerRunner::unpack(nullptr, path, root.path(), files, error));
+        qputenv("PATH", savedPath);
+        QVERIFY2(error.contains("7-Zip"), qPrintable(error));
+    }
     // Run Windows installer… is greyed with the reason as its tooltip and under the Install queue: Wine first, then the helpers.
     void installerMissing() {
         const auto path = qgetenv("PATH");
