@@ -1487,7 +1487,7 @@ class RunningModel(
 
     fun readPsionCase() {
         val l = link ?: return
-        if (!device.psion5mxFamily || waitingForGdb) return
+        if (!device.epoc || waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("psion-case", timeoutSeconds = 5) }
             if (reply.ok && link === l) psionCase = reply.message

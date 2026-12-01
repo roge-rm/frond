@@ -865,7 +865,7 @@ class DesktopControl {
             return {true, result.code, result.message};
         }
         if (command == "psion-case") {
-            if (!deviceTypeIsPsion5mxFamily5(ctx.soc->GetDeviceType()))
+            if (!deviceTypeIsWindermere5(ctx.soc->GetDeviceType()))
                 return {false, "unsupported", "This device has no Psion case switch."};
             auto& psion = static_cast<SocRevo*>(ctx.soc)->Machine();
             if (!path.empty()) {

@@ -95,7 +95,7 @@ object RunningSheets {
 
     // ---- Display and audio ----
 
-    enum class DisplayRow { SIZE, SMOOTH, CONTRAST, SCREEN_ONLY, SHOW_KEYBOARD, JOG, SPEED, CAMERA }
+    enum class DisplayRow { SIZE, SMOOTH, CONTRAST, SCREEN_ONLY, SHOW_KEYBOARD, JOG, SPEED, CAMERA, PSION_CASE }
     enum class AudioRow { SOUND, HEADPHONES, MICROPHONE, AUDIO_PREVIEW, RUMBLE, RECORD_KEY }
 
     // The groups of the settings sheet, in the desktop's order. Game controller is where the controller keys are set.
@@ -118,6 +118,7 @@ object RunningSheets {
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED
         if (device.camera) rows += DisplayRow.CAMERA
+        if (device.epoc) rows += DisplayRow.PSION_CASE
         return rows
     }
 

@@ -317,7 +317,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_KEYDOWN: {
-                if (!shortcutSink && deviceTypeIsPsion5mxFamily5(soc->GetDeviceType()) &&
+                if (!shortcutSink && revo &&
                     event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
                         auto& machine = static_cast<SocRevo*>(soc)->Machine();

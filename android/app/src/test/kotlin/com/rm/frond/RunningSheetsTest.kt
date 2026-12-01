@@ -216,6 +216,13 @@ class RunningSheetsTest {
         for (device in Device.entries) assertEquals(device.id, device.sideTabWidth > 0, device.jogControls)
     }
 
+    @Test fun everyPsionHasTheCaseSwitchInDisplaySettings() {
+        for (id in listOf("psion-revo", "psion-revo-plus", "psion-revo-618c", "psion-5mx", Device.PSION_MC218_ID, Device.PSION_5MX_PRO_ID))
+            assertTrue(id, DisplayRow.PSION_CASE in RunningSheets.displayRows(Device.byId(id)!!))
+        for (device in Device.entries.filter { !it.epoc })
+            assertFalse(device.id, DisplayRow.PSION_CASE in RunningSheets.displayRows(device))
+    }
+
     @Test fun fiveMxOffersScreenOnlyInDisplaySettings() {
         val fiveMx = Device.byId("psion-5mx")!!
         val revo = Device.byId("psion-revo")!!

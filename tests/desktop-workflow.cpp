@@ -4295,6 +4295,7 @@ for line in s.makefile('rb'):
         QVERIFY(core.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
     }
     // Sync on a Revo shows a progress dialog whose Cancel sends cancel-files; Rumble is sent to the core at once.
+    // The case button shows and its state is read.
     void psionCancelAndLiveRumble() {
         QSettings().clear(); QSettings().setValue("resume", false);
         QDir(managedFolder()).removeRecursively();
@@ -4316,6 +4317,10 @@ for line in s.makefile('rb'):
         QVERIFY(library.CreateProfile("Revo profile", profile, problem));
         MainWindow window(files.path() + "/core"); window.show(); window.openSession(managedSession("Revo"), true);
         QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("save")->isEnabled(), 10000);
+        // The Revo has the case switch too.
+        auto* caseButton = window.findChild<QPushButton*>("psionCase");
+        QVERIFY(caseButton && !caseButton->isHidden());
+        QTRY_VERIFY_WITH_TIMEOUT(commands().contains("psion-case "), 5000);
         auto* sync = window.findChild<RunningBar*>("runningBar")->findChild<QAction*>("barSync");
         QVERIFY(sync);
         QTRY_VERIFY_WITH_TIMEOUT(sync->isVisible() && sync->isEnabled(), 10000);
