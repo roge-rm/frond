@@ -1172,12 +1172,20 @@ bool WindermereMachine::leanGuard(uint32_t, const uint32_t*, uint32_t, uint32_t)
 // that took only busy clocks and left all of it as it was (the counter one on) repeats exactly up to the next
 // event: those passes go at once, as their clocks, with the counter where they would leave it. The passes
 // before the next event, the run's end or the counter's last two are left to the interpreter. After a skip,
-// or pollRetries passes that didn't repeat, the loop runs as it is until the next event.
+// or pollRetries passes that didn't repeat, the loop runs as it is until the next event. No mark is kept or
+// compared while an unmasked interrupt is due.
 void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
     const PollLoop& l = pollLoops[loop];
     uint32_t* r = cpuGetRegisters(cpuCore);
     if (cycleCount < pollQuietUntil || r[15] != l.readPc + 4 || !pollCodeHere(loop)) return;
     const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
+    // An interrupt the CPU will take next, as in copyPass: a cached handler that leaves the loop's registers
+    // as they were (one that masks its source leaves INTSR's raw bits as they were too) would run inside the
+    // next pass and make it look like a long pass that repeats. No mark until it has been taken.
+    if ((soc.intc.irq() && !(cpsr & ARM_SR_I)) || (soc.intc.fiq() && !(cpsr & ARM_SR_F))) {
+        if (pollMark) pollMark->serial = 0;
+        return;
+    }
     const uint64_t toEvent = cyclesToEvent();
     PollMark* mark = pollMark.get();
     auto keep = [&] {
