@@ -55,7 +55,8 @@ struct DeviceControlProfile {
     float selectCorner{0};
     // Strip units at the bottom that belong to the keyboard; hiding it takes them off.
     int keyboardHeight{0};
-    // Side panel left of the screen, and the strip units it adds to the window's width.
+    // Side panel left of the screen, and the strip units it adds to the window's width. Its top is
+    // in strip rows: above 0 it sits beside the LCD, from 0 down beside the strip.
     SDL_Rect sideTab{0,0,0,0};
     int sideTabWidth{0};
     // Zodiac: width of each panel beside the screen in the around arrangement, and the panel
@@ -772,8 +773,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // the lid's lower edge, the hinge barrel with the camera lens, then a raised panel with round
     // Date Book and Memo Pad keys either side of a round rocker split across its middle and Address
     // and To Do below between them, then the thumb keyboard of round keys in five rows. The Jog
-    // Dial and Back are on the base's left side by the keyboard's top. Power and Capture on the
-    // hinge are drawn but have no key.
+    // Dial and Back are on the base's left side under the hinge, so the side tab's top is the base's
+    // top (row 44) and beside the LCD it sits left of the base. Power and Capture on the hinge are
+    // drawn but have no key.
     static const DeviceButton nx70v[] = {
         {keyIdHard1, {64,62,34,34}, "Date Book", DeviceControlIcon::calendar, 17},
         {keyIdUp, {141,58,38,21}, "Up", DeviceControlIcon::up, 19, DeviceControlSection::main, {141,58,38,42}},
@@ -825,10 +827,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {nx70vKey(39), {184,316,25,25}, "Page down", DeviceControlIcon::legend, 12.5f, kb},
         {nx70vKey(40), {214,316,25,25}, "Right", DeviceControlIcon::legend, 12.5f, kb},
         {nx70vKey(41), {244,316,25,25}, "Caps lock", DeviceControlIcon::legend, 12.5f, kb},
-        clieJogKey(0,-236),clieJogKey(1,-236),clieJogKey(2,-236),clieJogKey(3,-236),
+        clieJogKey(0,44),clieJogKey(1,44),clieJogKey(2,44),clieJogKey(3,44),
     };
     static const DeviceControlProfile nx70vProfile{320,372,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::nx70v,0.5f,1,0,220,clieJogTab(-236,208),clieJogWidth};
+                                                   DeviceControlStyle::nx70v,0.5f,1,0,220,clieJogTab(44,208),clieJogWidth};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
     switch(art) {
         case DeviceArt::tx: return txProfile;
@@ -950,6 +952,15 @@ inline std::pair<int,int> deviceSideTabKeys(const DeviceControlProfile& profile)
     }
     return {top,bottom};
 }
+// A side tab with its top at or below the strip's top sits beside the strip in the LCD placement;
+// when the strip is shorter than the tab (keyboard hidden) it moves up by the window rows this
+// returns, so its last key keeps the margin above the strip's foot that its first has below its top.
+inline int deviceSideTabRaise(const DeviceControlProfile& profile, const DeviceControlView& view) {
+    if(profile.sideTabWidth<=0 || profile.sideTab.y<0 || !view.sideTab || deviceControlsAround(profile,view) ||
+       deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view))return 0;
+    const auto keys=deviceSideTabKeys(profile);
+    return std::min(0,(deviceControlsUnits(profile,view)-keys.second-(keys.first-profile.sideTab.y))/profile.unit);
+}
 // Strip units to window pixels: x=left+sx*scale, y=screenHeight+top+sy*scale; the Zodiac's strip is
 // scaled to the screen's width so it fits at 90 and 270 too. Side tab units map
 // 1:unit from (sidebarLeft, screenHeight+sidebarTop). screenHeight is the LCD's height plus the
@@ -985,7 +996,7 @@ struct DeviceControlTransform {
                     ? int(std::lround((deviceControlsUnits(profile,view)*scale+top-profile.silkscreenHeight/profile.unit*
                                            float(deviceSideTabBesideButtons(profile,view))-
                                        float(deviceSideTabKeys(profile).second+deviceSideTabKeys(profile).first)/profile.unit)*0.5f))
-                    : 0) {}
+                    : deviceSideTabRaise(profile,view)) {}
 };
 // Window rows the controls add below screenHeight, less beside the buttons, where the silkscreen
 // shrinks. Rounded up once in device pixels; drawing and input share the unrounded uniform scale.
@@ -1092,7 +1103,8 @@ inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
         const int u=profile.unit;
         auto r=button.bounds;
         r.x=(r.x+(screenWidth*u-profile.width)/2)/u+deviceScreenLeft(profile,view);
-        r.y=r.y/u+screenHeight;r.w/=u;r.h/=u;
+        r.y=r.y/u+screenHeight+(button.section==DeviceControlSection::sideTab ? deviceSideTabRaise(profile,view) : 0);
+        r.w/=u;r.h/=u;
         return r;
     }
     const DeviceControlTransform transform(profile,screenWidth,view);

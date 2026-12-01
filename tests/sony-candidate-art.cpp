@@ -306,6 +306,9 @@ void nx70v(const std::string& out) {
         Image image(imageWidth(d,1,noKeyboard),imageHeight(d,1,noKeyboard));
         drawDevice(image,d,1,0,noKeyboard);
         image.save(out+"/nx70v-no-keyboard-1x.png");
+        Image big(imageWidth(d,3,noKeyboard),imageHeight(d,3,noKeyboard));
+        drawDevice(big,d,3,0,noKeyboard);
+        big.save(out+"/nx70v-no-keyboard-3x.png");
     }
     // Hidden, the keyboard's rows go and its keys don't hit; with the jog set beside the keyboard it
     // goes beside the LCD.
@@ -323,6 +326,26 @@ void nx70v(const std::string& out) {
     assert(keyAt(d,l+41,top+176,besideLcd)==nx70vKey(0) && keyAt(d,l+56,top+176,besideLcd)==keyInvalid);
     assert(keyAt(d,l+41,top+196,besideLcd)==keyInvalid && keyAt(d,l+250,top+290,besideLcd)==nx70vKey(35));
     assert(keyAt(d,l+41,top+176,noKeyboard)==keyInvalid);
+    // Beside the LCD the jog sits left of the base, from the base's top under the barrel (row 44).
+    // With the keyboard hidden it moves up so Back ends 6 rows above the strip's foot.
+    auto jogAt=[&](KeyId key,const DeviceControlView& view) {
+        for(size_t i=0;i<p.count;++i)if(p.buttons[i].key==key)return deviceButtonRect(p,p.buttons[i],320,top,view);
+        assert(false);
+        return SDL_Rect{};
+    };
+    assert(p.sideTab.y==44 && deviceSideTabRaise(p,besideLcd)==0 && deviceSideTabRaise(p,noKeyboard)==-74);
+    assert(deviceSideTabRaise(p,besideButtons)==0 && deviceSideTabRaise(p,jogHidden)==0);
+    for(const DeviceControlView* view:{&besideLcd,static_cast<const DeviceControlView*>(&noKeyboard),&noKeyboardBelow}) {
+        const int raise=view->keyboard ? 0 : -74;
+        const SDL_Rect up=jogAt(keyIdJogUp,*view),press=jogAt(keyIdJogPress,*view),back=jogAt(keyIdBack,*view);
+        assert(up.x==4 && up.y==top+50+raise && press.y==top+82+raise && back.y==top+194+raise && back.h==26);
+        assert(keyAt(d,19,top+63+raise,*view)==keyIdJogUp && keyAt(d,19,top+114+raise,*view)==keyIdJogPress);
+        assert(keyAt(d,19,top+165+raise,*view)==keyIdJogDown && keyAt(d,19,top+207+raise,*view)==keyIdBack);
+        // Nothing beside the LCD's middle or above the jog.
+        assert(keyAt(d,19,240,*view)==keyInvalid && keyAt(d,19,top+44+raise,*view)==keyInvalid);
+    }
+    assert(jogAt(keyIdBack,noKeyboard).y+26==top+152-6);
+    assert(jogAt(keyIdJogUp,noKeyboard).y<top);
 
     // Colours at 2x: the bright barrel and its dark camera, pale app keys and keycaps, dark ink on
     // Q and the blue 1 printed under it, the grey app panel.
@@ -344,6 +367,7 @@ void nx70v(const std::string& out) {
         checkHeld(d,key,1,besideLcd);
     for(KeyId key:{nx70vKey(5),keyIdJogUp,keyIdHard4})checkHeld(d,key,1,besideButtons);
     checkHeld(d,keyIdDown,1,noKeyboard);
+    for(KeyId key:{keyIdJogUp,keyIdJogPress,keyIdBack})checkHeld(d,key,1,noKeyboard);
 }
 }  // namespace
 
