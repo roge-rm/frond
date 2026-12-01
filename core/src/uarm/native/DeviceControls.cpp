@@ -3413,8 +3413,9 @@ void paintZire31Controls(Canvas& canvas, const DeviceControlProfile& profile, in
         return canvas.edge(std::fabs(dpanel(x,y)+1)-0.5f)*clamp01((panel.y+panel.h*0.6f-y)/(panel.h*0.6f));
     },[](float,float,Rgb) {return Rgb{196,212,236};});
 
+    // Held app keys sink well into their groove: much darker, a dimmed icon and a shadow under the top edge.
     const SilverKeyLook keys{Rgb{14,17,26},Rgb{98,110,132},Rgb{50,58,76},Rgb{8,8,10},Rgb{150,170,204},
-                             Rgb{214,222,236},Rgb{170,178,194},2.2f,0.72f};
+                             Rgb{214,222,236},Rgb{120,128,146},2.2f,0.5f};
     const SilverKeyLook powerLook{Rgb{14,17,26},Rgb{150,166,196},Rgb{88,102,132},Rgb{6,6,8},Rgb{160,180,212},
                                   Rgb{30,36,52},Rgb{24,28,40},1.2f,0.75f};
     for(size_t i=0;i<profile.count;++i) {
@@ -3422,8 +3423,16 @@ void paintZire31Controls(Canvas& canvas, const DeviceControlProfile& profile, in
         if(deviceNavigatorButton(profile,button))continue;
         const SDL_Rect key=shifted(button.bounds);
         const bool power=button.key==keyIdPower;
-        paintSilverKey(canvas,key,deviceButtonCorner(profile,key),down(button.key),button.icon,power ? 0.45f : 1.1f,
-                       power ? powerLook : keys,!power);
+        const float corner=deviceButtonCorner(profile,key);
+        paintSilverKey(canvas,key,corner,down(button.key),button.icon,power ? 0.45f : 1.1f,power ? powerLook : keys,!power);
+        if(!power && down(button.key)) {
+            canvas.paint(key.x,key.y,key.x+key.w,key.y+key.h,[&](float x,float y) {
+                const float d=deviceRoundedDistance(key,corner,x,y);
+                if(d>0)return 0.f;
+                const float below=deviceRoundedDistance(key,corner,x,y-5);
+                return clamp01(below/4)*0.55f+clamp01(1+d/2.5f)*0.35f;
+            },[](float,float,Rgb) {return Rgb{4,6,12};});
+        }
         if(power) {
             // The green charge light: a short bar on the key's upper half.
             const float lx=key.x+key.w*0.5f,ly0=key.y+6,ly1=key.y+14;

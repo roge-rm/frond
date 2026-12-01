@@ -261,6 +261,19 @@ void zire31(const std::string& out) {
     }
     assert(green>4);
 
+    // A held app key is clearly darker over its face, not only round its edge.
+    {
+        Image held(320,imageHeight(d,2));
+        drawDevice(held,d,2,deviceKeyBit(keyIdHard1));
+        long idle=0,sunk=0;
+        const auto r=windowRect(d,p.buttons[1]);
+        assert(p.buttons[1].key==keyIdHard1);
+        for(int y=(r.y+4)*2;y<(r.y+r.h-4)*2;++y)for(int x=(r.x+4)*2;x<(r.x+r.w-4)*2;++x) {
+            idle+=brightness(image.at(x,y));
+            sunk+=brightness(held.at(x,y));
+        }
+        assert(sunk*10<idle*7);
+    }
     for(KeyId key:{keyIdPower,keyIdHard1,keyIdHard2,keyIdSelect,keyIdUp,keyIdRight})checkHeld(d,key,2);
     renders(d,out,keyIdHard1);
 }
