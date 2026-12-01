@@ -140,7 +140,8 @@ inline bool ceHardReset(Device device) { return installsToCard(device); }
 inline bool usbNetwork(Device device) { return device != Device::automatic && !palmOs(device); }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsion5mxFamily5(int(device));
+    return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || isPsion(device) ||
+           deviceTypeIsPsion5mxFamily5(int(device));
 }
 
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
