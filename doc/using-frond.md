@@ -780,7 +780,7 @@ For the 32 MiB Series 5mx Pro, choose the 128 KiB v1.09 bootloader. Choose **OS 
 
 - **Storage → CompactFlash** has card creation, import, insert, eject, Files and raw image export. EPOC mounts the card as D:. Use Files when the card is out of the running device. New cards are FAT16. Guest transfers have been checked with 32 MiB cards.
 - **Display → Screen only** gives the LCD the whole device area. Turn it off to use the printed app shortcuts and the three recorder buttons at the top. On an attached keyboard, Insert is Record, Home is Play and Page Up is Stop. Fn+Space toggles the backlight.
-- **Display → Close case** or **Open case** operates the case switch. Set the guest's switch-off and switch-on behaviour in EPOC. Battery settings include External power. Turn on the microphone from the running Audio settings when you want to record.
+- **Display → Close case** or **Open case** operates the case switch. Set the guest's switch-off and switch-on behaviour in EPOC. Battery settings include External power. Turn on Microphone when you want to record: in the Display panel on Linux, or in the ⋮ menu on Android.
 - The Psion Revo instructions for `.sis` installs, C: Files, backup, sync, modem and printing also apply. On German Pro firmware, open Extras → Kommunikation (Strg+T) to set the Cable link. [Psion Revo](#psion-revo)
 - For a Pro recovery, keep the boot card or an exported copy. A soft reset can restart the OS already in RAM. A hard reset clears C: and starts the bootloader again. If the boot card is missing or unusable, insert a working one with Storage and let the loader retry. The v1.09 loader can also receive the OS by serial YMODEM at 115200 baud.
 
