@@ -460,7 +460,7 @@ void WindermereMachine::boot(bool cold) {
         soc.power.flags |= WinPower::warmStart;
     }
     for (unsigned p = 0; p < WinGpio::count; ++p) soc.gpio.input[p] = options.pinLevels[p];
-    if (options.series5mx) applyCase();
+    applyCase();
     for (unsigned c = 0; c < 8; ++c) soc.ssp.channel[c] = options.adc[c];
     applyPower(true);
     eeprom.resetPins();
@@ -622,7 +622,7 @@ void WindermereMachine::applyCase() {
 }
 
 void WindermereMachine::setCaseOpen(bool open) {
-    if (!options.series5mx || open == lidOpen) return;
+    if (open == lidOpen) return;
     lidOpen = open;
     applyCase();
     // ECust drives PB6 high before standby when opening the case should wake the machine.
@@ -1235,7 +1235,7 @@ namespace {
                        secTlb = stateFourcc("TLB "), secCost = stateFourcc("C710"), secDram = stateFourcc("DRAM"),
                        secBlocks = stateFourcc("BLKS"), secEeprom = stateFourcc("EEPR"), secMachine = stateFourcc("MACH"),
                        secGauge = stateFourcc("BQ18"), secCodec = stateFourcc("CODC"), secEtna = stateFourcc("ETNA"),
-                       secPsion5mx = stateFourcc("5MXP");
+                       secPsion5mx = stateFourcc("5MXP"), secRevoBoard = stateFourcc("REVB");
     constexpr uint64_t layoutFor(uint32_t version) {
         return stateLayoutMix(stateLayoutMix(0xcbf29ce484222325ull, 0x57494e44), version);
     }
@@ -1321,6 +1321,10 @@ bool WindermereMachine::saveState(std::vector<uint8_t>& out, std::string& why) {
         soc.codec.stateRecord(board);
         board.DoBool(lidOpen);
         board.Do8(soc.ssp.lastCommand);
+        file.end();
+    } else {
+        auto board = file.begin(secRevoBoard, 1);
+        board.DoBool(lidOpen);
         file.end();
     }
     file.finish();
@@ -1421,6 +1425,12 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
         if (current) a.Do8(adcCommand);
         if (!done(a, "5mx board")) return false;
     }
+    // The Revo family's case switch; older Revo states have no section and load open.
+    if (!options.series5mx && file.find(secRevoBoard)) {
+        if (!open(secRevoBoard, 1, a)) { why = "unsupported saved Revo board version"; return false; }
+        a.DoBool(savedLidOpen);
+        if (!done(a, "Revo board")) return false;
+    }
 
     MachineFields f;
     if (!open(secMachine, version, a)) { why = "no saved machine counts"; return false; }
@@ -1489,11 +1499,9 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     // differs from it (setPower after the load) or a reset raises it again.
     powerIn.batteryLow = f.flags[5];
     applyPower(false);
-    if (options.series5mx) {
-        lidOpen = savedLidOpen;
-        soc.ssp.lastCommand = adcCommand;
-        applyCase();
-    }
+    lidOpen = savedLidOpen;
+    if (options.series5mx) soc.ssp.lastCommand = adcCommand;
+    applyCase();
     std::memcpy(matrix, f.matrix, sizeof matrix);
     touchRaw[0] = f.touch[0];
     touchRaw[1] = f.touch[1];
