@@ -3056,7 +3056,7 @@ void paintRx1950Controls(Canvas& canvas, const DeviceControlProfile& profile, in
         paintIpaqRoundKey(canvas,r,down(b.key),b.icon,1.35f);
     }
     paintIpaqChromeNavigator(canvas,profile,ox,pressed);
-    if(stick.lampShown) paintLedLamp(canvas,float(ox+438),26,stick.lamp,2);
+    if(stick.lampShown) paintLedLamp(canvas,float(ox+438),14,stick.lamp,2);
 }
 
 // What's printed on each h4350 keyboard key, in h4350Key order: the black face, the blue
