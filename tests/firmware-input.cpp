@@ -225,6 +225,11 @@ class FirmwareInputTest : public QObject {
         QVERIFY(frondFirmware::installsToCard(rx1950) && frondFirmware::ceHardReset(rx1950) && frondFirmware::usbNetwork(rx1950));
         QVERIFY(!frondFirmware::installsToCard(Device::tx) && !frondFirmware::usbNetwork(Device::tx));
     }
+    void hp360lxEngine() {
+        const auto hp = static_cast<frondFirmware::Device>(deviceTypeHp360lx);
+        QVERIFY(frondFirmware::coreDefaultsFast(hp));
+        QVERIFY(frondFirmware::fastByDefault(hp));
+    }
     void txFiles() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

@@ -38,14 +38,16 @@ FRONTEND_DEVICES = frontend_devices(PROFILES)
 DEVICES_68K = profile_devices(PROFILES, 'runs_68k')
 # EPOC devices (the Psion Revo): run by frond from their ROM image, but not Palm OS runner devices.
 DEVICES_EPOC = profile_devices(PROFILES, lambda p: p['os'] == 'epoc' and p['device_type'] >= 0)
-ROM_DEVICES = {**DEVICES, **DEVICES_68K, **DEVICES_EPOC}
+DEVICES_HPLX = profile_devices(PROFILES, lambda p: p['name'] == 'hp-360lx')
+ROM_DEVICES = {**DEVICES, **DEVICES_68K, **DEVICES_EPOC, **DEVICES_HPLX}
 
 
 def rom_device(device):
-    """The ARM, 68k or EPOC profile entry; looked up each time so test fixtures added to DEVICES count."""
-    if device in DEVICES:
-        return DEVICES[device]
-    return DEVICES_68K[device] if device in DEVICES_68K else DEVICES_EPOC[device]
+    """Look up the ROM profile, including temporary fixtures added to DEVICES."""
+    for profiles in (DEVICES, DEVICES_68K, DEVICES_EPOC, DEVICES_HPLX):
+        if device in profiles:
+            return profiles[device]
+    raise KeyError(device)
 
 
 def palm_images():
@@ -140,23 +142,23 @@ class Core:
         return self.send(f'input-replay "{path}"', 'input replay loaded')
 
     # A new replay replaces the running one, so these wait for their release to go out.
-    def released(self, mark):
-        end = time.monotonic() + 10
+    def released(self, mark, timeout=10):
+        end = time.monotonic() + timeout
         while time.monotonic() < end:
             if any('replay event 2 ' in line for line in self.lines[mark:]):
                 return
             time.sleep(0.05)
         raise AssertionError('replay release not sent')
 
-    def key(self, root, name, hold_ms=200):
+    def key(self, root, name, hold_ms=200, timeout=10):
         mark = len(self.lines)
         self.replay(root, [f'0 key-down {name}', f'{hold_ms} key-up {name}'])
-        self.released(mark)
+        self.released(mark, timeout)
 
-    def tap(self, root, x, y, hold_ms=150):
+    def tap(self, root, x, y, hold_ms=150, timeout=10):
         mark = len(self.lines)
         self.replay(root, [f'0 pen-down {x} {y}', f'{hold_ms} pen-up'])
-        self.released(mark)
+        self.released(mark, timeout)
 
     def frame(self, path, timeout=10):
         """Saves a frame and returns its rows, or None with the LCD off."""
@@ -962,6 +964,65 @@ def five_mx_setup(core, root):
     core.wait_frame(root / 'boot-frame.png', five_mx_desktop, 240)
 
 
+def hp360lx_geometry(rows):
+    return rows is not None and len(rows) == 240 and all(len(row) == 640 * 4 for row in rows)
+
+
+def hp360lx_dark(rows, left, top, right, bottom):
+    return sum(value < 64 for row in rows[top:bottom] for value in row[left * 4:right * 4:4])
+
+
+def hp360lx_introduction(rows):
+    return (hp360lx_geometry(rows) and hp360lx_dark(rows, 0, 0, 640, 14) == 7367 and
+            hp360lx_dark(rows, 0, 211, 640, 214) == 1283 and
+            hp360lx_dark(rows, 10, 214, 220, 239) == 614)
+
+
+def hp360lx_calibration_introduction(rows):
+    return (hp360lx_geometry(rows) and hp360lx_dark(rows, 0, 0, 640, 14) == 7450 and
+            hp360lx_dark(rows, 0, 211, 640, 214) == 1283 and
+            hp360lx_dark(rows, 10, 214, 220, 239) == 614)
+
+
+def hp360lx_target(rows, x, y):
+    if not hp360lx_geometry(rows):
+        return False
+    return all(rows[y][4 * (x + delta)] < 64 and rows[y + delta][4 * x] < 64 and
+               rows[y + delta][4 * (x + delta)] > 192 for delta in (-9, -5, 5, 9))
+
+
+def hp360lx_calibration_accept(rows):
+    # Three lines on a white panel, with no cross left on the screen.
+    return hp360lx_geometry(rows) and [
+        hp360lx_dark(rows, 100, y, 545, y + 15) for y in (15, 30, 45)
+    ] == [617, 605, 543]
+
+
+def hp360lx_world_clock(rows):
+    # The inset World Clock panel with a dark title bar and a map to the right.
+    return (hp360lx_geometry(rows) and hp360lx_dark(rows, 160, 9, 450, 21) > 2500 and
+            hp360lx_dark(rows, 278, 61, 548, 205) > 5000 and
+            hp360lx_dark(rows, 410, 9, 600, 21) <
+            hp360lx_dark(rows, 88, 9, 278, 21))
+
+
+def hp360lx_setup(core, root):
+    """Enter the stock wizard, calibrate the pen and reach the World Clock page."""
+    core.wait_frame(root / 'hp-introduction.png', hp360lx_introduction, 720)
+    core.key(root, 'center', 350, timeout=90)
+    core.wait_frame(root / 'hp-calibration-introduction.png',
+                    hp360lx_calibration_introduction, 180)
+    core.key(root, 'center', 350, timeout=90)
+    for x, y in ((320, 120), (128, 48), (128, 192), (512, 192), (512, 48)):
+        # Wait for the current cross before sending a tap to it.
+        core.wait_frame(root / f'hp-target-{x}-{y}.png',
+                        lambda rows: hp360lx_target(rows, x, y), 180)
+        core.tap(root, x, y, hold_ms=500, timeout=90)
+    core.wait_frame(root / 'hp-calibration-accept.png', hp360lx_calibration_accept, 180)
+    core.key(root, 'center', 350, timeout=90)
+    return core.wait_frame(root / 'hp-world-clock.png', hp360lx_world_clock, 240)
+
+
 def revo_reset(core, root, hard):
     # Soft: the reset button, a warm boot with C: kept. Hard: a cold start with DRAM cleared.
     # frond prints nothing for either; both go through the splash screen before the desktop.
@@ -992,7 +1053,8 @@ def setup_device(device, core, root, variant=None):
 SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, 'e3': e3_setup,
                  'zire': zire_setup, 'zire31': zire31_setup, 'z22': z22_setup, 'tg50': tg50_setup, 'iiix': iiix_setup, 'iiix-hires': iiix_hires_setup,
                  'iii': iii_setup, 'pilot': pilot_setup, 'palmpilot': palmpilot_setup,
-                 'dana': dana_setup, 'revo': revo_setup, '5mx': five_mx_setup}
+                 'dana': dana_setup, 'revo': revo_setup, '5mx': five_mx_setup,
+                 'hp-360lx': hp360lx_setup}
 
 
 def launcher_check(device, variant=None):
@@ -1008,7 +1070,8 @@ LAUNCHER_CHECKS = {'wallpaper': launcher_wallpaper,
                    'wallpaper-upper': upper_wallpaper_launcher, 'tg50-clie': tg50_launcher,
                    'iiix': iiix_launcher, 'iii': iii_launcher, 'iiix-hires': iiix_hires_launcher, 'dana': dana_launcher,
                    'pilot': pilot_launcher, 'palmpilot': palmpilot_launcher,
-                   'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop, '5mx': five_mx_desktop}
+                   'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop, '5mx': five_mx_desktop,
+                   'hp-360lx': hp360lx_world_clock}
 
 
 def tg50_date_time_prefs(rows):

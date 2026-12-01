@@ -8,6 +8,7 @@
 #include <vector>
 #include <utility>
 #include "device_profile5.h"
+#include "hplx_firmware.h"
 #include "AttentionState.h"
 #include "device_configuration.h"
 #include "rom_info5.h"
@@ -42,7 +43,7 @@ int main() {
     std::set<std::string> names;
     std::set<int> types;
     unsigned desktopCount = 0;
-    const std::vector<std::string> reserved{"hp-ipaq-210", "hp-ipaq-h4350", "hp-360lx"};
+    const std::vector<std::string> reserved{"hp-ipaq-210", "hp-ipaq-h4350"};
     for (const auto& p : deviceProfiles5) {
         // Names are unique, short and plain; they go into session headers.
         assert(names.insert(p.name).second && std::strlen(p.name) <= deviceNameMax5);
@@ -87,7 +88,7 @@ int main() {
                 : p.deviceType == deviceTypeDanaWireless ? ram == (16u << 20)
                 : p.deviceType == deviceTypeRx1950 ? ram == (32u << 20)
                 : deviceTypeIsZaurus5(p.deviceType) ? ram == (64u << 20)
-                : p.deviceType == deviceTypePsionRevo ? ram == (8u << 20)
+                : p.deviceType == deviceTypePsionRevo || p.deviceType == deviceTypeHp360lx ? ram == (8u << 20)
                 : p.deviceType == deviceTypePsion5mxPro ? ram == (32u << 20)
                 : deviceTypeIsWindermere5(p.deviceType) ? ram == (16u << 20)
                 : ram == (32u << 20) || (p.deviceType != deviceTypeTX && p.deviceType != deviceTypeZire72 && ram == (16u << 20));
@@ -139,7 +140,7 @@ int main() {
         nor.resize(at + 12);
         assert(!inspect().profile && !inspect().hasHeader);
     }
-    assert(desktopCount == 41 && names.size() == 49 && types.size() == 46);
+    assert(desktopCount == 41 && names.size() == 49 && types.size() == 47);
     assert(std::string(deviceName5(deviceTypeTX)) == "palm-tx" && std::string(deviceName5(deviceTypeE2)) == "palm-e2");
     assert(deviceProfileNamed5("palm-tx")->capabilities.serial && deviceProfileNamed5("palm-e2")->capabilities.serial);
     // Unknown names are refused, including numbers, old ids, case and prefixes.
@@ -147,7 +148,7 @@ int main() {
         assert(!deviceProfileNamed5(name) && deviceTypeNamed5(name) == deviceTypeInvalid);
     }
     assert(!deviceProfileNamed5(nullptr) && !deviceName5(deviceTypeInvalid) && !deviceName5(99));
-    for (int id : {INT_MIN, -1, int(deviceTypePsion5mxPro) + 1, 99, INT_MAX}) {
+    for (int id : {INT_MIN, -1, int(deviceTypeHp360lx) + 1, 99, INT_MAX}) {
         assert(!deviceProfile5(id) && !deviceProfileSupportsDesktop5(id));
         assert(!deviceProfileSupportsRam5(id, 32u << 20));
         assert(!deviceProfileSupportsDisplay5(id, 6));
@@ -469,13 +470,11 @@ int main() {
             assert(deviceProfileRunnerEligible5(type));
         for (const char* name : {"palm-iiix", "palm-iii", "palm-m515", "palm-iiie", "palm-iiixe", "palm-v", "palm-vx", "palm-m100",
                                   "palm-m105", "palm-m125", "palm-m500", "ibm-workpad-c500", "palm-iiic", "palm-m505",
-                                  "palm-m130", "palm-m520", "sony-clie-t415", "hp-ipaq-210", "hp-ipaq-h4350", "hp-360lx"})
+                                  "palm-m130", "palm-m520", "sony-clie-t415", "hp-ipaq-210", "hp-ipaq-h4350"})
             assert(!deviceProfileRunnerEligible5(deviceProfileNamed5(name)->deviceType));
-        // The other Windows Mobile iPAQs and the HP 360LX H/PC are reserved names with art and their
-        // screen's display mode.
+        // The remaining iPAQs are reserved names with art and their display modes.
         const std::pair<const char*, DisplayMode> ipaqs[] = {{"hp-ipaq-210", DisplayMode::mode_480x640},
-                                                             {"hp-ipaq-h4350", DisplayMode::mode_240x320},
-                                                             {"hp-360lx", DisplayMode::mode_640x240}};
+                                                             {"hp-ipaq-h4350", DisplayMode::mode_240x320}};
         for (auto [name, mode] : ipaqs) {
             const auto* p = deviceProfileNamed5(name);
             assert(p && p->deviceType == deviceTypeInvalid && p->board == DeviceBoard5::none && p->defaultDisplay == mode);
@@ -483,8 +482,7 @@ int main() {
         }
         assert(deviceProfileNamed5("hp-ipaq-210")->art == DeviceArt::hpIpaq210 &&
                deviceProfileNamed5("hp-ipaq-rx1950")->art == DeviceArt::hpIpaqRx1950 &&
-               deviceProfileNamed5("hp-ipaq-h4350")->art == DeviceArt::hpIpaqH4350 &&
-               deviceProfileNamed5("hp-360lx")->art == DeviceArt::hp360lx);
+               deviceProfileNamed5("hp-ipaq-h4350")->art == DeviceArt::hpIpaqH4350);
     }
 
     palmIIIx();
@@ -497,6 +495,17 @@ int main() {
     danaWirelessInventory();
     originalHz();
     psionRevo();
+
+    static_assert(hp360lxNorBytes5 == HpLx::romBytes);
+    const auto* hp = deviceProfileNamed5("hp-360lx");
+    assert(hp && hp->deviceType == deviceTypeHp360lx && hp->board == DeviceBoard5::sh7707HpLx);
+    assert(hp->group == DeviceGroup5::hp && hp->art == DeviceArt::hp360lx);
+    assert(hp->cohort == DeviceCohort5::hplxRom && hp->detect == DeviceDetect5::hplxRom);
+    assert(hp->support == DeviceSupport5::staged && deviceProfileOs5(*hp) == DeviceOs5::windowsCe);
+    assert(!hp->frontend.available && !deviceProfileRunnerEligible5(hp->deviceType));
+    assert(hp->norSize == hp360lxNorBytes5 && !hp->nandSize && hp->minRam == (8u << 20) && hp->maxRam == hp->minRam);
+    const auto hpDisplay = deviceConfigurationDisplayConfigForDevice(hp->deviceType, hp->defaultDisplay);
+    assert(hpDisplay.width == 640 && hpDisplay.height == 240 && !hpDisplay.graffitiHeight);
 
     // Public header layout and IDs from RomInfo5, no dump data.
     for (auto hal : {0x68737072u, 0x446d4752u, 0x50765076u, 0x615a3732u, 0x12345678u}) {
@@ -665,7 +674,8 @@ static void originalHz() {
                               p.deviceType == deviceTypePalmZ22;
         assert(deviceProfileOriginalHz5(p.deviceType) ==
                (pxa270 ? 312000000u : clock200 ? 200000000u : p.deviceType == deviceTypeRx1950 ? 296352000u :
-                deviceTypeIsZaurus5(p.deviceType) ? 416000000u : deviceTypeIsWindermere5(p.deviceType) ? 36864000u : 100000000u));
+                deviceTypeIsZaurus5(p.deviceType) ? 416000000u : deviceTypeIsWindermere5(p.deviceType) ? 36864000u :
+                p.deviceType == deviceTypeHp360lx ? 60000000u : 100000000u));
     }
     assert(deviceProfileOriginalHz5(deviceTypeInvalid) == 100000000 && deviceProfileOriginalHz5(deviceTypeIIIx) == 100000000);
 }

@@ -85,6 +85,8 @@ set(UARM "${FROND_CORE}/src/uarm")
 set(COMMON "${FROND_CORE}/src/common")
 core_sources("${UARM}" SOURCE_C_NATIVE uarm_c)
 core_sources("${UARM}" SOURCE_CXX_NATIVE uarm_cxx)
+core_sources("${UARM}" SOURCE_CXX_SH3 sh3_cxx)
+list(APPEND uarm_cxx ${sh3_cxx})
 core_sources("${COMMON}" SOURCE_C common_c)
 core_sources("${COMMON}" SOURCE_CXX common_cxx)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -105,7 +107,7 @@ target_compile_options(frondcommon PRIVATE -O2 -g -Wno-unused-parameter)
 
 add_library(frondcore STATIC ${uarm_c} ${uarm_cxx})
 target_include_directories(frondcore PUBLIC
-    "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse")
+    "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3")
 target_link_libraries(frondcore PUBLIC frondcommon)
 set(network "${FROND_NETWORK_ROOT}/${ANDROID_ABI}/install")
 add_library(slirp STATIC IMPORTED)
@@ -183,6 +185,7 @@ if(FROND_DYNARMIC AND ANDROID_ABI MATCHES "^(arm64-v8a|x86_64)$")
     # Static, linked into libmain.so (SDL turns BUILD_SHARED_LIBS on).
     set(shared_libs ${BUILD_SHARED_LIBS})
     set(BUILD_SHARED_LIBS OFF)
+    set(FROND_SH3_INCLUDE "${FROND_CORE}/src/sh3")
     add_subdirectory("${FROND_DYNARMIC}" dynarmic EXCLUDE_FROM_ALL)
     set(BUILD_SHARED_LIBS ${shared_libs})
     # Dynarmic's debug checks (the IR verification pass and register allocator asserts) took
@@ -201,6 +204,7 @@ if(FROND_DYNARMIC AND ANDROID_ABI MATCHES "^(arm64-v8a|x86_64)$")
     target_sources(frondcore PRIVATE $<TARGET_OBJECTS:frondjit>)
     # PUBLIC: icache.h and icache_internal.h change with it.
     target_compile_definitions(frondcore PUBLIC FROND_DYNARMIC)
+    target_include_directories(frondcore PRIVATE "${FROND_DYNARMIC}/src")
     target_link_libraries(frondcore PRIVATE dynarmic)
     if(ANDROID_ABI STREQUAL "arm64-v8a")
         target_link_libraries(frondcore PRIVATE android)

@@ -48,6 +48,7 @@ enum DeviceType5 {
     deviceTypePsion5mx = 43,
     deviceTypePsionMc218 = 44,
     deviceTypePsion5mxPro = 45,
+    deviceTypeHp360lx = 46,
     deviceTypeInvalid = -1
 };
 

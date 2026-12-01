@@ -91,6 +91,17 @@ class DeviceDataTest(unittest.TestCase):
         self.assertIn('NBF_SECTOR = 520L', firmware)
         self.assertIn('NBF_MAX_SECTORS = (4096L - 21) * 32', firmware)
 
+    def test_hp360lx_stays_out_of_the_pickers(self):
+        inventory = json.loads((ROOT / 'tools/device-profiles.json').read_text())
+        profile = next(p for p in inventory['profiles'] if p['name'] == 'hp-360lx')
+        self.assertEqual((profile['cohort'], profile['group'], profile['os']), ('hplx-rom', 'HP', 'windows-ce'))
+        self.assertEqual((profile['width'], profile['height']), (640, 240))
+        self.assertEqual((profile['setup'], profile['launcher']), ('hp-360lx', 'hp-360lx'))
+        self.assertFalse(profile['available'] or profile['runner_eligible'])
+        self.assertNotIn('hp-360lx', palm_boot.frontend_devices(inventory['profiles']))
+        kotlin = next(data for path, data in generator.outputs(inventory).items() if path.suffix == '.kt')
+        self.assertNotIn('id = "hp-360lx"', kotlin)
+
     def test_dana_independent_native_card_inventory(self):
         profiles = json.loads((ROOT / 'tools/device-profiles.json').read_text())['profiles']
         dana = next(p for p in profiles if p['name'] == 'alphasmart-dana')
