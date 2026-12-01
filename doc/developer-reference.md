@@ -363,7 +363,7 @@ State commands take no argument. Mode commands change the setting and reply with
 | `battery-state` | | `battery`: setting and charging state, or `unavailable` on devices without battery control. |
 | `battery` | Same setting as `--battery` | `battery`: apply the setting and return it. |
 | `psion-keyboard-state` | No argument | `layout` returns `uk` or `german` for the Series 5mx Pro. It sends the `psion-keyboard` event at startup and when the layout changes. |
-| `psion-case` | None to read, `open` or `closed` to set | `hardware`: the Series 5mx family case switch. F11 toggles it in the stand-alone runner. |
+| `psion-case` | None to read, `open` or `closed` to set | `hardware`: the Psion case switch (Revo family and Series 5mx family). F11 toggles it in the stand-alone runner. |
 | `headphones-state`, `headphones` | None to read, `in` or `out` to set | `headphones`: `in`, `out` or `unavailable` for a read on devices without this control. |
 | `cradle-state`, `cradle-setting` | | `cradle`: `attached`, `detached` or `unavailable`. The first reads whether the guest is docked, including by USB. The second reads the manual setting. |
 | `cradle` | `attached` or `detached` | `cradle`: change the manual setting and return whether the guest is docked. |

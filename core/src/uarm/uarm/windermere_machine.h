@@ -133,9 +133,13 @@ class WindermereMachine {
     // EPOC's register polls that wait for an interrupt or a pin (pollLoops in windermere_machine.cpp) pass at
     // once in both engines, with the result the interpreter would have reached: passes that repeat exactly,
     // up to the next event. pollSkip turns it off for measuring (FROND_POLL_SKIP=0 at create does too).
+    // The Pro bootloader's sector copy from the CompactFlash data port (copyPass) goes the same way; pollSkip
+    // turns it off too, FROND_COPY_SKIP=0 at create turns off only the copy.
     bool pollSkip = true;
     uint64_t pollSkips() const { return pollSkipCount; }
     uint64_t pollSkipClocks() const { return pollSkipClockCount; }
+    uint64_t copySkips() const { return copySkipCount; }
+    uint64_t copySkipClocks() const { return copySkipClockCount; }
 
     // Faster and Uncapped: the CPU runs num / den times the clock PWRCNT picks, with guest time, the timers
     // and the RTC as at that clock. 1 / 1 is Original. Not saved; the runner sets it.
@@ -211,6 +215,8 @@ class WindermereMachine {
     void chargeFast(uint64_t instructions);
     void settle(uint64_t ran);
     void pollPass(unsigned loop, uint64_t target);
+    bool pollCodeHere(unsigned loop) const;
+    void copyPass(uint64_t target);
     static uint8_t* leanPage(void* context, uint32_t pa, bool write, bool* counted);
     static bool leanGuard(uint32_t instruction, const uint32_t* registers, uint32_t cpsr, uint32_t spsr);
 
@@ -254,6 +260,10 @@ class WindermereMachine {
     unsigned pollHit = 0;
     struct PollMark;
     std::unique_ptr<PollMark> pollMark;
+    // Copy skip: the Pro bootloader's sector copy is in the flash, its read just ran, the pass start kept.
+    bool copyLoopFound = false, copyHit = false;
+    std::unique_ptr<PollMark> copyMark;
+    uint64_t copyQuietUntil = 0, copySkipCount = 0, copySkipClockCount = 0;
     struct InfraredPort;
     std::unique_ptr<InfraredPort> irPort;
     struct SerialPort;

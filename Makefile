@@ -1973,7 +1973,7 @@ device-session-probe: out/frond
 		$(CPU_TEST_LDLIBS) -o $(OBJ_ROOT)/test-device-session
 
 # With QtCore the desktop store cases are in too, and with a JDK's jni.h the link JNI case.
-FUZZ_REGRESSIONS_QT = $(if $(shell pkg-config --exists Qt6Core && echo yes),-fPIC -Idesktop -Icore/src/uarm/native $(shell pkg-config --cflags Qt6Core))
+FUZZ_REGRESSIONS_QT = $(if $(shell pkg-config --exists Qt6Core && echo yes),-fPIC -Idesktop -Icore/src/uarm/native -Icore/src/uarm/uarm $(shell pkg-config --cflags Qt6Core))
 FUZZ_REGRESSIONS_QT_LIBS = $(if $(FUZZ_REGRESSIONS_QT),$(shell pkg-config --libs Qt6Core) -lz)
 .PHONY: test-fuzz-regressions
 test: test-fuzz-regressions

@@ -2124,7 +2124,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         const WindermereMachine& m = revoSoc->Machine();
                         cout << deviceProfile5(deviceType)->displayName << ": " << m.nanoseconds() / 1000000 << " ms guest time in " << (now - startedAt) / 1000
                              << " ms, " << m.cycles() << " clocks (" << m.idleCycles() << " idle), CPU at " << m.runHz()
-                             << " Hz, " << m.pollSkips() << " poll skips" << endl;
+                             << " Hz, " << m.pollSkips() << " poll skips, " << m.copySkips() << " copy skips" << endl;
                     }
                     if (zodiac) {
                         const auto status = zodiac->Status();

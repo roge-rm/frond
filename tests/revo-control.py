@@ -38,7 +38,7 @@ def check_serial_restore(c):
         text = c.fails('serial-mode', f'tcp:{port}', code='serial')
         assert text.endswith('The serial port is as it was.'), text
         assert c.ok('serial-state').startswith('printer'), c.ok('serial-state')
-        assert c.ok('serialprinter', 'status') == 'printer idle'
+        assert c.ok('serialprinter', 'status') == 'attached ready bytes=0 receiving=0 last=none idle=-1'
         # The same from a TCP endpoint to another one taken.
         free = socket.socket()
         free.bind(('127.0.0.1', 0))

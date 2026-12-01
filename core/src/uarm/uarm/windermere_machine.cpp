@@ -11,6 +11,7 @@
 
 #include "CPCrc.h"
 #include "CPU.h"
+#include "MMU.h"
 #include "arm710_cost.h"
 #include "arm920_state.h"
 #include "machine_state_archive.h"
@@ -41,6 +42,9 @@ namespace {
     //   (0x5000dd4c) and INTSR's raw bits (0x5000e100) until PD7 goes low (or high), a raw bit in 0x321e
     //   changes, or r5 passes 0xf9f. With no gauge on PD7 it runs to 0xf9f passes, 45 times a minute.
     // - 0x5000c998: a wait for TC2's raw interrupt bit (0x5000e10c with r0 0x200).
+    // The same TC2 wait in the Series 5mx family's EPOC 1.05: 0x50009ac8 (0x5000b41c) in the Series 5mx UK 260
+    // and MC218 259 ROMs, 0x5000bac8 (0x5000d41c) in both Pro 1.05 (319) images. The Pro's OS runs from DRAM, so
+    // its code is checked through the MMU each time the loop is seen (dram) rather than in the ROM at start.
     // Between events INTSR and the port pins don't change, and these passes don't store, so a pass that
     // leaves the registers (bar the counter), CPSR and the cost model's tags as it found them repeats exactly.
     struct CodeRange { uint32_t from, to, crc; };
@@ -49,22 +53,34 @@ namespace {
         int counter;     // the register counting passes, -1 for none
         uint32_t limit;  // the loop leaves once the counter passes this
         CodeRange code[4];
+        bool dram;       // the code is in DRAM: checked at the loop, on a machine with boot flash
     };
     constexpr PollLoop pollLoops[] = {
         {0x5000e104, 0x5000436c, 5, 0xf9f,
          {{0x5000434c, 0x5000438c, 0x0e37578d}, {0x50004454, 0x50004458, 0xcf3b69d3},
-          {0x5000e100, 0x5000e10c, 0xf2570207}, {0x5000dd4c, 0x5000dd80, 0x9dae7856}}},
+          {0x5000e100, 0x5000e10c, 0xf2570207}, {0x5000dd4c, 0x5000dd80, 0x9dae7856}}, false},
         {0x5000e104, 0x500043fc, 5, 0xf9f,
          {{0x500043dc, 0x5000441c, 0xa8384086}, {0x50004454, 0x50004458, 0xcf3b69d3},
-          {0x5000e100, 0x5000e10c, 0xf2570207}, {0x5000dd4c, 0x5000dd80, 0x9dae7856}}},
+          {0x5000e100, 0x5000e10c, 0xf2570207}, {0x5000dd4c, 0x5000dd80, 0x9dae7856}}, false},
         {0x5000e110, 0x5000c9a0, -1, 0,
-         {{0x5000c998, 0x5000c9a8, 0x39c10ba7}, {0x5000e10c, 0x5000e11c, 0x029bd56c}}},
+         {{0x5000c998, 0x5000c9a8, 0x39c10ba7}, {0x5000e10c, 0x5000e11c, 0x029bd56c}}, false},
+        {0x5000b420, 0x50009ad0, -1, 0,
+         {{0x50009ac8, 0x50009ad8, 0xc6e874b8}, {0x5000b41c, 0x5000b42c, 0x029bd56c}}, false},
+        {0x5000d420, 0x5000bad0, -1, 0,
+         {{0x5000bac8, 0x5000bad8, 0xc6e874b8}, {0x5000d41c, 0x5000d42c, 0x029bd56c}}, true},
     };
     constexpr uint32_t epocRomVa = 0x50000000;
     // Fewest passes worth a skip.
     constexpr uint64_t pollMinPasses = 4;
     // Passes that didn't repeat before a loop is left alone until the next event.
     constexpr unsigned pollRetries = 4;
+
+    // The Pro's v1.09 bootloader reading a CompactFlash sector into DRAM, lr the ATA data port:
+    // 0x8280 LDRH r0,[lr]; STRH r0,[r2],#2; LDRH r0,[lr]; STRH r0,[r2],#2; SUBS r3,r3,#1; BHI 0x8280. A pass
+    // from just after the read at 0x8280 to just after the next is 6 instructions: two stores, two reads.
+    constexpr uint32_t copyReadPc = 0x8280;
+    constexpr CodeRange copyCode{0x826c, 0x8298, 0x0d04feea};
+    constexpr uint64_t copyPassInstructions = 6;
 
     // n / d, with a 64-bit division when n fits (the 128-bit one is a library call).
     inline __uint128_t div128(__uint128_t n, uint64_t d) {
@@ -154,15 +170,18 @@ std::unique_ptr<WindermereMachine> WindermereMachine::create(const WindermereOpt
     cpuSetCostModel(m->cpuCore, true, uint8_t(cost::Core::arm710t), true);
     cpuSetUndefinedHook(m->cpuCore, undefinedTaken, m.get());
     for (unsigned n = 0; n < sizeof pollLoops / sizeof pollLoops[0]; ++n) {
-        bool found = true;
+        bool found = !pollLoops[n].dram || options.bootFlash;
         for (const CodeRange& r : pollLoops[n].code) {
-            if (!r.to) continue;
+            if (!r.to || pollLoops[n].dram) continue;
             const uint32_t at = r.from - epocRomVa;
             found &= r.to - epocRomVa <= chip && crc::CRC32(m->romImage.data() + at, r.to - r.from) == r.crc;
         }
         if (found) m->pollLoopsFound |= 1u << n;
     }
+    m->copyLoopFound = options.bootFlash && copyCode.to <= chip &&
+                       crc::CRC32(m->romImage.data() + copyCode.from, copyCode.to - copyCode.from) == copyCode.crc;
     if (const char* skip = std::getenv("FROND_POLL_SKIP"); skip && !std::strcmp(skip, "0")) m->pollSkip = false;
+    if (const char* skip = std::getenv("FROND_COPY_SKIP"); skip && !std::strcmp(skip, "0")) m->copyLoopFound = false;
     m->start();
     if (fast) m->setFastEngine(true);
     return m;
@@ -460,7 +479,7 @@ void WindermereMachine::boot(bool cold) {
         soc.power.flags |= WinPower::warmStart;
     }
     for (unsigned p = 0; p < WinGpio::count; ++p) soc.gpio.input[p] = options.pinLevels[p];
-    if (options.series5mx) applyCase();
+    applyCase();
     for (unsigned c = 0; c < 8; ++c) soc.ssp.channel[c] = options.adc[c];
     applyPower(true);
     eeprom.resetPins();
@@ -487,6 +506,9 @@ void WindermereMachine::boot(bool cold) {
     pollHit = 0;
     pollQuietUntil = 0;
     pollMark.reset();
+    copyHit = false;
+    copyQuietUntil = 0;
+    copyMark.reset();
     soc.timeNs = elapsedNs;
     infraredReplaced();
     serialReplaced();
@@ -622,7 +644,7 @@ void WindermereMachine::applyCase() {
 }
 
 void WindermereMachine::setCaseOpen(bool open) {
-    if (!options.series5mx || open == lidOpen) return;
+    if (open == lidOpen) return;
     lidOpen = open;
     applyCase();
     // ECust drives PB6 high before standby when opening the case should wake the machine.
@@ -795,6 +817,10 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
         m.catchUp();
         cpuSetSlowPath(m.cpuCore, SLOW_PATH_REASON_RESCHEDULE);
         m.mmioSeen = true;
+        // The bootloader's sector copy read: the batch ends after it, so run() can look at the pass.
+        if (m.copyLoopFound && m.pollSkip && m.history.empty() && !m.mmioTrace && !write && size == 2 &&
+            cpuGetCurInstrPC(m.cpuCore) == copyReadPc)
+            m.copyHit = true;
         m.etna.accessCard(address - PsionEtna::cardBase, size, write, static_cast<uint8_t*>(data));
         m.updateEtnaLines();
         if (m.mmioTrace) {
@@ -1025,6 +1051,10 @@ WinStop WindermereMachine::run(uint64_t clocks) {
             pollHit = 0;
             if (stopped.stop == WinStop::running && !halt && !standby) pollPass(loop, target);
         }
+        if (copyHit) {
+            copyHit = false;
+            if (stopped.stop == WinStop::running && !halt && !standby) copyPass(target);
+        }
     }
     return stopped.stop;
 }
@@ -1089,7 +1119,7 @@ void WindermereMachine::runFast(uint64_t clocks) {
         if (owed) chargeFast(std::exchange(owed, 0));
         step(1);
         ++stepRetiredCount;
-        if (mmioSeen || pollHit) break;
+        if (mmioSeen || pollHit || copyHit) break;
         left = instructionsLeft();
     }
     if (owed) chargeFast(owed);
@@ -1146,7 +1176,7 @@ bool WindermereMachine::leanGuard(uint32_t, const uint32_t*, uint32_t, uint32_t)
 void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
     const PollLoop& l = pollLoops[loop];
     uint32_t* r = cpuGetRegisters(cpuCore);
-    if (cycleCount < pollQuietUntil || r[15] != l.readPc + 4) return;
+    if (cycleCount < pollQuietUntil || r[15] != l.readPc + 4 || !pollCodeHere(loop)) return;
     const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
     const uint64_t toEvent = cyclesToEvent();
     PollMark* mark = pollMark.get();
@@ -1225,6 +1255,129 @@ void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
     pollSkipClockCount += clocks;
 }
 
+// A loop whose code is in DRAM (the Pro's OS) is taken only while its code is there at the virtual addresses
+// it runs from; the rest were checked in the ROM at start.
+bool WindermereMachine::pollCodeHere(unsigned loop) const {
+    if (!pollLoops[loop].dram) return true;
+    for (const CodeRange& r : pollLoops[loop].code) {
+        if (!r.to) continue;
+        uint8_t code[64];
+        if (r.to - r.from > sizeof code || !cpuInspectRead(cpuCore, r.from, code, r.to - r.from) ||
+            crc::CRC32(code, r.to - r.from) != r.crc)
+            return false;
+    }
+    return true;
+}
+
+// The Pro bootloader's sector copy (copyReadPc): its read at 0x8280 has just run. As in pollPass, the first time the
+// registers, CPSR, cost model and time are kept, and at the next read in the same run call, with no event between, a
+// pass that took only busy clocks, moved r2 on 4 and r3 back 1, left the other registers (bar r0, the data) and CPSR
+// as they were and the cost model's tags, random state and drained write buffer as they were repeats exactly, data
+// apart. The passes up to the next event, the run's end, the loop's last two passes or the
+// sector's last read then go at once: the reads take their bytes from the sector buffer as the data port gives them,
+// the stores put them in DRAM, and the time is the passes' clocks. The loop's code is checked where it runs, as the MMU
+// sees it.
+void WindermereMachine::copyPass(uint64_t target) {
+    uint32_t* r = cpuGetRegisters(cpuCore);
+    if (cycleCount < copyQuietUntil || r[15] != copyReadPc + 4) return;
+    const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
+    // An interrupt the CPU will take next: its handler would run inside the next pass and, being cached and
+    // leaving the registers as they were, make it look like a long pass that repeats. The event that raised it
+    // can end just as the read does, so eventAt doesn't see it. No mark until it has been taken.
+    if ((soc.intc.irq() && !(cpsr & ARM_SR_I)) || (soc.intc.fiq() && !(cpsr & ARM_SR_F))) {
+        if (copyMark) copyMark->serial = 0;
+        return;
+    }
+    const uint64_t toEvent = cyclesToEvent();
+    PollMark* mark = copyMark.get();
+    auto keep = [&] {
+        if (!copyMark) copyMark = std::make_unique<PollMark>();
+        mark = copyMark.get();
+        if (!cpuArm710CostCapture(cpuCore, mark->cost)) return;
+        mark->serial = runSerial;
+        mark->cycles = cycleCount;
+        mark->retired = jitRetiredCount + leanRetiredCount + stepRetiredCount;
+        mark->idle = idleCount;
+        mark->eventAt = toEvent == UINT64_MAX ? UINT64_MAX : cycleCount + toEvent;
+        mark->misses = 0;
+        std::memcpy(mark->regs, r, sizeof mark->regs);
+        mark->cpsr = cpsr;
+    };
+    if (!mark || mark->serial != runSerial || mark->cycles >= cycleCount) {
+        keep();
+        return;
+    }
+    auto retry = [&] {
+        if (++mark->misses >= pollRetries) copyQuietUntil = toEvent == UINT64_MAX ? UINT64_MAX : cycleCount + toEvent;
+        const unsigned misses = mark->misses;
+        keep();
+        mark->misses = misses;
+    };
+    const uint64_t pass = cycleCount - mark->cycles;
+    if (cycleCount >= mark->eventAt || idleCount != mark->idle || cpsr != mark->cpsr || pass > 4096) return retry();
+    for (unsigned i = 1; i < 15; ++i) {
+        const uint32_t want = mark->regs[i] + (i == 2 ? 4u : i == 3 ? ~0u : 0u);
+        if (r[i] != want) return retry();
+    }
+    Arm710CostState cost;
+    if (!cpuArm710CostCapture(cpuCore, cost)) return retry();
+    const uint64_t passInstructions = jitRetiredCount + leanRetiredCount + stepRetiredCount - mark->retired;
+    if (fastOn && passInstructions != copyPassInstructions) return retry();
+    const cost::Arm710Cache &a = mark->cost.cache, &b = cost.cache;
+    bool drained = true;
+    for (uint64_t d : a.drain) drained &= d <= mark->cost.clock;
+    for (uint64_t d : b.drain) drained &= d <= cost.clock;
+    if (!fastOn &&
+        (!drained || a.random != b.random || a.next != b.next || std::memcmp(a.tag, b.tag, sizeof a.tag)))
+        return retry();
+    uint8_t code[copyCode.to - copyCode.from];
+    if (!cpuInspectRead(cpuCore, copyCode.from, code, sizeof code) || crc::CRC32(code, sizeof code) != copyCode.crc)
+        return retry();
+    mark->serial = 0;
+    // Passes that end before the next event and the run's end, as in pollPass.
+    auto fit = [&](uint64_t clocks) -> uint64_t {
+        if (!fastOn) return clocks / pass;
+        const __uint128_t room = __uint128_t(clocks) * fastClocksDen;
+        return room < fastClocksDen ? 0 : uint64_t((room - fastClocksDen) / (__uint128_t(copyPassInstructions) * fastClocksNum));
+    };
+    uint64_t passes = std::min(toEvent == UINT64_MAX ? UINT64_MAX : fit(toEvent - 1),
+                               fit(target - std::min(target, cycleCount)));
+    // r3 counts the passes left with this one; the last two stay with the interpreter (BHI falls through).
+    passes = std::min<uint64_t>(passes, r[3] < 2 ? 0 : r[3] - 2);
+    // Each pass reads 4 bytes; the read that ends the sector (the next sector, the interrupt) stays too.
+    // lr is a virtual address (the bootloader runs with the MMU on, mapped flat); the data port is where it maps.
+    const MMUTranslateResult lr = mmuTranslateInspect(cpuGetMMU(cpuCore), r[14], false);
+    const uint32_t port = MMU_TRANSLATE_RESULT_PA(lr) - PsionEtna::cardBase;
+    const unsigned readable =
+        MMU_TRANSLATE_RESULT_OK(lr) && port < 4 * PsionEtna::windowSize ? etna.cardDataReadable(port) : 0;
+    passes = std::min<uint64_t>(passes, readable < 2 ? 0 : (readable - 2) / 4);
+    uint32_t pa = 0;
+    if (passes < pollMinPasses || !cpuInspectMapping(cpuCore, r[2], uint32_t(4 * passes), pa) || pa < dramBase ||
+        pa - dramBase >= options.ramBytes || options.ramBytes - (pa - dramBase) < 4 * passes)
+        return;
+    // DRAM gets r0's halfword, then each byte read but the last read's, which is left in r0.
+    uint8_t bytes[CfAta::sectorBytes];
+    const unsigned n = unsigned(4 * passes);
+    bytes[0] = uint8_t(r[0]);
+    bytes[1] = uint8_t(r[0] >> 8);
+    etna.accessCard(port, n, false, bytes + 2);
+    updateEtnaLines();
+    writeDram(pa, bytes, n);
+    r[0] = uint32_t(bytes[n]) | uint32_t(bytes[n + 1]) << 8;
+    r[2] += n;
+    r[3] -= uint32_t(passes);
+    const uint64_t before = cycleCount;
+    if (fastOn) {
+        chargeFast(passes * copyPassInstructions);
+    } else {
+        advance(passes * pass);
+        cost.clock += passes * pass;
+        cpuArm710CostApply(cpuCore, cost);
+    }
+    ++copySkipCount;
+    copySkipClockCount += cycleCount - before;
+}
+
 // Machine state in machine_state_archive.h's container. Sections: identity, the CPU as cpuArm920CaptureState
 // keeps it (registers, CP15 and TLB, the instruction continuation after an MMU switch), the ARM710T cost
 // model, DRAM, the Windermere blocks, the EEPROM, the gauge, the machine's own inputs, counts and clock
@@ -1235,7 +1388,7 @@ namespace {
                        secTlb = stateFourcc("TLB "), secCost = stateFourcc("C710"), secDram = stateFourcc("DRAM"),
                        secBlocks = stateFourcc("BLKS"), secEeprom = stateFourcc("EEPR"), secMachine = stateFourcc("MACH"),
                        secGauge = stateFourcc("BQ18"), secCodec = stateFourcc("CODC"), secEtna = stateFourcc("ETNA"),
-                       secPsion5mx = stateFourcc("5MXP");
+                       secPsion5mx = stateFourcc("5MXP"), secRevoBoard = stateFourcc("REVB");
     constexpr uint64_t layoutFor(uint32_t version) {
         return stateLayoutMix(stateLayoutMix(0xcbf29ce484222325ull, 0x57494e44), version);
     }
@@ -1321,6 +1474,10 @@ bool WindermereMachine::saveState(std::vector<uint8_t>& out, std::string& why) {
         soc.codec.stateRecord(board);
         board.DoBool(lidOpen);
         board.Do8(soc.ssp.lastCommand);
+        file.end();
+    } else {
+        auto board = file.begin(secRevoBoard, 1);
+        board.DoBool(lidOpen);
         file.end();
     }
     file.finish();
@@ -1421,6 +1578,12 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
         if (current) a.Do8(adcCommand);
         if (!done(a, "5mx board")) return false;
     }
+    // The Revo family's case switch; older Revo states have no section and load open.
+    if (!options.series5mx && file.find(secRevoBoard)) {
+        if (!open(secRevoBoard, 1, a)) { why = "unsupported saved Revo board version"; return false; }
+        a.DoBool(savedLidOpen);
+        if (!done(a, "Revo board")) return false;
+    }
 
     MachineFields f;
     if (!open(secMachine, version, a)) { why = "no saved machine counts"; return false; }
@@ -1489,11 +1652,9 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     // differs from it (setPower after the load) or a reset raises it again.
     powerIn.batteryLow = f.flags[5];
     applyPower(false);
-    if (options.series5mx) {
-        lidOpen = savedLidOpen;
-        soc.ssp.lastCommand = adcCommand;
-        applyCase();
-    }
+    lidOpen = savedLidOpen;
+    if (options.series5mx) soc.ssp.lastCommand = adcCommand;
+    applyCase();
     std::memcpy(matrix, f.matrix, sizeof matrix);
     touchRaw[0] = f.touch[0];
     touchRaw[1] = f.touch[1];
@@ -1503,6 +1664,9 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     pollHit = 0;
     pollQuietUntil = 0;
     pollMark.reset();
+    copyHit = false;
+    copyQuietUntil = 0;
+    copyMark.reset();
     cpuDropTranslatedCode(cpuCore);
     if (fastOn) cpuArm920LeanReset(cpuCore);
     soc.timeNs = elapsedNs;

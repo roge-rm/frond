@@ -217,6 +217,11 @@ class FirmwareInputTest : public QObject {
         QVERIFY(!frondFirmware::palmOs(rx1950) && frondFirmware::palmOs(Device::tx) && frondFirmware::fastByDefault(rx1950));
         for (const auto zaurus : {Device::zaurus, Device::zaurusC1000, Device::zaurusC3100, Device::zaurusC3200})
             QVERIFY(frondFirmware::coreDefaultsFast(zaurus) && frondFirmware::fastByDefault(zaurus));
+        for (const auto id : {"psion-revo", "psion-revo-plus", "psion-revo-618c"}) {
+            const auto psion = frondFirmware::deviceFromId(id);
+            QVERIFY2(psion != Device::automatic, id);
+            QVERIFY2(frondFirmware::coreDefaultsFast(psion), id);
+        }
         QVERIFY(frondFirmware::installsToCard(rx1950) && frondFirmware::ceHardReset(rx1950) && frondFirmware::usbNetwork(rx1950));
         QVERIFY(!frondFirmware::installsToCard(Device::tx) && !frondFirmware::usbNetwork(Device::tx));
     }

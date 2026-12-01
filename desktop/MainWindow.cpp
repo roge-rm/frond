@@ -281,7 +281,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     pcPrint.panel->setRawOnlyNote(tr("This job can be saved as a raw file."));
     pcPrint.panel->hide();
     connectionsLayout->addWidget(pcPrint.panel);
-    for (auto* source : {&usbPrint, &irPrint, &pcPrint}) {
+    serialPrint = PrintSource{"serialprinter", new PrinterPanel(root, true)};
+    serialPrint.panel->setObjectName("serialPrinterPanel");
+    for (auto* widget : serialPrint.panel->findChildren<QWidget*>())
+        if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("serial" + widget->objectName().mid(2));
+    serialPrint.panel->hide();
+    connectionsLayout->addWidget(serialPrint.panel);
+    for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) {
         auto* panel = source->panel;
         connect(panel, &PrinterPanel::pdfRequested, this, [this, source] { printerSavePdf(*source); });
         connect(panel, &PrinterPanel::printRequested, this, [this, source] { printerPrint(*source); });
@@ -506,9 +512,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     cfLayout->addWidget(zaurusCfProtect);
     cardLayout->addWidget(zaurusCfPanel);
     connect(cfCreate, &QPushButton::clicked, this, [this] {
-        const QStringList sizes{"32", "64", "128", "256", "512", "1024", "1886"};
+        const QList<int> mibs{32, 64, 128, 256, 512, 1024, 1886};
+        QStringList sizes;
+        for (const auto mib : mibs) sizes << frondCards::sizeLabel(mib);
         bool accepted = false;
-        const auto size = QInputDialog::getItem(this, tr("New CompactFlash card"), tr("Size (MiB)"), sizes, 0, false, &accepted);
+        const auto chosen = QInputDialog::getItem(this, tr("New CompactFlash card"), tr("Size"), sizes, 0, false, &accepted);
+        const auto size = QString::number(mibs.value(int(sizes.indexOf(chosen))));
         if (!accepted || !client.available() || zaurusCfInserted) return;
         if (zaurusCfPresent && QMessageBox::question(this, tr("Replace the CompactFlash card?"),
                 tr("The current card image will be replaced."), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
@@ -527,8 +536,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(zaurusCfEject, &QPushButton::clicked, this, [this] {
         const auto message = frondFirmware::isZaurus(runningDevice)
             ? tr("Unmount the CF card in the Zaurus before ejecting it here.")
-            : tr("Close any files on the CompactFlash card before ejecting it.");
-        if (QMessageBox::question(this, tr("Eject the CF card?"), message,
+            : tr("Close any files open on the device first.");
+        if (QMessageBox::question(this, tr("Eject the card?"), message,
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) send("cf-eject");
     });
     connect(zaurusCfFiles, &QPushButton::clicked, this, [this] { beginExchange(compactFlashSlot); });
@@ -731,7 +740,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     // While running, the choice is saved only once the core has opened it.
     auto serialChanged = [this] {
         if (client.running()) {
-            if (client.available()) send("serial-mode", serialArgument());
+            if (!leaveSerialPrinterOk()) {
+                const QSignalBlocker blocked(serial);
+                serial->setCurrentIndex(std::max(0, serial->findData(runningPreferences.serial)));
+                return;
+            }
+            // The confirm dialog lets a poll go out, so the switch may have to wait for its reply.
+            if (client.available()) send("serial-mode", serialArgument()); else serialQueued = true;
             return;
         }
         refresh();
@@ -1201,7 +1216,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else endExchange();
         if (cardProgress) { cardProgress->hide(); cardProgress->deleteLater(); cardProgress = nullptr; }
         irSyncWorks = true; irSyncStartupPending = false;
-        holdKnown = holdOn = irdaQueued = false; gamepadState.clear(); cradleSetting.clear(); cradleStartupPending = false; showCamera("pattern");
+        holdKnown = holdOn = irdaQueued = serialQueued = false; gamepadState.clear(); cradleSetting.clear(); cradleStartupPending = false; showCamera("pattern");
         mipsTimer->stop();
         batteryTimer->stop();
         palmHolder->release(); embedded = embedWanted = embedTried = panelWasOpen = fitOffPending = showPending = false;
@@ -1252,6 +1267,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::result, this, [this] { QTimer::singleShot(0, this, [this] {
         applyBluetoothLink();
         if (irdaQueued && client.running() && !stopping && client.available()) { irdaQueued = false; send("irda-mode", irdaArgument()); }
+        if (serialQueued && client.running() && !stopping && client.available()) { serialQueued = false; send("serial-mode", serialArgument()); }
         if (!controllerMapUnsent.isEmpty() && client.running() && !stopping && client.available() &&
             send("controller-map", controllerMapUnsent)) controllerMapUnsent.clear();
         sendAppActive();
@@ -1443,6 +1459,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "irprinter") {
             printerResult(irPrint, ok, message);
+            if (stopping) save();
+            return;
+        }
+        if (command == "serialprinter") {
+            printerResult(serialPrint, ok, message);
             if (stopping) save();
             return;
         }
@@ -1651,7 +1672,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("hold-state");
             return;
         }
-        if (!stopping && deviceTypeIsPsion5mxFamily5(int(runningDevice)) &&
+        if (!stopping && frondFirmware::isPsion(runningDevice) &&
             (command == "reset" || command == "hard-reset"))
             client.requestBackground("psion-case");
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
@@ -2029,6 +2050,7 @@ void MainWindow::refresh() {
     printerPanel->setEnabled(running && !stopping);
     irPrint.panel->setEnabled(running && !stopping);
     pcPrint.panel->setEnabled(running && !stopping);
+    serialPrint.panel->setEnabled(running && !stopping);
     const bool linkedStick = linkedCards && deviceProfileLinkedStick5(frondFirmware::profile(currentDevice()));
     portableExport->setVisible(linkedCards && !linkedStick && running);
     portableExport->setEnabled(client.available() && !busy && !stopping && exchangeStage == ExchangeStage::None);
@@ -2118,7 +2140,7 @@ void MainWindow::refresh() {
     shown(frondFirmware::hasHotSyncButton(currentDevice()), {hotSyncButton});
     hotSyncButton->setEnabled(enabled && !(cradleSetting == "detached"));
     controllerGroup->setVisible(runningRules::traitsFor(currentDevice()).controls);
-    shown(deviceTypeIsPsion5mxFamily5(int(currentDevice())), {psionCaseButton});
+    shown(frondFirmware::isPsion(currentDevice()), {psionCaseButton});
     psionCaseButton->setEnabled(enabled && !psionCase.isEmpty());
     shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
@@ -2739,7 +2761,7 @@ void MainWindow::chooseCamera(int index) {
 void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.
     batteryTimer->start(1000);
-    if (deviceTypeIsPsion5mxFamily5(int(runningDevice))) client.requestBackground("psion-case");
+    if (frondFirmware::isPsion(runningDevice)) client.requestBackground("psion-case");
     batteryTick();
     const auto protocol = frondDesktopSync::protocol(runningDevice);
     if (frondFirmware::runs68k(runningDevice) && frondFirmware::capabilities(runningDevice).infrared &&
@@ -3789,6 +3811,18 @@ bool MainWindow::leavePrinterOk() {
                                  tr("The infrared printer has output you haven't saved or printed. Changing the choice discards it."),
                                  QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
 }
+// Leaving the serial port's Printer or Printer via PC cuts off a job still arriving; held jobs stay.
+bool MainWindow::leaveSerialPrinterOk() {
+    const auto& was = runningPreferences.serial;
+    if ((was != "printer" && was != "plp-printer") || serialChoice() == was) return true;
+    const auto& s = was == "printer" ? serialPrint.status : pcPrint.status;
+    if (!s.valid || (s.receiving <= 0 && s.state != "receiving")) return true;
+    return QMessageBox::question(this, tr("Discard the print?"),
+                                 was == "printer"
+                                     ? tr("The serial printer is receiving a print. Changing the choice discards it.")
+                                     : tr("The PC printer is receiving a print. Changing the choice discards it."),
+                                 QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
+}
 void MainWindow::loadIrdaSettings() {
     const auto& value = runningPreferences.infrared;
     const QSignalBlocker blocked(irda);
@@ -4098,6 +4132,7 @@ void MainWindow::showSerial(const QString& state) {
     }
     else if (parts[0] == "ppp") serialState->setText(parts.size() > 1 ? tr("Direct PPP: %1").arg(state.mid(4)) : tr("Direct PPP"));
     else if (parts[0] == "plp-printer") printerShow(pcPrint);
+    else if (parts[0] == "printer") printerShow(serialPrint);
     else if (parts[0] == "modem" && parts.size() > 1) {
         // "modem STATE [SPEED]; hotsync pty /dev/pts/N connected|waiting" with a HotSync link.
         const auto modem = state.section("; ", 0, 0).split(' ');
@@ -4115,6 +4150,7 @@ void MainWindow::loadSerialSettings() {
     const auto& value = runningPreferences.serial;
     const QSignalBlocker blocked(serial);
     frondLink::setModemChoice(serial, frondFirmware::capabilities(runningDevice).modem);
+    frondLink::setPrinterChoice(serial, frondFirmware::psionLink(runningDevice));
     frondLink::setPcPrinterChoice(serial, frondFirmware::psionLink(runningDevice));
     frondLink::setPppChoice(serial, frondFirmware::directPpp(runningDevice) && frondFirmware::capabilities(runningDevice).serial);
     frondLink::setKeyboardChoice(serial, frondFirmware::runs68k(runningDevice) && frondFirmware::capabilities(runningDevice).serial,
@@ -4157,10 +4193,12 @@ void MainWindow::loadUsbSettings() {
     const auto value = frondFirmware::isZaurus(runningDevice) ? QStringLiteral("off") : runningPreferences.usb;
     usb->setCurrentIndex(std::max(0, usb->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
     usbPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5024);
-    for (auto* source : {&usbPrint, &irPrint, &pcPrint}) { source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
+    for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) { source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
     irPrint.panel->hideReceived();
     pcPrint.panel->hideReceived();
     pcPrint.panel->hide();
+    serialPrint.panel->hideReceived();
+    serialPrint.panel->hide();
     usbPortStart = usbPortResync = false;
     printerPanel->setPort(runningPreferences.usbPort);
     moduleStartSent = moduleStartPending = false;
@@ -4170,24 +4208,25 @@ void MainWindow::loadUsbSettings() {
     printerPanel->hideReceived();
 }
 void MainWindow::printerPoll() {
-    if (!client.running() || stopping || busy || irdaQueued || !client.available()) return;
+    if (!client.running() || stopping || busy || irdaQueued || serialQueued || !client.available()) return;
     const auto caps = frondFirmware::capabilities(runningDevice);
     const auto port = printerPanel->port();
     // One request at a time: every source that's wanted takes a turn of the poll, the Dana Wireless's
     // module, the USB Wi-Fi adapter or printer and the IR printer.
-    enum class Poll { Module, UsbWifi, UsbPrinter, IrPrinter, PcPrinter };
+    enum class Poll { Module, UsbWifi, UsbPrinter, IrPrinter, PcPrinter, SerialPrinter };
     QList<Poll> wanted;
     if (caps.builtInWifi && moduleStartSent) wanted << Poll::Module;
     if (port == "wifi" && caps.usbWifi) wanted << Poll::UsbWifi;
     if (port == "printer" && caps.usbPrinter) wanted << Poll::UsbPrinter;
     if (runningPreferences.infrared == "printer" && caps.infrared) wanted << Poll::IrPrinter;
-    if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter;
+    if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter << Poll::SerialPrinter;
     if (wanted.isEmpty()) return;
     switch (wanted[pollTurn++ % unsigned(wanted.size())]) {
         case Poll::Module: client.request("wifi-module-state"); break;
         case Poll::UsbWifi: client.request("usb-port-state"); break;
         case Poll::UsbPrinter: usbPrint.stage = PrinterStage::None; client.request("printer", "status"); break;
         case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request("irprinter", "status"); break;
+        case Poll::SerialPrinter: serialPrint.stage = PrinterStage::None; client.request("serialprinter", "status"); break;
         case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request("wprt-printer", "status"); break;
     }
 }
@@ -4215,18 +4254,24 @@ void MainWindow::printerShow(PrintSource& src) {
     if (&src == &irPrint) {
         if (irdaChoice() == "printer")
             irdaState->setText(total > 0 ? tr("Printer: %n byte(s) received", nullptr, int(total)) : tr("Printer: ready"));
+    } else if (&src == &serialPrint) {
+        if (serialChoice() == "printer")
+            serialState->setText(src.status.state == "receiving" ? tr("Printer: receiving") : tr("Printer: ready"));
     } else if (&src == &pcPrint) {
         if (serialChoice() == "plp-printer")
-            serialState->setText(tr("Printer via PC: %1").arg(
-                src.status.state == "ready" ? tr("Ready") :
-                src.status.state == "receiving" ? tr("Receiving") : tr("Waiting for Remote link")));
+            serialState->setText(src.status.state == "ready"       ? tr("Printer via PC: ready")
+                                 : src.status.state == "receiving" ? tr("Printer via PC: receiving")
+                                                                   : tr("Printer via PC: waiting for Remote link"));
     } else if (src.panel->plugged()) src.panel->setReadout(src.status.attached, total);
-    // Say which printer a job came from only when the Dana has both.
-    const bool both = irdaChoice() == "printer" &&
-                      (frondFirmware::capabilities(runningDevice).usbPrinter || frondFirmware::psionLink(runningDevice));
+    // Say which printer a job came from only when another printer could also have sent one: the infrared
+    // printer's jobs while the Dana has a USB printer or the serial port is a printer, the others' while
+    // infrared is a printer.
+    const bool serialPrinter = serialChoice() == "printer" || serialChoice() == "plp-printer";
+    const bool both = &src == &irPrint ? frondFirmware::capabilities(runningDevice).usbPrinter || serialPrinter
+                                       : irdaChoice() == "printer";
     src.panel->setSource(!both ? QString() : &src == &irPrint ? tr("infrared printer") :
-                         &src == &pcPrint ? tr("PC printer") : tr("USB printer"));
-    if (&src == &pcPrint) src.panel->setVisible(!src.held.isEmpty());
+                         &src == &pcPrint ? tr("PC printer") : &src == &serialPrint ? tr("serial printer") : tr("USB printer"));
+    if (&src == &pcPrint || &src == &serialPrint) src.panel->setVisible(!src.held.isEmpty());
     if (src.held.isEmpty()) src.panel->hideReceived();
     else src.panel->showReceived(src.held.size(), printerText(src).renderable);
 }

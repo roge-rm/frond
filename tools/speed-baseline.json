@@ -672,8 +672,8 @@
         "fast": {
           "guest_ns": 45000810844,
           "cycles": 1658909615,
-          "instructions": 210300424,
-          "jit_instructions": 177877177,
+          "instructions": 209748880,
+          "jit_instructions": 177405870,
           "lcd_frames": 67,
           "changed_frames": 67,
           "pcm_frames": 10057,
@@ -706,8 +706,8 @@
         "fast": {
           "guest_ns": 45000317870,
           "cycles": 1658891442,
-          "instructions": 82959271,
-          "jit_instructions": 66425415,
+          "instructions": 82401151,
+          "jit_instructions": 65948434,
           "lcd_frames": 51,
           "changed_frames": 51,
           "pcm_frames": 10058,
@@ -741,8 +741,8 @@
         "fast": {
           "guest_ns": 45000957627,
           "cycles": 1658915267,
-          "instructions": 250573114,
-          "jit_instructions": 210997019,
+          "instructions": 234941298,
+          "jit_instructions": 200600431,
           "lcd_frames": 195,
           "changed_frames": 195,
           "pcm_frames": 100127,
@@ -776,8 +776,8 @@
         "fast": {
           "guest_ns": 45000920870,
           "cycles": 1658913912,
-          "instructions": 240791444,
-          "jit_instructions": 201685984,
+          "instructions": 224701988,
+          "jit_instructions": 190990761,
           "lcd_frames": 198,
           "changed_frames": 198,
           "pcm_frames": 100127,

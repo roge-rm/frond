@@ -19,6 +19,16 @@ class RunningSheetsTest {
     private val gone = NetRelay.Phase.DISCONNECTED
 
     // Storage is on every machine, with Internal even where there's no slot.
+    @Test fun serialPrinterReadoutsMatchTheDesktop() {
+        assertEquals("Printer: ready", RunningSheets.serialPrinterText(""))
+        assertEquals("Printer: ready", RunningSheets.serialPrinterText("waiting"))
+        assertEquals("Printer: receiving", RunningSheets.serialPrinterText("receiving"))
+        assertEquals("Printer via PC: waiting for Remote link", RunningSheets.pcPrinterText(""))
+        assertEquals("Printer via PC: waiting for Remote link", RunningSheets.pcPrinterText("waiting"))
+        assertEquals("Printer via PC: ready", RunningSheets.pcPrinterText("ready"))
+        assertEquals("Printer via PC: receiving", RunningSheets.pcPrinterText("receiving"))
+    }
+
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
             assertEquals(device.id, listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
@@ -214,6 +224,13 @@ class RunningSheetsTest {
         val rows = RunningSheets.displayRows(clie)
         assertTrue(DisplayRow.JOG in rows && DisplayRow.SHOW_KEYBOARD !in rows)
         for (device in Device.entries) assertEquals(device.id, device.sideTabWidth > 0, device.jogControls)
+    }
+
+    @Test fun everyPsionHasTheCaseSwitchInDisplaySettings() {
+        for (id in listOf("psion-revo", "psion-revo-plus", "psion-revo-618c", "psion-5mx", Device.PSION_MC218_ID, Device.PSION_5MX_PRO_ID))
+            assertTrue(id, DisplayRow.PSION_CASE in RunningSheets.displayRows(Device.byId(id)!!))
+        for (device in Device.entries.filter { !it.epoc })
+            assertFalse(device.id, DisplayRow.PSION_CASE in RunningSheets.displayRows(device))
     }
 
     @Test fun fiveMxOffersScreenOnlyInDisplaySettings() {
