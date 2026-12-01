@@ -47,6 +47,12 @@ public:
     }
 
     bool Writing() const { return transfer == uint8_t(Transfer::write); }
+    // Bytes a data register read can take from the sector buffer before the sector ends (0 when a read
+    // returns no data).
+    unsigned ReadableBytes() const {
+        const bool reading = transfer == uint8_t(Transfer::read) || transfer == uint8_t(Transfer::identify);
+        return reading && !(drive & 0x10) && position < sectorBytes ? sectorBytes - position : 0;
+    }
     bool Irq() const { return irq && !(control & (disableIrq | softwareReset)); }
     bool PendingIrq() const { return irq; }
 
