@@ -369,7 +369,7 @@ open class FrondActivity : SDLActivity() {
         val serialWired = InfraredChoice.linkId(machineSettings.serial) != null && launchDevice().serialPort
         val serialKeyboard = machineSettings.serial == InfraredChoice.KEYBOARD && launchDevice().serialKeyboard
         val serialListen = InfraredChoice.listen(machineSettings.serial) != null && launchDevice().serialPort
-        val serialPrinter = machineSettings.serial == InfraredChoice.PLP_PRINTER && launchDevice().epoc && launchDevice().serialPort
+        val serialPrinter = (machineSettings.serial == InfraredChoice.PLP_PRINTER || machineSettings.serial == InfraredChoice.PRINTER) && launchDevice().epoc && launchDevice().serialPort
         val serialLink = serialWired || serialModem || serialPpp || serialSync || serialKeyboard || serialListen || serialPrinter
         val bluetoothLink = machineSettings.bluetooth != BluetoothChoice.OFF && launchDevice().bluetooth
         if (infraredLink || serialLink || bluetoothLink) {

@@ -206,8 +206,7 @@ class SerialChoiceTest {
         val s = MachineSettings(infrared = "printer")
         assertEquals("printer", s.json().getString("infrared"))
         assertEquals(s, MachineSettings.from(s.json()))
-        // Only the infrared port takes it.
-        assertEquals("off", MachineSettings.from(JSONObject().put("serial", "printer")).serial)
+        // The serial port takes it too, on the Psions (printerIsOnlyOfferedOnPsions); Bluetooth never does.
         assertEquals("off", MachineSettings.from(JSONObject().put("bluetooth", "printer")).bluetooth)
         assertEquals("Printer", CoreLink.Status("printer", title = "Infrared").text)
     }
@@ -226,6 +225,21 @@ class SerialChoiceTest {
         assertEquals(listOf("off" to "Off"),
             InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = Device.TX.epoc))
         assertEquals("Printer via PC", CoreLink.Status(choice, title = "Serial").text)
+    }
+
+    @Test fun printerIsOnlyOfferedOnPsions() {
+        val choice = InfraredChoice.PRINTER
+        val revo = requireNotNull(Device.byId("psion-revo"))
+        val mx = requireNotNull(Device.byId("psion-5mx"))
+        val settings = MachineSettings(serial = choice)
+        assertEquals(choice, MachineSettings.from(settings.json()).serial)
+        assertEquals(choice, settings.forDevice(revo, mx).serial)
+        assertEquals("off", settings.forDevice(revo, Device.TX).serial)
+        assertEquals(listOf("off" to "Off", choice to "Printer", InfraredChoice.PLP_PRINTER to "Printer via PC"),
+            InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = revo.epoc, printer = revo.epoc))
+        assertEquals(listOf("off" to "Off"),
+            InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = Device.TX.epoc, printer = Device.TX.epoc))
+        assertEquals("Printer", CoreLink.Status(choice, title = "Serial").text)
     }
 
     @Test fun statusLine() {

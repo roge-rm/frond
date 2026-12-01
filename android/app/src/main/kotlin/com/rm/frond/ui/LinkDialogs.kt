@@ -306,13 +306,13 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             val choices = remember(current, sync, model.device) {
                 InfraredChoice.serialChoices(current, LinkStore.choices(InfraredChoice.folder(context)), model.device.modem, sync,
                     ppp = model.device.directPpp, keyboard = model.device.serialKeyboard, listenPort = SerialRelay.defaultPort,
-                    plpPrinter = model.plpPrinter != null)
+                    plpPrinter = model.plpPrinter != null, printer = model.serialPrinterJobs != null)
             }
             val ask = rememberPrintPermissionRequest()
             ConnectionChoiceDialog("Serial port", current, onDismiss, choices) {
                 onDismiss()
-                if (it != InfraredChoice.PLP_PRINTER || it != current || model.serial.error != null) model.changeSerial(it)
-                if (it == InfraredChoice.PLP_PRINTER) ask()
+                if ((it != InfraredChoice.PLP_PRINTER && it != InfraredChoice.PRINTER) || it != current || model.serial.error != null) model.changeSerial(it)
+                if (it == InfraredChoice.PLP_PRINTER || it == InfraredChoice.PRINTER) ask()
             }
         }
         LinkKind.USB -> if (model.device.zaurus) {

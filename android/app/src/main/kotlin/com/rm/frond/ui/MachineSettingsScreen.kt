@@ -189,7 +189,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                     InfraredChoice.serialChoices(draft.settings.serial, LinkStore.choices(InfraredChoice.folder(context)),
                         draft.device.modem, SyncProtocol.cradleHotSync(draft.device), ppp = draft.device.directPpp,
                         keyboard = draft.device.serialKeyboard, listenPort = com.rm.frond.SerialRelay.defaultPort,
-                        plpPrinter = draft.device.epoc)
+                        plpPrinter = draft.device.epoc, printer = draft.device.epoc)
                 }
                 val current = draft.settings.serial.takeIf { value -> choices.any { it.first == value } } ?: InfraredChoice.OFF
                 Choice("Serial port", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
