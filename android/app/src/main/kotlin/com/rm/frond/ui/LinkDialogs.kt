@@ -309,10 +309,30 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
                     plpPrinter = model.plpPrinter != null, printer = model.serialPrinterJobs != null)
             }
             val ask = rememberPrintPermissionRequest()
-            ConnectionChoiceDialog("Serial port", current, onDismiss, choices) {
+            fun change(to: String) {
                 onDismiss()
-                if ((it != InfraredChoice.PLP_PRINTER && it != InfraredChoice.PRINTER) || it != current || model.serial.error != null) model.changeSerial(it)
-                if (it == InfraredChoice.PLP_PRINTER || it == InfraredChoice.PRINTER) ask()
+                if ((to != InfraredChoice.PLP_PRINTER && to != InfraredChoice.PRINTER) || to != current || model.serial.error != null) model.changeSerial(to)
+                if (to == InfraredChoice.PLP_PRINTER || to == InfraredChoice.PRINTER) ask()
+            }
+            // Leaving Printer or Printer via PC cuts off a job still arriving, so that asks first; held jobs stay.
+            val arriving = when (current) {
+                InfraredChoice.PRINTER -> model.serialPrinterJobs
+                InfraredChoice.PLP_PRINTER -> model.plpPrinter
+                else -> null
+            }
+            var leaving by remember { mutableStateOf<String?>(null) }
+            ConnectionChoiceDialog("Serial port", current, onDismiss, choices) {
+                if (it != current && arriving?.receiving == true) leaving = it else change(it)
+            }
+            leaving?.let { next ->
+                AlertDialog(
+                    onDismissRequest = { leaving = null },
+                    title = { Text("Discard the print?") },
+                    text = { Text(if (current == InfraredChoice.PRINTER) "The serial printer is receiving a print. Changing the choice discards it."
+                                  else "The PC printer is receiving a print. Changing the choice discards it.") },
+                    confirmButton = { TextButton(onClick = { leaving = null; change(next) }) { Text("Discard") } },
+                    dismissButton = { TextButton(onClick = { leaving = null }) { Text("Cancel") } },
+                )
             }
         }
         LinkKind.USB -> if (model.device.zaurus) {

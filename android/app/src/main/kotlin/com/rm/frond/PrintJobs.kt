@@ -76,6 +76,9 @@ class PrintJobs(
 
     fun resetBytes() { bytes = 0 }
 
+    // A job is coming in now.
+    val receiving get() = state == "receiving"
+
     // True when output is held or still arriving.
     val unsaved get() = held != null || bytes > 0
 
