@@ -741,8 +741,8 @@
         "fast": {
           "guest_ns": 45000957627,
           "cycles": 1658915267,
-          "instructions": 250573114,
-          "jit_instructions": 210997019,
+          "instructions": 234941298,
+          "jit_instructions": 200600431,
           "lcd_frames": 195,
           "changed_frames": 195,
           "pcm_frames": 100127,
@@ -776,8 +776,8 @@
         "fast": {
           "guest_ns": 45000920870,
           "cycles": 1658913912,
-          "instructions": 240791444,
-          "jit_instructions": 201685984,
+          "instructions": 224701988,
+          "jit_instructions": 190990761,
           "lcd_frames": 198,
           "changed_frames": 198,
           "pcm_frames": 100127,
