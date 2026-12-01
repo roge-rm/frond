@@ -43,6 +43,9 @@ class PrintJobs(
 
     var bytes by mutableStateOf(0L)
         private set
+    // The core's printer state from the last poll: ready, receiving or waiting (empty before the first).
+    var state by mutableStateOf("")
+        private set
     var held by mutableStateOf<Held?>(null)
         private set
     // The choices sheet is open.
@@ -108,8 +111,8 @@ class PrintJobs(
             PrintStore.Poll.Failed(e.message ?: "Couldn't store the print.")
         }
         when (result) {
-            is PrintStore.Poll.Bytes -> host.runOnUiThread { bytes = result.bytes }
-            is PrintStore.Poll.Added -> { lastError = ""; host.runOnUiThread { bytes = result.bytes } }
+            is PrintStore.Poll.Bytes -> host.runOnUiThread { bytes = result.bytes; state = result.state }
+            is PrintStore.Poll.Added -> { lastError = ""; host.runOnUiThread { bytes = result.bytes; state = result.state } }
             is PrintStore.Poll.Failed -> if (result.message != lastError) {
                 lastError = result.message
                 host.runOnUiThread { problem(result.message) }

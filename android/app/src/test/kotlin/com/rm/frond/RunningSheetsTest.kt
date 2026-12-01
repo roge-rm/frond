@@ -19,6 +19,16 @@ class RunningSheetsTest {
     private val gone = NetRelay.Phase.DISCONNECTED
 
     // Storage is on every machine, with Internal even where there's no slot.
+    @Test fun serialPrinterReadoutsMatchTheDesktop() {
+        assertEquals("Printer: ready", RunningSheets.serialPrinterText(""))
+        assertEquals("Printer: ready", RunningSheets.serialPrinterText("waiting"))
+        assertEquals("Printer: receiving", RunningSheets.serialPrinterText("receiving"))
+        assertEquals("Printer via PC: waiting for Remote link", RunningSheets.pcPrinterText(""))
+        assertEquals("Printer via PC: waiting for Remote link", RunningSheets.pcPrinterText("waiting"))
+        assertEquals("Printer via PC: ready", RunningSheets.pcPrinterText("ready"))
+        assertEquals("Printer via PC: receiving", RunningSheets.pcPrinterText("receiving"))
+    }
+
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
             assertEquals(device.id, listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))

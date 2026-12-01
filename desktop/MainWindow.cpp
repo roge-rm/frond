@@ -4237,16 +4237,19 @@ void MainWindow::printerShow(PrintSource& src) {
             irdaState->setText(total > 0 ? tr("Printer: %n byte(s) received", nullptr, int(total)) : tr("Printer: ready"));
     } else if (&src == &serialPrint) {
         if (serialChoice() == "printer")
-            serialState->setText(tr("Printer: %1").arg(src.status.state == "receiving" ? tr("Receiving") : tr("Ready")));
+            serialState->setText(src.status.state == "receiving" ? tr("Printer: receiving") : tr("Printer: ready"));
     } else if (&src == &pcPrint) {
         if (serialChoice() == "plp-printer")
-            serialState->setText(tr("Printer via PC: %1").arg(
-                src.status.state == "ready" ? tr("Ready") :
-                src.status.state == "receiving" ? tr("Receiving") : tr("Waiting for Remote link")));
+            serialState->setText(src.status.state == "ready"       ? tr("Printer via PC: ready")
+                                 : src.status.state == "receiving" ? tr("Printer via PC: receiving")
+                                                                   : tr("Printer via PC: waiting for Remote link"));
     } else if (src.panel->plugged()) src.panel->setReadout(src.status.attached, total);
-    // Say which printer a job came from only when the Dana has both.
-    const bool both = irdaChoice() == "printer" &&
-                      (frondFirmware::capabilities(runningDevice).usbPrinter || frondFirmware::psionLink(runningDevice));
+    // Say which printer a job came from only when another printer could also have sent one: the infrared
+    // printer's jobs while the Dana has a USB printer or the serial port is a printer, the others' while
+    // infrared is a printer.
+    const bool serialPrinter = serialChoice() == "printer" || serialChoice() == "plp-printer";
+    const bool both = &src == &irPrint ? frondFirmware::capabilities(runningDevice).usbPrinter || serialPrinter
+                                       : irdaChoice() == "printer";
     src.panel->setSource(!both ? QString() : &src == &irPrint ? tr("infrared printer") :
                          &src == &pcPrint ? tr("PC printer") : &src == &serialPrint ? tr("serial printer") : tr("USB printer"));
     if (&src == &pcPrint || &src == &serialPrint) src.panel->setVisible(!src.held.isEmpty());

@@ -850,17 +850,17 @@ class RunningModel(
 
     // Completed jobs can still be waiting after the serial mode changes.
     val plpPrinter: PrintJobs? = if (device.epoc && device.serialPort && link != null)
-        PrintJobs(activity, device, link, "wprt-printer", "print-wprt", "Printer via PC", printNotices,
+        PrintJobs(activity, device, link, "wprt-printer", "print-wprt", "PC printer", printNotices,
             { FrondActivity.running?.inBackground == true },
-            { if (settings.infrared == InfraredChoice.PRINTER) "Printer via PC" else null }) { alert = "Printer via PC" to it }
+            { if (settings.infrared == InfraredChoice.PRINTER) "PC printer" else null }) { alert = "PC printer" to it }
             .also { it.startPolling { true } }
     else null
 
     // Jobs from the serial port's Printer choice.
     val serialPrinterJobs: PrintJobs? = if (device.epoc && device.serialPort && link != null)
-        PrintJobs(activity, device, link, "serialprinter", "print-serial", "Printer", printNotices,
+        PrintJobs(activity, device, link, "serialprinter", "print-serial", "serial printer", printNotices,
             { FrondActivity.running?.inBackground == true },
-            { if (settings.infrared == InfraredChoice.PRINTER) "serial printer" else null }) { alert = "Printer" to it }
+            { if (settings.infrared == InfraredChoice.PRINTER) "serial printer" else null }) { alert = "Serial printer" to it }
             .also { it.startPolling { true } }
     else null
 
