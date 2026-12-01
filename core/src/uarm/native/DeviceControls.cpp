@@ -1488,6 +1488,14 @@ void paintT415Silkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
     const float split=silk.numbers.x;
     const std::array<std::array<float,2>,3> top{{{split-4,by0},{split+4,by0},{split,by0+5}}};
     const std::array<std::array<float,2>,3> bottom{{{split-4,by1},{split+4,by1},{split,by1-5}}};
+    if(silk.filledGraffiti) {
+        // A smoky grey pane, lighter at the top and towards the right as the glass catches the light.
+        canvas.paint(bx0,by0,bx1,by1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(frame,5,x,y));},
+                     [&](float x,float y,Rgb) {
+            const float u=clamp01((x-bx0)/(bx1-bx0)),v=clamp01((y-by0)/(by1-by0));
+            return mix(Rgb{46,48,54},Rgb{32,34,38},v)*(0.9f+0.15f*u)+Rgb{2,2,2}*speckle(x,y);
+        });
+    }
     canvas.paint(0,0,W,H,[&](float x,float y) {
         return canvas.edge(std::min({std::fabs(deviceRoundedDistance(frame,5,x,y))-0.6f,polygon(x,y,top),polygon(x,y,bottom)}));
     },[&](float,float,Rgb) {return print;});

@@ -219,12 +219,15 @@ void t615c(const std::string& out) {
     assert(keyAt(d,l+160,top+72,besideLcd)==keyIdDown && keyAt(d,l+283,top+59,besideLcd)==keyIdHard4);
     assert(keyAt(d,l+140,top+59,besideLcd)==keyInvalid && keyAt(d,l+160,top+20,besideLcd)==keyInvalid);
 
-    // Colours at 2x: the black silkscreen with pale tiles, the light brightness mark, the
-    // chrome slats and the silver body.
+    // Colours at 2x: the black silkscreen with pale tiles and the smoky grey Graffiti pane, the
+    // light brightness mark, the chrome slats and the silver body.
+    assert(silk.filledGraffiti);
     Image image(imageWidth(d,2,besideLcd),imageHeight(d,2,besideLcd));
     drawDevice(image,d,2,0,besideLcd);
     auto pixel=[&](float x,float y) {return image.at(int((x+l)*2),int(y*2));};
-    assert(brightness(pixel(110,380))<120 && brightness(pixel(5,338))>400 && brightness(pixel(285,339))>400);
+    const int pane=brightness(pixel(110,380)),panel=brightness(pixel(110,438));
+    assert(pane>70 && pane<170 && panel<70 && pane>panel+40);
+    assert(brightness(pixel(5,338))>400 && brightness(pixel(285,339))>400);
     assert(count(image,{l+2,320+98,8,10},2,[](SDL_Color c) {return brightness(c)>450;})>4);
     assert(brightness(pixel(37,top+50))>400 && brightness(pixel(160,top+98))>400);
     assert(brightness(image.at(10,40))>400);

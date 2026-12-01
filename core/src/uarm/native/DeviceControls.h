@@ -1665,6 +1665,8 @@ struct DeviceSilkscreen {
     SilkscreenStyle style{SilkscreenStyle::e2};
     // Silkscreen units per LCD pixel, as for the strip.
     int unit{1};
+    // The Graffiti box is a filled dark grey pane on the panel, not only an outline (T615C).
+    bool filledGraffiti{false};
 };
 inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     // The E2 ROM's 'aslk' 19000 rectangles, in LCD pixels (twice the Palm OS
@@ -1837,7 +1839,7 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         {{0,94,4,18}, "Brightness", SilkscreenIcon::brightness},
     };
     static const DeviceSilkscreen t615cSilkscreen{320,120,t615c,std::size(t615c),{54,14,118,94},{174,14,88,94},
-                                                  SilkscreenStyle::t415,1};
+                                                  SilkscreenStyle::t415,1,true};
     // N710C: the 4.1 ROM's own 'silk' 10000, doubled from row 160, printed like the T415's with the
     // Brightness spot (key 0x122) under Menu. abc and 123 sit below the writing area, at Palm OS
     // row 220, and the panel ends at row 232, just below them.
