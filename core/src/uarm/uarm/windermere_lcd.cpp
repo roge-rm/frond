@@ -2,6 +2,17 @@
 
 #include "soc_Windermere.h"
 
+template <unsigned bpp>
+static void unpackLevels(const std::vector<uint8_t>& data, const uint16_t (&palette)[16], uint8_t* out) {
+    constexpr unsigned levels = 1u << bpp;
+    uint8_t level[levels];
+    for (unsigned i = 0; i < levels; ++i) level[i] = uint8_t(palette[i] & 0xf);
+    for (const uint8_t packed : data) {
+        for (unsigned shift = 0; shift < 8; shift += bpp)
+            *out++ = level[(packed >> shift) & (levels - 1)];
+    }
+}
+
 bool winLcdDecode(const WinLcd& lcd, const std::function<bool(uint32_t, void*, size_t)>& read, WinFrame& out) {
     out.width = lcd.width();
     out.height = lcd.height();
@@ -17,10 +28,10 @@ bool winLcdDecode(const WinLcd& lcd, const std::function<bool(uint32_t, void*, s
     const size_t bytes = pixels * out.bpp / 8;
     std::vector<uint8_t> data(bytes);
     if (!read(lcd.frame() + sizeof head, data.data(), bytes)) return false;
-    const unsigned perByte = 8 / out.bpp, mask = (1u << out.bpp) - 1;
-    for (size_t p = 0; p < pixels; ++p) {
-        const unsigned v = (data[p / perByte] >> (out.bpp * (p % perByte))) & mask;
-        out.level[p] = uint8_t(out.palette[v] & 0xf);
+    switch (out.bpp) {
+        case 1: unpackLevels<1>(data, out.palette, out.level.data()); break;
+        case 2: unpackLevels<2>(data, out.palette, out.level.data()); break;
+        case 4: unpackLevels<4>(data, out.palette, out.level.data()); break;
     }
     return true;
 }

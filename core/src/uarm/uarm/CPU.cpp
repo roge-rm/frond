@@ -657,6 +657,17 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
         const struct ArmMmu *mmu = cpu->memorySystem.mmu;
         const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1,
                                               info & 2, info & 4);
+        // A read hit in the hinted way adds no stall and leaves the cache and bus as they were.
+        if (!write && cost::policyCached(p)) {
+            const auto& geometry = cost::cacheGeometry(core);
+            const unsigned set = (va >> 5) & ((1u << geometry.setBits) - 1);
+            const unsigned way = cpu->dcacheHint[set] & (geometry.ways - 1);
+            const uint32_t line = cpu->dcache.line[set * geometry.ways + way];
+            if ((line & (cost::kLineValid | cost::kLineAddressMask)) == ((va >> 5) | cost::kLineValid)) {
+                if (cpu->costJitHint) cpuPrvHintNote(cpu, core, va, p);
+                return;
+            }
+        }
         uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
 #ifdef FROND_DYNARMIC
         if (cpu->costInJitRun) now += jitRanNow(cpu->jit);
@@ -1705,6 +1716,9 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             auto* dc = cpu->arm920DataCache;
             dc->mem = cpu->mem;
             const auto ctl = *cpu->cp15ControlWord;
+            if constexpr (!write && size <= 4) {
+                if ((ctl & 4) && dc->readRecent<size>(vaddr, translateResult, buf)) return true;
+            }
             const auto result = dc->access(vaddr, translateResult, size, write, buf, ctl & 4, ctl & 0x4000);
             if (result == Arm920DataResult::ok) return true;
             if (result == Arm920DataResult::unsupported) { if (fsrP) *fsrP = 0; return false; }
