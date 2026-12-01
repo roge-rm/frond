@@ -844,7 +844,7 @@ class RunningModel(
     // The infrared printer's jobs, on every device with infrared; polled while the infrared choice is Printer.
     val irPrinter: PrintJobs? = if (device.infrared && link != null)
         PrintJobs(activity, device, link, "irprinter", "print-ir", "infrared printer", printNotices, { FrondActivity.running?.inBackground == true },
-            { if (printer?.plugged == true || settings.serial == InfraredChoice.PLP_PRINTER) "infrared printer" else null }) { alert = "Infrared printer" to it }
+            { if (printer?.plugged == true || settings.serial == InfraredChoice.PLP_PRINTER || settings.serial == InfraredChoice.PRINTER) "infrared printer" else null }) { alert = "Infrared printer" to it }
             .also { it.startPolling { settings.infrared == InfraredChoice.PRINTER } }
     else null
 
@@ -856,7 +856,15 @@ class RunningModel(
             .also { it.startPolling { true } }
     else null
 
-    val printSources = listOfNotNull(printer?.jobs, irPrinter, plpPrinter)
+    // Jobs from the serial port's Printer choice.
+    val serialPrinterJobs: PrintJobs? = if (device.epoc && device.serialPort && link != null)
+        PrintJobs(activity, device, link, "serialprinter", "print-serial", "Printer", printNotices,
+            { FrondActivity.running?.inBackground == true },
+            { if (settings.infrared == InfraredChoice.PRINTER) "serial printer" else null }) { alert = "Printer" to it }
+            .also { it.startPolling { true } }
+    else null
+
+    val printSources = listOfNotNull(printer?.jobs, irPrinter, plpPrinter, serialPrinterJobs)
 
     // The core's Dana view changed (keyboard button, pan, zoom); keeps the sheet's choices current.
     fun acceptDanaView(view: DanaView) {
@@ -1129,7 +1137,7 @@ class RunningModel(
                 sessionId?.let { id -> Sessions.updateSettings(activity.applicationContext, id) { it.copy(serial = choice) } }
                 activity.runOnUiThread { settings = settings.copy(serial = choice) }
             }
-            val printerChange = before == InfraredChoice.PLP_PRINTER || choice == InfraredChoice.PLP_PRINTER
+            val printerChange = before in setOf(InfraredChoice.PLP_PRINTER, InfraredChoice.PRINTER) || choice in setOf(InfraredChoice.PLP_PRINTER, InfraredChoice.PRINTER)
             if (!printerChange) remember()
             val error = SerialLink.apply(activity.applicationContext, l, choice, name, device.label,
                 attachedSync = attachedSync, modemSync = sessionId != null && device.runs68k)

@@ -259,7 +259,7 @@ data class MachineSettings(
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
                 serial == InfraredChoice.SYNC_MANAGER && !(to.serialPort && SyncProtocol.cradleHotSync(to)) -> InfraredChoice.OFF
                 serial == InfraredChoice.KEYBOARD && !to.serialKeyboard -> InfraredChoice.OFF
-                serial == InfraredChoice.PLP_PRINTER && !(to.epoc && to.serialPort) -> InfraredChoice.OFF
+                (serial == InfraredChoice.PLP_PRINTER || serial == InfraredChoice.PRINTER) && !(to.epoc && to.serialPort) -> InfraredChoice.OFF
                 else -> serial
             },
             infrared = if (infrared == InfraredChoice.SYNC_MANAGER && !(to.infrared && SyncProtocol.forDevice(to) == SyncProtocol.HOT_SYNC))

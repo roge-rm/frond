@@ -44,6 +44,7 @@ open class CoreLink(
             choice == InfraredChoice.PHONE -> callText("Mobile phone")
             choice == InfraredChoice.PRINTER && error == null && title == "Infrared" -> "Printer"
             choice == InfraredChoice.PLP_PRINTER -> "Printer via PC"
+            choice == InfraredChoice.PRINTER && title == "Serial" -> "Printer"
             InfraredChoice.listen(choice) != null -> "$title: Wait for a peer"
             !active && InfraredChoice.linkId(choice) != null -> "$title: Unknown connection"
             !active -> "Off"
@@ -60,6 +61,9 @@ open class CoreLink(
             }
         }
     }
+
+    // The serial port's Printer choice; the infrared port's is the core's own printer through irda-mode.
+    private val serialPrinter: String? = InfraredChoice.PRINTER.takeIf { modeCommand == "serial-mode" }
 
     private val state = MutableStateFlow(Status(title = title))
     val status: StateFlow<Status> get() = state
@@ -84,9 +88,9 @@ open class CoreLink(
         synchronized(lock) {
             val before = state.value
             fun modeFailure(error: String): Status {
-                if (before.choice == InfraredChoice.PLP_PRINTER) {
+                if (before.choice == InfraredChoice.PLP_PRINTER || before.choice == serialPrinter) {
                     val serial = control.request("serial-state", timeoutSeconds = 5)
-                    if (serial.ok && serial.message.startsWith("${InfraredChoice.PLP_PRINTER} ")) return before
+                    if (serial.ok && serial.message.startsWith("${before.choice} ")) return before
                 }
                 return Status(choice, error = error, title = title)
             }
@@ -108,6 +112,7 @@ open class CoreLink(
                 choice == InfraredChoice.SYNC_MANAGER -> "sync"
                 choice == InfraredChoice.KEYBOARD && modeCommand == "serial-mode" -> "keyboard"
                 choice == InfraredChoice.PLP_PRINTER && modeCommand == "serial-mode" -> InfraredChoice.PLP_PRINTER
+                choice == serialPrinter && modeCommand == "serial-mode" -> InfraredChoice.PRINTER
                 choice == InfraredChoice.PHONE && modeCommand == "irda-mode" -> "phone"
                 choice == InfraredChoice.PRINTER && modeCommand == "irda-mode" -> "printer"
                 else -> null
@@ -137,7 +142,7 @@ open class CoreLink(
                 if (wasOn) {
                     val reply = control.request(modeCommand, "off", timeoutSeconds = 30)
                     if (!reply.ok) {
-                        if (before.choice == InfraredChoice.PLP_PRINTER) state.value = modeFailure(reply.message)
+                        if (before.choice == InfraredChoice.PLP_PRINTER || before.choice == serialPrinter) state.value = modeFailure(reply.message)
                         return reply.message
                     }
                 }
