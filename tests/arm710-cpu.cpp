@@ -369,6 +369,21 @@ void mmu(Machine& m) {
     m.runTo(handlerEnd);
     assert(m.reg(11) == 0x1234 && m.reg(12) == 0x55);
 
+    // Revoking a domain stops the next fetch from a page we just executed.
+    m.mmu();
+    m.word(code, movPc(0));
+    m.word(0x200000, mcr(3, 1));
+    m.word(0x200004, movImm(2, 1));
+    m.start();
+    cpuSetReg(m.cpu, 0, 0x10000000);
+    cpuSetReg(m.cpu, 1, 3);  // Keep domain 0 (the vectors), revoke domain 1.
+    m.step();
+    m.step();
+    assert(m.reg(15) == 0x10000004);
+    m.step();
+    assert(m.mode() == ARM_SR_MODE_ABT && m.reg(15) == 0x0c && m.reg(14) == 0x10000008);
+    assert(m.reg(2) == 0);
+
     // The two instructions after the MMU switch come from the old mapping: VA 0 maps to PA 1 MB here.
     m.reset();
     m.word(ttb, section(0x100000, 0));

@@ -31,17 +31,34 @@ void icacheSetArm710FetchHook(struct icache* ic, void (*hook)(void*, uint32_t, b
     ic->arm710FetchHookCtx = ctx;
 }
 
-// One ARM710T fetch from memory through the MMU. *cacheable is the cost model's view (MMU on and C set).
-static bool icachePrvArm710Word(struct icache* ic, uint32_t va, unsigned size, bool privileged, uint_fast8_t* fsr,
-                                uint32_t* word, bool* cacheable) {
+template <bool cacheWithMmuOff>
+static FORCE_INLINE bool icachePrvTranslateV4T(struct icache* ic, uint32_t va, bool privileged,
+                                               uint_fast8_t* fsr, uint32_t& pa, bool& cacheable) {
     ArmMmu* const mmu = ic->memorySystem.mmu;
+    auto& memo = ic->armV4Translation;
+    if (memo.valid && memo.page == va >> 12 && memo.privileged == privileged && memo.tlbWrites == mmu->tlbWrites &&
+        memo.permGen == ic->permGen && memo.ttp == mmu->transTablPA) {
+        pa = (memo.paPage << 12) | (va & 0xfff);
+        cacheable = memo.cacheable;
+        return true;
+    }
     const auto r = mmuTranslate(mmu, va, privileged, false);
     if (!MMU_TRANSLATE_RESULT_OK(r)) {
         *fsr = MMU_TRANSLATE_RESULT_FSR(r);
         return false;
     }
-    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r);
-    *cacheable = mmuIsOn(mmu) && MMU_TRANSLATE_RESULT_CACHEABLE(r);
+    pa = MMU_TRANSLATE_RESULT_PA(r);
+    cacheable = mmuIsOn(mmu) ? MMU_TRANSLATE_RESULT_CACHEABLE(r) : cacheWithMmuOff;
+    memo.valid = mmu->transTablPA != MMU_DISABLED_TTP && mmu->tlb[va >> 12].gen == mmu->gen;
+    if (memo.valid) memo = {va >> 12, pa >> 12, mmu->tlbWrites, ic->permGen, mmu->transTablPA, privileged, cacheable, true};
+    return true;
+}
+
+// One ARM710T fetch from memory through the MMU. *cacheable is the cost model's view (MMU on and C set).
+static bool icachePrvArm710Word(struct icache* ic, uint32_t va, unsigned size, bool privileged, uint_fast8_t* fsr,
+                                uint32_t* word, bool* cacheable) {
+    uint32_t pa;
+    if (!icachePrvTranslateV4T<false>(ic, va, privileged, fsr, pa, *cacheable)) return false;
     if (size == 2) {
         uint16_t halfword;
         if (memInstructionFetch<2>(ic->mem, pa, &halfword)) {
@@ -133,25 +150,9 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     // FCSE: the continuation above holds the VAs that followed an MMU switch; everything below is by MVA.
     if (va < 0x02000000u && ic->fcsePid) va |= *ic->fcsePid;
     if (ic->arm920LeanWord && ic->arm920LeanWord(ic->arm920LeanWordCtx, va, size, privileged, word)) return true;
-    ArmMmu* const mmu = ic->memorySystem.mmu;
-    auto& memo = ic->arm920Translation;
     uint32_t pa;
     bool cacheable;
-    if (memo.valid && memo.page == va >> 12 && memo.privileged == privileged && memo.tlbWrites == mmu->tlbWrites &&
-        memo.permGen == ic->permGen && memo.ttp == mmu->transTablPA) {
-        pa = (memo.paPage << 12) | (va & 0xfff);
-        cacheable = memo.cacheable;
-    } else {
-        const auto r = mmuTranslate(mmu, va, privileged, false);
-        if (!MMU_TRANSLATE_RESULT_OK(r)) {
-            *fsr = MMU_TRANSLATE_RESULT_FSR(r);
-            return false;
-        }
-        pa = MMU_TRANSLATE_RESULT_PA(r);
-        cacheable = !mmuIsOn(mmu) || MMU_TRANSLATE_RESULT_CACHEABLE(r);
-        memo.valid = mmu->transTablPA != MMU_DISABLED_TTP && mmu->tlb[va >> 12].gen == mmu->gen;
-        if (memo.valid) memo = {va >> 12, pa >> 12, mmu->tlbWrites, ic->permGen, mmu->transTablPA, privileged, cacheable, true};
-    }
+    if (!icachePrvTranslateV4T<true>(ic, va, privileged, fsr, pa, cacheable)) return false;
     const bool cached = ic->arm920Enabled && !ic->arm920LeanWord && cacheable;
     if (!cached) {
         if (size == 2) {
@@ -519,6 +520,7 @@ static void icachePrvPermChanged(void* ctx) {
     if (++ic->permGen >= 0x7fffffff) {
         // Keys would come round again: forget every line's.
         ic->permGen = 1;
+        ic->armV4Translation.valid = false;
         for (auto& line : ic->cache) line.fetchKey = 0;
         for (auto& buffer : ic->fetchBuffers) buffer.fetchKey = 0;
     }
