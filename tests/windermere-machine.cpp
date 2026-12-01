@@ -1488,6 +1488,125 @@ void testCopySkip() {
     store.reset();
 }
 
+// The Revo's TC2 wait (pollLoops' 0x5000c998, its instructions as in the ROM) with TC1's IRQ coming during it.
+// After 20 calls the handler masks TC1 in INTMR and leaves its raw bit set, as a handler that defers its work
+// does, so the pass it runs in, cached by then, leaves the loop's registers, INTSR's raw bits included, and the
+// cache as they were: the skip must still
+// leave the same machine as the passes run one at a time. The ROM maps itself (sections: 0 and 0x50000000 to
+// the ROM, 0x58000000 to the registers, 0xc0000000 to DRAM), starts TC1 (IRQ, 512 kHz, a few loads so the
+// interrupt comes at different points of a pass) and TC2 (raw bit only, 2 kHz) and jumps to the loop; after
+// it r6 counts.
+void testPollSkipInterrupt() {
+    const auto options = revoBoard::revo(0);
+    std::vector<uint8_t> rom(0x10000);
+    auto put = [&](uint32_t at, std::vector<uint32_t> words) {
+        for (uint32_t w : words) {
+            for (unsigned b = 0; b < 4; ++b) rom[at + b] = uint8_t(w >> (8 * b));
+            at += 4;
+        }
+    };
+    put(0, {0xea00000e});     // B 0x40
+    put(0x18, {0xea000038});  // B 0x100
+    put(0x40, {0xe3a00103,    // MOV r0, #0xc0000000
+               0xee020f10,    // MCR p15, 0, r0, c2, c0, 0 (TTB)
+               0xe3a00003,    // MOV r0, #3
+               0xee030f10,    // MCR p15, 0, r0, c3, c0, 0 (domain 0 manager)
+               0xe3a0000d,    // MOV r0, #0xd (MMU, cache, write buffer)
+               0xee010f10,    // MCR p15, 0, r0, c1, c0, 0
+               0xe1a00000,    // NOP
+               0xe321f0d2,    // MSR CPSR_c, #0xd2 (IRQ mode)
+               0xe3a0d103,    // MOV sp, #0xc0000000
+               0xe28dd902,    // ADD sp, sp, #0x8000
+               0xe321f053,    // MSR CPSR_c, #0x53 (SVC, IRQ on)
+               0xe3a03458,    // MOV r3, #0x58000000
+               0xe3a00000,    // MOV r0, #load (put below)
+               0xe5830c00,    // STR r0, [r3, #0xc00] (TC1 load)
+               0xe3a000c8,    // MOV r0, #0xc8
+               0xe5830c08,    // STR r0, [r3, #0xc08] (TC1 on, periodic, 512 kHz)
+               0xe3a00028,    // MOV r0, #40
+               0xe5830c20,    // STR r0, [r3, #0xc20] (TC2 load)
+               0xe3a000c0,    // MOV r0, #0xc0
+               0xe5830c28,    // STR r0, [r3, #0xc28] (TC2 on, periodic, 2 kHz)
+               0xe5830c2c,    // STR r0, [r3, #0xc2c] (TC2 EOI)
+               0xe5830c0c,    // STR r0, [r3, #0xc0c] (TC1 EOI)
+               0xe3a00c01,    // MOV r0, #0x100
+               0xe5830508,    // STR r0, [r3, #0x508] (INTMR: TC1 on)
+               0xe3a00205,    // MOV r0, #0x50000000
+               0xe2800cc9,    // ADD r0, r0, #0xc900
+               0xe2800098,    // ADD r0, r0, #0x98
+               0xe1a0f000});  // MOV pc, r0
+    // The IRQ handler: counts its calls at 0xc0009000; the first 20 clear TC1, the rest mask it.
+    put(0x100, {0xe92d000b,   // STMFD sp!, {r0, r1, r3}
+                0xe3a03458,   // MOV r3, #0x58000000
+                0xe3a01103,   // MOV r1, #0xc0000000
+                0xe2811a09,   // ADD r1, r1, #0x9000
+                0xe5910000,   // LDR r0, [r1]
+                0xe2800001,   // ADD r0, r0, #1
+                0xe5810000,   // STR r0, [r1]
+                0xe3500014,   // CMP r0, #20
+                0xe3a00c01,   // MOV r0, #0x100
+                0x95830c0c,   // STRLS r0, [r3, #0xc0c] (TC1 EOI)
+                0x8583050c,   // STRHI r0, [r3, #0x50c] (INTMR: TC1 off)
+                0xe8bd000b,   // LDMFD sp!, {r0, r1, r3}
+                0xe25ef004}); // SUBS pc, lr, #4
+    put(0xc998, {0xe3a00f80,  // MOV r0, #0x200
+                 0xeb0005da,  // BL 0x5000e10c
+                 0xe3500000,  // CMP r0, #0
+                 0x0afffffb,  // BEQ 0x5000c998
+                 0xe2866001,  // ADD r6, r6, #1
+                 0xeafffffd}); // B 0x5000c9a8
+    put(0xe10c, {0xe3a03458,  // MOV r3, #0x58000000
+                 0xe5931504,  // LDR r1, [r3, #0x504] (INTSR raw)
+                 0xe0000001,  // AND r0, r0, r1
+                 0xe1a0f00e}); // MOV pc, lr
+
+    struct Result {
+        std::array<uint32_t, 16> regs;
+        uint32_t cpsr;
+        uint64_t cycles, skips;
+    };
+    auto runOnce = [&](bool fast, bool skip, uint64_t slice) {
+        std::string error;
+        auto m = WindermereMachine::create(options, rom, false, error);
+        assert(m);
+        m->pollSkip = skip;
+        assert(m->setFastEngine(fast));
+        auto* memory = cpuGetMem(m->cpu());
+        auto section = [&](uint32_t va, uint32_t pa, uint32_t flags) {
+            uint32_t value = pa | flags;
+            assert(memAccess(memory, WindermereMachine::dramBase + (va >> 20) * 4, 4, true, &value));
+        };
+        section(0, 0, 0xc1e);
+        section(0x50000000, 0, 0xc1e);
+        section(0x58000000, Windermere::base, 0xc12);
+        section(WindermereMachine::dramBase, WindermereMachine::dramBase, 0xc1e);
+        for (uint64_t done = 0; done < 600000; done += slice) assert(m->run(slice) == WinStop::budget);
+        Result r{};
+        std::memcpy(r.regs.data(), cpuGetRegisters(m->cpu()), sizeof r.regs);
+        r.cpsr = cpuGetRegExternal(m->cpu(), ARM_REG_NUM_CPSR);
+        r.cycles = m->cycles();
+        r.skips = m->pollSkips();
+        return r;
+    };
+    unsigned differ = 0;
+    for (uint32_t load = 100; load < 110; ++load) {
+        put(0x70, {0xe3a00000 | load});
+        for (bool fast : {false, true}) {
+            for (uint64_t slice : {600000u, 997u}) {
+                const Result with = runOnce(fast, true, slice), without = runOnce(fast, false, slice);
+                if (with.regs != without.regs || with.cycles != without.cycles) {
+                    std::fprintf(stderr, "poll skip, TC1 load %u, %s, slice %llu: r6 %u against %u\n", load,
+                                 fast ? "fast" : "exact", (unsigned long long)slice, with.regs[6], without.regs[6]);
+                    ++differ;
+                }
+                assert(with.skips > 0 && without.skips == 0);
+                assert(with.regs[6] > 0);
+            }
+        }
+    }
+    assert(!differ);
+}
+
 int main() {
     testFrame();
     testContrast();
@@ -1515,6 +1634,7 @@ int main() {
     testDockPrinter();
     testSerialPrinterLimit();
     testCopySkip();
+    testPollSkipInterrupt();
     std::puts("windermere-machine: ok");
     return 0;
 }
