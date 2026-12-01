@@ -772,8 +772,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // the lid's lower edge, the hinge barrel with the camera lens, then a raised panel with round
     // Date Book and Memo Pad keys either side of a round rocker split across its middle and Address
     // and To Do below between them, then the thumb keyboard of round keys in five rows. The Jog
-    // Dial and Back are on the base's left side by the keyboard's top. Power is on the hinge, so it
-    // isn't drawn.
+    // Dial and Back are on the base's left side by the keyboard's top. Power and Capture on the
+    // hinge are drawn but have no key.
     static const DeviceButton nx70v[] = {
         {keyIdHard1, {64,62,34,34}, "Date Book", DeviceControlIcon::calendar, 17},
         {keyIdUp, {141,58,38,21}, "Up", DeviceControlIcon::up, 19, DeviceControlSection::main, {141,58,38,42}},

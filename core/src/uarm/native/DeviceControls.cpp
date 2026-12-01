@@ -2705,7 +2705,7 @@ const Tg50Legend nx70vLegends[42]={
 };
 
 // CLIE PEG-NX70V: pale satin silver. The lid's lower lip, the hinge barrel between the lid's arms
-// with the camera lens at its left, then the base: a flat grey panel with the round app keys and
+// with Capture, the camera lens, the REC light and Power, then the base: a flat grey panel with the round app keys and
 // rocker in bright collars, and the keyboard's lighter tray of round silver keys. The side tab
 // canvas (sidebar) is the lid beside the LCD or the base left of the keyboard. Strip rows map to
 // y=top+row*k on either canvas, as for the TG50.
@@ -2777,6 +2777,22 @@ void paintNx70vControls(Canvas& canvas, const DeviceControlProfile& profile, Dev
                  [](float,float,Rgb) {return Rgb{120,140,170};});
     canvas.paint(92,20,100,32,[&](float x,float y) {return canvas.edge(segment(x,y,96,22,96,30)-1.4f);},
                  [](float,float,Rgb) {return Rgb{40,30,30};});
+    // Power, decoration only: a long silver pill in a dark groove with a green power mark at its left.
+    const SDL_Rect power{106,19,48,14};
+    canvas.paint(104,17,156,35,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(power,7,x,y)-1.1f);},
+                 [](float,float,Rgb) {return Rgb{84,86,92};});
+    canvas.paint(104,17,156,35,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(power,7,x,y));},
+                 [](float,float y,Rgb) {return mix(Rgb{240,241,244},Rgb{168,170,176},clamp01((y-19)/14));});
+    canvas.paint(112,20,126,32,[&](float x,float y) {
+        return canvas.edge(std::min(std::fabs(std::hypot(x-119,y-26)-4)-0.7f,segment(x,y,119,23.5f,119,28.5f)-0.7f));
+    },[](float,float,Rgb) {return Rgb{40,150,70};});
+    // Capture, decoration only: the round chrome button on the barrel's end, shown at its left end.
+    canvas.paint(2,16,24,38,[&](float x,float y) {return canvas.edge(std::hypot(x-13,y-26)-8.5f);},
+                 [](float,float,Rgb) {return Rgb{70,72,78};});
+    canvas.paint(2,16,24,38,[&](float x,float y) {return canvas.edge(std::hypot(x-13,y-26)-7.3f);},[](float x,float y,Rgb) {
+        const float v=clamp01(0.55f+0.45f*(-(x-13)-(y-26))/7.3f);
+        return Rgb{248,248,250}*(0.5f+0.5f*v);
+    });
 
     // The app key panel: flat, a little darker, with a light edge along its foot.
     const SDL_Rect panel{24,52,272,94};
