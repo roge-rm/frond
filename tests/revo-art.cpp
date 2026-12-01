@@ -3,6 +3,7 @@
 // also writes preview PNGs. The same for the Series 5mx family.
 #include "DeviceControls.h"
 #include "AttentionState.h"
+#include "CjkGlyphs.h"
 #include <SDL_image.h>
 #include <cassert>
 #include <cstdio>
@@ -443,7 +444,64 @@ int main(int argc, char** argv) {
         for(int y=0;y<1104;++y)for(int x=0;x<1400;++x)changed+=std::memcmp(released.pixel(x,y),other.pixel(x,y),3)!=0;
         assert(changed>0);
     }
-    std::printf("revo art: %zu keys and icons, matrix, geometry, layouts, pen points, held keys and charge light pass\n",uk.count);
+    // The 618c prints its icon names in Traditional Chinese from the shared glyph set, using every
+    // glyph of the set; the other Revos print their legends.
+    {
+        struct Name { const char* icon; const char* name; };
+        const Name chinese[]={{"icon-system","\xe7\xb3\xbb\xe7\xb5\xb1"},{"icon-contacts","\xe9\x80\xa3\xe7\xb5\xa1\xe4\xba\xba"},
+            {"icon-agenda","\xe6\x97\xa5\xe7\xa8\x8b"},{"icon-email","\xe9\x9b\xbb\xe5\xad\x90\xe9\x83\xb5\xe4\xbb\xb6"},
+            {"icon-phone","\xe9\x9b\xbb\xe8\xa9\xb1"},{"icon-time","\xe6\x99\x82\xe9\x96\x93"},
+            {"icon-calc","\xe8\xa8\x88\xe7\xae\x97\xe5\x99\xa8"},{"icon-jotter","\xe7\xad\x86\xe8\xa8\x98\xe6\x9c\xac"},
+            {"icon-extras","\xe5\x85\xb6\xe5\xae\x83\xe5\x8a\x9f\xe8\x83\xbd"}};
+        std::set<uint32_t> glyphs,used;
+        for(const auto& g : cjkGlyphsTraditionalChinese)
+            assert(glyphs.insert(g.code).second && g.advance>0 && std::strlen(g.rows)==size_t(cjkGlyphGrid*cjkGlyphGrid/4));
+        int named=0;
+        for(size_t i=0;i<us.count;++i) {
+            const auto& k=us.keys[i];
+            for(auto v : {RevoVariant::revo,RevoVariant::revoPlus,RevoVariant::mako})
+                assert(revoIconName(v,k)==k.legend && revoIconName(v,uk.keys[i])==uk.keys[i].legend);
+            const char* name=revoIconName(RevoVariant::psion618c,k);
+            if(k.part!=RevoPart::silkscreen) {assert(name==k.legend);continue;}
+            const char* want="";
+            for(const auto& c : chinese) if(std::strcmp(c.icon,k.name)==0) want=c.name;
+            assert(std::strcmp(name,want)==0 && (*want!=0)==(k.bounds.y>=revoLcdY+160));
+            named+=*want!=0;
+            for(const char* p=name;*p;) {
+                const auto b=static_cast<unsigned char>(*p++);
+                assert(b>=0xe0 && b<0xf0);
+                uint32_t c=b&0x0f;
+                for(int m=0;m<2;++m)c=(c<<6)|(static_cast<unsigned char>(*p++)&0x3f);
+                assert(glyphs.count(c));
+                used.insert(c);
+            }
+        }
+        assert(named==9 && used==glyphs);
+
+        // Beside the Revo, the 618c's lid differs only in the strip of names under the panel.
+        Image chineseLid(1400,1104);
+        draw(chineseLid,l,RevoVariant::psion618c,RevoKeysHeld{},false);
+        const auto strip=revoScaledRect(l,RevoPart::silkscreen,{0,revoDigitiserHeight,revoDigitiserWidth,16});
+        // The keyboards differ too (UK and US legends), so only the lid is counted outside the strip.
+        const int changed=diff(released,chineseLid,strip,{0,0,0,0},0).first;
+        int outside=0;
+        for(int y=l.lid.y;y<l.lid.y+l.lid.h;++y)for(int x=0;x<1400;++x) {
+            const SDL_Point p{x,y};
+            outside+=!SDL_PointInRect(&p,&strip) && std::memcmp(released.pixel(x,y),chineseLid.pixel(x,y),3)!=0;
+        }
+        if(outside || changed<400) {std::fprintf(stderr,"618c names: %d changed, %d outside the strip\n",changed,outside);return 1;}
+        // A held 618c icon changes the picture near it only.
+        for(size_t i=0;i<us.count;++i) {
+            if(us.keys[i].part!=RevoPart::silkscreen)continue;
+            RevoKeysHeld one;assert(one.Set(us.keys[i].name,true));
+            Image pressed(1400,1104);
+            draw(pressed,l,RevoVariant::psion618c,one,false);
+            const auto r=revoKeyRect(l,us.keys[i]);
+            const auto [c,st]=diff(chineseLid,pressed,r,{0,0,0,0},r.h/2+40);
+            if(st || c<8) {std::fprintf(stderr,"618c %s: %d changed, %d stray\n",us.keys[i].name,c,st);return 1;}
+        }
+    }
+    std::printf("revo art: %zu keys and icons, matrix, geometry, layouts, pen points, held keys, charge light and 618c names pass\n",uk.count);
     if(const int failed=fiveMxChecks(out))return failed;
     if(out.empty())return 0;
 
@@ -475,6 +533,16 @@ int main(int argc, char** argv) {
         Image image(w,h);
         draw(image,revoLayout(w,h,false),RevoVariant::revo,RevoKeysHeld{},false);
         image.save(out+"/revo-lid-only.png");
+    }
+    // At device scales: the 618c at 1x, 2x and 3x and held at 2x, the Revo at 1x.
+    struct Scaled { const char* name; RevoVariant variant; float scale; bool held; };
+    for(const auto& p : {Scaled{"psion-618c-1x",RevoVariant::psion618c,1,false},Scaled{"psion-618c-2x",RevoVariant::psion618c,2,false},
+                         Scaled{"psion-618c-3x",RevoVariant::psion618c,3,false},Scaled{"psion-618c-held-2x",RevoVariant::psion618c,2,true},
+                         Scaled{"revo-1x",RevoVariant::revo,1,false}}) {
+        const auto l=revoDeviceLayout(true,p.scale,p.variant);
+        Image image(l.body.w,l.body.h);
+        draw(image,l,p.variant,p.held ? chord : RevoKeysHeld{},false);
+        image.save(out+"/"+p.name+".png");
     }
     std::printf("previews written to %s\n",out.c_str());
     return 0;

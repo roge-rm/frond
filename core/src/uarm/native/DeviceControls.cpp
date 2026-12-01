@@ -1,5 +1,5 @@
 #include "DeviceControls.h"
-#include "ZaurusGlyphs.h"
+#include "CjkGlyphs.h"
 #include "AttentionState.h"
 #include <algorithm>
 #include <array>
@@ -4416,48 +4416,85 @@ float zaurusGlyph(ZaurusMark mark, float x, float y) {
     }
 }
 
-// The Japanese legends come from ZaurusGlyphs.h: each bitmap is smoothed once, then read with
-// bilinear filtering, whose half-way contour is the glyph's outline.
-struct ZaurusGlyphMap { uint32_t code; float advance; std::vector<float> c; };
-const ZaurusGlyphMap* zaurusGlyphMap(uint32_t code) {
-    static const auto maps=[] {
-        std::vector<ZaurusGlyphMap> m;
-        const int n=zaurusGlyphGrid;
-        for(const auto& g : zaurusGlyphs) {
-            std::vector<float> bits(size_t(n)*n),smooth(size_t(n)*n);
-            for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
-                const char h=g.rows[y*(n/4)+x/4];
-                const int v=h<='9' ? h-'0' : h-'a'+10;
-                bits[size_t(y)*n+x]=float((v>>(3-x%4))&1);
-            }
-            auto at=[&](int x,int y) {return x<0 || y<0 || x>=n || y>=n ? 0.f : bits[size_t(y)*n+x];};
-            for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
-                float sum=0;
-                for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i)sum+=at(x+i,y+j)*float((2-std::abs(i))*(2-std::abs(j)));
-                smooth[size_t(y)*n+x]=sum/16;
-            }
-            m.push_back({g.code,float(g.advance)/n,std::move(smooth)});
+// Chinese and Japanese characters come from CjkGlyphs.h: each bitmap is smoothed once, then read
+// with bilinear filtering, whose half-way contour is the glyph's outline.
+enum class CjkScript { japanese, traditionalChinese };
+struct CjkGlyphMap { uint32_t code; float advance; std::vector<float> c; };
+template <size_t N>
+std::vector<CjkGlyphMap> cjkGlyphMaps(const CjkGlyph (&glyphs)[N]) {
+    std::vector<CjkGlyphMap> m;
+    const int n=cjkGlyphGrid;
+    for(const auto& g : glyphs) {
+        std::vector<float> bits(size_t(n)*n),smooth(size_t(n)*n);
+        for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
+            const char h=g.rows[y*(n/4)+x/4];
+            const int v=h<='9' ? h-'0' : h-'a'+10;
+            bits[size_t(y)*n+x]=float((v>>(3-x%4))&1);
         }
-        return m;
-    }();
-    for(const auto& g : maps) if(g.code==code) return &g;
+        auto at=[&](int x,int y) {return x<0 || y<0 || x>=n || y>=n ? 0.f : bits[size_t(y)*n+x];};
+        for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
+            float sum=0;
+            for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i)sum+=at(x+i,y+j)*float((2-std::abs(i))*(2-std::abs(j)));
+            smooth[size_t(y)*n+x]=sum/16;
+        }
+        m.push_back({g.code,float(g.advance)/n,std::move(smooth)});
+    }
+    return m;
+}
+const CjkGlyphMap* cjkGlyphMap(CjkScript script, uint32_t code) {
+    static const auto japanese=cjkGlyphMaps(cjkGlyphsJapanese),chinese=cjkGlyphMaps(cjkGlyphsTraditionalChinese);
+    for(const auto& g : script==CjkScript::japanese ? japanese : chinese) if(g.code==code) return &g;
     return nullptr;
 }
-float zaurusGlyphSample(const ZaurusGlyphMap& g, float u, float v) {
-    const int n=zaurusGlyphGrid;
+float cjkGlyphSample(const CjkGlyphMap& g, float u, float v) {
+    const int n=cjkGlyphGrid;
     u-=0.5f;v-=0.5f;
     const int x=int(std::floor(u)),y=int(std::floor(v));
     const float fx=u-x,fy=v-y;
     auto at=[&](int i,int j) {return i<0 || j<0 || i>=n || j>=n ? 0.f : g.c[size_t(j)*n+i];};
     return (at(x,y)*(1-fx)+at(x+1,y)*fx)*(1-fy)+(at(x,y+1)*(1-fx)+at(x+1,y+1)*fx)*fy;
 }
-uint32_t zaurusNextCode(const char*& p) {
+// Samples per pixel side when a glyph is drawn smaller than its bitmap; texelPx is a bitmap
+// texel's size in window pixels.
+int cjkGlyphSamples(float texelPx) {return std::min(4,std::max(1,int(std::ceil(1/texelPx))));}
+// A glyph's coverage of the pixel at (u, v) in bitmap texels, from k*k samples.
+float cjkGlyphCoverage(const CjkGlyphMap& g, float u, float v, float texelPx, int k) {
+    if(!(u>-2 && v>-2 && u<cjkGlyphGrid+2 && v<cjkGlyphGrid+2))return 0;
+    float sum=0;
+    for(int j=0;j<k;++j)for(int i=0;i<k;++i) {
+        const float du=((i+0.5f)/k-0.5f)/texelPx,dv=((j+0.5f)/k-0.5f)/texelPx;
+        sum+=clamp01((cjkGlyphSample(g,u+du,v+dv)-0.5f)*std::max(1.f,texelPx*1.4f)+0.5f);
+    }
+    return sum/(k*k);
+}
+uint32_t nextUtf8Code(const char*& p) {
     const auto b=static_cast<unsigned char>(*p++);
     if(b<0x80)return b;
     const int more=b>=0xf0 ? 3 : b>=0xe0 ? 2 : 1;
     uint32_t c=b&(0x3f>>more);
     for(int i=0;i<more && *p;++i)c=(c<<6)|(static_cast<unsigned char>(*p++)&0x3f);
     return c;
+}
+// A line of Chinese or Japanese characters only, in ems.
+float cjkTextWidth(CjkScript script, const char* text) {
+    float total=0;
+    for(const char* p=text;*p;)
+        if(const auto* g=cjkGlyphMap(script,nextUtf8Code(p)))total+=g->advance;
+    return total;
+}
+// A line of Chinese or Japanese characters only, centred on cx, each em square from top to top+em.
+void paintCjkText(Canvas& canvas, CjkScript script, const char* text, float cx, float top, float em, Rgb colour) {
+    const float w=cjkTextWidth(script,text)*em,texel=em/cjkGlyphGrid,texelPx=texel*canvas.s;
+    const int k=cjkGlyphSamples(texelPx);
+    canvas.paint(cx-w*0.5f-1,top-1,cx+w*0.5f+1,top+em+1,[&](float x,float y) {
+        float cover=0,pen=cx-w*0.5f;
+        for(const char* p=text;*p;)
+            if(const auto* g=cjkGlyphMap(script,nextUtf8Code(p))) {
+                cover=std::max(cover,cjkGlyphCoverage(*g,(x-pen)/texel,(y-top)/texel,texelPx,k));
+                pen+=g->advance*em;
+            }
+        return cover;
+    },[&](float,float,Rgb) {return colour;});
 }
 // Japanese characters are an em of zaurusEm stroke font cells, on the Latin baseline.
 constexpr float zaurusEm=8.f;
@@ -4467,8 +4504,8 @@ std::vector<ZaurusTextItem> zaurusTextItems(const char* text, float& total) {
     total=0;
     bool lastLatin=false;
     for(const char* p=text;*p;) {
-        const uint32_t c=zaurusNextCode(p);
-        const auto* g=c>=0x80 ? zaurusGlyphMap(c) : nullptr;
+        const uint32_t c=nextUtf8Code(p);
+        const auto* g=c>=0x80 ? cjkGlyphMap(CjkScript::japanese,c) : nullptr;
         const float advance=c<0x80 ? tg50Glyph(char(c)).advance : g ? g->advance*zaurusEm : 0;
         items.push_back({c,advance});
         total+=advance;
@@ -4489,10 +4526,9 @@ void paintZaurusText(Canvas& canvas, const char* text, float cx, float top, floa
     float total;
     const auto items=zaurusTextItems(text,total);
     const float w=total*size,weight=std::max(0.4f,0.4f*size+0.1f);
-    const float em=zaurusEm*size,emTop=top+(6-zaurusGlyphAscent*zaurusEm)*size;
-    const float texel=em/zaurusGlyphGrid,texelPx=texel*canvas.s;
-    // Samples per pixel side when the glyph is drawn smaller than its bitmap.
-    const int k=std::min(4,std::max(1,int(std::ceil(1/texelPx))));
+    const float em=zaurusEm*size,emTop=top+(6-cjkGlyphAscent*zaurusEm)*size;
+    const float texel=em/cjkGlyphGrid,texelPx=texel*canvas.s;
+    const int k=cjkGlyphSamples(texelPx);
     canvas.paint(cx-w*0.5f-3,emTop-1,cx+w*0.5f+3,top+8*size+1,[&](float x,float y) {
         float stroke=1e9f,jp=0,pen=cx-w*0.5f;
         for(const auto& item : items) {
@@ -4500,16 +4536,8 @@ void paintZaurusText(Canvas& canvas, const char* text, float cx, float top, floa
                 const auto& g=tg50Glyph(char(item.code));
                 const float gx=(x-pen)/size+g.left,gy=(y-top)/size;
                 for(const auto& s : g.segments)stroke=std::min(stroke,segment(gx,gy,s[0],s[1],s[2],s[3]));
-            } else if(const auto* g=zaurusGlyphMap(item.code)) {
-                const float u=(x-pen)/texel,v=(y-emTop)/texel;
-                if(u>-2 && v>-2 && u<zaurusGlyphGrid+2 && v<zaurusGlyphGrid+2) {
-                    float sum=0;
-                    for(int j=0;j<k;++j)for(int i=0;i<k;++i) {
-                        const float du=((i+0.5f)/k-0.5f)/texelPx,dv=((j+0.5f)/k-0.5f)/texelPx;
-                        sum+=clamp01((zaurusGlyphSample(*g,u+du,v+dv)-0.5f)*std::max(1.f,texelPx*1.4f)+0.5f);
-                    }
-                    jp=std::max(jp,sum/(k*k));
-                }
+            } else if(const auto* g=cjkGlyphMap(CjkScript::japanese,item.code)) {
+                jp=std::max(jp,cjkGlyphCoverage(*g,(x-pen)/texel,(y-emTop)/texel,texelPx,k));
             }
             pen+=item.advance*size;
         }
@@ -4936,9 +4964,9 @@ void paintZaurusSide(Canvas& canvas, const ZaurusKeysHeld& held, bool dark) {
 
 // Psion Revo family: a dark graphite body, pale blue-grey keys with dark grey legends (shifted
 // above, Fn below), and a pale glass touch panel with grey line icons and a yellow System box.
-// The Mako's body is a lighter charcoal. The 5mx family: a silver lid (graphite on the MC218) over
-// a dark keyboard with near-square black keys and white legends. No logos or names: the badge is a
-// plain plate.
+// The Mako's body is a lighter charcoal; the 618c prints its icon names in Chinese. The 5mx
+// family: a silver lid (graphite on the MC218) over a dark keyboard with near-square black keys
+// and white legends. No logos or names: the badge is a plain plate.
 const Rgb revoInk{58,62,68},revoGlow{226,146,44};
 
 struct RevoBodyLook { Rgb top, bottom; };
@@ -5452,13 +5480,20 @@ void paintRevoLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const
             return canvas.edge(revoIcon(k.mark,(x-cx)/s,(y-cy)/s)*s);
         },[&](float,float,Rgb) {return down ? revoGlow : Rgb{72,78,76};});
         if(k.bounds.y>=revoLcdY+160) {
-            const float ty=py+ph+4.5f;
+            // The 618c's Chinese names are an em of 10 units from 3 units down the strip.
+            const bool chinese=variant==RevoVariant::psion618c;
+            const float ty=chinese ? py+ph+3 : py+ph+4.5f;
             const bool extras=k.mark==RevoMark::extras;
-            const float tw=revoTextWidth(k.legend,0.95f),tx=extras ? cx-4 : cx;
-            paintRevoText(canvas,k.legend,tx,ty,0.95f,down ? Rgb{150,80,10} : Rgb{40,44,52});
+            const char* name=revoIconName(variant,k);
+            const float tw=chinese ? cjkTextWidth(CjkScript::traditionalChinese,name)*10 : revoTextWidth(name,0.95f);
+            const float tx=extras ? cx-4 : cx;
+            if(chinese)paintCjkText(canvas,CjkScript::traditionalChinese,name,tx,ty,10,down ? Rgb{150,80,10} : Rgb{40,44,52});
+            else paintRevoText(canvas,name,tx,ty,0.95f,down ? Rgb{150,80,10} : Rgb{40,44,52});
+            // The triangle after Extras sits at the middle of the name.
+            const float dy=chinese ? 2.f : 0.f;
             if(extras)
-                canvas.paint(tx+tw*0.5f+1,ty-1,tx+tw*0.5f+10,ty+7,[&](float x,float y) {
-                    const float ax=tx+tw*0.5f+5.5f,ay=ty+3;
+                canvas.paint(tx+tw*0.5f+1,ty-1+dy,tx+tw*0.5f+10,ty+7+dy,[&](float x,float y) {
+                    const float ax=tx+tw*0.5f+5.5f,ay=ty+3+dy;
                     return canvas.edge(std::fabs(polygon<3>(x-ax,y-ay,{{{0,-3},{3.4f,2.8f},{-3.4f,2.8f}}}))-0.4f);
                 },[&](float,float,Rgb) {return down ? Rgb{150,80,10} : Rgb{40,44,52};});
         }
@@ -6152,6 +6187,23 @@ const RevoArt& revoArt(RevoLegends legends) {
     }();
     static const RevoArt ukArt{uk,std::size(uk)},usArt{us.data(),us.size()};
     return legends==RevoLegends::us ? usArt : ukArt;
+}
+
+const char* revoIconName(RevoVariant variant, const RevoKeyArt& key) {
+    if(variant!=RevoVariant::psion618c || key.part!=RevoPart::silkscreen)return key.legend;
+    // From the 618c's icon bar, as MAME's psion618c layout gives it.
+    switch(key.mark) {
+        case RevoMark::system: return "\xe7\xb3\xbb\xe7\xb5\xb1";
+        case RevoMark::contacts: return "\xe9\x80\xa3\xe7\xb5\xa1\xe4\xba\xba";
+        case RevoMark::agenda: return "\xe6\x97\xa5\xe7\xa8\x8b";
+        case RevoMark::email: return "\xe9\x9b\xbb\xe5\xad\x90\xe9\x83\xb5\xe4\xbb\xb6";
+        case RevoMark::phone: return "\xe9\x9b\xbb\xe8\xa9\xb1";
+        case RevoMark::time: return "\xe6\x99\x82\xe9\x96\x93";
+        case RevoMark::calc: return "\xe8\xa8\x88\xe7\xae\x97\xe5\x99\xa8";
+        case RevoMark::jotter: return "\xe7\xad\x86\xe8\xa8\x98\xe6\x9c\xac";
+        case RevoMark::extras: return "\xe5\x85\xb6\xe5\xae\x83\xe5\x8a\x9f\xe8\x83\xbd";
+        default: return "";
+    }
 }
 
 void drawRevoControls(SDL_Renderer* renderer, const RevoLayout& layout, RevoVariant variant,

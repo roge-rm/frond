@@ -1,8 +1,10 @@
-Noto Sans CJK JP
+Noto Sans CJK JP and TC
 Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
 
 Frond draws the Japanese legends of the Zaurus SL-C3000 keyboard from bitmaps of 25
-characters of Noto Sans CJK JP Medium (core/src/uarm/native/ZaurusGlyphs.h).
+characters of Noto Sans CJK JP Medium, and the Traditional Chinese icon names of the
+Psion Revo 618c from bitmaps of 24 characters of Noto Sans CJK TC Medium
+(core/src/uarm/native/CjkGlyphs.h).
 
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.

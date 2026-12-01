@@ -1,7 +1,7 @@
 // Sharp Zaurus SL-C3000 art: keys against the Spitz keyboard matrix, geometry, hit testing,
 // held-key drawing and both layouts. With an output folder it also writes preview PNGs.
 #include "DeviceControls.h"
-#include "ZaurusGlyphs.h"
+#include "CjkGlyphs.h"
 #include <SDL_image.h>
 #include <cassert>
 #include <cstdio>
@@ -100,8 +100,8 @@ int main(int argc, char** argv) {
                 used.insert(c);
             }
     std::set<uint32_t> glyphs;
-    for(const auto& g : zaurusGlyphs) {
-        assert(glyphs.insert(g.code).second && g.advance>0 && std::strlen(g.rows)==size_t(zaurusGlyphGrid*zaurusGlyphGrid/4));
+    for(const auto& g : cjkGlyphsJapanese) {
+        assert(glyphs.insert(g.code).second && g.advance>0 && std::strlen(g.rows)==size_t(cjkGlyphGrid*cjkGlyphGrid/4));
     }
     assert(used==glyphs);
     assert(matrix.size()==std::size(spitzMatrix));
