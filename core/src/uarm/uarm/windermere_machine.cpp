@@ -509,7 +509,6 @@ void WindermereMachine::boot(bool cold) {
     copyHit = false;
     copyQuietUntil = 0;
     copyMark.reset();
-    copyLastPass = 0;
     soc.timeNs = elapsedNs;
     infraredReplaced();
     serialReplaced();
@@ -1272,9 +1271,9 @@ bool WindermereMachine::pollCodeHere(unsigned loop) const {
 
 // The Pro bootloader's sector copy (copyReadPc): its read at 0x8280 has just run. As in pollPass, the first time the
 // registers, CPSR, cost model and time are kept, and at the next read in the same run call, with no event between, a
-// pass that took only busy clocks, as many as the pass before it, moved r2 on 4 and r3 back 1, left the other registers
-// (bar r0, the data) and CPSR as they were and the cost model's tags, random state and drained write buffer as they
-// were repeats exactly, data apart. The passes up to the next event, the run's end, the loop's last two passes or the
+// pass that took only busy clocks, moved r2 on 4 and r3 back 1, left the other registers (bar r0, the data) and CPSR
+// as they were and the cost model's tags, random state and drained write buffer as they were repeats exactly, data
+// apart. The passes up to the next event, the run's end, the loop's last two passes or the
 // sector's last read then go at once: the reads take their bytes from the sector buffer as the data port gives them,
 // the stores put them in DRAM, and the time is the passes' clocks. The loop's code is checked where it runs, as the MMU
 // sees it.
@@ -1282,6 +1281,13 @@ void WindermereMachine::copyPass(uint64_t target) {
     uint32_t* r = cpuGetRegisters(cpuCore);
     if (cycleCount < copyQuietUntil || r[15] != copyReadPc + 4) return;
     const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
+    // An interrupt the CPU will take next: its handler would run inside the next pass and, being cached and
+    // leaving the registers as they were, make it look like a long pass that repeats. The event that raised it
+    // can end just as the read does, so eventAt doesn't see it. No mark until it has been taken.
+    if ((soc.intc.irq() && !(cpsr & ARM_SR_I)) || (soc.intc.fiq() && !(cpsr & ARM_SR_F))) {
+        if (copyMark) copyMark->serial = 0;
+        return;
+    }
     const uint64_t toEvent = cyclesToEvent();
     PollMark* mark = copyMark.get();
     auto keep = [&] {
@@ -1299,11 +1305,9 @@ void WindermereMachine::copyPass(uint64_t target) {
     };
     if (!mark || mark->serial != runSerial || mark->cycles >= cycleCount) {
         keep();
-        copyLastPass = 0;
         return;
     }
     auto retry = [&] {
-        copyLastPass = 0;
         if (++mark->misses >= pollRetries) copyQuietUntil = toEvent == UINT64_MAX ? UINT64_MAX : cycleCount + toEvent;
         const unsigned misses = mark->misses;
         keep();
@@ -1329,16 +1333,6 @@ void WindermereMachine::copyPass(uint64_t target) {
     uint8_t code[copyCode.to - copyCode.from];
     if (!cpuInspectRead(cpuCore, copyCode.from, code, sizeof code) || crc::CRC32(code, sizeof code) != copyCode.crc)
         return retry();
-    // A pass now and then takes far longer with the same registers and cache (seen in Exact, 1213 clocks
-    // against 30), so the pass must also match the one before it.
-    if (pass != copyLastPass) {
-        copyLastPass = pass;
-        const unsigned misses = mark->misses;
-        keep();
-        mark->misses = misses;
-        return;
-    }
-    copyLastPass = 0;
     mark->serial = 0;
     // Passes that end before the next event and the run's end, as in pollPass.
     auto fit = [&](uint64_t clocks) -> uint64_t {
@@ -1673,7 +1667,6 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     copyHit = false;
     copyQuietUntil = 0;
     copyMark.reset();
-    copyLastPass = 0;
     cpuDropTranslatedCode(cpuCore);
     if (fastOn) cpuArm920LeanReset(cpuCore);
     soc.timeNs = elapsedNs;

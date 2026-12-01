@@ -263,7 +263,7 @@ class WindermereMachine {
     // Copy skip: the Pro bootloader's sector copy is in the flash, its read just ran, the pass start kept.
     bool copyLoopFound = false, copyHit = false;
     std::unique_ptr<PollMark> copyMark;
-    uint64_t copyQuietUntil = 0, copyLastPass = 0, copySkipCount = 0, copySkipClockCount = 0;
+    uint64_t copyQuietUntil = 0, copySkipCount = 0, copySkipClockCount = 0;
     struct InfraredPort;
     std::unique_ptr<InfraredPort> irPort;
     struct SerialPort;
