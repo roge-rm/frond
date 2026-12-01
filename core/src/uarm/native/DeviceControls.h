@@ -1373,6 +1373,9 @@ struct RevoArt {
     size_t count;
 };
 const RevoArt& revoArt(RevoLegends legends);
+// An icon's printed name: its legend, or on the 618c the Traditional Chinese name the icon bar
+// carries (UTF-8, drawn from CjkGlyphs.h). Empty for the icons left of the LCD on the 618c.
+const char* revoIconName(RevoVariant variant, const RevoKeyArt& key);
 inline bool revoFiveMxPro(RevoVariant variant) {
     return variant == RevoVariant::series5mxPro || variant == RevoVariant::series5mxProEnglish;
 }
