@@ -55,8 +55,7 @@ struct DeviceControlProfile {
     float selectCorner{0};
     // Strip units at the bottom that belong to the keyboard; hiding it takes them off.
     int keyboardHeight{0};
-    // Side panel left of the screen, and the strip units it adds to the window's width. Its top is
-    // in strip rows: above 0 it sits beside the LCD, from 0 down beside the strip.
+    // Side panel left of the screen, and the strip units it adds to the window's width.
     SDL_Rect sideTab{0,0,0,0};
     int sideTabWidth{0};
     // Zodiac: width of each panel beside the screen in the around arrangement, and the panel
@@ -69,6 +68,9 @@ struct DeviceControlProfile {
     // Five-way outline: 0 for the rounded rectangle above; above 0 an egg filling the navigator
     // rectangle, its upper half this much wider than its lower half (the Treo 650's).
     float navigatorEgg{0};
+    // The side tab is on the keyboard's half (the NX70V's): with the keyboard shown it sits left of
+    // the keyboard in every placement, so nothing is beside the LCD.
+    bool sideTabOnBase{false};
 };
 // The CLIÉ Jog Dial and Back, the same on every Sony device: a side tab clieJogWidth units wide
 // with the jog up, press and down keys and Back at fixed places from its top. A device gives only
@@ -770,67 +772,68 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile n710cProfile{320,100,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::n710c,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,144};
     // CLIE PEG-NX70V, the base of the swivel clamshell under its 320x480 screen, 1 unit per pixel:
-    // the lid's lower edge, the hinge barrel with the camera lens, then a raised panel with round
-    // Date Book and Memo Pad keys either side of a round rocker split across its middle and Address
-    // and To Do below between them, then the thumb keyboard of round keys in five rows. The Jog
-    // Dial and Back are on the base's left side under the hinge, so the side tab's top is the base's
-    // top (row 44) and beside the LCD it sits left of the base. Power and Capture on the hinge are
-    // drawn but have no key.
+    // a panel with round Date Book and Memo Pad keys either side of a round rocker split across its
+    // middle and Address and To Do below between them, then the thumb keyboard of round keys in
+    // five rows in its well. The Jog Dial and Back are on the base's left side, so with the
+    // keyboard shown the side tab sits left of the base and the LCD has nothing beside it; with the
+    // keyboard hidden it goes beside the LCD's lower half.
     static const DeviceButton nx70v[] = {
-        {keyIdHard1, {64,62,34,34}, "Date Book", DeviceControlIcon::calendar, 17},
-        {keyIdUp, {141,58,38,21}, "Up", DeviceControlIcon::up, 19, DeviceControlSection::main, {141,58,38,42}},
-        {keyIdDown, {141,79,38,21}, "Down", DeviceControlIcon::down, 19, DeviceControlSection::main, {141,58,38,42}},
-        {keyIdHard4, {222,62,34,34}, "Memo Pad", DeviceControlIcon::memo, 17},
-        {keyIdHard2, {101,104,34,34}, "Address", DeviceControlIcon::phone, 17},
-        {keyIdHard3, {185,104,34,34}, "To Do", DeviceControlIcon::tasks, 17},
-        // Round keys on a 29-unit pitch, rows 38 apart with the symbols printed under them; each row
-        // sits a little left of the one above, as on the real one. Legends are in nx70vLegends.
-        {nx70vKey(0), {29,164,25,25}, "Q", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(1), {58,164,25,25}, "W", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(2), {87,164,25,25}, "E", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(3), {116,164,25,25}, "R", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(4), {145,164,25,25}, "T", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(5), {174,164,25,25}, "Y", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(6), {203,164,25,25}, "U", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(7), {232,164,25,25}, "I", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(8), {261,164,25,25}, "O", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(9), {290,164,25,25}, "P", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(10), {29,202,25,25}, "A", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(11), {59,202,25,25}, "S", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(12), {89,202,25,25}, "D", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(13), {119,202,25,25}, "F", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(14), {149,202,25,25}, "G", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(15), {179,202,25,25}, "H", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(16), {209,202,25,25}, "J", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(17), {238,202,25,25}, "K", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(18), {268,202,25,25}, "L", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(19), {20,240,25,25}, "Tab", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(20), {50,240,25,25}, "Z", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(21), {80,240,25,25}, "X", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(22), {111,240,25,25}, "C", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(23), {141,240,25,25}, "V", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(24), {171,240,25,25}, "B", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(25), {201,240,25,25}, "N", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(26), {231,240,25,25}, "M", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(27), {261,240,25,25}, "Backspace", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(28), {5,278,25,25}, "Ctrl", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(29), {39,278,25,25}, "Fn", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(30), {69,278,25,25}, "Alt", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(31), {101,278,25,25}, "Comma", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(32), {131,278,25,25}, "Full stop", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(33), {161,278,25,25}, "Semicolon", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(34), {191,278,25,25}, "Page up", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(35), {226,278,50,25}, "Enter", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(36), {4,316,50,25}, "Shift", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(37), {79,316,50,25}, "Space", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(38), {151,316,25,25}, "Left", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(39), {184,316,25,25}, "Page down", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(40), {214,316,25,25}, "Right", DeviceControlIcon::legend, 12.5f, kb},
-        {nx70vKey(41), {244,316,25,25}, "Caps lock", DeviceControlIcon::legend, 12.5f, kb},
-        clieJogKey(0,44),clieJogKey(1,44),clieJogKey(2,44),clieJogKey(3,44),
+        {keyIdHard1, {64,26,34,34}, "Date Book", DeviceControlIcon::calendar, 17},
+        {keyIdUp, {141,22,38,21}, "Up", DeviceControlIcon::up, 19, DeviceControlSection::main, {141,22,38,42}},
+        {keyIdDown, {141,43,38,21}, "Down", DeviceControlIcon::down, 19, DeviceControlSection::main, {141,22,38,42}},
+        {keyIdHard4, {222,26,34,34}, "Memo Pad", DeviceControlIcon::memo, 17},
+        {keyIdHard2, {101,68,34,34}, "Address", DeviceControlIcon::phone, 17},
+        {keyIdHard3, {185,68,34,34}, "To Do", DeviceControlIcon::tasks, 17},
+        // Round keys 23 across in rows about 40 apart with the symbols printed under them: ten on a
+        // 28.7 pitch on top, the rows below on about 30 and starting a third of a key further right,
+        // as measured off the photos. Legends are in nx70vLegends.
+        {nx70vKey(0), {22,126,23,23}, "Q", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(1), {51,126,23,23}, "W", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(2), {79,126,23,23}, "E", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(3), {108,126,23,23}, "R", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(4), {137,126,23,23}, "T", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(5), {165,126,23,23}, "Y", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(6), {194,126,23,23}, "U", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(7), {223,126,23,23}, "I", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(8), {251,126,23,23}, "O", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(9), {280,126,23,23}, "P", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(10), {31,166,23,23}, "A", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(11), {61,166,23,23}, "S", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(12), {91,166,23,23}, "D", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(13), {120,166,23,23}, "F", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(14), {150,166,23,23}, "G", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(15), {180,166,23,23}, "H", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(16), {210,166,23,23}, "J", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(17), {239,166,23,23}, "K", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(18), {269,166,23,23}, "L", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(19), {30,205,23,23}, "Tab", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(20), {60,205,23,23}, "Z", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(21), {90,205,23,23}, "X", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(22), {120,205,23,23}, "C", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(23), {150,205,23,23}, "V", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(24), {180,205,23,23}, "B", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(25), {210,205,23,23}, "N", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(26), {240,205,23,23}, "M", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(27), {270,205,23,23}, "Backspace", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(28), {27,245,23,23}, "Ctrl", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(29), {57,245,23,23}, "Fn", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(30), {87,245,23,23}, "Alt", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(31), {118,245,23,23}, "Comma", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(32), {148,245,23,23}, "Full stop", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(33), {179,245,23,23}, "Semicolon", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(34), {209,245,23,23}, "Page up", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(35), {241,245,53,23}, "Enter", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(36), {24,287,53,23}, "Shift", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(37), {101,287,54,23}, "Space", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(38), {178,287,23,23}, "Left", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(39), {209,287,23,23}, "Page down", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(40), {239,287,23,23}, "Right", DeviceControlIcon::legend, 11.5f, kb},
+        {nx70vKey(41), {270,287,23,23}, "Caps lock", DeviceControlIcon::legend, 11.5f, kb},
+        clieJogKey(0,-236),clieJogKey(1,-236),clieJogKey(2,-236),clieJogKey(3,-236),
     };
-    static const DeviceControlProfile nx70vProfile{320,372,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::nx70v,0.5f,1,0,220,clieJogTab(44,208),clieJogWidth};
+    static const DeviceControlProfile nx70vProfile{320,336,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
+                                                   DeviceControlStyle::nx70v,0.5f,1,0,220,clieJogTab(-236,208),clieJogWidth,
+                                                   0,0,0,0,true};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
     switch(art) {
         case DeviceArt::tx: return txProfile;
@@ -907,9 +910,10 @@ inline bool deviceGamepadProfile(const DeviceControlProfile& profile) {
     return profile.style==DeviceControlStyle::tg50 && profile.panelWidth>0;
 }
 // The side tab left of the keyboard, or left of the game controller under the screen, which
-// takes the keyboard's place whether the keyboard is shown or not.
+// takes the keyboard's place whether the keyboard is shown or not. A sideTabOnBase device puts it
+// there whenever the keyboard is shown.
 inline bool deviceSideTabBelowScreen(const DeviceControlProfile& profile, const DeviceControlView& view) {
-    return profile.sideTabWidth>0 && view.sideTab && view.sideTabBesideKeyboard &&
+    return profile.sideTabWidth>0 && view.sideTab && (view.sideTabBesideKeyboard || profile.sideTabOnBase) &&
            ((profile.keyboardHeight>0 && view.keyboard) ||
             (deviceGamepadProfile(profile) && view.arrangement==DeviceControlArrangement::below));
 }
@@ -952,15 +956,6 @@ inline std::pair<int,int> deviceSideTabKeys(const DeviceControlProfile& profile)
     }
     return {top,bottom};
 }
-// A side tab with its top at or below the strip's top sits beside the strip in the LCD placement;
-// when the strip is shorter than the tab (keyboard hidden) it moves up by the window rows this
-// returns, so its last key keeps the margin above the strip's foot that its first has below its top.
-inline int deviceSideTabRaise(const DeviceControlProfile& profile, const DeviceControlView& view) {
-    if(profile.sideTabWidth<=0 || profile.sideTab.y<0 || !view.sideTab || deviceControlsAround(profile,view) ||
-       deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view))return 0;
-    const auto keys=deviceSideTabKeys(profile);
-    return std::min(0,(deviceControlsUnits(profile,view)-keys.second-(keys.first-profile.sideTab.y))/profile.unit);
-}
 // Strip units to window pixels: x=left+sx*scale, y=screenHeight+top+sy*scale; the Zodiac's strip is
 // scaled to the screen's width so it fits at 90 and 270 too. Side tab units map
 // 1:unit from (sidebarLeft, screenHeight+sidebarTop). screenHeight is the LCD's height plus the
@@ -996,7 +991,7 @@ struct DeviceControlTransform {
                     ? int(std::lround((deviceControlsUnits(profile,view)*scale+top-profile.silkscreenHeight/profile.unit*
                                            float(deviceSideTabBesideButtons(profile,view))-
                                        float(deviceSideTabKeys(profile).second+deviceSideTabKeys(profile).first)/profile.unit)*0.5f))
-                    : deviceSideTabRaise(profile,view)) {}
+                    : 0) {}
 };
 // Window rows the controls add below screenHeight, less beside the buttons, where the silkscreen
 // shrinks. Rounded up once in device pixels; drawing and input share the unrounded uniform scale.
@@ -1103,8 +1098,7 @@ inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
         const int u=profile.unit;
         auto r=button.bounds;
         r.x=(r.x+(screenWidth*u-profile.width)/2)/u+deviceScreenLeft(profile,view);
-        r.y=r.y/u+screenHeight+(button.section==DeviceControlSection::sideTab ? deviceSideTabRaise(profile,view) : 0);
-        r.w/=u;r.h/=u;
+        r.y=r.y/u+screenHeight;r.w/=u;r.h/=u;
         return r;
     }
     const DeviceControlTransform transform(profile,screenWidth,view);
