@@ -19,8 +19,8 @@ bool isEnter(KeyId key) {
 
 }  // namespace
 
-SocHpLx::SocHpLx(std::vector<uint8_t> rom, bool emulatedTime)
-    : machine(HpLx::Board::spitfire, std::move(rom)),
+SocHpLx::SocHpLx(std::vector<uint8_t> rom, bool emulatedTime, bool fastEngine)
+    : machine(HpLx::Board::spitfire, std::move(rom), false, true, fastEngine),
       emulatedTime(emulatedTime),
       pixels(HpLx::Machine::screenWidth * HpLx::Machine::screenHeight, 0xff000000) {
     ramSize = HpLx::Machine::ramBytes;
@@ -134,8 +134,9 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         const auto sliceEnd = std::min<__uint128_t>(requested, machine.ticks() - start + hz / 1000);
         do {
             const auto budget = uint64_t(sliceEnd - (machine.ticks() - start));
-            if (machine.step(budget) == Sh7707::Soc::Step::busFault) return maxCycles;
+            if (machine.step(budget, true) == Sh7707::Soc::Step::busFault) return maxCycles;
         } while (machine.ticks() - start < sliceEnd);
+        machine.flushClocks();
         if (!emulatedTime && (HostInputPending() || std::chrono::steady_clock::now() >= deadline)) break;
     } while (machine.ticks() - start < requested);
     return uint64_t(std::min<__uint128_t>(maxCycles,

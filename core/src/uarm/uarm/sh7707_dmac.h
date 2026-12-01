@@ -15,10 +15,14 @@ class Dmac {
     bool write(uint32_t address, unsigned size, uint32_t value);
     void setExternalRequest(unsigned channel, bool high);
     void setRequest(Request request, bool high);
-    void requestCmt(uint64_t matches);
+    void setPeripheralRequests(uint16_t levels);
+    bool requestCmt(uint64_t matches);
     void nmi();
     bool interrupt(unsigned channel) const;
-    bool idle() const;
+    uint32_t moduleInterrupts() const;
+    bool interruptsChanged() const { return irqChanged; }
+    void clearInterruptChange() { irqChanged = false; }
+    bool idle(bool allowWaitingCmt) const;
 
     using Acknowledge = void (*)(void*, Request);
     void advance(uint64_t busCycles, const Sh3::Bus& bus, Acknowledge ack, void* context);
@@ -68,9 +72,10 @@ class Dmac {
     uint16_t sourceLevels{};
     uint16_t operation{};
     bool nmiRead{};
+    bool irqChanged{};
 
     bool enabled(unsigned channel) const;
-    void queue(Request request, uint64_t pulses);
+    bool queue(Request request, uint64_t pulses);
     bool ready(unsigned channel) const;
     bool transfer(unsigned channel, const Sh3::Bus& bus);
     void finishTransfer(unsigned index, unsigned size, uint32_t control, bool signalEnd = true);

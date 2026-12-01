@@ -185,6 +185,7 @@ if(FROND_DYNARMIC AND ANDROID_ABI MATCHES "^(arm64-v8a|x86_64)$")
     # Static, linked into libmain.so (SDL turns BUILD_SHARED_LIBS on).
     set(shared_libs ${BUILD_SHARED_LIBS})
     set(BUILD_SHARED_LIBS OFF)
+    set(FROND_SH3_INCLUDE "${FROND_CORE}/src/sh3")
     add_subdirectory("${FROND_DYNARMIC}" dynarmic EXCLUDE_FROM_ALL)
     set(BUILD_SHARED_LIBS ${shared_libs})
     # Dynarmic's debug checks (the IR verification pass and register allocator asserts) took
@@ -203,6 +204,7 @@ if(FROND_DYNARMIC AND ANDROID_ABI MATCHES "^(arm64-v8a|x86_64)$")
     target_sources(frondcore PRIVATE $<TARGET_OBJECTS:frondjit>)
     # PUBLIC: icache.h and icache_internal.h change with it.
     target_compile_definitions(frondcore PUBLIC FROND_DYNARMIC)
+    target_include_directories(frondcore PRIVATE "${FROND_DYNARMIC}/src")
     target_link_libraries(frondcore PRIVATE dynarmic)
     if(ANDROID_ABI STREQUAL "arm64-v8a")
         target_link_libraries(frondcore PRIVATE android)

@@ -21,6 +21,8 @@ class Bsc {
     uint64_t idleBusLimit(bool quarterClock) const;
     bool compareInterrupt() const;
     bool overflowInterrupt() const;
+    bool interruptsChanged() const { return irqChanged; }
+    void clearInterruptChange() { irqChanged = false; }
     RefreshMode refreshMode(unsigned area) const;
 
     unsigned busWidth(uint32_t physicalAddress) const;
@@ -34,7 +36,7 @@ class Bsc {
    private:
     bool dram(unsigned area) const;
     bool pcmcia(unsigned area) const;
-    bool casBeforeRas() const;
+    void updateRefreshMode();
     unsigned ticksUntilCompare() const;
     uint64_t clocksBeforeCompare(bool quarterClock) const;
     void advanceRefreshTimer(uint64_t busCycles, bool quarterClock);
@@ -59,6 +61,8 @@ class Bsc {
     unsigned refreshPhase{};
     unsigned refreshBusy{};
     uint8_t selfRefreshExitAreas{};
+    bool casBeforeRas{};
+    bool irqChanged{};
 };
 
 }  // namespace Sh7707

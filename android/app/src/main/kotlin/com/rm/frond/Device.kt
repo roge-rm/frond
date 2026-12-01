@@ -195,7 +195,7 @@ data class Device internal constructor(
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id == "palm-tx" || id == "palm-zire-72") Engine.FAST else Engine.EXACT
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || id == HP360LX_ID
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })
@@ -208,6 +208,7 @@ data class Device internal constructor(
         val SD_SIZES = listOf(32, 64, 128, 256, 512, 1024, 1886)
         const val ZODIAC_ID = "tapwave-zodiac-2"
         const val RX1950_ID = "hp-ipaq-rx1950"
+        const val HP360LX_ID = "hp-360lx"
         const val ZAURUS_ID = "sharp-zaurus-sl-c3000"
         const val ZAURUS_C1000_ID = "sharp-zaurus-sl-c1000"
         const val ZAURUS_C3200_ID = "sharp-zaurus-sl-c3200"

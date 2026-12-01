@@ -619,7 +619,7 @@ $(OBJ_ROOT)/test-sh3-cost: tests/sh3-cost.cpp tests/sh3-bus-cost.cpp $(SH3_SOURC
 	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(SH3_DIR) -I$(SH7707_DIR) $(filter %.cpp,$^) -o $@
 
 HPLX_PROBE_OPT ?= -O3 -flto
-HPLX_SOURCES := $(SH7707_DIR)/hplx_machine.cpp $(SH7707_SOURCES) $(SH3_SOURCES) core/src/common/CPCrc.cpp
+HPLX_SOURCES := $(SH7707_DIR)/hplx_machine.cpp $(SH7707_DIR)/jit_sh3_dynarmic.cpp $(SH7707_SOURCES) $(SH3_SOURCES) core/src/common/CPCrc.cpp
 HPLX_INCLUDE = -I$(SH3_DIR) -I$(SH7707_DIR) -Icore/src/common
 HPLX_HEADERS := $(wildcard $(SH7707_DIR)/hplx_*.h) $(SH7707_HEADERS) $(SH3_HEADERS) \
 	core/src/common/hplx_firmware.h $(SH7707_DIR)/machine_state_archive.h core/src/common/sync/Sha256.h
@@ -627,8 +627,30 @@ HPLX_HEADERS := $(wildcard $(SH7707_DIR)/hplx_*.h) $(SH7707_HEADERS) $(SH3_HEADE
 .PHONY: hplx-boot-probe
 hplx-boot-probe: $(OBJ_ROOT)/hplx-boot-probe
 
-$(OBJ_ROOT)/hplx-boot-probe: tools/hplx-boot-probe.cpp $(HPLX_SOURCES) $(HPLX_HEADERS)
-	$(CXX) -std=c++17 $(HPLX_PROBE_OPT) -g -Wall -Wextra $(HPLX_INCLUDE) $(filter %.cpp,$^) -o $@
+HPLX_FAST ?= $(FROND_FAST)
+HPLX_FAST_STAMP := $(OBJ_ROOT)/.hplx-fast-$(HPLX_FAST)
+$(HPLX_FAST_STAMP):
+	rm -f $(OBJ_ROOT)/.hplx-fast-0 $(OBJ_ROOT)/.hplx-fast-1
+	touch $@
+
+ifeq ($(HPLX_FAST),1)
+HPLX_JIT_DEPS = $(OBJ_ROOT)/dynarmic/.built
+HPLX_JIT_FLAGS = -DFROND_DYNARMIC -I$(DYNARMIC_SRC)/src
+HPLX_JIT_LIBS = $(JIT_LIBS) -lpthread $(PLATFORM_LIBS)
+endif
+
+$(OBJ_ROOT)/hplx-boot-probe: tools/hplx-boot-probe.cpp $(HPLX_SOURCES) $(HPLX_HEADERS) $(HPLX_FAST_STAMP) $(HPLX_JIT_DEPS)
+	$(CXX) -std=c++17 $(HPLX_PROBE_OPT) -g -Wall -Wextra $(HPLX_INCLUDE) $(HPLX_JIT_FLAGS) $(filter %.cpp,$^) $(HPLX_JIT_LIBS) -o $@
+
+ifeq ($(HPLX_FAST),1)
+.PHONY: test-sh3-jit-differential
+test: test-sh3-jit-differential
+test-sh3-jit-differential: $(OBJ_ROOT)/test-sh3-jit-differential
+	$(OBJ_ROOT)/test-sh3-jit-differential
+
+$(OBJ_ROOT)/test-sh3-jit-differential: tests/sh3-jit-differential.cpp $(HPLX_SOURCES) $(HPLX_HEADERS) $(HPLX_JIT_DEPS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra $(HPLX_INCLUDE) $(HPLX_JIT_FLAGS) $(filter %.cpp,$^) $(HPLX_JIT_LIBS) -o $@
+endif
 
 .PHONY: test-hplx-machine test-hplx-firmware
 test: test-hplx-machine test-hplx-firmware
@@ -2221,7 +2243,8 @@ $(OBJ_ROOT)/dynarmic/.built: FORCE
 	{ grep -Fqx "CMAKE_HOME_DIRECTORY:INTERNAL=$$source_dir" "$(OBJ_ROOT)/dynarmic/CMakeCache.txt" 2>/dev/null || rm -rf "$(OBJ_ROOT)/dynarmic"; }
 	[ -f $(OBJ_ROOT)/dynarmic/build.ninja ] || cmake -S $(DYNARMIC_SRC) -B $(OBJ_ROOT)/dynarmic -G Ninja -DCMAKE_BUILD_TYPE=Release \
 		-DDYNARMIC_TESTS=OFF -DDYNARMIC_USE_BUNDLED_EXTERNALS=ON -DDYNARMIC_WARNINGS_AS_ERRORS=OFF \
-		-DDYNARMIC_FRONTENDS=A32 -DDYNARMIC_USE_PRECOMPILED_HEADERS=OFF $(DYNARMIC_CMAKE_ARGS)
+		-DDYNARMIC_FRONTENDS=A32 -DDYNARMIC_USE_PRECOMPILED_HEADERS=OFF \
+		-DFROND_SH3_INCLUDE="$(abspath core/src/sh3)" $(DYNARMIC_CMAKE_ARGS)
 	ninja -C $(OBJ_ROOT)/dynarmic -j$(BUILD_JOBS) dynarmic
 	[ -f $@ ] && [ ! $(OBJ_ROOT)/dynarmic/src/dynarmic/libdynarmic.a -nt $@ ] || touch $@
 

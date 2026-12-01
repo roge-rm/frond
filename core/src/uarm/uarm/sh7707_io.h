@@ -40,13 +40,17 @@ class Io {
     void advanceLcd(uint64_t busCycles);
     uint64_t idlePeripheralLimit() const;
     uint64_t idleBusLimit() const;
+    uint64_t deadlineGeneration() const { return inputGeneration; }
     void enterStandby();
     void leaveStandby() { standby = false; }
     bool dmaRead(uint32_t address, unsigned size, uint32_t& value);
 
+    uint32_t moduleInterrupts() const;
+    uint64_t interruptGeneration() const { return irqGeneration; }
     bool interruptPending(uint16_t event2) const;
-    uint16_t gpioPintLevels() const;
-    uint16_t gpioPintInputMask() const;
+    struct PintPins { uint16_t levels; uint16_t inputs; };
+    PintPins gpioPintPins() const { return pintPins; }
+    uint16_t dmaRequests() const;
     bool dmaRequested(uint16_t event2) const;
     void dmaAcknowledged(uint16_t event2);
 
@@ -58,11 +62,15 @@ class Io {
     void setCardPins(unsigned socket, uint8_t levels);
     uint8_t cardControl(unsigned socket) const;
     uint8_t pccInterrupts(unsigned socket) const;
+    uint16_t pccInterruptFlags() const;
 
     // Byte-level endpoints. External serial clocks supply bit clocks separately.
     void receiveSerial(unsigned channel, uint8_t data, bool framingError = false,
                        bool parityError = false);
-    void setSerialCts(bool high) { serialCts = high; }
+    void setSerialCts(bool high) {
+        if (serialCts != high) ++inputGeneration;
+        serialCts = high;
+    }
     bool serialRts() const;
     void clockSerial(unsigned channel, uint64_t bitClocks);
 
@@ -108,6 +116,8 @@ class Io {
     };
 
     Hooks hooks{};
+    uint64_t inputGeneration{};
+    uint64_t irqGeneration{};
     std::array<Serial, 3> serial{Serial(true), Serial(), Serial()};
     bool serialCts{};
     std::array<Card, 2> cards{};
@@ -116,6 +126,9 @@ class Io {
     std::array<uint8_t, 12> portData{};
     std::array<uint8_t, 12> portInputs{};
     std::array<uint8_t, 12> portDriven{};
+    PintPins pintPins{};
+
+    void updatePintPins();
 
     uint8_t adcStatus{};
     uint8_t adcControl{0x3f};
@@ -142,6 +155,7 @@ class Io {
     bool standby{};
     uint8_t stbcr{};
     uint8_t stbcr2{};
+    uint8_t serialAccesses{};
 
     uint8_t gpioInputMask(Port port) const;
     uint8_t readGpio(Port port) const;
@@ -157,12 +171,13 @@ class Io {
 
     void startAdc();
     void advanceAdc(uint64_t clocks);
+    bool adcInterrupt() const;
     void resetAdc();
     void reportDac(unsigned channel);
     struct LcdTiming {
         uint64_t frameDots;
         uint64_t retraceDot;
-        uint64_t cycleDivisor;
+        unsigned cycleShift;
     };
     LcdTiming lcdTiming() const;
     uint64_t lcdDotsUntilRetrace(const LcdTiming& timing) const;
