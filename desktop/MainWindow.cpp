@@ -506,9 +506,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     cfLayout->addWidget(zaurusCfProtect);
     cardLayout->addWidget(zaurusCfPanel);
     connect(cfCreate, &QPushButton::clicked, this, [this] {
-        const QStringList sizes{"32", "64", "128", "256", "512", "1024", "1886"};
+        const QList<int> mibs{32, 64, 128, 256, 512, 1024, 1886};
+        QStringList sizes;
+        for (const auto mib : mibs) sizes << frondCards::sizeLabel(mib);
         bool accepted = false;
-        const auto size = QInputDialog::getItem(this, tr("New CompactFlash card"), tr("Size (MiB)"), sizes, 0, false, &accepted);
+        const auto chosen = QInputDialog::getItem(this, tr("New CompactFlash card"), tr("Size"), sizes, 0, false, &accepted);
+        const auto size = QString::number(mibs.value(int(sizes.indexOf(chosen))));
         if (!accepted || !client.available() || zaurusCfInserted) return;
         if (zaurusCfPresent && QMessageBox::question(this, tr("Replace the CompactFlash card?"),
                 tr("The current card image will be replaced."), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
