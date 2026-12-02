@@ -8349,6 +8349,7 @@ for line in s.makefile('rb'):
 
         // Without unshield the error names it; without 7-Zip it names that.
         const auto savedPath = qgetenv("PATH");
+        const auto restorePath = qScopeGuard([&] { qputenv("PATH", savedPath); });
         QTemporaryDir bin;
         QVERIFY(bin.isValid());
         QVERIFY(QFile::link(QStandardPaths::findExecutable("7z").isEmpty() ? QStandardPaths::findExecutable("7zz") : QStandardPaths::findExecutable("7z"),
@@ -8359,8 +8360,53 @@ for line in s.makefile('rb'):
         QVERIFY2(error.contains("unshield"), qPrintable(error));
         QFile::remove(bin.filePath("7z"));
         QVERIFY(!frondInstallerRunner::unpack(nullptr, path, root.path(), files, error));
-        qputenv("PATH", savedPath);
         QVERIFY2(error.contains("7-Zip"), qPrintable(error));
+    }
+    // With 7-Zip missing, a real error from the built-in unpacker (here the file limit) isn't replaced by the install hint.
+    void installerRealErrorWithoutSevenZip() {
+        const auto savedPath = qgetenv("PATH");
+        const auto restorePath = qScopeGuard([&] { qputenv("PATH", savedPath); });
+        QTemporaryDir bin;
+        QVERIFY(bin.isValid());
+        qputenv("PATH", bin.path().toUtf8());
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        // A stored zip of 70 minimal cabinets, past the 64 file limit.
+        QByteArray cab(40, '\0');
+        cab.replace(0, 4, "MSCF");
+        cab[8] = 40; cab[16] = 36; cab[24] = 3; cab[25] = 1;
+        uint32_t crc = 0xffffffffu;
+        for (const char c : cab) {
+            crc ^= uint8_t(c);
+            for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1)));
+        }
+        crc = ~crc;
+        const auto put = [](QByteArray& out, uint32_t v, int n) { for (int i = 0; i < n; ++i) out.append(char(v >> (8 * i))); };
+        QByteArray zip, central;
+        const int count = 70;
+        for (int i = 0; i < count; ++i) {
+            const QByteArray name = QByteArray("f") + QByteArray::number(i) + ".cab";
+            const uint32_t offset = uint32_t(zip.size());
+            put(zip, 0x04034b50, 4); put(zip, 20, 2); put(zip, 0, 2); put(zip, 0, 2); put(zip, 0, 2); put(zip, 0x21, 2);
+            put(zip, crc, 4); put(zip, 40, 4); put(zip, 40, 4); put(zip, uint32_t(name.size()), 2); put(zip, 0, 2);
+            zip.append(name); zip.append(cab);
+            put(central, 0x02014b50, 4); put(central, 20, 2); put(central, 20, 2); put(central, 0, 2); put(central, 0, 2);
+            put(central, 0, 2); put(central, 0x21, 2); put(central, crc, 4); put(central, 40, 4); put(central, 40, 4);
+            put(central, uint32_t(name.size()), 2); put(central, 0, 2); put(central, 0, 2); put(central, 0, 2); put(central, 0, 2);
+            put(central, 0, 4); put(central, offset, 4); central.append(name);
+        }
+        const uint32_t centralOffset = uint32_t(zip.size());
+        zip.append(central);
+        put(zip, 0x06054b50, 4); put(zip, 0, 2); put(zip, 0, 2); put(zip, count, 2); put(zip, count, 2);
+        put(zip, uint32_t(central.size()), 4); put(zip, centralOffset, 4); put(zip, 0, 2);
+        QFile file(root.filePath("many.exe"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(zip);
+        file.close();
+        std::vector<frondSync::InstallerFile> files;
+        QString error;
+        QVERIFY(!frondInstallerRunner::unpack(nullptr, file.fileName(), root.path(), files, error));
+        QVERIFY2(error.contains("too many files"), qPrintable(error));
     }
     // A Pocket PC installer that writes under the registered InstalledDir works with a read-only helper folder (Wine).
     void installerReadOnlyShims() {
@@ -8382,27 +8428,36 @@ for line in s.makefile('rb'):
         build.start(compiler, {"-std=c++17", "-O2", "-static", "-municode", repo + "/tests/installer-install-dir.cpp", "-o", installer});
         QVERIFY(build.waitForFinished(120000) && build.exitCode() == 0);
 
-        const auto setWritable = [&](bool writable) {
+        QList<QString> paths{helpers};
+        QHash<QString, QFileDevice::Permissions> original;
+        {
             QDirIterator it(helpers, QDir::AllEntries | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-            QList<QString> paths{helpers};
             while (it.hasNext()) paths << it.next();
+            for (const auto& path : paths) original.insert(path, QFile::permissions(path));
+        }
+        const auto readOnly = [&] {
             for (const auto& path : paths) {
                 const bool dir = QFileInfo(path).isDir();
                 QFileDevice::Permissions mode = QFileDevice::ReadOwner;
                 if (dir || QFileInfo(path).isExecutable()) mode |= QFileDevice::ExeOwner;
-                if (writable) mode |= QFileDevice::WriteOwner;
                 QFile::setPermissions(path, mode);
             }
         };
+        const auto restore = [&] {
+            for (const auto& path : paths) QFile::setPermissions(path, original.value(path));
+        };
+        const auto restorePermissions = qScopeGuard(restore);
         const auto prefix = qgetenv("WINEPREFIX");
         qputenv("WINEPREFIX", work.filePath("wine").toUtf8());
         const auto sync = work.filePath("sync");
         QVERIFY(QDir().mkpath(sync));
-        setWritable(false);
+        const auto restorePrefix = qScopeGuard([&] {
+            if (prefix.isEmpty()) qunsetenv("WINEPREFIX");
+            else qputenv("WINEPREFIX", prefix);
+        });
+        readOnly();
         const auto result = frondInstallerRunner::run(nullptr, installer, "Test", true, sync);
-        setWritable(true);
-        if (prefix.isEmpty()) qunsetenv("WINEPREFIX");
-        else qputenv("WINEPREFIX", prefix);
+        restore();
         QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
         QCOMPARE(result.files.size(), size_t(1));
         QCOMPARE(QString::fromStdString(result.files.front().name), QString("test.cab"));
