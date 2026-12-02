@@ -39,7 +39,8 @@ BOOST_INCLUDE = $(if $(filter macos,$(HOST_OS)),-I$(shell brew --prefix 2>/dev/n
 # Compile through ccache when it's on PATH; FROND_CCACHE=0 turns it off. The compiler is wrapped only
 # when it wasn't set by hand. CCACHE_BASEDIR and CCACHE_NOHASHDIR (unless already set) let another
 # worktree hit the same entries, as paths under the home folder are made relative and the working
-# folder isn't hashed. Your ccache config isn't changed.
+# folder isn't hashed. These override ccache.conf for these builds; a hit from another worktree
+# keeps that worktree's path in its debug info.
 FROND_CCACHE ?= 1
 ifneq ($(FROND_CCACHE),0)
 ifneq ($(shell command -v ccache 2>/dev/null),)
