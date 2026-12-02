@@ -3150,6 +3150,13 @@ uint32_t jitRanNow(const FrondJit *j) {
     return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
 }
 
+uint32_t jitRanThroughNow(const FrondJit *j) {
+    const Env *e = j->running;
+    if (!e) return 0;
+    const int64_t ran = (int64_t(e->budget) - e->jit->TicksRemainingNow() + e->jit->FrondCyclesInBlockNow()) >> e->model.shift;
+    return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
+}
+
 uint32_t jitRanInstructionsNow(const FrondJit *j) {
     const Env *e = j->running;
     if (!e || !e->model.shift) return jitRanNow(j);

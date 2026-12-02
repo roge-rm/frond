@@ -149,6 +149,14 @@ public:
             if (at == pc) return cycles;
         return 0;
     }
+    /// Frond: the cycle count through the instruction at pc, its own cycles included, as the interpreter's
+    /// clock stands while that instruction runs. 0 for a PC not in the block.
+    size_t FrondCyclesThrough(u32 pc) const {
+        for (size_t i = 0; i < frond_cycles_before.size(); i++)
+            if (frond_cycles_before[i].first == pc)
+                return i + 1 < frond_cycles_before.size() ? frond_cycles_before[i + 1].second : cycle_count;
+        return 0;
+    }
 
 private:
     /// Description of the starting location of this block

@@ -37,6 +37,8 @@ struct A32EmitContext final : public EmitContext {
     }
 
     const A32::UserConfig& conf;
+    // Frond: the block's cycles through the memory access being emitted (FrondCyclesThrough), 0 for none.
+    u32 frond_through = 0;
 };
 
 class A32EmitX64 final : public EmitX64 {
