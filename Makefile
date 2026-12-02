@@ -413,6 +413,7 @@ test-tx-state: out/frond
 # is evidence and stays.
 clean:
 	find $(OBJ_ROOT)/ out/ -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+	rm -rf build/dynarmic
 	-$(MAKE) -C core/src/common $(CORE_OBJ_FLAGS) clean
 	-$(MAKE) -C core/src/uarm $(CORE_OBJ_FLAGS) clean
 	-$(MAKE) -C core/src/cloudpilot $(CORE_OBJ_FLAGS) FROND_68K=1 clean
