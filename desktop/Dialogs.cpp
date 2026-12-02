@@ -926,9 +926,13 @@ void MachineSettings::setDevice(Device device) {
     {
         const QSignalBlocker blocked(infrared);
         const auto mode = infrared->currentData();
-        frondLink::setPhoneChoice(infrared, known && frondFirmware::capabilities(device).irPhone,
-                                 known && frondFirmware::irPhoneUnchecked(device));
-        if (const int at = infrared->findData(mode); at >= 0) infrared->setCurrentIndex(at);
+        // Hidden peripherals keep the saved choice; a phone the device lacks or hasn't checked becomes Off.
+        if (known) {
+            frondLink::setPhoneChoice(infrared, frondFirmware::capabilities(device).irPhone,
+                                     frondFirmware::irPhoneUnchecked(device));
+            const int at = mode == "phone" && frondFirmware::irPhoneUnchecked(device) ? -1 : infrared->findData(mode);
+            infrared->setCurrentIndex(at >= 0 ? at : infrared->findData("off"));
+        }
     }
     {
         const QSignalBlocker blocked(serial);

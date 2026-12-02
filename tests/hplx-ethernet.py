@@ -20,6 +20,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('core_control', ROOT / 'tests/core-control.py')
@@ -102,6 +103,125 @@ class Hp:
         if name:
             self.snap(name)
 
+    def frame(self, name='frame'):
+        """The screen now as a Frame; named frames stay as evidence."""
+        self.snap(name)
+        return Frame(self.root / f'{name}.png')
+
+    def until(self, done, what, name, timeout=240):
+        """Snaps the screen every second until done(frame) holds, then keeps that frame as name."""
+        end = time.monotonic() + timeout
+        while True:
+            frame = self.frame()
+            if done(frame):
+                (self.root / 'frame.png').replace(self.root / f'{name}.png')
+                print(self.root / f'{name}.png', flush=True)
+                return frame
+            assert time.monotonic() < end, f'{what} after {timeout} s, see {self.root / "frame.png"}'
+            time.sleep(1)
+
+    def changed(self, before, timeout=5, box=None, least=1):
+        """True once at least least pixels in box (x0, y0, x1, y1; all by default) differ from before."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.frame().differs(before, box) >= least:
+                return True
+            time.sleep(0.5)
+        return False
+
+    def settle(self, name, differs=None, timeout=240):
+        """Waits until the screen stays the same for three snaps in a row (and differs from differs if given). A few
+        pixels may change: a text caret blinks."""
+        last, same = None, 0
+
+        def still(frame):
+            nonlocal last, same
+            same = same + 1 if last is not None and frame.differs(last) <= 40 else 0
+            last = frame
+            return same >= 2 and (differs is None or frame.differs(differs) > 40)
+        return self.until(still, 'the screen never settled', name, timeout)
+
+
+class Frame:
+    """An 8-bit RGBA snapshot, read with zlib, as grey levels."""
+
+    def __init__(self, path):
+        data = path.read_bytes()
+        at, idat = 8, b''
+        while at < len(data):
+            length, kind = struct.unpack('>I4s', data[at:at + 8])
+            body = data[at + 8:at + 8 + length]
+            if kind == b'IHDR':
+                self.width, self.height, depth, colour = struct.unpack('>IIBB', body[:10])
+                assert (depth, colour) == (8, 6), 'snapshots are 8-bit RGBA'
+            elif kind == b'IDAT':
+                idat += body
+            at += 12 + length
+        raw, stride, rows, prior = zlib.decompress(idat), self.width * 4, [], bytearray(self.width * 4)
+        for y in range(self.height):
+            kind, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+            for i in range(stride):
+                a, b = line[i - 4] if i >= 4 else 0, prior[i]
+                c = prior[i - 4] if i >= 4 else 0
+                if kind == 1: line[i] = (line[i] + a) & 255
+                elif kind == 2: line[i] = (line[i] + b) & 255
+                elif kind == 3: line[i] = (line[i] + (a + b) // 2) & 255
+                elif kind == 4:
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+            rows.append(bytes(line))
+            prior = line
+        self.pixels = b''.join(bytes((r[x] + r[x + 1] + r[x + 2]) // 3 for x in range(0, stride, 4)) for r in rows)
+
+    def at(self, x, y):
+        return self.pixels[y * self.width + x]
+
+    def differs(self, other, box=None):
+        """How many pixels in box differ from other."""
+        x0, y0, x1, y1 = box or (0, 0, self.width, self.height)
+        return sum(self.at(x, y) != other.at(x, y) for y in range(y0, y1) for x in range(x0, x1))
+
+    def area(self, bottom):
+        """The rows above bottom, for comparing screens without the taskbar clock."""
+        return self.pixels[:bottom * self.width]
+
+    def dark_run(self, top, bottom):
+        """The longest dark row run between top and bottom: a title bar is most of the width."""
+        best = 0
+        for y in range(top, bottom):
+            run = 0
+            for x in range(self.width):
+                run = run + 1 if self.at(x, y) < 64 else 0
+                best = max(best, run)
+        return best
+
+    def selected_labels(self):
+        """Explorer's selected icon labels: dark boxes 10 to 17 rows tall with light text, counted once each."""
+        dark = lambda x, y: self.at(x, y) < 64
+        runs = set()
+        for y in range(40, self.height - 26):
+            run = 0
+            for x in range(self.width + 1):
+                if x < self.width and dark(x, y):
+                    run += 1
+                    continue
+                if run >= 20:
+                    runs.add((y, x - run, run))
+                run = 0
+        boxes = set()
+        for y, x, run in runs:
+            for depth in range(10, 18):
+                if (y + depth, x, run) in runs and all(dark(x, v) and dark(x + run - 1, v) for v in range(y, y + depth)) \
+                        and any(self.at(u, v) >= 192 for v in range(y + 1, y + depth) for u in range(x + 1, x + run - 1)):
+                    boxes.add((x, y))
+        # One label matches at a few top and bottom rows; keep one box per label.
+        kept = []
+        for x, y in sorted(boxes):
+            if not any(x == u and abs(y - v) < 8 for u, v in kept):
+                kept.append((x, y))
+        return len(kept)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -127,44 +247,57 @@ def main():
                                  root, 'core')
     hp = Hp(client, root)
     try:
-        hp.wait(30, '1-desktop')
+        # The machine resumes and mounts the card first, with nothing on screen to show it; input sent sooner is
+        # queued and lands late, so this one wait stays on the clock.
+        hp.wait(30)
+        desktop = hp.settle('1-desktop')
         # Start > Run "\Storage Card".
         hp.tap(22, 228)
-        hp.wait(2)
+        assert hp.changed(desktop, timeout=10, box=(0, 120, 120, 212), least=2000), 'the Start menu did not open'
+        menu = hp.settle('1-start-menu')
         hp.keys('r')
-        hp.wait(2)
+        assert hp.changed(menu, timeout=10), 'Run did not open from the Start menu'
+        hp.wait(1)
         hp.type('"\\storage card"')
         hp.keys('enter')
-        hp.wait(10, '2-storage-card')
-        # View > Options > Show all files, OK: the .dll and .cpl files are hidden otherwise.
-        hp.tap(100, 12)
-        hp.wait(1.5)
-        hp.tap(120, 175)
-        hp.wait(2)
-        hp.tap(181, 95)
-        hp.wait(0.5)
-        hp.tap(452, 26)
-        hp.wait(5, '3-all-files')
+        hp.settle('2-storage-card', differs=desktop)
+        # Select all; Explorer hides .dll and .cpl files, so if they aren't there turn on View > Options > Show all
+        # files and select again.
         hp.tap(400, 150)
         hp.keys('ctrl+a')
-        hp.wait(0.5)
+        if hp.settle('3-selected').selected_labels() != len(FILES):
+            hp.tap(100, 12)
+            hp.wait(1.5)
+            hp.tap(120, 175)
+            hp.wait(2)
+            hp.tap(181, 95)
+            hp.wait(0.5)
+            hp.tap(452, 26)
+            hp.settle('3-all-files')
+            hp.tap(400, 150)
+            hp.keys('ctrl+a')
+        selected = hp.settle('4-selected').selected_labels()
+        assert selected == len(FILES), f'Explorer shows {selected} of the {len(FILES)} files on the card selected'
         hp.keys('ctrl+c')
-        hp.wait(1, '4-copied')
-        # The address bar to \Windows, then paste.
+        hp.wait(1)
+        # The address bar to \Windows, then paste; the pasted files come up selected.
         hp.tap(300, 36)
         hp.keys('ctrl+a')
         hp.type('\\windows')
         hp.keys('enter')
-        hp.wait(15, '5-windows')
+        hp.settle('5-windows')
         hp.tap(300, 130)
         hp.keys('ctrl+v')
-        hp.wait(50, '6-pasted')
-        # Warm reset, then the card.
+        hp.until(lambda f: f.selected_labels() == len(FILES), f'the {len(FILES)} files never showed as pasted in '
+                 '\\Windows (the copy failed)', '6-pasted')
+        # Warm reset, back to the same desktop, then the card.
         client.ok('reset')
-        hp.wait(45, '7-after-reset')
+        hp.until(lambda f: f.area(212) == desktop.area(212), 'no desktop after the warm reset', '7-after-reset')
         state = client.ok('hp-pc-card', 'ethernet')
         assert state.startswith('ethernet'), state
-        hp.wait(30, '8-ip-settings')
+        # The driver's IP Settings dialog has a title bar across most of the screen.
+        hp.until(lambda f: f.dark_run(4, 30) > 300, 'no IP Settings dialog: the NE2000 driver did not load',
+                 '8-ip-settings')
         # The driver's IP Settings dialog: OK keeps DHCP.
         hp.tap(508, 18)
         end = time.monotonic() + 90

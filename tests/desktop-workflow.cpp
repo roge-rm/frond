@@ -4353,6 +4353,11 @@ for line in s.makefile('rb'):
         QSettings().clear(); QSettings().setValue("resume", false);
         QDir(managedFolder()).removeRecursively();
         putSession("HP", 6, "hp-360lx", 0);
+        // A saved Mobile phone starts off here and isn't sent to the core.
+        frondSessions::Preferences prefs;
+        prefs.peripheralsSet = true;
+        prefs.infrared = "phone";
+        QCOMPARE(frondSessions::writePreferences(managedSession("HP"), prefs), QString());
         QTemporaryDir files;
         const auto sent = files.path() + "/sent";
         menuCore(files.path(), "hp-360lx");
@@ -4390,7 +4395,17 @@ for line in s.makefile('rb'):
         QVERIFY(phone >= 0);
         auto* item = qobject_cast<QStandardItemModel*>(irda->model())->item(phone);
         QVERIFY(!item->isEnabled() && !item->toolTip().isEmpty());
+        QCOMPARE(irda->currentData().toString(), QString("off"));
+        {
+            QFile args(files.path() + "/args");
+            QVERIFY(args.open(QIODevice::ReadOnly));
+            QVERIFY(!args.readAll().contains("--irda"));
+        }
         window.close();
+        // The settings dialog shows it as Off too, so OK saves Off.
+        MachineSettingsDialog dialog(frondFirmware::deviceFromId("hp-360lx"), prefs); dialog.show();
+        QCOMPARE(dialog.findChild<QComboBox*>("machineInfrared")->currentData().toString(), QString("off"));
+        QCOMPARE(dialog.controls->values().infrared, QString("off"));
     }
     // The core takes Rumble from the panel while it runs.
     void rumbleIsLive() {
