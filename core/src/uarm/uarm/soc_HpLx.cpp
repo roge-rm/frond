@@ -273,11 +273,44 @@ struct SocHpLx::PcCard {
     std::unique_ptr<frondNet::WifiRouter> network;
     std::optional<SpitzCfEthernet> ethernet;
     uint64_t nextPoll{}, sent{}, received{};
+    // For the card state: ARP frames the guest sent, its IPv4 source address and the address of a DHCP ACK it got.
+    uint64_t arpSent{};
+    uint32_t guestAddress{}, leased{};
+
+    void NoteReceived(const std::vector<uint8_t>& frame) {
+        // Ethernet, IPv4 with a 20-byte header, UDP 67 to 68, BOOTP reply, magic cookie, then option 53 = 5 (ACK).
+        if (frame.size() < 14 + 20 + 8 + 240 || frame[12] != 0x08 || frame[13] != 0 || frame[14] != 0x45 ||
+            frame[23] != 17 || frame[34] != 0 || frame[35] != 67 || frame[36] != 0 || frame[37] != 68 || frame[42] != 2)
+            return;
+        constexpr size_t options = 14 + 20 + 8 + 240;
+        for (size_t at = options; at + 1 < frame.size() && frame[at] != 0xff;) {
+            if (frame[at] == 0) { ++at; continue; }
+            if (frame[at] == 53 && frame[at + 1] == 1 && at + 2 < frame.size() && frame[at + 2] == 5) {
+                leased = uint32_t(frame[58]) << 24 | frame[59] << 16 | frame[60] << 8 | frame[61];
+                return;
+            }
+            at += 2 + frame[at + 1];
+        }
+    }
+
+    void NoteSent(const uint8_t* frame, size_t count) {
+        if (count < 14) return;
+        const unsigned type = frame[12] << 8 | frame[13];
+        if (type == 0x0806) ++arpSent;
+        if (type == 0x0800 && count >= 34) {
+            const uint32_t source = uint32_t(frame[26]) << 24 | frame[27] << 16 | frame[28] << 8 | frame[29];
+            if (source) guestAddress = source;
+        }
+    }
+
+    // Host-side only: the card state counts from the last card or machine reset.
+    void ClearCounts() { sent = received = arpSent = 0; guestAddress = leased = 0; }
 
     void Reset() {
         if (ethernet) ethernet->Reset();
         else uart.Reset();
         nextPoll = 0;
+        ClearCounts();
     }
 
     void Poll(uint64_t now) {
@@ -287,7 +320,10 @@ struct SocHpLx::PcCard {
             network->Poll(now);
             std::vector<uint8_t> frame;
             for (unsigned i = 0; i < 64 && network->Receive(frame); ++i)
-                if (ethernet->Receive(frame.data(), frame.size())) ++received;
+                if (ethernet->Receive(frame.data(), frame.size())) {
+                    ++received;
+                    NoteReceived(frame);
+                }
         } else {
             modem.Service();
             uart.Poll();
@@ -307,6 +343,7 @@ struct SocHpLx::PcCard {
             const auto transmit = [](void* context, const uint8_t* frame, size_t count) {
                 auto& card = *static_cast<PcCard*>(context);
                 ++card.sent;
+                card.NoteSent(frame, count);
                 card.network->Input(frame, count, card.soc.GetTime());
             };
             if (port >= 0x10) {
@@ -362,7 +399,15 @@ bool SocHpLx::SetPcCard(const std::string& type) {
 std::string SocHpLx::PcCardState() const {
     if (!pcCard) return machine.cardInserted(HpLx::Machine::pcCardSocket) ? "storage" : "off";
     if (!pcCard->ethernet) return pcCard->modem.Describe();
-    return "ethernet tx=" + std::to_string(pcCard->sent) + " rx=" + std::to_string(pcCard->received);
+    auto state = "ethernet tx=" + std::to_string(pcCard->sent) + " rx=" + std::to_string(pcCard->received) +
+                 " arp=" + std::to_string(pcCard->arpSent);
+    const auto dotted = [](uint32_t ip) {
+        return std::to_string(ip >> 24) + '.' + std::to_string(ip >> 16 & 0xff) + '.' + std::to_string(ip >> 8 & 0xff) +
+               '.' + std::to_string(ip & 0xff);
+    };
+    if (pcCard->leased) state += " lease=" + dotted(pcCard->leased);
+    if (pcCard->guestAddress) state += " ip=" + dotted(pcCard->guestAddress);
+    return state;
 }
 
 SocHpLx::SocHpLx(std::vector<uint8_t> rom, bool emulatedTime, bool fastEngine)
@@ -391,12 +436,14 @@ void SocHpLx::Reset() {
     SoC::Reset();
     machine.softReset();
     ClearInputAndFrame();
+    if (pcCard) pcCard->ClearCounts();
 }
 
 void SocHpLx::HardReset() {
     SoC::Reset();
     machine.hardReset();
     ClearInputAndFrame();
+    if (pcCard) pcCard->ClearCounts();
 }
 
 bool SocHpLx::Save() {

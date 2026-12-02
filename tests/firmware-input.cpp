@@ -229,6 +229,9 @@ class FirmwareInputTest : public QObject {
         const auto hp = static_cast<frondFirmware::Device>(deviceTypeHp360lx);
         QVERIFY(frondFirmware::coreDefaultsFast(hp));
         QVERIFY(frondFirmware::fastByDefault(hp));
+        QVERIFY(frondFirmware::ceHardReset(hp) && !frondFirmware::installsToCard(hp));
+        // Its infrared phone choice is greyed until infrared dial-up is checked; the Palms keep theirs.
+        QVERIFY(frondFirmware::irPhoneUnchecked(hp) && !frondFirmware::irPhoneUnchecked(Device::tx));
     }
     void hp360lxFirmware() {
         QTemporaryDir dir;

@@ -4251,6 +4251,8 @@ def emitsync():
 threading.Thread(target=emitsync,daemon=True).start()
 mic=b'off'
 hung=None
+hpsock=b'cf'
+hpcard=b'off'
 for line in s.makefile('rb'):
     i,cmd,arg=line.rstrip(b'\n').split(b'\t')
     text=bytes.fromhex(arg.decode())
@@ -4277,6 +4279,13 @@ for line in s.makefile('rb'):
             s.sendall(i+b'\terror\tbusy\t'+b'The connector is in use.'.hex().encode()+b'\n'); continue
         pad=b'attached waiting' if text==b'on' else b'detached'
     if cmd in (b'gamepad',b'gamepad-state'): message=padstate()
+    # The HP 360LX's CF slot (cf or pc-card) and PC Card (off, modem or storage).
+    if cmd==b'hp-cf-socket':
+        if text: hpsock=text
+        message=hpsock
+    if cmd==b'hp-pc-card':
+        if text: hpcard=text
+        message=b'storage' if hpsock==b'pc-card' else hpcard
     s.sendall(i+b'\tok\tresult\t'+message.hex().encode()+b'\n')
     if cmd==b'sync-start':
         s.sendall(b'0\tevent\tsync\t'+b'syncing usb backup 1/2 Memo'.hex().encode()+b'\n')
@@ -4337,6 +4346,66 @@ for line in s.makefile('rb'):
         progress->findChild<QPushButton*>()->click();
         QTRY_VERIFY_WITH_TIMEOUT(commands().filter("cancel-files ").size() == 1, 5000);
         window.close();
+    }
+    // The HP 360LX's card rows use the Android wording: PC Card modem and PC Card Ethernet switches that send
+    // hp-pc-card, one card at a time; hard reset is offered and the infrared phone is greyed.
+    void hp360lxRows() {
+        QSettings().clear(); QSettings().setValue("resume", false);
+        QDir(managedFolder()).removeRecursively();
+        putSession("HP", 6, "hp-360lx", 0);
+        // A saved Mobile phone starts off here and isn't sent to the core.
+        frondSessions::Preferences prefs;
+        prefs.peripheralsSet = true;
+        prefs.infrared = "phone";
+        QCOMPARE(frondSessions::writePreferences(managedSession("HP"), prefs), QString());
+        QTemporaryDir files;
+        const auto sent = files.path() + "/sent";
+        menuCore(files.path(), "hp-360lx");
+        if (QTest::currentTestFailed()) return;
+        auto commands = [&] {
+            QFile f(sent); if (!f.open(QIODevice::ReadOnly)) return QStringList();
+            return QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+        };
+        MainWindow window(files.path() + "/core"); window.show(); window.openSession(managedSession("HP"), true);
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QPushButton*>("save")->isEnabled(), 10000);
+        QVERIFY(window.findChild<QPushButton*>("hardReset")->isEnabled());
+        auto* adapter = window.findChild<QCheckBox*>("hpCfAdapter");
+        auto* modem = window.findChild<QCheckBox*>("hpPcModem");
+        auto* ethernet = window.findChild<QCheckBox*>("hpPcEthernet");
+        QVERIFY(adapter && modem && ethernet);
+        QCOMPARE(adapter->text(), QString("Use PC Card adapter"));
+        QCOMPARE(modem->text(), QString("PC Card modem"));
+        QCOMPARE(ethernet->text(), QString("PC Card Ethernet"));
+        QTRY_VERIFY_WITH_TIMEOUT(modem->isEnabled() && ethernet->isEnabled(), 5000);
+        QVERIFY(!modem->isChecked());
+        modem->click();
+        QTRY_VERIFY_WITH_TIMEOUT(commands().contains("hp-pc-card modem"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(modem->isChecked() && !adapter->isEnabled() && !ethernet->isEnabled(), 5000);
+        modem->click();
+        QTRY_VERIFY_WITH_TIMEOUT(commands().contains("hp-pc-card off"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!modem->isChecked() && ethernet->isEnabled(), 5000);
+        // The Ethernet card the same way; the modem greys while it's in.
+        ethernet->click();
+        QTRY_VERIFY_WITH_TIMEOUT(commands().contains("hp-pc-card ethernet"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(ethernet->isChecked() && !modem->isEnabled(), 5000);
+        ethernet->click();
+        QTRY_VERIFY_WITH_TIMEOUT(commands().count("hp-pc-card off") == 2, 5000);
+        auto* irda = window.findChild<QComboBox*>("irdaMode");
+        const int phone = irda->findData("phone");
+        QVERIFY(phone >= 0);
+        auto* item = qobject_cast<QStandardItemModel*>(irda->model())->item(phone);
+        QVERIFY(!item->isEnabled() && !item->toolTip().isEmpty());
+        QCOMPARE(irda->currentData().toString(), QString("off"));
+        {
+            QFile args(files.path() + "/args");
+            QVERIFY(args.open(QIODevice::ReadOnly));
+            QVERIFY(!args.readAll().contains("--irda"));
+        }
+        window.close();
+        // The settings dialog shows it as Off too, so OK saves Off.
+        MachineSettingsDialog dialog(frondFirmware::deviceFromId("hp-360lx"), prefs); dialog.show();
+        QCOMPARE(dialog.findChild<QComboBox*>("machineInfrared")->currentData().toString(), QString("off"));
+        QCOMPARE(dialog.controls->values().infrared, QString("off"));
     }
     // The core takes Rumble from the panel while it runs.
     void rumbleIsLive() {

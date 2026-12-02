@@ -683,7 +683,9 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         MachineSwitchRow("PC Card modem", model.hpPcCard == "modem", true,
             enabled = ready && !adapter && model.hpPcCard in listOf("off", "modem"),
             onChange = model::changeHpPcCard)
-        ConnItem("PC Card Ethernet", false, null) { }
+        MachineSwitchRow("PC Card Ethernet", model.hpPcCard == "ethernet", true,
+            enabled = ready && !adapter && model.hpPcCard in listOf("off", "ethernet"),
+            onChange = model::changeHpEthernet)
     }
     if (model.device.pendingUsb.isNotEmpty()) ConnItem(model.device.pendingUsb, false, null) { }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }

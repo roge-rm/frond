@@ -235,6 +235,12 @@ class RunningRulesTest : public QObject {
         QVERIFY(buttons(traitsFor(named("palm-tx")), s).applications);
         QVERIFY(!traitsFor(named("palm-tx")).cardInstall);
     }
+    // The HP 360LX hard resets (its RAM cleared), with no card installs.
+    void hp360lxHardReset() {
+        const auto t = traitsFor(Device(deviceTypeHp360lx));
+        State s; s.ready = true;
+        QVERIFY(!t.guestServices && !t.cardInstall && t.hardReset && hardResetEnabled(true, t) && row(t, s, Id::HardReset).enabled);
+    }
     // The Revo hard resets and takes .sis installs through the Applications panel.
     void revoHardReset() {
         const auto t = traitsFor(Device(deviceTypePsionRevo));

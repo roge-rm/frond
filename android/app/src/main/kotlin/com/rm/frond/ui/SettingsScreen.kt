@@ -168,9 +168,9 @@ fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, onChange
     }
 }
 
-// A read-only field that opens a menu of choices.
+// A read-only field that opens a menu of choices. greyed gives the reason an option can't be picked, or null.
 @Composable
-fun <T> Choice(label: String, value: T, options: List<T>, name: (T) -> String, onChange: (T) -> Unit) {
+fun <T> Choice(label: String, value: T, options: List<T>, name: (T) -> String, greyed: (T) -> String? = { null }, onChange: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         OutlinedTextField(
@@ -189,10 +189,20 @@ fun <T> Choice(label: String, value: T, options: List<T>, name: (T) -> String, o
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (o in options) {
-                DropdownMenuItem(text = { Text(name(o)) }, onClick = {
-                    open = false
-                    onChange(o)
-                })
+                val reason = greyed(o)
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(name(o))
+                            if (reason != null) Text(reason, style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    enabled = reason == null,
+                    onClick = {
+                        open = false
+                        onChange(o)
+                    },
+                )
             }
         }
     }
