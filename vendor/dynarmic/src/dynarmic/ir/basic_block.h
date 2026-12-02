@@ -144,6 +144,8 @@ public:
     /// Frond: the cycle count before each instruction, by its PC, so a run that leaves at a memory abort
     /// charges the instructions before it. 0 for a PC not in the block.
     std::vector<std::pair<u32, size_t>> frond_cycles_before;
+    /// Frond: the PC of the guest instruction being translated, stamped on each instruction added.
+    u32 frond_pc = 0;
     size_t FrondCyclesBefore(u32 pc) const {
         for (const auto& [at, cycles] : frond_cycles_before)
             if (at == pc) return cycles;

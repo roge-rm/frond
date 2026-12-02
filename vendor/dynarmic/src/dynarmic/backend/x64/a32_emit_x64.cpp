@@ -897,14 +897,23 @@ static void EmitCoprocessorException() {
     ASSERT_FALSE("Should raise coproc exception here");
 }
 
-static void CallCoprocCallback(BlockOfCode& code, RegAlloc& reg_alloc, A32::Coprocessor::Callback callback, IR::Inst* inst = nullptr, std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}) {
+// Frond: with the cost hint, a coprocessor callback sees the block's cycles through its instruction, as a
+// memory callback does (frond_cycles_in_block); 0 when there's nothing to store.
+static u32 FrondCoprocThrough(A32EmitContext& ctx, const A32::UserConfig& conf, IR::Inst* op) {
+    if (!conf.enable_cycle_counting || !conf.frond_cost_hint) return 0;
+    return static_cast<u32>(ctx.block.FrondCyclesThrough(op->frond_pc));
+}
+
+static void CallCoprocCallback(BlockOfCode& code, RegAlloc& reg_alloc, u32 through, A32::Coprocessor::Callback callback, IR::Inst* inst = nullptr, std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}) {
     reg_alloc.HostCall(inst, {}, arg0, arg1);
 
     if (callback.user_arg) {
         code.mov(code.ABI_PARAM1, reinterpret_cast<u64>(*callback.user_arg));
     }
 
+    if (through) code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], through);
     code.CallFunction(callback.function);
+    if (through) code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], 0);
 }
 
 void A32EmitX64::EmitA32CoprocInternalOperation(A32EmitContext& ctx, IR::Inst* inst) {
@@ -929,7 +938,7 @@ void A32EmitX64::EmitA32CoprocInternalOperation(A32EmitContext& ctx, IR::Inst* i
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, *action);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *action);
 }
 
 void A32EmitX64::EmitA32CoprocSendOneWord(A32EmitContext& ctx, IR::Inst* inst) {
@@ -956,7 +965,7 @@ void A32EmitX64::EmitA32CoprocSendOneWord(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, *cb, nullptr, args[1]);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *cb, nullptr, args[1]);
         return;
     }
 
@@ -996,7 +1005,7 @@ void A32EmitX64::EmitA32CoprocSendTwoWords(A32EmitContext& ctx, IR::Inst* inst) 
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, *cb, nullptr, args[1], args[2]);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *cb, nullptr, args[1], args[2]);
         return;
     }
 
@@ -1040,7 +1049,7 @@ void A32EmitX64::EmitA32CoprocGetOneWord(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, *cb, inst);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *cb, inst);
         return;
     }
 
@@ -1080,7 +1089,7 @@ void A32EmitX64::EmitA32CoprocGetTwoWords(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, *cb, inst);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *cb, inst);
         return;
     }
 
@@ -1131,7 +1140,7 @@ void A32EmitX64::EmitA32CoprocLoadWords(A32EmitContext& ctx, IR::Inst* inst) {
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, *action, nullptr, args[1]);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *action, nullptr, args[1]);
     EmitCheckCoprocessorAbort(ctx, inst);
 }
 
@@ -1162,7 +1171,7 @@ void A32EmitX64::EmitA32CoprocStoreWords(A32EmitContext& ctx, IR::Inst* inst) {
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, *action, nullptr, args[1]);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *action, nullptr, args[1]);
     EmitCheckCoprocessorAbort(ctx, inst);
 }
 

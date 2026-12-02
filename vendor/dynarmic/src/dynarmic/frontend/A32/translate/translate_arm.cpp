@@ -33,6 +33,7 @@ IR::Block TranslateArm(LocationDescriptor descriptor, TranslateCallbacks* tcb, c
         const u32 arm_pc = visitor.ir.current_location.PC();
         u64 ticks_for_instruction = 1;
         block.frond_cycles_before.emplace_back(arm_pc, block.CycleCount());
+        block.frond_pc = arm_pc;
 
         if (!tcb->PreCodeReadHook(false, arm_pc, visitor.ir)) {
             should_continue = false;

@@ -793,6 +793,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .page_table_write_protect_bit = conf.page_table_write_protect_bit,
         .frond_cost_hint = conf.frond_cost_hint,
         .frond_cost_hint_on = conf.frond_cost_hint_on,
+        .frond_ticks_now = &ticks_now,
         .frond_split_page_tables = conf.frond_read_page_table && conf.frond_write_page_table,
         .frond_split_write_table = conf.fastmem_pointer ? mcl::bit_cast<u64>(conf.frond_write_page_table) : 0,
         .silently_mirror_page_table = true,

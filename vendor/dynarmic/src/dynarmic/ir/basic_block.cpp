@@ -36,6 +36,7 @@ void Block::AppendNewInst(Opcode opcode, std::initializer_list<IR::Value> args) 
 
 Block::iterator Block::PrependNewInst(iterator insertion_point, Opcode opcode, std::initializer_list<Value> args) {
     IR::Inst* inst = new (instruction_alloc_pool->Alloc()) IR::Inst(opcode);
+    inst->frond_pc = frond_pc;
     ASSERT(args.size() == inst->NumArgs());
 
     std::for_each(args.begin(), args.end(), [&inst, index = size_t(0)](const auto& arg) mutable {
