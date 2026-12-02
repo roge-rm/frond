@@ -1156,7 +1156,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `SPEED_LOCK` | Lock file for `make count-check`: count runs hold it shared, wall-clock rounds exclusive. |
 | `COUNT_ARGS` | Options for `make count-check`, like `--only tg50-boot` or `--update`. |
 | `SPEED_JOBS` | Count runs at once for `make count-check` (`--jobs`). Default 8 on a host with 16 or more cores, else 4. |
-| `FROND_CCACHE` | The core makefiles (and the desktop and Dynarmic CMake builds) compile through ccache when it's on PATH; `FROND_CCACHE=0` turns it off. `CCACHE_BASEDIR` (default `$HOME`) and `CCACHE_NOHASHDIR=1` are set for these builds unless you set them, so worktrees share hits. Your ccache config isn't changed. |
+| `FROND_CCACHE` | The core makefiles (and the desktop and Dynarmic CMake builds) compile through ccache when it's on PATH; `FROND_CCACHE=0` turns it off. `CCACHE_BASEDIR` (default `$HOME`) and `CCACHE_NOHASHDIR=1` are set for these builds unless you set them, so worktrees share hits, and override the same settings in ccache.conf. A CMake build folder keeps the choice it was configured with; delete the folder to change it. |
 | `-Pfrond.abis` | Gradle property, `arm64-v8a`, `x86_64` or both comma separated (default both). Limits the app's native build for test builds, like `./gradlew assembleDebug -Pfrond.abis=arm64-v8a`. A release needs the default. |
 | `SPEED_REAL_MS` | Optional real-device FrondBench times, like `Integer=1000,Memory=500`, for a ratio column. |
 | `RX1950_FIRMWARE`, `RX1950_OUT`, `RX1950_INSTRUCTIONS` | `test-rx1950-boot`: the folder with CEBL.nbf and CEOS.nbf, where the logs go (default `build/rx1950-boot-logs`) and the instruction budget. |
