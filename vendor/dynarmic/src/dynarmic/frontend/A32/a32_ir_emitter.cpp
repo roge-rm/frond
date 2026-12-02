@@ -134,6 +134,10 @@ void IREmitter::FrondCheckDeadline() {
     Inst(Opcode::A32FrondCheckDeadline, ImmCurrentLocationDescriptor());
 }
 
+void IREmitter::FrondCheckCycles() {
+    Inst(Opcode::A32FrondCheckCycles, ImmCurrentLocationDescriptor());
+}
+
 void IREmitter::ExceptionRaised(const Exception exception) {
     Inst(Opcode::A32ExceptionRaised, Imm32(current_location.PC()), Imm64(static_cast<u64>(exception)));
 }

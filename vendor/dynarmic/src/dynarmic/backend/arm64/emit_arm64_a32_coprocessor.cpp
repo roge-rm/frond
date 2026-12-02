@@ -38,7 +38,7 @@ static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, u3
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         code.MOV(Wscratch0, through);
         code.STR(Wscratch0, Xscratch1, 12300);
-        if (ctx.frond_guard) {
+        if (ctx.frond_guard || ctx.frond_checked) {
             code.MOV(Wscratch0, ctx.frond_guard);
             code.STR(Wscratch0, Xstate, offsetof(A32JitState, frond_block_guard));
         }

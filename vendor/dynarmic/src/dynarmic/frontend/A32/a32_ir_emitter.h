@@ -55,6 +55,9 @@ public:
     void ExceptionRaised(Exception exception);
     /// Frond: the run may end here, before the current instruction (TranslationOptions::frond_deadline_checks).
     void FrondCheckDeadline();
+    /// Frond: in a checked block (LocationDescriptor::FrondChecked), the run ends before the current
+    /// instruction when the cycles left don't reach it.
+    void FrondCheckCycles();
 
     IR::U32 GetCpsr();
     void SetCpsr(const IR::U32& value);

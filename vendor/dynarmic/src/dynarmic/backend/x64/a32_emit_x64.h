@@ -41,6 +41,8 @@ struct A32EmitContext final : public EmitContext {
     u32 frond_through = 0;
     // Frond: the block's cycles before its last instruction with deadline checks, else 0 (FrondLastStart).
     u32 frond_guard = 0;
+    // Frond: a checked block (A32::LocationDescriptor::FrondChecked): callbacks see guard 0.
+    bool frond_checked = false;
 };
 
 class A32EmitX64 final : public EmitX64 {
@@ -78,7 +80,7 @@ protected:
     A32::Jit* jit_interface;
     BlockRangeInformation<u32> block_ranges;
 
-    void EmitCondPrelude(const A32EmitContext& ctx);
+    void EmitCondPrelude(A32EmitContext& ctx);
 
     struct FastDispatchEntry {
         u64 location_descriptor = 0xFFFF'FFFF'FFFF'FFFFull;

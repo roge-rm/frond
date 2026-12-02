@@ -30,6 +30,7 @@ IR::Block TranslateArm(LocationDescriptor descriptor, TranslateCallbacks* tcb, c
     std::size_t instructions = 0;
     bool capped = false;
     bool frond_accessed = false;
+    const bool frond_checked = descriptor.FrondChecked();
     do {
         const u32 arm_pc = visitor.ir.current_location.PC();
         u64 ticks_for_instruction = 1;
@@ -37,6 +38,7 @@ IR::Block TranslateArm(LocationDescriptor descriptor, TranslateCallbacks* tcb, c
         block.frond_pc = arm_pc;
         // Frond: the run may end before this instruction if the one before charged past its deadline.
         if (frond_accessed) visitor.ir.FrondCheckDeadline();
+        if (frond_checked && block.frond_cycles_before.size() > 1) visitor.ir.FrondCheckCycles();
         const size_t frond_size = block.size();
 
         if (!tcb->PreCodeReadHook(false, arm_pc, visitor.ir)) {
