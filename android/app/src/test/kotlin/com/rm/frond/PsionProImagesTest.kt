@@ -52,8 +52,9 @@ class PsionProImagesTest {
     }
 
     @Test fun psionControllerUsesTheArrowEnterPowerAndRecorderKeys() {
-        val devices = Device.shown.filter { it.psion5mxFamily }
-        assertEquals(3, devices.size)
+        val devices = Device.shown.filter { it.psionWithRecorder }
+        assertEquals(setOf(Device.PSION_SERIES_5_ID, Device.PSION_5MX_ID, Device.PSION_MC218_ID,
+            Device.PSION_5MX_PRO_ID), devices.map { it.id }.toSet())
         for (device in devices) {
             assertEquals(PalmButton.PSION_ENTER, ControllerMap.defaults(device).keys[KeyEvent.KEYCODE_BUTTON_A])
             assertEquals(PalmButton.POWER, ControllerMap.defaults(device).keys[KeyEvent.KEYCODE_BUTTON_MODE])

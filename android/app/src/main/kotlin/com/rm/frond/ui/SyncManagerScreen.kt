@@ -124,6 +124,7 @@ internal fun SyncDeviceDialog(
     start: (() -> Unit)? = null,
     protocol: SyncProtocol? = SyncProtocol.HOT_SYNC,
     networkHotSync: Boolean = false,
+    hasContacts: Boolean = true,
 ) {
     val context = LocalContext.current.applicationContext
     val key = SyncNative.deviceKey(machine)
@@ -261,8 +262,12 @@ internal fun SyncDeviceDialog(
                         }) { Text("Enable file exchange") }
                     }
                 }
-                // A Psion syncs its Contacts, and its Agenda as Calendar and Tasks; it has no memos.
+                // A Psion syncs Agenda through Calendar and Tasks.
                 if ((palm || psion) && assigned != 0L && start == null) SyncKind.entries.filter { palm || it != SyncKind.MEMOS }.forEach { kind ->
+                    if (kind == SyncKind.CONTACTS && !hasContacts) {
+                        Text("Contacts · Unavailable on this device")
+                        return@forEach
+                    }
                     val action = actions.optString(kind.wire, "sync")
                     Choice(kind.label, action.takeIf(conduitActions::containsKey) ?: "sync", conduitActions.keys.toList(), { conduitActions.getValue(it) }) {
                         if (work.busy) return@Choice
@@ -570,6 +575,7 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
             key,
             protocol = syncMachines.firstOrNull { it.id == key }?.device?.let { SyncProtocol.forDevice(it) },
             networkHotSync = syncMachines.firstOrNull { it.id == key }?.device?.supportsNetworkHotSync() == true,
+            hasContacts = syncMachines.firstOrNull { it.id == key }?.device?.psionContacts != false,
             onClose = {
                 assignment = null
                 work.reload()

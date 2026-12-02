@@ -134,6 +134,8 @@ struct WinUart {
     static constexpr unsigned depth = 16;
     static constexpr uint32_t overrunError = 0x400;
     uint32_t fcr = 0, br = 0, con = 0, intm = 0;
+    // Input to the baud divisor, fixed by the ASIC.
+    uint32_t baudClock = 460800;
     // UART1's 0x628, unknown (EKern ord90 writes 2): kept as written.
     uint32_t extra = 0;
     uint64_t sent = 0, received = 0, overruns = 0;
@@ -168,7 +170,7 @@ struct WinUart {
     bool enabled() const { return con & 1; }
     bool sir() const { return con & 4; }
     unsigned fifoDepth() const { return fcr & 0x10 ? depth : 1; }
-    uint32_t baud() const { return 460800 / ((br & 0xfff) + 1); }
+    uint32_t baud() const { return baudClock / ((br & 0xfff) + 1); }
     uint64_t byteNs() const { return 10ull * 1000000000 / baud(); }
     bool receiving() const { return enabled() && live && pending && take && live(); }
     uint32_t flags() const {
@@ -245,12 +247,13 @@ struct WinSsp {
 // already raised staying up after CONFG turns it off until COEOI. Boards with a codec input use
 // CONFG bit 0 for playback and bit 1 for recording, with a separate FIFO for samples from the ADC.
 struct WinCodec {
-    static constexpr unsigned depth = 8, ticksPerSample = 64;
+    static constexpr unsigned depth = 8, eigerDepth = 16, ticksPerSample = 64;
     static constexpr uint8_t silence = 0x55;
     uint32_t confg = 0, lastSample = 0;
     uint64_t samples = 0;
     // The transmit FIFO, 512 kHz ticks into the current sample, the byte being sent and counts.
-    uint8_t fifo[depth]{};
+    uint8_t fifo[eigerDepth]{};
+    unsigned fifoDepth = depth;
     uint32_t head = 0, count = 0, phase = 0;
     uint8_t out = silence;
     uint64_t played = 0, underruns = 0, overruns = 0;
@@ -272,7 +275,8 @@ struct WinCodec {
     }
     bool on() const { return confg & 3; }
     bool recording() const { return capture && (confg & 2); }
-    uint32_t flags() const { return (count >= depth ? 2u : 0u) | (capture && !rxCount ? 1u : 0u); }
+    bool transmitFull() const { return count >= fifoDepth; }
+    uint32_t flags() const { return (transmitFull() ? 2u : 0u) | (capture && !rxCount ? 1u : 0u); }
     uint8_t read() {
         if (!rxCount) return silence;
         const uint8_t value = received[rxHead];
@@ -284,8 +288,8 @@ struct WinCodec {
     void write(uint8_t byte) {
         lastSample = byte;
         ++samples;
-        if (count >= depth) { ++overruns; return; }
-        fifo[(head + count) % depth] = byte;
+        if (transmitFull()) { ++overruns; return; }
+        fifo[(head + count) % fifoDepth] = byte;
         ++count;
     }
     void setConfig(uint32_t v) {
@@ -304,16 +308,16 @@ struct WinCodec {
         while (ticks >= ticksPerSample - phase) {
             ticks -= ticksPerSample - phase;
             phase = 0;
-            if (!capture || (confg & 1)) {
+            if ((confg & 1) || (fifoDepth == depth && !capture)) {
                 if (count) {
                     out = fifo[head];
-                    head = (head + 1) % depth;
+                    head = (head + 1) % fifoDepth;
                     --count;
                 } else {
                     ++underruns;
                 }
                 ++played;
-                if (count <= depth / 2) intc.raise(winIrq::codec);
+                if (count <= fifoDepth / 2) intc.raise(winIrq::codec);
                 sent(out, ticks);
             }
             if (recording()) {
@@ -331,9 +335,18 @@ struct WinCodec {
     template <class A> void state(A& a) { a.Do32(confg).Do32(lastSample).Do64(samples); }
     // The FIFO and the sample clock, a section of their own from state version 8.
     template <class A> void stateFifo(A& a) {
-        a.DoBuffer(fifo, depth).Do32(head).Do32(count).Do32(phase).Do8(out).Do64(played).Do64(underruns).Do64(overruns);
-        a.Require(head < depth && count <= depth && phase < ticksPerSample, "codec fifo");
+        a.DoBuffer(fifo, fifoDepth).Do32(head).Do32(count).Do32(phase).Do8(out).Do64(played).Do64(underruns).Do64(overruns);
+        a.Require(head < fifoDepth && count <= fifoDepth && phase < ticksPerSample, "codec fifo");
     }
+    void expandTransmitFifo() {
+        // Old Eiger states put pending bytes in an eight-entry ring.
+        uint8_t pending[depth]{};
+        for (unsigned i = 0; i < count; ++i) pending[i] = fifo[(head + i) % depth];
+        for (unsigned i = 0; i < depth; ++i) fifo[i] = pending[i];
+        head = 0;
+        fifoDepth = eigerDepth;
+    }
+
     template <class A> void stateRecord(A& a) {
         a.DoBuffer(received, sizeof received).Do32(rxHead).Do32(rxCount);
         a.Require(rxHead < std::size(received) && rxCount <= std::size(received), "codec input fifo");
@@ -372,6 +385,8 @@ struct WinFrame {
 // palette depth": EPOC writes 0x200e for its 16 greys; 3 for 8 bpp isn't used by EPOC and gives false). Each
 // word's low 4 bits are the level its pixel value shows. read(pa, dst, n) fills n bytes, false if it can't.
 // With the panel off every pixel is 0.
+using WinLcdRead = std::function<bool(uint32_t, void*, size_t)>;
+bool winLcdReadPixels(const WinLcdRead& read, uint32_t address, WinFrame& out);
 bool winLcdDecode(const WinLcd& lcd, const std::function<bool(uint32_t, void*, size_t)>& read, WinFrame& out);
 
 // Memory configuration, power, pump and buzzer registers kept as written.

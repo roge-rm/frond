@@ -118,7 +118,7 @@ object RunningSheets {
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED
         if (device.camera) rows += DisplayRow.CAMERA
-        if (device.epoc) rows += DisplayRow.PSION_CASE
+        if (device.epoc && !device.geofox) rows += DisplayRow.PSION_CASE
         return rows
     }
 

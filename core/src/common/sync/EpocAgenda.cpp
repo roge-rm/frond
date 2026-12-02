@@ -13,6 +13,7 @@ namespace {
 
 constexpr uint32_t agendaUid3 = 0x10000084, fileUid2 = 0x1000006d;
 constexpr uint32_t modelIds = 0x100000f1;
+constexpr uint32_t modelGeofox = 0x00530001, modelSeries5 = 0x00540101, modelOsaris = 0x005a0101;
 constexpr uint32_t modelSeries5mx = 0x008e0101, modelRevo = 0x00900101;
 constexpr uint16_t forever = 0xaca2;  // the last day Agenda takes, 2100-12-31
 constexpr uint16_t noDate = 0xffff;
@@ -627,7 +628,9 @@ bool EpocAgenda::Load(const Bytes& file, std::string& error) {
         }
         In ids{store.Stream(idStream)};
         const uint32_t format = ids.U32();
-        if (format != modelSeries5mx && format != modelRevo) throw std::runtime_error("model");
+        if (format != modelGeofox && format != modelSeries5 && format != modelOsaris &&
+            format != modelSeries5mx && format != modelRevo)
+            throw std::runtime_error("model");
         for (auto& m : model) m = ids.U32();
         In listIn{store.Stream(model[0])};
         for (uint32_t n = listIn.Card(), i = 0; i < n; ++i) lists.push_back(listIn.U32());
