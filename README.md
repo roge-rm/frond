@@ -191,7 +191,7 @@ On Linux use File → Firmware… or Add device, on Android import the firmware 
 - Apps and cards: install PRC and PDB files, or CABs on the rx1950. Cards live in a drawer, and Files copies to and from them. See [Apps](doc/using-frond.md#apps) and [Storage cards](doc/using-frond.md#storage-cards).
 - Connections: infrared, Bluetooth and serial link machines on one computer or on paired Fronds on your network. On Linux serial and USB also go to a PTY or TCP port. See [Connections](doc/using-frond.md#connections).
 - Modem and phones: the 68k Palms have a snap-on modem, and most ARM Palm OS devices dial through a mobile phone over infrared or Bluetooth, onto the internet. See [Dial-up modem](doc/using-frond.md#dial-up-modem).
-- Printing: every device with infrared prints to "Frond Printer", and the Danas to a USB printer, as a PDF or a raw file. See [Printing over infrared](doc/using-frond.md#printing-over-infrared).
+- Printing: every device with infrared prints to "Frond Printer", the Psions and the HP 360LX also over serial, and the Danas to a USB printer, as a PDF or a raw file. See [Printing over infrared](doc/using-frond.md#printing-over-infrared).
 - Zodiac music: Zodiac games can play their music through a SoundFont you have or a MIDI device, like a synth, instead of the FM chip. See [Music output](doc/using-frond.md#music-output).
 - Low-latency audio: less delay between a tap and the sound, for music apps like SunVox. See [Low-latency audio](doc/using-frond.md#low-latency-audio).
 - [Sync Manager](doc/using-frond.md#sync-manager) syncs Palm OS contacts, calendar, tasks and memos. [External HotSync](doc/using-frond.md#usb-hotsync) can use pilot-link.
