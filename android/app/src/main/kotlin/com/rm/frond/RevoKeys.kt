@@ -55,7 +55,7 @@ object RevoKeys {
     private val usKeys = symbols(us = true)
 
     // The legend sets used by DeviceControls' revoArt.
-    enum class Layout { UK, US, UK_5MX, MC218, GERMAN }
+    enum class Layout { UK, US, UK_5MX, MC218, GERMAN, SERIES_5_UK, SERIES_5_GERMAN, SERIES_5_ITALIAN, SERIES_5_DUTCH, OSARIS_ENGLISH, OSARIS_FRENCH, GEOFOX_UK, GEOFOX_US }
 
     // The 5mx's UK keyboard has @ under Fn on 4 and ~ shifted on the quote key, where the Revo has them the
     // other way round.
@@ -109,6 +109,75 @@ object RevoKeys {
         put('–', getValue('-'))
     }
 
+    private val series5Uk = uk5mx - '€'
+    private val series5German = german - '€' + mapOf(
+        '°' to PalmKeys.Key(KeyEvent.KEYCODE_E, fn = true),
+        ',' to PalmKeys.Key(KeyEvent.KEYCODE_PERIOD),
+        ';' to PalmKeys.Key(KeyEvent.KEYCODE_PERIOD, shift = true),
+        '.' to PalmKeys.Key(KeyEvent.KEYCODE_COMMA),
+        ':' to PalmKeys.Key(KeyEvent.KEYCODE_COMMA, shift = true),
+    )
+    private val series5Italian = series5Uk - '*' + buildMap {
+        "&/()^".forEachIndexed { i, c -> put(c, PalmKeys.Key(digit(i + 5), shift = true)) }
+        for ((c, code) in listOf(
+            'é' to KeyEvent.KEYCODE_D, 'è' to KeyEvent.KEYCODE_F, 'ì' to KeyEvent.KEYCODE_G,
+            'ò' to KeyEvent.KEYCODE_H, 'à' to KeyEvent.KEYCODE_J, 'ù' to KeyEvent.KEYCODE_K,
+        )) put(c, PalmKeys.Key(code, fn = true))
+    }
+
+    private val osarisEnglish = buildMap {
+        for (c in " \u00a0\n\r\t\b") put(c, uk.getValue(c))
+        "!@#$%^&*()".forEachIndexed { i, c -> put(c, PalmKeys.Key(digit(i), shift = true)) }
+        "{}<>[]£\\_\"".forEachIndexed { i, c -> put(c, PalmKeys.Key(digit(i), fn = true)) }
+        put('\'', PalmKeys.Key(KeyEvent.KEYCODE_APOSTROPHE))
+        put('~', PalmKeys.Key(KeyEvent.KEYCODE_APOSTROPHE, shift = true))
+        put(';', PalmKeys.Key(KeyEvent.KEYCODE_APOSTROPHE, fn = true))
+        put(',', PalmKeys.Key(KeyEvent.KEYCODE_COMMA))
+        put('/', PalmKeys.Key(KeyEvent.KEYCODE_COMMA, shift = true))
+        put('.', PalmKeys.Key(KeyEvent.KEYCODE_PERIOD))
+        put('?', PalmKeys.Key(KeyEvent.KEYCODE_PERIOD, shift = true))
+        for ((key, c) in "eyuiopl".zip("é+-×÷=:")) put(c, PalmKeys.Key(letter(key - 'a', false), fn = true))
+    }
+
+    private val osarisFrench = buildMap {
+        for (c in " \u00a0\n\r\t\b") put(c, uk.getValue(c))
+        "&é\"'()è_çà".forEachIndexed { i, c -> put(c, PalmKeys.Key(digit(i), shift = true)) }
+        "!%#~°$£\\^@".forEachIndexed { i, c -> put(c, PalmKeys.Key(digit(i), fn = true)) }
+        for ((key, c) in "euiopasdfghjkl'".zip("éù*µ={}<>[]+-×÷")) {
+            val code = if (key == '\'') KeyEvent.KEYCODE_APOSTROPHE else letter(key - 'a', false)
+            putIfAbsent(c, PalmKeys.Key(code, fn = true))
+        }
+        put(',', PalmKeys.Key(KeyEvent.KEYCODE_M))
+        put('?', PalmKeys.Key(KeyEvent.KEYCODE_M, shift = true))
+        put(';', PalmKeys.Key(KeyEvent.KEYCODE_PERIOD))
+        put('.', PalmKeys.Key(KeyEvent.KEYCODE_PERIOD, shift = true))
+        put(':', PalmKeys.Key(KeyEvent.KEYCODE_COMMA))
+        put('/', PalmKeys.Key(KeyEvent.KEYCODE_COMMA, shift = true))
+    }
+
+    private fun geofoxKeys(us: Boolean) = buildMap {
+        for (c in " \u00a0\n\r\t\b") put(c, uk.getValue(c))
+        val shifted = if (us) "!@#$%^&*()" else "!\"£$%^&*()"
+        shifted.forEachIndexed { i, c -> put(c, PalmKeys.Key(digit(i), shift = true)) }
+        fun pair(lower: Char, upper: Char, code: Int) {
+            put(lower, PalmKeys.Key(code))
+            put(upper, PalmKeys.Key(code, shift = true))
+        }
+        pair('-', '_', KeyEvent.KEYCODE_MINUS)
+        pair('=', '+', KeyEvent.KEYCODE_EQUALS)
+        pair(if (us) '`' else '#', '~', KeyEvent.KEYCODE_GRAVE)
+        pair('[', '{', KeyEvent.KEYCODE_LEFT_BRACKET)
+        pair(']', '}', KeyEvent.KEYCODE_RIGHT_BRACKET)
+        pair('\\', '|', KeyEvent.KEYCODE_BACKSLASH)
+        pair(';', ':', KeyEvent.KEYCODE_SEMICOLON)
+        pair('\'', if (us) '"' else '@', KeyEvent.KEYCODE_APOSTROPHE)
+        pair(',', '<', KeyEvent.KEYCODE_COMMA)
+        pair('.', '>', KeyEvent.KEYCODE_PERIOD)
+        pair('/', '?', KeyEvent.KEYCODE_SLASH)
+    }
+    private val geofoxUk = geofoxKeys(false)
+    private val geofoxUs = geofoxKeys(true)
+
     // Digit key i of 1 2 3 4 5 6 7 8 9 0.
     private fun digit(i: Int) = if (i == 9) KeyEvent.KEYCODE_0 else KeyEvent.KEYCODE_1 + i
 
@@ -117,7 +186,18 @@ object RevoKeys {
 
     // The key for a character on a legend set, or null when it has none.
     fun forChar(c: Char, layout: Layout): PalmKeys.Key? {
-        val german = layout == Layout.GERMAN
+        val german = layout == Layout.GERMAN || layout == Layout.SERIES_5_GERMAN
+        if (layout == Layout.OSARIS_FRENCH && c.isLetter()) {
+            val place = when (c.lowercaseChar()) {
+                'a' -> KeyEvent.KEYCODE_Q
+                'q' -> KeyEvent.KEYCODE_A
+                'w' -> KeyEvent.KEYCODE_Z
+                'z' -> KeyEvent.KEYCODE_W
+                'm' -> KeyEvent.KEYCODE_APOSTROPHE
+                else -> null
+            }
+            if (place != null) return PalmKeys.Key(place, shift = c.isUpperCase())
+        }
         return when (c) {
             in 'a'..'z' -> PalmKeys.Key(letter(c - 'a', german))
             in 'A'..'Z' -> PalmKeys.Key(letter(c - 'A', german), shift = true)
@@ -128,6 +208,13 @@ object RevoKeys {
                 Layout.UK_5MX -> uk5mx
                 Layout.MC218 -> mc218
                 Layout.GERMAN -> this.german
+                Layout.SERIES_5_UK, Layout.SERIES_5_DUTCH -> series5Uk
+                Layout.SERIES_5_GERMAN -> series5German
+                Layout.SERIES_5_ITALIAN -> series5Italian
+                Layout.OSARIS_ENGLISH -> osarisEnglish
+                Layout.OSARIS_FRENCH -> osarisFrench
+                Layout.GEOFOX_UK -> geofoxUk
+                Layout.GEOFOX_US -> geofoxUs
             }[c]
         }
     }
@@ -147,9 +234,17 @@ object RevoKeys {
 
     fun forText(text: CharSequence, layout: Layout): List<PalmKeys.Key> = text.mapNotNull { forChar(it, layout) }
 
-    fun layout(device: Device, model: PsionModel, proEnglish: Boolean = false): Layout = when {
+    fun layout(device: Device, model: PsionModel, coreLayout: String? = null): Layout = when {
+        device.geofox -> if (coreLayout == "us") Layout.GEOFOX_US else Layout.GEOFOX_UK
+        device.osaris -> if (coreLayout == "french") Layout.OSARIS_FRENCH else Layout.OSARIS_ENGLISH
+        device.psionSeries5 -> when (coreLayout) {
+            "german" -> Layout.SERIES_5_GERMAN
+            "italian" -> Layout.SERIES_5_ITALIAN
+            "dutch" -> Layout.SERIES_5_DUTCH
+            else -> Layout.SERIES_5_UK
+        }
         device.id == Device.PSION_MC218_ID -> Layout.MC218
-        device.psion5mxPro && !proEnglish -> Layout.GERMAN
+        device.psion5mxPro && coreLayout != "uk" -> Layout.GERMAN
         device.psion5mxFamily -> Layout.UK_5MX
         usKeyboard(device, model) -> Layout.US
         else -> Layout.UK
@@ -172,6 +267,9 @@ object RevoKeys {
     // On the US keyboard the Revo's ' , . key has : , . on it, Shift ? and ', so the phone's own ' , . keys
     // are typed by their character there.
     private val placedUs = placed - setOf(KeyEvent.KEYCODE_APOSTROPHE, KeyEvent.KEYCODE_COMMA, KeyEvent.KEYCODE_PERIOD)
+    private val placedGeofox = placed - (KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9).toSet() -
+        setOf(KeyEvent.KEYCODE_APOSTROPHE, KeyEvent.KEYCODE_COMMA, KeyEvent.KEYCODE_PERIOD) +
+        (KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_EQUALS)
     private val placedFiveMx = placed + setOf(KeyEvent.KEYCODE_INSERT, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_PAGE_UP)
     private const val COMMAND = KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON
 
@@ -183,9 +281,10 @@ object RevoKeys {
 
     fun hardwareKey(keyCode: Int, metaState: Int, char: Int, layout: Layout): PalmKeys.Key? {
         val positioned = when (layout) {
-            Layout.UK -> placed
+            Layout.UK, Layout.OSARIS_ENGLISH, Layout.OSARIS_FRENCH -> placed
             Layout.US -> placedUs
-            Layout.UK_5MX, Layout.MC218, Layout.GERMAN -> placedFiveMx
+            Layout.GEOFOX_UK, Layout.GEOFOX_US -> placedGeofox
+            else -> placedFiveMx
         }
         if (keyCode in positioned || metaState and COMMAND != 0 || char !in 1..0xffff) return null
         return forChar(char.toChar(), layout)

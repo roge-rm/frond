@@ -63,10 +63,50 @@ class RevoKeysFiveMxTest {
         assertEquals(11, RevoKeys.forText("Grüße, Welt", l).size)
     }
 
+    @Test fun geofoxTextFollowsTheEepromKeyboard() {
+        val geofox = Device.byId(Device.GEOFOX_ID)!!
+        val uk = RevoKeys.layout(geofox, PsionModel.REVO_PLUS, "uk")
+        val us = RevoKeys.layout(geofox, PsionModel.REVO_PLUS, "us")
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_3, shift = true), RevoKeys.forChar('£', uk))
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_APOSTROPHE, shift = true), RevoKeys.forChar('@', uk))
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_2, shift = true), RevoKeys.forChar('@', us))
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_3, shift = true), RevoKeys.forChar('#', us))
+        assertNull(RevoKeys.hardwareKey(KeyEvent.KEYCODE_NUMPAD_0, 0, '0'.code, us))
+    }
+
+    @Test fun osarisTextFollowsTheRomKeyboard() {
+        val osaris = Device.byId(Device.OSARIS_ID)!!
+        val english = RevoKeys.layout(osaris, PsionModel.REVO_PLUS, "uk")
+        val french = RevoKeys.layout(osaris, PsionModel.REVO_PLUS, "french")
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_Y, fn = true), RevoKeys.forChar('+', english))
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_Q, shift = true), RevoKeys.forChar('A', french))
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_APOSTROPHE), RevoKeys.forChar('m', french))
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_2, shift = true), RevoKeys.forChar('é', french))
+        assertEquals(PalmKeys.Key(KeyEvent.KEYCODE_M), RevoKeys.forChar(',', french))
+    }
+
+    @Test fun series5TextFollowsTheRomKeyboard() {
+        val device = Device.byId(Device.PSION_SERIES_5_ID)!!
+        fun layout(state: String) = RevoKeys.layout(device, PsionModel.REVO_PLUS, coreLayout = state)
+        val uk = layout("uk")
+        val dutch = layout("dutch")
+        val italian = layout("italian")
+        val german = layout("german")
+        assertEquals(RevoKeys.forText("y,./@", uk), RevoKeys.forText("y,./@", dutch))
+        assertEquals(listOf(key(KeyEvent.KEYCODE_Z), key(KeyEvent.KEYCODE_PERIOD),
+            key(KeyEvent.KEYCODE_COMMA), key(KeyEvent.KEYCODE_E, fn = true)), RevoKeys.forText("y,.°", german))
+        assertEquals(listOf(key(KeyEvent.KEYCODE_J, fn = true), key(KeyEvent.KEYCODE_7, shift = true),
+            key(KeyEvent.KEYCODE_0, shift = true)), RevoKeys.forText("à/^", italian))
+        for (layout in listOf(uk, dutch, italian, german)) {
+            assertNull(RevoKeys.forChar('€', layout))
+            assertNull(RevoKeys.hardwareKey(KeyEvent.KEYCODE_INSERT, 0, 'x'.code, layout))
+        }
+    }
+
     @Test fun proTypedTextFollowsTheBootedOsAndPhysicalControlsStayWithSdl() {
         val pro = Device.byId(Device.PSION_5MX_PRO_ID)!!
         val german = RevoKeys.layout(pro, PsionModel.REVO_PLUS)
-        val english = RevoKeys.layout(pro, PsionModel.REVO_PLUS, proEnglish = true)
+        val english = RevoKeys.layout(pro, PsionModel.REVO_PLUS, coreLayout = "uk")
         assertEquals(listOf(key(KeyEvent.KEYCODE_Z), key(KeyEvent.KEYCODE_Q, fn = true)), RevoKeys.forText("y@", german))
         assertEquals(listOf(key(KeyEvent.KEYCODE_Y), key(KeyEvent.KEYCODE_4, fn = true)), RevoKeys.forText("y@", english))
         assertEquals(key(KeyEvent.KEYCODE_O, fn = true), RevoKeys.hardwareKey(KeyEvent.KEYCODE_SEMICOLON, 0, 'ö'.code, german))

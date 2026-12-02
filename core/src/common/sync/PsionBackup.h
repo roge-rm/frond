@@ -98,21 +98,26 @@ void InstallSis(Remote& remote, const Bytes& sis, const std::string& sisName, ch
 // Starts an app by name ("Calc": \System\Apps\Calc\Calc.app on C:, then Z:) or a path.
 void LaunchApp(Remote& remote, const std::string& app, std::function<void(JobResult)> done);
 
+enum class DriveJobApps { all, keepClockAndCalculator };
+
 // Runs job with the programs that have files open on drive closed, as PsiWin and plptools do for a backup, and
 // starts them again after with their documents. Programs that won't close in time are left; their files then
-// come back in use.
+// come back in use. A filter limits which program IDs to close.
 void WithProgramsClosed(Remote& remote, char drive, std::function<void(std::function<void(JobResult)>)> job,
-                        std::function<void(JobResult)> done);
+                        std::function<void(JobResult)> done,
+                        std::function<bool(const std::string&)> filter = {}, DriveJobApps apps = DriveJobApps::all);
 
 // The whole drive into folder (made if missing; it must be empty), inside WithProgramsClosed. Files still in use
 // and names that aren't safe on the host are skipped and named in message. It's written into a partial folder
 // first, so a failed or dropped backup leaves folder empty.
-void BackupDrive(Remote& remote, char drive, const std::string& folder, std::function<void(JobResult)> done);
+void BackupDrive(Remote& remote, char drive, const std::string& folder, std::function<void(JobResult)> done,
+                 DriveJobApps apps = DriveJobApps::all);
 
 // A backup folder's files and folders written back onto its drive, with their attributes and times, inside
 // WithProgramsClosed. Files already there are replaced; others are left. Files still in use and names that
 // could reach outside the folder are skipped and named in message.
-void RestoreDrive(Remote& remote, const std::string& folder, std::function<void(JobResult)> done);
+void RestoreDrive(Remote& remote, const std::string& folder, std::function<void(JobResult)> done,
+                  DriveJobApps apps = DriveJobApps::all);
 // The same without closing programs first.
 void BackupDriveOpen(Remote& remote, char drive, const std::string& folder, std::function<void(JobResult)> done);
 void RestoreDriveOpen(Remote& remote, const std::string& folder, std::function<void(JobResult)> done);

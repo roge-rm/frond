@@ -29,6 +29,7 @@ inline bool hasCompactFlash(const QString& id) {
     return profile && deviceTypeHasCompactFlash5(profile->deviceType);
 }
 inline bool isDana(Device device) { return device != Device::automatic && deviceTypeIsDana5(int(device)); }
+inline bool isGeofox(Device device) { return int(device) == deviceTypeGeofoxOne; }
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
@@ -92,7 +93,7 @@ inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
-           board != DeviceBoard5::s3c2410Z22 && board != DeviceBoard5::windermereRevo && !isHp360lx(device);
+           board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device);
 }
 
 // Which settings a device supports, from the device table.
@@ -101,7 +102,7 @@ inline Capabilities capabilities(Device device) { return profile(device).capabil
 // The Dana, Psion, HP 360LX and Zaurus use their built-in keyboards.
 inline bool infraredKeyboard(Device device) {
     return capabilities(device).keyboard && !isDana(device) && !isZaurus(device) &&
-           !(device != Device::automatic && (profile(device).board == DeviceBoard5::windermereRevo ||
+           !(device != Device::automatic && (deviceTypeIsPsionEpoc5(int(device)) ||
                                              profile(device).board == DeviceBoard5::sh7707HpLx));
 }
 // The Palm Portable Keyboard on the serial port.
@@ -131,8 +132,9 @@ inline bool installsToCard(Device device) {
 }
 // A Psion (EPOC): installs .sis files and reaches its C: drive over the PLP link.
 inline bool isPsion(Device device) {
-    return device != Device::automatic && profile(device).board == DeviceBoard5::windermereRevo;
+    return deviceTypeIsPsionEpoc5(int(device));
 }
+inline bool psionCaseSwitch(Device device) { return isPsion(device) && !isGeofox(device); }
 inline bool screenOnlyChoice(Device device) { return isPsion(device) && hasCompactFlash(device); }
 inline bool psionLink(Device device) { return isPsion(device) && capabilities(device).serial; }
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
@@ -280,10 +282,27 @@ inline bool z22Nand(QFile& file) {
 // An EPOC ROM image's kind from its header (deviceProfileEpocRom5).
 inline DeviceEpocRom5 epocRom(QFile& rom) {
     const qint64 size = rom.size();
+    if (size == qint64(psionSeries5RomBytes5)) {
+        if (!rom.seek(0)) return DeviceEpocRom5::none;
+        const auto header = rom.read(psionSeries5HeaderBytes5);
+        constexpr auto nameBytes = sizeof(psionSeries5RomName5) - 1;
+        if (!rom.seek(psionSeries5NameOffset5)) return DeviceEpocRom5::none;
+        const auto name145 = rom.read(nameBytes);
+        if (!rom.seek(psionSeries5EarlyNameOffset5)) return DeviceEpocRom5::none;
+        const auto name113 = rom.read(nameBytes);
+        if (header.size() != psionSeries5HeaderBytes5 || name145.size() != nameBytes || name113.size() != nameBytes)
+            return DeviceEpocRom5::none;
+        const auto kind = deviceProfilePsionSeries5Rom5(reinterpret_cast<const uint8_t*>(header.constData()),
+                                                       reinterpret_cast<const uint8_t*>(name145.constData()),
+                                                       reinterpret_cast<const uint8_t*>(name113.constData()));
+        if (kind == DeviceEpocRom5::series5Early && firmwareFileMatches(rom.fileName(), psionSeries5Build113Firmware5))
+            return DeviceEpocRom5::series5EarlyRepaired;
+        return kind;
+    }
     const bool bootFlash = size == qint64(psion5mxProBootFlash5.bytes);
     if (!bootFlash && size != (8 << 20) && size != (12 << 20) && size != (16 << 20)) return DeviceEpocRom5::none;
     if (!rom.seek(0)) return DeviceEpocRom5::none;
-    const qint64 headerBytes = bootFlash ? psion5mxProBootHeaderBytes5 : 0x94;
+    const qint64 headerBytes = bootFlash ? psion5mxProBootHeaderBytes5 : size == (8 << 20) ? osarisHeaderBytes5 : 0x94;
     const QByteArray header = rom.read(headerBytes);
     return header.size() == headerBytes ? deviceProfileEpocRom5(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size))
                                         : DeviceEpocRom5::none;
@@ -292,10 +311,13 @@ inline DeviceEpocRom5 epocRom(QFile& rom) {
 // Check a Psion ROM against the chosen machine.
 inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString& nandPath) {
     const auto name = deviceName(device);
+    if (rom == DeviceEpocRom5::series5Early) return QStringLiteral("This Series 5 build 113 dump doesn't match the supported image.");
     if (rom == DeviceEpocRom5::none) return QStringLiteral("This file isn't a %1 ROM image.").arg(name);
     if (!deviceProfileTakesEpocRom5(int(device), rom)) {
         if (rom == DeviceEpocRom5::revo)
             return QStringLiteral("This is a Psion Revo ROM image. Choose Psion Revo or Psion Revo Plus.");
+        if (rom == DeviceEpocRom5::osaris)
+            return QStringLiteral("This is an Oregon Osaris ROM image. Choose Oregon Osaris.");
         const auto required = deviceName(static_cast<Device>(deviceProfileEpocDevice5(rom)));
         return QStringLiteral("This is a %1 ROM image. Choose %1.").arg(required);
     }
@@ -383,6 +405,8 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     if (detected && !detected->frontend.available)
         return QStringLiteral("The %1 isn't supported yet.").arg(QString::fromUtf8(detected->displayName));
     const auto epoc = epocRom(nor);
+    if (epoc == DeviceEpocRom5::series5Early)
+        return validateEpocRom(chosen, epoc, nandPath);
     Device device = chosen;
     if (device == Device::automatic) {
         device = detectDevice(norPath);

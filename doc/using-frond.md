@@ -36,6 +36,8 @@ Which ROM each 68k device and the Zodiac take:
 
 - The Series 5mx takes the UK build 260 ROM and the MC218 takes the English build 259 ROM. The Series 5mx Pro takes a bootloader and an OS or boot card. See [Psion Series 5mx family](#psion-series-5mx-family).
 
+- The Series 5, Osaris and Geofox One each take a single EPOC ROM. Choose the RAM size when adding the machine. See [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
+
 A session has your firmware, installed apps and personal data in it. Keep it to yourself.
 
 ### HP 360LX
@@ -184,7 +186,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Top bar (Android) | Auto-hide or Own space. See above. |
 | Smooth pixels | Softens the LCD. Pixels are sharp by default. |
 | Show speed | Not on the 68k Palms and Dana. Shows the clock in MHz the emulated device is running at (the Zodiac shows million instructions a second), in a small box at the bottom right of the screen, updated every second. Where the device can't be embedded in the window (Wayland, Windows, macOS) it follows the engine under the machine name instead, like "Fast · 312 MHz". Off by default. It is in the Display panel too and is saved with the machine. |
-| Screen only | Series 5mx family. Hides the frame, printed shortcuts and recorder controls and scales the LCD into the available space. |
+| Screen only | Series 5 and 5mx families, Osaris and Geofox One. Hides the frame and its controls and scales the LCD into the available space. |
 | Show keyboard | TG50, HP 360LX and the Psions. It draws the keyboard under the screen on the HP 360LX and the Psions. |
 | Jog controls, Jog in landscape | TG50 only. Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
@@ -720,22 +722,22 @@ Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted De
 
 What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus.
 
-| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo | Psion 5mx family | HP 360LX |
-|---|---|---|---|---|---|---|---|---|---| --- |
-| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes | yes |
-| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |  |
-| Microphone | | | | yes | yes | | yes |  | yes |  |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem | Serial and PC Card dial-up, PC Card Ethernet |
-| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes | yes |
-| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |  |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | | |  | |  |
-| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes | yes |  |
-| Dial-up modem | | | | | | yes, not m100, m105 | | yes | yes | yes |
-| Bluetooth | yes | yes | | yes | yes | | |  | |  |
-| Camera | | | | yes | | | |  | |  |
-| Hold | | | | | yes | | |  | |  |
-| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none | CompactFlash | CompactFlash, PC Card |
+| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo | Psion 5mx family | HP 360LX | Series 5 | Osaris | Geofox One |
+|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
+| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes | yes | yes | buzzer | yes |
+| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |  |  |  |  |
+| Microphone | | | | yes | yes | | yes |  | yes |  | yes |  | yes |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
+| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes | yes | yes | yes | yes |
+| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |  |  |  |  |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Infrared keyboard | yes | yes | yes | yes | yes | | |  | |  |  |  |  |
+| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes | yes |  | yes | yes | yes |
+| Dial-up modem | | | | | | yes, not m100, m105 | | yes | yes | yes | yes | yes | yes |
+| Bluetooth | yes | yes | | yes | yes | | |  | |  |  |  |  |
+| Camera | | | | yes | | | |  | |  |  |  |  |
+| Hold | | | | | yes | | |  | |  |  |  |  |
+| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none | CompactFlash | CompactFlash, PC Card | CompactFlash | CompactFlash | PC Card |
 
 ### Device notes
 
@@ -802,6 +804,28 @@ For the 32 MiB Series 5mx Pro, choose the 128 KiB v1.09 bootloader. Choose **OS 
 - **Display → Close case** or **Open case** operates the case switch. Set the guest's switch-off and switch-on behaviour in EPOC. Battery settings include External power. Turn on Microphone when you want to record: in the Display panel on Linux, or in the ⋮ menu on Android.
 - The Psion Revo instructions for `.sis` installs, C: Files, backup, sync, modem and printing also apply. On German Pro firmware, open Extras → Kommunikation (Strg+T) to set the Cable link. [Psion Revo](#psion-revo)
 - For a Pro recovery, keep the boot card or an exported copy. A soft reset can restart the OS already in RAM. A hard reset clears C: and starts the bootloader again. If the boot card is missing or unusable, insert a working one with Storage and let the loader retry. The v1.09 loader can also receive the OS by serial YMODEM at 115200 baud.
+
+### Psion Series 5, Oregon Osaris and Geofox One
+
+Choose the model under **Add device → Psion**, then import its ROM.
+
+| Device | Stock ROM | RAM |
+|---|---|---|
+| Psion Series 5 | 6 MiB EPOC 1.01 (145), English, German, Italian or Dutch | 4 or 8 MiB |
+| Oregon Osaris | 8 MiB EPOC 1.02 (209), English or French | 4, 8 or 16 MiB |
+| Geofox One | 8 MiB EPOC 1.01 (146), English | 4 or 16 MiB |
+
+Frond also takes the known 6 MiB English Series 5 build 113 dump. It reconstructs two missing pieces of kernel and file loader code when opening the machine and keeps the original dump in the session. The Series 5 and Osaris choose their keyboard from the ROM. Geofox has a UK or US keyboard setting and starts with UK on a new machine.
+
+- Sessions keep the ROM, C: drive, RAM size and card state. Save before changing engines. Soft reset keeps C:. Hard reset clears C:. Keep the card sidecar with the session when moving the machine.
+- D: is CompactFlash on the Series 5 and Osaris, and an ATA PC Card on the Geofox. Use **Storage** to create, import, eject or export the card. Eject it before opening its Files.
+- The Series 5 uses the same Screen only, case switch and recorder shortcuts as the 5mx. The Osaris has a buzzer, printed tap zones and a case switch. Press Esc/On if the Osaris stays asleep when the case opens.
+- The Geofox uses a pointer. Move the mouse and left-click to select, or drag and tap on a touchscreen. Right-click sends the pointer's Menu action. The Geofox's Power and Backlight keys are on its keyboard.
+- On the Geofox, switch off before simulating new main cells. Change the battery level from empty to charged while off external power, then press Power.
+- Osaris backup and restore keep Time and Calculator open and reopen the documents in other apps after the job.
+- The Psion Revo instructions cover Cable and Infrared Remote Link, SIS installs, C: Files, backup, printing and dial-up. Assign a machine in Sync settings to sync Agenda. On the Geofox, open Agenda after a sync that changes alarms. [Psion Revo](#psion-revo)
+- To use a Geofox PC Card modem, eject the storage card and choose **Insert PC Card modem** in **Storage**. In EPOC Comms, open **Setup** and select **Serial port 1**. Use external power with the stock modem settings. For manual Hayes dialling, turn off **Add LF to outgoing CR** under **Tools → Translate codes**. Reopening a saved machine keeps the modem inserted and drops the call.
+- To dial from Web, install Message Suite 1.50 and the Geofox-One Messaging Patch for v1.5. In **Control panel → Modems**, edit **Psion Travel Modem** and set **Connect via** to **Serial (port 1)**. Under **Handshaking**, turn off **Terminal detect (DSR/DTR)** and **Carrier detect (DCD)**. Set a location in **Dialling**. In **Internet**, add a dial-up service with smart dialling and manual login off. Use `12` for the number and `guest` for the username and password. Leave **Use login script** off. In Web, choose **File → Open location** to dial and **File → Disconnect from Internet** to hang up.
 
 ## Troubleshooting
 

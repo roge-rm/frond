@@ -49,6 +49,9 @@ enum DeviceType5 {
     deviceTypePsionMc218 = 44,
     deviceTypePsion5mxPro = 45,
     deviceTypeHp360lx = 46,
+    deviceTypePsionSeries5 = 47,
+    deviceTypeOregonOsaris = 48,
+    deviceTypeGeofoxOne = 49,
     deviceTypeInvalid = -1
 };
 
@@ -67,7 +70,8 @@ constexpr bool deviceTypeIsPsion5mxFamily5(int deviceType) {
 
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
-           deviceType == deviceTypeHp360lx;
+           deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
+           deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne;
 }
 
 // A Type II PC Card socket beside the CF slot (modem, Ethernet or a CF adapter).

@@ -102,7 +102,8 @@ class SdlEventHandler {
     bool OnScreen(int x, int y) const;
     SDL_Rect ScreenRect() const;
     int TabletKeyAt(int x, int y) const;
-    bool MovePen(int x, int y);
+    bool MovePen(int x, int y, bool hover = false);
+    bool Geofox() const;
     KeyId ControlAt(int x, int y, KeyId* also = nullptr) const;
     int ScreenWidth() const;
     int ScreenHeight() const;
@@ -182,6 +183,7 @@ class SdlEventHandler {
     DeviceStick padStick{};
     DeviceStick stick{};
     bool penDown{false};
+    bool pointerMenu{false};
     int revoIcon{-1};
     // A Zaurus Power tap holds the key (one built-in hold) for zaurusPowerHoldMs of guest time from
     // powerTapAt (guest ns). Losing focus keeps timed and replay holds until they finish.
