@@ -1559,9 +1559,13 @@ inline RevoLayout revoDeviceLayout(bool keyboard, float scale = 1, RevoVariant v
     const auto size = revoDeviceSize(keyboard, variant);
     return revoLayout(int(std::lround(size.x * scale)), int(std::lround(size.y * scale)), keyboard, variant);
 }
+// True for an entry of the Geofox One's tables (revoArt's own entries, not copies).
+bool revoGeofoxKey(const RevoKeyArt& key);
 // A key's matrix KeyId (revoKey), keyInvalid for a silkscreen icon or a key off the matrix. The
-// Geofox One's 12-row matrix doesn't fit revoKey's 7 rows; its ids are placeholders.
+// Geofox One's 8x12 matrix (93 keys) doesn't fit revoKey's 7 rows a column or the KeyId range, so
+// its keys have no KeyId until its profile maps them.
 inline KeyId revoArtKey(const RevoKeyArt& key) {
+    if (revoGeofoxKey(key)) return keyInvalid;
     return key.row >= 0 && key.column >= 0 ? revoKey(key.column, key.row) : keyInvalid;
 }
 // A window point on the touch panel in the guest's pen coordinates (LCD pixels, past the LCD for the

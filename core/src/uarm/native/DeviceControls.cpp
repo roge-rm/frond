@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <tuple>
 #include <vector>
@@ -6460,7 +6461,7 @@ static const RevoArt& fiveMxArt(RevoLegends legends) {
             return keys;
         }();
     };
-    const Keys ukKeys=copy([](RevoKeyArt&,std::string_view) {});
+    static const Keys ukKeys=copy([](RevoKeyArt&,std::string_view) {});
     static const std::array<const char*,9> english{"System","Word","Sheet","Data","Agenda","Time","Calc","Sketch","Extras"};
     static const Keys s5=series5(ukKeys,english,[](RevoKeyArt&,std::string_view) {});
     static const Keys s5Dutch=series5(ukKeys,{"System","Word","Sheet","Data","Agenda","Time","Calc","Sketch","Extra's"},
@@ -6604,12 +6605,23 @@ static const RevoArt& geofoxArt(RevoLegends legends) {
     return legends==RevoLegends::geofoxUs ? usArt : ukArt;
 }
 
+bool revoGeofoxKey(const RevoKeyArt& key) {
+    for(auto legends : {RevoLegends::geofox,RevoLegends::geofoxUs}) {
+        const auto& art=geofoxArt(legends);
+        if(&key>=art.keys && &key<art.keys+art.count)return true;
+    }
+    return false;
+}
+
 // The Oregon Osaris: the Revo's keyboard rows and caps (a photo of an open UK unit shows the same
 // layout at the same pitch) on the Osaris's 7x7 matrix (column, row as the ROM's EKeyb table and
 // MAME's osaris inputs give it), with Shift, Shift, Ctrl and Fn on the modifier column, placed here
 // as column 7 rows 0 to 3. Legends from the ROM's English and French keyboard tables. Zones in
 // digitiser units: five 60x40 printed zones left of the LCD and five right of it.
-static const RevoArt& osarisArt(RevoLegends legends, const RevoKeyArt* revo, size_t count) {
+template <size_t count>
+static const RevoArt& osarisArt(RevoLegends legends, const RevoKeyArt (&revo)[count]) {
+    // The Revo's 53 keys and 14 icons; the Osaris takes the keys and adds its own 10 zones.
+    static_assert(count==53+14,"the Osaris art copies the Revo's 53 keyboard keys");
     using M=RevoMark;
     const auto S=RevoPart::silkscreen;
     const SDL_Rect none{0,0,0,0};
@@ -6660,8 +6672,10 @@ static const RevoArt& osarisArt(RevoLegends legends, const RevoKeyArt* revo, siz
             };
             apply(english);
             if(fr)apply(french);
+            if(n==53)std::abort();
             keys[n++]=k;
         }
+        if(n!=53)std::abort();
         struct Zone {const char* name; const char* en; const char* fr; M mark;};
         static const Zone zones[]={
             {"icon-word","WORD","WORD",M::word},{"icon-sheet","SHEET","SHEET",M::sheet},
@@ -6674,6 +6688,7 @@ static const RevoArt& osarisArt(RevoLegends legends, const RevoKeyArt* revo, siz
             const int x=i<5 ? 0 : 380,y=int(i%5)*40;
             keys[n++]={zones[i].name,S,{x,y,60,40},none,fr ? zones[i].fr : zones[i].en,"","",zones[i].mark,-1,-1};
         }
+        if(n!=keys.size())std::abort();
         return keys;
     };
     static const Keys en=make(false),fr=make(true);
@@ -6770,7 +6785,7 @@ const RevoArt& revoArt(RevoLegends legends) {
         }
         return keys;
     }();
-    if(revoFamily(legends)==RevoFamily::osaris)return osarisArt(legends,uk,std::size(uk));
+    if(revoFamily(legends)==RevoFamily::osaris)return osarisArt(legends,uk);
     static const RevoArt ukArt{uk,std::size(uk)},usArt{us.data(),us.size()};
     return legends==RevoLegends::us ? usArt : ukArt;
 }

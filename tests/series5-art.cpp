@@ -226,6 +226,19 @@ int main(int argc, char** argv) {
     const Family geofox{RevoFamily::geofox,
         {{RevoVariant::geofox,RevoLegends::geofox,"geofox-one-uk"},{RevoVariant::geofoxUs,RevoLegends::geofoxUs,"geofox-one-us"}},
         94,93,0,0,4};
+    // Every variant's keys have distinct KeyIds; the Geofox One's have none until its profile maps them.
+    for(int v=0;v<=int(RevoVariant::geofoxUs);++v) {
+        const auto variant=RevoVariant(v);
+        const auto& art=revoArt(revoDefaultLegends(variant));
+        std::set<int> ids;
+        for(size_t i=0;i<art.count;++i) {
+            const KeyId id=revoArtKey(art.keys[i]);
+            if(revoFamily(variant)==RevoFamily::geofox)assert(id==keyInvalid);
+            if(id==keyInvalid)continue;
+            assert(id>keyInvalid && id<keyIdCount);
+            if(!ids.insert(id).second) {std::fprintf(stderr,"variant %d: %s shares its KeyId\n",v,art.keys[i].name);return 1;}
+        }
+    }
     for(const auto* f : {&series5,&osaris,&geofox})
         if(const int failed=familyChecks(*f))return failed;
 
