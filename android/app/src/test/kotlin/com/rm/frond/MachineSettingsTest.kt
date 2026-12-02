@@ -25,6 +25,13 @@ class MachineSettingsTest {
 
     private fun settings(file: File) = MachineSettings.from(SessionMetadata.read(file) { legacy }.optJSONObject("settings"))
 
+    @Test fun series5RamDefaultsAndRoundTrips() {
+        assertEquals(8, MachineSettings.from(JSONObject()).series5RamMib)
+        val chosen = MachineSettings(series5RamMib = 4)
+        assertEquals(4, MachineSettings.from(chosen.json()).series5RamMib)
+        assertEquals(8, MachineSettings.from(JSONObject().put("series5RamMib", 16)).series5RamMib)
+    }
+
     @Test fun independentControlVisibilityDefaultsAndRoundTrips() {
         // New machines put the jog controls left of the keyboard; settings from before the
         // choice keep them left of the screen.

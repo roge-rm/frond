@@ -248,8 +248,9 @@ object Firmware {
         when (val kind = try { epocRom(nor) } catch (e: IOException) { return null }) {
             EpocRom.REVO -> return Device.byId(EPOC_REVO)
             EpocRom.SIXTEEN -> return Device.byId(EPOC_618C)
-            EpocRom.SERIES_5MX, EpocRom.MC218, EpocRom.SERIES_5MX_PRO ->
+            EpocRom.GEOFOX, EpocRom.OSARIS, EpocRom.SERIES_5, EpocRom.SERIES_5_EARLY_REPAIRED, EpocRom.SERIES_5MX, EpocRom.MC218, EpocRom.SERIES_5MX_PRO ->
                 return Device.shown.firstOrNull { takesEpocRom(it, kind) }
+            EpocRom.SERIES_5_EARLY -> return null
             EpocRom.NONE -> {}
         }
         val info = try { inspect(nor) } catch (e: IOException) { return null }
@@ -261,7 +262,10 @@ object Firmware {
     const val NOT_DETECTED = "Frond can't tell which device this firmware is for. Choose the device."
 
     // The EPOC ROM header follows deviceProfileEpocRom5.
-    enum class EpocRom { NONE, REVO, SIXTEEN, SERIES_5MX, MC218, SERIES_5MX_PRO }
+    enum class EpocRom { NONE, REVO, SIXTEEN, SERIES_5MX, MC218, SERIES_5MX_PRO, SERIES_5, SERIES_5_EARLY, SERIES_5_EARLY_REPAIRED, OSARIS, GEOFOX }
+    private const val SERIES_5_EARLY_MESSAGE = "This Series 5 build 113 dump doesn't match the supported image."
+    private val SERIES_5_BUILD_113 = KnownFile("S5_v1.00(113)_eng.bin", 6L shl 20,
+        "37fbd91093dfe80b49d7925da54d945eb1ee5126618aecbdd931c217d46552ce")
     private const val EPOC_REVO = "psion-revo"
     private const val EPOC_PLUS = "psion-revo-plus"
     private const val EPOC_618C = "psion-revo-618c"
@@ -271,14 +275,18 @@ object Firmware {
         EpocRom.SERIES_5MX -> device.id == Device.PSION_5MX_ID
         EpocRom.MC218 -> device.id == Device.PSION_MC218_ID
         EpocRom.SERIES_5MX_PRO -> device.psion5mxPro
-        EpocRom.NONE -> false
+        EpocRom.SERIES_5, EpocRom.SERIES_5_EARLY_REPAIRED -> device.psionSeries5
+        EpocRom.OSARIS -> device.osaris
+        EpocRom.GEOFOX -> device.geofox
+        EpocRom.NONE, EpocRom.SERIES_5_EARLY -> false
     }
 
     fun epocRom(rom: File): EpocRom = RandomAccessFile(rom, "r").use { file ->
-        epocRom(file.length()) { at, count ->
+        val kind = epocRom(file.length()) { at, count ->
             file.seek(at)
             ByteArray(count).also { file.readFully(it) }
         }
+        if (kind == EpocRom.SERIES_5_EARLY && matches(rom, SERIES_5_BUILD_113)) EpocRom.SERIES_5_EARLY_REPAIRED else kind
     }
 
     internal fun epocRom(size: Long, read: (Long, Int) -> ByteArray): EpocRom {
@@ -290,7 +298,27 @@ object Firmware {
             return if (word(0) == 0xea000006L && word(4) == 0xea000006L && word(0x18) == 0xea00199bL && word(0x278) == 0xeb0033edL)
                 EpocRom.SERIES_5MX_PRO else EpocRom.NONE
         }
+        if (size == 6L shl 20) {
+            if (word(0) != 0xea00003eL || word(4) != 0L || word(0x8c) != 0x50000000L ||
+                word(0x90) != size || word(0x94) !in 0x50000000L until (0x50000000L + size) ||
+                word(0x98) != 0x80100000L || word(0x9c) != 0x80000000L || word(0xcc) != 0L)
+                return EpocRom.NONE
+            val name = "SERIES5 R1".toByteArray(Charsets.US_ASCII)
+            return when {
+                word(0x80) == 0x00910101L && read(0x7bab8, name.size).contentEquals(name) -> EpocRom.SERIES_5
+                word(0x80) == 0x00710001L && read(0x7a454, name.size).contentEquals(name) -> EpocRom.SERIES_5_EARLY
+                else -> EpocRom.NONE
+            }
+        }
         if (size != revoSize && size != mc218Size && size != fullSize) return EpocRom.NONE
+        if (size == revoSize && word(0) == 0xea00003eL && word(4) == 0L && word(0x80) == 0x00d10201L &&
+            word(0x84) == 0xfe692c00L && word(0x8c) == 0x50000000L && word(0x90) == size &&
+            word(0x94) == 0x50000ca0L && word(0x98) == 0x80000000L && word(0xcc) == 0x50001710L)
+            return EpocRom.OSARIS
+        if (size == revoSize && word(0) == 0xea00003eL && word(4) == 0L && word(0x80) == 0x00920101L &&
+            word(0x84) == 0x2fc43000L && word(0x8c) == 0x50000000L && word(0x90) == size &&
+            word(0x94) == 0x50001010L && word(0x98) == 0x80100000L && word(0x9c) == 0x80000000L && word(0xcc) == 0L)
+            return EpocRom.GEOFOX
         val logicalSize = if (size == mc218Size) fullSize else size
         if (word(0) != 0xea00003eL || word(4) != 0xea0003ccL || word(0x8c) != 0x50000000L ||
             word(0x90) != logicalSize) return EpocRom.NONE
@@ -312,6 +340,10 @@ object Firmware {
     }
 
     private fun epocChoice(rom: EpocRom): String = when (rom) {
+        EpocRom.GEOFOX -> "This is a Geofox One ROM image. Choose Geofox One."
+        EpocRom.OSARIS -> "This is an Oregon Osaris ROM image. Choose Oregon Osaris."
+        EpocRom.SERIES_5, EpocRom.SERIES_5_EARLY_REPAIRED -> "This is a Psion Series 5 ROM image. Choose Psion Series 5."
+        EpocRom.SERIES_5_EARLY -> SERIES_5_EARLY_MESSAGE
         EpocRom.SIXTEEN -> "This is a Psion Revo 618c ROM. Choose Psion Revo 618c."
         EpocRom.SERIES_5MX -> fiveMxChoice(Device.PSION_5MX_ID)
         EpocRom.MC218 -> fiveMxChoice(Device.PSION_MC218_ID)
@@ -325,6 +357,7 @@ object Firmware {
         return when {
             device.psion5mxPro && kind in listOf(EpocRom.NONE, EpocRom.SERIES_5MX_PRO) && !matches(rom, psionProBootFlash) ->
                 "Choose the Series 5mx Pro v1.09 bootloader."
+            kind == EpocRom.NONE && device.psionSeries5 -> "This file isn't a Psion Series 5 ROM image."
             kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM."
             !takesEpocRom(device, kind) -> epocChoice(kind)
             nand != null -> "The ${device.label} has no NAND. Leave the NAND image empty."
@@ -542,6 +575,10 @@ object Firmware {
                 } finally {
                     rom.delete()
                 }
+            }
+            if (to.length() == 6L shl 20 && epocRom(to) == EpocRom.SERIES_5_EARLY) {
+                to.delete()
+                return SERIES_5_EARLY_MESSAGE
             }
             return null
         } catch (e: Exception) {

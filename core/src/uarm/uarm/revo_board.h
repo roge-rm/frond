@@ -9,19 +9,27 @@
 #include <string>
 #include <vector>
 
+#include "CPU.h"
 #include "revo_eeprom.h"
 
 struct WindermereOptions {
+    enum class Asic { windermere, eiger7110, eiger7111, eigerGeofox };
+    Asic asic = Asic::windermere;
     bool series5mx = false;
     bool bootFlash = false;
+    // CPU model and CP15 ID for this board.
+    ArmCpuModel cpuModel = ArmCpuModel::arm710t;
+    uint32_t cpuid = 0x41807100;
     // CS0 starts at 0x00000000 and CS1 at 0x10000000. The image holds the two chips in that order.
     // Each ROM chip repeats through its own 256 MiB window. The 5mx Pro maps only its boot flash.
-    // For ROM boards a zero CS1 size means both chips are the same size.
+    // On boards with two chips a zero CS1 size means both chips are the same size.
     uint32_t romChipBytes = 4u << 20;
     uint32_t romChip1Bytes = 0;
-    uint32_t cs1Bytes() const { return bootFlash ? 0 : romChip1Bytes ? romChip1Bytes : romChipBytes; }
+    uint32_t cs1Bytes() const { return bootFlash || asic == Asic::eiger7111 ? 0 : romChip1Bytes ? romChip1Bytes : romChipBytes; }
     // DRAM on the first bank (0xc0000000), repeating through its 256 MiB; the other three banks are empty.
     uint32_t ramBytes = 8u << 20;
+    // Zero puts all DRAM in the first bank. A smaller size splits it across the first two banks.
+    uint32_t ramBankBytes = 0;
     // Board inputs on ports A to E where the pin isn't driven (keys come in through keyboardRows).
     // ASSUMPTION "Revo idle pins": all low (no dock, no DC) until M6 reads what each pin means, but PD7,
     // the HDQ line to the BQ2018 fuel gauge, which idles high (pulled up).
@@ -39,6 +47,7 @@ struct WindermereOptions {
     // drops that one setting so a new or hard reset Revo keeps the RTC's time, as a Palm keeps its clock.
     // Off, the guest's default time stands, as on the real Revo.
     bool keepClockOnColdStart = true;
+    Microwire16x16::State series5Eeprom{};
     RevoEepromContents eeprom = revoEeprom::make(8u << 20, "FROND0000000001", 0);
 };
 

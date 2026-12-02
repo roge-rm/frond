@@ -71,6 +71,7 @@ SOURCE_CXX =		 					\
 	uarm/sh7707_timers.cpp \
 	uarm/soc_Revo.cpp				\
 	uarm/windermere_machine.cpp			\
+	uarm/soc_Eiger.cpp				\
 	uarm/soc_Windermere.cpp			\
 	uarm/windermere_timers.cpp			\
 	uarm/windermere_ssp.cpp			\

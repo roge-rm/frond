@@ -563,7 +563,8 @@ struct MemoryPsion final : frondPlp::Remote {
     std::map<std::string, Bytes> files;
     bool hangExec{false}, contactsOpen{true}, agendaOpen{false};
     std::string agendaDocument;
-    unsigned agendaStarts{0}, agendaStops{0};
+    unsigned agendaStarts{0}, agendaStops{0}, otherStops{0};
+    bool ignoreAgendaClose{false};
     std::vector<std::function<void()>> held;
     void Dir(const std::string&, std::function<void(int32_t, std::vector<frondPlp::DirEntry>)> done) override { done(0, {}); }
     void Read(const std::string& path, std::function<void(int32_t, Bytes)> done) override {
@@ -609,9 +610,13 @@ struct MemoryPsion final : frondPlp::Remote {
     }
     void Stop(const std::string& id, Done done) override {
         if (id == "Agenda.$2") {
-            agendaOpen = false;
+            agendaOpen = ignoreAgendaClose;
+            ignoreAgendaClose = false;
             ++agendaStops;
-        } else contactsOpen = false;
+        } else {
+            contactsOpen = false;
+            ++otherStops;
+        }
         done(0);
     }
 };
@@ -628,8 +633,8 @@ std::set<std::string> PsionNames(const MemoryPsion& psion) {
 }
 
 // One whole psion-sync as runPsionJob runs it: the job, then Settle.
-frondPlp::JobResult PsionSync(MemoryPsion& psion) {
-    frondPlp::PsionPimSync sync;
+frondPlp::JobResult PsionSync(MemoryPsion& psion, bool hasContacts = true) {
+    frondPlp::PsionPimSync sync(hasContacts);
     frondPlp::JobResult result{-1, "not finished"};
     bool finished = false;
     sync.Start(psion, [&](frondPlp::JobResult r) { result = std::move(r); finished = true; });
@@ -785,13 +790,13 @@ PimRecord Mapped(const PimRecord& from) {
     return to;
 }
 
-void AgendaSeries5mx() {
+void AgendaModel(uint8_t revision, uint8_t minor = 1) {
     std::string error, hash;
     EpocStore store;
     CHECK(store.Load(EpocAgenda::MakeEmpty(), error));
     Bytes ids = store.Stream(9);
-    // The eight model stream IDs are the same in the Series 5mx's ER5 format.
-    ids[2] = 0x8e;
+    ids[1] = minor;
+    ids[2] = revision;
     store.Set(9, ids);
     const Bytes empty = store.Save();
     EpocAgenda book;
@@ -1457,6 +1462,17 @@ void AgendaSession(const std::filesystem::path& work, const std::string& path = 
     auto r = PsionSync(psion);
     CHECK(r.ok() && r.message.find("Agenda synced: 0 to the Psion, 2 from it, 0 deleted") != std::string::npos);
     CHECK(ProfileAgenda(root) == std::set<std::string>({"Lunch", "Buy milk"}));
+    const auto otherStops = psion.otherStops;
+    const auto assigned = SyncManager::Get().Options();
+    auto unassigned = assigned;
+    unassigned.machineKey.clear();
+    SyncManager::Get().Configure(unassigned);
+    const auto beforeUnassigned = psion.agendaStops;
+    const auto refused = PsionSync(psion, false);
+    CHECK(!refused.ok() && refused.message.find("Choose a machine") != std::string::npos);
+    CHECK(psion.agendaStops == beforeUnassigned && psion.otherStops == otherStops && psion.contactsOpen);
+    SyncManager::Get().Configure(assigned);
+    CHECK(PsionSync(psion, false).ok() && psion.otherStops == otherStops && psion.contactsOpen);
 
     // The profile drops Lunch and adds Dinner; the job is cancelled after both swaps and the checkpoint puts the
     // old files back. Contacts and Agenda changes go back together.
@@ -1492,7 +1508,8 @@ void AgendaSession(const std::filesystem::path& work, const std::string& path = 
     CHECK(ProfileAgenda(root) == std::set<std::string>({"Dinner", "Buy milk"}));
     CHECK(PsionAgenda(psion, path) == std::set<std::string>({"Lunch", "Buy milk"}));
     const auto starts = psion.agendaStarts;
-    const auto stops = psion.agendaStops;
+    const auto stops = psion.agendaStops + 1; // The first close arrives before Agenda handles it.
+    psion.ignoreAgendaClose = true;
     r = PsionSync(psion);
     CHECK(r.ok() && r.message.find("Agenda synced: 1 to the Psion, 0 from it, 1 deleted") != std::string::npos);
     CHECK(PsionAgenda(psion, path) == std::set<std::string>({"Dinner", "Buy milk"}));
@@ -1662,7 +1679,9 @@ int main(int argc, char** argv) {
     ContactsRestoredOlder(work);
     Session(work);
     AgendaRoundTrip();
-    AgendaSeries5mx();
+    AgendaModel(0x53, 0);  // Geofox One
+    AgendaModel(0x5a);  // Osaris
+    AgendaModel(0x8e);  // Series 5mx
     AgendaExtendedProperties();
     AgendaSets();
     AgendaFormattedText();

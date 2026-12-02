@@ -28,7 +28,7 @@ class SocRevo : public SoC {
     // engine (FastEngine says whether it is on). nullptr with the reason in error for a ROM image the device
     // doesn't take.
     static SocRevo* Create(const uint8_t* rom, size_t size, DeviceType5 device, uint32_t rtcStart, bool fast,
-                           std::string& error);
+                           std::string& error, uint32_t ram = 0);
     bool HasCompactFlashSlot() const override { return deviceTypeHasCompactFlash5(device); }
     bool InsertCompactFlash(bool writeProtected) override { return machine->insertCompactFlash(writeProtected); }
     void EjectCompactFlash() override { machine->ejectCompactFlash(); }
@@ -41,6 +41,7 @@ class SocRevo : public SoC {
     // one until the next Reset or HardReset, and Locale stays the running one until then.
     uint8_t Locale() const;
     void SetLocale(uint8_t locale);
+    const char* KeyboardLayout() const;
     bool EnglishProKeyboard() const { return machine->englishProKeyboard(); }
 
     // The reset button: a warm boot with C: kept.
@@ -67,7 +68,7 @@ class SocRevo : public SoC {
     DisplayMode GetDisplayMode() override { return deviceConfigurationDefaultDisplayMode(device); }
     void SuspendTimerInterrupts(bool) override {}
     // Off in standby or with the panel off.
-    bool LcdEnabled() override { return !machine->inStandby() && machine->soc.lcd.on(); }
+    bool LcdEnabled() override { return machine->lcdOn(); }
     bool PowerSleeping() const override { return machine->inStandby(); }
     // UART1 in SIR mode behind the IR transceiver, for beaming and the IR phone.
     HostInfraredPort* InfraredHostPort() override { return machine->infraredPort(); }
@@ -117,7 +118,10 @@ class SocRevo : public SoC {
     // After a load or reset: host keys and pen up, the frame drawn again.
     void StateChanged();
     // The matrix spot of a host key, false for a key the Revo hasn't got.
-    static bool KeySpot(KeyId key, unsigned& column, unsigned& row);
+    bool KeySpot(KeyId key, unsigned& column, unsigned& row);
+    bool keyDown(unsigned column, unsigned row) const;
+    void setKey(unsigned column, unsigned row, bool down);
+    bool isGeofox() const { return device == deviceTypeGeofoxOne; }
 
     std::vector<uint8_t> rom, saved;
     DeviceType5 device{deviceTypePsionRevo};
@@ -131,9 +135,9 @@ class SocRevo : public SoC {
     // Guest time the pen and each key last went down: an up waits until it has been down minHoldNs, so a
     // quick host click still reaches EKeyb's scan and Exyin's readings.
     static constexpr uint64_t minHoldNs = 80000000;
-    uint64_t penDownAt{0}, keyDownAt[8][7]{};
+    uint64_t penDownAt{0}, keyDownAt[9][12]{};
     // Leave time for EKeyb to see the release before the same matrix key goes down again.
-    uint64_t keyMayRepeatAt[8][7]{};
+    uint64_t keyMayRepeatAt[9][12]{};
     // Keys held through JamKey, let go when guest time reaches untilNs.
     struct Jam { KeyId key; uint64_t untilNs; };
     std::vector<Jam> jams;
@@ -153,6 +157,7 @@ class SocRevo : public SoC {
     void FenceMicrophone(bool on);
     void DisarmMicrophone();
     uint8_t ReadMicrophone();
+    bool HasMicrophone() const;
     void PushFrame(uint32_t frame);
     FILE* capture{nullptr};
     uint64_t captureFrames{0}, captureLoud{0};

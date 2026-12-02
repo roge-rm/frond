@@ -79,9 +79,9 @@ static void lists() {
         const auto& strip = deviceControls(profile.art, profile.frontend.clieGamepad);
         for (auto key : keys) {
             const KeyId id = palmKeyToKeyId(key);
-            // The Zaurus keys are on its own panel, not a strip.
+            // The Zaurus and Psions use their keyboard art.
             bool found = key == PalmKey::power || key == PalmKey::voice || deviceTypeIsZaurus5(profile.deviceType) ||
-                         deviceTypeIsPsion5mxFamily5(profile.deviceType) ||
+                         deviceTypeIsPsionEpoc5(profile.deviceType) ||
                          (zodiacController(profile) && key <= PalmKey::right);  // the Zodiac's stick
             for (size_t i = 0; i < strip.count; ++i) found |= strip.buttons[i].key == id;
             if (!found) std::fprintf(stderr, "%s: %s isn't on its strip\n", profile.name, palmKeyId(key));
@@ -125,6 +125,13 @@ static void psionControls() {
         assert(psionControllerKey(SDLK_F5) == keyInvalid);
     }
     assert(decodeControllerMap("a:psion-record", named("psion-revo")).keys.empty());
+    const auto& geofox = named("geofox-one");
+    assert(controllerPalmKeys(geofox).size() == 6);
+    const auto defaults = controllerDefaults(geofox);
+    assert(gamepadInput(defaults, padKeyBit(PadKey::a), 0, 0, false, false, nullptr, false, false, true).keys ==
+           deviceKeyBit(geofoxKey(5, 11)));
+    assert(psionControllerKey(SDLK_RETURN, false, true) == geofoxKey(5, 11));
+    assert(psionControllerKey(SDLK_ESCAPE, false, true) == keyIdPower);
 }
 
 // The defaults press what the fixed mapping did before maps.

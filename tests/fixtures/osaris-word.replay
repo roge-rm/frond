@@ -1,0 +1,5 @@
+# Open Word from the stock EPOC System screen.
+45000 snapshot system.png
+46000 pen-down -30 20
+46200 pen-up
+49000 snapshot word.png

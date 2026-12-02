@@ -118,10 +118,12 @@ struct FakePsion final : Remote {
         bool stubborn{false};
     };
     std::vector<Program> running;
+    std::map<std::string, std::string> openingDocuments;
     std::vector<std::string> stops;
     uint64_t clock = 63000000000000000ull;
     int32_t readError{0};   // answered for every read when set
     bool dropReads{false};  // reads never answered, as when the link goes
+    bool refuseRomTails{false};
 
     static std::string Key(std::string p) {
         for (auto& c : p) c = char(std::toupper(uint8_t(c)));
@@ -217,6 +219,12 @@ struct FakePsion final : Remote {
         stops.push_back(id);
         for (auto it = running.begin(); it != running.end(); ++it)
             if (it->id == id && !it->stubborn) {
+                const auto opening = openingDocuments.find(id);
+                if (opening != openingDocuments.end()) {
+                    it->arguments = opening->second;
+                    openingDocuments.erase(opening);
+                    break;
+                }
                 for (const auto& f : it->files) inUse.erase(f);
                 running.erase(it);
                 break;
@@ -225,8 +233,9 @@ struct FakePsion final : Remote {
     }
     void Exec(const std::string& program, const std::string& arguments, Done done) override {
         execs.push_back(arguments.empty() ? program : program + " " + arguments);
-        // Only ROM apps here.
-        done(program.rfind("Z:", 0) == 0 ? errNone : errNotFound);
+        const bool romApp = program.rfind("Z:", 0) == 0;
+        if (refuseRomTails && romApp && !arguments.empty()) return done(-38);
+        done(romApp || (refuseRomTails && File(program)) ? errNone : errNotFound);
     }
     const Bytes* File(const std::string& path) const {
         auto it = nodes.find(Key(path));
@@ -327,6 +336,29 @@ void TestBackupRestore(const fs::path& work) {
            psion.execs[0] == "Z:\\System\\Apps\\Agenda\\Agenda.app C:\\Documents\\Agenda");
     assert(fs::exists(folder / "C" / "Documents" / "Agenda"));
     assert(fs::exists(folder / "C" / "Documents" / fs::u8path("Caf\xc3\xa9") / "menu"));
+    fs::remove_all(work / "osaris");
+    FakePsion osaris;
+    osaris.refuseRomTails = true;
+    osaris.MakeDir("C:\\Documents", [](int32_t) {});
+    osaris.Write("C:\\Documents\\Word", Of("text"), [](int32_t) {});
+    osaris.running = {
+        {"Word.$07", "Z:\\System\\Apps\\Word\\Word.app", "Word", {"C:\\DOCUMENTS\\WORD"}},
+        {"Time.$11", "Z:\\System\\Apps\\TimeW\\TimeW.app", "Time", {}},
+        {"Calc.$12", "Z:\\System\\Apps\\Calc\\Calc.app", "Calculatrice", {}},
+        {"Other.$13", "Z:\\System\\Apps\\Other\\Other.app", "custom tail", {}},
+    };
+    osaris.openingDocuments.emplace("Word.$07", "C:\\Documents\\Word");
+    osaris.inUse.insert("C:\\DOCUMENTS\\WORD");
+    BackupDrive(osaris, 'C', (work / "osaris").string(), [&](JobResult r) { result = r; },
+                DriveJobApps::keepClockAndCalculator);
+    assert(result.ok());
+    assert(osaris.stops == std::vector<std::string>({"Word.$07", "Other.$13", "Word.$07"}));
+    assert(fs::exists(work / "osaris" / "C" / "Documents" / "Word"));
+    assert(result.message.find("These didn't start again:\nOther.$13") != std::string::npos);
+    assert(osaris.execs == std::vector<std::string>({
+        "Z:\\System\\Apps\\Word\\Word.app C:\\Documents\\Word", "C:\\Documents\\Word",
+        "Z:\\System\\Apps\\Other\\Other.app custom tail",
+    }));
     // Not into a folder with something in it.
     BackupDrive(psion, 'C', folder.string(), [&](JobResult r) { result = r; });
     assert(!result.ok() && result.message.find("empty folder") != std::string::npos);

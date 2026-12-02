@@ -10,6 +10,9 @@
 
 #include "device_configuration.h"
 #include "psion_5mx_board.h"
+#include "psion5_board.h"
+#include "osaris_board.h"
+#include "geofox_board.h"
 
 namespace {
 // Each machine run covers up to sliceNs of guest time, so input lands within a millisecond of it.
@@ -24,7 +27,7 @@ uint32_t litLcd(uint8_t grey) {
 }  // namespace
 
 SocRevo* SocRevo::Create(const uint8_t* data, size_t size, DeviceType5 device, uint32_t rtcStart, bool fast,
-                         std::string& error) {
+                         std::string& error, uint32_t ram) {
     const auto epoc = deviceProfileEpocRom5(data, size);
     if (!deviceProfileTakesEpocRom5(device, epoc)) {
         error = "firmware does not match the selected Psion";
@@ -39,16 +42,60 @@ SocRevo* SocRevo::Create(const uint8_t* data, size_t size, DeviceType5 device, u
     const auto seriesModel = device == deviceTypePsionMc218 ? psion5mxBoard::Model::mc218
                              : device == deviceTypePsion5mxPro ? psion5mxBoard::Model::series5mxPro
                                                                : psion5mxBoard::Model::series5mx;
-    const auto options = deviceTypeIsPsion5mxFamily5(device) ? psion5mxBoard::options(rtcStart, seriesModel)
+    auto options = deviceTypeIsPsion5mxFamily5(device) ? psion5mxBoard::options(rtcStart, seriesModel)
                                                           : revoBoard::options(model, rtcStart);
-    soc->machine = WindermereMachine::create(options, soc->rom, fast, error);
+    if (device == deviceTypePsionSeries5) {
+        if (!ram) ram = psion5Board::defaultRam;
+        if (!deviceProfileSupportsRam5(device, ram)) {
+            error = "unsupported Series 5 RAM size";
+            return nullptr;
+        }
+        options = psion5Board::options(0, 0, ram);
+        options.keepClockOnColdStart = true;
+        options.rtcStart = rtcStart;
+    }
+    if (device == deviceTypeOregonOsaris) {
+        if (!ram) ram = osarisBoard::defaultRam;
+        if (!deviceProfileSupportsRam5(device, ram)) {
+            error = "unsupported Osaris RAM size";
+            return nullptr;
+        }
+        options = osarisBoard::options(ram);
+        options.keepClockOnColdStart = true;
+        options.rtcStart = rtcStart;
+    }
+    if (device == deviceTypeGeofoxOne) {
+        if (!ram) ram = geofoxBoard::defaultRam;
+        if (!deviceProfileSupportsRam5(device, ram)) {
+            error = "unsupported Geofox One RAM size";
+            return nullptr;
+        }
+        options = geofoxBoard::options(false, ram);
+        options.keepClockOnColdStart = true;
+        options.rtcStart = rtcStart;
+    }
+    auto mappedRom = soc->rom;
+    if (epoc == DeviceEpocRom5::series5EarlyRepaired) {
+        if (!psion5Board::repairBuild113(mappedRom)) {
+            error = "the Series 5 build 113 firmware patches do not match";
+            return nullptr;
+        }
+        std::cerr << "Series 5 build 113 RAM overlays reconstructed" << std::endl;
+    }
+    soc->machine = WindermereMachine::create(options, std::move(mappedRom), fast, error);
     if (!soc->machine) return nullptr;
     soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(device, soc->GetDisplayMode());
     soc->ramSize = soc->machine->dramBytes();
     soc->SetBattery(soc->battery);
     soc->speaker.out = [s = soc.get()](uint32_t frame) { s->PushFrame(frame); };
-    soc->speaker.attach(soc->machine->soc, [s = soc.get()] { return s->machine->codecGain(); });
-    if (deviceTypeIsPsion5mxFamily5(device))
+    std::function<bool()> fixedBuzzer;
+    if (device == deviceTypeOregonOsaris) fixedBuzzer = [s = soc.get()] { return s->machine->fixedBuzzer(); };
+    soc->speaker.attach(soc->machine->soc, [s = soc.get()] { return s->machine->codecGain(); },
+                        [s = soc.get()] {
+                            return (s->device != deviceTypePsionSeries5 && s->device != deviceTypeOregonOsaris && !s->isGeofox()) ||
+                                   !s->PowerSleeping();
+                        }, std::move(fixedBuzzer));
+    if (soc->HasMicrophone())
         soc->machine->microphoneSample = [s = soc.get()] { return s->ReadMicrophone(); };
     soc->StateChanged();
     // The owner keeps it for the life of the process, like the machine inside.
@@ -63,7 +110,10 @@ void SocRevo::TakeResetLocale() {
     resetLocale.reset();
 }
 
-uint8_t SocRevo::Locale() const { return revoEeprom::locale(machine->eeprom.contents()); }
+uint8_t SocRevo::Locale() const {
+    if (isGeofox()) return machine->geofoxUsKeyboard() ? 2 : 0;
+    return revoEeprom::locale(machine->eeprom.contents());
+}
 
 void SocRevo::SetLocale(uint8_t locale) {
     if (booted) {
@@ -71,16 +121,59 @@ void SocRevo::SetLocale(uint8_t locale) {
         resetLocale = locale;
         return;
     }
+    if (isGeofox()) {
+        machine->setGeofoxKeyboard(locale == 2);
+        return;
+    }
     RevoEepromContents c = machine->eeprom.contents();
     revoEeprom::setLocale(c, locale);
     machine->eeprom.load(c);
 }
 
+const char* SocRevo::KeyboardLayout() const {
+    if (isGeofox()) return Locale() == 2 ? "us" : "uk";
+    if (device == deviceTypePsionSeries5) {
+        switch (machine->romChecksum()) {
+            case psionSeries5Firmware5[1].crc32:
+            case psionSeries5Firmware5[4].crc32: return "german";
+            case psionSeries5Firmware5[2].crc32: return "italian";
+            case psionSeries5Firmware5[3].crc32: return "dutch";
+            default: return "uk";
+        }
+    }
+    if (device == deviceTypeOregonOsaris)
+        return machine->romChecksum() == osarisFirmware5[1].crc32 ? "french" : "uk";
+    return EnglishProKeyboard() ? "uk" : "german";
+}
+
 // The clock PWRCNT picks; Run applies the speed setting on top of it.
-uint64_t SocRevo::CoreHz() const { return machine->soc.cpuHz(); }
+uint64_t SocRevo::CoreHz() const {
+    if (device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris || isGeofox()) return deviceProfileOriginalHz5(device);
+    return machine->soc.cpuHz();
+}
 
 bool SocRevo::KeySpot(KeyId key, unsigned& column, unsigned& row) {
+    if (isGeofox()) {
+        if (key == keyIdPower) {
+            column = geofoxKeys::columns;
+            row = 0;
+            return true;
+        }
+        const int index = int(key) - keyIdGeofoxKeyboard;
+        if (index < 0 || unsigned(index) >= geofoxKeys::columns * geofoxKeys::rows) return false;
+        column = index / geofoxKeys::rows;
+        row = index % geofoxKeys::rows;
+        return true;
+    }
+    const bool osaris = device == deviceTypeOregonOsaris;
     auto spot = [&](const char* name) {
+        if (osaris) {
+            int c, r;
+            if (!osarisBoard::findKey(name, c, r)) return false;
+            column = unsigned(c);
+            row = unsigned(r);
+            return true;
+        }
         const auto* k = revoBoard::findKey(name);
         column = k->column;
         row = k->row;
@@ -98,7 +191,26 @@ bool SocRevo::KeySpot(KeyId key, unsigned& column, unsigned& row) {
     if (n < 0 || n >= 8 * 7) return false;
     column = unsigned(n / 7);
     row = unsigned(n % 7);
+    // The art uses column 7 for the GPIO modifiers.
+    if (osaris && column == 7) {
+        if (row >= 4) return false;
+        column = osarisBoard::modifierColumn;
+    }
     return true;
+}
+
+bool SocRevo::keyDown(unsigned column, unsigned row) const {
+    if (isGeofox() && column == geofoxKeys::columns)
+        return row == 0 && machine->powerKeyDown();
+    return machine->keyDown(column, row);
+}
+
+void SocRevo::setKey(unsigned column, unsigned row, bool down) {
+    if (isGeofox() && column == geofoxKeys::columns) {
+        machine->setPowerKey(down);
+    } else {
+        machine->setKey(column, row, down);
+    }
 }
 
 void SocRevo::StateChanged() {
@@ -106,10 +218,11 @@ void SocRevo::StateChanged() {
     halted = stop != WinStop::running && stop != WinStop::budget;
     jams.clear();
     // The host's keys and pen are up now.
-    for (unsigned c = 0; c < 8; ++c)
-        for (unsigned r = 0; r < 7; ++r)
-            if (machine->keyDown(c, r)) machine->setKey(c, r, false);
+    for (unsigned c = 0; c < std::size(keyDownAt); ++c)
+        for (unsigned r = 0; r < (isGeofox() ? 12u : 7u); ++r)
+            if ((c < geofoxKeys::columns || !isGeofox() || r == 0) && keyDown(c, r)) setKey(c, r, false);
     if (machine->penDown()) machine->setPen(false);
+    if (isGeofox() && machine->pointerMenuDown()) machine->setPointerMenu(false);
     penDownAt = 0;
     for (auto& column : keyDownAt) std::fill(std::begin(column), std::end(column), 0);
     for (auto& column : keyMayRepeatAt) std::fill(std::begin(column), std::end(column), 0);
@@ -167,7 +280,7 @@ void SocRevo::HardReset() {
 bool SocRevo::Save() {
     std::string why;
     if (halted || !machine->saveState(saved, why)) {
-        std::cerr << "Psion Revo: not saved, " << (halted ? std::string("the machine has stopped") : why) << std::endl;
+        std::cerr << deviceProfile5(device)->displayName << ": not saved, " << (halted ? std::string("the machine has stopped") : why) << std::endl;
         return false;
     }
     return true;
@@ -178,7 +291,7 @@ bool SocRevo::Load(size_t savestateSize, void* savestateData) {
     if (!savestateSize || !savestateData) return true;
     std::string why;
     if (!machine->loadState(static_cast<const uint8_t*>(savestateData), savestateSize, why)) {
-        std::cerr << "Psion Revo: saved state refused: " << why << std::endl;
+        std::cerr << deviceProfile5(device)->displayName << ": saved state refused: " << why << std::endl;
         return false;
     }
     booted = true;
@@ -191,15 +304,20 @@ bool SocRevo::Load(size_t savestateSize, void* savestateData) {
 
 bool SocRevo::SetBattery(const BatteryPower& value) {
     battery = value;
-    machine->setPower(deviceTypeIsPsion5mxFamily5(device) ? psion5mxBoard::powerInputs(battery) : revoPower::inputs(battery));
+    machine->setPower(device == deviceTypePsionSeries5 ? psion5Board::powerInputs(battery) :
+                      device == deviceTypeOregonOsaris ? osarisBoard::powerInputs(battery) :
+                      isGeofox() ? geofoxBoard::powerInputs(battery) :
+                      deviceTypeIsPsion5mxFamily5(device) ? psion5mxBoard::powerInputs(battery) : revoPower::inputs(battery));
     return true;
 }
 
+bool SocRevo::HasMicrophone() const {
+    return deviceProfile5(device)->capabilities.microphone;
+}
+
 AudioInputDemand SocRevo::MicrophoneDemand() {
-    if (!deviceTypeIsPsion5mxFamily5(device)) return {};
-    const auto& gpio = machine->soc.gpio;
-    return {!halted && !PowerSleeping() && machine->soc.codec.recording() &&
-                gpio.output(WinGpio::d, 0) && gpio.pin(WinGpio::d, 0),
+    if (!HasMicrophone()) return {};
+    return {!halted && !PowerSleeping() && machine->soc.codec.recording() && machine->codecPowered(),
             microphoneFences != 0, AudioInputRoute::internalMic, 8000, 1};
 }
 
@@ -211,7 +329,7 @@ uint8_t SocRevo::ReadMicrophone() {
 }
 
 void SocRevo::SetMicrophoneSource(const AudioInputSource* source) {
-    if (!deviceTypeIsPsion5mxFamily5(device) || source == microphone) return;
+    if (!HasMicrophone() || source == microphone) return;
     if (microphone && microphone->disarm) microphone->disarm(microphone->context);
     microphone = source;
     if (source && microphoneFences && source->fence) source->fence(source->context, true);
@@ -232,7 +350,7 @@ void SocRevo::FenceMicrophone(bool on) {
 }
 
 std::function<void()> SocRevo::CapturePeripheralInput() {
-    if (!deviceTypeIsPsion5mxFamily5(device)) return SoC::CapturePeripheralInput();
+    if (!HasMicrophone()) return SoC::CapturePeripheralInput();
     const bool previous = microphoneDisarmPending;
     const std::weak_ptr<int> lifetime = checkpointLifetime;
     FenceMicrophone(true);
@@ -247,7 +365,8 @@ std::function<void()> SocRevo::CapturePeripheralInput() {
 SoC::Attention SocRevo::GuestAttention() {
     Attention attention;
     if (machine->power().chargeLight || machine->recorderLightOn()) attention.ledColour = ledRed;
-    else if (deviceTypeIsPsion5mxFamily5(device) && machine->power().mains) attention.ledColour = ledGreen;
+    else if ((device == deviceTypePsionSeries5 || deviceTypeIsPsion5mxFamily5(device)) && machine->power().mains)
+        attention.ledColour = ledGreen;
     return attention;
 }
 
@@ -257,6 +376,26 @@ void SocRevo::ForwardClock(uint64_t seconds) {
 }
 
 void SocRevo::PanelBounds(DeviceType5 device, int& left, int& top, int& right, int& bottom) {
+    if (device == deviceTypeGeofoxOne) {
+        left = top = 0;
+        right = geofoxBoard::width - 1;
+        bottom = geofoxBoard::height - 1;
+        return;
+    }
+    if (device == deviceTypePsionSeries5) {
+        left = psion5Board::penLeft;
+        top = psion5Board::penTop;
+        right = left + psion5Board::panelWidth - 1;
+        bottom = top + psion5Board::panelHeight - 1;
+        return;
+    }
+    if (device == deviceTypeOregonOsaris) {
+        left = osarisBoard::penLeft;
+        top = 0;
+        right = left + osarisBoard::panelWidth - 1;
+        bottom = osarisBoard::panelHeight - 1;
+        return;
+    }
     if (deviceTypeIsPsion5mxFamily5(device)) {
         left = psion5mxBoard::penLeft;
         top = psion5mxBoard::penTop;
@@ -278,7 +417,8 @@ bool SocRevo::PenPanel(int& left, int& top, int& right, int& bottom) const {
 void SocRevo::JamKey(enum KeyId key, uint32_t durationMsec) {
     unsigned column, row;
     if (halted || !KeySpot(key, column, row)) return;
-    machine->setKey(column, row, true);
+    setKey(column, row, true);
+    if (isGeofox() && key == keyIdPower) durationMsec = std::max(durationMsec, 450u);
     jams.push_back({key, machine->nanoseconds() + uint64_t(durationMsec) * 1000000});
 }
 
@@ -288,28 +428,35 @@ void SocRevo::PumpInput() {
     for (auto it = jams.begin(); it != jams.end();) {
         unsigned column, row;
         if (it->untilNs > now) { ++it; continue; }
-        if (KeySpot(it->key, column, row)) machine->setKey(column, row, false);
+        if (KeySpot(it->key, column, row)) setKey(column, row, false);
         it = jams.erase(it);
     }
     while (keyEventQueue->GetSize()) {
         const KeyEvent event = keyEventQueue->Peek();
         unsigned column, row;
         if (KeySpot(event.key, column, row)) {
-            if (event.keyDown != machine->keyDown(column, row)) {
+            if (event.keyDown != keyDown(column, row)) {
                 if (event.keyDown) {
                     if (now < keyMayRepeatAt[column][row]) break;
                     keyDownAt[column][row] = now;
                 } else {
-                    if (now < keyDownAt[column][row] + minHoldNs) break;
+                    const auto hold = isGeofox() && event.key == keyIdPower ? 450000000ull : minHoldNs;
+                    if (now < keyDownAt[column][row] + hold) break;
                     keyMayRepeatAt[column][row] = now + minHoldNs;
                 }
-                machine->setKey(column, row, event.keyDown);
+                setKey(column, row, event.keyDown);
             }
         }
         keyEventQueue->Pop();
     }
     while (penEventQueue->GetSize()) {
         const PenEvent event = penEventQueue->Peek();
+        if (event.pointer != PenEvent::Pointer::none) {
+            if (event.pointer == PenEvent::Pointer::move) machine->setPointerPosition(event.x, event.y);
+            else machine->setPointerMenu(event.penDown);
+            penEventQueue->Pop();
+            continue;
+        }
         if (!event.penDown && machine->penDown() && now < penDownAt + minHoldNs) break;
         if (event.penDown && !machine->penDown()) penDownAt = now;
         if (event.penDown) {
@@ -350,7 +497,7 @@ uint64_t SocRevo::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         speaker.advanceTo(machine->nanoseconds());
         if (stop != WinStop::budget) {
             halted = true;
-            std::cerr << "Psion Revo: the machine stopped: " << machine->stopText() << std::endl;
+            std::cerr << deviceProfile5(device)->displayName << ": the machine stopped: " << machine->stopText() << std::endl;
             break;
         }
         if (machine->nanoseconds() >= before + wanted) break;

@@ -226,14 +226,14 @@ int main(int argc, char** argv) {
     const Family geofox{RevoFamily::geofox,
         {{RevoVariant::geofox,RevoLegends::geofox,"geofox-one-uk"},{RevoVariant::geofoxUs,RevoLegends::geofoxUs,"geofox-one-us"}},
         94,93,0,0,4};
-    // Every variant's keys have distinct KeyIds; the Geofox One's have none until its profile maps them.
+    // Every variant's keys have distinct KeyIds.
     for(int v=0;v<=int(RevoVariant::geofoxUs);++v) {
         const auto variant=RevoVariant(v);
         const auto& art=revoArt(revoDefaultLegends(variant));
         std::set<int> ids;
         for(size_t i=0;i<art.count;++i) {
             const KeyId id=revoArtKey(art.keys[i]);
-            if(revoFamily(variant)==RevoFamily::geofox)assert(id==keyInvalid);
+            if(revoFamily(variant)==RevoFamily::geofox)assert(id!=keyInvalid);
             if(id==keyInvalid)continue;
             assert(id>keyInvalid && id<keyIdCount);
             if(!ids.insert(id).second) {std::fprintf(stderr,"variant %d: %s shares its KeyId\n",v,art.keys[i].name);return 1;}
@@ -286,7 +286,7 @@ int main(int argc, char** argv) {
         for(size_t i=0;i<uk.count;++i) {
             const auto& k=uk.keys[i];
             assert(k.part==RevoPart::keyboard);
-            if(is(k.name,"power"))assert(k.row<0 && revoArtKey(k)==keyInvalid);
+            if(is(k.name,"power"))assert(k.row<0 && revoArtKey(k)==keyIdPower);
             else assert(k.column>=0 && k.column<8 && k.row>=0 && k.row<12);
         }
         assert(cap(RevoLegends::geofox,"del").column==7 && cap(RevoLegends::geofox,"del").row==11);

@@ -41,6 +41,8 @@ std::string FoldPath(std::string path) {
     return path;
 }
 
+bool IsAgendaProcess(const std::string& id) { return FoldPath(id).rfind("agenda.$", 0) == 0; }
+
 std::optional<std::string> ReadAgendaPath(const Bytes& settings) {
     frondSync::EpocStore store;
     std::string error;
@@ -101,7 +103,9 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
     std::string agendaFingerprintKey;
     std::set<std::string> agendaPreviousProcesses;
     Bytes original, updated, agendaOriginal, agendaUpdated;
-    bool hasAgenda{false};
+    bool hasAgenda{false}, hasContacts{true};
+    AgendaAlarms agendaAlarms = AgendaAlarms::refresh;
+    bool openForAlarms = false;
     // The profile transaction Contacts and Agenda share, open until Keep or Drop.
     bool changeOpen{false};
 
@@ -130,6 +134,7 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
 
     void Start() {
         Stage("reading");
+        if (!hasContacts) return ReadAgendaSettings();
         auto self = shared_from_this();
         auto data = std::make_shared<Bytes>();
         Retry(inUseTries, [self, data](std::function<void(int32_t)> next) {
@@ -272,27 +277,34 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
     }
 
     void Merge() {
-        Stage("contacts");
         try {
-            frondSync::EpocContacts book;
             std::string error;
-            if (!book.Load(original, error)) throw std::runtime_error("Contacts.cdb: " + error);
-            Identify(book.Identity());
+            if (hasContacts) {
+                Stage("contacts");
+                frondSync::EpocContacts book;
+                if (!book.Load(original, error)) throw std::runtime_error("Contacts.cdb: " + error);
+                Identify(book.Identity());
+            } else {
+                Identify({});
+            }
             // A copy of the Psion's file as it was, kept in the profile until the next sync.
             const fs::path keep = fs::u8path(library.ProfilePath(info)) / "psion" /
                                   frondSync::Sha256Hex(reinterpret_cast<const uint8_t*>(key.data()), key.size()).substr(0, 16);
             std::error_code ec;
             fs::create_directories(keep, ec);
-            std::ofstream(keep / "Contacts.cdb", std::ios::binary)
-                .write(reinterpret_cast<const char*>(original.data()), std::streamsize(original.size()));
+            if (hasContacts)
+                std::ofstream(keep / "Contacts.cdb", std::ios::binary)
+                    .write(reinterpret_cast<const char*>(original.data()), std::streamsize(original.size()));
             if (hasAgenda)
                 std::ofstream(keep / "Agenda", std::ios::binary)
                     .write(reinterpret_cast<const char*>(agendaOriginal.data()), std::streamsize(agendaOriginal.size()));
             if (!profile.BeginPimChange(error)) throw std::runtime_error(error);
             changeOpen = true;
             const std::string scope = key + "/" + assignment.generation;
-            sync = std::make_unique<frondSync::EpocContactSync>(profile, key, scope, true);
-            if (!sync->Run(original, updated, counts, error)) throw std::runtime_error(error);
+            if (hasContacts) {
+                sync = std::make_unique<frondSync::EpocContactSync>(profile, key, scope, true);
+                if (!sync->Run(original, updated, counts, error)) throw std::runtime_error(error);
+            }
             if (hasAgenda) MergeAgenda(scope, error);
         } catch (const std::exception& e) {
             return Fail(e.what());
@@ -306,8 +318,11 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
                 if (s == errNone) return self->Fail("Agenda: " + Latin1ToUtf8(staged) + " already exists.");
                 if (s != errNotFound) return self->Fail("Agenda: " + ErrorText(s));
                 self->Swap(self->agendaPath, staged, self->agendaUpdated, "Agenda", [self] {
-                    if (self->agenda->AlarmsChanged()) self->RefreshAgendaAlarms();
-                    else self->Finish();
+                    if (self->agenda->AlarmsChanged()) {
+                        if (self->agendaAlarms == AgendaAlarms::refresh) return self->RefreshAgendaAlarms();
+                        self->openForAlarms = true;
+                    }
+                    self->Finish();
                 });
             });
         };
@@ -340,7 +355,7 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             const auto path = FoldPath(self->agendaPath);
             const auto command = FoldPath(agendaProgram) + " " + path;
             const auto running = std::find_if(programs.begin(), programs.end(), [&](const Rpcs::Process& p) {
-                if (self->agendaPreviousProcesses.count(p.id) || FoldPath(p.id).rfind("agenda.$", 0) != 0)
+                if (self->agendaPreviousProcesses.count(p.id) || !IsAgendaProcess(p.id))
                     return false;
                 const auto args = FoldPath(p.arguments);
                 return args == path || args == command;
@@ -352,7 +367,8 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             }
             const auto id = running->id;
             self->remote->Stop(id, [self, id](int32_t stopped) {
-                if (stopped != errNone) return self->Fail("Agenda could not close: " + ErrorText(stopped));
+                if (stopped != errNone && stopped != errNotFound)
+                    return self->Fail("Agenda could not close: " + ErrorText(stopped));
                 self->remote->AfterGuestTime(agendaPollNs, [self, id] { self->WaitForAgendaClosed(id, agendaPollTries); });
             });
         });
@@ -363,6 +379,16 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
         remote->Programs('C', [self, id, tries](int32_t s, std::vector<Rpcs::Process> programs) {
             if (s != errNone) return self->Fail("Agenda could not close: " + ErrorText(s));
             if (std::any_of(programs.begin(), programs.end(), [&id](const Rpcs::Process& p) { return p.id == id; })) {
+                if (tries == agendaPollTries / 2) {
+                    // The app may have appeared in the process list before it could handle Close.
+                    return self->remote->Stop(id, [self, id, tries](int32_t stopped) {
+                        if (stopped != errNone && stopped != errNotFound)
+                            return self->Fail("Agenda could not close: " + ErrorText(stopped));
+                        self->remote->AfterGuestTime(agendaPollNs, [self, id, tries] {
+                            self->WaitForAgendaClosed(id, tries - 1);
+                        });
+                    });
+                }
                 if (tries > 1)
                     return self->remote->AfterGuestTime(agendaPollNs, [self, id, tries] {
                         self->WaitForAgendaClosed(id, tries - 1);
@@ -393,10 +419,14 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
 
     // The file is in place; the profile's changes wait for Keep.
     void Finish() {
-        message = "Contacts synced: " + std::to_string(counts.uploaded) + " to the Psion, " +
-                  std::to_string(counts.downloaded) + " from it, " + std::to_string(counts.deleted) + " deleted";
-        if (counts.conflicts) message += ", " + std::to_string(counts.conflicts) + " changed on both sides kept as copies";
-        message += ".";
+        if (hasContacts) {
+            message = "Contacts synced: " + std::to_string(counts.uploaded) + " to the Psion, " +
+                      std::to_string(counts.downloaded) + " from it, " + std::to_string(counts.deleted) + " deleted";
+            if (counts.conflicts) message += ", " + std::to_string(counts.conflicts) + " changed on both sides kept as copies";
+            message += ".";
+        } else {
+            message = "Contacts aren't available on this device.";
+        }
         if (agenda && agendaNote.empty()) {
             const auto& a = agendaCounts;
             message += " Agenda synced: " + std::to_string(a.uploaded) + " to the Psion, " + std::to_string(a.downloaded) +
@@ -406,6 +436,7 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
         }
         if (agenda && !agenda->Note().empty()) message += " " + agenda->Note();
         if (!agendaNote.empty()) message += " " + agendaNote;
+        if (openForAlarms) message += " Open Agenda to register changed alarms.";
         auto done = std::move(finished);
         done({errNone, message});
     }
@@ -449,7 +480,8 @@ void EndStatus(bool ok, const std::string& message) {
 }
 }  // namespace
 
-PsionPimSync::PsionPimSync() = default;
+PsionPimSync::PsionPimSync(bool hasContacts, bool infrared, AgendaAlarms agendaAlarms)
+    : hasContacts(hasContacts), infrared(infrared), agendaAlarms(agendaAlarms) {}
 
 PsionPimSync::~PsionPimSync() {
     if (!owns || settled) return;
@@ -460,22 +492,28 @@ PsionPimSync::~PsionPimSync() {
 void PsionPimSync::Start(Remote& remote, std::function<void(JobResult)> done) {
     auto& manager = SyncManager::Get();
     if (owns || manager.Status().state == SyncStatus::State::syncing) return done({-1, "A sync is already running."});
+    if (!hasContacts && manager.Options().machineKey.empty())
+        return done({-1, "Choose a machine in Sync settings before syncing Agenda."});
     owns = true;
-    manager.Update([](SyncStatus& s) {
+    manager.Update([this](SyncStatus& s) {
         const auto count = s.syncs;
         s = {};
         s.syncs = count;
         s.state = SyncStatus::State::syncing;
-        s.transport = "serial";
+        s.transport = infrared ? "infrared" : "serial";
         s.stage = "connecting";
     });
     session = std::make_shared<Session>();
     session->remote = &remote;
+    session->hasContacts = hasContacts;
+    session->agendaAlarms = agendaAlarms;
     auto kept = session;
+    std::function<bool(const std::string&)> filter;
+    if (!hasContacts) filter = IsAgendaProcess;
     WithProgramsClosed(remote, 'C', [kept](std::function<void(JobResult)> finished) {
         kept->finished = std::move(finished);
         kept->Start();
-    }, std::move(done));
+    }, std::move(done), std::move(filter));
 }
 
 bool PsionPimSync::Settle(bool ok, std::string& message) {

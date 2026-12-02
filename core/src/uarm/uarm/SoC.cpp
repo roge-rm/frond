@@ -93,6 +93,21 @@ void SoC::PenDown(int x, int y) {
                       displayConfiguration.height + displayConfiguration.graffitiHeight)));
 }
 
+void SoC::PointerMove(int x, int y) {
+    if (GetDeviceType() != deviceTypeGeofoxOne) return;
+    auto event = PenEvent::PenDown(x, y);
+    event.pointer = PenEvent::Pointer::move;
+    penEventQueue->Push(event);
+}
+
+void SoC::PointerMenu(bool down) {
+    if (GetDeviceType() != deviceTypeGeofoxOne) return;
+    auto event = PenEvent::PenUp();
+    event.pointer = PenEvent::Pointer::menu;
+    event.penDown = down;
+    penEventQueue->Push(event);
+}
+
 bool SoC::SpitzTabletKeyDown(unsigned index) {
     if (!deviceTypeIsZaurus5(GetDeviceType()) || index >= 5) return false;
     // Stock Qt sees five 96-pixel tablet keys just below the 480×640 LCD.

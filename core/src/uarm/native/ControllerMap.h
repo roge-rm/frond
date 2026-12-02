@@ -87,8 +87,10 @@ inline std::vector<PalmKey> controllerPalmKeys(const DeviceProfile5& profile) {
     if (zodiacController(profile))
         return {K::up, K::down, K::left, K::right, K::stickPress, K::app1, K::app2, K::app3, K::app4, K::home,
                 K::function, K::triggerLeft, K::triggerRight};
-    if (deviceTypeIsPsion5mxFamily5(profile.deviceType))
+    if (deviceTypeIsPsion5mxFamily5(profile.deviceType) || profile.deviceType == deviceTypePsionSeries5)
         return {K::up, K::down, K::left, K::right, K::psionEnter, K::power, K::psionRecord, K::psionPlay, K::psionStop};
+    if (profile.deviceType == deviceTypeOregonOsaris || profile.deviceType == deviceTypeGeofoxOne)
+        return {K::up, K::down, K::left, K::right, K::psionEnter, K::power};
     std::vector<PalmKey> keys;
     const std::string text = profile.frontend.buttons ? profile.frontend.buttons : "";
     size_t start = 0;
@@ -307,7 +309,8 @@ inline ControllerMap controllerDefaults(const DeviceProfile5& profile) {
                     {P::rightDown, K::app1}, {P::rightRight, K::app2}, {P::rightLeft, K::app3}, {P::rightUp, K::app4},
                     {P::start, K::home}, {P::guide, K::home}, {P::back, K::function},
                     {P::leftShoulder, K::triggerLeft}, {P::rightShoulder, K::triggerRight}};
-    } else if (deviceTypeIsPsion5mxFamily5(profile.deviceType)) {
+    } else if (deviceTypeIsPsion5mxFamily5(profile.deviceType) || profile.deviceType == deviceTypePsionSeries5 ||
+               profile.deviceType == deviceTypeOregonOsaris || profile.deviceType == deviceTypeGeofoxOne) {
         map.keys = {{P::dpadUp, K::up}, {P::dpadDown, K::down}, {P::dpadLeft, K::left}, {P::dpadRight, K::right},
                     {P::a, K::psionEnter}, {P::guide, K::power}};
     } else if (profile.frontend.clieGamepad && !deviceProfileRuns68k5(int(profile.deviceType))) {

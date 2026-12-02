@@ -12,7 +12,9 @@
 #include "pace_patch.h"
 
 struct ArmCpu;
-enum class ArmCpuModel { armv5te, arm920t, arm710t };
+enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100 };
+
+constexpr uint32_t arm7100CpuId = 0x41047100;
 ArmCpuModel cpuGetModel(const ArmCpu* cpu);
 // Contiguous physical mapping, inspected without filling the TLB or touching MMIO.
 bool cpuInspectMapping(ArmCpu*, uint32_t address, uint32_t size, uint32_t& physical);
@@ -401,7 +403,10 @@ using Arm920LeanGuard = bool (*)(uint32_t instruction, const uint32_t* registers
 void cpuArm920SetLean(ArmCpu*, Arm920LeanPage page, Arm920LeanGuard guard, void* context);
 // Fast: RAM at base repeats every size bytes (a power of two) up to end, so the code maps and the JIT treat each
 // copy as the first one. size 0 for none.
-void cpuArm920SetRamMirror(ArmCpu*, uint32_t base, uint32_t size, uint32_t end);
+void cpuArm920SetRamMirror(ArmCpu*, uint32_t base, uint32_t size, uint32_t end, uint32_t bankSpan = 0);
+// ARM710A Fast blocks use the Exact cache and instruction charges.
+constexpr uint32_t arm7100JitMaxInstructions = 8;
+uint32_t cpuArm7100RunJit(ArmCpu*, uint32_t budget, uint32_t* instructions);
 // CP15 c1 A (alignment fault checking) on an ARM920T: misaligned word and halfword accesses take a data abort.
 bool cpuArm920AlignmentFaults(const ArmCpu*);
 // read(context, pa, size, pc, ran, left, single, value, cost) may answer a read of up to a word from a page that

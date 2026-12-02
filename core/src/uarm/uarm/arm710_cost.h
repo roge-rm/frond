@@ -4,15 +4,17 @@
 #include <cstdint>
 #include <cstring>
 
-// The ARM710T's unified cache and write buffer, for Exact's cost model only. The cache is write-through
+// The ARM710's unified cache and write buffer, for Exact's cost model only. The cache is write-through
 // and allocates on reads, so it keeps tags and no data: memory always holds what the guest wrote, and
 // fetches and loads share it. 8 KB as 4 ways of 128 sets with 16-byte lines, tagged by VA, random
 // replacement. The write buffer holds 4 stores and drains them one at a time.
 //
-// Charges are core clocks on top of the instruction table's (xscale_cost.h kArm710). Estimates until the
-// Revo's timing runs tune them.
+// Charges are clocks on top of the instruction table's (xscale_cost.h kArm710).
+// The ARM710A runs at one core clock per bus clock. The memory charges are estimates.
 
 namespace cost {
+
+constexpr uint32_t kArm7100Hz = 18'432'000;
 
 struct Arm710Charges {
     uint8_t fill;          // a line fill on a cacheable miss: four words from memory

@@ -365,7 +365,7 @@ bool openLibrary(SyncLibrary& library, QString& error) {
     return false;
 }
 
-bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool networkHotSync) {
+bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool networkHotSync, bool hasContacts) {
     if (id.isEmpty()) return false;
     SyncLibrary library;
     QString error;
@@ -391,7 +391,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
         profiles->setCurrentIndex(std::max(0, profiles->findData(QVariant::fromValue<qlonglong>(wanted))));
     };
     load(assignment ? assignment->profileId : 0);
-    // A Psion has Contacts, and Calendar and Tasks for its Agenda, but no Memos and no connection choice.
+    // A Psion syncs Agenda through Calendar and Tasks. Its connection is set in the guest.
     const bool psion = protocol == Protocol::psion;
     const bool palm = protocol != Protocol::activeSync;
     auto* transport = !palm || (networkHotSync && !psion) ? new QComboBox(&dialog) : nullptr;
@@ -404,6 +404,12 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
     std::array<QComboBox*, 4> actions{};
     for (int i = 0; i < (psion ? 3 : int(actions.size())); ++i) {
         if (!palm) break;
+        if (i == int(PimKind::contacts) && !hasContacts) {
+            auto* unavailable = new QLabel(QObject::tr("Unavailable on this device"), &dialog);
+            unavailable->setEnabled(false);
+            layout->addRow(kindName(PimKind::contacts), unavailable);
+            continue;
+        }
         actions[i] = new QComboBox(&dialog);
         for (const auto* label : actionNames) actions[i]->addItem(QCoreApplication::translate("SyncWindow", label));
         layout->addRow(kindName(PimKind(i)), actions[i]);
@@ -477,7 +483,8 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
             }
             transport->setCurrentIndex(opened && profile.HotSyncUsesNetwork(device) ? 1 : 0);
         }
-        for (int i = 0; i < int(actions.size()) && actions[i]; ++i) {
+        for (int i = 0; i < int(actions.size()); ++i) {
+            if (!actions[i]) continue;
             actions[i]->setEnabled(opened);
             actions[i]->setCurrentIndex(opened ? int(profile.GetPimAction(device, PimKind(i))) : 0);
         }
@@ -506,8 +513,8 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
             SyncProfile profile;
             if (!openProfile(library, profile, id, error)) { showError(&dialog, error); return; }
             if (palm && !profile.BeginPimChange(problem)) { showError(&dialog, text(problem)); return; }
-            for (int i = 0; palm && i < int(actions.size()) && actions[i]; ++i)
-                if (!profile.SetPimAction(device, PimKind(i), PimAction(actions[i]->currentIndex()), problem)) {
+            for (int i = 0; palm && i < int(actions.size()); ++i)
+                if (actions[i] && !profile.SetPimAction(device, PimKind(i), PimAction(actions[i]->currentIndex()), problem)) {
                     profile.RollBackPimChange();
                     showError(&dialog, text(problem));
                     return;
