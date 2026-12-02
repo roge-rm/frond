@@ -35,3 +35,18 @@ endif
 # Boost headers for Dynarmic's interface (jit_dynarmic.cpp). On the default path on Linux and in
 # MSYS2; Homebrew's prefix is not on clang's.
 BOOST_INCLUDE = $(if $(filter macos,$(HOST_OS)),-I$(shell brew --prefix 2>/dev/null || echo /usr/local)/include)
+
+# Compile through ccache when it's on PATH; FROND_CCACHE=0 turns it off. The compiler is wrapped only
+# when it wasn't set by hand. CCACHE_BASEDIR and CCACHE_NOHASHDIR (unless already set) let another
+# worktree hit the same entries, as paths under the home folder are made relative and the working
+# folder isn't hashed. These override ccache.conf for these builds; a hit from another worktree
+# keeps that worktree's path in its debug info.
+FROND_CCACHE ?= 1
+ifneq ($(FROND_CCACHE),0)
+ifneq ($(shell command -v ccache 2>/dev/null),)
+CCACHE_PREFIX = ccache
+CCACHE_CMAKE = -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+export CCACHE_BASEDIR ?= $(HOME)
+export CCACHE_NOHASHDIR ?= 1
+endif
+endif

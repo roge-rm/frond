@@ -855,7 +855,7 @@ benchmark-menu: out/frond
 
 .PHONY: desktop test-desktop deb
 desktop: out/frond
-	cmake -S desktop -B $(DESKTOP_BUILD) -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFROND_PREPARED_SOURCE=$(CURDIR)/core -DFROND_DEV_PATHS=$(DESKTOP_DEV_PATHS)
+	cmake -S desktop -B $(DESKTOP_BUILD) -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFROND_PREPARED_SOURCE=$(CURDIR)/core -DFROND_DEV_PATHS=$(DESKTOP_DEV_PATHS) $(CCACHE_CMAKE)
 	+cmake --build $(DESKTOP_BUILD) --target frond-desktop --parallel $(BUILD_JOBS)
 	cp $(DESKTOP_BUILD)/frond-desktop out/frond-desktop.new
 	mv -f out/frond-desktop.new out/frond-desktop
@@ -864,7 +864,7 @@ desktop: out/frond
 		$(MAKE) --no-print-directory installer-shims; fi
 
 test-desktop: desktop
-	cmake -S desktop -B $(DESKTOP_BUILD) -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFROND_PREPARED_SOURCE=$(CURDIR)/core -DBUILD_TESTING=ON -DFROND_DEV_PATHS=$(DESKTOP_DEV_PATHS)
+	cmake -S desktop -B $(DESKTOP_BUILD) -DCMAKE_BUILD_TYPE=RelWithDebInfo -DFROND_PREPARED_SOURCE=$(CURDIR)/core -DBUILD_TESTING=ON -DFROND_DEV_PATHS=$(DESKTOP_DEV_PATHS) $(CCACHE_CMAKE)
 	+cmake --build $(DESKTOP_BUILD) --parallel $(BUILD_JOBS)
 	ctest --test-dir $(DESKTOP_BUILD) --output-on-failure
 
@@ -2265,7 +2265,7 @@ $(OBJ_ROOT)/dynarmic/.built: FORCE
 	[ -f $(OBJ_ROOT)/dynarmic/build.ninja ] || cmake -S $(DYNARMIC_SRC) -B $(OBJ_ROOT)/dynarmic -G Ninja -DCMAKE_BUILD_TYPE=Release \
 		-DDYNARMIC_TESTS=OFF -DDYNARMIC_USE_BUNDLED_EXTERNALS=ON -DDYNARMIC_WARNINGS_AS_ERRORS=OFF \
 		-DDYNARMIC_FRONTENDS=A32 -DDYNARMIC_USE_PRECOMPILED_HEADERS=OFF \
-		-DFROND_SH3_INCLUDE="$(abspath core/src/sh3)" $(DYNARMIC_CMAKE_ARGS)
+		-DFROND_SH3_INCLUDE="$(abspath core/src/sh3)" $(DYNARMIC_CMAKE_ARGS) $(CCACHE_CMAKE)
 	ninja -C $(OBJ_ROOT)/dynarmic -j$(BUILD_JOBS) dynarmic
 	[ -f $@ ] && [ ! $(OBJ_ROOT)/dynarmic/src/dynarmic/libdynarmic.a -nt $@ ] || touch $@
 
