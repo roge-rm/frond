@@ -167,30 +167,36 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
     }
 
     // Frond: a block whose instructions before its last don't fit in the cycles left, condition passed or failed, goes
-    // to the interpreter (UserConfig::frond_deadline_halt).
+    // to the interpreter (UserConfig::frond_deadline_halt). Every block has the check, so links to it needn't check the
+    // cycles left: one with no cycles left returns at its start.
     if (conf.FrondDeadlineChecks()) {
         const A32::LocationDescriptor start{block.Location()};
         const u32 end_pc = A32::LocationDescriptor{block.EndLocation()}.PC();
         ctx.frond_guard = static_cast<u32>(block.FrondLastStart(end_pc));
         const u64 last = block.FrondEntryNeed(end_pc);
-        if (last) {
-            const auto tail = GenSharedLabel();
-            const auto remaining = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
-            if (last <= 0x7fffffff) {
-                code.cmp(remaining, static_cast<u32>(last));
-            } else {
-                code.mov(rax, last);
-                code.cmp(remaining, rax);
-            }
-            code.jle(*tail, code.T_NEAR);
-            ctx.deferred_emits.emplace_back([this, tail, start] {
-                code.L(*tail);
-                code.mov(MJitStateReg(A32::Reg::PC), start.PC());
+        const auto tail = GenSharedLabel();
+        const auto remaining = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
+        if (last <= 0x7fffffff) {
+            code.cmp(remaining, static_cast<u32>(last));
+        } else {
+            code.mov(rax, last);
+            code.cmp(remaining, rax);
+        }
+        code.jle(*tail, code.T_NEAR);
+        ctx.deferred_emits.emplace_back([this, tail, start, last] {
+            code.L(*tail);
+            code.mov(MJitStateReg(A32::Reg::PC), start.PC());
+            if (last) {
+                // Cycles are left (the dispatcher only enters with some): the interpreter runs them.
+                code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
+                const auto out = GenSharedLabel();
+                code.jle(*out);
                 code.lock();
                 code.or_(dword[r15 + offsetof(A32JitState, halt_reason)], conf.frond_deadline_halt);
-                code.ForceReturnFromRunCode();
-            });
-        }
+                code.L(*out);
+            }
+            code.ForceReturnFromRunCode();
+        });
     }
 
     EmitCondPrelude(ctx);
@@ -839,9 +845,25 @@ void A32EmitX64::EmitA32CallSupervisor(A32EmitContext& ctx, IR::Inst* inst) {
 }
 
 // Frond: the run ends before this instruction when a callback in the one before set a deadline bit.
+// The exit is out of line: the check is taken rarely.
 void A32EmitX64::EmitA32FrondCheckDeadline(A32EmitContext& ctx, IR::Inst* inst) {
-    if (!conf.frond_deadline_check) return;
-    EmitCheckMemoryAbortAt(ctx, A32::LocationDescriptor{IR::LocationDescriptor{inst->GetArg(0).GetU64()}}, nullptr, conf.frond_deadline_check);
+    if (!conf.frond_deadline_check || !conf.check_halt_on_memory_access) return;
+    const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    const auto exit = GenSharedLabel();
+    code.test(dword[r15 + offsetof(A32JitState, halt_reason)], conf.frond_deadline_check);
+    code.jnz(*exit, code.T_NEAR);
+    ctx.deferred_emits.emplace_back([this, &ctx, exit, current_location] {
+        code.L(*exit);
+        EmitSetUpperLocationDescriptor(current_location, ctx.Location());
+        code.mov(MJitStateReg(A32::Reg::PC), current_location.PC());
+        // The block's instructions before this one ran; the interpreter charges this one.
+        if (conf.enable_cycle_counting) {
+            if (const size_t before = ctx.block.FrondCyclesBefore(current_location.PC())) {
+                EmitAddCycles(before);
+            }
+        }
+        code.ForceReturnFromRunCode();
+    });
 }
 
 void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
@@ -1261,7 +1283,19 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
     }
 
     Xbyak::Label no_link;
-    if (conf.enable_cycle_counting) {
+    if (conf.enable_cycle_counting && conf.FrondDeadlineChecks()) {
+        // Frond: the next block checks the cycles left at its start.
+        if (conf.check_halt_on_link) {
+            code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], 0);
+            code.jne(no_link, code.T_NEAR);
+        }
+        patch_information[terminal.next].jmp.push_back(code.getCurr());
+        if (const auto next_bb = GetBasicBlock(terminal.next)) {
+            EmitPatchJmp(terminal.next, next_bb->entrypoint);
+        } else {
+            EmitPatchJmp(terminal.next);
+        }
+    } else if (conf.enable_cycle_counting) {
         // Frond: a halt requested by a callback ends the run at the next linked branch.
         if (conf.check_halt_on_link) {
             code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], 0);
@@ -1303,7 +1337,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
 
     // Frond: with max_unchecked_instructions this link checks the cycles left too (not the
     // halt flag, as before), and leaves through the dispatcher once they run out.
-    if (conf.max_unchecked_instructions && conf.enable_cycle_counting) {
+    if (conf.max_unchecked_instructions && conf.enable_cycle_counting && !conf.FrondDeadlineChecks()) {
         code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
         patch_information[terminal.next].jg.push_back(code.getCurr());
         if (const auto next_bb = GetBasicBlock(terminal.next)) {

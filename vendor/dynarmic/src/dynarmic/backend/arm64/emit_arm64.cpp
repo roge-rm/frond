@@ -240,26 +240,36 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         const u32 end_pc = A32::LocationDescriptor{block.EndLocation()}.PC();
         ctx.frond_guard = static_cast<u32>(block.FrondLastStart(end_pc));
         const u64 last = block.FrondEntryNeed(end_pc);
-        if (last) {
-            const auto tail = GenSharedLabel();
+        // Every block has the check, so links to it needn't check the cycles left: one with no cycles left
+        // returns at its start.
+        const auto tail = GenSharedLabel();
+        if (last < 4096) {
+            code.CMP(Xticks, static_cast<u32>(last));
+        } else {
             code.MOV(Xscratch0, last);
             code.CMP(Xticks, Xscratch0);
-            code.B(LE, *tail);
-            const u32 halt = guard_config->frond_deadline_halt;
-            ctx.deferred_emits.emplace_back([&code, &ctx, tail, first, halt] {
-                code.l(*tail);
-                code.MOV(Wscratch0, first);
-                code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
-                oaknut::Label retry;
+        }
+        code.B(LE, *tail);
+        const u32 halt = guard_config->frond_deadline_halt;
+        ctx.deferred_emits.emplace_back([&code, &ctx, tail, first, halt, last] {
+            code.l(*tail);
+            code.MOV(Wscratch0, first);
+            code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+            if (last) {
+                // Cycles are left (the dispatcher only enters with some): the interpreter runs them.
+                oaknut::Label out, retry;
+                code.CMP(Xticks, 0);
+                code.B(LE, out);
                 code.MOV(Wscratch1, halt);
                 code.l(retry);
                 code.LDAXR(Wscratch0, Xhalt);
                 code.ORR(Wscratch0, Wscratch0, Wscratch1);
                 code.STLXR(Wscratch2, Wscratch0, Xhalt);
                 code.CBNZ(Wscratch2, retry);
-                EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
-            });
-        }
+                code.l(out);
+            }
+            EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
+        });
     }
 
     if (ctx.block.GetCondition() == IR::Cond::AL) {

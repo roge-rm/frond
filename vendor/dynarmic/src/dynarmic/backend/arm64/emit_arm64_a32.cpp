@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include <bit>
 #include <mcl/bit/bit_field.hpp>
 #include <oaknut/oaknut.hpp>
 
@@ -96,6 +97,8 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
 
     oaknut::Label fail;
 
+    // Frond: with deadline checks the next block checks the cycles left at its start.
+    const bool entry_checked = ctx.conf.frond_page_guard_config && ctx.conf.frond_page_guard_config->FrondDeadlineChecks();
     if (ctx.conf.HasOptimization(OptimizationFlag::BlockLinking) && !is_single_step) {
         if (ctx.conf.enable_cycle_counting) {
             // Frond: a halt requested by a callback ends the run at the next linked branch.
@@ -103,8 +106,10 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
                 code.LDAR(Wscratch0, Xhalt);
                 code.CBNZ(Wscratch0, fail);
             }
-            code.CMP(Xticks, 0);
-            code.B(LE, fail);
+            if (!entry_checked) {
+                code.CMP(Xticks, 0);
+                code.B(LE, fail);
+            }
             EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::Branch);
         } else {
             code.LDAR(Wscratch0, Xhalt);
@@ -127,7 +132,7 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
     if (ctx.conf.HasOptimization(OptimizationFlag::BlockLinking) && !is_single_step) {
         // Frond: with max_unchecked_instructions this link checks the cycles left too (not
         // the halt flag, as before), and leaves through the dispatcher once they run out.
-        if (ctx.conf.max_unchecked_instructions) {
+        if (ctx.conf.max_unchecked_instructions && !(ctx.conf.frond_page_guard_config && ctx.conf.frond_page_guard_config->FrondDeadlineChecks())) {
             code.CMP(Xticks, 0);
             code.B(LE, fail);
         }
@@ -294,11 +299,33 @@ static void EmitA32CheckMemoryAbortAt(oaknut::CodeGenerator& code, EmitContext& 
 template<>
 void EmitIR<IR::Opcode::A32FrondCheckDeadline>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
-    if (!a32 || !a32->frond_deadline_check) return;
-    ctx.reg_alloc.SpillFlags();
-    oaknut::Label end;
-    EmitA32CheckMemoryAbortAt(code, ctx, A32::LocationDescriptor{IR::LocationDescriptor{inst->GetArg(0).GetU64()}}, end, a32->frond_deadline_check);
-    code.l(end);
+    if (!a32 || !a32->frond_deadline_check || !ctx.conf.check_halt_on_memory_access) return;
+    // Taken rarely: the test leaves NZCV alone and the exit is out of line.
+    const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    const auto exit = GenSharedLabel();
+    const u32 mask = a32->frond_deadline_check;
+    code.LDR(Wscratch0, Xhalt);
+    if ((mask & (mask - 1)) == 0) {
+        code.TBNZ(Wscratch0, static_cast<u8>(std::countr_zero(mask)), *exit);
+    } else {
+        code.MOV(Wscratch1, mask);
+        code.AND(Wscratch0, Wscratch0, Wscratch1);
+        code.CBNZ(Wscratch0, *exit);
+    }
+    ctx.deferred_emits.emplace_back([&code, &ctx, exit, current_location] {
+        code.l(*exit);
+        EmitSetUpperLocationDescriptor(code, ctx, current_location, ctx.block.Location());
+        code.MOV(Wscratch0, current_location.PC());
+        code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+        // The block's instructions before this one ran; the interpreter charges this one.
+        if (ctx.conf.enable_cycle_counting) {
+            if (const u64 before = ctx.block.FrondCyclesBefore(current_location.PC())) {
+                code.MOV(Xscratch0, before);
+                code.SUB(Xticks, Xticks, Xscratch0);
+            }
+        }
+        EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
+    });
 }
 
 template<>

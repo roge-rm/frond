@@ -259,6 +259,9 @@ struct UserConfig {
     /// Needs enable_cycle_counting. x64 and arm64.
     const std::uint32_t* frond_cost_hint = nullptr;
     const bool* frond_cost_hint_on = nullptr;
+    /// Frond: false leaves out the hint's line entries: every access goes to its callback, and
+    /// frond_cost_hint is still used for the pending charge and the block position.
+    bool frond_cost_hint_entries = true;
 
     /// Frond: with the cost hint on and these set, a run stops where an interpreter that checks
     /// the cycles left before each instruction would. A block whose cycles up to its last

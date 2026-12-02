@@ -803,6 +803,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .page_table_pointer_mask_bits = conf.page_table_pointer_mask_bits,
         .page_table_write_protect_bit = conf.page_table_write_protect_bit,
         .frond_cost_hint = conf.frond_cost_hint,
+        .frond_cost_hint_entries = conf.frond_cost_hint_entries,
         .frond_cost_hint_on = conf.frond_cost_hint_on,
         .frond_ticks_now = &ticks_now,
         .frond_split_page_tables = conf.frond_read_page_table && conf.frond_write_page_table,
