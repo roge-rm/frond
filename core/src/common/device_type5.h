@@ -70,4 +70,7 @@ constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
            deviceType == deviceTypeHp360lx;
 }
 
+// A Type II PC Card socket beside the CF slot (modem, Ethernet or a CF adapter).
+constexpr bool deviceTypeHasPcCard5(int deviceType) { return deviceType == deviceTypeHp360lx; }
+
 #endif  // _DEVICE_TYPE5_H_

@@ -76,6 +76,11 @@ int main() {
                   << ",\"sound\":" << (p.capabilities.sound ? "true" : "false")
                   << ",\"storage_slot\":" << std::quoted(deviceProfileStorageSlot5(p) == DeviceStorageSlot5::memoryStick ? "memory-stick"
                         : deviceProfileStorageSlot5(p) == DeviceStorageSlot5::sd ? "sd" : "none");
+        // The card sockets outside storage_slots, whose cards the frontends handle on their own.
+        std::cout << ",\"card_sockets\":[";
+        if (deviceTypeHasCompactFlash5(p.deviceType)) std::cout << "\"compact-flash\"";
+        if (deviceTypeHasPcCard5(p.deviceType)) std::cout << (deviceTypeHasCompactFlash5(p.deviceType) ? "," : "") << "\"pc-card\"";
+        std::cout << ']';
         std::cout << ",\"storage_slots\":[";
         DeviceCardSlotInfo5 slot{};
         for (unsigned n=0; deviceProfileCardSlot5(p,n,slot); ++n) {

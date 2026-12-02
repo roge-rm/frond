@@ -100,6 +100,12 @@ class DeviceDataTest(unittest.TestCase):
         self.assertTrue(profile['available'])
         self.assertFalse(profile['runner_eligible'])
         self.assertIn('hp-360lx', palm_boot.frontend_devices(inventory['profiles']))
+        # Its CF slot and PC Card socket are its card sockets; neither is in the linked-card slot list.
+        self.assertEqual(profile['card_sockets'], ['compact-flash', 'pc-card'])
+        self.assertEqual((profile['storage_slot'], profile['storage_slots']), ('none', []))
+        psion = next(p for p in inventory['profiles'] if p['name'] == 'psion-5mx')
+        self.assertEqual(psion['card_sockets'], ['compact-flash'])
+        self.assertEqual(next(p for p in inventory['profiles'] if p['name'] == 'palm-tx')['card_sockets'], [])
         for kotlin in (next(data for path, data in generator.outputs(inventory).items() if path.suffix == '.kt'),
                        (ROOT / 'android/app/src/main/kotlin/com/rm/frond/DeviceInventory.kt').read_text()):
             self.assertIn('id = "hp-360lx"', kotlin)
