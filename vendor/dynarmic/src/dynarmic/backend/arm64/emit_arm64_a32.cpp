@@ -325,6 +325,41 @@ void EmitIR<IR::Opcode::A32FrondCheckCycles>(oaknut::CodeGenerator& code, EmitCo
     });
 }
 
+// Frond: before a Thumb BL or BLX pair, when the cycles left end within its first half, the interpreter runs
+// from the pair, as for a block's tail (frond_deadline_halt). The block's instructions before it are charged.
+template<>
+void EmitIR<IR::Opcode::A32FrondCheckPair>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
+    if (!a32 || !ctx.conf.enable_cycle_counting || !a32->frond_deadline_halt) return;
+    const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    const u64 before = ctx.block.FrondCyclesBefore(current_location.PC());
+    const u64 need = before + inst->GetArg(1).GetU64();
+    const u32 halt = a32->frond_deadline_halt;
+    const auto exit = GenSharedLabel();
+    // Exits when Xticks - need - 1 is negative; NZCV may hold the guest's flags, so no compare.
+    code.MOV(Xscratch0, need + 1);
+    code.SUB(Xscratch0, Xticks, Xscratch0);
+    code.TBNZ(Xscratch0, 63, *exit);
+    ctx.deferred_emits.emplace_back([&code, &ctx, exit, current_location, before, halt] {
+        oaknut::Label retry;
+        code.l(*exit);
+        EmitSetUpperLocationDescriptor(code, ctx, current_location, ctx.block.Location());
+        code.MOV(Wscratch0, current_location.PC());
+        code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+        if (before) {
+            code.MOV(Xscratch0, before);
+            code.SUB(Xticks, Xticks, Xscratch0);
+        }
+        code.MOV(Wscratch1, halt);
+        code.l(retry);
+        code.LDAXR(Wscratch0, Xhalt);
+        code.ORR(Wscratch0, Wscratch0, Wscratch1);
+        code.STLXR(Wscratch2, Wscratch0, Xhalt);
+        code.CBNZ(Wscratch2, retry);
+        EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
+    });
+}
+
 // Frond: the run ends before this instruction when a callback in the one before set a deadline bit.
 template<>
 void EmitIR<IR::Opcode::A32FrondCheckDeadline>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
