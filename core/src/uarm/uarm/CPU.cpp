@@ -2052,7 +2052,7 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
     }
     // A clean's write-backs go on the bus and are charged to the MCR, inside a batch.
     if (e.writebacks && cpu->cyclesInProgress) {
-        const uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
+        const uint64_t now = cpu->costClock + cpuCyclesInProgress(cpu);
         cpu->jitHint.pending += cpuPrvCacheStall(cpu, core, e, cpu->cacheCosts[0], now);
     }
 }
@@ -5349,8 +5349,15 @@ struct CycleProgress {
     }
     ~CycleProgress() { cpu->cyclesInProgress = previous; }
 };
+// In a JIT run the count holds the run's start, so the blocks run since are added: device reads see
+// the time through the current instruction, as the interpreter shows it.
 uint32_t cpuCyclesInProgress(const ArmCpu* cpu) {
-    return cpu->cyclesInProgress ? *cpu->cyclesInProgress + cpu->jitHint.pending : 0;
+    if (!cpu->cyclesInProgress) return 0;
+    uint32_t cycles = *cpu->cyclesInProgress + cpu->jitHint.pending;
+#ifdef FROND_DYNARMIC
+    if (cpu->costInJitRun) cycles += jitRanThroughNow(cpu->jit);
+#endif
+    return cycles;
 }
 
 uint64_t cpuCoreCycles(const ArmCpu* cpu) { return cpu->costClock + cpuCyclesInProgress(cpu); }

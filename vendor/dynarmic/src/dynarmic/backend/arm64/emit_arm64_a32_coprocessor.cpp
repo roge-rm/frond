@@ -4,6 +4,7 @@
  */
 
 #include <oaknut/oaknut.hpp>
+#include <mcl/bit_cast.hpp>
 
 #include "dynarmic/backend/arm64/a32_jitstate.h"
 #include "dynarmic/backend/arm64/abi.h"
@@ -23,8 +24,24 @@ static void EmitCoprocessorException() {
     ASSERT_FALSE("Should raise coproc exception here");
 }
 
-static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, A32::Coprocessor::Callback callback, IR::Inst* inst = nullptr, std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}) {
+// Frond: with the cost hint, a coprocessor callback sees the block's cycles through its instruction, as a
+// memory callback does (the hint's word at 12300); 0 when there's nothing to store.
+static u32 FrondCoprocThrough(EmitContext& ctx, IR::Inst* op) {
+    if (!ctx.conf.frond_cost_hint || !ctx.conf.enable_cycle_counting) return 0;
+    return static_cast<u32>(ctx.block.FrondCyclesThrough(op->frond_pc));
+}
+
+static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, A32::Coprocessor::Callback callback, IR::Inst* inst = nullptr, std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}) {
     ctx.reg_alloc.PrepareForCall({}, arg0, arg1);
+
+    if (through) {
+        code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
+        code.MOV(Wscratch0, through);
+        code.STR(Wscratch0, Xscratch1, 12300);
+        // The callback's clock counts from the cycles left at this block's start.
+        code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_ticks_now));
+        code.STR(Xticks, Xscratch1);
+    }
 
     if (callback.user_arg) {
         code.MOV(X0, reinterpret_cast<u64>(*callback.user_arg));
@@ -32,6 +49,11 @@ static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, A3
 
     code.MOV(Xscratch0, reinterpret_cast<u64>(callback.function));
     code.BLR(Xscratch0);
+
+    if (through) {
+        code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
+        code.STR(WZR, Xscratch1, 12300);
+    }
 
     if (inst) {
         ctx.reg_alloc.DefineAsRegister(inst, X0);
@@ -61,7 +83,7 @@ void EmitIR<IR::Opcode::A32CoprocInternalOperation>(oaknut::CodeGenerator& code,
         return;
     }
 
-    CallCoprocCallback(code, ctx, *action);
+    CallCoprocCallback(code, ctx, FrondCoprocThrough(ctx, inst), *action);
 }
 
 template<>
@@ -89,7 +111,7 @@ void EmitIR<IR::Opcode::A32CoprocSendOneWord>(oaknut::CodeGenerator& code, EmitC
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx, *cb, nullptr, args[1]);
+        CallCoprocCallback(code, ctx, FrondCoprocThrough(ctx, inst), *cb, nullptr, args[1]);
         return;
     }
 
@@ -130,7 +152,7 @@ void EmitIR<IR::Opcode::A32CoprocSendTwoWords>(oaknut::CodeGenerator& code, Emit
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx, *cb, nullptr, args[1], args[2]);
+        CallCoprocCallback(code, ctx, FrondCoprocThrough(ctx, inst), *cb, nullptr, args[1], args[2]);
         return;
     }
 
@@ -175,7 +197,7 @@ void EmitIR<IR::Opcode::A32CoprocGetOneWord>(oaknut::CodeGenerator& code, EmitCo
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx, *cb, inst);
+        CallCoprocCallback(code, ctx, FrondCoprocThrough(ctx, inst), *cb, inst);
         return;
     }
 
@@ -214,7 +236,7 @@ void EmitIR<IR::Opcode::A32CoprocGetTwoWords>(oaknut::CodeGenerator& code, EmitC
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx, *cb, inst);
+        CallCoprocCallback(code, ctx, FrondCoprocThrough(ctx, inst), *cb, inst);
         return;
     }
 
@@ -262,7 +284,7 @@ void EmitIR<IR::Opcode::A32CoprocLoadWords>(oaknut::CodeGenerator& code, EmitCon
         return;
     }
 
-    CallCoprocCallback(code, ctx, *action, nullptr, args[1]);
+    CallCoprocCallback(code, ctx, FrondCoprocThrough(ctx, inst), *action, nullptr, args[1]);
     EmitA32CheckCoprocessorAbort(code, ctx, inst);
 }
 
@@ -294,7 +316,7 @@ void EmitIR<IR::Opcode::A32CoprocStoreWords>(oaknut::CodeGenerator& code, EmitCo
         return;
     }
 
-    CallCoprocCallback(code, ctx, *action, nullptr, args[1]);
+    CallCoprocCallback(code, ctx, FrondCoprocThrough(ctx, inst), *action, nullptr, args[1]);
     EmitA32CheckCoprocessorAbort(code, ctx, inst);
 }
 
