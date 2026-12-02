@@ -64,6 +64,16 @@ class RunningMenuTest {
         assertTrue(RunningMenu.Id.HARD_RESET in ids(Device.entries.first { it.id == "palm-tx" }))
     }
 
+    @Test fun hp360lxHardResetAndGreyedPhone() {
+        val hp = Device.entries.first { it.hp360lx }
+        assertTrue(hp.hardResetWorks && !hp.installsToCard)
+        assertTrue(RunningMenu.rows(hp, RunningMenu.State()).first { it.id == RunningMenu.Id.HARD_RESET }.enabled)
+        // The phone is listed but greyed with a reason; the Palms' phone is usable.
+        assertTrue(hp.irPhone && !hp.irPhoneUsable && hp.irPhoneGreyed != null)
+        val tx = Device.entries.first { it.id == "palm-tx" }
+        assertTrue(tx.irPhoneUsable && tx.irPhoneGreyed == null)
+    }
+
     @Test fun holdShowsOnlyWhereTheDeviceHasIt() {
         for (device in Device.entries) assertEquals(device.id, device.holdPresent, RunningMenu.Id.HOLD in ids(device))
         assertTrue(Device.entries.any { it.holdPresent })

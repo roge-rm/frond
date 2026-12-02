@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.rm.frond.BeamMode
 import com.rm.frond.BluetoothChoice
@@ -283,7 +284,8 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             var leaving by remember { mutableStateOf<String?>(null) }
             // The notification for a print that arrives in the background needs this on Android 13 and later.
             val ask = rememberPrintPermissionRequest()
-            ConnectionChoiceDialog("Infrared beaming", current, onDismiss, choices) {
+            val greyed = model.device.irPhoneGreyed?.let { mapOf(InfraredChoice.PHONE to it) } ?: emptyMap()
+            ConnectionChoiceDialog("Infrared beaming", current, onDismiss, choices, greyed) {
                 if (current == InfraredChoice.PRINTER && it != current && model.irPrinter?.unsaved == true) leaving = it
                 else {
                     onDismiss(); model.changeBeam(it)
@@ -360,11 +362,14 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
     }
 }
 
+private val Faded @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+
 // Off or one of the paired connections, for the running machine's infrared or serial port; Bluetooth passes
-// its own choices.
+// its own choices. greyed holds the choices that can't be picked, with the reason.
 @Composable
 fun ConnectionChoiceDialog(
-    title: String, current: String, onDismiss: () -> Unit, given: List<Pair<String, String>>? = null, onChoose: (String) -> Unit,
+    title: String, current: String, onDismiss: () -> Unit, given: List<Pair<String, String>>? = null,
+    greyed: Map<String, String> = emptyMap(), onChoose: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val choices = given ?: remember { InfraredChoice.choices(current, LinkStore.choices(InfraredChoice.folder(context))) }
@@ -381,10 +386,12 @@ fun ConnectionChoiceDialog(
         text = {
             Column {
                 for ((value, label) in choices) {
+                    val reason = greyed[value]
                     ListItem(
-                        headlineContent = { Text(label) },
-                        leadingContent = { RadioButton(selected = picked == value, onClick = null) },
-                        modifier = Modifier.clickableRow { picked = value },
+                        headlineContent = { Text(label, color = if (reason == null) Color.Unspecified else Faded) },
+                        supportingContent = reason?.let { { Text(it, color = Faded) } },
+                        leadingContent = { RadioButton(selected = picked == value, onClick = null, enabled = reason == null) },
+                        modifier = if (reason == null) Modifier.clickableRow { picked = value } else Modifier,
                     )
                 }
                 if (given == null && choices.size == 1) EmptyNote("Pair with another Frond in Connections first.")

@@ -48,11 +48,12 @@ Use **Power** or Fn+Space to suspend in Windows CE. Press **Power** or Space to 
 
 A saved session keeps the firmware and the RAM where Windows CE stores its files, installed apps and settings. Opening it boots Windows CE with that RAM. A soft reset keeps the RAM and a hard reset clears it and starts the Setup Wizard again.
 
-Under **Storage**, insert or create a CompactFlash image. Choose the built-in CF slot or the PC Card adapter while the image is ejected. The PC Card adapter and the PC Card modem share one slot. Use Explorer in Windows CE to open files on the card.
+Under **Storage**, insert or create a CompactFlash image. Turn on **Use PC Card adapter** to move it from the built-in CF slot to the PC Card slot while the image is ejected. The PC Card adapter, the PC Card modem and PC Card Ethernet share one slot. Use Explorer in Windows CE to open files on the card.
 
-- For serial dial-up, choose **Dial-up modem** under **Connections → Serial port**, then use **Remote Networking** in Windows CE with **Hayes Compatible on COM1**. Terminal uses the same COM1 connection. For the PC Card modem, insert it under **Connections → PC Card** and select **Frond-PC_Card_Modem** in Remote Networking.
+- For serial dial-up, choose **Dial-up modem** under **Connections → Serial port**, then use **Remote Networking** in Windows CE with **Hayes Compatible on COM1**. Terminal uses the same COM1 connection. For the PC Card modem, turn on **Connections → PC Card modem** and select **Frond-PC_Card_Modem** in Remote Networking.
+- **PC Card Ethernet** needs Microsoft's Ethernet files for Windows CE 2.0 (the SH3 folder: arp.dll, dhcp.dll, ndis.dll, ne2000.dll and network.cpl), which aren't in the ROM. Copy them to a CompactFlash card, then in Explorer turn on **View → Options → Show all files**, copy them into \Windows and soft reset. Turn on **PC Card Ethernet** and press OK in the IP Settings window that opens the first time. Windows CE gets 10.0.2.15 from Frond's network.
 - For infrared file transfer, connect two Fronds over infrared. In Explorer choose **File → Send To → Infrared Recipient**, and choose **File → Receive** on the receiving handheld.
-- **PC Link** can start the Windows CE serial or infrared connection. The guest reaches the first PPP negotiation with the legacy SynCE handshake. File sync still needs the legacy Linux SynCE stack and has yet to be verified. Infrared modem calls and PC Card Ethernet in Windows CE also remain unverified.
+- **PC Link** can start the Windows CE serial or infrared connection. The guest reaches the first PPP negotiation with the legacy SynCE handshake. File sync still needs the legacy Linux SynCE stack and has yet to be verified. Infrared modem calls also remain unverified, so **Mobile phone** is greyed under Infrared.
 
 ### Sharp Zaurus SL-C3000
 
@@ -723,7 +724,7 @@ What each device has, beyond the Devices table in the [README](../README.md#devi
 | Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes | yes |
 | Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |  |
 | Microphone | | | | yes | yes | | yes |  | yes |  |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem | Serial and PC Card dial-up |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem | Serial and PC Card dial-up, PC Card Ethernet |
 | Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes | yes |
 | USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |  |
 | Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |

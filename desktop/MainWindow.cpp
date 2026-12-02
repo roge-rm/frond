@@ -485,18 +485,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* cfLayout = new QVBoxLayout(zaurusCfPanel);
     cfLayout->setContentsMargins(0, 0, 0, 0);
     cfLayout->addWidget(new QLabel(tr("CompactFlash"), zaurusCfPanel));
-    hpCfSocketRow = new QWidget(zaurusCfPanel);
-    auto* hpCfSocketLayout = new QHBoxLayout(hpCfSocketRow);
-    hpCfSocketLayout->setContentsMargins(0, 0, 0, 0);
-    hpCfSocketLayout->addWidget(new QLabel(tr("Slot"), hpCfSocketRow));
-    hpCfSocket = new QComboBox(hpCfSocketRow);
-    hpCfSocket->setObjectName("hpCfSocket");
-    hpCfSocket->addItem(tr("Built-in CF"), "cf");
-    hpCfSocket->addItem(tr("PC Card adapter"), "pc-card");
-    hpCfSocketLayout->addWidget(hpCfSocket, 1);
-    cfLayout->addWidget(hpCfSocketRow);
-    connect(hpCfSocket, qOverload<int>(&QComboBox::activated), this,
-            [this] { if (!send("hp-cf-socket", hpCfSocket->currentData().toString())) refresh(); });
+    hpCfAdapter = new QCheckBox(tr("Use PC Card adapter"), zaurusCfPanel);
+    hpCfAdapter->setObjectName("hpCfAdapter");
+    hpCfSocketRow = hpCfAdapter;
+    cfLayout->addWidget(hpCfAdapter);
+    connect(hpCfAdapter, &QCheckBox::clicked, this,
+            [this](bool on) { if (!send("hp-cf-socket", on ? "pc-card" : "cf")) refresh(); });
     zaurusCfState = new QLabel(zaurusCfPanel);
     zaurusCfState->setObjectName("cfState");
     cfLayout->addWidget(zaurusCfState);
@@ -655,18 +649,20 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         return v;
     };
     hpPcCardRow = new QWidget(root);
-    auto* hpPcCardLayout = new QHBoxLayout(hpPcCardRow);
+    auto* hpPcCardLayout = new QVBoxLayout(hpPcCardRow);
     hpPcCardLayout->setContentsMargins(0, 0, 0, 0);
-    hpPcCardLayout->addWidget(new QLabel(tr("PC Card"), hpPcCardRow));
-    hpPcCard = new QComboBox(hpPcCardRow);
-    hpPcCard->setObjectName("hpPcCard");
-    hpPcCard->addItem(tr("Empty"), "off");
-    hpPcCard->addItem(tr("Modem"), "modem");
-    hpPcCard->addItem(tr("Ethernet"), "ethernet");
-    hpPcCardLayout->addWidget(hpPcCard, 1);
+    hpPcModem = new QCheckBox(tr("PC Card modem"), hpPcCardRow);
+    hpPcModem->setObjectName("hpPcModem");
+    hpPcCardLayout->addWidget(hpPcModem);
+    // Windows CE needs Microsoft's Ethernet files in \Windows for this card (doc/using-frond.md).
+    hpPcEthernet = new QCheckBox(tr("PC Card Ethernet"), hpPcCardRow);
+    hpPcEthernet->setObjectName("hpPcEthernet");
+    hpPcCardLayout->addWidget(hpPcEthernet);
     connectionsLayout->addWidget(hpPcCardRow);
-    connect(hpPcCard, qOverload<int>(&QComboBox::activated), this,
-            [this] { if (!send("hp-pc-card", hpPcCard->currentData().toString())) refresh(); });
+    connect(hpPcModem, &QCheckBox::clicked, this,
+            [this](bool on) { if (!send("hp-pc-card", on ? "modem" : "off")) refresh(); });
+    connect(hpPcEthernet, &QCheckBox::clicked, this,
+            [this](bool on) { if (!send("hp-pc-card", on ? "ethernet" : "off")) refresh(); });
     // One row per device: label, control, and the port beside it. Readout rows hide while empty.
     soundToggle = new QCheckBox(tr("Sound"), root);
     soundToggle->setObjectName("sound");
@@ -2143,7 +2139,7 @@ void MainWindow::refresh() {
     {
         const QSignalBlocker blocked(irda);
         const auto mode = irda->currentData();
-        frondLink::setPhoneChoice(irda, caps.irPhone);
+        frondLink::setPhoneChoice(irda, caps.irPhone, frondFirmware::irPhoneUnchecked(currentDevice()));
         if (const int at = irda->findData(mode); at >= 0) irda->setCurrentIndex(at);
     }
     {
@@ -2300,16 +2296,12 @@ void MainWindow::refresh() {
         const bool modem = hpPcCardState == "modem";
         const bool ethernet = hpPcCardState == "ethernet";
         const bool socketKnown = !hpCfSocketState.isEmpty() && !hpPcCardState.isEmpty();
-        const QSignalBlocker cfBlocked(hpCfSocket), pcBlocked(hpPcCard);
-        hpCfSocket->setCurrentIndex(hpCfSocket->findData(hpCfSocketState));
-        hpCfSocket->setEnabled(enabled && socketKnown && zaurusCfKnown && !zaurusCfInserted);
-        qobject_cast<QStandardItemModel*>(hpCfSocket->model())->item(1)->setEnabled(!modem && !ethernet);
-        hpPcCard->setCurrentIndex(adapter ? -1 : hpPcCard->findData(modem ? "modem" : ethernet ? "ethernet" : "off"));
-        hpPcCard->setPlaceholderText(adapter ? tr("CompactFlash adapter") : QString());
-        hpPcCard->setEnabled(enabled && socketKnown && !adapter);
-        auto* items = qobject_cast<QStandardItemModel*>(hpPcCard->model());
-        items->item(1)->setEnabled(!ethernet);
-        items->item(2)->setEnabled(false);
+        hpCfAdapter->setChecked(adapter);
+        hpCfAdapter->setEnabled(enabled && socketKnown && zaurusCfKnown && !zaurusCfInserted && !modem && !ethernet);
+        hpPcModem->setChecked(modem);
+        hpPcModem->setEnabled(enabled && socketKnown && !adapter && !ethernet);
+        hpPcEthernet->setChecked(ethernet);
+        hpPcEthernet->setEnabled(enabled && socketKnown && !adapter && !modem);
     }
     const bool cfNetworkAttached = zaurusCfNetwork == "ethernet" || zaurusCfNetwork == "wifi";
     const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!zaurus || zaurusCfNetwork == "off");
@@ -3900,7 +3892,8 @@ bool MainWindow::leaveSerialPrinterOk() {
 void MainWindow::loadIrdaSettings() {
     const auto& value = runningPreferences.infrared;
     const QSignalBlocker blocked(irda);
-    frondLink::setPhoneChoice(irda, frondFirmware::capabilities(runningDevice).irPhone);
+    frondLink::setPhoneChoice(irda, frondFirmware::capabilities(runningDevice).irPhone,
+                             frondFirmware::irPhoneUnchecked(runningDevice));
     frondLink::addConnectionChoices(irda, value);
     irda->setCurrentIndex(std::max(0, irda->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
     irdaPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5030);

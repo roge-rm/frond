@@ -120,7 +120,10 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc
-    val hardResetWorks: Boolean get() = palmOs || rx1950 || epoc
+    val hardResetWorks: Boolean get() = palmOs || rx1950 || epoc || hp360lx
+    // The HP 360LX links to the infrared phone but its infrared dial-up isn't checked: the choice is greyed with this.
+    val irPhoneGreyed: String? get() = if (irPhone && hp360lx) "Infrared dial-up isn't checked on this device" else null
+    val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
     // The USB link is a network (RNDIS): on or off, with no endpoint.
     val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc
     // EPOC Release 5: its own keyboard and C: over the PLP link.
