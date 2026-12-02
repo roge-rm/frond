@@ -293,9 +293,14 @@ class RunningModel(
         }
     }
 
-    fun changeHpPcCard(insert: Boolean) {
+    fun changeHpPcCard(insert: Boolean) = putHpPcCard(if (insert) "modem" else "off")
+
+    fun changeHpEthernet(insert: Boolean) = putHpPcCard(if (insert) "ethernet" else "off")
+
+    // Puts the modem or Ethernet card in the PC Card slot, or takes it out with "off".
+    private fun putHpPcCard(card: String) {
         device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
-            val reply = l.request("hp-pc-card", if (insert) "modem" else "off", timeoutSeconds = 10)
+            val reply = l.request("hp-pc-card", card, timeoutSeconds = 10)
             if (!reply.ok) return@device reply.message
             activity.runOnUiThread { hpPcCard = reply.message.substringBefore(' ') }
             null

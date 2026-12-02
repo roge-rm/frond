@@ -71,7 +71,7 @@ fun <T> MachineChoiceRow(
     label: String, value: T, options: List<T>, name: (T) -> String, listStyle: Boolean, onChange: (T) -> Unit,
 ) {
     if (!listStyle) {
-        Choice(label, value, options, name, onChange)
+        Choice(label, value, options, name, onChange = onChange)
         return
     }
     var open by remember { mutableStateOf(false) }

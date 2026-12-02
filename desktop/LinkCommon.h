@@ -151,10 +151,20 @@ inline void setKeyboardChoice(QComboBox* combo, bool shown, bool enabled) {
         if (auto* item = model->item(at)) item->setEnabled(enabled);
 }
 // The same for Mobile phone (data "phone") on an infrared picker, for devices with an infrared phone.
-inline void setPhoneChoice(QComboBox* combo, bool present) {
-    const int at = combo->findData("phone");
+// unchecked greys it with the reason as its tooltip, for a device whose infrared dial-up isn't checked.
+inline void setPhoneChoice(QComboBox* combo, bool present, bool unchecked = false) {
+    int at = combo->findData("phone");
     if (!present && at >= 0) combo->removeItem(at);
-    if (present && at < 0) combo->insertItem(std::max(0, combo->findData("tcp")) + 1, QCoreApplication::translate("frondLink", "Mobile phone"), "phone");
+    if (present && at < 0) {
+        at = std::max(0, combo->findData("tcp")) + 1;
+        combo->insertItem(at, QCoreApplication::translate("frondLink", "Mobile phone"), "phone");
+    }
+    if (!present) return;
+    if (auto* items = qobject_cast<QStandardItemModel*>(combo->model())) {
+        auto* item = items->item(at);
+        item->setEnabled(!unchecked);
+        item->setToolTip(unchecked ? QCoreApplication::translate("frondLink", "Infrared dial-up isn't checked on this device") : QString());
+    }
 }
 // A link: setting whose connection is gone acts as Off.
 inline bool knownLink(const QString& value) {
