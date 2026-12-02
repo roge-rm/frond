@@ -134,6 +134,11 @@ IR::Block TranslateThumb(LocationDescriptor descriptor, TranslateCallbacks* tcb,
 
             tcb->PreCodeTranslationHook(true, arm_pc, visitor.ir);
             ticks_for_instruction = tcb->GetTicksForCode(true, arm_pc, thumb_instruction);
+            // Frond: a BL or BLX pair (prefix 11110, suffix 11111 or 11101) is two instructions to the interpreter,
+            // which checks the cycles left between them.
+            if (options.frond_deadline_checks && !is_thumb_16 && (thumb_instruction & 0xf8000000) == 0xf0000000 &&
+                ((thumb_instruction & 0xf800) == 0xf800 || (thumb_instruction & 0xf800) == 0xe800))
+                visitor.ir.FrondCheckPair(tcb->GetTicksForCode(true, arm_pc, thumb_instruction >> 16));
 
             if (IsUnconditionalInstruction(is_thumb_16, thumb_instruction) || visitor.ThumbConditionPassed()) {
                 if (is_thumb_16) {
