@@ -785,7 +785,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usb->setObjectName("usbMode");
     usb->addItem(tr("Off"), "off");
     usb->addItem(tr("On"), "on");
-    usb->addItem(tr("Zaurus Drive"), "storage-probe");
+    usb->addItem(tr("Drive probe"), "storage-probe");
     usb->addItem(tr("PC Link cable"), "pc-link");
     usb->addItem(tr("Terminal (PTY)"), "pty");
     usb->addItem(tr("Wait for a peer"), "tcp");

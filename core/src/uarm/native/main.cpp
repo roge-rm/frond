@@ -1095,7 +1095,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !spitz && !revo && !hplx && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !revo && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }

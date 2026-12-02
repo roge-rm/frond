@@ -36,7 +36,7 @@ object RunningMenu {
         val rows = mutableListOf<Row>()
         if (device.holdPresent) rows += Row(Id.HOLD, "Hold", onOff(s.hold), enabled = device.holdSupported && s.hold != null && !s.busy)
         // The keyboard and beaming share the Palm's infrared port. The Revo's keyboard is built in.
-        if (!device.epoc && !device.zaurus && has(device.keyboard)) rows += Row(Id.KEYBOARD, "Infrared keyboard", onOff(s.keyboard), enabled = device.keyboard && s.keyboard != null && s.beamOff)
+        if (!device.epoc && !device.zaurus && has(device.infraredKeyboard)) rows += Row(Id.KEYBOARD, "Infrared keyboard", onOff(s.keyboard), enabled = device.infraredKeyboard && s.keyboard != null && s.beamOff)
         if (device.clieGamepad) rows += gamepadRow(s)
         if (has(device.microphone)) rows += Row(Id.MICROPHONE, "Microphone", microphoneValue(s.microphone), enabled = device.microphone)
         // A Zaurus's network is its CF card, set in the card sheet.
