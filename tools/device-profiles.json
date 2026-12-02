@@ -54,6 +54,7 @@
       "original_hz": 312000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -150,6 +151,7 @@
       "original_hz": 200000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -259,6 +261,7 @@
       "original_hz": 200000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -355,6 +358,7 @@
       "original_hz": 100000000,
       "sound": false,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 2,
       "detect": 0,
@@ -433,6 +437,7 @@
       "original_hz": 200000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -529,6 +534,7 @@
       "original_hz": 200000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 39,
       "detect": 5,
@@ -607,6 +613,7 @@
       "original_hz": 312000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -703,6 +710,7 @@
       "original_hz": 200000000,
       "sound": true,
       "storage_slot": "memory-stick",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 1,
@@ -798,6 +806,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 32,
       "detect": 2,
@@ -876,6 +885,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 33,
       "detect": 2,
@@ -954,6 +964,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 34,
       "detect": 2,
@@ -1032,6 +1043,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 35,
       "detect": 2,
@@ -1110,6 +1122,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 36,
       "detect": 2,
@@ -1188,6 +1201,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 37,
       "detect": 2,
@@ -1266,6 +1280,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 27,
       "detect": 3,
@@ -1344,6 +1359,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 6,
       "detect": 3,
@@ -1422,6 +1438,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 10,
       "detect": 2,
@@ -1500,6 +1517,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 11,
       "detect": 2,
@@ -1578,6 +1596,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 12,
       "detect": 2,
@@ -1656,6 +1675,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 13,
       "detect": 2,
@@ -1734,6 +1754,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 14,
       "detect": 2,
@@ -1812,6 +1833,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 15,
       "detect": 2,
@@ -1890,6 +1912,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -2005,6 +2028,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -2120,6 +2144,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -2235,6 +2260,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 19,
       "detect": 3,
@@ -2313,6 +2339,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -2428,6 +2455,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -2543,6 +2571,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -2658,6 +2687,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -2773,6 +2803,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -2924,6 +2955,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -3075,6 +3107,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -3188,6 +3221,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -3301,6 +3335,7 @@
       "original_hz": 100000000,
       "sound": true,
       "storage_slot": "memory-stick",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 1,
@@ -3396,6 +3431,7 @@
       "original_hz": 100000000,
       "sound": false,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": -1,
       "detect": 2,
@@ -3474,6 +3510,7 @@
       "original_hz": 296352000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [],
       "storage_slots": [
         {
           "id": 0,
@@ -3570,6 +3607,9 @@
       "original_hz": 416000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [
         {
           "id": 0,
@@ -3666,6 +3706,9 @@
       "original_hz": 416000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [
         {
           "id": 0,
@@ -3762,6 +3805,9 @@
       "original_hz": 416000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [
         {
           "id": 0,
@@ -3858,6 +3904,9 @@
       "original_hz": 416000000,
       "sound": true,
       "storage_slot": "sd",
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [
         {
           "id": 0,
@@ -3954,6 +4003,7 @@
       "original_hz": 36864000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 29,
       "detect": 4,
@@ -4032,6 +4082,7 @@
       "original_hz": 36864000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 30,
       "detect": 4,
@@ -4110,6 +4161,7 @@
       "original_hz": 36864000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": 31,
       "detect": 4,
@@ -4188,6 +4240,9 @@
       "original_hz": 36864000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [],
       "device_type": 43,
       "detect": 4,
@@ -4266,6 +4321,9 @@
       "original_hz": 36864000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [],
       "device_type": 44,
       "detect": 4,
@@ -4344,6 +4402,9 @@
       "original_hz": 36864000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [],
       "device_type": 45,
       "detect": 4,
@@ -4422,6 +4483,7 @@
       "original_hz": 100000000,
       "sound": false,
       "storage_slot": "none",
+      "card_sockets": [],
       "storage_slots": [],
       "device_type": -1,
       "detect": 2,
@@ -4500,6 +4562,10 @@
       "original_hz": 60000000,
       "sound": true,
       "storage_slot": "none",
+      "card_sockets": [
+        "compact-flash",
+        "pc-card"
+      ],
       "storage_slots": [],
       "device_type": 46,
       "detect": 6,
