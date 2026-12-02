@@ -52,6 +52,10 @@ struct TranslationOptions {
     /// Frond: ticks for an instruction whose condition failed, from
     /// TranslateCallbacks::GetTicksForConditionFailed (Translate sets it).
     std::uint64_t condition_failed_ticks = 1;
+
+    /// Frond: an A32FrondCheckDeadline before each instruction that follows one with a memory or
+    /// coprocessor access (UserConfig::FrondDeadlineChecks).
+    bool frond_deadline_checks = false;
 };
 
 /**

@@ -404,6 +404,12 @@ public:
     }
 
     s64 TicksRemainingNow() const { return block_of_code.TicksRemainingNow(); }
+    void FrondChargeTicks(s64 ticks) { block_of_code.FrondChargeTicks(ticks); }
+    u32 FrondCyclesInBlockNow() const { return jit_state.frond_cycles_in_block; }
+    u32 FrondBlockGuardNow() const { return jit_state.frond_block_guard; }
+    Jit::FrondLiveState FrondLiveStateNow() {
+        return {block_of_code.FrondTicksPtr(), &jit_state.frond_cycles_in_block, &jit_state.frond_block_guard};
+    }
 
     Jit::CompileStats GetCompileStats() const {
         Jit::CompileStats stats = compile_thread ? compile_thread->GetStats() : Jit::CompileStats{};
@@ -433,7 +439,9 @@ private:
     }
 
     IR::Block Translate(IR::LocationDescriptor descriptor, A32::TranslateCallbacks* tcb) {
-        IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions, conf.psr_coprocessor, conf.max_unchecked_instructions, conf.coprocessor_unscaled_offsets, conf.psr_inline_interrupt_mask, conf.no_q_flag});
+        A32::TranslationOptions options{conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions, conf.psr_coprocessor, conf.max_unchecked_instructions, conf.coprocessor_unscaled_offsets, conf.psr_inline_interrupt_mask, conf.no_q_flag};
+        options.frond_deadline_checks = conf.FrondDeadlineChecks();
+        IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
         Optimization::PolyfillPass(ir_block, polyfill_options);
         if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
             Optimization::A32GetSetElimination(ir_block, {.convert_nz_to_nzc = true, .memory_barriers = conf.check_halt_on_memory_access});
@@ -627,6 +635,22 @@ Jit::CompileStats Jit::GetCompileStats() const {
 
 std::int64_t Jit::TicksRemainingNow() const {
     return impl->TicksRemainingNow();
+}
+
+void Jit::FrondChargeTicks(std::int64_t ticks) {
+    impl->FrondChargeTicks(ticks);
+}
+
+Jit::FrondLiveState Jit::FrondLiveStateNow() {
+    return impl->FrondLiveStateNow();
+}
+
+std::uint32_t Jit::FrondBlockGuardNow() const {
+    return impl->FrondBlockGuardNow();
+}
+
+std::uint32_t Jit::FrondCyclesInBlockNow() const {
+    return impl->FrondCyclesInBlockNow();
 }
 
 void Jit::DumpDisassembly() const {

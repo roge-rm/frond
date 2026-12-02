@@ -24,6 +24,8 @@ enum FrondJitStop {
                           // the JIT up to there; the CPU takes the data abort jitLastAbort
                           // gives without running it again
     FROND_JIT_QUEUED,     // PXA270 async compilation pending, with a longer branch retry budget
+    FROND_JIT_TAIL,       // the run stopped where its block no longer fit the budget: the interpreter
+                          // runs the rest of it
 };
 
 // The failed access behind FROND_JIT_ABORT: its address, fault status, size in bytes and
@@ -68,6 +70,9 @@ uint32_t jitMaxUnchecked(const FrondJit *jit);
 // Inside jitRun, from a memory read callback: the cycles the run has charged so far, its
 // finished blocks (a block's cycles count at its end).
 uint32_t jitRanNow(const FrondJit *jit);
+// jitRanNow plus, inside a memory callback, the current block's cycles through the accessing instruction:
+// the interpreter's clock for that access.
+uint32_t jitRanThroughNow(const FrondJit *jit);
 // The same in instructions (ARM920T ticks' low half; clocks elsewhere).
 uint32_t jitRanInstructionsNow(const FrondJit *jit);
 // MRC and MCR p15 c3 (domain access control) run in privileged mode from generated code, in
@@ -216,6 +221,8 @@ int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool writ
 // (mmuPageClientAccess). -1 if the TLB doesn't hold va.
 int cpuJitPageClientAccess(ArmCpu *cpu, uint32_t va, bool privileged);
 bool cpuJitSlowPath(ArmCpu *cpu);
+// Where that flag is kept, for the CPU's life.
+const uint32_t *cpuJitSlowPathSlot(ArmCpu *cpu);
 // Status registers for MRS and MSR in generated code. The SPSR is read and written in
 // place (an MSR writes all of it, as in the interpreter). cpuJitSetCpsr runs an MSR CPSR
 // with the field mask as the interpreter does, from cpsr (the JIT's current CPSR) and the

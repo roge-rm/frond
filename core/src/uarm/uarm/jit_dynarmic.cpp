@@ -320,9 +320,10 @@ constexpr HaltReason kCold = HaltReason::UserDefined4;
 constexpr HaltReason kPrivilege = HaltReason::UserDefined5;
 // A SWI from generated code: the run ends at the vector.
 constexpr HaltReason kSwi = HaltReason::UserDefined6;
-// Memory charges (Fast at Original) used up what was left of the budget: the run ends at the next
-// link, as when the cycles run out.
-constexpr HaltReason kCharged = HaltReason::UserDefined7;
+// Fast at Original: the run stops where the interpreter would, with the rest of the budget left to it
+// (A32::UserConfig::frond_deadline_halt): a block that doesn't fit ends the run at its start, and a
+// callback whose charges pass the deadline before the block's last instruction ends it after its own.
+constexpr HaltReason kDeadline = HaltReason::UserDefined7;
 
 // The instructions the p15 slot runs (jitCp15SlotWord). Each ends its block, so a user
 // mode one can be undone and handed to the interpreter, which raises the undefined
@@ -1966,30 +1967,52 @@ struct Env final : public A32::UserCallbacks {
     }
 
     void AfterIo() {
-        if (cpuJitSlowPath(cpu)) jit->HaltExecution(kSlowPath);
+        // With deadline checks the run ends after this instruction (the check tests kDeadline alone).
+        if (*slowPath) jit->HaltExecution(arm920 ? kSlowPath : kSlowPath | kDeadline);
+        if (memoryCost) Charged();
     }
+    // The run's cycles left and the block's position, read in place (A32::Jit::FrondLiveStateNow). The
+    // ticks slot is taken at the first use in each run.
+    mutable A32::Jit::FrondLiveState live{};
+    uint32_t *pendingCharge = nullptr;  // cpuJitPendingChargeSlot
+    const uint32_t *slowPath = nullptr;  // cpuJitSlowPathSlot
+    const A32::Jit::FrondLiveState &Live() const {
+        if (!live.ticks) live = jit->FrondLiveStateNow();
+        return live;
+    }
+    int64_t TicksLeft() const { return Live().ticks ? *live.ticks : 0; }
+    uint32_t CyclesInBlock() const { return Live().cycles_in_block ? *live.cycles_in_block : 0; }
+
     // jitRanNow for this run, which is the one running.
     uint32_t RanNow() const {
-        const int64_t ran = (int64_t(budget) - jit->TicksRemainingNow()) >> model.shift;
+        const int64_t ran = (int64_t(budget) - TicksLeft()) >> model.shift;
         return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
     }
 
     // Fast at Original (cpuJitMemoryCost): generated loads and stores check the CPU's data cache
     // hint (cpuJitCostHint) before the page table, and come to the callbacks unless the hint
     // says the access hits or joins a write buffer entry, at no charge. The callbacks charge the
-    // data cache and region model. The charges wait in the CPU's pending charge until the run
-    // ends; once they reach what's left of the budget (as of the last block end), the run ends
-    // at the next link. Until a callback has ended it that way, generated code checks that too
-    // before it takes a hit, and leaves it to the callback, so the run ends where it would if
-    // every access came here. Code is compiled with the hint check while this is set
-    // (frond_cost_hint_on).
+    // data cache and region model. Charged moves each callback's charges from the CPU's pending
+    // charge into the run's cycles left, so block links and the dispatcher stop the run where the
+    // interpreter would. Code is compiled with the hint check while this is set (frond_cost_hint_on).
     bool memoryCost = false;
+    bool inRun = false;  // jit.Run is in progress for this level
     bool hinted = true;  // without the hint (jitSetCostHint), the page table stays empty while memoryCost is set
 
+    // Only from memory and coprocessor callbacks: on ARM64 their calls take Xticks back afterwards.
     void Charged() {
-        if (int64_t(cpuJitPendingCharge(cpu)) >= jit->TicksRemainingNow()) {
-            jit->HaltExecution(kCharged);
-            cpuJitCostHalted(cpu);
+        if (inRun && *pendingCharge) ChargedNow();
+    }
+    __attribute__((noinline)) void ChargedNow() {
+        if (const uint32_t charge = std::exchange(*pendingCharge, 0)) {
+            Live();
+            const int64_t left = *live.ticks -= int64_t(charge) << model.shift;
+            // Past the budget the run ends at the next link: hits needn't come here.
+            if (left <= 0) cpuJitCostHalted(cpu);
+            // Before the block's last instruction, the instructions up to it no longer fit: the run
+            // ends after this one and the interpreter goes on from there.
+            const uint32_t through = CyclesInBlock(), guard = *live.block_guard;
+            if (through && through <= guard && left <= int64_t(guard)) jit->HaltExecution(kDeadline);
         }
     }
 
@@ -2008,7 +2031,6 @@ struct Env final : public A32::UserCallbacks {
                 }
                 if (io == 2) GenChanged(cpuJitPageGen(cpu));
                 AfterIo();
-                if (memoryCost) Charged();
                 return v;
             }
         }
@@ -2023,7 +2045,6 @@ struct Env final : public A32::UserCallbacks {
         AfterFill();
         if (memoryCost) {
             AfterIo();
-            Charged();
             if (!hinted) return v;
         }
         const uint32_t page = va >> 12;
@@ -2056,7 +2077,6 @@ struct Env final : public A32::UserCallbacks {
                     CheckGen();
                     AfterFill();
                     AfterIo();
-                    if (memoryCost) Charged();
                     return;
                 }
                 if (!memoryCost && cpuJitCodePageWrite(cpu, va, sizeof(T), uint32_t(v))) {
@@ -2074,7 +2094,6 @@ struct Env final : public A32::UserCallbacks {
                 }
                 if (io == 2) GenChanged(cpuJitPageGen(cpu));
                 AfterIo();
-                if (memoryCost) Charged();
                 return;
             }
         }
@@ -2536,6 +2555,7 @@ struct Env final : public A32::UserCallbacks {
         Env &e = *static_cast<Env *>(arg);
         stats.cp15++;
         cpuCostCacheOp(e.cpu, crm, 1, value);
+        if (e.memoryCost) e.Charged();
         return 0;
     }
 
@@ -2549,6 +2569,7 @@ struct Env final : public A32::UserCallbacks {
             e.Cp15User(op.pc);
             return e.jit->Regs()[op.rd];
         }
+        if (e.memoryCost) e.Charged();  // a clean's write-backs
         return value;
     }
 
@@ -3015,6 +3036,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
 #endif
     Env &e = l->env;
     e.cpu = j->cpu;
+    e.pendingCharge = cpuJitPendingChargeSlot(j->cpu);
+    e.slowPath = cpuJitSlowPathSlot(j->cpu);
     e.pages = l->pages;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     e.verifyArena = GuestMemory::verifyJitArena();
@@ -3067,11 +3090,24 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     }
 #endif
     e.hinted = jitPrvCostHint;
-    conf.frond_cost_hint = e.hinted ? cpuJitCostHint(j->cpu) : nullptr;
+    // Without the hint every access comes to the callbacks; the hint's charge and block position fields
+    // still serve the deadline checks.
+    conf.frond_cost_hint = cpuJitCostHint(j->cpu);
+    conf.frond_cost_hint_entries = e.hinted;
     conf.frond_cost_hint_on = &e.memoryCost;
     conf.page_table_pointer_mask_bits = 1;
     conf.check_halt_on_link = true;
     conf.check_halt_on_memory_access = true;
+    if (!e.arm920) {
+        conf.frond_deadline_halt = static_cast<uint32_t>(kDeadline);
+        conf.frond_deadline_check = static_cast<uint32_t>(kDeadline);
+        // A block that doesn't fit the cycles left runs its checked version (FROND_JIT_COMPILED_TAILS=0: the interpreter).
+        static const bool compiledTails = [] {
+            const char *v = std::getenv("FROND_JIT_COMPILED_TAILS");
+            return !v || std::strcmp(v, "0") != 0;
+        }();
+        conf.frond_compiled_tails = compiledTails;
+    }
     conf.max_unchecked_instructions = j->maxUnchecked;
     conf.frond_mixed_block_keys = e.arm920 && cpuArm920JitMixedBlockKeys(j->cpu);
     if (e.arm920 && !e.lineBound) {
@@ -3182,7 +3218,14 @@ uint64_t jitPsrInterprets() { return psrInterprets.load(std::memory_order_relaxe
 uint32_t jitRanNow(const FrondJit *j) {
     const Env *e = j->running;
     if (!e) return 0;
-    const int64_t ran = (int64_t(e->budget) - e->jit->TicksRemainingNow()) >> e->model.shift;
+    const int64_t ran = (int64_t(e->budget) - e->TicksLeft()) >> e->model.shift;
+    return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
+}
+
+uint32_t jitRanThroughNow(const FrondJit *j) {
+    const Env *e = j->running;
+    if (!e) return 0;
+    const int64_t ran = (int64_t(e->budget) - e->TicksLeft() + e->CyclesInBlock()) >> e->model.shift;
     return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
 }
 
@@ -3457,19 +3500,23 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     }
     // ARM920T ticks hold the clocks above bit 32 (TickModel); dynarmic's tick count is signed.
     e.budget = e.model.shift ? std::min<uint64_t>(cycles, INT32_MAX) << e.model.shift : cycles;
-    if (e.memoryCost && e.hinted) cpuJitCostRunStart(j->cpu, cycles, !e.model.shift);
+    if (e.memoryCost) cpuJitCostRunStart(j->cpu, cycles, !e.model.shift);
     e.ran = 0;
     e.undo = 0;
     e.dataAbort.set = false;
     e.guardExitPage = ~0u;
     j->running = &e;
     e.queuedExit = false;
+    e.inRun = true;
+    e.live.ticks = nullptr;
     const HaltReason hr = jit.Run();
+    e.inRun = false;
+    e.live.ticks = nullptr;
     j->running = nullptr;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     if (e.verifyArena) jitPrvEach(j, [](Env &level) { level.VerifyArena(); });
 #endif
-    jit.ClearHalt(kInterpret | kSlowPath | kFault | kCold | kPrivilege | kSwi | kCharged);
+    jit.ClearHalt(kInterpret | kSlowPath | kFault | kCold | kPrivilege | kSwi | kDeadline);
     if (e.rewindPc != ~0u) {
         jit.Regs()[15] = e.rewindPc;
         e.rewindPc = ~0u;
@@ -3498,6 +3545,8 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
         stop = FROND_JIT_INTERPRET;
     else if (Has(hr, kSlowPath))
         stop = FROND_JIT_HALT;
+    else if (Has(hr, kDeadline))
+        stop = FROND_JIT_TAIL;
     else if (Has(hr, kCold)) {
         const bool revalidated = e.guardExitPage != ~0u && e.RevalidateGuard(e.guardExitPage);
         // Charge completed instructions before retrying. An entry exit can retry here.

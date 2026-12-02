@@ -208,9 +208,9 @@ struct Arm920CodeMap {
 // join[VA[14:4]] is va & ~15 when a store there goes to the write buffer (a buffered or write-through
 // page, or a write-back one without the line) and a write buffer slot holds its block; joinStart is the
 // latest such slot's drain start. The store joins it, at no charge and with no change, when that start
-// is at or after the store's clock, runBase - ticks left + pending (as cpuPrvCostAccess's now, with
-// runBase the run's base clock plus its budget), so generated code checks that too, with the ticks left
-// at most budget. halted is set once a callback has ended the run for its charges (at the next link):
+// is at or after the store's clock, runBase - ticks left + pending + the block's cycles through the store's
+// instruction (as cpuPrvCostAccess's now, with runBase the run's base clock plus its budget), so generated
+// code checks that too, with the ticks left at most budget. halted is set once a callback has ended the run for its charges (at the next link):
 // from then on hits needn't go to the callbacks for that.
 struct CostJitHint {
     uint32_t load[1024];
@@ -218,14 +218,15 @@ struct CostJitHint {
     uint32_t pending;
     uint32_t pad;  // 0: generated code reads pending as a 64-bit word
     uint32_t halted;
-    uint32_t pad2;
+    uint32_t inBlock;  // ARM64 generated code: the block's cycles through the access in a memory callback (FrondCyclesInBlockNow)
     int64_t runBase;
     int64_t budget;
     uint32_t join[2048];
     uint64_t joinStart[2048];
 };
 static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, pending) == 3072 * 4 &&
-              offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, runBase) == 12304 &&
+              offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, inBlock) == 12300 &&
+              offsetof(CostJitHint, runBase) == 12304 &&
               offsetof(CostJitHint, budget) == 12312 && offsetof(CostJitHint, join) == 12320 &&
               offsetof(CostJitHint, joinStart) == 20512);
 
@@ -333,6 +334,10 @@ struct ArmCpu {
     bool modePace;
     // Idle loop heads cpuJitPlain left to the interpreter (Fast idle skip), 0 for none.
     uint32_t idleHeads[2];
+    // Fast: where a run cut inside a block left off (jitResume set). The next request interprets from there
+    // to the next taken branch rather than start the JIT mid-block (a new block, often cold).
+    uint32_t jitResumePc;
+    bool jitResume;
     // The idle loops matched at those heads and their pass costs (cpuPrvIdleLoopAt). Host only, never saved.
     struct IdleMatch {
         uint32_t pc;  // 0: empty
@@ -673,7 +678,7 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
         }
         uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
 #ifdef FROND_DYNARMIC
-        if (cpu->costInJitRun) now += jitRanNow(cpu->jit);
+        if (cpu->costInJitRun) now += jitRanThroughNow(cpu->jit);
 #endif
         const cost::CacheEvents e = cost::dataCacheAccessHinted(cpu->dcache, core, va, p, write, now, cpu->dcacheHint,
                                                                  true, cpuPrvCacheIndex(cpu));
@@ -2021,7 +2026,9 @@ void cpuSetJitMemoryCost(struct ArmCpu *cpu, bool on) {
 
 bool cpuJitMemoryCost(const struct ArmCpu *cpu) { return cpu->costMemory; }
 
-uint32_t cpuJitPendingCharge(const struct ArmCpu *cpu) { return cpu->jitHint.pending; }
+uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu) { return std::exchange(cpu->jitHint.pending, 0); }
+
+uint32_t *cpuJitPendingChargeSlot(struct ArmCpu *cpu) { return &cpu->jitHint.pending; }
 
 void cpuSetCostModel(struct ArmCpu *cpu, bool on, uint8_t core, bool memory) {
     cpu->costCore = core;
@@ -2067,7 +2074,7 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
     }
     // A clean's write-backs go on the bus and are charged to the MCR, inside a batch.
     if (e.writebacks && cpu->cyclesInProgress) {
-        const uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
+        const uint64_t now = cpu->costClock + cpuCyclesInProgress(cpu);
         cpu->jitHint.pending += cpuPrvCacheStall(cpu, core, e, cpu->cacheCosts[0], now);
     }
 }
@@ -5364,8 +5371,15 @@ struct CycleProgress {
     }
     ~CycleProgress() { cpu->cyclesInProgress = previous; }
 };
+// In a JIT run the count holds the run's start, so the blocks run since are added: device reads see
+// the time through the current instruction, as the interpreter shows it.
 uint32_t cpuCyclesInProgress(const ArmCpu* cpu) {
-    return cpu->cyclesInProgress ? *cpu->cyclesInProgress + cpu->jitHint.pending : 0;
+    if (!cpu->cyclesInProgress) return 0;
+    uint32_t cycles = *cpu->cyclesInProgress + cpu->jitHint.pending;
+#ifdef FROND_DYNARMIC
+    if (cpu->costInJitRun) cycles += jitRanThroughNow(cpu->jit);
+#endif
+    return cycles;
 }
 
 uint64_t cpuCoreCycles(const ArmCpu* cpu) { return cpu->costClock + cpuCyclesInProgress(cpu); }
@@ -6706,6 +6720,8 @@ int cpuJitPageClientAccess(ArmCpu *cpu, uint32_t va, bool privileged) {
 
 bool cpuJitSlowPath(ArmCpu *cpu) { return cpu->slowPath != 0; }
 
+const uint32_t *cpuJitSlowPathSlot(ArmCpu *cpu) { return &cpu->slowPath; }
+
 uint32_t *cpuJitSpsr(ArmCpu *cpu) { return &cpu->SPSR; }
 
 // Generated code loads and stores these as whole little-endian words.
@@ -7642,6 +7658,30 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             if (cpu->slowPath) break;
             continue;
         }
+        // The rest of a block a cut run left goes to the interpreter, up to its next taken branch.
+        if (cpu->jitResume) {
+            cpu->jitResume = false;
+            if (cpu->regs[REG_NO_PC] == cpu->jitResumePc) {
+                const bool thumb = cpu->T;
+                for (;;) {
+                    const uint32_t pc = cpu->regs[REG_NO_PC];
+                    cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
+                    if (cpu->slowPath || cpu->T != thumb || cpu->regs[REG_NO_PC] != pc + (thumb ? 2 : 4)) break;
+                    // A skipped loop's head goes back to the JIT, which hands it to the skip.
+                    const uint32_t next = cpu->regs[REG_NO_PC];
+                    if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || next == cpu->delayHeads[0] ||
+                        next == cpu->delayHeads[1] || next == cpu->pollHeads[0] || next == cpu->pollHeads[1])
+                        break;
+                    if (acc >= cycles) {
+                        cpu->jitResume = true;
+                        cpu->jitResumePc = cpu->regs[REG_NO_PC];
+                        break;
+                    }
+                }
+                if (cpu->slowPath) break;
+                continue;
+            }
+        }
         uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
         int stop;
         const uint32_t runStart = acc;
@@ -7686,6 +7726,9 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // instruction as the access, before any interrupt an earlier access raised.
         const FrondJitAbort *abort = stop == FROND_JIT_ABORT ? &jitLastAbort(cpu->jit) : nullptr;
         if (cpu->slowPath && !abort) break;
+        // A run that used the whole budget leaves the instruction it stopped at to the next request, as
+        // Exact does, unless it is an access that already aborted.
+        if (acc >= cycles && !abort) break;
         if (stop == FROND_JIT_INTERPRET || abort) {
             // Stay in the interpreter while the next instruction would come straight back.
             for (bool first = true;; first = false) {
@@ -7694,6 +7737,14 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                 const uint32_t pc = cpu->regs[REG_NO_PC];
                 uint32_t word;
                 if (cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T)) break;
+            }
+            if (cpu->slowPath) break;
+        } else if (stop == FROND_JIT_TAIL) {
+            // The budget ends within the next block: the interpreter runs to it, as Exact does.
+            while (acc < cycles && !cpu->slowPath) cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
+            if (!cpu->slowPath) {
+                cpu->jitResume = true;
+                cpu->jitResumePc = cpu->regs[REG_NO_PC];
             }
             if (cpu->slowPath) break;
         } else if (stop == FROND_JIT_COLD || stop == FROND_JIT_QUEUED) {
