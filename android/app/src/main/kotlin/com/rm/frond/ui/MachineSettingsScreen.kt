@@ -45,7 +45,8 @@ fun MachineSettingsScreen(model: HomeModel) {
     var syncOpen by rememberSaveable { mutableStateOf(false) }
     val syncId = draft.sessionId?.takeIf { SyncProtocol.forDevice(draft.device) != null }
     if (syncOpen && syncId != null) SyncDeviceDialog(syncId, onClose = { syncOpen = false },
-        protocol = SyncProtocol.forDevice(draft.device), networkHotSync = draft.device.supportsNetworkHotSync())
+        protocol = SyncProtocol.forDevice(draft.device), networkHotSync = draft.device.supportsNetworkHotSync(),
+        hasContacts = draft.device.psionContacts)
     val zSetup = !editing && draft.device.zaurus
     val proSetup = !editing && draft.device.psion5mxPro
     val ready = if (zSetup) draft.zaurus.ready(draft.device) else model.firmwareReady[draft.device] == true
@@ -88,6 +89,27 @@ fun MachineSettingsScreen(model: HomeModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             if (!editing) DeviceChoice("Device", draft.device) { model.chooseMachine(it) }
+            if (!editing && draft.device.psionSeries5) {
+                Choice("RAM", draft.settings.series5RamMib, listOf(4, 8), { "$it MiB" }) {
+                    model.changeMachineSettings(draft.settings.copy(series5RamMib = it))
+                }
+            }
+            if (!editing && draft.device.osaris) {
+                Choice("RAM", draft.settings.osarisRamMib, listOf(4, 8, 16), { "$it MiB" }) {
+                    model.changeMachineSettings(draft.settings.copy(osarisRamMib = it))
+                }
+            }
+            if (draft.device.geofox) {
+                if (!editing) {
+                    Choice("RAM", draft.settings.geofoxRamMib, listOf(4, 16), { "$it MiB" }) {
+                        model.changeMachineSettings(draft.settings.copy(geofoxRamMib = it))
+                    }
+                }
+                Choice("Keyboard", draft.settings.geofoxKeyboard, listOf("", "uk", "us"),
+                    { if (it.isEmpty()) "Automatic" else it.uppercase() }) {
+                    model.changeMachineSettings(draft.settings.copy(geofoxKeyboard = it))
+                }
+            }
             if (proSetup) {
                 val pick = draft.psionBoot
                 Header("Boot images")
@@ -165,7 +187,7 @@ fun MachineSettingsScreen(model: HomeModel) {
             if (draft.device.voiceKey) MachineRecordKeyRow(draft.settings, false) { model.changeMachineSettings(it) }
             if (draft.device.zodiac) MachineMusicRows(draft.settings, { model.changeMachineSettings(it) }) { model.importSoundFont(it) }
             Header("Battery", Modifier.padding(top = 16.dp))
-            MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.psion5mxFamily || draft.device.hp360lx) {
+            MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.externalPower) {
                 model.changeMachineSettings(it)
             }
             if (rows.speed || rows.engine) Header("Speed", Modifier.padding(top = 16.dp))

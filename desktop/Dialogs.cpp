@@ -468,6 +468,43 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     auto* modelRow = new QHBoxLayout;
     modelRow->addWidget(psionModelLabel);
     modelRow->addWidget(psionModel, 1);
+    osarisRamLabel = new QLabel(tr("RAM"), this);
+    osarisRam = new QComboBox(this);
+    osarisRam->setObjectName("osarisRam");
+    for (int size : {4, 8, 16}) osarisRam->addItem(tr("%1 MiB").arg(size), size);
+    osarisRam->setCurrentIndex(osarisRam->findData(prefs.osarisRamMib));
+    osarisRamLabel->setBuddy(osarisRam);
+    auto* ramRow = new QHBoxLayout;
+    ramRow->addWidget(osarisRamLabel);
+    ramRow->addWidget(osarisRam, 1);
+    series5RamLabel = new QLabel(tr("RAM"), this);
+    series5Ram = new QComboBox(this);
+    series5Ram->setObjectName("series5Ram");
+    for (int size : {4, 8}) series5Ram->addItem(tr("%1 MiB").arg(size), size);
+    series5Ram->setCurrentIndex(series5Ram->findData(prefs.series5RamMib));
+    series5RamLabel->setBuddy(series5Ram);
+    ramRow->addWidget(series5RamLabel);
+    ramRow->addWidget(series5Ram, 1);
+    geofoxRamLabel = new QLabel(tr("RAM"), this);
+    geofoxRam = new QComboBox(this);
+    geofoxRam->setObjectName("geofoxRam");
+    for (int size : {4, 16}) geofoxRam->addItem(tr("%1 MiB").arg(size), size);
+    geofoxRam->setCurrentIndex(geofoxRam->findData(prefs.geofoxRamMib));
+    geofoxRamLabel->setBuddy(geofoxRam);
+    ramRow->addWidget(geofoxRamLabel);
+    ramRow->addWidget(geofoxRam, 1);
+    geofoxKeyboardLabel = new QLabel(tr("Keyboard"), this);
+    geofoxKeyboard = new QComboBox(this);
+    geofoxKeyboard->setObjectName("geofoxKeyboard");
+    geofoxKeyboard->addItem(tr("Automatic"), QString());
+    geofoxKeyboard->addItem(tr("UK"), QStringLiteral("uk"));
+    geofoxKeyboard->addItem(tr("US"), QStringLiteral("us"));
+    geofoxKeyboard->setCurrentIndex(geofoxKeyboard->findData(prefs.geofoxKeyboard));
+    geofoxKeyboard->setToolTip(tr("Applies at the next reset"));
+    geofoxKeyboardLabel->setBuddy(geofoxKeyboard);
+    modelRow->addWidget(geofoxKeyboardLabel);
+    modelRow->addWidget(geofoxKeyboard, 1);
+    layout->addLayout(ramRow);
     auto* display = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QVBoxLayout(display);
     displayLayout->addLayout(modelRow);
@@ -851,6 +888,12 @@ frondSessions::Preferences MachineSettings::values() const {
     prefs.showKeyboard = showKeyboard->isChecked();
     prefs.screenOnly = screenOnly->isChecked();
     if (device == frondFirmware::deviceFromId("psion-revo-plus")) prefs.mako = psionModel->currentData() == "mako";
+    if (newMachine && int(device) == deviceTypePsionSeries5) prefs.series5RamMib = series5Ram->currentData().toInt();
+    if (newMachine && int(device) == deviceTypeOregonOsaris) prefs.osarisRamMib = osarisRam->currentData().toInt();
+    if (frondFirmware::isGeofox(device)) {
+        if (newMachine) prefs.geofoxRamMib = geofoxRam->currentData().toInt();
+        prefs.geofoxKeyboard = geofoxKeyboard->currentData().toString();
+    }
     prefs.jogControls = frondSessions::JogControls(jogControls->currentData().toInt());
     prefs.jogLandscape = frondSessions::JogLandscape(jogLandscape->currentData().toInt());
     prefs.fastEngine = engine->currentData().toBool();
@@ -880,6 +923,7 @@ frondSessions::Preferences MachineSettings::values() const {
     return prefs;
 }
 void MachineSettings::setNewMachine() {
+    newMachine = true;
     automaticEngine = true;
     connect(engine, &QComboBox::activated, this, [this] { automaticEngine = false; });
     setDevice(device);
@@ -949,11 +993,22 @@ void MachineSettings::setDevice(Device device) {
     const bool tg50 = device == frondFirmware::deviceFromId("sony-clie-tg50");
     const auto& frontend = frondFirmware::profile(device).frontend;
     showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device));
-    const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeHp360lx;
+    const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris ||
+                               frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx;
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     screenOnly->setVisible(frondFirmware::screenOnlyChoice(device));
     showKeyboard->setDisabled(frondFirmware::screenOnlyChoice(device) && screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
+    const bool osarisSetup = newMachine && int(device) == deviceTypeOregonOsaris;
+    const bool series5Setup = newMachine && int(device) == deviceTypePsionSeries5;
+    series5RamLabel->setVisible(series5Setup);
+    series5Ram->setVisible(series5Setup);
+    osarisRamLabel->setVisible(osarisSetup);
+    osarisRam->setVisible(osarisSetup);
+    geofoxRamLabel->setVisible(newMachine && frondFirmware::isGeofox(device));
+    geofoxRam->setVisible(newMachine && frondFirmware::isGeofox(device));
+    geofoxKeyboardLabel->setVisible(frondFirmware::isGeofox(device));
+    geofoxKeyboard->setVisible(frondFirmware::isGeofox(device));
     psionModelLabel->setVisible(revoPlus);
     psionModel->setVisible(revoPlus);
     jogControlsLabel->setVisible(frondSessions::jogControlsShown(frontend));

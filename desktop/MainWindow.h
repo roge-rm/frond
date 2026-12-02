@@ -389,6 +389,9 @@ class MainWindow : public QMainWindow {
     QComboBox *hpCfSocket{}, *hpPcCard{};
     QString hpCfSocketState, hpPcCardState;
     QWidget* zaurusCfPanel{};
+    QLabel* cfHeading{};
+    QPushButton* geofoxModem{};
+    QString geofoxModemState;
     QLabel* zaurusCfState{};
     QPushButton *cfCreate{}, *zaurusCfAttach{}, *zaurusCfReinsert{}, *zaurusCfEject{}, *zaurusCfFiles{}, *zaurusCfExport{}, *zaurusCfRetry{};
     QCheckBox* zaurusCfProtect{};

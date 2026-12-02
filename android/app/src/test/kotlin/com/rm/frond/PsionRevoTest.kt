@@ -215,6 +215,89 @@ class PsionRevoTest {
         for (d in listOf(plus, r618c)) assertTrue(d.epoc && d.group == "Psion" && d.keyboardChoice && !d.infraredKeyboard)
     }
 
+    @Test fun series5FirmwareMatchesThePickerAndRejectsAnUnknownEarlyDump() {
+        val series5 = Device.byId(Device.PSION_SERIES_5_ID)!!
+        val rom = tmp.newFile()
+        RandomAccessFile(rom, "rw").use {
+            it.setLength(6L shl 20)
+            le32(it, 0, 0xea00003eL)
+            le32(it, 0x80, 0x00910101L)
+            le32(it, 0x8c, 0x50000000L)
+            le32(it, 0x90, 6L shl 20)
+            le32(it, 0x94, 0x504138a0L)
+            le32(it, 0x98, 0x80100000L)
+            le32(it, 0x9c, 0x80000000L)
+            it.seek(0x7bab8)
+            it.writeBytes("SERIES5 R1")
+        }
+        assertEquals(Firmware.EpocRom.SERIES_5, Firmware.epocRom(rom))
+        assertEquals(series5, Firmware.detect(rom))
+        assertNull(Firmware.check(series5, rom, null))
+        val wrongDevice = "This is a Psion Series 5 ROM image. Choose Psion Series 5."
+        assertEquals(wrongDevice, Firmware.check(revo, rom, null))
+        assertEquals(wrongDevice, Firmware.check(Device.TX, rom, null))
+        RandomAccessFile(rom, "rw").use {
+            le32(it, 0x80, 0x00710001L)
+            le32(it, 0x53e1c, 0xe51ff004L)
+            le32(it, 0x53e20, 0xffd002a8L)
+            it.seek(0x7a454)
+            it.writeBytes("SERIES5 R1")
+        }
+        assertNull(Firmware.detect(rom))
+        assertEquals("This Series 5 build 113 dump doesn't match the supported image.", Firmware.check(series5, rom, null))
+        System.getenv("FROND_TEST_SERIES5_BUILD113")?.let { source ->
+            val known = java.io.File(source)
+            assertEquals(Firmware.EpocRom.SERIES_5_EARLY_REPAIRED, Firmware.epocRom(known))
+            assertEquals(series5, Firmware.detect(known))
+            assertNull(Firmware.check(series5, known, null))
+            assertEquals(wrongDevice, Firmware.check(revo, known, null))
+        }
+    }
+
+    @Test fun geofoxFirmwareMatchesThePicker() {
+        val geofox = Device.byId(Device.GEOFOX_ID)!!
+        val rom = tmp.newFile()
+        RandomAccessFile(rom, "rw").use {
+            it.setLength(8L shl 20)
+            le32(it, 0, 0xea00003eL)
+            le32(it, 0x80, 0x00920101L)
+            le32(it, 0x84, 0x2fc43000L)
+            le32(it, 0x8c, 0x50000000L)
+            le32(it, 0x90, 8L shl 20)
+            le32(it, 0x94, 0x50001010L)
+            le32(it, 0x98, 0x80100000L)
+            le32(it, 0x9c, 0x80000000L)
+        }
+        assertEquals(geofox, Firmware.detect(rom))
+        assertNull(Firmware.check(geofox, rom, null))
+        assertTrue(geofox.compactFlash && geofox.screenOnlyChoice && geofox.microphone)
+        assertEquals("This is a Geofox One ROM image. Choose Geofox One.", Firmware.check(revo, rom, null))
+        RandomAccessFile(rom, "rw").use { le32(it, 0xcc, 1L) }
+        assertNull(Firmware.detect(rom))
+    }
+
+    @Test fun osarisFirmwareMatchesThePickerAndChecksTheVariant() {
+        val osaris = Device.byId(Device.OSARIS_ID)!!
+        val rom = tmp.newFile()
+        RandomAccessFile(rom, "rw").use {
+            it.setLength(8L shl 20)
+            le32(it, 0, 0xea00003eL)
+            le32(it, 0x80, 0x00d10201L)
+            le32(it, 0x84, 0xfe692c00L)
+            le32(it, 0x8c, 0x50000000L)
+            le32(it, 0x90, 8L shl 20)
+            le32(it, 0x94, 0x50000ca0L)
+            le32(it, 0x98, 0x80000000L)
+            le32(it, 0xcc, 0x50001710L)
+        }
+        assertEquals(osaris, Firmware.detect(rom))
+        assertNull(Firmware.check(osaris, rom, null))
+        assertTrue(osaris.compactFlash && osaris.screenOnlyChoice && !osaris.psionWithRecorder)
+        assertEquals("This is an Oregon Osaris ROM image. Choose Oregon Osaris.", Firmware.check(revo, rom, null))
+        RandomAccessFile(rom, "rw").use { le32(it, 0xcc, 0x51001710L) }
+        assertNull(Firmware.detect(rom))
+    }
+
     @Test fun mc218FirmwareRecognisesOnlyTheStockEnglishHeader() {
         val mc218 = Device.byId(Device.PSION_MC218_ID)!!
         val rom = epocRom(12L shl 20, 16L shl 20)

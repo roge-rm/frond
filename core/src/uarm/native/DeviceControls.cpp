@@ -5,6 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <tuple>
 #include <vector>
@@ -5026,17 +5027,31 @@ void paintZaurusSide(Canvas& canvas, const ZaurusKeysHeld& held, bool dark) {
 // above, Fn below), and a pale glass touch panel with grey line icons and a yellow System box.
 // The Mako's body is a lighter charcoal; the 618c prints its icon names in Chinese. The 5mx
 // family: a silver lid (graphite on the MC218) over a dark keyboard with near-square black keys
-// and white legends. No logos or names: the badge is a plain plate.
+// and white legends. The Series 5: a near-black lid and keyboard with the same black keys. The
+// Osaris: slate navy all over with navy keys. The Geofox One: a dark navy lid over a grey deck with
+// light grey keys and dark legends. No logos or names: the badge is a plain plate.
 const Rgb revoInk{58,62,68},revoGlow{226,146,44};
 
 struct RevoBodyLook { Rgb top, bottom; };
 RevoBodyLook revoBodyLook(RevoVariant variant) {
+    switch(revoFamily(variant)) {
+        case RevoFamily::series5: return {{56,57,62},{30,31,35}};
+        case RevoFamily::osaris: return {{62,70,94},{38,44,64}};
+        case RevoFamily::geofox: return {{50,51,55},{28,29,32}};
+        default: break;
+    }
     if(variant==RevoVariant::mako)return {{84,86,90},{54,55,59}};
     if(variant==RevoVariant::mc218)return {{74,75,80},{46,47,51}};
     if(revoFiveMx(variant))return {{186,186,192},{150,150,158}};
     return {{50,52,60},{28,29,35}};
 }
 RevoBodyLook revoKeyboardLook(RevoVariant variant) {
+    switch(revoFamily(variant)) {
+        case RevoFamily::series5: return {{50,51,56},{26,27,30}};
+        case RevoFamily::osaris: return {{58,66,90},{34,40,58}};
+        case RevoFamily::geofox: return {{46,47,51},{28,29,32}};
+        default: break;
+    }
     if(variant==RevoVariant::mc218)return {{58,59,64},{32,33,37}};
     if(revoFiveMx(variant))return {{54,58,74},{30,32,42}};
     return revoBodyLook(variant);
@@ -5048,6 +5063,12 @@ struct RevoKeyLook {
     Rgb skirtTop, skirtBottom, faceTop, faceBottom, ink, minor;
 };
 RevoKeyLook revoKeyLook(RevoVariant variant) {
+    switch(revoFamily(variant)) {
+        case RevoFamily::series5: return {1.35f,{70,72,80},{18,19,23},{46,48,55},{32,33,38},{236,236,238},{170,174,180}};
+        case RevoFamily::osaris: return {1,{84,92,118},{28,32,46},{58,66,90},{44,50,70},{240,242,246},{186,192,210}};
+        case RevoFamily::geofox: return {1.2f,{132,134,138},{62,63,67},{156,158,162},{138,140,144},{16,16,18},{24,24,28}};
+        default: break;
+    }
     if(variant==RevoVariant::mc218)
         return {1.35f,{104,106,112},{44,45,50},{86,88,94},{70,72,78},{240,240,242},{196,198,204}};
     if(revoFiveMx(variant))
@@ -5101,9 +5122,11 @@ const Tg50Glyph* revoSymbol(const char*& c) {
     static const Tg50Glyph uGrave=parseRevoGlyph("0.4,2 0.4,5.4 1,6 3.6,6 3.6,2|1.4,0 2.4,1.4");
     static const Tg50Glyph up=parseRevoGlyph("2,6 2,0.4|0.4,2 2,0.4 3.6,2");
     static const Tg50Glyph down=parseRevoGlyph("2,0 2,5.6|0.4,4 2,5.6 3.6,4");
+    static const Tg50Glyph plusMinus=parseRevoGlyph("0,2.6 4,2.6|2,0.6 2,4.6|0,6 4,6");
+    static const Tg50Glyph capitalEGrave=parseRevoGlyph("4,0 0,0 0,6 4,6|0,3 3,3|1.4,-2.2 2.4,-0.8");
     const auto* u=reinterpret_cast<const unsigned char*>(c);
     if(u[0]==0xc2) {
-        const Tg50Glyph* g=u[1]==0xa3 ? &pound : u[1]==0xb0 ? &degree : u[1]==0xb5 ? &micro : u[1]==0xa7 ? &section : nullptr;
+        const Tg50Glyph* g=u[1]==0xa3 ? &pound : u[1]==0xb1 ? &plusMinus : u[1]==0xb0 ? &degree : u[1]==0xb5 ? &micro : u[1]==0xa7 ? &section : nullptr;
         if(g) {c+=2;return g;}
         switch(u[1]) {
             case 0xa1: c+=2;return &invertedBang;
@@ -5117,6 +5140,7 @@ const Tg50Glyph* revoSymbol(const char*& c) {
                            u[1]==0xbc ? &uUml : u[1]==0x9f ? &sharpS : nullptr;
         if(g) {c+=2;return g;}
         switch(u[1]) {
+            case 0x88: c+=2;return &capitalEGrave;
             case 0xa0: c+=2;return &aGrave;
             case 0xa5: c+=2;return &aRing;
             case 0xa7: c+=2;return &cCedilla;
@@ -5274,6 +5298,16 @@ void paintRevoKey(Canvas& canvas, const RevoKeyArt& key, bool held, const RevoKe
             fnLegend(fnY);
             return;
         case RevoMark::enter: {
+            if(!enter) {
+                // A one-row Enter: a return arrow alone, down and left.
+                const float ax=cx+6*s,ay=cap.y+cap.h*0.5f+3*s+sink;
+                canvas.paint(cap.x,cap.y,cap.x+cap.w,cap.y+cap.h,[&](float x,float y) {
+                    float d=std::min(segment(x,y,ax,ay-8*s,ax,ay),segment(x,y,ax,ay,ax-12*s,ay));
+                    d=std::min({d,segment(x,y,ax-12*s,ay,ax-9*s,ay-2.4f*s),segment(x,y,ax-12*s,ay,ax-9*s,ay+2.4f*s)});
+                    return canvas.edge(d-0.55f*s);
+                },[&](float,float,Rgb) {return ink;});
+                return;
+            }
             paintRevoText(canvas,key.legend,cx,top+1*s,fit(key.legend,0.78f),ink);
             // The return arrow runs down into the lower half and points left.
             const float ax=low.x+low.w-7.f*s,ay=low.y+low.h-8.f*s+sink;
@@ -5346,6 +5380,12 @@ void paintRevoKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art, 
         return canvas.edge(std::fabs(deviceRoundedDistance(well,6,x,y)-0.8f)-0.5f)*clamp01((y-H*0.3f)/H)*0.6f;
     },[](float,float,Rgb) {return Rgb{110,114,124};});
     // Red for Revo charging or 5mx recording, green for 5mx external power.
+    const RevoKeyLook look=revoKeyLook(variant);
+    auto keys=[&] {
+        for(size_t i=0;i<art.count;++i)
+            if(art.keys[i].part==RevoPart::keyboard)paintRevoKey(canvas,art.keys[i],held.Held(i),look);
+    };
+    if(g.chargeLight.w<=0) {keys();return;}
     const bool green = light == AttentionState::green;
     const auto& l=g.chargeLight;
     const float lx=l.x+l.w*0.5f,ly=l.y+l.h*0.5f;
@@ -5364,9 +5404,7 @@ void paintRevoKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art, 
         canvas.paint(l.x-8,l.y-8,l.x+l.w+8,l.y+l.h+8,[&](float x,float y) {
             return clamp01(1-(deviceRoundedDistance(l,2.5f,x,y))/7.f)*0.35f*(deviceRoundedDistance(l,2.5f,x,y)>0);
         },[&](float,float,Rgb) {return green ? Rgb{40,200,65} : Rgb{230,40,30};});
-    const RevoKeyLook look=revoKeyLook(variant);
-    for(size_t i=0;i<art.count;++i)
-        if(art.keys[i].part==RevoPart::keyboard)paintRevoKey(canvas,art.keys[i],held.Held(i),look);
+    keys();
 }
 
 // Line icons of the icon bar, about 24 units across, centred.
@@ -5501,6 +5539,40 @@ float revoIcon(RevoMark mark, float x, float y) {
             }
             return d;
         }
+        case RevoMark::data: {
+            // A card box with an open drawer and cards standing in it.
+            float d=std::min(rect(-10,-2,8,9),rect(-6,-9,10,-2));
+            d=std::min({d,segment(x,y,-6,3,4,3)-0.6f,segment(x,y,-2,-6,6,-6)-0.6f});
+            return std::min(d,segment(x,y,-1,5.5f,-1,7)-1);
+        }
+        case RevoMark::sketch: {
+            // A frame with a wavy line and a pencil.
+            float d=rect(-10,-8,8,8);
+            d=std::min(d,arc(x,y,-4,4,4,degrees(180),degrees(360))-0.6f);
+            d=std::min(d,arc(x,y,4,4,4,degrees(0),degrees(180))-0.6f);
+            return std::min(d,segment(x,y,0,0,10,-10)-1.3f);
+        }
+        case RevoMark::filer: {
+            // A folder with its tab.
+            float d=rect(-10,-4,10,8);
+            d=std::min({d,segment(x,y,-10,-4,-10,-7)-line,segment(x,y,-10,-7,-3,-7)-line,segment(x,y,-3,-7,-1,-4)-line});
+            return d;
+        }
+        case RevoMark::backlight: {
+            // A bulb with rays.
+            float d=std::fabs(std::hypot(x,y+1)-4.5f)-line;
+            d=std::min(d,segment(x,y,-2,5,2,5)-line);
+            for(int i=0;i<5;++i) {
+                const float a=degrees(-180+i*45.f);
+                d=std::min(d,segment(x,y,std::cos(a)*7,std::sin(a)*7-1,std::cos(a)*9.5f,std::sin(a)*9.5f-1)-line*0.8f);
+            }
+            return d;
+        }
+        case RevoMark::power: {
+            // A ring broken at the top with a bar through the gap.
+            const float d=std::max(std::fabs(std::hypot(x,y)-6)-line*1.2f,-box(x,y,-3.2f,-10,3.2f,-1));
+            return std::min(d,segment(x,y,0,-8,0,-1)-line*1.2f);
+        }
         default: return 1e9f;
     }
 }
@@ -5579,24 +5651,28 @@ void paintRevoLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const
 }
 
 // The 5mx family's lid: the bezel round a 695x280 touch panel whose left strip and bottom bar are
-// pale printed glass with the icons and their names on it, a plain badge plate in the top bezel,
-// the memory size printed above the panel, and the three recorder buttons in a row at the right of the
-// top bezel.
-// The MC218's graphite lid has a silver strip along its top.
+// pale printed glass with the icons and their names on it, a strip along the top bezel with a plain
+// badge plate (and on the 5mx the memory size) on it, and the three recorder buttons in a row right
+// of the strip. The MC218's graphite lid has a silver strip. The Series 5's near-black lid has
+// the bar's names printed in white on the bezel under the panel, a muted yellow System box, no
+// memory size and a dark badge plate.
 void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held, bool keyboardBelow) {
     const auto& g=revoGeometryFiveMx;
     const float W=g.bodyWidth,H=g.lidHeight;
     const bool mc218=variant==RevoVariant::mc218;
+    const bool s5=revoFamily(variant)==RevoFamily::series5;
     paintRevoBody(canvas,revoBodyLook(variant),W,H,14,keyboardBelow ? 2.f : 14.f);
     const float px=g.panelX,py=g.panelY,pw=g.digitiserWidth,ph=g.digitiserHeight;
-    if(mc218) {
-        // The silver strip along the top, with a plain plate in the middle.
-        // It stops short of the recorder buttons.
+    // The strip along the top bezel, stopping short of the recorder buttons: silver on the dark
+    // MC218 and Series 5 lids, a darker grey on the silver 5mx ones.
+    {
         const SDL_Rect strip{int(px),4,610-int(px),18};
+        const bool silver=mc218 || s5;
         canvas.paint(strip.x-1,strip.y-1,strip.x+strip.w+1,strip.y+strip.h+1,[&](float x,float y) {
             return canvas.edge(deviceRoundedDistance(strip,2,x,y));
         },[&](float x,float y,Rgb) {
-            return mix(Rgb{204,206,212},Rgb{164,166,172},clamp01((y-strip.y)/strip.h))+Rgb{3,3,3}*speckle(x,y);
+            return mix(silver ? Rgb{204,206,212} : Rgb{148,150,158},silver ? Rgb{164,166,172} : Rgb{120,122,130},
+                       clamp01((y-strip.y)/strip.h))+Rgb{3,3,3}*speckle(x,y);
         });
     }
     // The glass: a dark rim round the touch panel.
@@ -5625,15 +5701,29 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
         const bool boxed=k.mark==RevoMark::system || k.mark==RevoMark::desktop;
         if(boxed || down)
             canvas.paint(x0,y0,x1,y1,[](float,float) {return 1.f;},[&](float,float,Rgb) {
-                return down ? Rgb{96,100,96} : mc218 ? Rgb{168,182,196} : Rgb{238,114,46};
+                return down ? Rgb{96,100,96} : mc218 ? Rgb{168,182,196} : s5 ? Rgb{222,206,118} : Rgb{238,114,46};
             });
         const bool bar=k.bounds.y>=g.lcdY+g.lcdHeight;
         const float s=bar ? 0.95f : std::min(1.f,(k.bounds.h-1)/27.f);
-        const float cx=bar ? x0+17 : (x0+x1)*0.5f,cy=bar ? y0+15 : (y0+y1)*0.5f;
+        const float cx=bar && !s5 ? x0+17 : (x0+x1)*0.5f,cy=bar && !s5 ? y0+15 : (y0+y1)*0.5f;
         canvas.paint(cx-14*s,cy-13*s,cx+14*s,cy+13*s,[&](float x,float y) {
             return canvas.edge(revoIcon(k.mark,(x-cx)/s,(y-cy)/s)*s);
         },[&](float,float,Rgb) {return down ? revoGlow : dark;});
         if(!bar)continue;
+        if(s5) {
+            // White names on the bezel under the panel, Extras and its triangle in orange.
+            const bool extras=k.mark==RevoMark::extras;
+            const Rgb ink=down ? revoGlow : extras ? Rgb{240,130,40} : Rgb{232,232,234};
+            const float size=std::min(0.95f,(x1-x0-(extras ? 14 : 4))/std::max(1.f,revoTextWidth(k.legend,1)));
+            const float tw=revoTextWidth(k.legend,size),tx=extras ? cx-5 : cx,ty=py+ph+4;
+            paintRevoText(canvas,k.legend,tx,ty,size,ink);
+            if(extras)
+                canvas.paint(tx+tw*0.5f+1,ty-1,tx+tw*0.5f+10,ty+7,[&](float x,float y) {
+                    const float ax=tx+tw*0.5f+5.5f,ay=ty+3;
+                    return canvas.edge(polygon<3>(x-ax,y-ay,{{{0,-3},{3.4f,2.8f},{-3.4f,2.8f}}}));
+                },[&](float,float,Rgb) {return ink;});
+            continue;
+        }
         const bool extras=k.mark==RevoMark::extras && !mc218;
         const float size=std::min(0.95f,(x1-x0-34)/std::max(1.f,revoTextWidth(k.legend,1)));
         const float tw=revoTextWidth(k.legend,size),tx=std::min(x1-3-tw*0.5f-(extras ? 9 : 0),x0+32+tw*0.5f),ty=y0+22;
@@ -5651,21 +5741,21 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
         const float d=std::min(y<=ly+lh+2.5f ? v : 1e9f,h);
         return canvas.edge(d-0.35f)*0.7f;
     },[](float,float,Rgb) {return Rgb{120,128,124};});
-    // A plain badge plate centred over the glass, and the memory size at the upper left.
+    // A plain badge plate in the middle of the strip, and on the 5mx the memory size at its left.
     const float bw=44,bx=W*0.5f-bw*0.5f;
-    const SDL_Rect badge{int(bx),mc218 ? 7 : 9,int(bw),mc218 ? 12 : 11};
+    const SDL_Rect badge{int(bx),7,int(bw),12};
     canvas.paint(badge.x-1,badge.y-1,badge.x+badge.w+1,badge.y+badge.h+1,[&](float x,float y) {
         return canvas.edge(deviceRoundedDistance(badge,1.5f,x,y));
     },[&](float,float y,Rgb) {
-        return mc218 ? mix(Rgb{150,152,158},Rgb{126,128,134},clamp01((y-badge.y)/badge.h))
+        return mc218 || s5 ? mix(Rgb{150,152,158},Rgb{126,128,134},clamp01((y-badge.y)/badge.h))
                      : mix(Rgb{244,244,246},Rgb{200,202,208},clamp01((y-badge.y)/badge.h));
     });
-    if(!mc218) {
-        const SDL_Rect size{int(px)+2,int(py)-13,30,11};
+    if(!mc218 && !s5) {
+        const SDL_Rect size{int(px)+6,7,30,12};
         canvas.paint(size.x-1,size.y-1,size.x+size.w+1,size.y+size.h+1,[&](float x,float y) {
             return canvas.edge(std::fabs(box(x,y,size.x,size.y,size.x+size.w,size.y+size.h))-0.5f);
-        },[](float,float,Rgb) {return Rgb{60,62,68};});
-        paintRevoText(canvas,revoFiveMxPro(variant) ? "24MB" : "16MB",size.x+size.w*0.5f,size.y+2.5f,0.9f,Rgb{40,42,48});
+        },[](float,float,Rgb) {return Rgb{44,46,52};});
+        paintRevoText(canvas,revoFiveMxPro(variant) ? "24MB" : "16MB",size.x+size.w*0.5f,size.y+3,0.9f,Rgb{30,32,38});
     }
     // Recorder buttons: round buttons in shallow wells, marked record, play and stop.
     for(size_t i=0;i<art.count;++i) {
@@ -5683,7 +5773,7 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
             return canvas.edge(deviceRoundedDistance(cap,r,x,y-(down ? 0.6f : 0)));
         },[&](float x,float y,Rgb) {
             const float lit=clamp01(1-std::hypot((x-cx)*0.5f,y-cy+4)/12);
-            const Rgb base=mc218 ? Rgb{70,71,76} : Rgb{120,122,130};
+            const Rgb base{70,71,76};
             const Rgb c=base+Rgb{60,60,60}*lit;
             return down ? c*0.7f : c;
         });
@@ -5698,6 +5788,218 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
     // The hinge along the bottom when the keyboard is below.
     if(keyboardBelow)
         canvas.paint(0,H-5,W,H,[&](float,float y) {return clamp01((y-(H-5))/4.f)*0.6f;},[](float,float,Rgb) {return Rgb{10,10,12};});
+}
+
+// Splits "a\nb" into its lines.
+std::pair<std::string,std::string> revoLines(const char* text) {
+    const char* nl=std::strchr(text,'\n');
+    return nl ? std::pair{std::string(text,nl),std::string(nl+1)} : std::pair{std::string(text),std::string()};
+}
+
+// The Osaris's lid: slate navy round a 440x200 touch panel whose zones left and right of the LCD
+// are printed grey boxes in a pale mint frame, each with its icon at the right and its name in
+// small capitals at the lower left (System has only its icon), a plain badge plate in the top
+// bezel and the hinge barrel along the bottom.
+void paintOsarisLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held, bool keyboardBelow) {
+    const auto& g=revoGeometryOsaris;
+    const float W=g.bodyWidth,H=g.lidHeight;
+    paintRevoBody(canvas,revoBodyLook(variant),W,H,14,keyboardBelow ? 2.f : 14.f);
+    const float px=g.panelX,py=g.panelY,pw=g.digitiserWidth,ph=g.digitiserHeight;
+    const SDL_Rect glass{int(px)-3,int(py)-3,int(pw)+6,int(ph)+6};
+    canvas.paint(glass.x-2,glass.y-2,glass.x+glass.w+2,glass.y+glass.h+2,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(glass,3,x,y));
+    },[](float,float,Rgb) {return Rgb{24,28,40};});
+    // The zones' mint frame.
+    canvas.paint(px,py,px+pw,py+ph,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        return mix(Rgb{196,226,212},Rgb{180,212,198},clamp01((y-py)/ph))+Rgb{2,2,2}*speckle(x,y);
+    });
+    const float lx=px+g.lcdX,ly=py+g.lcdY,lw=g.lcdWidth,lh=g.lcdHeight;
+    canvas.paint(lx-1,ly,lx+lw+1,ly+lh,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{40,46,52};});
+    canvas.paint(lx,ly,lx+lw,ly+lh,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{150,160,146};});
+    const Rgb ink{44,46,52};
+    for(size_t i=0;i<art.count;++i) {
+        const auto& k=art.keys[i];
+        if(k.part!=RevoPart::silkscreen)continue;
+        const bool down=held.Held(i);
+        const float x0=px+k.bounds.x,y0=py+k.bounds.y;
+        const SDL_Rect zone{int(x0)+4,int(y0)+3,k.bounds.w-8,k.bounds.h-6};
+        canvas.paint(zone.x-1,zone.y-1,zone.x+zone.w+1,zone.y+zone.h+1,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(zone,1.5f,x,y));
+        },[&](float x,float y,Rgb) {
+            const Rgb c=mix(Rgb{190,192,196},Rgb{168,170,176},clamp01((y-zone.y)/zone.h))+Rgb{2,2,2}*speckle(x,y);
+            return down ? Rgb{96,100,104} : c;
+        });
+        const bool system=k.mark==RevoMark::system;
+        const float s=system ? 0.95f : 0.62f;
+        const float cx=system ? zone.x+zone.w*0.5f : zone.x+zone.w-12,cy=system ? zone.y+zone.h*0.5f : zone.y+12;
+        canvas.paint(cx-14*s,cy-13*s,cx+14*s,cy+13*s,[&](float x,float y) {
+            return canvas.edge(revoIcon(k.mark,(x-cx)/s,(y-cy)/s)*s);
+        },[&](float,float,Rgb) {return down ? revoGlow : ink;});
+        if(!*k.legend)continue;
+        const auto [a,b]=revoLines(k.legend);
+        const float room=zone.w-4.f;
+        const float size=std::min(0.56f,room/std::max(1.f,std::max(revoTextWidth(a.c_str(),1),revoTextWidth(b.c_str(),1))));
+        const Rgb text=down ? revoGlow : ink;
+        // Left-aligned, low in the zone; two lines stack upwards.
+        auto line=[&](const std::string& t,float ty) {
+            paintRevoText(canvas,t.c_str(),zone.x+3+revoTextWidth(t.c_str(),size)*0.5f,ty,size,text);
+        };
+        const float last=zone.y+zone.h-7.5f;
+        if(b.empty())line(a,last);
+        else {line(a,last-6);line(b,last);}
+    }
+    // A plain badge plate centred in the top bezel.
+    const SDL_Rect badge{int(W*0.5f)-40,6,80,12};
+    canvas.paint(badge.x-1,badge.y-1,badge.x+badge.w+1,badge.y+badge.h+1,[&](float x,float y) {
+        return canvas.edge(ellipse(x-(badge.x+badge.w*0.5f),y-(badge.y+badge.h*0.5f),badge.w*0.5f,badge.h*0.5f)-0.2f);
+    },[&](float,float y,Rgb) {return mix(Rgb{58,62,74},Rgb{30,32,40},clamp01((y-badge.y)/badge.h));});
+    // The hinge barrel under the panel, rounded ends and a soft highlight along it.
+    const SDL_Rect barrel{24,int(py+ph)+16,int(W)-48,int(H)-int(py+ph)-20};
+    canvas.paint(barrel.x-1,barrel.y-3,barrel.x+barrel.w+1,barrel.y+barrel.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(barrel,8,x,y));
+    },[&](float x,float y,Rgb) {
+        const float t=clamp01((y-barrel.y)/barrel.h);
+        const float lit=1-std::fabs(t-0.35f)*2.2f;
+        return mix(Rgb{30,34,48},Rgb{70,78,104},clamp01(lit))+Rgb{3,3,3}*speckle(x,y);
+    });
+    for(float sx : {float(barrel.x+46),float(barrel.x+barrel.w-46)})
+        canvas.paint(sx-1,barrel.y,sx+1,barrel.y+barrel.h,[&](float x,float) {return canvas.edge(std::fabs(x-sx)-0.4f)*0.7f;},
+                     [](float,float,Rgb) {return Rgb{18,20,28};});
+    if(keyboardBelow)
+        canvas.paint(0,H-3,W,H,[&](float,float y) {return clamp01((y-(H-3))/2.f)*0.6f;},[](float,float,Rgb) {return Rgb{10,10,12};});
+}
+
+// The Geofox One's lid: black plastic round the 640x320 LCD, no touch panel or printed icons.
+void paintGeofoxLid(Canvas& canvas, RevoVariant variant, bool keyboardBelow) {
+    const auto& g=revoGeometryGeofox;
+    const float W=g.bodyWidth,H=g.lidHeight;
+    paintRevoBody(canvas,revoBodyLook(variant),W,H,16,keyboardBelow ? 2.f : 16.f);
+    const float lx=g.panelX,ly=g.panelY,lw=g.lcdWidth,lh=g.lcdHeight;
+    // A stepped bezel: a darker recess round the glass.
+    const SDL_Rect recess{int(lx)-14,int(ly)-12,int(lw)+28,int(lh)+24};
+    canvas.paint(recess.x-2,recess.y-2,recess.x+recess.w+2,recess.y+recess.h+2,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(recess,5,x,y));
+    },[&](float,float y,Rgb) {return mix(Rgb{20,20,23},Rgb{36,37,41},clamp01((y-recess.y)/recess.h));});
+    canvas.paint(lx-2,ly-2,lx+lw+2,ly+lh+2,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{12,12,14};});
+    canvas.paint(lx,ly,lx+lw,ly+lh,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{150,158,138};});
+    if(keyboardBelow)
+        canvas.paint(0,H-5,W,H,[&](float,float y) {return clamp01((y-(H-5))/4.f)*0.6f;},[](float,float,Rgb) {return Rgb{8,8,10};});
+}
+
+// The Geofox One's keyboard half: black plastic with the hinge pods along the top and a dark grey
+// touchpad in a recessed frame between them. Mid grey keys with black legends, the shifted ones
+// small at the upper left; Esc, Fn, Ctrl, Tab, Shift, Enter and Del dark with white legends, Fn's
+// in orange; the arrows grey with white arrows. Small words printed above keys in orange (the
+// key's Fn legend). Blank grey oval app keys with their icons printed beside them, red for IrDA and
+// Backlight; a green power key; dark Extras to System keys; the keypad's operators, AC and C dark.
+void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held) {
+    const auto& g=revoGeometryGeofox;
+    const float W=g.bodyWidth,H=g.keyboardHeight;
+    paintRevoBody(canvas,revoKeyboardLook(variant),W,H,2,18);
+    // Hinge pods: rounded black cylinders at the top corners, lit along their upper half.
+    for(const SDL_Rect b : {SDL_Rect{8,0,236,30},SDL_Rect{536,0,236,30}}) {
+        canvas.paint(b.x-1,b.y,b.x+b.w+1,b.y+b.h+4,[&](float x,float y) {
+            return clamp01(1-deviceRoundedDistance(b,12,x,y-2)/3.f)*0.6f;
+        },[](float,float,Rgb) {return Rgb{6,6,8};});
+        canvas.paint(b.x-1,b.y,b.x+b.w+1,b.y+b.h+1,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(b,12,x,y));
+        },[&](float x,float y,Rgb) {
+            const float lit=1-std::fabs(clamp01((y-b.y)/b.h)-0.35f)*2;
+            return mix(Rgb{24,24,27},Rgb{70,71,76},clamp01(lit))+Rgb{3,3,3}*speckle(x,y);
+        });
+    }
+    canvas.paint(244,0,536,8,[&](float,float y) {return clamp01(1-y/7.f)*0.7f;},[](float,float,Rgb) {return Rgb{6,6,8};});
+    // Touchpad: dark grey in a recessed frame.
+    const SDL_Rect frame{256,30,260,108},pad{264,37,244,94};
+    canvas.paint(frame.x-1,frame.y-1,frame.x+frame.w+1,frame.y+frame.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(frame,7,x,y));
+    },[&](float,float y,Rgb) {return mix(Rgb{14,14,16},Rgb{40,41,45},clamp01((y-frame.y)/frame.h));});
+    canvas.paint(pad.x-1,pad.y-1,pad.x+pad.w+1,pad.y+pad.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(pad,4,x,y));
+    },[&](float x,float y,Rgb) {
+        return mix(Rgb{92,94,98},Rgb{80,82,86},clamp01((y-pad.y)/pad.h))+Rgb{2,2,2}*speckle(x,y);
+    });
+    const RevoKeyLook grey=revoKeyLook(variant);
+    const RevoKeyLook dark{grey.scale,{70,71,76},{14,14,16},{50,51,55},{38,39,43},{236,236,238},{210,210,214}};
+    RevoKeyLook arrows=grey;arrows.ink=arrows.minor=Rgb{244,244,246};
+    auto small=[](RevoKeyLook look) {look.scale=0.82f;return look;};
+    const Rgb printed{214,216,220},label{226,150,60};
+    for(size_t i=0;i<art.count;++i) {
+        const auto& k=art.keys[i];
+        const std::string_view name=k.name;
+        const bool down=held.Held(i);
+        const SDL_Rect& b=k.bounds;
+        const float cx=b.x+b.w*0.5f,cy=b.y+b.h*0.5f;
+        // Printed icons stay as they are while the key is held.
+        auto icon=[&](float ix,float iy,float scale,Rgb colour) {
+            canvas.paint(ix-14*scale,iy-13*scale,ix+14*scale,iy+13*scale,[&](float x,float y) {
+                return canvas.edge(revoIcon(k.mark,(x-ix)/scale,(y-iy)/scale)*scale);
+            },[&](float,float,Rgb) {return colour;});
+        };
+        // A rounded pill or disc with a soft shadow, lit from above.
+        auto pill=[&](const SDL_Rect& r,float radius,Rgb top,Rgb bottom) {
+            canvas.paint(r.x-2,r.y-1,r.x+r.w+2,r.y+r.h+4,[&](float x,float y) {
+                return clamp01(1-deviceRoundedDistance(r,radius,x,y-1.5f)/2.5f)*0.6f;
+            },[](float,float,Rgb) {return Rgb{4,4,6};});
+            canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+1,[&](float x,float y) {
+                return canvas.edge(deviceRoundedDistance(r,radius,x,y-(down ? 0.6f : 0)));
+            },[&](float x,float y,Rgb) {
+                const Rgb c=mix(top,bottom,clamp01((y-r.y)/r.h))+Rgb{2,2,2}*speckle(x,y);
+                return down ? c*0.75f : c;
+            });
+        };
+        // The word printed above a key, centred.
+        auto above=[&](float size) {
+            if(*k.fn)paintRevoText(canvas,k.fn,cx,b.y-6.5f*size-1.2f,size,label);
+        };
+        if(name=="power") {
+            const SDL_Rect r{b.x+3,b.y+3,b.w-6,b.h-6};
+            canvas.paint(b.x-1,b.y-1,b.x+b.w+1,b.y+b.h+1,[&](float x,float y) {
+                return canvas.edge(std::hypot(x-cx,y-cy)-b.w*0.5f);
+            },[](float,float,Rgb) {return Rgb{16,16,18};});
+            pill(r,r.w*0.5f,Rgb{40,160,110},Rgb{18,104,70});
+            icon(cx,cy+(down ? 0.6f : 0),0.85f,down ? revoGlow : Rgb{232,244,238});
+        } else if(name=="irda" || name=="backlight" || name.substr(0,4)=="app-") {
+            // A blank teardrop key, its icon printed right of it.
+            const SDL_Rect r{b.x+2,b.y+2,b.w-4,b.h-4};
+            pill(r,r.h*0.5f,Rgb{150,152,156},Rgb{116,118,122});
+            const bool red=name=="irda" || name=="backlight";
+            icon(b.x+b.w+16,cy,0.62f,red ? Rgb{200,44,40} : printed);
+        } else if(name=="extras" || name=="menu" || name=="zoom" || name=="connect" || name=="system") {
+            const SDL_Rect r{b.x+2,b.y+2,b.w-4,b.h-4};
+            canvas.paint(r.x-2,r.y-2,r.x+r.w+2,r.y+r.h+2,[&](float x,float y) {
+                return canvas.edge(std::fabs(deviceRoundedDistance(r,r.h*0.5f,x,y))-0.6f);
+            },[](float,float,Rgb) {return Rgb{120,122,126};});
+            pill(r,r.h*0.5f,Rgb{60,61,66},Rgb{36,37,40});
+            const float size=std::min(0.62f,(r.w-6)/std::max(1.f,revoTextWidth(k.legend,1)));
+            paintRevoText(canvas,k.legend,cx,cy-3.5f*size+(down ? 0.6f : 0),size,down ? revoGlow : Rgb{236,236,238});
+            above(0.5f);
+        } else if(name.substr(0,4)=="pad-") {
+            const bool op=name=="pad-divide" || name=="pad-times" || name=="pad-minus" || name=="pad-plus" ||
+                          name=="pad-ac" || name=="pad-c";
+            RevoKeyArt plain=k;plain.fn="";
+            paintRevoKey(canvas,plain,down,small(op ? dark : grey));
+            above(0.56f);
+        } else {
+            const bool modifier=name=="esc" || name=="fn" || name=="ctrl" || name=="tab" || name=="lshift" ||
+                                name=="rshift" || name=="enter" || name=="del";
+            const bool arrow=name=="up" || name=="down" || name=="left" || name=="right";
+            RevoKeyLook look=modifier ? dark : arrow ? arrows : grey;
+            if(name=="fn")look.ink=Rgb{240,140,40};
+            // Shifted legends go small at the upper left; the key draws its main legend alone.
+            RevoKeyArt plain=k;plain.fn="";plain.upper="";
+            paintRevoKey(canvas,plain,down,look);
+            if(*k.upper) {
+                const float s=look.scale,size=0.62f*s;
+                const float tx=b.x+2*s+5*s+revoTextWidth(k.upper,size)*0.5f;
+                paintRevoText(canvas,k.upper,tx,b.y+2*s+3*s+(down ? s : 0),size,down ? revoGlow : look.minor);
+            }
+            // Contrast spans the comma and full stop keys.
+            if(name=="comma") {
+                paintRevoText(canvas,k.fn,b.x+b.w,b.y-4.5f,0.5f,label);
+            } else above(0.5f);
+        }
+    }
 }
 }  // namespace
 
@@ -6157,12 +6459,271 @@ static const RevoArt& fiveMxArt(RevoLegends legends) {
         if(name=="lshift" || name=="rshift") k.mark=M::shift;
         if(name=="tab") k.mark=M::tab;
     });
+    // The Series 5: the 5mx's keyboard and matrix (its recorder buttons too), its own icon bar
+    // (System, Word, Sheet, Data, Agenda, Time, Calc, Sketch, Extras, from its Shell) and legends
+    // from each ROM's keyboard tables. The UK set is the 5mx's without the euro.
+    struct Series5Icon {const char* from; const char* name; RevoMark mark;};
+    auto series5=[&](const Keys& base,std::array<const char*,9> names,auto change) {
+        return [&base,names,change] {
+            Keys keys=base;
+            static const Series5Icon icons[]={
+                {"icon-system","icon-system",M::system},{"icon-word","icon-word",M::word},
+                {"icon-sheet","icon-sheet",M::sheet},{"icon-contacts","icon-data",M::data},
+                {"icon-agenda","icon-agenda",M::agenda},{"icon-email","icon-time",M::time},
+                {"icon-calc","icon-calc",M::calc},{"icon-jotter","icon-sketch",M::sketch},
+                {"icon-extras","icon-extras",M::extras}};
+            for(auto& k : keys) {
+                for(size_t i=0;i<std::size(icons);++i)
+                    if(std::string_view(k.name)==icons[i].from) {k.name=icons[i].name;k.legend=names[i];k.mark=icons[i].mark;}
+                if(std::string_view(k.name)=="e" && std::strcmp(k.fn,"\xe2\x82\xac")==0)k.fn="";
+                change(k,std::string_view(k.name));
+            }
+            return keys;
+        }();
+    };
+    static const Keys ukKeys=copy([](RevoKeyArt&,std::string_view) {});
+    static const std::array<const char*,9> english{"System","Word","Sheet","Data","Agenda","Time","Calc","Sketch","Extras"};
+    static const Keys s5=series5(ukKeys,english,[](RevoKeyArt&,std::string_view) {});
+    static const Keys s5Dutch=series5(ukKeys,{"System","Word","Sheet","Data","Agenda","Time","Calc","Sketch","Extra's"},
+                                      [](RevoKeyArt&,std::string_view) {});
+    // German: the 5mx Pro's QWERTZ caps and words, but ° under Fn on E (no euro), nothing on R,
+    // and the comma and full stop keys the other way round (, ; left of the up arrow, . : right of
+    // Space).
+    static const Keys s5German=series5(german,{"System","Word","Tabelle","Daten","Agenda","Uhr","Rechner","Skizze","Extras"},
+                                       [](RevoKeyArt& k,std::string_view name) {
+        if(name=="e")k.fn="\xc2\xb0";
+        if(name=="r")k.fn="";
+        if(name=="dot") {k.legend=",";k.upper=";";}
+        if(name=="comma") {k.legend=".";k.upper=":";}
+    });
+    // Italian: shifted 6 to 0 and the accented letters under Fn on D to K.
+    static const Keys s5Italian=series5(ukKeys,english,[](RevoKeyArt& k,std::string_view name) {
+        struct Cap {const char* name; const char* upper; const char* fn;};
+        static const Cap caps[]={{"6","&",">"},{"7","/","["},{"8","(","]"},{"9",")","{"},{"0","^","}"}};
+        for(const auto& c : caps) if(name==c.name) {k.upper=c.upper;k.fn=c.fn;}
+        struct Fn {const char* name; const char* fn;};
+        static const Fn fns[]={{"d","\xc3\xa9"},{"f","\xc3\xa8"},{"g","\xc3\xac"},{"h","\xc3\xb2"},
+                               {"j","\xc3\xa0"},{"k","\xc3\xb9"}};
+        for(const auto& f : fns) if(name==f.name)k.fn=f.fn;
+    });
     static const RevoArt ukArt{uk,std::size(uk)},mc218Art{mc218.data(),mc218.size()},germanArt{german.data(),german.size()};
-    return legends==RevoLegends::mc218 ? mc218Art : legends==RevoLegends::german ? germanArt : ukArt;
+    static const RevoArt s5Art{s5.data(),s5.size()},s5GermanArt{s5German.data(),s5German.size()},
+                         s5ItalianArt{s5Italian.data(),s5Italian.size()},s5DutchArt{s5Dutch.data(),s5Dutch.size()};
+    switch(legends) {
+        case RevoLegends::mc218: return mc218Art;
+        case RevoLegends::german: return germanArt;
+        case RevoLegends::series5: return s5Art;
+        case RevoLegends::series5German: return s5GermanArt;
+        case RevoLegends::series5Italian: return s5ItalianArt;
+        case RevoLegends::series5Dutch: return s5DutchArt;
+        default: return ukArt;
+    }
+}
+
+// The Geofox One's keyboard half, from photos of a US unit: hinge pods along the top with the
+// touchpad between them, the power key, IrDA and Backlight keys and eight app keys (blank ovals,
+// each with its icon printed right of it) at the upper left, a row of Extras, Menu, Zoom, Connect
+// and System keys under the touchpad, the calculator keypad at the upper right and the keyboard
+// (14 keys a row, 52 units apart) below. Row and column are MAME's geofox matrix (COL0 to COL7,
+// bits 0 to 11); the power key isn't in it. Legends from the ROM's UK and US keyboard tables. Fn
+// holds the small word printed above a key. Which app each printed icon means is read from the
+// icons (MAME names the keys, not their places).
+static const RevoArt& geofoxArt(RevoLegends legends) {
+    using M=RevoMark;
+    const auto K=RevoPart::keyboard;
+    const SDL_Rect none{0,0,0,0};
+    constexpr int u=52,h=41,r1=200,r2=248,r3=296,r4=344,r5=392,x0=26;
+    auto k1=[&](int i) {return x0+u/2+u*i;};
+    auto k2=[&](int i) {return x0+u*i;};
+    auto k3=[&](int i) {return x0+u*3/2+u*i;};
+    // Keypad: four columns 46 apart from 566, five rows 30 apart from 36.
+    auto px=[&](int i) {return 566+46*i;};
+    auto py=[&](int i) {return 36+30*i;};
+    auto app=[&](int c,int r) {return SDL_Rect{80+70*c,40+30*r,30,22};};
+    auto strip=[&](int i) {return SDL_Rect{232+56*i,152,52,20};};
+    static const RevoKeyArt uk[] = {
+        {"1",K,{k1(0),r1,u,h},none,"1","!","",M::none,0,4},{"2",K,{k1(1),r1,u,h},none,"2","\"","",M::none,1,4},
+        {"3",K,{k1(2),r1,u,h},none,"3","\xc2\xa3","",M::none,2,4},{"4",K,{k1(3),r1,u,h},none,"4","$","",M::none,3,4},
+        {"5",K,{k1(4),r1,u,h},none,"5","%","",M::none,4,4},{"6",K,{k1(5),r1,u,h},none,"6","^","",M::none,5,4},
+        {"7",K,{k1(6),r1,u,h},none,"7","&","",M::none,6,4},{"8",K,{k1(7),r1,u,h},none,"8","*","",M::none,7,4},
+        {"9",K,{k1(8),r1,u,h},none,"9","(","",M::none,8,4},{"0",K,{k1(9),r1,u,h},none,"0",")","",M::none,9,4},
+        {"minus",K,{k1(10),r1,u,h},none,"-","_","",M::none,10,3},{"equals",K,{k1(11),r1,u,h},none,"=","+","",M::none,11,3},
+        {"del",K,{k1(12),r1,x0+14*u-k1(12),h},none,"","","Del",M::del,11,7},
+
+        {"hash",K,{k2(0),r2,u,h},none,"#","~","",M::none,0,3},
+        {"q",K,{k2(1),r2,u,h},none,"Q","","",M::none,1,3},{"w",K,{k2(2),r2,u,h},none,"W","","",M::none,2,3},
+        {"e",K,{k2(3),r2,u,h},none,"E","","",M::none,3,3},{"r",K,{k2(4),r2,u,h},none,"R","","",M::none,4,3},
+        {"t",K,{k2(5),r2,u,h},none,"T","","",M::none,5,3},{"y",K,{k2(6),r2,u,h},none,"Y","","",M::none,6,3},
+        {"u",K,{k2(7),r2,u,h},none,"U","","",M::none,7,3},{"i",K,{k2(8),r2,u,h},none,"I","","",M::none,8,3},
+        {"o",K,{k2(9),r2,u,h},none,"O","","",M::none,9,3},{"p",K,{k2(10),r2,u,h},none,"P","","",M::none,10,2},
+        {"lbracket",K,{k2(11),r2,u,h},none,"[","{","",M::none,11,2},{"rbracket",K,{k2(12),r2,u,h},none,"]","}","",M::none,11,6},
+        {"backslash",K,{k2(13),r2,u,h},none,"\\","|","",M::none,7,5},
+
+        {"tab",K,{x0,r3,k3(0)-x0,h},none,"Tab","","Caps",M::none,0,2},
+        {"a",K,{k3(0),r3,u,h},none,"A","","",M::none,1,2},{"s",K,{k3(1),r3,u,h},none,"S","","",M::none,2,2},
+        {"d",K,{k3(2),r3,u,h},none,"D","","",M::none,3,2},{"f",K,{k3(3),r3,u,h},none,"F","","",M::none,4,2},
+        {"g",K,{k3(4),r3,u,h},none,"G","","",M::none,5,2},{"h",K,{k3(5),r3,u,h},none,"H","","",M::none,6,2},
+        {"j",K,{k3(6),r3,u,h},none,"J","","",M::none,7,2},{"k",K,{k3(7),r3,u,h},none,"K","","",M::none,8,2},
+        {"l",K,{k3(8),r3,u,h},none,"L","","",M::none,9,2},
+        {"semicolon",K,{k3(9),r3,u,h},none,";",":","",M::none,10,1},{"quote",K,{k3(10),r3,u,h},none,"'","@","",M::none,11,1},
+        {"enter",K,{k3(11),r3,x0+14*u-k3(11),h},none,"","","",M::enter,11,5},
+
+        {"lshift",K,{x0,r4,k3(0)-x0,h},none,"Shift","","",M::none,0,1},
+        {"z",K,{k3(0),r4,u,h},none,"Z","","",M::none,1,1},{"x",K,{k3(1),r4,u,h},none,"X","","",M::none,2,1},
+        {"c",K,{k3(2),r4,u,h},none,"C","","",M::none,3,1},{"v",K,{k3(3),r4,u,h},none,"V","","",M::none,4,1},
+        {"b",K,{k3(4),r4,u,h},none,"B","","",M::none,5,1},{"n",K,{k3(5),r4,u,h},none,"N","","",M::none,6,1},
+        {"m",K,{k3(6),r4,u,h},none,"M","","",M::none,7,1},
+        {"comma",K,{k3(7),r4,u,h},none,",","<","Contrast",M::none,8,1},
+        {"dot",K,{k3(8),r4,u,h},none,".",">","",M::none,9,1},
+        {"slash",K,{k3(9),r4,u,h},none,"/","?","Ins",M::none,10,0},
+        {"up",K,{k3(10),r4,u,h},none,"","","PgUp",M::up,11,0},
+        {"rshift",K,{k3(11),r4,x0+14*u-k3(11),h},none,"Shift","","",M::none,11,4},
+
+        {"esc",K,{k2(0),r5,u,h},none,"Esc","","",M::none,0,0},{"fn",K,{k2(1),r5,u,h},none,"Fn","","",M::none,1,0},
+        {"ctrl",K,{k2(2),r5,u,h},none,"Ctrl","","",M::none,2,0},
+        {"space",K,{k2(3),r5,k3(10)-k2(3)-u,h},none,"","","",M::none,4,0},
+        {"left",K,{k3(9),r5,u,h},none,"","","Home",M::left,7,0},{"down",K,{k3(10),r5,u,h},none,"","","PgDn",M::down,8,0},
+        {"right",K,{k3(11),r5,x0+14*u-k3(11),h},none,"","","End",M::right,9,0},
+
+        {"pad-7",K,{px(0),py(0),46,30},none,"7","","",M::none,7,7},{"pad-8",K,{px(1),py(0),46,30},none,"8","","",M::none,8,7},
+        {"pad-9",K,{px(2),py(0),46,30},none,"9","","",M::none,9,7},
+        {"pad-divide",K,{px(3),py(0),46,30},none,"\xc3\xb7","","",M::none,10,7},
+        {"pad-4",K,{px(0),py(1),46,30},none,"4","","",M::none,7,6},{"pad-5",K,{px(1),py(1),46,30},none,"5","","",M::none,8,6},
+        {"pad-6",K,{px(2),py(1),46,30},none,"6","","",M::none,9,6},
+        {"pad-times",K,{px(3),py(1),46,30},none,"\xc3\x97","","",M::none,10,6},
+        {"pad-1",K,{px(0),py(2),46,30},none,"1","","",M::none,6,7},{"pad-2",K,{px(1),py(2),46,30},none,"2","","",M::none,8,5},
+        {"pad-3",K,{px(2),py(2),46,30},none,"3","","MIN",M::none,9,5},
+        {"pad-minus",K,{px(3),py(2),46,30},none,"-","","M-",M::none,10,5},
+        {"pad-0",K,{px(0),py(3),46,30},none,"0","","",M::none,6,6},{"pad-dot",K,{px(1),py(3),46,30},none,".","","%",M::none,5,6},
+        {"pad-equals",K,{px(2),py(3),46,30},none,"=","","MR",M::none,4,6},
+        {"pad-plus",K,{px(3),py(3),46,60},none,"+","","M+",M::none,10,4},
+        {"pad-ac",K,{px(1),py(4),46,30},none,"AC","","",M::none,5,7},{"pad-c",K,{px(2),py(4),46,30},none,"C","","",M::none,4,7},
+
+        {"power",K,{18,46,38,38},none,"","","",M::power,-1,-1},
+        {"irda",K,{20,100,30,22},none,"","","",M::infrared,0,6},
+        {"backlight",K,{20,130,30,22},none,"","","",M::backlight,0,5},
+        {"app-mail",K,app(0,0),none,"","","",M::email,0,7},{"app-www",K,app(1,0),none,"","","",M::internet,3,6},
+        {"app-sheet",K,app(0,1),none,"","","",M::sheet,2,6},{"app-filer",K,app(1,1),none,"","","",M::filer,2,7},
+        {"app-time",K,app(0,2),none,"","","",M::time,1,6},{"app-calc",K,app(1,2),none,"","","",M::calc,1,7},
+        {"app-calendar",K,app(0,3),none,"","","",M::calendar,1,5},{"app-word",K,app(1,3),none,"","","",M::word,2,5},
+        {"extras",K,strip(0),none,"Extras","","Help",M::none,3,7},{"menu",K,strip(1),none,"Menu","","",M::none,3,5},
+        {"zoom",K,strip(2),none,"Zoom","","Zoom\xc2\xb1",M::none,4,5},{"connect",K,strip(3),none,"Connect","","Hang Up",M::none,5,5},
+        {"system",K,strip(4),none,"System","","App",M::none,6,5},
+    };
+    // US caps: @ on 2, # on 3, " on the quote key and ` ~ left of Q.
+    static const auto us=[] {
+        std::array<RevoKeyArt,std::size(uk)> keys{};
+        std::copy(std::begin(uk),std::end(uk),keys.begin());
+        for(auto& k : keys) {
+            const std::string_view name=k.name;
+            if(name=="2")k.upper="@";
+            if(name=="3")k.upper="#";
+            if(name=="quote")k.upper="\"";
+            if(name=="hash") {k.legend="`";k.upper="~";}
+        }
+        return keys;
+    }();
+    static const RevoArt ukArt{uk,std::size(uk)},usArt{us.data(),us.size()};
+    return legends==RevoLegends::geofoxUs ? usArt : ukArt;
+}
+
+bool revoGeofoxKey(const RevoKeyArt& key) {
+    for(auto legends : {RevoLegends::geofox,RevoLegends::geofoxUs}) {
+        const auto& art=geofoxArt(legends);
+        if(&key>=art.keys && &key<art.keys+art.count)return true;
+    }
+    return false;
+}
+
+// The Oregon Osaris: the Revo's keyboard rows and caps (a photo of an open UK unit shows the same
+// layout at the same pitch) on the Osaris's 7x7 matrix (column, row as the ROM's EKeyb table and
+// MAME's osaris inputs give it), with Shift, Shift, Ctrl and Fn on the modifier column, placed here
+// as column 7 rows 0 to 3. Legends from the ROM's English and French keyboard tables. Zones in
+// digitiser units: five 60x40 printed zones left of the LCD and five right of it.
+template <size_t count>
+static const RevoArt& osarisArt(RevoLegends legends, const RevoKeyArt (&revo)[count]) {
+    // The Revo's 53 keys and 14 icons; the Osaris takes the keys and adds its own 10 zones.
+    static_assert(count==53+14,"the Osaris art copies the Revo's 53 keyboard keys");
+    using M=RevoMark;
+    const auto S=RevoPart::silkscreen;
+    const SDL_Rect none{0,0,0,0};
+    struct Place {const char* name; int column, row;};
+    static const Place places[]={
+        {"1",0,0},{"8",0,1},{"esc",0,2},{"u",0,3},{"tab",0,4},{"space",0,5},{"z",0,6},
+        {"2",1,0},{"9",1,1},{"q",1,2},{"j",1,3},{"a",1,4},{"comma",1,5},{"x",1,6},
+        {"3",2,0},{"0",2,1},{"w",2,2},{"i",2,3},{"s",2,4},{"m",2,5},{"menu",2,6},
+        {"4",3,0},{"p",3,1},{"e",3,2},{"k",3,3},{"d",3,4},{"dot",3,5},{"c",3,6},
+        {"5",4,0},{"quote",4,1},{"r",4,2},{"o",4,3},{"f",4,4},{"left",4,5},{"v",4,6},
+        {"6",5,0},{"enter",5,1},{"t",5,2},{"l",5,3},{"g",5,4},{"down",5,5},{"b",5,6},
+        {"7",6,0},{"del",6,1},{"y",6,2},{"up",6,3},{"h",6,4},{"right",6,5},{"n",6,6},
+        {"lshift",7,0},{"rshift",7,1},{"ctrl",7,2},{"fn",7,3}};
+    struct Legend {const char* name; const char* legend; const char* upper; const char* fn;};
+    static const Legend english[]={
+        {"1","1","!","{"},{"2","2","@","}"},{"3","3","#","<"},{"4","4","$",">"},{"5","5","%","["},
+        {"6","6","^","]"},{"7","7","&","\xc2\xa3"},{"8","8","*","\\"},{"9","9","(","_"},{"0","0",")","\""},
+        {"e","E","","\xc3\xa9"},{"y","Y","","+"},{"u","U","","-"},{"i","I","","\xc3\x97"},{"o","O","","\xc3\xb7"},
+        {"p","P","","="},{"l","L","",":"},{"quote","'","~",";"},{"menu","Menu","",""},{"space","","","Backlight"},
+        {"dot",".","?","contrast+"}};
+    // AZERTY: A and Q, Z and W swap places, M sits right of L and the punctuation moves along the
+    // bottom row. Digits with their AZERTY symbols shifted, and the French words MAME's osaris
+    // French inputs give.
+    static const Legend french[]={
+        {"1","1","&","!"},{"2","2","\xc3\xa9","%"},{"3","3","\"","#"},{"4","4","'","~"},{"5","5","(","\xc2\xb0"},
+        {"6","6",")","$"},{"7","7","\xc3\xa8","\xc2\xa3"},{"8","8","_","\\"},{"9","9","\xc3\xa7","^"},
+        {"0","0","\xc3\xa0","@"},{"del","Eff","",""},
+        {"q","A","",""},{"w","Z","",""},{"e","E","","\xc3\xa9"},{"u","U","","\xc3\xb9"},{"i","I","","*"},
+        {"o","O","","\xc2\xb5"},{"p","P","","="},{"y","Y","",""},{"enter","Entr\xc3\xa9""e","",""},
+        {"a","Q","","{"},{"s","S","","}"},{"d","D","","<"},{"f","F","",">"},{"g","G","","["},{"h","H","","]"},
+        {"j","J","","+"},{"k","K","","-"},{"l","L","","\xc3\x97"},{"quote","M","","\xc3\xb7"},
+        {"lshift","Maj","",""},{"rshift","Maj","",""},{"z","W","",""},{"m",",","?","contrast-"},
+        {"dot",";",".","contrast+"},{"up","","","PgHt"},
+        {"menu","Menu","",""},{"space","","","Espace"},{"comma",":","/","Aide"},{"left","","","D\xc3\xa9""but"},
+        {"down","","","PgBs"},{"right","","","Fin"}};
+    using Keys=std::array<RevoKeyArt,53+10>;
+    auto make=[&](bool fr) {
+        Keys keys{};
+        size_t n=0;
+        for(size_t i=0;i<count;++i) {
+            if(revo[i].part!=RevoPart::keyboard)continue;
+            RevoKeyArt k=revo[i];
+            for(const auto& p : places) if(std::string_view(k.name)==p.name) {k.column=p.column;k.row=p.row;}
+            if(std::string_view(k.name)=="tab") {k.legend="";k.mark=M::tab;}
+            auto apply=[&](const auto& set) {
+                for(const auto& l : set)
+                    if(std::string_view(k.name)==l.name) {k.legend=l.legend;k.upper=l.upper;k.fn=l.fn;}
+            };
+            apply(english);
+            if(fr)apply(french);
+            if(n==53)std::abort();
+            keys[n++]=k;
+        }
+        if(n!=53)std::abort();
+        struct Zone {const char* name; const char* en; const char* fr; M mark;};
+        static const Zone zones[]={
+            {"icon-word","WORD","WORD",M::word},{"icon-sheet","SHEET","SHEET",M::sheet},
+            {"icon-data","DATA","DATA",M::data},{"icon-agenda","AGENDA","AGENDA",M::agenda},
+            {"icon-extras","EXTRAS","EXTRAS",M::extras},
+            {"icon-system","","",M::system},{"icon-menu","MAIN\nMENU","MENU",M::menu},
+            {"icon-clipboard","COPY,\nPASTE","COPIER\nCOLLER",M::clipboard},
+            {"icon-zoom-in","ZOOM IN","ZOOM\nAVANT",M::zoomIn},{"icon-zoom-out","ZOOM OUT","ZOOM\nARRI\xc3\x88RE",M::zoomOut}};
+        for(size_t i=0;i<std::size(zones);++i) {
+            const int x=i<5 ? 0 : 380,y=int(i%5)*40;
+            keys[n++]={zones[i].name,S,{x,y,60,40},none,fr ? zones[i].fr : zones[i].en,"","",zones[i].mark,-1,-1};
+        }
+        if(n!=keys.size())std::abort();
+        return keys;
+    };
+    static const Keys en=make(false),fr=make(true);
+    static const RevoArt enArt{en.data(),en.size()},frArt{fr.data(),fr.size()};
+    return legends==RevoLegends::osarisFrench ? frArt : enArt;
 }
 
 const RevoArt& revoArt(RevoLegends legends) {
-    if(revoFiveMx(legends))return fiveMxArt(legends);
+    switch(revoFamily(legends)) {
+        case RevoFamily::fiveMx: case RevoFamily::series5: return fiveMxArt(legends);
+        case RevoFamily::geofox: return geofoxArt(legends);
+        default: break;
+    }
     // Rows, cap sizes and legends follow photos of the Revo; row and column are the Windermere
     // keyboard matrix (port A bit, KSCAN column) as MAME's psion5mx inputs give it. The matrix
     // places left unused are the 5mx's dictaphone keys. Silkscreen icons are in digitiser units at
@@ -6246,6 +6807,7 @@ const RevoArt& revoArt(RevoLegends legends) {
         }
         return keys;
     }();
+    if(revoFamily(legends)==RevoFamily::osaris)return osarisArt(legends,uk);
     static const RevoArt ukArt{uk,std::size(uk)},usArt{us.data(),us.size()};
     return legends==RevoLegends::us ? usArt : ukArt;
 }
@@ -6283,11 +6845,19 @@ void drawRevoControls(SDL_Renderer* renderer, const RevoLayout& layout, RevoVari
         }
     };
     const float units=float(revoGeometry(variant).bodyWidth);
+    const RevoFamily family=revoFamily(variant);
     draw(layout.lid,units,[&](Canvas& c) {
-        if(revoFiveMx(variant))paintFiveMxLid(c,variant,art,held,layout.keyboard.w>0);
-        else paintRevoLid(c,variant,art,held,layout.keyboard.w>0);
+        switch(family) {
+            case RevoFamily::fiveMx: case RevoFamily::series5: paintFiveMxLid(c,variant,art,held,layout.keyboard.w>0);break;
+            case RevoFamily::osaris: paintOsarisLid(c,variant,art,held,layout.keyboard.w>0);break;
+            case RevoFamily::geofox: paintGeofoxLid(c,variant,layout.keyboard.w>0);break;
+            default: paintRevoLid(c,variant,art,held,layout.keyboard.w>0);
+        }
     });
-    draw(layout.keyboard,units,[&](Canvas& c) {paintRevoKeyboard(c,variant,art,held,light);});
+    draw(layout.keyboard,units,[&](Canvas& c) {
+        if(family==RevoFamily::geofox)paintGeofoxKeyboard(c,variant,art,held);
+        else paintRevoKeyboard(c,variant,art,held,light);
+    });
 }
 
 const ZaurusArt& zaurusArt() {

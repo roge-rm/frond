@@ -179,7 +179,8 @@ uint64_t cpuJitPermContext(ArmCpu *cpu);
 // Host page holding the code at pa: RAM or ROM's peephole copy, null for anything else. For
 // RAM, *lines gets the page's code flags, one per 64 bytes: set one and the first write to
 // that line comes back through jitCodeWritten. Null for ROM.
-uint8_t *cpuJitWatchCode(ArmCpu *cpu, uint32_t pa, uint8_t **lines);
+// rom identifies immutable pages supplied by the Fast block memory map.
+uint8_t *cpuJitWatchCode(ArmCpu *cpu, uint32_t pa, uint8_t **lines, bool &rom);
 // ARM920T Fast blocks: translation read the code word at pa, in a page cpuJitWatchCode marked. A store to its
 // 64-byte line drops the page's code; stores to the page's other lines don't.
 void cpuJitNoteArm920Code(ArmCpu *cpu, uint32_t pa);

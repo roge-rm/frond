@@ -20,7 +20,7 @@ class DevicePickerTest {
     }
 
     @Test fun psionsUseThePsionGroupAndSavedMachinesResolve() {
-        val expected = listOf("psion-5mx", "psion-mc218", "psion-revo", "psion-5mx-pro", "psion-revo-plus", "psion-revo-618c")
+        val expected = listOf(Device.PSION_SERIES_5_ID, Device.GEOFOX_ID, "psion-5mx", "psion-mc218", "psion-revo", Device.OSARIS_ID, "psion-5mx-pro", "psion-revo-plus", "psion-revo-618c")
         assertEquals(expected, ids("Psion"))
         for (id in expected) assertEquals(id, Device.byId(id)?.id)
     }

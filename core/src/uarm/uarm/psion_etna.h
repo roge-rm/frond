@@ -90,7 +90,7 @@ class PsionEtna {
         }
     }
 
-    void accessCard(uint32_t offset, unsigned size, bool write, uint8_t* data) {
+    void accessCard(uint32_t offset, unsigned size, bool write, uint8_t* data, bool dataPort16 = false) {
         const unsigned window = offset / windowSize;
         const uint32_t address = offset % windowSize;
         if (window == 0) {
@@ -104,7 +104,13 @@ class PsionEtna {
                 else ataChanged();
             }
         } else if (ready() && (window == 1 || config.IoMode())) {
-            ata.Access(bus(), address & 15, size, write, data);
+            const auto reg = address & 15;
+            // Series 5 EKern uses a word access for each halfword on the 16-bit data port.
+            if (dataPort16 && size == 4 && (reg == 0 || reg == 8 || reg == 9)) {
+                if (!write) data[2] = data[3] = 0;
+                size = 2;
+            }
+            ata.Access(bus(), reg, size, write, data);
         } else if (!write) {
             std::memset(data, 0xff, size);
         }

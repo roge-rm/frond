@@ -276,7 +276,8 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
     state.syncMachine?.let { machine ->
         if (state.syncAssignment) SyncDeviceDialog(machine, onClose = { state.syncAssignment = false }, start = actions.startSync, protocol = state.syncProtocol)
         if (state.syncSettings) SyncDeviceDialog(machine, onClose = { state.syncSettings = false },
-            protocol = state.syncProtocol, networkHotSync = model.device.supportsNetworkHotSync())
+            protocol = state.syncProtocol, networkHotSync = model.device.supportsNetworkHotSync(),
+            hasContacts = model.device.psionContacts)
     }
     // Back connects as a guest, as cancelling desktop ActiveSync's setup did; a tap outside does nothing.
     if (state.partnershipQuestion) AlertDialog(

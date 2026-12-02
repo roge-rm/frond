@@ -165,6 +165,10 @@ data class MachineSettings(
     // 68k: whether the machine's ROM takes IR HotSync, as frond-68k said when it last ran (irda-sync-support); null
     // until it has run. The home settings can't ask the core, so they hide Infrared Sync Manager on false.
     val irSync: Boolean? = null,
+    val series5RamMib: Int = 8,
+    val osarisRamMib: Int = 8,
+    val geofoxRamMib: Int = 16,
+    val geofoxKeyboard: String = "",
 ) {
     fun json(): JSONObject = JSONObject().put("size", size.name).put("smoothing", smoothing).put("showMips", showMips)
         .put("sound", sound).put("fastAudio", fastAudio).put("microphone", microphone)
@@ -183,6 +187,10 @@ data class MachineSettings(
         if (midiDevice.isNotEmpty()) it.put("midiDevice", midiDevice)
         if (recordKey != RecordKey.NONE) it.put("recordKey", recordKey.arg)
         if (psionModel != PsionModel.REVO_PLUS) it.put("psionModel", psionModel.arg)
+        if (geofoxRamMib == 4) it.put("geofoxRamMib", 4)
+        if (geofoxKeyboard.isNotEmpty()) it.put("geofoxKeyboard", geofoxKeyboard)
+        if (series5RamMib == 4) it.put("series5RamMib", 4)
+        if (osarisRamMib != 8) it.put("osarisRamMib", osarisRamMib)
         irSync?.let { on -> it.put("irSync", on) } }
 
     fun applyTo(settings: Settings) = settings.copy(size = size, smoothing = smoothing, sound = sound)
@@ -318,6 +326,10 @@ data class MachineSettings(
                 midiDevice = json.optString("midiDevice", ""),
                 recordKey = RecordKey.byArg(json.optString("recordKey")),
                 irSync = if (json.has("irSync")) json.optBoolean("irSync") else fallback.irSync,
+                geofoxRamMib = if (json.optInt("geofoxRamMib", fallback.geofoxRamMib) == 4) 4 else 16,
+                geofoxKeyboard = json.optString("geofoxKeyboard", fallback.geofoxKeyboard).takeIf { it in listOf("uk", "us") } ?: "",
+                series5RamMib = if (json.optInt("series5RamMib", fallback.series5RamMib) == 4) 4 else 8,
+                osarisRamMib = json.optInt("osarisRamMib", fallback.osarisRamMib).takeIf { it in listOf(4, 8, 16) } ?: 8,
                 psionModel = PsionModel.entries.firstOrNull { it.arg == json.optString("psionModel") } ?: fallback.psionModel,
             )
         }

@@ -514,6 +514,17 @@ test-revo-art: prepare
 		$(shell pkg-config --libs sdl2 SDL2_image) -o $(OBJ_ROOT)/test-revo-art
 	$(OBJ_ROOT)/test-revo-art $(REVO_ART_OUT)
 
+.PHONY: test-series5-art
+test: test-series5-art
+# SERIES5_ART_OUT=folder also writes preview PNGs there.
+test-series5-art: prepare
+	mkdir -p $(OBJ_ROOT)
+	$(CXX) -std=c++17 -O1 -g -Wall -Wextra $(shell pkg-config --cflags sdl2 SDL2_image) \
+		-Icore/src/uarm/native -Icore/src/uarm/uarm -Icore/src/common \
+		tests/series5-art.cpp core/src/uarm/native/DeviceControls.cpp \
+		$(shell pkg-config --libs sdl2 SDL2_image) -o $(OBJ_ROOT)/test-series5-art
+	$(OBJ_ROOT)/test-series5-art $(SERIES5_ART_OUT)
+
 .PHONY: test-dana-view
 test: test-dana-view
 DANA_VIEW_SOURCE ?= core
@@ -3683,7 +3694,8 @@ WINDERMERE_HEADERS = core/src/uarm/uarm/soc_Windermere.h core/src/uarm/uarm/wind
 	core/src/uarm/uarm/psion_etna.h core/src/uarm/uarm/cf_ata.h \
 	core/src/uarm/uarm/Microwire64x16.h \
 	core/src/uarm/uarm/revo_gauge.h core/src/uarm/uarm/revo_power.h core/src/uarm/uarm/SerialModem.h \
-	core/src/uarm/uarm/SerialPrinter.h core/src/uarm/uarm/revo_sound.h
+	core/src/uarm/uarm/SerialPrinter.h core/src/uarm/uarm/revo_sound.h \
+	core/src/uarm/uarm/geofox_modem.h core/src/uarm/uarm/geofox_pccard.h core/src/uarm/uarm/hplx_pc_uart.h
 .PHONY: revo-boot-probe test-windermere-blocks test-windermere-machine
 revo-boot-probe: $(OBJ_ROOT)/revo-boot-probe
 $(OBJ_ROOT)/revo-boot-probe: out/frond tools/revo-boot-probe.cpp core/src/uarm/uarm/windermere_machine.cpp \
@@ -3706,7 +3718,7 @@ test-windermere-blocks: prepare tests/windermere-blocks.cpp $(WINDERMERE_SOURCES
 # matrix, the On key, the pen and its readings, and standby.
 test: test-windermere-machine
 test-windermere-machine: $(OBJ_ROOT)/test-windermere-machine
-	$(OBJ_ROOT)/test-windermere-machine
+	$(OBJ_ROOT)/test-windermere-machine $(WINDERMERE_MACHINE_TEST_ARGS)
 $(OBJ_ROOT)/test-windermere-machine: out/frond tests/windermere-machine.cpp core/src/uarm/uarm/windermere_machine.cpp \
 		$(WINDERMERE_SOURCES) $(WINDERMERE_HEADERS)
 	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' ! -name 'soc_Windermere*' ! -name 'windermere_*' ! -name 'soc_Revo*' > $(OBJ_ROOT)/revo-machine-test.rsp
@@ -3889,3 +3901,30 @@ fuzz-run:
 			$(FUZZ_OUT)/corpus/$$t $(FUZZ_ROOT)/seeds/$$t > $(FUZZ_OUT)/$$t-$(FUZZ_TIME)s.log 2>&1; \
 		echo "$$t: exit $$? $$(grep -m1 -o 'SUMMARY: .*' $(FUZZ_OUT)/$$t-$(FUZZ_TIME)s.log)"; \
 	done
+
+EIGER_SOURCES = core/src/uarm/uarm/soc_Eiger.cpp
+EIGER_HEADERS = core/src/uarm/uarm/geofox_board.h core/src/uarm/uarm/geofox_keys.h \
+		core/src/uarm/uarm/geofox_pointer.h core/src/uarm/uarm/geofox_pccard.h \
+		core/src/uarm/uarm/soc_Eiger.h core/src/uarm/uarm/psion5_board.h core/src/uarm/uarm/osaris_board.h core/src/uarm/uarm/clps6700.h
+
+.PHONY: eiger-boot-probe test-eiger-blocks
+eiger-boot-probe: $(OBJ_ROOT)/eiger-boot-probe
+$(OBJ_ROOT)/eiger-boot-probe: out/frond tools/eiger-boot-probe.cpp $(EIGER_HEADERS) $(WINDERMERE_HEADERS)
+	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' > $(OBJ_ROOT)/eiger-core.rsp
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Werror -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
+		tools/eiger-boot-probe.cpp @$(OBJ_ROOT)/eiger-core.rsp $(COMMON_LIB) $(CPU_TEST_LDLIBS) -o $@
+
+test: test-eiger-blocks
+test-eiger-blocks: $(OBJ_ROOT)/test-eiger-blocks
+	$(OBJ_ROOT)/test-eiger-blocks
+$(OBJ_ROOT)/test-eiger-blocks: prepare tests/eiger-blocks.cpp $(EIGER_SOURCES) $(EIGER_HEADERS) $(WINDERMERE_SOURCES) $(WINDERMERE_HEADERS)
+	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -Werror -UNDEBUG -Icore/src/uarm/uarm -Icore/src/common \
+		tests/eiger-blocks.cpp $(EIGER_SOURCES) $(WINDERMERE_SOURCES) -o $@
+
+
+.PHONY: test-geofox-pccard
+test: test-geofox-pccard
+test-geofox-pccard: $(OBJ_ROOT)/test-geofox-pccard
+	$(OBJ_ROOT)/test-geofox-pccard
+$(OBJ_ROOT)/test-geofox-pccard: prepare tests/geofox-pccard.cpp core/src/uarm/uarm/geofox_pccard.h core/src/uarm/uarm/cf_ata.h
+	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -Werror -UNDEBUG -Icore/src/uarm/uarm -Icore/src/common tests/geofox-pccard.cpp -o $@
