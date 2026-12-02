@@ -45,6 +45,7 @@ public:
     A32::Jit::CompileStats GetCompileStats() const;
     // Frond: Xticks as the last memory read or write callback found it (Jit::TicksRemainingNow).
     s64 TicksRemainingNow() const { return ticks_now; }
+    void FrondChargeTicks(s64 ticks) { ticks_now -= ticks; }
     // ClearCache and InvalidateCacheRanges for the Jit, with the compile thread told.
     void ClearCacheLocked();
 

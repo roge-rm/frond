@@ -43,7 +43,7 @@ static void* EmitCallTrampoline(oaknut::CodeGenerator& code, T* this_) {
 }
 
 // Frond: a memory read or write callback, which first stores the cycles left (Xticks) in *ticks
-// for Jit::TicksRemainingNow.
+// for Jit::TicksRemainingNow and takes them back after, less the charges Jit::FrondChargeTicks took.
 template<auto mfp, typename T>
 static void* EmitReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks) {
     using namespace oaknut::util;
@@ -53,11 +53,16 @@ static void* EmitReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* 
     oaknut::Label l_addr, l_this, l_ticks;
 
     void* target = code.xptr<void*>();
+    code.STR(X30, SP, PRE_INDEXED, -16);
     code.LDR(Xscratch0, l_ticks);
     code.STR(Xticks, Xscratch0);
     code.LDR(X0, l_this);
     code.LDR(Xscratch0, l_addr);
-    code.BR(Xscratch0);
+    code.BLR(Xscratch0);
+    code.LDR(Xscratch0, l_ticks);
+    code.LDR(Xticks, Xscratch0);
+    code.LDR(X30, SP, POST_INDEXED, 16);
+    code.RET();
 
     code.align(8);
     code.l(l_this);
@@ -90,6 +95,8 @@ static void* EmitWrappedReadCallTrampoline(oaknut::CodeGenerator& code, T* this_
     code.LDR(Xscratch0, l_addr);
     code.BLR(Xscratch0);
     code.MOV(Xscratch0, X0);
+    code.LDR(X2, l_ticks);
+    code.LDR(Xticks, X2);
     ABI_PopRegisters(code, save_regs, 0);
     code.RET();
 
@@ -150,6 +157,8 @@ static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this
     code.MOV(X2, Xscratch1);
     code.LDR(Xscratch0, l_addr);
     code.BLR(Xscratch0);
+    code.LDR(X0, l_ticks);
+    code.LDR(Xticks, X0);
     ABI_PopRegisters(code, save_regs, 0);
     code.RET();
 
@@ -210,7 +219,9 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
 }
 
 IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor, A32::TranslateCallbacks* tcb) const {
-    IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions, conf.psr_coprocessor, conf.max_unchecked_instructions, conf.coprocessor_unscaled_offsets, conf.psr_inline_interrupt_mask, conf.no_q_flag});
+    A32::TranslationOptions options{conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions, conf.psr_coprocessor, conf.max_unchecked_instructions, conf.coprocessor_unscaled_offsets, conf.psr_inline_interrupt_mask, conf.no_q_flag};
+    options.frond_deadline_checks = conf.FrondDeadlineChecks();
+    IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
 
     Optimization::PolyfillPass(ir_block, {});
     Optimization::NamingPass(ir_block);

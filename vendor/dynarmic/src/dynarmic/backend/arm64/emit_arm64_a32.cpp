@@ -14,6 +14,7 @@
 #include "dynarmic/backend/arm64/fpsr_manager.h"
 #include "dynarmic/backend/arm64/reg_alloc.h"
 #include "dynarmic/frontend/A32/a32_types.h"
+#include "dynarmic/interface/A32/config.h"
 #include "dynarmic/interface/halt_reason.h"
 #include "dynarmic/ir/basic_block.h"
 #include "dynarmic/ir/microinstruction.h"
@@ -248,7 +249,7 @@ void EmitA32ConditionFailedTerminal(oaknut::CodeGenerator& code, EmitContext& ct
     EmitA32Terminal(code, ctx, IR::Term::LinkBlock{ctx.block.ConditionFailedLocation()}, location.SetSingleStepping(false), location.SingleStepping());
 }
 
-static void EmitA32CheckMemoryAbortAt(oaknut::CodeGenerator& code, EmitContext& ctx, const A32::LocationDescriptor& current_location, oaknut::Label& end);
+static void EmitA32CheckMemoryAbortAt(oaknut::CodeGenerator& code, EmitContext& ctx, const A32::LocationDescriptor& current_location, oaknut::Label& end, u32 halt_mask = static_cast<u32>(HaltReason::MemoryAbort));
 
 void EmitA32CheckMemoryAbort(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, oaknut::Label& end) {
     EmitA32CheckMemoryAbortAt(code, ctx, A32::LocationDescriptor{IR::LocationDescriptor{inst->GetArg(0).GetU64()}}, end);
@@ -262,14 +263,19 @@ void EmitA32CheckCoprocessorAbort(oaknut::CodeGenerator& code, EmitContext& ctx,
     code.l(end);
 }
 
-static void EmitA32CheckMemoryAbortAt(oaknut::CodeGenerator& code, EmitContext& ctx, const A32::LocationDescriptor& current_location, oaknut::Label& end) {
+static void EmitA32CheckMemoryAbortAt(oaknut::CodeGenerator& code, EmitContext& ctx, const A32::LocationDescriptor& current_location, oaknut::Label& end, u32 halt_mask) {
     if (!ctx.conf.check_halt_on_memory_access) {
         return;
     }
 
     // Frond: halt_reason is a u32, so a 64-bit load faults (SIGBUS) where it isn't 8-aligned.
     code.LDAR(Wscratch0, Xhalt);
-    code.TST(Wscratch0, static_cast<u32>(HaltReason::MemoryAbort));
+    if (halt_mask == static_cast<u32>(HaltReason::MemoryAbort)) {
+        code.TST(Wscratch0, halt_mask);
+    } else {
+        code.MOV(Wscratch1, halt_mask);
+        code.TST(Wscratch0, Wscratch1);
+    }
     code.B(EQ, end);
     EmitSetUpperLocationDescriptor(code, ctx, current_location, ctx.block.Location());
     code.MOV(Wscratch0, current_location.PC());
@@ -282,6 +288,17 @@ static void EmitA32CheckMemoryAbortAt(oaknut::CodeGenerator& code, EmitContext& 
         }
     }
     EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
+}
+
+// Frond: the run ends before this instruction when a callback in the one before set a deadline bit.
+template<>
+void EmitIR<IR::Opcode::A32FrondCheckDeadline>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
+    if (!a32 || !a32->frond_deadline_check) return;
+    ctx.reg_alloc.SpillFlags();
+    oaknut::Label end;
+    EmitA32CheckMemoryAbortAt(code, ctx, A32::LocationDescriptor{IR::LocationDescriptor{inst->GetArg(0).GetU64()}}, end, a32->frond_deadline_check);
+    code.l(end);
 }
 
 template<>

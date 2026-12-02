@@ -72,9 +72,9 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
             if (ordered) {
                 code.mfence();
             }
-            FrondCyclesNow(code, through, true);
+            FrondCyclesNow(code, ctx, through, true);
             Devirtualize<callback>(conf.callbacks).EmitCall(code);
-            FrondCyclesNow(code, through, false);
+            FrondCyclesNow(code, ctx, through, false);
             code.ZeroExtendFrom(bitsize, code.ABI_RETURN);
         }
         EmitCheckMemoryAbort(ctx, inst);
@@ -105,9 +105,9 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
-            FrondCyclesNow(code, through, true);
+            FrondCyclesNow(code, ctx, through, true);
             code.call(wrapped_fn);
-            FrondCyclesNow(code, through, false);
+            FrondCyclesNow(code, ctx, through, false);
 
             fastmem_patch_info.emplace(
                 mcl::bit_cast<u64>(location),
@@ -130,9 +130,9 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
-            FrondCyclesNow(code, through, true);
+            FrondCyclesNow(code, ctx, through, true);
             code.call(wrapped_fn);
-            FrondCyclesNow(code, through, false);
+            FrondCyclesNow(code, ctx, through, false);
             EmitCheckMemoryAbort(ctx, inst, end.get());
             code.jmp(*end, code.T_NEAR);
         });
@@ -163,9 +163,9 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
             code.CallFunction(memory_write_128);
         } else {
             ctx.reg_alloc.HostCall(nullptr, {}, args[1], args[2]);
-            FrondCyclesNow(code, through, true);
+            FrondCyclesNow(code, ctx, through, true);
             Devirtualize<callback>(conf.callbacks).EmitCall(code);
-            FrondCyclesNow(code, through, false);
+            FrondCyclesNow(code, ctx, through, false);
         }
         if (ordered) {
             code.mfence();
@@ -200,9 +200,9 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
-            FrondCyclesNow(code, through, true);
+            FrondCyclesNow(code, ctx, through, true);
             code.call(wrapped_fn);
-            FrondCyclesNow(code, through, false);
+            FrondCyclesNow(code, ctx, through, false);
 
             fastmem_patch_info.emplace(
                 mcl::bit_cast<u64>(location),
@@ -225,9 +225,9 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
-            FrondCyclesNow(code, through, true);
+            FrondCyclesNow(code, ctx, through, true);
             code.call(wrapped_fn);
-            FrondCyclesNow(code, through, false);
+            FrondCyclesNow(code, ctx, through, false);
             EmitCheckMemoryAbort(ctx, inst, end.get());
             code.jmp(*end, code.T_NEAR);
         });
