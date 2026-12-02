@@ -144,8 +144,34 @@ inline DeviceControlView deviceControlView(bool keyboard, JogPlacement jog) {
     return view;
 }
 // Pressed keys, one bit per KeyId.
-__extension__ typedef unsigned __int128 DeviceKeyMask;
-static_assert(keyIdCount<=128,"DeviceKeyMask has a bit per key");
+class DeviceKeyMask {
+    std::array<uint64_t, (keyIdCount + 63) / 64> bits{};
+   public:
+    DeviceKeyMask(uint64_t low = 0) : bits{low} {}
+    explicit operator bool() const { return std::any_of(bits.begin(), bits.end(), [](uint64_t word) { return word != 0; }); }
+    bool operator==(const DeviceKeyMask& other) const { return bits == other.bits; }
+    bool operator!=(const DeviceKeyMask& other) const { return !(*this == other); }
+    DeviceKeyMask& operator|=(const DeviceKeyMask& other) {
+        for (size_t i = 0; i < bits.size(); ++i) bits[i] |= other.bits[i];
+        return *this;
+    }
+    DeviceKeyMask operator|(const DeviceKeyMask& other) const { auto mask = *this; return mask |= other; }
+    DeviceKeyMask& operator&=(const DeviceKeyMask& other) {
+        for (size_t i = 0; i < bits.size(); ++i) bits[i] &= other.bits[i];
+        return *this;
+    }
+    DeviceKeyMask operator&(const DeviceKeyMask& other) const { auto mask = *this; return mask &= other; }
+    DeviceKeyMask operator~() const {
+        auto mask = *this;
+        for (auto& word : mask.bits) word = ~word;
+        return mask;
+    }
+    static DeviceKeyMask key(KeyId key) {
+        DeviceKeyMask mask;
+        mask.bits[key / 64] = uint64_t(1) << (key % 64);
+        return mask;
+    }
+};
 // Analogue stick position, each axis -1 to 1 with right and down positive; 0,0 and not held when let go.
 struct DeviceStick {
     float x{0}, y{0};
@@ -161,7 +187,7 @@ struct DeviceStick {
     }
     bool operator!=(const DeviceStick& o) const {return !(*this==o);}
 };
-inline DeviceKeyMask deviceKeyBit(KeyId key) {return DeviceKeyMask(1)<<key;}
+inline DeviceKeyMask deviceKeyBit(KeyId key) {return DeviceKeyMask::key(key);}
 // Button bar and silkscreen art from the device table. Reserved names have art for tests and renders.
 inline DeviceArt deviceArt(DeviceType5 device) { return deviceArtFor5(device); }
 inline DeviceArt deviceArt(const char* name) {
@@ -1410,6 +1436,10 @@ inline RevoFamily revoFamily(RevoLegends legends) {
         default: return revoFiveMx(legends) ? RevoFamily::fiveMx : RevoFamily::revo;
     }
 }
+inline bool revoHasRecorder(RevoVariant variant) {
+    const auto family = revoFamily(variant);
+    return family == RevoFamily::fiveMx || family == RevoFamily::series5;
+}
 inline RevoLegends revoDefaultLegends(RevoVariant variant) {
     switch(variant) {
         case RevoVariant::revo: case RevoVariant::revoPlus: return RevoLegends::uk;
@@ -1561,11 +1591,11 @@ inline RevoLayout revoDeviceLayout(bool keyboard, float scale = 1, RevoVariant v
 }
 // True for an entry of the Geofox One's tables (revoArt's own entries, not copies).
 bool revoGeofoxKey(const RevoKeyArt& key);
-// A key's matrix KeyId (revoKey), keyInvalid for a silkscreen icon or a key off the matrix. The
-// Geofox One's 8x12 matrix (93 keys) doesn't fit revoKey's 7 rows a column or the KeyId range, so
-// its keys have no KeyId until its profile maps them.
+// A key's matrix KeyId, keyInvalid for a silkscreen icon or a key off the matrix. The Geofox One's
+// 8x12 matrix uses its own KeyId range (geofoxKey), and its power switch has its own input.
 inline KeyId revoArtKey(const RevoKeyArt& key) {
-    if (revoGeofoxKey(key)) return keyInvalid;
+    if (revoGeofoxKey(key))
+        return key.row >= 0 && key.column >= 0 ? geofoxKey(key.column, key.row) : keyIdPower;
     return key.row >= 0 && key.column >= 0 ? revoKey(key.column, key.row) : keyInvalid;
 }
 // A window point on the touch panel in the guest's pen coordinates (LCD pixels, past the LCD for the

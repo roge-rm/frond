@@ -294,6 +294,7 @@ private fun OtherDatabaseDialog(model: RunningModel, onLaunch: (String) -> Unit,
 private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     LaunchedEffect(Unit) {
         model.readCard()
+        model.readGeofoxModem()
         model.readHpCards()
         model.readZaurusSdFamily()
         model.readZaurusCfNetwork()
@@ -361,9 +362,16 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     val stick = device.memoryStick && n == 0
     val rows = RunningSheets.cardRows(device, state, shown.linked != null, shown.linked != null && shown.linkedHolder == null, n, shown.oldPlace, shown.linkId != null)
     val heading = when {
-        cf -> "CompactFlash"
+        cf -> device.compactFlashLabel
         model.twoSlots && !device.zaurus -> "Card ${n + 1}"
         else -> device.cardLabel
+    }
+    if (cf && device.geofox && model.geofoxModem == "modem") {
+        Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        SheetAction("Eject PC Card modem", R.drawable.ic_card_ejected, enabled = model.busy == null) {
+            model.changeGeofoxModem(false)
+        }
+        return
     }
     if (cfNetworkSlot) {
         val network = model.zaurusCfNetwork
@@ -432,10 +440,10 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
                 if (state == SdCard.State.NONE) pickCf.launch(arrayOf("*/*")) else confirmReplace = true
             }
         }
-        CardRow.EXPORT_IMAGE -> SheetAction("Export image", R.drawable.ic_export) {
+        CardRow.EXPORT_IMAGE -> SheetAction(if (cf) "Export image…" else "Export image", R.drawable.ic_export) {
             // frond-68k exports a card file.
             val ext = if (device.runs68k) "frondsd" else "img"
-            saveImage.launch(if (cf) "CompactFlash.img" else if (n != 0) "SD card 2.$ext" else if (model.memoryStickPro) "Memory Stick Pro.img" else if (stick) "Memory Stick.frondms" else "SD card.$ext")
+            saveImage.launch(if (cf) "${device.compactFlashLabel}.img" else if (n != 0) "SD card 2.$ext" else if (model.memoryStickPro) "Memory Stick Pro.img" else if (stick) "Memory Stick.frondms" else "SD card.$ext")
         }
         CardRow.INSERT_PALM_WIFI -> SheetAction("Insert Palm Wi-Fi Card", R.drawable.ic_card_in) {
             if (model.selectSlot(n)) model.job("Inserting", "Couldn't insert the Palm Wi-Fi Card") { it.insertPalmWifi() }
@@ -473,10 +481,19 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             model.changeZaurusCfNetwork("wifi")
         }
     }
+    if (cf && device.geofox) {
+        if (model.geofoxModem == null) {
+            SheetAction("Refresh PC Card", icon = Icons.Default.Refresh) { model.readGeofoxModem() }
+        } else if (state == SdCard.State.NONE || state == SdCard.State.EJECTED) {
+            SheetAction("Insert PC Card modem", R.drawable.ic_card_in, enabled = model.busy == null) {
+                model.changeGeofoxModem(true)
+            }
+        }
+    }
     if (creatingCf) {
         AlertDialog(
             onDismissRequest = { creatingCf = false },
-            title = { Text("New CompactFlash card") },
+            title = { Text(if (device.geofox) "New PC Card" else "New CompactFlash card") },
             text = {
                 Column {
                     if (state == SdCard.State.EJECTED) Text("The current card image will be replaced.")
@@ -499,7 +516,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     }
     if (confirmReplace) AlertDialog(
         onDismissRequest = { confirmReplace = false },
-        title = { Text("Replace the CompactFlash card?") },
+        title = { Text(if (device.geofox) "Replace the PC Card?" else "Replace the CompactFlash card?") },
         text = { Text("Export the current image first to keep its files.") },
         confirmButton = { TextButton(onClick = { confirmReplace = false; pickCf.launch(arrayOf("*/*")) }) { Text("Choose image") } },
         dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
@@ -567,7 +584,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         }
         RunningSheets.Group.BATTERY -> {
             MachineBatteryRows(model.settings, true, FrondActivity.running?.battery?.info ?: BatteryInfo(),
-                externalPower = device.psion5mxFamily || device.hp360lx) { model.changeSettings(it) }
+                externalPower = device.externalPower) { model.changeSettings(it) }
             if (device.zaurus)
                 MachineSwitchRow("Battery door locked", model.zaurusDoorLocked == true, true,
                     enabled = model.zaurusDoorLocked != null && model.busy == null, onChange = model::changeZaurusDoor)

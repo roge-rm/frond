@@ -101,6 +101,9 @@ Dan
 | Psion Revo Plus, Diamond Mako | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
 | Psion Revo 618c | EPOC R5, Chinese | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
 | Psion Series 5mx, Ericsson MC218, Series 5mx Pro | EPOC R5 | 640×240 grey | CompactFlash | yes | yes | | IR phone or modem | PLP link |
+| Psion Series 5 | EPOC R3, prototype R1 | 640×240 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
+| Oregon Osaris | EPOC R4 | 320×200 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
+| Geofox One | EPOC R3 | 640×320 grey | PC Card | yes | yes | | IR phone, serial or PC Card modem | PLP link |
 | **Linux, ARM** | | | | | | | | |
 | Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
@@ -111,7 +114,7 @@ Dan
 - The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](doc/using-frond.md#68k-palm-serial-and-ppp).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](doc/using-frond.md#activesync).
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](doc/using-frond.md#hp-360lx).
-- The Psions install `.sis` files, back up and restore C: and sync Contacts and Agenda over PLP. The Series 5mx family also has CompactFlash and a recorder. See [Psion Revo](doc/using-frond.md#psion-revo) and [Psion Series 5mx family](doc/using-frond.md#psion-series-5mx-family).
+- The Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](doc/using-frond.md#psion-revo), [Series 5mx family](doc/using-frond.md#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](doc/using-frond.md#psion-series-5-oregon-osaris-and-geofox-one).
 - The Zaurus clamshells run Sharp's Qtopia on Linux. Each takes its own NAND backup. The SL-C3000, SL-C3100 and SL-C3200 also need an internal CF image, which Frond can build. See [Sharp Zaurus setup](doc/using-frond.md#sharp-zaurus-sl-c3000).
 
 What each device has, and what isn't done yet, is in [Availability and limits](doc/using-frond.md#availability-and-limits) and its [Device notes](doc/using-frond.md#device-notes).
@@ -173,6 +176,9 @@ These builds are made as is and I haven't tried them. Get them from [Releases](h
 | Psion Series 5mx | 16 MiB UK EPOC 1.05 (260) ROM | none |
 | Ericsson MC218 | 12 MiB English EPOC 1.05 (259) ROM | none |
 | Psion Series 5mx Pro | 128 KiB v1.09 bootloader | German EPOC 1.05 (319) or community-patched English 319, supplied as `SYS$ROM.BIN` or on a raw CompactFlash boot card |
+| Psion Series 5 | 6 MiB EPOC 1.01 (145) ROM, English, German, Italian or Dutch, or the known English 1.00 (113) dump with reconstructed kernel and loader code | none |
+| Oregon Osaris | 8 MiB EPOC 1.02 (209) ROM, English or French | none |
+| Geofox One | 8 MiB English EPOC 1.01 (146) ROM | none |
 | Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |

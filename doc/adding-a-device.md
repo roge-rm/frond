@@ -440,6 +440,15 @@ Run the CPU and JIT differential, SH7707 and HP machine tests for changes to the
 - Pro recovery uses the stock loader by FAT CF or serial YMODEM. Keep firmware and boot cards private. [User guide](using-frond.md#psion-series-5mx-family)
 - Use the `5mx` setup and launcher recipes, the four Series 5mx entries of `tests/smoke.py` and their Original-clock count recipes. On changes to media or state, include a saved Revo and the affected Palm or Zaurus path.
 
+### Cirrus CL-PS7110 and CL-PS7111 (Series 5, Osaris and Geofox One)
+
+- The three use ARM710A timing at 18.432 MHz, the shared Psion timers, RTC, UART and audio blocks and the Eiger register decoder. The 7110 maps a 4 KiB register bank. The Osaris 7111 adds a second bank, including UART2, the second interrupt mask and status registers and keyboard acknowledgement. Stock Remote Link on the three uses UART1 for Cable and SIR.
+- The Series 5 maps 4 MiB of ROM to CS0 and 2 MiB to CS1. Geofox maps two 4 MiB ROM chips. Osaris maps its 8 MiB ROM to CS0. Keep the selected RAM size in saved sessions. Old Series 5 sessions use the 8 MiB map.
+- For the known Series 5 build 113 dump, Frond reconstructs two RAM overlay sites at ROM offsets `0x18f90` and `0x53e1c`. The full SHA-256 and old instruction words guard the reconstruction. Saved machines keep the input ROM.
+- The Series 5 uses ETNA on CS2 and CS4. Osaris uses the CL-PS6700 at CS4. Geofox uses CS3 for socket status and CS7 for card access, with card IREQ on EINT1. All three share the ATA card store. The Geofox PC Card modem shares the socket with ATA and uses the 16550 at I/O port `0x3f8`.
+- Series 5 and Osaris pen input goes through the SYNCIO ADC. Geofox uses a two-word relative pointer packet and EINT2. Series 5 and Geofox have a codec and microphone. Osaris drives a buzzer from TC1 or the fixed clock.
+- Set `FROND_PSION_IMAGES` to the private directory holding the stock English ROMs as `s5.bin`, `osaris.bin` and `geofox.bin`. Run `make count-check COUNT_ARGS=--only=series5-boot-word,osaris-boot-word,geofox-boot-word`. Each recipe boots and opens Word at Original speed. Use the matching entries in `tests/smoke.py` for setup, saved sessions and the card round trip.
+
 ### DragonBall EZ (Palm IIIx)
 
 - 16.58 MHz 68000. The IIIx 3.1 and 3.5 ROMs program ROM with 1 wait state and RAM with 2 (`bus-wait`). `bus-timing` shows the LCD DMA and refresh times the guest set: the 3.1 ROM runs the LCD at about 246 Hz, 3.5 and 4.1 at 82 Hz in 1 bpp.

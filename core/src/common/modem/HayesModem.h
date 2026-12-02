@@ -30,9 +30,9 @@ class ModemLine {
     virtual size_t ToModem(uint8_t* data, size_t max, uint64_t now) = 0;
     // False once the far end has hung up.
     virtual bool Carrier(uint64_t now) const = 0;
-    virtual void Service(uint64_t now) {}
+    virtual void Service(uint64_t) {}
     // Called when a number is dialled, with its digits (0-9, *, #, A-D). False gives NO ANSWER.
-    virtual bool Route(const std::string& digits) { return true; }
+    virtual bool Route(const std::string&) { return true; }
 };
 
 class HayesModem {

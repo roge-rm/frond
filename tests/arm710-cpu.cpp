@@ -40,7 +40,7 @@ constexpr uint32_t section(uint32_t pa, unsigned dom, unsigned ap = 3, bool c = 
 struct Machine {
     ArmCpu* cpu;
     uint8_t* bytes;
-    explicit Machine(bool fast) {
+    explicit Machine(bool fast, ArmCpuModel model = ArmCpuModel::arm710t) {
         assert(cpuSetFastEngine(fast));
         auto* mem = memInit();
         MemoryBuffer buffer{};
@@ -48,8 +48,9 @@ struct Machine {
         bytes = buffer.buffer;
         ramSetNoFramebuffer(ramInit(mem, nullptr, 0, ramSize, &buffer, true));
         auto* patches = initPatchDispatch();
-        cpu = cpuInit(0, mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1, cpuid, 0, patches, new PacePatch{},
-                      createSystemState(), ArmCpuModel::arm710t, true);
+        cpu = cpuInit(0, mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1,
+                      model == ArmCpuModel::arm7100 ? arm7100CpuId : cpuid, 0, patches, new PacePatch{},
+                      createSystemState(), model, true);
         assert(cpu);
         patchDispatchSetCpu(patches, cpu);
     }
@@ -352,7 +353,8 @@ void mmu(Machine& m) {
     m.access(ldr(1, 0), 0x2002);
     assert(m.reg(1) == 0x33441122);
 
-    // A prefetch abort leaves FSR and FAR as they were.
+    // A prefetch abort leaves FSR and FAR as they were. On ARM710A the writes are TLB operations.
+    const bool arm710a = cpuGetModel(m.cpu) == ArmCpuModel::arm7100;
     m.mmu();
     m.word(code, mcr(5, 2));
     m.word(code + 4, mcr(6, 3));
@@ -367,7 +369,7 @@ void mmu(Machine& m) {
     m.step();
     assert(m.mode() == ARM_SR_MODE_ABT && m.reg(15) == 0x0c && m.reg(14) == 0x10003004);
     m.runTo(handlerEnd);
-    assert(m.reg(11) == 0x1234 && m.reg(12) == 0x55);
+    assert(m.reg(11) == (arm710a ? 0u : 0x1234u) && m.reg(12) == (arm710a ? 0u : 0x55u));
 
     // Revoking a domain stops the next fetch from a page we just executed.
     m.mmu();
@@ -516,7 +518,7 @@ void costs(Machine& m) {
     // A c7 flush empties the tags: the line misses again.
     m.mmu(0xc);
     m.word(code, ldr(1, 9));
-    m.word(code + 4, 0xee070f17);
+    m.word(code + 4, cpuGetModel(m.cpu) == ArmCpuModel::arm7100 ? 0xee070f10 : 0xee070f17);
     m.word(code + 8, ldr(1, 9));
     m.word(code + 12, loop);
     m.start();
@@ -588,6 +590,19 @@ int main() {
         assert(!cpuJitCacheClears(m.cpu, &clears));
         decode(m);
         mmu(m);
+    }
+    {
+        Machine m(false, ArmCpuModel::arm7100);
+        m.one(mrc(0, 0));
+        m.step();
+        assert(m.reg(0) == 0x41047100);
+        cpuSetReg(m.cpu, ARM_REG_NUM_CPSR, m.cpsr() | ARM_SR_T);
+        assert(!(m.cpsr() & ARM_SR_T));
+        cpuReset(m.cpu, 0x103);
+        assert(m.reg(15) == 0x100 && !(m.cpsr() & ARM_SR_T));
+        undefined(m, 0xe12fff10);  // bx r0
+        mmu(m);
+        costs(m);
     }
     std::printf("arm710-cpu: ok\n");
     return 0;

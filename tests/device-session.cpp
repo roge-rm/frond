@@ -36,7 +36,7 @@ static std::vector<uint32_t> frame(SoC &soc, const DeviceProfile5 &profile) {
 static void checkRevo(SessionFile5& session, const DeviceProfile5& profile) {
     std::string error;
     std::unique_ptr<SocRevo> soc(SocRevo::Create(static_cast<const uint8_t*>(session.GetNor()),
-                                               session.GetNorSize(), profile.deviceType, 0, false, error));
+                                               session.GetNorSize(), profile.deviceType, 0, false, error, session.GetRamSize()));
     if (!soc) throw std::runtime_error(error);
     soc->SetHostTimeLimit(false);
     require(session.GetSavestateSize() &&
@@ -58,11 +58,13 @@ static void checkRevo(SessionFile5& session, const DeviceProfile5& profile) {
     constexpr uint32_t sections[] = {
         stateFourcc("WINI"), stateFourcc("CPU "), stateFourcc("ICAC"), stateFourcc("TLB "),
         stateFourcc("C710"), stateFourcc("DRAM"), stateFourcc("BLKS"), stateFourcc("EEPR"),
-        stateFourcc("BQ18"), stateFourcc("CODC"), stateFourcc("MACH"),
+        stateFourcc("BQ18"), stateFourcc("CODC"), stateFourcc("EIGR"), stateFourcc("MACH"),
     };
     for (const auto id : sections) {
         const auto* section = source.find(id);
-        require(section != nullptr, "missing Revo section");
+        if (!section && id == stateFourcc("EIGR") && profile.deviceType != deviceTypePsionSeries5 &&
+            profile.deviceType != deviceTypeOregonOsaris) continue;
+        require(section != nullptr, "missing Psion section");
         const auto size = size_t(section->size) - (id == stateFourcc("MACH") ? 1 : 0);
         target.begin(id, section->version).DoBuffer(before.data() + section->offset, size);
         target.end();
@@ -70,7 +72,9 @@ static void checkRevo(SessionFile5& session, const DeviceProfile5& profile) {
     target.finish();
     require(!soc->Load(bad.size(), bad.data()), "malformed Revo machine counts were accepted");
     require(save(*soc) == before, "late refused load changed the Revo");
-    soc->PenDown(339, 184);
+    if (profile.deviceType == deviceTypeOregonOsaris) soc->PenDown(-30, 20);
+    else if (profile.deviceType == deviceTypePsionSeries5) soc->PenDown(62, 260); // Word
+    else soc->PenDown(339, 184);
     soc->Run(hz / 5, hz);
     soc->PenUp();
     soc->Run(hz, hz);
@@ -103,7 +107,7 @@ int main(int argc, char **argv) {
         SessionFile5 session;
         require(session.Deserialize(data.size(), data.data()), "invalid session");
         const auto *profile = deviceProfileNamed5(session.GetDeviceName().c_str());
-        if (profile && deviceTypeIsPsionRevo5(profile->deviceType)) {
+        if (profile && (deviceTypeIsPsionRevo5(profile->deviceType) || profile->deviceType == deviceTypePsionSeries5 || profile->deviceType == deviceTypeOregonOsaris)) {
             checkRevo(session, *profile);
             printf("PASS: %s truncated/late-corrupt state rollback and continued guest input\n", profile->name);
             return 0;

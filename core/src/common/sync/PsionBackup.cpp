@@ -516,28 +516,44 @@ struct Closer : std::enable_shared_from_this<Closer> {
     char drive;
     std::function<void(std::function<void(JobResult)>)> job;
     std::function<void(JobResult)> done;
+    std::function<bool(const std::string&)> filter;
+    DriveJobApps apps{DriveJobApps::all};
     struct Program {
         std::string id, file, arguments;
     };
     std::vector<Program> programs;
+    std::deque<std::string> pendingCloses;
     size_t at{0};
     unsigned polls{0};
     JobResult result;
     std::vector<std::string> notStarted;
     Closer(Remote& remote, char drive) : remote(remote), drive(drive) {}
 
+    static bool IsDocument(const std::string& args) {
+        return args.size() > 3 && args.size() < 128 && args[1] == ':' && args[2] == '\\' &&
+               args.find(':', 2) == std::string::npos;
+    }
+
     void Start() {
         auto self = shared_from_this();
         remote.Programs(drive, [self](int32_t s, std::vector<Rpcs::Process> list) {
             // Without the list (an older Psion) the job runs as things are.
             if (s == errNone)
-                for (auto& p : list) self->programs.push_back({p.id, "", p.arguments});
+                for (auto& p : list)
+                    if (!self->filter || self->filter(p.id)) self->programs.push_back({p.id, "", p.arguments});
             self->Names();
         });
     }
     void Names() {
         if (at >= programs.size()) {
-            at = 0;
+            if (apps == DriveJobApps::keepClockAndCalculator) {
+                // Osaris RPCS can't relaunch these utilities. Keep their current windows open.
+                programs.erase(std::remove_if(programs.begin(), programs.end(), [](const Program& p) {
+                    return p.file == "Z:\\System\\Apps\\TimeW\\TimeW.app" ||
+                           p.file == "Z:\\System\\Apps\\Calc\\Calc.app";
+                }), programs.end());
+            }
+            for (const auto& program : programs) pendingCloses.push_back(program.id);
             return StopNext();
         }
         auto self = shared_from_this();
@@ -548,21 +564,35 @@ struct Closer : std::enable_shared_from_this<Closer> {
         });
     }
     void StopNext() {
-        if (at >= programs.size()) return Poll();
+        if (pendingCloses.empty()) return Poll();
         auto self = shared_from_this();
-        remote.Stop(programs[at].id, [self](int32_t) {
-            self->at++;
-            self->StopNext();
-        });
+        const auto id = std::move(pendingCloses.front());
+        pendingCloses.pop_front();
+        remote.Stop(id, [self](int32_t) { self->StopNext(); });
     }
-    // Programs take a moment to close: ask again, a few dozen times at most (each a round trip on the link).
+    // Give programs time to close between queries.
     void Poll() {
         auto self = shared_from_this();
         remote.Programs(drive, [self](int32_t s, std::vector<Rpcs::Process> list) {
             bool left = false;
-            for (const auto& p : list)
-                for (const auto& q : self->programs) left |= p.id == q.id;
-            if (s == errNone && left && ++self->polls < 40) return self->Poll();
+            const bool osaris = self->apps == DriveJobApps::keepClockAndCalculator;
+            if (s == errNone) {
+                for (auto& program : self->programs) {
+                    const auto running = std::find_if(list.begin(), list.end(), [&](const Rpcs::Process& p) {
+                        return p.id == program.id;
+                    });
+                    if (running == list.end()) continue;
+                    left = true;
+                    if (!osaris) continue;
+
+                    // A newly started ER4 app can ignore Close until it opens its document.
+                    const bool documentOpened = IsDocument(running->arguments) && running->arguments != program.arguments;
+                    if (documentOpened) program.arguments = running->arguments;
+                    if (documentOpened || (self->polls && self->polls % 10 == 0)) self->pendingCloses.push_back(program.id);
+                }
+            }
+            if (left && ++self->polls < (osaris ? 100u : 40u))
+                return self->remote.AfterGuestTime(100000000, [self] { self->StopNext(); });
             // Those still running aren't started a second time after.
             if (s == errNone && left) {
                 std::vector<Program> closed;
@@ -597,20 +627,42 @@ struct Closer : std::enable_shared_from_this<Closer> {
             at++;
             return Restart();
         }
-        remote.Exec(p.file, p.arguments, [self](int32_t s) {
+        auto restarted = [self](int32_t s) {
             if (s != errNone) self->notStarted.push_back(Latin1ToUtf8(self->programs[self->at].id));
             self->at++;
             self->Restart();
+        };
+        const auto& args = p.arguments;
+        const bool document = IsDocument(args);
+        if (filter && document) {
+            return remote.Exec(args, {}, [self, restarted](int32_t s) {
+                if (s == errNone) return restarted(s);
+                const auto& program = self->programs[self->at];
+                self->remote.Exec(program.file, program.arguments, restarted);
+            });
+        }
+
+        constexpr int32_t badDescriptor = -38;
+        remote.Exec(p.file, args, [self, restarted, document](int32_t s) {
+            if (s != badDescriptor) return restarted(s);
+            const auto& program = self->programs[self->at];
+            // ER4 RPCS can refuse a ROM application's saved command tail.
+            if (self->apps == DriveJobApps::keepClockAndCalculator && document && program.file.rfind("Z:\\System\\Apps\\", 0) == 0)
+                return self->remote.Exec(program.arguments, {}, restarted);
+            restarted(s);
         });
     }
 };
 }  // namespace
 
 void WithProgramsClosed(Remote& remote, char drive, std::function<void(std::function<void(JobResult)>)> job,
-                        std::function<void(JobResult)> done) {
+                        std::function<void(JobResult)> done, std::function<bool(const std::string&)> filter,
+                        DriveJobApps apps) {
     auto c = std::make_shared<Closer>(remote, drive);
     c->job = std::move(job);
     c->done = std::move(done);
+    c->filter = std::move(filter);
+    c->apps = apps;
     c->Start();
 }
 
@@ -618,14 +670,16 @@ namespace {
 bool DriveLetter(char drive) { return drive >= 'A' && drive <= 'Z'; }
 }  // namespace
 
-void BackupDrive(Remote& remote, char drive, const std::string& folder, std::function<void(JobResult)> done) {
+void BackupDrive(Remote& remote, char drive, const std::string& folder, std::function<void(JobResult)> done,
+                 DriveJobApps apps) {
     if (!DriveLetter(drive)) return done({-1, "That isn't a Psion drive."});
     WithProgramsClosed(remote, drive, [&remote, drive, folder](std::function<void(JobResult)> finished) {
         BackupDriveOpen(remote, drive, folder, std::move(finished));
-    }, std::move(done));
+    }, std::move(done), {}, apps);
 }
 
-void RestoreDrive(Remote& remote, const std::string& folder, std::function<void(JobResult)> done) {
+void RestoreDrive(Remote& remote, const std::string& folder, std::function<void(JobResult)> done,
+                  DriveJobApps apps) {
     std::ifstream manifest(fs::u8path(folder) / "backup.txt", std::ios::binary);
     std::string header;
     std::getline(manifest, header);
@@ -635,7 +689,7 @@ void RestoreDrive(Remote& remote, const std::string& folder, std::function<void(
     const char drive = header[21];
     WithProgramsClosed(remote, drive, [&remote, folder](std::function<void(JobResult)> finished) {
         RestoreDriveOpen(remote, folder, std::move(finished));
-    }, std::move(done));
+    }, std::move(done), {}, apps);
 }
 
 void BackupDriveOpen(Remote& remote, char drive, const std::string& folder, std::function<void(JobResult)> done) {

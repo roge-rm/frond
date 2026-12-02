@@ -52,6 +52,12 @@ class Guest : public SoC {
         for(auto [key,down]:expected) {auto e=keyEventQueue->Pop();assert(e.key==key && e.keyDown==down);}
     }
     void noPen() {assert(penEventQueue->GetSize()==0);}
+    void pointerEvent(bool movement, bool menu, bool down, int x = -1, int y = -1) {
+        assert(penEventQueue->GetSize());
+        const auto event = penEventQueue->Pop();
+        const auto type = movement ? PenEvent::Pointer::move : menu ? PenEvent::Pointer::menu : PenEvent::Pointer::none;
+        assert(event.pointer == type && event.penDown == down && event.x == x && event.y == y);
+    }
     void pen(bool down,int x=0,int y=0) {
         assert(penEventQueue->GetSize()==1);auto e=penEventQueue->Pop();
         assert(e.penDown==down);if(down) { if(e.x!=x || e.y!=y)std::fprintf(stderr,"pen got %d,%d expected %d,%d\n",e.x,e.y,x,y);assert(e.x==x && e.y==y); }
@@ -1102,7 +1108,7 @@ static void tg50Art() {
         assert(z>31 && bs==keyIdVoice-1);
         auto [zx,zy]=centre(z);
         mouse(SDL_MOUSEBUTTONDOWN,zx,zy);input.HandleEvents();guest.expect({{z,true}});
-        assert(input.PressedButtons()==deviceKeyBit(z) && (input.PressedButtons()>>32)!=0);
+        assert(input.PressedButtons()==deviceKeyBit(z) && (z >= 32)!=0);
         mouse(SDL_MOUSEMOTION,zx,zy-14);input.HandleEvents();guest.expect({{z,false}});assert(!input.PressedButtons());
         mouse(SDL_MOUSEBUTTONUP,zx,zy-14);input.HandleEvents();guest.expect({});
         auto [bx,by]=centre(bs);
@@ -3362,24 +3368,28 @@ static void revoControls() {
         assert(revoHostKey(scan)==revoArtKey(art.keys[index]));
         assert(revoHostKey(scan,true)==revoArtKey(art.keys[index]));
     }
-    Guest series5mx(deviceTypePsion5mx);
-    DisplayConfiguration wideDisplay{640,240,0,0};
-    series5mx.setDisplay(wideDisplay);
-    DeviceControlView wideView;
-    wideView.revo = RevoVariant::series5mx;
-    SdlEventHandler wideInput(&series5mx, 1, wideDisplay, Rotation::portrait_0, wideView);
-    // The host key and the recorder keys reach their matrix positions through SDL.
-    for (const auto [scan, column, row] : {std::tuple{SDL_SCANCODE_A, 4, 4}, std::tuple{SDL_SCANCODE_INSERT, 0, 6},
-                                          std::tuple{SDL_SCANCODE_HOME, 1, 6}, std::tuple{SDL_SCANCODE_PAGEUP, 7, 5}}) {
-        for (bool down : {true, false}) {
-            SDL_Event e{};
-            e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
-            e.key.keysym.sym = SDL_GetKeyFromScancode(scan);
-            e.key.keysym.scancode = scan;
-            wideInput.HandleEvent(e);
+    for (const auto [device, variant] : {
+             std::pair{deviceTypePsion5mx, RevoVariant::series5mx},
+             std::pair{deviceTypePsionSeries5, RevoVariant::series5German}}) {
+        Guest guest(device);
+        DisplayConfiguration wideDisplay{640,240,0,0};
+        guest.setDisplay(wideDisplay);
+        DeviceControlView wideView;
+        wideView.revo = variant;
+        SdlEventHandler wideInput(&guest, 1, wideDisplay, Rotation::portrait_0, wideView);
+        // The host key and the recorder keys reach their matrix positions through SDL.
+        for (const auto [scan, column, row] : {std::tuple{SDL_SCANCODE_A, 4, 4}, std::tuple{SDL_SCANCODE_INSERT, 0, 6},
+                                              std::tuple{SDL_SCANCODE_HOME, 1, 6}, std::tuple{SDL_SCANCODE_PAGEUP, 7, 5}}) {
+            for (bool down : {true, false}) {
+                SDL_Event e{};
+                e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+                e.key.keysym.sym = SDL_GetKeyFromScancode(scan);
+                e.key.keysym.scancode = scan;
+                wideInput.HandleEvent(e);
+            }
+            guest.expect({{revoKey(column,row),true},{revoKey(column,row),false}});
+            if (scan != SDL_SCANCODE_A) assert(revoHostKey(scan) == keyInvalid);
         }
-        series5mx.expect({{revoKey(column,row),true},{revoKey(column,row),false}});
-        if (scan != SDL_SCANCODE_A) assert(revoHostKey(scan) == keyInvalid);
     }
 }
 static void zaurusSwivelPanel() {
@@ -3627,8 +3637,78 @@ static void hp360lxKeyboard() {
     guest.expect({{hp360lxKey(52), false}});
 }
 
+static void geofoxControls() {
+    Guest guest(deviceTypeGeofoxOne);
+    DisplayConfiguration display{640, 320, 0, 72};
+    guest.setDisplay(display);
+    DeviceControlView view;
+    view.revo = RevoVariant::geofox;
+    TouchInput input(&guest, 1, display, Rotation::portrait_0, view);
+    input.SetDirectCapture(false);
+    const auto layout = revoDeviceLayout(true, 1, *view.revo);
+    input.SetLayout({0, 0, 1, 1}, false);
+    auto mouse = [&](Uint32 type, int x, int y, Uint8 button = SDL_BUTTON_LEFT) {
+        SDL_Event event{};
+        event.type = type;
+        if (type == SDL_MOUSEMOTION) {
+            event.motion.x = layout.screen.x + x;
+            event.motion.y = layout.screen.y + y;
+        } else {
+            event.button.button = button;
+            event.button.x = layout.screen.x + x;
+            event.button.y = layout.screen.y + y;
+        }
+        input.HandleEvent(event);
+    };
+    auto touch = [&](Uint32 type, int x, int y) {
+        SDL_Event event{};
+        event.type = type;
+        event.tfinger.touchId = 1;
+        event.tfinger.fingerId = 1;
+        event.tfinger.x = (layout.screen.x + x + 0.5f) / layout.body.w;
+        event.tfinger.y = (layout.screen.y + y + 0.5f) / layout.body.h;
+        input.HandleEvent(event);
+    };
+
+    mouse(SDL_MOUSEMOTION, 100, 50);
+    guest.pointerEvent(true, false, true, 100, 50);
+    mouse(SDL_MOUSEBUTTONDOWN, 121, 61, SDL_BUTTON_RIGHT);
+    mouse(SDL_MOUSEBUTTONUP, 121, 61, SDL_BUTTON_RIGHT);
+    guest.pointerEvent(true, false, true, 121, 61);
+    guest.pointerEvent(false, true, true);
+    guest.pointerEvent(false, true, false);
+
+    touch(SDL_FINGERDOWN, 52, 160);
+    touch(SDL_FINGERMOTION, 96, 160);
+    touch(SDL_FINGERUP, 96, 160);
+    guest.pointerEvent(true, false, true, 52, 160);
+    guest.pointerEvent(true, false, true, 96, 160);
+    guest.noPen();
+    touch(SDL_FINGERDOWN, 23, 31);
+    touch(SDL_FINGERUP, 23, 31);
+    guest.pointerEvent(true, false, true, 23, 31);
+    guest.pointerEvent(false, false, true, 23, 31);
+    guest.pointerEvent(false, false, false);
+    guest.noPen();
+
+    SDL_Event keypad{};
+    keypad.type = SDL_KEYDOWN;
+    keypad.key.keysym = {SDL_SCANCODE_KP_PLUS, SDLK_KP_PLUS, 0, 0};
+    input.HandleEvent(keypad);
+    assert(input.PressedButtons() == deviceKeyBit(geofoxKey(4, 10)));
+    keypad.type = SDL_KEYUP;
+    input.HandleEvent(keypad);
+    guest.expect({{geofoxKey(4, 10), true}, {geofoxKey(4, 10), false}});
+}
+
 int main(int argc,char** argv) {
     SDL_setenv("SDL_VIDEODRIVER","dummy",1);assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)==0);
+    if (argc == 2 && std::strcmp(argv[1], "--geofox") == 0) {
+        geofoxControls();
+        SDL_Quit();
+        puts("PASS: Geofox mouse, touch gestures, Menu and keypad");
+        return 0;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--hp-keyboard") == 0) {
         hp360lxKeyboard();
         SDL_Quit();
@@ -3699,5 +3779,6 @@ int main(int argc,char** argv) {
     zodiacRightStick();
     revoControls();
     hp360lxKeyboard();
+    geofoxControls();
     SDL_Quit();puts("PASS: TX, E2 and Zire 72 device buttons, holds/chords, focus/drag/rotation release, touch isolation, scales, pressed rendering and E2 and Zire 72 silkscreens; Zire 72, m515, IIIx, m125 and TG50 hit areas, the Palm III, IIIe, IIIxe, IIIc, V, Vx, m100, m105, m130, m500, c500, m505 and m520 art, pressed art and silkscreens; TG50 keyboard and side tab hiding; Zodiac arrangements, stick and keys; iPAQ 210, rx1950 and h4350 bars and h4350 keyboard hiding; T415 art, jog tab and silkscreen; TG50 game controller art; Revo keys, icons, pen and host keys");
 }

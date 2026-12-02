@@ -1,7 +1,7 @@
 #ifndef FROND_SYNC_EPOC_AGENDA_H
 #define FROND_SYNC_EPOC_AGENDA_H
 
-// The Psion's EPOC ER5 Agenda file, C:\Documents\Agenda, read and written on the host, and merged with
+// The EPOC Agenda file, usually C:\Documents\Agenda, read and written on the host, and merged with
 // a sync profile's Date Book and To Do records by the same rules as the Contacts.
 //
 // The file is a permanent store. Entries sit in entry-set streams of up to 16, listed in model stream 3; an

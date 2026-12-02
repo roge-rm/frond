@@ -168,7 +168,7 @@ SdlEventHandler::SdlEventHandler(SoC* soc, const DeviceControlProfile& controls,
     : soc(soc), shownControls(&controls), inputControls(&controls), controlView(controlView), scale(scale),
       rotation(controlView.revo ? Rotation::portrait_0 : rotation) {
     if (const auto* profile = deviceProfile5(soc->GetDeviceType())) controllerMap = controllerDefaults(*profile);
-    revo = deviceTypeIsWindermere5(soc->GetDeviceType());
+    revo = deviceTypeIsPsionEpoc5(soc->GetDeviceType());
     padAttachedSeen = soc->GamepadAttached();
     width = deviceDisplayConfiguration.width;
     height = deviceDisplayConfiguration.height + deviceDisplayConfiguration.graffitiHeight;
@@ -266,6 +266,15 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_MOUSEBUTTONDOWN:
                 if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
+                    MapPointer(event.button.x, event.button.y);
+                    if (!pointerMenu && MovePen(event.button.x, event.button.y, true)) {
+                        pointerMenu = true;
+                        soc->PointerMenu(true);
+                        Capture(true);
+                    }
+                    break;
+                }
                 if (event.button.button != SDL_BUTTON_LEFT) break;
                 if (std::any_of(fingers.begin(), fingers.end(), [](const Finger& f) { return f.active && f.pen; })) break;
                 MapPointer(event.button.x, event.button.y);
@@ -292,6 +301,14 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_MOUSEBUTTONUP:
                 if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
+                    if (pointerMenu) {
+                        pointerMenu = false;
+                        soc->PointerMenu(false);
+                        if (!penDown && !pointerKey) Capture(false);
+                    }
+                    break;
+                }
                 if (event.button.button != SDL_BUTTON_LEFT) break;
                 if (pointerStick && pointerPressPending) {
                     int x = event.button.x, y = event.button.y;
@@ -317,12 +334,15 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 if (penDown && !MovePen(event.motion.x, event.motion.y)) ReleasePointer();
+                else if (!penDown && Geofox() &&
+                         std::none_of(fingers.begin(), fingers.end(), [](const Finger& f) { return f.active && f.pen; }))
+                    MovePen(event.motion.x, event.motion.y, true);
 
                 break;
 
             case SDL_KEYDOWN: {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
-                if (!shortcutSink && revo &&
+                if (!shortcutSink && revo && !Geofox() &&
                     event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
                         auto& machine = static_cast<SocRevo*>(soc)->Machine();
@@ -361,7 +381,11 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 KeyId builtIn = soc->GamepadAttached() ? clieGamepadHostKey(scan) : keyInvalid;
                 if (!builtIn) {
                     if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan);
-                    else if (revo) builtIn = revoHostKey(scan, controlView.revo && revoFiveMx(*controlView.revo));
+                    else if (revo) {
+                        const bool recorder = controlView.revo && revoHasRecorder(*controlView.revo);
+                        const bool osaris = controlView.revo && revoFamily(*controlView.revo) == RevoFamily::osaris;
+                        builtIn = revoHostKey(scan, recorder, osaris, Geofox());
+                    }
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
                     else builtIn = builtInKeyboardKey(*inputControls, scan);
                 }
@@ -549,8 +573,9 @@ int SdlEventHandler::ScreenHeight() const {
 KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     if (controlView.zaurus) return zaurusControllerKey(event);
     // Android's controller events have no physical scancode and are held separately.
-    if (event.scancode == SDL_SCANCODE_UNKNOWN && controlView.revo && revoFiveMx(*controlView.revo))
-        if (const auto key = psionControllerKey(event.sym)) return key;
+    const bool osaris = controlView.revo && revoFamily(*controlView.revo) == RevoFamily::osaris;
+    if (event.scancode == SDL_SCANCODE_UNKNOWN && controlView.revo && (osaris || Geofox() || revoHasRecorder(*controlView.revo)))
+        if (const auto key = psionControllerKey(event.sym, osaris, Geofox())) return key;
     const auto key = hostKey(event.sym, *inputControls);
     // Palm hard keys can overlap the Psion matrix. Power is the one shared shortcut.
     return revo && key != keyIdPower ? keyInvalid : key;
@@ -594,23 +619,33 @@ int SdlEventHandler::TabletKeyAt(int x, int y) const {
     if (index < 0 || zaurusArt().keys[index].part != ZaurusPart::icons) return -1;
     return index - zaurusKeyIndex("icon-dictionary");
 }
-bool SdlEventHandler::MovePen(int x, int y) {
+bool SdlEventHandler::Geofox() const { return soc->GetDeviceType() == deviceTypeGeofoxOne; }
+
+bool SdlEventHandler::MovePen(int x, int y, bool hover) {
+    auto move = [&](int px, int py) {
+        if (hover) soc->PointerMove(px, py);
+        else soc->PenDown(px, py);
+    };
     if (controlView.revo && !controlView.bare) {
         int penX, penY;
         const auto layout = revoDeviceLayout(controlView.keyboard, scale, *controlView.revo);
         if (!revoGuestPen(layout, x, y, penX, penY)) return false;
         revoIcon = revoKeyAt(layout, x, y);
-        soc->PenDown(penX, penY);
+        move(penX, penY);
         return true;
     }
     if (OnScreen(x, y)) {
-        soc->PenDown(RotateX(x, y), RotateY(x, y));
+        move(RotateX(x, y), RotateY(x, y));
         return true;
     }
     const int tabletKey = TabletKeyAt(x, y);
     return tabletKey >= 0 && soc->SpitzTabletKeyDown(unsigned(tabletKey));
 }
 void SdlEventHandler::ReleasePointer() {
+    if (pointerMenu) {
+        soc->PointerMenu(false);
+        pointerMenu = false;
+    }
     if (pointerStick) {
         pointerStick = false;
         pointerPressPending = false;
@@ -656,15 +691,20 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         unpress(finger->key);
         unpress(finger->also);
         if (finger->pen) {
-            soc->PenUp();
+            if (!Geofox()) soc->PenUp();
             revoIcon = -1;
         }
         const bool stickFinger = finger->stick;
         *finger = {}; redrawRequested = true;
         if (stickFinger) UpdateStick();
     };
+    auto geofoxTap = [&] {
+        return finger->pressPending && std::hypot(x - finger->downX, y - finger->downY) <= 5 * scale;
+    };
     if (event.type == SDL_FINGERUP) {
         if (!finger) return;
+        if (Geofox() && finger->pen && geofoxTap() && MovePen(x, y))
+            soc->PenUp();
         if (finger->stick && HoldStill(finger->pressPending, finger->downX, finger->downY, x, y)) TapStickPress();
         release();
         return;
@@ -695,6 +735,11 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
             also = keyInvalid;
         }
         *finger = {true, pen, false, event.touchId, event.fingerId, key, also};
+        if (Geofox() && pen) {
+            finger->pressPending = true;
+            finger->downX = x;
+            finger->downY = y;
+        }
         press(key);
         press(also);
         redrawRequested = true;
@@ -707,7 +752,8 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         return;
     }
     if (finger->pen) {
-        if (!MovePen(x, y)) release();
+        if (Geofox() && event.type == SDL_FINGERMOTION) finger->pressPending = geofoxTap();
+        if (!MovePen(x, y, Geofox())) release();
     } else {
         // A button finger rolling onto another button lets go of the old key and presses the new
         // one; off any button it just lets go. On the pad's arrows it slides through diagonals.
@@ -738,7 +784,7 @@ void SdlEventHandler::ReleaseFingers() {
         for (const KeyId key : {finger.key, finger.also})
             if (key && --builtInHolds[key] == 0 && !hardKeys[key] && pointerKey != key) soc->KeyUp(key);
         if (finger.pen) {
-            soc->PenUp();
+            if (!Geofox()) soc->PenUp();
             revoIcon = -1;
         }
         finger = {};
@@ -884,7 +930,8 @@ void SdlEventHandler::UpdateGamepad() {
     }
     const GamepadInput input = gamepadInput(controllerMap, held, stickX, stickY,
                                             zodiac, soc->GamepadAttached(), &padDirections,
-                                            controlView.revo && revoFiveMx(*controlView.revo));
+                                            controlView.revo && revoHasRecorder(*controlView.revo),
+                                            controlView.revo && revoFamily(*controlView.revo) == RevoFamily::osaris, Geofox());
     for (unsigned key = 1; key < keyIdCount; ++key) {
         const DeviceKeyMask bit = deviceKeyBit(KeyId(key));
         if ((input.keys & bit) == (padKeys & bit)) continue;
