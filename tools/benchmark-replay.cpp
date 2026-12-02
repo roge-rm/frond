@@ -990,6 +990,13 @@ int main(int argc, char** argv) {
         };
         if (dumpRam) dump("ram-start.bin");
         HostProfile hostProfile(output);
+        // BENCH_COUNT_TRACE=MS writes the cycles and instructions so far every MS guest ms to counts.csv,
+        // for finding where two runs first part.
+        uint64_t countEvery=0;
+        if (const char* every=std::getenv("BENCH_COUNT_TRACE"); every && *every) countEvery=std::strtoull(every,nullptr,10);
+        std::ofstream countTrace;
+        if (countEvery) { countTrace.open(output/"counts.csv"); countTrace << "slice,guest_ns,cycles,instructions,pc\n"; }
+        uint64_t sliceIndex=0;
         rusage usageStart{};
         getrusage(RUSAGE_SELF,&usageStart);
         const auto start=std::chrono::steady_clock::now();
@@ -1010,6 +1017,26 @@ int main(int argc, char** argv) {
                 soc->ResetPendingFrame();
             }
         };
+        // BENCH_STOP_AT=CYCLES runs that many cycles in one request, prints where the CPU is and exits.
+        if (const char* stopAt=std::getenv("BENCH_STOP_AT"); stopAt && *stopAt) {
+            const uint64_t hz=original&&soc->CoreHz()?soc->CoreHz():mips*1000000;
+            const auto ran=soc->Run(std::strtoull(stopAt,nullptr,10),hz);
+            std::printf("ran %llu instructions %llu regs",(unsigned long long)ran,(unsigned long long)(soc->GetRunInstructions()-instructionsStart));
+            for (int r=0;r<16;++r) std::printf(" %08x",cpuGetRegExternal(soc->GetCpu(),r));
+            std::printf(" cpsr %08x\n",cpuGetRegExternal(soc->GetCpu(),ARM_REG_NUM_CPSR));
+            // BENCH_STOP_DUMP=VA,WORDS prints guest words from VA.
+            if (const char* dumpAt=std::getenv("BENCH_STOP_DUMP"); dumpAt && *dumpAt) {
+                char* end=nullptr;
+                uint32_t va=uint32_t(std::strtoul(dumpAt,&end,16));
+                const unsigned words=end&&*end==','?unsigned(std::strtoul(end+1,nullptr,10)):8;
+                for (unsigned i=0;i<words;++i,va+=4) {
+                    uint32_t w=0;
+                    if (cpuInspectRead(soc->GetCpu(),va,&w,4)) std::printf("%08x: %08x\n",va,w);
+                    else std::printf("%08x: ?\n",va);
+                }
+            }
+            return 0;
+        }
         while (true) {
             observe();
             const auto elapsed=soc->GetTime()-clockStart;
@@ -1038,6 +1065,9 @@ int main(int argc, char** argv) {
             if (!count) throw std::runtime_error("guest made no progress");
             slices.push_back({uint64_t(wallNs()-sliceStart),uint64_t(soc->GetTime()-sliceGuest)});
             cycles+=count;
+            if (countEvery && ++sliceIndex%countEvery==0)
+                countTrace << sliceIndex << ',' << soc->GetTime()-clockStart << ',' << cycles << ','
+                           << soc->GetRunInstructions()-instructionsStart << ',' << std::hex << cpuGetRegExternal(soc->GetCpu(),15) << std::dec << '\n';
             uint32_t pcm[8192];
             const auto n=audioQueuePopChunk(queue,pcm,8192);
             pcmHash=hashBytes(pcmHash,pcm,n*sizeof(uint32_t)); pcmFrames+=n;
