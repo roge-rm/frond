@@ -83,7 +83,7 @@ class RunningMenuTest {
     @Test fun a68kDeviceListsOnlyItsHardware() {
         for (device in Device.entries.filter { it.runs68k }) {
             val ids = ids(device)
-            assertEquals(device.id, device.keyboard, RunningMenu.Id.KEYBOARD in ids)
+            assertEquals(device.id, device.infraredKeyboard, RunningMenu.Id.KEYBOARD in ids)
             assertEquals(device.id, device.microphone, RunningMenu.Id.MICROPHONE in ids)
             assertEquals(device.id, device.network, RunningMenu.Id.NETWORK in ids)
         }
@@ -92,7 +92,7 @@ class RunningMenuTest {
     @Test fun otherDevicesGreyOutWhatIsMissing() {
         for (device in Device.entries.filter { !it.listsPresentOnly && !it.zaurus }) {
             val byId = rows(device, RunningMenu.State(keyboard = false, network = NetworkMode.DISABLED)).associateBy { it.id }
-            assertEquals(device.id, device.keyboard, byId.getValue(RunningMenu.Id.KEYBOARD).enabled)
+            assertEquals(device.id, device.infraredKeyboard, byId.getValue(RunningMenu.Id.KEYBOARD).enabled)
             assertEquals(device.id, device.microphone, byId.getValue(RunningMenu.Id.MICROPHONE).enabled)
             assertEquals(device.id, device.networkSupported, byId.getValue(RunningMenu.Id.NETWORK).enabled)
         }
