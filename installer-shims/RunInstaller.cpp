@@ -412,10 +412,12 @@ int wmain(int argc, wchar_t** argv) {
         constexpr auto appPaths = L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\CEAppMgr.exe";
         constexpr auto services = L"Software\\Microsoft\\Windows CE Services";
         const auto app = (shims / L"CEAppMgr.exe").wstring();
+        // The installer copies files under InstalledDir, so it must be writable; the shims folder can be read-only.
+        const auto installed = Environment(L"FROND_INSTALL_DIR").empty() ? directory : Environment(L"FROND_INSTALL_DIR");
         const auto registerApp = [&](HKEY hive, REGSAM view, size_t offset) -> LONG {
             const auto status = entries[offset].Register(hive, appPaths, view, {{nullptr, app}, {L"Path", directory}});
             if (status != ERROR_SUCCESS) return status;
-            return entries[offset + 1].Register(hive, services, view, {{L"InstalledDir", directory}});
+            return entries[offset + 1].Register(hive, services, view, {{L"InstalledDir", installed}});
         };
         const auto machine = registerApp(HKEY_LOCAL_MACHINE, sizeof(void*) == 4 ? KEY_WOW64_32KEY : KEY_WOW64_64KEY, 0);
         if (machine != ERROR_SUCCESS && machine != ERROR_ACCESS_DENIED) return machine;
