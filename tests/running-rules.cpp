@@ -46,6 +46,13 @@ class RunningRulesTest : public QObject {
         QVERIFY(!row(t, s, Id::PcLink).enabled);
         QCOMPARE(row(t, s, Id::PcLink).value, s.pcLinkUse);
     }
+    void zaurusHasNoInfraredKeyboardOrNetworkRow() {
+        for (auto* id : {"sharp-zaurus-sl-c1000", "sharp-zaurus-sl-c3000", "sharp-zaurus-sl-c3100", "sharp-zaurus-sl-c3200"}) {
+            const auto list = ids(traitsFor(named(id)));
+            QVERIFY2(!has(list, Id::Keyboard) && !has(list, Id::Network), id);
+            QVERIFY2(!frondFirmware::infraredKeyboard(named(id)) && frondFirmware::serialAbsent(named(id)), id);
+        }
+    }
     void holdShowsOnlyWhereTheDeviceHasIt() {
         QVERIFY(has(ids(traitsFor(named("sony-clie-tg50"))), Id::Hold));
         for (auto* id : {"palm-tx", "palm-iiix", "palm-e2"}) QVERIFY2(!has(ids(traitsFor(named(id))), Id::Hold), id);
