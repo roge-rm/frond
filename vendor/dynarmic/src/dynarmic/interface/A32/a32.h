@@ -115,6 +115,9 @@ public:
     /// blocks finished since (a block's cycles are counted at its end). Only valid inside a
     /// memory read or write callback during Run. Negative past the budget.
     std::int64_t TicksRemainingNow() const;
+    /// Frond: inside a memory callback with frond_cost_hint, the block's cycles through the accessing
+    /// instruction (not yet in TicksRemainingNow), so the callback can see the interpreter's clock. 0 elsewhere.
+    std::uint32_t FrondCyclesInBlockNow() const;
 
     enum class FastmemFault { None, Retry, Unmapped, Capped, AlreadySlow };
     bool FrondFastmemFaultPending() const;

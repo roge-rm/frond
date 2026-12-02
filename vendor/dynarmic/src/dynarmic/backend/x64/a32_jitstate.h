@@ -41,6 +41,8 @@ struct A32JitState {
     u32 guest_MXCSR = 0x00001f80;
     u32 asimd_MXCSR = 0x00009fc0;
     volatile u32 halt_reason = 0;
+    // Frond: set around memory callbacks, see Jit::FrondCyclesInBlockNow.
+    u32 frond_cycles_in_block = 0;
 
     // Exclusive state
     u32 exclusive_state = 0;

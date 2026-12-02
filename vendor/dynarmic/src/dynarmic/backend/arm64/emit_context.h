@@ -41,6 +41,8 @@ struct EmitContext {
     FastmemManager& fastmem;
 
     std::vector<std::function<void()>> deferred_emits;
+    // Frond: the block's cycles through the memory access being emitted (FrondNoteThrough), 0 for none.
+    u32 frond_through = 0;
 
     FP::FPCR FPCR(bool fpcr_controlled = true) const {
         const FP::FPCR fpcr = conf.descriptor_to_fpcr(block.Location());

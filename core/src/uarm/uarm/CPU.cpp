@@ -208,9 +208,9 @@ struct Arm920CodeMap {
 // join[VA[14:4]] is va & ~15 when a store there goes to the write buffer (a buffered or write-through
 // page, or a write-back one without the line) and a write buffer slot holds its block; joinStart is the
 // latest such slot's drain start. The store joins it, at no charge and with no change, when that start
-// is at or after the store's clock, runBase - ticks left + pending (as cpuPrvCostAccess's now, with
-// runBase the run's base clock plus its budget), so generated code checks that too, with the ticks left
-// at most budget. halted is set once a callback has ended the run for its charges (at the next link):
+// is at or after the store's clock, runBase - ticks left + pending + the block's cycles through the store's
+// instruction (as cpuPrvCostAccess's now, with runBase the run's base clock plus its budget), so generated
+// code checks that too, with the ticks left at most budget. halted is set once a callback has ended the run for its charges (at the next link):
 // from then on hits needn't go to the callbacks for that.
 struct CostJitHint {
     uint32_t load[1024];
@@ -218,14 +218,15 @@ struct CostJitHint {
     uint32_t pending;
     uint32_t pad;  // 0: generated code reads pending as a 64-bit word
     uint32_t halted;
-    uint32_t pad2;
+    uint32_t inBlock;  // ARM64 generated code: the block's cycles through the access in a memory callback (FrondCyclesInBlockNow)
     int64_t runBase;
     int64_t budget;
     uint32_t join[2048];
     uint64_t joinStart[2048];
 };
 static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, pending) == 3072 * 4 &&
-              offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, runBase) == 12304 &&
+              offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, inBlock) == 12300 &&
+              offsetof(CostJitHint, runBase) == 12304 &&
               offsetof(CostJitHint, budget) == 12312 && offsetof(CostJitHint, join) == 12320 &&
               offsetof(CostJitHint, joinStart) == 20512);
 
@@ -673,7 +674,7 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
         }
         uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
 #ifdef FROND_DYNARMIC
-        if (cpu->costInJitRun) now += jitRanNow(cpu->jit);
+        if (cpu->costInJitRun) now += jitRanThroughNow(cpu->jit);
 #endif
         const cost::CacheEvents e = cost::dataCacheAccessHinted(cpu->dcache, core, va, p, write, now, cpu->dcacheHint,
                                                                  true, cpuPrvCacheIndex(cpu));

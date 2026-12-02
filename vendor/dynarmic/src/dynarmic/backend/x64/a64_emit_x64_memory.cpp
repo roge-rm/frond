@@ -279,6 +279,10 @@ void A64EmitX64::GenFastmemFallbacks() {
     }
 }
 
+static u32 FrondNoteThrough(A64EmitContext&, IR::Inst*) { return 0; }
+static void FrondCyclesNow(BlockOfCode&, u32, bool) {}
+static void FrondNoteDone(A64EmitContext&) {}
+
 #define Axx A64
 #include "dynarmic/backend/x64/emit_x64_memory.cpp.inc"
 #undef Axx

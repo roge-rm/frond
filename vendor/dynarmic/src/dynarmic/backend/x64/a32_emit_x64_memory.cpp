@@ -132,6 +132,23 @@ void A32EmitX64::GenFastmemFallbacks() {
     }
 }
 
+// Frond: with the cost hint, the data cache model's clock in a memory callback counts the block's cycles
+// through the accessing instruction, as the interpreter's clock does (Jit::FrondCyclesInBlockNow). The
+// count is noted for the access's lookup (frond_through) and stored around its callback calls.
+static u32 FrondNoteThrough(A32EmitContext& ctx, IR::Inst* inst) {
+    ctx.frond_through = 0;
+    if (!ctx.conf.enable_cycle_counting || !ctx.conf.frond_cost_hint) return 0;
+    const A32::LocationDescriptor location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    ctx.frond_through = static_cast<u32>(ctx.block.FrondCyclesThrough(location.PC()));
+    return ctx.frond_through;
+}
+
+static void FrondNoteDone(A32EmitContext& ctx) { ctx.frond_through = 0; }
+
+static void FrondCyclesNow(BlockOfCode& code, u32 through, bool set) {
+    if (through) code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], set ? through : 0);
+}
+
 #define Axx A32
 #include "dynarmic/backend/x64/emit_x64_memory.cpp.inc"
 #undef Axx

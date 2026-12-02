@@ -68,6 +68,9 @@ uint32_t jitMaxUnchecked(const FrondJit *jit);
 // Inside jitRun, from a memory read callback: the cycles the run has charged so far, its
 // finished blocks (a block's cycles count at its end).
 uint32_t jitRanNow(const FrondJit *jit);
+// jitRanNow plus, inside a memory callback, the current block's cycles through the accessing instruction:
+// the interpreter's clock for that access.
+uint32_t jitRanThroughNow(const FrondJit *jit);
 // The same in instructions (ARM920T ticks' low half; clocks elsewhere).
 uint32_t jitRanInstructionsNow(const FrondJit *jit);
 // MRC and MCR p15 c3 (domain access control) run in privileged mode from generated code, in
