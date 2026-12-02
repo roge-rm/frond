@@ -90,7 +90,7 @@ class RunningMenuTest {
     }
 
     @Test fun otherDevicesGreyOutWhatIsMissing() {
-        for (device in Device.entries.filter { !it.listsPresentOnly }) {
+        for (device in Device.entries.filter { !it.listsPresentOnly && !it.zaurus }) {
             val byId = rows(device, RunningMenu.State(keyboard = false, network = NetworkMode.DISABLED)).associateBy { it.id }
             assertEquals(device.id, device.keyboard, byId.getValue(RunningMenu.Id.KEYBOARD).enabled)
             assertEquals(device.id, device.microphone, byId.getValue(RunningMenu.Id.MICROPHONE).enabled)
@@ -98,8 +98,18 @@ class RunningMenuTest {
         }
     }
 
+    @Test fun zaurusHasNoInfraredKeyboardOrNetworkRow() {
+        val zaurus = Device.entries.filter { it.zaurus }
+        assertEquals(4, zaurus.size)
+        for (device in zaurus) {
+            val ids = rows(device, RunningMenu.State()).map { it.id }
+            assertFalse(device.id, RunningMenu.Id.KEYBOARD in ids || RunningMenu.Id.NETWORK in ids)
+            assertTrue(device.id, device.serialAbsent && device.usb && device.network)
+        }
+    }
+
     @Test fun keyboardNeedsTheCoreAndFreeInfraredPort() {
-        val device = Device.entries.first { it.keyboard }
+        val device = Device.entries.first { it.infraredKeyboard }
         fun row(s: RunningMenu.State) = rows(device, s).first { it.id == RunningMenu.Id.KEYBOARD }
         assertFalse(row(RunningMenu.State()).enabled)
         assertTrue(row(RunningMenu.State(keyboard = true)).enabled)
@@ -108,7 +118,7 @@ class RunningMenuTest {
     }
 
     @Test fun networkShowsItsModeOnceKnown() {
-        val device = Device.entries.first { it.network }
+        val device = Device.entries.first { it.network && !it.zaurus }
         fun row(s: RunningMenu.State) = rows(device, s).first { it.id == RunningMenu.Id.NETWORK }
         assertFalse(row(RunningMenu.State()).enabled)
         assertEquals(NetworkMode.INTERNET.label, row(RunningMenu.State(network = NetworkMode.INTERNET)).value)

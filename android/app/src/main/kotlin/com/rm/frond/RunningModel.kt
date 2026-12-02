@@ -1226,7 +1226,7 @@ class RunningModel(
     }
 
     fun changeZaurusUsbCable(mode: ZaurusUsbMode) {
-        if (!device.zaurus || mode == zaurusUsbCable || mode == ZaurusUsbMode.ENUMERATION_PROBE) return
+        if (!device.zaurus || mode == zaurusUsbCable) return
         device("Changing USB cable", "Couldn't change the USB cable", false) { l ->
             val reply = l.request("usb-mode", mode.arg, timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread { acceptUsbCable(reply.message) }

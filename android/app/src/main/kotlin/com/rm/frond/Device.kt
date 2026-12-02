@@ -133,10 +133,10 @@ data class Device internal constructor(
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
 
-    // The real Zire 72, Zire 31 and Z22 have no serial port (USB only), so it's left out of the list rather than greyed.
-    val serialAbsent: Boolean get() = id == "palm-zire-72" || id == "palm-zire-31" || id == "palm-z22"
-    // The Palm infrared keyboard. The Dana, Psion and HP 360LX have built-in keyboards.
-    val infraredKeyboard: Boolean get() = keyboard && !isDana() && !epoc && !hp360lx
+    // The real Zire 72, Zire 31 and Z22 have no serial port (USB only), nor do the Zaurus models, so it's left out of the list rather than greyed.
+    val serialAbsent: Boolean get() = id == "palm-zire-72" || id == "palm-zire-31" || id == "palm-z22" || zaurus
+    // The Palm infrared keyboard. The Dana, Psion, HP 360LX and Zaurus have built-in keyboards.
+    val infraredKeyboard: Boolean get() = keyboard && !isDana() && !epoc && !hp360lx && !zaurus
     // A CLIE with the jog side tab gets the Jog controls choice; with a silkscreen it has no
     // keyboard, so the keyboard choice puts them beside the silkscreen and buttons.
     val jogControls: Boolean get() = sideTabWidth > 0
