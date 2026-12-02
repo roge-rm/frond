@@ -310,6 +310,10 @@ s64 BlockOfCode::TicksRemainingNow() const {
     return *reinterpret_cast<const s64*>(run_rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining));
 }
 
+void BlockOfCode::FrondChargeTicks(s64 ticks) {
+    if (run_rsp) *reinterpret_cast<s64*>(run_rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)) -= ticks;
+}
+
 void BlockOfCode::GenRunCode(std::function<void(BlockOfCode&)> rcp) {
     Xbyak::Label return_to_caller, return_to_caller_mxcsr_already_exited;
 

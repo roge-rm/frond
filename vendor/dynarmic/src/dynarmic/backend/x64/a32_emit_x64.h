@@ -39,6 +39,8 @@ struct A32EmitContext final : public EmitContext {
     const A32::UserConfig& conf;
     // Frond: the block's cycles through the memory access being emitted (FrondCyclesThrough), 0 for none.
     u32 frond_through = 0;
+    // Frond: the block's cycles before its last instruction with deadline checks, else 0 (FrondLastStart).
+    u32 frond_guard = 0;
 };
 
 class A32EmitX64 final : public EmitX64 {
@@ -129,7 +131,7 @@ protected:
     // Memory access helpers
     void EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);
     void EmitCheckCoprocessorAbort(A32EmitContext& ctx, IR::Inst* inst);
-    void EmitCheckMemoryAbortAt(A32EmitContext& ctx, const A32::LocationDescriptor& current_location, Xbyak::Label* end);
+    void EmitCheckMemoryAbortAt(A32EmitContext& ctx, const A32::LocationDescriptor& current_location, Xbyak::Label* end, u32 halt_mask = static_cast<u32>(HaltReason::MemoryAbort));
     template<std::size_t bitsize, auto callback>
     void EmitMemoryRead(A32EmitContext& ctx, IR::Inst* inst);
     template<std::size_t bitsize, auto callback>

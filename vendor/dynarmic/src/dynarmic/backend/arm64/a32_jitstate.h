@@ -31,6 +31,7 @@ struct A32JitState {
 
     u32 exclusive_state = 0;
     bool frond_fastmem_enabled = true;
+    u32 frond_block_guard = 0;  // Frond: see Jit::FrondBlockGuardNow
 
     u32 Cpsr() const;
     void SetCpsr(u32 cpsr);

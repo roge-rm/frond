@@ -11,6 +11,7 @@
 #include <mcl/bit_cast.hpp>
 #include <oaknut/oaknut.hpp>
 
+#include "dynarmic/backend/arm64/a32_jitstate.h"
 #include "dynarmic/backend/arm64/abi.h"
 #include "dynarmic/backend/arm64/emit_arm64.h"
 #include "dynarmic/backend/arm64/emit_context.h"
@@ -145,6 +146,11 @@ void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, 
     if (set) {
         code.MOV(Wscratch0, through);
         code.STR(Wscratch0, Xscratch1, 12300);
+        // With deadline checks the block's guard goes with it (Jit::FrondBlockGuardNow).
+        if (ctx.frond_guard) {
+            code.MOV(Wscratch0, ctx.frond_guard);
+            code.STR(Wscratch0, Xstate, offsetof(A32JitState, frond_block_guard));
+        }
     } else {
         code.STR(WZR, Xscratch1, 12300);
     }

@@ -38,6 +38,10 @@ static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, u3
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         code.MOV(Wscratch0, through);
         code.STR(Wscratch0, Xscratch1, 12300);
+        if (ctx.frond_guard) {
+            code.MOV(Wscratch0, ctx.frond_guard);
+            code.STR(Wscratch0, Xstate, offsetof(A32JitState, frond_block_guard));
+        }
         // The callback's clock counts from the cycles left at this block's start.
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_ticks_now));
         code.STR(Xticks, Xscratch1);
@@ -53,6 +57,9 @@ static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, u3
     if (through) {
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         code.STR(WZR, Xscratch1, 12300);
+        // Less the charges the callback took (Jit::FrondChargeTicks).
+        code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_ticks_now));
+        code.LDR(Xticks, Xscratch1);
     }
 
     if (inst) {

@@ -110,11 +110,15 @@ IR::Block TranslateThumb(LocationDescriptor descriptor, TranslateCallbacks* tcb,
     // Frond: options.max_instructions ends the block with a checked link.
     std::size_t instructions = 0;
     bool capped = false;
+    bool frond_accessed = false;
     do {
         const u32 arm_pc = visitor.ir.current_location.PC();
         u64 ticks_for_instruction = 1;
         block.frond_cycles_before.emplace_back(arm_pc, block.CycleCount());
         block.frond_pc = arm_pc;
+        // Frond: the run may end before this instruction if the one before charged past its deadline.
+        if (frond_accessed) visitor.ir.FrondCheckDeadline();
+        const size_t frond_size = block.size();
 
         if (!tcb->PreCodeReadHook(true, arm_pc, visitor.ir)) {
             should_continue = false;
@@ -166,6 +170,7 @@ IR::Block TranslateThumb(LocationDescriptor descriptor, TranslateCallbacks* tcb,
 
         visitor.ir.current_location = visitor.ir.current_location.AdvancePC(static_cast<int>(visitor.current_instruction_size)).AdvanceIT();
         if (!visitor.frond_interpreted) block.CycleCount() += ticks_for_instruction;
+        frond_accessed = options.frond_deadline_checks && block.FrondAccessesFrom(frond_size);
         capped = options.max_instructions && ++instructions >= options.max_instructions;
     } while (should_continue && CondCanContinue(visitor.cond_state, visitor.ir) && !single_step && !capped);
 

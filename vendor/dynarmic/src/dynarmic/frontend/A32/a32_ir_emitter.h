@@ -53,6 +53,8 @@ public:
 
     void CallSupervisor(const IR::U32& value);
     void ExceptionRaised(Exception exception);
+    /// Frond: the run may end here, before the current instruction (TranslationOptions::frond_deadline_checks).
+    void FrondCheckDeadline();
 
     IR::U32 GetCpsr();
     void SetCpsr(const IR::U32& value);

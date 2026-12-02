@@ -233,6 +233,35 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         }
     }
 
+    // Frond: a block whose instructions before its last don't fit in the cycles left, condition passed or failed, goes
+    // to the interpreter (A32::UserConfig::frond_deadline_halt).
+    if (guard_config && guard_config->FrondDeadlineChecks()) {
+        const u32 first = A32::LocationDescriptor{block.Location()}.PC();
+        const u32 end_pc = A32::LocationDescriptor{block.EndLocation()}.PC();
+        ctx.frond_guard = static_cast<u32>(block.FrondLastStart(end_pc));
+        const u64 last = block.FrondEntryNeed(end_pc);
+        if (last) {
+            const auto tail = GenSharedLabel();
+            code.MOV(Xscratch0, last);
+            code.CMP(Xticks, Xscratch0);
+            code.B(LE, *tail);
+            const u32 halt = guard_config->frond_deadline_halt;
+            ctx.deferred_emits.emplace_back([&code, &ctx, tail, first, halt] {
+                code.l(*tail);
+                code.MOV(Wscratch0, first);
+                code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+                oaknut::Label retry;
+                code.MOV(Wscratch1, halt);
+                code.l(retry);
+                code.LDAXR(Wscratch0, Xhalt);
+                code.ORR(Wscratch0, Wscratch0, Wscratch1);
+                code.STLXR(Wscratch2, Wscratch0, Xhalt);
+                code.CBNZ(Wscratch2, retry);
+                EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
+            });
+        }
+    }
+
     if (ctx.block.GetCondition() == IR::Cond::AL) {
         ASSERT(!ctx.block.HasConditionFailedLocation());
     } else {

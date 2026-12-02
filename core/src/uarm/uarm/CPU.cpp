@@ -2006,7 +2006,7 @@ void cpuSetJitMemoryCost(struct ArmCpu *cpu, bool on) {
 
 bool cpuJitMemoryCost(const struct ArmCpu *cpu) { return cpu->costMemory; }
 
-uint32_t cpuJitPendingCharge(const struct ArmCpu *cpu) { return cpu->jitHint.pending; }
+uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu) { return std::exchange(cpu->jitHint.pending, 0); }
 
 void cpuSetCostModel(struct ArmCpu *cpu, bool on, uint8_t core, bool memory) {
     cpu->costCore = core;
@@ -7578,6 +7578,9 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // instruction as the access, before any interrupt an earlier access raised.
         const FrondJitAbort *abort = stop == FROND_JIT_ABORT ? &jitLastAbort(cpu->jit) : nullptr;
         if (cpu->slowPath && !abort) break;
+        // A run that used the whole budget leaves the instruction it stopped at to the next request, as
+        // Exact does, unless it is an access that already aborted.
+        if (acc >= cycles && !abort) break;
         if (stop == FROND_JIT_INTERPRET || abort) {
             // Stay in the interpreter while the next instruction would come straight back.
             for (bool first = true;; first = false) {
@@ -7587,6 +7590,10 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                 uint32_t word;
                 if (cpuJitFetch(cpu, pc, &word) && cpuJitPlain(cpu, pc, word, cpu->T)) break;
             }
+            if (cpu->slowPath) break;
+        } else if (stop == FROND_JIT_TAIL) {
+            // The budget ends within the next block: the interpreter runs to it, as Exact does.
+            while (acc < cycles && !cpu->slowPath) cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
             if (cpu->slowPath) break;
         } else if (stop == FROND_JIT_COLD || stop == FROND_JIT_QUEUED) {
             // Retry cold code at the next taken branch. A pending PXA270 job can wait a few branches.

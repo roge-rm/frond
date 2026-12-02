@@ -177,6 +177,7 @@ public:
     /// Frond: cycles_remaining of the run in progress, through the stack pointer RunCode and
     /// StepCode keep. Only valid from a callback during a run.
     s64 TicksRemainingNow() const;
+    void FrondChargeTicks(s64 ticks);
 
     bool HasHostFeature(HostFeature feature) const {
         return (host_features & feature) == feature;

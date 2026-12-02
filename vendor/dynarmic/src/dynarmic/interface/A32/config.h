@@ -260,6 +260,18 @@ struct UserConfig {
     const std::uint32_t* frond_cost_hint = nullptr;
     const bool* frond_cost_hint_on = nullptr;
 
+    /// Frond: with the cost hint on and these set, a run stops where an interpreter that checks
+    /// the cycles left before each instruction would. A block whose cycles up to its last
+    /// instruction (FrondLastStart) don't fit in the cycles left ends the run at its start with
+    /// frond_deadline_halt set. Each instruction after one with a memory or coprocessor access
+    /// ends the run there when halt_reason has a frond_deadline_check bit set (the callback that
+    /// found its charges past the deadline sets one; Jit::FrondBlockGuardNow). x64 and arm64.
+    std::uint32_t frond_deadline_halt = 0;
+    std::uint32_t frond_deadline_check = 0;
+    bool FrondDeadlineChecks() const {
+        return frond_deadline_halt && frond_cost_hint && frond_cost_hint_on && *frond_cost_hint_on && enable_cycle_counting;
+    }
+
     /// Frond, arm64 only: page tables for loads and for stores, each entry the host page's
     /// address less the guest page's (page_table[addr >> 12] + addr), null where the access
     /// goes to the callbacks. With both set, arm64 reads these instead of page_table (whose

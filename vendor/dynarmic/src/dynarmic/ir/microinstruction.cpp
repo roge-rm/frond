@@ -557,7 +557,8 @@ bool Inst::MayHaveSideEffects() const {
         || AltersExclusiveState()
         || IsMemoryWrite()
         || IsMemoryRead()  // Frond: device reads have side effects (FIFOs), keep unused loads
-        || IsCoprocessorInstruction();
+        || IsCoprocessorInstruction()
+        || op == Opcode::A32FrondCheckDeadline;
 }
 
 bool Inst::IsAPseudoOperation() const {

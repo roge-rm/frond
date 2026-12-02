@@ -24,6 +24,8 @@ enum FrondJitStop {
                           // the JIT up to there; the CPU takes the data abort jitLastAbort
                           // gives without running it again
     FROND_JIT_QUEUED,     // PXA270 async compilation pending, with a longer branch retry budget
+    FROND_JIT_TAIL,       // the run stopped where its block no longer fit the budget: the interpreter
+                          // runs the rest of it
 };
 
 // The failed access behind FROND_JIT_ABORT: its address, fault status, size in bytes and

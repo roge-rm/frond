@@ -320,9 +320,10 @@ constexpr HaltReason kCold = HaltReason::UserDefined4;
 constexpr HaltReason kPrivilege = HaltReason::UserDefined5;
 // A SWI from generated code: the run ends at the vector.
 constexpr HaltReason kSwi = HaltReason::UserDefined6;
-// Memory charges (Fast at Original) used up what was left of the budget: the run ends at the next
-// link, as when the cycles run out.
-constexpr HaltReason kCharged = HaltReason::UserDefined7;
+// Fast at Original: the run stops where the interpreter would, with the rest of the budget left to it
+// (A32::UserConfig::frond_deadline_halt): a block that doesn't fit ends the run at its start, and a
+// callback whose charges pass the deadline before the block's last instruction ends it after its own.
+constexpr HaltReason kDeadline = HaltReason::UserDefined7;
 
 // The instructions the p15 slot runs (jitCp15SlotWord). Each ends its block, so a user
 // mode one can be undone and handed to the interpreter, which raises the undefined
@@ -1941,6 +1942,7 @@ struct Env final : public A32::UserCallbacks {
 
     void AfterIo() {
         if (cpuJitSlowPath(cpu)) jit->HaltExecution(kSlowPath);
+        if (memoryCost) Charged();
     }
     // jitRanNow for this run, which is the one running.
     uint32_t RanNow() const {
@@ -1951,19 +1953,25 @@ struct Env final : public A32::UserCallbacks {
     // Fast at Original (cpuJitMemoryCost): generated loads and stores check the CPU's data cache
     // hint (cpuJitCostHint) before the page table, and come to the callbacks unless the hint
     // says the access hits or joins a write buffer entry, at no charge. The callbacks charge the
-    // data cache and region model. The charges wait in the CPU's pending charge until the run
-    // ends; once they reach what's left of the budget (as of the last block end), the run ends
-    // at the next link. Until a callback has ended it that way, generated code checks that too
-    // before it takes a hit, and leaves it to the callback, so the run ends where it would if
-    // every access came here. Code is compiled with the hint check while this is set
-    // (frond_cost_hint_on).
+    // data cache and region model. Charged moves each callback's charges from the CPU's pending
+    // charge into the run's cycles left, so block links and the dispatcher stop the run where the
+    // interpreter would. Code is compiled with the hint check while this is set (frond_cost_hint_on).
     bool memoryCost = false;
+    bool inRun = false;  // jit.Run is in progress for this level
     bool hinted = true;  // without the hint (jitSetCostHint), the page table stays empty while memoryCost is set
 
+    // Only from memory and coprocessor callbacks: on ARM64 their calls take Xticks back afterwards.
     void Charged() {
-        if (int64_t(cpuJitPendingCharge(cpu)) >= jit->TicksRemainingNow()) {
-            jit->HaltExecution(kCharged);
-            cpuJitCostHalted(cpu);
+        if (!inRun || !hinted) return;
+        if (const uint32_t charge = cpuJitTakePendingCharge(cpu)) {
+            jit->FrondChargeTicks(int64_t(charge) << model.shift);
+            const int64_t left = jit->TicksRemainingNow();
+            // Past the budget the run ends at the next link: hits needn't come here.
+            if (left <= 0) cpuJitCostHalted(cpu);
+            // Before the block's last instruction, the instructions up to it no longer fit: the run
+            // ends after this one and the interpreter goes on from there.
+            const uint32_t through = jit->FrondCyclesInBlockNow(), guard = jit->FrondBlockGuardNow();
+            if (through && through <= guard && left <= int64_t(guard)) jit->HaltExecution(kDeadline);
         }
     }
 
@@ -2503,6 +2511,7 @@ struct Env final : public A32::UserCallbacks {
         Env &e = *static_cast<Env *>(arg);
         stats.cp15++;
         cpuCostCacheOp(e.cpu, crm, 1, value);
+        if (e.memoryCost) e.Charged();
         return 0;
     }
 
@@ -2516,6 +2525,7 @@ struct Env final : public A32::UserCallbacks {
             e.Cp15User(op.pc);
             return e.jit->Regs()[op.rd];
         }
+        if (e.memoryCost) e.Charged();  // a clean's write-backs
         return value;
     }
 
@@ -3037,6 +3047,10 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.page_table_pointer_mask_bits = 1;
     conf.check_halt_on_link = true;
     conf.check_halt_on_memory_access = true;
+    if (!e.arm920) {
+        conf.frond_deadline_halt = static_cast<uint32_t>(kDeadline);
+        conf.frond_deadline_check = static_cast<uint32_t>(kDeadline | kSlowPath);
+    }
     conf.max_unchecked_instructions = j->maxUnchecked;
     conf.frond_mixed_block_keys = e.arm920 && cpuArm920JitMixedBlockKeys(j->cpu);
     if (e.arm920 && !e.lineBound) {
@@ -3434,12 +3448,14 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.guardExitPage = ~0u;
     j->running = &e;
     e.queuedExit = false;
+    e.inRun = true;
     const HaltReason hr = jit.Run();
+    e.inRun = false;
     j->running = nullptr;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     if (e.verifyArena) jitPrvEach(j, [](Env &level) { level.VerifyArena(); });
 #endif
-    jit.ClearHalt(kInterpret | kSlowPath | kFault | kCold | kPrivilege | kSwi | kCharged);
+    jit.ClearHalt(kInterpret | kSlowPath | kFault | kCold | kPrivilege | kSwi | kDeadline);
     if (e.rewindPc != ~0u) {
         jit.Regs()[15] = e.rewindPc;
         e.rewindPc = ~0u;
@@ -3468,6 +3484,8 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
         stop = FROND_JIT_INTERPRET;
     else if (Has(hr, kSlowPath))
         stop = FROND_JIT_HALT;
+    else if (Has(hr, kDeadline))
+        stop = FROND_JIT_TAIL;
     else if (Has(hr, kCold)) {
         const bool revalidated = e.guardExitPage != ~0u && e.RevalidateGuard(e.guardExitPage);
         // Charge completed instructions before retrying. An entry exit can retry here.
