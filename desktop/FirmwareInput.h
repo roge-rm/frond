@@ -135,6 +135,8 @@ inline bool isPsion(Device device) {
 }
 inline bool screenOnlyChoice(Device device) { return isPsion(device) && hasCompactFlash(device); }
 inline bool psionLink(Device device) { return isPsion(device) && capabilities(device).serial; }
+// Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
+inline bool serialPrinter(Device device) { return psionLink(device) || (isHp360lx(device) && capabilities(device).serial); }
 // Windows CE hard reset: a clean boot with the user store wiped (rx1950) or the RAM cleared (HP 360LX).
 inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device); }
 // The infrared phone links on the HP 360LX but its infrared dial-up isn't checked, so the choice is greyed.
