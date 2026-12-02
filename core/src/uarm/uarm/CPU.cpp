@@ -262,7 +262,8 @@ struct ArmCpu {
     cost::CacheCosts cacheCosts[3];
     cost::DataCacheState dcache;
     bool arm710Cost;
-#if defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__aarch64__) && defined(__ANDROID__))
     cost::CacheWayIndex dcacheIndex;
 #endif
     uint8_t dcacheHint[32];  // the way each set hit last, looked at first; not saved
@@ -597,15 +598,18 @@ static FORCE_INLINE void cpuPrvHintDrop(struct ArmCpu *cpu, uint32_t line, bool 
     }
 }
 
-// After an access at va under a cached policy p: notes va's line in the hint if the model now holds it,
-// and its dirty halves for stores if the page is write-back. Reads the way dcacheHint points at, where
-// dataCacheAccessHinted leaves a line it found or filled.
-static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p) {
+static FORCE_INLINE uint32_t &cpuPrvHintedLine(struct ArmCpu *cpu, cost::Core core, uint32_t va) {
     const cost::CacheGeometry &g = cost::cacheGeometry(core);
     const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
-    const uint32_t l = cpu->dcache.line[set * g.ways + (cpu->dcacheHint[set] & (g.ways - 1))];
-    if ((l & (cost::kLineValid | cost::kLineAddressMask)) != (((va >> 5) & cost::kLineAddressMask) | cost::kLineValid))
-        return;
+    return cpu->dcache.line[set * g.ways + (cpu->dcacheHint[set] & (g.ways - 1))];
+}
+
+static FORCE_INLINE bool cpuPrvLineMatches(uint32_t line, uint32_t va) {
+    return (line & (cost::kLineValid | cost::kLineAddressMask)) == ((va >> 5) | cost::kLineValid);
+}
+
+// Notes a resident line and, on a write-back page, its dirty halves in the JIT hints.
+static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, uint32_t va, cost::Policy p, uint32_t l) {
     const uint32_t line = va & ~31u;
     cpu->jitHint.load[(line >> 5) & 1023] = line;
     if (p < cost::Policy::writeBack) return;
@@ -614,7 +618,8 @@ static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, cost::Core core, uin
 }
 
 static FORCE_INLINE auto cpuPrvCacheIndex([[maybe_unused]] struct ArmCpu* cpu) {
-#if defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__aarch64__) && defined(__ANDROID__))
     return cost::Core(cpu->costCore) == cost::Core::pxa27x ? &cpu->dcacheIndex : nullptr;
 #else
     return nullptr;
@@ -657,14 +662,12 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
         const struct ArmMmu *mmu = cpu->memorySystem.mmu;
         const cost::Policy p = cost::policyOf(core, mmu->transTablPA != MMU_DISABLED_TTP, mmu->dcOn, info & 1,
                                               info & 2, info & 4);
-        // A read hit in the hinted way adds no stall and leaves the cache and bus as they were.
-        if (!write && cost::policyCached(p)) {
-            const auto& geometry = cost::cacheGeometry(core);
-            const unsigned set = (va >> 5) & ((1u << geometry.setBits) - 1);
-            const unsigned way = cpu->dcacheHint[set] & (geometry.ways - 1);
-            const uint32_t line = cpu->dcache.line[set * geometry.ways + way];
-            if ((line & (cost::kLineValid | cost::kLineAddressMask)) == ((va >> 5) | cost::kLineValid)) {
-                if (cpu->costJitHint) cpuPrvHintNote(cpu, core, va, p);
+        // A load hit or write-back store hit leaves the bus and write buffer alone.
+        if (cost::policyCached(p) && (!write || p >= cost::Policy::writeBack)) {
+            uint32_t &line = cpuPrvHintedLine(cpu, core, va);
+            if (cpuPrvLineMatches(line, va)) {
+                if (write) line |= (va & 16) ? cost::kLineDirtyHigh : cost::kLineDirtyLow;
+                if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, line);
                 return;
             }
         }
@@ -676,7 +679,10 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
                                                                  true, cpuPrvCacheIndex(cpu));
         if (cpu->costJitHint) {
             if (e.evicted) cpuPrvHintDrop(cpu, cpuPrvEvictedLine(e.evicted), true);
-            if (cost::policyCached(p)) cpuPrvHintNote(cpu, core, va, p);
+            if (cost::policyCached(p)) {
+                const uint32_t line = cpuPrvHintedLine(cpu, core, va);
+                if (cpuPrvLineMatches(line, va)) cpuPrvHintNote(cpu, va, p, line);
+            }
             // A filled line turns its blocks' stores into hits.
             if (e.fills) {
                 cpuPrvJoinDrop(cpu, va & ~31u);
@@ -2082,7 +2088,8 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
         return;
     }
     cost::dataCacheLoadBytes(cpu->dcache, bytes, version);
-#if defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)
+#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__aarch64__) && defined(__ANDROID__))
     if (auto* index = cpuPrvCacheIndex(cpu)) index->rebuild(cpu->dcache, cost::Core(cpu->costCore));
 #endif
     cpu->costClock = clock;
