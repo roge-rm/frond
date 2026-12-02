@@ -250,8 +250,8 @@ int fiveMxChecks(const std::string& out) {
         const auto v=RevoVariant::series5mxProEnglish;
         const auto layout=revoLayout(W,H,true,v);
         draw(pro,layout,v,RevoKeysHeld(revoDefaultLegends(v)),false);
-        // UK caps and touch controls, with the Pro badge on the lid.
-        const auto badge=revoScaledRect(layout,RevoPart::lid,{g.panelX+2,g.panelY-13,30,11});
+        // UK caps and touch controls, with the Pro's memory size on the lid's strip.
+        const auto badge=revoScaledRect(layout,RevoPart::lid,{g.panelX+6,7,30,12});
         const auto [changed,stray]=diff(released,pro,badge,{0,0,0,0},2);
         assert(changed>8 && stray==0);
     }

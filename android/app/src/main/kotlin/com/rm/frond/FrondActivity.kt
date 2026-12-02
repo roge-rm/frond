@@ -212,7 +212,7 @@ open class FrondActivity : SDLActivity() {
     private var inputListener: InputManager.InputDeviceListener? = null
     // The Palm infrared keyboard, as the core last said.
     @Volatile private var keyboardAttached = false
-    @Volatile private var psionProEnglish = false
+    @Volatile private var psionKeyboardLayout: String? = null
     @Volatile private var stopped = false
     val inBackground get() = stopped
     // One save at a time: the background save and the save on back.
@@ -290,7 +290,7 @@ open class FrondActivity : SDLActivity() {
             }
             if (name == "serial") SerialLink.acceptNativeState(state)
             if (name == "infrared") IrLink.acceptNativeState(state)
-            if (name == "psion-keyboard" && device.psion5mxPro) psionProEnglish = state == "uk"
+            if (name == "psion-keyboard") psionKeyboardLayout = state
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
                 // The core turns capture off and on by itself too, around a TG50 sleep.
@@ -426,6 +426,9 @@ open class FrondActivity : SDLActivity() {
             val nand = extras?.getString(EXTRA_NAND) ?: Firmware.nand(this, device).path
             arguments += device.coreFlags
             arguments += nor
+            if (device.psionSeries5) arguments += listOf("--ram-size", machineSettings.series5RamMib.toString())
+            if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
+            if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
             if (!device.nandBoot && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psion5mxPro && machineFolder != null) arguments += PsionProImages.arguments(machineFolder)
             if (extras?.getString(EXTRA_NOR) == null && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
@@ -454,6 +457,8 @@ open class FrondActivity : SDLActivity() {
         }
         arguments += listOf("--battery", battery.launchSpec())
         arguments += machineSettings.psionModelArguments(launchDevice())
+        if (device.geofox && machineSettings.geofoxKeyboard.isNotEmpty())
+            arguments += listOf("--geofox-keyboard", machineSettings.geofoxKeyboard)
         if (launchDevice().zodiac) {
             arguments += machineSettings.musicArguments(File(machineSettings.soundFont).isFile, midiOutId)
             arguments += machineSettings.directStickArguments()
@@ -733,7 +738,7 @@ open class FrondActivity : SDLActivity() {
         }
         // Type characters from phone keys that have no position on the Psion keyboard.
         if (launchDevice().epoc && !leaving && !ControllerMap.fromController(event)) {
-            val psionLayout = RevoKeys.layout(launchDevice(), machineSettings.psionModel, psionProEnglish)
+            val psionLayout = RevoKeys.layout(launchDevice(), machineSettings.psionModel, psionKeyboardLayout ?: machineSettings.geofoxKeyboard.takeIf { launchDevice().geofox })
             RevoKeys.hardwareKey(event.keyCode, event.metaState, event.unicodeChar, psionLayout)?.let { key ->
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) PalmKeyboard.press(key, RevoKeys.heldModifiers(event.metaState))
                 return true
@@ -1095,7 +1100,7 @@ open class FrondActivity : SDLActivity() {
         if (!launchDevice().isDana()) {
             val device = launchDevice()
             val input = if (device.epoc) {
-                PalmKeyboard(this) { RevoKeys.forText(it, RevoKeys.layout(device, machineSettings.psionModel, psionProEnglish)) }
+                PalmKeyboard(this) { RevoKeys.forText(it, RevoKeys.layout(device, machineSettings.psionModel, psionKeyboardLayout ?: machineSettings.geofoxKeyboard.takeIf { launchDevice().geofox })) }
             } else PalmKeyboard(this)
             layout.addView(input, RelativeLayout.LayoutParams(1, 1))
             keyboard = input

@@ -14,6 +14,23 @@
 #include "Microwire64x16.h"
 #include "soc_Windermere.h"
 
+namespace psion5Eeprom {
+inline Microwire16x16::State defaults(uint8_t languageIndex = 0, uint8_t keyboardIndex = 0) {
+    Microwire16x16::State state{};
+    // Calibration margins and a stable device ID. The low byte of word 0 holds the XOR checksum.
+    // VArmP2 reads the factory selectors from byte 2 and the 8 MiB size code from byte 3.
+    state.words[1] = uint16_t(0x0200 | (languageIndex & 7) << 2 | (keyboardIndex & 7) << 5);
+    state.words[5] = 0x1414;
+    state.words[6] = 0x1e14;
+    state.words[12] = 0x3565;
+    state.words[13] = 0x4672;
+    uint8_t checksum = 0x42;
+    for (uint16_t word : state.words) checksum ^= uint8_t(word) ^ uint8_t(word >> 8);
+    state.words[0] = checksum;
+    return state;
+}
+}
+
 struct RevoEepromContents {
     std::array<uint8_t, 128> bytes{};
 };
@@ -97,14 +114,16 @@ class RevoEeprom {
     // The whole chip, words and serial state, for a saved machine; restore refuses a state the chip can't be in.
     const Microwire64x16::State& saved() const { return chip.Save(); }
     bool restore(const Microwire64x16::State& s) { return chip.Load(s); }
-    template <class A> static void state(A& a, Microwire64x16::State& s) {
+    template <class A> static void state(A& a, Microwire64x16::State& s) { microwireState<Microwire64x16>(a, s); }
+
+    template <class Chip, class A> static void microwireState(A& a, typename Chip::State& s) {
         a.DoBuffer16(s.words.data(), s.words.size());
         uint32_t* fields[] = {&s.selected, &s.clock, &s.enabled, &s.phase, &s.commandBits, &s.commandValue,
                               &s.address, &s.readBit, &s.dataBits, &s.data, &s.queued, &s.polling,
                               &s.pending, &s.pendingAddress, &s.pendingValue};
         for (auto* f : fields) a.Do32(*f);
         a.Do64(s.remainingNs);
-        a.Require(Microwire64x16::Valid(s), "eeprom");
+        a.Require(Chip::Valid(s), "eeprom");
     }
 
    private:

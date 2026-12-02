@@ -23,41 +23,68 @@ inline KeyId clieGamepadHostKey(SDL_Scancode scan) {
 
 // The Psion Revo's keyboard from the host's, by key position (the Revo's own layout, UK or US, makes
 // the characters). Alt is Fn, the Menu key Menu; keys the Revo only has under Fn aren't mapped.
-// The 5mx family (recorder true) adds its recorder buttons on Insert (Record), Home (Play) and Page Up (Stop).
-inline KeyId revoHostKey(SDL_Scancode scan, bool recorder = false) {
+// The Series 5 and 5mx family put Record, Play and Stop on Insert, Home and Page Up.
+inline KeyId revoHostKey(SDL_Scancode scan, bool recorder = false, bool osaris = false, bool geofox = false) {
     constexpr std::string_view letters[] = {
         "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
         "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"
     };
     constexpr std::string_view digits[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
     std::string_view name;
-    if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z) name = letters[scan - SDL_SCANCODE_A];
-    else if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0) name = digits[scan - SDL_SCANCODE_1];
-    else switch (scan) {
-        case SDL_SCANCODE_ESCAPE: name = "esc"; break;
-        case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: name = "del"; break;
-        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: name = "enter"; break;
-        case SDL_SCANCODE_TAB: name = "tab"; break;
-        case SDL_SCANCODE_SPACE: name = "space"; break;
-        case SDL_SCANCODE_APOSTROPHE: name = "quote"; break;
-        case SDL_SCANCODE_COMMA: name = "comma"; break;
-        case SDL_SCANCODE_PERIOD: name = "dot"; break;
-        case SDL_SCANCODE_LSHIFT: name = "lshift"; break;
-        case SDL_SCANCODE_RSHIFT: name = "rshift"; break;
-        case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: name = "ctrl"; break;
-        case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: name = "fn"; break;
-        case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_MENU: case SDL_SCANCODE_F1: name = "menu"; break;
-        case SDL_SCANCODE_UP: name = "up"; break;
-        case SDL_SCANCODE_DOWN: name = "down"; break;
-        case SDL_SCANCODE_LEFT: name = "left"; break;
-        case SDL_SCANCODE_RIGHT: name = "right"; break;
-        case SDL_SCANCODE_INSERT: name = recorder ? "record" : ""; break;
-        case SDL_SCANCODE_HOME: name = recorder ? "play" : ""; break;
-        case SDL_SCANCODE_PAGEUP: name = recorder ? "stop" : ""; break;
-        default: return keyInvalid;
+    if (geofox) {
+        if (scan == SDL_SCANCODE_POWER || scan == SDL_SCANCODE_SLEEP) return keyIdPower;
+        if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_9) {
+            constexpr std::string_view keypad[] = {
+                "pad-1", "pad-2", "pad-3", "pad-4", "pad-5", "pad-6", "pad-7", "pad-8", "pad-9"
+            };
+            name = keypad[scan - SDL_SCANCODE_KP_1];
+        } else switch (scan) {
+            case SDL_SCANCODE_KP_0: name = "pad-0"; break;
+            case SDL_SCANCODE_KP_DIVIDE: name = "pad-divide"; break;
+            case SDL_SCANCODE_KP_MULTIPLY: name = "pad-times"; break;
+            case SDL_SCANCODE_KP_MINUS: name = "pad-minus"; break;
+            case SDL_SCANCODE_KP_PLUS: name = "pad-plus"; break;
+            case SDL_SCANCODE_KP_PERIOD: name = "pad-dot"; break;
+            case SDL_SCANCODE_KP_EQUALS: name = "pad-equals"; break;
+            case SDL_SCANCODE_MINUS: name = "minus"; break;
+            case SDL_SCANCODE_EQUALS: name = "equals"; break;
+            case SDL_SCANCODE_GRAVE: case SDL_SCANCODE_NONUSHASH: name = "hash"; break;
+            case SDL_SCANCODE_LEFTBRACKET: name = "lbracket"; break;
+            case SDL_SCANCODE_RIGHTBRACKET: name = "rbracket"; break;
+            case SDL_SCANCODE_BACKSLASH: case SDL_SCANCODE_NONUSBACKSLASH: name = "backslash"; break;
+            case SDL_SCANCODE_SEMICOLON: name = "semicolon"; break;
+            case SDL_SCANCODE_SLASH: name = "slash"; break;
+            default: break;
+        }
     }
-    // Every key sits at the same matrix spot in both families' art.
-    const RevoLegends legends = recorder ? RevoLegends::series5mx : RevoLegends::uk;
+    if (name.empty()) {
+        if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z) name = letters[scan - SDL_SCANCODE_A];
+        else if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0) name = digits[scan - SDL_SCANCODE_1];
+        else switch (scan) {
+            case SDL_SCANCODE_ESCAPE: name = "esc"; break;
+            case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: name = "del"; break;
+            case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: name = "enter"; break;
+            case SDL_SCANCODE_TAB: name = "tab"; break;
+            case SDL_SCANCODE_SPACE: name = "space"; break;
+            case SDL_SCANCODE_APOSTROPHE: name = "quote"; break;
+            case SDL_SCANCODE_COMMA: name = "comma"; break;
+            case SDL_SCANCODE_PERIOD: name = "dot"; break;
+            case SDL_SCANCODE_LSHIFT: name = "lshift"; break;
+            case SDL_SCANCODE_RSHIFT: name = "rshift"; break;
+            case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: name = "ctrl"; break;
+            case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: name = "fn"; break;
+            case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_MENU: case SDL_SCANCODE_F1: name = "menu"; break;
+            case SDL_SCANCODE_UP: name = "up"; break;
+            case SDL_SCANCODE_DOWN: name = "down"; break;
+            case SDL_SCANCODE_LEFT: name = "left"; break;
+            case SDL_SCANCODE_RIGHT: name = "right"; break;
+            case SDL_SCANCODE_INSERT: name = recorder ? "record" : ""; break;
+            case SDL_SCANCODE_HOME: name = recorder ? "play" : ""; break;
+            case SDL_SCANCODE_PAGEUP: name = recorder ? "stop" : ""; break;
+            default: return keyInvalid;
+        }
+    }
+    const RevoLegends legends = geofox ? RevoLegends::geofox : osaris ? RevoLegends::osaris : recorder ? RevoLegends::series5mx : RevoLegends::uk;
     const int index = name.empty() ? -1 : revoKeyIndex(legends, name);
     return index < 0 ? keyInvalid : revoArtKey(revoArt(legends).keys[index]);
 }

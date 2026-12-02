@@ -102,7 +102,8 @@ enum class PalmButton(val id: String) {
         fun listed(device: Device): List<PalmButton> = own(device)
         private fun own(device: Device): List<PalmButton> = when {
             device.zodiac -> ZODIAC
-            device.psion5mxFamily -> PSION_5MX
+            device.psionWithRecorder -> PSION_5MX
+            device.osaris || device.geofox -> PSION_5MX.take(6)
             else -> device.buttons.mapNotNull { byId(it) }
         }
     }
@@ -216,7 +217,7 @@ data class ControllerMap(
         // B does nothing; Palm OS has no back, and B would otherwise fall back to Android's Back.
         fun defaults(device: Device): ControllerMap {
             if (device.zodiac) return zodiacDefaults()
-            if (device.psion5mxFamily) return ControllerMap(mapOf(
+            if (device.psionWithRecorder || device.osaris || device.geofox) return ControllerMap(mapOf(
                 KeyEvent.KEYCODE_DPAD_UP to PalmButton.UP,
                 KeyEvent.KEYCODE_DPAD_DOWN to PalmButton.DOWN,
                 KeyEvent.KEYCODE_DPAD_LEFT to PalmButton.LEFT,

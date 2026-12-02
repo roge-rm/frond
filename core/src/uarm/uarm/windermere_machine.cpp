@@ -1,9 +1,16 @@
 #include "windermere_machine.h"
 
 #include "psion_5mx_board.h"
+#include "psion5_board.h"
+#include "osaris_board.h"
+#include "geofox_board.h"
+#include "geofox_pccard.h"
+#include "geofox_modem.h"
+#include "clps6700.h"
 #include "revo_sound.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,8 +61,9 @@ namespace {
         uint32_t limit;  // the loop leaves once the counter passes this
         CodeRange code[4];
         bool dram;       // the code is in DRAM: checked at the loop, on a machine with boot flash
+        uint32_t stackCaller = 0;  // saved return address for the Eiger wait
     };
-    constexpr PollLoop pollLoops[] = {
+    constexpr PollLoop windermerePollLoops[] = {
         {0x5000e104, 0x5000436c, 5, 0xf9f,
          {{0x5000434c, 0x5000438c, 0x0e37578d}, {0x50004454, 0x50004458, 0xcf3b69d3},
           {0x5000e100, 0x5000e10c, 0xf2570207}, {0x5000dd4c, 0x5000dd80, 0x9dae7856}}, false},
@@ -69,6 +77,35 @@ namespace {
         {0x5000d420, 0x5000bad0, -1, 0,
          {{0x5000bac8, 0x5000bad8, 0xc6e874b8}, {0x5000d41c, 0x5000d42c, 0x029bd56c}}, true},
     };
+    // All four Series 5 1.01 (145) images share the TC2 wait, its bit test and the INTSR reader.
+    // The helper saves r4 and lr on the stack. The same two DRAM words are written on every pass.
+    constexpr PollLoop series5PollLoops[] = {
+        {0x5001884c, 0x5001870c, -1, 0,
+         {{0x5001b420, 0x5001b430, 0x51a8db09}, {0x500186fc, 0x50018714, 0x88422567},
+          {0x50018848, 0x50018854, 0x56fe0577}}, false, 0x5001b428},
+    };
+    // The same TC2 wait in both Osaris 1.02 (209) images.
+    constexpr PollLoop osarisPollLoops[] = {
+        {0x50004144, 0x50003e74, -1, 0,
+         {{0x5000be40, 0x5000be50, 0xd752ab3b}, {0x50003e64, 0x50003e7c, 0xc9c586f2},
+          {0x50004140, 0x5000414c, 0x56fe0577}}, false, 0x5000be48},
+    };
+    constexpr PollLoop geofoxPollLoops[] = {
+        {0x500192f0, 0x500191b0, -1, 0,
+         {{0x5001bf94, 0x5001bfa4, 0x4687d672}, {0x500191a0, 0x500191b8, 0x88422567},
+          {0x500192ec, 0x500192f8, 0x56fe0577}}, false, 0x5001bf9c},
+    };
+    constexpr uint32_t eigerTc2Mask = 1u << 9;
+    struct PollTable {
+        const PollLoop* loops;
+        unsigned size;
+    };
+    PollTable pollTable(WindermereOptions::Asic asic) {
+        if (asic == WindermereOptions::Asic::eiger7111) return {osarisPollLoops, std::size(osarisPollLoops)};
+        if (asic == WindermereOptions::Asic::eiger7110) return {series5PollLoops, std::size(series5PollLoops)};
+        if (asic == WindermereOptions::Asic::eigerGeofox) return {geofoxPollLoops, std::size(geofoxPollLoops)};
+        return {windermerePollLoops, std::size(windermerePollLoops)};
+    }
     constexpr uint32_t epocRomVa = 0x50000000;
     // Fewest passes worth a skip.
     constexpr uint64_t pollMinPasses = 4;
@@ -100,17 +137,23 @@ namespace {
 }
 
 std::unique_ptr<WindermereMachine> WindermereMachine::create(const WindermereOptions& options, std::vector<uint8_t> rom,
+                                                             std::string& error) {
+    return create(options, std::move(rom), options.asic != WindermereOptions::Asic::windermere, error);
+}
+
+std::unique_ptr<WindermereMachine> WindermereMachine::create(const WindermereOptions& options, std::vector<uint8_t> rom,
                                                              bool fast, std::string& error) {
     const uint32_t chip = options.romChipBytes, chip1 = options.cs1Bytes();
     const auto validChip = [](uint32_t bytes) { return bytes && !(bytes & (bytes - 1)) && bytes <= csSize; };
     const size_t romBytes = size_t(chip) + chip1;
-    if (!validChip(chip) || (!options.bootFlash && !validChip(chip1)) || rom.size() > romBytes ||
+    if (!validChip(chip) || (chip1 && !validChip(chip1)) || rom.size() > romBytes ||
         rom.size() % 4 || rom.empty()) {
         error = "the firmware does not fit the mapped chips";
         return nullptr;
     }
     if (!options.ramBytes || (options.ramBytes & (options.ramBytes - 1)) || options.ramBytes > bankSize ||
-        options.ramBytes % MEMORY_BUFFER_GRANULARITY) {
+        options.ramBytes % MEMORY_BUFFER_GRANULARITY ||
+        (options.ramBankBytes && options.ramBankBytes != options.ramBytes / 2)) {
         error = "DRAM must be a power of two up to 256 MiB";
         return nullptr;
     }
@@ -140,7 +183,7 @@ std::unique_ptr<WindermereMachine> WindermereMachine::create(const WindermereOpt
         return nullptr;
     }
     m->ramBuffer = m->ramMemory.buffer;
-    ramSetNoFramebuffer(ramInit(m->mem, nullptr, dramBase, options.ramBytes, &m->ramMemory, true));
+    ramSetNoFramebuffer(ramInit(m->mem, nullptr, dramBase, m->ramBankBytes(), &m->ramMemory, true));
     // CS1, the copies past the first in CS0 and the DRAM bank, everything between and the empty banks go
     // through access(), which folds the copies and refuses the rest.
     bool mapped = true;
@@ -149,8 +192,8 @@ std::unique_ptr<WindermereMachine> WindermereMachine::create(const WindermereOpt
     }
     mapped &= memRegionAdd(m->mem, cs1Base, csSize, access, m.get());
     mapped &= memRegionAdd(m->mem, 2 * csSize, dramBase - 2 * csSize, access, m.get());
-    if (options.ramBytes < bankSize)
-        mapped &= memRegionAdd(m->mem, dramBase + options.ramBytes, bankSize - options.ramBytes, access, m.get());
+    if (m->ramBankBytes() < bankSize)
+        mapped &= memRegionAdd(m->mem, dramBase + m->ramBankBytes(), bankSize - m->ramBankBytes(), access, m.get());
     // The bus's regions end below 4 GiB, so the last byte stays unmapped.
     mapped &= memRegionAdd(m->mem, dramBase + bankSize, 0xffffffffu - (dramBase + bankSize), access, m.get());
     if (!mapped) {
@@ -158,27 +201,30 @@ std::unique_ptr<WindermereMachine> WindermereMachine::create(const WindermereOpt
         return nullptr;
     }
     auto* patches = initPatchDispatch();
-    m->cpuCore = cpuInit(0, m->mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1, cpuid, 0, patches, new PacePatch{},
-                         createSystemState(), ArmCpuModel::arm710t);
+    m->cpuCore = cpuInit(0, m->mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1, options.cpuid, 0, patches, new PacePatch{},
+                         createSystemState(), options.cpuModel);
     if (!m->cpuCore) {
-        error = "the ARM710T could not be made";
+        error = "the CPU could not be made";
         return nullptr;
     }
     patchDispatchSetCpu(patches, m->cpuCore);
     // Fast keys code by the first copy of DRAM (leanPage folds the copies onto one buffer).
-    cpuArm920SetRamMirror(m->cpuCore, dramBase, options.ramBytes, dramBase + bankSize);
+    cpuArm920SetRamMirror(m->cpuCore, dramBase, m->ramBankBytes(),
+                          dramBase + (options.ramBankBytes ? 2 : 1) * bankSize, bankSize);
     cpuSetCostModel(m->cpuCore, true, uint8_t(cost::Core::arm710t), true);
     cpuSetUndefinedHook(m->cpuCore, undefinedTaken, m.get());
-    for (unsigned n = 0; n < sizeof pollLoops / sizeof pollLoops[0]; ++n) {
-        bool found = !pollLoops[n].dram || options.bootFlash;
-        for (const CodeRange& r : pollLoops[n].code) {
-            if (!r.to || pollLoops[n].dram) continue;
+    const auto table = pollTable(options.asic);
+    for (unsigned n = 0; n < table.size; ++n) {
+        const auto& loop = table.loops[n];
+        bool found = !loop.dram || options.bootFlash;
+        for (const CodeRange& r : loop.code) {
+            if (!r.to || loop.dram) continue;
             const uint32_t at = r.from - epocRomVa;
             found &= r.to - epocRomVa <= chip && crc::CRC32(m->romImage.data() + at, r.to - r.from) == r.crc;
         }
         if (found) m->pollLoopsFound |= 1u << n;
     }
-    m->copyLoopFound = options.bootFlash && copyCode.to <= chip &&
+    m->copyLoopFound = !m->eiger && options.bootFlash && copyCode.to <= chip &&
                        crc::CRC32(m->romImage.data() + copyCode.from, copyCode.to - copyCode.from) == copyCode.crc;
     if (const char* skip = std::getenv("FROND_POLL_SKIP"); skip && !std::strcmp(skip, "0")) m->pollSkip = false;
     if (const char* skip = std::getenv("FROND_COPY_SKIP"); skip && !std::strcmp(skip, "0")) m->copyLoopFound = false;
@@ -209,29 +255,56 @@ void WindermereMachine::setClockRate(uint64_t hz) {
 }
 
 uint64_t WindermereMachine::runHz() const {
-    const uint64_t hz = soc.cpuHz();
+    const uint64_t hz = options.cpuModel == ArmCpuModel::arm7100 ? cost::kArm7100Hz : soc.cpuHz();
     if (fixedHz) return std::max(fixedHz, hz);
     if (multiplierNum == multiplierDen) return hz;
     return std::max<uint64_t>(1, uint64_t(__uint128_t(hz) * multiplierNum / multiplierDen));
 }
 
-WindermereMachine::WindermereMachine(const WindermereOptions& options) : options(options) {
-    if (options.series5mx)
+WindermereMachine::WindermereMachine(const WindermereOptions& options)
+    : asic(options.asic == WindermereOptions::Asic::windermere
+               ? Asic{Windermere::base, Windermere::size, &WindermereMachine::windermereMmio}
+               : Asic{Eiger::base, (options.asic == WindermereOptions::Asic::eiger7111 ? 2 : 1) * Eiger::bankSize,
+                      &WindermereMachine::eigerMmio}),
+      options(options) {
+    if (options.asic != WindermereOptions::Asic::windermere)
+        eiger.emplace(soc, options.asic == WindermereOptions::Asic::eiger7111);
+    if (osaris()) osarisCard = std::make_unique<ClPs6700>();
+    if (geofox()) {
+        geofoxCard = std::make_unique<GeofoxPcCard>();
+        eiger->geofoxClock = true;
+        eiger->syncTransfer = [this](uint8_t command) -> uint16_t {
+            const bool eepromSelected = soc.gpio.pin(WinGpio::c, 2);
+            if (eepromSelected && (command & 0xf0) == 0xc0)
+                return this->options.series5Eeprom.words[command & 0xf];
+            if (!eepromSelected && command == 0x80) {
+                const auto word = geofoxPointer.transfer();
+                updateGeofoxPointerLine();
+                return word;
+            }
+            return 0xffff;
+        };
+        eiger->wideKeyboardRows = [this](uint8_t kscan) { return geofoxKeys::scan(geofoxMatrix, kscan); };
+    }
+    if (eiger) series5Eeprom.Load(options.series5Eeprom);
+    if (options.series5mx || series5Etna() || geofox())
         soc.codec.capture = [this] {
-            return microphoneSample ? microphoneSample() : WinCodec::silence;
+            return codecPowered() && microphoneSample ? microphoneSample() : WinCodec::silence;
         };
     for (unsigned n = 0; n < 2; ++n)
         soc.uarts[n].sink = [this, n](uint8_t byte, uint64_t at) {
             PeerTime t(*this, at);
             if (n == 0) infraredSend(byte);
-            if (n == 1) serialSend(byte);
+            if (n == serialUartIndex()) serialSend(byte);
             if (uartSink) uartSink(n, byte);
         };
     for (unsigned c = 0; c < 8; ++c) soc.ssp.channel[c] = options.adc[c];
     soc.pinsChanged = [this] { pins(); };
     soc.uarts[0].changed = [this] {
+        if (sharedUart()) bindSharedUart();
         irWasOn = !infraredOn();
         infraredChanged();
+        if (sharedUart()) serialDtrChanged();
     };
     soc.keyboardRows = [this](uint8_t kscan) { return keyboardRows(kscan); };
     eeprom.load(options.eeprom);
@@ -242,8 +315,10 @@ WindermereMachine::WindermereMachine(const WindermereOptions& options) : options
 void WindermereMachine::setPower(const revoPower::Inputs& in) {
     const bool wasLow = powerIn.batteryLow;
     powerIn = in;
+    // An empty Geofox battery renewed off DC simulates inserting fresh cells.
+    if (geofox() && wasLow && !in.batteryLow && !in.mains) eiger->registers().sysFlags |= Eiger::newBatteryFlag;
     applyPower(!wasLow);
-    if (!options.series5mx) gauge.setCharge(in.gaugeCounts, revoPower::chargeEfficiency);
+    if (!eiger && !options.series5mx) gauge.setCharge(in.gaugeCounts, revoPower::chargeEfficiency);
 }
 
 // The inputs on the blocks; with rise, a battery low line that is up raises its FIQ. The line is a level: it
@@ -253,7 +328,14 @@ void WindermereMachine::applyPower(bool rise) {
     soc.ssp.channel[revoPower::referenceChannel] = powerIn.reference;
     soc.power.mains = powerIn.mains;
     uint8_t& b = soc.gpio.input[WinGpio::b];
-    if (!options.series5mx) b = uint8_t(powerIn.charger ? b | 0x80 : b & ~0x80);
+    if (eiger) {
+        eiger->mainBattery = powerIn.battery;
+        eiger->reference = powerIn.reference;
+        // The 6 V jack is sampled through a divider. The backup cell is independent.
+        eiger->dcJack = powerIn.mains ? 3000 : 0;
+    } else if (!eiger && !options.series5mx) {
+        b = uint8_t(powerIn.charger ? b | 0x80 : b & ~0x80);
+    }
     if (rise && powerIn.batteryLow) soc.intc.raise(winIrq::batteryLow);
     updateLines();
 }
@@ -268,15 +350,19 @@ struct WindermereMachine::InfraredPort final : HostInfraredPort {
     // A byte slot's own time while the UART is at one, else the machine's.
     uint64_t Time() override { return m.peerTimeSet ? m.peerTimeNs : m.elapsedNs; }
     bool SetHooks(const SerialHostHooks* next) override {
+        hooks = next ? *next : SerialHostHooks{};
+        if (m.sharedUart()) m.bindSharedUart();
+        else Bind();
+        return true;
+    }
+    void Bind() {
         WinUart& u = m.soc.uarts[0];
-        if (!next) {
-            hooks = {};
+        if (!hooks.pending || !hooks.read) {
             u.live = nullptr;
             u.pending = nullptr;
             u.take = nullptr;
-            return true;
+            return;
         }
-        hooks = *next;
         u.live = [this] { return m.infraredOn() && hooks.pending && hooks.read; };
         u.pending = [this](uint64_t at) {
             PeerTime t(m, at);
@@ -289,9 +375,8 @@ struct WindermereMachine::InfraredPort final : HostInfraredPort {
             byte = uint8_t(value);
             return true;
         };
-        return true;
     }
-    // The transceiver's power is PC5; EPOC turns the UART off and on around a speed change.
+    // EPOC turns the UART off and on around a speed change.
     bool PowerEnabled() override { return m.infraredPowered(); }
     bool ReceiveEnabled() override { return m.infraredOn(); }
     HostUartMode Mode() override {
@@ -304,9 +389,7 @@ struct WindermereMachine::InfraredPort final : HostInfraredPort {
     bool KeyboardAttached() override { return false; }
 };
 
-// UART2 on the dock's RS-232 for HostSerial. Euart2 (0x50083c08, 0x50083c60): RTS out is PC0 low, DTR out
-// PC1 low, PC3 high powers the RS-232 driver; CTS, DSR and DCD come in on FLG bits 0-2 (WinUart). Bytes come
-// in on UART2's receive slots while the host has some waiting and the guest has RTS up.
+// Bytes from the RS-232 cable arrive in the UART's receive slots while the guest has RTS up.
 struct WindermereMachine::SerialPort final : HostUartPort {
     explicit SerialPort(WindermereMachine& m) : m(m) {}
     WindermereMachine& m;
@@ -318,7 +401,7 @@ struct WindermereMachine::SerialPort final : HostUartPort {
     uint32_t disables = 0;
     bool wasOn = false;
 
-    WinUart& uart() const { return m.soc.uarts[1]; }
+    WinUart& uart() const { return m.soc.uarts[m.serialUartIndex()]; }
     bool Attach(Read r, Write w, Active a, Detached d, void* c) override {
         read = r;
         write = w;
@@ -326,6 +409,11 @@ struct WindermereMachine::SerialPort final : HostUartPort {
         detached = d;
         context = c;
         wasOn = ReceiverEnabled();
+        if (m.sharedUart()) m.bindSharedUart();
+        else Bind();
+        return true;
+    }
+    void Bind() {
         WinUart& u = uart();
         u.live = [this] { return read && ReceiverEnabled() && (!active || active(context)); };
         u.pending = [this](uint64_t at) {
@@ -339,7 +427,6 @@ struct WindermereMachine::SerialPort final : HostUartPort {
             byte = uint8_t(value);
             return true;
         };
-        return true;
     }
     // The host lets go: the cable is out, so the lines drop.
     void Detach() override {
@@ -361,10 +448,13 @@ struct WindermereMachine::SerialPort final : HostUartPort {
         active = nullptr;
         detached = nullptr;
         context = nullptr;
-        WinUart& u = uart();
-        u.live = nullptr;
-        u.pending = nullptr;
-        u.take = nullptr;
+        if (m.sharedUart()) m.bindSharedUart();
+        else {
+            WinUart& u = uart();
+            u.live = nullptr;
+            u.pending = nullptr;
+            u.take = nullptr;
+        }
     }
     bool SetInputs(uint8_t asserted) override {
         m.setSerialInputs(asserted);
@@ -397,28 +487,49 @@ struct WindermereMachine::SerialPort final : HostUartPort {
     }
 };
 
+// Keep both attachments on a shared UART when the guest switches modes.
+void WindermereMachine::bindSharedUart() {
+    WinUart& uart = soc.uarts[0];
+    if (uart.sir() && irPort) irPort->Bind();
+    else if (!uart.sir() && dockPort && dockPort->read) dockPort->Bind();
+    else {
+        uart.live = nullptr;
+        uart.pending = nullptr;
+        uart.take = nullptr;
+    }
+}
+
 HostUartPort* WindermereMachine::serialPort() {
     if (!dockPort) dockPort = std::make_unique<SerialPort>(*this);
     return dockPort.get();
 }
 
+// Euart1 on the Osaris drives PD3 for cable power, PD4 for RTS and PD5 for DTR.
 bool WindermereMachine::serialPowered() const {
-    return soc.gpio.output(WinGpio::c, 3) && (soc.gpio.data[WinGpio::c] & 0x08);
+    if (geofox()) return !soc.uarts[0].sir();
+    const auto port = osaris() ? WinGpio::d : WinGpio::c;
+    return (!sharedUart() || !soc.uarts[0].sir()) && soc.gpio.output(port, 3) && soc.gpio.pin(port, 3);
 }
 
 bool WindermereMachine::serialRts() const {
-    return soc.gpio.output(WinGpio::c, 0) && !(soc.gpio.data[WinGpio::c] & 0x01);
+    const auto port = osaris() ? WinGpio::d : WinGpio::c;
+    const unsigned pin = osaris() ? 4 : 0;
+    return soc.gpio.output(port, pin) && !soc.gpio.pin(port, pin);
 }
 
 bool WindermereMachine::serialDtr() const {
-    return soc.gpio.output(WinGpio::c, 1) && !(soc.gpio.data[WinGpio::c] & 0x02);
+    const auto port = osaris() ? WinGpio::d : WinGpio::c;
+    const unsigned pin = osaris() ? 5 : 1;
+    return soc.gpio.output(port, pin) && soc.gpio.pin(port, pin) == geofox();
 }
 
 void WindermereMachine::setSerialInputs(uint8_t asserted) {
     serialInputs = asserted;
-    soc.uarts[1].setModemInputs((asserted & hostUartCts ? 0 : 1) | (asserted & hostUartDsr ? 2 : 0) |
+    const bool dsrHigh = bool(asserted & hostUartDsr) != geofox();
+    soc.uarts[serialUartIndex()].setModemInputs((asserted & hostUartCts ? 0 : 1) | (dsrHigh ? 2 : 0) |
                                 (asserted & hostUartDcd ? 0 : 4));
-    soc.uartLines();
+    if (eiger) eiger->uartLines();
+    else soc.uartLines();
     updateLines();
 }
 
@@ -438,7 +549,10 @@ HostInfraredPort* WindermereMachine::infraredPort() {
 }
 
 bool WindermereMachine::infraredPowered() const {
-    return soc.gpio.output(WinGpio::c, 5) && (soc.gpio.data[WinGpio::c] & 0x20);
+    if (geofox()) return soc.uarts[0].sir();
+    const auto port = osaris() ? WinGpio::e : WinGpio::c;
+    const unsigned pin = osaris() ? 0 : 5;
+    return soc.gpio.output(port, pin) && soc.gpio.pin(port, pin);
 }
 
 bool WindermereMachine::infraredOn() const {
@@ -471,7 +585,11 @@ WindermereMachine::~WindermereMachine() {
 // Guest time and the clock counts carry on through a reset; they start at 0 with the machine.
 void WindermereMachine::boot(bool cold) {
     soc.reset(options.rtcStart);
+    if (eiger) eiger->reset(cold);
     etna.reset();
+    if (osarisCard) osarisCard->reset();
+    if (geofoxCard) geofoxCard->reset();
+    if (geofoxModem) geofoxModem->reset();
     if (cold) {
         soc.power.flags |= WinPower::coldStart;
         soc.rtc.keepNextSet = options.keepClockOnColdStart;
@@ -479,10 +597,12 @@ void WindermereMachine::boot(bool cold) {
         soc.power.flags |= WinPower::warmStart;
     }
     for (unsigned p = 0; p < WinGpio::count; ++p) soc.gpio.input[p] = options.pinLevels[p];
+    if (osaris()) soc.gpio.input[WinGpio::b] = uint8_t((osarisModifiers ^ 15) << 4);
     applyCase();
     for (unsigned c = 0; c < 8; ++c) soc.ssp.channel[c] = options.adc[c];
     applyPower(true);
     eeprom.resetPins();
+    series5Eeprom.ResetPins();
     pins();
     cpuReset(cpuCore, 0);
     // Translated and decoded code goes: a hard reset has cleared DRAM behind the CPU's back.
@@ -496,7 +616,13 @@ void WindermereMachine::boot(bool cold) {
     // Keys held and the pen stay where they are across a reset. On held through it is only the pin's level:
     // no press was seen, so WUON and EINT2 stay clear.
     soc.power.wakeLevel = wakeKeyDown();
-    if (pen) {
+    if (geofox()) {
+        geofoxPointer = {};
+        geofoxPointer.setTouch(pen);
+        updateGeofoxPointerLine();
+    } else if (pen && eiger) {
+        eiger->setDigitiser(true, touchRaw[0], touchRaw[1]);
+    } else if (pen) {
         soc.ssp.channel[revoBoard::touchXChannel] = touchRaw[0];
         soc.ssp.channel[revoBoard::touchYChannel] = touchRaw[1];
         soc.intc.raise(winIrq::eint3);
@@ -514,9 +640,12 @@ void WindermereMachine::boot(bool cold) {
     serialReplaced();
     // The lines are as the host left them; a reset has no change to latch.
     setSerialInputs(serialInputs);
-    soc.uarts[1].modemChanged = false;
-    if (options.series5mx) updateEtnaLines();
-    soc.uartLines();
+    soc.uarts[serialUartIndex()].modemChanged = false;
+    if (sharedUart()) bindSharedUart();
+    if (hasEtna()) updateEtnaLines();
+    if (osarisCard) updateOsarisCardLines();
+    if (eiger) eiger->advanceUarts(elapsedNs);
+    else soc.uartLines();
     updateLines();
 }
 
@@ -552,23 +681,36 @@ std::vector<uint32_t> WindermereMachine::recentPcs() const {
     return out;
 }
 
+int WindermereMachine::dramBank(uint32_t address) const {
+    if (address < dramBase) return -1;
+    const unsigned bank = (address - dramBase) / bankSize;
+    return bank == 0 || (bank == 1 && options.ramBankBytes) ? int(bank) : -1;
+}
+
 bool WindermereMachine::readDram(uint32_t address, void* data, size_t n) const {
-    if (address < dramBase || address - dramBase >= bankSize || n > options.ramBytes) return false;
+    const int bank = dramBank(address);
+    const uint32_t bytes = ramBankBytes();
+    if (bank < 0 || n > bytes) return false;
     auto* out = static_cast<uint8_t*>(data);
-    for (size_t i = 0; i < n; ++i) out[i] = ramBuffer[(address - dramBase + i) & (options.ramBytes - 1)];
+    const auto* ram = ramBuffer + bank * bytes;
+    for (size_t i = 0; i < n; ++i) out[i] = ram[(address + i) & (bytes - 1)];
     return true;
 }
 
 bool WindermereMachine::writeDram(uint32_t address, const void* data, size_t n) {
-    if (address < dramBase || address - dramBase >= bankSize || n > options.ramBytes) return false;
+    const int bank = dramBank(address);
+    const uint32_t bytes = ramBankBytes();
+    if (bank < 0 || n > bytes) return false;
     auto* in = static_cast<const uint8_t*>(data);
-    for (size_t i = 0; i < n; ++i) ramBuffer[(address - dramBase + i) & (options.ramBytes - 1)] = in[i];
+    auto* ram = ramBuffer + bank * bytes;
+    const uint32_t at = address & (bytes - 1);
+    for (size_t i = 0; i < n; ++i) ram[(at + i) & (bytes - 1)] = in[i];
     // Fast: drops translated code the write lands on, as a CPU store does.
     if (fastOn && n) {
-        const uint32_t at = (address - dramBase) & (options.ramBytes - 1);
-        const size_t first = std::min<size_t>(n, options.ramBytes - at);
-        cpuArm920LeanStoredBytes(cpuCore, dramBase + at, uint32_t(first));
-        if (first < n) cpuArm920LeanStoredBytes(cpuCore, dramBase, uint32_t(n - first));
+        const size_t first = std::min<size_t>(n, bytes - at);
+        const uint32_t base = dramBase + bank * bankSize;
+        cpuArm920LeanStoredBytes(cpuCore, base + at, uint32_t(first));
+        if (first < n) cpuArm920LeanStoredBytes(cpuCore, base, uint32_t(n - first));
     }
     return true;
 }
@@ -598,61 +740,134 @@ bool WindermereMachine::screenGrey(std::vector<uint8_t>& grey, unsigned& width, 
 }
 
 unsigned WindermereMachine::contrast() const {
-    const int c = int(revoBoard::contrast(soc.gpio.data[WinGpio::b], soc.gpio.data[WinGpio::d])) + userContrast;
+    const unsigned pump = (soc.pumpcon >> (soc.power.mains ? 4 : 0)) & 15;
+    const auto& gpio = soc.gpio;
+    const int guest = series5Etna() ? psion5Board::contrast(pump, gpio.data[WinGpio::b], gpio.ddr[WinGpio::b]) :
+                      osaris() ? ((soc.pumpcon >> (soc.power.mains ? 12 : 8)) & 15) * 2 :
+                      eiger ? pump : revoBoard::contrast(gpio.data[WinGpio::b], gpio.data[WinGpio::d]);
+    const int c = guest + userContrast;
     return unsigned(c < 0 ? 0 : c > 31 ? 31 : c);
 }
 
 bool WindermereMachine::backlightOn() const {
-    return options.series5mx && !standby && soc.lcd.on() && soc.gpio.output(WinGpio::c, 4) &&
+    if (geofox()) return lcdOn() && soc.gpio.output(WinGpio::d, 1) && soc.gpio.pin(WinGpio::d, 1);
+    if (osaris()) return lcdOn() && soc.gpio.output(WinGpio::e, 2) && soc.gpio.pin(WinGpio::e, 2);
+    return (options.series5mx || series5Etna()) && lcdOn() && soc.gpio.output(WinGpio::c, 4) &&
            soc.gpio.pin(WinGpio::c, 4);
 }
 
 bool WindermereMachine::recorderLightOn() const {
-    return options.series5mx && soc.gpio.output(WinGpio::d, 4) && soc.gpio.pin(WinGpio::d, 4);
+    return (options.series5mx || series5Etna()) && soc.gpio.output(WinGpio::d, 4) &&
+           soc.gpio.pin(WinGpio::d, 4);
+}
+
+bool WindermereMachine::codecPowered() const {
+    if (geofox()) return soc.gpio.output(WinGpio::b, 6) && soc.gpio.pin(WinGpio::b, 6);
+    if (osaris()) return false;
+    return soc.gpio.output(WinGpio::d, 0) && soc.gpio.pin(WinGpio::d, 0);
 }
 
 uint32_t WindermereMachine::codecGain() const {
+    if (osaris()) return 0;
     const auto& gpio = soc.gpio;
-    if (!options.series5mx) return revoSound::codecGain(gpio);
+    if (geofox()) {
+        if (!codecPowered() || !gpio.output(WinGpio::b, 5) || !gpio.pin(WinGpio::b, 5)) return 0;
+        // The two gain levels follow the stock volume control on PB7.
+        return gpio.output(WinGpio::b, 7) && gpio.pin(WinGpio::b, 7) ? 32768 : 65536;
+    }
+    if (!options.series5mx && !series5Etna()) return revoSound::codecGain(gpio);
     if ((gpio.driven(WinGpio::d) & gpio.data[WinGpio::d] & 3) != 3) return 0;
     // VOLO and VOL1 are in the ETNA port rather than Windermere port E.
     return (4u - (etna.port & 3u)) * 16384;
 }
 
+bool WindermereMachine::validKey(unsigned column, unsigned row) const {
+    if (geofox()) return column < geofoxKeys::columns && row < geofoxKeys::rows;
+    return (column < 8 && row < 7) || (osaris() && column == osarisBoard::modifierColumn && row < 4);
+}
+
 void WindermereMachine::setKey(unsigned column, unsigned row, bool down) {
-    if (column >= 8 || row >= 7) return;
-    if (down) matrix[column] |= uint8_t(1u << row);
-    else matrix[column] &= uint8_t(~(1u << row));
-    const bool wake = wakeKeyDown();
-    if (wake != soc.power.wakeLevel) {
-        soc.wakePin(wake);
-        // The 5mx standby path masks EINT2. The wake pin still starts the core.
-        if (options.series5mx && wake) standby = false;
+    if (!validKey(column, row)) return;
+    if (geofox()) {
+        auto& keys = geofoxMatrix[column];
+        const uint16_t bit = uint16_t(1u << row);
+        if (down) keys |= bit;
+        else keys &= ~bit;
+        return;
+    }
+    uint8_t& keys = column < 8 ? matrix[column] : osarisModifiers;
+    if (down) keys |= uint8_t(1u << row);
+    else keys &= uint8_t(~(1u << row));
+    if (osaris()) {
+        auto& b = soc.gpio.input[WinGpio::b];
+        b = uint8_t((b & 15) | ((osarisModifiers ^ 15) << 4));
+        eiger->refreshKeyboard();
+        if (standby && !powerIn.batteryLow && eiger->keyboardWake()) {
+            setStandby(false);
+            halt = false;
+        }
         updateLines();
     }
+    driveWakePin(wakeKeyDown());
+}
+
+void WindermereMachine::driveWakePin(bool level) {
+    if (level == soc.power.wakeLevel) return;
+    if (eiger) {
+        // Eiger has a dedicated wake input and reports its level and latched edge in SYSFLG.
+        soc.power.wakeLevel = level;
+        if (level && standby && eiger->wakeEnabled() && !powerIn.batteryLow) {
+            soc.power.flags |= Windermere::wuon;
+            setStandby(false);
+            halt = false;
+        }
+    } else {
+        soc.wakePin(level);
+        if (options.series5mx && level) standby = false;
+    }
+    updateLines();
+}
+
+void WindermereMachine::pulseWakePin() {
+    driveWakePin(true);
+    driveWakePin(wakeKeyDown());
 }
 
 bool WindermereMachine::wakeKeyDown() const {
+    if (geofox()) return geofoxPowerKey;
+    if (osaris()) return keyDown(osarisBoard::onColumn, osarisBoard::onRow);
     return keyDown(revoBoard::onColumn, revoBoard::onRow) ||
-           (options.series5mx && (keyDown(0, 6) || keyDown(1, 6) || keyDown(7, 5)));
+           ((options.series5mx || series5Etna()) && (keyDown(0, 6) || keyDown(1, 6) || keyDown(7, 5)));
 }
 
 void WindermereMachine::applyCase() {
+    if (geofox()) return;
+    if (osaris()) {
+        if (lidOpen) soc.intc.raise(winIrq::eint1);
+        else soc.intc.clear(winIrq::eint1);
+        return;
+    }
     auto& pins = soc.gpio.input[WinGpio::b];
     // ECust reads PB6 high for a closed case. EPOC polls it for automatic switch-off.
     pins = uint8_t(lidOpen ? pins & ~0x40 : pins | 0x40);
 }
 
 void WindermereMachine::setCaseOpen(bool open) {
-    if (open == lidOpen) return;
+    if (geofox() || open == lidOpen) return;
     lidOpen = open;
     applyCase();
+    if (osaris()) {
+        if (open && standby && !powerIn.batteryLow && (soc.intc.enabled & (1u << winIrq::eint1))) {
+            setStandby(false);
+            halt = false;
+        }
+        updateLines();
+        return;
+    }
     // ECust drives PB6 high before standby when opening the case should wake the machine.
     if (open && standby && soc.gpio.output(WinGpio::b, 6) && soc.gpio.pin(WinGpio::b, 6)) {
-        soc.wakePin(true);
-        soc.wakePin(wakeKeyDown());
-        standby = false;
-        updateLines();
+        pulseWakePin();
+        if (!eiger) standby = false;
     }
 }
 
@@ -667,9 +882,58 @@ uint8_t WindermereMachine::keyboardRows(uint8_t kscan) const {
     return rows & 0x7f;
 }
 
+void WindermereMachine::updateGeofoxPointerLine() {
+    if (geofoxPointer.hasPacket()) soc.intc.raise(winIrq::eint2);
+    else soc.intc.clear(winIrq::eint2);
+}
+
+void WindermereMachine::setPointerPosition(int x, int y) {
+    if (!geofox()) return;
+    geofoxPointer.moveTo(x, y);
+    updateGeofoxPointerLine();
+    updateLines();
+}
+
+void WindermereMachine::setPointerMenu(bool down) {
+    if (!geofox()) return;
+    geofoxPointer.setMenu(down);
+    updateGeofoxPointerLine();
+    updateLines();
+}
+
+void WindermereMachine::setPowerKey(bool down) {
+    if (!geofox()) return;
+    geofoxPowerKey = down;
+    driveWakePin(down);
+}
+
 void WindermereMachine::setPen(bool down, int x, int y) {
+    if (geofox()) {
+        pen = down;
+        if (down) geofoxPointer.moveTo(x, y);
+        geofoxPointer.setTouch(down);
+        updateGeofoxPointerLine();
+        updateLines();
+        return;
+    }
     const bool pressed = down && !pen;
     pen = down;
+    if (eiger) {
+        if (down) {
+            if (osaris()) osarisBoard::touchReading(x, y, touchRaw[0], touchRaw[1]);
+            else psion5Board::touchReading(x, y, touchRaw[0], touchRaw[1]);
+        }
+        eiger->setDigitiser(down, touchRaw[0], touchRaw[1]);
+        if (osaris() && pressed && standby && !powerIn.batteryLow && (soc.intc.enabled & (1u << winIrq::eint2))) {
+            setStandby(false);
+            halt = false;
+        }
+        // EPOC leaves PD7 driven high in standby when tapping the screen should wake it.
+        if (!osaris() && pressed && standby && soc.gpio.output(WinGpio::d, 7) && soc.gpio.pin(WinGpio::d, 7))
+            pulseWakePin();
+        updateLines();
+        return;
+    }
     if (down) {
         if (options.series5mx) psion5mxBoard::touchReading(x, y, touchRaw[0], touchRaw[1]);
         else revoBoard::touchReading(x, y, touchRaw[0], touchRaw[1]);
@@ -685,8 +949,36 @@ void WindermereMachine::setPen(bool down, int x, int y) {
     updateLines();
 }
 
+bool WindermereMachine::compactFlashInserted() const {
+    if (geofoxCard) return geofoxCard->present() && cardStoreEpoch == sdCardStore(1).epoch();
+    if (osarisCard) return osarisCard->present() && cardStoreEpoch == sdCardStore(1).epoch();
+    return hasEtna() && etna.present();
+}
+
 bool WindermereMachine::insertCompactFlash(bool writeProtected) {
-    if (!options.series5mx || !etna.attach(writeProtected)) return false;
+    if (geofoxModem) return false;
+    if (geofoxCard || osarisCard) {
+        if (cardStoreEpoch != sdCardStore(1).epoch()) {
+            if (geofoxCard) geofoxCard->detach();
+            else osarisCard->detach();
+        }
+        const auto sectors = sdCardStore(1).sectorCount();
+        if (!sectors || sectors > CfAta::maxSectors) return false;
+        const CfAta::Bus media{uint32_t(sectors), !writeProtected, true, nullptr,
+            [](void*, uint32_t sector, uint8_t* data) { return sdCardStore(1).read(sector, data); },
+            [](void*, uint32_t sector, const uint8_t* data) { return sdCardStore(1).write(sector, data); },
+            [](void*) { return bool(sdCardStore(1).snapshot()); }, nullptr};
+        if (!(geofoxCard ? geofoxCard->attach(media) : osarisCard->attach(media))) return false;
+        cardStoreEpoch = sdCardStore(1).epoch();
+        soc.intc.raise(winIrq::mediaChange);
+        cardStoreId = {};
+        const char* id = sdCardStore(1).getId();
+        std::memcpy(cardStoreId.data(), id, std::min(std::strlen(id), cardStoreId.size()));
+        if (geofoxCard) updateGeofoxCardLines();
+        else updateOsarisCardLines();
+        return true;
+    }
+    if (!hasEtna() || !etna.attach(writeProtected)) return false;
     soc.intc.raise(winIrq::mediaChange);
     updateEtnaLines();
     return true;
@@ -694,6 +986,18 @@ bool WindermereMachine::insertCompactFlash(bool writeProtected) {
 
 void WindermereMachine::ejectCompactFlash() {
     if (!compactFlashInserted()) return;
+    if (geofoxCard) {
+        geofoxCard->detach();
+        soc.intc.raise(winIrq::mediaChange);
+        updateGeofoxCardLines();
+        return;
+    }
+    if (osarisCard) {
+        osarisCard->detach();
+        soc.intc.raise(winIrq::mediaChange);
+        updateOsarisCardLines();
+        return;
+    }
     etna.detach();
     soc.intc.raise(winIrq::mediaChange);
     updateEtnaLines();
@@ -701,21 +1005,134 @@ void WindermereMachine::ejectCompactFlash() {
 
 void WindermereMachine::setCompactFlashWriteProtect(bool locked) {
     if (!compactFlashInserted()) return;
+    if (geofoxCard) {
+        geofoxCard->setWriteProtected(locked);
+        updateGeofoxCardLines();
+        return;
+    }
+    if (osarisCard) {
+        osarisCard->setWriteProtected(locked);
+        updateOsarisCardLines();
+        return;
+    }
     etna.setWriteProtected(locked);
     updateEtnaLines();
 }
 
+bool WindermereMachine::setGeofoxModem(bool inserted, std::string& error) {
+    if (!geofoxCard) return false;
+    if (inserted == bool(geofoxModem)) return true;
+    if (inserted) {
+        if (compactFlashInserted()) {
+            error = "Eject the PC Card storage card first.";
+            return false;
+        }
+        auto card = std::make_unique<GeofoxModem>(this, [](void* context) {
+            return static_cast<WindermereMachine*>(context)->nanoseconds();
+        });
+        if (!card->start(error)) return false;
+        geofoxModem = std::move(card);
+    } else {
+        geofoxModem.reset();
+    }
+    soc.intc.raise(winIrq::mediaChange);
+    updateGeofoxCardLines();
+    return true;
+}
+
+std::string WindermereMachine::geofoxModemState() const {
+    return geofoxModem ? geofoxModem->describe() : "off";
+}
+
+void WindermereMachine::updateGeofoxCardLines() {
+    if (geofoxCard->present() && !compactFlashInserted()) {
+        geofoxCard->detach();
+        soc.intc.raise(winIrq::mediaChange);
+    }
+    auto& gpio = soc.gpio;
+    const bool fiveVolts = gpio.pin(WinGpio::d, 3);
+    const bool socketSupply = gpio.pin(WinGpio::d, 2) || fiveVolts;
+    const bool reset = gpio.pin(WinGpio::e, 3);
+    if (fiveVolts) gpio.input[WinGpio::e] |= 4;
+    else gpio.input[WinGpio::e] &= ~4;
+    geofoxCard->setPins({socketSupply, reset});
+    if (geofoxModem) geofoxModem->setPins({fiveVolts, reset || gpio.pin(WinGpio::d, 7)});
+    eiger->mediaDetectHigh = !geofoxCard->present() && !geofoxModem;
+    // Geofox's PC Card IREQ is dispatched through EINT1 by the board driver.
+    if (geofoxModem ? geofoxModem->interrupt() : geofoxCard->interrupt()) soc.intc.raise(winIrq::eint1);
+    else soc.intc.clear(winIrq::eint1);
+    updateLines();
+}
+
+bool WindermereMachine::geofoxCardAccess(uint32_t address, unsigned size, bool write, void* data) {
+    if (size != 1 && size != 2 && size != 4) return refuse(address, size, write, 0, "wide Geofox PC Card access");
+    catchUp();
+    cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
+    mmioSeen = true;
+    updateGeofoxCardLines();
+    if (address == GeofoxPcCard::registerBase) {
+        if (!write) {
+            const uint32_t status = geofoxModem ? geofoxModem->status() : geofoxCard->status();
+            std::memcpy(data, &status, size);
+        }
+    } else {
+        const uint32_t offset = address - GeofoxPcCard::cardBase;
+        auto* bytes = static_cast<uint8_t*>(data);
+        if (!(geofoxModem ? geofoxModem->access(offset, size, write, bytes)
+                         : geofoxCard->access(offset, size, write, bytes)))
+            return refuse(address, size, write, 0, "unmapped Geofox PC Card access");
+        updateGeofoxCardLines();
+    }
+    if (mmioTrace) {
+        uint32_t value = 0;
+        std::memcpy(&value, data, size);
+        mmioTrace(cpuGetCurInstrPC(cpuCore), address, size, write, value);
+    }
+    return true;
+}
+
+void WindermereMachine::updateOsarisCardLines() {
+    auto& b = soc.gpio.input[WinGpio::b];
+    b = uint8_t((b & ~1u) | (eiger->cardEnabled() && osarisCard->readyPin() ? 1u : 0u));
+    if (osarisCard->interrupt()) soc.intc.raise(winIrq::extFiq);
+    else soc.intc.clear(winIrq::extFiq);
+    updateLines();
+}
+
+bool WindermereMachine::osarisCardAccess(uint32_t address, unsigned size, bool write, void* data) {
+    if (size != 1 && size != 2 && size != 4) return refuse(address, size, write, 0, "wide CL-PS6700 access");
+    catchUp();
+    cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
+    mmioSeen = true;
+    if (osarisCard->present() && !compactFlashInserted()) osarisCard->detach();
+    if (!eiger->cardEnabled()) {
+        if (!write) std::memset(data, 0xff, size);
+    } else if (!osarisCard->access(address - ClPs6700::cardBase, size, write, static_cast<uint8_t*>(data))) {
+        return refuse(address, size, write, 0, "unmapped CL-PS6700 register");
+    }
+    updateOsarisCardLines();
+    if (mmioTrace) {
+        uint32_t value = 0;
+        std::memcpy(&value, data, size);
+        mmioTrace(cpuGetCurInstrPC(cpuCore), address, size, write, value);
+    }
+    return true;
+}
+
 void WindermereMachine::updateEtnaLines() {
-    auto& input = soc.gpio.input[WinGpio::d];
-    input = uint8_t((input & ~0x80u) | (etna.present() ? 0x80u : 0));
-    // Stock 5mx binds ETNA's child interrupts under IrqExt1. MCEOI acknowledges the separate door edge.
+    if (options.series5mx) {
+        auto& input = soc.gpio.input[WinGpio::d];
+        input = uint8_t((input & ~0x80u) | (etna.present() ? 0x80u : 0));
+    }
+    // ETNA's child interrupts go through IrqExt1. MCEOI acknowledges the separate door edge.
     if (etna.interrupt()) soc.intc.raise(winIrq::eint1);
     else soc.intc.clear(winIrq::eint1);
     updateLines();
 }
 
 bool WindermereMachine::screen(WinFrame& out) const {
-    return winLcdDecode(soc.lcd, [this](uint32_t pa, void* d, size_t n) { return readDram(pa, d, n); }, out);
+    const auto read = [this](uint32_t pa, void* d, size_t n) { return readDram(pa, d, n); };
+    return eiger ? eiger->screen(standby, read, out) : winLcdDecode(soc.lcd, read, out);
 }
 
 // An undefined instruction stops the run: EPOC's boot isn't known to use any on purpose.
@@ -725,6 +1142,7 @@ void WindermereMachine::undefinedTaken(void* context, uint32_t pc, uint32_t inst
     m.undefinedPending = true;
     m.undefinedPc = pc;
     m.undefinedInstr = instr;
+    if (m.eiger) cpuSetSlowPath(m.cpuCore, SLOW_PATH_REASON_RESCHEDULE);
 }
 
 bool WindermereMachine::refuse(uint32_t address, unsigned size, bool write, uint32_t value, const std::string& text) {
@@ -767,7 +1185,7 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
     auto& m = *static_cast<WindermereMachine*>(context);
     // ROM copies: each chip select repeats its chip.
     if (address < 2 * csSize) {
-        if (m.options.bootFlash) {
+        if (m.options.bootFlash || (m.osaris() && address >= cs1Base)) {
             if (!write) std::memset(data, 0xff, size);
             return true;
         }
@@ -780,10 +1198,12 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
         std::memcpy(data, m.romImage.data() + at, size);
         return true;
     }
-    // DRAM copies through the first bank.
-    if (address >= dramBase && address < dramBase + bankSize) {
-        const uint32_t at = address & (m.options.ramBytes - 1);
-        if (at + size > m.options.ramBytes) return m.refuse(address, size, write, 0, "DRAM access across a copy");
+    const uint32_t bankBytes = m.ramBankBytes();
+    const int bank = m.dramBank(address);
+    if (bank >= 0) {
+        const uint32_t offset = address & (bankBytes - 1);
+        if (offset + size > bankBytes) return m.refuse(address, size, write, 0, "DRAM access across a copy");
+        const uint32_t at = offset + bank * bankBytes;
         if (write) std::memcpy(m.ramBuffer + at, data, size);
         else std::memcpy(data, m.ramBuffer + at, size);
         return true;
@@ -795,16 +1215,21 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
         if (!write) std::memset(data, 0, size);
         return true;
     }
-    if (address >= Windermere::base && address < Windermere::base + Windermere::size) {
+    if (address >= m.asic.base && address - m.asic.base < m.asic.size) {
         if (size != 1 && size != 2 && size != 4) return m.refuse(address, size, write, 0, "register access wider than a word");
         if (address & (size - 1)) return m.refuse(address, size, write, 0, "unaligned register access");
         uint32_t value = 0;
         if (write) std::memcpy(&value, data, size);
-        if (!m.mmio(address - Windermere::base, size, write, value)) return false;
+        if (!(m.*m.asic.access)(address - m.asic.base, size, write, value)) return false;
         if (!write) std::memcpy(data, &value, size);
         return true;
     }
-    if (m.options.series5mx && address >= psion5mxBoard::etnaBase &&
+    if (m.geofoxCard && (address == GeofoxPcCard::registerBase ||
+                        (address >= GeofoxPcCard::cardBase && address < Eiger::base)))
+        return m.geofoxCardAccess(address, size, write, data);
+    if (m.osarisCard && address >= ClPs6700::cardBase && address - ClPs6700::cardBase < ClPs6700::size)
+        return m.osarisCardAccess(address, size, write, data);
+    if (m.hasEtna() && address >= psion5mxBoard::etnaBase &&
         address < psion5mxBoard::etnaBase + psion5mxBoard::etnaSize && size <= 4) {
         uint32_t value = 0;
         if (write) std::memcpy(&value, data, size);
@@ -812,7 +1237,7 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
         if (!write) std::memcpy(data, &value, size);
         return true;
     }
-    if (m.options.series5mx && address >= PsionEtna::cardBase &&
+    if (m.hasEtna() && address >= PsionEtna::cardBase &&
         address < PsionEtna::cardBase + 4 * PsionEtna::windowSize && (size == 1 || size == 2 || size == 4)) {
         m.catchUp();
         cpuSetSlowPath(m.cpuCore, SLOW_PATH_REASON_RESCHEDULE);
@@ -821,7 +1246,7 @@ bool WindermereMachine::access(void* context, uint32_t address, uint_fast8_t siz
         if (m.copyLoopFound && m.pollSkip && m.history.empty() && !m.mmioTrace && !write && size == 2 &&
             cpuGetCurInstrPC(m.cpuCore) == copyReadPc)
             m.copyHit = true;
-        m.etna.accessCard(address - PsionEtna::cardBase, size, write, static_cast<uint8_t*>(data));
+        m.etna.accessCard(address - PsionEtna::cardBase, size, write, static_cast<uint8_t*>(data), m.series5Etna());
         m.updateEtnaLines();
         if (m.mmioTrace) {
             uint32_t value = 0;
@@ -845,16 +1270,39 @@ bool WindermereMachine::etnaAccess(uint32_t offset, unsigned size, bool write, u
         for (unsigned i = 0; i < size; ++i) etna.writeReg(offset + i, uint8_t(value >> (8 * i)));
         if (offset <= PsionEtna::portA && offset + size > PsionEtna::portA) pins();
     } else {
+        const auto output = series5Eeprom.DataOut();
+        const bool eepromBit = series5Etna() ? !output.driven || output.high : eeprom.dataOut();
         value = 0;
         for (unsigned i = 0; i < size; ++i)
-            value |= uint32_t(etna.readReg(offset + i, eeprom.dataOut(), options.bootFlash)) << (8 * i);
+            value |= uint32_t(etna.readReg(offset + i, eepromBit, options.bootFlash)) << (8 * i);
     }
     updateEtnaLines();
     if (mmioTrace) mmioTrace(cpuGetCurInstrPC(cpuCore), psion5mxBoard::etnaBase + offset, size, write, value);
     return true;
 }
 
-bool WindermereMachine::mmio(uint32_t offset, unsigned size, bool write, uint32_t& value) {
+bool WindermereMachine::eigerMmio(uint32_t offset, unsigned size, bool write, uint32_t& value) {
+    catchUp();
+    cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
+    mmioSeen = true;
+    soc.timeNs = elapsedNs;
+    if (series5Etna() && write && offset == 0x500) eiger->cardSupply = etna.powered() ? 3300 : 0;
+    if (osaris() && !write && offset == 0) {
+        const auto out = series5Eeprom.DataOut();
+        auto& input = soc.gpio.input[WinGpio::a];
+        input = uint8_t((input & 0x7f) | (out.driven && out.high ? 0x80 : 0));
+    }
+    if (eiger->access(offset, size, write, value) != WinAccess::ok)
+        return refuse(asic.base + offset, size, write, value, "unmodelled Eiger register");
+    if (mmioTrace) mmioTrace(cpuGetCurInstrPC(cpuCore), asic.base + offset, size, write, value);
+    if (fastOn && !write && size == 4 && offset == Eiger::intStatus && !(value & eigerTc2Mask))
+        notePollRead();
+    if (osarisCard && offset == 0x1100 && write) updateOsarisCardLines();
+    else updateLines();
+    return true;
+}
+
+bool WindermereMachine::windermereMmio(uint32_t offset, unsigned size, bool write, uint32_t& value) {
     // The registers see the time at the instruction doing the access, and the batch ends after it, as the
     // access may have moved the next event.
     catchUp();
@@ -874,11 +1322,7 @@ bool WindermereMachine::mmio(uint32_t offset, unsigned size, bool write, uint32_
     }
     if (mmioTrace) mmioTrace(cpuGetCurInstrPC(cpuCore), Windermere::base + offset, size, write, value);
     // INTSR's raw bits read by a poll loop: the batch ends after it, so run() can look at the pass.
-    if (offset == 0x504 && !write && pollLoopsFound && pollSkip && history.empty()) {
-        const uint32_t pc = cpuGetCurInstrPC(cpuCore), lr = cpuGetRegisters(cpuCore)[14];
-        for (unsigned n = 0; n < sizeof pollLoops / sizeof pollLoops[0]; ++n)
-            if ((pollLoopsFound >> n & 1) && pollLoops[n].readPc == pc && pollLoops[n].lr == lr) pollHit = n + 1;
-    }
+    if (offset == 0x504 && !write) notePollRead();
     if (options.series5mx && write && (offset == 0xe04 || offset == 0xe14)) updateEtnaLines();
     else updateLines();
     return true;
@@ -887,16 +1331,28 @@ bool WindermereMachine::mmio(uint32_t offset, unsigned size, bool write, uint32_
 // The board's pins after a GPIO change: the EEPROM on PB0 (CS), PB1 (clock), PE2 (data in), PE3 (data out),
 // and the gauge on PD7, which the host pulls low where it drives the pin with a 0.
 void WindermereMachine::pins() {
-    if (options.series5mx) {
+    if (series5Etna()) {
+        const auto& gpio = soc.gpio;
+        series5Eeprom.Pins(gpio.pin(WinGpio::b, 0), gpio.pin(WinGpio::b, 1), true, (etna.port & 4) != 0);
+    } else if (osaris()) {
+        auto& gpio = soc.gpio;
+        series5Eeprom.Pins(gpio.pin(WinGpio::b, 3), gpio.pin(WinGpio::b, 2), true, gpio.pin(WinGpio::d, 6));
+    } else if (options.series5mx) {
         const auto& g = soc.gpio;
         eeprom.pins(g.pin(WinGpio::b, 0), g.pin(WinGpio::b, 1), true, (etna.port & 4) != 0);
         etna.setPowerDisabled(g.output(WinGpio::b, 7) && (g.data[WinGpio::b] & 0x80));
+    } else if (geofoxCard) {
+        updateGeofoxCardLines();
     } else {
         revoEepromPins(soc, eeprom);
         gauge.setRate(soc.cpuHz(), runHz());
         gauge.host(soc.gpio.output(WinGpio::d, 7) && !(soc.gpio.data[WinGpio::d] & 0x80), elapsedNs);
     }
     infraredChanged();
+    serialDtrChanged();
+}
+
+void WindermereMachine::serialDtrChanged() {
     const bool dtr = serialPowered() && serialDtr();
     if (dtr != cableDtr) {
         cableDtr = dtr;
@@ -904,8 +1360,18 @@ void WindermereMachine::pins() {
     }
 }
 
+void WindermereMachine::notePollRead() {
+    if (!pollLoopsFound || !pollSkip || !history.empty()) return;
+    if (eiger && cycleCount < pollQuietUntil) return;
+    const uint32_t pc = cpuGetCurInstrPC(cpuCore), lr = cpuGetRegisters(cpuCore)[14];
+    const auto table = pollTable(options.asic);
+    for (unsigned n = 0; n < table.size; ++n)
+        if ((pollLoopsFound >> n & 1) && table.loops[n].readPc == pc && table.loops[n].lr == lr)
+            pollHit = n + 1;
+}
+
 void WindermereMachine::updateLines() {
-    const bool irq = soc.intc.irq(), fiq = soc.intc.fiq();
+    const bool irq = eiger ? eiger->irq() : soc.intc.irq(), fiq = soc.intc.fiq();
     if (irq != irqLine) { cpuIrq(cpuCore, false, irq); irqLine = irq; }
     if (fiq != fiqLine) { cpuIrq(cpuCore, true, fiq); fiqLine = fiq; }
 }
@@ -918,9 +1384,8 @@ void WindermereMachine::catchUp() {
     }
 }
 
-// The interpreter's count: clocks in Exact, instructions in Fast (its cost model is off there).
 void WindermereMachine::settle(uint64_t ran) {
-    if (fastOn) chargeFast(ran);
+    if (flatFastTiming()) chargeFast(ran);
     else advance(ran);
 }
 
@@ -931,14 +1396,25 @@ void WindermereMachine::advance(uint64_t clocks) {
     cycleCount += clocks;
     const uint64_t ns = mulDiv(clocks, 1000000000, hz, nsRest);
     elapsedNs += ns;
-    const uint64_t t512k = mulDiv(clocks, hz512k, hz, rest512k);
-    const uint64_t t2k = mulDiv(clocks, hz2k, hz, rest2k);
     const uint64_t t32k = mulDiv(clocks, hz32k, hz, rest32k);
     soc.timeNs = elapsedNs;
+    if (eiger && standby) {
+        if (osaris()) series5Eeprom.Advance(ns);
+        soc.rtc.advance(t32k, soc.intc);
+        updateLines();
+        return;
+    }
+    const uint64_t t512k = mulDiv(clocks, hz512k, hz, rest512k);
+    const uint64_t t2k = mulDiv(clocks, hz2k, hz, rest2k);
     soc.advance(t512k, t2k, t32k);
-    eeprom.advance(ns);
-    revoEepromSample(soc, eeprom);
-    soc.advanceUarts(elapsedNs);
+    if (eiger) {
+        series5Eeprom.Advance(ns);
+        eiger->advanceUarts(elapsedNs);
+    } else {
+        eeprom.advance(ns);
+        revoEepromSample(soc, eeprom);
+        soc.advanceUarts(elapsedNs);
+    }
     updateLines();
 }
 
@@ -953,16 +1429,22 @@ uint64_t WindermereMachine::cyclesToEvent() const {
         const uint64_t c = need <= rest ? 1 : uint64_t(div128(need - rest + domainHz - 1, domainHz));
         best = std::min(best, std::max<uint64_t>(c, 1));
     };
+    consider(soc.rtc.ticksToEvent(), hz32k, rest32k);
+    // Host work, on the first clock that reaches hostNextNs (advance's nanoseconds and their remainder).
+    if (hostNextNs != UINT64_MAX && hostService)
+        consider(hostNextNs > elapsedNs ? hostNextNs - elapsedNs : 0, 1000000000, nsRest);
+    if (eiger && standby) return best;
+    if (geofoxModem) {
+        const uint64_t at = geofoxModem->nextEvent();
+        if (at != UINT64_MAX) consider(at > elapsedNs ? at - elapsedNs : 0, 1000000000, nsRest);
+    }
     for (const WinTimer& t : soc.timers) {
         if (!t.enabled()) continue;
         if (t.fastClock()) consider(t.ticksToEvent(), hz512k, rest512k);
         else consider(t.ticksToEvent(), hz2k, rest2k);
     }
-    consider(soc.rtc.ticksToEvent(), hz32k, rest32k);
     // The codec's next sample, which may raise its interrupt.
     consider(soc.codec.ticksToEvent(), hz512k, rest512k);
-    // Host work, on the first clock that reaches hostNextNs (advance's nanoseconds and their remainder).
-    if (hostNextNs != UINT64_MAX && hostService) consider(hostNextNs > elapsedNs ? hostNextNs - elapsedNs : 0, 1000000000, nsRest);
     // The gauge's next level change on PD7, so a poll on the pin sees it at its time.
     const uint64_t gaugeAt = gauge.nextChange(elapsedNs);
     if (gaugeAt != UINT64_MAX) consider(gaugeAt - elapsedNs, 1000000000, nsRest);
@@ -972,6 +1454,16 @@ uint64_t WindermereMachine::cyclesToEvent() const {
         if (at != UINT64_MAX) consider(at > elapsedNs ? at - elapsedNs : 0, 1000000000, nsRest);
     }
     return best;
+}
+
+void WindermereMachine::setStandby(bool sleeping) {
+    if (standby == sleeping) return;
+    standby = sleeping;
+    if (sleeping && osarisCard) {
+        osarisCard->standby();
+        updateOsarisCardLines();
+    }
+    if (eiger && soc.buzzerChanged) soc.buzzerChanged();
 }
 
 void WindermereMachine::step(uint64_t clocks) {
@@ -992,7 +1484,7 @@ void WindermereMachine::step(uint64_t clocks) {
     }
     if (soc.standbyRequested) {
         soc.standbyRequested = false;
-        standby = true;
+        if (!eiger || !eiger->pending()) setStandby(true);
     }
 }
 
@@ -1009,16 +1501,21 @@ WinStop WindermereMachine::run(uint64_t clocks) {
             hostService();
             continue;
         }
+        if (geofoxModem && !standby && geofoxModem->nextEvent() <= elapsedNs) {
+            geofoxModem->service(elapsedNs);
+            updateGeofoxCardLines();
+        }
         if (cycleCount >= target) {
             stopped.stop = WinStop::budget;
             break;
         }
-        // HALT and standby: time goes on to the next event; any interrupt INTENS lets through ends them.
-        // ASSUMPTION "Windermere standby": every clock domain runs on in standby as in HALT (EKern stops
-        // TC1 and TC2 first), and the same interrupts end it.
+        // In Eiger standby only the RTC runs. A match can wake the CPU if its interrupt is enabled.
         if (halt || standby) {
-            if (soc.intc.status()) {
-                halt = standby = false;
+            const bool awake = eiger && standby ? !powerIn.batteryLow && (soc.intc.status() & (1u << winIrq::rtcMatch)) :
+                               eiger ? eiger->pending() : soc.intc.status() != 0;
+            if (awake) {
+                halt = false;
+                setStandby(false);
                 continue;
             }
             uint64_t skip = cyclesToEvent();
@@ -1035,7 +1532,17 @@ WinStop WindermereMachine::run(uint64_t clocks) {
         const bool fast = fastOn && history.empty();
         const uint64_t n =
             history.empty() ? std::min<uint64_t>({fast ? fastSpan : batch, cyclesToEvent(), target - cycleCount}) : 1;
-        if (fast) {
+        if (fast && eiger) {
+            uint32_t instructions = 0;
+            const uint32_t clocks = cpuArm7100RunJit(cpuCore, uint32_t(n), &instructions);
+            if (instructions) {
+                jitRetiredCount += instructions;
+                advance(clocks);
+            } else {
+                // Stay in the interpreter until MMIO, an event or the end of this window.
+                step(n);
+            }
+        } else if (fast) {
             runFast(n);
         } else {
             const uint32_t stepPc = pc();
@@ -1134,15 +1641,17 @@ void WindermereMachine::chargeFast(uint64_t instructions) {
 
 bool WindermereMachine::setFastEngine(bool fast) {
     if (fast == fastOn) return true;
+    if (eiger && options.cpuModel != ArmCpuModel::arm7100) return false;
     cpuArm920SetLean(cpuCore, fast ? leanPage : nullptr, fast ? leanGuard : nullptr, this);
     if (fast && !cpuArm920SetJit(cpuCore, true)) {
         cpuArm920SetLean(cpuCore, nullptr, nullptr, this);
         return false;
     }
     if (!fast) cpuArm920SetJit(cpuCore, false);
-    cpuArm920LeanReset(cpuCore);
-    // Fast counts instructions (chargeFast); Exact has the ARM710T cost model, started afresh.
-    cpuSetCostModel(cpuCore, !fast, uint8_t(cost::Core::arm710t), !fast);
+    if (!eiger) {
+        cpuArm920LeanReset(cpuCore);
+        cpuSetCostModel(cpuCore, !fast, uint8_t(cost::Core::arm710t), !fast);
+    }
     fastOn = fast;
     return true;
 }
@@ -1153,14 +1662,17 @@ bool WindermereMachine::setFastEngine(bool fast) {
 uint8_t* WindermereMachine::leanPage(void* context, uint32_t pa, bool write, bool* counted) {
     auto& m = *static_cast<WindermereMachine*>(context);
     *counted = false;
-    if (pa >= dramBase && pa - dramBase < bankSize) {
+    const int bank = m.dramBank(pa);
+    if (bank >= 0) {
         *counted = true;
-        return m.ramBuffer + ((pa - dramBase) & (m.options.ramBytes - 1) & ~0xfffu);
+        const uint32_t bytes = m.ramBankBytes();
+        return m.ramBuffer + bank * bytes + (pa & (bytes - 1) & ~0xfffu);
     }
     if (write || pa >= 2 * csSize) return nullptr;
     if (m.options.bootFlash) return pa < m.options.romChipBytes ? m.romImage.data() + (pa & ~0xfffu) : nullptr;
     const bool second = pa >= cs1Base;
     const uint32_t chip = second ? m.options.cs1Bytes() : m.options.romChipBytes;
+    if (!chip) return nullptr;
     return m.romImage.data() + (second ? m.options.romChipBytes : 0) + (pa & (chip - 1) & ~0xfffu);
 }
 
@@ -1175,18 +1687,20 @@ bool WindermereMachine::leanGuard(uint32_t, const uint32_t*, uint32_t, uint32_t)
 // or pollRetries passes that didn't repeat, the loop runs as it is until the next event. No mark is kept or
 // compared while an unmasked interrupt is due.
 void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
-    const PollLoop& l = pollLoops[loop];
+    const PollLoop& l = pollTable(options.asic).loops[loop];
     uint32_t* r = cpuGetRegisters(cpuCore);
     if (cycleCount < pollQuietUntil || r[15] != l.readPc + 4 || !pollCodeHere(loop)) return;
     const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
     // An interrupt the CPU will take next, as in copyPass: a cached handler that leaves the loop's registers
     // as they were (one that masks its source leaves INTSR's raw bits as they were too) would run inside the
     // next pass and make it look like a long pass that repeats. No mark until it has been taken.
-    if ((soc.intc.irq() && !(cpsr & ARM_SR_I)) || (soc.intc.fiq() && !(cpsr & ARM_SR_F))) {
+    if ((irqLine && !(cpsr & ARM_SR_I)) || (fiqLine && !(cpsr & ARM_SR_F))) {
         if (pollMark) pollMark->serial = 0;
         return;
     }
     const uint64_t toEvent = cyclesToEvent();
+    const uint64_t eventAt = toEvent == UINT64_MAX ? UINT64_MAX : cycleCount + toEvent;
+    const uint64_t quietUntil = eiger ? std::min(eventAt, target) : eventAt;
     PollMark* mark = pollMark.get();
     auto keep = [&] {
         if (!pollMark) pollMark = std::make_unique<PollMark>();
@@ -1197,7 +1711,7 @@ void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
         mark->cycles = cycleCount;
         mark->retired = jitRetiredCount + leanRetiredCount + stepRetiredCount;
         mark->idle = idleCount;
-        mark->eventAt = toEvent == UINT64_MAX ? UINT64_MAX : cycleCount + toEvent;
+        mark->eventAt = eventAt;
         mark->misses = 0;
         std::memcpy(mark->regs, r, sizeof mark->regs);
         mark->cpsr = cpsr;
@@ -1209,7 +1723,7 @@ void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
     // A pass that didn't repeat (the first pass often fills cache lines) is tried again from here, a few
     // times before the loop is left to run as it is until the next event.
     auto retry = [&] {
-        if (++mark->misses >= pollRetries) pollQuietUntil = toEvent == UINT64_MAX ? UINT64_MAX : cycleCount + toEvent;
+        if (++mark->misses >= pollRetries) pollQuietUntil = quietUntil;
         const unsigned misses = mark->misses;
         keep();
         mark->misses = misses;
@@ -1222,22 +1736,24 @@ void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
     }
     Arm710CostState cost;
     if (!cpuArm710CostCapture(cpuCore, cost)) return retry();
-    // Fast has no cost model; a pass is its instructions there.
+    const bool flat = flatFastTiming();
     const uint64_t passInstructions = jitRetiredCount + leanRetiredCount + stepRetiredCount - mark->retired;
-    if (fastOn ? !passInstructions || passInstructions > 4096 : false) return retry();
+    if (flat && (!passInstructions || passInstructions > 4096)) return retry();
     const cost::Arm710Cache &a = mark->cost.cache, &b = cost.cache;
     bool drained = true;
     for (uint64_t d : a.drain) drained &= d <= mark->cost.clock;
-    if (!fastOn &&
-        (!drained || a.random != b.random || a.next != b.next || std::memcmp(a.tag, b.tag, sizeof a.tag)))
+    if (!flat && (!drained || a.random != b.random || std::memcmp(a.tag, b.tag, sizeof a.tag))) return retry();
+    if (!flat && a.next != b.next) {
+        // Two buffered stack stores can rotate through the four slots. Compare two passes in that case.
+        if (eiger && b.next == (a.next + 2) % cost::Arm710Cache::kBuffer && !b.emptyWait(cost.clock)) return;
         return retry();
-    // From here on the loop runs as it is until the next event.
-    pollQuietUntil = toEvent == UINT64_MAX ? UINT64_MAX : cycleCount + toEvent;
+    }
+    if (eiger && b.emptyWait(cost.clock)) return retry();
+    pollQuietUntil = quietUntil;
     mark->serial = 0;
-    // Passes that end before the next event and the run's end. In Fast k passes charge at most
-    // (k * passInstructions * fastClocksNum + fastClocksDen - 1) / fastClocksDen clocks.
+    // Passes that end before the next event and the run's end, including rounded flat charges.
     auto fit = [&](uint64_t clocks) -> uint64_t {
-        if (!fastOn) return clocks / pass;
+        if (!flat) return clocks / pass;
         const __uint128_t room = __uint128_t(clocks) * fastClocksDen;
         return room < fastClocksDen ? 0 : uint64_t((room - fastClocksDen) / (__uint128_t(passInstructions) * fastClocksNum));
     };
@@ -1250,7 +1766,7 @@ void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
     }
     if (passes < pollMinPasses) return;
     const uint64_t before = cycleCount;
-    if (fastOn) {
+    if (flat) {
         chargeFast(passes * passInstructions);
     } else {
         advance(passes * pass);
@@ -1266,8 +1782,29 @@ void WindermereMachine::pollPass(unsigned loop, uint64_t target) {
 // A loop whose code is in DRAM (the Pro's OS) is taken only while its code is there at the virtual addresses
 // it runs from; the rest were checked in the ROM at start.
 bool WindermereMachine::pollCodeHere(unsigned loop) const {
-    if (!pollLoops[loop].dram) return true;
-    for (const CodeRange& r : pollLoops[loop].code) {
+    const PollLoop& entry = pollTable(options.asic).loops[loop];
+    if (eiger) {
+        const uint32_t* regs = cpuGetRegisters(cpuCore);
+        const uint32_t sp = regs[13];
+        if (regs[4] != eigerTc2Mask || (sp & 7)) return false;
+        // The stock stack is in the second DRAM bank. Eight-byte alignment keeps both words in one MMU subpage.
+        const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
+        const bool privileged = (cpsr & ARM_SR_M) != ARM_SR_MODE_USR;
+        const auto stack = mmuTranslateInspectAccess(cpuGetMMU(cpuCore), sp, privileged, true);
+        uint32_t caller;
+        if (!MMU_TRANSLATE_RESULT_OK(stack) ||
+            !readDram(MMU_TRANSLATE_RESULT_PA(stack) + 4, &caller, sizeof caller) || caller != entry.stackCaller)
+            return false;
+        for (const CodeRange& r : entry.code) {
+            if (!r.to) continue;
+            uint32_t pa;
+            if (!cpuInspectMapping(cpuCore, r.from, r.to - r.from, pa) || pa != r.from - epocRomVa)
+                return false;
+        }
+        return true;
+    }
+    if (!entry.dram) return true;
+    for (const CodeRange& r : entry.code) {
         if (!r.to) continue;
         uint8_t code[64];
         if (r.to - r.from > sizeof code || !cpuInspectRead(cpuCore, r.from, code, r.to - r.from) ||
@@ -1396,12 +1933,17 @@ namespace {
                        secTlb = stateFourcc("TLB "), secCost = stateFourcc("C710"), secDram = stateFourcc("DRAM"),
                        secBlocks = stateFourcc("BLKS"), secEeprom = stateFourcc("EEPR"), secMachine = stateFourcc("MACH"),
                        secGauge = stateFourcc("BQ18"), secCodec = stateFourcc("CODC"), secEtna = stateFourcc("ETNA"),
-                       secPsion5mx = stateFourcc("5MXP"), secRevoBoard = stateFourcc("REVB");
+                       secPsion5mx = stateFourcc("5MXP"), secRevoBoard = stateFourcc("REVB"), secEiger = stateFourcc("EIGR"),
+                       secOsaris = stateFourcc("OSAR"), secGeofox = stateFourcc("GFOX");
+    constexpr uint32_t eigerCodecVersion = 9;
     constexpr uint64_t layoutFor(uint32_t version) {
         return stateLayoutMix(stateLayoutMix(0xcbf29ce484222325ull, 0x57494e44), version);
     }
     constexpr uint32_t oldestVersion = 7;
-    constexpr uint64_t winLayout = layoutFor(WindermereMachine::stateVersion);
+    constexpr uint64_t asicLayout(uint32_t version, WindermereOptions::Asic asic) {
+        return asic == WindermereOptions::Asic::windermere ? layoutFor(version) :
+               stateLayoutMix(layoutFor(version), stateFourcc("EIGR") + uint32_t(asic));
+    }
     // The CPU, fetch continuation and TLB sections' version, pinned for the Revo's saved sessions. When the
     // ARM920T state changes for another machine, add a reader here for the Revo's old sections first.
     constexpr uint32_t winCpuVersion = 1;
@@ -1437,7 +1979,7 @@ bool WindermereMachine::saveState(std::vector<uint8_t>& out, std::string& why) {
         return false;
     }
     cpuDropTranslatedCode(cpuCore);
-    StateContainerWriter file(out, winStateRevision, winLayout, 0);
+    StateContainerWriter file(out, winStateRevision, asicLayout(stateVersion, options.asic), 0);
     {
         auto a = file.begin(secIdentity, stateVersion);
         uint32_t ram = options.ramBytes, chip = options.romChipBytes, rom = romCrc;
@@ -1456,12 +1998,22 @@ bool WindermereMachine::saveState(std::vector<uint8_t>& out, std::string& why) {
     { auto a = file.begin(secBlocks, stateVersion); soc.state(a); file.end(); }
     {
         auto a = file.begin(secEeprom, stateVersion);
-        Microwire64x16::State e = eeprom.saved();
-        RevoEeprom::state(a, e);
+        if (eiger) {
+            auto chip = series5Eeprom.Save();
+            RevoEeprom::microwireState<Microwire16x16>(a, chip);
+        } else {
+            auto chip = eeprom.saved();
+            RevoEeprom::state(a, chip);
+        }
         file.end();
     }
     { auto a = file.begin(secGauge, stateVersion); gauge.state(a); file.end(); }
-    { auto a = file.begin(secCodec, stateVersion); soc.codec.stateFifo(a); file.end(); }
+    {
+        auto a = file.begin(secCodec, eiger ? eigerCodecVersion : stateVersion);
+        soc.codec.stateFifo(a);
+        if (eiger) soc.codec.stateRecord(a);
+        file.end();
+    }
     {
         auto a = file.begin(secMachine, stateVersion);
         MachineFields f{{cycleCount, idleCount, elapsedNs, batchAdvanced, nsRest, rest512k, rest2k, rest32k,
@@ -1474,14 +2026,45 @@ bool WindermereMachine::saveState(std::vector<uint8_t>& out, std::string& why) {
         f.state(a);
         file.end();
     }
-    if (options.series5mx) {
+    if (eiger) {
+        auto a = file.begin(secEiger, 1);
+        eiger->registers().state(a);
+        file.end();
+    }
+    if (hasEtna()) {
         auto a = file.begin(secEtna, 2);
         etna.state(a);
         file.end();
+    }
+    if (options.series5mx) {
         auto board = file.begin(secPsion5mx, 2);
         soc.codec.stateRecord(board);
         board.DoBool(lidOpen);
         board.Do8(soc.ssp.lastCommand);
+        file.end();
+    } else if (osarisCard) {
+        auto board = file.begin(secOsaris, 1);
+        ClPs6700 card = *osarisCard;
+        const bool inserted = compactFlashInserted();
+        if (!inserted) card.detach();
+        uint32_t sectors = card.sectors();
+        auto id = inserted ? cardStoreId : PsionEtna::CardId{};
+        board.DoBool(lidOpen).Do8(osarisModifiers).DoBuffer(id.data(), id.size());
+        card.state(board, sectors);
+        file.end();
+    } else if (geofoxCard) {
+        auto board = file.begin(secGeofox, geofoxModem ? 2 : 1);
+        GeofoxPcCard card = *geofoxCard;
+        const bool inserted = compactFlashInserted();
+        if (!inserted) card.detach();
+        uint32_t sectors = card.sectors();
+        auto id = inserted ? cardStoreId : PsionEtna::CardId{};
+        bool us = geofoxUsKeyboard();
+        board.DoBool(us).DoBool(geofoxPowerKey).DoBuffer16(geofoxMatrix.data(), geofoxMatrix.size())
+             .DoBuffer(id.data(), id.size());
+        geofoxPointer.state(board);
+        card.state(board, sectors);
+        if (geofoxModem) geofoxModem->state(board);
         file.end();
     } else {
         auto board = file.begin(secRevoBoard, 1);
@@ -1500,7 +2083,7 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     }
     uint32_t version = 0;
     for (uint32_t v = oldestVersion; v <= stateVersion; ++v)
-        if (file.layoutFingerprint == layoutFor(v)) version = v;
+        if (file.layoutFingerprint == asicLayout(v, options.asic)) version = v;
     if (file.coreRevision != winStateRevision || !version) {
         why = "saved by another version of Frond's Windermere machine";
         return false;
@@ -1560,9 +2143,18 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     blocks.state(a);
     if (!done(a, "blocks")) return false;
 
+    Eiger::Registers eigerState;
+    if (eiger) {
+        if (!open(secEiger, 1, a)) { why = "no saved Eiger registers"; return false; }
+        eigerState.state(a);
+        if (!done(a, "Eiger registers")) return false;
+    }
+
     Microwire64x16::State chipState{};
+    Microwire16x16::State series5ChipState{};
     if (!open(secEeprom, version, a)) { why = "no saved EEPROM"; return false; }
-    RevoEeprom::state(a, chipState);
+    if (eiger) RevoEeprom::microwireState<Microwire16x16>(a, series5ChipState);
+    else RevoEeprom::state(a, chipState);
     if (!done(a, "EEPROM")) return false;
 
     RevoGauge gaugeState;
@@ -1571,10 +2163,17 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     if (!done(a, "gauge")) return false;
 
     WinCodec codecState;
+    codecState.fifoDepth = soc.codec.fifoDepth;
     if (version >= 8) {
-        if (!open(secCodec, version, a)) { why = "no saved codec"; return false; }
+        const bool wide = eiger && open(secCodec, eigerCodecVersion, a);
+        if (!wide) {
+            codecState.fifoDepth = WinCodec::depth;
+            if (!open(secCodec, version, a)) { why = "no saved codec"; return false; }
+        }
         codecState.stateFifo(a);
+        if (wide) codecState.stateRecord(a);
         if (!done(a, "codec")) return false;
+        if (eiger && !wide) codecState.expandTransmitFifo();
     }
     bool savedLidOpen = true;
     uint8_t adcCommand = 0xff;
@@ -1587,7 +2186,7 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
         if (!done(a, "5mx board")) return false;
     }
     // The Revo family's case switch; older Revo states have no section and load open.
-    if (!options.series5mx && file.find(secRevoBoard)) {
+    if (!options.series5mx && !osarisCard && !geofoxCard && file.find(secRevoBoard)) {
         if (!open(secRevoBoard, 1, a)) { why = "unsupported saved Revo board version"; return false; }
         a.DoBool(savedLidOpen);
         if (!done(a, "Revo board")) return false;
@@ -1603,7 +2202,7 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
 
     PsionEtna savedEtna;
     bool swapped = false;
-    if (options.series5mx) {
+    if (hasEtna()) {
         if (open(secEtna, 2, a)) {
             if (!savedEtna.restore(a, etna, cfSwapOnLoad, swapped)) {
                 why = "the saved CompactFlash state doesn't match the card";
@@ -1611,7 +2210,7 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
             }
             if (!done(a, "ETNA registers")) return false;
         } else {
-            if (!open(secEtna, 1, a)) { why = "no saved ETNA registers"; return false; }
+            if (series5Etna() || !open(secEtna, 1, a)) { why = "no saved ETNA registers"; return false; }
             if (etna.present() && !cfSwapOnLoad) { why = "the saved machine has no CompactFlash card"; return false; }
             if (etna.present()) {
                 savedEtna = etna;
@@ -1621,6 +2220,63 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
             a.Do8(savedEtna.port).Do8(savedEtna.wake);
             if (!done(a, "ETNA registers")) return false;
         }
+    }
+
+    ClPs6700 savedOsarisCard;
+    uint8_t savedModifiers = 0;
+    if (osarisCard) {
+        if (!open(secOsaris, 1, a)) { why = "no saved Osaris board"; return false; }
+        PsionEtna::CardId id{};
+        uint32_t sectors = 0;
+        a.DoBool(savedLidOpen).Do8(savedModifiers).DoBuffer(id.data(), id.size());
+        a.Require(savedModifiers < 16, "Osaris modifiers");
+        savedOsarisCard.state(a, sectors);
+        a.Require((sectors == 0) == (id == PsionEtna::CardId{}), "CompactFlash identity");
+        if (!done(a, "Osaris board")) return false;
+        const ClPs6700* live = compactFlashInserted() ? osarisCard.get() : nullptr;
+        const uint32_t liveSectors = live ? live->sectors() : 0;
+        swapped = sectors != liveSectors || (sectors && id != cardStoreId);
+        if (swapped && (!cfSwapOnLoad || (sectors && liveSectors))) {
+            why = "the saved CompactFlash state doesn't match the card";
+            return false;
+        }
+        savedOsarisCard.restoreBus(live, swapped);
+    }
+
+    GeofoxPcCard savedGeofoxCard;
+    std::unique_ptr<GeofoxModem> savedGeofoxModem;
+    GeofoxPointer savedPointer;
+    decltype(geofoxMatrix) savedMatrix{};
+    bool savedPowerKey = false, savedUs = false;
+    if (geofoxCard) {
+        const bool hasModem = open(secGeofox, 2, a);
+        if (!hasModem && !open(secGeofox, 1, a)) { why = "no saved Geofox board"; return false; }
+        PsionEtna::CardId id{};
+        uint32_t sectors = 0;
+        a.DoBool(savedUs).DoBool(savedPowerKey).DoBuffer16(savedMatrix.data(), savedMatrix.size())
+            .DoBuffer(id.data(), id.size());
+        for (uint16_t keys : savedMatrix) a.Require(keys < (1u << geofoxKeys::rows), "Geofox keyboard");
+        a.Require(savedPowerKey == blocks.power.wakeLevel, "Geofox power key");
+        savedPointer.state(a);
+        savedGeofoxCard.state(a, sectors);
+        a.Require((sectors == 0) == (id == PsionEtna::CardId{}), "PC Card identity");
+        if (hasModem) {
+            a.Require(!sectors, "Geofox PC Card socket");
+            savedGeofoxModem = std::make_unique<GeofoxModem>(this, [](void* context) {
+                return static_cast<WindermereMachine*>(context)->nanoseconds();
+            });
+            savedGeofoxModem->state(a);
+        }
+        if (!done(a, "Geofox board")) return false;
+        const GeofoxPcCard* live = compactFlashInserted() ? geofoxCard.get() : nullptr;
+        const uint32_t liveSectors = live ? live->sectors() : 0;
+        swapped = sectors != liveSectors || (sectors && id != cardStoreId);
+        if ((hasModem && liveSectors) || (swapped && (!cfSwapOnLoad || (sectors && liveSectors)))) {
+            why = "the saved PC Card state doesn't match the card";
+            return false;
+        }
+        savedGeofoxCard.restoreBus(live, swapped);
+        if (savedGeofoxModem && !savedGeofoxModem->start(why)) return false;
     }
 
     // Nothing from here on can fail. The CPU's saved lines match irqLine and fiqLine.
@@ -1646,7 +2302,9 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
         soc.codec.stateFifo(r);
         soc.codec.stateRecord(r);
     }
-    eeprom.restore(chipState);
+    if (eiger) eiger->registers() = eigerState;
+    if (eiger) series5Eeprom.Load(series5ChipState);
+    else eeprom.restore(chipState);
     gauge = gaugeState;
     uint64_t* targets[] = {&cycleCount, &idleCount, &elapsedNs, &batchAdvanced, &nsRest, &rest512k, &rest2k,
                            &rest32k, &emptyBankAccesses, &fastRest};
@@ -1661,6 +2319,7 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     powerIn.batteryLow = f.flags[5];
     applyPower(false);
     lidOpen = savedLidOpen;
+    osarisModifiers = savedModifiers;
     if (options.series5mx) soc.ssp.lastCommand = adcCommand;
     applyCase();
     std::memcpy(matrix, f.matrix, sizeof matrix);
@@ -1681,7 +2340,25 @@ bool WindermereMachine::loadState(const uint8_t* data, size_t size, std::string&
     infraredReplaced();
     serialReplaced();
     setSerialInputs(serialInputs);
-    if (options.series5mx) {
+    if (sharedUart()) bindSharedUart();
+    if (geofoxCard) {
+        *geofoxCard = savedGeofoxCard;
+        geofoxModem = std::move(savedGeofoxModem);
+        setGeofoxKeyboard(savedUs);
+        geofoxPowerKey = savedPowerKey;
+        geofoxMatrix = savedMatrix;
+        geofoxPointer = std::move(savedPointer);
+        // Version 1 saved the card's interrupt on the external FIQ input.
+        if (!geofoxModem) soc.intc.clear(winIrq::extFiq);
+        if (swapped) soc.intc.raise(winIrq::mediaChange);
+        updateGeofoxCardLines();
+    }
+    if (osarisCard) {
+        *osarisCard = savedOsarisCard;
+        if (swapped) soc.intc.raise(winIrq::mediaChange);
+        updateOsarisCardLines();
+    }
+    if (hasEtna()) {
         if (swapped) soc.intc.raise(winIrq::mediaChange);
         updateEtnaLines();
     }

@@ -7,7 +7,7 @@
 // in one transaction (EpocContactSync, EpocAgendaSync)
 // and, when they changed, written back under another name and swapped in. If alarms changed, Agenda opens
 // the document long enough to register them. An Agenda file Frond can't read is left as it is and the
-// Contacts still sync. The sync manager's status shows it like any other sync.
+// Contacts still sync. The Series 5 uses the same job for Agenda and identifies itself through RPCS.
 //
 // The profile's changes wait for Settle, which the caller runs once the whole job, programs started again
 // included, has ended: Settle(true) keeps them, Settle(false) drops them. A job that fails or is cancelled
@@ -24,7 +24,9 @@ namespace frondPlp {
 
 class PsionPimSync {
    public:
-    PsionPimSync();
+    enum class AgendaAlarms { refresh, onOpen };
+    explicit PsionPimSync(bool hasContacts = true, bool infrared = false,
+                          AgendaAlarms agendaAlarms = AgendaAlarms::refresh);
     ~PsionPimSync();
     void Start(Remote& remote, std::function<void(JobResult)> done);
     // False when the changes couldn't be kept (message says why): the caller then loads the checkpoint and
@@ -35,6 +37,8 @@ class PsionPimSync {
 
    private:
     std::shared_ptr<Session> session;
+    const bool hasContacts, infrared;
+    const AgendaAlarms agendaAlarms;
     bool owns{false}, settled{false};
 };
 

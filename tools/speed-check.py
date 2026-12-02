@@ -31,7 +31,7 @@ the guest showed (Speedy's three times, FrondBench's four, ZQuake's timedemo lin
 
   FROND_DEVICE_IMAGES   firmware folder (deviceimages/palm) for the cold-boot recipes
   ZODIAC_CARDS          folder of Zodiac game cards for the recipes with a card (s1/, s2/)
-  FROND_PSION_IMAGES    private Series 5mx firmware and Pro raw CF images
+  FROND_PSION_IMAGES    private Series 5 and 5mx family firmware and Pro raw CF images
   FROND_HPLX_IMAGES     private Windows CE firmware folder (deviceimages/winmobile)
   HPLX_SESSION         a calibrated HP 360LX stock desktop session, without a card inserted
   BIKE_SESSION, ...     session files for the session recipes, named by each recipe's "session"
@@ -459,7 +459,8 @@ def counts_main(args):
                          f"{got['cycles']} cycles, {s['guest_ns'] / 1e9:.3f} guest s, read {got['read']}")
             continue
         jit = f", {got['jit_instructions']} in the JIT" if engine == 'fast' else ''
-        count = f"{got['instructions']} instructions" if 'instructions' in got else f"{got['cycles']} cycles"
+        unit = s.get('instruction_unit', 'instructions')
+        count = f"{got['instructions']} {unit}" if 'instructions' in got else f"{got['cycles']} cycles"
         summary = f"{count}{jit}, frames {s['frame_sequence_hash']}, pcm {s['pcm_hash']}"
         if args.update:
             r.setdefault('results', {})[engine] = got

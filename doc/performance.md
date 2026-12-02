@@ -69,6 +69,18 @@ Workloads:
 
 `make count-check` runs each recipe in `tools/speed-baseline.json` once in Exact and once in Fast and compares guest time, cycles, instructions, JIT instructions, frame and PCM counts and both hashes against the baseline there. It needs no quiet machine, and runs four at once (`--jobs`). Fast compiles where asked for in these runs, so they repeat; async Fast doesn't repeat and is never compared. Only a recipe whose counts moved gets wall-clock rounds (`--rounds N`, default 3; `--against OLD-BENCH` interleaves them with an older binary). `--timing` gives rounds for every recipe, for release-notes figures, and `--async-rounds` times Fast as the app runs it. A recipe with `"runner": "frond-68k"` runs `out/frond-68k --run-for` instead and compares its cycle count and hashes of the last frame and the sound file. The cold-boot recipes need `FROND_DEVICE_IMAGES`; the session recipes take the session variable they name. A Zodiac recipe with a card also needs `ZODIAC_CARDS`: it boots, goes through the setup wizard, puts the card in and starts the game, all from its replay (`benchmark-replay --sd CARD`; the replay takes `stick X Y` and `card-insert` too). The Zodiac game recipes run in Fast only, since Exact takes many minutes for the two minutes of guest time. A recipe whose ROM or session isn't the one the baseline came from is skipped. After a change that's meant to move the counts, `make count-check COUNT_ARGS=--update` writes the new ones. Counts follow what the guest does, so a host-only slowdown leaves them the same: time those with `--timing --against`.
 
+### Series 5, Osaris and Geofox One
+
+Three runs per engine on x86-64 tinydeck, at Original speed. Each run cold boots the stock English ROM and opens Word over 50 guest seconds. Wall time is the median in seconds.
+
+| Workload | RAM | Exact | Fast | Less wall time |
+|---|---:|---:|---:|---:|
+| Series 5 build 145 | 8 MiB | 13.70 | 11.65 | 15.0% |
+| Osaris build 209 | 8 MiB | 7.59 | 6.01 | 20.8% |
+| Geofox One build 146 | 16 MiB | 11.17 | 8.77 | 21.5% |
+
+Guest clocks, LCD frame sequences and audio hashes agreed across engines. Eiger reports busy guest clocks in the count file’s `instructions` field and records translated instructions separately. The three `*-boot-word` recipes for these machines are in `tools/speed-baseline.json`. The developer guide lists the ROM filenames. [CL-PS7110 and CL-PS7111](adding-a-device.md#cirrus-cl-ps7110-and-cl-ps7111-series-5-osaris-and-geofox-one)
+
 ## Input and menu latency
 
 These tools measure from emulator input enqueue to screen presentation. They leave out the stylus, the sound server, the output device and display scanout. They need debug patches, see below. The patches are in `tools/debug/` or git history (see below).
