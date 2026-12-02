@@ -147,7 +147,7 @@ val networkTasks = frondAbis.map { abi ->
             "--abi", abi, "--root", networkRoot)
     }
 }
-networkTasks[1].configure { mustRunAfter(networkTasks[0]) }
+networkTasks.zipWithNext { a, b -> b.configure { mustRunAfter(a) } }
 tasks.configureEach {
     if (name.startsWith("configureCMake") || name.startsWith("buildCMake")) {
         dependsOn(networkTasks)
@@ -173,7 +173,7 @@ val bluetoothTasks = frondAbis.map { abi ->
             "--abi", abi, "--root", bluetoothRoot)
     }
 }
-bluetoothTasks[1].configure { mustRunAfter(bluetoothTasks[0]) }
+bluetoothTasks.zipWithNext { a, b -> b.configure { mustRunAfter(a) } }
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("JniLibFolders")) {
         dependsOn(bluetoothTasks)
