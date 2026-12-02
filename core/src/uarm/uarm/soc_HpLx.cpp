@@ -303,10 +303,14 @@ struct SocHpLx::PcCard {
         }
     }
 
+    // Host-side only: the card state counts from the last card or machine reset.
+    void ClearCounts() { sent = received = arpSent = 0; guestAddress = leased = 0; }
+
     void Reset() {
         if (ethernet) ethernet->Reset();
         else uart.Reset();
         nextPoll = 0;
+        ClearCounts();
     }
 
     void Poll(uint64_t now) {
@@ -432,12 +436,14 @@ void SocHpLx::Reset() {
     SoC::Reset();
     machine.softReset();
     ClearInputAndFrame();
+    if (pcCard) pcCard->ClearCounts();
 }
 
 void SocHpLx::HardReset() {
     SoC::Reset();
     machine.hardReset();
     ClearInputAndFrame();
+    if (pcCard) pcCard->ClearCounts();
 }
 
 bool SocHpLx::Save() {

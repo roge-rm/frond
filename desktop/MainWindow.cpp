@@ -3890,7 +3890,9 @@ bool MainWindow::leaveSerialPrinterOk() {
                                  QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
 }
 void MainWindow::loadIrdaSettings() {
-    const auto& value = runningPreferences.infrared;
+    // A saved Mobile phone on a device whose phone link isn't checked starts off, as on Android.
+    const auto value = runningPreferences.infrared == "phone" && frondFirmware::irPhoneUnchecked(runningDevice)
+        ? QStringLiteral("off") : runningPreferences.infrared;
     const QSignalBlocker blocked(irda);
     frondLink::setPhoneChoice(irda, frondFirmware::capabilities(runningDevice).irPhone,
                              frondFirmware::irPhoneUnchecked(runningDevice));
