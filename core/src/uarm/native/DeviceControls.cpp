@@ -5650,10 +5650,9 @@ void paintRevoLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const
 }
 
 // The 5mx family's lid: the bezel round a 695x280 touch panel whose left strip and bottom bar are
-// pale printed glass with the icons and their names on it, a plain badge plate in the top bezel,
-// the memory size printed above the panel, and the three recorder buttons in a row at the right of the
-// top bezel.
-// The MC218's graphite lid has a silver strip along its top. The Series 5's near-black lid has
+// pale printed glass with the icons and their names on it, a strip along the top bezel with a plain
+// badge plate (and on the 5mx the memory size) on it, and the three recorder buttons in a row right
+// of the strip. The MC218's graphite lid has a silver strip. The Series 5's near-black lid has
 // the bar's names printed in white on the bezel under the panel, a muted yellow System box, no
 // memory size and a dark badge plate.
 void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held, bool keyboardBelow) {
@@ -5663,14 +5662,16 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
     const bool s5=revoFamily(variant)==RevoFamily::series5;
     paintRevoBody(canvas,revoBodyLook(variant),W,H,14,keyboardBelow ? 2.f : 14.f);
     const float px=g.panelX,py=g.panelY,pw=g.digitiserWidth,ph=g.digitiserHeight;
-    if(mc218) {
-        // The silver strip along the top, with a plain plate in the middle.
-        // It stops short of the recorder buttons.
+    // The strip along the top bezel, stopping short of the recorder buttons: silver on the dark
+    // MC218 and Series 5 lids, a darker grey on the silver 5mx ones.
+    {
         const SDL_Rect strip{int(px),4,610-int(px),18};
+        const bool silver=mc218 || s5;
         canvas.paint(strip.x-1,strip.y-1,strip.x+strip.w+1,strip.y+strip.h+1,[&](float x,float y) {
             return canvas.edge(deviceRoundedDistance(strip,2,x,y));
         },[&](float x,float y,Rgb) {
-            return mix(Rgb{204,206,212},Rgb{164,166,172},clamp01((y-strip.y)/strip.h))+Rgb{3,3,3}*speckle(x,y);
+            return mix(silver ? Rgb{204,206,212} : Rgb{148,150,158},silver ? Rgb{164,166,172} : Rgb{120,122,130},
+                       clamp01((y-strip.y)/strip.h))+Rgb{3,3,3}*speckle(x,y);
         });
     }
     // The glass: a dark rim round the touch panel.
@@ -5739,9 +5740,9 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
         const float d=std::min(y<=ly+lh+2.5f ? v : 1e9f,h);
         return canvas.edge(d-0.35f)*0.7f;
     },[](float,float,Rgb) {return Rgb{120,128,124};});
-    // A plain badge plate centred over the glass, and the memory size at the upper left.
+    // A plain badge plate in the middle of the strip, and on the 5mx the memory size at its left.
     const float bw=44,bx=W*0.5f-bw*0.5f;
-    const SDL_Rect badge{int(bx),mc218 ? 7 : 9,int(bw),mc218 ? 12 : 11};
+    const SDL_Rect badge{int(bx),7,int(bw),12};
     canvas.paint(badge.x-1,badge.y-1,badge.x+badge.w+1,badge.y+badge.h+1,[&](float x,float y) {
         return canvas.edge(deviceRoundedDistance(badge,1.5f,x,y));
     },[&](float,float y,Rgb) {
@@ -5749,11 +5750,11 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
                      : mix(Rgb{244,244,246},Rgb{200,202,208},clamp01((y-badge.y)/badge.h));
     });
     if(!mc218 && !s5) {
-        const SDL_Rect size{int(px)+2,int(py)-13,30,11};
+        const SDL_Rect size{int(px)+6,7,30,12};
         canvas.paint(size.x-1,size.y-1,size.x+size.w+1,size.y+size.h+1,[&](float x,float y) {
             return canvas.edge(std::fabs(box(x,y,size.x,size.y,size.x+size.w,size.y+size.h))-0.5f);
-        },[](float,float,Rgb) {return Rgb{60,62,68};});
-        paintRevoText(canvas,revoFiveMxPro(variant) ? "24MB" : "16MB",size.x+size.w*0.5f,size.y+2.5f,0.9f,Rgb{40,42,48});
+        },[](float,float,Rgb) {return Rgb{44,46,52};});
+        paintRevoText(canvas,revoFiveMxPro(variant) ? "24MB" : "16MB",size.x+size.w*0.5f,size.y+3,0.9f,Rgb{30,32,38});
     }
     // Recorder buttons: round buttons in shallow wells, marked record, play and stop.
     for(size_t i=0;i<art.count;++i) {
@@ -5771,7 +5772,7 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
             return canvas.edge(deviceRoundedDistance(cap,r,x,y-(down ? 0.6f : 0)));
         },[&](float x,float y,Rgb) {
             const float lit=clamp01(1-std::hypot((x-cx)*0.5f,y-cy+4)/12);
-            const Rgb base=mc218 || s5 ? Rgb{70,71,76} : Rgb{120,122,130};
+            const Rgb base{70,71,76};
             const Rgb c=base+Rgb{60,60,60}*lit;
             return down ? c*0.7f : c;
         });
