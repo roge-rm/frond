@@ -785,9 +785,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usb->setObjectName("usbMode");
     usb->addItem(tr("Off"), "off");
     usb->addItem(tr("On"), "on");
-    usb->addItem(tr("Zaurus Drive (probe)"), "storage-probe");
+    usb->addItem(tr("Drive probe"), "storage-probe");
     usb->addItem(tr("PC Link cable"), "pc-link");
-    usb->addItem(tr("Enumeration probe"), "probe");
     usb->addItem(tr("Terminal (PTY)"), "pty");
     usb->addItem(tr("Wait for a peer"), "tcp");
     usb->addItem(tr("Sync Manager"), "sync");
@@ -804,7 +803,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     grid->addWidget(usbState, 7, 1, 1, 2);
     auto usbChanged = [this] {
         if (client.running()) {
-            if (client.available() && usbArgument() != "probe") send("usb-mode", usbArgument());
+            if (client.available()) send("usb-mode", usbArgument());
             return;
         }
         refresh();
@@ -2110,7 +2109,7 @@ void MainWindow::refresh() {
     note(network, supportsNetwork, networkTip); note(keyboard, infraredKeyboard, keyboardTip);
     note(serial, caps.serial, serialTip); note(serialPort, caps.serial, {});
     const bool zaurus = frondFirmware::isZaurus(currentDevice());
-    note(usb, caps.usb || zaurus, frondFirmware::usbNetwork(currentDevice()) ? QString() : usbTip); note(usbPort, caps.usb, {});
+    note(usb, caps.usb, frondFirmware::usbNetwork(currentDevice()) ? QString() : usbTip); note(usbPort, caps.usb, {});
     note(irda, caps.infrared, infraredKeyboard ? irdaTip + " " + tr("Detach the infrared keyboard first.") : irdaTip);note(irdaPort,caps.infrared,{});
     const bool enabled = client.available() && !busy && !stopping && exchangeStage == ExchangeStage::None;
     for (auto* w : runningButtons) w->setEnabled(enabled);
@@ -2136,7 +2135,8 @@ void MainWindow::refresh() {
     note(soundToggle, caps.sound, {});
     // A 68k device's missing hardware isn't shown at all; on the others it's greyed.
     const bool m68k = frondFirmware::runs68k(currentDevice());
-    const bool listsPresentOnly = runningRules::traitsFor(currentDevice()).listsPresentOnly;
+    const auto rowTraits = runningRules::traitsFor(currentDevice());
+    const bool listsPresentOnly = rowTraits.listsPresentOnly;
     auto shown = [&](bool present, std::initializer_list<QWidget*> widgets) {
         for (auto* w : widgets) w->setVisible(present);
     };
@@ -2156,8 +2156,8 @@ void MainWindow::refresh() {
     }
     shown(!frondFirmware::serialAbsent(currentDevice()), {serialLabel, serial, serialPort});
     if (frondFirmware::serialAbsent(currentDevice())) serialState->setVisible(false);
-    shown(!listsPresentOnly || supportsNetwork, {networkLabel, network});
-    shown(!listsPresentOnly || infraredKeyboard, {keyboardLabel, keyboard});
+    shown(!rowTraits.cardNetwork && (!listsPresentOnly || supportsNetwork), {networkLabel, network});
+    shown(!rowTraits.builtInKeyboard && (!listsPresentOnly || infraredKeyboard), {keyboardLabel, keyboard});
     shown(!listsPresentOnly || caps.usb, {usbLabel, usb, usbPort});
     shown(!listsPresentOnly || caps.bluetooth, {bluetoothLabel, bluetooth, bluetoothSocket});
     shown(!listsPresentOnly || caps.microphone, {microphoneToggle});
@@ -2235,9 +2235,8 @@ void MainWindow::refresh() {
     offerMode(usb, "storage-probe", zaurus);
     offerMode(usb, "pc-link", zaurus);
     const auto usbMode = usb->currentData().toString();
-    offerMode(usb, "probe", zaurus && usbMode == "probe");
     if (usbMode != "off") {
-        const bool available = zaurus ? usbMode == "storage-probe" || usbMode == "pc-link" || usbMode == "probe"
+        const bool available = zaurus ? usbMode == "storage-probe" || usbMode == "pc-link"
             : usbNetwork ? usbMode == "on" : usbMode == "pty" || usbMode == "tcp" || (usbMode == "sync" && usbSyncAvailable);
         if (!available) usb->setCurrentIndex(usb->findData("off"));
     }

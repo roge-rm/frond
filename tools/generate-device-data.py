@@ -12,7 +12,7 @@ DESKTOP_ONLY = set()
 
 
 def outputs(profiles):
-    available = [p for p in profiles['profiles'] if (p['available'] or p['cohort'] == 'spitz-nand')
+    available = [p for p in profiles['profiles'] if p['available']
                  and p['name'] not in DESKTOP_ONLY]
     fields = {
         'id': 'name', 'label': 'display_name', 'group': 'group', 'released': 'released', 'cohort': 'cohort', 'norSize': 'nor_bytes', 'nandSize': 'raw_nand_bytes',

@@ -293,10 +293,10 @@ class RunningSheetsTest {
         assertEquals(ZaurusUsbMode.OFF, ZaurusUsbMode.fromState("off Cable removed"))
         assertEquals(ZaurusUsbMode.PC_LINK, ZaurusUsbMode.fromState("pc-link running"))
         assertEquals(ZaurusUsbMode.DRIVE_PROBE, ZaurusUsbMode.fromState("storage-probe detached"))
-        assertEquals(ZaurusUsbMode.ENUMERATION_PROBE, ZaurusUsbMode.fromState("probe running"))
+        assertNull(ZaurusUsbMode.fromState("probe running"))
         assertNull(ZaurusUsbMode.fromState("on running rndis up"))
-        assertEquals(listOf("off", "pc-link", "storage-probe"), ZaurusUsbMode.choices(ZaurusUsbMode.OFF).map { it.first })
-        assertTrue("probe" in ZaurusUsbMode.choices(ZaurusUsbMode.ENUMERATION_PROBE).map { it.first })
+        assertEquals(listOf("off", "pc-link", "storage-probe"), ZaurusUsbMode.choices().map { it.first })
+        assertEquals(listOf("Off", "PC Link cable", "Drive probe"), ZaurusUsbMode.choices().map { it.second })
     }
 
     @Test fun retryAndDebuggerRowsAppearWhenNeeded() {

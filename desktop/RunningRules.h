@@ -37,6 +37,8 @@ struct Traits {
     bool keyboardChoice{false};
     // The screen can rotate: every device but the 68k ones and the Psion.
     bool rotate{false};
+    // The keyboard is built in, so there's no infrared keyboard row. A Zaurus's network is its CF card, set in the card panel.
+    bool builtInKeyboard{false}, cardNetwork{false};
     // The Zaurus's PC Link (not on Windows, where the host side isn't built).
     bool pcLink{false};
 };
@@ -51,7 +53,9 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.holdSupported = profile.frontend.holdSupported;
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
     // The Psion's keyboard is built in; the Dana keeps the Palm infrared keyboard row, as on Android.
-    t.keyboard = caps.keyboard && !frondFirmware::isPsion(device) && !frondFirmware::isHp360lx(device);
+    t.keyboard = caps.keyboard && !frondFirmware::isPsion(device) && !frondFirmware::isHp360lx(device) && !frondFirmware::isZaurus(device);
+    t.builtInKeyboard = frondFirmware::isZaurus(device);
+    t.cardNetwork = frondFirmware::isZaurus(device);
     t.microphone = caps.microphone;
     t.network = caps.network;
     t.sound = caps.sound;
@@ -117,7 +121,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     if (t.holdPresent) out.push_back({Id::Hold, QObject::tr("Hold"), s.hold.value_or(false), {},
                                       ready && t.holdSupported && s.hold.has_value(), false, 0});
     // The keyboard and beaming share the Palm's infrared port.
-    if (has(t.keyboard)) out.push_back({Id::Keyboard, QObject::tr("Infrared keyboard"), s.keyboardAttached, {},
+    if (!t.builtInKeyboard && has(t.keyboard)) out.push_back({Id::Keyboard, QObject::tr("Infrared keyboard"), s.keyboardAttached, {},
                                         ready && t.keyboard && s.beamOff, false, 0});
     // The game controller and serial, infrared or USB share the connector's line.
     if (t.gamepad) out.push_back({Id::Gamepad, s.gamepadBusy ? QObject::tr("Game controller (connector in use)") : QObject::tr("Game controller"),
@@ -125,7 +129,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     if (has(t.microphone)) out.push_back({Id::Microphone, QObject::tr("Microphone"), microphoneValue(s.microphone) == "On",
                                           microphoneValue(s.microphone) == "On" || microphoneValue(s.microphone) == "Off" ? QString() : microphoneValue(s.microphone),
                                           ready && t.microphone, false, 0});
-    if (has(t.network)) out.push_back({Id::Network, QObject::tr("Network"), std::nullopt, s.network,
+    if (!t.cardNetwork && has(t.network)) out.push_back({Id::Network, QObject::tr("Network"), std::nullopt, s.network,
                                        ready && t.network && !s.network.isEmpty(), false, 0});
     if (t.syncManager) out.push_back({Id::SyncManager, QObject::tr("Sync Manager…"), std::nullopt, {}, true, false, 0});
     out.push_back({Id::Display, QObject::tr("Settings…"), std::nullopt, {}, true, false, 1});

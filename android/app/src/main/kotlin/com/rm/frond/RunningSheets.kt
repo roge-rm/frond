@@ -145,17 +145,15 @@ object RunningSheets {
 
     enum class ZaurusUsbMode(val arg: String, val label: String) {
         OFF("off", "Off"),
-        PC_LINK("pc-link", "PC Link (TCP/IP)"),
-        DRIVE_PROBE("storage-probe", "Zaurus Drive (probe)"),
-        ENUMERATION_PROBE("probe", "Enumeration probe");
+        PC_LINK("pc-link", "PC Link cable"),
+        DRIVE_PROBE("storage-probe", "Drive probe");
 
         companion object {
             fun fromState(state: String): ZaurusUsbMode? = entries.firstOrNull { it.arg == state.substringBefore(' ') }
 
             fun portFree(cable: ZaurusUsbMode?, driveAttached: Boolean?) = cable == OFF && driveAttached == false
 
-            fun choices(current: ZaurusUsbMode) =
-                entries.filter { it != ENUMERATION_PROBE || it == current }.map { it.arg to it.label }
+            fun choices() = entries.map { it.arg to it.label }
         }
     }
 
@@ -168,7 +166,7 @@ object RunningSheets {
         if (!device.serialAbsent) rows += ConnRow.SERIAL
         if (device.zaurus) rows += ConnRow.ZAURUS_USB
         else if (!presentOnly || device.usb) rows += ConnRow.USB
-        if (device.usb && !device.usbNetwork && usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
+        if (device.usb && !device.usbNetwork && !device.zaurus && usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
         if (PrintJob.rowShown(device)) rows += ConnRow.USB_PORT
         if (device.builtInWifi) rows += ConnRow.WIFI_MODULE
         if (debuggerShown) rows += ConnRow.DEBUGGER

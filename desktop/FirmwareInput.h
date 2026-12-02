@@ -31,9 +31,7 @@ inline bool hasCompactFlash(const QString& id) {
 inline bool isDana(Device device) { return device != Device::automatic && deviceTypeIsDana5(int(device)); }
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
-inline bool pickerOffers(int type) {
-    return deviceProfileSupportsDesktop5(type) || deviceTypeIsZaurus5(type);
-}
+inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
 inline const auto devices = [] {
     std::vector<Device> result;
     for (const auto& p : deviceProfiles5)
@@ -100,9 +98,9 @@ inline bool gdbServer(Device device) {
 // Which settings a device supports, from the device table.
 using Capabilities = DeviceCapabilities5;
 inline Capabilities capabilities(Device device) { return profile(device).capabilities; }
-// The Dana, Psion and HP 360LX use their built-in keyboards.
+// The Dana, Psion, HP 360LX and Zaurus use their built-in keyboards.
 inline bool infraredKeyboard(Device device) {
-    return capabilities(device).keyboard && !isDana(device) &&
+    return capabilities(device).keyboard && !isDana(device) && !isZaurus(device) &&
            !(device != Device::automatic && (profile(device).board == DeviceBoard5::windermereRevo ||
                                              profile(device).board == DeviceBoard5::sh7707HpLx));
 }
@@ -235,9 +233,9 @@ inline QString importWarning(Device device, const QString& nandPath, bool anyFir
 }
 
 // Hardware a device doesn't have at all, which is left out rather than greyed: the Zire 72, Zire 31 and Z22
-// have no serial port (USB only).
+// have no serial port (USB only), nor do the Zaurus models.
 inline bool serialAbsent(Device device) {
-    return device == Device::zire72 || device == Device::zire31 || device == Device::z22;
+    return device == Device::zire72 || device == Device::zire31 || device == Device::z22 || isZaurus(device);
 }
 // The connector or cradle has a separate HotSync button on these boards.
 inline bool hasHotSyncButton(Device device) { return deviceProfileHasHotSyncButton5(int(device)); }
