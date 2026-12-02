@@ -1337,8 +1337,10 @@ static bool unpackFiles(const ExtractionAttempt& attempt, const QString& install
     if (!inspectedMsiMedia && frondSync::UnpackInstaller(info.fileName().toStdString(), bytes, files, problem, true,
                                     [&] { return attempt.stopped(); })) return true;
     error = QString::fromStdString(problem);
-    if (program.isEmpty() && suffix != "zip") error = QObject::tr("Install 7-Zip (the 7z or 7zz program) to open this installer.");
-    else if (missingUnshield) error = QObject::tr("Install unshield to open this InstallShield installer.");
+    // Only a file the built-in unpacker couldn't open at all gets the install hint; real errors stay.
+    const bool unknown = problem == frondSync::kNoInstallFiles;
+    if (unknown && program.isEmpty() && suffix != "zip") error = QObject::tr("Install 7-Zip (the 7z or 7zz program) to open this installer.");
+    else if (unknown && missingUnshield) error = QObject::tr("Install unshield to open this InstallShield installer.");
     return false;
 }
 
