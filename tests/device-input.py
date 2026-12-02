@@ -164,8 +164,12 @@ class DeviceInputTest(unittest.TestCase):
         hp360lx = by_name['hp-360lx']
         self.assertEqual((hp360lx['status'], hp360lx['available'], hp360lx['runner_eligible']),
                          ('experimental-desktop', True, False))
-        self.assertEqual(by_name['sharp-zaurus-sl-c3000']['status'], 'staged')
         zaurus = by_name['sharp-zaurus-sl-c3000']
+        for model in ('c1000', 'c3100', 'c3200', 'c3000'):
+            sibling = by_name['sharp-zaurus-sl-' + model]
+            self.assertEqual((sibling['status'], sibling['available'], sibling['network'], sibling['usb'],
+                              sibling['keyboard'], sibling['serial']),
+                             ('experimental-desktop', True, True, True, True, False))
         for model in ('c1000', 'c3100', 'c3200'):
             sibling = by_name['sharp-zaurus-sl-' + model]
             self.assertEqual((sibling['cohort'], sibling['raw_nand_bytes'], sibling['cpu_hz']),

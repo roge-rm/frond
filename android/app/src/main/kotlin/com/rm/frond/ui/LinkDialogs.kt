@@ -337,7 +337,7 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
         }
         LinkKind.USB -> if (model.device.zaurus) {
             val current = model.zaurusUsbCable ?: return
-            ConnectionChoiceDialog("USB cable", current.arg, onDismiss, ZaurusUsbMode.choices(current)) {
+            ConnectionChoiceDialog("USB cable", current.arg, onDismiss, ZaurusUsbMode.choices()) {
                 onDismiss()
                 ZaurusUsbMode.fromState(it)?.let(model::changeZaurusUsbCable)
             }

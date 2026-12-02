@@ -1,4 +1,5 @@
 #include "spitz_font_rom.h"
+#include "device_profile5.h"
 #include "spitz_nand.h"
 
 #include <algorithm>
@@ -245,17 +246,37 @@ void fallbackFontTest() {
     assert(cs0[0] == 0xff && cs0[0x7ec000] == 0xff);
 }
 
-void imageTest(bool large) {
+const char* modelName(SpitzNandModel model) {
+    switch (model) {
+        case SpitzNandModel::slC1000: return "SL-C1000";
+        case SpitzNandModel::slC3000: return "SL-C3000";
+        case SpitzNandModel::slC3100: return "SL-C3100";
+        case SpitzNandModel::slC3200: return "SL-C3200";
+        case SpitzNandModel::unknown: break;
+    }
+    return "SL-C9999";
+}
+
+void imageTest(SpitzNandModel model, bool controller) {
+    const bool large = model != SpitzNandModel::slC3000;
     Backup backup(large);
     const uint32_t rootSize = (large ? 32 : 5) * 1024 * 1024;
-    const auto model = large ? SpitzNandModel::slC3100 : SpitzNandModel::slC3000;
+    // The model name in the parameter area picks the device, and every model has its own profile.
+    const auto* profile = deviceProfile5(spitzNandDevice(model));
+    assert(profile && profile->frontend.available && profile->nandSize == backup.bytes.size() - 1025 * 16);
+    const size_t rawSize = backup.bytes.size() - 1025 * 16;
+    const auto device = int32_t(spitzNandDevice(model));
+    assert(deviceProfileValidateFirmware5(device, 8u << 20, rawSize, false, true) == DeviceFirmwareError5::none);
+    // The other page size is refused, and so is a missing explicit NAND choice.
+    assert(deviceProfileValidateFirmware5(device, 8u << 20, large ? spitzNandRawSize : spitzLargeNandRawSize, false, true) == DeviceFirmwareError5::nandSize);
+    assert(deviceProfileValidateFirmware5(device, 8u << 20, rawSize, false, false) == DeviceFirmwareError5::explicitNand);
     const uint32_t dbkSize = backup.bytes.size();
     const auto* dbk = backup.bytes.data();
     backup.WriteParts(0x60000, rootSize);
     backup.WriteParts(0x64000, rootSize);
     std::array<uint8_t, 0x40> param{};
     std::memcpy(param.data(), "SHARP SL-series ", 16);
-    std::memcpy(param.data() + 0x30, large ? "SL-C3100" : "SL-C3000", 9);
+    std::memcpy(param.data() + 0x30, modelName(model), 9);
     backup.WriteLogical(0x68000, param.data(), param.size());
 
     std::vector<uint8_t> expected(backup.blockBytes * 2 + 13);
@@ -306,13 +327,33 @@ void imageTest(bool large) {
     assert(spitzImportDbk(dbk, dbkSize, raw));
     assert(!spitzExtractKernel(raw.data(), raw.size(), kernel) && kernel == expected);
 
-    if (large) controllerTest(raw);
+    if (controller) controllerTest(raw);
 }
 }  // namespace
 
+// A parameter area that names no Sharp model is read as unknown and has no device.
+void unknownModelTest() {
+    Backup backup(true);
+    backup.WriteParts(0x60000, 32 * 1024 * 1024);
+    backup.WriteParts(0x64000, 32 * 1024 * 1024);
+    std::array<uint8_t, 0x40> param{};
+    std::memcpy(param.data(), "SHARP SL-series ", 16);
+    std::memcpy(param.data() + 0x30, "SL-C3500", 9);
+    backup.WriteLogical(0x68000, param.data(), param.size());
+    SpitzNandInfo info;
+    assert(spitzReadNandInfo(backup.bytes.data(), backup.bytes.size(), info));
+    assert(info.model == SpitzNandModel::unknown && spitzNandDevice(info.model) == deviceTypeInvalid);
+    // A backup of the wrong size is not a Zaurus NAND at all.
+    assert(!spitzReadNandInfo(backup.bytes.data(), backup.bytes.size() - 1, info));
+    assert(spitzNandBootPrefixSize(backup.bytes.size() - 1) == 0);
+}
+
 int main() {
     fallbackFontTest();
-    imageTest(false);
-    imageTest(true);
+    imageTest(SpitzNandModel::slC3000, false);
+    imageTest(SpitzNandModel::slC3100, true);
+    imageTest(SpitzNandModel::slC1000, false);
+    imageTest(SpitzNandModel::slC3200, false);
+    unknownModelTest();
     puts("Sharp NAND backup, FTL, partition and large-page controller tests passed.");
 }

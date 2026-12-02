@@ -36,10 +36,11 @@ object RunningMenu {
         val rows = mutableListOf<Row>()
         if (device.holdPresent) rows += Row(Id.HOLD, "Hold", onOff(s.hold), enabled = device.holdSupported && s.hold != null && !s.busy)
         // The keyboard and beaming share the Palm's infrared port. The Revo's keyboard is built in.
-        if (!device.epoc && has(device.keyboard)) rows += Row(Id.KEYBOARD, "Infrared keyboard", onOff(s.keyboard), enabled = device.keyboard && s.keyboard != null && s.beamOff)
+        if (!device.epoc && !device.zaurus && has(device.infraredKeyboard)) rows += Row(Id.KEYBOARD, "Infrared keyboard", onOff(s.keyboard), enabled = device.infraredKeyboard && s.keyboard != null && s.beamOff)
         if (device.clieGamepad) rows += gamepadRow(s)
         if (has(device.microphone)) rows += Row(Id.MICROPHONE, "Microphone", microphoneValue(s.microphone), enabled = device.microphone)
-        if (has(device.networkSupported)) rows += Row(Id.NETWORK, "Network", s.network?.label, enabled = device.networkSupported && s.network != null)
+        // A Zaurus's network is its CF card, set in the card sheet.
+        if (!device.zaurus && has(device.networkSupported)) rows += Row(Id.NETWORK, "Network", s.network?.label, enabled = device.networkSupported && s.network != null)
         if (SyncProtocol.forDevice(device) != null) rows += Row(Id.SYNC_MANAGER, "Sync Manager…", group = 1)
         rows += Row(Id.DISPLAY, "Settings…", group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)

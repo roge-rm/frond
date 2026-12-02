@@ -66,7 +66,7 @@ int main() {
                 p.deviceType == deviceTypeTG50 || deviceTypeIsZodiac5(p.deviceType) ||
                 p.board == DeviceBoard5::ez328 ||
                 p.deviceType == deviceTypeFrankenE2 || p.board == DeviceBoard5::vz328 || p.deviceType == deviceTypeRx1950 ||
-                deviceTypeIsWindermere5(p.deviceType) || p.deviceType == deviceTypeHp360lx));
+                deviceTypeIsWindermere5(p.deviceType) || p.deviceType == deviceTypeHp360lx || deviceTypeIsZaurus5(p.deviceType)));
         assert((p.deviceType == deviceTypeZire72) == (p.board == DeviceBoard5::pxa270Zire72));
         assert((p.deviceType == deviceTypeZire31) == (p.board == DeviceBoard5::pxa255Zire31));
         assert((p.deviceType == deviceTypePalmZ22) == (p.board == DeviceBoard5::s3c2410Z22));
@@ -140,7 +140,7 @@ int main() {
         nor.resize(at + 12);
         assert(!inspect().profile && !inspect().hasHeader);
     }
-    assert(desktopCount == 42 && names.size() == 49 && types.size() == 47);
+    assert(desktopCount == 46 && names.size() == 49 && types.size() == 47);
     assert(std::string(deviceName5(deviceTypeTX)) == "palm-tx" && std::string(deviceName5(deviceTypeE2)) == "palm-e2");
     assert(deviceProfileNamed5("palm-tx")->capabilities.serial && deviceProfileNamed5("palm-e2")->capabilities.serial);
     // Unknown names are refused, including numbers, old ids, case and prefixes.
@@ -1378,8 +1378,7 @@ static void pickerGroups() {
     std::set<DeviceGroup5> known(std::begin(deviceGroups5), std::end(deviceGroups5));
     std::set<DeviceGroup5> used;
     for (const auto& p : deviceProfiles5) {
-        // The Zaurus has its own setup and is offered with the staged profile.
-        if (!p.frontend.available && !deviceTypeIsZaurus5(p.deviceType)) continue;
+        if (!p.frontend.available) continue;
         if (!known.count(p.group) || !*deviceGroupName5(p.group)) {
             std::cerr << p.name << " has no picker group\n";
             assert(false);
