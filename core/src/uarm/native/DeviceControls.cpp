@@ -5037,7 +5037,7 @@ RevoBodyLook revoBodyLook(RevoVariant variant) {
     switch(revoFamily(variant)) {
         case RevoFamily::series5: return {{56,57,62},{30,31,35}};
         case RevoFamily::osaris: return {{62,70,94},{38,44,64}};
-        case RevoFamily::geofox: return {{48,52,68},{26,28,40}};
+        case RevoFamily::geofox: return {{50,51,55},{28,29,32}};
         default: break;
     }
     if(variant==RevoVariant::mako)return {{84,86,90},{54,55,59}};
@@ -5049,7 +5049,7 @@ RevoBodyLook revoKeyboardLook(RevoVariant variant) {
     switch(revoFamily(variant)) {
         case RevoFamily::series5: return {{50,51,56},{26,27,30}};
         case RevoFamily::osaris: return {{58,66,90},{34,40,58}};
-        case RevoFamily::geofox: return {{132,136,142},{100,103,109}};
+        case RevoFamily::geofox: return {{46,47,51},{28,29,32}};
         default: break;
     }
     if(variant==RevoVariant::mc218)return {{58,59,64},{32,33,37}};
@@ -5066,7 +5066,7 @@ RevoKeyLook revoKeyLook(RevoVariant variant) {
     switch(revoFamily(variant)) {
         case RevoFamily::series5: return {1.35f,{70,72,80},{18,19,23},{46,48,55},{32,33,38},{236,236,238},{170,174,180}};
         case RevoFamily::osaris: return {1,{84,92,118},{28,32,46},{58,66,90},{44,50,70},{240,242,246},{186,192,210}};
-        case RevoFamily::geofox: return {1.2f,{176,178,184},{112,114,120},{206,208,212},{186,188,193},{36,38,44},{70,72,80}};
+        case RevoFamily::geofox: return {1.2f,{132,134,138},{62,63,67},{156,158,162},{138,140,144},{16,16,18},{24,24,28}};
         default: break;
     }
     if(variant==RevoVariant::mc218)
@@ -5122,10 +5122,11 @@ const Tg50Glyph* revoSymbol(const char*& c) {
     static const Tg50Glyph uGrave=parseRevoGlyph("0.4,2 0.4,5.4 1,6 3.6,6 3.6,2|1.4,0 2.4,1.4");
     static const Tg50Glyph up=parseRevoGlyph("2,6 2,0.4|0.4,2 2,0.4 3.6,2");
     static const Tg50Glyph down=parseRevoGlyph("2,0 2,5.6|0.4,4 2,5.6 3.6,4");
+    static const Tg50Glyph plusMinus=parseRevoGlyph("0,2.6 4,2.6|2,0.6 2,4.6|0,6 4,6");
     static const Tg50Glyph capitalEGrave=parseRevoGlyph("4,0 0,0 0,6 4,6|0,3 3,3|1.4,-2.2 2.4,-0.8");
     const auto* u=reinterpret_cast<const unsigned char*>(c);
     if(u[0]==0xc2) {
-        const Tg50Glyph* g=u[1]==0xa3 ? &pound : u[1]==0xb0 ? &degree : u[1]==0xb5 ? &micro : u[1]==0xa7 ? &section : nullptr;
+        const Tg50Glyph* g=u[1]==0xa3 ? &pound : u[1]==0xb1 ? &plusMinus : u[1]==0xb0 ? &degree : u[1]==0xb5 ? &micro : u[1]==0xa7 ? &section : nullptr;
         if(g) {c+=2;return g;}
         switch(u[1]) {
             case 0xa1: c+=2;return &invertedBang;
@@ -5868,7 +5869,7 @@ void paintOsarisLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
         canvas.paint(0,H-3,W,H,[&](float,float y) {return clamp01((y-(H-3))/2.f)*0.6f;},[](float,float,Rgb) {return Rgb{10,10,12};});
 }
 
-// The Geofox One's lid: dark navy round the 640x320 LCD, no touch panel or printed icons.
+// The Geofox One's lid: black plastic round the 640x320 LCD, no touch panel or printed icons.
 void paintGeofoxLid(Canvas& canvas, RevoVariant variant, bool keyboardBelow) {
     const auto& g=revoGeometryGeofox;
     const float W=g.bodyWidth,H=g.lidHeight;
@@ -5878,72 +5879,68 @@ void paintGeofoxLid(Canvas& canvas, RevoVariant variant, bool keyboardBelow) {
     const SDL_Rect recess{int(lx)-14,int(ly)-12,int(lw)+28,int(lh)+24};
     canvas.paint(recess.x-2,recess.y-2,recess.x+recess.w+2,recess.y+recess.h+2,[&](float x,float y) {
         return canvas.edge(deviceRoundedDistance(recess,5,x,y));
-    },[&](float,float y,Rgb) {return mix(Rgb{20,22,30},Rgb{34,37,50},clamp01((y-recess.y)/recess.h));});
-    canvas.paint(lx-2,ly-2,lx+lw+2,ly+lh+2,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{12,13,16};});
-    canvas.paint(lx,ly,lx+lw,ly+lh,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{120,128,112};});
-    // The latch tab at the top edge.
-    const SDL_Rect latch{150,0,34,7};
-    canvas.paint(latch.x-1,0,latch.x+latch.w+1,latch.h+1,[&](float x,float y) {
-        return canvas.edge(deviceRoundedDistance(latch,2,x,y));
-    },[](float,float,Rgb) {return Rgb{22,24,32};});
+    },[&](float,float y,Rgb) {return mix(Rgb{20,20,23},Rgb{36,37,41},clamp01((y-recess.y)/recess.h));});
+    canvas.paint(lx-2,ly-2,lx+lw+2,ly+lh+2,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{12,12,14};});
+    canvas.paint(lx,ly,lx+lw,ly+lh,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{150,158,138};});
     if(keyboardBelow)
-        canvas.paint(0,H-5,W,H,[&](float,float y) {return clamp01((y-(H-5))/4.f)*0.6f;},[](float,float,Rgb) {return Rgb{10,10,12};});
+        canvas.paint(0,H-5,W,H,[&](float,float y) {return clamp01((y-(H-5))/4.f)*0.6f;},[](float,float,Rgb) {return Rgb{8,8,10};});
 }
 
-// The Geofox One's keyboard half: a grey deck with the hinge barrels along the top and the touchpad
-// between them, light grey keys with dark legends (Esc, Fn, Ctrl, Tab, Shift, Enter, Del and the
-// arrows darker with white legends, Fn's in orange), smaller keypad keys, blank grey app keys with
-// small engraved icons, a teal power key, pink IrDA and Backlight keys and dark strip keys with
-// white names, the Menu one a white oval.
+// The Geofox One's keyboard half: black plastic with the hinge pods along the top and a dark grey
+// touchpad in a recessed frame between them. Mid grey keys with black legends, the shifted ones
+// small at the upper left; Esc, Fn, Ctrl, Tab, Shift, Enter and Del dark with white legends, Fn's
+// in orange; the arrows grey with white arrows. Small words printed above keys in orange (the
+// key's Fn legend). Blank grey oval app keys with their icons printed beside them, red for IrDA and
+// Backlight; a green power key; dark Extras to System keys; the keypad's operators, AC and C dark.
 void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held) {
     const auto& g=revoGeometryGeofox;
     const float W=g.bodyWidth,H=g.keyboardHeight;
     paintRevoBody(canvas,revoKeyboardLook(variant),W,H,2,18);
-    // Barrels: rounded dark grey cylinders at the top corners.
-    for(const SDL_Rect b : {SDL_Rect{12,0,226,19},SDL_Rect{542,0,226,19}}) {
-        canvas.paint(b.x-1,b.y,b.x+b.w+1,b.y+b.h+3,[&](float x,float y) {
-            return clamp01(1-deviceRoundedDistance(b,9,x,y-2)/3.f)*0.5f;
-        },[](float,float,Rgb) {return Rgb{40,42,46};});
+    // Hinge pods: rounded black cylinders at the top corners, lit along their upper half.
+    for(const SDL_Rect b : {SDL_Rect{8,0,236,30},SDL_Rect{536,0,236,30}}) {
+        canvas.paint(b.x-1,b.y,b.x+b.w+1,b.y+b.h+4,[&](float x,float y) {
+            return clamp01(1-deviceRoundedDistance(b,12,x,y-2)/3.f)*0.6f;
+        },[](float,float,Rgb) {return Rgb{6,6,8};});
         canvas.paint(b.x-1,b.y,b.x+b.w+1,b.y+b.h+1,[&](float x,float y) {
-            return canvas.edge(deviceRoundedDistance(b,9,x,y));
+            return canvas.edge(deviceRoundedDistance(b,12,x,y));
         },[&](float x,float y,Rgb) {
-            const float lit=1-std::fabs(clamp01((y-b.y)/b.h)-0.4f)*2;
-            return mix(Rgb{70,72,78},Rgb{132,134,140},clamp01(lit))+Rgb{3,3,3}*speckle(x,y);
+            const float lit=1-std::fabs(clamp01((y-b.y)/b.h)-0.35f)*2;
+            return mix(Rgb{24,24,27},Rgb{70,71,76},clamp01(lit))+Rgb{3,3,3}*speckle(x,y);
         });
     }
-    // The hinge's middle under the lid, between the barrels.
-    canvas.paint(238,0,542,8,[&](float,float y) {return clamp01(1-y/7.f)*0.7f;},[](float,float,Rgb) {return Rgb{16,16,20};});
-    // Touchpad: a pale grey pad sunk in the deck.
-    const SDL_Rect pad{262,16,256,108};
-    canvas.paint(pad.x-3,pad.y-3,pad.x+pad.w+3,pad.y+pad.h+3,[&](float x,float y) {
-        return canvas.edge(deviceRoundedDistance(pad,6,x,y)-2);
-    },[](float,float,Rgb) {return Rgb{84,87,92};});
+    canvas.paint(244,0,536,8,[&](float,float y) {return clamp01(1-y/7.f)*0.7f;},[](float,float,Rgb) {return Rgb{6,6,8};});
+    // Touchpad: dark grey in a recessed frame.
+    const SDL_Rect frame{256,30,260,108},pad{264,37,244,94};
+    canvas.paint(frame.x-1,frame.y-1,frame.x+frame.w+1,frame.y+frame.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(frame,7,x,y));
+    },[&](float,float y,Rgb) {return mix(Rgb{14,14,16},Rgb{40,41,45},clamp01((y-frame.y)/frame.h));});
     canvas.paint(pad.x-1,pad.y-1,pad.x+pad.w+1,pad.y+pad.h+1,[&](float x,float y) {
-        return canvas.edge(deviceRoundedDistance(pad,5,x,y));
+        return canvas.edge(deviceRoundedDistance(pad,4,x,y));
     },[&](float x,float y,Rgb) {
-        return mix(Rgb{188,190,194},Rgb{168,170,175},clamp01((y-pad.y)/pad.h))+Rgb{2,2,2}*speckle(x,y);
+        return mix(Rgb{92,94,98},Rgb{80,82,86},clamp01((y-pad.y)/pad.h))+Rgb{2,2,2}*speckle(x,y);
     });
-    const RevoKeyLook light=revoKeyLook(variant);
-    const RevoKeyLook dark{light.scale,{96,98,104},{40,41,46},{78,80,86},{62,64,70},{240,240,242},{200,202,206}};
-    const RevoKeyLook pad1{0.82f,light.skirtTop,light.skirtBottom,light.faceTop,light.faceBottom,light.ink,light.minor};
-    const RevoKeyLook padDark{0.82f,dark.skirtTop,dark.skirtBottom,dark.faceTop,dark.faceBottom,dark.ink,dark.minor};
+    const RevoKeyLook grey=revoKeyLook(variant);
+    const RevoKeyLook dark{grey.scale,{70,71,76},{14,14,16},{50,51,55},{38,39,43},{236,236,238},{210,210,214}};
+    RevoKeyLook arrows=grey;arrows.ink=arrows.minor=Rgb{244,244,246};
+    auto small=[](RevoKeyLook look) {look.scale=0.82f;return look;};
+    const Rgb printed{214,216,220},label{226,150,60};
     for(size_t i=0;i<art.count;++i) {
         const auto& k=art.keys[i];
         const std::string_view name=k.name;
         const bool down=held.Held(i);
         const SDL_Rect& b=k.bounds;
         const float cx=b.x+b.w*0.5f,cy=b.y+b.h*0.5f;
-        auto icon=[&](float scale,Rgb colour) {
-            const float sy=cy+(down ? 0.6f : 0);
-            canvas.paint(cx-14*scale,sy-13*scale,cx+14*scale,sy+13*scale,[&](float x,float y) {
-                return canvas.edge(revoIcon(k.mark,(x-cx)/scale,(y-sy)/scale)*scale);
-            },[&](float,float,Rgb) {return down ? revoGlow : colour;});
+        // Printed icons stay as they are while the key is held.
+        auto icon=[&](float ix,float iy,float scale,Rgb colour) {
+            canvas.paint(ix-14*scale,iy-13*scale,ix+14*scale,iy+13*scale,[&](float x,float y) {
+                return canvas.edge(revoIcon(k.mark,(x-ix)/scale,(y-iy)/scale)*scale);
+            },[&](float,float,Rgb) {return colour;});
         };
         // A rounded pill or disc with a soft shadow, lit from above.
         auto pill=[&](const SDL_Rect& r,float radius,Rgb top,Rgb bottom) {
             canvas.paint(r.x-2,r.y-1,r.x+r.w+2,r.y+r.h+4,[&](float x,float y) {
-                return clamp01(1-deviceRoundedDistance(r,radius,x,y-1.5f)/2.5f)*0.45f;
-            },[](float,float,Rgb) {return Rgb{20,21,24};});
+                return clamp01(1-deviceRoundedDistance(r,radius,x,y-1.5f)/2.5f)*0.6f;
+            },[](float,float,Rgb) {return Rgb{4,4,6};});
             canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+1,[&](float x,float y) {
                 return canvas.edge(deviceRoundedDistance(r,radius,x,y-(down ? 0.6f : 0)));
             },[&](float x,float y,Rgb) {
@@ -5951,34 +5948,56 @@ void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art
                 return down ? c*0.75f : c;
             });
         };
+        // The word printed above a key, centred.
+        auto above=[&](float size) {
+            if(*k.fn)paintRevoText(canvas,k.fn,cx,b.y-6.5f*size-1.2f,size,label);
+        };
         if(name=="power") {
             const SDL_Rect r{b.x+3,b.y+3,b.w-6,b.h-6};
-            pill(r,r.w*0.5f,Rgb{60,150,150},Rgb{28,96,100});
-            icon(0.85f,Rgb{226,240,240});
-        } else if(name=="irda" || name=="backlight") {
-            const SDL_Rect r{b.x+3,b.y+3,b.w-6,b.h-6};
-            pill(r,r.h*0.5f,Rgb{242,184,168},Rgb{212,148,132});
-        } else if(name.substr(0,4)=="app-") {
-            const SDL_Rect r{b.x+3,b.y+3,b.w-6,b.h-6};
-            pill(r,r.h*0.5f,Rgb{152,155,160},Rgb{118,121,126});
-            icon(0.52f,Rgb{70,72,78});
-        } else if(name=="menu") {
-            const SDL_Rect r{b.x+6,b.y+3,b.w-12,b.h-6};
-            pill(r,r.h*0.5f,Rgb{246,246,246},Rgb{214,214,216});
-        } else if(name=="extras" || name=="zoom" || name=="connect" || name=="system") {
-            const SDL_Rect r{b.x+3,b.y+3,b.w-6,b.h-6};
-            pill(r,r.h*0.5f,Rgb{58,60,66},Rgb{36,37,42});
+            canvas.paint(b.x-1,b.y-1,b.x+b.w+1,b.y+b.h+1,[&](float x,float y) {
+                return canvas.edge(std::hypot(x-cx,y-cy)-b.w*0.5f);
+            },[](float,float,Rgb) {return Rgb{16,16,18};});
+            pill(r,r.w*0.5f,Rgb{40,160,110},Rgb{18,104,70});
+            icon(cx,cy+(down ? 0.6f : 0),0.85f,down ? revoGlow : Rgb{232,244,238});
+        } else if(name=="irda" || name=="backlight" || name.substr(0,4)=="app-") {
+            // A blank teardrop key, its icon printed right of it.
+            const SDL_Rect r{b.x+2,b.y+2,b.w-4,b.h-4};
+            pill(r,r.h*0.5f,Rgb{150,152,156},Rgb{116,118,122});
+            const bool red=name=="irda" || name=="backlight";
+            icon(b.x+b.w+16,cy,0.62f,red ? Rgb{200,44,40} : printed);
+        } else if(name=="extras" || name=="menu" || name=="zoom" || name=="connect" || name=="system") {
+            const SDL_Rect r{b.x+2,b.y+2,b.w-4,b.h-4};
+            canvas.paint(r.x-2,r.y-2,r.x+r.w+2,r.y+r.h+2,[&](float x,float y) {
+                return canvas.edge(std::fabs(deviceRoundedDistance(r,r.h*0.5f,x,y))-0.6f);
+            },[](float,float,Rgb) {return Rgb{120,122,126};});
+            pill(r,r.h*0.5f,Rgb{60,61,66},Rgb{36,37,40});
             const float size=std::min(0.62f,(r.w-6)/std::max(1.f,revoTextWidth(k.legend,1)));
             paintRevoText(canvas,k.legend,cx,cy-3.5f*size+(down ? 0.6f : 0),size,down ? revoGlow : Rgb{236,236,238});
+            above(0.5f);
         } else if(name.substr(0,4)=="pad-") {
-            paintRevoKey(canvas,k,down,name=="pad-ac" || name=="pad-c" ? padDark : pad1);
+            const bool op=name=="pad-divide" || name=="pad-times" || name=="pad-minus" || name=="pad-plus" ||
+                          name=="pad-ac" || name=="pad-c";
+            RevoKeyArt plain=k;plain.fn="";
+            paintRevoKey(canvas,plain,down,small(op ? dark : grey));
+            above(0.56f);
         } else {
             const bool modifier=name=="esc" || name=="fn" || name=="ctrl" || name=="tab" || name=="lshift" ||
-                                name=="rshift" || name=="enter" || name=="del" || name=="up" || name=="down" ||
-                                name=="left" || name=="right";
-            RevoKeyLook look=modifier ? dark : light;
+                                name=="rshift" || name=="enter" || name=="del";
+            const bool arrow=name=="up" || name=="down" || name=="left" || name=="right";
+            RevoKeyLook look=modifier ? dark : arrow ? arrows : grey;
             if(name=="fn")look.ink=Rgb{240,140,40};
-            paintRevoKey(canvas,k,down,look);
+            // Shifted legends go small at the upper left; the key draws its main legend alone.
+            RevoKeyArt plain=k;plain.fn="";plain.upper="";
+            paintRevoKey(canvas,plain,down,look);
+            if(*k.upper) {
+                const float s=look.scale,size=0.62f*s;
+                const float tx=b.x+2*s+5*s+revoTextWidth(k.upper,size)*0.5f;
+                paintRevoText(canvas,k.upper,tx,b.y+2*s+3*s+(down ? s : 0),size,down ? revoGlow : look.minor);
+            }
+            // Contrast spans the comma and full stop keys.
+            if(name=="comma") {
+                paintRevoText(canvas,k.fn,b.x+b.w,b.y-4.5f,0.5f,label);
+            } else above(0.5f);
         }
     }
 }
@@ -6501,25 +6520,27 @@ static const RevoArt& fiveMxArt(RevoLegends legends) {
     }
 }
 
-// The Geofox One's keyboard half, from a photo of a US unit: hinge barrels along the top with the
-// touchpad between them, the power key, IrDA and Backlight keys and eight app keys at the upper
-// left, a strip of Extras, Menu, Zoom, Connect and System keys under the touchpad, the calculator
-// keypad at the upper right and the keyboard (14 keys a row, 52 units apart) below. Row and column
-// are MAME's geofox matrix (COL0 to COL7, bits 0 to 11); the power key isn't in it. Legends from the
-// ROM's UK and US keyboard tables; the app keys' order on the grid is a guess.
+// The Geofox One's keyboard half, from photos of a US unit: hinge pods along the top with the
+// touchpad between them, the power key, IrDA and Backlight keys and eight app keys (blank ovals,
+// each with its icon printed right of it) at the upper left, a row of Extras, Menu, Zoom, Connect
+// and System keys under the touchpad, the calculator keypad at the upper right and the keyboard
+// (14 keys a row, 52 units apart) below. Row and column are MAME's geofox matrix (COL0 to COL7,
+// bits 0 to 11); the power key isn't in it. Legends from the ROM's UK and US keyboard tables. Fn
+// holds the small word printed above a key. Which app each printed icon means is read from the
+// icons (MAME names the keys, not their places).
 static const RevoArt& geofoxArt(RevoLegends legends) {
     using M=RevoMark;
     const auto K=RevoPart::keyboard;
     const SDL_Rect none{0,0,0,0};
-    constexpr int u=52,h=50,r1=186,r2=236,r3=286,r4=336,r5=386,x0=26;
+    constexpr int u=52,h=41,r1=200,r2=248,r3=296,r4=344,r5=392,x0=26;
     auto k1=[&](int i) {return x0+u/2+u*i;};
     auto k2=[&](int i) {return x0+u*i;};
     auto k3=[&](int i) {return x0+u*3/2+u*i;};
-    // Keypad: four columns 46 apart from 566, five rows 30 apart from 26.
+    // Keypad: four columns 46 apart from 566, five rows 30 apart from 36.
     auto px=[&](int i) {return 566+46*i;};
-    auto py=[&](int i) {return 26+30*i;};
-    auto app=[&](int c,int r) {return SDL_Rect{84+60*c,20+30*r,52,24};};
-    auto strip=[&](int i) {return SDL_Rect{248+58*i,132,54,20};};
+    auto py=[&](int i) {return 36+30*i;};
+    auto app=[&](int c,int r) {return SDL_Rect{80+70*c,40+30*r,30,22};};
+    auto strip=[&](int i) {return SDL_Rect{232+56*i,152,52,20};};
     static const RevoKeyArt uk[] = {
         {"1",K,{k1(0),r1,u,h},none,"1","!","",M::none,0,4},{"2",K,{k1(1),r1,u,h},none,"2","\"","",M::none,1,4},
         {"3",K,{k1(2),r1,u,h},none,"3","\xc2\xa3","",M::none,2,4},{"4",K,{k1(3),r1,u,h},none,"4","$","",M::none,3,4},
@@ -6527,7 +6548,7 @@ static const RevoArt& geofoxArt(RevoLegends legends) {
         {"7",K,{k1(6),r1,u,h},none,"7","&","",M::none,6,4},{"8",K,{k1(7),r1,u,h},none,"8","*","",M::none,7,4},
         {"9",K,{k1(8),r1,u,h},none,"9","(","",M::none,8,4},{"0",K,{k1(9),r1,u,h},none,"0",")","",M::none,9,4},
         {"minus",K,{k1(10),r1,u,h},none,"-","_","",M::none,10,3},{"equals",K,{k1(11),r1,u,h},none,"=","+","",M::none,11,3},
-        {"del",K,{k1(12),r1,x0+14*u-k1(12),h},none,"","","",M::del,11,7},
+        {"del",K,{k1(12),r1,x0+14*u-k1(12),h},none,"","","Del",M::del,11,7},
 
         {"hash",K,{k2(0),r2,u,h},none,"#","~","",M::none,0,3},
         {"q",K,{k2(1),r2,u,h},none,"Q","","",M::none,1,3},{"w",K,{k2(2),r2,u,h},none,"W","","",M::none,2,3},
@@ -6552,9 +6573,9 @@ static const RevoArt& geofoxArt(RevoLegends legends) {
         {"c",K,{k3(2),r4,u,h},none,"C","","",M::none,3,1},{"v",K,{k3(3),r4,u,h},none,"V","","",M::none,4,1},
         {"b",K,{k3(4),r4,u,h},none,"B","","",M::none,5,1},{"n",K,{k3(5),r4,u,h},none,"N","","",M::none,6,1},
         {"m",K,{k3(6),r4,u,h},none,"M","","",M::none,7,1},
-        {"comma",K,{k3(7),r4,u,h},none,",","<","contrast-",M::none,8,1},
-        {"dot",K,{k3(8),r4,u,h},none,".",">","contrast+",M::none,9,1},
-        {"slash",K,{k3(9),r4,u,h},none,"/","?","",M::none,10,0},
+        {"comma",K,{k3(7),r4,u,h},none,",","<","Contrast",M::none,8,1},
+        {"dot",K,{k3(8),r4,u,h},none,".",">","",M::none,9,1},
+        {"slash",K,{k3(9),r4,u,h},none,"/","?","Ins",M::none,10,0},
         {"up",K,{k3(10),r4,u,h},none,"","","PgUp",M::up,11,0},
         {"rshift",K,{k3(11),r4,x0+14*u-k3(11),h},none,"Shift","","",M::none,11,4},
 
@@ -6571,23 +6592,23 @@ static const RevoArt& geofoxArt(RevoLegends legends) {
         {"pad-6",K,{px(2),py(1),46,30},none,"6","","",M::none,9,6},
         {"pad-times",K,{px(3),py(1),46,30},none,"\xc3\x97","","",M::none,10,6},
         {"pad-1",K,{px(0),py(2),46,30},none,"1","","",M::none,6,7},{"pad-2",K,{px(1),py(2),46,30},none,"2","","",M::none,8,5},
-        {"pad-3",K,{px(2),py(2),46,30},none,"3","","",M::none,9,5},
-        {"pad-minus",K,{px(3),py(2),46,30},none,"-","","",M::none,10,5},
-        {"pad-0",K,{px(0),py(3),46,30},none,"0","","",M::none,6,6},{"pad-dot",K,{px(1),py(3),46,30},none,".","","",M::none,5,6},
-        {"pad-equals",K,{px(2),py(3),46,30},none,"=","","",M::none,4,6},
-        {"pad-plus",K,{px(3),py(3),46,60},none,"+","","",M::none,10,4},
+        {"pad-3",K,{px(2),py(2),46,30},none,"3","","MIN",M::none,9,5},
+        {"pad-minus",K,{px(3),py(2),46,30},none,"-","","M-",M::none,10,5},
+        {"pad-0",K,{px(0),py(3),46,30},none,"0","","",M::none,6,6},{"pad-dot",K,{px(1),py(3),46,30},none,".","","%",M::none,5,6},
+        {"pad-equals",K,{px(2),py(3),46,30},none,"=","","MR",M::none,4,6},
+        {"pad-plus",K,{px(3),py(3),46,60},none,"+","","M+",M::none,10,4},
         {"pad-ac",K,{px(1),py(4),46,30},none,"AC","","",M::none,5,7},{"pad-c",K,{px(2),py(4),46,30},none,"C","","",M::none,4,7},
 
-        {"power",K,{24,26,34,34},none,"","","",M::power,-1,-1},
-        {"irda",K,{22,72,40,22},none,"","","",M::infrared,0,6},
-        {"backlight",K,{22,102,40,22},none,"","","",M::backlight,0,5},
-        {"app-mail",K,app(0,0),none,"","","",M::email,0,7},{"app-calc",K,app(1,0),none,"","","",M::calc,1,7},
-        {"app-time",K,app(0,1),none,"","","",M::time,1,6},{"app-calendar",K,app(1,1),none,"","","",M::calendar,1,5},
-        {"app-www",K,app(0,2),none,"","","",M::internet,3,6},{"app-filer",K,app(1,2),none,"","","",M::filer,2,7},
-        {"app-sheet",K,app(0,3),none,"","","",M::sheet,2,6},{"app-word",K,app(1,3),none,"","","",M::word,2,5},
-        {"extras",K,strip(0),none,"Extras","","Help",M::none,3,7},{"menu",K,strip(1),none,"","","",M::menu,3,5},
-        {"zoom",K,strip(2),none,"Zoom","","",M::none,4,5},{"connect",K,strip(3),none,"Connect","","",M::none,5,5},
-        {"system",K,strip(4),none,"System","","",M::none,6,5},
+        {"power",K,{18,46,38,38},none,"","","",M::power,-1,-1},
+        {"irda",K,{20,100,30,22},none,"","","",M::infrared,0,6},
+        {"backlight",K,{20,130,30,22},none,"","","",M::backlight,0,5},
+        {"app-mail",K,app(0,0),none,"","","",M::email,0,7},{"app-www",K,app(1,0),none,"","","",M::internet,3,6},
+        {"app-sheet",K,app(0,1),none,"","","",M::sheet,2,6},{"app-filer",K,app(1,1),none,"","","",M::filer,2,7},
+        {"app-time",K,app(0,2),none,"","","",M::time,1,6},{"app-calc",K,app(1,2),none,"","","",M::calc,1,7},
+        {"app-calendar",K,app(0,3),none,"","","",M::calendar,1,5},{"app-word",K,app(1,3),none,"","","",M::word,2,5},
+        {"extras",K,strip(0),none,"Extras","","Help",M::none,3,7},{"menu",K,strip(1),none,"Menu","","",M::none,3,5},
+        {"zoom",K,strip(2),none,"Zoom","","Zoom\xc2\xb1",M::none,4,5},{"connect",K,strip(3),none,"Connect","","Hang Up",M::none,5,5},
+        {"system",K,strip(4),none,"System","","App",M::none,6,5},
     };
     // US caps: @ on 2, # on 3, " on the quote key and ` ~ left of Q.
     static const auto us=[] {
