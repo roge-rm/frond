@@ -407,6 +407,9 @@ public:
     void FrondChargeTicks(s64 ticks) { block_of_code.FrondChargeTicks(ticks); }
     u32 FrondCyclesInBlockNow() const { return jit_state.frond_cycles_in_block; }
     u32 FrondBlockGuardNow() const { return jit_state.frond_block_guard; }
+    Jit::FrondLiveState FrondLiveStateNow() {
+        return {block_of_code.FrondTicksPtr(), &jit_state.frond_cycles_in_block, &jit_state.frond_block_guard};
+    }
 
     Jit::CompileStats GetCompileStats() const {
         Jit::CompileStats stats = compile_thread ? compile_thread->GetStats() : Jit::CompileStats{};
@@ -636,6 +639,10 @@ std::int64_t Jit::TicksRemainingNow() const {
 
 void Jit::FrondChargeTicks(std::int64_t ticks) {
     impl->FrondChargeTicks(ticks);
+}
+
+Jit::FrondLiveState Jit::FrondLiveStateNow() {
+    return impl->FrondLiveStateNow();
 }
 
 std::uint32_t Jit::FrondBlockGuardNow() const {

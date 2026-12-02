@@ -287,7 +287,7 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
     EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback);
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint).
-    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
+    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         oaknut::Label left;
         code.LDR(Wscratch0, Xscratch1, 3072 * 4);

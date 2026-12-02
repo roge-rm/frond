@@ -334,6 +334,10 @@ struct ArmCpu {
     bool modePace;
     // Idle loop heads cpuJitPlain left to the interpreter (Fast idle skip), 0 for none.
     uint32_t idleHeads[2];
+    // Fast: where a run cut inside a block left off (jitResume set). The next request interprets from there
+    // to the next taken branch rather than start the JIT mid-block (a new block, often cold).
+    uint32_t jitResumePc;
+    bool jitResume;
     // The idle loops matched at those heads and their pass costs (cpuPrvIdleLoopAt). Host only, never saved.
     struct IdleMatch {
         uint32_t pc;  // 0: empty
@@ -2007,6 +2011,8 @@ void cpuSetJitMemoryCost(struct ArmCpu *cpu, bool on) {
 bool cpuJitMemoryCost(const struct ArmCpu *cpu) { return cpu->costMemory; }
 
 uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu) { return std::exchange(cpu->jitHint.pending, 0); }
+
+uint32_t *cpuJitPendingChargeSlot(struct ArmCpu *cpu) { return &cpu->jitHint.pending; }
 
 void cpuSetCostModel(struct ArmCpu *cpu, bool on, uint8_t core, bool memory) {
     cpu->costCore = core;
@@ -6611,6 +6617,8 @@ int cpuJitPageClientAccess(ArmCpu *cpu, uint32_t va, bool privileged) {
 
 bool cpuJitSlowPath(ArmCpu *cpu) { return cpu->slowPath != 0; }
 
+const uint32_t *cpuJitSlowPathSlot(ArmCpu *cpu) { return &cpu->slowPath; }
+
 uint32_t *cpuJitSpsr(ArmCpu *cpu) { return &cpu->SPSR; }
 
 // Generated code loads and stores these as whole little-endian words.
@@ -7534,6 +7542,30 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             if (cpu->slowPath) break;
             continue;
         }
+        // The rest of a block a cut run left goes to the interpreter, up to its next taken branch.
+        if (cpu->jitResume) {
+            cpu->jitResume = false;
+            if (cpu->regs[REG_NO_PC] == cpu->jitResumePc) {
+                const bool thumb = cpu->T;
+                for (;;) {
+                    const uint32_t pc = cpu->regs[REG_NO_PC];
+                    cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
+                    if (cpu->slowPath || cpu->T != thumb || cpu->regs[REG_NO_PC] != pc + (thumb ? 2 : 4)) break;
+                    // A skipped loop's head goes back to the JIT, which hands it to the skip.
+                    const uint32_t next = cpu->regs[REG_NO_PC];
+                    if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || next == cpu->delayHeads[0] ||
+                        next == cpu->delayHeads[1] || next == cpu->pollHeads[0] || next == cpu->pollHeads[1])
+                        break;
+                    if (acc >= cycles) {
+                        cpu->jitResume = true;
+                        cpu->jitResumePc = cpu->regs[REG_NO_PC];
+                        break;
+                    }
+                }
+                if (cpu->slowPath) break;
+                continue;
+            }
+        }
         uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
         int stop;
         const uint32_t runStart = acc;
@@ -7594,6 +7626,10 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         } else if (stop == FROND_JIT_TAIL) {
             // The budget ends within the next block: the interpreter runs to it, as Exact does.
             while (acc < cycles && !cpu->slowPath) cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
+            if (!cpu->slowPath) {
+                cpu->jitResume = true;
+                cpu->jitResumePc = cpu->regs[REG_NO_PC];
+            }
             if (cpu->slowPath) break;
         } else if (stop == FROND_JIT_COLD || stop == FROND_JIT_QUEUED) {
             // Retry cold code at the next taken branch. A pending PXA270 job can wait a few branches.

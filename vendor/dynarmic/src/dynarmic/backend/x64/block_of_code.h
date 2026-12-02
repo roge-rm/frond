@@ -178,6 +178,8 @@ public:
     /// StepCode keep. Only valid from a callback during a run.
     s64 TicksRemainingNow() const;
     void FrondChargeTicks(s64 ticks);
+    /// Frond: the cycles_remaining slot of the run in progress, null outside one.
+    s64* FrondTicksPtr() const;
 
     bool HasHostFeature(HostFeature feature) const {
         return (host_features & feature) == feature;

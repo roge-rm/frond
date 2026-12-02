@@ -140,6 +140,7 @@ struct EmitConfig {
     bool page_table_write_protect_bit;
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint, A32 only).
     const u32* frond_cost_hint = nullptr;
+    bool frond_cost_hint_entries = true;
     const bool* frond_cost_hint_on = nullptr;
     // Frond: where Xticks is stored for Jit::TicksRemainingNow before a callback that reads it.
     s64* frond_ticks_now = nullptr;

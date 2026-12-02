@@ -220,6 +220,8 @@ int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool writ
 // (mmuPageClientAccess). -1 if the TLB doesn't hold va.
 int cpuJitPageClientAccess(ArmCpu *cpu, uint32_t va, bool privileged);
 bool cpuJitSlowPath(ArmCpu *cpu);
+// Where that flag is kept, for the CPU's life.
+const uint32_t *cpuJitSlowPathSlot(ArmCpu *cpu);
 // Status registers for MRS and MSR in generated code. The SPSR is read and written in
 // place (an MSR writes all of it, as in the interpreter). cpuJitSetCpsr runs an MSR CPSR
 // with the field mask as the interpreter does, from cpsr (the JIT's current CPSR) and the
