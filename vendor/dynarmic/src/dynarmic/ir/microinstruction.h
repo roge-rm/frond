@@ -146,6 +146,9 @@ public:
     void SetName(unsigned value) { name = value; }
     unsigned GetName() const { return name; }
 
+    /// Frond: the PC of the guest instruction this came from (Block::frond_pc when it was added).
+    u32 frond_pc = 0;
+
 private:
     void Use(const Value& value);
     void UndoUse(const Value& value);

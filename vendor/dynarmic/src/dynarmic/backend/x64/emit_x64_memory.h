@@ -83,7 +83,7 @@ template<>
     EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp.cvt64());
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint), in page and t.
-    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
+    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
         const Xbyak::Reg32 t = ctx.conf.absolute_offset_page_table ? ctx.reg_alloc.ScratchGpr().cvt32() : tmp;
         code.mov(page, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         Xbyak::Label left;
@@ -118,6 +118,8 @@ template<>
             code.mov(t.cvt64(), qword[page + t.cvt64() + 20512]);
             code.add(t.cvt64(), remaining);
             code.sub(t.cvt64(), qword[page + 12288]);
+            // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
+            if (ctx.frond_through) code.sub(t.cvt64(), static_cast<u32>(ctx.frond_through));
             code.cmp(t.cvt64(), qword[page + 12304]);
             code.jl(abort, code.T_NEAR);
             code.mov(t.cvt64(), remaining);

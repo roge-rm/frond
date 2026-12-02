@@ -115,6 +115,26 @@ public:
     /// blocks finished since (a block's cycles are counted at its end). Only valid inside a
     /// memory read or write callback during Run. Negative past the budget.
     std::int64_t TicksRemainingNow() const;
+    /// Frond: takes ticks off the cycles left of the current Run, from a memory or coprocessor callback
+    /// (a memory charge), so the block links and the dispatcher see them.
+    void FrondChargeTicks(std::int64_t ticks);
+    /// Frond: inside a memory callback with frond_cost_hint, the block's cycles through the accessing
+    /// instruction (not yet in TicksRemainingNow), so the callback can see the interpreter's clock. 0 elsewhere.
+    std::uint32_t FrondCyclesInBlockNow() const;
+    /// Frond: inside such a callback with deadline checks (UserConfig::frond_deadline_halt), the block's
+    /// cycles before its last instruction; 0 without. The instruction isn't the block's last when
+    /// FrondCyclesInBlockNow is at most this.
+    std::uint32_t FrondBlockGuardNow() const;
+    /// Frond: where TicksRemainingNow, FrondCyclesInBlockNow and FrondBlockGuardNow are kept, for a
+    /// callback to read them without calls (FrondChargeTicks is a subtraction at the first). The
+    /// ticks are valid only inside a callback during the Run they were taken in; the others for the
+    /// Jit's life. Null where the backend has no such value.
+    struct FrondLiveState {
+        std::int64_t* ticks;
+        const std::uint32_t* cycles_in_block;
+        const std::uint32_t* block_guard;
+    };
+    FrondLiveState FrondLiveStateNow();
 
     enum class FastmemFault { None, Retry, Unmapped, Capped, AlreadySlow };
     bool FrondFastmemFaultPending() const;

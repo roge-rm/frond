@@ -230,8 +230,11 @@ void cpuSetCostModel(struct ArmCpu *cpu, bool on, uint8_t core, bool memory);
 void cpuSetJitMemoryCost(struct ArmCpu *cpu, bool on);
 // Whether loads and stores are charged now (Fast: its callbacks take every access then).
 bool cpuJitMemoryCost(const struct ArmCpu *cpu);
-// Memory charges since the batch's count was last brought up to date.
-uint32_t cpuJitPendingCharge(const struct ArmCpu *cpu);
+// Takes the memory charges made since the batch's count was last brought up to date (a JIT callback
+// moves them into its run's cycles left).
+uint32_t cpuJitTakePendingCharge(struct ArmCpu *cpu);
+// Where that charge is kept, for the CPU's life (the JIT's callbacks take it without a call).
+uint32_t *cpuJitPendingChargeSlot(struct ArmCpu *cpu);
 // Fast's data cache hint (A32::UserConfig::frond_cost_hint), at a fixed address for the CPU's life.
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu);
 // Before a JIT run with memory charges: the run's budget, for the hint's write buffer check (joins: the

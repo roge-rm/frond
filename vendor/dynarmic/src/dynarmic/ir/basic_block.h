@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -144,9 +145,41 @@ public:
     /// Frond: the cycle count before each instruction, by its PC, so a run that leaves at a memory abort
     /// charges the instructions before it. 0 for a PC not in the block.
     std::vector<std::pair<u32, size_t>> frond_cycles_before;
+    /// Frond: the PC of the guest instruction being translated, stamped on each instruction added.
+    u32 frond_pc = 0;
     size_t FrondCyclesBefore(u32 pc) const {
         for (const auto& [at, cycles] : frond_cycles_before)
             if (at == pc) return cycles;
+        return 0;
+    }
+    /// Frond: whether an instruction from index from on accesses memory or a coprocessor.
+    bool FrondAccessesFrom(size_t from) const {
+        auto it = instructions.end();
+        for (size_t n = instructions.size(); n > from; n--) {
+            --it;
+            if (it->IsMemoryReadOrWrite() || it->IsCoprocessorInstruction()) return true;
+        }
+        return false;
+    }
+    /// Frond: the most the block's instructions before its last can take, condition passed or failed
+    /// (FrondLastStart, or the failed instructions' count less one; each costs at least 1 failed).
+    size_t FrondEntryNeed(u32 end_pc) const {
+        const size_t failed = cond_failed_cycle_count ? cond_failed_cycle_count - 1 : 0;
+        return std::max(FrondLastStart(end_pc), failed);
+    }
+    /// Frond: the cycle count before the block's last instruction (the last one before end_pc, the PC
+    /// after it; an instruction that ended the block untranslated is left out).
+    size_t FrondLastStart(u32 end_pc) const {
+        for (size_t i = frond_cycles_before.size(); i-- > 0;)
+            if (frond_cycles_before[i].first != end_pc) return frond_cycles_before[i].second;
+        return 0;
+    }
+    /// Frond: the cycle count through the instruction at pc, its own cycles included, as the interpreter's
+    /// clock stands while that instruction runs. 0 for a PC not in the block.
+    size_t FrondCyclesThrough(u32 pc) const {
+        for (size_t i = 0; i < frond_cycles_before.size(); i++)
+            if (frond_cycles_before[i].first == pc)
+                return i + 1 < frond_cycles_before.size() ? frond_cycles_before[i + 1].second : cycle_count;
         return 0;
     }
 

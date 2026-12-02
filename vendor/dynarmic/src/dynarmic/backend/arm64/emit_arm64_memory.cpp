@@ -11,9 +11,11 @@
 #include <mcl/bit_cast.hpp>
 #include <oaknut/oaknut.hpp>
 
+#include "dynarmic/backend/arm64/a32_jitstate.h"
 #include "dynarmic/backend/arm64/abi.h"
 #include "dynarmic/backend/arm64/emit_arm64.h"
 #include "dynarmic/backend/arm64/emit_context.h"
+#include "dynarmic/interface/A32/config.h"
 #include "dynarmic/backend/arm64/fastmem.h"
 #include "dynarmic/backend/arm64/fpsr_manager.h"
 #include "dynarmic/backend/arm64/reg_alloc.h"
@@ -128,13 +130,44 @@ LinkTarget ExclusiveWriteMemoryLinkTarget(size_t bitsize) {
     UNREACHABLE();
 }
 
+// Frond: with the cost hint, the data cache model's clock in a memory callback counts the block's cycles
+// through the accessing instruction, as the interpreter's clock does (Jit::FrondCyclesInBlockNow). The count
+// is noted for the access's checks (frond_through) and stored in the hint's word at 12300 around its
+// callback calls. Xscratch0 and Xscratch1 are free where these are emitted.
+u32 FrondNoteThrough(EmitContext& ctx, IR::Inst* inst) {
+    ctx.frond_through = 0;
+    if (!ctx.conf.frond_cost_hint || !ctx.conf.enable_cycle_counting) return 0;
+    ctx.frond_through = static_cast<u32>(ctx.block.FrondCyclesThrough(static_cast<u32>(inst->GetArg(0).GetU64())));
+    return ctx.frond_through;
+}
+
+void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, bool set) {
+    if (!through) return;
+    code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
+    if (set) {
+        code.MOV(Wscratch0, through);
+        code.STR(Wscratch0, Xscratch1, 12300);
+        // With deadline checks the block's guard goes with it (Jit::FrondBlockGuardNow).
+        if (ctx.conf.frond_page_guard_config && ctx.conf.frond_page_guard_config->FrondDeadlineChecks()) {
+            code.MOV(Wscratch0, ctx.frond_guard);
+            code.STR(Wscratch0, Xstate, offsetof(A32JitState, frond_block_guard));
+        }
+    } else {
+        code.STR(WZR, Xscratch1, 12300);
+    }
+}
+
 template<size_t bitsize>
 void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     ctx.reg_alloc.PrepareForCall({}, args[1]);
     const bool ordered = IsOrdered(args[2].GetImmediateAccType());
+    const u32 through = FrondNoteThrough(ctx, inst);
+    ctx.frond_through = 0;
 
+    FrondCyclesNow(code, ctx, through, true);
     EmitRelocation(code, ctx, ReadMemoryLinkTarget(bitsize));
+    FrondCyclesNow(code, ctx, through, false);
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }
@@ -173,11 +206,15 @@ void CallbackOnlyEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     ctx.reg_alloc.PrepareForCall({}, args[1], args[2]);
     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
+    const u32 through = FrondNoteThrough(ctx, inst);
+    ctx.frond_through = 0;
 
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }
+    FrondCyclesNow(code, ctx, through, true);
     EmitRelocation(code, ctx, WriteMemoryLinkTarget(bitsize));
+    FrondCyclesNow(code, ctx, through, false);
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }
@@ -251,7 +288,7 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
     EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback);
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint).
-    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
+    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         oaknut::Label left;
         code.LDR(Wscratch0, Xscratch1, 3072 * 4);
@@ -282,6 +319,11 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
             code.ADD(Xscratch0, Xscratch0, Xticks);
             code.LDR(Xscratch2, Xscratch1, 12288);
             code.SUB(Xscratch0, Xscratch0, Xscratch2);
+            // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
+            if (ctx.frond_through) {
+                code.MOV(Xscratch2, ctx.frond_through);
+                code.SUB(Xscratch0, Xscratch0, Xscratch2);
+            }
             code.LDR(Xscratch2, Xscratch1, 12304);
             code.CMP(Xscratch0, Xscratch2);
             code.B(LT, *fallback);
@@ -490,11 +532,14 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
+    const u32 through = FrondNoteThrough(ctx, inst);
     const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
+    ctx.frond_through = 0;
     EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through] {
         code.l(*fallback);
+        FrondCyclesNow(code, ctx, through, true);
         code.MOV(Xscratch0, Xaddr);
         EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
         if (ordered) {
@@ -505,6 +550,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
         } else {
             code.MOV(Rvalue.toX(), Xscratch0);
         }
+        FrondCyclesNow(code, ctx, through, false);
         ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
         code.B(*end);
     });
@@ -530,11 +576,14 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
+    const u32 through = FrondNoteThrough(ctx, inst);
     const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize, true>(code, ctx, Xaddr, fallback);
+    ctx.frond_through = 0;
     EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through] {
         code.l(*fallback);
+        FrondCyclesNow(code, ctx, through, true);
         if constexpr (bitsize == 128) {
             code.MOV(Xscratch0, Xaddr);
             code.MOV(Q0.B16(), Rvalue.B16());
@@ -549,6 +598,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
+        FrondCyclesNow(code, ctx, through, false);
         ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
         code.B(*end);
     });
@@ -612,10 +662,12 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
+    const u32 through = FrondNoteThrough(ctx, inst);
     const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
+    ctx.frond_through = 0;
     const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location, through] {
         ctx.ebi.fastmem_patch_info.emplace(
             fastmem_location - ctx.ebi.entry_point,
             FastmemPatchInfo{
@@ -628,6 +680,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
             });
 
         code.l(*fallback);
+        FrondCyclesNow(code, ctx, through, true);
         code.MOV(Xscratch0, Xaddr);
         EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
         if (ordered) {
@@ -638,6 +691,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
         } else {
             code.MOV(Rvalue.toX(), Xscratch0);
         }
+        FrondCyclesNow(code, ctx, through, false);
         ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
         code.B(*end);
     });
@@ -663,10 +717,12 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
+    const u32 through = FrondNoteThrough(ctx, inst);
     const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize, true>(code, ctx, Xaddr, fallback);
+    ctx.frond_through = 0;
     const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location, through] {
         ctx.ebi.fastmem_patch_info.emplace(
             fastmem_location - ctx.ebi.entry_point,
             FastmemPatchInfo{
@@ -679,6 +735,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
             });
 
         code.l(*fallback);
+        FrondCyclesNow(code, ctx, through, true);
         if constexpr (bitsize == 128) {
             code.MOV(Xscratch0, Xaddr);
             code.MOV(Q0.B16(), Rvalue.B16());
@@ -693,6 +750,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
+        FrondCyclesNow(code, ctx, through, false);
         ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
         code.B(*end);
     });

@@ -56,6 +56,7 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const bool ordered = IsOrdered(args[2].GetImmediateAccType());
     const auto fastmem_marker = ShouldFastmem(ctx, inst);
+    const u32 through = FrondNoteThrough(ctx, inst);
 
     if (!conf.page_table && !fastmem_marker) {
         // Neither fastmem nor page table: Use callbacks
@@ -71,7 +72,9 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
             if (ordered) {
                 code.mfence();
             }
+            FrondCyclesNow(code, ctx, through, true);
             Devirtualize<callback>(conf.callbacks).EmitCall(code);
+            FrondCyclesNow(code, ctx, through, false);
             code.ZeroExtendFrom(bitsize, code.ABI_RETURN);
         }
         EmitCheckMemoryAbort(ctx, inst);
@@ -102,7 +105,9 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
+            FrondCyclesNow(code, ctx, through, true);
             code.call(wrapped_fn);
+            FrondCyclesNow(code, ctx, through, false);
 
             fastmem_patch_info.emplace(
                 mcl::bit_cast<u64>(location),
@@ -120,11 +125,14 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
         // Use page table
         ASSERT(conf.page_table);
         const auto src_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr);
+        FrondNoteDone(ctx);
         EmitReadMemoryMov<bitsize>(code, value_idx, src_ptr, ordered);
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
+            FrondCyclesNow(code, ctx, through, true);
             code.call(wrapped_fn);
+            FrondCyclesNow(code, ctx, through, false);
             EmitCheckMemoryAbort(ctx, inst, end.get());
             code.jmp(*end, code.T_NEAR);
         });
@@ -143,6 +151,7 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
     const auto fastmem_marker = ShouldFastmem(ctx, inst);
+    const u32 through = FrondNoteThrough(ctx, inst);
 
     if ((!conf.page_table || conf.page_table_writes_via_callbacks) && !fastmem_marker) {
         // Neither fastmem nor page table: Use callbacks
@@ -154,7 +163,9 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
             code.CallFunction(memory_write_128);
         } else {
             ctx.reg_alloc.HostCall(nullptr, {}, args[1], args[2]);
+            FrondCyclesNow(code, ctx, through, true);
             Devirtualize<callback>(conf.callbacks).EmitCall(code);
+            FrondCyclesNow(code, ctx, through, false);
         }
         if (ordered) {
             code.mfence();
@@ -189,7 +200,9 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
+            FrondCyclesNow(code, ctx, through, true);
             code.call(wrapped_fn);
+            FrondCyclesNow(code, ctx, through, false);
 
             fastmem_patch_info.emplace(
                 mcl::bit_cast<u64>(location),
@@ -207,11 +220,14 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
         // Use page table
         ASSERT(conf.page_table);
         const auto dest_ptr = EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr, true);
+        FrondNoteDone(ctx);
         EmitWriteMemoryMov<bitsize>(code, dest_ptr, value_idx, ordered);
 
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
+            FrondCyclesNow(code, ctx, through, true);
             code.call(wrapped_fn);
+            FrondCyclesNow(code, ctx, through, false);
             EmitCheckMemoryAbort(ctx, inst, end.get());
             code.jmp(*end, code.T_NEAR);
         });
