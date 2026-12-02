@@ -926,7 +926,8 @@ void MachineSettings::setDevice(Device device) {
     {
         const QSignalBlocker blocked(infrared);
         const auto mode = infrared->currentData();
-        frondLink::setPhoneChoice(infrared, known && frondFirmware::capabilities(device).irPhone);
+        frondLink::setPhoneChoice(infrared, known && frondFirmware::capabilities(device).irPhone,
+                                 known && frondFirmware::irPhoneUnchecked(device));
         if (const int at = infrared->findData(mode); at >= 0) infrared->setCurrentIndex(at);
     }
     {

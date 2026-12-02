@@ -661,6 +661,11 @@ test-hplx-machine: $(OBJ_ROOT)/test-hplx-machine
 $(OBJ_ROOT)/test-hplx-machine: tests/hplx-machine.cpp $(HPLX_SOURCES) $(HPLX_HEADERS)
 	$(CXX) -std=c++17 -O2 -g -Wall -Wextra $(HPLX_INCLUDE) $(filter %.cpp,$^) -o $@
 
+# PC Card Ethernet with Microsoft's CE 2.0 Ethernet files: needs HPLX_SESSION and FROND_HPLX_ETHERNET (private).
+.PHONY: test-hplx-ethernet
+test-hplx-ethernet: out/frond
+	python3 tests/hplx-ethernet.py
+
 test-hplx-firmware: $(OBJ_ROOT)/test-hplx-firmware
 	$(OBJ_ROOT)/test-hplx-firmware
 

@@ -135,8 +135,10 @@ inline bool isPsion(Device device) {
 }
 inline bool screenOnlyChoice(Device device) { return isPsion(device) && hasCompactFlash(device); }
 inline bool psionLink(Device device) { return isPsion(device) && capabilities(device).serial; }
-// Windows CE hard reset: a clean boot with the user store wiped (the rx1950 only so far).
-inline bool ceHardReset(Device device) { return installsToCard(device); }
+// Windows CE hard reset: a clean boot with the user store wiped (rx1950) or the RAM cleared (HP 360LX).
+inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device); }
+// The infrared phone links on the HP 360LX but its infrared dial-up isn't checked, so the choice is greyed.
+inline bool irPhoneUnchecked(Device device) { return isHp360lx(device); }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
 inline bool usbNetwork(Device device) { return device != Device::automatic && !palmOs(device); }
 // These cores start on Fast and need an explicit Exact override.
