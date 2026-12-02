@@ -55,6 +55,13 @@ val selfTest = providers.gradleProperty("frond.selfTest").map { it.toBoolean() }
 // as programs (arm64-v8a and x86_64), to push to /data/local/tmp and run with adb shell.
 val jitDifferential = providers.gradleProperty("frond.jitDifferential").map { it.toBoolean() }.getOrElse(false)
 
+// -Pfrond.abis=arm64-v8a limits the native build to those ABIs (comma separated), for test builds.
+// Default: arm64-v8a and x86_64, which a release needs.
+val frondAbis: List<String> = providers.gradleProperty("frond.abis").orNull
+    ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.takeIf { it.isNotEmpty() }
+    ?: listOf("arm64-v8a", "x86_64")
+require(frondAbis.all { it == "arm64-v8a" || it == "x86_64" }) { "frond.abis takes arm64-v8a and x86_64, got $frondAbis" }
+
 val prepareCore = tasks.register<Exec>("prepareCore") {
     group = "build"
     description = "Copies core/ to frond.coreSource when that is set"
@@ -121,7 +128,7 @@ val fetchSdl = registerFetch("fetchSdl", sdlUrl, sdlSha256, sdlSource)
 val fetchSdlImage = registerFetch("fetchSdlImage", sdlImageUrl, sdlImageSha256, sdlImageSource)
 
 val networkRoot = rootProject.layout.buildDirectory.dir("net").get().asFile
-val networkTasks = listOf("arm64-v8a", "x86_64").map { abi ->
+val networkTasks = frondAbis.map { abi ->
     tasks.register<Exec>("buildNetwork${abi.replace("-", "").replace("_", "")}") {
         group = "build"
         inputs.file(rootProject.file("build-network.py"))
@@ -148,7 +155,7 @@ tasks.configureEach {
 }
 
 val bluetoothRoot = rootProject.layout.buildDirectory.dir("bt").get().asFile
-val bluetoothTasks = listOf("arm64-v8a", "x86_64").map { abi ->
+val bluetoothTasks = frondAbis.map { abi ->
     tasks.register<Exec>("buildBluetooth${abi.replace("-", "").replace("_", "")}") {
         group = "build"
         inputs.file(rootProject.file("build-bluetooth.py"))
@@ -189,7 +196,7 @@ android {
         testInstrumentationRunner = "com.rm.frond.MachineSettingsInstrumentation"
         versionCode = 23
         versionName = "0.22.0"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        ndk { abiFilters += frondAbis }
         externalNativeBuild {
             cmake {
                 arguments += listOf(
