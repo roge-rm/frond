@@ -4,6 +4,10 @@ BUILD_JOBS ?= 4
 # desktop build and the test binaries. out/ holds the binaries you run. The rest of build/ is
 # evidence and results, so OBJ_ROOT and out/ can each be a link to a faster disk.
 OBJ_ROOT ?= build/out
+# Dynarmic's CMake build folder. With ccache it stays under the checkout (a few tens of MB), as
+# CMake resolves a link to the scratch disk and ccache then sees a different working folder in
+# every worktree, so none of its objects would hit.
+DYNARMIC_OBJ ?= $(if $(and $(CCACHE_CMAKE),$(filter build/out,$(OBJ_ROOT))),build/dynarmic,$(OBJ_ROOT)/dynarmic)
 # The Docker package builds (deb-arm64, appimage) keep their work folders, build/arm64 and
 # build/appimage, under PKG_ROOT: on the scratch disk when it's there, else in build/.
 PKG_ROOT ?= $(if $(wildcard /var/tmp/frond),/var/tmp/frond/pkg,build)
@@ -36,12 +40,12 @@ DYNARMIC_SRC ?= vendor/dynarmic
 # Boost headers for Dynarmic: found on the default paths on Linux and in MSYS2; Homebrew's prefix is
 # passed to cmake on macOS.
 DYNARMIC_CMAKE_ARGS ?= $(if $(filter macos,$(HOST_OS)),-DCMAKE_PREFIX_PATH=$(shell brew --prefix 2>/dev/null || echo /usr/local))
-JIT_LIBS = $(OBJ_ROOT)/dynarmic/src/dynarmic/libdynarmic.a $(OBJ_ROOT)/dynarmic/externals/mcl/src/libmcl.a \
-	$(OBJ_ROOT)/dynarmic/externals/fmt/libfmt.a \
-	$(if $(filter x86_64,$(HOST_ARCH)),$(OBJ_ROOT)/dynarmic/externals/zydis/libZydis.a \
-	$(OBJ_ROOT)/dynarmic/externals/zydis/zycore/libZycore.a)
+JIT_LIBS = $(DYNARMIC_OBJ)/src/dynarmic/libdynarmic.a $(DYNARMIC_OBJ)/externals/mcl/src/libmcl.a \
+	$(DYNARMIC_OBJ)/externals/fmt/libfmt.a \
+	$(if $(filter x86_64,$(HOST_ARCH)),$(DYNARMIC_OBJ)/externals/zydis/libZydis.a \
+	$(DYNARMIC_OBJ)/externals/zydis/zycore/libZycore.a)
 ifeq ($(FROND_FAST),1)
-CORE_JIT_DEPS = $(OBJ_ROOT)/dynarmic/.built
+CORE_JIT_DEPS = $(DYNARMIC_OBJ)/.built
 CORE_JIT_FLAGS = FROND_DYNARMIC_SRC=$(abspath $(DYNARMIC_SRC)) FROND_DYNARMIC_LIBS="$(abspath $(JIT_LIBS))"
 CPU_TEST_LDLIBS += $(JIT_LIBS)
 endif
@@ -409,6 +413,7 @@ test-tx-state: out/frond
 # is evidence and stays.
 clean:
 	find $(OBJ_ROOT)/ out/ -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+	rm -rf build/dynarmic
 	-$(MAKE) -C core/src/common $(CORE_OBJ_FLAGS) clean
 	-$(MAKE) -C core/src/uarm $(CORE_OBJ_FLAGS) clean
 	-$(MAKE) -C core/src/cloudpilot $(CORE_OBJ_FLAGS) FROND_68K=1 clean
@@ -645,7 +650,7 @@ $(HPLX_FAST_STAMP):
 	touch $@
 
 ifeq ($(HPLX_FAST),1)
-HPLX_JIT_DEPS = $(OBJ_ROOT)/dynarmic/.built
+HPLX_JIT_DEPS = $(DYNARMIC_OBJ)/.built
 HPLX_JIT_FLAGS = -DFROND_DYNARMIC -I$(DYNARMIC_SRC)/src
 HPLX_JIT_LIBS = $(JIT_LIBS) -lpthread $(PLATFORM_LIBS)
 endif
@@ -2258,16 +2263,16 @@ count-check: benchmark-replay
 # Its source, with Frond's changes, is in vendor/dynarmic. Ninja runs every time so edits there
 # are rebuilt; the stamp only moves when libdynarmic.a changed. A build folder configured from
 # another source path is wiped first. Native CMake on Windows records a drive-letter path.
-$(OBJ_ROOT)/dynarmic/.built: FORCE
+$(DYNARMIC_OBJ)/.built: FORCE
 	source_dir='$(abspath $(DYNARMIC_SRC))'; \
 	$(if $(filter windows,$(HOST_OS)),source_dir=$$(cygpath -am "$$source_dir") &&) \
-	{ grep -Fqx "CMAKE_HOME_DIRECTORY:INTERNAL=$$source_dir" "$(OBJ_ROOT)/dynarmic/CMakeCache.txt" 2>/dev/null || rm -rf "$(OBJ_ROOT)/dynarmic"; }
-	[ -f $(OBJ_ROOT)/dynarmic/build.ninja ] || cmake -S $(DYNARMIC_SRC) -B $(OBJ_ROOT)/dynarmic -G Ninja -DCMAKE_BUILD_TYPE=Release \
+	{ grep -Fqx "CMAKE_HOME_DIRECTORY:INTERNAL=$$source_dir" "$(DYNARMIC_OBJ)/CMakeCache.txt" 2>/dev/null || rm -rf "$(DYNARMIC_OBJ)"; }
+	[ -f $(DYNARMIC_OBJ)/build.ninja ] || cmake -S $(DYNARMIC_SRC) -B $(DYNARMIC_OBJ) -G Ninja -DCMAKE_BUILD_TYPE=Release \
 		-DDYNARMIC_TESTS=OFF -DDYNARMIC_USE_BUNDLED_EXTERNALS=ON -DDYNARMIC_WARNINGS_AS_ERRORS=OFF \
 		-DDYNARMIC_FRONTENDS=A32 -DDYNARMIC_USE_PRECOMPILED_HEADERS=OFF \
 		-DFROND_SH3_INCLUDE="$(abspath core/src/sh3)" $(DYNARMIC_CMAKE_ARGS) $(CCACHE_CMAKE)
-	ninja -C $(OBJ_ROOT)/dynarmic -j$(BUILD_JOBS) dynarmic
-	[ -f $@ ] && [ ! $(OBJ_ROOT)/dynarmic/src/dynarmic/libdynarmic.a -nt $@ ] || touch $@
+	ninja -C $(DYNARMIC_OBJ) -j$(BUILD_JOBS) dynarmic
+	[ -f $@ ] && [ ! $(DYNARMIC_OBJ)/src/dynarmic/libdynarmic.a -nt $@ ] || touch $@
 
 # Older names: benchmark-replay and out/frond have the JIT built in now.
 .PHONY: benchmark-replay-jit frond-jit
