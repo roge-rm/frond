@@ -103,8 +103,10 @@ inline bool parseJogLandscape(const std::string& value, JogLandscape& placement)
 // Which hideable parts of a strip are shown.
 enum class ZaurusStyle { clamshell, view };
 // The Psion Revo family's bodies (DeviceControls' Revo art).
-// The Series 5mx family shares one wider body with a 640x240 LCD.
-enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, series5mxPro, series5mxProEnglish };
+// The Series 5mx family shares one wider body with a 640x240 LCD, the Series 5 the same body
+// with its own lid. The Oregon Osaris and the Geofox One have their own bodies.
+enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, series5mxPro, series5mxProEnglish,
+                         series5, series5German, series5Italian, series5Dutch, osaris, osarisFrench, geofox, geofoxUs };
 
 struct DeviceControlView {
     bool keyboard{true};
@@ -1341,15 +1343,19 @@ inline DanaLayout danaLayout(int viewWidth, int viewHeight, bool keyboard) {
 // Ericsson MC218 and the German 5mx Pro) has its own wider art with the same key names and matrix
 // places, plus the three recorder buttons on the lid.
 // Key legends: UK on the Revo and Revo Plus, US on the Mako and the 618c; the 5mx's UK set, the
-// MC218's (the 5mx's legends, its own icon names) and the German 5mx Pro's.
-enum class RevoLegends { uk, us, series5mx, mc218, german };
+// MC218's (the 5mx's legends, its own icon names) and the German 5mx Pro's. The Series 5's UK,
+// German, Italian and Dutch sets, the Osaris's English and French and the Geofox One's UK and US.
+// Their keys carry the device's own keyboard matrix (column, row); see the art tables.
+enum class RevoLegends { uk, us, series5mx, mc218, german, series5, series5German, series5Italian, series5Dutch,
+                         osaris, osarisFrench, geofox, geofoxUs };
 // lid holds the 5mx's recorder buttons, in lid units.
 enum class RevoPart { keyboard, silkscreen, lid };
 enum class RevoMark { none, enter, del, up, down, left, right, fn,
                       menu, clipboard, infrared, zoomIn, zoomOut,
                       system, contacts, agenda, email, phone, time, calc, jotter, extras,
                       word, sheet, desktop, calendar, message, internet,
-                      shift, tab, record, play, stop };
+                      shift, tab, record, play, stop,
+                      data, sketch, filer, backlight, power };
 struct RevoKeyArt {
     const char* name;
     RevoPart part;
@@ -1383,12 +1389,41 @@ inline bool revoFiveMx(RevoVariant variant) {
 inline bool revoFiveMx(RevoLegends legends) {
     return legends==RevoLegends::series5mx || legends==RevoLegends::mc218 || legends==RevoLegends::german;
 }
+// Bodies that share art: the Revo's, the 5mx's, the Series 5's (the 5mx's body and keyboard, its
+// own lid), the Osaris's and the Geofox One's.
+enum class RevoFamily { revo, fiveMx, series5, osaris, geofox };
+inline RevoFamily revoFamily(RevoVariant variant) {
+    switch(variant) {
+        case RevoVariant::series5: case RevoVariant::series5German: case RevoVariant::series5Italian:
+        case RevoVariant::series5Dutch: return RevoFamily::series5;
+        case RevoVariant::osaris: case RevoVariant::osarisFrench: return RevoFamily::osaris;
+        case RevoVariant::geofox: case RevoVariant::geofoxUs: return RevoFamily::geofox;
+        default: return revoFiveMx(variant) ? RevoFamily::fiveMx : RevoFamily::revo;
+    }
+}
+inline RevoFamily revoFamily(RevoLegends legends) {
+    switch(legends) {
+        case RevoLegends::series5: case RevoLegends::series5German: case RevoLegends::series5Italian:
+        case RevoLegends::series5Dutch: return RevoFamily::series5;
+        case RevoLegends::osaris: case RevoLegends::osarisFrench: return RevoFamily::osaris;
+        case RevoLegends::geofox: case RevoLegends::geofoxUs: return RevoFamily::geofox;
+        default: return revoFiveMx(legends) ? RevoFamily::fiveMx : RevoFamily::revo;
+    }
+}
 inline RevoLegends revoDefaultLegends(RevoVariant variant) {
     switch(variant) {
         case RevoVariant::revo: case RevoVariant::revoPlus: return RevoLegends::uk;
         case RevoVariant::series5mx: case RevoVariant::series5mxProEnglish: return RevoLegends::series5mx;
         case RevoVariant::mc218: return RevoLegends::mc218;
         case RevoVariant::series5mxPro: return RevoLegends::german;
+        case RevoVariant::series5: return RevoLegends::series5;
+        case RevoVariant::series5German: return RevoLegends::series5German;
+        case RevoVariant::series5Italian: return RevoLegends::series5Italian;
+        case RevoVariant::series5Dutch: return RevoLegends::series5Dutch;
+        case RevoVariant::osaris: return RevoLegends::osaris;
+        case RevoVariant::osarisFrench: return RevoLegends::osarisFrench;
+        case RevoVariant::geofox: return RevoLegends::geofox;
+        case RevoVariant::geofoxUs: return RevoLegends::geofoxUs;
         default: return RevoLegends::us;
     }
 }
@@ -1399,7 +1434,7 @@ struct RevoGeometry {
     int bodyWidth, lidHeight, keyboardHeight;
     int digitiserWidth, digitiserHeight;
     int panelX, panelY, lcdX, lcdY, lcdWidth, lcdHeight;
-    // The charge light's window on the keyboard half, left of Q, in keyboard units.
+    // The charge light's window on the keyboard half, left of Q, in keyboard units; w 0 for none.
     SDL_Rect chargeLight;
 };
 // The Revo's: the icon names are printed under the panel.
@@ -1407,12 +1442,22 @@ constexpr RevoGeometry revoGeometryRevo{551,246,188,527,208,12,12,45,5,480,160,{
 // The 5mx's: the panel is 695x280 (MAME's psion5mx), names printed on the icon bar; the recorder
 // buttons sit in the top bezel, so the side bezels are equal.
 constexpr RevoGeometry revoGeometryFiveMx{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26}};
-inline const RevoGeometry& revoGeometry(RevoVariant variant) {
-    return revoFiveMx(variant) ? revoGeometryFiveMx : revoGeometryRevo;
+// The Osaris's: a 440x200 panel, the 320x200 LCD between five printed zones on each side, the
+// Revo's keyboard pitch and the hinge barrel under the panel. No charge light.
+constexpr RevoGeometry revoGeometryOsaris{551,282,188,440,200,55,32,60,0,320,200,{0,0,0,0}};
+// The Geofox One's: no touch panel, so the "panel" is the 640x320 LCD (taps drive the pointer);
+// the keyboard half holds the app keys, touchpad, keypad and the full keyboard.
+constexpr RevoGeometry revoGeometryGeofox{780,412,446,640,320,70,40,0,0,640,320,{0,0,0,0}};
+inline const RevoGeometry& revoGeometry(RevoFamily family) {
+    switch(family) {
+        case RevoFamily::fiveMx: case RevoFamily::series5: return revoGeometryFiveMx;
+        case RevoFamily::osaris: return revoGeometryOsaris;
+        case RevoFamily::geofox: return revoGeometryGeofox;
+        default: return revoGeometryRevo;
+    }
 }
-inline const RevoGeometry& revoGeometry(RevoLegends legends) {
-    return revoFiveMx(legends) ? revoGeometryFiveMx : revoGeometryRevo;
-}
+inline const RevoGeometry& revoGeometry(RevoVariant variant) {return revoGeometry(revoFamily(variant));}
+inline const RevoGeometry& revoGeometry(RevoLegends legends) {return revoGeometry(revoFamily(legends));}
 constexpr int revoBodyWidth=revoGeometryRevo.bodyWidth, revoLidHeight=revoGeometryRevo.lidHeight,
               revoKeyboardHeight=revoGeometryRevo.keyboardHeight;
 constexpr int revoDigitiserWidth=revoGeometryRevo.digitiserWidth, revoDigitiserHeight=revoGeometryRevo.digitiserHeight;
@@ -1514,8 +1559,13 @@ inline RevoLayout revoDeviceLayout(bool keyboard, float scale = 1, RevoVariant v
     const auto size = revoDeviceSize(keyboard, variant);
     return revoLayout(int(std::lround(size.x * scale)), int(std::lround(size.y * scale)), keyboard, variant);
 }
-// A key's matrix KeyId (revoKey), keyInvalid for a silkscreen icon.
+// True for an entry of the Geofox One's tables (revoArt's own entries, not copies).
+bool revoGeofoxKey(const RevoKeyArt& key);
+// A key's matrix KeyId (revoKey), keyInvalid for a silkscreen icon or a key off the matrix. The
+// Geofox One's 8x12 matrix (93 keys) doesn't fit revoKey's 7 rows a column or the KeyId range, so
+// its keys have no KeyId until its profile maps them.
 inline KeyId revoArtKey(const RevoKeyArt& key) {
+    if (revoGeofoxKey(key)) return keyInvalid;
     return key.row >= 0 && key.column >= 0 ? revoKey(key.column, key.row) : keyInvalid;
 }
 // A window point on the touch panel in the guest's pen coordinates (LCD pixels, past the LCD for the
