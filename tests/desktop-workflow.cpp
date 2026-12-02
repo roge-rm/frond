@@ -494,6 +494,7 @@ for line in s.makefile('rb'):
     message={b'keyboard-state':b'detached',b'network-state':b'disabled',b'sd-state':b'inserted'}.get(cmd,b'done')
     dev=log.with_name('device')
     if cmd==b'device-state' and dev.exists(): message=dev.read_bytes()
+    if cmd==b'serial-state' and '--serial' in sys.argv: message=sys.argv[sys.argv.index('--serial')+1].encode()
     s.sendall(i+b'\tok\tresult\t'+message.hex().encode()+b'\n')
     if cmd==b'quit': break
 )PY");
