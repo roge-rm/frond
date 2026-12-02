@@ -3066,6 +3066,12 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     if (!e.arm920) {
         conf.frond_deadline_halt = static_cast<uint32_t>(kDeadline);
         conf.frond_deadline_check = static_cast<uint32_t>(kDeadline);
+        // A block that doesn't fit the cycles left runs its checked version (FROND_JIT_COMPILED_TAILS=0: the interpreter).
+        static const bool compiledTails = [] {
+            const char *v = std::getenv("FROND_JIT_COMPILED_TAILS");
+            return !v || std::strcmp(v, "0") != 0;
+        }();
+        conf.frond_compiled_tails = compiledTails;
     }
     conf.max_unchecked_instructions = j->maxUnchecked;
     conf.frond_mixed_block_keys = e.arm920 && cpuArm920JitMixedBlockKeys(j->cpu);

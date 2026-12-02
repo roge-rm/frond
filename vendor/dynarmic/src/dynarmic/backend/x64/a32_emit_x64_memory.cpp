@@ -149,7 +149,7 @@ static void FrondNoteDone(A32EmitContext& ctx) { ctx.frond_through = 0; }
 static void FrondCyclesNow(BlockOfCode& code, A32EmitContext& ctx, u32 through, bool set) {
     if (!through) return;
     code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], set ? through : 0);
-    if (set && ctx.frond_guard) code.mov(dword[r15 + offsetof(A32JitState, frond_block_guard)], ctx.frond_guard);
+    if (set && (ctx.frond_guard || ctx.frond_checked)) code.mov(dword[r15 + offsetof(A32JitState, frond_block_guard)], ctx.frond_guard);
 }
 
 #define Axx A32

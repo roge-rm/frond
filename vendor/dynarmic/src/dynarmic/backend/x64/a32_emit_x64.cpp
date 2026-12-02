@@ -166,10 +166,18 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
         }
     }
 
+    // Frond: a checked block is only entered from a normal block's tail exit through the dispatcher, which looked it up
+    // with the checked bit in the upper location descriptor; the bit comes off at once.
+    const bool frond_checked = A32::LocationDescriptor{block.Location()}.FrondChecked();
+    if (frond_checked) {
+        ctx.frond_checked = true;
+        code.and_(dword[r15 + offsetof(A32JitState, upper_location_descriptor)], ~u32(8));
+    }
+
     // Frond: a block whose instructions before its last don't fit in the cycles left, condition passed or failed, goes
-    // to the interpreter (UserConfig::frond_deadline_halt). Every block has the check, so links to it needn't check the
-    // cycles left: one with no cycles left returns at its start.
-    if (conf.FrondDeadlineChecks()) {
+    // to its checked version (UserConfig::frond_compiled_tails) or to the interpreter (UserConfig::frond_deadline_halt).
+    // Every block has the check, so links to it needn't check the cycles left: one with no cycles left returns at its start.
+    if (conf.FrondDeadlineChecks() && !frond_checked) {
         const A32::LocationDescriptor start{block.Location()};
         const u32 end_pc = A32::LocationDescriptor{block.EndLocation()}.PC();
         ctx.frond_guard = static_cast<u32>(block.FrondLastStart(end_pc));
@@ -187,12 +195,17 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
             code.L(*tail);
             code.mov(MJitStateReg(A32::Reg::PC), start.PC());
             if (last) {
-                // Cycles are left (the dispatcher only enters with some): the interpreter runs them.
+                // Cycles are left (the dispatcher only enters with some): the checked version or the interpreter runs them.
                 code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
                 const auto out = GenSharedLabel();
                 code.jle(*out);
-                code.lock();
-                code.or_(dword[r15 + offsetof(A32JitState, halt_reason)], conf.frond_deadline_halt);
+                if (conf.frond_compiled_tails) {
+                    code.or_(dword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(8));
+                    code.ReturnFromRunCode();
+                } else {
+                    code.lock();
+                    code.or_(dword[r15 + offsetof(A32JitState, halt_reason)], conf.frond_deadline_halt);
+                }
                 code.L(*out);
             }
             code.ForceReturnFromRunCode();
@@ -264,7 +277,7 @@ void A32EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u32>& rang
     InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
 }
 
-void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
+void A32EmitX64::EmitCondPrelude(A32EmitContext& ctx) {
     if (ctx.block.GetCondition() == IR::Cond::AL) {
         ASSERT(!ctx.block.HasConditionFailedLocation());
         return;
@@ -273,6 +286,22 @@ void A32EmitX64::EmitCondPrelude(const A32EmitContext& ctx) {
     ASSERT(ctx.block.HasConditionFailedLocation());
 
     Xbyak::Label pass = EmitCond(ctx.block.GetCondition());
+    // Frond: in a checked block, failed instructions that may not all fit go to the interpreter.
+    if (ctx.frond_checked && ctx.block.ConditionFailedCycleCount() > 1) {
+        const u64 need = ctx.block.ConditionFailedCycleCount() - 1;
+        ASSERT(need <= 0x7fffffff);
+        const auto tail = GenSharedLabel();
+        code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(need));
+        code.jle(*tail, code.T_NEAR);
+        const u32 start = ctx.Location().PC();
+        ctx.deferred_emits.emplace_back([this, tail, start] {
+            code.L(*tail);
+            code.mov(MJitStateReg(A32::Reg::PC), start);
+            code.lock();
+            code.or_(dword[r15 + offsetof(A32JitState, halt_reason)], conf.frond_deadline_halt);
+            code.ForceReturnFromRunCode();
+        });
+    }
     if (conf.enable_cycle_counting) {
         EmitAddCycles(ctx.block.ConditionFailedCycleCount());
     }
@@ -866,6 +895,25 @@ void A32EmitX64::EmitA32FrondCheckDeadline(A32EmitContext& ctx, IR::Inst* inst) 
     });
 }
 
+// Frond: in a checked block, the run ends before this instruction when the cycles left don't reach it, as an
+// interpreter checking before each instruction would end it. The block's instructions before it are charged.
+void A32EmitX64::EmitA32FrondCheckCycles(A32EmitContext& ctx, IR::Inst* inst) {
+    if (!conf.enable_cycle_counting) return;
+    const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    const size_t before = ctx.block.FrondCyclesBefore(current_location.PC());
+    ASSERT(before <= 0x7fffffff);
+    const auto exit = GenSharedLabel();
+    code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(before));
+    code.jle(*exit, code.T_NEAR);
+    ctx.deferred_emits.emplace_back([this, &ctx, exit, current_location, before] {
+        code.L(*exit);
+        EmitSetUpperLocationDescriptor(current_location, ctx.Location());
+        code.mov(MJitStateReg(A32::Reg::PC), current_location.PC());
+        if (before) EmitAddCycles(before);
+        code.ForceReturnFromRunCode();
+    });
+}
+
 void A32EmitX64::EmitA32ExceptionRaised(A32EmitContext& ctx, IR::Inst* inst) {
     code.SwitchMxcsrOnExit();
 
@@ -959,7 +1007,7 @@ static u32 FrondCoprocThrough(A32EmitContext& ctx, const A32::UserConfig& conf, 
     return static_cast<u32>(ctx.block.FrondCyclesThrough(op->frond_pc));
 }
 
-static void CallCoprocCallback(BlockOfCode& code, RegAlloc& reg_alloc, u32 through, u32 guard, A32::Coprocessor::Callback callback, IR::Inst* inst = nullptr, std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}) {
+static void CallCoprocCallback(BlockOfCode& code, RegAlloc& reg_alloc, u32 through, u32 guard, bool store_guard, A32::Coprocessor::Callback callback, IR::Inst* inst = nullptr, std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}) {
     reg_alloc.HostCall(inst, {}, arg0, arg1);
 
     if (callback.user_arg) {
@@ -967,7 +1015,7 @@ static void CallCoprocCallback(BlockOfCode& code, RegAlloc& reg_alloc, u32 throu
     }
 
     if (through) code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], through);
-    if (through && guard) code.mov(dword[r15 + offsetof(A32JitState, frond_block_guard)], guard);
+    if (through && store_guard) code.mov(dword[r15 + offsetof(A32JitState, frond_block_guard)], guard);
     code.CallFunction(callback.function);
     if (through) code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], 0);
 }
@@ -994,7 +1042,7 @@ void A32EmitX64::EmitA32CoprocInternalOperation(A32EmitContext& ctx, IR::Inst* i
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, *action);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, ctx.frond_guard || ctx.frond_checked, *action);
 }
 
 void A32EmitX64::EmitA32CoprocSendOneWord(A32EmitContext& ctx, IR::Inst* inst) {
@@ -1021,7 +1069,7 @@ void A32EmitX64::EmitA32CoprocSendOneWord(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, *cb, nullptr, args[1]);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, ctx.frond_guard || ctx.frond_checked, *cb, nullptr, args[1]);
         return;
     }
 
@@ -1061,7 +1109,7 @@ void A32EmitX64::EmitA32CoprocSendTwoWords(A32EmitContext& ctx, IR::Inst* inst) 
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, *cb, nullptr, args[1], args[2]);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, ctx.frond_guard || ctx.frond_checked, *cb, nullptr, args[1], args[2]);
         return;
     }
 
@@ -1105,7 +1153,7 @@ void A32EmitX64::EmitA32CoprocGetOneWord(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, *cb, inst);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, ctx.frond_guard || ctx.frond_checked, *cb, inst);
         return;
     }
 
@@ -1145,7 +1193,7 @@ void A32EmitX64::EmitA32CoprocGetTwoWords(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, *cb, inst);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, ctx.frond_guard || ctx.frond_checked, *cb, inst);
         return;
     }
 
@@ -1196,7 +1244,7 @@ void A32EmitX64::EmitA32CoprocLoadWords(A32EmitContext& ctx, IR::Inst* inst) {
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, *action, nullptr, args[1]);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, ctx.frond_guard || ctx.frond_checked, *action, nullptr, args[1]);
     EmitCheckCoprocessorAbort(ctx, inst);
 }
 
@@ -1227,7 +1275,7 @@ void A32EmitX64::EmitA32CoprocStoreWords(A32EmitContext& ctx, IR::Inst* inst) {
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, *action, nullptr, args[1]);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), ctx.frond_guard, ctx.frond_guard || ctx.frond_checked, *action, nullptr, args[1]);
     EmitCheckCoprocessorAbort(ctx, inst);
 }
 

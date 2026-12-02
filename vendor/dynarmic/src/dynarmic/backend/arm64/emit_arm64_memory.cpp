@@ -147,7 +147,7 @@ void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, 
         code.MOV(Wscratch0, through);
         code.STR(Wscratch0, Xscratch1, 12300);
         // With deadline checks the block's guard goes with it (Jit::FrondBlockGuardNow).
-        if (ctx.frond_guard) {
+        if (ctx.frond_guard || ctx.frond_checked) {
             code.MOV(Wscratch0, ctx.frond_guard);
             code.STR(Wscratch0, Xstate, offsetof(A32JitState, frond_block_guard));
         }

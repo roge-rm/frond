@@ -295,6 +295,36 @@ static void EmitA32CheckMemoryAbortAt(oaknut::CodeGenerator& code, EmitContext& 
     EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
 }
 
+// Frond: in a checked block, the run ends before this instruction when the cycles left don't reach it, as an
+// interpreter checking before each instruction would end it. The block's instructions before it are charged.
+template<>
+void EmitIR<IR::Opcode::A32FrondCheckCycles>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
+    if (!a32 || !ctx.conf.enable_cycle_counting) return;
+    const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    const u64 before = ctx.block.FrondCyclesBefore(current_location.PC());
+    const auto exit = GenSharedLabel();
+    // Exits when Xticks - before - 1 is negative; NZCV may hold the guest's flags, so no compare.
+    if (before + 1 < 4096) {
+        code.SUB(Xscratch0, Xticks, static_cast<u32>(before + 1));
+    } else {
+        code.MOV(Xscratch0, before + 1);
+        code.SUB(Xscratch0, Xticks, Xscratch0);
+    }
+    code.TBNZ(Xscratch0, 63, *exit);
+    ctx.deferred_emits.emplace_back([&code, &ctx, exit, current_location, before] {
+        code.l(*exit);
+        EmitSetUpperLocationDescriptor(code, ctx, current_location, ctx.block.Location());
+        code.MOV(Wscratch0, current_location.PC());
+        code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+        if (before) {
+            code.MOV(Xscratch0, before);
+            code.SUB(Xticks, Xticks, Xscratch0);
+        }
+        EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
+    });
+}
+
 // Frond: the run ends before this instruction when a callback in the one before set a deadline bit.
 template<>
 void EmitIR<IR::Opcode::A32FrondCheckDeadline>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {

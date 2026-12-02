@@ -45,6 +45,8 @@ struct EmitContext {
     u32 frond_through = 0;
     // Frond: the block's cycles before its last instruction with deadline checks, else 0 (FrondLastStart).
     u32 frond_guard = 0;
+    // Frond: a checked block (A32::LocationDescriptor::FrondChecked): callbacks see guard 0.
+    bool frond_checked = false;
 
     FP::FPCR FPCR(bool fpcr_controlled = true) const {
         const FP::FPCR fpcr = conf.descriptor_to_fpcr(block.Location());

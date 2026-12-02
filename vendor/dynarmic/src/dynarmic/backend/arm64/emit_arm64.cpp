@@ -233,9 +233,20 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         }
     }
 
+    // Frond: a checked block is only entered from a normal block's tail exit through the dispatcher, which looked it up
+    // with the checked bit in the upper location descriptor; the bit comes off at once.
+    const bool frond_checked = guard_config && A32::LocationDescriptor{block.Location()}.FrondChecked();
+    if (frond_checked) {
+        ctx.frond_checked = true;
+        code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
+        code.MOV(Wscratch1, ~u32(8));
+        code.AND(Wscratch0, Wscratch0, Wscratch1);
+        code.STR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
+    }
+
     // Frond: a block whose instructions before its last don't fit in the cycles left, condition passed or failed, goes
-    // to the interpreter (A32::UserConfig::frond_deadline_halt).
-    if (guard_config && guard_config->FrondDeadlineChecks()) {
+    // to its checked version (A32::UserConfig::frond_compiled_tails) or to the interpreter (frond_deadline_halt).
+    if (guard_config && guard_config->FrondDeadlineChecks() && !frond_checked) {
         const u32 first = A32::LocationDescriptor{block.Location()}.PC();
         const u32 end_pc = A32::LocationDescriptor{block.EndLocation()}.PC();
         ctx.frond_guard = static_cast<u32>(block.FrondLastStart(end_pc));
@@ -251,11 +262,23 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         }
         code.B(LE, *tail);
         const u32 halt = guard_config->frond_deadline_halt;
-        ctx.deferred_emits.emplace_back([&code, &ctx, tail, first, halt, last] {
+        const bool compiled_tails = guard_config->frond_compiled_tails;
+        ctx.deferred_emits.emplace_back([&code, &ctx, tail, first, halt, last, compiled_tails] {
             code.l(*tail);
             code.MOV(Wscratch0, first);
             code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
-            if (last) {
+            if (last && compiled_tails) {
+                // Cycles are left (the dispatcher only enters with some): the checked version runs them.
+                oaknut::Label out;
+                code.CMP(Xticks, 0);
+                code.B(LE, out);
+                code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
+                code.MOV(Wscratch1, 8);
+                code.ORR(Wscratch0, Wscratch0, Wscratch1);
+                code.STR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
+                EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+                code.l(out);
+            } else if (last) {
                 // Cycles are left (the dispatcher only enters with some): the interpreter runs them.
                 oaknut::Label out, retry;
                 code.CMP(Xticks, 0);
@@ -279,6 +302,29 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
         oaknut::Label pass;
 
         pass = conf.emit_cond(code, ctx, ctx.block.GetCondition());
+        // Frond: in a checked block, failed instructions that may not all fit go to the interpreter.
+        if (frond_checked && ctx.block.ConditionFailedCycleCount() > 1) {
+            const u64 need = ctx.block.ConditionFailedCycleCount() - 1;
+            const u32 first = A32::LocationDescriptor{block.Location()}.PC();
+            const u32 halt = guard_config->frond_deadline_halt;
+            const auto tail = GenSharedLabel();
+            code.MOV(Xscratch0, need);
+            code.CMP(Xticks, Xscratch0);
+            code.B(LE, *tail);
+            ctx.deferred_emits.emplace_back([&code, &ctx, tail, first, halt] {
+                oaknut::Label retry;
+                code.l(*tail);
+                code.MOV(Wscratch0, first);
+                code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+                code.MOV(Wscratch1, halt);
+                code.l(retry);
+                code.LDAXR(Wscratch0, Xhalt);
+                code.ORR(Wscratch0, Wscratch0, Wscratch1);
+                code.STLXR(Wscratch2, Wscratch0, Xhalt);
+                code.CBNZ(Wscratch2, retry);
+                EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
+            });
+        }
         EmitAddCycles(code, ctx, ctx.block.ConditionFailedCycleCount());
         conf.emit_condition_failed_terminal(code, ctx);
 
