@@ -4219,7 +4219,7 @@ void MainWindow::loadSerialSettings() {
     const auto& value = runningPreferences.serial;
     const QSignalBlocker blocked(serial);
     frondLink::setModemChoice(serial, frondFirmware::capabilities(runningDevice).modem);
-    frondLink::setPrinterChoice(serial, frondFirmware::psionLink(runningDevice));
+    frondLink::setPrinterChoice(serial, frondFirmware::serialPrinter(runningDevice));
     frondLink::setPcPrinterChoice(serial, frondFirmware::psionLink(runningDevice));
     frondLink::setPppChoice(serial, frondFirmware::directPpp(runningDevice) && frondFirmware::capabilities(runningDevice).serial);
     frondLink::setKeyboardChoice(serial, frondFirmware::runs68k(runningDevice) && frondFirmware::capabilities(runningDevice).serial,
@@ -4288,7 +4288,8 @@ void MainWindow::printerPoll() {
     if (port == "wifi" && caps.usbWifi) wanted << Poll::UsbWifi;
     if (port == "printer" && caps.usbPrinter) wanted << Poll::UsbPrinter;
     if (runningPreferences.infrared == "printer" && caps.infrared) wanted << Poll::IrPrinter;
-    if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter << Poll::SerialPrinter;
+    if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter;
+    if (frondFirmware::serialPrinter(runningDevice)) wanted << Poll::SerialPrinter;
     if (wanted.isEmpty()) return;
     switch (wanted[pollTurn++ % unsigned(wanted.size())]) {
         case Poll::Module: client.request("wifi-module-state"); break;

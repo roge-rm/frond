@@ -3176,6 +3176,12 @@ with output.open('wb') as image:
             QVERIFY2(frondFirmware::psionLink(frondFirmware::deviceFromId(id)), id);
         }
         QVERIFY(!frondFirmware::psionLink(frondFirmware::deviceFromId("sharp-zaurus-sl-c3000")));
+        // Frond Printer on the serial port: every Psion with one and the HP 360LX's COM1; Printer via PC is Psion only.
+        for (const char* id : {"psion-revo", "psion-5mx", "psion-mc218", "hp-360lx"})
+            QVERIFY2(frondFirmware::serialPrinter(frondFirmware::deviceFromId(id)), id);
+        QVERIFY(!frondFirmware::psionLink(frondFirmware::deviceFromId("hp-360lx")));
+        for (const char* id : {"sharp-zaurus-sl-c3000", "hp-ipaq-rx1950", "palm-tx"})
+            QVERIFY2(!frondFirmware::serialPrinter(frondFirmware::deviceFromId(id)), id);
         QComboBox combo;
         combo.addItem("Off", "off");
         combo.addItem("Modem", "modem");
@@ -4397,6 +4403,10 @@ for line in s.makefile('rb'):
         auto* item = qobject_cast<QStandardItemModel*>(irda->model())->item(phone);
         QVERIFY(!item->isEnabled() && !item->toolTip().isEmpty());
         QCOMPARE(irda->currentData().toString(), QString("off"));
+        // Printing: Printer on infrared and on COM1, no Printer via PC.
+        QVERIFY(irda->findData("printer") >= 0);
+        auto* serial = window.findChild<QComboBox*>("serialMode");
+        QVERIFY(serial && serial->findData("printer") >= 0 && serial->findData("plp-printer") < 0);
         {
             QFile args(files.path() + "/args");
             QVERIFY(args.open(QIODevice::ReadOnly));
@@ -4407,6 +4417,8 @@ for line in s.makefile('rb'):
         MachineSettingsDialog dialog(frondFirmware::deviceFromId("hp-360lx"), prefs); dialog.show();
         QCOMPARE(dialog.findChild<QComboBox*>("machineInfrared")->currentData().toString(), QString("off"));
         QCOMPARE(dialog.controls->values().infrared, QString("off"));
+        auto* machineSerial = dialog.findChild<QComboBox*>("machineSerial");
+        QVERIFY(machineSerial && machineSerial->findData("printer") >= 0 && machineSerial->findData("plp-printer") < 0);
     }
     // The core takes Rumble from the panel while it runs.
     void rumbleIsLive() {

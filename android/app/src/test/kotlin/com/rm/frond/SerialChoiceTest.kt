@@ -206,7 +206,7 @@ class SerialChoiceTest {
         val s = MachineSettings(infrared = "printer")
         assertEquals("printer", s.json().getString("infrared"))
         assertEquals(s, MachineSettings.from(s.json()))
-        // The serial port takes it too, on the Psions (printerIsOnlyOfferedOnPsions); Bluetooth never does.
+        // The serial port takes it too, on the Psions and the HP 360LX (printerIsOnlyOfferedOnPsionsAndTheHp360lx); Bluetooth never does.
         assertEquals("off", MachineSettings.from(JSONObject().put("bluetooth", "printer")).bluetooth)
         assertEquals("Printer", CoreLink.Status("printer", title = "Infrared").text)
     }
@@ -227,16 +227,25 @@ class SerialChoiceTest {
         assertEquals("Printer via PC", CoreLink.Status(choice, title = "Serial").text)
     }
 
-    @Test fun printerIsOnlyOfferedOnPsions() {
+    @Test fun printerIsOnlyOfferedOnPsionsAndTheHp360lx() {
         val choice = InfraredChoice.PRINTER
         val revo = requireNotNull(Device.byId("psion-revo"))
         val mx = requireNotNull(Device.byId("psion-5mx"))
+        val hp = requireNotNull(Device.byId("hp-360lx"))
         val settings = MachineSettings(serial = choice)
         assertEquals(choice, MachineSettings.from(settings.json()).serial)
         assertEquals(choice, settings.forDevice(revo, mx).serial)
+        assertEquals(choice, settings.forDevice(revo, hp).serial)
         assertEquals("off", settings.forDevice(revo, Device.TX).serial)
+        assertEquals("off", settings.forDevice(hp, requireNotNull(Device.byId("hp-ipaq-rx1950"))).serial)
+        // Printer via PC is the Psions' own.
+        assertEquals("off", MachineSettings(serial = InfraredChoice.PLP_PRINTER).forDevice(revo, hp).serial)
+        assertEquals(true, revo.serialPrinter && mx.serialPrinter && hp.serialPrinter)
+        assertEquals(false, Device.TX.serialPrinter)
         assertEquals(listOf("off" to "Off", choice to "Printer", InfraredChoice.PLP_PRINTER to "Printer via PC"),
-            InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = revo.epoc, printer = revo.epoc))
+            InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = revo.epoc, printer = revo.serialPrinter))
+        assertEquals(listOf("off" to "Off", choice to "Printer"),
+            InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = hp.epoc, printer = hp.serialPrinter))
         assertEquals(listOf("off" to "Off"),
             InfraredChoice.serialChoices("off", emptyList(), modem = false, plpPrinter = Device.TX.epoc, printer = Device.TX.epoc))
         assertEquals("Printer", CoreLink.Status(choice, title = "Serial").text)

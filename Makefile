@@ -666,6 +666,11 @@ $(OBJ_ROOT)/test-hplx-machine: tests/hplx-machine.cpp $(HPLX_SOURCES) $(HPLX_HEA
 test-hplx-ethernet: out/frond
 	python3 tests/hplx-ethernet.py
 
+# Pocket Word printing to Frond Printer over infrared and COM1: needs HPLX_SESSION (private).
+.PHONY: test-hplx-print
+test-hplx-print: out/frond
+	python3 tests/hplx-print.py
+
 test-hplx-firmware: $(OBJ_ROOT)/test-hplx-firmware
 	$(OBJ_ROOT)/test-hplx-firmware
 

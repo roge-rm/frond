@@ -128,6 +128,8 @@ data class Device internal constructor(
     val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc
     // EPOC Release 5: its own keyboard and C: over the PLP link.
     val epoc: Boolean get() = os == "epoc"
+    // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
+    val serialPrinter: Boolean get() = serialPort && (epoc || hp360lx)
     // Lists only the hardware it has; the others grey out what isn't done yet.
     val listsPresentOnly: Boolean get() = runs68k || epoc
     // A drawn keyboard the Show keyboard setting hides.

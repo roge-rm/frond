@@ -909,7 +909,7 @@ class RunningModel(
     else null
 
     // Jobs from the serial port's Printer choice.
-    val serialPrinterJobs: PrintJobs? = if (device.epoc && device.serialPort && link != null)
+    val serialPrinterJobs: PrintJobs? = if (device.serialPrinter && link != null)
         PrintJobs(activity, device, link, "serialprinter", "print-serial", "serial printer", printNotices,
             { FrondActivity.running?.inBackground == true },
             { if (settings.infrared == InfraredChoice.PRINTER) "serial printer" else null }) { alert = "Serial printer" to it }
