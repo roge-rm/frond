@@ -149,7 +149,11 @@ void renders(const Device& d, const std::string& out, KeyId held) {
 void treo650(const std::string& out) {
     const Device d{"treo-650",DeviceArt::treo650,320,320};
     const auto& p=deviceControls(d.art);
-    assert(p.width==320 && p.height==252 && p.unit==1 && p.keyboardHeight==144);
+    assert(p.width==320 && p.height==252 && p.unit==1 && p.keyboardHeight==155);
+    // The desktop fits its window to the profile's strip height, so it matches the art.
+    const auto* profile=deviceProfileNamed5("palm-treo650");
+    assert(profile && profile->art==DeviceArt::treo650 && profile->frontend.stripHeight==p.height &&
+           profile->frontend.silkscreenHeight==0);
     assert(p.style==DeviceControlStyle::treo650 && !deviceSilkscreen(d.art).count);
     // Six bar keys, the five-way's five parts and 35 keyboard keys, then Menu in the keyboard range.
     assert(p.count==46);
@@ -162,29 +166,33 @@ void treo650(const std::string& out) {
     checkKeys(d);
     // The five-way's middle, its ring and the gaps round the bar keys.
     const int top=d.lcdHeight;
-    assert(keyAt(d,155,top+71)==keyIdSelect && keyAt(d,155,top+42)==keyIdUp && keyAt(d,106,top+71)==keyIdLeft);
-    assert(keyAt(d,50,top+30)==keyInvalid && keyAt(d,100,top+90)==keyInvalid && keyAt(d,160,top+6)==keyInvalid);
+    assert(keyAt(d,160,top+65)==keyIdSelect && keyAt(d,160,top+40)==keyIdUp && keyAt(d,116,top+65)==keyIdLeft);
+    assert(keyAt(d,50,top+24)==keyInvalid && keyAt(d,100,top+90)==keyInvalid && keyAt(d,160,top+4)==keyInvalid);
     // The five-way is an egg, broad end up: it reaches the rectangle's sides near its middle, its
     // upper corners come in less than its lower ones, and it hits only inside its outline.
-    assert(p.navigatorEgg>0 && keyAt(d,101,top+69)==keyIdLeft && keyAt(d,209,top+69)==keyIdRight);
-    assert(keyAt(d,112,top+48)==keyIdLeft && keyAt(d,112,top+94)==keyInvalid);
-    assert(keyAt(d,198,top+48)==keyIdRight && keyAt(d,198,top+94)==keyInvalid);
-    assert(keyAt(d,155,top+37)==keyIdUp && keyAt(d,155,top+105)==keyIdDown);
-    for(float x=99;x<=211;x+=0.5f)for(float y=36;y<=106;y+=0.5f) {
+    assert(p.navigatorEgg>0 && keyAt(d,112,top+64)==keyIdLeft && keyAt(d,208,top+64)==keyIdRight);
+    assert(keyAt(d,120,top+48)==keyIdLeft && keyAt(d,120,top+88)==keyInvalid);
+    assert(keyAt(d,200,top+48)==keyIdRight && keyAt(d,200,top+88)==keyInvalid);
+    assert(keyAt(d,160,top+36)==keyIdUp && keyAt(d,160,top+94)==keyIdDown);
+    for(float x=110;x<=210;x+=0.5f)for(float y=35;y<=95;y+=0.5f) {
         const float egg=deviceEggDistance(p.navigator,p.navigatorEgg,x,y);
         assert((egg<=0)==(deviceNavigatorAt(p,x,y)!=keyInvalid));
     }
+    // The keyboard rows curve up towards the ends: Q and P sit 19 units above T and Y.
+    const auto rowTop=[&](KeyId key) {for(size_t i=0;i<p.count;++i)if(p.buttons[i].key==key)return p.buttons[i].bounds.y;return -1;};
+    assert(rowTop(treoKey(0))==rowTop(treoKey(9)) && rowTop(treoKey(4))-rowTop(treoKey(0))==19);
     // Between keyboard keys, across a row and between rows.
-    assert(keyAt(d,33,top+126)==keyInvalid && keyAt(d,48,top+144)==keyInvalid);
+    assert(keyAt(d,33,top+115)==keyInvalid && keyAt(d,48,top+137)==keyInvalid);
     // Hidden, the keyboard's rows go and its keys don't hit.
     DeviceControlView hidden;hidden.keyboard=false;
-    assert(deviceControlsHeight(p,320)==252 && deviceControlsHeight(p,320,hidden)==108);
+    assert(deviceControlsHeight(p,320)==252 && deviceControlsHeight(p,320,hidden)==97);
     assert(keyAt(d,17,top+124,hidden)==keyInvalid && keyAt(d,17,top+124)==treoKey(0));
     {
         Image image(320,imageHeight(d,1,hidden));
         drawDevice(image,d,1,0,hidden);
-        assert(image.surface->h==428);
+        assert(image.surface->h==417);
     }
+    renders(d,out,treoKey(13));
 
     // Colours: the green Phone and red End icons, a pearl letter key, a navy number key, the
     // chrome band and the grey body.
@@ -196,9 +204,9 @@ void treo650(const std::string& out) {
         for(int y=r.y*2;y<(r.y+r.h)*2;++y)for(int x=r.x*2;x<(r.x+r.w)*2;++x)if(test(image.at(x,top*2+y)))++n;
         return n;
     };
-    assert(count({13,49,32,34},[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+40;})>20);
-    assert(count({275,49,32,34},[](SDL_Color c) {return c.r>c.g+80 && c.r>c.b+80;})>20);
-    const auto q=pixel(10,122),e=pixel(72,126);
+    assert(count({13,48,28,32},[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+40;})>20);
+    assert(count({279,48,28,32},[](SDL_Color c) {return c.r>c.g+80 && c.r>c.b+80;})>20);
+    const auto q=pixel(8,110),e=pixel(72,126);
     assert(brightness(q)>600 && brightness(e)<300 && e.b>e.r+15);
     assert(brightness(pixel(8,30))>480 && brightness(pixel(300,100))>200);
     // Legends: dark ink on the pearl Q, light on the navy E.
@@ -207,7 +215,6 @@ void treo650(const std::string& out) {
 
     for(KeyId key:{keyIdHard1,keyIdPower,keyIdHome,treoKey(35),keyIdSelect,treoKey(0),treoKey(2),treoKey(32)})
         checkHeld(d,key,1);
-    renders(d,out,treoKey(13));
 
     // The Sprint finish: the same keys and hits, near-black rails, a slate blue deck, pale letter
     // keys and teal-blue number keys.
@@ -215,15 +222,15 @@ void treo650(const std::string& out) {
     const auto& sp=deviceControls(sprint.art);
     assert(sp.style==DeviceControlStyle::treo650Sprint && sp.count==p.count && sp.buttons==p.buttons);
     assert(sp.height==p.height && sp.keyboardHeight==p.keyboardHeight && sp.navigatorEgg==p.navigatorEgg);
-    assert(keyAt(sprint,155,top+71)==keyIdSelect && keyAt(sprint,17,top+124)==treoKey(0));
+    assert(keyAt(sprint,160,top+65)==keyIdSelect && keyAt(sprint,17,top+124)==treoKey(0));
+    renders(sprint,out,treoKey(13));
     Image si(640,imageHeight(sprint,2));
     drawDevice(si,sprint,2,0);
     auto spx=[&](float x,float y) {return si.at(int(x*2),int((top+y)*2));};
-    const auto rail=spx(2,180),deck=spx(160,140),sq=spx(10,122),se=spx(72,126);
+    const auto rail=spx(2,180),deck=spx(160,140),sq=spx(8,110),se=spx(72,126);
     assert(brightness(rail)<130 && deck.b>deck.r+20 && brightness(deck)<480);
     assert(brightness(sq)>520 && se.b>se.r+40 && se.g>se.r+20 && brightness(se)<420);
     for(KeyId key:{keyIdPower,keyIdSelect,treoKey(2),treoKey(32)})checkHeld(sprint,key,1);
-    renders(sprint,out,treoKey(13));
 }
 
 void zire31(const std::string& out) {
