@@ -291,6 +291,20 @@ void follow(const Sh3::Cpu& fast, Sh3::Cpu& exact) {
     same(fast.registers(), exact.registers());
 }
 
+// Fast makes a block the second time its start misses, so both CPUs run the first instruction
+// there once (and a delay slot after it), then go back.
+void prime(Sh3::Cpu& fast, Sh3::Cpu& exact, Sh3::FastCode* jit) {
+    const auto regs = fast.registers();
+    const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
+    do {
+        assert(fast.step(jit, budget) == Sh3::StepResult::retired && fast.compiledInstructions() == 0);
+        assert(exact.step() == Sh3::StepResult::retired);
+    } while (fast.inDelaySlot());
+    same(fast.registers(), exact.registers());
+    fast.setRegisters(regs);
+    exact.setRegisters(regs);
+}
+
 template <size_t Words>
 void setWord(Sh3Test::Memory<Words>& a, Sh3Test::Memory<Words>& b, unsigned index, uint16_t word) {
     a.words[index] = b.words[index] = word;
@@ -307,6 +321,7 @@ void cachedLiteral() {
 
     const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
+    prime(fast, exact, jit.get());
     for (uint16_t literal : {uint16_t(0xff80), uint16_t(0x0040), uint16_t(0x3456)}) {
         setWord(exactMemory, fastMemory, 7, literal);
         if (literal == 0x3456) {
@@ -356,6 +371,12 @@ void conditionalBlocks() {
         follow(fast, exact);
         assert(!fast.inDelaySlot());
     };
+    Sh3::Registers start{};
+    start.pc = 0x80000002;
+    start.sr = 0x40000000;
+    exact.setRegisters(start);
+    fast.setRegisters(start);
+    prime(fast, exact, jit.get());
     check(true, 3);
     setWord(exactMemory, fastMemory, 7, 0x1234);
     check(false, 3);
@@ -399,6 +420,9 @@ void blockSpansCodeLines() {
         follow(fast, exact);
         assert(fastMemory.transfers == exactMemory.transfers);
     };
+    exact.setRegisters(regs);
+    fast.setRegisters(regs);
+    prime(fast, exact, jit.get());
     // Four code lines up to the RTS and its slot.
     run(budget, 25);
     assert(fast.registers().pc == 0x80000040 && fast.registers().r[1] == 22);
@@ -435,6 +459,9 @@ void laterLoadsUseUpdatedAddresses() {
             assert(cpu->step() == Sh3::StepResult::retired);
         }
     }
+    regs.pc = 0x80000000;
+    for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
+    prime(fast, exact, jit.get());
     for (uint16_t value : {uint16_t{0xff80}, uint16_t{0x4321}}) {
         setWord(exactMemory, fastMemory, 8, value);
         regs.pc = 0x80000000;
@@ -477,6 +504,9 @@ void gbrLoadsUseUpdatedBase() {
             assert(cpu->step() == Sh3::StepResult::retired);
         }
     }
+    regs.pc = 0x80000000;
+    for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
+    prime(fast, exact, jit.get());
     for (bool misaligned : {false, true}) {
         regs.pc = 0x80000000;
         regs.r[5] = 0x80000010 | unsigned(misaligned);
@@ -514,6 +544,7 @@ void conditionalDelayKeepsInputT() {
                     regs.pc = 0x80000000;
                     cpu->setRegisters(regs);
                 }
+                prime(fast, exact, jit.get());
                 const Sh3::RunBudget budget{&cap, [](void* context) { return *static_cast<unsigned*>(context); }};
                 assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
                 // The whole block runs only when its longer path fits.
@@ -536,10 +567,19 @@ void delaySlotAtCacheLineBoundary() {
             memory->words[8] = 0xe12a;
         }
         Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
+        Sh3::Registers regs{};
+        regs.pc = 0x8000000e;
+        regs.sr = 0x40000000;
+        for (auto* cpu : {&exact, &fast}) Sh3Test::start(*cpu, regs.pc);
+        prime(fast, exact, jit.get());
         for (auto* cpu : {&exact, &fast}) {
-            Sh3Test::start(*cpu, 0x80000000);
+            // Flush the cache, then warm the branch line and maybe the slot line.
+            Sh3::Translation fault;
+            const auto bus = cpu == &exact ? exactMemory.bus() : fastMemory.bus();
+            assert(cpu->mmu().writeInternal(0xffffffec, 4, 9, bus, fault) && !fault.event);
+            regs.pc = 0x80000000;
+            cpu->setRegisters(regs);
             assert(cpu->step() == Sh3::StepResult::retired);
-            auto regs = cpu->registers();
             if (warmSlot) {
                 regs.pc = 0x80000010;
                 cpu->setRegisters(regs);
@@ -581,6 +621,7 @@ void chainsOnlyWithinDeadline() {
         return 10u;
     }, Sh3::RomLoop::none, true};
     auto jit = Sh3::makeFastCode();
+    prime(fast, exact, jit.get());
     assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
     assert(fast.compiledInstructions() == 6 && deadlineChecks == 1);
     follow(fast, exact);
