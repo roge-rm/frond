@@ -395,6 +395,7 @@ class SoC {
     bool powerPopped{false};  // a power event reached the guest; powerPoppedAt is its time
     uint64_t powerPoppedAt{0};
     bool powerHeld{false};  // the host holds power, from KeyDown to KeyUp
+    bool selectHeld{false};  // the same for the centre key, OK on a Zaurus
     KeyId jammedKey{keyInvalid};
     uint64_t releaseJammedKeyAt{0};
     // Time of the last JamKey; only a key jammed right before Reset() (no emulated time between)

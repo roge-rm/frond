@@ -74,6 +74,14 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint8_t spitzRegulatorVoltage{0};
     void ConfigureSpitzMemoryAndClocks();
     void BootSpitzKernel(bool rtcReset, bool factoryReset = false);
+    // Starts Sharp's NAND loader the way the PROM does, for update mode. False without one.
+    bool BootSpitzLoader();
+    // Update mode: the next power-on or reset holds OK, and on direct boot starts the NAND loader.
+    bool spitzUpdateModePending{false};
+    // Update mode's Power press, held back until this time; 0 without one.
+    uint64_t spitzUpdatePowerAt{0};
+    static constexpr uint32_t spitzUpdatePowerDelayMsec = 1000, spitzUpdateOkHoldMsec = 3000;
+    bool TakeSpitzUpdateMode();
     std::vector<uint8_t> e3WifiRom;
     bool e3WifiCompatible = false;
 
@@ -90,7 +98,12 @@ class SocPXA : public SocGeneric<SocPXA> {
    public:
     SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, const uint32_t romSize,
            uint8_t *nandContent, size_t nandSize, int gdbPort, uint_fast8_t socRev,
-           bool deferSpitzBoot = false, bool spitzFactoryReset = false);
+           bool deferSpitzBoot = false, bool spitzFactoryReset = false, bool spitzUpdateMode = false);
+
+    // A Zaurus whose NAND has Sharp's loader: the next reset starts in update mode (Sharp's
+    // Maintenance Menu). False, with nothing asked, for anything else.
+    bool RequestSpitzUpdateMode();
+    bool SpitzUpdateModeAvailable();
 
     bool MountMicrodrive(const char* path, bool writable, const char* mediaId = nullptr);
     bool FlushMicrodrive() const;
