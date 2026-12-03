@@ -1,9 +1,11 @@
 #include "SlirpIp.h"
 
 #include "ActiveSyncForward.h"
+#include "MmsForward.h"
 #include "NetSyncForward.h"
 #include "NetSyncWakeup.h"
 #include "SlirpPoll.h"
+#include "radio/MmsWap.h"
 
 #include <arpa/inet.h>
 
@@ -33,6 +35,38 @@ void Put32(uint8_t* at, uint32_t value) {
 }
 uint16_t Get16(const uint8_t* at) { return uint16_t((at[0] << 8) | at[1]); }
 uint32_t Get32(const uint8_t* at) { return (uint32_t(Get16(at)) << 16) | Get16(at + 2); }
+
+constexpr uint16_t wapGatewayPort = 9201;
+
+bool IsMmsWapPacket(const uint8_t* packet, std::size_t size) {
+    if (size < 28 || (packet[0] >> 4) != 4 || packet[9] != 17 ||
+        Get32(packet + 12) != guestAddress || Get32(packet + 16) != MmsForward::address ||
+        (Get16(packet + 6) & 0x3fff)) return false;
+    const auto header = std::size_t(packet[0] & 15) * 4;
+    if (header < 20 || header + 8 > size || Get16(packet + 2) != size) return false;
+    const auto* udp = packet + header;
+    return Get16(udp + 2) == wapGatewayPort && Get16(udp + 4) == size - header;
+}
+
+std::vector<uint8_t> WapReply(uint16_t destination, const std::vector<uint8_t>& payload) {
+    constexpr auto headerSize = 28;
+    std::vector<uint8_t> packet(headerSize + payload.size());
+    packet[0] = 0x45;
+    Put16(&packet[2], packet.size());
+    packet[8] = 64;
+    packet[9] = 17;
+    Put32(&packet[12], MmsForward::address);
+    Put32(&packet[16], guestAddress);
+    uint32_t sum = 0;
+    for (unsigned i = 0; i < 20; i += 2) sum += Get16(&packet[i]);
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    Put16(&packet[10], static_cast<uint16_t>(~sum));
+    Put16(&packet[20], wapGatewayPort);
+    Put16(&packet[22], destination);
+    Put16(&packet[24], 8 + payload.size());
+    std::copy(payload.begin(), payload.end(), packet.begin() + headerSize);
+    return packet;
+}
 
 // An ARP packet in an Ethernet frame from the guest.
 std::vector<uint8_t> Arp(uint16_t op, const uint8_t* targetMac, uint32_t targetIp) {
@@ -64,6 +98,8 @@ struct SlirpIp::Impl {
     Slirp* slirp{};
     SlirpCb callbacks{};
     NetSyncForward netSync;
+    MmsForward mms;
+    std::unique_ptr<frondRadio::MmsWap> mmsWap;
     bool zodiacWakeup{false};
     ActiveSyncForward activeSync;
     bool announced{false};
@@ -163,11 +199,29 @@ SlirpIp::~SlirpIp() = default;
 
 bool SlirpIp::Valid() const { return impl->slirp; }
 
+void SlirpIp::SetMmsService(std::shared_ptr<frondRadio::MmsService> service, std::string line) {
+    mmsService = std::move(service);
+    mmsLine = std::move(line);
+    Reset();
+}
+
+bool SlirpIp::IsMmsPacket(const uint8_t* packet, std::size_t size) const {
+    return impl->mms.Owns(packet, size) || (impl->mmsWap && IsMmsWapPacket(packet, size));
+}
+
 void SlirpIp::EnableZodiacNetSyncWakeup() { impl->zodiacWakeup = true; }
 
 void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
     if (!Valid() || size < 20 || size > 1500 || (packet[0] >> 4) != 4) return;
     impl->now = now;
+    if (impl->mmsWap && IsMmsWapPacket(packet, size)) {
+        const auto header = std::size_t(packet[0] & 15) * 4;
+        const auto source = Get16(packet + header);
+        const auto data = header + 8;
+        for (const auto& reply : impl->mmsWap->Receive(source, packet + data, size - data))
+            if (impl->incoming.size() < queueLimit) impl->incoming.push_back(WapReply(source, reply));
+        return;
+    }
     if (auto answer = NetSyncWakeupAnswer(packet, size, impl->zodiacWakeup); !answer.empty()) {
         if (impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
         return;
@@ -182,6 +236,7 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
     std::copy(guestMac, guestMac + 6, frame.begin() + 6);
     Put16(&frame[12], 0x0800);
     std::copy(packet, packet + size, frame.begin() + 14);
+    if (!impl->mms.Input(packet, size)) return;
     if (activeSync ? !impl->activeSync.Input(frame) : !impl->netSync.Input(frame)) return;
     impl->Feed(frame);
 }
@@ -204,6 +259,7 @@ void SlirpIp::Poll(uint64_t now) {
         }
     PollSlirp(impl->slirp, impl->descriptors, Impl::Add, Impl::Events, impl.get());
     impl->netSync.Poll();
+    impl->mms.Poll();
     impl->activeSync.Poll();
 }
 
@@ -212,6 +268,10 @@ void SlirpIp::Reset() {
     const bool zodiacWakeup = impl->zodiacWakeup;
     impl.reset();
     impl = std::make_unique<Impl>(activeSync);
+    if (mmsService) {
+        impl->mms.Configure(impl->slirp, mmsService, mmsLine);
+        impl->mmsWap = std::make_unique<frondRadio::MmsWap>(mmsService, mmsLine);
+    }
     impl->now = now;
     impl->zodiacWakeup = zodiacWakeup;
 }

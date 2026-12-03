@@ -35,6 +35,7 @@ struct FrondJitAbort {
 };
 
 FrondJit *jitCreate(ArmCpu *cpu, bool singleStep);
+const bool *cpuJitCostThroughAccess(const ArmCpu *cpu);
 // Sync mode for JITs made after this: each block is compiled where it was asked for, on the
 // compile thread with the guest thread waiting, so Fast runs repeat exactly (FROND_JIT_SYNC=1
 // does the same). Without it, blocks compile in the background and runs don't repeat.
@@ -68,6 +69,9 @@ uint32_t jitMaxUnchecked(const FrondJit *jit);
 // Inside jitRun, from a memory read callback: the cycles the run has charged so far, its
 // finished blocks (a block's cycles count at its end).
 uint32_t jitRanNow(const FrondJit *jit);
+// jitRanNow plus, inside a memory callback, the current block's cycles through the accessing instruction:
+// the interpreter's clock for that access.
+uint32_t jitRanThroughNow(const FrondJit *jit);
 // The same in instructions (ARM920T ticks' low half; clocks elsewhere).
 uint32_t jitRanInstructionsNow(const FrondJit *jit);
 // MRC and MCR p15 c3 (domain access control) run in privileged mode from generated code, in

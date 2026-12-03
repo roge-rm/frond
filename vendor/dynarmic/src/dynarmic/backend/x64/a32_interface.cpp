@@ -404,6 +404,7 @@ public:
     }
 
     s64 TicksRemainingNow() const { return block_of_code.TicksRemainingNow(); }
+    u32 FrondCyclesInBlockNow() const { return jit_state.frond_cycles_in_block; }
 
     Jit::CompileStats GetCompileStats() const {
         Jit::CompileStats stats = compile_thread ? compile_thread->GetStats() : Jit::CompileStats{};
@@ -627,6 +628,10 @@ Jit::CompileStats Jit::GetCompileStats() const {
 
 std::int64_t Jit::TicksRemainingNow() const {
     return impl->TicksRemainingNow();
+}
+
+std::uint32_t Jit::FrondCyclesInBlockNow() const {
+    return impl->FrondCyclesInBlockNow();
 }
 
 void Jit::DumpDisassembly() const {

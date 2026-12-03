@@ -361,17 +361,17 @@ test-tx-baseline: prepare
 	python3 tests/tx-baseline.py
 test-menu-response: prepare
 	python3 tests/menu-response.py
-test-wm9712-irq: prepare
+test-wm9712-irq: prepare $(COMMON_LIB)
 	$(CXX) -std=c++17 -O1 -g -ffunction-sections -fdata-sections \
 		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
 		tests/wm9712-irq.cpp core/src/uarm/uarm/ac97dev_WM9712L.cpp \
-		-Wl,--gc-sections -o $(OBJ_ROOT)/test-wm9712-irq
+		$(COMMON_LIB) -Wl,--gc-sections -o $(OBJ_ROOT)/test-wm9712-irq
 	$(OBJ_ROOT)/test-wm9712-irq
-test-battery-power: prepare
+test-battery-power: prepare $(COMMON_LIB)
 	$(CXX) -std=c++17 -O1 -g -ffunction-sections -fdata-sections \
 		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
 		tests/battery-power.cpp core/src/uarm/uarm/ac97dev_WM9712L.cpp core/src/uarm/uarm/sspdev_AD7873.cpp \
-		-Wl,--gc-sections -o $(OBJ_ROOT)/test-battery-power
+		$(COMMON_LIB) -Wl,--gc-sections -o $(OBJ_ROOT)/test-battery-power
 	$(OBJ_ROOT)/test-battery-power
 test-pxa-ac97-irq: prepare
 	$(CXX) -std=c++17 -O1 -g -ffunction-sections -fdata-sections \
@@ -993,6 +993,26 @@ test-modem: prepare $(COMMON_LIB) $(COMMON_NET_LIB)
 		$(shell pkg-config --cflags --libs slirp) -o $(OBJ_ROOT)/test-modem
 	$(OBJ_ROOT)/test-modem
 
+.PHONY: test-treo650-gsm
+test-treo650-gsm: prepare $(COMMON_LIB)
+	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -UNDEBUG -Icore/src/common tests/treo650-gsm.cpp \
+		$(COMMON_LIB) $(PLATFORM_LIBS) -o $(OBJ_ROOT)/test-treo650-gsm
+	$(OBJ_ROOT)/test-treo650-gsm
+
+.PHONY: test-messaging-centre
+test-messaging-centre: $(COMMON_LIB)
+	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -UNDEBUG -Icore/src/common tests/messaging-centre.cpp \
+		$(COMMON_LIB) $(CPU_TEST_LDLIBS) -o $(OBJ_ROOT)/test-messaging-centre
+	@work=$$(mktemp -d "$(CURDIR)/build/messaging-test.XXXXXX") && \
+		trap 'rm -r "$$work"' EXIT && $(OBJ_ROOT)/test-messaging-centre "$$work" && \
+		$(OBJ_ROOT)/test-messaging-centre "$$work" verify-reopen
+
+.PHONY: test-treo650-cdma
+test-treo650-cdma: prepare $(COMMON_LIB)
+	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -UNDEBUG -Icore/src/common tests/treo650-cdma.cpp \
+		$(COMMON_LIB) $(PLATFORM_LIBS) -o $(OBJ_ROOT)/test-treo650-cdma
+	$(OBJ_ROOT)/test-treo650-cdma
+
 .PHONY: test-portable-keyboard
 test: test-portable-keyboard
 test-portable-keyboard: prepare
@@ -1114,6 +1134,16 @@ test-compatibility: $(OBJ_ROOT)/test-compatibility-core
 	$(OBJ_ROOT)/test-compatibility-core
 	python3 tests/compatibility.py
 	python3 tests/app-compatibility.py
+
+.PHONY: test-treo650-native-import
+test-treo650-native-import: $(COMMON_LIB)
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Icore/src/common tests/treo650-native-import.cpp \
+		$(COMMON_LIB) -lz -o $(OBJ_ROOT)/test-treo650-native-import
+	$(OBJ_ROOT)/test-treo650-native-import $(TREO650_NATIVE_IMPORT_TEST_ARGS)
+
+.PHONY: test-treo650-import
+test-treo650-import:
+	python3 tests/treo650-import.py
 
 .PHONY: test-tx-power-rom
 test-tx-power-rom: out/frond
@@ -3899,3 +3929,25 @@ fuzz-run:
 			$(FUZZ_OUT)/corpus/$$t $(FUZZ_ROOT)/seeds/$$t > $(FUZZ_OUT)/$$t-$(FUZZ_TIME)s.log 2>&1; \
 		echo "$$t: exit $$? $$(grep -m1 -o 'SUMMARY: .*' $(FUZZ_OUT)/$$t-$(FUZZ_TIME)s.log)"; \
 	done
+
+.PHONY: treo-boot-probe test-treo650-machine
+treo-boot-probe: $(OBJ_ROOT)/treo-boot-probe
+
+$(OBJ_ROOT)/treo-core.rsp: out/frond
+	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' > $@
+
+$(OBJ_ROOT)/treo-boot-probe: $(OBJ_ROOT)/treo-core.rsp tools/treo-boot-probe.cpp \
+		core/src/uarm/uarm/treo650_board.h
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Werror -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
+		tools/treo-boot-probe.cpp @$(OBJ_ROOT)/treo-core.rsp $(CPU_TEST_LDLIBS) -lz -o $@
+
+test-treo650-machine: $(OBJ_ROOT)/treo-core.rsp tests/treo650-machine.cpp
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Werror -UNDEBUG -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
+		tests/treo650-machine.cpp @$(OBJ_ROOT)/treo-core.rsp $(CPU_TEST_LDLIBS) -lz -o $(OBJ_ROOT)/test-treo650-machine
+	$(OBJ_ROOT)/test-treo650-machine
+
+.PHONY: test-diskonchip
+test-diskonchip: tests/diskonchip.cpp $(OBJ_ROOT)/treo-core.rsp
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Werror -UNDEBUG -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
+		tests/diskonchip.cpp @$(OBJ_ROOT)/treo-core.rsp $(CPU_TEST_LDLIBS) -lz -o $(OBJ_ROOT)/test-diskonchip
+	$(OBJ_ROOT)/test-diskonchip

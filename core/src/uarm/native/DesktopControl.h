@@ -2,6 +2,7 @@
 #define FROND_DESKTOP_CONTROL_H
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include "AttentionState.h"
 #include <cerrno>
@@ -994,7 +995,7 @@ class DesktopControl {
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install-copy" && !ctx.soc->InstallsToCard())
             return {false, "unsupported", "Install to SD is unavailable for this device."};
         if ((command == "install" || command == "install-copy") && ctx.soc->InstallsToCard()) {
@@ -1315,6 +1316,22 @@ class DesktopControl {
                 return {false, "argument", "Use max, level N or host N (0-100), then charging or battery."};
             ctx.soc->SetBattery(battery);
             return {true, "battery", ctx.soc->Battery().Describe()};
+        }
+        if (command == "phone-state" || command == "phone-power" ||
+            command == "phone-sim" || command == "phone-signal") {
+            if (ctx.soc->GetDeviceType() != deviceTypeTreo650)
+                return {false, "unavailable", "Phone controls are unavailable."};
+            auto* soc = static_cast<SocPXA*>(ctx.soc);
+            bool ok = true;
+            if (command == "phone-power") ok = (path == "on" || path == "off") && soc->SetPhonePower(path == "on");
+            if (command == "phone-sim") ok = (path == "in" || path == "out") && soc->SetPhoneSim(path == "in");
+            if (command == "phone-signal") {
+                unsigned signal = 32;
+                const auto parsed = std::from_chars(path.data(), path.data() + path.size(), signal);
+                ok = parsed.ec == std::errc{} && parsed.ptr == path.data() + path.size() && soc->SetPhoneSignal(signal);
+            }
+            if (!ok) return {false, "phone", "Phone setting unavailable."};
+            return {true, "phone", soc->PhoneState()};
         }
         if (command == "hold-state")
             return {true, "hold", !ctx.soc->HoldSwitchSupported() ? "unavailable" :
@@ -1924,7 +1941,7 @@ class DesktopControl {
             std::string error;
             const auto device = ctx.soc->GetDeviceType();
             const bool jogControls = device == deviceTypeTG50 || deviceTypeIsWindermere5(device);
-            if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx, jogControls,
+            if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx || device == deviceTypeTreo650, jogControls,
                                     change, error))
                 return {false, "argument", error};
             ctx.changeDisplay(change);

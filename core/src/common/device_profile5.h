@@ -16,16 +16,16 @@ enum class DisplayMode {
     mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater };
 // Which board model runs it. ez328 and vz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
-                          s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx };
+                          s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, pxa270Treo650 };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -147,6 +147,8 @@ constexpr DeviceProfile5 zodiacProfile5(DeviceType5 type, const char* name, cons
 }
 
 // Inventory of native models and reserved names, not a list of verified Palm devices.
+inline constexpr size_t treo650IplBytes5 = 2048;
+inline constexpr size_t treo650DiskOnChipBytes5 = 528u * 131072;
 inline constexpr size_t palmZ22NandBytes5 = 34603008;
 inline constexpr size_t hp360lxNorBytes5 = 0x9086a8;
 
@@ -193,6 +195,20 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "zire31", 160, 160, 64, 56, "Calendar|Contacts||",
       "up|down|left|right|centre|app1|app2|home|menu|power", 12, 177, 12, 208, false, true, false, "", "zire31"},
      0, 0, 200000000},
+    {deviceTypeTreo650, "palm-treo650", "Palm Treo 650", DeviceGroup5::palmOs5, 200411,
+     DeviceCohort5::treoDiskOnChip, DeviceSupport5::experimentalDesktop, DeviceDetect5::treoUpdater,
+     0, 0, DeviceBoard5::pxa270Treo650, DeviceArt::treo650,
+     {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = true, .sound = true, .microphone = true,
+      .ledColours = 3, .vibrate = true},
+     treo650IplBytes5, treo650DiskOnChipBytes5, 32u << 20, 32u << 20,
+     DisplayMode::mode_320x320, 1u << 5, true,
+     DeviceNorLayout5::any, 0, 0, false, 512, 2048u << 20,
+     {true, "treo650", 320, 320, 0, 150, "Phone|Calendar|Messaging|",
+      "up|down|left|right|centre|app1|app2|app3|home|menu|power",
+      -1, -1, -1, -1, false, true, true, "", "treo650", DeviceStorageSlot5::sd,
+      0, true, true},
+     0, 0, 312000000},
     // Samsung S3C2410 boots this Palm directly from its small-page NAND. Its ROM has no PPP or Network panel, so
     // no infrared phone; the infrared keyboard needs the add-on driver like the other Palms.
     {deviceTypePalmZ22, "palm-z22", "Palm Z22", DeviceGroup5::palmOs5, 200510, DeviceCohort5::z22Nand,
@@ -714,11 +730,12 @@ inline bool deviceProfileIsE2Board5(int32_t deviceType) {
 
 inline bool deviceProfileHasPalmBoardInputs5(int32_t deviceType) {
     return deviceType == deviceTypeTX || deviceType == deviceTypeZire31 || deviceType == deviceTypeZire72 ||
-           deviceProfileIsE2Board5(deviceType);
+           deviceType == deviceTypeTreo650 || deviceProfileIsE2Board5(deviceType);
 }
 
 inline bool deviceProfileSdWriteProtection5(int32_t deviceType) {
-    return deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) || deviceProfileHasPalmBoardInputs5(deviceType);
+    return deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
+           deviceProfileHasPalmBoardInputs5(deviceType);
 }
 
 inline bool deviceTypeIsPilot5(int32_t deviceType) {
@@ -755,7 +772,8 @@ inline bool deviceProfileHasPalmSdioWifi5(int32_t deviceType) {
 inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
     return profile && (profile->board == DeviceBoard5::pxa255E2 || profile->board == DeviceBoard5::imx1Zodiac ||
-                       profile->board == DeviceBoard5::pxa270Tx || profile->board == DeviceBoard5::ez328 ||
+                       profile->board == DeviceBoard5::pxa270Tx || profile->board == DeviceBoard5::pxa270Treo650 ||
+                       profile->board == DeviceBoard5::ez328 ||
                        (profile->board == DeviceBoard5::vz328 && !deviceTypeIsDana5(deviceType)));
 }
 

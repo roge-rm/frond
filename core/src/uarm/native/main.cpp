@@ -80,6 +80,9 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "deviceSonyTG50.h"
 #include "device_configuration.h"
 #include "device_type5.h"
+#include "treo650_firmware.h"
+#include "radio/MessagingStore.h"
+#include "radio/MmsService.h"
 #include "md5.h"
 #include "rom_info5.h"
 #include "sdcard.h"
@@ -154,6 +157,7 @@ struct Options {
     bool syncNetwork{false};
     optional<string> syncFolder, syncProfile, syncMachine, syncUser;  // --sync-*
     optional<string> bluetooth;
+    optional<string> messagingFolder, messagingMachine;
     bool musicHooks{false};  // --music-hooks
     std::optional<std::string> musicSoundFont;  // --music-soundfont
     std::optional<std::string> musicMidiOut;    // --music-midi-out
@@ -485,6 +489,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
         if (hplx) return true;
+        if (profile->detect == DeviceDetect5::treoUpdater) {
+            if (!treo650Firmware::isIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
+                nand.size != treo650DiskOnChipBytes5 || !ram.size || !savestate.size) {
+                cerr << "Palm Treo 650 session requires its IPL, DiskOnChip and saved machine state" << endl;
+                return false;
+            }
+            return true;
+        }
         if (profile->detect == DeviceDetect5::epocRom) {
             if (!deviceProfileTakesEpocRom5(sessionDevice, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))) {
                 cerr << "session device profile does not match ROM" << endl;
@@ -567,6 +579,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cerr << "invalid session image" << endl;
             return false;
+        }
+        const bool treo = treo650Firmware::isIpl(norOrSessionData.get(), norOrSessionLen);
+        if (treo || requestedDevice == deviceTypeTreo650) {
+            if (!treo || (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeTreo650) ||
+                !options.nand) {
+                cerr << "Palm Treo 650 requires the IPL and DiskOnChip image from tools/treo650-make-flash.py" << endl;
+                return false;
+            }
+            size_t flashSize{};
+            std::unique_ptr<uint8_t[]> flash;
+            if (!util::ReadFile(options.nand, flash, flashSize) || !treo650Firmware::isBootImage(flash.get(), flashSize)) {
+                cerr << "Palm Treo 650: invalid DiskOnChip boot image" << endl;
+                return false;
+            }
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            nand = {flashSize, flash.release()};
+            requestedDevice = deviceTypeTreo650;
+            return true;
         }
         const auto hpSize = HpLx::firmwareSize(norOrSessionData.get(), norOrSessionLen);
         if (hpSize || requestedDevice == deviceTypeHp360lx) {
@@ -888,6 +918,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool spitz = deviceTypeIsZaurus5(deviceType);
         const bool hasMicrodrive = deviceTypeHasZaurusMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
+        const bool treo = deviceType == deviceTypeTreo650;
+        const auto treoVariant = treo ? treo650Firmware::identifyIpl(static_cast<const uint8_t*>(nor.data), nor.size)
+                                      : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsWindermere5(deviceType);
         const bool hplx = deviceType == deviceTypeHp360lx;
         const bool psionPro = deviceType == deviceTypePsion5mxPro;
@@ -906,7 +939,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 ||
-                                   deviceType == deviceTypeHp360lx;
+                                   deviceType == deviceTypeHp360lx || treo;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if ((!spitz && (options.spitzProm || options.microdrive)) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
@@ -960,13 +993,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                  << nor.size << " bytes)" << endl;
         } else if (z22) {
             cerr << "device: palm-z22 (raw NAND, " << nand.size << " bytes)" << endl;
+        } else if (treo) {
+            cerr << "device: palm-treo650 (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (!rx1950 && !spitz) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!spitz && !revo && !z22 && !hplx && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!spitz && !revo && !z22 && !treo && !hplx && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1019,7 +1054,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (ramSize == 0) ramSize = isTx ? (32ul << 20) : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || hplx))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || treo || hplx))
             ramSize = deviceProfile5(deviceType)->minRam;
 
         if (!deviceConfigurationSupportsRamSize(deviceType, ramSize)) {
@@ -1250,6 +1285,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                reinterpret_cast<uint8_t*>(nand.data), nand.size,
                                                gdbPort, pxa270 ? 2 : deviceGetSocRev(),
                                                sessionDevice != deviceTypeInvalid, options.spitzFactoryReset));
+        }
+
+        if (treoVariant == treo650Firmware::Variant::Gsm120 && options.messagingFolder && options.messagingMachine) {
+            auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
+            constexpr frondRadio::MessagingCapabilities capabilities{true, true};
+            const auto number = store ? store->Register(*options.messagingMachine, capabilities) : std::string{};
+            if (number.empty() || !store->Acquire(number) ||
+                !static_cast<SocPXA*>(soc)->SetTreoMessaging(store, std::make_shared<frondRadio::MmsService>(store),
+                                                           number, capabilities))
+                cerr << "Messaging Centre is unavailable for this session" << endl;
         }
 
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
@@ -1523,9 +1568,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                 options.jogLandscape.value_or(JogLandscape::beside)};
         DeviceControlView controlView = deviceType == deviceTypeTG50
             ? deviceControlView(display.keyboard, display.jog) : DeviceControlView{};
+        controlView.treoSprint = treoVariant == treo650Firmware::Variant::Sprint112;
         if (spitz) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
         if (revo) controlView.revo = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
-        if (revo || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (revo || treo || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
         controlView.bare = !display.buttons;
@@ -1752,7 +1798,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (psion) commandContext.wprtPrinter = &pcPrinter;
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (soc->GetDeviceType() == DeviceType5::deviceTypeTX || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
-            soc->GetDeviceType() == DeviceType5::deviceTypeTG50) {
+            soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || soc->GetDeviceType() == DeviceType5::deviceTypeTG50) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
         }
@@ -1832,7 +1878,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const auto& path=*options.bluetooth;
             if (!capabilities.bluetooth ||
                 (path!="off" && (!frondPosix::IsAbsolutePath(path) || path.find(char(0))!=string::npos))) {
-                cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a TX, E2, Zire 72, TG50 or Zodiac" << endl;return false;
+                cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a TX, E2, Zire 72, Treo 650, TG50 or Zodiac" << endl;return false;
             }
             if (!soc->SetBluetooth(path=="off"?string():path,commandContext.bluetoothError)) {
                 cerr << "bluetooth: " << commandContext.bluetoothError << endl;return false;
@@ -1857,7 +1903,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         } else if (usbCable || usbConfig.kind != HostSerial::Kind::off) {
             if (!capabilities.usb) {
-                cerr << "--usb needs a Palm TX, Tungsten E2, Zire 72, TG50, Zodiac or iPAQ rx1950" << endl;
+                cerr << "--usb needs a Palm TX, Tungsten E2, Zire 72, Treo 650, TG50, Zodiac or iPAQ rx1950" << endl;
                 return false;
             }
             const bool network = UsbHostBridge::NetworkLink(soc);
@@ -2124,6 +2170,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 DeviceStick stick = sdlEventHandler.Stick();
                 stick.lamp = attention.Shown().ledColour;
                 stick.lampShown = ledColours != 0;
+                if (deviceType == deviceTypeTreo650)
+                    stick.keyboardLit = static_cast<SocPXA*>(soc)->TreoKeyboardLight();
                 if (spitz) {
                     SpitzPowerState power{};
                     static_cast<SocPXA*>(soc)->GetSpitzPower(power);
@@ -2557,7 +2605,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+                    if (revo || treo || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
@@ -3051,6 +3099,8 @@ int main(int argc, char** argv) {
         .metavar("<folder>");
     program.add_argument("--sync-profile").help("sync with this profile instead of the handheld's assigned one").metavar("<name>");
     program.add_argument("--sync-machine").help("this machine's key in the sync manager, to remember its profile").metavar("<key>");
+    program.add_argument("--messaging-folder").help("Frond Messaging Centre storage").metavar("<folder>");
+    program.add_argument("--messaging-machine").help("Frond Messaging Centre session identity").metavar("<id>");
     program.add_argument("--sync-user").help("the user name a new handheld gets on its first HotSync").metavar("<name>");
 
     program.add_argument("--script").help("execute script on startup").metavar("<script file>");
@@ -3135,6 +3185,8 @@ int main(int argc, char** argv) {
                        .syncMachine = program.present("--sync-machine"),
                        .syncUser = program.present("--sync-user"),
                        .bluetooth = program.present("--bluetooth"),
+                       .messagingFolder = program.present("--messaging-folder"),
+                       .messagingMachine = program.present("--messaging-machine"),
                        .musicHooks = program.get<bool>("--music-hooks"),
                        .musicSoundFont = program.present("--music-soundfont"),
                        .musicMidiOut = program.present("--music-midi-out"),

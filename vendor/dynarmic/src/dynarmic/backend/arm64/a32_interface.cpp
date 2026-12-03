@@ -190,6 +190,11 @@ struct Jit::Impl final {
         return current_address_space.GetCompileStats();
     }
 
+    // Frond: the generated code keeps it in the cost hint's word at 12300 (FrondCyclesNow).
+    u32 FrondCyclesInBlockNow() const {
+        return conf.frond_cost_hint ? conf.frond_cost_hint[12300 / 4] : 0;
+    }
+
     s64 TicksRemainingNow() const {
         return current_address_space.TicksRemainingNow();
     }
@@ -346,6 +351,10 @@ Jit::CompileStats Jit::GetCompileStats() const {
 
 std::int64_t Jit::TicksRemainingNow() const {
     return impl->TicksRemainingNow();
+}
+
+std::uint32_t Jit::FrondCyclesInBlockNow() const {
+    return impl->FrondCyclesInBlockNow();
 }
 
 }  // namespace Dynarmic::A32

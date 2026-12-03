@@ -303,14 +303,25 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     dependsOn(prepareCore)
     val jni = File(projectDir, "src/main/cpp/CardStorageJni.cpp")
     val zaurusJni = File(projectDir, "src/main/cpp/ZaurusCfJni.cpp")
+    val treoMessagingJni = File(projectDir, "src/main/cpp/TreoMessagingJni.cpp")
     val common = File(coreSource, "src/common")
     val uarm = File(coreSource, "src/uarm/uarm")
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
     val zaurusSources = listOf("TarStream", "Ext3Writer", "Fat32Writer", "ZaurusCf")
         .joinToString(" ") { "\"$common/storage/$it.cpp\"" }
+    val messagingSources = listOf("treo650_import", "ZipfileWalker", "radio/MessagingStore",
+        "radio/MessagingRouter", "radio/MmsService", "radio/SmsPdu").map { File(common, "$it.cpp") }
     val jdk = File(System.getProperty("java.home"))
     inputs.file(jni)
     inputs.file(zaurusJni)
+    inputs.file(treoMessagingJni)
+    inputs.files(messagingSources)
+    inputs.dir(File(common, "radio"))
+    inputs.file(File(common, "treo650_firmware.h"))
+    inputs.file(File(common, "treo650_import.h"))
+    inputs.file(File(common, "zip/zip.c"))
+    inputs.file(File(common, "sync/SqliteBuild.c"))
+    inputs.dir(File(common, "sync/vendor"))
     inputs.file(zaurusNand)
     inputs.file(File(uarm, "spitz_nand.h"))
     inputs.file(File(common, "device_type5.h"))
@@ -321,10 +332,14 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     doFirst { hostStorage.mkdirs() }
     commandLine("sh", "-c",
         "cc -std=gnu99 -O1 -fPIC -I\"$common\" -c \"$common/zip/miniz.c\" -o \"$hostStorage/miniz.o\" && " +
+        "cc -std=gnu99 -O1 -fPIC -I\"$common\" -c \"$common/zip/zip.c\" -o \"$hostStorage/zip.o\" && " +
+        "cc -std=gnu99 -O1 -fPIC -I\"$common\" -c \"$common/sync/SqliteBuild.c\" -o \"$hostStorage/sqlite.o\" && " +
         "c++ -std=c++17 -O1 -g -fPIC -shared -Wall -Wextra -Wno-unused-parameter " +
         "-I\"$jdk/include\" -I\"$jdk/include/linux\" -I\"$common\" -I\"$uarm\" " +
         "\"$jni\" \"$zaurusJni\" \"$zaurusNand\" $zaurusSources " +
-        "\"$hostStorage/miniz.o\" " +
+        "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" " +
+        messagingSources.joinToString(" ") { "\"$it\"" } + " " +
+        "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +
         "-o \"$hostStorage/libfrondcard.so\"")
 }
 // -Pfrond.fuzz=CLASS fuzzes that @FuzzTest class for frond.fuzzTime (default 5m) instead of only

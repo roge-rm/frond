@@ -302,7 +302,11 @@ class HomeModel(private val activity: HomeActivity) {
                 .putExtra(FrondActivity.EXTRA_SESSION, session.file.path)
                 .putExtra(FrondActivity.EXTRA_DEVICE, device.id)
                 .apply {
-                    if (!device.zaurus) {
+                    if (device.treo650) {
+                        val (ipl, flash) = TreoFirmware.pair(activity)
+                        putExtra(FrondActivity.EXTRA_NOR, ipl.path)
+                        putExtra(FrondActivity.EXTRA_NAND, flash.path)
+                    } else if (!device.zaurus) {
                         putExtra(FrondActivity.EXTRA_NOR, Firmware.primaryFirmware(activity, device).path)
                         putExtra(FrondActivity.EXTRA_NAND, Firmware.nand(activity, device).path)
                     }

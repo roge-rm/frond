@@ -112,6 +112,46 @@ inline KeyId hp360lxHostKey(SDL_Keysym key) {
     return keyInvalid;
 }
 
+struct TreoHostKey {
+    KeyId key{keyInvalid};
+    bool option{false};
+};
+
+inline TreoHostKey treoHostKey(const SDL_Keysym& event) {
+    constexpr int letters[]{10, 25, 23, 12, 2, 13, 14, 15, 7, 16, 17, 18, 27,
+                            26, 8, 9, 0, 3, 11, 4, 6, 24, 1, 22, 5, 21};
+    if (event.sym >= SDLK_a && event.sym <= SDLK_z)
+        return {treoKey(letters[event.sym - SDLK_a])};
+
+    constexpr int digits[]{2, 3, 4, 12, 13, 14, 22, 23, 24};
+    const auto scan = event.scancode;
+    if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_9)
+        return {treoKey(digits[scan - SDL_SCANCODE_1]), true};
+    if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_9)
+        return {treoKey(digits[scan - SDL_SCANCODE_KP_1]), true};
+    switch (scan) {
+        case SDL_SCANCODE_0: case SDL_SCANCODE_KP_0: return {treoKey(31)};
+        case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: return {treoKey(19)};
+        case SDL_SCANCODE_LALT: return {treoKey(20)};
+        case SDL_SCANCODE_PERIOD: case SDL_SCANCODE_KP_PERIOD: return {treoKey(28)};
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return {treoKey(29)};
+        case SDL_SCANCODE_LSHIFT: return {treoKey(30)};
+        case SDL_SCANCODE_SPACE: return {treoKey(32)};
+        case SDL_SCANCODE_RALT: return {treoKey(33)};
+        case SDL_SCANCODE_RSHIFT: return {treoKey(34)};
+        case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_MENU: return {treoKey(35)};
+        default: break;
+    }
+    switch (event.sym) {
+        case SDLK_SLASH: return {treoKey(0), true};
+        case SDLK_PLUS: return {treoKey(1), true};
+        case SDLK_MINUS: return {treoKey(11), true};
+        case SDLK_QUOTE: return {treoKey(18), true};
+        case SDLK_COMMA: return {treoKey(27), true};
+        default: return {};
+    }
+}
+
 inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {
     if (profile.style != DeviceControlStyle::tg50) return keyInvalid;
     switch (scan) {

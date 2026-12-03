@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include <optional>
+
 #include <mcl/bit/bit_field.hpp>
 #include <oaknut/oaknut.hpp>
 
@@ -90,6 +92,25 @@ static void EmitSetUpperLocationDescriptor(oaknut::CodeGenerator& code, EmitCont
     }
 }
 
+// Memory charges are retired when the run ends. The dispatcher only checks base ticks.
+static bool EmitFrondBudgetCheck(oaknut::CodeGenerator& code, EmitContext& ctx, std::optional<u32> next = {}) {
+    if (!ctx.conf.enable_cycle_counting || !ctx.conf.frond_cost_hint ||
+        !ctx.conf.frond_cost_through_access || !*ctx.conf.frond_cost_through_access) return false;
+
+    oaknut::Label has_budget;
+    code.MOV(Xscratch1, reinterpret_cast<u64>(ctx.conf.frond_cost_hint));
+    code.LDR(Wscratch0, Xscratch1, 3072 * 4);
+    code.CMP(Xticks, Xscratch0);
+    code.B(GT, has_budget);
+    if (next) {
+        code.MOV(Wscratch0, *next);
+        code.STR(Wscratch0, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+    }
+    EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
+    code.l(has_budget);
+    return true;
+}
+
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::LinkBlock terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
     EmitSetUpperLocationDescriptor(code, ctx, terminal.next, initial_location);
 
@@ -102,8 +123,10 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
                 code.LDAR(Wscratch0, Xhalt);
                 code.CBNZ(Wscratch0, fail);
             }
-            code.CMP(Xticks, 0);
-            code.B(LE, fail);
+            if (!EmitFrondBudgetCheck(code, ctx, A32::LocationDescriptor{terminal.next}.PC())) {
+                code.CMP(Xticks, 0);
+                code.B(LE, fail);
+            }
             EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::Branch);
         } else {
             code.LDAR(Wscratch0, Xhalt);
@@ -127,8 +150,10 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
         // Frond: with max_unchecked_instructions this link checks the cycles left too (not
         // the halt flag, as before), and leaves through the dispatcher once they run out.
         if (ctx.conf.max_unchecked_instructions) {
-            code.CMP(Xticks, 0);
-            code.B(LE, fail);
+            if (!EmitFrondBudgetCheck(code, ctx, A32::LocationDescriptor{terminal.next}.PC())) {
+                code.CMP(Xticks, 0);
+                code.B(LE, fail);
+            }
         }
         EmitBlockLinkRelocation(code, ctx, terminal.next, BlockRelocationType::Branch);
     }
@@ -146,8 +171,10 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Po
         // Frond: loops through returns go back to the dispatcher once the cycles run out or
         // a halt is requested.
         if (ctx.conf.check_halt_on_link && ctx.conf.enable_cycle_counting) {
-            code.CMP(Xticks, 0);
-            code.B(LE, fail);
+            if (!EmitFrondBudgetCheck(code, ctx)) {
+                code.CMP(Xticks, 0);
+                code.B(LE, fail);
+            }
             code.LDAR(Wscratch0, Xhalt);
             code.CBNZ(Wscratch0, fail);
         }
@@ -198,8 +225,10 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Fa
         code.LDAR(Wscratch0, Xhalt);
         code.CBNZ(Wscratch0, miss);
         if (ctx.conf.enable_cycle_counting) {
-            code.CMP(Xticks, 0);
-            code.B(LE, miss);
+            if (!EmitFrondBudgetCheck(code, ctx)) {
+                code.CMP(Xticks, 0);
+                code.B(LE, miss);
+            }
         }
         code.LDR(Xscratch1, SP, offsetof(StackLayout, fast_dispatch_table));
         EmitA32FastDispatch(code, miss);

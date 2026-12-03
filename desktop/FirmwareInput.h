@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <vector>
 #include "device_profile5.h"
+#include "treo650_firmware.h"
 #include "hplx_firmware.h"
 #include "storage/Container.h"
 
@@ -29,6 +30,24 @@ inline bool hasCompactFlash(const QString& id) {
     return profile && deviceTypeHasCompactFlash5(profile->deviceType);
 }
 inline bool isDana(Device device) { return device != Device::automatic && deviceTypeIsDana5(int(device)); }
+inline constexpr Device treoDevice = static_cast<Device>(deviceTypeTreo650);
+inline bool isTreo(Device device) { return device == treoDevice; }
+inline treo650Firmware::Variant treoIpl(const QByteArray& bytes) {
+    return treo650Firmware::identifyIpl(reinterpret_cast<const uint8_t*>(bytes.constData()), bytes.size());
+}
+inline treo650Firmware::Variant treoVariant(const QString& path) {
+    QFile file(path);
+    if (file.size() != treo650IplBytes5 || !file.open(QIODevice::ReadOnly))
+        return treo650Firmware::Variant::Unknown;
+    return treoIpl(file.readAll());
+}
+inline bool treoPair(const QString& ipl, const QString& flash) {
+    QFile file(flash);
+    return treoVariant(ipl) != treo650Firmware::Variant::Unknown && file.size() == treo650DiskOnChipBytes5 &&
+        file.open(QIODevice::ReadOnly) && file.seek(13 * 128 * 528) && file.read(6) == QByteArray("CNAND", 6) &&
+        file.seek(5 * 128 * 528 + 512) && file.read(4) == "BIPO";
+}
+
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
@@ -120,7 +139,7 @@ inline bool linkedCards(Device device) {
 inline bool lcdContrast(Device device) { return runs68k(device) && !deviceProfileColourLcd5(int(device)); }
 
 // Install, the application list and hard reset. Every Palm OS device has them; callers also check palmOs.
-inline bool guestServices(Device) { return true; }
+inline bool guestServices(Device device) { return !isTreo(device); }
 // Palm OS device profiles use the core's Palm guest services.
 inline bool palmOs(Device device) {
     return device == Device::automatic || deviceProfileOs5(profile(device)) == DeviceOs5::palmOs;
@@ -146,7 +165,8 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || isPsion(device) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeHp360lx;
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeHp360lx ||
+           int(device) == deviceTypeTreo650;
 }
 
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
@@ -347,6 +367,11 @@ inline QString validateRom68k(Device device, QFile& rom, const QString& nandPath
 // With anyFirmware on, the rx1950 takes any NOR of HP's size, and an empty one reuses storedNorPath.
 inline QString validateFiles(Device chosen, const QString& norPicked, const QString& nandPath, Device* resolved = nullptr,
                              bool anyFirmware = false, const QString& storedNorPath = {}) {
+    if (isTreo(chosen)) {
+        if (!treoPair(norPicked, nandPath)) return QStringLiteral("Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater.");
+        if (resolved) *resolved = chosen;
+        return {};
+    }
     const bool anyRx1950 = anyFirmware && chosen != Device::automatic && profile(chosen).board == DeviceBoard5::s3c2442Rx1950;
     if (anyRx1950 && norPicked.isEmpty() && !QFileInfo(storedNorPath).isFile())
         return QStringLiteral("Choose a NOR image (CEBL.nbf). There's no earlier one to reuse.");

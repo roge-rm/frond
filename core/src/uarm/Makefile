@@ -135,6 +135,8 @@ SOURCE_CXX =		 					\
 	uarm/pxa255_UDC.cpp					\
 	uarm/ac97dev_WM9712L.cpp			\
 	uarm/nand.cpp 						\
+	uarm/mmiodev_DiskOnChip.cpp \
+	uarm/treo650_asic6.cpp \
 	uarm/mmiodev_DirectNAND.cpp			\
 	uarm/uartdev_bcm2035.cpp			\
 	uarm/SdioCard.cpp					\
@@ -146,6 +148,7 @@ SOURCE_CXX =		 					\
 	uarm/sspdev_AD7873.cpp \
 	uarm/i2sdev_AK4534.cpp \
 	uarm/i2cdev_AN32502A.cpp \
+	uarm/i2cdev_MT9V111.cpp \
 	uarm/i2cdev_OV9640.cpp \
 	uarm/pxa27x_QCI.cpp \
 	uarm/camera_pattern.cpp \

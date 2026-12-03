@@ -15,8 +15,16 @@ class BluetoothUartMessaging {
     enum class Result { unhandled, handled, failed };
     void Reset(){state=0;parameters={};}
     bool CanReadController()const{return state==0 || state==1;}
-    template<class Send> Result Command(const uint8_t* b,size_t n,Send send){
-        if(n==4 && b[0]==1 && b[1]==3 && b[2]==12){Reset();return Result::unhandled;}
+    void EnableWakeMode() {
+        if (state) return;
+        state = 1;
+        parameters[0] = 2;
+    }
+    template<class Send> Result Command(const uint8_t* b,size_t n,Send send,bool resetTransport=true){
+        if(n==4 && b[0]==1 && b[1]==3 && b[2]==12){
+            if(resetTransport)Reset();
+            return Result::unhandled;
+        }
         if(n<4 || b[0]!=1 || b[2]!=0xfc || (b[1]!=0x27 && b[1]!=0x28 && b[1]!=0x29))return Result::unhandled;
         auto complete=[&](uint8_t status){const uint8_t r[]={4,14,4,1,b[1],0xfc,status};return send(r,sizeof(r));};
         auto done=[](bool ok){return ok?Result::handled:Result::failed;};

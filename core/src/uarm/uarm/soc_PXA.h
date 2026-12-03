@@ -26,6 +26,7 @@ using IrHostHooks = SerialHostHooks;
 
 struct PxaSsp;
 struct PxaGpio;
+class Treo650BootBoard;
 struct PxaAC97;
 struct PxaDma;
 struct MemoryStickController;
@@ -40,7 +41,8 @@ struct PxaTimr;
 struct PxaMmc;
 class PalmSdioWifi;
 class Pxa270Ohci;
-namespace frondNet { class WifiRouter; }
+namespace frondNet { class SlirpIp; class WifiRouter; }
+namespace frondRadio { class MessagingRouter; class MmsService; struct MessagingCapabilities; }
 struct PxaRtc;
 enum class SpitzCfNetwork { off, ethernet, wifi };
 struct SpitzPowerState {
@@ -92,6 +94,12 @@ class SocPXA : public SocGeneric<SocPXA> {
            uint8_t *nandContent, size_t nandSize, int gdbPort, uint_fast8_t socRev,
            bool deferSpitzBoot = false, bool spitzFactoryReset = false);
 
+    bool GuestServicesSupported() const override { return !treoBoard; }
+    Treo650BootBoard* TreoBoard() { return treoBoard.get(); }
+    bool SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                          std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                          frondRadio::MessagingCapabilities capabilities);
+
     bool MountMicrodrive(const char* path, bool writable, const char* mediaId = nullptr);
     bool FlushMicrodrive() const;
     // The guest is paused while the machine save journals and applies these pages.
@@ -130,6 +138,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     void SuspendTimerInterrupts(bool suspendInterrupts) override;
     bool LcdEnabled() override;
     bool HoldSwitchSupported() const override;
+    Attention GuestAttention() override;
+    bool TreoKeyboardLight() const;
+    std::string PhoneState() const;
+    bool SetPhonePower(bool on);
+    bool SetPhoneSim(bool in);
+    bool SetPhoneSignal(unsigned signal);
     bool BatterySupported() const override;
     bool SetBattery(const BatteryPower&) override;
     bool SetSpitzPower(unsigned batteryPercent, bool acConnected, bool batteryDoorLocked);
@@ -186,7 +200,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     PxaUart* GetIrUart() { return irUart; }
 
     // Model access for development probes; creates no host connection.
-    PxaUart* GetSerialUart() { return (GetDeviceType() == deviceTypeTX || deviceProfileIsE2Board5(GetDeviceType()) || GetDeviceType() == deviceTypeTG50) ? ffUart : nullptr; }
+    PxaUart* GetSerialUart() {
+        const auto type = GetDeviceType();
+        if (type == deviceTypeTreo650) return stUart;
+        return type == deviceTypeTX || deviceProfileIsE2Board5(type) ||
+               type == deviceTypeTG50 ? ffUart : nullptr;
+    }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
     bool PressHotSync() override;
 
@@ -198,10 +217,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     // thread. The cable method drives the board's detector input.
     Pxa270Udc* GetUsbController() {
         const auto type = GetDeviceType();
-        return type == deviceTypeTX || type == deviceTypeZire72 || deviceTypeIsZaurus5(type) ? udc2 : nullptr;
+        return type == deviceTypeTX || type == deviceTypeZire72 || type == deviceTypeTreo650 ||
+               deviceTypeIsZaurus5(type) ? udc2 : nullptr;
     }
     UsbDevicePort GetUsbPort() {
-        if(GetDeviceType()==deviceTypeTX || GetDeviceType()==deviceTypeZire72)return UsbDevicePort(udc2);
+        if (GetDeviceType() == deviceTypeTX || GetDeviceType() == deviceTypeZire72 ||
+            GetDeviceType() == deviceTypeTreo650) return UsbDevicePort(udc2);
         if(GetDeviceType()==deviceTypeZire31 || deviceProfileIsE2Board5(GetDeviceType()))return UsbDevicePort(udc1);
         if(GetDeviceType()==deviceTypeTG50)return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
@@ -302,6 +323,8 @@ class SocPXA : public SocGeneric<SocPXA> {
    private:
     int HeadphoneDetectPin() const;
     void ApplyHeadphones();
+    std::unique_ptr<Treo650BootBoard> treoBoard;
+    frondNet::SlirpIp* treoNetwork = nullptr;
     void ApplySdWriteProtect(bool inserted);
     void OnSpitzSdPowerChanged();
     bool headphones{false};

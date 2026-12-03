@@ -8,10 +8,13 @@
 // Built into libcommon-net.a so only the cores link libslirp.
 
 #include <memory>
+#include <string>
 
 #include "IpNetwork.h"
 
 namespace frondSync { class ActiveSyncSession; }
+
+namespace frondRadio { class MmsService; }
 
 namespace frondNet {
 
@@ -21,6 +24,8 @@ class SlirpIp : public IpNetwork {
     ~SlirpIp() override;
     bool Valid() const;
     void EnableZodiacNetSyncWakeup();
+    void SetMmsService(std::shared_ptr<frondRadio::MmsService> service, std::string line);
+    bool IsMmsPacket(const uint8_t* packet, std::size_t size) const;
     void Input(const uint8_t* packet, size_t size, uint64_t now) override;
     void Poll(uint64_t now) override;
     bool Receive(std::vector<uint8_t>& packet) override;
@@ -33,6 +38,8 @@ class SlirpIp : public IpNetwork {
     struct Impl;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
     std::unique_ptr<Impl> impl;
+    std::shared_ptr<frondRadio::MmsService> mmsService;
+    std::string mmsLine;
 };
 
 }  // namespace frondNet

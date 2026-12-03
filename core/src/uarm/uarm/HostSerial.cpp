@@ -322,7 +322,7 @@ class PxaHostUartPort final : public HostUartPort {
     }
     void Detach() override { pxaUartDetachExternal(uart); }
     bool SetInputs(uint8_t asserted) override { return pxaUartSetModemInputs(uart, asserted); }
-    bool WantsInput() const override { return pxaUartGetModemOutputs(uart) & PXA_UART_RTS; }
+    bool WantsInput() const override { return pxaUartHostReceiveReady(uart); }
     bool ReceiverEnabled() const override { return pxaUartReceiverEnabled(uart); }
     uint32_t DisableCount() const override { return pxaUartDisableCount(uart); }
     void Kick() override { pxaUartKick(uart); }
