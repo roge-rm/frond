@@ -110,6 +110,20 @@ void SoC::PointerMenu(bool down) {
     penEventQueue->Push(event);
 }
 
+void SoC::PointerMoveBy(int dx, int dy) {
+    if (GetDeviceType() != deviceTypeGeofoxOne || (!dx && !dy)) return;
+    auto event = PenEvent::PenDown(dx, dy);
+    event.pointer = PenEvent::Pointer::moveBy;
+    penEventQueue->Push(event);
+}
+
+void SoC::PointerTouch(bool down) {
+    if (GetDeviceType() != deviceTypeGeofoxOne) return;
+    auto event = down ? PenEvent::PenDown(0, 0) : PenEvent::PenUp();
+    event.pointer = PenEvent::Pointer::touch;
+    penEventQueue->Push(event);
+}
+
 bool SoC::SpitzTabletKeyDown(unsigned index) {
     if (!deviceTypeIsZaurus5(GetDeviceType()) || index >= 5) return false;
     // Stock Qt sees five 96-pixel tablet keys just below the 480×640 LCD.

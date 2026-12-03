@@ -90,6 +90,10 @@ class SdlEventHandler {
         return SDL_GetTouchDeviceType(touch) == SDL_TOUCH_DEVICE_DIRECT;
     }
 
+    // The Geofox touchpad: guest pixels a keyboard unit, and the longest press that is a tap.
+    static constexpr float touchpadGain = 2;
+    static constexpr Uint32 touchpadTapMs = 300;
+
    private:
     void ReleasePointer();
     void HandleFinger(const SDL_TouchFingerEvent& event);
@@ -104,6 +108,12 @@ class SdlEventHandler {
     int TabletKeyAt(int x, int y) const;
     bool MovePen(int x, int y, bool hover = false);
     bool Geofox() const;
+    // The Geofox One's drawn touchpad under a window point. A stroke on it moves the guest pointer
+    // from padX, padY by touchpadGain guest pixels a keyboard unit; a tap (held at most
+    // touchpadTapMs, moved at most 5 window pixels a scale step) presses Touch.
+    bool OnTouchpad(int x, int y) const;
+    void StartTouchpad(int x, int y);
+    void StrokeTouchpad(int x, int y);
     KeyId ControlAt(int x, int y, KeyId* also = nullptr) const;
     int ScreenWidth() const;
     int ScreenHeight() const;
@@ -150,6 +160,9 @@ class SdlEventHandler {
         // Put down on the knob and not yet moved, in window pixels.
         bool pressPending{false};
         float downX{0}, downY{0};
+        // On the Geofox touchpad, put down at downAt (SDL ms).
+        bool pad{false};
+        Uint32 downAt{0};
     };
     std::array<Finger,16> fingers{};
     // The shown profile; one made from the device follows the view's game controller.
@@ -185,6 +198,13 @@ class SdlEventHandler {
     DeviceStick stick{};
     bool penDown{false};
     bool pointerMenu{false};
+    // The pointer stroking the Geofox touchpad, still a tap while padTap, and the stroke's last
+    // point and unsent guest fraction (shared with a finger on the pad; one at a time).
+    bool padPointer{false}, padTap{false};
+    Uint32 padDownAt{0};
+    float padDownX{0}, padDownY{0};
+    int padX{0}, padY{0};
+    float padRestX{0}, padRestY{0};
     int revoIcon{-1};
     // A Zaurus Power tap holds the key (one built-in hold) for zaurusPowerHoldMs of guest time from
     // powerTapAt (guest ns). Losing focus keeps timed and replay holds until they finish.
