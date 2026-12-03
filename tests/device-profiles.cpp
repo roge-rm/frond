@@ -20,6 +20,7 @@ static void put32(std::vector<uint8_t>& data, size_t at, uint32_t value) {
 
 static void palmIIIx();
 static void zodiac2();
+static void hardwareRows();
 static void danaInventory();
 static void danaWirelessInventory();
 static void ezProfiles();
@@ -55,6 +56,7 @@ int main() {
                                           0, false, true) == DeviceFirmwareError5::nandSize);
     zodiac2();
     pickerGroups();
+    hardwareRows();
     pilotProfiles();
     std::set<std::string> names;
     std::set<int> types;
@@ -1447,6 +1449,39 @@ static void t415() {
 }
 
 // Every available profile has a group the picker lists and a release year and month; the picker orders a group by them.
+// Hardware rows: what the device has (shown) and what Frond runs (usable); a part it doesn't have is hidden.
+static void hardwareRows() {
+    auto named = [](const char* name) { return *deviceProfileNamed5(name); };
+    for (const auto& p : deviceProfiles5) {
+        const auto present = deviceProfilePresentHardware5(p), supported = deviceProfileSupportedHardware5(p);
+        assert((present & supported) == supported);
+    }
+    for (auto* pilot : {"pilot-1000", "pilot-5000", "pilot-personal", "pilot-professional"})
+        assert(!deviceProfileHas5(named(pilot), DeviceHardware5::infrared));
+    for (auto* dana : {"alphasmart-dana", "alphasmart-dana-wireless"}) {
+        assert(!deviceProfileHas5(named(dana), DeviceHardware5::serial));
+        assert(!deviceProfileHas5(named(dana), DeviceHardware5::infraredKeyboard));
+    }
+    for (auto* zaurus : {"sharp-zaurus-sl-c1000", "sharp-zaurus-sl-c3000", "sharp-zaurus-sl-c3100", "sharp-zaurus-sl-c3200"}) {
+        const auto p = named(zaurus);
+        assert(!deviceProfileHas5(p, DeviceHardware5::network) && !deviceProfileHas5(p, DeviceHardware5::infraredKeyboard));
+        assert(!deviceProfileHas5(p, DeviceHardware5::serial) && deviceProfileRuns5(p, DeviceHardware5::usb));
+    }
+    assert(!deviceProfileHas5(named("palm-tx"), DeviceHardware5::microphone));
+    assert(deviceProfileRuns5(named("palm-e2"), DeviceHardware5::network));
+    assert(!deviceProfileHas5(named("palm-zire-31"), DeviceHardware5::network));
+    assert(!deviceProfileHas5(named("palm-treo650"), DeviceHardware5::infraredKeyboard));
+    assert(!deviceProfileHas5(named("hp-360lx"), DeviceHardware5::usb) && !deviceProfileHas5(named("hp-360lx"), DeviceHardware5::microphone));
+    // The Palm Portable Keyboard: run on the cradle-port Palms, greyed on the V and m-series, not on a Sony.
+    assert(deviceProfileRuns5(named("palm-iiix"), DeviceHardware5::serialKeyboard));
+    for (auto* palm : {"palm-v", "palm-m100", "palm-m515", "ibm-workpad-c500"}) {
+        assert(deviceProfileHas5(named(palm), DeviceHardware5::serialKeyboard));
+        assert(!deviceProfileRuns5(named(palm), DeviceHardware5::serialKeyboard));
+    }
+    assert(!deviceProfileHas5(named("sony-clie-t415"), DeviceHardware5::serialKeyboard));
+    assert(std::string(deviceHardwareReason5) == "Not emulated yet");
+}
+
 static void pickerGroups() {
     std::set<DeviceGroup5> known(std::begin(deviceGroups5), std::end(deviceGroups5));
     std::set<DeviceGroup5> used;

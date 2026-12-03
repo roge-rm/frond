@@ -111,8 +111,9 @@ void AppsPanel::setInstallOnly(bool on, bool windowsMobile) {
     if (on == installOnly && windowsMobile == listWindowsMobile) return;
     installOnly = on;
     listWindowsMobile = windowsMobile;
-    otherButton->setEnabled(!on);
-    exportAllButton->setEnabled(!on);
+    // Other and Export all work on Palm OS databases, so other systems don't show them.
+    otherButton->setVisible(!on);
+    exportAllButton->setVisible(!on);
     refreshButton->setVisible(windowsMobile);
     list->setEnabled(!on || windowsMobile);
     list->setVisible(!on || windowsMobile);
@@ -216,6 +217,6 @@ void AppsPanel::setDatabases(const std::vector<runningRules::Database>& all, con
     readingWindowsMobile = false;
     refreshButton->setEnabled(true);
     empty->setText(listWindowsMobile ? tr("Installed programs haven’t been read") :
-                   installOnly ? tr("Not available yet") : note.isEmpty() ? tr("No applications") : note);
+                   installOnly ? runningRules::notOnDeviceReason() : note.isEmpty() ? tr("No applications") : note);
     empty->setVisible(apps.empty() && !packageQueue);
 }

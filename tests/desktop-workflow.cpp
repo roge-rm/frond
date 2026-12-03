@@ -5148,10 +5148,10 @@ for line in s.makefile('rb'):
         QCOMPARE(bar->findChild<QLabel*>("barName")->text(), QString("Menu"));
         QCOMPARE(bar->findChild<QLabel*>("barSubtitle")->text(), QString("Exact"));
         auto menuAction = [&](const char* name) { auto* a = window.findChild<QAction*>(name); if (!a) qWarning("no %s", name); return a; };
-        // The T|X has no Hold; the rows it has are there and the others are not.
+        // The T|X has no Hold or microphone; the rows it has are there and the others are not.
         QVERIFY(!menuAction("machineHold")->isVisible());
         QVERIFY(!menuAction("machineGamepad")->isVisible());
-        QVERIFY(menuAction("machineMicrophone")->isVisible() && !menuAction("machineMicrophone")->isEnabled());
+        QVERIFY(!menuAction("machineMicrophone")->isVisible());
         for (auto* name : {"machineKeyboard", "machineNetwork", "machineScreenshot", "machineSave", "machineReset"})
             QTRY_VERIFY2_WITH_TIMEOUT(menuAction(name)->isVisible() && menuAction(name)->isEnabled(), name, 4000);
         QTimer answer; answer.setInterval(30);

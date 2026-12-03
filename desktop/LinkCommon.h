@@ -137,9 +137,9 @@ inline void setPppChoice(QComboBox* combo, bool present) {
         combo->insertItem(std::max({combo->findData("modem"), combo->findData("sync"), std::max(0, combo->findData("tcp"))}) + 1,
                           QCoreApplication::translate("frondLink", "Direct PPP"), "ppp");
 }
-// Shows Palm Portable Keyboard (data "keyboard") after Modem on a serial picker when shown, greyed
-// unless the device's port takes the keyboard.
-inline void setKeyboardChoice(QComboBox* combo, bool shown, bool enabled) {
+// Shows Palm Portable Keyboard (data "keyboard") after Modem on a serial picker when shown, greyed with
+// reason as its tooltip unless the device's port takes the keyboard.
+inline void setKeyboardChoice(QComboBox* combo, bool shown, bool enabled, const QString& reason = {}) {
     int at = combo->findData("keyboard");
     if (!shown && at >= 0) combo->removeItem(at);
     if (!shown) return;
@@ -148,7 +148,10 @@ inline void setKeyboardChoice(QComboBox* combo, bool shown, bool enabled) {
         combo->insertItem(at, QCoreApplication::translate("frondLink", "Palm Portable Keyboard"), "keyboard");
     }
     if (auto* model = qobject_cast<QStandardItemModel*>(combo->model()))
-        if (auto* item = model->item(at)) item->setEnabled(enabled);
+        if (auto* item = model->item(at)) {
+            item->setEnabled(enabled);
+            item->setToolTip(enabled ? QString() : reason);
+        }
 }
 // The same for Mobile phone (data "phone") on an infrared picker, for devices with an infrared phone.
 // unchecked greys it with the reason as its tooltip, for a device whose infrared dial-up isn't checked.
