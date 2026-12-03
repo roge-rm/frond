@@ -10,15 +10,19 @@
 #include "reschedule.h"
 
 // PXA27x quick capture interface (developer's manual chapter 27) at 0x50000000, IRQ 33, DMA
-// requests 68-70, fed by an OV9640. All calls run on the emulator thread.
+// requests 68-70. All calls run on the emulator thread.
 struct PxaQci;
 struct Ov9640;
+struct Mt9v111;
 struct CameraSource;
 
 #define PXA_QCI_BASE 0x50000000UL
 
 struct PxaQci *pxaQciInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDma *dma,
                           struct Ov9640 *sensor, struct GetEmuTime getTime,
+                          struct Reschedule reschedule);
+struct PxaQci *pxaQciInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDma *dma,
+                          struct Mt9v111 *sensor, struct GetEmuTime getTime,
                           struct Reschedule reschedule);
 void pxaQciDestroy(struct PxaQci *);
 // Moves the frame on to the current guest time; run from the board's tier 0 task.

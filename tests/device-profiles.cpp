@@ -37,6 +37,20 @@ static void pickerGroups();
 int main() {
     static_assert(int(DisplayMode::mode_320x320) == 5 && int(DisplayMode::mode_320x480) == 6);
     static_assert(int(DisplayMode::mode_480x720) == 8 && int(DisplayMode::mode_480x320) == 10);
+    const auto* treo = deviceProfileNamed5("palm-treo650");
+    assert(treo && treo->deviceType == deviceTypeTreo650 && treo->frontend.available && treo->frontend.camera);
+    assert(treo->board == DeviceBoard5::pxa270Treo650 && treo->detect == DeviceDetect5::treoUpdater);
+    assert(treo->capabilities.bluetooth && treo->capabilities.infrared &&
+           treo->capabilities.usb && treo->capabilities.serial && deviceProfileHasHotSyncButton5(treo->deviceType));
+    assert(treo->frontend.width == 320 && treo->frontend.height == 320);
+    assert(treo->minRam == 32u * 1024 * 1024 && treo->maxRam == treo->minRam);
+    assert(deviceProfileOriginalHz5(treo->deviceType) == 312000000);
+    assert(deviceProfileValidateFirmware5(treo->deviceType, treo650IplBytes5,
+                                          treo650DiskOnChipBytes5, false, true) == DeviceFirmwareError5::none);
+    assert(deviceProfileValidateFirmware5(treo->deviceType, treo650IplBytes5,
+                                          0, false, false) == DeviceFirmwareError5::explicitNand);
+    assert(deviceProfileValidateFirmware5(treo->deviceType, treo650IplBytes5,
+                                          0, false, true) == DeviceFirmwareError5::nandSize);
     zodiac2();
     pickerGroups();
     pilotProfiles();
@@ -62,7 +76,7 @@ int main() {
         desktopCount += deviceProfileSupportsDesktop5(p.deviceType);
         assert(deviceProfileSupportsDesktop5(p.deviceType) ==
                (p.deviceType == deviceTypeTX || p.deviceType == deviceTypeE2 || p.deviceType == deviceTypeZire72 ||
-                p.deviceType == deviceTypeZire31 || p.deviceType == deviceTypePalmZ22 ||
+                p.deviceType == deviceTypeZire31 || p.deviceType == deviceTypePalmZ22 || p.deviceType == deviceTypeTreo650 ||
                 p.deviceType == deviceTypeTG50 || deviceTypeIsZodiac5(p.deviceType) ||
                 p.board == DeviceBoard5::ez328 ||
                 p.deviceType == deviceTypeFrankenE2 || p.board == DeviceBoard5::vz328 || p.deviceType == deviceTypeRx1950 ||
@@ -86,7 +100,7 @@ int main() {
                 : deviceTypeIsZodiac5(p.deviceType) ? ram == p.minRam
                 : p.deviceType == deviceTypeDana ? ram == (8u << 20)
                 : p.deviceType == deviceTypeDanaWireless ? ram == (16u << 20)
-                : p.deviceType == deviceTypeRx1950 ? ram == (32u << 20)
+                : (p.deviceType == deviceTypeRx1950 || p.deviceType == deviceTypeTreo650) ? ram == (32u << 20)
                 : deviceTypeIsZaurus5(p.deviceType) ? ram == (64u << 20)
                 : p.deviceType == deviceTypePsionRevo || p.deviceType == deviceTypeHp360lx ? ram == (8u << 20)
                 : p.deviceType == deviceTypePsion5mxPro ? ram == (32u << 20)
@@ -140,7 +154,7 @@ int main() {
         nor.resize(at + 12);
         assert(!inspect().profile && !inspect().hasHeader);
     }
-    assert(desktopCount == 46 && names.size() == 49 && types.size() == 47);
+    assert(desktopCount == 47 && names.size() == 50 && types.size() == 48);
     assert(std::string(deviceName5(deviceTypeTX)) == "palm-tx" && std::string(deviceName5(deviceTypeE2)) == "palm-e2");
     assert(deviceProfileNamed5("palm-tx")->capabilities.serial && deviceProfileNamed5("palm-e2")->capabilities.serial);
     // Unknown names are refused, including numbers, old ids, case and prefixes.
@@ -148,7 +162,7 @@ int main() {
         assert(!deviceProfileNamed5(name) && deviceTypeNamed5(name) == deviceTypeInvalid);
     }
     assert(!deviceProfileNamed5(nullptr) && !deviceName5(deviceTypeInvalid) && !deviceName5(99));
-    for (int id : {INT_MIN, -1, int(deviceTypeHp360lx) + 1, 99, INT_MAX}) {
+    for (int id : {INT_MIN, -1, int(deviceTypeTreo650) + 1, 99, INT_MAX}) {
         assert(!deviceProfile5(id) && !deviceProfileSupportsDesktop5(id));
         assert(!deviceProfileSupportsRam5(id, 32u << 20));
         assert(!deviceProfileSupportsDisplay5(id, 6));
@@ -259,8 +273,9 @@ int main() {
                    (other.deviceType == deviceTypeE2 || other.deviceType == deviceTypeFrankenE2));
         for (const auto& other : deviceProfiles5)
             assert(deviceProfileHasHotSyncButton5(other.deviceType) ==
-                   (other.deviceType == deviceTypeTX || other.deviceType == deviceTypeE2 ||
-                    other.deviceType == deviceTypeFrankenE2 || other.board == DeviceBoard5::imx1Zodiac ||
+                   (other.deviceType == deviceTypeTX || other.deviceType == deviceTypeTreo650 ||
+                    other.deviceType == deviceTypeE2 || other.deviceType == deviceTypeFrankenE2 ||
+                    other.board == DeviceBoard5::imx1Zodiac ||
                     other.board == DeviceBoard5::ez328 || vzPalm(other)));
         assert(deviceProfileHasVoiceKey5(deviceTypeZire72) && deviceProfileHasVoiceKey5(deviceTypeTG50) &&
                deviceProfileHasVoiceKey5(deviceTypeRx1950) && !deviceProfileHasVoiceKey5(deviceTypeTX) &&
@@ -406,7 +421,8 @@ int main() {
 
     for (const auto& p : deviceProfiles5)
         assert(p.capabilities.microphone == (p.deviceType == deviceTypeTG50 || p.deviceType == deviceTypeZire72 ||
-                                             p.deviceType == deviceTypeRx1950 || deviceTypeIsZaurus5(p.deviceType) ||
+                                             p.deviceType == deviceTypeRx1950 || p.deviceType == deviceTypeTreo650 ||
+                                             deviceTypeIsZaurus5(p.deviceType) ||
                                              deviceTypeIsPsion5mxFamily5(p.deviceType)));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.backgroundPanel == (p.deviceType == deviceTypeTG50));
     // The snap-on modem: the III series and the V series connectors; the m100 series and the T415 (USB cradle) have none.
@@ -669,7 +685,8 @@ static void pilotProfiles() {
 // PXA25x, 416 MHz Spitz, 296.35 MHz S3C2442), 100 MHz for the rest (the 68k devices run their own clock).
 static void originalHz() {
     for (const auto& p : deviceProfiles5) {
-        const bool pxa270 = p.deviceType == deviceTypeTX || p.deviceType == deviceTypeZire72;
+        const bool pxa270 = p.deviceType == deviceTypeTX || p.deviceType == deviceTypeZire72 ||
+                            p.deviceType == deviceTypeTreo650;
         const bool clock200 = p.deviceType == deviceTypeE2 || p.deviceType == deviceTypeFrankenE2 ||
                            p.deviceType == deviceTypeTG50 || p.deviceType == deviceTypeZire31 ||
                               p.deviceType == deviceTypePalmZ22;

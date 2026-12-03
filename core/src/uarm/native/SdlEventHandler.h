@@ -136,6 +136,7 @@ class SdlEventHandler {
     std::array<uint8_t,128> codeHolds{};
     std::array<bool,keyIdCount> hardKeys{};
     std::array<KeyId,512> builtInHeld{};
+    std::bitset<512> treoOptionHeld;
     std::array<unsigned,keyIdCount> builtInHolds{};
     struct Finger {
         bool active{false}, pen{false}, stick{false};

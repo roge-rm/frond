@@ -359,14 +359,23 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 KeyId builtIn = soc->GamepadAttached() ? clieGamepadHostKey(scan) : keyInvalid;
+                const auto treo = soc->GetDeviceType() == deviceTypeTreo650
+                    ? treoHostKey(event.key.keysym) : TreoHostKey{};
                 if (!builtIn) {
                     if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan);
                     else if (revo) builtIn = revoHostKey(scan, controlView.revo && revoFiveMx(*controlView.revo));
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
+                    else if (treo.key) builtIn = treo.key;
                     else builtIn = builtInKeyboardKey(*inputControls, scan);
                 }
                 if (scan > SDL_SCANCODE_UNKNOWN && size_t(scan) < builtInHeld.size() && builtIn) {
                     if (!builtInHeld[scan]) {
+                        if (treo.option) {
+                            const auto option = treoKey(20);
+                            treoOptionHeld.set(scan);
+                            if (++builtInHolds[option] == 1 && !hardKeys[option] && pointerKey != option)
+                                soc->KeyDown(option);
+                        }
                         builtInHeld[scan] = builtIn;
                         if (++builtInHolds[builtIn] == 1 && !hardKeys[builtIn] && pointerKey != builtIn)
                             soc->KeyDown(builtIn);
@@ -402,6 +411,12 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     const KeyId key = builtInHeld[scan];
                     builtInHeld[scan] = keyInvalid;
                     if (--builtInHolds[key] == 0 && !hardKeys[key] && pointerKey != key) soc->KeyUp(key);
+                    if (treoOptionHeld.test(scan)) {
+                        const auto option = treoKey(20);
+                        treoOptionHeld.reset(scan);
+                        if (--builtInHolds[option] == 0 && !hardKeys[option] && pointerKey != option)
+                            soc->KeyUp(option);
+                    }
                     redrawRequested = true;
                     break;
                 }
@@ -792,6 +807,7 @@ void SdlEventHandler::ReleaseInputs(bool keepTimedHolds) {
         builtInHolds[key]=timed;
     }
     builtInHeld.fill(keyInvalid);
+    treoOptionHeld.reset();
     redrawRequested=true;
 }
 SDL_Rect SdlEventHandler::StickWell() const {

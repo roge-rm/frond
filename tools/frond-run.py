@@ -21,7 +21,7 @@ import struct
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from palm_boot import DEVICES_68K, FRONTEND_DEVICES, png_rows, setup_device
+from palm_boot import DEVICES_68K, FRONTEND_DEVICES, png_rows, setup_device, treo650_wait_reset
 from firmware_variants import firmware_variant
 
 # out/frond runs the ARM devices only, and these are its Palm OS ones (the Revo has tests/revo-control.py).
@@ -289,11 +289,11 @@ class SocketBoot:
         while self.control.require('replay-state')['code'] != 'finished':
             pause(.1, self.control.deadline)
 
-    def tap(self, root, x, y):
-        self.replay([f'0 pen-down {x} {y}', '150 pen-up'])
+    def tap(self, root, x, y, hold_ms=150):
+        self.replay([f'0 pen-down {x} {y}', f'{hold_ms} pen-up'])
 
-    def key(self, root, name):
-        self.replay([f'0 key-down {name}', f'200 key-up {name}'])
+    def key(self, root, name, hold_ms=200):
+        self.replay([f'0 key-down {name}', f'{hold_ms} key-up {name}'])
 
     def frame(self, path):
         path.unlink(missing_ok=True)
@@ -351,6 +351,12 @@ def run(args):
     root = process = connection = None
     try:
         device = DEVICES[args.device]
+        treo = args.device == 'palm-treo650'
+        if treo and (args.app is not None or args.install or args.export_db):
+            raise RunError('argument', 'Palm Treo 650 uses its stock launcher. Use --resume-app with --replay '
+                           'to open an app. Direct database import and export are unavailable.')
+        if treo and (args.palm_wifi_card or args.test_palm_wifi):
+            raise RunError('argument', 'Palm Wi-Fi Card is unavailable on the Treo 650.')
         nand_boot = device['cohort'] == 'z22-nand'
         if not args.session and nand_boot != bool(args.boot_nand):
             raise RunError('argument', 'Choose the Palm Z22 NAND image with --boot-nand'
@@ -486,7 +492,8 @@ def run(args):
                         setup_device(args.device, setup, root, variant=variant)
                     else:
                         setup_device(args.device, setup, root)
-                    control.retry_ready('guest-ready', '', args.ready_timeout)
+                    if not treo:
+                        control.retry_ready('guest-ready', '', args.ready_timeout)
                 if installs or args.app is not None:
                     control.retry_ready('guest-ready', '', args.ready_timeout)
                 resume = None
@@ -514,12 +521,16 @@ def run(args):
                         control.retry_ready('guest-ready', '', args.ready_timeout)
                 if args.sd_insert:
                     result['stage'] = 'sd-insert'
-                    control.retry_ready('guest-ready', '', args.ready_timeout)
+                    if not treo:
+                        control.retry_ready('guest-ready', '', args.ready_timeout)
                     control.require('sd-insert', root / 'card.img')
                 if args.reset:
                     result['stage'] = 'reset'
                     control.require('reset')
-                    control.retry_ready('guest-ready', '', args.ready_timeout)
+                    if treo:
+                        treo650_wait_reset(SocketBoot(control, root), root)
+                    else:
+                        control.retry_ready('guest-ready', '', args.ready_timeout)
                 result['stage'] = 'launch'
                 if args.app is not None or resume is not None:
                     control.retry_ready('launch-app', args.app if args.app is not None else resume, args.ready_timeout)

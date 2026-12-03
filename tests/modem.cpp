@@ -21,6 +21,7 @@
 #include "modem/PppServer.h"
 #include "net/NetSyncWakeup.h"
 #include "net/SlirpIp.h"
+#include "radio/MmsService.h"
 
 using namespace frondModem;
 using Bytes = std::vector<uint8_t>;
@@ -742,7 +743,8 @@ static Bytes Udp(uint16_t sport, uint16_t dport, const Bytes& payload,
     return IpPacket(17, b, destination);
 }
 
-static Bytes Tcp(uint16_t sport, uint16_t dport, uint32_t seq, uint32_t ack, uint8_t flags, const Bytes& data = {}) {
+static Bytes Tcp(uint16_t sport, uint16_t dport, uint32_t seq, uint32_t ack, uint8_t flags, const Bytes& data = {},
+                 uint32_t destination = frondNet::hostAddress) {
     Bytes b(20);
     Put16(b, 0, sport);
     Put16(b, 2, dport);
@@ -752,7 +754,7 @@ static Bytes Tcp(uint16_t sport, uint16_t dport, uint32_t seq, uint32_t ack, uin
     b[13] = flags;
     Put16(b, 14, 8192);
     b.insert(b.end(), data.begin(), data.end());
-    return IpPacket(6, b);
+    return IpPacket(6, b, destination);
 }
 
 static int Listener(int type, uint16_t& port) {
@@ -936,6 +938,131 @@ static void TestSlirp() {
     CHECK(echoRound(1));
     CHECK(fresh.Receive(left) && left.size() == 30 && Get16(left, 22) == 40002);
     close(echo);
+}
+
+static void TestMmsSlirp() {
+    constexpr auto sender = "+12025550102";
+    constexpr auto recipient = "+12025550101";
+    auto router = std::make_shared<frondRadio::MessagingRouter>();
+    CHECK(router->Configure(recipient, {true, true}));
+    auto service = std::make_shared<frondRadio::MmsService>(router);
+    const Bytes jpeg{0xff, 0xd8, 0x92, 0x34, 0xff, 0xd9};
+    CHECK(service->SendJpeg(sender, recipient, "Local photo", jpeg));
+    frondNet::SlirpIp net;
+    net.SetMmsService(service, recipient);
+    net.Reset();
+    CHECK(net.Valid());
+
+    constexpr uint32_t mmsc = 0x0a000205;
+    uint64_t now = 1000 * ms;
+    uint32_t sequence = 200;
+    auto send = [&](uint32_t ack, uint8_t flags, const Bytes& data = {}) {
+        const auto packet = Tcp(40001, 8080, sequence, ack, flags, data, mmsc);
+        net.Input(packet.data(), packet.size(), now);
+        now += ms;
+        net.Poll(now);
+    };
+    send(0, 0x02);
+    Bytes packet;
+    CHECK(net.Receive(packet) && packet.size() >= 40 && (packet[33] & 0x12) == 0x12);
+    if (packet.size() < 40) return;
+    CHECK(Get32(packet, 12) == mmsc && Get32(packet, 28) == sequence + 1);
+    const uint32_t ack = Get32(packet, 24) + 1;
+    ++sequence;
+    send(ack, 0x10);
+    const std::string first = "GET /mms/1 HTTP/1.0\r\n";
+    const std::string last = "Host: 10.0.2.5:8080\r\n\r\n";
+    send(ack, 0x18, Bytes(first.begin(), first.end()));
+    sequence += first.size();
+    send(ack, 0x18, Bytes(last.begin(), last.end()));
+
+    Bytes response;
+    while (net.Receive(packet)) {
+        if (packet.size() < 40 || packet[9] != 6) continue;
+        const size_t start = 20 + size_t(packet[32] >> 4) * 4;
+        if (packet.size() > start) response.insert(response.end(), packet.begin() + start, packet.end());
+    }
+    const std::string http(response.begin(), response.end());
+    CHECK(http.find("HTTP/1.0 200 OK\r\nContent-Type: application/vnd.wap.mms-message\r\n") == 0);
+    CHECK(std::search(response.begin(), response.end(), jpeg.begin(), jpeg.end()) != response.end());
+
+    auto wap = [&](const Bytes& data) {
+        const auto packet = Udp(40002, 9201, data, mmsc);
+        CHECK(net.IsMmsPacket(packet.data(), packet.size()));
+        net.Input(packet.data(), packet.size(), ++now);
+        Bytes reply;
+        CHECK(net.Receive(reply) && reply.size() >= 28);
+        if (reply.size() < 28) return Bytes{};
+        CHECK(Sum(reply, 0, 20) == 0 && Get32(reply, 12) == mmsc);
+        CHECK(Get16(reply, 20) == 9201 && Get16(reply, 22) == 40002);
+        return Bytes(reply.begin() + 28, reply.end());
+    };
+
+    CHECK(wap({0x0e, 0, 1, 2, 1, 0x10, 0, 0}) == Bytes({0x16, 0x80, 1, 2, 1, 0, 0}));
+    const std::string uri = "http://10.0.2.5:8080/mms/1";
+    Bytes get{0x0e, 0, 2, 2, 0x40, static_cast<uint8_t>(uri.size())};
+    get.insert(get.end(), uri.begin(), uri.end());
+    const auto picture = wap(get);
+    const Bytes replyHeader{0x16, 0x80, 2, 4, 0x20, 1, 0xbe};
+    CHECK(picture.size() > replyHeader.size() && std::equal(replyHeader.begin(), replyHeader.end(), picture.begin()));
+    CHECK(std::search(picture.begin(), picture.end(), jpeg.begin(), jpeg.end()) != picture.end());
+
+    const std::string mmscUrl = "http://10.0.2.5:8080/mms";
+    Bytes post{0x0c, 0, 3, 2, 0x60, static_cast<uint8_t>(mmscUrl.size()), 1};
+    post.insert(post.end(), mmscUrl.begin(), mmscUrl.end());
+    post.insert(post.end(), {0xbe, 0x8c, 0x83});  // An MMS notification acknowledgement.
+    CHECK(wap(post) == Bytes({0x98, 0x80, 3, 0x19, 0}));
+    CHECK(wap({0x2a, 0, 3, 1, 0x98, '1', 0}) == Bytes({0x16, 0x80, 3, 4, 0x20, 1, 0xbe}));
+
+    for (unsigned i = 1; i < 64; ++i)
+        CHECK(service->SendJpeg(sender, recipient, "Local photo", jpeg));
+    CHECK(router->Acknowledge(recipient, router->Pending(recipient)->id));
+    CHECK(!service->SendJpeg(sender, recipient, "Local photo", jpeg));
+    const Bytes limitedConnect{0x0e, 0, 4, 2, 1, 0x10, 3, 0, 2, 0x80, 8};
+    CHECK(wap(limitedConnect) == Bytes({0x16, 0x80, 4, 2, 1, 3, 0, 2, 0x80, 8}));
+    get[2] = 5;
+    CHECK(wap(get) == Bytes({0x20, 0x80, 5, 9}));
+    auto confirm = Udp(40002, 9201, {0x18, 0, 5}, mmsc);
+    net.Input(confirm.data(), confirm.size(), ++now);
+    CHECK(!service->SendJpeg(sender, recipient, "Local photo", jpeg));
+
+    CHECK(wap({0x0e, 0, 6, 2, 1, 0x10, 0, 0}) == Bytes({0x16, 0x80, 6, 2, 1, 0, 0}));
+    get[2] = 7;
+    CHECK(!wap(get).empty());
+    CHECK(!service->SendJpeg(sender, recipient, "Local photo", jpeg));
+    confirm = Udp(40002, 9201, {0x18, 0, 7}, mmsc);
+    net.Input(confirm.data(), confirm.size(), ++now);
+    CHECK(service->SendJpeg(sender, recipient, "Local photo", jpeg));
+    CHECK(service->Get(recipient, "1").status == 404);
+    CHECK(router->Acknowledge(recipient, router->Pending(recipient)->id));
+    const Bytes appAck{0x8c, 0x85, 0x98, '2', 0, 0x8d, 0x90};
+    auto malformedAck = appAck;
+    malformedAck.push_back(0x01);
+    CHECK(service->Post(recipient, malformedAck).status == 400);
+    CHECK(service->Post(sender, appAck).status == 200);
+    CHECK(!service->SendJpeg(sender, recipient, "Local photo", jpeg));
+    CHECK(service->Post(recipient, appAck).status == 200);
+    CHECK(service->SendJpeg(sender, recipient, "Local photo", jpeg));
+    CHECK(service->Get(recipient, "2").status == 404);
+
+    net.Reset();
+    sequence = 300;
+    send(0, 0x02);
+    CHECK(net.Receive(packet) && packet.size() >= 40);
+    if (packet.size() < 40) return;
+    const uint32_t postAck = Get32(packet, 24) + 1;
+    ++sequence;
+    send(postAck, 0x10);
+    const auto oversize = "POST /mms HTTP/1.0\r\nContent-Length: " +
+        std::to_string(frondRadio::MmsService::maxMessageBytes + 1) + "\r\n\r\n";
+    send(postAck, 0x18, Bytes(oversize.begin(), oversize.end()));
+    response.clear();
+    while (net.Receive(packet)) {
+        if (packet.size() < 40 || packet[9] != 6) continue;
+        const size_t start = 20 + size_t(packet[32] >> 4) * 4;
+        if (packet.size() > start) response.insert(response.end(), packet.begin() + start, packet.end());
+    }
+    CHECK(std::string(response.begin(), response.end()).find("HTTP/1.0 413 ") == 0);
 }
 
 // Network HotSync's UDP wakeup to 10.0.2.2:14237 is answered by SlirpIp itself.
@@ -1214,13 +1341,14 @@ int main() {
     TestLoginPrompt();
     const unsigned ppp = checks - commands;
     TestSlirp();
+    TestMmsSlirp();
     TestNetSyncWakeup();
     const unsigned slirp = checks - commands - ppp;
     if (failures) {
         fprintf(stderr, "FAIL: %u of %u modem checks\n", failures, checks);
         return 1;
     }
-    printf("PASS: %u modem checks (%u AT command and HotSync number, %u PPP, %u slirp DNS, TCP over loopback and the NetSync wakeup)\n", checks, commands,
+    printf("PASS: %u modem checks (%u AT command and HotSync number, %u PPP, %u slirp DNS, TCP over loopback, local MMS and the NetSync wakeup)\n", checks, commands,
            ppp, slirp);
     return 0;
 }

@@ -39,6 +39,9 @@ void pxaAC97clientClientHaveData(PxaAC97*, Ac97Codec which, uint32_t data) {
 }
 void audioQueuePush(AudioQueue*, uint32_t) {}
 void pxaGpioSetState(PxaGpio*, uint_fast8_t pin, bool on) { levels[pin] = on; }
+PxaGpioState pxaGpioGetState(PxaGpio*, uint_fast8_t pin) {
+    return levels[pin] ? PxaGpioStateHigh : PxaGpioStateLow;
+}
 extern "C" void uarmAbort() { std::abort(); }
 
 static void write(unsigned address, uint16_t value) {
@@ -127,6 +130,16 @@ int main() {
     wm9712Lperiodic(aux);
     check(!(read(0x76) & 0x8000));
     check(read(0x7a) == (0x6000 | ((1400 * 4095 + 1650) / 3300)));
+
+    auto* treo = wm9712LInit(nullptr, nullptr, -1);
+    wm9712LSetTreoHeadset(treo, true);
+    write(0x78, 0x4001);
+    for (unsigned channel : {4u, 5u, 6u}) {
+        const auto sense = channel == 5 ? 1024 : 256;
+        write(0x76, 0x8000 | (channel << 12));
+        wm9712Lperiodic(treo);
+        check(read(0x7a) == ((channel << 12) | sense));
+    }
 
     auto* e2 = wm9712LInit(nullptr, nullptr, 50);
     write(0x4c, 0xf836);

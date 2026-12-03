@@ -208,9 +208,9 @@ struct Arm920CodeMap {
 // join[VA[14:4]] is va & ~15 when a store there goes to the write buffer (a buffered or write-through
 // page, or a write-back one without the line) and a write buffer slot holds its block; joinStart is the
 // latest such slot's drain start. The store joins it, at no charge and with no change, when that start
-// is at or after the store's clock, runBase - ticks left + pending (as cpuPrvCostAccess's now, with
-// runBase the run's base clock plus its budget), so generated code checks that too, with the ticks left
-// at most budget. halted is set once a callback has ended the run for its charges (at the next link):
+// is at or after the store's clock, runBase - ticks left + pending + the block's cycles through the store's
+// instruction (as cpuPrvCostAccess's now, with runBase the run's base clock plus its budget), so generated
+// code checks that too, with the ticks left at most budget. halted is set once a callback has ended the run for its charges (at the next link):
 // from then on hits needn't go to the callbacks for that.
 struct CostJitHint {
     uint32_t load[1024];
@@ -218,14 +218,15 @@ struct CostJitHint {
     uint32_t pending;
     uint32_t pad;  // 0: generated code reads pending as a 64-bit word
     uint32_t halted;
-    uint32_t pad2;
+    uint32_t inBlock;  // ARM64 generated code: the block's cycles through the access in a memory callback (FrondCyclesInBlockNow)
     int64_t runBase;
     int64_t budget;
     uint32_t join[2048];
     uint64_t joinStart[2048];
 };
 static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, pending) == 3072 * 4 &&
-              offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, runBase) == 12304 &&
+              offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, inBlock) == 12300 &&
+              offsetof(CostJitHint, runBase) == 12304 &&
               offsetof(CostJitHint, budget) == 12312 && offsetof(CostJitHint, join) == 12320 &&
               offsetof(CostJitHint, joinStart) == 20512);
 
@@ -253,6 +254,7 @@ struct ArmCpu {
     bool costMemoryAsked;  // cpuSetCostModel's memory
     bool costJitMemory;    // Fast charges memory too (Original speed, cpuSetJitMemoryCost)
     bool costInJitRun;     // a JIT run is in progress: the data cache model's time adds jitRanNow
+    bool costThroughAccess;  // the Treo qualifies timing through the current JIT instruction
     uint8_t costCore;
     uint32_t paceCost;
     uint64_t costClock;
@@ -355,7 +357,7 @@ struct ArmCpu {
     // would give with that many cycles in progress, without changing anything. False when such a load
     // would reach a match. Host binding, never saved.
     uint32_t delayOscrPa;
-    bool delayZire31;
+    CpuDelayProfile delayProfile;
     bool (*delayPeek)(void *, uint32_t, uint32_t *);
     void *delayPeekContext;
     // The same for the GPIO level polls (poll_loops.h, cpuPrvPollSkip), and the level peek (cpuSetPollPeek).
@@ -634,6 +636,8 @@ void cpuCostHintClear(struct ArmCpu *cpu) {
 
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu) { return cpu->jitHint.load; }
 
+const bool *cpuJitCostThroughAccess(const ArmCpu *cpu) { return &cpu->costThroughAccess; }
+
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
     cpu->jitHint.halted = 0;
     // Without a batch the callbacks leave the model alone, and outside cpuPrvCycleJit their clock leaves
@@ -673,7 +677,8 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
         }
         uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
 #ifdef FROND_DYNARMIC
-        if (cpu->costInJitRun) now += jitRanNow(cpu->jit);
+        if (cpu->costInJitRun)
+            now += cpu->costThroughAccess ? jitRanThroughNow(cpu->jit) : jitRanNow(cpu->jit);
 #endif
         const cost::CacheEvents e = cost::dataCacheAccessHinted(cpu->dcache, core, va, p, write, now, cpu->dcacheHint,
                                                                  true, cpuPrvCacheIndex(cpu));
@@ -2051,7 +2056,9 @@ void cpuCostCacheOp(struct ArmCpu *cpu, uint32_t crm, uint32_t op2, uint32_t va)
     }
     // A clean's write-backs go on the bus and are charged to the MCR, inside a batch.
     if (e.writebacks && cpu->cyclesInProgress) {
-        const uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
+        const uint64_t now = cpu->costClock +
+                             (cpu->costThroughAccess ? cpuCyclesInProgress(cpu)
+                                                     : *cpu->cyclesInProgress + cpu->jitHint.pending);
         cpu->jitHint.pending += cpuPrvCacheStall(cpu, core, e, cpu->cacheCosts[0], now);
     }
 }
@@ -4812,7 +4819,8 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind, bool xscale,
                        bool omap, int debugPort, uint32_t cpuid, uint32_t cacheId,
                        struct PatchDispatch *patchDispatch, struct PacePatch *pacePatch,
-                       struct SystemState *systemState, ArmCpuModel model, bool jitSingleStep) {
+                       struct SystemState *systemState, ArmCpuModel model, bool jitSingleStep,
+                       CpuDelayProfile delayProfile) {
     if (model == ArmCpuModel::arm920t && (xscale || omap || memorySystemKind != ARM_MEMORY_SYSTEM_MMU))
         ERR("ARM920T bootstrap requires the non-XScale MMU");
     if (model == ArmCpuModel::arm710t && (xscale || omap || memorySystemKind != ARM_MEMORY_SYSTEM_MMU))
@@ -4825,6 +4833,7 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 
     memset(cpu, 0, sizeof(*cpu));
     cpu->model = model;
+    cpu->costThroughAccess = delayProfile == CpuDelayProfile::treo650;
     cpu->paceCost = 20;  // cost model off: 20 per PACE op (cpuSetCostModel)
 
     cpu->debugStub = gdbStubInit(cpu, debugPort);
@@ -5348,8 +5357,15 @@ struct CycleProgress {
     }
     ~CycleProgress() { cpu->cyclesInProgress = previous; }
 };
+// In a JIT run the count holds the run's start, so the blocks run since are added: device reads see
+// the time through the current instruction, as the interpreter shows it.
 uint32_t cpuCyclesInProgress(const ArmCpu* cpu) {
-    return cpu->cyclesInProgress ? *cpu->cyclesInProgress + cpu->jitHint.pending : 0;
+    if (!cpu->cyclesInProgress) return 0;
+    uint32_t cycles = *cpu->cyclesInProgress + cpu->jitHint.pending;
+#ifdef FROND_DYNARMIC
+    if (cpu->costThroughAccess && cpu->costInJitRun) cycles += jitRanThroughNow(cpu->jit);
+#endif
+    return cycles;
 }
 
 uint64_t cpuCoreCycles(const ArmCpu* cpu) { return cpu->costClock + cpuCyclesInProgress(cpu); }
@@ -6995,9 +7011,10 @@ void cpuJitDelaySkips(uint64_t *skips, uint64_t *cycles) {
 }
 
 void cpuSetDelayTimer(ArmCpu *cpu, uint32_t oscrPa, bool (*peek)(void *, uint32_t, uint32_t *),
-                      void *context, bool zire31) {
+                      void *context, CpuDelayProfile profile) {
     cpu->delayOscrPa = oscrPa;
-    cpu->delayZire31 = zire31;
+    cpu->delayProfile = profile;
+    cpu->costThroughAccess = profile == CpuDelayProfile::treo650;
     cpu->delayPeek = peek;
     cpu->delayPeekContext = context;
     cpuPrvIdleForget(cpu);
@@ -7016,10 +7033,21 @@ static bool cpuPrvDelayCodeAt(ArmCpu *cpu, uint32_t va, const DelayLoop &l) {
 
 // Whether the instruction at pc (in word, as cpuJitPlain has it) is a delay loop's first.
 static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
-    if (thumb) return ((pc & 2) ? word >> 16 : word & 0xffff) == kDelayLoopE2[0];
+    const bool treo = cpu->delayProfile == CpuDelayProfile::treo650;
+    if (thumb) {
+        const uint32_t first = (pc & 2) ? word >> 16 : word & 0xffff;
+        return first == kDelayLoopE2[0] || (treo && first == kDelayLoopTreoDal[0]);
+    }
     return word == kDelayLoopTg50[0] || word == kDelayLoopZire72[0] ||
-           (word == kDelayLoopZire31[0] && cpu->delayZire31);
+           (word == kDelayLoopZire31[0] && cpu->delayProfile == CpuDelayProfile::zire31) ||
+           (treo && (word == kDelayLoopTreoIpl[0] || word == kDelayLoopTreoTpl[0]));
 }
+
+// FROND_POLL_SKIP=0 disables the GPIO and Treo OSCR poll skips.
+static bool cpuPrvPollSkipOn = [] {
+    const char *v = getenv("FROND_POLL_SKIP");
+    return !(v && *v && !strcmp(v, "0"));
+}();
 
 // The delay loop whose head is at pc, or null. PXA Fast with a timer hooked (cpuSetDelayTimer) only. Kept
 // per head (cpu->delayMatch) and dropped as the idle loop matches are (cpuPrvIdleLoopAt); *match is it, or
@@ -7038,8 +7066,12 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
             return m.delay;
         }
     for (const DelayLoop &l : kDelayLoops) {
-        if (l.thumb != thumb || (l.kind == DelayLoopKind::zire31 && !cpu->delayZire31) ||
-            !cpuPrvDelayCodeAt(cpu, pc, l)) continue;
+        if (l.thumb != thumb) continue;
+        if (l.kind == DelayLoopKind::zire31 && cpu->delayProfile != CpuDelayProfile::zire31) continue;
+        if (l.start != kNoLow &&
+            (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
+            continue;
+        if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;
         // Kept in the slot already at pc, else an empty one, else one not at a current head.
         ArmCpu::IdleMatch *slot = &cpu->delayMatch[0];
         for (auto &m : cpu->delayMatch)
@@ -7113,7 +7145,7 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     if (!stays(0, first)) return 0;
     // OSCR wrapping within the budget would make the passes that stay not a run from the first.
     cpu->delayPeek(cpu->delayPeekContext, now + (most - 1) * pass, &last);
-    if (last < first) return 0;
+    if (last < first || delayValue(*l, last, r) < delayValue(*l, first, r)) return 0;
     // Passes below lo stay; hi is the first that doesn't, or most.
     uint32_t lo = 1, hi = most;
     while (lo < hi) {
@@ -7124,18 +7156,15 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     }
     const uint32_t passes = lo;
     cpu->delayPeek(cpu->delayPeekContext, now + (passes - 1) * pass, &last);
-    cpu->flags = delayFlags(*l, last, r);
-    r[l->value] = last;
+    const uint32_t value = delayValue(*l, last, r);
+    cpu->flags = delayFlags(*l, value, r);
+    r[l->value] = value;
     cpuPrvDelaySkips++;
     cpuPrvDelaySkipCycles += uint64_t(passes) * pass;
     return passes * pass;
 }
 
-// Fast GPIO level poll skip (poll_loops.h). FROND_POLL_SKIP=0 turns it off, for measuring.
-static bool cpuPrvPollSkipOn = [] {
-    const char *v = getenv("FROND_POLL_SKIP");
-    return !(v && *v && !strcmp(v, "0"));
-}();
+// Fast GPIO level poll skip (poll_loops.h).
 static uint64_t cpuPrvPollSkips = 0, cpuPrvPollSkipCycles = 0;
 
 void cpuSetPollSkip(bool on) { cpuPrvPollSkipOn = on; }
@@ -7725,7 +7754,7 @@ void cpuSetIdleSkip(bool) {}
 void cpuJitIdleSkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
 void cpuSetDelaySkip(bool) {}
 void cpuJitDelaySkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
-void cpuSetDelayTimer(ArmCpu *, uint32_t, bool (*)(void *, uint32_t, uint32_t *), void *, bool) {}
+void cpuSetDelayTimer(ArmCpu *, uint32_t, bool (*)(void *, uint32_t, uint32_t *), void *, CpuDelayProfile) {}
 void cpuSetPollSkip(bool) {}
 void cpuJitPollSkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
 void cpuSetPollPeek(ArmCpu *, bool (*)(void *, uint32_t, uint32_t *), void *) {}

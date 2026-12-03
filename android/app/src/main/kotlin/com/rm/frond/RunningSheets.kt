@@ -6,15 +6,13 @@ object RunningSheets {
     enum class Sheet { APPLICATIONS, CARD, DISPLAY, CONNECTIONS, CONTROLS }
 
     // The sheets with a button on the bar, in order.
-    // Storage is on every machine: Internal always, the slot where the device has one.
-    @Suppress("UNUSED_PARAMETER")
     fun barSheets(device: Device): List<Sheet> =
-        if (device.epoc && !device.serialPort) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
+        if (device.treo650 || device.epoc && !device.serialPort) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
 
     // The sheet a menu row opens, if any.
     fun menuSheet(id: RunningMenu.Id): Sheet? = when (id) {
         RunningMenu.Id.DISPLAY -> Sheet.DISPLAY
-        RunningMenu.Id.CONNECTIONS -> Sheet.CONNECTIONS
+        RunningMenu.Id.CONNECTIONS, RunningMenu.Id.PHONE -> Sheet.CONNECTIONS
         else -> null
     }
 

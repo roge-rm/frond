@@ -58,7 +58,8 @@ class FirmwareInputTest : public QObject {
             for (auto d : frondFirmware::devicesInGroup(group)) result << frondFirmware::deviceId(d);
             return result;
         };
-        QCOMPARE(ids(DeviceGroup5::palmOs5), QStringList({"palm-zire-31", "palm-zire-72", "palm-e2", "palm-e2-franken", "palm-tx", "palm-z22"}));
+        QCOMPARE(ids(DeviceGroup5::palmOs5), QStringList({"palm-zire-31", "palm-zire-72", "palm-treo650",
+            "palm-e2", "palm-e2-franken", "palm-tx", "palm-z22"}));
         QCOMPARE(ids(DeviceGroup5::palmClassic), QStringList({"pilot-1000", "pilot-5000", "pilot-professional", "pilot-personal",
             "pilot-2mb-upgrade", "pilot-original-2mb-upgrade", "palm-iii", "palm-iiix",
             "palm-v", "palm-iiie", "palm-vx", "palm-iiixe", "palm-iiic",
@@ -73,6 +74,46 @@ class FirmwareInputTest : public QObject {
         size_t total = 0;
         for (auto group : deviceGroups5) total += frondFirmware::devicesInGroup(group).size();
         QCOMPARE(total, frondFirmware::devices.size());
+    }
+    void treoUpdaterVariants() {
+        const QString directory = qEnvironmentVariable("TREO650_UPDATERS");
+        if (directory.isEmpty()) QSKIP("Set TREO650_UPDATERS for the two stock Treo updater fixtures.");
+        const QDir fixtures(directory);
+        QTemporaryDir target;
+        QVERIFY(target.isValid());
+        const auto root = target.path();
+        const auto gsm = fixtures.filePath("Treo_650_Updater_1_20_LAP.zip");
+        const auto sprint = fixtures.filePath("Treo_650_Updater_1_12.zip");
+        QVERIFY(frondFirmware::treoUpdater(gsm));
+        QVERIFY(frondFirmware::treoUpdater(sprint));
+        QCOMPARE(frondFirmware::importTreo(root, gsm), QString());
+        QCOMPARE(frondFirmware::treoSelected(root), QString("gsm"));
+        QCOMPARE(frondFirmware::importTreo(root, sprint), QString());
+        QCOMPARE(frondFirmware::treoSelected(root), QString("sprint"));
+        QCOMPARE(frondFirmware::treoInstalled(root), QStringList({"gsm", "sprint"}));
+        QCOMPARE(frondFirmware::selectTreo(root, "gsm"), QString());
+        QCOMPARE(frondFirmware::treoSelected(root), QString("gsm"));
+        const auto nor = frondFirmware::storedPrimaryFirmware(root, frondFirmware::treoDevice);
+        const auto nand = frondFirmware::storedNand(root, frondFirmware::treoDevice);
+        QVERIFY(frondFirmware::treoPair(nor, nand));
+        QCOMPARE(frondFirmware::treoVariant(nor), treo650Firmware::Variant::Gsm120);
+
+        const auto sprintFolder = frondFirmware::treoVariantFolder(root, "sprint");
+        const auto untouched = sprintFolder + "/kept";
+        QFile sentinel(untouched);
+        QVERIFY(sentinel.open(QIODevice::WriteOnly));
+        QCOMPARE(sentinel.write("sprint"), qint64(6));
+        sentinel.close();
+        QVERIFY(QFile::remove(nand));
+        QCOMPARE(frondFirmware::treoInstalled(root), QStringList({"sprint"}));
+        QVERIFY(!frondFirmware::ready(root, frondFirmware::treoDevice));
+        QCOMPARE(frondFirmware::importTreo(root, gsm), QString());
+        QCOMPARE(frondFirmware::treoSelected(root), QString("gsm"));
+        QCOMPARE(frondFirmware::treoInstalled(root), QStringList({"gsm", "sprint"}));
+        QVERIFY(frondFirmware::treoPair(nor, nand));
+        QCOMPARE(frondFirmware::importTreo(root, sprint), QString());
+        QVERIFY(sentinel.open(QIODevice::ReadOnly));
+        QCOMPARE(sentinel.readAll(), QByteArray("sprint"));
     }
     // The last 3 devices, newest first; a repeat moves to the front.
     void recentDevices() {

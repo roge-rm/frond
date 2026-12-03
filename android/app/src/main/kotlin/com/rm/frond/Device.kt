@@ -133,7 +133,8 @@ data class Device internal constructor(
     // Lists only the hardware it has; the others grey out what isn't done yet.
     val listsPresentOnly: Boolean get() = runs68k || epoc
     // A drawn keyboard the Show keyboard setting hides.
-    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc || hp360lx
+    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc || hp360lx || phoneRadio
+    val phoneRadio: Boolean get() = treo650
     val screenOnlyChoice: Boolean get() = epoc && compactFlash
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
@@ -141,7 +142,7 @@ data class Device internal constructor(
     // The real Zire 72, Zire 31 and Z22 have no serial port (USB only), nor do the Zaurus models, so it's left out of the list rather than greyed.
     val serialAbsent: Boolean get() = id == "palm-zire-72" || id == "palm-zire-31" || id == "palm-z22" || zaurus
     // The Palm infrared keyboard. The Dana, Psion, HP 360LX and Zaurus have built-in keyboards.
-    val infraredKeyboard: Boolean get() = keyboard && !isDana() && !epoc && !hp360lx && !zaurus
+    val infraredKeyboard: Boolean get() = keyboard && !isDana() && !epoc && !hp360lx && !zaurus && !phoneRadio
     // A CLIE with the jog side tab gets the Jog controls choice; with a silkscreen it has no
     // keyboard, so the keyboard choice puts them beside the silkscreen and buttons.
     val jogControls: Boolean get() = sideTabWidth > 0
@@ -154,8 +155,8 @@ data class Device internal constructor(
     val networkSupported: Boolean get() = network || palmWifiCard
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
-    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31
-    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31
+    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || id == "palm-treo650"
+    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
     // A 68k grey LCD has a contrast setting; a colour one is shown as the guest draws it.
@@ -166,10 +167,12 @@ data class Device internal constructor(
     fun familiesOf(slot: StorageSlot): List<CardFamily> = if (slot.stick) listOf(stickFamily) else slot.families
     val cardSupported: Boolean get() = sdSlot || memoryStick
     val cardLabel: String get() = if (storageSlot == "memory-stick") "Memory Stick" else "SD card"
+    val treo650: Boolean get() = id == "palm-treo650"
     val nandBoot: Boolean get() = detectKind == 5
     val hasNand: Boolean get() = nandSize > 0
-    val hasSecondaryNand: Boolean get() = hasNand && !nandBoot
+    val hasSecondaryNand: Boolean get() = hasNand && !nandBoot && !treo650
     val firmwareLabel: String get() = when {
+        treo650 -> "Firmware updater (ZIP or EXE)"
         nandBoot -> "NAND image"
         psion5mxPro -> "Bootloader image (v1.09)"
         runs68k || epoc || hp360lx -> "ROM image"
@@ -201,7 +204,7 @@ data class Device internal constructor(
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id == "palm-tx" || id == "palm-zire-72") Engine.FAST else Engine.EXACT
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || hp360lx
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || hp360lx || id == "palm-treo650"
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

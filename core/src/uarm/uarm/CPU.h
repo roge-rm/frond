@@ -107,6 +107,8 @@ struct ArmCoprocessor {
     void *userData;
 };
 
+enum class CpuDelayProfile : uint8_t { common, zire31, treo650 };
+
 class SoC;
 bool cpuInspectRead(ArmCpu*,uint32_t,void*,uint32_t);
 bool cpuInspectRamRange(ArmCpu*,uint32_t,uint32_t);
@@ -121,7 +123,8 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind, bool xscale,
                        bool omap, int debugPort, uint32_t cpuid, uint32_t cacheId,
                        struct PatchDispatch *patchDispatch, struct PacePatch *pacePatch,
-                       struct SystemState *systemState, ArmCpuModel model, bool jitSingleStep);
+                       struct SystemState *systemState, ArmCpuModel model, bool jitSingleStep,
+                       CpuDelayProfile delayProfile = CpuDelayProfile::common);
 
 using M68kSyscallHandler = bool (*)(void*, ArmCpu*, uint16_t);
 void cpuSetM68kSyscallHandler(ArmCpu* cpu, M68kSyscallHandler handler, void* context);
@@ -183,7 +186,7 @@ void cpuJitDelaySkips(uint64_t *skips, uint64_t *cycles);
 // would read with that many cycles in progress (cpuCyclesInProgress) without changing anything, and
 // returns false when that load would reach a timer match. Without it there is no delay skip.
 void cpuSetDelayTimer(ArmCpu *cpu, uint32_t oscrPa, bool (*peek)(void *, uint32_t, uint32_t *),
-                      void *context, bool zire31 = false);
+                      void *context, CpuDelayProfile profile = CpuDelayProfile::common);
 // Fast skip of the ROMs' GPIO level polls (poll_loops.h), on unless FROND_POLL_SKIP=0. Code compiled
 // while it was off keeps running the loops.
 void cpuSetPollSkip(bool on);

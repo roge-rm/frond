@@ -82,7 +82,7 @@ void deviceEndReset(struct Device *dev);
 struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
                            struct Reschedule reschedule, struct GetEmuTime getEmuTime,
                            struct Keypad *kp, struct VSD *vsd, uint8_t *nandContent,
-                           size_t nandSize, const struct MemoryBuffer *nandPageBuffer);
+                           size_t nandSize, const struct MemoryBuffer *nandPageBuffer, bool treoBoot = false);
 void deviceKey(struct Device *dev, uint32_t key, bool down);
 bool devicePanelEnabled(Device*);
 uint8_t deviceSpitzPanelBrightness(const Device*);
@@ -172,6 +172,10 @@ void deviceLoad(struct Device *dev, T &loader, bool preserveInput = false);
 std::function<void()> deviceCaptureInput(struct Device *dev);
 
 // Optional virtual H4 controller, native Unix socket. No host adapter ownership.
+class Treo650BootBoard;
+namespace frondRadio { class GsmModem; }
+void deviceAttachTreoRadio(Device*, frondRadio::GsmModem*);
+void deviceAttachTreoBluetooth(Device*, Treo650BootBoard&, GetEmuTime);
 bool deviceSetBluetooth(Device*,const std::string& socketPath,std::string& error);
 std::string deviceBluetoothState(Device*);
 void deviceBeginBluetoothCheckpoint(Device*);

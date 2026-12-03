@@ -123,6 +123,7 @@ struct DeviceControlView {
     std::optional<ZaurusStyle> zaurus;
     // The Revo's lid and keyboard art around the LCD; keyboard shows or hides the keyboard half.
     std::optional<RevoVariant> revo;
+    bool treoSprint{false};
 };
 // Where the CLIE jog controls go: hidden, left of the LCD, or left of the keyboard. keyboard is
 // the saved name; on a CLIE without a keyboard it puts them beside the silkscreen and buttons.
@@ -153,9 +154,10 @@ struct DeviceStick {
     uint8_t lamp{0};
     bool lampShown{false};  // the device profile has an LED (DeviceCapabilities5::ledColours)
     int revoIcon{-1};
+    bool keyboardLit{false};
     bool operator==(const DeviceStick& o) const {
         return x==o.x && y==o.y && held==o.held && lamp==o.lamp && lampShown==o.lampShown &&
-               revoIcon==o.revoIcon;
+               revoIcon==o.revoIcon && keyboardLit==o.keyboardLit;
     }
     bool operator!=(const DeviceStick& o) const {return !(*this==o);}
 };
@@ -170,8 +172,6 @@ inline DeviceArt deviceArt(const char* name) {
 constexpr KeyId h4350Key(int n) { return KeyId(keyIdKeyboard + n); }
 // Treo 650 thumb keyboard key n, 0-34 from the top left, and its Menu key (35), in the keyboard id
 // range until a board maps them.
-constexpr KeyId treoKey(int n) { return KeyId(keyIdKeyboard + n); }
-constexpr int treoKeyCount=36;
 // CLIE NX70V thumb keyboard key n, 0-41 from the top left, in the keyboard id range until a board
 // maps them.
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
@@ -872,7 +872,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art) {return deviceC
 inline const DeviceControlProfile& deviceControls(DeviceType5 device) {return deviceControls(deviceArt(device));}
 // The profile a view shows: with the game controller when it is attached.
 inline const DeviceControlProfile& deviceControls(DeviceType5 device, const DeviceControlView& view) {
-    const auto& profile=deviceControls(deviceArt(device),view.gamepad);
+    const auto art = device == deviceTypeTreo650 && view.treoSprint ? DeviceArt::treo650Sprint : deviceArt(device);
+    const auto& profile=deviceControls(art,view.gamepad);
     if(view.bare && profile.style!=DeviceControlStyle::tg50)return deviceControls(DeviceArt::none,false);
     return profile;
 }

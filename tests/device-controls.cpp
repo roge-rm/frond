@@ -3627,8 +3627,59 @@ static void hp360lxKeyboard() {
     guest.expect({{hp360lxKey(52), false}});
 }
 
+static void treoKeyboard() {
+    const auto option = treoKey(20);
+    for (const bool sprint : {false, true}) {
+        Guest guest(deviceTypeTreo650);
+        guest.setDisplay({320, 320, 0, 224});
+        auto display = guest.display();
+        DeviceControlView view;
+        view.treoSprint = sprint;
+        assert(deviceControls(deviceTypeTreo650, view).style ==
+               (sprint ? DeviceControlStyle::treo650Sprint : DeviceControlStyle::treo650));
+        TouchInput input(&guest, 1, display, Rotation::portrait_0, view);
+        auto physical = [&](SDL_Scancode scan, bool down, bool repeat = false) {
+            SDL_Event event{};
+            event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+            event.key.keysym.scancode = scan;
+            event.key.keysym.sym = SDL_GetKeyFromScancode(scan);
+            event.key.repeat = repeat;
+            input.HandleEvent(event);
+        };
+        physical(SDL_SCANCODE_Q, true);
+        physical(SDL_SCANCODE_Q, true, true);
+        physical(SDL_SCANCODE_Q, false);
+        guest.expect({{treoKey(0), true}, {treoKey(0), false}});
+        physical(SDL_SCANCODE_1, true);
+        physical(SDL_SCANCODE_2, true);
+        guest.expect({{option, true}, {treoKey(2), true}, {treoKey(3), true}});
+        physical(SDL_SCANCODE_1, false);
+        guest.expect({{treoKey(2), false}});
+        physical(SDL_SCANCODE_2, false);
+        guest.expect({{treoKey(3), false}, {option, false}});
+        physical(SDL_SCANCODE_LALT, true);
+        physical(SDL_SCANCODE_KP_8, true);
+        physical(SDL_SCANCODE_LALT, false);
+        guest.expect({{option, true}, {treoKey(23), true}});
+        SDL_Event lost{};
+        lost.type = SDL_WINDOWEVENT;
+        lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+        input.HandleEvent(lost);
+        guest.expect({{option, false}, {treoKey(23), false}});
+        physical(SDL_SCANCODE_KP_8, false);
+        guest.expect({});
+        assert(!input.PressedButtons());
+    }
+}
+
 int main(int argc,char** argv) {
     SDL_setenv("SDL_VIDEODRIVER","dummy",1);assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)==0);
+    if (argc == 2 && std::strcmp(argv[1], "--treo-keyboard") == 0) {
+        treoKeyboard();
+        SDL_Quit();
+        puts("PASS: Treo 650 GSM and Sprint host keyboard and controls");
+        return 0;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--hp-keyboard") == 0) {
         hp360lxKeyboard();
         SDL_Quit();
@@ -3699,5 +3750,6 @@ int main(int argc,char** argv) {
     zodiacRightStick();
     revoControls();
     hp360lxKeyboard();
+    treoKeyboard();
     SDL_Quit();puts("PASS: TX, E2 and Zire 72 device buttons, holds/chords, focus/drag/rotation release, touch isolation, scales, pressed rendering and E2 and Zire 72 silkscreens; Zire 72, m515, IIIx, m125 and TG50 hit areas, the Palm III, IIIe, IIIxe, IIIc, V, Vx, m100, m105, m130, m500, c500, m505 and m520 art, pressed art and silkscreens; TG50 keyboard and side tab hiding; Zodiac arrangements, stick and keys; iPAQ 210, rx1950 and h4350 bars and h4350 keyboard hiding; T415 art, jog tab and silkscreen; TG50 game controller art; Revo keys, icons, pen and host keys");
 }

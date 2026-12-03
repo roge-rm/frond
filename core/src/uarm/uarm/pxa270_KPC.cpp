@@ -87,7 +87,7 @@ static void pxaKpcPrvIrqRecals(struct PxaKpc *kpc) {
     pxaIcInt(kpc->ic, PXA_I_KEYPAD, irq);
 }
 
-static void pxaKpcPrvMatrixRecalc(struct PxaKpc *kpc, bool lastKeyChangeWasDown) {
+static void pxaKpcPrvMatrixRecalc(struct PxaKpc *kpc, bool keyChanged, bool lastKeyChangeWasDown) {
     uint_fast8_t c, val = 0;
 
     // ignore due to lack of matrix keypad enable?
@@ -96,13 +96,13 @@ static void pxaKpcPrvMatrixRecalc(struct PxaKpc *kpc, bool lastKeyChangeWasDown)
     // auto scan?
     if (kpc->kpc & 0x20000000ul) {
         // ignore due to multiple?
-        if ((kpc->kpc & 0x00200000ul) &&
+        if (keyChanged && (kpc->kpc & 0x00200000ul) &&
             ((lastKeyChangeWasDown && kpc->numMatrixKeysPressed != 1) ||
              (!lastKeyChangeWasDown && kpc->numMatrixKeysPressed != 0)))
             return;
 
         // do a scan
-        pxaKpcPrvDoAutoScan(kpc, true);
+        pxaKpcPrvDoAutoScan(kpc, keyChanged);
     } else {  // manual mode?
 
         // calculate
@@ -115,10 +115,8 @@ static void pxaKpcPrvMatrixRecalc(struct PxaKpc *kpc, bool lastKeyChangeWasDown)
         // mask off unused row
         val &= (1 << (((kpc->kpc >> 26) & 7) + 1)) - 1;
 
-        // irq if nonzero
-        if (val) kpc->kpc |= 0x00400000ul;
-
-        kpc->kpmk = val;
+        if (keyChanged && (val || (kpc->kpmk & 0xff))) kpc->kpc |= 0x00400000ul;
+        kpc->kpmk = val | (kpc->kpmk & 0x80000000ul);
     }
     // recalc irqs
     pxaKpcPrvIrqRecals(kpc);
@@ -156,11 +154,12 @@ static bool pxaKpcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
     switch (pa) {
         case 0x00 / 8:
             if (write) {
-                kpc->kpc = (kpc->kpc & 0x00400020ul) | (val & 0x7fbffbdful);
-                if (val & 0x80000000ul)
+                kpc->kpc = (kpc->kpc & 0x00400020ul) | (val & 0x3fbffbdful);
+                // The automatic scan completes before the next register access.
+                if ((val & 0x40001000ul) == 0x40001000ul)
                     pxaKpcPrvDoAutoScan(kpc, false);
                 else
-                    pxaKpcPrvMatrixRecalc(kpc, false);  // manual mode?
+                    pxaKpcPrvMatrixRecalc(kpc, false, false);
             } else {
                 val = kpc->kpc;
                 kpc->kpc &= ~0x00400020ul;  // reset when read
@@ -275,7 +274,7 @@ void pxaKpcMatrixKeyChange(struct PxaKpc *kpc, uint_fast8_t row, uint_fast8_t co
 
         kpc->kpmk |= 0x80000000ul;
 
-        pxaKpcPrvMatrixRecalc(kpc, isDown);
+        pxaKpcPrvMatrixRecalc(kpc, true, isDown);
     }
 }
 

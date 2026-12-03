@@ -162,6 +162,12 @@ object Sessions {
         null
     }
 
+    internal fun treoVariant(file: File): TreoFirmware.Variant? = withNor(file, supportedSizes = setOf(2048L)) { input, _ ->
+        val ipl = ByteArray(2048)
+        java.io.DataInputStream(input).readFully(ipl)
+        TreoFirmware.identify(ipl)
+    }
+
     fun norMd5(file: File, supportedSizes: Set<Long>? = null): String? = withNor(file, supportedSizes = supportedSizes) { input, size ->
         val digest = java.security.MessageDigest.getInstance("MD5")
         val buffer = ByteArray(1 shl 16)

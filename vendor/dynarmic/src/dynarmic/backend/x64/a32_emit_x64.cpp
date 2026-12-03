@@ -897,14 +897,24 @@ static void EmitCoprocessorException() {
     ASSERT_FALSE("Should raise coproc exception here");
 }
 
-static void CallCoprocCallback(BlockOfCode& code, RegAlloc& reg_alloc, A32::Coprocessor::Callback callback, IR::Inst* inst = nullptr, std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}) {
+// Frond: with the cost hint, a coprocessor callback sees the block's cycles through its instruction, as a
+// memory callback does (frond_cycles_in_block); 0 when there's nothing to store.
+static u32 FrondCoprocThrough(A32EmitContext& ctx, const A32::UserConfig& conf, IR::Inst* op) {
+    if (!conf.enable_cycle_counting || !conf.frond_cost_hint ||
+        !conf.frond_cost_through_access || !*conf.frond_cost_through_access) return 0;
+    return static_cast<u32>(ctx.block.FrondCyclesThrough(op->frond_pc));
+}
+
+static void CallCoprocCallback(BlockOfCode& code, RegAlloc& reg_alloc, u32 through, A32::Coprocessor::Callback callback, IR::Inst* inst = nullptr, std::optional<Argument::copyable_reference> arg0 = {}, std::optional<Argument::copyable_reference> arg1 = {}) {
     reg_alloc.HostCall(inst, {}, arg0, arg1);
 
     if (callback.user_arg) {
         code.mov(code.ABI_PARAM1, reinterpret_cast<u64>(*callback.user_arg));
     }
 
+    if (through) code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], through);
     code.CallFunction(callback.function);
+    if (through) code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], 0);
 }
 
 void A32EmitX64::EmitA32CoprocInternalOperation(A32EmitContext& ctx, IR::Inst* inst) {
@@ -929,7 +939,7 @@ void A32EmitX64::EmitA32CoprocInternalOperation(A32EmitContext& ctx, IR::Inst* i
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, *action);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *action);
 }
 
 void A32EmitX64::EmitA32CoprocSendOneWord(A32EmitContext& ctx, IR::Inst* inst) {
@@ -956,7 +966,7 @@ void A32EmitX64::EmitA32CoprocSendOneWord(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, *cb, nullptr, args[1]);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *cb, nullptr, args[1]);
         return;
     }
 
@@ -996,7 +1006,7 @@ void A32EmitX64::EmitA32CoprocSendTwoWords(A32EmitContext& ctx, IR::Inst* inst) 
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, *cb, nullptr, args[1], args[2]);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *cb, nullptr, args[1], args[2]);
         return;
     }
 
@@ -1040,7 +1050,7 @@ void A32EmitX64::EmitA32CoprocGetOneWord(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, *cb, inst);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *cb, inst);
         return;
     }
 
@@ -1080,7 +1090,7 @@ void A32EmitX64::EmitA32CoprocGetTwoWords(A32EmitContext& ctx, IR::Inst* inst) {
     }
 
     if (const auto cb = std::get_if<A32::Coprocessor::Callback>(&action)) {
-        CallCoprocCallback(code, ctx.reg_alloc, *cb, inst);
+        CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *cb, inst);
         return;
     }
 
@@ -1131,7 +1141,7 @@ void A32EmitX64::EmitA32CoprocLoadWords(A32EmitContext& ctx, IR::Inst* inst) {
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, *action, nullptr, args[1]);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *action, nullptr, args[1]);
     EmitCheckCoprocessorAbort(ctx, inst);
 }
 
@@ -1162,7 +1172,7 @@ void A32EmitX64::EmitA32CoprocStoreWords(A32EmitContext& ctx, IR::Inst* inst) {
         return;
     }
 
-    CallCoprocCallback(code, ctx.reg_alloc, *action, nullptr, args[1]);
+    CallCoprocCallback(code, ctx.reg_alloc, FrondCoprocThrough(ctx, conf, inst), *action, nullptr, args[1]);
     EmitCheckCoprocessorAbort(ctx, inst);
 }
 
@@ -1208,6 +1218,19 @@ void A32EmitX64::EmitSetUpperLocationDescriptor(IR::LocationDescriptor new_locat
     }
 }
 
+bool A32EmitX64::EmitFrondBudgetCheck() {
+    const auto remaining = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
+    if (conf.frond_cost_hint && conf.frond_cost_through_access && *conf.frond_cost_through_access) {
+        // Memory charges are retired at the end of the run. Include them before linking another block.
+        code.mov(rax, reinterpret_cast<u64>(conf.frond_cost_hint + 3072));
+        code.mov(eax, dword[rax]);
+        code.cmp(remaining, rax);
+        return true;
+    }
+    code.cmp(remaining, 0);
+    return false;
+}
+
 void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
     EmitSetUpperLocationDescriptor(terminal.next, initial_location);
 
@@ -1224,7 +1247,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
             code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], 0);
             code.jne(no_link, code.T_NEAR);
         }
-        code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
+        EmitFrondBudgetCheck();
 
         patch_information[terminal.next].jg.push_back(code.getCurr());
         if (const auto next_bb = GetBasicBlock(terminal.next)) {
@@ -1261,7 +1284,7 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
     // Frond: with max_unchecked_instructions this link checks the cycles left too (not the
     // halt flag, as before), and leaves through the dispatcher once they run out.
     if (conf.max_unchecked_instructions && conf.enable_cycle_counting) {
-        code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
+        const bool pendingIncluded = EmitFrondBudgetCheck();
         patch_information[terminal.next].jg.push_back(code.getCurr());
         if (const auto next_bb = GetBasicBlock(terminal.next)) {
             EmitPatchJg(terminal.next, next_bb->entrypoint);
@@ -1269,7 +1292,8 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::Location
             EmitPatchJg(terminal.next);
         }
         code.mov(MJitStateReg(A32::Reg::PC), A32::LocationDescriptor{terminal.next}.PC());
-        code.ReturnFromRunCode();
+        if (pendingIncluded) code.ForceReturnFromRunCode();
+        else code.ReturnFromRunCode();
         return;
     }
 
@@ -1287,8 +1311,8 @@ void A32EmitX64::EmitFrondIndirectCheck() {
     if (!conf.check_halt_on_link || !conf.enable_cycle_counting) {
         return;
     }
-    code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
-    code.jle(code.GetReturnFromRunCodeAddress());
+    const bool pendingIncluded = EmitFrondBudgetCheck();
+    code.jle(pendingIncluded ? code.GetForceReturnFromRunCodeAddress() : code.GetReturnFromRunCodeAddress());
     code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], 0);
     code.jne(code.GetReturnFromRunCodeAddress());
 }

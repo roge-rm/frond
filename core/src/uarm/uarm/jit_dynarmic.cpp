@@ -2949,10 +2949,11 @@ static unsigned jitPrvAhead(A32::Jit::CompileThread mode) {
     return mode == A32::Jit::CompileThread::On ? kAhead : 0;
 }
 
-static uint32_t jitPrvMaxUnchecked() {
+static uint32_t jitPrvMaxUnchecked(const ArmCpu* cpu) {
     const char *v = getenv("FROND_JIT_MAX_UNCHECKED");
     if (v && *v) return uint32_t(strtoul(v, nullptr, 10));
-    return kMaxUnchecked;
+    // The Treo uses instruction boundaries to deliver timer interrupts during cold boot.
+    return *cpuJitCostThroughAccess(cpu) ? 1 : kMaxUnchecked;
 }
 
 // Code cache per JIT, address space reserved up front and used as code is written. The user
@@ -3034,6 +3035,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.hinted = jitPrvCostHint;
     conf.frond_cost_hint = e.hinted ? cpuJitCostHint(j->cpu) : nullptr;
     conf.frond_cost_hint_on = &e.memoryCost;
+    conf.frond_cost_through_access = cpuJitCostThroughAccess(j->cpu);
     conf.page_table_pointer_mask_bits = 1;
     conf.check_halt_on_link = true;
     conf.check_halt_on_memory_access = true;
@@ -3109,7 +3111,7 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep) {
     auto *j = new FrondJit;
     j->cpu = cpu;
     j->singleStep = singleStep;
-    j->maxUnchecked = singleStep ? 1 : jitPrvMaxUnchecked();
+    j->maxUnchecked = singleStep ? 1 : jitPrvMaxUnchecked(cpu);
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
     if (branches && (strcmp(branches, "2") == 0 || strcmp(branches, "4") == 0))
         j->queuedBranches = unsigned(branches[0] - '0');
@@ -3147,6 +3149,13 @@ uint32_t jitRanNow(const FrondJit *j) {
     const Env *e = j->running;
     if (!e) return 0;
     const int64_t ran = (int64_t(e->budget) - e->jit->TicksRemainingNow()) >> e->model.shift;
+    return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
+}
+
+uint32_t jitRanThroughNow(const FrondJit *j) {
+    const Env *e = j->running;
+    if (!e) return 0;
+    const int64_t ran = (int64_t(e->budget) - e->jit->TicksRemainingNow() + e->jit->FrondCyclesInBlockNow()) >> e->model.shift;
     return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
 }
 

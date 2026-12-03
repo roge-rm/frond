@@ -6,6 +6,9 @@
 // clang-format on
 
 #include "soc_PXA.h"
+#include "treo650_board.h"
+#include "treo650_firmware.h"
+#include "net/SlirpIp.h"
 #include "xscale_cost.h"
 
 #include <algorithm>
@@ -13,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <utility>
 
 #include "CPU.h"
@@ -81,6 +85,22 @@
 #define PCM_HZ_ENABLED 44300
 #define PCM_HZ_DISABLED (44100 / 3)
 
+namespace {
+
+class TreoCellularNetwork final : public frondNet::SlirpIp {
+public:
+    void Input(const uint8_t* packet, size_t size, uint64_t now) override {
+        // The virtual operator routes only to the simulated host gateway.
+        constexpr auto host = frondNet::hostAddress;
+        if (IsMmsPacket(packet, size) ||
+            (size >= 20 && packet[16] == (host >> 24) && packet[17] == ((host >> 16) & 0xff) &&
+             packet[18] == ((host >> 8) & 0xff) && packet[19] == (host & 0xff)))
+            SlirpIp::Input(packet, size, now);
+    }
+};
+
+}
+
 SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, const uint32_t romSize,
                uint8_t *nandContent, size_t nandSize, int gdbPort, uint_fast8_t socRev,
                bool deferSpitzBoot, bool spitzFactoryReset) {
@@ -93,10 +113,11 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     const bool spitz = deviceTypeIsZaurus5(deviceType);
     const bool zire31 = deviceType == deviceTypeZire31;
-    if (spitz) socRev = 2;
+    const bool treo = deviceType == deviceTypeTreo650;
+    if (spitz || treo) socRev = 2;
     this->socRev = socRev;
 
-    if (ramSize == 0) ramSize = spitz ? 64 << 20 : 16 << 20;
+    if (ramSize == 0) ramSize = spitz ? 64 << 20 : treo ? 32 << 20 : 16 << 20;
     if (!deviceConfigurationSupportsRamSize(deviceType, ramSize))
         ERR("unsupported RAM size %u\n", ramSize);
 
@@ -111,10 +132,13 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     AllocateBuffers();
     SetupScheduler();
 
+    const auto delayProfile = treo ? CpuDelayProfile::treo650
+                                   : zire31 ? CpuDelayProfile::zire31 : CpuDelayProfile::common;
     cpu = cpuInit(ROM_BASE, mem, ARM_MEMORY_SYSTEM_MMU, true /* xscale */, false /* omap */,
                   gdbPort, deviceType == deviceTypeTG50 ? CPUID_PXA250
                       : socRev ? ((socRev == 1) ? CPUID_PXA260 : CPUID_PXA270) : CPUID_PXA255,
-                  socRev == 2 ? 0x0B1AA1AAUL : 0x0B16A16AUL, patchDispatch, pacePatch, systemState);
+                  socRev == 2 ? 0x0B1AA1AAUL : 0x0B16A16AUL, patchDispatch, pacePatch, systemState,
+                  ArmCpuModel::armv5te, false, delayProfile);
 
     if (spitz && gdbPort < 0) cpuSetAbortLogLimit(cpu, true);
 #if defined(__ANDROID__) && defined(__aarch64__)
@@ -134,7 +158,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // Retail E2 keeps SysSleep and auto-off. Firmware with Power disabled uses
     // the inherited no-sleep patch, as does the patched FrankenE2 ROM.
     // Both Zire ROMs boot directly from NOR.
-    if (!spitz && !zire31 && deviceType != deviceTypeTG50 && deviceType != deviceTypeTX && deviceType != deviceTypeZire72)
+    if (!treo && !spitz && !zire31 && deviceType != deviceTypeTG50 && deviceType != deviceTypeTX && deviceType != deviceTypeZire72)
         patchContext = registerPatches(patchDispatch, syscallDispatch, cpu, systemState,
             deviceType == DeviceType5::deviceTypeE2 && !disableSleep ? PATCH_FEATURE_ALL & ~PATCH_FEATURE_NO_SLEEP
                                                      : PATCH_FEATURE_ALL);
@@ -188,7 +212,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     void *peepholeBuffer = romGetPeepholeBuffer(rom);
 
-    if (!spitz && !zire31 && deviceType != deviceTypeTG50 && deviceType != deviceTypeTX && deviceType != deviceTypeZire72) {
+    if (!treo && !spitz && !zire31 && deviceType != deviceTypeTG50 && deviceType != deviceTypeTX && deviceType != deviceTypeZire72) {
         pacePatchInit(pacePatch, ROM_BASE, peepholeBuffer, romSize);
         peepholeOptimize((uint32_t *)peepholeBuffer, romSize);
     }
@@ -196,12 +220,12 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     if (zire31 || deviceType == deviceTypeZire72) pacePatchInit(pacePatch, ROM_BASE, peepholeBuffer, romSize);
     if (deviceType == deviceTypeTG50)
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), peepholeBuffer, romSize);
-    patch68kInit(!spitz && deviceType != deviceTypeTG50 && deviceType != DeviceType5::deviceTypeTX && romInfo.NeedsNandPatch()
+    patch68kInit(!treo && !spitz && deviceType != deviceTypeTG50 && deviceType != DeviceType5::deviceTypeTX && romInfo.NeedsNandPatch()
                      ? PATCH_68K_NVFS : 0);
 
     vSD = vsdInit(sdCardRead, sdCardWrite, 0, spitz);
 
-    switch (spitz ? RamTerminationNone : deviceGetRamTerminationStyle()) {
+    switch ((spitz || treo) ? RamTerminationNone : deviceGetRamTerminationStyle()) {
         case RamTerminationMirror:
 
             // ram mirror for ram probe code
@@ -240,10 +264,14 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // The OS timer runs in batches up to its next match, synchronised on register access,
     // so the CPU runs longer stretches between scheduler updates. Every PXA device does this.
     pxaTimrEnableBatching(tmr, TimerElapsedCB, TimerRescheduleCB, this);
-    cpuSetDelayTimer(cpu, kPxaTimrOscrPa, OscrPeekCB, this, zire31);
+    cpuSetDelayTimer(cpu, kPxaTimrOscrPa, OscrPeekCB, this, delayProfile);
     // GPIO levels change only at scheduler events, for the Fast poll skip.
     cpuSetPollPeek(cpu, GpioPeekCB, this);
     rtc = pxaRtcInit(mem, ic, spitz);
+    if (treo) pxaRtcUseGuestClock(rtc, [](void* context) {
+        // The Treo restarts setup through a two-second RTC alarm during sleep.
+        return uint32_t(static_cast<SocPXA*>(context)->GetTime() / 1_sec);
+    }, this);
     ffUart = pxaUartInit(mem, rescheduleCb, ic, PXA_FFUART_BASE, PXA_I_FFUART, socRev == 2);
     stUart = pxaUartInit(mem, rescheduleCb, ic, PXA_STUART_BASE, PXA_I_STUART, socRev == 2);
     btUart = pxaUartInit(mem, rescheduleCb, ic, PXA_BTUART_BASE, PXA_I_BTUART, socRev == 2);
@@ -377,6 +405,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     sp.ssp3 = ssp[2];
     if (socRev == 2) sp.kpc = kpc;
     irUart = deviceType == deviceTypeTG50 ? ffUart : stUart;
+    // The virtual cable queues bytes before delivery. Leave SIR on the baud clock.
+    if (treo) pxaUartSetBufferedSerialReceive(stUart);
     // The E2's FFUART is its serial port (the T|X's runs paced as a PXA27x); a host endpoint needs the paced model.
     if (deviceProfileIsE2Board5(deviceType)) pxaUartSetPacing(ffUart, true);
     if (profile && profile->capabilities.infrared) {
@@ -413,7 +443,33 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     sp.uarts[3] = btUart;
 
     dev = deviceSetup(deviceType, &sp, rescheduleCb, getEmuTime, kp, vSD, nandContent, nandSize,
-                      &bufferNand);
+                      &bufferNand, treo);
+    if (treo) {
+        static constexpr NandSpecs specs{DiskOnChip::rowSize,
+            DiskOnChip::rowCount / DiskOnChip::rowsPerBlockPair, 7, 0, 0, {}};
+        sp.nand = nandInit(nandContent, &bufferNand, rescheduleCb, nandSize, &specs, nullptr, nullptr);
+        if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
+        treoBoard = std::make_unique<Treo650BootBoard>(sp.nand);
+        if (!treoBoard->Attach(mem, gpio, getEmuTime, rescheduleCb)) ERR("cannot map Treo boot board");
+        deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
+        auto network = std::make_unique<TreoCellularNetwork>();
+        treoNetwork = network.get();
+        const auto firmware = treo650Firmware::identifyIpl(static_cast<const uint8_t*>(romData), romSize);
+        if (firmware == treo650Firmware::Variant::Sprint112) {
+            treoBoard->ConnectRadio(btUart, ffUart, std::make_unique<frondRadio::CdmaModem>(std::move(network)),
+                std::getenv("FROND_TREO_CDMA_TRACE") != nullptr);
+        } else {
+            std::unique_ptr<frondRadio::CellularLink> cellularLink;
+            if (const auto ports = std::getenv("FROND_TREO_GSM_LINK")) {
+                cellularLink = frondRadio::CellularLink::Local(ports);
+                if (!cellularLink) std::fprintf(stderr, "Treo GSM could not open its local link\n");
+            }
+            auto radio = std::make_unique<frondRadio::GsmModem>(std::move(network), std::move(cellularLink));
+            deviceAttachTreoRadio(dev, radio.get());
+            treoBoard->ConnectRadio(ffUart, std::move(radio),
+                std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
+        }
+    }
     deviceSetTransportObserver(dev, RefreshTransportPins, this);
     if (spitz) {
         spitzOhci = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
@@ -459,6 +515,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     ApplySdWriteProtect(false);
     pxaPwrClkConnectWakeSources(pwrClk, gpio, rtc, socRev == 2 ? kpc : nullptr);
 
+    if (treo) deviceSetSdCardInserted(dev, false);
     if (spitz) {
         deviceSetSdCardInserted(dev, false);
         deviceObserveSpitzSdPower(dev, [](void* context) {
@@ -710,10 +767,18 @@ bool SocPXA::PressHotSync() {
     return true;
 }
 bool SocPXA::HoldSwitchOn() const { return deviceHoldSwitchOn(dev); }
+SoC::Attention SocPXA::GuestAttention() { return treoBoard ? treoBoard->Attention() : Attention{}; }
+
+bool SocPXA::TreoKeyboardLight() const {
+    // Palm lights the keys whenever the screen is on. The DAL blanks PWM0 before entering sleep.
+    return treoBoard && !PowerSleeping() && pxaLcdIsEnabled(lcd) && pxaPwmRegisters(pwm[0]).duty;
+}
+
 bool SocPXA::BatterySupported() const { return deviceBatterySupported(dev); }
 bool SocPXA::SetBattery(const BatteryPower& value) {
     if (!deviceSetBattery(dev, value)) return false;
     battery = value;
+    if (treoBoard) treoBoard->SetBattery(value);
     return true;
 }
 
@@ -736,6 +801,7 @@ int SocPXA::HeadphoneDetectPin() const {
     const auto type = deviceGetType(dev);
     // The T|X DAL at 0x200960c8 and the E2 DAL at 0x200a3df6 read these pins.
     if (deviceTypeIsZaurus5(type)) return 116;
+    if (type == deviceTypeTreo650) return 38;
     if (type == deviceTypeTX) return 107;
     if (type == deviceTypeZire31 || deviceProfileIsE2Board5(type)) return 12;
     return -1;
@@ -748,7 +814,11 @@ bool SocPXA::HeadphonesSupported() const {
 
 void SocPXA::ApplyHeadphones() {
     const int pin = HeadphoneDetectPin();
-    if (pin >= 0) pxaGpioSetState(gpio, pin, HeadphonesIn());
+    if (treoBoard) {
+        // The jack switch pulls GPIO38 low when the plug is inserted.
+        pxaGpioSetState(gpio, pin, !headphones);
+        deviceSetCodecHeadphones(dev, headphones);
+    } else if (pin >= 0) pxaGpioSetState(gpio, pin, HeadphonesIn());
     else if (deviceGetType(dev) == deviceTypeZire72) deviceSetCodecHeadphones(dev, headphones);
 }
 
@@ -801,7 +871,12 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                 pxaLcdTickSpitz(lcd, GetTime(), pxaPwrClkLcdHz(pwrClk),
                                 deviceSpitzPanelBrightness(dev), deviceSpitzPanelQvga(dev));
             else {
-                if (type == deviceTypeZire31) {
+                if (treoBoard) {
+                    const auto pwm0 = pxaPwmRegisters(pwm[0]);
+                    const auto duty = pwm0.duty & 0x3ff, period = (pwm0.period & 0x3ff) + 1;
+                    const auto level = pwm0.duty & 0x400 ? 255u : std::min(255u, 255u * duty / period);
+                    pxaLcdSetBrightness(lcd, level);
+                } else if (type == deviceTypeZire31) {
                     // The ROM programs PWM0 with duty 15 (Low) or 44 (High) of period 56; High is full. Full until the period is set.
                     const auto regs = pxaPwmRegisters(pwm[0]);
                     pxaLcdSetBrightness(lcd, regs.period ? std::min<uint32_t>(255, 255 * regs.duty / 44) : 255);
@@ -830,6 +905,7 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
             return Batch0Ticks();
 
         case SCHEDULER_TASK_AUX_2:
+            if (treoBoard && !HostIoPaused()) treoBoard->PollRadioPeer();
             // Complete controller fences even while the guest UART clock is off.
             deviceServiceBluetoothReset(dev);
             PumpEventQueues();
@@ -948,6 +1024,10 @@ void SocPXA::ResumePowerSleep() {
         memoryBufferMarkRangeDirty(&bufferSram, bank * 0x10000, 0x10000);
     }
     pxaPwrClkFinishSleep(pwrClk);
+    if (treoBoard) {
+        // The IPL issues its SDRAM initialisation writes at the resume entry before DE0 is set.
+        pxaMemCtrlrHoldSdram(memCtrl);
+    }
     RefreshSpitzUsbHost();
     if (spitzDirectBoot) {
         // CS0 sets up the retained SDRAM and enters the guest's physical PSPR
@@ -1127,7 +1207,9 @@ void SocPXA::ApplySdWriteProtect(bool inserted) {
     vsdSetWriteProtect(vSD, locked);
     if (type == deviceTypeZire31) return;
     // Sharp's stock pxa_sd_write_protected reads an active-high switch on GPIO81.
-    const unsigned pin = deviceTypeIsZaurus5(type) ? 81 : (deviceProfileIsE2Board5(type) ? 51 : 115);
+    // The Treo bootloader checks write protect in GPLR0 bit 22.
+    const unsigned pin = treoBoard ? 22 : deviceTypeIsZaurus5(type) ? 81 :
+                         (deviceProfileIsE2Board5(type) ? 51 : 115);
     pxaGpioSetState(gpio, pin, locked);
 }
 
@@ -1217,6 +1299,10 @@ std::string SocPXA::SpitzUsbHostState() const {
 }
 
 bool SocPXA::SetUsbTestCable(bool connected) {
+    if (treoBoard) {
+        treoBoard->SetUsbAttached(connected);
+        return true;
+    }
     if (deviceTypeIsZaurus5(GetDeviceType())) {
         if (connected && SpitzUsbDriveAttached()) return false;
         spitzUsbCableAttached = connected;
@@ -1240,6 +1326,7 @@ bool SocPXA::SetUsbTestCable(bool connected) {
 }
 
 bool SocPXA::UsbTestCableAttached() {
+    if (treoBoard) return treoBoard->UsbAttached();
     if (deviceTypeIsZaurus5(GetDeviceType())) return spitzUsbCableAttached;
     if (GetDeviceType() == deviceTypeTG50) return deviceTg50UsbCableAttached(dev);
     if (GetDeviceType() == deviceTypeZire31) return deviceZire31UsbCableAttached(dev);
@@ -1311,11 +1398,13 @@ void SocPXA::SetCameraSource(const CameraSource *source) {
 }
 
 void SocPXA::OnBeforeReset() {
+    if (treoBoard) treoBoard->BeforeReset();
     reinsertPalmWifi = PalmWifiInserted();
     EjectPalmWifi();
     if (!checkpointFenceDepth && !irReplacementDepth) deviceDisarmInput(dev);
     else microphoneInvalidatePending = true;
     resetRtc = pxaRtcRetained(rtc);
+    if (treoBoard) resetRtc.counterOffset += uint32_t(GetTime() / 1_sec);
     resetHold = deviceHoldSwitchOn(dev);
     resetSpitzLidClosed = SpitzLidClosed();
     resetSpitzSwivelled = SpitzSwivelled();
@@ -1325,6 +1414,11 @@ void SocPXA::OnBeforeReset() {
 
 void SocPXA::OnReset() {
     deviceEndReset(dev);
+    if (treoBoard) {
+        treoBoard->Reset();
+        treoBoard->SetBattery(battery);
+        ApplyHeadphones();
+    }
     resetSpitzMmcCard.reset();
     if (std::exchange(reinsertPalmWifi, false)) InsertPalmWifi();
     if (resetHold) deviceKey(dev, keyIdHold, true);
@@ -1334,7 +1428,7 @@ void SocPXA::OnReset() {
     // RAM-backed stores retain their reset-pin cause and running RTC. A power-on
     // cause lets the small ROM invalidate the store on boards that request it.
     if (GetDeviceType() == deviceTypeZire31 || GetDeviceType() == deviceTypeZire72 ||
-        GetDeviceType() == deviceTypeTG50 || deviceTypeIsZaurus5(GetDeviceType())) {
+        GetDeviceType() == deviceTypeTG50 || treoBoard || deviceTypeIsZaurus5(GetDeviceType())) {
         pxaPwrClkSetResetCause(pwrClk, powerOnReset ? 1 : 8);
         pxaRtcRestoreRetained(rtc, resetRtc);
     }
@@ -1442,6 +1536,10 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
     if (pxaI2sHasCodec(i2s))
         pxaI2sSetClockEnabled(i2s, pxaPwrClkI2sClock(pwrClk), false);
     deviceLoad(dev, loader, RestoringCheckpoint());
+    if (treoBoard) {
+        treoBoard->Load(loader);
+        if (!RestoringCheckpoint()) treoBoard->SetBattery(battery);
+    }
     if (deviceTypeIsZaurus5(GetDeviceType())) {
         pxaMmcRestoreMemoryCard(mmc, cardInserted && deviceSpitzSdPowered(dev) ? vSD : nullptr);
         deviceSetSdCardInserted(dev, cardInserted);
@@ -1572,6 +1670,7 @@ void SocPXA::OnSave(T &savestate) {
     }
 
     deviceSave(dev, savestate);
+    if (treoBoard) treoBoard->Save(savestate);
 }
 
 void SocPXA::AllocateBuffers() {
@@ -1689,6 +1788,7 @@ void SocPXA::DiscardMemoryStickSaveImage() {
 }
 
 void SocPXA::BeforeStateReplacement() {
+    if (treoBoard) treoBoard->BeginRadioCheckpoint();
     deviceFenceInput(dev, true);
     ++irReplacementDepth;
     deviceBeginBluetoothCheckpoint(dev);
@@ -1706,6 +1806,7 @@ void SocPXA::StateReplacementRefused(const std::function<void()>& restore) {
             pxaUartBeginCheckpoint(uart);
         }
     restore();
+    if (treoBoard) treoBoard->EndRadioCheckpoint();
     if(fastAudio) {fastAudio->GuestReplacementFinished();RestoreFastAudioRoute();}
     for (auto* uart : {ffUart, stUart, btUart, hwUart})
         if (uart) pxaUartEndCheckpoint(uart, false);
@@ -1716,6 +1817,10 @@ void SocPXA::StateReplacementRefused(const std::function<void()>& restore) {
 }
 
 void SocPXA::StateReplaced(StateReplacement replacement) {
+    if (treoBoard) {
+        if (!RestoringCheckpoint() && replacement == StateReplacement::load) treoBoard->CommitRadioLoad();
+        treoBoard->EndRadioCheckpoint();
+    }
     displacedPalmSdioWifi.reset();
     if (!RestoringCheckpoint()) {
         if (SpitzRemoteInserted()) headphones = false;
@@ -1745,6 +1850,7 @@ void SocPXA::StateReplaced(StateReplacement replacement) {
 }
 
 void SocPXA::BeginSerialCheckpoint() {
+    if (treoBoard) treoBoard->BeginRadioCheckpoint();
     deviceBeginBluetoothCheckpoint(dev);
     for (auto* uart : {ffUart, stUart, btUart, hwUart})
         if (uart) pxaUartBeginCheckpoint(uart);
@@ -1754,6 +1860,7 @@ void SocPXA::EndSerialCheckpoint() {
     for (auto* uart : {ffUart, stUart, btUart, hwUart})
         if (uart) pxaUartEndCheckpoint(uart, false);
     if (usbHostPaused) --usbHostPaused;
+    if (treoBoard) treoBoard->EndRadioCheckpoint();
     deviceEndBluetoothCheckpoint(dev,PowerSleeping());
     serialResumePending = true;
     if (spitzOhci && !UsbHostIoPaused() && spitzOhci->Wake() != UINT64_MAX) KickUsbHost();
@@ -1798,6 +1905,7 @@ void SocPXA::CycleBatch0() {
     if (hwUart) pxaUartProcess(hwUart);
     pxaUartProcess(stUart);
     pxaUartProcess(btUart);
+    if (treoBoard && treoBoard->BluetoothPending()) treoBoard->TickBluetooth();
     for (int i = 0; i < 3; i++) {
         if (ssp[i]) pxaSspPeriodic(ssp[i]);
     }
@@ -1823,6 +1931,7 @@ bool SocPXA::Batch0Required() {
     }
 
     if (deviceTaskRequired(dev, DEVICE_PERIODIC_TIER0)) return true;
+    if (treoBoard && treoBoard->BluetoothPending()) return true;
 
     if (pxaUartTaskRequired(ffUart) || pxaUartTaskRequired(stUart) || pxaUartTaskRequired(btUart))
         return true;
@@ -2084,6 +2193,10 @@ bool SocPXA::IrPowerEnabled() {
     // An input/alternate-function pin has not explicitly powered this link on.
     const auto type=GetDeviceType();
     if (type == deviceTypeTG50) return deviceTg50IrPowerEnabled(dev);
+    if (type == deviceTypeTreo650) {
+        constexpr uint32_t stUartClock = 1u << 5;
+        return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock);
+    }
     if (deviceTypeIsZaurus5(type)) {
         constexpr uint32_t stUartClock = 1u << 5;
         return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock) && deviceSpitzIrPowerEnabled(dev);
@@ -2094,13 +2207,16 @@ bool SocPXA::IrPowerEnabled() {
 }
 
 bool SocPXA::SerialEnabled() {
+    // Stock Serial Manager uses STUART in plain mode for the Treo's RS232 connection.
+    if (GetDeviceType() == deviceTypeTreo650)
+        return !HostIoPaused() && !irReplacementDepth && !PowerSleeping() && pxaUartPlainEnabled(stUart);
     // Original Sony wired driver selects ISR0 and drives the GPIO27 mux high.
     return GetDeviceType()==deviceTypeTG50 && !HostIoPaused() && !irReplacementDepth &&
         !PowerSleeping() && !irKeyboard.Attached() && !irKeyboard.Pending() && pxaUartPlainEnabled(ffUart) &&
         pxaGpioGetState(gpio,27)==PxaGpioStateHigh;
 }
 SerialHostRoute SocPXA::GetSerialRoute() {
-    if (GetDeviceType()!=deviceTypeTG50) return {};
+    if (GetDeviceType() != deviceTypeTG50 && GetDeviceType() != deviceTypeTreo650) return {};
     return {this,[](void* p,const SerialHostHooks* h){return static_cast<SocPXA*>(p)->SetSerialHostHooks(h);},
         [](void* p){return static_cast<SocPXA*>(p)->SerialEnabled();},
         [](void* p){auto* s=static_cast<SocPXA*>(p);return s->HostIoPaused() || s->irReplacementDepth!=0 || s->PowerSleeping();},
@@ -2109,9 +2225,10 @@ SerialHostRoute SocPXA::GetSerialRoute() {
 bool SocPXA::SetSerialHostHooks(const SerialHostHooks* hooks) {
     // The game controller holds the line until it's detached.
     if (serialHostHooks.context == this) return false;
-    if (hooks && (GetDeviceType()!=deviceTypeTG50 || !hooks->context || !hooks->read || !hooks->write ||
+    if (hooks && ((GetDeviceType() != deviceTypeTG50 && GetDeviceType() != deviceTypeTreo650) ||
+        !hooks->context || !hooks->read || !hooks->write ||
         !hooks->pending || !hooks->replaced || !hooks->modeChanged || serialHostHooks.context ||
-        irHostHooks.context || irKeyboard.Attached() || irKeyboard.Pending() || !pxaUartIrState(ffUart).idle)) return false;
+        irHostHooks.context || irKeyboard.Attached() || irKeyboard.Pending() || !pxaUartIrState(irUart).idle)) return false;
     serialHostHooks=hooks?*hooks:SerialHostHooks{};
     return true;
 }
@@ -2217,7 +2334,38 @@ void SocPXA::ReleaseKeyboard() {
     if (irKeyboard.Pending()) RescheduleCB(this,RESCHEDULE_TASK_UART);
 }
 
-bool SocPXA::SetBluetooth(const std::string& path,std::string& error) {return deviceSetBluetooth(dev,path,error);}
+std::string SocPXA::PhoneState() const {
+    if (!treoBoard) return "unavailable";
+    return std::string(treoBoard->PhonePowered() ? "on" : "off") + " " +
+        (treoBoard->PhoneHasSim() ? (treoBoard->PhoneSimInserted() ? "in" : "out") : "-") +
+        " " + std::to_string(treoBoard->PhoneSignal());
+}
+
+bool SocPXA::SetPhonePower(bool on) {
+    if (!treoBoard) return false;
+    if (treoBoard->PhonePowered() != on) JamKey(keyIdPower, 2600);
+    return true;
+}
+
+bool SocPXA::SetPhoneSim(bool in) { return treoBoard && treoBoard->PhoneSetSim(in); }
+
+bool SocPXA::SetPhoneSignal(unsigned value) { return treoBoard && treoBoard->PhoneSetSignal(value); }
+
+bool SocPXA::SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                              std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                              frondRadio::MessagingCapabilities capabilities) {
+    if (!treoBoard || !treoNetwork || (capabilities.mms && (!router || !mms))) return false;
+    if (!treoBoard->SetMessagingRouter(std::move(router), number, capabilities)) return false;
+    treoNetwork->SetMmsService(capabilities.mms ? std::move(mms) : nullptr,
+        frondRadio::MessagingRouter::CanonicalNumber(number));
+    return true;
+}
+
+bool SocPXA::SetBluetooth(const std::string& path, std::string& error) {
+    if (!deviceSetBluetooth(dev, path, error)) return false;
+    if (treoBoard) RescheduleCB(this, RESCHEDULE_TASK_UART);
+    return true;
+}
 std::string SocPXA::BluetoothState() {return deviceBluetoothState(dev);}
 SocPXA::~SocPXA() {
     cpuDropJit(cpu);
@@ -2226,6 +2374,7 @@ SocPXA::~SocPXA() {
     deviceStopBluetooth(dev);
     cpuSetEarlyAudioHook(cpu,nullptr,nullptr,0,0);
     deviceDestroy(dev);
+    if (treoBoard) nandDestroy(nand);
 }
 
 void SocPXA::RestoreFastAudioRoute() {

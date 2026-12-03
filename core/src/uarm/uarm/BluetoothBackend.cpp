@@ -129,6 +129,7 @@ bool BluetoothBackend::Open(const std::string& path,std::string& error) {
 void BluetoothBackend::Close() {
     if (Connected()) closeSocket(static_cast<HostSocket>(fd));
     fd=-1;incoming.clear();outgoing.clear();received.clear();expected=sentAt=readAt=frameRemaining=0;addressReplyDue=false;
+    frameCompletionOpcode = 0;
 }
 // Command Complete or Command Status for Write_BD_ADDR. A controller without it answers
 // Unknown Command and keeps its own address.
@@ -188,15 +189,19 @@ void BluetoothBackend::Poll(bool receive) {
         if(n<=0 || !Consume(bytes.data(),size_t(n))){Close();return;}
     }
 }
-uint16_t BluetoothBackend::Read() {
+uint16_t BluetoothBackend::Read(uint16_t* completedCommand) {
+    if (completedCommand) *completedCommand = 0;
     if(!Pending())return 0x100;
     if(!frameRemaining){
         // Consume exposes complete validated frames only. Retain this frame's
         // ownership across byte callbacks and receive-buffer compaction.
         const auto* p=received.data()+readAt;
         frameRemaining=p[0]==4?3+p[2]:p[0]==2?5+p[3]+(size_t(p[4])<<8):4+p[3];
+        frameCompletionOpcode = p[0] == 4 && p[1] == 14 && p[2] >= 3
+                                    ? uint16_t(p[4] | (uint16_t(p[5]) << 8))
+                                    : 0;
     }
-    --frameRemaining;
+    if (!--frameRemaining && completedCommand) *completedCommand = frameCompletionOpcode;
     const auto c=received[readAt++];
     if(readAt==received.size()){received.clear();readAt=0;}
     return c;

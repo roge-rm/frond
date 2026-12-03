@@ -74,6 +74,7 @@ struct PxaUart {
         void* context;
         uint8_t modemInputs;
     } suspended;
+    bool bufferedSerialReceive;
     uint32_t disableCount;     // IER[UUE] clears seen, for host peers; never serialized
 
     bool Paced() const { return (fifoOccupancy || timedByBoard) && baseAddr != PXA_HWUART_BASE; }
@@ -614,6 +615,15 @@ uint8_t pxaUartGetModemOutputs(const PxaUart* uart) {
     return outputs;
 }
 
+void pxaUartSetBufferedSerialReceive(PxaUart* uart) {
+    uart->bufferedSerialReceive = true;
+}
+
+bool pxaUartHostReceiveReady(const PxaUart* uart) {
+    if (uart->HasModem()) return pxaUartGetModemOutputs(uart) & PXA_UART_RTS;
+    return pxaUartReceiverEnabled(uart);
+}
+
 bool pxaUartHwReceiveReady(const PxaUart* uart) {
     return uart->baseAddr==PXA_HWUART_BASE && uart->Clocked() && uart->Divisor() &&
         !(uart->MCR & UART_MCR_LOOP) && pxaUartPrvRtsAsserted(uart);
@@ -788,9 +798,14 @@ void pxaUartProcess(struct PxaUart *uart)  // advance one serial-clock batch
 
     // now process receiving
     bool received = receivedLoop;
+    const bool bufferedSerial = uart->bufferedSerialReceive && !(uart->ISR & 3);
     if (uart->Loopback()) {
-    } else if (!uart->Paced()) {
-        v = pxaUartPrvGetchar(uart);
+    } else if (!uart->Paced() || bufferedSerial) {
+        const bool room = (uart->FCR & UART_FCR_TRFIFOE)
+            ? pxaUartPrvFifoUsed(&uart->RX) < UART_FIFO_DEPTH
+            : !(uart->LSR & UART_LSR_DR);
+        if (bufferedSerial) uart->receiveRemaining = 0;
+        v = !bufferedSerial || room ? pxaUartPrvGetchar(uart) : UART_CHAR_NONE;
         if (v != UART_CHAR_NONE) {
             pxaUartPrvReceive(uart, v);
             received = true;

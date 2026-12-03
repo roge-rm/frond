@@ -118,6 +118,8 @@ template<>
             code.mov(t.cvt64(), qword[page + t.cvt64() + 20512]);
             code.add(t.cvt64(), remaining);
             code.sub(t.cvt64(), qword[page + 12288]);
+            // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
+            if (ctx.frond_through) code.sub(t.cvt64(), static_cast<u32>(ctx.frond_through));
             code.cmp(t.cvt64(), qword[page + 12304]);
             code.jl(abort, code.T_NEAR);
             code.mov(t.cvt64(), remaining);

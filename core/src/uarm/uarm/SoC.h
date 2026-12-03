@@ -171,6 +171,7 @@ class SoC {
     // False on a board with no PACE or guest calls: installs, exports, launches and the database list.
     virtual bool GuestServicesSupported() const { return true; }
     virtual bool HardResetSupported() const { return true; }
+    bool TreoHardResetPowerHeld() { return jammedKey == keyIdPower && GetDeviceType() == deviceTypeTreo650; }
     // The rx1950 was made with a CEBL of any firmware; its session records that (MachineSession.h).
     virtual bool AnyFirmware() const { return false; }
     // A saved session opened again after `seconds` closed: a board whose RTC is kept in the state and runs on guest

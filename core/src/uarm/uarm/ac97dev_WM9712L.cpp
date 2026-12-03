@@ -1,8 +1,10 @@
 //(c) uARM project    https://github.com/uARM-Palm/uARM    uARM@dmitry.gr
 
 #include "ac97dev_WM9712L.h"
+#include "radio/GsmModem.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -12,7 +14,7 @@
 #include "cputil.h"
 #include "savestate/savestateAll.h"
 
-// Version 1 adds the ADC model (Zire 72 only); boards without it keep writing version 0.
+// Version 1 adds the ADC state. Boards without an ADC model write version 0.
 #define SAVESTATE_VERSION 0
 #define SAVESTATE_VERSION_ADC 1
 
@@ -84,6 +86,11 @@ struct WM9712L {
     // gpio
     uint16_t gpioCfg, gpioPolTyp, gpioSticky, gpioWake, gpioStatus, gpioSharing;
     bool headphoneInput, headphones;
+    bool treoAudio, treoHeadset;
+    frondRadio::GsmModem* treoRadio;
+    bool voiceClockValid;
+    uint64_t voiceClock, voicePhase, voicePlaybackPhase;
+    int16_t voiceSample;
 
     // rates
     uint16_t dacRate, auxDacRate, adcRate;
@@ -566,8 +573,51 @@ struct WM9712L *wm9712LInit(struct PxaAC97 *ac97, struct PxaGpio *gpio, int8_t p
     return wm;
 }
 
+static int16_t wm9712LPlaybackGain(int16_t sample, unsigned volume, unsigned dac) {
+    // DAC code 8 is unity. Its range is +12 to -34.5 dB. Output code 0 is unity.
+    static const auto gain = [] {
+        std::array<int32_t, 95> table{};
+        for (unsigned i = 0; i < table.size(); ++i)
+            table[i] = int32_t(std::round(32768.0 * std::pow(10.0, 1.5 * (8.0 - i) / 20.0)));
+        return table;
+    }();
+    return int16_t(std::clamp(int64_t(sample) * gain[volume + dac] / 32768, int64_t(-32768), int64_t(32767)));
+}
+
+static uint32_t wm9712LTreoOutput(const WM9712L* wm, uint32_t sample, bool phone = false) {
+    constexpr uint16_t mute = 0x8000;
+    if (wm->pdown2 & (phone ? 0x0800 : 0x0a00)) return 0;
+    const uint16_t mixer = phone ? wm->volPhone : wm->dacVol;
+    const bool hpMix = !(mixer & 0x8000);
+    const bool spkMix = !(mixer & 0x4000) && !(wm->pdown1 & 0x0080);
+    const bool hpBuffers = !(wm->pdown2 & 0x4000);
+    const bool headphones = wm->treoHeadset && hpBuffers && hpMix &&
+                            !(wm->pdown1 & 0x0010) && !(wm->volHP & mute);
+    // The Treo's earpiece uses OUT2. The rear loudspeaker uses OUT3 and its GPIO116 amplifier.
+    const bool receiver = !wm->treoHeadset && !(wm->pdown2 & 0x0400) && !(wm->pdown1 & 0x0008) &&
+                          !(wm->volOut2 & mute) && (wm->volOut3 & 0x0100 ? hpMix : spkMix);
+    const unsigned out3Source = (wm->volOut3 >> 9) & 3;
+    const bool speaker = hpBuffers && hpMix && !(wm->pdown1 & 0x0020) &&
+                         !(wm->volOut3 & mute) && (out3Source == 0 || out3Source == 2) &&
+                         pxaGpioGetState(wm->gpio, 116) == PxaGpioStateHigh;
+    if (!headphones && !speaker && !receiver) return 0;
+
+    const int16_t left = !phone && (wm->pdown1 & 0x4000) ? 0 : int16_t(sample);
+    const int16_t right = !phone && (wm->pdown1 & 0x2000) ? 0 : int16_t(sample >> 16);
+    const uint16_t output = headphones ? wm->volHP : speaker ? wm->volOut3 : wm->volOut2;
+    const unsigned lvol = (output >> 8) & 0x3f, rvol = output & 0x3f;
+    auto l = wm9712LPlaybackGain(left, speaker ? rvol : lvol, (phone ? mixer : mixer >> 8) & 0x1f);
+    auto r = wm9712LPlaybackGain(right, rvol, mixer & 0x1f);
+    if (!headphones) {
+        const auto mono = int16_t((int(l) + r) / 2);
+        l = mono;
+        r = mono;
+    }
+    return uint16_t(l) | (uint32_t(uint16_t(r)) << 16);
+}
+
 static void wm9712LprvNewAudioPlaybackSample(struct WM9712L *wm, uint32_t samp) {
-    if (wm->audioQueue) audioQueuePush(wm->audioQueue, samp);
+    if (wm->audioQueue) audioQueuePush(wm->audioQueue, wm->treoAudio ? wm9712LTreoOutput(wm, samp) : samp);
 }
 
 static bool wm9712LprvHaveAudioOutSample(struct WM9712L *wm, uint32_t *sampP) {
@@ -593,12 +643,20 @@ static bool wm9712LprvMicRight(const struct WM9712L *wm) {
     return wm9712LprvAdcRight(wm) && !(wm->recSel & 0x0007);
 }
 
+static AudioInputRoute wm9712LMicRoute(const WM9712L* wm) {
+    return wm->treoHeadset ? AudioInputRoute::externalMic : AudioInputRoute::internalMic;
+}
+
 AudioInputDemand wm9712LInputDemand(struct WM9712L *wm) {
     AudioInputDemand demand;
-    demand.route = AudioInputRoute::internalMic;
+    demand.route = wm9712LMicRoute(wm);
     demand.fenced = wm->inputFences != 0;
     demand.active = wm9712LprvAdcRunning(wm) && (wm9712LprvMicLeft(wm) || wm9712LprvMicRight(wm));
-    if (demand.active) {
+    if (wm->treoRadio && wm->treoRadio->VoiceActive()) {
+        demand.active = true;
+        demand.rateNumerator = frondRadio::GsmModem::voiceRate;
+        demand.rateDenominator = 1;
+    } else if (demand.active) {
         demand.rateNumerator = wm->adcRate;
         demand.rateDenominator = 1;
     }
@@ -630,6 +688,23 @@ void wm9712LEnableAdc(struct WM9712L *wm, struct GetEmuTime getTime) {
     wm->adcModel = true;
     wm->getTime = getTime;
     wm->alcGain = 23;
+}
+
+void wm9712LEnableTreoAudio(WM9712L* wm, struct GetEmuTime getTime) {
+    wm->treoAudio = true;
+    wm9712LEnableAdc(wm, getTime);
+}
+
+void wm9712LSetTreoRadio(WM9712L* wm, frondRadio::GsmModem* radio) {
+    wm->treoRadio = radio;
+}
+
+void wm9712LSetTreoHeadset(WM9712L* wm, bool in) {
+    wm->treoHeadset = in;
+    // The three jack sense readings match the stock four-pole headset with a microphone.
+    wm->vAux[WM9712LauxPinAux1] = in ? 256 : 0;
+    wm->vAux[WM9712LauxPinAux2] = in ? 1024 : 0;
+    wm->vAux[WM9712LauxPinBmon] = in ? 256 : 0;
 }
 
 // Static record PGA (0x1c): bit 15 mutes; bits 13:8 and 5:0 are the left and right gain, in
@@ -695,7 +770,7 @@ static uint32_t wm9712LprvAdcFrame(struct WM9712L *wm) {
     const bool left = wm9712LprvMicLeft(wm), right = wm9712LprvMicRight(wm);
     int32_t input = 0;
     if ((left || right) && !wm->inputFences && wm->input.pull)
-        input = wm->input.pull(wm->input.context, AudioInputRoute::internalMic, wm->adcRate, 1);
+        input = wm->input.pull(wm->input.context, wm9712LMicRoute(wm), wm->adcRate, 1);
     // Mic preamp boost 0x0e bit 7 and record boost 0x1a bit 14, 20 dB each.
     const unsigned boost = ((wm->volMic & 0x80) ? 20 : 0) + ((wm->recSel & 0x4000) ? 20 : 0);
     const unsigned alc = wm9712LprvAlcChannels(wm);
@@ -790,16 +865,15 @@ static uint16_t wm9712LprvGetSample(struct WM9712L *wm, enum WM9712LsampleIdx wh
     return ret;
 }
 
-static bool wm9712LprvHaveModemOutSample(struct WM9712L *wm, uint32_t *sampP) {
+static bool wm9712LprvHaveDigitiserSample(struct WM9712L *wm, uint32_t *sampP) {
     uint16_t retVal;
 
     // if we are not in slot mode, and we have unread data, we cannot proceed and bail out early
     if (!(wm->digiRegs[0] & 0x08) && wm->haveUnreadPenData && (wm->digiRegs[1] & 0x0200))
         return false;
 
-    // if we are in slot mode but any slot except 5 is selected, provide no data - pxa255 cnanot get
-    // it anyways, plus this is callback for modem data (slot5)
-    if ((wm->digiRegs[0] & 0x08) && (wm->digiRegs[0] & 0x07)) return false;
+    // The PXA has receive FIFOs for AC-Link slots 5 and 6.
+    if ((wm->digiRegs[0] & 0x08) && (wm->digiRegs[0] & 0x07) > 1) return false;
 
     // Continuous pen conversions require the digitiser to be powered. Auxiliary
     // polling remains available while pen detection is armed for wake-up.
@@ -858,11 +932,53 @@ static bool wm9712LprvHaveModemOutSample(struct WM9712L *wm, uint32_t *sampP) {
     return false;
 }
 
-void wm9712Lperiodic(struct WM9712L *wm) {
-    uint32_t val;
+static void wm9712LTreoVoice(WM9712L* wm, uint32_t dac) {
+    if (wm->treoRadio->IoPaused()) return;
+    constexpr auto voiceRate = frondRadio::GsmModem::voiceRate;
+    constexpr auto playbackRate = 44100;
+    constexpr uint64_t second = 1'000'000'000;
+    const auto now = wm->getTime.getTimeF(wm->getTime.userdata);
+    if (!wm->voiceClockValid || now < wm->voiceClock) {
+        wm->voiceClockValid = true;
+        wm->voiceClock = now;
+        wm->voicePhase = wm->voicePlaybackPhase = 0;
+        wm->voiceSample = 0;
+        return;
+    }
+    const auto elapsed = std::min<uint64_t>(now - wm->voiceClock, 20'000'000);
+    wm->voiceClock = now;
+    wm->voicePhase += elapsed * voiceRate;
+    while (wm->voicePhase >= second) {
+        wm->voicePhase -= second;
+        const auto mic = !wm->inputFences && wm->input.pull ?
+            wm->input.pull(wm->input.context, wm9712LMicRoute(wm), voiceRate, 1) : 0;
+        wm->treoRadio->SendVoice(mic);
+        wm->voiceSample = wm->treoRadio->ReceiveVoice();
+    }
+    if (!wm->audioQueue) return;
+    wm->voicePlaybackPhase += elapsed * playbackRate;
+    const uint32_t phoneSample = uint16_t(wm->voiceSample);
+    const auto phone = wm9712LTreoOutput(wm, phoneSample | (phoneSample << 16), true);
+    const auto pcm = wm9712LTreoOutput(wm, dac);
+    const auto mix = [](uint32_t a, uint32_t b) {
+        return uint16_t(std::clamp(int(int16_t(a)) + int(int16_t(b)), -32768, 32767));
+    };
+    const auto mixed = mix(phone, pcm) | (uint32_t(mix(phone >> 16, pcm >> 16)) << 16);
+    while (wm->voicePlaybackPhase >= second) {
+        wm->voicePlaybackPhase -= second;
+        audioQueuePush(wm->audioQueue, mixed);
+    }
+}
 
-    if (pxaAC97clientClientWantData(wm->ac97, Ac97PrimaryAudio, &val))
-        wm9712LprvNewAudioPlaybackSample(wm, val);
+void wm9712Lperiodic(struct WM9712L *wm) {
+    uint32_t val = 0;
+    const bool play = pxaAC97clientClientWantData(wm->ac97, Ac97PrimaryAudio, &val);
+    if (wm->treoRadio && wm->treoRadio->VoiceActive()) {
+        wm9712LTreoVoice(wm, play ? val : 0);
+    } else {
+        wm->voiceClockValid = false;
+        if (play) wm9712LprvNewAudioPlaybackSample(wm, val);
+    }
 
     if (wm9712LprvAdcRunning(wm))
         wm9712LprvAdcAdvance(wm);
@@ -872,11 +988,13 @@ void wm9712Lperiodic(struct WM9712L *wm) {
             pxaAC97clientClientHaveData(wm->ac97, Ac97PrimaryAudio, val);
     }
 
-    if (wm9712LprvHaveMicOutSample(wm, &val))
+    // Slot 6 carries the digitiser through the PXA microphone FIFO when selected.
+    const bool digitiserOnMic = (wm->digiRegs[0] & 0x0f) == 0x09;
+    if (!digitiserOnMic && wm9712LprvHaveMicOutSample(wm, &val))
         pxaAC97clientClientHaveData(wm->ac97, Ac97SecondaryAudio, val);
 
-    if (wm9712LprvHaveModemOutSample(wm, &val))
-        pxaAC97clientClientHaveData(wm->ac97, Ac97PrimaryModem, val);
+    if (wm9712LprvHaveDigitiserSample(wm, &val))
+        pxaAC97clientClientHaveData(wm->ac97, digitiserOnMic ? Ac97SecondaryAudio : Ac97PrimaryModem, val);
 }
 
 void wm9712LsetAuxVoltage(struct WM9712L *wm, enum WM9712LauxPin which, uint32_t mV) {

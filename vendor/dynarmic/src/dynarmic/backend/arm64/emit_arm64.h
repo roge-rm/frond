@@ -141,6 +141,9 @@ struct EmitConfig {
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint, A32 only).
     const u32* frond_cost_hint = nullptr;
     const bool* frond_cost_hint_on = nullptr;
+    const bool* frond_cost_through_access = nullptr;
+    // Frond: where Xticks is stored for Jit::TicksRemainingNow before a callback that reads it.
+    s64* frond_ticks_now = nullptr;
     // Frond: separate absolute-offset tables for loads and stores, A32 only.
     bool frond_split_page_tables = false;
     // With an arena in Xfastmem, load the store table address where needed.

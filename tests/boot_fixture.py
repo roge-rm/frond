@@ -140,6 +140,8 @@ def launcher_fixture(device, nor, nand=None, engine='exact', variant=None):
     The logs hold setup.log and the setup frames. The build fails if the launcher check doesn't pass.
     """
     image = ['--device', device, nor, '--engine', engine] + (['--nand', nand] if nand else [])
+    if device == 'palm-treo650':
+        image.append('--emulated-time')
     core_path = palm_boot.core_for(device)
 
     def build(session, logs):
@@ -161,4 +163,4 @@ def launcher_fixture(device, nor, nand=None, engine='exact', variant=None):
 
     variant_id = variant['id'] if isinstance(variant, dict) else variant
     return fixture(device, core_path, [p for p in (nor, nand) if p], build,
-                   tag=f'launcher:{engine}:{variant_id or ""}')
+                   tag=f'launcher:{engine}:{variant_id or ""}' + (':guest-time' if device == 'palm-treo650' else ''))

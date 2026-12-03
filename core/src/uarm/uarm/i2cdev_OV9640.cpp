@@ -137,12 +137,12 @@ Ov9640 *ov9640Init(PxaI2c *i2c, PxaGpio *gpio, Ov9640Pins pins) {
 
 void ov9640Destroy(Ov9640 *ov) { free(ov); }
 
-Ov9640Output ov9640Output(const Ov9640 *ov, uint32_t mclkHz) {
-    Ov9640Output out{};
+CameraSensorOutput ov9640Output(const Ov9640 *ov, uint32_t mclkHz) {
+    CameraSensorOutput out{};
     const uint8_t com7 = ov->regs[regCom7], com15 = ov->regs[regCom15];
-    if (com7 & 0x01) out.format = Ov9640Format::rawBayer;
-    else if (com7 & 0x04) out.format = (com15 & 0x30) == 0x30 ? Ov9640Format::rgb555 : Ov9640Format::rgb565;
-    else out.format = Ov9640Format::yuv422;
+    if (com7 & 0x01) out.format = CameraBusFormat::rawBayer;
+    else if (com7 & 0x04) out.format = (com15 & 0x30) == 0x30 ? CameraBusFormat::rgb555 : CameraBusFormat::rgb565;
+    else out.format = CameraBusFormat::yuv422;
     out.yuvOrder = (ov->regs[regTslb] >> 2) & 3;
     // COM7 picks the size, largest bit first; COM1 bit 5 halves QVGA and QCIF again.
     if (com7 & 0x40) { out.width = 640; out.height = 480; }

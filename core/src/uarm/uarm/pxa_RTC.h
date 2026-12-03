@@ -9,6 +9,7 @@
 
 struct PxaRtc;
 
+void pxaRtcUseGuestClock(PxaRtc* rtc, uint32_t (*seconds)(void*), void* context);
 void pxaRtcSetWakeCallback(PxaRtc* rtc, void (*callback)(void*), void* context);
 void pxaRtcRefreshInterrupts(PxaRtc* rtc);
 

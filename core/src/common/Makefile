@@ -26,12 +26,22 @@ SOURCE_CXX = 						\
 	encoding.cpp					\
 	md5.cpp							\
 	rom_info5.cpp					\
+	treo650_import.cpp \
 	session/rle.cpp					\
 	session/session_file5.cpp		\
 	savestate/Chunk.cpp				\
 	savestate/ChunkProbe.cpp		\
 	modem/HayesModem.cpp			\
 	modem/PppServer.cpp				\
+	radio/CellularLink.cpp \
+	radio/Cmux.cpp \
+	radio/MessagingStore.cpp \
+	radio/MessagingRouter.cpp \
+	radio/MmsService.cpp \
+	radio/MmsWap.cpp \
+	radio/CdmaModem.cpp \
+	radio/GsmModem.cpp \
+	radio/SmsPdu.cpp \
 	ir/Sir.cpp						\
 	ir/IrLap.cpp					\
 	ir/IrLmp.cpp					\

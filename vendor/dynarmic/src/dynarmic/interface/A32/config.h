@@ -259,6 +259,8 @@ struct UserConfig {
     /// Needs enable_cycle_counting. x64 and arm64.
     const std::uint32_t* frond_cost_hint = nullptr;
     const bool* frond_cost_hint_on = nullptr;
+    /// Include the block's cycles through the current memory or coprocessor instruction in its timing.
+    const bool* frond_cost_through_access = nullptr;
 
     /// Frond, arm64 only: page tables for loads and for stores, each entry the host page's
     /// address less the guest page's (page_table[addr >> 12] + addr), null where the access

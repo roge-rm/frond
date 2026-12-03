@@ -58,8 +58,14 @@ enum KeyId {
     keyIdPadHome = keyIdPadY + 1,
     keyIdPadMenu = keyIdPadHome + 1,
     keyIdPadHold = keyIdPadMenu + 1,
+    keyIdVolumeUp = keyIdPadHold + 1,
+    keyIdVolumeDown = keyIdVolumeUp + 1,
     keyIdCount = keyIdKeyboard + 7 * 11
 };
+
+// Treo 650 keys in art order, beginning with Q and ending with Menu.
+constexpr KeyId treoKey(int n) { return KeyId(keyIdKeyboard + n); }
+constexpr int treoKeyCount = 36;
 
 // TG50 keyboard key at drive line 2-7 and column 0-6 of the ROM's keyboard code table; column c
 // reads sense bit (c == 0 ? 1 : c == 1 ? 0 : c). Column 0 holds the modifiers and Tab.

@@ -35,6 +35,7 @@
 #include "deviceSonyTG50.h"
 #include "device_configuration.h"
 #include "device_profile5.h"
+#include "treo650_firmware.h"
 #include "rom_info5.h"
 #include "MachineSession.h"
 #include "MsProCards.h"
@@ -147,7 +148,7 @@ struct Machine {
 bool pxaBoard(DeviceBoard5 board) {
     return board==DeviceBoard5::pxa255E2 || board==DeviceBoard5::pxa270Tx ||
            board==DeviceBoard5::pxa270Zire72 || board==DeviceBoard5::pxa250SonyTG50 ||
-           board==DeviceBoard5::pxa255Zire31 || board==DeviceBoard5::pxa270Spitz;
+           board==DeviceBoard5::pxa255Zire31 || board==DeviceBoard5::pxa270Spitz || board==DeviceBoard5::pxa270Treo650;
 }
 
 uint32_t ramSizeFromMemorySize(uint32_t memorySize) {
@@ -214,6 +215,10 @@ Machine loadSession(const char* path, const std::vector<uint8_t>& data, const st
         if (!frondNative::attachFolderMedia(card,folder)) throw std::runtime_error("the session's card did not open");
     }
     if (m.savestate.empty() || m.memory.empty()) throw std::runtime_error("complete RAM and peripheral state required");
+    if (m.device == deviceTypeTreo650 &&
+        (!treo650Firmware::isIpl(m.nor.data(), m.nor.size()) ||
+         m.nand.size() != profile->nandSize || m.ramSize != profile->minRam))
+        throw std::runtime_error("Palm Treo 650 session has invalid IPL, DiskOnChip or RAM geometry");
     if (m.device==deviceTypeTG50 && m.memory.size()!=tg50RamBackingSize+2*MEMORY_BUFFER_GRANULARITY)
         throw std::runtime_error("TG50 session requires complete RAM and CPU/peripheral state");
     return m;
@@ -224,6 +229,18 @@ Machine loadSession(const char* path, const std::vector<uint8_t>& data, const st
 // the file is never written.
 Machine loadNor(std::vector<uint8_t> data, const std::string& deviceName, const std::string& nandPath) {
     Machine m;
+    const bool treo = treo650Firmware::isIpl(data.data(), data.size());
+    if (treo || deviceName == "palm-treo650") {
+        if (!treo || (!deviceName.empty() && deviceName != "palm-treo650") || nandPath.empty())
+            throw std::runtime_error("Palm Treo 650 requires its IPL and DiskOnChip image");
+        m.nand = readFile(nandPath.c_str());
+        if (!treo650Firmware::isBootImage(m.nand.data(), m.nand.size()))
+            throw std::runtime_error("Palm Treo 650: invalid DiskOnChip boot image");
+        m.device = deviceTypeTreo650;
+        m.ramSize = deviceProfile5(m.device)->minRam;
+        m.nor = std::move(data);
+        return m;
+    }
     RomInfo5 rom(data.data(),data.size());
     DeviceType5 device=rom.IsValid()?rom.GetDeviceType():deviceTypeInvalid;
     if (!deviceName.empty()) {
@@ -932,6 +949,11 @@ int main(int argc, char** argv) {
         }
         const bool original=std::string(arg[4])=="original";
         soc->SetFollowCoreClock(original);
+        if (coldBoot && device == deviceTypeTreo650) {
+            auto rtc = static_cast<uint32_t>(epoch);
+            if (!memAccess(cpuGetMem(soc->GetCpu()), 0x40900000, sizeof(rtc), true, &rtc))
+                throw std::runtime_error("cannot set the Palm RTC");
+        }
         for (const auto& media : m.media)
             if (media.kind==frondMachine::kindNand && !frondNand::attachFile(soc->GetNand(),m.folder,media))
                 throw std::runtime_error("session NAND did not attach");

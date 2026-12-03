@@ -8,10 +8,11 @@
 // The ROM busy-wait delays the Fast engine skips (cpuPrvDelaySkip in CPU.cpp). Each pass loads OSCR
 // (base register + 16), compares it with a target and loops while it is at or below it. The TG50's
 // also leaves when OSCR drops below a low bound (r4), for a count that wrapped. A pass changes only
-// the loaded register and the flags. Matched by these instructions, from the head (the load) to the
-// branch back, wherever they sit.
+// the loaded register and the flags. The Treo waits compare elapsed ticks from a saved OSCR.
+// Matched by these instructions, from the head (the load) to the branch back.
 
-enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31 };
+enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal };
+constexpr uint8_t kNoLow = 0xff;
 
 struct DelayLoop {
     DelayLoopKind kind;
@@ -20,9 +21,9 @@ struct DelayLoop {
     uint32_t count;
     uint8_t value, base, target, low;  // registers: loaded, timer base, target, low bound (kNoLow: none)
     uint8_t failing;                   // the instruction whose condition fails on every pass, kNoLow: none
+    uint8_t start = kNoLow;            // subtract this register from OSCR if present
+    bool leavesAtEqual = false;
 };
-
-constexpr uint8_t kNoLow = 0xff;
 
 // Tungsten E2 at 2009ed2c (Thumb): ldr r1, [r2, #16]; cmp r1, r0; bls head.
 constexpr uint32_t kDelayLoopE2[] = {0x6911, 0x4281, 0xd9fc};
@@ -34,11 +35,21 @@ constexpr uint32_t kDelayLoopZire72[] = {0xe5910010, 0xe1500002, 0x9afffffc};
 // Zire 31 at 2008ec4c: ldr r1, [r2, #16]; cmp r1, r0; bls head.
 constexpr uint32_t kDelayLoopZire31[] = {0xe5921010, 0xe1510000, 0x9afffffc};
 
+// Treo 650 IPL at 0x1b8: ldr r3, [lr, #16]; sub r3, r3, r1; cmp r3, r12; blo head.
+// TPL at a174101c: ldr r1, [r3, #16]; sub r1, r1, r0; cmp r1, r2; blo head.
+// The DAL at 20082f4c (Thumb): ldr r1, [r5, #16]; subs r1, r1, r4; cmp r1, r0; bls head.
+constexpr uint32_t kDelayLoopTreoIpl[] = {0xe59e3010, 0xe0433001, 0xe153000c, 0x3afffffb};
+constexpr uint32_t kDelayLoopTreoTpl[] = {0xe5931010, 0xe0411000, 0xe1510002, 0x3afffffb};
+constexpr uint32_t kDelayLoopTreoDal[] = {0x6929, 0x1b09, 0x4281, 0xd9fb};
+
 constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::e2, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow},
     {DelayLoopKind::tg50, false, kDelayLoopTg50, 5, 1, 6, 0, 4, 2},
     {DelayLoopKind::zire72, false, kDelayLoopZire72, 3, 0, 1, 2, kNoLow, kNoLow},
     {DelayLoopKind::zire31, false, kDelayLoopZire31, 3, 1, 2, 0, kNoLow, kNoLow},
+    {DelayLoopKind::treoIpl, false, kDelayLoopTreoIpl, 4, 3, 14, 12, kNoLow, kNoLow, 1, true},
+    {DelayLoopKind::treoTpl, false, kDelayLoopTreoTpl, 4, 1, 3, 2, kNoLow, kNoLow, 0, true},
+    {DelayLoopKind::treoDal, true, kDelayLoopTreoDal, 4, 1, 5, 0, kNoLow, kNoLow, 4},
 };
 
 // What a pass that stays in the loop costs, and in *load what its load costs. on: the cost model's
@@ -57,9 +68,14 @@ inline uint32_t delayPassCost(const DelayLoop &l, bool on, cost::Core core, uint
     return sum;
 }
 
+inline uint32_t delayValue(const DelayLoop &l, uint32_t oscr, const uint32_t *r) {
+    return l.start == kNoLow ? oscr : oscr - r[l.start];
+}
+
 // Whether a pass that loads v stays in the loop. r: the registers.
 inline bool delayStays(const DelayLoop &l, uint32_t v, const uint32_t *r) {
-    return v <= r[l.target] && (l.low == kNoLow || v >= r[l.low]);
+    v = delayValue(l, v, r);
+    return (l.leavesAtEqual ? v < r[l.target] : v <= r[l.target]) && (l.low == kNoLow || v >= r[l.low]);
 }
 
 // The flags after a pass that loaded v and stayed: the last compare's (v against the target, or the
