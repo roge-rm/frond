@@ -6,6 +6,7 @@
 #include "pxa_UART.h"
 #include "sdcard.h"
 #include "soc_PXA.h"
+#include "timeutil.h"
 #include "treo650_board.h"
 
 #include <array>
@@ -312,6 +313,32 @@ void TestAudio(SocPXA& soc, ArmMem* mem, uint64_t hz) {
 }
 }
 
+// The RTC counts the host's clock when host-timed and keeps a set time through a save, in either mode.
+void TestHostClock(SocPXA& soc, ArmMem* mem) {
+    constexpr uint32_t rtc = 0x40900000;
+    const auto near = [](uint32_t value, uint32_t expected) { return value - expected <= 2; };
+    const auto guest = Read(mem, rtc);
+    soc.SetRtcHostTimed(true);
+    assert(near(Read(mem, rtc), guest));
+    const uint32_t set = uint32_t(palmEpochSeconds()) - 86400;
+    Write(mem, rtc, set);
+    assert(near(Read(mem, rtc), set));
+    assert(soc.Save());
+    const auto saved = soc.GetSavestate();
+    std::vector<uint8_t> state(static_cast<uint8_t*>(saved.data), static_cast<uint8_t*>(saved.data) + saved.size);
+    soc.ForwardClock(3 * 86400);
+    assert(near(Read(mem, rtc), set + 3 * 86400));
+    assert(soc.Load(state.size(), state.data()));
+    assert(near(Read(mem, rtc), set));
+    // The same state on guest time reads the same, and guest time moves it.
+    soc.SetRtcHostTimed(false);
+    assert(soc.Load(state.size(), state.data()));
+    const auto restored = Read(mem, rtc);
+    assert(near(restored, set));
+    soc.Run(312'000'000 * 2, 312'000'000);
+    assert(Read(mem, rtc) == restored + 2);
+}
+
 int main() {
     std::array<uint32_t, 512> ipl{};
     ipl[0] = 0xeafffffe;  // Branch to itself while the host advances the board.
@@ -446,4 +473,5 @@ int main() {
     assert(nandReadRawPage(soc.GetNand(), DiskOnChip::rowCount - 1, continued.data()));
     assert(continued == marker);
     TestConnections(soc, mem);
+    TestHostClock(soc, mem);
 }

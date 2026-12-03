@@ -1005,6 +1005,7 @@ test-modem: prepare $(COMMON_LIB) $(COMMON_NET_LIB)
 		$(shell pkg-config --cflags --libs slirp) -o $(OBJ_ROOT)/test-modem
 	$(OBJ_ROOT)/test-modem
 
+test: test-treo650-gsm test-treo650-cdma test-messaging-centre
 .PHONY: test-treo650-gsm
 test-treo650-gsm: prepare $(COMMON_LIB)
 	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -UNDEBUG -Icore/src/common tests/treo650-gsm.cpp \
@@ -1147,6 +1148,7 @@ test-compatibility: $(OBJ_ROOT)/test-compatibility-core
 	python3 tests/compatibility.py
 	python3 tests/app-compatibility.py
 
+test: test-treo650-native-import test-treo650-import
 .PHONY: test-treo650-native-import
 test-treo650-native-import: $(COMMON_LIB)
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Icore/src/common tests/treo650-native-import.cpp \
@@ -3942,6 +3944,7 @@ fuzz-run:
 		echo "$$t: exit $$? $$(grep -m1 -o 'SUMMARY: .*' $(FUZZ_OUT)/$$t-$(FUZZ_TIME)s.log)"; \
 	done
 
+test: test-treo650-machine test-diskonchip
 .PHONY: treo-boot-probe test-treo650-machine
 treo-boot-probe: $(OBJ_ROOT)/treo-boot-probe
 
