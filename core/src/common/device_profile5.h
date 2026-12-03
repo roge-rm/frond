@@ -1281,9 +1281,13 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
 
 // What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
 // the Portable Keyboard for the V, m100 and m500 connectors too, and Frond only runs the cradle-port one.
+// It never fit the Pilot 1000 and 5000. Every device with infrared can take an infrared keyboard, except
+// the Zaurus with its built-in one.
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint32_t pending = 0;
-    if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial &&
+    if (p.capabilities.infrared && !deviceTypeIsZaurus5(p.deviceType))
+        pending |= uint32_t(DeviceHardware5::infraredKeyboard);
+    if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&
         (p.group == DeviceGroup5::palmClassic || p.group == DeviceGroup5::ibm))
         pending |= uint32_t(DeviceHardware5::serialKeyboard);
     return pending & ~deviceProfileSupportedHardware5(p);

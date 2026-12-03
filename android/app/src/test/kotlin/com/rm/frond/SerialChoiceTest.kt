@@ -129,6 +129,9 @@ class SerialChoiceTest {
             assertEquals(id, true, requireNotNull(Device.byId(id)).directPpp)
         }
         for (id in listOf("pilot-2mb-upgrade", "pilot-original-2mb-upgrade")) assertEquals(id, true, requireNotNull(Device.byId(id)).serialKeyboard)
+        // The Pilot 1000 and 5000 have no keyboard row; the V keeps it greyed.
+        for (id in listOf("pilot-1000", "pilot-5000")) assertFalse(id, requireNotNull(Device.byId(id)).has(Device.SERIAL_KEYBOARD))
+        assertTrue(Device.byId("palm-v")!!.has(Device.SERIAL_KEYBOARD) && !Device.byId("palm-v")!!.runs(Device.SERIAL_KEYBOARD))
     }
 
     @Test fun pppFallsBackToOffOnAPilotWithoutNetLib() {
