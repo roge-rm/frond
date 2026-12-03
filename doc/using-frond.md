@@ -88,6 +88,10 @@ out/frond c3100.nand --device sharp-zaurus-sl-c3100 --work-folder c3100 --microd
 
 After setup, enter `save-session c3100/c3100.frond` at the core prompt. Reopen that file or import the complete `c3100` folder.
 
+#### Update mode
+
+Choose **Start in update mode…** beside Reset (the Machine menu on desktop, ⋮ on Android). Holding OK while you reset on desktop does the same. It shows Sharp's own Maintenance Menu. From there you can install Sharp's updaters or Cacko from an SD or CF card. The action is greyed out when the NAND has no update mode, as one made from Sharp's card updater doesn't. To add it, give Frond a DBK of the same model: `frond --zaurus-maintenance --nand c3100.nand --dbk SYSTC310.DBK --output c3100-update.nand`, or `--maintenance-dbk` with `tools/create-zaurus-nand.py`.
+
 #### Controls
 
 Use **Display → Lid** on desktop or **More → Settings → Display** on Android. Open shows the clamshell keyboard. Folded portrait shows the side roller, OK and Cancel. The bezel icons work by touch. **Battery door locked** is under Display on desktop and the Battery tab on Android.

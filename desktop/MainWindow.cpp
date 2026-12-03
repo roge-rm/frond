@@ -316,6 +316,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "cradle-setting") showCradle(ok ? message : QString());
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
         if (command == "psion-case" && ok) showPsionCase(message);
+        if (command == "zaurus-update-state") {
+            zaurusUpdateState = ok ? message : QStringLiteral("unavailable");
+            refresh();
+        }
         if (command == "zaurus-remote-state" && zaurusRemoteState.isEmpty()) {
             zaurusRemoteState = ok ? message : QStringLiteral("unavailable");
             refresh();
@@ -342,7 +346,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         pollGamepad();
         sendPartnershipAnswer();
         if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
-            client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state" : "zaurus-hardware");
+            client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
+                                     : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
     });
     printerTimer->start(1000);
     auto* danaPending = new QLabel(root);
@@ -1746,8 +1751,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
             (command == "cradle" || command == "reset" || command == "hard-reset") && send("cradle-setting")) return;
         if (!stopping && frondFirmware::isZaurus(runningDevice) &&
-            (command == "reset" || command == "hard-reset")) {
+            (command == "reset" || command == "hard-reset" || command == "zaurus-update-mode")) {
             zaurusUsbDriveKnown = false;
+            zaurusUpdateState.clear();
             send("zaurus-cf-network");
         }
         // frond-68k's state replies go on with the card's key and flags: the first word says it.
@@ -2470,6 +2476,7 @@ void MainWindow::refresh() {
     state.microphone = microphoneArmed ? "on" : microphoneState->text().isEmpty() ? "off" : "off " + microphoneState->text();
     state.network = network->currentData().toString();
     state.pcLinkUse = zaurusUsbDriveAttached ? tr("USB flash drive inserted") : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
+    state.updateAvailable = zaurusUpdateState == "available";
     state.barShown = runningBar->barShown();
     state.embedded = embedded;
     state.fullScreen = fullScreenOn;
@@ -2935,6 +2942,10 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::SaveCopy: saveCopyButton->click(); break;
         case Id::Log: logButton->click(); break;
         case Id::Reset: resetButton->click(); break;
+        case Id::UpdateMode:
+            if (QMessageBox::question(this, tr("Start in update mode"), tr("Restart the %1 in update mode now?").arg(deviceLabel())) == QMessageBox::Yes)
+                send("zaurus-update-mode");
+            break;
         case Id::HardReset: hardResetButton->click(); break;
         case Id::SaveStop: stopButton->click(); break;
         case Id::FullScreen: toggleFullScreen(); break;
@@ -3596,6 +3607,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     psionCase.clear();
     zaurusRemoteRelease->stop();
     zaurusRemoteState.clear();
+    zaurusUpdateState.clear();
     zaurusRemoteKey.clear();
     const auto caps = frondFirmware::capabilities(startDevice);
     const bool m68k = frondFirmware::runs68k(startDevice);
