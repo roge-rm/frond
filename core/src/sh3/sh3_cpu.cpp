@@ -458,7 +458,11 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
             // The Fast preflight already read this word from the MRU cache line.
             memory.clearFetchPair();
         } else if (!read<Access::fetch>(instructionPc, 2, word, fetchPrivileged)) {
-            if (modelPipeline) pipeline.exception();
+            if (modelPipeline) {
+                pipeline.exception();
+                // A chained step keeps the cycles of the instructions before it.
+                if (fastCycles) fastCycles += pipeline.cycles();
+            }
             return StepResult::exception;
         }
         state.pc = instructionPc + 2;
@@ -469,6 +473,7 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
             if (modelPipeline) {
                 if (lastEventCode == trapEvent) pipeline.flush();
                 else pipeline.exception();
+                if (fastCycles) fastCycles += pipeline.cycles();
             }
             return StepResult::exception;
         }
