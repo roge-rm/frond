@@ -3,6 +3,7 @@
 // folder it also writes previews of every variant at 1x and 2x.
 #include "DeviceControls.h"
 #include "AttentionState.h"
+#include "PsionWindowFit.h"
 #include <SDL_image.h>
 #include <cassert>
 #include <cstdio>
@@ -151,9 +152,11 @@ int familyChecks(const Family& f) {
             SDL_UnionRect(&l.panel,&l.screen,&u);assert(SDL_RectEquals(&u,&l.panel));
             SDL_UnionRect(&l.lid,&l.panel,&u);assert(SDL_RectEquals(&u,&l.lid));
             assert(keyboard==(l.keyboard.w>0));
+            // Hidden, only the touch panel (and the Series 5's names under it) is left.
+            if(!keyboard)assert(l.body.x==l.panel.x && l.body.y==l.panel.y && std::abs(l.body.w-l.panel.w)<=1 && l.body.h>=l.panel.h-1);
             for(size_t i=0;i<art.count;++i) {
                 const auto r=revoKeyRect(l,art.keys[i]);
-                const bool shown=art.keys[i].part!=RevoPart::keyboard || keyboard;
+                const bool shown=art.keys[i].part==RevoPart::silkscreen || keyboard;
                 assert(shown==(r.w>0));
                 if(!shown)continue;
                 assert(revoKeyAt(l,r.x+r.w/2,r.y+r.h/2)==int(i));
@@ -179,6 +182,8 @@ int familyChecks(const Family& f) {
         const auto l=revoDeviceLayout(true,scale,f.sets[0].variant);
         const auto size=revoDeviceSize(true,f.sets[0].variant);
         assert(size.x==g.bodyWidth && size.y==g.lidHeight+g.keyboardHeight);
+        const auto hidden=revoDeviceSize(false,f.sets[0].variant);
+        assert(hidden.x==g.hidden.w && hidden.y==g.hidden.h && g.hidden.w==g.digitiserWidth);
         assert(l.screen.w==int(g.lcdWidth*scale) && l.screen.h==int(g.lcdHeight*scale));
     }
 
@@ -215,6 +220,18 @@ int main(int argc, char** argv) {
     assert(&revoGeometry(RevoVariant::revo)==&revoGeometryRevo && &revoGeometry(RevoVariant::series5mx)==&revoGeometryFiveMx);
     assert(revoFamily(RevoVariant::mc218)==RevoFamily::fiveMx && revoFamily(RevoVariant::psion618c)==RevoFamily::revo);
     assert(revoFamily(RevoLegends::german)==RevoFamily::fiveMx && revoFamily(RevoLegends::us)==RevoFamily::revo);
+    // The desktop's window-fit sizes match the renderer's, shown and hidden.
+    const std::pair<int,RevoVariant> fits[]={
+        {deviceTypeGeofoxOne,RevoVariant::geofox},{deviceTypeOregonOsaris,RevoVariant::osaris},
+        {deviceTypePsionSeries5,RevoVariant::series5},{deviceTypePsion5mx,RevoVariant::series5mx},
+        {deviceTypePsionMc218,RevoVariant::mc218},{deviceTypePsion5mxPro,RevoVariant::series5mxPro},
+        {deviceTypePsionRevo,RevoVariant::revo},{deviceTypePsionRevoPlus,RevoVariant::revoPlus},
+        {deviceTypePsionRevo618c,RevoVariant::psion618c}};
+    for(const auto& fit : fits)for(bool keyboard : {true,false}) {
+        const auto size=revoDeviceSize(keyboard,fit.second);
+        const auto hand=psionWindowFit(fit.first,keyboard);
+        assert(hand.width==size.x && hand.height==size.y);
+    }
 
     const Family series5{RevoFamily::series5,
         {{RevoVariant::series5,RevoLegends::series5,"series-5-uk"},{RevoVariant::series5German,RevoLegends::series5German,"series-5-german"},
