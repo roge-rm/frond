@@ -69,7 +69,8 @@ class Cpu {
     void clearInterrupt();
     StepResult step(FastCode* fast = nullptr, RunBudget budget = {});
     unsigned retiredInstructions() const { return retired; }
-    unsigned compiledInstructions() const { return fastExecuted ? retired - shortRetired : 0; }
+    unsigned compiledInstructions() const { return fastExecuted ? retired - shortRetired - interpretedRetired : 0; }
+    unsigned interpretedInstructions() const { return interpretedRetired; }
     unsigned shortPlanInstructions() const { return shortRetired; }
     unsigned pipelineCycles() const { return fastCycles ? fastCycles : pipeline.cycles(); }
     uint16_t lastEvent() const { return lastEventCode; }
@@ -129,6 +130,7 @@ class Cpu {
     unsigned retired{};
     unsigned fastCycles{};
     unsigned shortRetired{};
+    unsigned interpretedRetired{};
     bool fastExecuted{};
 
     bool privileged() const;
@@ -138,7 +140,11 @@ class Cpu {
     void enterException(uint32_t savedPc, uint32_t vector);
     void fault(uint16_t event, uint16_t vector);
     void illegal();
+    bool interruptReady() const;
     bool acceptInterrupt();
+    bool illegalInstruction(Dynarmic::SH3::Op op, unsigned m) const;
+    bool quietData(uint32_t address, unsigned size, Access access);
+    bool quietInstruction(uint16_t instruction, unsigned& cycles);
     void branchDelayed(uint32_t target);
     uint32_t literalBase() const;
 
