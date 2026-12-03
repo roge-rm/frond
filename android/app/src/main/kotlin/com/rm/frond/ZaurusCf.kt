@@ -66,7 +66,7 @@ object ZaurusCf {
     }
 
     // Reads the archive through its document's file descriptor and writes `target` sparse. `font` is a
-    // CS0 font source already copied into the machine folder, or null. The SL-C3000 needs LC Fonts.
+    // CS0 font source already copied into the machine folder, or null. Without one the SL-C3000 gets placeholder LC Fonts.
     fun create(resolver: ContentResolver, hdd1: Uri, font: File?, sizeGb: Int, target: File,
                cancelled: () -> Boolean, progress: (Long, Long) -> Unit, deviceId: String) {
         if (imageBytes(sizeGb, deviceId) == 0L)

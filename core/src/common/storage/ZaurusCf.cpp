@@ -7,6 +7,7 @@
 #include "storage/Io.h"
 #include "storage/TarStream.h"
 #include "zip/miniz.h"
+#include "../../uarm/uarm/spitz_font_rom.h"
 
 #include <algorithm>
 #include <array>
@@ -426,7 +427,14 @@ void build(const Request& request, const WriteFn& rawWrite) {
         poll();
     };
     poll();
-    const auto fonts = request.fontRomFd >= 0 ? lcFonts(request.fontRomFd) : std::map<std::string, std::vector<uint8_t>>{};
+    // A CS0 dump supplies the stock LC Fonts; without one the empty files get the placeholder QPFs.
+    auto fonts = request.fontRomFd >= 0 ? lcFonts(request.fontRomFd) : std::map<std::string, std::vector<uint8_t>>{};
+    if (c3000 && request.fontRomFd < 0)
+        for (int height : fontHeights) {
+            std::vector<uint8_t> qpf(256);
+            qpf.resize(frondZaurusFontRom::writePlaceholderQpf(qpf.data(), uint8_t(height)));
+            fonts[fontPath(height)] = std::move(qpf);
+        }
 
     const WriteFn write = sparse(rawWrite);
     const auto now = uint32_t(std::time(nullptr));
@@ -697,12 +705,6 @@ int cliMain(const std::vector<std::string>& args) {
         std::cerr << "Could not create Zaurus CF image: " << error.what() << std::endl;
         return 1;
     }
-    // Sharp's SL-C3000 HDD1 archives have empty LC Font files that the CS0 PROM fills; without them Qtopia aborts
-    // on a direct boot and the guest sits on Sharp's wait page.
-    if (model == Model::slc3000 && fontRom.empty() && !requireFonts)
-        std::cerr << "No --font-rom given: if the HDD1's LC Fonts are empty, this CF only reaches Qtopia when the "
-                     "machine boots a real CS0 PROM (--spitz-prom)."
-                  << std::endl;
     return 0;
 }
 
