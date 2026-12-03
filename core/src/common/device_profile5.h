@@ -612,7 +612,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, true, false, false, true, false, true, false, false, true, true},
      hp360lxNorBytes5, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x240, 1u << 13, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "hp-360lx", 640, 240, 0, 172, "", "power", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
+     {true, "hp-360lx", 640, 240, 0, 302, "", "power", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
      0, 0, 60000000},
 };
 

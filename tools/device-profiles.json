@@ -4859,7 +4859,7 @@
       "width": 640,
       "height": 240,
       "silkscreen_height": 0,
-      "strip_height": 172,
+      "strip_height": 302,
       "app_names": "",
       "buttons": "power",
       "memory_stick_supported": false,
