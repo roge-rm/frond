@@ -25,7 +25,7 @@
           "guest_ns": 18300483355,
           "cycles": 5709646804,
           "instructions": 3623691988,
-          "jit_instructions": 2203076553,
+          "jit_instructions": 3151799901,
           "lcd_frames": 218,
           "changed_frames": 101,
           "pcm_frames": 810724,
@@ -60,11 +60,11 @@
           "guest_ns": 19400373798,
           "cycles": 6052396622,
           "instructions": 3111143478,
-          "jit_instructions": 1784633106,
-          "lcd_frames": 175,
+          "jit_instructions": 2567932725,
+          "lcd_frames": 171,
           "changed_frames": 98,
           "pcm_frames": 859450,
-          "frame_sequence_hash": "f2779bf4ffc54fe5",
+          "frame_sequence_hash": "7f912b7e02c4c26f",
           "pcm_hash": "1e7f6bc668a7b45",
           "input": "f3cea1c29830811d"
         }
@@ -92,7 +92,7 @@
           "guest_ns": 5000013237,
           "cycles": 1560004130,
           "instructions": 158275116,
-          "jit_instructions": 105945883,
+          "jit_instructions": 135580249,
           "lcd_frames": 17,
           "changed_frames": 13,
           "pcm_frames": 221504,
@@ -121,14 +121,14 @@
           "input": "d67c20ce4cca52ed"
         },
         "fast": {
-          "guest_ns": 5000014658,
-          "cycles": 1560004573,
+          "guest_ns": 5000014408,
+          "cycles": 1560004495,
           "instructions": 250740874,
-          "jit_instructions": 130928178,
-          "lcd_frames": 17,
+          "jit_instructions": 154912993,
+          "lcd_frames": 16,
           "changed_frames": 9,
           "pcm_frames": 221504,
-          "frame_sequence_hash": "ae0e0797e779dc42",
+          "frame_sequence_hash": "809b61f0468c12b9",
           "pcm_hash": "514c8dae95000725",
           "input": "d67c20ce4cca52ed"
         }
