@@ -258,6 +258,16 @@ class Mmu {
     void loadTlb();
     void addressError(uint32_t va);
 
+    // The exception and MMU registers whose reads and writes only change this state (not CCR,
+    // which changes the cache timing).
+    static bool stateRegister(uint32_t address, unsigned bytes) {
+        switch (address) {
+            case 0xffffffd0: case 0xffffffd4: case 0xffffffd8: case 0xffffffe0:  // TRA, EXPEVT, INTEVT, MMUCR
+            case 0xfffffff0: case 0xfffffff4: case 0xfffffff8: case 0xfffffffc:  // PTEH, PTEL, TTB, TEA
+                return bytes == 4;
+            default: return false;
+        }
+    }
     bool readInternal(uint32_t address, unsigned bytes, uint32_t& value) const;
     bool writeInternal(uint32_t address, unsigned bytes, uint32_t value, const Bus& bus, Translation& fault);
 
