@@ -18,6 +18,8 @@ $(shell mkdir -p $(OBJ_ROOT))
 # The core sub-makes put each folder's objects in FROND_CORE_OBJ/<folder>/.
 CORE_OBJ_FLAGS = FROND_CORE_OBJ=$(abspath $(OBJ_ROOT))/core
 UARM_OBJ = $(OBJ_ROOT)/core/uarm/.build
+# The link lists below take every object in UARM_OBJ, so drop the ones whose source was removed.
+$(shell rm -f $(UARM_OBJ)/uarm/jit_sh3_dynarmic.o)
 COMMON_OBJ = $(OBJ_ROOT)/core/common/.build
 COMMON_LIB = $(OBJ_ROOT)/core/common/libcommon.a
 COMMON_NET_LIB = $(OBJ_ROOT)/core/common/libcommon-net.a
@@ -635,7 +637,7 @@ $(OBJ_ROOT)/test-sh3-cost: tests/sh3-cost.cpp tests/sh3-bus-cost.cpp $(SH3_SOURC
 	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(SH3_DIR) -I$(SH7707_DIR) $(filter %.cpp,$^) -o $@
 
 HPLX_PROBE_OPT ?= -O3 -flto
-HPLX_SOURCES := $(SH7707_DIR)/hplx_machine.cpp $(SH7707_DIR)/jit_sh3_dynarmic.cpp $(SH7707_SOURCES) $(SH3_SOURCES) core/src/common/CPCrc.cpp
+HPLX_SOURCES := $(SH7707_DIR)/hplx_machine.cpp $(SH7707_SOURCES) $(SH3_SOURCES) core/src/common/CPCrc.cpp
 HPLX_INCLUDE = -I$(SH3_DIR) -I$(SH7707_DIR) -Icore/src/common
 HPLX_HEADERS := $(wildcard $(SH7707_DIR)/hplx_*.h) $(SH7707_HEADERS) $(SH3_HEADERS) \
 	core/src/common/hplx_firmware.h $(SH7707_DIR)/machine_state_archive.h core/src/common/sync/Sha256.h core/src/common/BatteryPower.h
@@ -643,30 +645,24 @@ HPLX_HEADERS := $(wildcard $(SH7707_DIR)/hplx_*.h) $(SH7707_HEADERS) $(SH3_HEADE
 .PHONY: hplx-boot-probe
 hplx-boot-probe: $(OBJ_ROOT)/hplx-boot-probe
 
-HPLX_FAST ?= $(FROND_FAST)
-HPLX_FAST_STAMP := $(OBJ_ROOT)/.hplx-fast-$(HPLX_FAST)
-$(HPLX_FAST_STAMP):
-	rm -f $(OBJ_ROOT)/.hplx-fast-0 $(OBJ_ROOT)/.hplx-fast-1
-	touch $@
+$(OBJ_ROOT)/hplx-boot-probe: tools/hplx-boot-probe.cpp $(HPLX_SOURCES) $(HPLX_HEADERS)
+	$(CXX) -std=c++17 $(HPLX_PROBE_OPT) -g -Wall -Wextra $(HPLX_INCLUDE) $(filter %.cpp,$^) -o $@
 
-ifeq ($(HPLX_FAST),1)
-HPLX_JIT_DEPS = $(DYNARMIC_OBJ)/.built
-HPLX_JIT_FLAGS = -DFROND_DYNARMIC -I$(DYNARMIC_SRC)/src
-HPLX_JIT_LIBS = $(JIT_LIBS) -lpthread $(PLATFORM_LIBS)
-endif
-
-$(OBJ_ROOT)/hplx-boot-probe: tools/hplx-boot-probe.cpp $(HPLX_SOURCES) $(HPLX_HEADERS) $(HPLX_FAST_STAMP) $(HPLX_JIT_DEPS)
-	$(CXX) -std=c++17 $(HPLX_PROBE_OPT) -g -Wall -Wextra $(HPLX_INCLUDE) $(HPLX_JIT_FLAGS) $(filter %.cpp,$^) $(HPLX_JIT_LIBS) -o $@
-
-ifeq ($(HPLX_FAST),1)
 .PHONY: test-sh3-jit-differential
 test: test-sh3-jit-differential
 test-sh3-jit-differential: $(OBJ_ROOT)/test-sh3-jit-differential
 	$(OBJ_ROOT)/test-sh3-jit-differential
 
-$(OBJ_ROOT)/test-sh3-jit-differential: tests/sh3-jit-differential.cpp $(HPLX_SOURCES) $(HPLX_HEADERS) $(HPLX_JIT_DEPS)
-	$(CXX) -std=c++17 -O2 -g -Wall -Wextra $(HPLX_INCLUDE) $(HPLX_JIT_FLAGS) $(filter %.cpp,$^) $(HPLX_JIT_LIBS) -o $@
-endif
+$(OBJ_ROOT)/test-sh3-jit-differential: tests/sh3-jit-differential.cpp tests/sh3-test-memory.h $(HPLX_SOURCES) $(HPLX_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra $(HPLX_INCLUDE) $(filter %.cpp,$^) -o $@
+
+.PHONY: test-sh3-quiet-chain
+test: test-sh3-quiet-chain
+test-sh3-quiet-chain: $(OBJ_ROOT)/test-sh3-quiet-chain
+	$(OBJ_ROOT)/test-sh3-quiet-chain
+
+$(OBJ_ROOT)/test-sh3-quiet-chain: tests/sh3-quiet-chain.cpp tests/sh3-test-memory.h $(HPLX_SOURCES) $(HPLX_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra $(HPLX_INCLUDE) $(filter %.cpp,$^) -o $@
 
 .PHONY: test-hplx-machine test-hplx-firmware
 test: test-hplx-machine test-hplx-firmware
@@ -2269,8 +2265,7 @@ $(DYNARMIC_OBJ)/.built: FORCE
 	{ grep -Fqx "CMAKE_HOME_DIRECTORY:INTERNAL=$$source_dir" "$(DYNARMIC_OBJ)/CMakeCache.txt" 2>/dev/null || rm -rf "$(DYNARMIC_OBJ)"; }
 	[ -f $(DYNARMIC_OBJ)/build.ninja ] || cmake -S $(DYNARMIC_SRC) -B $(DYNARMIC_OBJ) -G Ninja -DCMAKE_BUILD_TYPE=Release \
 		-DDYNARMIC_TESTS=OFF -DDYNARMIC_USE_BUNDLED_EXTERNALS=ON -DDYNARMIC_WARNINGS_AS_ERRORS=OFF \
-		-DDYNARMIC_FRONTENDS=A32 -DDYNARMIC_USE_PRECOMPILED_HEADERS=OFF \
-		-DFROND_SH3_INCLUDE="$(abspath core/src/sh3)" $(DYNARMIC_CMAKE_ARGS) $(CCACHE_CMAKE)
+		-DDYNARMIC_FRONTENDS=A32 -DDYNARMIC_USE_PRECOMPILED_HEADERS=OFF $(DYNARMIC_CMAKE_ARGS) $(CCACHE_CMAKE)
 	ninja -C $(DYNARMIC_OBJ) -j$(BUILD_JOBS) dynarmic
 	[ -f $@ ] && [ ! $(DYNARMIC_OBJ)/src/dynarmic/libdynarmic.a -nt $@ ] || touch $@
 
