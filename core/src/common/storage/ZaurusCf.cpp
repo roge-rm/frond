@@ -697,6 +697,12 @@ int cliMain(const std::vector<std::string>& args) {
         std::cerr << "Could not create Zaurus CF image: " << error.what() << std::endl;
         return 1;
     }
+    // Sharp's SL-C3000 HDD1 archives have empty LC Font files that the CS0 PROM fills; without them Qtopia aborts
+    // on a direct boot and the guest sits on Sharp's wait page.
+    if (model == Model::slc3000 && fontRom.empty() && !requireFonts)
+        std::cerr << "No --font-rom given: if the HDD1's LC Fonts are empty, this CF only reaches Qtopia when the "
+                     "machine boots a real CS0 PROM (--spitz-prom)."
+                  << std::endl;
     return 0;
 }
 
