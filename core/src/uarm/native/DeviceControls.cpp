@@ -7309,7 +7309,6 @@ const ZaurusArt& zaurusArt() {
         {"mail",K,{169,261,30,30},"Mail","","Check",M::mail,5,0},
         {"home",K,{223,261,30,30},"Home","","",M::home,6,0},
         {"menu",K,{277,261,30,30},"Menu","","",M::menu,6,5},
-        {"power",K,{326,263,46,26},"Power","","",M::power,-1,-1},
 
         {"icon-dictionary",I,{8,6,80,52},"Dictionary","","",M::dictionary,-1,-1},
         {"icon-calendar",I,{104,6,80,52},"Calendar","","",M::calendar,-1,-1},
