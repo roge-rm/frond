@@ -143,6 +143,9 @@ int main(int argc, char** argv) {
         v.zaurus=ZaurusStyle::view;
         const auto folded=deviceControlSize({},480,640,v);
         assert(clam.x==fit.width && clam.y==fit.height && folded.x<=fit.width && folded.y<=fit.height);
+        v.zaurus=ZaurusStyle::clamshell;v.bare=true;
+        const auto bare=deviceControlSize({},640,480,v);
+        assert(bare.x==zaurusWindowFit(false).width && bare.y==zaurusWindowFit(false).height);
     }
 
     // Layouts: centred, nothing outside the view, the right parts shown, every shown key hit at its centre.

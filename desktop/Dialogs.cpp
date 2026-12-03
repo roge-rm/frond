@@ -834,7 +834,7 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
     if (frondFirmware::isZaurus(device)) {
         // The clamshell with its keyboard, as the core lays it out.
-        const auto fit = zaurusWindowFit();
+        const auto fit = zaurusWindowFit(keyboard);
         width = fit.width;
         height = fit.height;
     } else if (device == frondFirmware::deviceFromId("sony-clie-tg50")) {

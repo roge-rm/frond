@@ -1959,6 +1959,8 @@ static void r6Hidden() {
             const auto& bare=deviceControls(type,view);
             const auto plain=deviceControlSize(bare,w,h,view);
             assert(plain.x==w && plain.y==h && deviceControlsHeight(bare,w,view)==0);
+            for(int y=0;y<h;y+=4)
+                for(int x=0;x<w;x+=4)assert(deviceControlAt(bare,w,h,x,y,view)==keyInvalid);
         }
     for(DeviceType5 type:{deviceTypeZodiac1,deviceTypeZodiac2}) {
         assert(deviceArt(type)==DeviceArt::zodiac);
