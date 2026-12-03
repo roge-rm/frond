@@ -113,6 +113,8 @@ class Cpu {
         bool alternateOnT;
         std::array<ShortOp, shortPlanLimit> shortOps{};
         unsigned branchIndex{shortPlanLimit};
+        // Code at pc whose first two words can't start a block, whatever the state.
+        bool rejected{};
     };
 
     static constexpr unsigned fastPlanCount = 1024;
@@ -144,7 +146,7 @@ class Cpu {
     bool acceptInterrupt();
     bool illegalInstruction(Dynarmic::SH3::Op op, unsigned m) const;
     bool quietData(uint32_t address, unsigned size, Access access);
-    bool quietInstruction(uint16_t instruction, unsigned& cycles);
+    bool quietInstruction(uint16_t instruction, Pipeline& issued);
     void branchDelayed(uint32_t target);
     uint32_t literalBase() const;
 
@@ -158,7 +160,7 @@ class Cpu {
     uint32_t readControl(unsigned reg) const;
     void writeControl(unsigned reg, uint32_t value);
     uint32_t& systemRegister(unsigned reg);
-    void execute(uint16_t instruction);
+    void execute(uint16_t instruction, const Pipeline* issued = nullptr);
     template <Dynarmic::SH3::Op operation>
     void executeDecoded(Dynarmic::SH3::Op op, uint16_t instruction, uint32_t literal);
     template <Dynarmic::SH3::Op op>
