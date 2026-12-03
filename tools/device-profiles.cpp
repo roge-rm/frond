@@ -1,6 +1,7 @@
 // Public model inventory. This tool never opens firmware or session files.
 #include <iostream>
 #include <iomanip>
+#include <string>
 #include "device_profile5.h"
 
 static const char* cohortName(DeviceCohort5 cohort) {
@@ -24,6 +25,14 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::hplxRom: return "hplx-rom";
     }
     return "unknown";
+}
+
+// The parts in a DeviceHardware5 mask as a JSON array of names.
+static std::string hardwareList(uint32_t mask) {
+    std::string out = "[";
+    for (auto part : deviceHardwareAll5)
+        if (mask & uint32_t(part)) out += std::string(out.size() > 1 ? "," : "") + '"' + deviceHardwareName5(part) + '"';
+    return out + "]";
 }
 
 int main() {
@@ -75,6 +84,8 @@ int main() {
                   << ",\"hot_sync_button\":" << (deviceProfileHasHotSyncButton5(p.deviceType) ? "true" : "false")
                   << ",\"voice_key\":" << (deviceProfileHasVoiceKey5(p.deviceType) ? "true" : "false")
                   << ",\"pending_usb\":" << std::quoted(deviceProfilePendingUsb5(p.deviceType))
+                  << ",\"hardware_present\":" << hardwareList(deviceProfilePresentHardware5(p))
+                  << ",\"hardware_supported\":" << hardwareList(deviceProfileSupportedHardware5(p))
                   << ",\"colour_lcd\":" << (deviceProfileColourLcd5(p.deviceType) ? "true" : "false")
                   << ",\"os\":\"" << (deviceProfileOs5(p) == DeviceOs5::linuxOs ? "linux" :
                                       deviceProfileOs5(p) == DeviceOs5::windowsCe ? "windows-ce" :

@@ -832,7 +832,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usb->setObjectName("usbMode");
     usb->addItem(tr("Off"), "off");
     usb->addItem(tr("On"), "on");
-    usb->addItem(tr("Drive probe"), "storage-probe");
+    usb->addItem(tr("Read first sector"), "storage-probe");
     usb->addItem(tr("PC Link cable"), "pc-link");
     usb->addItem(tr("Terminal (PTY)"), "pty");
     usb->addItem(tr("Wait for a peer"), "tcp");
@@ -869,7 +869,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     irda->setToolTip(tr("Pick a connection to beam to another Frond. Pair them in File > Connections."));
     irdaPort=new QSpinBox(root);irdaPort->setObjectName("irdaPort");
     irdaPort->setRange(1,65535);irdaPort->setPrefix(tr("Port "));loadIrdaSettings();
-    label(tr("Infrared beaming"), 8, grid); grid->addLayout(stack(irda, irdaPort), 8, 1, 1, 2);
+    irdaLabel = label(tr("Infrared beaming"), 8, grid); grid->addLayout(stack(irda, irdaPort), 8, 1, 1, 2);
     irdaState=new QLabel(root);irdaState->setObjectName("irdaState");
     irdaState->setTextInteractionFlags(Qt::TextSelectableByMouse);grid->addWidget(irdaState, 9, 1, 1, 2);
     auto irdaChanged=[this] {
@@ -2157,7 +2157,7 @@ void MainWindow::refresh() {
     stopButton->setEnabled(running && !busy && !stopping);
     const auto caps = frondFirmware::capabilities(currentDevice());
     const bool palmWifiAvailable = deviceProfileHasPalmSdioWifi5(int(currentDevice()));
-    const bool supportsNetwork = caps.network || palmWifiAvailable;
+    const bool supportsNetwork = frondFirmware::runs(currentDevice(), DeviceHardware5::network);
     const bool wifiOnly = caps.wifiOnlyNetwork || (palmWifiAvailable && !caps.network);
     if (wifiOnly != networkWifiOnly) fillNetworkModes(wifiOnly);
     const bool infraredKeyboard = frondFirmware::infraredKeyboard(currentDevice());
@@ -2165,7 +2165,8 @@ void MainWindow::refresh() {
     // A connector the device has that isn't emulated yet, greyed out.
     const QString pendingUsb = QString::fromLatin1(deviceProfilePendingUsb5(int(currentDevice())));
     auto* pending = findChild<QLabel*>("danaPendingPeripherals");
-    pending->setText(tr("%1: not available yet").arg(pendingUsb));
+    pending->setText(pendingUsb);
+    pending->setToolTip(frondFirmware::hardwareReason());
     pending->setVisible(!pendingUsb.isEmpty());
     printerPanel->setSupported(caps.usbPrinter, caps.usbWifi);
     printerPanel->setModuleSupported(caps.builtInWifi);
@@ -2176,13 +2177,14 @@ void MainWindow::refresh() {
     const bool linkedStick = linkedCards && deviceProfileLinkedStick5(frondFirmware::profile(currentDevice()));
     portableExport->setVisible(linkedCards && !linkedStick && running);
     portableExport->setEnabled(client.available() && !busy && !stopping && exchangeStage == ExchangeStage::None);
-    const auto reason = tr("Not available on the %1 yet").arg(frondFirmware::deviceName(currentDevice()));
-    auto note = [&](QWidget* w, bool supported, const QString& tip) { w->setToolTip(supported ? tip : reason); };
-    note(network, supportsNetwork, networkTip); note(keyboard, infraredKeyboard, keyboardTip);
-    note(serial, caps.serial, serialTip); note(serialPort, caps.serial, {});
+    // A part the device has that Frond doesn't run yet shows its reason; one it doesn't have is hidden below.
+    const auto part = [&](QWidget* w, DeviceHardware5 hw, const QString& tip) { w->setToolTip(frondFirmware::hardwareTip(currentDevice(), hw, tip)); };
+    part(network, DeviceHardware5::network, networkTip); part(keyboard, DeviceHardware5::infraredKeyboard, keyboardTip);
+    part(serial, DeviceHardware5::serial, serialTip); part(serialPort, DeviceHardware5::serial, {});
     const bool zaurus = frondFirmware::isZaurus(currentDevice());
-    note(usb, caps.usb, frondFirmware::usbNetwork(currentDevice()) ? QString() : usbTip); note(usbPort, caps.usb, {});
-    note(irda, caps.infrared, infraredKeyboard ? irdaTip + " " + tr("Detach the infrared keyboard first.") : irdaTip);note(irdaPort,caps.infrared,{});
+    part(usb, DeviceHardware5::usb, frondFirmware::usbNetwork(currentDevice()) ? QString() : usbTip); part(usbPort, DeviceHardware5::usb, {});
+    part(irda, DeviceHardware5::infrared, infraredKeyboard && keyboard->isChecked() ? runningRules::keyboardOnReason() : irdaTip);
+    part(irdaPort, DeviceHardware5::infrared, {});
     const bool enabled = client.available() && !busy && !stopping && exchangeStage == ExchangeStage::None;
     for (auto* w : runningButtons) w->setEnabled(enabled);
     saveCopyButton->setEnabled(enabled && !frondFirmware::isZaurus(currentDevice()));
@@ -2204,11 +2206,10 @@ void MainWindow::refresh() {
     zaurusRemoteKeys->setVisible(remoteAttached);
     zaurusRemoteKeys->setEnabled(jackReady);
     showBattery();
-    note(soundToggle, caps.sound, {});
-    // A 68k device's missing hardware isn't shown at all; on the others it's greyed.
     const bool m68k = frondFirmware::runs68k(currentDevice());
     const auto rowTraits = runningRules::traitsFor(currentDevice());
     const bool listsPresentOnly = rowTraits.listsPresentOnly;
+    const auto has = [&](DeviceHardware5 hw) { return frondFirmware::has(currentDevice(), hw); };
     phoneGroup->setVisible(running && rowTraits.phone);
     phonePower->setChecked(phonePowerTarget.value_or(phonePowered.value_or(false)));
     phonePower->setEnabled(enabled && phonePowered.has_value() && !phonePowerTarget.has_value());
@@ -2236,19 +2237,25 @@ void MainWindow::refresh() {
         const auto mode = serial->currentData();
         frondLink::setModemChoice(serial, caps.modem);
         frondLink::setPppChoice(serial, m68k && caps.serial && frondFirmware::directPpp(currentDevice()));
-        frondLink::setKeyboardChoice(serial, m68k && caps.serial, frondFirmware::serialKeyboard(currentDevice()));
+        frondLink::setKeyboardChoice(serial, has(DeviceHardware5::serialKeyboard), frondFirmware::runs(currentDevice(), DeviceHardware5::serialKeyboard),
+                                     frondFirmware::hardwareReason());
         if (const int at = serial->findData(mode); at >= 0) serial->setCurrentIndex(at);
     }
-    shown(!frondFirmware::serialAbsent(currentDevice()), {serialLabel, serial, serialPort});
-    if (frondFirmware::serialAbsent(currentDevice())) serialState->setVisible(false);
-    shown(!rowTraits.cardNetwork && (!listsPresentOnly || supportsNetwork), {networkLabel, network});
-    shown(!rowTraits.builtInKeyboard && (!listsPresentOnly || infraredKeyboard), {keyboardLabel, keyboard});
-    shown(!listsPresentOnly || caps.usb, {usbLabel, usb, usbPort});
-    shown(!listsPresentOnly || caps.bluetooth, {bluetoothLabel, bluetooth, bluetoothSocket});
-    shown(!listsPresentOnly || caps.microphone, {microphoneToggle});
-    shown(frondFirmware::profile(currentDevice()).frontend.camera, {cameraLabel, cameraBox});
-    if (!frondFirmware::profile(currentDevice()).frontend.camera) cameraState->setVisible(false);
-    if (listsPresentOnly) for (auto* state : {usbState, bluetoothState}) state->setVisible(false);
+    // Hardware the device doesn't have is hidden.
+    shown(has(DeviceHardware5::serial), {serialLabel, serial, serialPort});
+    if (!has(DeviceHardware5::serial)) serialState->setVisible(false);
+    shown(has(DeviceHardware5::network), {networkLabel, network});
+    shown(has(DeviceHardware5::infraredKeyboard), {keyboardLabel, keyboard});
+    shown(has(DeviceHardware5::infrared), {irdaLabel, irda, irdaPort});
+    if (!has(DeviceHardware5::infrared)) irdaState->setVisible(false);
+    shown(has(DeviceHardware5::usb) || zaurus, {usbLabel, usb, usbPort});
+    shown(has(DeviceHardware5::bluetooth), {bluetoothLabel, bluetooth, bluetoothSocket});
+    shown(has(DeviceHardware5::microphone), {microphoneToggle});
+    part(microphoneToggle, DeviceHardware5::microphone, {});
+    shown(has(DeviceHardware5::camera), {cameraLabel, cameraBox});
+    if (!has(DeviceHardware5::camera)) cameraState->setVisible(false);
+    if (!has(DeviceHardware5::usb) && !zaurus) usbState->setVisible(false);
+    if (!has(DeviceHardware5::bluetooth)) bluetoothState->setVisible(false);
     shown(frondFirmware::lcdContrast(currentDevice()), {contrastLabel, contrast});
     shown(!m68k, {mipsToggle});
     shown(embedded, {sizeLabel, sizeSlider});
@@ -2260,6 +2267,7 @@ void MainWindow::refresh() {
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     shown(!listsPresentOnly || frondAudio::lowLatencyAvailable(currentDevice()), {fastAudioToggle});
     fastAudioToggle->setEnabled(enabled && frondAudio::lowLatencyAvailable(currentDevice()));
+    fastAudioToggle->setToolTip(frondAudio::lowLatencyAvailable(currentDevice()) ? QString() : runningRules::notOnDeviceReason());
     const auto& jogFrontend = frondFirmware::profile(currentDevice()).frontend;
     shown(frondSessions::jogControlsShown(jogFrontend), {jogLabel, jogBox});
     shown(frondSessions::jogLandscapeShown(jogFrontend), {jogLandscapeLabel, jogLandscapeBox});
@@ -2289,7 +2297,8 @@ void MainWindow::refresh() {
     holdLabel->setEnabled(frontend.holdSupported);
     holdToggle->setEnabled(enabled && frontend.holdSupported && holdKnown);
     holdToggle->setChecked(holdKnown && holdOn);
-    note(holdToggle, frontend.holdSupported, {});
+    for (QWidget* w : {static_cast<QWidget*>(holdLabel), static_cast<QWidget*>(holdToggle)})
+        w->setToolTip(frontend.holdSupported ? QString() : frondFirmware::hardwareReason());
     importAction->setEnabled(!running && !busy);
     network->setEnabled(enabled && supportsNetwork);
     keyboard->setEnabled(enabled && infraredKeyboard && irda->currentData()=="off");
@@ -2336,11 +2345,11 @@ void MainWindow::refresh() {
     if (!irSyncAvailable && irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     irda->setEnabled(editable && caps.infrared && !keyboard->isChecked());
     irdaPort->setEnabled(caps.infrared && !keyboard->isChecked() && irda->currentData()=="tcp"); irdaPort->setReadOnly(!editable);
-    irdaPort->setVisible(!irda->currentData().toString().startsWith("link:"));
+    if (has(DeviceHardware5::infrared)) irdaPort->setVisible(!irda->currentData().toString().startsWith("link:"));
     bluetooth->setEnabled(editable && caps.bluetooth);
     bluetoothSocket->setEnabled(caps.bluetooth && bluetooth->currentData() == "socket"); bluetoothSocket->setReadOnly(!editable);
-    if (!listsPresentOnly || caps.bluetooth) bluetoothSocket->setVisible(bluetooth->currentData() == "socket");
-    bluetooth->setToolTip(caps.bluetooth ? QString() : reason);
+    if (has(DeviceHardware5::bluetooth)) bluetoothSocket->setVisible(bluetooth->currentData() == "socket");
+    part(bluetooth, DeviceHardware5::bluetooth, {});
     // Which card buttons show follows the card's state, as on Android.
     const bool memoryStick = this->memoryStick();
     const bool supported = storageSupported();
@@ -2355,7 +2364,7 @@ void MainWindow::refresh() {
     appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall));
     appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall);
     appsPanel->setPackageQueue(zaurus);
-    appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall ? QString() : reason);
+    appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall ? QString() : runningRules::notOnDeviceReason());
     zaurusSdFamilyRow->setVisible(zaurus && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
@@ -2426,18 +2435,19 @@ void MainWindow::refresh() {
     zaurusCfProtect->setEnabled(zaurusCfProtectKnown);
     installBenchAction->setEnabled(enabled && guest);
     hardResetButton->setEnabled(runningRules::hardResetEnabled(enabled, traits));
-    hardResetButton->setToolTip(traits.hardReset ? QString() : reason);
+    hardResetButton->setToolTip(traits.hardReset ? QString() : frondFirmware::hardwareReason());
     const bool cfOnly = frondFirmware::hasCompactFlash(currentDevice()) && !supported;
-    storageHeading->setVisible(!cfOnly && (!listsPresentOnly || linkedCards));
+    // A device without a card slot has no card rows.
+    storageHeading->setVisible(!cfOnly && supported);
     storageHeading->setEnabled(supported);
     sdStatus->setEnabled(supported);
     const bool known = sdKnown && running && supported;
     palmWifiCard->setVisible(known && (palmWifiAvailable || palmWifiInserted));
     palmWifiCard->setEnabled(enabled && !cardInserted);
     palmWifiCard->setText(palmWifiInserted ? tr("Eject Palm Wi-Fi Card") : tr("Insert Palm Wi-Fi Card"));
-    sdStatus->setText(!supported ? tr("Not available yet") : !known ? tr("Not known") : !cardPresent ? tr("No card") : cardInserted ? tr("Inserted") : tr("Ejected"));
+    sdStatus->setText(!known ? tr("Not known") : !cardPresent ? tr("No card") : cardInserted ? tr("Inserted") : tr("Ejected"));
     // The picker button already says "No card" or the card's name, and Eject shows it's in.
-    sdStatus->setVisible(!cfOnly && (!listsPresentOnly || linkedCards) && (!known || (cardPresent && !cardInserted)));
+    sdStatus->setVisible(!cfOnly && supported && (!known || (cardPresent && !cardInserted)));
     sdReinsert->setVisible(known && cardPresent && !cardInserted);
     sdExchange->setVisible(known && cardPresent && (!zaurus || !cardInserted));
     sdEject->setVisible(known && cardInserted);
@@ -2538,6 +2548,7 @@ void MainWindow::refresh() {
     state.network = network->currentData().toString();
     state.pcLinkUse = zaurusUsbDriveAttached ? tr("USB flash drive inserted") : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     state.updateAvailable = zaurusUpdateState == "available";
+    state.updateKnown = !zaurusUpdateState.isEmpty();
     state.barShown = runningBar->barShown();
     state.embedded = embedded;
     state.fullScreen = fullScreenOn;
@@ -3269,8 +3280,13 @@ void MainWindow::savePeripherals() {
 }
 QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs) {
     if (frondSessions::readPreferences(path, prefs)) {
-        if (prefs->peripheralsSet) return {};
+        // Peripherals the device hasn't got are dropped in memory only; the file keeps them until the next save.
+        if (prefs->peripheralsSet) {
+            frondSessions::dropAbsentPeripherals(device, prefs);
+            return {};
+        }
         migratePeripherals(prefs);
+        frondSessions::dropAbsentPeripherals(device, prefs);
         return frondSessions::writePreferences(path, *prefs);
     }
     if (QFileInfo::exists(frondSessions::preferencesPath(path))) return tr("Couldn't read the machine settings.");
@@ -3280,6 +3296,7 @@ QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device d
     prefs->jogControls = frondSessions::JogControls::screen;
     prefs->peripheralsSet = false;
     migratePeripherals(prefs);
+    frondSessions::dropAbsentPeripherals(device, prefs);
     return frondSessions::writePreferences(path, *prefs);
 }
 void MainWindow::editSession(const QString& path) {
@@ -3756,7 +3773,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         if (usb->currentData() == "sync") usb->setCurrentIndex(usb->findData("off"));
         if (irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     }
-    if (caps.serial && serialArgument() != "off") arguments << "--serial" << serialArgument();
+    if (caps.serial && serialArgument() != "off" &&
+        (serialArgument() != "keyboard" || frondFirmware::runs(startDevice, DeviceHardware5::serialKeyboard)))
+        arguments << "--serial" << serialArgument();
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
     if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
     if (caps.usb && usbArgument() != "off") arguments << "--usb" << usbArgument();

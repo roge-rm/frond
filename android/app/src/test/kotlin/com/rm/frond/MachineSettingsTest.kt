@@ -25,6 +25,22 @@ class MachineSettingsTest {
 
     private fun settings(file: File) = MachineSettings.from(SessionMetadata.read(file) { legacy }.optJSONObject("settings"))
 
+    // A saved port or microphone the device doesn't have loads off; what it has stays.
+    @Test fun absentPeripheralsLoadOff() {
+        val saved = MachineSettings(infrared = "tcp:5030", serial = "pty", bluetooth = "socket:/x", microphone = true)
+        val pilot = saved.forDevice(Device.byId("pilot-1000")!!)
+        assertEquals(InfraredChoice.OFF, pilot.infrared)
+        assertEquals(BluetoothChoice.OFF, pilot.bluetooth)
+        assertFalse(pilot.microphone)
+        assertEquals("pty", pilot.serial)
+        assertEquals(InfraredChoice.OFF, saved.forDevice(Device.byId("alphasmart-dana")!!).serial)
+        assertEquals(InfraredChoice.OFF, MachineSettings(serial = InfraredChoice.KEYBOARD).forDevice(Device.byId("palm-v")!!).serial)
+        assertEquals(InfraredChoice.KEYBOARD, MachineSettings(serial = InfraredChoice.KEYBOARD).forDevice(Device.byId("palm-iiix")!!).serial)
+        val tx = saved.forDevice(Device.TX)
+        assertEquals("socket:/x", tx.bluetooth)
+        assertFalse(tx.microphone)
+    }
+
     @Test fun series5RamDefaultsAndRoundTrips() {
         assertEquals(8, MachineSettings.from(JSONObject()).series5RamMib)
         val chosen = MachineSettings(series5RamMib = 4)
