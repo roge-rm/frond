@@ -337,6 +337,14 @@ uint32_t Cpu::literalBase() const { return delay.active ? delay.target + 2 : ins
 
 template <Access access>
 bool Cpu::read(uint32_t address, unsigned size, uint32_t& value, bool inPrivilegedMode) {
+    if constexpr (access == Access::read) {
+        // translate() and accountBusAccess() have nothing to do for a quiet MRU read.
+        if (quietAccess.valid && quietAccess.address == address && quietAccess.size == size &&
+            quietAccess.access == Access::read) {
+            quietAccess.valid = false;
+            return bus.readMap->read(quietAccess.physical, size, value);
+        }
+    }
     if (!(address & (size - 1))) {
         if constexpr (access == Access::fetch) {
             uint32_t physical;
@@ -366,6 +374,13 @@ bool Cpu::read(uint32_t address, unsigned size, uint32_t& value, bool inPrivileg
 
 bool Cpu::write(uint32_t address, unsigned size, uint32_t value) {
     if (size < 4) value &= (1u << (size * 8)) - 1;
+    if (quietAccess.valid && quietAccess.address == address && quietAccess.size == size &&
+        quietAccess.access == Access::write) {
+        quietAccess.valid = false;
+        if (memory.storeMru(address, quietAccess.physical) &&
+            bus.readMap->write(quietAccess.physical, size, value))
+            return true;
+    }
     if (!(address & (size - 1))) {
         const auto result = memory.translate(address, Access::write, privileged());
         if (result.event) {
@@ -436,6 +451,7 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
         const bool fetchPrivileged = wasSlot ? delay.fetchPrivileged : privileged();
         bool quiet = false;
         Pipeline issued;
+        quietAccess.valid = false;
         if (chain && !*bus.fault) {
             uint32_t physical, next = word;
             // An MRU hit makes read<fetch> only clear the fetch pair, so the word is used as is.
@@ -455,6 +471,8 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
         }
         if (!quiet && retired) return StepResult::retired;
 
+        // A fetch through read() can reorder the data access's set.
+        if (word == UINT32_MAX) quietAccess.valid = false;
         if (word != UINT32_MAX) {
             // The Fast preflight already read this word from the MRU cache line.
             memory.clearFetchPair();
@@ -463,7 +481,9 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
             return StepResult::exception;
         }
         state.pc = instructionPc + 2;
+        if (!quiet) quietAccess.valid = false;
         execute(uint16_t(word), quiet ? &issued : nullptr);
+        quietAccess.valid = false;
         if (lastEventCode) {
             if (modelPipeline) {
                 if (lastEventCode == trapEvent) pipeline.flush();
@@ -497,8 +517,11 @@ bool Cpu::illegalInstruction(Op op, unsigned m) const {
 
 bool Cpu::quietData(uint32_t address, unsigned size, Access access) {
     uint32_t physical;
-    return memory.quietHit(address, size, access, privileged(), physical) &&
-           bus.readMap->contains(physical, size, access == Access::write);
+    if (!memory.quietHit(address, size, access, privileged(), physical) ||
+        !bus.readMap->contains(physical, size, access == Access::write))
+        return false;
+    if (memory.mruLine(address, physical)) quietAccess = {address, physical, size, access, true};
+    return true;
 }
 
 // Leaves out exceptions, SR and TLB changes, sleep, device and uncached accesses and cache misses.
