@@ -257,6 +257,8 @@ struct PxaMemCtrlr* pxaMemCtrlrInit(struct ArmMem* physMem, struct ArmCpu* cpu, 
     return mc;
 }
 
+uint32_t pxaMemCtrlrMsc(const struct PxaMemCtrlr* mc, unsigned index) { return mc->msc[index]; }
+
 void pxaMemCtrlrHoldSdram(struct PxaMemCtrlr* mc) {
     if (!memHoldRam(mc->mem, true)) ERR("cannot hold SDRAM");
     mc->sdramHeld = true;

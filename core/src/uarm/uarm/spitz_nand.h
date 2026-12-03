@@ -50,10 +50,17 @@ bool spitzReadNandInfo(const uint8_t* data, size_t size, SpitzNandInfo& info);
 bool spitzImportDbk(const uint8_t* data, size_t size, std::vector<uint8_t>& raw);
 // Reads the stock Linux zImage from the Sharp logical boot partition.
 bool spitzExtractKernel(const uint8_t* raw, size_t size, std::vector<uint8_t>& kernel);
+// Sharp's NAND loader (MAINTE.BIN): the first 0x40000 bytes of the logical boot area, which the
+// PROM copies to VA 0x210000. Fails when the area isn't mapped or doesn't start with an ARM branch.
+constexpr size_t spitzLoaderSize = 0x40000;
+bool spitzReadLoader(const uint8_t* raw, size_t size, std::vector<uint8_t>& loader);
 
 SpitzNand* spitzNandInit(ArmMem* mem, Reschedule reschedule, uint8_t* raw, size_t size,
                          const MemoryBuffer* pageBuffer);
 void spitzNandDestroy(SpitzNand* controller);
+// Whether the NAND's chip select is a 16-bit bus (MSC1 RBW3), where a word read is two bus beats
+// that each read a NAND byte. Without it every word read is two beats.
+void spitzNandSetBusWidth(SpitzNand* controller, bool (*sixteenBit)(void* context), void* context);
 NAND* spitzNandGetNand(SpitzNand* controller);
 
 template <typename T>
