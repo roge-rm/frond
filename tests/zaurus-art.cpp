@@ -1,6 +1,7 @@
 // Sharp Zaurus SL-C3000 art: keys against the Spitz keyboard matrix, geometry, hit testing,
 // held-key drawing and both layouts. With an output folder it also writes preview PNGs.
 #include "DeviceControls.h"
+#include "ZaurusWindowFit.h"
 #include "CjkGlyphs.h"
 #include <SDL_image.h>
 #include <cassert>
@@ -133,6 +134,17 @@ int main(int argc, char** argv) {
         }
     }
 
+    // The desktop's fit size is the clamshell's, and the view style fits inside it.
+    {
+        const auto fit=zaurusWindowFit();
+        DeviceControlView v;
+        v.zaurus=ZaurusStyle::clamshell;
+        const auto clam=deviceControlSize({},640,480,v);
+        v.zaurus=ZaurusStyle::view;
+        const auto folded=deviceControlSize({},480,640,v);
+        assert(clam.x==fit.width && clam.y==fit.height && folded.x<=fit.width && folded.y<=fit.height);
+    }
+
     // Layouts: centred, nothing outside the view, the right parts shown, every shown key hit at its centre.
     for(auto view : {SDL_Point{1080,2400},SDL_Point{2400,1080},SDL_Point{1920,1080},SDL_Point{800,600}}) {
         for(auto style : {ZaurusStyle::clamshell,ZaurusStyle::view}) {
@@ -214,7 +226,7 @@ int main(int argc, char** argv) {
     drawZaurusControls(terrier.renderer, keyboard, {}, deviceTypeTerrier);
     assert(borzoi.pixel(10, 240)[0] < akita.pixel(10, 240)[0]);
     assert(akita.pixel(10, 240)[0] < terrier.pixel(10, 240)[0]);
-    assert(terrier.pixel(22, 67)[0] < akita.pixel(22, 67)[0]);
+    assert(terrier.pixel(50, 76)[0] < akita.pixel(50, 76)[0]);
     if (!out.empty()) {
         akita.save(out + "/sl-c1000-keyboard.png");
         borzoi.save(out + "/sl-c3100-keyboard.png");

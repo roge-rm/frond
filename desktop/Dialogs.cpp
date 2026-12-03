@@ -31,6 +31,7 @@
 #include "WindowScale.h"
 #include "PsionWindowFit.h"
 #include "Tg50WindowFit.h"
+#include "ZaurusWindowFit.h"
 #include <QSpinBox>
 #include "LinkCommon.h"
 #include "ControlsEditor.h"
@@ -832,8 +833,10 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
     const auto& display = frondFirmware::profile(device).frontend;
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
     if (frondFirmware::isZaurus(device)) {
-        width = 480;
-        height = 640;
+        // The clamshell with its keyboard, as the core lays it out.
+        const auto fit = zaurusWindowFit();
+        width = fit.width;
+        height = fit.height;
     } else if (device == frondFirmware::deviceFromId("sony-clie-tg50")) {
         // The TG50 sizes the core lays out.
         const auto fit = tg50WindowFit(keyboard, jog == frondSessions::JogControls::hidden, jog == frondSessions::JogControls::keyboard);
