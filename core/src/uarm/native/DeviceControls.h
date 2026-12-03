@@ -21,7 +21,7 @@ enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, ri
                                calendarGrid, menu, phoneEnd };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
-                                nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx };
+                                nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -374,63 +374,63 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // the middle of the LCD on the left side of the body.
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton tg50[] = {
-        {keyIdHome, {6,18,24,24}, "Home", DeviceControlIcon::home, 12},
-        {keyIdHard1, {42,22,44,16}, "Date Book", DeviceControlIcon::calendar, 8},
-        {keyIdHard2, {90,22,44,16}, "Address", DeviceControlIcon::phone, 8},
-        {keyIdUp, {138,22,44,8}, "Up", DeviceControlIcon::up, 8, DeviceControlSection::main, {138,22,44,16}},
-        {keyIdDown, {138,30,44,8}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {138,22,44,16}},
-        {keyIdHard3, {186,22,44,16}, "To Do", DeviceControlIcon::tasks, 8},
-        {keyIdHard4, {234,22,44,16}, "Memo Pad", DeviceControlIcon::memo, 8},
-        {keyIdGraffiti, {290,18,24,24}, "Graffiti", DeviceControlIcon::graffiti, 12},
-        // Keys 27x24 on a 31-unit pitch, rows 34 apart; each row below starts half a key in. Ids
+        {keyIdHome, {6,30,24,24}, "Home", DeviceControlIcon::home, 12},
+        {keyIdHard1, {42,32,44,16}, "Date Book", DeviceControlIcon::calendar, 8},
+        {keyIdHard2, {90,32,44,16}, "Address", DeviceControlIcon::phone, 8},
+        {keyIdUp, {138,32,44,8}, "Up", DeviceControlIcon::up, 8, DeviceControlSection::main, {138,32,44,16}},
+        {keyIdDown, {138,40,44,8}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {138,32,44,16}},
+        {keyIdHard3, {186,32,44,16}, "To Do", DeviceControlIcon::tasks, 8},
+        {keyIdHard4, {234,32,44,16}, "Memo Pad", DeviceControlIcon::memo, 8},
+        {keyIdGraffiti, {290,30,24,24}, "Graffiti", DeviceControlIcon::graffiti, 12},
+        // Keys 27x22 on a 31-unit pitch, rows 31 apart; each row below starts half a key in. Ids
         // follow the ROM's key matrix; the modifier column is Caps, Tab, Shift, Ctrl, Blue, Red
         // on drives 2-7, as in uARM's TG50 model.
-        {tg50Key(2,1), {7,52,27,24}, "Q", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(2,2), {38,52,27,24}, "W", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(2,3), {69,52,27,24}, "E", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(2,4), {100,52,27,24}, "R", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(2,5), {131,52,27,24}, "T", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(3,1), {162,52,27,24}, "Y", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(3,2), {193,52,27,24}, "U", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(3,3), {224,52,27,24}, "I", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(3,4), {255,52,27,24}, "O", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(3,5), {286,52,27,24}, "P", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(4,1), {23,86,27,24}, "A", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(4,2), {54,86,27,24}, "S", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(4,3), {85,86,27,24}, "D", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(4,4), {116,86,27,24}, "F", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(4,5), {147,86,27,24}, "G", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(2,6), {178,86,27,24}, "H", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(3,6), {209,86,27,24}, "J", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(4,6), {240,86,27,24}, "K", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(5,6), {271,86,27,24}, "L", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(3,0), {7,120,43,24}, "Tab", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(5,1), {54,120,27,24}, "Z", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(5,2), {85,120,27,24}, "X", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(5,3), {116,120,27,24}, "C", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(5,4), {147,120,27,24}, "V", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(5,5), {178,120,27,24}, "B", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(6,1), {209,120,27,24}, "N", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(6,2), {240,120,27,24}, "M", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(7,6), {271,120,42,24}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(5,0), {20,154,41,24}, "Ctrl", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(6,0), {65,154,47,24}, "Blue shift", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(7,2), {116,154,27,24}, "Minus", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(6,3), {147,154,27,24}, "Comma", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(6,4), {178,154,27,24}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(6,5), {209,154,27,24}, "Up", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(7,5), {240,154,58,24}, "Enter", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(4,0), {20,188,41,24}, "Shift", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(7,0), {65,188,47,24}, "Red shift", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(7,1), {116,188,58,24}, "Space", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(7,3), {178,188,27,24}, "Left", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(6,6), {209,188,27,24}, "Down", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(7,4), {240,188,27,24}, "Right", DeviceControlIcon::legend, 0, kb},
-        {tg50Key(2,0), {271,188,27,24}, "Caps lock", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(2,1), {7,68,27,22}, "Q", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(2,2), {38,68,27,22}, "W", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(2,3), {69,68,27,22}, "E", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(2,4), {100,68,27,22}, "R", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(2,5), {131,68,27,22}, "T", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(3,1), {162,68,27,22}, "Y", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(3,2), {193,68,27,22}, "U", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(3,3), {224,68,27,22}, "I", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(3,4), {255,68,27,22}, "O", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(3,5), {286,68,27,22}, "P", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(4,1), {23,99,27,22}, "A", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(4,2), {54,99,27,22}, "S", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(4,3), {85,99,27,22}, "D", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(4,4), {116,99,27,22}, "F", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(4,5), {147,99,27,22}, "G", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(2,6), {178,99,27,22}, "H", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(3,6), {209,99,27,22}, "J", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(4,6), {240,99,27,22}, "K", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(5,6), {271,99,27,22}, "L", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(3,0), {7,130,43,22}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(5,1), {54,130,27,22}, "Z", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(5,2), {85,130,27,22}, "X", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(5,3), {116,130,27,22}, "C", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(5,4), {147,130,27,22}, "V", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(5,5), {178,130,27,22}, "B", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(6,1), {209,130,27,22}, "N", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(6,2), {240,130,27,22}, "M", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(7,6), {271,130,42,22}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(5,0), {20,161,41,22}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(6,0), {65,161,47,22}, "Blue shift", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(7,2), {116,161,27,22}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(6,3), {147,161,27,22}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(6,4), {178,161,27,22}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(6,5), {209,161,27,22}, "Up", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(7,5), {240,161,58,22}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(4,0), {20,192,41,22}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(7,0), {65,192,47,22}, "Red shift", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(7,1), {116,192,58,22}, "Space", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(7,3), {178,192,27,22}, "Left", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(6,6), {209,192,27,22}, "Down", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(7,4), {240,192,27,22}, "Right", DeviceControlIcon::legend, 0, kb},
+        {tg50Key(2,0), {271,192,27,22}, "Caps lock", DeviceControlIcon::legend, 0, kb},
         // Side tab: the Jog Dial rolls up and down either side of its press, then Back.
         clieJogKey(0,-236),clieJogKey(1,-236),clieJogKey(2,-236),clieJogKey(3,-236),
     };
-    static const DeviceControlProfile tg50Profile{320,224,tg50,std::size(tg50),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile tg50Profile{320,232,tg50,std::size(tg50),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::tg50,0.3f,1,0,176,clieJogTab(-236,208),clieJogWidth};
     // TG50 with the PEGA-GC10 clipped over its keyboard. Below: the app row, then the whole pad
     // where the keyboard was: the arrow dish on the left, A and B in the right dish, Home and Menu
@@ -443,14 +443,14 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     constexpr auto padAround=DeviceControlSection::around;
     using Icon=DeviceControlIcon;
     static const DeviceButton tg50Gamepad[] = {
-        {keyIdHome, {6,18,24,24}, "Home", Icon::home, 12, padBelow},
-        {keyIdHard1, {42,22,44,16}, "Date Book", Icon::calendar, 8, padBelow},
-        {keyIdHard2, {90,22,44,16}, "Address", Icon::phone, 8, padBelow},
-        {keyIdUp, {138,22,44,8}, "Up", Icon::up, 8, padBelow, {138,22,44,16}},
-        {keyIdDown, {138,30,44,8}, "Down", Icon::down, 8, padBelow, {138,22,44,16}},
-        {keyIdHard3, {186,22,44,16}, "To Do", Icon::tasks, 8, padBelow},
-        {keyIdHard4, {234,22,44,16}, "Memo Pad", Icon::memo, 8, padBelow},
-        {keyIdGraffiti, {290,18,24,24}, "Graffiti", Icon::graffiti, 12, padBelow},
+        {keyIdHome, {6,30,24,24}, "Home", Icon::home, 12, padBelow},
+        {keyIdHard1, {42,32,44,16}, "Date Book", Icon::calendar, 8, padBelow},
+        {keyIdHard2, {90,32,44,16}, "Address", Icon::phone, 8, padBelow},
+        {keyIdUp, {138,32,44,8}, "Up", Icon::up, 8, padBelow, {138,32,44,16}},
+        {keyIdDown, {138,40,44,8}, "Down", Icon::down, 8, padBelow, {138,32,44,16}},
+        {keyIdHard3, {186,32,44,16}, "To Do", Icon::tasks, 8, padBelow},
+        {keyIdHard4, {234,32,44,16}, "Memo Pad", Icon::memo, 8, padBelow},
+        {keyIdGraffiti, {290,30,24,24}, "Graffiti", Icon::graffiti, 12, padBelow},
         {keyIdPadUp, {46,73,28,28}, "Pad up", Icon::up, 14, padBelow, {11,65,98,98}},
         {keyIdPadDown, {46,127,28,28}, "Pad down", Icon::down, 14, padBelow, {11,65,98,98}},
         {keyIdPadLeft, {19,100,28,28}, "Pad left", Icon::left, 14, padBelow, {11,65,98,98}},
@@ -475,7 +475,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdPadY, {219,101,26,26}, "Y", Icon::legend, 13, padAround},
         clieJogKey(0,-236),clieJogKey(1,-236),clieJogKey(2,-236),clieJogKey(3,-236),
     };
-    static const DeviceControlProfile tg50GamepadProfile{320,224,tg50Gamepad,std::size(tg50Gamepad),{0,0,0,0},0,
+    static const DeviceControlProfile tg50GamepadProfile{320,232,tg50Gamepad,std::size(tg50Gamepad),{0,0,0,0},0,
                                                          {0,0,0,0},DeviceControlStyle::tg50,0.3f,1,0,0,
                                                          clieJogTab(-236,208),clieJogWidth,150,320};
     // Tapwave Zodiac: power, the analogue stick, Function and Home on the left and four silver
@@ -756,56 +756,61 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                            DeviceControlStyle::pilotPersonal,0.5f,2};
     static const DeviceControlProfile pilotEarlyProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
                                                         DeviceControlStyle::pilotEarly,0.5f,2};
-    // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel: four wide, flat chrome slats
-    // edge to edge (Date Book, Address, To Do, Memo Pad) either side of a narrow rocker split
-    // across its middle, under a dark metal strip with the keys' icons stamped on it. The Jog
-    // Dial and Back are on the left side, beside the top half of the LCD, as on the TG50. Power
-    // is not on this face.
+    // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel, the black surround round the
+    // silkscreen and keys spanning the strip: a dark metal strip with the
+    // keys' icons stamped on it, then four wide, flat chrome slats edge to edge (Date Book, Address,
+    // To Do, Memo Pad) either side of a narrow rocker split across its middle, and the silver chin
+    // below the surround. The Jog Dial and Back are on the left side, beside the top half of the
+    // LCD, as on the TG50. Power is in the chin, not drawn.
     static const DeviceButton t415[] = {
-        {keyIdHard1, {4,40,66,38}, "Date Book", DeviceControlIcon::calendar, 3},
-        {keyIdHard2, {72,40,66,38}, "Address", DeviceControlIcon::phone, 3},
-        {keyIdHard3, {182,40,66,38}, "To Do", DeviceControlIcon::tasks, 3},
-        {keyIdHard4, {250,40,66,38}, "Memo Pad", DeviceControlIcon::memo, 3},
-        {keyIdUp, {143,40,34,19}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,40,34,38}},
-        {keyIdDown, {143,59,34,19}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,40,34,38}},
+        {keyIdHard1, {4,49,66,42}, "Date Book", DeviceControlIcon::calendar, 3},
+        {keyIdHard2, {72,49,66,42}, "Address", DeviceControlIcon::phone, 3},
+        {keyIdHard3, {182,49,66,42}, "To Do", DeviceControlIcon::tasks, 3},
+        {keyIdHard4, {250,49,66,42}, "Memo Pad", DeviceControlIcon::memo, 3},
+        {keyIdUp, {143,49,34,21}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,49,34,42}},
+        {keyIdDown, {143,70,34,21}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,49,34,42}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
     };
-    static const DeviceControlProfile t415Profile{320,104,t415,std::size(t415),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile t415Profile{320,164,t415,std::size(t415),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::t415,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
-    // CLIE PEG-T615C: the T415's body and bar. Its silkscreen is 120 rows to the T415's 128, so the
-    // side tab's top moves up by the difference to stay beside the same LCD rows.
+    // CLIE PEG-T615C: the T415's keys and chin, with the surround only round the silkscreen: a light
+    // brushed strip with the icons, then flatter chrome slats in a silver housing with the down
+    // arrow under the rocker. Its silkscreen is 120 rows to the T415's 128, so the side tab's top
+    // moves up by the difference to stay beside the same LCD rows.
     static const DeviceButton t615c[] = {
-        {keyIdHard1, {4,40,66,38}, "Date Book", DeviceControlIcon::calendar, 3},
-        {keyIdHard2, {72,40,66,38}, "Address", DeviceControlIcon::phone, 3},
-        {keyIdHard3, {182,40,66,38}, "To Do", DeviceControlIcon::tasks, 3},
-        {keyIdHard4, {250,40,66,38}, "Memo Pad", DeviceControlIcon::memo, 3},
-        {keyIdUp, {143,40,34,19}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,40,34,38}},
-        {keyIdDown, {143,59,34,19}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,40,34,38}},
+        {keyIdHard1, {4,46,66,28}, "Date Book", DeviceControlIcon::calendar, 3},
+        {keyIdHard2, {72,46,66,28}, "Address", DeviceControlIcon::phone, 3},
+        {keyIdHard3, {182,46,66,28}, "To Do", DeviceControlIcon::tasks, 3},
+        {keyIdHard4, {250,46,66,28}, "Memo Pad", DeviceControlIcon::memo, 3},
+        {keyIdUp, {143,46,34,14}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,46,34,28}},
+        {keyIdDown, {143,60,34,14}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,46,34,28}},
         clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
     };
-    static const DeviceControlProfile t615cProfile{320,104,t615c,std::size(t615c),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::t415,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
-    // CLIE PEG-N710C under its 320-wide screen, 1 unit per pixel: a chrome band, then a dark well
-    // with four oval keys (Date Book, Address, To Do, Memo Pad) either side of an hourglass rocker
-    // split across its waist. The Jog Dial and Back are on the left side, below the headphone and
-    // remote jack and above the Hold slide. Power is below the bar, so it isn't drawn.
+    static const DeviceControlProfile t615cProfile{320,164,t615c,std::size(t615c),{0,0,0,0},0,{0,0,0,0},
+                                                   DeviceControlStyle::t615c,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
+    // CLIE PEG-N710C under its 320-wide screen, 1 unit per pixel, the black surround spanning the
+    // strip: a chrome band, then a chrome face with four oval keys (Date Book, Address, To Do, Memo
+    // Pad) in dark rings either side of a wide hourglass rocker split across its waist, and the
+    // silver chin below. The Jog Dial and Back are on the left side, below the headphone and remote
+    // jack and above the Hold slide. Power is in the chin, not drawn.
     static const DeviceButton n710c[] = {
-        {keyIdHard1, {34,44,46,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {88,44,46,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {186,44,46,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {240,44,46,30}, "Memo Pad", DeviceControlIcon::memo, 15},
-        {keyIdUp, {140,36,40,23}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {140,36,40,46}},
-        {keyIdDown, {140,59,40,23}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {140,36,40,46}},
+        {keyIdHard1, {14,57,46,30}, "Date Book", DeviceControlIcon::calendar, 15},
+        {keyIdHard2, {76,57,46,30}, "Address", DeviceControlIcon::phone, 15},
+        {keyIdHard3, {198,57,46,30}, "To Do", DeviceControlIcon::tasks, 15},
+        {keyIdHard4, {260,57,46,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdUp, {132,45,56,29}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {132,45,56,58}},
+        {keyIdDown, {132,74,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,45,56,58}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
     };
-    static const DeviceControlProfile n710cProfile{320,100,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile n710cProfile{320,180,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::n710c,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,144};
     // CLIE PEG-NX70V, the base of the swivel clamshell under its 320x480 screen, 1 unit per pixel:
     // a panel with round Date Book and Memo Pad keys either side of a round rocker split across its
     // middle and Address and To Do below between them, then the thumb keyboard of round keys in
-    // five rows in its well. The Jog Dial and Back are on the base's left side, so with the
-    // keyboard shown the side tab sits left of the base and the LCD has nothing beside it; with the
-    // keyboard hidden it goes beside the LCD's lower half.
+    // five rows in its well, and a short foot below it (the real base runs on another 230 units
+    // under the lid; that's left out). The Jog Dial and Back are on the base's left side, so with
+    // the keyboard shown the side tab sits left of the base and the LCD has nothing beside it; with
+    // the keyboard hidden it goes beside the LCD's lower half.
     static const DeviceButton nx70v[] = {
         {keyIdHard1, {64,26,34,34}, "Date Book", DeviceControlIcon::calendar, 17},
         {keyIdUp, {141,22,38,21}, "Up", DeviceControlIcon::up, 19, DeviceControlSection::main, {141,22,38,42}},
@@ -860,8 +865,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {nx70vKey(41), {270,287,23,23}, "Caps lock", DeviceControlIcon::legend, 11.5f, kb},
         clieJogKey(0,-236),clieJogKey(1,-236),clieJogKey(2,-236),clieJogKey(3,-236),
     };
-    static const DeviceControlProfile nx70vProfile{320,336,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::nx70v,0.5f,1,0,220,clieJogTab(-236,208),clieJogWidth,
+    static const DeviceControlProfile nx70vProfile{320,384,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
+                                                   DeviceControlStyle::nx70v,0.5f,1,0,268,clieJogTab(-236,208),clieJogWidth,
                                                    0,0,0,0,true};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
     switch(art) {
