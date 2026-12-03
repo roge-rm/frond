@@ -15,7 +15,7 @@ class RunningMenuTest {
         val rows = rows(treo, RunningMenu.State(phonePowered = true))
         assertEquals("On", rows.first { it.id == RunningMenu.Id.PHONE }.value)
         assertEquals("Silent", rows.first { it.id == RunningMenu.Id.HOLD }.label)
-        assertTrue(rows.none { it.id == RunningMenu.Id.KEYBOARD })
+        assertFalse(rows.first { it.id == RunningMenu.Id.KEYBOARD }.enabled)
         assertTrue(treo.sdWriteProtection)
         assertEquals(RunningSheets.Sheet.CONNECTIONS, RunningSheets.menuSheet(RunningMenu.Id.PHONE))
         assertEquals(PhoneRadio(false, false, 17), PhoneRadio.parse("off out 17"))
@@ -117,7 +117,7 @@ class RunningMenuTest {
     @Test fun a68kDeviceListsOnlyItsHardware() {
         for (device in Device.entries.filter { it.runs68k }) {
             val ids = ids(device)
-            assertEquals(device.id, device.infraredKeyboard, RunningMenu.Id.KEYBOARD in ids)
+            assertEquals(device.id, device.has(Device.INFRARED_KEYBOARD), RunningMenu.Id.KEYBOARD in ids)
             assertEquals(device.id, device.microphone, RunningMenu.Id.MICROPHONE in ids)
             assertEquals(device.id, device.network, RunningMenu.Id.NETWORK in ids)
         }
@@ -135,8 +135,13 @@ class RunningMenuTest {
         }
         assertFalse(RunningMenu.Id.MICROPHONE in ids(Device.TX))
         assertFalse(RunningMenu.Id.NETWORK in ids(Device.byId("palm-zire-31")!!))
-        for (id in listOf("tapwave-zodiac-2", "hp-ipaq-rx1950", "alphasmart-dana", "palm-treo650"))
-            assertFalse(id, RunningMenu.Id.KEYBOARD in ids(Device.byId(id)!!))
+        // Every device with infrared but the Zaurus has the keyboard row, greyed where Frond doesn't run it.
+        for (id in listOf("tapwave-zodiac-2", "hp-ipaq-rx1950", "alphasmart-dana", "palm-treo650", "palm-v")) {
+            val row = rows(Device.byId(id)!!, RunningMenu.State(keyboard = false)).first { it.id == RunningMenu.Id.KEYBOARD }
+            assertFalse(id, row.enabled)
+            assertEquals(id, Device.HARDWARE_REASON, row.note)
+        }
+        assertFalse(RunningMenu.Id.KEYBOARD in ids(Device.byId("sharp-zaurus-sl-c3000")!!))
     }
 
     // A part the device has that Frond doesn't run yet is greyed with the reason, worded as on the desktop.

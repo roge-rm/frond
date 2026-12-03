@@ -619,6 +619,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -1222,8 +1223,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
-        "serial",
-        "serial-keyboard"
+        "serial"
       ],
       "hardware_supported": [
         "serial"
@@ -1308,8 +1308,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
-        "serial",
-        "serial-keyboard"
+        "serial"
       ],
       "hardware_supported": [
         "serial"
@@ -1394,6 +1393,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -1483,6 +1483,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -1572,6 +1573,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -1661,6 +1663,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -1750,6 +1753,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -1839,6 +1843,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -1928,6 +1933,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -2016,6 +2022,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -2104,6 +2111,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -2192,6 +2200,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -2280,6 +2289,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -2407,6 +2417,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -2534,6 +2545,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -2661,6 +2673,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "serial-keyboard"
@@ -2750,6 +2763,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -2877,6 +2891,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3004,6 +3019,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3131,6 +3147,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3258,6 +3275,7 @@
       "voice_key": false,
       "pending_usb": "USB computer",
       "hardware_present": [
+        "infrared-keyboard",
         "infrared"
       ],
       "hardware_supported": [
@@ -3416,6 +3434,7 @@
       "voice_key": false,
       "pending_usb": "USB computer",
       "hardware_present": [
+        "infrared-keyboard",
         "infrared"
       ],
       "hardware_supported": [
@@ -3574,6 +3593,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3700,6 +3720,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3826,6 +3847,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared"
@@ -4014,6 +4036,7 @@
       "pending_usb": "",
       "hardware_present": [
         "network",
+        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -4560,6 +4583,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared"
       ],
@@ -4647,6 +4671,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared"
       ],
@@ -4734,6 +4759,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared"
       ],
@@ -4821,6 +4847,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "microphone"
@@ -4912,6 +4939,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared"
       ],
@@ -5001,6 +5029,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "microphone"
@@ -5092,6 +5121,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "microphone"
@@ -5183,6 +5213,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "microphone"
@@ -5274,6 +5305,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared",
         "microphone"
@@ -5446,6 +5478,7 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
+        "infrared-keyboard",
         "serial",
         "infrared"
       ],

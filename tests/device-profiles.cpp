@@ -1460,7 +1460,8 @@ static void hardwareRows() {
         assert(!deviceProfileHas5(named(pilot), DeviceHardware5::infrared));
     for (auto* dana : {"alphasmart-dana", "alphasmart-dana-wireless"}) {
         assert(!deviceProfileHas5(named(dana), DeviceHardware5::serial));
-        assert(!deviceProfileHas5(named(dana), DeviceHardware5::infraredKeyboard));
+        assert(deviceProfileHas5(named(dana), DeviceHardware5::infraredKeyboard));
+        assert(!deviceProfileRuns5(named(dana), DeviceHardware5::infraredKeyboard));
     }
     for (auto* zaurus : {"sharp-zaurus-sl-c1000", "sharp-zaurus-sl-c3000", "sharp-zaurus-sl-c3100", "sharp-zaurus-sl-c3200"}) {
         const auto p = named(zaurus);
@@ -1470,7 +1471,14 @@ static void hardwareRows() {
     assert(!deviceProfileHas5(named("palm-tx"), DeviceHardware5::microphone));
     assert(deviceProfileRuns5(named("palm-e2"), DeviceHardware5::network));
     assert(!deviceProfileHas5(named("palm-zire-31"), DeviceHardware5::network));
-    assert(!deviceProfileHas5(named("palm-treo650"), DeviceHardware5::infraredKeyboard));
+    // Every device with infrared but the Zaurus has an infrared keyboard row, greyed where Frond doesn't run it.
+    for (const auto& p : deviceProfiles5)
+        if (p.deviceType != deviceTypeInvalid)
+            assert(deviceProfileHas5(p, DeviceHardware5::infraredKeyboard) ==
+                   (p.capabilities.infrared && !deviceTypeIsZaurus5(p.deviceType)));
+    for (auto* id : {"palm-treo650", "tapwave-zodiac-2", "hp-ipaq-rx1950", "palm-v"})
+        assert(deviceProfileHas5(named(id), DeviceHardware5::infraredKeyboard) &&
+               !deviceProfileRuns5(named(id), DeviceHardware5::infraredKeyboard));
     assert(!deviceProfileHas5(named("hp-360lx"), DeviceHardware5::usb) && !deviceProfileHas5(named("hp-360lx"), DeviceHardware5::microphone));
     // The Palm Portable Keyboard: run on the cradle-port Palms, greyed on the V and m-series, not on a Sony.
     assert(deviceProfileRuns5(named("palm-iiix"), DeviceHardware5::serialKeyboard));
@@ -1479,6 +1487,7 @@ static void hardwareRows() {
         assert(!deviceProfileRuns5(named(palm), DeviceHardware5::serialKeyboard));
     }
     assert(!deviceProfileHas5(named("sony-clie-t415"), DeviceHardware5::serialKeyboard));
+    for (auto* pilot : {"pilot-1000", "pilot-5000"}) assert(!deviceProfileHas5(named(pilot), DeviceHardware5::serialKeyboard));
     assert(std::string(deviceHardwareReason5) == "Not emulated yet");
 }
 

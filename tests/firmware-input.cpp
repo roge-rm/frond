@@ -360,8 +360,10 @@ class FirmwareInputTest : public QObject {
     }
     void hp360lxEngine() {
         const auto hp = static_cast<frondFirmware::Device>(deviceTypeHp360lx);
-        QVERIFY(frondFirmware::coreDefaultsFast(hp));
-        QVERIFY(frondFirmware::fastByDefault(hp));
+        // It always runs Exact and has no Engine choice.
+        QVERIFY(!frondFirmware::coreDefaultsFast(hp));
+        QVERIFY(!frondFirmware::fastByDefault(hp));
+        QVERIFY(!frondFirmware::engineChoice(hp));
         QVERIFY(frondFirmware::ceHardReset(hp) && !frondFirmware::installsToCard(hp));
         // Its infrared phone choice is greyed until infrared dial-up is checked; the Palms keep theirs.
         QVERIFY(frondFirmware::irPhoneUnchecked(hp) && !frondFirmware::irPhoneUnchecked(Device::tx));

@@ -85,7 +85,7 @@ class RunningRulesTest : public QObject {
         const auto t = traitsFor(named("palm-iiix"));
         QVERIFY(t.runs68k);
         const auto list = ids(t);
-        QCOMPARE(has(list, Id::Keyboard), t.keyboard);
+        QCOMPARE(has(list, Id::Keyboard), t.hasKeyboard);
         QCOMPARE(has(list, Id::Microphone), t.microphone);
         QCOMPARE(has(list, Id::Network), t.network);
     }
@@ -109,11 +109,14 @@ class RunningRulesTest : public QObject {
             for (Id id2 : {Id::Keyboard, Id::Microphone, Id::Network})
                 if (has(list, id2)) QVERIFY2(row(t, s, id2).enabled == row(t, s, id2).reason.isEmpty(), id);
         }
-        // The TX has no microphone, the Zire 31 no network, the Zodiac and rx1950 no Palm infrared keyboard.
+        // The TX has no microphone, the Zire 31 no network; the infrared keyboard is greyed where Frond doesn't run it.
         QVERIFY(!has(ids(traitsFor(named("palm-tx"))), Id::Microphone));
         QVERIFY(!has(ids(traitsFor(named("palm-zire-31"))), Id::Network));
-        for (auto* id : {"tapwave-zodiac-2", "hp-ipaq-rx1950", "alphasmart-dana"})
-            QVERIFY2(!has(ids(traitsFor(named(id))), Id::Keyboard), id);
+        State s; s.ready = true; s.beamOff = true;
+        for (auto* id : {"tapwave-zodiac-2", "hp-ipaq-rx1950", "alphasmart-dana", "palm-treo650", "palm-v"}) {
+            const auto keyboard = row(traitsFor(named(id)), s, Id::Keyboard);
+            QVERIFY2(!keyboard.enabled && keyboard.reason == frondFirmware::hardwareReason(), id);
+        }
     }
     // A part the device has that Frond doesn't run yet is greyed with the reason; so is a passing state that says why.
     void unsupportedIsGreyedWithReason() {
@@ -170,17 +173,17 @@ class RunningRulesTest : public QObject {
         QVERIFY(!*row(t, s, Id::Microphone).on);
         QCOMPARE(row(t, s, Id::Microphone).value, QString("Permission denied"));
     }
-    // The Revo's and the Dana's keyboards are their own: no Palm infrared keyboard row, as on Android.
+    // The Revo and the Dana don't run an infrared keyboard: the row is greyed, as on Android.
     void revoHasNoInfraredKeyboard() {
         const auto t = traitsFor(Device(deviceTypePsionRevo));
         QVERIFY(!t.keyboard && t.listsPresentOnly);
         State s; s.ready = true; s.beamOff = true;
         const auto list = ids(t, s);
-        QVERIFY(!has(list, Id::Keyboard));
+        QVERIFY(has(list, Id::Keyboard) && !row(t, s, Id::Keyboard).enabled);
         QCOMPARE(has(list, Id::Microphone), t.microphone);
         QCOMPARE(has(list, Id::Network), t.network);
         const auto dana = traitsFor(named("alphasmart-dana"));
-        QVERIFY(!dana.keyboard && !has(ids(dana, s), Id::Keyboard));
+        QVERIFY(!dana.keyboard && has(ids(dana, s), Id::Keyboard) && !row(dana, s, Id::Keyboard).enabled);
     }
     void onlyHardResetIsRedAndGroupsOnlyGrow() {
         for (auto* id : devices()) {
@@ -260,12 +263,13 @@ class RunningRulesTest : public QObject {
         QCOMPARE(speedFigure("- MIPS, limit - MIPS, 0%, 0 underruns, original"), QString("- MIPS"));
         QCOMPARE(speedFigure("idle"), QString());
     }
-    // The Zodiac has no infrared keyboard, microphone or network, so they aren't listed; it has a hard reset.
+    // The Zodiac has no microphone or network, so they aren't listed; its infrared keyboard is greyed.
     void zodiacRows() {
         const auto t = traitsFor(named("tapwave-zodiac-2"));
         State s; s.ready = true; s.network = "off";
         QVERIFY(!t.runs68k && t.guestServices && t.cardSlot && t.powerKey);
-        for (Id id : {Id::Keyboard, Id::Microphone, Id::Network}) QVERIFY(!has(ids(t, s), id));
+        for (Id id : {Id::Microphone, Id::Network}) QVERIFY(!has(ids(t, s), id));
+        QVERIFY(!row(t, s, Id::Keyboard).enabled);
         for (Id id : {Id::Reset, Id::Save, Id::SaveStop, Id::Screenshot, Id::HardReset}) QVERIFY(row(t, s, id).enabled);
         QVERIFY(row(traitsFor(named("palm-tx")), s, Id::HardReset).enabled);
     }
