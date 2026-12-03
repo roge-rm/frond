@@ -148,7 +148,8 @@ struct Socket {
         const bool isConfigRegister = offset >= CfConfig::base && offset <= CfConfig::base + 6;
         if (ethernet && !isConfigRegister) return Ready() ? ethernet->Attribute(offset) : 0xff;
         const uint8_t result = config.Attribute(offset, write, value, true, Ready(),
-                                                ethernet ? ethernet->Irq() : ata.PendingIrq(), !Removable());
+                                                ethernet ? ethernet->Irq() : ata.PendingIrq(), !Removable(),
+                                                true /* primaryModes, which MAINTE needs */);
         if (write && offset == CfConfig::base) {
             if (config.ResetAsserted()) ResetAta();
             UpdatePins();
@@ -286,7 +287,14 @@ bool socketAccess(void* context, uint32_t pa, uint_fast8_t size, bool write, voi
     // Memory mode also has a 1 KiB data FIFO at 0x400.
     if (space == 3 && mode == 0 && (offset & ~0x3ffu) == 0x400) offset &= 1;
     if (space == 0 && mode == 1) offset &= 0xf;
-    const bool taskFile = (space == 0 && mode == 1) || (space == 3 && mode == 0);
+    if (space == 0 && (mode == 2 || mode == 3)) {
+        // Primary and secondary I/O: task file at 0x1f0 or 0x170, device control at 0x3f6 or 0x376.
+        const uint32_t task = mode == 2 ? 0x1f0 : 0x170;
+        if (offset - task < 8) offset -= task;
+        else if (offset - (task + 0x206) < 2) offset = offset - (task + 0x206) + 0xe;
+        else offset = UINT32_MAX;
+    }
+    const bool taskFile = (space == 0 && mode >= 1 && mode <= 3) || (space == 3 && mode == 0);
     if (!taskFile || !socket.Ready() || offset > 0xf) {
         if (!write) memset(data, 0xff, size);
         return true;

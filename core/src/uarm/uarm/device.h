@@ -47,6 +47,7 @@ struct SocPeriphs {
     struct PxaSsp *ssp2;  // assp for xscale
     struct PxaSsp *ssp3;  // nssp for scale
     struct ArmMem *mem;
+    struct PxaMemCtrlr *memCtrl;
     class SoC *soc;
 
     // PXA order: ffUart, hwUart, stUart, btUart
@@ -121,6 +122,8 @@ bool deviceSpitzIrPowerEnabled(const Device*);
 inline constexpr unsigned spitzUsbVbus = 35;
 inline constexpr unsigned spitzUsbHostPower = 37;
 inline constexpr unsigned spitzUsbDeviceRole = 41;
+// Driven high by Sharp's kernel to reset the board (SPITZ_GPIO_ON_RESET).
+inline constexpr unsigned spitzOnReset = 89;
 
 void deviceTg50SetUsbCable(Device *, bool connected);
 void deviceTg50SetAccessoryAux(Device *, uint16_t mV);

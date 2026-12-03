@@ -173,6 +173,7 @@ struct Options {
     bool compactFlashProtected;
     bool spitzMmc;
     bool spitzFactoryReset;
+    bool spitzUpdateMode;
     bool viewFollowsWindow;  // --view-turn window
     bool disableRumble;      // --no-rumble
     bool directStick;        // --direct-stick
@@ -928,6 +929,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             (startWithCf && cfSwapped) ||
             (options.spitzMmc && (!spitz || !options.sd || sessionDevice != deviceTypeInvalid)) ||
             (options.spitzFactoryReset && (!spitz || deviceType == deviceTypeSpitz || sessionDevice != deviceTypeInvalid)) ||
+            (options.spitzUpdateMode && (!spitz || sessionDevice != deviceTypeInvalid)) ||
             (options.microdrive && !hasMicrodrive) ||
             (options.microdriveWritable && !options.microdrive) ||
             (options.spitzProm && sessionDevice != deviceTypeInvalid)) {
@@ -1265,7 +1267,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 : static_cast<SoC*>(new SocPXA(deviceType, ramSize, nor.data, nor.size,
                                                reinterpret_cast<uint8_t*>(nand.data), nand.size,
                                                gdbPort, pxa270 ? 2 : deviceGetSocRev(),
-                                               sessionDevice != deviceTypeInvalid, options.spitzFactoryReset));
+                                               sessionDevice != deviceTypeInvalid, options.spitzFactoryReset,
+                                               options.spitzUpdateMode));
+            if (options.spitzUpdateMode && !static_cast<SocPXA*>(soc)->SpitzUpdateModeAvailable()) {
+                cerr << "This NAND has no update mode (MAINTE.BIN, the maintenance zImage and INITRD.GZ). "
+                        "Copy it from a DBK of the same model with frond --zaurus-maintenance." << endl;
+                return false;
+            }
         }
 
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
@@ -2734,6 +2742,91 @@ static int listenControllers() {
 }
 #endif
 
+namespace {
+bool readWholeFile(const std::string& path, std::vector<uint8_t>& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+
+// frond --zaurus-maintenance --nand FILE [--dbk FILE --output FILE]: with a DBK, writes a copy of a
+// raw Zaurus NAND with Sharp's update mode copied from that same-model backup. Without one, says
+// whether the NAND has update mode (exit 0) or not (exit 1).
+int zaurusMaintenanceMain(const std::vector<std::string>& args) {
+    std::string nandPath, dbkPath, output;
+    const auto usage = [] {
+        std::cerr << "Usage: frond --zaurus-maintenance --nand FILE [--dbk FILE --output FILE]" << std::endl;
+        return 2;
+    };
+    for (size_t i = 0; i < args.size(); ++i) {
+        const bool hasValue = i + 1 < args.size();
+        if (args[i] == "--nand" && hasValue) nandPath = args[++i];
+        else if (args[i] == "--dbk" && hasValue) dbkPath = args[++i];
+        else if (args[i] == "--output" && hasValue) output = args[++i];
+        else return usage();
+    }
+    if (nandPath.empty() || dbkPath.empty() != output.empty()) return usage();
+    std::vector<uint8_t> nand, dbk;
+    if (!readWholeFile(nandPath, nand)) {
+        std::cerr << "Could not read the NAND image." << std::endl;
+        return 1;
+    }
+    if (nand.size() == spitzNandDbkSize || nand.size() == spitzLargeNandDbkSize) {
+        std::vector<uint8_t> raw;
+        if (!spitzImportDbk(nand.data(), nand.size(), raw)) {
+            std::cerr << "The NAND image is not a Zaurus NAND." << std::endl;
+            return 1;
+        }
+        nand.swap(raw);
+    }
+    if (dbkPath.empty()) {
+        const bool has = spitzHasUpdateMode(nand.data(), nand.size());
+        std::cout << (has ? "update mode: yes" : "update mode: no") << std::endl;
+        return has ? 0 : 1;
+    }
+    std::error_code ec;
+    if (std::filesystem::exists(std::filesystem::symlink_status(output, ec))) {
+        std::cerr << "The output already exists: " << output << std::endl;
+        return 1;
+    }
+    if (!readWholeFile(dbkPath, dbk)) {
+        std::cerr << "Could not read the DBK." << std::endl;
+        return 1;
+    }
+    const char* problem = nullptr;
+    switch (spitzCopyMaintenance(nand, dbk.data(), dbk.size())) {
+        case SpitzMaintenanceCopy::copied: break;
+        case SpitzMaintenanceCopy::badNand: problem = "The NAND image is not a Zaurus NAND."; break;
+        case SpitzMaintenanceCopy::badDbk: problem = "The DBK is not a Zaurus NAND backup."; break;
+        case SpitzMaintenanceCopy::otherModel: problem = "The DBK is from another model."; break;
+        case SpitzMaintenanceCopy::noMaintenance: problem = "The DBK has no update mode."; break;
+        case SpitzMaintenanceCopy::noSpace: problem = "The NAND's boot area has no free blocks."; break;
+    }
+    if (problem) {
+        std::cerr << problem << std::endl;
+        return 1;
+    }
+    const std::string temp = output + ".partial";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(nand.data()), std::streamsize(nand.size()));
+        if (!out.flush()) {
+            std::filesystem::remove(temp, ec);
+            std::cerr << "Could not write the output." << std::endl;
+            return 1;
+        }
+    }
+    std::filesystem::rename(temp, output, ec);
+    if (ec) {
+        std::filesystem::remove(temp, ec);
+        std::cerr << "Could not write the output." << std::endl;
+        return 1;
+    }
+    return 0;
+}
+}  // namespace
+
 int main(int argc, char** argv) {
     // A launcher that dies leaves stdout and stderr without a reader; the core still has to save.
 #ifdef SIGPIPE
@@ -2745,6 +2838,9 @@ int main(int argc, char** argv) {
     // The Zaurus CF builder: an SL-C3000 Microdrive image from a Sharp HDD1 archive.
     if (argc >= 2 && std::string(argv[1]) == "--zaurus-cf")
         return frondZaurusCf::cliMain(std::vector<std::string>(argv + 2, argv + argc));
+    // A Zaurus NAND's update mode: check it, or copy it from a same-model DBK.
+    if (argc >= 2 && std::string(argv[1]) == "--zaurus-maintenance")
+        return zaurusMaintenanceMain(std::vector<std::string>(argv + 2, argv + argc));
 
     argparse::ArgumentParser program("frond-core", "0.22.0");
 
@@ -2756,6 +2852,9 @@ int main(int argc, char** argv) {
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
     program.add_argument("--zaurus-factory-reset")
         .help("Initialise home and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--zaurus-update-mode")
+        .help("Start a Zaurus with OK held, into Sharp's Maintenance Menu")
         .default_value(false).implicit_value(true);
     program.add_argument("--microdrive").help("Zaurus internal Microdrive disk image").metavar("<disk image>");
     program.add_argument("--microdrive-writable").help("Let the Zaurus write to the Microdrive image").default_value(false).implicit_value(true);
@@ -3186,6 +3285,7 @@ int main(int argc, char** argv) {
                        .compactFlashProtected = program.get<bool>("--cf-protected"),
                        .spitzMmc = program.get<bool>("--mmc"),
                        .spitzFactoryReset = program.get<bool>("--zaurus-factory-reset"),
+                       .spitzUpdateMode = program.get<bool>("--zaurus-update-mode"),
                        .viewFollowsWindow = program.get("--view-turn") == "window",
                        .disableRumble = program.get<bool>("--no-rumble"),
                        .directStick = program.get<bool>("--direct-stick"),

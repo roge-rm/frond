@@ -653,9 +653,11 @@ static bool pxaLcdPrvLargerFrame(const struct PxaLcd *lcd, uint32_t lccr1, uint3
 }
 
 // Draws the panel's part of a larger frame (see above) and finishes it.
+// The Zaurus panel shows a 16-bit 240x320 frame doubled. Sharp's NAND loader draws its menu that
+// way without setting the timing generator to QVGA, so this doesn't wait for that setting.
 static bool pxaLcdPrvDoubleFrame(const PxaLcd* lcd, uint8_t bpp, uint32_t len, uint32_t ppl,
                                   uint32_t lpp) {
-    return lcd->qvga && bpp == 4 && ppl * 2 == lcd->width && lpp * 2 == lcd->height &&
+    return lcd->spitz && bpp == 4 && ppl * 2 == lcd->width && lpp * 2 == lcd->height &&
            len == ppl * lpp * 2;
 }
 

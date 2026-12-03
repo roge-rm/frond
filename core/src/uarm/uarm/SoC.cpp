@@ -67,11 +67,13 @@ SoC::~SoC() {
 
 void SoC::KeyDown(enum KeyId key) {
     if (key == keyIdPower) powerHeld = true;
+    if (key == keyIdSelect) selectHeld = true;
     if (key != keyIdPower || PowerButtonSupported()) keyEventQueue->Push(KeyEvent::KeyDown(key));
 }
 
 void SoC::KeyUp(enum KeyId key) {
     if (key == keyIdPower) powerHeld = false;
+    if (key == keyIdSelect) selectHeld = false;
     if (key != keyIdPower || PowerButtonSupported()) keyEventQueue->Push(KeyEvent::KeyUp(key));
 }
 

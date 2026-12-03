@@ -239,6 +239,7 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
         hold = model.hold, keyboard = model.keyboard, beamOff = !model.beam.active,
         gamepad = model.gamepad, microphone = model.microphone, network = model.network, busy = model.busy != null,
         zaurusUsbCable = model.zaurusUsbCable, zaurusUsbDriveAttached = model.zaurusUsbDriveAttached,
+        zaurusUpdateMode = model.zaurusUpdateMode,
     ))
     DropdownMenu(state.menuOpen, { state.menuOpen = false }) {
         var group = rows.first().group
@@ -253,7 +254,7 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
                 onClick = {
                     state.menuOpen = false
                     when (row.id) {
-                        RunningMenu.Id.RESET, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK -> state.dialog = row.id
+                        RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK -> state.dialog = row.id
                         else -> actions.menuRow(row.id)
                     }
                 },
@@ -350,6 +351,7 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
     }
     when (state.dialog) {
         RunningMenu.Id.RESET -> ResetDialog(device, { state.dialog = null }) { state.dialog = null; model.reset() }
+        RunningMenu.Id.UPDATE_MODE -> UpdateModeDialog(device, { state.dialog = null }) { state.dialog = null; model.startUpdateMode() }
         RunningMenu.Id.HARD_RESET -> HardResetDialog(device, { state.dialog = null }) { saveFirst ->
             state.dialog = null
             model.hardReset(saveFirst)
