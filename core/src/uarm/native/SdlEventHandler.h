@@ -112,7 +112,12 @@ class SdlEventHandler {
     // from padX, padY by touchpadGain guest pixels a keyboard unit; a tap (held at most
     // touchpadTapMs, moved at most 5 window pixels a scale step) presses Touch.
     bool OnTouchpad(int x, int y) const;
-    void StartTouchpad(int x, int y);
+    // A press within touchpadTapMs of a tap's release holds Touch until it lifts (tap then drag).
+    void StartTouchpad(int x, int y, Uint32 at);
+    // The press lifts at x, y and at: lets go of a held Touch, or presses and releases it for a tap.
+    void EndTouchpad(int x, int y, Uint32 at, bool tap);
+    // Lets go of a held Touch without a click.
+    void DropTouchpad();
     void StrokeTouchpad(int x, int y);
     KeyId ControlAt(int x, int y, KeyId* also = nullptr) const;
     int ScreenWidth() const;
@@ -205,6 +210,9 @@ class SdlEventHandler {
     float padDownX{0}, padDownY{0};
     int padX{0}, padY{0};
     float padRestX{0}, padRestY{0};
+    // Touch held by a tap then drag, and when the last tap lifted (SDL ms) while one may follow.
+    bool padHeld{false}, padTapped{false};
+    Uint32 padTapUpAt{0};
     int revoIcon{-1};
     // A Zaurus Power tap holds the key (one built-in hold) for zaurusPowerHoldMs of guest time from
     // powerTapAt (guest ns). Losing focus keeps timed and replay holds until they finish.

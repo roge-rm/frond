@@ -4049,6 +4049,54 @@ static void geofoxControls() {
     guest.pointerTouch(true);
     guest.pointerTouch(false);
     guest.noPen();
+    // Tap then drag holds Touch through the drag; tap, tap in place is a double click.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 5000);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 5050);
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 5200);
+    padMouse(SDL_MOUSEMOTION, cx + 20, cy);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 20, cy, SDL_BUTTON_LEFT, 5400);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    guest.pointerTouch(true);
+    assert(guest.strokes() == std::make_pair(40, 0));
+    guest.pointerTouch(false);
+    guest.noPen();
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 6000);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 6050);
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 6100);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 6150);
+    for (bool down : {true, false, true, false}) guest.pointerTouch(down);
+    guest.noPen();
+    // A second press after the tap window is a plain stroke.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 6150 + SdlEventHandler::touchpadTapMs + 1);
+    padMouse(SDL_MOUSEMOTION, cx + 20, cy);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 20, cy);
+    assert(guest.strokes() == std::make_pair(40, 0));
+    guest.noPen();
+    // The same with a finger, and losing the window mid-drag lets go of Touch.
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 7000);
+    padTouch(SDL_FINGERUP, cx, cy, 1, 7050);
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 7200);
+    padTouch(SDL_FINGERMOTION, cx, cy + 10, 1, 7300);
+    padTouch(SDL_FINGERUP, cx, cy + 10, 1, 7400);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    guest.pointerTouch(true);
+    assert(guest.strokes() == std::make_pair(0, 20));
+    guest.pointerTouch(false);
+    guest.noPen();
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 8000);
+    padTouch(SDL_FINGERUP, cx, cy, 1, 8050);
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 8100);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    guest.pointerTouch(true);
+    SDL_Event lost{};
+    lost.type = SDL_WINDOWEVENT;
+    lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+    input.HandleEvent(lost);
+    guest.pointerTouch(false);
+    guest.noPen();
     // A finger dragged off the pad onto the screen keeps stroking.
     padTouch(SDL_FINGERDOWN, cx, cy);
     padTouch(SDL_FINGERMOTION, cx, layout.screen.y + 100);
@@ -4077,7 +4125,7 @@ int main(int argc,char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--geofox") == 0) {
         geofoxControls();
         SDL_Quit();
-        puts("PASS: Geofox mouse, touch gestures, touchpad, Menu and keypad");
+        puts("PASS: Geofox mouse, touch gestures, touchpad with tap then drag, Menu and keypad");
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "--hp-keyboard") == 0) {
