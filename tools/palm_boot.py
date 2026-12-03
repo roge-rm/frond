@@ -853,7 +853,7 @@ class HalfCore:
         return getattr(self.core, name)
 
     def frame(self, path, timeout=10):
-        return halve(self.core.frame(path, timeout))
+        return halve(self.core.frame(path) if timeout == 10 else self.core.frame(path, timeout))
 
     def wait_frame(self, path, check, timeout=60):
         return halve(self.core.wait_frame(path, lambda rows: check(halve(rows)), timeout))
@@ -1153,6 +1153,148 @@ def zodiac_setup(core, root):
     return core.wait_frame(root / 'zodiac-launcher.png', zodiac_launcher, 120)
 
 
+def rx1950_today(rows):
+    """The HP Today screen: the blue taskbar and softkey bar, and the dark blue body the wizard pages (white) don't have."""
+    def blue(x, y):
+        r, g, b = rows[y][4 * x:4 * x + 3]
+        return b > r + 60
+    def dark(x, y):
+        r, g, b = rows[y][4 * x:4 * x + 3]
+        return r < 60 and b > r + 40
+    return (len(rows) == 320 and all(blue(x, 5) and blue(x, 312) for x in (5, 60, 120, 200, 235))
+            and all(dark(x, 200) for x in (5, 235)))
+
+
+def rx1950_welcome(rows):
+    """The welcome page: white text on the blue picture."""
+    return rows is not None and rows[200][22] > rows[200][20] + 60 and sum(
+        1 for y in range(100, 160) for x in range(0, 240, 2) if rows[y][4 * x:4 * x + 3] == b'\xff\xff\xff') > 200
+
+
+def rx1950_target(rows, x, y):
+    """The alignment crosshair within 3 px of (x, y): dark pixels along both arms of a 17 px cross."""
+    def dark(px, py):
+        return 0 <= px < 240 and 0 <= py < 320 and max(rows[py][4 * px:4 * px + 3]) < 90
+
+    def cross(cx, cy):
+        return (sum(dark(cx + d, cy) for d in range(-8, 9)) >= 12 and sum(dark(cx, cy + d) for d in range(-8, 9)) >= 12
+                and not dark(cx + 12, cy + 12))
+    return any(cross(x + dx, y + dy) for dx in range(-3, 4) for dy in range(-3, 4))
+
+
+def rx1950_setup(core, root):
+    """The rx1950's first-boot wizard (240x320): tap to begin, five alignment targets, then location, stylus, pop-up
+    menus (a tap and hold, Cut, another tap and hold, Paste), password (Skip) and complete. A tap on a page that has
+    not settled is lost, so each step repeats until the screen changes."""
+    def screen(name):
+        # The title and instructions; a pop-up menu or a selection below them doesn't count as a new page.
+        return b''.join(core.frame(root / name)[:135])
+
+    def step(name, action, tries=5, wait=4, done=None):
+        before = screen(name + '-before.png')
+        for _ in range(tries):
+            action()
+            end = time.monotonic() + wait
+            while time.monotonic() < end:
+                time.sleep(1)
+                rows = core.frame(root / (name + '.png'))
+                if rows is not None and (done(rows) if done else b''.join(rows[:135]) != before):
+                    # A page paints in stages: wait until two frames a second apart match.
+                    for _ in range(10):
+                        last = b''.join(rows[:135])
+                        time.sleep(1)
+                        rows = core.frame(root / (name + '.png'))
+                        if rows is not None and b''.join(rows[:135]) == last:
+                            return
+                    return
+        raise AssertionError(f'rx1950 wizard: {name} did not change the screen')
+
+    # The welcome page appears when the OS is up, minutes after the splash.
+    core.wait_frame(root / 'rx-welcome.png', rx1950_welcome, 600)
+    step('rx-begin', lambda: core.tap(root, 120, 160, hold_ms=300), tries=60, wait=6,
+         done=lambda rows: rows is not None and not rx1950_welcome(rows))
+    for x, y in ((120, 160), (48, 62), (48, 258), (192, 258), (192, 62)):
+        core.wait_frame(root / f'rx-target-{x}-{y}.png', lambda rows: rows is not None and rx1950_target(rows, x, y), 120)
+        core.tap(root, x, y, hold_ms=800)
+        time.sleep(3)
+    time.sleep(12)
+    nxt = lambda: core.tap(root, 205, 226, hold_ms=300)
+    step('rx-location', nxt)
+    step('rx-stylus', nxt)
+    def hold_and_pick(hx, hy, px, py):
+        core.tap(root, hx, hy, hold_ms=1800)
+        time.sleep(1)
+        core.tap(root, px, py, hold_ms=300)
+    step('rx-cut', lambda: hold_and_pick(100, 157, 125, 166), wait=3)
+    step('rx-paste', lambda: hold_and_pick(100, 180, 130, 221), wait=3)
+    step('rx-done', nxt)
+    step('rx-password', lambda: core.tap(root, 140, 226, hold_ms=300))
+    step('rx-complete', lambda: core.tap(root, 120, 200, hold_ms=300), wait=10)
+    return core.wait_frame(root / 'rx-today.png', rx1950_today, 120)
+
+
+ZAURUS_TARGETS = ((31, 30), (31, 610), (449, 610), (449, 30), (241, 320))
+
+
+def zaurus_cross(rows):
+    """The touch-panel calibration target on the 480x640 frame: the (x, y) of the thin black cross, or None."""
+    if rows is None or len(rows) != 640:
+        return None
+
+    def dark(px, py):
+        return 0 <= px < 480 and 0 <= py < 640 and max(rows[py][4 * px:4 * px + 3]) < 90
+    for x, y in ZAURUS_TARGETS:
+        for dx in range(-3, 4):
+            for dy in range(-3, 4):
+                if (sum(dark(x + dx + d, y + dy) for d in range(-12, 13)) >= 20
+                        and sum(dark(x + dx, y + dy + d) for d in range(-12, 13)) >= 20
+                        and not dark(x + dx + 20, y + dy + 20)):
+                    return x, y
+    return None
+
+
+def zaurus_dialog(rows):
+    """The settings dialog after the calibration: dark blue title bar at the right edge."""
+    return rows is not None and len(rows) == 640 and rows[300][4 * 455] < 30 and rows[300][4 * 455 + 2] > 100
+
+
+def zaurus_launcher(rows):
+    """Qtopia's launcher: the lavender striped background (blue well above green), which the setup pages don't have."""
+    if rows is None or len(rows) != 640:
+        return False
+    marks = [rows[y][4 * x + 2] - rows[y][4 * x + 1] >= 40 for y in range(40, 600, 20) for x in range(60, 420, 20)]
+    return sum(marks) * 5 > len(marks)
+
+
+def zaurus_setup(core, root):
+    """Qtopia's first boot on the Zaurus, with its Japanese text (boxes without the fonts) read by position only:
+    a tap on the first page, five touch-panel targets, OK on the settings dialog, then the lower button on the
+    pages after it until the launcher. The frame is the 480x640 panel, rotated."""
+    end = time.monotonic() + 900
+    while zaurus_cross(core.frame(root / 'zaurus-page.png')) is None:
+        if time.monotonic() > end:
+            raise AssertionError('zaurus first boot: no calibration target')
+        core.tap(root, 240, 320, hold_ms=300)
+        time.sleep(6)
+    for _ in range(5):
+        target = core.wait_frame(root / 'zaurus-target.png', lambda rows: zaurus_cross(rows) is not None, 60)
+        x, y = zaurus_cross(target)
+        core.tap(root, x, y, hold_ms=400)
+        time.sleep(3)
+    core.wait_frame(root / 'zaurus-dialog.png', zaurus_dialog, 120)
+    for _ in range(6):
+        core.tap(root, 465, 607, hold_ms=300)
+        time.sleep(5)
+        if not zaurus_dialog(core.frame(root / 'zaurus-after-ok.png')):
+            break
+    for _ in range(10):
+        core.tap(root, 20, 495, hold_ms=300)
+        time.sleep(5)
+        if zaurus_launcher(core.frame(root / 'zaurus-next.png')):
+            break
+    return core.wait_frame(root / 'zaurus-launcher.png', zaurus_launcher, 60)
+
+
 def revo_reset(core, root, hard):
     # Soft: the reset button, a warm boot with C: kept. Hard: a cold start with DRAM cleared.
     # frond prints nothing for either; both go through the splash screen before the desktop.
@@ -1282,7 +1424,7 @@ def setup_device(device, core, root, variant=None):
 SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, 'e3': e3_setup,
                  'zire': zire_setup, 'zire31': zire31_setup, 'z22': z22_setup, 'tg50': tg50_setup, 'iiix': iiix_setup, 'iiix-hires': iiix_hires_setup,
                  'iii': iii_setup, 'pilot': pilot_setup, 'palmpilot': palmpilot_setup,
-                 'dana': dana_setup, 'revo': revo_setup, 'zodiac': zodiac_setup, '5mx': five_mx_setup,
+                 'dana': dana_setup, 'revo': revo_setup, 'zodiac': zodiac_setup, 'rx1950': rx1950_setup, 'zaurus': zaurus_setup, '5mx': five_mx_setup,
                  'series5': series5_setup, 'osaris': osaris_setup, 'geofox': geofox_setup, 'hp-360lx': hp360lx_setup,
                  'treo650': treo650_setup}
 
@@ -1301,7 +1443,7 @@ LAUNCHER_CHECKS = {'wallpaper': launcher_wallpaper,
                    'iiix': iiix_launcher, 'iii': iii_launcher, 'iiix-hires': iiix_hires_launcher, 'dana': dana_launcher,
                    'pilot': pilot_launcher, 'palmpilot': palmpilot_launcher,
                    'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop, '5mx': five_mx_desktop,
-                   'zodiac': zodiac_launcher, 'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock,
+                   'zodiac': zodiac_launcher, 'rx1950': rx1950_today, 'zaurus': zaurus_launcher, 'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock,
                    'treo650': treo650_launcher}
 
 

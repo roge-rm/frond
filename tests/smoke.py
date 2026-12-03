@@ -153,7 +153,7 @@ SMOKE.update({
                               'area': (0, 0, 480, 640), 'media': 'none', 'audio': 'speaker-focused',
                               'zaurus': True},
     'sharp-zaurus-sl-c3000': {'nor': ZAURUS / 'SL-C3000/recovery/SYSTC300.DBK', 'nand': None,
-                              'hdd1': ZAURUS / 'SL-C3000/extracted/hdd1.tar',
+                              'hdd1': ZAURUS / 'SL-C3000/xlfag-hdd1/hdd1.tar.gz',
                               'setup': 'zaurus_setup', 'reload_only': True, 'area': (0, 0, 480, 640),
                               'media': 'none', 'audio': 'speaker-focused', 'zaurus': True},
     'sharp-zaurus-sl-c3100': {'nor': ZAURUS / 'SL-C3100/recovery/extracted/SYSTC310/SYSTC310.DBK', 'nand': None,
@@ -211,7 +211,8 @@ class Run:
             if cfg.get('nand'):
                 boot += ['--nand', str(PALM / cfg['nand'])]
             if cfg.get('zaurus'):
-                boot += ['--zaurus-factory-reset', '--work-folder', str(work)]
+                # The C3000's NAND comes with its home partition made; only the later models are reset.
+                boot += ['--work-folder', str(work)] + ([] if device == 'sharp-zaurus-sl-c3000' else ['--zaurus-factory-reset'])
                 if (work / 'microdrive.img').is_file():
                     boot += ['--microdrive', str(work / 'microdrive.img'), '--microdrive-writable']
             for source, flag in (('os', '--psion-os'), ('cf', '--cf')):
@@ -441,6 +442,9 @@ def make_session(device):
             if palm_boot.rom_device(cfg.get('device', device))['os'] == 'palm-os' and cfg.get('setup') != 'treo650_setup':
                 run.ready()
         time.sleep(1)
+        if cfg.get('hdd1'):
+            # A Zaurus with an internal disk can't be saved while it runs, so its sessions step ends at the launcher.
+            return work
         session = OUT / 'machines' / device
         shutil.rmtree(session, ignore_errors=True)
         session.parent.mkdir(exist_ok=True)
@@ -699,6 +703,9 @@ def main():
             if args.action == 'sessions':
                 make_session(device)
                 print(f'ok   {device}: build/smoke/machines/{device}/ ({time.monotonic() - started:.0f} s)', flush=True)
+                continue
+            if SMOKE[device].get('hdd1'):
+                print(f'SKIPPED {device}: its internal disk machine can\'t be saved while it runs; sessions checks the setup only')
                 continue
             if not session_path(device).exists():
                 print(f'SKIPPED {device}: no ready session, make it with: make smoke-sessions')
