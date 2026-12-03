@@ -83,14 +83,26 @@ fun AboutScreen(model: HomeModel) {
     }
 }
 
-private const val HARDWARE_KEYS = "Arrow keys: five-way navigation\nEnter: centre select\n" +
-    "F1: Home\nF2: Calendar\nF3: Contacts\nF4: Web\n" +
+private const val HARDWARE_KEYS =
+    "Arrow keys: five-way navigation\n" +
+    "Enter: centre select\n" +
+    "F1: Home\n" +
+    "F2: Calendar\n" +
+    "F3: Contacts\n" +
+    "F4: Web\n" +
+    "Escape: Power, on devices with a power key in the button bar, except the de-NVFS E2\n" +
     "On the Tungsten E2 and E3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad.\n" +
     "On the Zire 72, F1 to F4 are Calendar, Contacts, Music and Camera, and F5 is the side voice button.\n" +
     "On the Zire 31, F1 and F2 are Calendar and Contacts.\n" +
-    "On the Sony CLIÉ TG50 and T415, F1 to F4 are Date Book, Address, To Do and Memo Pad.\n" +
-    "On the Tapwave Zodiac, the arrow keys push the stick, Enter and F10 press its centre, F1 to F4 are the Action buttons, F6 is Home, F7 is Function, and F8 and F9 are the triggers.\n" +
-    "On the HP iPAQ rx1950, F5 is the record button."
+    "On the Palm Z22, F1 and F2 are Calendar and Contacts.\n" +
+    "On the Pilots, F1 to F4 are Date Book, Address, To Do and Memo Pad, and the up and down arrows scroll.\n" +
+    "On the Sony CLIÉ TG50, F1 to F4 are Date Book, Address, To Do and Memo Pad, F5 is the voice button, F6 is Home, and left and right Alt are Blue and Red.\n" +
+    "On the Sony CLIÉ T415, F1 to F4 are Date Book, Address, To Do and Memo Pad, Page Up and Page Down turn the Jog Dial, End presses it, and Home is the Jog Dial's Back.\n" +
+    "On the Tapwave Zodiac, the arrow keys push the stick, Enter and F10 press its centre, F1 to F4 are the Action buttons (bottom, right, left, top), F6 is Home, F7 is Function, and F8 and F9 are the left and right triggers.\n" +
+    "On the HP iPAQ rx1950, F5 is the record button.\n" +
+    "On the Psions, the host keyboard is the device's keyboard, by key position: Alt is Fn, F1 and the Menu key are Menu, Escape is Esc, and Backspace and Delete are Delete.\n" +
+    "On the Series 5 and Series 5mx family, Insert, Home and Page Up are Record, Play and Stop.\n" +
+    "On the Geofox One, the number pad is the device's number pad."
 
 /** A name and licence that opens to the full notice. */
 @Composable

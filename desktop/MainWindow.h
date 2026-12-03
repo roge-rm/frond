@@ -291,6 +291,8 @@ class MainWindow : public QMainWindow {
     bool internalListWanted{false};
     QString psionListPath{QStringLiteral("/")};  // the C: folder the Files window wants listed
     QPushButton *psionBackupButton{nullptr}, *psionRestoreButton{nullptr};
+    class QBoxLayout* storageLayout{nullptr};
+    bool psionDriveFirst{false};
     bool keyboardDriverCheck{false};  // the next db-list answer says whether the keyboard driver is in the Palm
     struct InternalJob {
         bool active{false};
@@ -529,6 +531,7 @@ class MainWindow : public QMainWindow {
     QString runningCardName(int n = 0) const;
     void pickCard(int n = 0);
     void changeCard(const QString& in);
+    bool confirmEject(bool zaurus);
     void putInCard(const QString& in);
     bool continueCardMove(const QString& command, const QString& message);
     void cardMoveFailed(const QString& command, const QString& message);

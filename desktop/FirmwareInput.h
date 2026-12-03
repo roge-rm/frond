@@ -343,6 +343,7 @@ inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString&
         if (rom == DeviceEpocRom5::osaris)
             return QStringLiteral("This is an Oregon Osaris ROM image. Choose Oregon Osaris.");
         const auto required = deviceName(static_cast<Device>(deviceProfileEpocDevice5(rom)));
+        if (rom == DeviceEpocRom5::series5mxPro) return QStringLiteral("This bootloader is for the %1. Choose %1.").arg(required);
         return QStringLiteral("This is a %1 ROM image. Choose %1.").arg(required);
     }
     if (!nandPath.isEmpty()) return QStringLiteral("The %1 has no NAND. Leave the NAND image empty.").arg(name);

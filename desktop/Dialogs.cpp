@@ -7,6 +7,7 @@
 #include "AudioQualification.h"
 #include "RunningRules.h"
 #include <QCheckBox>
+#include <QStorageInfo>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -136,17 +137,23 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
 
         cfMode = new QComboBox(this);
         cfMode->setObjectName("zaurusCfMode");
-        cfMode->addItem(tr("Use an existing CF image"));
-        cfMode->addItem(tr("Create a CF image"));
+        cfMode->addItem(tr("Import a CF image"));
+        cfMode->addItem(tr("Create from HDD1 archive"));
         form->addRow(tr("Internal CF"), cfMode);
-        cfImage = field(tr("CF image"), "zaurusCfImage", &cfImageLabel, tr("CF images (*.img *.raw *.bin);;All files (*)"));
-        cfArchive = field(tr("Sharp HDD1 archive"), "zaurusCfArchive", &cfArchiveLabel,
+        cfImage = field(tr("Existing CF image"), "zaurusCfImage", &cfImageLabel, tr("CF images (*.img *.raw *.bin);;All files (*)"));
+        cfArchive = field(tr("HDD1 archive"), "zaurusCfArchive", &cfArchiveLabel,
                           tr("HDD1 and SYSPART archives (*.tar *.tar.gz *.tgz *.zip);;All files (*)"));
         cfSize = new QSpinBox(this);
         cfSize->setObjectName("zaurusCfSize");
         cfSize->setRange(4, 32);
         cfSize->setSuffix(tr(" GB"));
-        form->addRow(tr("Capacity"), cfSize);
+        form->addRow(tr("Size"), cfSize);
+        cfWarning = new QLabel(this);
+        cfWarning->setObjectName("zaurusCfWarning");
+        cfWarning->setWordWrap(true);
+        cfWarning->setStyleSheet("color: #b00020;");
+        form->addRow(QString(), cfWarning);
+        connect(cfSize, &QSpinBox::valueChanged, this, [this] { showCfWarning(); });
     }
     anyFirmware = new QCheckBox(tr("Allow other firmware"), this);
     anyFirmware->setObjectName("anyFirmware");
@@ -175,7 +182,9 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
         const bool microdrive = frondFirmware::hasZaurusMicrodrive(selected);
         const bool create = microdrive && cfMode && cfMode->currentIndex() == 1;
-        norLabel->setText(zaurus ? (create ? tr("CS0 font source (optional)") : tr("CS0 dump (optional)"))
+        const bool c3000 = selected == Device::zaurus;
+        norLabel->setText(zaurus ? (c3000 && create ? tr("CS0 font source (optional)")
+                                    : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
@@ -198,7 +207,9 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             form->setRowVisible(cfArchiveLabel, create);
             form->setRowVisible(cfSize, create);
             cfSize->setMinimum(selected == Device::zaurusC3200 ? 6 : 4);
-            cfArchiveLabel->setText(selected == Device::zaurus ? tr("Sharp HDD1 archive") : tr("HDD1 or SYSPART archive"));
+            cfMode->setItemText(1, c3000 ? tr("Create from HDD1 archive") : tr("Create from HDD1 or SYSPART archive"));
+            cfArchiveLabel->setText(c3000 ? tr("HDD1 archive") : tr("HDD1 or SYSPART archive"));
+            showCfWarning();
         }
     };
     connect(device, &QComboBox::currentIndexChanged, this, [this, nandShown] {
@@ -314,6 +325,22 @@ QString FirmwareDialog::importImages() {
                                     anyFirmware->isVisibleTo(this) && anyFirmware->isChecked());
     if (error.isEmpty()) stored = chosen;
     return error;
+}
+
+// Under the size row when the card can't fill up on this storage.
+void FirmwareDialog::showCfWarning() {
+    if (!cfWarning || !cfSize) return;
+    const auto selected = frondFirmware::deviceFromId(device->currentData().toString());
+    const qint64 sizeGb = cfSize->value();
+    const bool smallest = sizeGb == (selected == Device::zaurusC3200 ? 6 : 4);
+    const qint64 need = smallest ? (selected == Device::zaurusC3200 ? qint64(12000240) : qint64(7999488)) * 512
+                                 : sizeGb * 1000000000 / 512 * 512;
+    QStorageInfo storage(QFileInfo::exists(sessions) ? sessions : root);
+    const qint64 free = storage.isValid() ? storage.bytesAvailable() : -1;
+    const bool create = frondFirmware::hasZaurusMicrodrive(selected) && cfMode && cfMode->currentIndex() == 1;
+    cfWarning->setText(free < 0 || free >= need ? QString() : tr("Only %1 GB free here, so the card can't fill up.")
+                                                                  .arg(QString::number(free / 1e9, 'f', 1)));
+    form->setRowVisible(cfWarning, create && !cfWarning->text().isEmpty());
 }
 
 QString FirmwareDialog::prepareZaurus() {

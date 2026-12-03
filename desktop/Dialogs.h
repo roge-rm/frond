@@ -146,6 +146,8 @@ class FirmwareDialog : public QDialog {
     QLabel* psionBootLabel{nullptr};
     QLineEdit *cfImage{nullptr}, *cfArchive{nullptr};
     QSpinBox* cfSize{nullptr};
+    QLabel* cfWarning{nullptr};
+    void showCfWarning();
     std::unique_ptr<QTemporaryDir> zaurusStage;
     QLabel* norLabel{nullptr};
     QLabel* nandLabel{nullptr};
