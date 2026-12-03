@@ -1829,6 +1829,47 @@ static void palmOs5Hidden() {
     for(auto art:{DeviceArt::e2,DeviceArt::zire72,DeviceArt::zire31,DeviceArt::palmZ22})assert(deviceSilkscreen(art).count>0);
 }
 
+// Psion and EPOC keyboards hidden: the bezel, hinge and lid buttons go, the touch panel with its
+// printed icons (and the Revo's and Series 5's names under it) stays, flush with the window.
+// Nothing outside the icons hits, and the view left out draws only the screen.
+static void psionHidden() {
+    for(auto variant:{RevoVariant::revo,RevoVariant::revoPlus,RevoVariant::mako,RevoVariant::psion618c,
+                      RevoVariant::series5mx,RevoVariant::mc218,RevoVariant::series5mxPro,RevoVariant::series5mxProEnglish,
+                      RevoVariant::series5,RevoVariant::series5German,RevoVariant::series5Italian,RevoVariant::series5Dutch,
+                      RevoVariant::osaris,RevoVariant::osarisFrench,RevoVariant::geofox,RevoVariant::geofoxUs}) {
+        const auto& g=revoGeometry(variant);
+        const auto& art=revoArt(revoDefaultLegends(variant));
+        DeviceControlView view;view.revo=variant;view.keyboard=false;
+        const auto size=deviceControlSize(DeviceControlProfile{},g.lcdWidth,g.lcdHeight,view);
+        assert(size.x==g.digitiserWidth && size.y==g.hidden.h && g.hidden.x==g.panelX && g.hidden.y==g.panelY);
+        assert(g.hidden.h>=g.digitiserHeight && g.hidden.h-g.digitiserHeight<=16);
+        view.keyboard=true;
+        const auto open=deviceControlSize(DeviceControlProfile{},g.lcdWidth,g.lcdHeight,view);
+        assert(open.x==g.bodyWidth && open.y==g.lidHeight+g.keyboardHeight);
+        for(float scale:{1.f,2.f}) {
+            const auto l=revoDeviceLayout(false,scale,variant);
+            assert(l.body.x==0 && l.body.y==0 && l.panel.x==0 && l.panel.y==0 && l.keyboard.w==0);
+            int icons=0;
+            for(size_t i=0;i<art.count;++i) {
+                const auto r=revoKeyRect(l,art.keys[i]);
+                assert((r.w>0)==(art.keys[i].part==RevoPart::silkscreen));
+                if(r.w>0) {++icons;assert(r.x>=0 && r.y>=0 && r.x+r.w<=l.body.w && r.y+r.h<=l.body.h);}
+            }
+            assert(icons==(revoFamily(variant)==RevoFamily::geofox ? 0 : revoFamily(variant)==RevoFamily::osaris ? 10 : 14));
+            // Below the panel (the names strip) and on the LCD nothing hits.
+            for(int y=0;y<l.body.h;y+=2)for(int x=0;x<l.body.w;x+=2) {
+                const int index=revoKeyAt(l,x,y);
+                if(index<0)continue;
+                assert(art.keys[index].part==RevoPart::silkscreen && y<l.panel.y+l.panel.h);
+            }
+        }
+        // Left out, there's no art at all: the window is the screen.
+        DeviceControlView bare;bare.bare=true;bare.revo=variant;
+        const auto plain=deviceControlSize(DeviceControlProfile{},g.lcdWidth,g.lcdHeight,bare);
+        assert(plain.x==g.lcdWidth && plain.y==g.lcdHeight);
+    }
+}
+
 static void winceHidden() {
     bareBar(DeviceArt::hpIpaq210,480,640);
     bareBar(DeviceArt::hpIpaqRx1950,240,320);
@@ -1888,6 +1929,7 @@ static void zireAndM515() {
     ipaqArt();
     winceHidden();
     palmOs5Hidden();
+    psionHidden();
 }
 
 static void tg50ScreenBounds() {
@@ -3389,12 +3431,12 @@ static void revoControls() {
         assert(revoGuestPen(layout,layout.screen.x+layout.screen.w-1,layout.screen.y+layout.screen.h-1,px,py) && px==479 && py==159);
         assert(revoKeyAt(layout,layout.screen.x+10,layout.screen.y+10)==-1);
         assert(!revoGuestPen(layout,layout.keyboard.x+layout.keyboard.w/2,layout.keyboard.y+layout.keyboard.h/2,px,py));
-        // With the keyboard hidden only the lid is left.
+        // With the keyboard hidden only the touch panel and its printed names are left.
         const auto lid=revoDeviceLayout(false,scale);
-        assert(lid.keyboard.w==0 && lid.body.h==int(std::lround(revoLidHeight*scale)));
+        assert(lid.keyboard.w==0 && lid.body.h==int(std::lround(revoGeometryRevo.hidden.h*scale)));
         for(size_t i=0;i<art.count;++i) assert((revoKeyRect(lid,art.keys[i]).w>0)==(art.keys[i].part==RevoPart::silkscreen));
     }
-    {DeviceControlView v;v.revo=RevoVariant::revo;assert(deviceControlSize(deviceControls(deviceTypePsionRevo,v),480,160,v).y==revoLidHeight+revoKeyboardHeight);v.keyboard=false;assert(deviceControlSize(deviceControls(deviceTypePsionRevo,v),480,160,v).y==revoLidHeight);}
+    {DeviceControlView v;v.revo=RevoVariant::revo;assert(deviceControlSize(deviceControls(deviceTypePsionRevo,v),480,160,v).y==revoLidHeight+revoKeyboardHeight);v.keyboard=false;assert(deviceControlSize(deviceControls(deviceTypePsionRevo,v),480,160,v).y==revoGeometryRevo.hidden.h);}
     // Through the event handler: a click on a key holds its matrix spot, one on an icon or the LCD moves the pen.
     Guest guest(deviceTypePsionRevo);
     DisplayConfiguration display{480,160,0,0};
