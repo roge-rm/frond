@@ -482,7 +482,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, false, true, true, false, true, false, true, true, false, false, false, false, false, false, 3, false, true},
      264794, 69206016, 32u << 20, 32u << 20, DisplayMode::mode_240x320, 1u << 4, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "", 240, 320, 0, 89, "Calendar|Contacts|Inbox|Wireless",
+     {true, "", 240, 320, 0, 106, "Calendar|Contacts|Inbox|Wireless",
       "app1|app2|app3|app4|up|down|left|right|centre|power", -1, -1, -1, -1, false, true},
      0, 0, 296352000},
     {deviceTypeSpitz, "sharp-zaurus-sl-c3000", "Sharp Zaurus SL-C3000", DeviceGroup5::sharp, 200411,
@@ -612,7 +612,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, true, false, false, true, false, true, false, false, true, true},
      hp360lxNorBytes5, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x240, 1u << 13, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "hp-360lx", 640, 240, 0, 302, "", "power", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
+     {true, "hp-360lx", 640, 240, 0, 266, "", "power", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
      0, 0, 60000000},
 };
 

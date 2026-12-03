@@ -932,6 +932,21 @@ static void iiicArt() {
 }
 
 // Devices that share a bar share its keys and silkscreen, each in its own body colour.
+// The bar left out: through the full profile with the bare view, the strip has no height and
+// nothing in the area it covered hits, though keys there hit with the bar shown.
+static void bareBar(DeviceArt art, int width, int height) {
+    const auto& p=deviceControls(art);
+    DeviceControlView bare;bare.bare=true;
+    const int rows=deviceControlsHeight(p,width);
+    assert(p.count>0 && rows>0 && deviceControlsHeight(p,width,bare)==0 && deviceControlsUnits(p,bare)==0);
+    int shown=0;
+    for(int y=height;y<height+rows;y+=2)for(int x=0;x<width;x+=2) {
+        assert(deviceControlAt(p,width,height,x,y,bare)==keyInvalid);
+        if(deviceControlAt(p,width,height,x,y)!=keyInvalid)++shown;
+    }
+    assert(shown>0);
+}
+
 static void sharedArt() {
     const std::pair<const char*,DeviceArt> names[]={
         {"palm-iiie",DeviceArt::iiie},{"palm-iiixe",DeviceArt::iiixe},{"palm-v",DeviceArt::v},{"palm-vx",DeviceArt::vx},
@@ -991,14 +1006,12 @@ static void sharedArt() {
     const auto c=body(DeviceArt::c500);
     assert(c.r<80 && c.g<80 && c.b<80);
     // Controls hidden: the whole bar goes, chin and body trim with it, and nothing under the
-    // screen hits; the silkscreen, which carries soft buttons, stays.
-    DeviceControlView bare;bare.bare=true;
+    // screen hits, even through the full profile; the silkscreen, which carries soft buttons, stays.
     for(auto type:{deviceTypePilot5000,deviceTypePilotPersonal,deviceTypeIIIx,deviceTypeIIIc,deviceTypeV,deviceTypeM125,
                    deviceTypeM130,deviceTypeM515,deviceTypeC500}) {
-        const auto& p=deviceControls(type,bare);
-        assert(p.count==0 && deviceControlsHeight(p,160,bare)==0);
-        for(int y=220;y<220+deviceControlsHeight(deviceControls(type),160);y+=3)
-            for(int x=0;x<160;x+=3)assert(deviceControlAt(p,160,220,x,y,bare)==keyInvalid);
+        DeviceControlView bare;bare.bare=true;
+        assert(deviceControls(type,bare).count==0);
+        bareBar(deviceArt(type),160,220);
         assert(deviceSilkscreen(deviceArt(type)).count>0);
     }
 }
@@ -1648,16 +1661,18 @@ static void tg50PadAttachWhileHeld();
 // four app keys either side of a five-way, and the h4350's thumb keyboard, which hides.
 static void ipaqArt() {
     struct Case { const char* name; DeviceArt art; int width, height, unit, units; DeviceControlStyle style; };
-    const Case cases[]={{"hp-ipaq-210",DeviceArt::hpIpaq210,480,640,1,150,DeviceControlStyle::ipaq210},
-                        {"hp-ipaq-rx1950",DeviceArt::hpIpaqRx1950,240,320,2,150,DeviceControlStyle::rx1950},
-                        {"hp-ipaq-h4350",DeviceArt::hpIpaqH4350,240,320,2,324,DeviceControlStyle::h4350}};
+    const Case cases[]={{"hp-ipaq-210",DeviceArt::hpIpaq210,480,640,1,176,DeviceControlStyle::ipaq210},
+                        {"hp-ipaq-rx1950",DeviceArt::hpIpaqRx1950,240,320,2,212,DeviceControlStyle::rx1950},
+                        {"hp-ipaq-h4350",DeviceArt::hpIpaqH4350,240,320,2,286,DeviceControlStyle::h4350}};
     for(const auto& c:cases) {
         assert(deviceArt(c.name)==c.art && !deviceSilkscreen(c.art).count);
         const auto& p=deviceControls(c.art);
         const int width=c.width,height=c.height,u=c.unit;
         assert(p.width==480 && p.height==c.units && p.unit==u && p.style==c.style && p.width==width*u);
         const bool keyboard=c.art==DeviceArt::hpIpaqH4350;
-        assert(p.count==(keyboard ? 48u : 9u) && p.keyboardHeight==(keyboard ? 208 : 0));
+        assert(p.count==(keyboard ? 48u : 9u) && p.keyboardHeight==(keyboard ? 198 : 0));
+        // A thin band between the screen and the keys.
+        assert(p.navigator.y<=20 && p.buttons[0].bounds.y<=26);
         const KeyId keys[]={keyIdHard1,keyIdHard2,keyIdHard3,keyIdHard4,keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
         for(size_t i=0;i<9;++i)assert(p.buttons[i].key==keys[i] && p.buttons[i].section==DeviceControlSection::main);
         auto at=[&](float x,float y,const DeviceControlView& view={}) {
@@ -1694,10 +1709,11 @@ static void ipaqArt() {
         assert(at(n.x+1,n.y+1)==keyInvalid && at(n.x+n.w-2,n.y+n.h-2)==keyInvalid);
         if(c.art==DeviceArt::hpIpaq210) {
             // A shield wider than tall, its top level with the key strip's, hanging less than half
-            // its height below the keys, round a small select key in its middle.
+            // its height below the keys, round a small select key in its middle, over a chin about
+            // as deep as the keys are tall.
             const int strip=b[0].bounds.y,stripEnd=b[0].bounds.y+b[0].bounds.h;
             assert(n.w*10>=n.h*12 && n.w*10<=n.h*14 && std::abs(n.y-strip)<=4);
-            assert(n.y+n.h>stripEnd && (n.y+n.h-stripEnd)*2<n.h && p.height-(n.y+n.h)<=20);
+            assert(n.y+n.h>stripEnd && (n.y+n.h-stripEnd)*2<n.h && p.height-(n.y+n.h)>=40 && p.height-stripEnd>=80);
             assert(sel.w*2<n.w && sel.h*2<n.h && std::abs(sel.x+sel.w/2-int(ncx))<=1);
             assert(std::abs(sel.y+sel.h*0.5f-ncy)<=4);
             for(int k=0;k<4;++k)assert(b[k].bounds.y==strip && b[k].bounds.h==stripEnd-strip);
@@ -1708,6 +1724,8 @@ static void ipaqArt() {
             assert(b[1].bounds.x-(b[0].bounds.x+b[0].bounds.w)<=8 && b[3].bounds.x-(b[2].bounds.x+b[2].bounds.w)<=8);
             assert(n.x-(b[1].bounds.x+b[1].bounds.w)<=30 && b[2].bounds.x-(n.x+n.w)<=30);
             assert(b[0].bounds.y<b[1].bounds.y && b[3].bounds.y<b[2].bounds.y);
+            // The big U chin under the keys, deeper than the five-way is tall less a little.
+            assert(p.height-(n.y+n.h)>=70 && p.height-(b[1].bounds.y+b[1].bounds.h)>=100);
         }
         // Every key and direction has a visible pressed state at 1x, 2x and 3x.
         for(float scale:{1.f,2.f,3.f}) {
@@ -1750,7 +1768,7 @@ static void ipaqArt() {
         for(size_t i=0;i<9;++i)assert(b[i].bounds.y+b[i].bounds.h<=row);
         // Hiding the keyboard takes off exactly its rows: the window loses keyboardHeight units,
         // the row's keys hit where they did, the keyboard's don't hit at all, and the row draws the
-        // same down to where its lower corners start.
+        // same down to the navy deck's top, which goes with the keyboard.
         const DeviceControlView hidden{false,true,false};
         assert(deviceControlsHeight(p,width)==p.height/u && deviceControlsHeight(p,width,hidden)==row/u);
         assert(deviceControlsUnits(p,hidden)==row && deviceControlsWidth(p,width,hidden)==width);
@@ -1772,14 +1790,50 @@ static void ipaqArt() {
                 const auto px=readPixel(bare,x,hHidden+1);
                 assert(px.r==255 && px.g==0 && px.b==255);
             }
-            // Above its rounded corners the row is identical.
-            const int same=int((row-32)/u*scale);
+            // The deck shows under the app keys' ends only with the keyboard.
+            const auto deckShown=readPixel(shown,int(10/u*scale),int(60/u*scale)),deckHidden=readPixel(bare,int(10/u*scale),int(60/u*scale));
+            assert(deckShown.b>deckShown.r+20 && brightness(deckShown)<330 && brightness(deckHidden)>420);
+            // Above the deck's top the row is identical.
+            const int same=int(44/u*scale);
             for(int y=0;y<same;++y)for(int x=0;x<w;x+=2) {
                 const auto a=readPixel(shown,x,y),d=readPixel(bare,x,y);
                 assert(a.r==d.r && a.g==d.g && a.b==d.b);
             }
             SDL_DestroyRenderer(r1);SDL_DestroyRenderer(r2);SDL_FreeSurface(shown);SDL_FreeSurface(bare);
         }
+    }
+}
+
+// Windows CE bars left out, and the HP 360LX's keyboard hidden: its whole strip is the keyboard
+// (no soft buttons), so nothing is left under the screen and nothing there hits.
+static void winceHidden() {
+    bareBar(DeviceArt::hpIpaq210,480,640);
+    bareBar(DeviceArt::hpIpaqRx1950,240,320);
+    bareBar(DeviceArt::hpIpaqH4350,240,320);
+    bareBar(DeviceArt::hp360lx,640,240);
+    DeviceControlView bare;bare.bare=true;
+    assert(deviceControls(deviceTypeRx1950,bare).count==0 && deviceControls(deviceTypeHp360lx,bare).count==0);
+    const auto& hp=deviceControls(DeviceArt::hp360lx);
+    DeviceControlView hidden;hidden.keyboard=false;
+    assert(deviceControlsHeight(hp,640)==hp.height && deviceControlsHeight(hp,640,hidden)==0);
+    for(int y=240;y<240+hp.height;y+=2)for(int x=0;x<640;x+=2)assert(deviceControlAt(hp,640,240,x,y,hidden)==keyInvalid);
+    // Every hit rect stays inside its strip, with no overlaps between keys.
+    for(auto art:{DeviceArt::hpIpaq210,DeviceArt::hpIpaqRx1950,DeviceArt::hpIpaqH4350,DeviceArt::hp360lx}) {
+        const auto& p=deviceControls(art);
+        for(size_t i=0;i<p.count;++i) {
+            const auto& r=p.buttons[i].bounds;
+            assert(r.x>=0 && r.y>=0 && r.x+r.w<=p.width && r.y+r.h<=p.height);
+            if(deviceNavigatorButton(p,p.buttons[i]))continue;
+            SDL_Rect clash;
+            assert(!p.navigator.w || !SDL_IntersectRect(&r,&p.navigator,&clash));
+            for(size_t j=i+1;j<p.count;++j) {
+                if(deviceNavigatorButton(p,p.buttons[j]))continue;
+                SDL_Rect overlap;
+                assert(!SDL_IntersectRect(&r,&p.buttons[j].bounds,&overlap));
+            }
+        }
+        const auto& n=p.navigator;
+        assert(n.x>=0 && n.y>=0 && n.x+n.w<=p.width && n.y+n.h<=p.height);
     }
 }
 
@@ -1809,6 +1863,7 @@ static void zireAndM515() {
     tg50PadAttachWhileHeld();
     viewsLeaveOlderDevices();
     ipaqArt();
+    winceHidden();
 }
 
 static void tg50ScreenBounds() {
@@ -3568,16 +3623,16 @@ static void zaurusSwivelRepaint() {
 static void hp360lxKeyboard() {
     const auto& profile = deviceControls(deviceTypeHp360lx);
     DeviceControlView controls;
-    assert(deviceControlsUnits(profile, controls) == 302);
+    assert(deviceControlsUnits(profile, controls) == 266);
     DisplayChange change;
     std::string error;
     assert(parseDisplayChange("keyboard=off", true, false, change, error) && change.keyboard == false);
     controls.keyboard = *change.keyboard;
-    assert(deviceControlsUnits(profile, controls) == 44);
+    assert(deviceControlsUnits(profile, controls) == 0);
     assert(!parseDisplayChange("jog=hidden", true, false, change, error));
     assert(parseDisplayChange("keyboard=on", true, false, change, error) && change.keyboard == true);
     Guest guest(deviceTypeHp360lx);
-    DisplayConfiguration display{640, 240, 0, 302};
+    DisplayConfiguration display{640, 240, 0, 0};
     guest.setDisplay(display);
     SdlEventHandler input(&guest, 1, display, Rotation::portrait_0);
     std::vector<std::string> shortcuts;
