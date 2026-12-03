@@ -27,6 +27,7 @@ def outputs(profiles):
         'sdMin': 'sd_min_bytes', 'sdMax': 'sd_max_bytes', 'msSizes': 'ms_sizes_mb', 'msProMax': 'ms_pro_max_mb',
         'runs68k': 'runs_68k', 'hotSyncButton': 'hot_sync_button', 'voiceKey': 'voice_key', 'pendingUsb': 'pending_usb',
         'colourLcd': 'colour_lcd', 'os': 'os', 'vibrate': 'vibrate',
+        'hardwarePresent': 'hardware_present', 'hardwareSupported': 'hardware_supported',
     }
     longs = {'norSize', 'nandSize', 'companyId', 'halId', 'headerOffset', 'bigCardOffset', 'sdMin', 'sdMax'}
     def literal(key, value):
@@ -34,6 +35,8 @@ def outputs(profiles):
             return 'null'
         if key == 'msSizes':
             return 'listOf(' + ', '.join(map(str, value)) + ')'
+        if key in ('hardwarePresent', 'hardwareSupported'):
+            return 'setOf(' + ', '.join(json.dumps(v) for v in value) + ')'
         if key == 'sdMax':
             value = min(value, (1 << 63) - 1)
         # 68k ROMs have no one size; the header says which device a ROM is for.

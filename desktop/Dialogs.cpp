@@ -5,6 +5,7 @@
 #include "FirmwareStore.h"
 #include "CardStore.h"
 #include "AudioQualification.h"
+#include "RunningRules.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -1013,8 +1014,8 @@ void MachineSettings::setDevice(Device device) {
         frondLink::setPrinterChoice(serial, known && frondFirmware::serialPrinter(device));
         frondLink::setPcPrinterChoice(serial, known && frondFirmware::psionLink(device));
         frondLink::setPppChoice(serial, hasSerial && frondFirmware::directPpp(device));
-        frondLink::setKeyboardChoice(serial, known && frondFirmware::runs68k(device) && frondFirmware::capabilities(device).serial,
-                                     known && frondFirmware::serialKeyboard(device));
+        frondLink::setKeyboardChoice(serial, known && frondFirmware::has(device, DeviceHardware5::serialKeyboard),
+                                     known && frondFirmware::runs(device, DeviceHardware5::serialKeyboard), frondFirmware::hardwareReason());
         const int at = serial->findData(mode);
         serial->setCurrentIndex(at >= 0 ? at : std::max(0, serial->findData("off")));
     }
@@ -1080,12 +1081,12 @@ void MachineSettings::setDevice(Device device) {
     const bool soundSupported = device != Device::automatic && frondFirmware::capabilities(device).sound;
     audio->setEnabled(soundSupported);
     audio->setToolTip(soundSupported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
-        tr("Not available on the %1 yet").arg(frondFirmware::deviceName(device)));
+        frondFirmware::hardwareReason());
     const bool supported = frondAudio::lowLatencyAvailable(device);
     fastAudio->setVisible(!m68k && (supported || device == Device::automatic || !frondFirmware::isPsion(device)));
     fastAudio->setEnabled(supported);
     fastAudio->setToolTip(supported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
-        tr("Not available on the %1 yet").arg(frondFirmware::deviceName(device)));
+        runningRules::notOnDeviceReason());
     if (automaticScale && device != Device::automatic) {
         const QSignalBlocker blocked(windowScale);
         windowScale->setValue(fittingScaleQuarters(device, showKeyboard->isChecked(),

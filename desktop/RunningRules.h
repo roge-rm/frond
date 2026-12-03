@@ -14,11 +14,13 @@
 // alone. The same rows as the Android bar's menu.
 namespace runningRules {
 
-// What a device has. A 68k device or a Psion lists only the hardware it has, the others grey out
-// what isn't done yet.
+// What a device has. Hardware it doesn't have isn't listed; a part it has that Frond doesn't run yet is
+// greyed with its reason.
 struct Traits {
     bool runs68k{false}, listsPresentOnly{false}, holdPresent{false}, holdSupported{false}, keyboard{false}, microphone{false},
         network{false}, sound{false}, powerKey{false}, cardSlot{false}, guestServices{true};
+    // The device has the part (the row shows); keyboard, microphone and network above say Frond runs it.
+    bool hasKeyboard{false}, hasMicrophone{false}, hasNetwork{false};
     // Palm OS (FirmwareInput.h palmOs); off, the Applications list is greyed.
     bool palmOs{true};
     // Hard reset works: Palm OS with guest services, or a Windows CE clean boot.
@@ -55,13 +57,15 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.holdPresent = profile.frontend.holdPresent;
     t.holdSupported = profile.frontend.holdSupported;
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
-    // The Psion's keyboard is built in; the Dana keeps the Palm infrared keyboard row, as on Android.
-    t.keyboard = caps.keyboard && !frondFirmware::isPsion(device) && !frondFirmware::isHp360lx(device) && !frondFirmware::isZaurus(device);
+    t.keyboard = frondFirmware::runs(device, DeviceHardware5::infraredKeyboard);
+    t.hasKeyboard = frondFirmware::has(device, DeviceHardware5::infraredKeyboard);
     t.phone = profile.deviceType == deviceTypeTreo650;
-    t.builtInKeyboard = frondFirmware::isZaurus(device) || t.phone;
+    t.builtInKeyboard = !t.hasKeyboard;
     t.cardNetwork = frondFirmware::isZaurus(device);
-    t.microphone = caps.microphone;
-    t.network = caps.network;
+    t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
+    t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
+    t.network = frondFirmware::runs(device, DeviceHardware5::network);
+    t.hasNetwork = frondFirmware::has(device, DeviceHardware5::network);
     t.sound = caps.sound;
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
@@ -94,7 +98,14 @@ struct Row {
     QString value;           // the state at the row's end, when it is not a tick
     bool enabled{true}, destructive{false};
     int group{0};
+    QString reason;          // why a greyed row can't be used, when it isn't a passing state
 };
+
+// Reasons on greyed rows, worded as on Android (RunningMenu.kt).
+inline QString beamingOnReason() { return QObject::tr("Infrared beaming is on"); }
+inline QString keyboardOnReason() { return QObject::tr("Infrared keyboard is attached"); }
+inline QString notOnDeviceReason() { return QObject::tr("Not available on this device yet"); }
+inline QString noUpdateModeReason() { return QObject::tr("This NAND has no update mode"); }
 
 // What the window and the core have said so far; an unset hold is not known yet.
 struct State {
@@ -111,7 +122,7 @@ struct State {
     // What holds the USB port, when it isn't free for PC Link: "USB flash drive inserted" or "USB cable connected".
     QString pcLinkUse;
     // The NAND has Sharp's update mode (the core's zaurus-update-state); unknown counts as no.
-    bool updateAvailable{false};
+    bool updateAvailable{false}, updateKnown{false};
     bool barShown{true};
     bool embedded{false}, fullScreen{false};  // full screen is only offered with the Palm embedded
 };
@@ -125,20 +136,21 @@ inline QString microphoneValue(const QString& state) {
 inline std::vector<Row> rows(const Traits& t, const State& s) {
     const bool ready = s.ready;
     std::vector<Row> out;
-    auto has = [&](bool present) { return !t.listsPresentOnly || present; };
+    const auto hardware = frondFirmware::hardwareReason();
     if (t.holdPresent) out.push_back({Id::Hold, t.phone ? QObject::tr("Silent") : QObject::tr("Hold"), s.hold.value_or(false), {},
-                                      ready && t.holdSupported && s.hold.has_value(), false, 0});
+                                      ready && t.holdSupported && s.hold.has_value(), false, 0, t.holdSupported ? QString() : hardware});
     // The keyboard and beaming share the Palm's infrared port.
-    if (!t.builtInKeyboard && has(t.keyboard)) out.push_back({Id::Keyboard, QObject::tr("Infrared keyboard"), s.keyboardAttached, {},
-                                        ready && t.keyboard && s.beamOff, false, 0});
+    if (t.hasKeyboard) out.push_back({Id::Keyboard, QObject::tr("Infrared keyboard"), s.keyboardAttached, {},
+                                      ready && t.keyboard && s.beamOff, false, 0,
+                                      !t.keyboard ? hardware : !s.beamOff ? beamingOnReason() : QString()});
     // The game controller and serial, infrared or USB share the connector's line.
     if (t.gamepad) out.push_back({Id::Gamepad, s.gamepadBusy ? QObject::tr("Game controller (connector in use)") : QObject::tr("Game controller"),
                                   s.gamepad.value_or(false), {}, ready && s.gamepad.has_value() && !s.gamepadBusy, false, 0});
-    if (has(t.microphone)) out.push_back({Id::Microphone, QObject::tr("Microphone"), microphoneValue(s.microphone) == "On",
-                                          microphoneValue(s.microphone) == "On" || microphoneValue(s.microphone) == "Off" ? QString() : microphoneValue(s.microphone),
-                                          ready && t.microphone, false, 0});
-    if (!t.cardNetwork && has(t.network)) out.push_back({Id::Network, QObject::tr("Network"), std::nullopt, s.network,
-                                       ready && t.network && !s.network.isEmpty(), false, 0});
+    if (t.hasMicrophone) out.push_back({Id::Microphone, QObject::tr("Microphone"), microphoneValue(s.microphone) == "On",
+                                        microphoneValue(s.microphone) == "On" || microphoneValue(s.microphone) == "Off" ? QString() : microphoneValue(s.microphone),
+                                        ready && t.microphone, false, 0, t.microphone ? QString() : hardware});
+    if (t.hasNetwork) out.push_back({Id::Network, QObject::tr("Network"), std::nullopt, s.network,
+                                     ready && t.network && !s.network.isEmpty(), false, 0, t.network ? QString() : hardware});
     if (t.syncManager) out.push_back({Id::SyncManager, QObject::tr("Sync Manager…"), std::nullopt, {}, true, false, 0});
     out.push_back({Id::Display, QObject::tr("Settings…"), std::nullopt, {}, true, false, 1});
     if (t.phone) out.push_back({Id::Phone, QObject::tr("Phone…"), std::nullopt,
@@ -150,11 +162,14 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     out.push_back({Id::FullScreen, s.fullScreen ? QObject::tr("Leave full screen") : QObject::tr("Full screen"), std::nullopt, {},
                    s.embedded, false, 2});
     out.push_back({Id::Save, QObject::tr("Save"), std::nullopt, {}, ready, false, 2});
-    out.push_back({Id::SaveCopy, QObject::tr("Save a copy…"), std::nullopt, {}, ready && t.saveCopy, false, 2});
+    out.push_back({Id::SaveCopy, QObject::tr("Save a copy…"), std::nullopt, {}, ready && t.saveCopy, false, 2,
+                   t.saveCopy ? QString() : notOnDeviceReason()});
     out.push_back({Id::Log, QObject::tr("Emulator log…"), std::nullopt, {}, true, false, 2});
     out.push_back({Id::Reset, QObject::tr("Reset…"), std::nullopt, {}, ready, false, 3});
-    if (t.updateMode) out.push_back({Id::UpdateMode, QObject::tr("Start in update mode…"), std::nullopt, {}, ready && s.updateAvailable, false, 3});
-    out.push_back({Id::HardReset, QObject::tr("Hard reset…"), std::nullopt, {}, ready && t.hardReset, true, 3});
+    if (t.updateMode) out.push_back({Id::UpdateMode, QObject::tr("Start in update mode…"), std::nullopt, {}, ready && s.updateAvailable, false, 3,
+                                     s.updateKnown && !s.updateAvailable ? noUpdateModeReason() : QString()});
+    out.push_back({Id::HardReset, QObject::tr("Hard reset…"), std::nullopt, {}, ready && t.hardReset, true, 3,
+                   t.hardReset ? QString() : hardware});
     out.push_back({Id::SaveStop, QObject::tr("Save and Stop"), std::nullopt, {}, s.running && ready, false, 4});
     return out;
 }

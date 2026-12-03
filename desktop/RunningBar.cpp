@@ -108,6 +108,7 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     setIconSize({20, 20});
     setFixedHeight(36);
     machineMenu = new QMenu(tr("&Machine"), this);
+    machineMenu->setToolTipsVisible(true);
     machineMenu->setObjectName("machineMenu");
     static const std::pair<Id, const char*> names[] = {
         {Id::Hold, "machineHold"}, {Id::Keyboard, "machineKeyboard"}, {Id::Gamepad, "machineGamepad"}, {Id::Microphone, "machineMicrophone"},
@@ -118,7 +119,7 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     int group = 0;
     // Every row is made here; apply() shows the ones a device has.
     runningRules::Traits all;
-    all.holdPresent = all.holdSupported = all.keyboard = all.microphone = all.network = all.gamepad = all.syncManager = all.controls = all.pcLink = all.phone = all.updateMode = true;
+    all.holdPresent = all.holdSupported = all.keyboard = all.microphone = all.network = all.hasKeyboard = all.hasMicrophone = all.hasNetwork = all.gamepad = all.syncManager = all.controls = all.pcLink = all.phone = all.updateMode = true;
     for (const auto& row : runningRules::rows(all, {})) {
         if (row.group != group) { machineMenu->addSeparator(); group = row.group; }
         QAction* action;
@@ -255,7 +256,7 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
         action->setText(suffix.isEmpty() ? row.label : row.label + '\t' + suffix);
         action->setEnabled(row.enabled);
         if (row.on) action->setChecked(*row.on);
-        action->setToolTip(row.value);
+        action->setToolTip(!row.enabled && !row.reason.isEmpty() ? row.reason : row.value);
         if (row.id == Id::Network) {
             // Built once, so a menu that is open isn't replaced under the pointer.
             if (networkMenu->actions().size() != networks.size()) {

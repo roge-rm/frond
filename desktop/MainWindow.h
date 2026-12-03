@@ -375,7 +375,7 @@ class MainWindow : public QMainWindow {
     QPushButton *card2Pick, *sd2Eject, *sd2Reinsert, *sd2Export, *sd2Exchange, *sd2Retry, *sd2Unlink, *linked2Insert;
     QLabel *linked2State, *sd2Status, *storage2Heading;
     QCheckBox *microphoneToggle, *soundToggle, *headphonesToggle, *holdToggle, *cardReadOnly, *card2ReadOnly;
-    QLabel *serialLabel, *networkLabel, *keyboardLabel, *usbLabel, *bluetoothLabel, *contrastLabel;
+    QLabel *serialLabel, *networkLabel, *keyboardLabel, *usbLabel, *bluetoothLabel, *irdaLabel, *contrastLabel;
     QSlider* contrast;
     QPushButton *hotSyncButton;
     QGroupBox* phoneGroup{};
