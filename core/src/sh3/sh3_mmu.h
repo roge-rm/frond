@@ -18,14 +18,16 @@ struct ReadRegion {
     uint32_t base;
     uint32_t size;       // Guest address window in bytes.
     uint32_t mirrorMask; // Contiguous low bits of the backing offset.
+    bool writable{};     // CPU writes reach the same bytes with no other effect.
 
+    bool contains(uint32_t address, unsigned width) const {
+        const auto offset = address - base;
+        return offset < size && size - offset >= width && mirrorMask - (offset & mirrorMask) >= width - 1;
+    }
     // The caller checks the access width and alignment.
     bool read(uint32_t address, unsigned width, uint32_t& value) const {
-        const auto offset = address - base;
-        if (offset >= size || size - offset < width) return false;
-        const auto mirrored = offset & mirrorMask;
-        if (mirrorMask - mirrored < width - 1) return false;
-        const auto* data = bytes + mirrored;
+        if (!contains(address, width)) return false;
+        const auto* data = bytes + ((address - base) & mirrorMask);
         if (width == 4) {
             value = uint32_t{data[0]} | (uint32_t{data[1]} << 8) |
                     (uint32_t{data[2]} << 16) | (uint32_t{data[3]} << 24);
@@ -45,6 +47,12 @@ struct ReadMap {
     bool read(uint32_t address, unsigned width, uint32_t& value) const {
         for (const auto& region : regions) {
             if (region.read(address, width, value)) return true;
+        }
+        return false;
+    }
+    bool contains(uint32_t address, unsigned width, bool write) const {
+        for (const auto& region : regions) {
+            if ((region.writable || !write) && region.contains(address, width)) return true;
         }
         return false;
     }
@@ -136,6 +144,8 @@ class Mmu {
         return true;
     }
     bool isDirectWriteBackHit(uint32_t va, uint32_t codePc) const;
+    // A cached translation and timing cache hit, so the access makes no bus transfer.
+    bool quietHit(uint32_t va, unsigned size, Access access, bool privileged, uint32_t& physical) const;
     void clearFetchPair() { pairedFetch = 0; }
     void loadTlb();
     void addressError(uint32_t va);
