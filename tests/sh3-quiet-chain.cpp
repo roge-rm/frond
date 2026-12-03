@@ -290,6 +290,35 @@ void failedOpAfterFetch(bool useFast) {
     }
 }
 
+// One block entered from two paths with different pipeline states: after a load into R1 in a
+// delay slot, its first op stalls on R1, after a NOP it doesn't. Its cycles are worked out
+// again for whichever state it's entered from.
+void blockEnteredAfterLoad(bool useFast) {
+    Pair pair(useFast);
+    pair.code(p1, {0xa01e, 0x6142});         // BRA to the block, slot MOV.L @R4,R1
+    pair.code(p1 + 0x20, {0xa00e, 0x0009});  // BRA to the block, slot NOP
+    pair.code(p1 + 0x40, {
+        0x321c,  // ADD R1,R2
+        0x7301,  // ADD #1,R3
+        0xc801,  // TST #1,R0
+        0x7001,  // ADD #1,R0
+        0x89da,  // BT to the load path
+        0xafe9,  // BRA to the NOP path
+        0x0009,
+    });
+    Sh3::Registers regs{};
+    regs.pc = p1;
+    regs.sr = 0x40000000;
+    regs.r[4] = p1 + 0x2040;
+    pair.start(regs);
+    for (unsigned budget : {64u, 5u, 9u, 1024u}) {
+        pair.budget.cycles = budget;
+        for (unsigned i = 0; i < 100; ++i) assert(pair.step() == Sh3::StepResult::retired);
+    }
+    assert(pair.cpu.registers().r[3] > 0);
+    assert(!useFast || pair.blockInstructions > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -301,6 +330,7 @@ int main() {
         blocksNearDeadline(useFast);
         storeIntoOwnBlock(useFast);
         failedOpAfterFetch(useFast);
+        blockEnteredAfterLoad(useFast);
     }
     std::cout << "SH-3 quiet chain passed\n";
 }

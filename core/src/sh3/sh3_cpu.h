@@ -184,6 +184,7 @@ class Cpu {
     static constexpr auto blockOpTable(std::index_sequence<index...>);
     bool blockEligible(Dynarmic::SH3::Op op, unsigned m, bool slot) const;
     bool buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t* lineBytes);
+    void timeBlock(Block& block);
     bool runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord);
     unsigned fetchLine(const Block& block, unsigned line, Mmu::TouchUndo& undo);
     bool skipDelayLoop(RunBudget budget);

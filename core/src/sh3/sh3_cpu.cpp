@@ -750,15 +750,13 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
     };
     const auto decodeWord = [](uint16_t word) { return (*decodeTable[word >> 12])[word & 4095]; };
 
-    Pipeline next = pipeline;
-    unsigned cycles = 0;
     unsigned count = 0;
     block.branchIndex = blockLimit;
     while (count < blockLimit) {
         uint16_t word;
         if (!fetch(count, word)) break;
         const auto op = decodeWord(word);
-        const unsigned m = (word >> 4) & 15, n = (word >> 8) & 15;
+        const unsigned m = (word >> 4) & 15;
         if (!blockEligible(op, m, false)) break;
         const uint32_t address = pc + 2 * count;
         uint32_t value = 0;
@@ -775,38 +773,19 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
                 slotOp = decodeWord(slotWord);
                 if (!blockEligible(slotOp, (slotWord >> 4) & 15, true)) break;
             }
-            const auto branchCycles = [&](Pipeline& path, bool t) {
-                issue(path, op, m, n, t);
-                unsigned total = path.cycles();
-                if (delayed) {
-                    issue(path, slotOp, (slotWord >> 4) & 15, (slotWord >> 8) & 15, false);
-                    total += path.cycles();
-                }
-                return total;
-            };
-            const bool takenOnT = Dynarmic::SH3::branchesOnT(op);
-            if (conditional) {
-                auto taken = next;
-                block.alternateCycles = uint16_t(cycles + branchCycles(taken, takenOnT));
-                block.alternate = taken;
-                block.alternateOnT = takenOnT;
-            }
-            cycles += branchCycles(next, !takenOnT);
             block.branchIndex = uint8_t(count);
             block.words[count] = word;
-            block.ops[count] = {address, uint16_t(cycles), uint8_t(op)};
+            block.ops[count] = {address, 0, uint8_t(op)};
             ++count;
             if (delayed) {
                 block.words[count] = slotWord;
-                block.ops[count] = {0, uint16_t(cycles), uint8_t(slotOp)};
+                block.ops[count] = {0, 0, uint8_t(slotOp)};
                 ++count;
             }
             break;
         }
-        issue(next, op, m, n, false);
-        cycles += next.cycles();
         block.words[count] = word;
-        block.ops[count] = {value, uint16_t(cycles), uint8_t(op)};
+        block.ops[count] = {value, 0, uint8_t(op)};
         ++count;
     }
     if (!count) {
@@ -821,9 +800,7 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
     }
     if (block.branchIndex == blockLimit) block.branchIndex = uint8_t(count);
     block.count = uint8_t(count);
-    block.cycles = uint16_t(cycles);
-    block.input = pipeline;
-    block.end = next;
+    timeBlock(block);
     // Leave out code lines the block doesn't reach.
     block.lineCount = uint8_t((offset + count - 1) / wordsPerLine + 1);
     for (unsigned line = 1; line < block.lineCount; ++line) {
@@ -832,6 +809,52 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
     }
     block.lineStart[block.lineCount] = uint8_t(count);
     return true;
+}
+
+// The pipeline cycles of a decoded block from the current pipeline state, through each op and
+// both outcomes of a conditional branch, with the same issue() calls step() makes.
+void Cpu::timeBlock(Block& block) {
+    const auto decodeWord = [](uint16_t word) { return (*decodeTable[word >> 12])[word & 4095]; };
+    Pipeline next = pipeline;
+    unsigned cycles = 0;
+    block.alternateCycles = 0;
+    block.alternateOnT = false;
+    for (unsigned index = 0; index < block.count; ++index) {
+        const uint16_t word = block.words[index];
+        const auto op = decodeWord(word);
+        const unsigned m = (word >> 4) & 15, n = (word >> 8) & 15;
+        const bool delayed = Dynarmic::SH3::hasJitDelaySlot(op);
+        const bool conditional = Dynarmic::SH3::isJitConditional(op);
+        if (delayed || conditional) {
+            const uint16_t slotWord = delayed ? block.words[index + 1] : 0;
+            const auto branchCycles = [&](Pipeline& path, bool t) {
+                issue(path, op, m, n, t);
+                unsigned total = path.cycles();
+                if (delayed) {
+                    issue(path, decodeWord(slotWord), (slotWord >> 4) & 15, (slotWord >> 8) & 15, false);
+                    total += path.cycles();
+                }
+                return total;
+            };
+            const bool takenOnT = Dynarmic::SH3::branchesOnT(op);
+            if (conditional) {
+                auto taken = next;
+                block.alternateCycles = uint16_t(cycles + branchCycles(taken, takenOnT));
+                block.alternate = taken;
+                block.alternateOnT = takenOnT;
+            }
+            cycles += branchCycles(next, !takenOnT);
+            block.ops[index].cycles = uint16_t(cycles);
+            if (delayed) block.ops[index + 1].cycles = uint16_t(cycles);
+            break;
+        }
+        issue(next, op, m, n, false);
+        cycles += next.cycles();
+        block.ops[index].cycles = uint16_t(cycles);
+    }
+    block.cycles = uint16_t(cycles);
+    block.input = pipeline;
+    block.end = next;
 }
 
 // The fetch of an op in this code line: a cache hit that moves the line to the front, as read<fetch> does.
@@ -891,7 +914,7 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
         blockSeen = std::make_unique<uint32_t[]>(blockSets);
     }
     const unsigned set = ((pc >> 1) ^ (pc >> 13)) % blockSets;
-    const auto matches = [&](const Block& block) {
+    const auto matches = [&](const Block& block) __attribute__((always_inline)) {
         return block.pc == pc && block.privileged == inPrivilegedMode && block.linePhysical[0] == (physical & ~15u) &&
                (block.count || block.rejected);
     };
@@ -929,7 +952,8 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
             line = ~0u;
         }
     }
-    if (!block->input.sameDependencies(pipeline)) return false;
+    // Entered after another pipeline state: work the cycles out again from this one.
+    if (!block->input.sameDependencies(pipeline)) timeBlock(*block);
 
     if (!available) available = budget.available(budget.context);
     if (available < 2) return false;
