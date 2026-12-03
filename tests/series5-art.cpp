@@ -3,6 +3,7 @@
 // folder it also writes previews of every variant at 1x and 2x.
 #include "DeviceControls.h"
 #include "AttentionState.h"
+#include "PsionWindowFit.h"
 #include <SDL_image.h>
 #include <cassert>
 #include <cstdio>
@@ -219,6 +220,18 @@ int main(int argc, char** argv) {
     assert(&revoGeometry(RevoVariant::revo)==&revoGeometryRevo && &revoGeometry(RevoVariant::series5mx)==&revoGeometryFiveMx);
     assert(revoFamily(RevoVariant::mc218)==RevoFamily::fiveMx && revoFamily(RevoVariant::psion618c)==RevoFamily::revo);
     assert(revoFamily(RevoLegends::german)==RevoFamily::fiveMx && revoFamily(RevoLegends::us)==RevoFamily::revo);
+    // The desktop's window-fit sizes match the renderer's, shown and hidden.
+    const std::pair<int,RevoVariant> fits[]={
+        {deviceTypeGeofoxOne,RevoVariant::geofox},{deviceTypeOregonOsaris,RevoVariant::osaris},
+        {deviceTypePsionSeries5,RevoVariant::series5},{deviceTypePsion5mx,RevoVariant::series5mx},
+        {deviceTypePsionMc218,RevoVariant::mc218},{deviceTypePsion5mxPro,RevoVariant::series5mxPro},
+        {deviceTypePsionRevo,RevoVariant::revo},{deviceTypePsionRevoPlus,RevoVariant::revoPlus},
+        {deviceTypePsionRevo618c,RevoVariant::psion618c}};
+    for(const auto& fit : fits)for(bool keyboard : {true,false}) {
+        const auto size=revoDeviceSize(keyboard,fit.second);
+        const auto hand=psionWindowFit(fit.first,keyboard);
+        assert(hand.width==size.x && hand.height==size.y);
+    }
 
     const Family series5{RevoFamily::series5,
         {{RevoVariant::series5,RevoLegends::series5,"series-5-uk"},{RevoVariant::series5German,RevoLegends::series5German,"series-5-german"},
