@@ -666,6 +666,14 @@ test-sh3-jit-differential: $(OBJ_ROOT)/test-sh3-jit-differential
 
 $(OBJ_ROOT)/test-sh3-jit-differential: tests/sh3-jit-differential.cpp tests/sh3-test-memory.h $(HPLX_SOURCES) $(HPLX_HEADERS) $(HPLX_JIT_DEPS)
 	$(CXX) -std=c++17 -O2 -g -Wall -Wextra $(HPLX_INCLUDE) $(HPLX_JIT_FLAGS) $(filter %.cpp,$^) $(HPLX_JIT_LIBS) -o $@
+
+.PHONY: test-sh3-quiet-chain
+test: test-sh3-quiet-chain
+test-sh3-quiet-chain: $(OBJ_ROOT)/test-sh3-quiet-chain
+	$(OBJ_ROOT)/test-sh3-quiet-chain
+
+$(OBJ_ROOT)/test-sh3-quiet-chain: tests/sh3-quiet-chain.cpp tests/sh3-test-memory.h $(HPLX_SOURCES) $(HPLX_HEADERS) $(HPLX_JIT_DEPS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra $(HPLX_INCLUDE) $(HPLX_JIT_FLAGS) $(filter %.cpp,$^) $(HPLX_JIT_LIBS) -o $@
 endif
 
 .PHONY: test-hplx-machine test-hplx-firmware
