@@ -99,7 +99,7 @@ data class MachineRows(val contrast: Boolean, val speed: Boolean, val engine: Bo
         fun of(device: Device) = MachineRows(
             contrast = device.lcdContrast,
             speed = true,
-            engine = !device.runs68k,
+            engine = device.engineChoice,
             audioPreview = !device.listsPresentOnly,
         )
     }
@@ -214,6 +214,9 @@ data class MachineSettings(
         } else if (engine == Engine.FAST) addAll(listOf("--engine", engine.arg))
         if (speed != CpuSpeed.ORIGINAL) addAll(listOf("--speed", CpuSpeed.forCore(speed, m68k).arg))
     }
+
+    // A device without an engine choice runs Exact, whatever was saved.
+    fun forDevice(device: Device) = if (!device.engineChoice && engine != Engine.EXACT) copy(engine = Engine.EXACT) else this
 
     // The Revo Plus's model for the core.
     fun psionModelArguments(device: Device): List<String> =
