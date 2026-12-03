@@ -1847,6 +1847,19 @@ static void clieHidden() {
     assert(&tg50==&deviceControls(DeviceArt::tg50) && deviceControlsUnits(tg50,bare)==tg50.height);
     const DeviceControlView noKeyboard{false,true};
     assert(deviceControlsUnits(tg50,noKeyboard)==56);
+    // The Menu and Find marks beside the round keys still draw in the 56-row hidden view.
+    {
+        const DeviceControlView neither{false,false};
+        auto* surf=SDL_CreateRGBSurfaceWithFormat(0,320,56,32,SDL_PIXELFORMAT_RGBA32);
+        auto* r=SDL_CreateSoftwareRenderer(surf);
+        drawDeviceControls(r,tg50,320,0,1.f,0,neither);
+        for(int side=0;side<2;++side) {
+            int darkest=999;
+            for(int y=36;y<=48;++y)for(int x=side ? 285 : 31;x<=(side ? 289 : 35);++x)darkest=std::min(darkest,brightness(readPixel(surf,x,y)));
+            assert(darkest<330);
+        }
+        SDL_DestroyRenderer(r);SDL_FreeSurface(surf);
+    }
     for(size_t i=0;i<tg50.count;++i) {
         const auto& b=tg50.buttons[i];
         if(b.section==DeviceControlSection::main)assert(b.bounds.y+b.bounds.h<=56);

@@ -2413,25 +2413,27 @@ void paintTg50Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
             return canvas.edge(iconDistance(icon,(x-cx)/k,(y-cy)/k)*k-0.55f);
         },[&](float,float,Rgb) {return ink;});
     };
-    // Menu and Find marks printed under the round keys.
+    // Menu and Find marks printed beside the round keys, in the gap between each key and the plate,
+    // so they stay inside the strip with the keyboard hidden.
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         if(b.key!=keyIdHome && b.key!=keyIdGraffiti)continue;
         const SDL_Rect r=shifted(b.bounds);
         const bool menu=b.key==keyIdHome;
-        const float cx=r.x+r.w*0.5f,cy=r.y+r.h+6.5f;
-        canvas.paint(cx-9,cy-5,cx+9,cy+5,[&](float x,float y) {
+        const float cx=menu ? r.x+r.w+3.f : r.x-3.f,cy=r.y+r.h*0.5f,s=0.85f;
+        canvas.paint(cx-5,cy-5,cx+5,cy+5,[&](float px,float py) {
+            const float x=(px-cx)/s,y=(py-cy)/s;
             float d=1e9f;
             if(menu) {
                 // A title bar over three lines.
-                d=std::min(d,box(x,y,cx-2.6f,cy-3.6f,cx+2.6f,cy-1.8f));
-                for(float ly:{-0.2f,1.6f,3.4f})d=std::min(d,segment(x,y,cx-2.3f,cy+ly,cx+2.3f,cy+ly)-0.42f);
+                d=std::min(d,box(x,y,-2.6f,-3.6f,2.6f,-1.8f));
+                for(float ly:{-0.2f,1.6f,3.4f})d=std::min(d,segment(x,y,-2.3f,ly,2.3f,ly)-0.42f);
             } else {
                 // A magnifier: a ring and its handle.
-                d=std::min(d,std::fabs(std::hypot(x-cx-0.7f,y-cy+0.7f)-2.3f)-0.55f);
-                d=std::min(d,segment(x,y,cx-0.9f,cy+0.9f,cx-3.4f,cy+3.4f)-0.7f);
+                d=std::min(d,std::fabs(std::hypot(x-0.7f,y+0.7f)-2.3f)-0.55f);
+                d=std::min(d,segment(x,y,-0.9f,0.9f,-3.4f,3.4f)-0.7f);
             }
-            return canvas.edge(d);
+            return canvas.edge(d*s);
         },[&](float,float,Rgb) {return ink;});
     }
     SDL_Rect bar{0,0,0,0};
@@ -2876,7 +2878,7 @@ void paintN710cControls(Canvas& canvas, const DeviceControlProfile& profile, int
     for(size_t i=0;i<profile.count;++i)if(profile.buttons[i].key==keyIdUp)up=&profile.buttons[i];
     if(!up)return;
     const SDL_Rect shape=shifted(up->shape);
-    const float x0=shape.x,x1=shape.x+shape.w,y0=shape.y,y1=shape.y+shape.h,ym=y0+shape.h*0.5f,pinch=10;
+    const float x0=shape.x,x1=shape.x+shape.w,y0=shape.y,y1=shape.y+shape.h,ym=y0+shape.h*0.5f,pinch=7;
     for(int half=0;half<2;++half) {
         const std::array<std::array<float,2>,4> part=half
             ? std::array<std::array<float,2>,4>{{{x0+pinch,ym+0.7f},{x1-pinch,ym+0.7f},{x1,y1},{x0,y1}}}

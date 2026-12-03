@@ -7,7 +7,7 @@
 namespace {
 struct Device { const char* name; int width, height; };
 // Device sizes in device pixels: the Zodiac around its screen, a TG50 with its keyboard, a plain 320x320 and a 68k 160x225.
-const Device devices[] = {{"zodiac2", 780, 320}, {"zodiac2-below", 480, 534}, {"tg50", 320, 544}, {"plain", 320, 320}, {"m515", 160, 225}};
+const Device devices[] = {{"zodiac2", 780, 320}, {"zodiac2-below", 480, 534}, {"tg50", 320, 552}, {"plain", 320, 320}, {"m515", 160, 225}};
 const int sizes[][2] = {{1050, 620}, {1051, 611}, {913, 479}, {801, 401}, {640, 700}, {333, 777}, {1, 1}, {2561, 1441}};
 const float dprs[] = {1.f, 1.1f, 1.25f, 1.5f, 1.75f, 2.f};
 

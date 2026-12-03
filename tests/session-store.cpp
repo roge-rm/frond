@@ -1174,7 +1174,7 @@ class SessionStoreTest : public QObject {
         QVERIFY(jogControlsShown(tg50) && !jogBesideButtons(tg50));
         QVERIFY(!jogControlsShown(frondFirmware::profile(frondFirmware::deviceFromId("palm-tx")).frontend));
         DeviceFrontend5 noKeyboard;
-        noKeyboard.width = 320; noKeyboard.height = 320; noKeyboard.silkscreenHeight = 128; noKeyboard.stripHeight = 104;
+        noKeyboard.width = 320; noKeyboard.height = 320; noKeyboard.silkscreenHeight = 128; noKeyboard.stripHeight = 164;
         noKeyboard.sideTabWidth = 38;
         QVERIFY(jogControlsShown(noKeyboard) && jogBesideButtons(noKeyboard));
         QCOMPARE(jogControlsLabel(JogControls::hidden, true), QString("Hidden"));
