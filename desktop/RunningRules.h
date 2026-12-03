@@ -42,6 +42,8 @@ struct Traits {
     // The Zaurus's PC Link (not on Windows, where the host side isn't built).
     bool pcLink{false};
     bool phone{false};
+    // A Zaurus can start Sharp's update mode.
+    bool updateMode{false};
 };
 
 // powerSupported is false for firmware whose core ignores the Power button (the de-NVFS E2).
@@ -76,13 +78,14 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
 #ifndef Q_OS_WIN
     t.pcLink = frondFirmware::isZaurus(device);
 #endif
+    t.updateMode = frondFirmware::isZaurus(device);
     t.keyboardChoice = t.phone || device == frondFirmware::deviceFromId("sony-clie-tg50") ||
                        frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device);
     return t;
 }
 
 enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
-                Save, SaveCopy, Log, Reset, HardReset, SaveStop };
+                Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
 
 struct Row {
     Id id;
@@ -107,6 +110,8 @@ struct State {
     QString network;            // the current mode, empty before it is known
     // What holds the USB port, when it isn't free for PC Link: "USB flash drive inserted" or "USB cable connected".
     QString pcLinkUse;
+    // The NAND has Sharp's update mode (the core's zaurus-update-state); unknown counts as no.
+    bool updateAvailable{false};
     bool barShown{true};
     bool embedded{false}, fullScreen{false};  // full screen is only offered with the Palm embedded
 };
@@ -148,6 +153,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     out.push_back({Id::SaveCopy, QObject::tr("Save a copy…"), std::nullopt, {}, ready && t.saveCopy, false, 2});
     out.push_back({Id::Log, QObject::tr("Emulator log…"), std::nullopt, {}, true, false, 2});
     out.push_back({Id::Reset, QObject::tr("Reset…"), std::nullopt, {}, ready, false, 3});
+    if (t.updateMode) out.push_back({Id::UpdateMode, QObject::tr("Start in update mode…"), std::nullopt, {}, ready && s.updateAvailable, false, 3});
     out.push_back({Id::HardReset, QObject::tr("Hard reset…"), std::nullopt, {}, ready && t.hardReset, true, 3});
     out.push_back({Id::SaveStop, QObject::tr("Save and Stop"), std::nullopt, {}, s.running && ready, false, 4});
     return out;

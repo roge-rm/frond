@@ -11,9 +11,11 @@
 #include <mcl/bit_cast.hpp>
 #include <oaknut/oaknut.hpp>
 
+#include "dynarmic/backend/arm64/a32_jitstate.h"
 #include "dynarmic/backend/arm64/abi.h"
 #include "dynarmic/backend/arm64/emit_arm64.h"
 #include "dynarmic/backend/arm64/emit_context.h"
+#include "dynarmic/interface/A32/config.h"
 #include "dynarmic/backend/arm64/fastmem.h"
 #include "dynarmic/backend/arm64/fpsr_manager.h"
 #include "dynarmic/backend/arm64/reg_alloc.h"
@@ -134,8 +136,7 @@ LinkTarget ExclusiveWriteMemoryLinkTarget(size_t bitsize) {
 // callback calls. Xscratch0 and Xscratch1 are free where these are emitted.
 u32 FrondNoteThrough(EmitContext& ctx, IR::Inst* inst) {
     ctx.frond_through = 0;
-    if (!ctx.conf.frond_cost_hint || !ctx.conf.enable_cycle_counting ||
-        !ctx.conf.frond_cost_through_access || !*ctx.conf.frond_cost_through_access) return 0;
+    if (!ctx.conf.frond_cost_hint || !ctx.conf.enable_cycle_counting) return 0;
     ctx.frond_through = static_cast<u32>(ctx.block.FrondCyclesThrough(static_cast<u32>(inst->GetArg(0).GetU64())));
     return ctx.frond_through;
 }
@@ -146,6 +147,11 @@ void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, 
     if (set) {
         code.MOV(Wscratch0, through);
         code.STR(Wscratch0, Xscratch1, 12300);
+        // With deadline checks the block's guard goes with it (Jit::FrondBlockGuardNow).
+        if (ctx.conf.frond_page_guard_config && ctx.conf.frond_page_guard_config->FrondDeadlineChecks()) {
+            code.MOV(Wscratch0, ctx.frond_guard);
+            code.STR(Wscratch0, Xstate, offsetof(A32JitState, frond_block_guard));
+        }
     } else {
         code.STR(WZR, Xscratch1, 12300);
     }
@@ -282,7 +288,7 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
     EmitDetectMisalignedVAddr<bitsize>(code, ctx, Xaddr, fallback);
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint).
-    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
+    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         oaknut::Label left;
         code.LDR(Wscratch0, Xscratch1, 3072 * 4);

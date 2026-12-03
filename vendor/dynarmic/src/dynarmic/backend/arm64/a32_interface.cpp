@@ -190,6 +190,10 @@ struct Jit::Impl final {
         return current_address_space.GetCompileStats();
     }
 
+    u32 FrondBlockGuardNow() const {
+        return current_state.frond_block_guard;
+    }
+
     // Frond: the generated code keeps it in the cost hint's word at 12300 (FrondCyclesNow).
     u32 FrondCyclesInBlockNow() const {
         return conf.frond_cost_hint ? conf.frond_cost_hint[12300 / 4] : 0;
@@ -197,6 +201,15 @@ struct Jit::Impl final {
 
     s64 TicksRemainingNow() const {
         return current_address_space.TicksRemainingNow();
+    }
+
+    void FrondChargeTicks(s64 ticks) {
+        current_address_space.FrondChargeTicks(ticks);
+    }
+
+    Jit::FrondLiveState FrondLiveStateNow() {
+        return {current_address_space.FrondTicksPtr(), conf.frond_cost_hint ? &conf.frond_cost_hint[12300 / 4] : nullptr,
+                &current_state.frond_block_guard};
     }
 
     void DumpDisassembly() const {
@@ -351,6 +364,18 @@ Jit::CompileStats Jit::GetCompileStats() const {
 
 std::int64_t Jit::TicksRemainingNow() const {
     return impl->TicksRemainingNow();
+}
+
+void Jit::FrondChargeTicks(std::int64_t ticks) {
+    impl->FrondChargeTicks(ticks);
+}
+
+Jit::FrondLiveState Jit::FrondLiveStateNow() {
+    return impl->FrondLiveStateNow();
+}
+
+std::uint32_t Jit::FrondBlockGuardNow() const {
+    return impl->FrondBlockGuardNow();
 }
 
 std::uint32_t Jit::FrondCyclesInBlockNow() const {

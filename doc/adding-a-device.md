@@ -159,7 +159,7 @@ A `DeviceProfile5` has these fields. The name is what sessions, settings, the co
 | NAND (raw) | 138,412,032, given explicitly | 34,603,008 | none | none | none | none | 69,206,016 bytes DiskOnChip, built from the updater |
 | RAM | 32 MiB | 16 or 32 MiB | 32 MiB | 16 MiB | 4 MiB | 8 MiB (16 MiB on the Revo Plus and 618c) | 32 MiB |
 | Screen | 320x480 | 320x320 | 320x320 | 320x320 | 160x160 | 480x160 | 320x320 |
-| Silkscreen, bar | 0, 84 | 120, 80 | 120, 96 | 0, 251, side panel 38 | 60, 44 | 50, 0 | 0, 150 |
+| Silkscreen, bar | 0, 100 | 120, 96 | 120, 114 | 0, 251, side panel 38 | 60, 44 | 50, 0 | 0, 150 |
 | Cards | SD 32 MiB to 2 GiB | SD 512 bytes to 1 GiB | SD 32 MiB to 2 GiB | Memory Stick 4 to 128 MB, Pro up to 1886 MiB | none | none | SD 512 bytes to 2 GiB |
 | `network` | yes | no | no | no | no | no | phone data |
 | `serial` | yes | no | no | yes | yes | yes, the dock port | yes |
@@ -318,7 +318,7 @@ The bar should be a recognisable approximation of the real one, not a close copy
 ### Profiles (DeviceControls.h)
 
 - `DeviceControlProfile` is one device's bar: size in strip coordinates, its `DeviceButton`s, the five-way ring and select pill, a `DeviceControlStyle`, the app key corner radius, `unit` (strip units per screen pixel, 2 for 160-wide screens), and for a keyboard or side panel `keyboardHeight`, `sideTab` and `sideTabWidth`. A device with a side panel and a silkscreen but no keyboard sets `silkscreenHeight` too.
-- Strips are authored 320 units wide. The TX is 320x84, the E2 320x96, the Zire 72 320x104, the TG50 320x224 and the IIIx 320x44.
+- Strips are authored 320 units wide. The TX is 320x100, the E2 320x96, the Zire 72 320x114, the TG50 320x224 and the IIIx 320x44.
 - `DeviceButton` is a key (`keyIdHard1` to `keyIdHard4`, `keyIdUp` and so on), its rectangle, a label for tooltips, a `DeviceControlIcon`, an optional corner and the `section` it belongs to (`main`, `keyboard` or `sideTab`). A key that is half of a bigger shape, like a rocker, gets a `shape` to hit against.
 - `deviceControls(DeviceArt)` returns the profile for an art value. Add the new one there, and a value in `DeviceArt` in `device_profile5.h`.
 - Hit testing and drawing share the same geometry. App keys hit their whole rounded rectangle. The five-way hits the select pill first, then the ring split along its diagonals (`deviceNavigatorAt`). Moving a shape moves its hit area.
@@ -453,6 +453,15 @@ make count-check COUNT_ARGS=--only=treo650-boot,treo650-sprint-boot,treo650-gsm-
 - Psion ETNA maps CompactFlash as ATA PIO. The Psion socket and the Zaurus PC Card controller share the ATA transfer code and file-backed card store. Keep timing, power, address decoding and interrupt routing in the board controller. The sidecar is part of the session.
 - Pro recovery uses the stock loader by FAT CF or serial YMODEM. Keep firmware and boot cards private. [User guide](using-frond.md#psion-series-5mx-family)
 - Use the `5mx` setup and launcher recipes, the four Series 5mx entries of `tests/smoke.py` and their Original-clock count recipes. On changes to media or state, include a saved Revo and the affected Palm or Zaurus path.
+
+### Cirrus CL-PS7110 and CL-PS7111 (Series 5, Osaris and Geofox One)
+
+- The three use ARM710A timing at 18.432 MHz, the shared Psion timers, RTC, UART and audio blocks and the Eiger register decoder. The 7110 maps a 4 KiB register bank. The Osaris 7111 adds a second bank, including UART2, the second interrupt mask and status registers and keyboard acknowledgement. Stock Remote Link on the three uses UART1 for Cable and SIR.
+- The Series 5 maps 4 MiB of ROM to CS0 and 2 MiB to CS1. Geofox maps two 4 MiB ROM chips. Osaris maps its 8 MiB ROM to CS0. Keep the selected RAM size in saved sessions. Old Series 5 sessions use the 8 MiB map.
+- For the known Series 5 build 113 dump, Frond reconstructs two RAM overlay sites at ROM offsets `0x18f90` and `0x53e1c`. The full SHA-256 and old instruction words guard the reconstruction. Saved machines keep the input ROM.
+- The Series 5 uses ETNA on CS2 and CS4. Osaris uses the CL-PS6700 at CS4. Geofox uses CS3 for socket status and CS7 for card access, with card IREQ on EINT1. All three share the ATA card store. The Geofox PC Card modem shares the socket with ATA and uses the 16550 at I/O port `0x3f8`.
+- Series 5 and Osaris pen input goes through the SYNCIO ADC. Geofox uses a two-word relative pointer packet and EINT2. Series 5 and Geofox have a codec and microphone. Osaris drives a buzzer from TC1 or the fixed clock.
+- Set `FROND_PSION_IMAGES` to the private directory holding the stock English ROMs as `s5.bin`, `osaris.bin` and `geofox.bin`. Run `make count-check COUNT_ARGS=--only=series5-boot-word,osaris-boot-word,geofox-boot-word`. Each recipe boots and opens Word at Original speed. Use the matching entries in `tests/smoke.py` for setup, saved sessions and the card round trip.
 
 ### DragonBall EZ (Palm IIIx)
 

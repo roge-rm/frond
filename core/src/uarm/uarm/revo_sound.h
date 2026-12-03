@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <utility>
 
 #include "soc_Windermere.h"
 
@@ -72,9 +73,12 @@ class RevoSound {
     }
     // The buzzer at ns: its level, and while toggling the timer's ticks to the first toggle, then between
     // toggles, each tickNs8 / 8 ns long (0 first for no toggles: the timer is off).
-    void buzzer(uint64_t ns, bool level, bool toggles, uint64_t first, uint64_t period, uint64_t tickNs8, const Push& push) {
+    void buzzer(uint64_t ns, bool level, bool toggles, uint64_t first, uint64_t period, uint64_t tickNs8, const Push& push,
+                int32_t amplitude = buzzerLevel) {
         renderTo(ns, push);
         const bool was = buzzerHigh;
+        const bool gainChanged = buzzerAmplitude != amplitude;
+        buzzerAmplitude = amplitude;
         if (!toggles) buzzerHigh = level;
         toggling = toggles && first && period && tickNs8;
         if (toggling) {
@@ -84,7 +88,7 @@ class RevoSound {
             edgeTick8 = tickNs8;
             edgeNs = edgeAt();
         }
-        if (toggling || buzzerHigh != was) live(ns);
+        if (toggling || buzzerHigh != was || (buzzerHigh && gainChanged)) live(ns);
     }
     // Frames up to ns.
     void advanceTo(uint64_t ns, const Push& push) { renderTo(ns, push); }
@@ -102,7 +106,7 @@ class RevoSound {
     static uint64_t frameStart(uint64_t k) { return uint64_t(__uint128_t(k) * 1000000000 / hostRate); }
     static uint64_t frameAt(uint64_t ns) { return uint64_t(__uint128_t(ns) * hostRate / 1000000000); }
     uint64_t edgeAt() const { return uint64_t((edgeOrigin8 + __uint128_t(edgeTicks) * edgeTick8) / 8); }
-    int32_t level() const { return codecLevel + (buzzerHigh ? buzzerLevel : 0); }
+    int32_t level() const { return codecLevel + (buzzerHigh ? buzzerAmplitude : 0); }
     void live(uint64_t ns) { liveUntilNs = std::max(liveUntilNs, ns + tailNs); }
     // The frame clock to the frame holding ns, with nothing summed and the DC blocker settled at the level now.
     void jump(uint64_t ns) {
@@ -156,6 +160,7 @@ class RevoSound {
     uint64_t pos = 0, frame = 0, accFrom = 0, made = 0;
     int64_t acc = 0;
     int32_t codecLevel = 0, lastIn = 0, lastOut = 0;
+    int32_t buzzerAmplitude = buzzerLevel;
     uint64_t codecEndNs = 0, liveUntilNs = 0;
     bool buzzerHigh = false, toggling = false;
     __uint128_t edgeOrigin8 = 0;
@@ -168,7 +173,10 @@ struct RevoSpeaker {
     RevoSound sound;
     RevoSound::Push out;
 
-    void attach(Windermere& soc, std::function<uint32_t()> gain = {}) {
+    void attach(Windermere& soc, std::function<uint32_t()> gain = {},
+                std::function<bool()> buzzerPowered = {}, std::function<bool()> osarisFixedBuzzer = {}) {
+        this->buzzerPowered = std::move(buzzerPowered);
+        this->osarisFixedBuzzer = std::move(osarisFixedBuzzer);
         soc.codecSent = [this, &soc, gain](uint8_t byte, uint64_t ns) {
             const int32_t level = int32_t(int64_t(revoSound::alaw(byte)) * (gain ? gain() : revoSound::codecGain(soc.gpio)) / 65536);
             sound.codec(ns, level, out);
@@ -176,14 +184,27 @@ struct RevoSpeaker {
         soc.buzzerChanged = [this, &soc] { buzzerNow(soc); };
     }
     void buzzerNow(const Windermere& soc) {
+        if (buzzerPowered && !buzzerPowered()) {
+            sound.buzzer(soc.timeNs, false, false, 0, 0, 0, out);
+            return;
+        }
         const WinTimer& t = soc.timers[0];
         const bool toggles = soc.bzcont & winBuzzer::timerToggle;
+        const auto& gpio = soc.gpio;
+        // PD7 selects Quiet. The attenuation is an estimate.
+        const bool quiet = osarisFixedBuzzer && gpio.output(WinGpio::d, 7) && gpio.pin(WinGpio::d, 7);
+        const auto amplitude = quiet ? RevoSound::buzzerLevel / 2 : RevoSound::buzzerLevel;
+        if (toggles && osarisFixedBuzzer && osarisFixedBuzzer()) {
+            // A 500 Hz square wave toggles every millisecond.
+            sound.buzzer(soc.timeNs, false, true, 1, 1, 8000000, out, amplitude);
+            return;
+        }
         const bool running = toggles && t.enabled();
         const uint64_t first = running ? uint64_t(t.value) + 1 : 0;
         const uint64_t period = uint64_t(t.periodic() ? t.load : 0xffff) + 1;
         // 512 kHz ticks are 1953.125 ns, 2 kHz ones 500 us; in eighths of a ns.
         const uint64_t tick8 = t.fastClock() ? 15625 : 4000000;
-        sound.buzzer(soc.timeNs, soc.bzcont & winBuzzer::level, toggles, first, period, tick8, out);
+        sound.buzzer(soc.timeNs, soc.bzcont & winBuzzer::level, toggles, first, period, tick8, out, amplitude);
     }
     // After a reset or a state load: silence from now, then the buzzer as the blocks have it.
     void restart(const Windermere& soc) {
@@ -191,6 +212,9 @@ struct RevoSpeaker {
         buzzerNow(soc);
     }
     void advanceTo(uint64_t ns) { sound.advanceTo(ns, out); }
+
+   private:
+    std::function<bool()> buzzerPowered, osarisFixedBuzzer;
 };
 
 #endif

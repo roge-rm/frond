@@ -318,6 +318,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "cradle-setting") showCradle(ok ? message : QString());
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
         if (command == "psion-case" && ok) showPsionCase(message);
+        if (command == "zaurus-update-state") {
+            zaurusUpdateState = ok ? message : QStringLiteral("unavailable");
+            refresh();
+        }
         if (command == "zaurus-remote-state" && zaurusRemoteState.isEmpty()) {
             zaurusRemoteState = ok ? message : QStringLiteral("unavailable");
             refresh();
@@ -345,7 +349,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         pollPhone();
         sendPartnershipAnswer();
         if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
-            client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state" : "zaurus-hardware");
+            client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
+                                     : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
     });
     printerTimer->start(1000);
     phoneGroup = new QGroupBox(tr("Phone"), root);
@@ -517,7 +522,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusCfPanel = new QWidget(root);
     auto* cfLayout = new QVBoxLayout(zaurusCfPanel);
     cfLayout->setContentsMargins(0, 0, 0, 0);
-    cfLayout->addWidget(new QLabel(tr("CompactFlash"), zaurusCfPanel));
+    cfHeading = new QLabel(tr("CompactFlash"), zaurusCfPanel);
+    cfLayout->addWidget(cfHeading);
+    geofoxModem = new QPushButton(tr("Insert PC Card modem"), zaurusCfPanel);
+    geofoxModem->setObjectName("geofoxModem");
+    cfLayout->addWidget(geofoxModem);
+    connect(geofoxModem, &QPushButton::clicked, this, [this] {
+        send("geofox-modem", geofoxModemState == "modem" ? "off" : "modem");
+    });
     hpCfAdapter = new QCheckBox(tr("Use PC Card adapter"), zaurusCfPanel);
     hpCfAdapter->setObjectName("hpCfAdapter");
     hpCfSocketRow = hpCfAdapter;
@@ -555,19 +567,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         QStringList sizes;
         for (const auto mib : mibs) sizes << frondCards::sizeLabel(mib);
         bool accepted = false;
-        const auto chosen = QInputDialog::getItem(this, tr("New CompactFlash card"), tr("Size"), sizes, 0, false, &accepted);
+        const auto chosen = QInputDialog::getItem(this, frondFirmware::isGeofox(runningDevice) ? tr("New PC Card") : tr("New CompactFlash card"), tr("Size"), sizes, 0, false, &accepted);
         const auto size = QString::number(mibs.value(int(sizes.indexOf(chosen))));
         if (!accepted || !client.available() || zaurusCfInserted) return;
-        if (zaurusCfPresent && QMessageBox::question(this, tr("Replace the CompactFlash card?"),
+        if (zaurusCfPresent && QMessageBox::question(this, frondFirmware::isGeofox(runningDevice) ? tr("Replace the PC Card?") : tr("Replace the CompactFlash card?"),
                 tr("The current card image will be replaced."), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
                 != QMessageBox::Yes) return;
         send("cf-create", size);
     });
     connect(zaurusCfAttach, &QPushButton::clicked, this, [this] {
-        const auto path = QFileDialog::getOpenFileName(this, tr("Import an external CF image"), {}, tr("Disk images (*.img);;All files (*)"));
+        const auto path = QFileDialog::getOpenFileName(this, frondFirmware::isGeofox(runningDevice) ? tr("Import PC Card image") : tr("Import CompactFlash image"), {}, tr("Disk images (*.img);;All files (*)"));
         if (path.isEmpty() || !client.available() || zaurusCfInserted) return;
-        if (zaurusCfPresent && QMessageBox::question(this, tr("Replace the external CF image?"),
-                tr("Export the ejected card first if you want to keep it."),
+        if (zaurusCfPresent && QMessageBox::question(this, frondFirmware::isGeofox(runningDevice) ? tr("Replace the PC Card?") : tr("Replace the CompactFlash card?"),
+                tr("Export the current image first to keep its files."),
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
         send("cf-insert", path);
     });
@@ -581,10 +593,16 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(zaurusCfFiles, &QPushButton::clicked, this, [this] { beginExchange(compactFlashSlot); });
     connect(zaurusCfExport, &QPushButton::clicked, this, [this] {
-        const auto path = outputFile(tr("Export CF image"), tr("Disk images (*.img)"), "CF card.img");
+        const bool geofox = frondFirmware::isGeofox(runningDevice);
+        const auto path = outputFile(geofox ? tr("Export PC Card image") : tr("Export CF image"),
+                                     tr("Disk images (*.img)"), geofox ? "PC Card.img" : "CF card.img");
         if (!path.isEmpty()) send("cf-export", path);
     });
     connect(zaurusCfRetry, &QPushButton::clicked, this, [this] {
+        if (frondFirmware::isGeofox(runningDevice) && geofoxModemState.isEmpty()) {
+            send("geofox-modem-state");
+            return;
+        }
         send(frondFirmware::isZaurus(runningDevice) && zaurusCfNetwork.isEmpty() && zaurusCfKnown
              ? "zaurus-cf-network" : "cf-state");
     });
@@ -1305,6 +1323,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         zaurusCfNetworkStatus.clear();
         hpCfSocketState.clear();
         hpPcCardState.clear();
+        geofoxModemState.clear();
         zaurusUsbDriveKnown = zaurusUsbDriveAttached = zaurusUsbDriveStartup = false;
         zaurusSdFamily->setCurrentIndex(-1);
         card2Present = card2Inserted = sd2Known = secondStartPending = firstStartPending = false; cardSlot = 0; startCards.clear(); runningDevice = frondFirmware::Device::tx;
@@ -1437,6 +1456,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 zaurusUsbDriveStartup = send("zaurus-usb-host");
                 if (!zaurusUsbDriveStartup) send("network-state");
             }
+            return;
+        }
+        if (command == "geofox-modem" || command == "geofox-modem-state") {
+            if (ok) geofoxModemState = message.section(' ', 0, 0);
+            else if (!stopping) failure(message);
+            refresh();
+            if (stopping) save();
+            else if (command == "geofox-modem-state") send("cf-state");
             return;
         }
         if (command == "hp-cf-socket" || command == "hp-pc-card") {
@@ -1761,14 +1788,15 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("hold-state");
             return;
         }
-        if (!stopping && frondFirmware::isPsion(runningDevice) &&
+        if (!stopping && frondFirmware::psionCaseSwitch(runningDevice) &&
             (command == "reset" || command == "hard-reset"))
             client.requestBackground("psion-case");
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
             (command == "cradle" || command == "reset" || command == "hard-reset") && send("cradle-setting")) return;
         if (!stopping && frondFirmware::isZaurus(runningDevice) &&
-            (command == "reset" || command == "hard-reset")) {
+            (command == "reset" || command == "hard-reset" || command == "zaurus-update-mode")) {
             zaurusUsbDriveKnown = false;
+            zaurusUpdateState.clear();
             send("zaurus-cf-network");
         }
         // frond-68k's state replies go on with the card's key and flags: the first word says it.
@@ -1841,11 +1869,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command.startsWith("cf-")) refresh();
         if (command == "cf-state" && !stopping && (!frondFirmware::isZaurus(runningDevice) || zaurusCfNetwork == "off")) {
             const auto dir = runningMachineDir();
-            const auto slot = frondSessions::zaurusCfSwapOf(dir);
-            if (slot && zaurusCfPresent && !zaurusCfInserted && slot->inserted && send("cf-reinsert")) return;
-            if (slot && !zaurusCfPresent && QFileInfo::exists(dir + '/' + frondSessions::zaurusExternalCf) &&
-                send("cf-put-in", putInArgument(compactFlashSlot, QString::fromLatin1(slot->identity),
-                                               slot->writeProtected, slot->inserted))) return;
+            if (const auto slot = frondSessions::zaurusCfSwapOf(dir)) {
+                const bool insert = slot->inserted && geofoxModemState != "modem";
+                if (zaurusCfPresent && !zaurusCfInserted && insert && send("cf-reinsert")) return;
+                if (!zaurusCfPresent && QFileInfo::exists(dir + '/' + frondSessions::zaurusExternalCf) &&
+                    send("cf-put-in", putInArgument(compactFlashSlot, QString::fromLatin1(slot->identity),
+                                                   slot->writeProtected, insert))) return;
+            }
         }
         if (!stopping && zaurusCfPresent && (command == "cf-state" || command == "cf-create" || command == "cf-insert" || command == "cf-put-in" || command == "cf-eject" ||
                                                      command == "cf-reinsert") &&
@@ -2246,7 +2276,7 @@ void MainWindow::refresh() {
     shown(frondFirmware::hasHotSyncButton(currentDevice()), {hotSyncButton});
     hotSyncButton->setEnabled(enabled && !(cradleSetting == "detached"));
     controllerGroup->setVisible(runningRules::traitsFor(currentDevice()).controls);
-    shown(frondFirmware::isPsion(currentDevice()), {psionCaseButton});
+    shown(frondFirmware::psionCaseSwitch(currentDevice()), {psionCaseButton});
     psionCaseButton->setEnabled(enabled && !psionCase.isEmpty());
     shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
@@ -2345,6 +2375,13 @@ void MainWindow::refresh() {
     zaurusUsbDriveInsert->setVisible(zaurusUsbDriveKnown && !zaurusUsbDriveAttached);
     zaurusUsbDriveInsert->setEnabled(!zaurusUsbCableAttached);
     zaurusUsbDriveEject->setVisible(zaurusUsbDriveKnown && zaurusUsbDriveAttached);
+    const bool geofox = frondFirmware::isGeofox(currentDevice());
+    cfHeading->setText(geofox ? tr("PC Card") : tr("CompactFlash"));
+    const bool geofoxModemIn = geofox && geofoxModemState == "modem";
+    geofoxModem->setVisible(geofox);
+    geofoxModem->setText(geofoxModemIn ? tr("Eject PC Card modem") : tr("Insert PC Card modem"));
+    geofoxModem->setEnabled(enabled && (geofoxModemIn ||
+        (geofoxModemState == "off" && zaurusCfKnown && !zaurusCfInserted)));
     zaurusCfPanel->setVisible(frondFirmware::hasCompactFlash(currentDevice()));
     zaurusCfPanel->setEnabled(enabled);
     hpCfSocketRow->setVisible(hp);
@@ -2364,16 +2401,19 @@ void MainWindow::refresh() {
         hpPcEthernet->setEnabled(enabled && socketKnown && !adapter && !modem);
     }
     const bool cfNetworkAttached = zaurusCfNetwork == "ethernet" || zaurusCfNetwork == "wifi";
-    const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!zaurus || zaurusCfNetwork == "off");
+    const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!zaurus || zaurusCfNetwork == "off") &&
+                            (!geofox || geofoxModemState == "off");
     zaurusEthernet->setVisible(zaurus && cfSlotFree);
     zaurusWifi->setVisible(zaurus && cfSlotFree);
     zaurusCfNetworkEject->setVisible(cfNetworkAttached);
     zaurusCfReconnect->setVisible(cfNetworkAttached && zaurusCfNetworkStatus == "offline");
-    zaurusCfState->setText(zaurusCfNetwork == "ethernet" ? tr("Billionton BIL-10BT Ethernet") :
+    zaurusCfState->setText(geofoxModemIn ? tr("Modem inserted") :
+                           zaurusCfNetwork == "ethernet" ? tr("Billionton BIL-10BT Ethernet") :
                            zaurusCfNetwork == "wifi" ? tr("D-Link DCF-660W Wi-Fi") :
                            !zaurusCfKnown ? tr("Not known") : !zaurusCfPresent ? tr("No card")
                            : zaurusCfInserted ? tr("Inserted") : tr("Ejected"));
-    zaurusCfRetry->setVisible(!zaurusCfKnown || (zaurus && zaurusCfNetwork.isEmpty()) ||
+    zaurusCfRetry->setVisible(!zaurusCfKnown || (geofox && geofoxModemState.isEmpty()) ||
+                             (zaurus && zaurusCfNetwork.isEmpty()) ||
                              (zaurusCfPresent && !zaurusCfProtectKnown));
     zaurusCfAttach->setText(zaurusCfPresent ? tr("Replace image…") : tr("Import image…"));
     cfCreate->setVisible(cfSlotFree);
@@ -2497,6 +2537,7 @@ void MainWindow::refresh() {
     state.microphone = microphoneArmed ? "on" : microphoneState->text().isEmpty() ? "off" : "off " + microphoneState->text();
     state.network = network->currentData().toString();
     state.pcLinkUse = zaurusUsbDriveAttached ? tr("USB flash drive inserted") : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
+    state.updateAvailable = zaurusUpdateState == "available";
     state.barShown = runningBar->barShown();
     state.embedded = embedded;
     state.fullScreen = fullScreenOn;
@@ -2812,7 +2853,9 @@ void MainWindow::showBattery() {
     batteryLevel->setValue(runningPreferences.batteryLevel);
     batteryLevelLabel->setText(tr("Level: %1").arg(runningPreferences.batteryLevel));
     batteryCharging->setChecked(runningPreferences.batteryCharging);
-    const bool externalPower = deviceTypeIsPsion5mxFamily5(int(runningDevice)) || int(runningDevice) == deviceTypeHp360lx;
+    const int device = int(runningDevice);
+    const bool externalPower = deviceTypeIsPsion5mxFamily5(device) || device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris ||
+                               device == deviceTypeGeofoxOne || device == deviceTypeHp360lx;
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
@@ -2886,7 +2929,7 @@ void MainWindow::chooseCamera(int index) {
 void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.
     batteryTimer->start(1000);
-    if (frondFirmware::isPsion(runningDevice)) client.requestBackground("psion-case");
+    if (frondFirmware::psionCaseSwitch(runningDevice)) client.requestBackground("psion-case");
 
     batteryTick();
     const auto protocol = frondDesktopSync::protocol(runningDevice);
@@ -2906,6 +2949,7 @@ void MainWindow::afterIrSync() {
 }
 void MainWindow::afterCradle() {
     if (frondFirmware::isHp360lx(runningDevice) && send("hp-cf-socket")) return;
+    if (frondFirmware::isGeofox(runningDevice) && send("geofox-modem-state")) return;
     send(frondFirmware::profile(runningDevice).frontend.holdPresent ? "hold-state" :
          storageSupported() ? cardCommand("state", 0) :
          frondFirmware::hasCompactFlash(runningDevice) ? "cf-state" : "network-state");
@@ -2997,6 +3041,10 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::SaveCopy: saveCopyButton->click(); break;
         case Id::Log: logButton->click(); break;
         case Id::Reset: resetButton->click(); break;
+        case Id::UpdateMode:
+            if (QMessageBox::question(this, tr("Start in update mode"), tr("Restart the %1 in update mode now?").arg(deviceLabel())) == QMessageBox::Yes)
+                send("zaurus-update-mode");
+            break;
         case Id::HardReset: hardResetButton->click(); break;
         case Id::SaveStop: stopButton->click(); break;
         case Id::FullScreen: toggleFullScreen(); break;
@@ -3612,6 +3660,13 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         arguments << "--device" << frondFirmware::deviceId(device) << primary;
         if (!nand.isEmpty()) arguments << "--nand" << nand;
         if (frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
+        if (int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris || frondFirmware::isGeofox(device)) {
+            frondSessions::Preferences prefs;
+            frondSessions::readPreferences(info.path, &prefs);
+            const int ram = frondFirmware::isGeofox(device) ? prefs.geofoxRamMib :
+                            int(device) == deviceTypePsionSeries5 ? prefs.series5RamMib : prefs.osarisRamMib;
+            arguments << "--ram-size" << QString::number(ram);
+        }
     }
     if (!QDir().mkpath(sessionFolder())) return failure(tr("Could not create the session storage directory."));
     const auto folder = frondSessions::machineDirOf(canonicalSession(info.path));
@@ -3654,6 +3709,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     psionCase.clear();
     zaurusRemoteRelease->stop();
     zaurusRemoteState.clear();
+    zaurusUpdateState.clear();
+    zaurusResetCount.clear();
     zaurusRemoteKey.clear();
     const auto caps = frondFirmware::capabilities(startDevice);
     const bool m68k = frondFirmware::runs68k(startDevice);
@@ -3769,6 +3826,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << "--hide-keyboard";
     if (startDevice == frondFirmware::deviceFromId("psion-revo-plus"))
         arguments << "--psion-model" << (runningPreferences.mako ? "mako" : "revo-plus");
+    if (frondFirmware::isGeofox(startDevice) && !runningPreferences.geofoxKeyboard.isEmpty())
+        arguments << "--geofox-keyboard" << runningPreferences.geofoxKeyboard;
     if (frondSessions::jogControlsShown(frondFirmware::profile(startDevice).frontend))
         arguments << "--jog-controls" << frondSessions::jogControlsName(runningPreferences.jogControls);
     if (frondSessions::jogLandscapeShown(frondFirmware::profile(startDevice).frontend))
@@ -4176,7 +4235,8 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
     }
     if (!frondDesktopSync::editMachine(parent, id, frondDesktopSync::protocol(device),
                                        frondDesktopSync::cradleHotSync(device) &&
-                                           deviceProfileNetworkHotSync5(frondFirmware::profile(device)))) return false;
+                                           deviceProfileNetworkHotSync5(frondFirmware::profile(device)),
+                                       int(device) != deviceTypePsionSeries5 && int(device) != deviceTypeOregonOsaris && !frondFirmware::isGeofox(device))) return false;
     if (syncWindow) syncWindow->refresh();
     if (client.available() && frondFirmware::capabilities(runningDevice).modem && frondFirmware::runs68k(runningDevice)) send("modem-sync", modemSyncArgument());
     if (client.running()) attachBluetooth();
@@ -5100,7 +5160,7 @@ bool MainWindow::send(const QString& command, const QString& argument) {
                                            command.endsWith("-insert") ? tr("Inserting the image…") : tr("Exporting the image…"),
                                            tr("Cancel"), 0, 1000, this);
         cardProgress->setObjectName("cardProgress");
-        cardProgress->setWindowTitle(msCard ? tr("Memory Stick") : cfCard ? tr("CompactFlash") : tr("SD card"));
+        cardProgress->setWindowTitle(msCard ? tr("Memory Stick") : cfCard ? cfHeading->text() : tr("SD card"));
         cardProgress->setWindowModality(Qt::WindowModal);
         cardProgress->setAutoClose(false); cardProgress->setAutoReset(false);
         cardProgress->setMinimumDuration(500);
@@ -5166,6 +5226,12 @@ void MainWindow::showZaurusHardware(const QString& state) {
     if (!frondFirmware::isZaurus(runningDevice)) return;
     const auto lid = zaurusLid->findData(state.section(' ', 0, 0));
     const bool locked = state.section(' ', 1, 1) == "locked";
+    // The reset count moves when the guest reboots itself: its update and USB drive state are asked for again.
+    for (const auto& word : state.split(' '))
+        if (word.startsWith("reset=")) {
+            if (zaurusResetCount != word && !zaurusResetCount.isEmpty()) { zaurusUsbDriveKnown = false; zaurusUpdateState.clear(); if (!stopping) send("zaurus-cf-network"); }
+            zaurusResetCount = word;
+        }
     if (lid == zaurusLid->currentIndex() && locked == zaurusBatteryDoor->isChecked()) return;
     zaurusLid->setCurrentIndex(lid);
     zaurusBatteryDoor->setChecked(locked);
@@ -5398,7 +5464,10 @@ QString MainWindow::runningMachineDir() const {
 QString MainWindow::runningCardName(int n) const {
     // Files names the card while it's taken out for the exchange.
     if (!present(n) && (exchangeStage == ExchangeStage::None || cardSlot != n)) return tr("No card");
-    if (n == compactFlashSlot) return frondFirmware::isZaurus(runningDevice) ? tr("External CF") : tr("CompactFlash");
+    if (n == compactFlashSlot) {
+        if (frondFirmware::isGeofox(runningDevice)) return tr("PC Card");
+        return frondFirmware::isZaurus(runningDevice) ? tr("External CF") : tr("CompactFlash");
+    }
     const auto dir = runningMachineDir();
     const auto slot = frondCards::readSlot(dir, n);
     frondCards::Card card;

@@ -28,6 +28,41 @@ def write_master(path, data):
     path.write_bytes(data)
 
 
+def synthetic_dbk(model=b"SL-C3100\0", maintenance=True):
+    """An SL-C3100 service backup with the update-mode parts, boot blocks in reverse order."""
+    spare_run = 64 * 64
+    record_bytes = 16 + BLOCK + spare_run
+    dbk = bytearray(b"\xff" * (16 + 1024 * record_bytes))
+    dbk[:16] = b"[I]JFFS2TOP:" + struct.pack("<I", 0x680000)
+    boot = bytearray(b"\xff" * 0x680000)
+    if maintenance:
+        boot[:0x40000] = bytes((index * 13 + 1) & 0xff for index in range(0x40000))
+        boot[3] = 0xea
+        boot[0x220000:] = bytes((index * 7 + 5) & 0xff for index in range(0x680000 - 0x220000))
+        struct.pack_into("<I", boot, 0x220024, 0x016f2818)
+        boot[0x360000:0x360002] = b"\x1f\x8b"
+    for part in range(1, 9):
+        entry = 0x48000 + (part - 1) * 0x30
+        boot[entry:entry + 0x30] = (b"\x55\xaa\x55\xaa" + b"PART%d" % part + bytes(7) +
+                                    struct.pack("<I", part) + bytes(28))
+    boot[0x41000:0x41005] = b"DONOR"
+    boot[0x68000:0x68010] = b"SHARP SL-series "
+    boot[0x68030:0x68039] = model
+    for physical in range(1024):
+        record = 16 + physical * record_bytes
+        dbk[record:record + 8] = struct.pack("<I", physical * BLOCK) + b"[GP]"
+    for logical in range(0x680000 // BLOCK):
+        physical = 55 - logical
+        record = 16 + physical * record_bytes
+        dbk[record + 4:record + 8] = b"[GL]"
+        dbk[record + 16:record + 16 + BLOCK] = boot[logical * BLOCK:(logical + 1) * BLOCK]
+        tag = 0x1000 | (logical << 1)
+        tag |= tag.bit_count() & 1
+        spare = record + 16 + BLOCK
+        dbk[spare + 8:spare + 14] = struct.pack("<H", tag) * 3
+    return dbk, boot
+
+
 class UpdaterNandTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -55,9 +90,39 @@ class UpdaterNandTest(unittest.TestCase):
         self.master[0x90:0xa0] = record(root)
         write_master(self.inputs / "mversion.bin", self.master)
 
-    def build(self):
-        return subprocess.run([sys.executable, TOOL, "--updater-dir", self.inputs, "--output", self.output],
-                              capture_output=True, text=True)
+    def build(self, *extra):
+        return subprocess.run([sys.executable, TOOL, "--updater-dir", self.inputs, "--output", self.output,
+                               *extra], capture_output=True, text=True)
+
+    def test_maintenance_from_dbk(self):
+        dbk, boot = synthetic_dbk()
+        path = self.inputs / "donor.dbk"
+        path.write_bytes(dbk)
+        result = self.build("--maintenance-dbk", str(path))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image = self.output.read_bytes()
+        logical = b"".join(image[block * RAW_BLOCK + page * RAW_PAGE:block * RAW_BLOCK + page * RAW_PAGE + PAGE]
+                           for block in range(52) for page in range(64))
+        self.assertEqual(logical[:0x40000], boot[:0x40000])
+        self.assertEqual(logical[0x220000:0x680000], boot[0x220000:])
+        for part in range(1, 9):
+            entry = 0x48000 + (part - 1) * 0x30
+            expected = boot[entry:entry + 0x30] if part in (1, 3, 4) else b"\xff" * 0x30
+            self.assertEqual(logical[entry:entry + 0x30], expected)
+        # The donor's own calibration data and model block stay out; the updater's parts stay in.
+        self.assertEqual(logical[0x41000:0x41005], b"\xff" * 5)
+        self.assertEqual(logical[0xe0000:0xe0000 + PAGE], self.kernel[:PAGE])
+        self.assertEqual(logical[0x70000:0x70000 + PAGE], self.master[:PAGE])
+
+    def test_maintenance_refuses_other_dbk(self):
+        for model, maintenance, message in ((b"SL-C3200\0", True, "SL-C3100"), (b"SL-C3100\0", False, "update mode")):
+            dbk, _ = synthetic_dbk(model, maintenance)
+            path = self.inputs / "donor.dbk"
+            path.write_bytes(dbk)
+            result = self.build("--maintenance-dbk", str(path))
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(self.output.exists())
 
     def test_build(self):
         result = self.build()

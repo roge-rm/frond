@@ -40,6 +40,13 @@ int main() {
     firmware("german_os", psion5mxProGermanOs5);
     std::cout << ',';
     firmware("english_os", psion5mxProEnglishOs5);
+    std::cout << "},\"psion_series5_firmware\":{";
+    bool firstFirmware = true;
+    for (const auto& image : psionSeries5Firmware5) {
+        if (!firstFirmware) std::cout << ',';
+        firstFirmware = false;
+        firmware(image.name, image);
+    }
     std::cout << "},\"profiles\":[";
     bool first = true;
     for (const auto& p : deviceProfiles5) {

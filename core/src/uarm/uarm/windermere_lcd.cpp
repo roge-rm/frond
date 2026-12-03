@@ -25,9 +25,13 @@ bool winLcdDecode(const WinLcd& lcd, const std::function<bool(uint32_t, void*, s
     if (depth == 3) return false;
     out.bpp = 1u << depth;
     if (!lcd.on()) return true;
-    const size_t bytes = pixels * out.bpp / 8;
+    return winLcdReadPixels(read, lcd.frame() + sizeof head, out);
+}
+
+bool winLcdReadPixels(const WinLcdRead& read, uint32_t address, WinFrame& out) {
+    const size_t bytes = out.level.size() * out.bpp / 8;
     std::vector<uint8_t> data(bytes);
-    if (!read(lcd.frame() + sizeof head, data.data(), bytes)) return false;
+    if (!read(address, data.data(), bytes)) return false;
     switch (out.bpp) {
         case 1: unpackLevels<1>(data, out.palette, out.level.data()); break;
         case 2: unpackLevels<2>(data, out.palette, out.level.data()); break;

@@ -75,22 +75,34 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
     if (op1 != 0 || two) goto fail;  // CP15 only accessed with MCR/MRC with op1 == 0
 
     if (cp15->arm710) {
-        // ARM710T registers 0-3, 5-8 (ARM710T datasheet, chapter 8). Every other form raises undefined, so a
+        // ARM710 registers 0-3, 5-8 (ARM710T datasheet, chapter 8). Every other form raises undefined, so a
         // machine that stops on those shows what the guest tried.
         if (Rx == 15) return false;
-        // Fast: control, TTB and domain writes drop the lean path's host pages (a TLB flush does through
-        // mmuTlbInvalidate, which the JIT tells from the rest and keeps the pages whose mapping stays), and they,
-        // TLB and cache writes its decoded lines, which Exact doesn't have.
+        const bool arm710a = cpuGetModel(cpu) == ArmCpuModel::arm7100;
         if (!read && cpuArm920JitOn(cpu)) {
             if (CRn == 1 || CRn == 2 || CRn == 3) cpuArm920LeanFlush(cpu);
-            if (CRn == 1 || CRn == 2 || CRn == 3 || CRn == 7 || CRn == 8) icacheArm920DropDecoded(cp15->ic);
+            // The ARM710A only keeps decoded ROM words by physical address.
+            if (!arm710a && (CRn == 1 || CRn == 2 || CRn == 3 || CRn == 7 || CRn == 8))
+                icacheArm920DropDecoded(cp15->ic);
         }
         if (CRn == 0 && read) {
             cpuSetReg(cpu, Rx, cp15->cpuid);  // no cache type register: every form reads the main ID
             return true;
         }
+        if (arm710a && !read && CRm == 0 && op2 == 0) {
+            // ARM710a DDI 0033D, sections 5.2.6 to 5.2.8.
+            if (CRn == 5 || CRn == 6) {
+                // The emulator's TLB drops every translation for a single-entry purge too.
+                mmuTlbInvalidate(cp15->mmu);
+                return true;
+            }
+            if (CRn == 7) {
+                cpuArm710CacheInvalidate(cpu);
+                return true;
+            }
+        }
         if (CRn == 7 || CRn == 8) {
-            if (read || CRm != 7 || op2 > (CRn == 8 ? 1 : 0)) return false;
+            if (arm710a || read || CRm != 7 || op2 > (CRn == 8 ? 1 : 0)) return false;
             // The unified cache's tags for the cost model; fetches always read memory, so code needs nothing.
             if (CRn == 7) cpuArm710CacheInvalidate(cpu);
             // The model's TLB holds every page, so a single entry purge (op2 1) drops it all too.

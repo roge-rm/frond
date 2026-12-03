@@ -81,11 +81,16 @@ SMOKE = {
                        'media': 'memory-stick-focused-qualification', 'audio': 'sony-general'},
     'psion-revo': {'nor': PALM.absolute().parents[1] / 'psion/Psion/Revo/Revo_v1.06(390)_eng.bin',
                    'nand': None, 'setup': 'revo_setup', 'area': (0, 0, 480, 160)},
-    'psion-5mx': {'nor': PSION / '5mx.bin', 'psion': True, 'word': 72},
-    'psion-mc218': {'nor': PSION / 'mc218.bin', 'psion': True, 'word': 457},
-    'psion-5mx-pro': {'nor': PSION / 'pro.bin', 'os': PSION / 'pro-de.bin', 'psion': True, 'word': 72},
+    'psion-series5': {'nor': PSION / 's5.bin', 'psion': True, 'word': (62, 260)},
+    'oregon-osaris': {'nor': PSION / 'osaris.bin', 'psion': True, 'word': (-30, 20),
+                       'area': (0, 0, 267, 200)},
+    'geofox-one': {'nor': PSION / 'geofox.bin',
+                   'psion': True, 'word_key': 94 + 5 * 12 + 2, 'area': (0, 0, 570, 320)},
+    'psion-5mx': {'nor': PSION / '5mx.bin', 'psion': True, 'word': (72, 258)},
+    'psion-mc218': {'nor': PSION / 'mc218.bin', 'psion': True, 'word': (457, 258)},
+    'psion-5mx-pro': {'nor': PSION / 'pro.bin', 'os': PSION / 'pro-de.bin', 'psion': True, 'word': (72, 258)},
     'psion-5mx-pro-en': {'device': 'psion-5mx-pro', 'nor': PSION / 'pro.bin',
-                        'cf': PSION / 'pro-en.img', 'psion': True, 'word': 72},
+                        'cf': PSION / 'pro-en.img', 'psion': True, 'word': (72, 258)},
 }
 PROBES = {'sd': 'FrondSDProbe.prc', 'audio': 'FrondAudioProbe.prc'}
 SD_MIB = 32
@@ -319,7 +324,7 @@ def missing(device, action):
     if cfg.get('optional') and not cfg['nor']:
         return 'set FROND_TEST_E2_DENVFS_NOR to the 6 MiB E2 de-NVFS NOR'
     if cfg.get('psion') and not os.environ.get('FROND_PSION_IMAGES'):
-        return 'set FROND_PSION_IMAGES to the private Series 5mx fixtures'
+        return 'set FROND_PSION_IMAGES to the private Psion fixtures'
     if not cfg.get('psion') and not os.environ.get('FROND_DEVICE_IMAGES') and not cfg.get('optional'):
         return 'set FROND_DEVICE_IMAGES to the firmware folder (deviceimages/palm)'
     for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand'), cfg.get('os'), cfg.get('cf')):
@@ -406,7 +411,7 @@ def smoke_revo(device):
     return ['Calc', 'save+reload']
 
 
-def smoke_five_mx(device):
+def smoke_psion_cf(device):
     """Open a stock app and verify both engine transitions and the shared CF sidecar."""
     work = workdir(device)
     cfg = SMOKE[device]
@@ -414,7 +419,7 @@ def smoke_five_mx(device):
     session = work / 'source'
     shutil.copytree(session_path(device), session)
     first = None
-    area = (0, 0, 570, 240)
+    area = cfg.get('area', (0, 0, 570, 240))
     for engine, previous in (('exact', None), ('fast', 'exact'), ('exact', 'fast')):
         target = work / f'saved-{previous or "source"}'
         run = Run(device, work, session, extra=('--engine', engine, '--speed', 'uncapped', '--emulated-time'))
@@ -422,7 +427,11 @@ def smoke_five_mx(device):
             if previous is None:
                 desktop = run.wait_frame(work / 'system.png', launcher, 60)
                 start = time.monotonic()
-                run.tap(work, cfg['word'], 258)
+                if 'word_key' in cfg:
+                    key = cfg['word_key']
+                    run.boot.replay([f'0 key-down {key}', f'160 key-up {key}'])
+                else:
+                    run.tap(work, *cfg['word'])
                 first = run.wait_frame(work / 'word.png',
                                        lambda rows: rows and not launcher(rows) and differing(desktop, rows, area) > .12, 60)
                 print(f'     {device} Word from System in {time.monotonic() - start:.2f} wall s', flush=True)
@@ -571,7 +580,7 @@ def main():
             if device == 'psion-revo':
                 steps = smoke_revo(device)
             elif cfg.get('psion'):
-                steps = smoke_five_mx(device)
+                steps = smoke_psion_cf(device)
             else:
                 if cfg.get('media', 'sd') == 'sd' or cfg.get('audio', 'sndstream') == 'sndstream':
                     probes = probes or build_probes()

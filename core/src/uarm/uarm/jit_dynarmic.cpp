@@ -320,9 +320,10 @@ constexpr HaltReason kCold = HaltReason::UserDefined4;
 constexpr HaltReason kPrivilege = HaltReason::UserDefined5;
 // A SWI from generated code: the run ends at the vector.
 constexpr HaltReason kSwi = HaltReason::UserDefined6;
-// Memory charges (Fast at Original) used up what was left of the budget: the run ends at the next
-// link, as when the cycles run out.
-constexpr HaltReason kCharged = HaltReason::UserDefined7;
+// Fast at Original: the run stops where the interpreter would, with the rest of the budget left to it
+// (A32::UserConfig::frond_deadline_halt): a block that doesn't fit ends the run at its start, and a
+// callback whose charges pass the deadline before the block's last instruction ends it after its own.
+constexpr HaltReason kDeadline = HaltReason::UserDefined7;
 
 // The instructions the p15 slot runs (jitCp15SlotWord). Each ends its block, so a user
 // mode one can be undone and handed to the interpreter, which raises the undefined
@@ -447,7 +448,7 @@ bool EndsBlock(uint32_t w, uint32_t pc, bool thumb) {
 // The models that run Fast blocks (cpuArm920SetJit): the ARM920T and the ARM710T.
 inline bool jitPrvFastBlocksModel(const ArmCpu *cpu) {
     const ArmCpuModel m = cpuGetModel(cpu);
-    return m == ArmCpuModel::arm920t || m == ArmCpuModel::arm710t;
+    return m == ArmCpuModel::arm920t || m == ArmCpuModel::arm710t || m == ArmCpuModel::arm7100;
 }
 
 struct TickModel {
@@ -491,6 +492,7 @@ struct Snapshot final : public A32::CodeSnapshot {
     uint32_t splitAt = ~0u;  // the marked pc the snapshot stopped before (startBlocks), which ends the block
     size_t next = 0;
     bool arm920 = false;
+    bool pageBound = false;
     bool startBlocks = false;  // cpuJitAccessPcsStartBlocks when fetched: a marked pc only ever starts the block
     uint32_t ttb = 0, firstPc = 0;
     uint8_t permissionTag = 0;
@@ -528,6 +530,10 @@ struct Snapshot final : public A32::CodeSnapshot {
 
     bool PreCodeReadHook(bool thumb, A32::VAddr pc, A32::IREmitter &ir) override {
         if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) stats.translated++;
+        if (pageBound && (pc >> 12) != (base >> 12)) {
+            ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
+            return false;
+        }
         const bool isMarked = pc == splitAt || std::find(marked.begin(), marked.end(), pc) != marked.end();
         if (!AccessPcSplit(startBlocks, isMarked && startBlocks, pc, ir)) return false;
         uint32_t word = 0;
@@ -753,6 +759,7 @@ struct Env final : public A32::UserCallbacks {
         uint8_t *host;
         uint8_t *lines;  // RAM code flags for the page, null for ROM and unwatched pages
         uint32_t access;
+        bool arm710Rom = false;
         bool suspended = false;  // kept behind its PID tag's page guard
         bool stale = false;  // suspended, and its blocks from before were read from another physical page
         bool noted = false;  // suspended, and code was noted from it since: blocks at its MVA may be live
@@ -809,6 +816,7 @@ struct Env final : public A32::UserCallbacks {
         }
     };
     static constexpr uint32_t kSweepChecks = 4096;
+    bool arm7100 = false;
     bool watchTables = false, checking = false, tablesWritten = false;
     uint32_t checkedTtb = ~0u, checkStamp = 0;
     std::vector<std::unique_ptr<TableLine>> tableLines;
@@ -951,8 +959,9 @@ struct Env final : public A32::UserCallbacks {
 
     std::unordered_map<uint32_t, CodePage>::iterator NotePage(uint32_t page, uint32_t pa, uint32_t access) {
         uint8_t *lines = nullptr;
-        uint8_t *host = pa == ~0u ? nullptr : cpuJitWatchCode(cpu, pa << 12, &lines);
-        const auto it = code.emplace(page, CodePage{pa, host, lines, access}).first;
+        bool rom = false;
+        uint8_t *host = pa == ~0u ? nullptr : cpuJitWatchCode(cpu, pa << 12, &lines, rom);
+        const auto it = code.emplace(page, CodePage{pa, host, lines, access, rom && arm7100}).first;
         if (ttbTags) tagPages[page >> 20].insert(page);
         if (fillWatch) fillWatch[PageOf(page)] |= watchBit;
         accessPages[access]++;
@@ -1132,6 +1141,7 @@ struct Env final : public A32::UserCallbacks {
     // MVA, which any PID can reach. Suspended pages wait at their guard; one with code noted since (compiled at its
     // MVA, by another PID or the owner on a guarded page) drops the blocks at its MVA again when it moves.
     void CheckPage(uint32_t page, CodePage &c, std::vector<uint32_t> &moved) {
+        if (c.arm710Rom) return;  // Its live mapping is checked at entry to each block.
         stats.mapPagesChecked++;
         uint32_t access;
         const uint32_t pa = CodePa(PageOf(page), c, access);
@@ -1162,6 +1172,23 @@ struct Env final : public A32::UserCallbacks {
             return;
         }
         moved.push_back(page);
+    }
+
+    // The ARM710A enters one block in one page after checking the guest TLB and fetch permission.
+    // A flush can leave its ROM blocks cached. Check the physical page and access before reusing one.
+    bool Arm710RomChanged(uint32_t va) {
+        const uint32_t page = va >> 12;
+        const auto it = code.find(page);
+        if (it == code.end() || !it->second.arm710Rom) return false;
+        uint32_t access;
+        const uint32_t pa = CodePa(page, access);
+        return pa != it->second.pa || access != it->second.access;
+    }
+
+    void CheckArm710RomEntry(uint32_t va) {
+        if (!Arm710RomChanged(va)) return;
+        stats.mapChanged++;
+        Drop(va >> 12);
     }
 
     // After a TLB flush, or a change to the table words code pages' walks read (TablesMoved), drop the code
@@ -1940,30 +1967,52 @@ struct Env final : public A32::UserCallbacks {
     }
 
     void AfterIo() {
-        if (cpuJitSlowPath(cpu)) jit->HaltExecution(kSlowPath);
+        // With deadline checks the run ends after this instruction (the check tests kDeadline alone).
+        if (*slowPath) jit->HaltExecution(arm920 ? kSlowPath : kSlowPath | kDeadline);
+        if (memoryCost) Charged();
     }
+    // The run's cycles left and the block's position, read in place (A32::Jit::FrondLiveStateNow). The
+    // ticks slot is taken at the first use in each run.
+    mutable A32::Jit::FrondLiveState live{};
+    uint32_t *pendingCharge = nullptr;  // cpuJitPendingChargeSlot
+    const uint32_t *slowPath = nullptr;  // cpuJitSlowPathSlot
+    const A32::Jit::FrondLiveState &Live() const {
+        if (!live.ticks) live = jit->FrondLiveStateNow();
+        return live;
+    }
+    int64_t TicksLeft() const { return Live().ticks ? *live.ticks : 0; }
+    uint32_t CyclesInBlock() const { return Live().cycles_in_block ? *live.cycles_in_block : 0; }
+
     // jitRanNow for this run, which is the one running.
     uint32_t RanNow() const {
-        const int64_t ran = (int64_t(budget) - jit->TicksRemainingNow()) >> model.shift;
+        const int64_t ran = (int64_t(budget) - TicksLeft()) >> model.shift;
         return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
     }
 
     // Fast at Original (cpuJitMemoryCost): generated loads and stores check the CPU's data cache
     // hint (cpuJitCostHint) before the page table, and come to the callbacks unless the hint
     // says the access hits or joins a write buffer entry, at no charge. The callbacks charge the
-    // data cache and region model. The charges wait in the CPU's pending charge until the run
-    // ends; once they reach what's left of the budget (as of the last block end), the run ends
-    // at the next link. Until a callback has ended it that way, generated code checks that too
-    // before it takes a hit, and leaves it to the callback, so the run ends where it would if
-    // every access came here. Code is compiled with the hint check while this is set
-    // (frond_cost_hint_on).
+    // data cache and region model. Charged moves each callback's charges from the CPU's pending
+    // charge into the run's cycles left, so block links and the dispatcher stop the run where the
+    // interpreter would. Code is compiled with the hint check while this is set (frond_cost_hint_on).
     bool memoryCost = false;
+    bool inRun = false;  // jit.Run is in progress for this level
     bool hinted = true;  // without the hint (jitSetCostHint), the page table stays empty while memoryCost is set
 
+    // Only from memory and coprocessor callbacks: on ARM64 their calls take Xticks back afterwards.
     void Charged() {
-        if (int64_t(cpuJitPendingCharge(cpu)) >= jit->TicksRemainingNow()) {
-            jit->HaltExecution(kCharged);
-            cpuJitCostHalted(cpu);
+        if (inRun && *pendingCharge) ChargedNow();
+    }
+    __attribute__((noinline)) void ChargedNow() {
+        if (const uint32_t charge = std::exchange(*pendingCharge, 0)) {
+            Live();
+            const int64_t left = *live.ticks -= int64_t(charge) << model.shift;
+            // Past the budget the run ends at the next link: hits needn't come here.
+            if (left <= 0) cpuJitCostHalted(cpu);
+            // Before the block's last instruction, the instructions up to it no longer fit: the run
+            // ends after this one and the interpreter goes on from there.
+            const uint32_t through = CyclesInBlock(), guard = *live.block_guard;
+            if (through && through <= guard && left <= int64_t(guard)) jit->HaltExecution(kDeadline);
         }
     }
 
@@ -1982,7 +2031,6 @@ struct Env final : public A32::UserCallbacks {
                 }
                 if (io == 2) GenChanged(cpuJitPageGen(cpu));
                 AfterIo();
-                if (memoryCost) Charged();
                 return v;
             }
         }
@@ -1997,7 +2045,6 @@ struct Env final : public A32::UserCallbacks {
         AfterFill();
         if (memoryCost) {
             AfterIo();
-            Charged();
             if (!hinted) return v;
         }
         const uint32_t page = va >> 12;
@@ -2030,7 +2077,6 @@ struct Env final : public A32::UserCallbacks {
                     CheckGen();
                     AfterFill();
                     AfterIo();
-                    if (memoryCost) Charged();
                     return;
                 }
                 if (!memoryCost && cpuJitCodePageWrite(cpu, va, sizeof(T), uint32_t(v))) {
@@ -2048,7 +2094,6 @@ struct Env final : public A32::UserCallbacks {
                 }
                 if (io == 2) GenChanged(cpuJitPageGen(cpu));
                 AfterIo();
-                if (memoryCost) Charged();
                 return;
             }
         }
@@ -2091,8 +2136,10 @@ struct Env final : public A32::UserCallbacks {
     }
 
     bool PreCodeReadHook(bool thumb, A32::VAddr pc, A32::IREmitter &ir) override {
-        if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) stats.translated++;
-        if (lineBound && (pc & ~31u) != (A32::LocationDescriptor{ir.block.Location()}.PC() & ~31u)) {
+        const auto start = A32::LocationDescriptor{ir.block.Location()}.PC();
+        if (pc == start) stats.translated++;
+        const bool arm7100 = cpuGetModel(cpu) == ArmCpuModel::arm7100;
+        if ((lineBound && (pc >> 5) != (start >> 5)) || (arm7100 && (pc >> 12) != (start >> 12))) {
             ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
             return false;
         }
@@ -2166,6 +2213,7 @@ struct Env final : public A32::UserCallbacks {
     std::unique_ptr<A32::CodeSnapshot> SnapshotCode(A32::VAddr pc, bool thumb, bool whole) override {
         auto s = std::make_unique<Snapshot>();
         s->arm920 = arm920;
+        s->pageBound = cpuGetModel(cpu) == ArmCpuModel::arm7100;
         s->startBlocks = arm920 && cpuJitAccessPcsStartBlocks(cpu);
         s->pid = arm920 ? cpuGetPid(cpu) : 0;
         s->codeKey = codeKey;
@@ -2197,6 +2245,7 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t limit = maxInstructions ? maxInstructions : 1024;
         uint32_t at = pc;
         for (uint32_t n = 0; n < limit; n++) {
+            if (s->pageBound && (at >> 12) != (pc >> 12)) break;
             const uint32_t i = word(at);
             const uint32_t w = s->words[i];
             const bool plain = s->fetched[i] && cpuJitPlain(cpu, at, w, thumb);
@@ -2260,6 +2309,9 @@ struct Env final : public A32::UserCallbacks {
         // Queued under another TTB tag: its pages would be noted under this one, so its tag's mapping
         // checks wouldn't cover it. Dropped; the block is asked for again when that tag runs.
         if (ttbTags && s.codeKey != codeKey) return false;
+        // A queued block may be ready while another page is running. Keep blocks from
+        // a new mapping out until the entry check has dropped the old page.
+        if (s.pageBound && Arm710RomChanged(s.base)) return false;
         // Fetched under another PID below 32 MB: the words are checked again at their MVA, which reads the
         // same under every PID. The block keeps the tag it was queued under, that PID's, so it only runs
         // there. PID 0's slot 0 has no MVA of its own. Code from 32 MB up reads the same under every PID.
@@ -2503,6 +2555,7 @@ struct Env final : public A32::UserCallbacks {
         Env &e = *static_cast<Env *>(arg);
         stats.cp15++;
         cpuCostCacheOp(e.cpu, crm, 1, value);
+        if (e.memoryCost) e.Charged();
         return 0;
     }
 
@@ -2516,6 +2569,7 @@ struct Env final : public A32::UserCallbacks {
             e.Cp15User(op.pc);
             return e.jit->Regs()[op.rd];
         }
+        if (e.memoryCost) e.Charged();  // a clean's write-backs
         return value;
     }
 
@@ -2953,7 +3007,7 @@ static uint32_t jitPrvMaxUnchecked(const ArmCpu* cpu) {
     const char *v = getenv("FROND_JIT_MAX_UNCHECKED");
     if (v && *v) return uint32_t(strtoul(v, nullptr, 10));
     // The Treo uses instruction boundaries to deliver timer interrupts during cold boot.
-    return *cpuJitCostThroughAccess(cpu) ? 1 : kMaxUnchecked;
+    return cpuJitEveryBoundary(cpu) ? 1 : kMaxUnchecked;
 }
 
 // Code cache per JIT, address space reserved up front and used as code is written. The user
@@ -2983,6 +3037,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
 #endif
     Env &e = l->env;
     e.cpu = j->cpu;
+    e.pendingCharge = cpuJitPendingChargeSlot(j->cpu);
+    e.slowPath = cpuJitSlowPathSlot(j->cpu);
     e.pages = l->pages;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     e.verifyArena = GuestMemory::verifyJitArena();
@@ -3009,12 +3065,14 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
 #endif
     A32::UserConfig conf;
     conf.callbacks = &e;
-    // The ARM710T runs the ARM920T's Fast blocks (ARMv4T, the lean path's pages); its PID is always 0.
+    // The ARM710 boards use ARMv4T blocks and the lean path's pages, with PID 0.
     e.arm920 = jitPrvFastBlocksModel(j->cpu);
     e.lineBound = e.arm920 && j->singleStep;
     e.keepOn = e.arm920 && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
     conf.arch_version = e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
-    if (e.lineBound)
+    const bool arm7100 = e.arm7100 = cpuGetModel(j->cpu) == ArmCpuModel::arm7100;
+    // The ARM710A accounts for the fetches after one block.
+    if (e.lineBound || arm7100)
         conf.optimizations &= ~(OptimizationFlag::BlockLinking | OptimizationFlag::ReturnStackBuffer |
                                 OptimizationFlag::FastDispatch);
     conf.page_table = l->pages;
@@ -3033,12 +3091,24 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     }
 #endif
     e.hinted = jitPrvCostHint;
-    conf.frond_cost_hint = e.hinted ? cpuJitCostHint(j->cpu) : nullptr;
+    // Without the hint every access comes to the callbacks; the hint's charge and block position fields
+    // still serve the deadline checks.
+    conf.frond_cost_hint = cpuJitCostHint(j->cpu);
+    conf.frond_cost_hint_entries = e.hinted;
     conf.frond_cost_hint_on = &e.memoryCost;
-    conf.frond_cost_through_access = cpuJitCostThroughAccess(j->cpu);
     conf.page_table_pointer_mask_bits = 1;
     conf.check_halt_on_link = true;
     conf.check_halt_on_memory_access = true;
+    if (!e.arm920) {
+        conf.frond_deadline_halt = static_cast<uint32_t>(kDeadline);
+        conf.frond_deadline_check = static_cast<uint32_t>(kDeadline);
+        // A block that doesn't fit the cycles left runs its checked version (FROND_JIT_COMPILED_TAILS=0: the interpreter).
+        static const bool compiledTails = [] {
+            const char *v = std::getenv("FROND_JIT_COMPILED_TAILS");
+            return !v || std::strcmp(v, "0") != 0;
+        }();
+        conf.frond_compiled_tails = compiledTails;
+    }
     conf.max_unchecked_instructions = j->maxUnchecked;
     conf.frond_mixed_block_keys = e.arm920 && cpuArm920JitMixedBlockKeys(j->cpu);
     if (e.arm920 && !e.lineBound) {
@@ -3081,8 +3151,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // An MSR CPSR that only masks or unmasks interrupts, with none waiting, runs in place.
     // User mode can't write the control byte, so its MSRs all take the callback.
     conf.psr_inline_interrupt_mask = privileged;
-    // The ARM710T (ARMv4T) has no Q flag; its interpreter leaves bit 27 out too.
-    conf.no_q_flag = cpuGetModel(j->cpu) == ArmCpuModel::arm710t;
+    // The ARM710 cores have no Q flag.
+    conf.no_q_flag = arm7100 || cpuGetModel(j->cpu) == ArmCpuModel::arm710t;
     conf.coprocessors[15] = std::make_shared<Cp15Coprocessor>(&e);
     l->wmmx[0] = std::make_shared<WmmxCoprocessor>(&e, false);
     l->wmmx[1] = std::make_shared<WmmxCoprocessor>(&e, true);
@@ -3111,13 +3181,14 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep) {
     auto *j = new FrondJit;
     j->cpu = cpu;
     j->singleStep = singleStep;
-    j->maxUnchecked = singleStep ? 1 : jitPrvMaxUnchecked(cpu);
+    j->maxUnchecked = singleStep ? 1 : cpuGetModel(cpu) == ArmCpuModel::arm7100 ? arm7100JitMaxInstructions
+                                                                             : jitPrvMaxUnchecked(cpu);
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
     if (branches && (strcmp(branches, "2") == 0 || strcmp(branches, "4") == 0))
         j->queuedBranches = unsigned(branches[0] - '0');
     j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot();
     j->mode = jitPrvCompileThread();
-    j->ahead = jitPrvAhead(j->mode);
+    j->ahead = cpuGetModel(cpu) == ArmCpuModel::arm7100 ? 0 : jitPrvAhead(j->mode);
     jitPrvMakeLevel(j, true);
     // The user level too, though some guests never run in user mode: making a JIT takes
     // 5-10 ms (its prelude and memory fallbacks), which here falls in session loading
@@ -3148,14 +3219,14 @@ uint64_t jitPsrInterprets() { return psrInterprets.load(std::memory_order_relaxe
 uint32_t jitRanNow(const FrondJit *j) {
     const Env *e = j->running;
     if (!e) return 0;
-    const int64_t ran = (int64_t(e->budget) - e->jit->TicksRemainingNow()) >> e->model.shift;
+    const int64_t ran = (int64_t(e->budget) - e->TicksLeft()) >> e->model.shift;
     return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
 }
 
 uint32_t jitRanThroughNow(const FrondJit *j) {
     const Env *e = j->running;
     if (!e) return 0;
-    const int64_t ran = (int64_t(e->budget) - e->jit->TicksRemainingNow() + e->jit->FrondCyclesInBlockNow()) >> e->model.shift;
+    const int64_t ran = (int64_t(e->budget) - e->TicksLeft() + e->CyclesInBlock()) >> e->model.shift;
     return ran <= 0 ? 0 : uint32_t(std::min<int64_t>(ran, UINT32_MAX));
 }
 
@@ -3415,6 +3486,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
         stats.tableMoves++;
         e.CheckMappings();
     }
+    if (e.arm7100) e.CheckArm710RomEntry(regs[15]);
     e.CheckGen();  // a check may have marked new table words' pages (cpuJitWatchTableWord)
     jitPrvSetTag(e, jit, tag);
     if (!j->remaskPa.empty() || !j->remaskHost.empty()) jitPrvRemask(j);
@@ -3429,19 +3501,23 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     }
     // ARM920T ticks hold the clocks above bit 32 (TickModel); dynarmic's tick count is signed.
     e.budget = e.model.shift ? std::min<uint64_t>(cycles, INT32_MAX) << e.model.shift : cycles;
-    if (e.memoryCost && e.hinted) cpuJitCostRunStart(j->cpu, cycles, !e.model.shift);
+    if (e.memoryCost) cpuJitCostRunStart(j->cpu, cycles, !e.model.shift);
     e.ran = 0;
     e.undo = 0;
     e.dataAbort.set = false;
     e.guardExitPage = ~0u;
     j->running = &e;
     e.queuedExit = false;
+    e.inRun = true;
+    e.live.ticks = nullptr;
     const HaltReason hr = jit.Run();
+    e.inRun = false;
+    e.live.ticks = nullptr;
     j->running = nullptr;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     if (e.verifyArena) jitPrvEach(j, [](Env &level) { level.VerifyArena(); });
 #endif
-    jit.ClearHalt(kInterpret | kSlowPath | kFault | kCold | kPrivilege | kSwi | kCharged);
+    jit.ClearHalt(kInterpret | kSlowPath | kFault | kCold | kPrivilege | kSwi | kDeadline);
     if (e.rewindPc != ~0u) {
         jit.Regs()[15] = e.rewindPc;
         e.rewindPc = ~0u;
@@ -3470,6 +3546,8 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
         stop = FROND_JIT_INTERPRET;
     else if (Has(hr, kSlowPath))
         stop = FROND_JIT_HALT;
+    else if (Has(hr, kDeadline))
+        stop = FROND_JIT_TAIL;
     else if (Has(hr, kCold)) {
         const bool revalidated = e.guardExitPage != ~0u && e.RevalidateGuard(e.guardExitPage);
         // Charge completed instructions before retrying. An entry exit can retry here.

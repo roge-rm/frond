@@ -1,9 +1,8 @@
 #ifndef FROND_PSION_JOBS_H
 #define FROND_PSION_JOBS_H
 
-// The runner's Psion jobs (install, launch, files, backup and restore) on the serial port. Frond's PLP
-// link takes the port for the job's length, the guest runs until the job ends, and a failed job that could
-// have changed the Psion loads the checkpoint taken before it. Runs on the emulation thread.
+// The runner's Psion jobs over cable or infrared. The guest runs until the job ends. A failed job that
+// could have changed the Psion loads the checkpoint taken before it. Runs on the emulation thread.
 
 #include <algorithm>
 #include <cstring>
@@ -16,6 +15,7 @@
 // Palm OS's errNone macro would break the PLP headers' own errNone.
 #pragma push_macro("errNone")
 #undef errNone
+#include "IrPlp.h"
 #include "plp/PlpServices.h"
 #include "sync/PsionBackup.h"
 #include "sync/PsionSync.h"
@@ -64,9 +64,10 @@ using PsionSettle = std::function<bool(bool ok, std::string& message)>;
 inline uint32_t psionUnixTime(WindermereMachine& machine) { return uint32_t(machine.soc.rtc.seconds + 946684800u); }
 
 inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpoint, const std::function<bool()>& cancelled,
-                                 uint64_t expectedBytes = 0, const PsionSettle& settle = {}) {
+                                 uint64_t expectedBytes = 0, const PsionSettle& settle = {},
+                                 std::unique_ptr<IrPlp>* infrared = nullptr) {
     HostUartPort* port = soc.SerialHostPort();
-    if (!port) return {false, "unsupported", "This device has no serial port."};
+    if (!port && !infrared) return {false, "unsupported", "This device has no serial port."};
     std::vector<uint8_t> saved;
     if (checkpoint) {
         if (!soc.Save()) return {false, "checkpoint", "The machine couldn't be checkpointed before the job."};
@@ -74,7 +75,19 @@ inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpo
         saved.assign(static_cast<const uint8_t*>(b.data), static_cast<const uint8_t*>(b.data) + b.size);
     }
     WindermereMachine& machine = soc.Machine();
-    auto host = std::make_unique<frondPlp::Host>([&machine] { return machine.uartTimeNs(); });
+    std::unique_ptr<IrPlp> ir;
+    std::unique_ptr<frondPlp::Host> cable;
+    if (infrared) {
+        ir = std::move(*infrared);
+        if (!ir) {
+            ir = std::make_unique<IrPlp>(*soc.InfraredHostPort());
+            if (!ir->Attach()) return {false, "busy", "The infrared port is in use."};
+        }
+    } else {
+        cable = std::make_unique<frondPlp::Host>([&machine] { return machine.uartTimeNs(); });
+    }
+    auto* host = ir ? &ir->Plp() : cable.get();
+    const uint64_t initialBytes = ir ? ir->BytesMoved() : 0;
     host->ncp.hostTime = [&machine] { return psionUnixTime(machine); };
     bool detached = false, started = false, finished = false;
     frondPlp::JobResult result{-1, ""};
@@ -83,23 +96,25 @@ inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpo
         frondPlp::Host* host;
         bool* detached;
         uint64_t moved;
-    } context{host.get(), &detached, 0};
-    const bool attached = port->Attach(
-        [](void* c) {
-            auto* context = static_cast<Context*>(c);
-            const uint_fast16_t byte = frondPlp::Host::ReadByte(context->host);
-            if (byte < 0x100) context->moved++;
-            return byte;
-        },
-        [](uint_fast16_t byte, void* c) {
-            auto* context = static_cast<Context*>(c);
-            context->moved++;
-            frondPlp::Host::WriteByte(byte, context->host);
-        },
-        [](void* c) { return frondPlp::Host::HasBytes(static_cast<Context*>(c)->host); },
-        [](void* c) { *static_cast<Context*>(c)->detached = true; }, &context);
-    if (!attached) return {false, "busy", "The serial port can't take the link just now."};
-    port->SetInputs(hostUartCts | hostUartDsr | hostUartDcd);
+    } context{host, &detached, 0};
+    if (cable) {
+        const bool attached = port->Attach(
+            [](void* c) {
+                auto* context = static_cast<Context*>(c);
+                const uint_fast16_t byte = frondPlp::Host::ReadByte(context->host);
+                if (byte < 0x100) context->moved++;
+                return byte;
+            },
+            [](uint_fast16_t byte, void* c) {
+                auto* context = static_cast<Context*>(c);
+                context->moved++;
+                frondPlp::Host::WriteByte(byte, context->host);
+            },
+            [](void* c) { return frondPlp::Host::HasBytes(static_cast<Context*>(c)->host); },
+            [](void* c) { *static_cast<Context*>(c)->detached = true; }, &context);
+        if (!attached) return {false, "busy", "The serial port can't take the link just now."};
+        port->SetInputs(hostUartCts | hostUartDsr | hostUartDcd);
+    }
     host->ncp.ready = [&] {
         // NCP comes up again after the Psion restarts the link; the job runs once.
         if (started) return;
@@ -111,7 +126,8 @@ inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpo
             finished = true;
         });
     };
-    host->Start();
+    if (!ir) host->Start();
+    else if (host->ncp.Ready()) host->ncp.ready();
     // A Psion asleep is woken with its On key first.
     if (soc.PowerSleeping()) soc.JamKey(keyIdPower, 100);
     const uint64_t hz = soc.CoreHz(), start = soc.GetTime();
@@ -127,32 +143,39 @@ inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpo
             reply = {false, "cancelled", "Cancelled."};
             break;
         }
-        if (detached || soc.Halted()) {
+        if (detached || (ir && ir->WasReplaced()) || soc.Halted()) {
             reply = {false, "failed", "The machine stopped during the job."};
             break;
         }
         const uint64_t now = soc.GetTime() - start;
         if (!started && now >= answerNs) {
             reply = {false, "no-link",
-                     "The Psion didn't answer on the serial port. In System, open Tools > Remote link and select Cable at 115200."};
+                     ir ? "The Psion didn't answer over infrared. In System, set Remote link to Off, then Infrared and try again."
+                        : "The Psion didn't answer on the serial port. In System, open Tools > Remote link and select Cable at 115200."};
             break;
         }
-        if (now >= frondPlp::JobLimitNs(std::max(expectedBytes, context.moved))) {
+        const uint64_t moved = ir ? ir->BytesMoved() - initialBytes : context.moved;
+        if (now >= frondPlp::JobLimitNs(std::max(expectedBytes, moved))) {
             reply = {false, "timeout", "The Psion stopped answering during the job."};
             break;
         }
         soc.Run(hz / 50, hz);
-        host->Service();
+        if (ir) ir->Service();
+        else host->Service();
     }
-    if (!detached) port->Detach();
-    // The host first: its pending callbacks (the job's state) go while the remote they were made with is still there.
-    host.reset();
+    host->ncp.ready = nullptr;
+    host->AfterGuestTime(0, {});
+    if (cable && !detached) port->Detach();
+    // An error reported by a read-only job can leave a healthy connection for the next job.
+    if (ir && (!finished || ir->WasReplaced() || soc.Halted() || !host->ncp.Ready())) ir.reset();
+    cable.reset();
     remote.reset();
     if (reply.ok && settle && !settle(true, reply.message)) {
         reply.ok = false;
         reply.code = "failed";
     }
     if (!reply.ok && checkpoint) {
+        ir.reset();
         if (soc.Load(saved.size(), saved.data()))
             reply.message += (!reply.message.empty() && reply.message.back() == '.' ? " " : ". ") +
                              std::string("The Psion is as it was before.");
@@ -160,6 +183,7 @@ inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpo
             reply.message += " The checkpoint couldn't be loaded back.";
     }
     if (!reply.ok && settle) settle(false, reply.message);
+    if (infrared) *infrared = std::move(ir);
     return reply;
 }
 

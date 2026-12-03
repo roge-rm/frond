@@ -126,6 +126,98 @@ class FirmwareInputTest : public QObject {
         QCOMPARE(recent, QStringList({"palm-m515", "palm-tx", "palm-v"}));
         QCOMPARE(frondFirmware::pushRecentDevice(recent, QString()), recent);
     }
+    void series5Import() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("series5.bin");
+        QFile rom(path);
+        QVERIFY(rom.open(QIODevice::ReadWrite));
+        QVERIFY(rom.resize(psionSeries5RomBytes5));
+        auto put = [&](qint64 offset, const QByteArray& data) {
+            QVERIFY(rom.seek(offset));
+            QCOMPARE(rom.write(data), qint64(data.size()));
+        };
+        put(0, QByteArray::fromHex("3e0000ea"));
+        put(0x80, QByteArray::fromHex("01019100"));
+        put(0x8c, QByteArray::fromHex("0000005000006000a03841500000108000000080"));
+        put(psionSeries5NameOffset5, psionSeries5RomName5);
+        QVERIFY(rom.flush());
+        const auto device = frondFirmware::deviceFromId("psion-series5");
+        QVERIFY(device != Device::automatic && frondFirmware::screenOnlyChoice(device));
+        QCOMPARE(frondFirmware::detectDevice(path), device);
+        Device resolved = Device::automatic;
+        QCOMPARE(frondFirmware::validateFiles(Device::automatic, path, {}, &resolved), QString());
+        QCOMPARE(resolved, device);
+        QCOMPARE(frondFirmware::validateFiles(frondFirmware::deviceFromId("psion-5mx"), path, {}),
+                 QString("This is a Psion Series 5 ROM image. Choose Psion Series 5."));
+        put(0x80, QByteArray::fromHex("01007100"));
+        put(0x53e1c, QByteArray::fromHex("04f01fe5a802d0ff"));
+        put(psionSeries5EarlyNameOffset5, psionSeries5RomName5);
+        QVERIFY(rom.flush());
+        QCOMPARE(frondFirmware::validateFiles(Device::automatic, path, {}),
+                 QString("This Series 5 build 113 dump doesn't match the supported image."));
+        const auto known = QString::fromLocal8Bit(qgetenv("FROND_TEST_SERIES5_BUILD113"));
+        if (!known.isEmpty()) {
+            QCOMPARE(frondFirmware::detectDevice(known), device);
+            QCOMPARE(frondFirmware::validateFiles(Device::automatic, known, {}, &resolved), QString());
+            QCOMPARE(resolved, device);
+            QCOMPARE(frondFirmware::validateFiles(frondFirmware::deviceFromId("psion-5mx"), known, {}),
+                     QString("This is a Psion Series 5 ROM image. Choose Psion Series 5."));
+        }
+    }
+
+    void osarisImport() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("osaris.bin");
+        QFile rom(path);
+        QVERIFY(rom.open(QIODevice::ReadWrite));
+        QVERIFY(rom.resize(8u << 20));
+        auto put = [&](qint64 offset, const char* hex) {
+            const auto bytes = QByteArray::fromHex(hex);
+            QVERIFY(rom.seek(offset));
+            QCOMPARE(rom.write(bytes), qint64(bytes.size()));
+        };
+        put(0, "3e0000ea");
+        put(0x80, "0102d100002c69fe");
+        put(0x8c, "0000005000008000a00c005000000080");
+        put(0xcc, "10170050");
+        QVERIFY(rom.flush());
+        const auto device = frondFirmware::deviceFromId("oregon-osaris");
+        QVERIFY(device != Device::automatic && frondFirmware::screenOnlyChoice(device));
+        QCOMPARE(frondFirmware::detectDevice(path), device);
+        QCOMPARE(frondFirmware::validateFiles(device, path, {}), QString());
+        put(0xcc, "10170051");
+        QVERIFY(rom.flush());
+        QCOMPARE(frondFirmware::detectDevice(path), Device::automatic);
+    }
+
+    void geofoxImport() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("geofox.bin");
+        QFile rom(path);
+        QVERIFY(rom.open(QIODevice::ReadWrite));
+        QVERIFY(rom.resize(8u << 20));
+        auto put = [&](qint64 offset, const char* hex) {
+            const auto bytes = QByteArray::fromHex(hex);
+            QVERIFY(rom.seek(offset));
+            QCOMPARE(rom.write(bytes), qint64(bytes.size()));
+        };
+        put(0, "3e0000ea");
+        put(0x80, "010192000030c42f");
+        put(0x8c, "0000005000008000101000500000108000000080");
+        QVERIFY(rom.flush());
+        const auto device = frondFirmware::deviceFromId("geofox-one");
+        QVERIFY(device != Device::automatic && frondFirmware::screenOnlyChoice(device));
+        QCOMPARE(frondFirmware::detectDevice(path), device);
+        QCOMPARE(frondFirmware::validateFiles(device, path, {}), QString());
+        QCOMPARE(frondFirmware::validateFiles(frondFirmware::deviceFromId("oregon-osaris"), path, {}),
+                 QString("This is a Geofox One ROM image. Choose Geofox One."));
+        QVERIFY(!frondFirmware::psionCaseSwitch(device));
+        put(0x94, "10100051");
+        QVERIFY(rom.flush());
+        QCOMPARE(frondFirmware::detectDevice(path), Device::automatic);
+    }
+
     void palmZ22() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

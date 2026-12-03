@@ -26,17 +26,18 @@ moved then get wall-clock rounds; --timing gives rounds for every recipe, for re
 A recipe with "measure": true is run but not compared or stored; "read": "speedy", "frondbench" or "zquake" prints what
 the guest showed (Speedy's three times, FrondBench's four, ZQuake's timedemo line). Exits 1 when a count moved or a run failed.
 
-  speed-check.py --counts [--only a,b] [--engines exact,fast] [--jobs 4] [--rounds N] [--against OLD-BENCH]
+  speed-check.py --counts [--only a,b] [--engines exact,fast] [--jobs N] [--rounds N] [--against OLD-BENCH]
                  [--timing] [--async-rounds] [--update] [--baseline FILE]
 
   FROND_DEVICE_IMAGES   firmware folder (deviceimages/palm) for the cold-boot recipes
   ZODIAC_CARDS          folder of Zodiac game cards for the recipes with a card (s1/, s2/)
   FROND_TREO650_IMAGES  private CVT2 IPLs and provisioned DiskOnChip images
   TREO650_GSM_SESSION, TREO650_SPRINT_SESSION  stock All launcher sessions with radio off
-  FROND_PSION_IMAGES    private Series 5mx firmware and Pro raw CF images
+  FROND_PSION_IMAGES    private Series 5 and 5mx family firmware and Pro raw CF images
   FROND_HPLX_IMAGES     private Windows CE firmware folder (deviceimages/winmobile)
   HPLX_SESSION         a calibrated HP 360LX stock desktop session, without a card inserted
   BIKE_SESSION, ...     session files for the session recipes, named by each recipe's "session"
+  SPEED_JOBS            default --jobs for --counts: 8 on a host with 16 or more cores, else 4
   SPEED_LOCK            a lock file (tinydeck: /var/lib/lab/frond-speed/.speed-lock): count runs
                         hold it shared, wall-clock rounds exclusive
 """
@@ -411,6 +412,10 @@ def rounds(r, path, engine, n, base, against, asynchronous):
     return {k: statistics.median(v) for k, v in times.items() if v}, times
 
 
+def default_jobs():
+    return int(os.environ.get('SPEED_JOBS') or (8 if (os.cpu_count() or 4) >= 16 else 4))
+
+
 def counts_main(args):
     if not BENCH.exists():
         sys.exit(f'{OBJ / "benchmark-replay"} is missing: make benchmark-replay')
@@ -465,7 +470,8 @@ def counts_main(args):
                          f"{got['cycles']} cycles, {s['guest_ns'] / 1e9:.3f} guest s, read {got['read']}")
             continue
         jit = f", {got['jit_instructions']} in the JIT" if engine == 'fast' else ''
-        count = f"{got['instructions']} instructions" if 'instructions' in got else f"{got['cycles']} cycles"
+        unit = s.get('instruction_unit', 'instructions')
+        count = f"{got['instructions']} {unit}" if 'instructions' in got else f"{got['cycles']} cycles"
         summary = f"{count}{jit}, frames {s['frame_sequence_hash']}, pcm {s['pcm_hash']}"
         if args.update:
             r.setdefault('results', {})[engine] = got
@@ -536,7 +542,7 @@ def parse():
     p.add_argument('--baseline', default=str(BASELINE))
     p.add_argument('--only', help='comma-separated recipe names')
     p.add_argument('--engines', default='exact,fast')
-    p.add_argument('--jobs', type=int, default=4, help='count runs at once')
+    p.add_argument('--jobs', type=int, default=default_jobs(), help='count runs at once (SPEED_JOBS, else 8 on 16 or more cores, else 4)')
     p.add_argument('--update', action='store_true', help='write these counts as the baseline')
     p.add_argument('--rounds', type=int, default=3, help='wall-clock rounds for a moved recipe, 0 for none')
     p.add_argument('--timing', action='store_true', help='wall-clock rounds for every recipe')

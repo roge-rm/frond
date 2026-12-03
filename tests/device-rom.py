@@ -232,7 +232,10 @@ def suite(args):
             session = self.launcher_session()
             self.assertTrue(session_file(session).is_file())
             session_hash = sha(session)
-            reloaded = Core(session_args(session), self.root / 'reload.log')
+            reopen = session_args(session)
+            if args.device in ('psion-series5', 'oregon-osaris', 'geofox-one'):
+                reopen[-1] = 'exact' if reopen[-1] == 'fast' else 'fast'
+            reloaded = Core(reopen, self.root / 'reload.log')
             try:
                 reloaded.wait_frame(self.root / 'reloaded.png', launcher_check(args.device, variant), 60)
             finally:

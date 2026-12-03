@@ -19,6 +19,7 @@
 //                                           steps both engines through it)
 // build/out/test-jit-differential --seeds A:B [--duration S] [--no-directed]
 //                                           seeds A to B-1 (A: for no end), for at most S s
+// build/out/test-jit-differential --arm7100   the ARM710A directed cases
 // --max-unchecked L sets the JIT's unchecked limit (FROND_JIT_MAX_UNCHECKED) for the run.
 // --hot N compiles a block once its start has been reached N times (FROND_JIT_HOT), with the
 // code before that in the interpreter. The default is 1, every block at once.
@@ -37,6 +38,8 @@
 #include <vector>
 
 #include "CPU.h"
+#include "psion5_board.h"
+#include "windermere_machine.h"
 #include "MMU.h"
 #include "RAM.h"
 #include "mem.h"
@@ -48,6 +51,7 @@
 #include "delay_loops.h"
 #include "poll_loops.h"
 #include "xscale_cost.h"
+#include "arm710_cost.h"
 #include "pxa270_WMMX.h"
 #include "savestate/savestateAll.h"
 #include "system_state.h"
@@ -3872,10 +3876,174 @@ bool wmmxCompiles(Engines& e) {
     return !refused && valid[0] && valid[1] && valid[2];
 }
 
+static bool arm7100Timing() {
+    constexpr uint32_t second = WindermereMachine::dramBase + WindermereMachine::bankSize;
+    constexpr uint32_t alias = second + (4u << 20);
+    const uint32_t boot[] = {
+        0xe59f4008, 0xe59f5008, 0xe5845000, 0xeafffffe, alias, 0xe3a00007,
+        0xe12fff10,  // BX r0 is undefined on ARM710A.
+    };
+    const uint32_t code[] = {
+        0xe3a00001, 0xe3500001, 0x0a000000, 0xe3a00063, 0xeafffffe,
+    };
+    std::vector<uint8_t> rom(sizeof boot);
+    std::memcpy(rom.data(), boot, sizeof boot);
+    auto board = psion5Board::options();
+    board.asic = WindermereOptions::Asic::eiger7111;
+    std::string error;
+    auto exact = WindermereMachine::create(board, rom, false, error);
+    auto fast = WindermereMachine::create(board, rom, error);
+    auto runBoth = [&](uint32_t pc, uint32_t clocks, WinStop stop = WinStop::budget) {
+        cpuSetReg(exact->cpu(), 15, pc);
+        cpuSetReg(fast->cpu(), 15, pc);
+        return exact->run(clocks) == stop && fast->run(clocks) == stop &&
+               exact->cycles() == fast->cycles() && exact->nanoseconds() == fast->nanoseconds() &&
+               cpuCoreCycles(exact->cpu()) == cpuCoreCycles(fast->cpu()) &&
+               cpuGetCurInstrPC(exact->cpu()) == cpuGetCurInstrPC(fast->cpu()) &&
+               cpuGetRegExternal(exact->cpu(), ARM_REG_NUM_CPSR) ==
+                   cpuGetRegExternal(fast->cpu(), ARM_REG_NUM_CPSR) &&
+               std::memcmp(cpuGetRegisters(exact->cpu()), cpuGetRegisters(fast->cpu()), 16 * sizeof(uint32_t)) == 0;
+    };
+    bool ok = exact && fast && fast->fastEngine() &&
+              exact->writeDram(second, code, sizeof code) && fast->writeDram(second, code, sizeof code);
+    for (unsigned i = 0; ok && i < 8 && !fast->jitRetired(); ++i) ok = runBoth(second, 256);
+    ok = ok && fast->jitRetired() && cpuGetRegisters(fast->cpu())[0] == 1 &&
+              runBoth(0, 256) && runBoth(second, 256) && cpuGetRegisters(fast->cpu())[0] == 99;
+    if (ok) {
+        const uint32_t compare = 0xe3500007;
+        const auto clocks = cpuCoreCycles(fast->cpu());
+        ok = exact->writeDram(alias + 4, &compare, sizeof compare) &&
+             fast->writeDram(alias + 4, &compare, sizeof compare) &&
+             runBoth(second, 256) && cpuGetRegisters(fast->cpu())[0] == 7 &&
+             fast->setFastEngine(false) && fast->setFastEngine(true) &&
+             cpuCoreCycles(fast->cpu()) == cpuCoreCycles(exact->cpu()) && cpuCoreCycles(fast->cpu()) > clocks &&
+             runBoth(24, 256, WinStop::undefined) &&
+             !(cpuGetRegExternal(fast->cpu(), ARM_REG_NUM_CPSR) & ARM_SR_T);
+    }
+    std::printf("ARM710A Exact/Fast timing, ARM-only and DRAM aliases: %s\n", ok ? "ok" : "FAIL");
+    return ok;
+}
+
+static void arm7100RomRefill() {
+    constexpr uint32_t table = WindermereMachine::dramBase;
+    constexpr uint32_t entry = 0x5000010c;
+    constexpr uint32_t helper = 0x60000200;
+    constexpr uint32_t section = 0xc1e;
+    constexpr uint32_t otherRom = 1u << 20;
+    std::vector<uint8_t> rom(otherRom + 0x120);
+    auto put = [&](uint32_t offset, uint32_t first) {
+        const uint32_t words[] = {first, 0xeafffffd}; // Branch back to the first instruction
+        std::memcpy(rom.data() + offset, words, sizeof words);
+    };
+    put(0xc, 0xe3a02007);  // Prefetch abort vector: MOV r2, #7
+    for (uint32_t offset : {0u, otherRom}) {
+        // The first instruction is at the end of a cache line, the next two in the following one.
+        const uint32_t words[] = {0xe3a00001u + (offset != 0), 0xe3a04004, 0xeafffffc};
+        std::memcpy(rom.data() + offset + (entry & 0xfff), words, sizeof words);
+    }
+    put(0x200, 0xe3a01003);
+    const uint32_t enableCacheAndBuffer = 0xee010f10; // MCR p15, 0, r0, c1, c0, 0
+    const uint32_t store = 0xe5840000; // STR r0, [r4]
+    std::memcpy(rom.data() + 0x300, &enableCacheAndBuffer, 4);
+    std::memcpy(rom.data() + 0x304, &store, 4);
+    std::string error;
+    auto exact = WindermereMachine::create(psion5Board::options(), rom, false, error);
+    cpuSetJitSync(true);
+    auto fast = WindermereMachine::create(psion5Board::options(), rom, true, error);
+    cpuSetJitSync(!gThread);
+    assert(exact && fast && fast->fastEngine());
+
+    auto map = [&](uint32_t va, uint32_t descriptor) {
+        for (auto* m : {exact.get(), fast.get()})
+            assert(memAccess(cpuGetMem(m->cpu()), table + (va >> 20) * 4, 4, true, &descriptor));
+    };
+    map(0, section);
+    map(table, table | section);
+    map(entry, section);
+    map(helper, section);
+    for (auto* m : {exact.get(), fast.get()}) {
+        auto* cpu = m->cpu();
+        cpuSetReg(cpu, 0, 12); // Enable the cache and write buffer.
+        cpuSetReg(cpu, 15, 0x300);
+        assert(m->run(1) == WinStop::budget);
+        mmuSetTTP(cpuGetMMU(cpu), table);
+        mmuSetDomainCfg(cpuGetMMU(cpu), 1); // Domain 0 client
+        cpuSetReg(cpu, ARM_REG_NUM_CPSR, 0xd0); // User, interrupts masked
+        cpuSetReg(cpu, 4, table + 0x4000);
+        cpuSetReg(cpu, 15, 0x304);
+        assert(m->run(1) == WinStop::budget);
+    }
+    auto runBoth = [&](uint32_t pc, uint32_t clocks = 2048) {
+        for (auto* m : {exact.get(), fast.get()}) {
+            cpuSetReg(m->cpu(), 15, pc);
+            assert(m->run(clocks) == WinStop::budget);
+        }
+        assert(exact->cycles() == fast->cycles() && exact->nanoseconds() == fast->nanoseconds());
+        assert(cpuGetRegExternal(exact->cpu(), ARM_REG_NUM_CPSR) == cpuGetRegExternal(fast->cpu(), ARM_REG_NUM_CPSR));
+        assert(!std::memcmp(cpuGetRegisters(exact->cpu()), cpuGetRegisters(fast->cpu()), 16 * sizeof(uint32_t)));
+        Arm710CostState a, b;
+        assert(cpuArm710CostCapture(exact->cpu(), a) && cpuArm710CostCapture(fast->cpu(), b));
+        assert(a.clock == b.clock && a.cache.random == b.cache.random && a.cache.next == b.cache.next);
+        assert(!std::memcmp(a.cache.tag, b.cache.tag, sizeof a.cache.tag));
+        assert(!std::memcmp(a.cache.drain, b.cache.drain, sizeof a.cache.drain));
+    };
+    auto flush = [&] {
+        for (auto* m : {exact.get(), fast.get()}) mmuTlbInvalidate(cpuGetMMU(m->cpu()));
+    };
+
+    runBoth(entry, 1);
+    runBoth(entry, 1);
+    assert(fast->jitRetired() == 0);
+    runBoth(entry);
+    runBoth(helper);
+    assert(fast->jitRetired() && cpuGetRegisters(fast->cpu())[0] == 1);
+    const uint64_t drops = jitMapDrops();
+    flush();
+    runBoth(helper);
+    assert(!mmuTlbLive(cpuGetMMU(fast->cpu()), entry));
+    runBoth(entry);
+    assert(jitMapDrops() == drops && cpuGetRegisters(fast->cpu())[0] == 1);
+
+    // Update a descriptor after the JIT has processed the flush on another page.
+    flush();
+    runBoth(helper);
+    map(entry, otherRom | section);
+    runBoth(entry, 1);
+    assert(cpuGetRegisters(fast->cpu())[0] == 2);
+    runBoth(entry);
+    assert(jitMapDrops() == drops + 1 && cpuGetRegisters(fast->cpu())[0] == 2);
+
+    flush();
+    runBoth(helper);
+    map(entry, otherRom | (section & ~0x800u)); // AP 1: privileged access only
+    runBoth(entry);
+    assert(cpuGetRegisters(fast->cpu())[2] == 7);
+    assert((cpuGetRegExternal(fast->cpu(), ARM_REG_NUM_CPSR) & ARM_SR_M) == ARM_SR_MODE_ABT);
+    std::puts("ARM710A ROM refill, remap and permission fault: ok");
+
+    const uint32_t ramCode = table + 0x4000;
+    auto storeBoth = [&](uint32_t address, uint32_t word) {
+        for (auto* m : {exact.get(), fast.get()}) {
+            cpuSetReg(m->cpu(), 0, word);
+            cpuSetReg(m->cpu(), 4, address);
+        }
+        runBoth(0x304, 1);
+    };
+    storeBoth(ramCode, 0xe3a00001);
+    storeBoth(ramCode + 4, 0xeafffffd);
+    const uint64_t before = fast->jitRetired();
+    for (unsigned i = 0; i < 8 && fast->jitRetired() == before; ++i) runBoth(ramCode);
+    assert(fast->jitRetired() > before && cpuGetRegisters(fast->cpu())[0] == 1);
+    storeBoth(ramCode, 0xe3a00005);
+    runBoth(ramCode);
+    assert(cpuGetRegisters(fast->cpu())[0] == 5);
+    std::puts("ARM710A guest writes to translated DRAM: ok");
+}
+
 int main(int argc, char** argv) {
     uint64_t first = 1, last = 30001, one = 0;
     bool single = false, show = false, runDirected = true, open = false;
-    bool testPxaMasks = false;
+    bool testPxaMasks = false, testArm7100 = false;
     double duration = 0;
     setenv("FROND_JIT_HOT", "1", 1);
     cpuSetJitSync(true);
@@ -3905,6 +4073,8 @@ int main(int argc, char** argv) {
             gTrace = true;
         } else if (a == "--show") {
             show = true;
+        } else if (a == "--arm7100") {
+            testArm7100 = true;
         } else if (a == "--pxa270-irq") {
             testPxaMasks = true;
         } else if (a == "--no-directed") {
@@ -3912,12 +4082,17 @@ int main(int argc, char** argv) {
         } else {
             fprintf(stderr,
                     "usage: %s [--seed N [--show] [--trace]] [--seeds A:B] [--duration S] [--no-directed]\n"
-                    "       [--max-unchecked L] [--hot N] [--thread] [--verbose] [--pxa270-irq]\n",
+                    "       [--max-unchecked L] [--hot N] [--thread] [--verbose] [--pxa270-irq] [--arm7100]\n",
                     argv[0]);
             return 2;
         }
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
+    if (testArm7100) {
+        if (!arm7100Timing()) return 1;
+        arm7100RomRefill();
+        return 0;
+    }
     if (testPxaMasks) setenv("FROND_PXA270_IRQ_MASK", "1", 1);
     Engines e{makeMachine(false), makeMachine(true)};
     if (testPxaMasks) {
@@ -3945,6 +4120,8 @@ int main(int argc, char** argv) {
     }
     bool ok = true;
     if (runDirected && !single) {
+        ok = arm7100Timing() && ok;
+        arm7100RomRefill();
         ok = directed(e) && ok;
         ok = privilegeSwitch(e) && ok;
         ok = inPlaceMsr(e) && ok;

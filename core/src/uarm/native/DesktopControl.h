@@ -83,10 +83,10 @@ class DesktopControl {
         lastCamera = state; event("camera", state);
     }
     void psionKeyboardChanged(const SocRevo& soc) {
-        const bool english = soc.EnglishProKeyboard();
-        if (lastPsionKeyboard == english) return;
-        lastPsionKeyboard = english;
-        event("psion-keyboard", english ? "uk" : "german");
+        const std::string layout = soc.KeyboardLayout();
+        if (lastPsionKeyboard == layout) return;
+        lastPsionKeyboard = layout;
+        event("psion-keyboard", layout);
     }
     // Pushes the serial state when it changes, for example on a peer connect or hangup.
     void serialChanged(commands::Context& ctx) {
@@ -166,6 +166,17 @@ class DesktopControl {
     // The save when the launcher went away failed; the core exits non-zero.
     bool SaveFailed() const { return saveFailed; }
     bool poll(commands::Context& ctx) {
+        if (psionIrLink && psionIrLink->WasReplaced()) psionIrLink.reset();
+        if (ctx.soc->GetDeviceType() == deviceTypeGeofoxOne && !psionIrLink &&
+            (!ctx.infrared || !ctx.infrared->Active())) {
+            auto* port = ctx.soc->InfraredHostPort();
+            // Geofox sends discovery as soon as Remote Link enables SIR.
+            if (port->PowerEnabled()) {
+                auto link = std::make_unique<frondNative::IrPlp>(*port);
+                if (link->Attach()) psionIrLink = std::move(link);
+            }
+        }
+        if (psionIrLink) psionIrLink->Service();
         if (!pcLinkCloseRequest.empty()) {
             if (!zaurusPcLink.FinishClose()) return !channel.Flush() && lost(ctx);
             channel.Reply(pcLinkCloseRequest, true, "closed", {});
@@ -189,7 +200,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -241,6 +252,7 @@ class DesktopControl {
     }
 
  private:
+    std::unique_ptr<frondNative::IrPlp> psionIrLink;
     // The socket closed. When the launcher went away without asking to quit, the session is saved
     // where its close would have saved it, here on the emulation thread like a save request.
     // The sync notifies and the launcher relaunch for installs sent one after another
@@ -274,7 +286,7 @@ class DesktopControl {
     AttentionState lastAttention{};
     bool attentionSent{false};
     std::string lastMicrophone, lastCamera, lastSerial, lastUsb, lastInfrared, lastBluetooth, lastSync;
-    std::optional<bool> lastPsionKeyboard;
+    std::string lastPsionKeyboard;
     const UsbHostBridge* syncPressBridge{nullptr};
     uint64_t syncPressRoute{0};
     bool syncPressAfterSync{false};
@@ -601,6 +613,9 @@ class DesktopControl {
         if (command == "cf-state")
             return {true, "card", !store.initialized() ? "none" : inserted ? "inserted" : "ejected"};
         const bool puttingIn = command == "cf-put-in" && !frondMachine::endsWith(path, " ejected");
+        if (device == deviceTypeGeofoxOne && static_cast<SocRevo&>(soc).Machine().geofoxModemInserted() &&
+            (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
+            return {false, "busy", "Eject the PC Card modem first."};
         if (deviceTypeIsZaurus5(device) && static_cast<SocPXA&>(soc).GetSpitzCfNetwork() != SpitzCfNetwork::off &&
             (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
             return {false, "busy", "Eject the CF network card first."};
@@ -685,8 +700,14 @@ class DesktopControl {
                         const std::string& job) {
         using frondPlp::JobResult;
         using frondPlp::Remote;
+        const auto device = revo.GetDeviceType();
+        const bool hasContacts = device != deviceTypePsionSeries5 && device != deviceTypeOregonOsaris && device != deviceTypeGeofoxOne;
+        const bool overInfrared = (device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris || device == deviceTypeGeofoxOne) &&
+                                  revo.Machine().infraredPowered();
+        if (overInfrared && ctx.infrared && ctx.infrared->Active())
+            return {false, "busy", "The infrared port is in use. Set Infrared to Off first."};
         const std::string state = SerialState(ctx);
-        if (state != "off" && state.rfind("off ", 0) != 0)
+        if (!overInfrared && state != "off" && state.rfind("off ", 0) != 0)
             return {false, "busy", "The serial port is in use (" + state + "). Set Serial to Off first."};
         // A closed channel counts as cancelled here, so the job lets go of the port before the throw.
         const auto cancelled = [this, job] {
@@ -698,9 +719,10 @@ class DesktopControl {
         };
         auto run = [&](frondNative::PsionJob work, bool checkpoint, uint64_t bytes = 0,
                        const frondNative::PsionSettle& settle = {}) {
-            if (ctx.wprtPrinter && ctx.wprtPrinter->Active())
+            if (!overInfrared && ctx.wprtPrinter && ctx.wprtPrinter->Active())
                 return Reply{false, "busy", "Turn off Printer via PC to use the serial link."};
-            auto r = frondNative::runPsionJob(revo, work, checkpoint, cancelled, bytes, settle);
+            auto r = frondNative::runPsionJob(revo, work, checkpoint, cancelled, bytes, settle,
+                                             overInfrared ? &psionIrLink : nullptr);
             revo.SetFramebufferDirty();
             return Reply{r.ok, r.code, r.message};
         };
@@ -732,18 +754,23 @@ class DesktopControl {
         }
         if (command == "psion-sync") {
             if (!path.empty()) return {false, "argument", "This command takes no argument."};
-            frondPlp::PsionPimSync sync;
+            using AgendaAlarms = frondPlp::PsionPimSync::AgendaAlarms;
+            // Closing the Geofox's temporary Agenda process through RPCS raises WSERV 49.
+            frondPlp::PsionPimSync sync(hasContacts, overInfrared,
+                                      device == deviceTypeGeofoxOne ? AgendaAlarms::onOpen : AgendaAlarms::refresh);
             return run([&sync](Remote& remote, std::function<void(JobResult)> done) { sync.Start(remote, std::move(done)); },
                        true, 0, [&sync](bool ok, std::string& message) { return sync.Settle(ok, message); });
         }
         if (command == "psion-backup" || command == "psion-restore") {
             if (!frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute folder path is required."};
+            const auto apps = device == deviceTypeOregonOsaris ? frondPlp::DriveJobApps::keepClockAndCalculator
+                                                               : frondPlp::DriveJobApps::all;
             if (command == "psion-backup")
-                return run([path](Remote& remote, std::function<void(JobResult)> done) {
-                    frondPlp::BackupDrive(remote, 'C', path, std::move(done));
+                return run([path, apps](Remote& remote, std::function<void(JobResult)> done) {
+                    frondPlp::BackupDrive(remote, 'C', path, std::move(done), apps);
                 }, true);
-            return run([path](Remote& remote, std::function<void(JobResult)> done) {
-                frondPlp::RestoreDrive(remote, path, std::move(done));
+            return run([path, apps](Remote& remote, std::function<void(JobResult)> done) {
+                frondPlp::RestoreDrive(remote, path, std::move(done), apps);
             }, true);
         }
         std::string psionPath = path, other;
@@ -867,7 +894,7 @@ class DesktopControl {
             return {true, result.code, result.message};
         }
         if (command == "psion-case") {
-            if (!deviceTypeIsWindermere5(ctx.soc->GetDeviceType()))
+            if (!deviceTypeIsPsionEpoc5(ctx.soc->GetDeviceType()) || ctx.soc->GetDeviceType() == deviceTypeGeofoxOne)
                 return {false, "unsupported", "This device has no Psion case switch."};
             auto& psion = static_cast<SocRevo*>(ctx.soc)->Machine();
             if (!path.empty()) {
@@ -878,11 +905,12 @@ class DesktopControl {
             return {true, "hardware", psion.caseOpen() ? "open" : "closed"};
         }
         if (command == "psion-keyboard-state") {
-            if (ctx.soc->GetDeviceType() != deviceTypePsion5mxPro)
+            const auto device = ctx.soc->GetDeviceType();
+            if (device != deviceTypePsion5mxPro && device != deviceTypePsionSeries5 &&
+                device != deviceTypeOregonOsaris && device != deviceTypeGeofoxOne)
                 return {false, "unsupported", "This device has a fixed keyboard layout."};
             if (!path.empty()) return {false, "argument", "This command takes no argument."};
-            const bool english = static_cast<const SocRevo*>(ctx.soc)->EnglishProKeyboard();
-            return {true, "layout", english ? "uk" : "german"};
+            return {true, "layout", static_cast<const SocRevo*>(ctx.soc)->KeyboardLayout()};
         }
         if (auto* revo = dynamic_cast<SocRevo*>(ctx.soc);
             revo && revo->SerialHostPort() && (command == "install" || command == "launch-app" || command.rfind("psion-", 0) == 0))
@@ -917,6 +945,20 @@ class DesktopControl {
             if (!path.empty() && !hp.SetCfInPcCard(path == "pc-card"))
                 return {false, "card", "Eject the current card first."};
             return {true, "hp-cf-socket", hp.CfInPcCard() ? "pc-card" : "cf"};
+        }
+        if (command == "geofox-modem" || command == "geofox-modem-state") {
+            if (ctx.soc->GetDeviceType() != deviceTypeGeofoxOne)
+                return {false, "unsupported", "This command requires a Geofox One."};
+            auto& machine = static_cast<SocRevo&>(*ctx.soc).Machine();
+            if (command == "geofox-modem") {
+                if (path != "modem" && path != "off")
+                    return {false, "argument", "Use modem or off."};
+                std::string error;
+                if (!machine.setGeofoxModem(path == "modem", error)) return {false, "card", error};
+            } else if (!path.empty()) {
+                return {false, "argument", "This command takes no argument."};
+            }
+            return {true, "geofox-modem", machine.geofoxModemState()};
         }
         if (command == "hp-pc-card") {
             if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
@@ -1058,6 +1100,18 @@ class DesktopControl {
             }
         }
         if (command == "device-state") return {true, "device", deviceProfile5(ctx.soc->GetDeviceType())->name};
+        if (command == "zaurus-update-state" || command == "zaurus-update-mode") {
+            if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "This device has no update mode."};
+            auto& spitz = *static_cast<SocPXA*>(ctx.soc);
+            if (command == "zaurus-update-state")
+                return {true, "zaurus-update", spitz.SpitzUpdateModeAvailable() ? "available" : "unavailable"};
+            // The next reset starts Sharp's Maintenance Menu, as with OK held at power-on.
+            if (!spitz.RequestSpitzUpdateMode())
+                return {false, "unsupported", "This NAND has no update mode."};
+            ctx.soc->Reset();
+            return {true, "done", "Done."};
+        }
         if (command == "zaurus-hardware" || command == "zaurus-lid" || command == "zaurus-battery-door") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
                 return {false, "unsupported", "This device has no Zaurus hardware controls."};
@@ -1076,7 +1130,8 @@ class DesktopControl {
             SpitzPowerState power{};
             spitz.GetSpitzPower(power);
             return {true, "hardware", std::string(lid) + (power.batteryDoorLocked ? " locked" : " unlocked") +
-                    (power.chargeLed ? " charging-led" : "") + (power.diskLed ? " disk-led" : "")};
+                    (power.chargeLed ? " charging-led" : "") + (power.diskLed ? " disk-led" : "") +
+                    " reset=" + std::to_string(spitz.ResetCount())};
         }
         if (command == "power-state") {
             return {true, "power", std::string(ctx.soc->PowerSleeping() ? "asleep" : "awake") +
@@ -1147,6 +1202,7 @@ class DesktopControl {
         if (command == "irda-mode") {
             if (!caps.infrared)
                 return {false,"unsupported","This device has no infrared port."};
+            if (ctx.infrared && (path == "phone" || path == "printer")) psionIrLink.reset();
             if (ctx.infrared && path == "phone") {
                 if (!caps.irPhone) return {false,"unsupported","This device has no infrared phone."};
                 const bool ok=(ctx.soc->InfraredHostPort()?ctx.infrared->StartPhone(ctx.soc->InfraredHostPort(),ctx.infraredError):
@@ -1167,6 +1223,7 @@ class DesktopControl {
             }
             HostSerial::Config config;
             if (!ctx.infrared || !HostSerial::Parse(path,config) || config.kind==HostSerial::Kind::syncManager) return {false,"argument","Use off, pty, tcp:PORT, unix:PATH, phone, printer or sync."};
+            psionIrLink.reset();
             const bool ok=(ctx.soc->InfraredHostPort()?ctx.infrared->Start(ctx.soc->InfraredHostPort(),config,ctx.infraredError):
                 ctx.infrared->Start(static_cast<SocPXA*>(ctx.soc),config,ctx.infraredError));
             return {ok,"infrared",ok?ctx.infrared->Describe():ctx.infraredError};
@@ -1940,7 +1997,7 @@ class DesktopControl {
             DisplayChange change;
             std::string error;
             const auto device = ctx.soc->GetDeviceType();
-            const bool jogControls = device == deviceTypeTG50 || deviceTypeIsWindermere5(device);
+            const bool jogControls = device == deviceTypeTG50 || deviceTypeIsPsionEpoc5(device);
             if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx || device == deviceTypeTreo650, jogControls,
                                     change, error))
                 return {false, "argument", error};
@@ -1963,7 +2020,7 @@ class DesktopControl {
         }
         else if (command == "hard-reset") ctx.soc->HardReset();
         else if (command == "rotate") {
-            if (deviceTypeIsWindermere5(ctx.soc->GetDeviceType())) return {false, "unsupported", "This Psion has a fixed screen orientation."};
+            if (deviceTypeIsPsionEpoc5(ctx.soc->GetDeviceType())) return {false, "unsupported", "This Psion has a fixed screen orientation."};
             ctx.rotation = Rotation((int(ctx.rotation) + 1) % 4);
         }
         else if (command == "audio-on") { ctx.audioDriver.SetMuted(false); ctx.audioDriver.Start(); sound = true; }

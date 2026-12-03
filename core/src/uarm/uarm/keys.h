@@ -60,7 +60,8 @@ enum KeyId {
     keyIdPadHold = keyIdPadMenu + 1,
     keyIdVolumeUp = keyIdPadHold + 1,
     keyIdVolumeDown = keyIdVolumeUp + 1,
-    keyIdCount = keyIdKeyboard + 7 * 11
+    keyIdGeofoxKeyboard = keyIdKeyboard + 7 * 11,
+    keyIdCount = keyIdGeofoxKeyboard + 8 * 12
 };
 
 // Treo 650 keys in art order, beginning with Q and ending with Menu.
@@ -73,6 +74,9 @@ constexpr KeyId tg50Key(int drive, int column) { return KeyId(keyIdKeyboard + (d
 
 // Psion Revo keyboard key at its matrix column 0-7 and row 0-6 (revoBoard::revoKeys).
 constexpr KeyId revoKey(int column, int row) { return KeyId(keyIdKeyboard + column * 7 + row); }
+
+// Geofox One keyboard at its Eiger matrix column 0-7 and row 0-11.
+constexpr KeyId geofoxKey(int column, int row) { return KeyId(keyIdGeofoxKeyboard + column * 12 + row); }
 
 // Spitz sense and strobe are the row and column in the device's key art.
 constexpr KeyId spitzKey(int sense, int strobe) {
@@ -116,7 +120,7 @@ constexpr int hp360lxKeyIndex(KeyId key) {
         default: return -1;
     }
 }
-static_assert(hp360lxKey(49) < keyIdPadUp && hp360lxKey(hp360lxKeyCount - 1) < keyIdCount);
+static_assert(hp360lxKey(49) < keyIdPadUp && hp360lxKey(hp360lxKeyCount - 1) < keyIdGeofoxKeyboard);
 
 constexpr int spitzTabletKeyY = 665;
 

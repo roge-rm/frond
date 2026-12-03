@@ -109,6 +109,61 @@ def boot_area(kernel, master):
     return boot
 
 
+MAINTENANCE_KERNEL = 0x220000
+MAINTENANCE_INITRD = 0x360000
+VERSION_BLOCK = 0x48000
+VERSION_ENTRY = 0x30
+# Version-block part IDs: MAINTE.BIN, the maintenance ZIMAGE.BIN and INITRD.GZ.
+MAINTENANCE_IDS = (1, 3, 4)
+DBK_HEADER = 16
+DBK_RECORD = DBK_HEADER + BLOCK_BYTES + PAGE_SPARE * PAGES_PER_BLOCK
+
+
+def dbk_logical(dbk):
+    """Map the boot area of an SL-C3100 service backup (DBK) by its FTL tags."""
+    if (len(dbk) != DBK_HEADER + TOTAL_BLOCKS * DBK_RECORD or dbk[:12] != b"[I]JFFS2TOP:" or
+            struct.unpack_from("<I", dbk, 12)[0] != LOGICAL_BYTES):
+        raise ValueError("the DBK is not an SL-C3100 NAND backup")
+    blocks = {}
+    for physical in range(BOOT_BYTES // BLOCK_BYTES):
+        record = DBK_HEADER + physical * DBK_RECORD
+        main = record + DBK_HEADER
+        spare = dbk[main + BLOCK_BYTES:main + BLOCK_BYTES + 2 * PAGE_SPARE]
+        if spare[0] != 0xff or spare[PAGE_SPARE] != 0xff:
+            continue
+        tag, second, third = struct.unpack_from("<HHH", spare, 8)
+        if tag != second and tag != third:
+            if second != third:
+                continue
+            tag = second
+        logical = (tag >> 1) & 0x3ff
+        if logical >= LOGICAL_BYTES // BLOCK_BYTES or tag.bit_count() & 1:
+            continue
+        if logical in blocks:
+            raise ValueError("the DBK has two copies of a boot block")
+        blocks[logical] = dbk[main:main + BLOCK_BYTES]
+    return bytes(b"".join(blocks.get(logical, b"\xff" * BLOCK_BYTES)
+                          for logical in range(LOGICAL_BYTES // BLOCK_BYTES)))
+
+
+def add_maintenance(boot, dbk):
+    """Copy MAINTE.BIN, the maintenance zImage and INITRD.GZ with their version entries from a DBK."""
+    source = dbk_logical(dbk)
+    if source[0x68000:0x68010] != b"SHARP SL-series " or source[0x68030:0x68039] != b"SL-C3100\0":
+        raise ValueError("the DBK is not from an SL-C3100")
+    if (source[3] != 0xea or
+            struct.unpack_from("<I", source, MAINTENANCE_KERNEL + 0x24)[0] != 0x016F2818 or
+            source[MAINTENANCE_INITRD:MAINTENANCE_INITRD + 2] != b"\x1f\x8b"):
+        raise ValueError("the DBK has no update mode")
+    boot[:0x40000] = source[:0x40000]
+    boot[MAINTENANCE_KERNEL:] = source[MAINTENANCE_KERNEL:]
+    for part in MAINTENANCE_IDS:
+        entry = VERSION_BLOCK + (part - 1) * VERSION_ENTRY
+        if (source[entry:entry + 4] == b"\x55\xaa\x55\xaa" and
+                struct.unpack_from("<I", source, entry + 16)[0] == part):
+            boot[entry:entry + VERSION_ENTRY] = source[entry:entry + VERSION_ENTRY]
+
+
 def ecc(data):
     if data == ERASED_STEP:
         return b"\xff\xff\xff"
@@ -155,7 +210,7 @@ def write_image(stream, boot, root):
         stream.write(ERASED_RAW_BLOCK)
 
 
-def create_image(updater, output):
+def create_image(updater, output, maintenance_dbk=None):
     kernel = read_bounded(updater / "zImage.bin", KERNEL_CAPACITY)
     initrd = read_bounded(updater / "initrd.bin", ROOT_CAPACITY + 16)
     master = read_bounded(updater / "mversion.bin", 0x4000)
@@ -163,6 +218,8 @@ def create_image(updater, output):
     root = validate_root(initrd)
     validate_master(master, kernel[-16:], initrd[:16])
     boot = boot_area(kernel, master)
+    if maintenance_dbk is not None:
+        add_maintenance(boot, maintenance_dbk.read_bytes())
 
     with tempfile.TemporaryDirectory(prefix=".frond-zaurus-nand-", dir=output.parent) as scratch:
         image = Path(scratch) / "nand.bin"
@@ -183,9 +240,12 @@ def main():
     parser.add_argument("--updater-dir", type=Path, required=True,
                         help="directory containing zImage.bin, initrd.bin and mversion.bin")
     parser.add_argument("--output", type=Path, required=True, help="new raw NAND image with spare bytes")
+    parser.add_argument("--maintenance-dbk", type=Path,
+                        help="SL-C3100 DBK to copy Sharp's update mode (MAINTE.BIN, the maintenance "
+                             "zImage and INITRD.GZ) from; the updater has none")
     args = parser.parse_args()
     try:
-        create_image(args.updater_dir, args.output)
+        create_image(args.updater_dir, args.output, args.maintenance_dbk)
     except (OSError, ValueError, zlib.error) as error:
         print(f"Could not create Zaurus NAND image: {error}", file=sys.stderr)
         return 1

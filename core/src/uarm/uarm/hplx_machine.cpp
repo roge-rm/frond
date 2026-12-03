@@ -183,7 +183,7 @@ Machine::Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming, bool 
       delayLoop(idleSkip && romWords(flash, delayLoopAddress & 0x1fffffff, delayWords)),
       fillLoop(idleSkip && romWords(flash, fillLoopAddress & 0x1fffffff, fillWords)),
       ram(ramBytes),
-      readMap{{{{ram.data(), ramBase, ramWindow, ramBytes - 1},
+      readMap{{{{ram.data(), ramBase, ramWindow, ramBytes - 1, true},
                 {flash.data(), 0, uint32_t(std::min<size_t>(flash.size(), flashSize)), UINT32_MAX}}}},
       chip({
                this,
@@ -239,7 +239,7 @@ Machine::Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming, bool 
             }, [](void* context, unsigned socket, uint8_t old, uint8_t value) {
                 static_cast<Machine*>(context)->cardControlChanged(socket, old, value);
             }}, !oracleTiming && modelCost, &readMap),
-      fastCode(!oracleTiming && modelCost && fastEngine ? Sh3::makeFastCode() : nullptr) {
+      fastOn(!oracleTiming && modelCost && fastEngine) {
     initialiseInputs();
 }
 
@@ -596,9 +596,9 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
                       fillLoop && pc == fillLoopAddress ? Sh3::RomLoop::fill : Sh3::RomLoop::none;
     constexpr uint64_t delayLoopLimit = 65536;
     const uint64_t limit = loop == Sh3::RomLoop::delay ? delayLoopLimit :
-                           (loop == Sh3::RomLoop::none && fastCode) ? 256 : 64;
+                           (loop == Sh3::RomLoop::none && fastOn) ? 1024 : 256;
     Context context{*this, rates, std::min(budgetTicks, limit)};
-    const auto result = chip.step(fastCode.get(), {&context, [](void* opaque) {
+    const auto result = chip.step(fastOn, {&context, [](void* opaque) {
         const auto& context = *static_cast<Context*>(opaque);
         auto& machine = context.machine;
         if (context.budget < 2) return 0u;
@@ -617,7 +617,7 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
         if (native || shortPlan) {
             jitInstructions += native;
             shortInstructions += shortPlan;
-        } else if (cpu.retiredInstructions() > 1) {
+        } else if (cpu.retiredInstructions() > 1 && !cpu.interpretedInstructions()) {
             loopInstructions += cpu.retiredInstructions();
         }
     }

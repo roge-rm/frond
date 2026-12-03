@@ -324,7 +324,8 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
     if(controls.count) {
         // Controls all beside the screen leave nothing to draw under it.
         if(!deviceControlsUnits(controls,controlView)) {
-            DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged);
+            if(controls.sideTabWidth>0 || controls.panelWidth>0)
+                DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged);
             Present();
             return;
         }

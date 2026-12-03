@@ -19,7 +19,29 @@ struct GamepadInput {
 constexpr float gamepadStickRest = 0.12f;
 
 // The core key for a controller action. Psion arrows and Power use the same matrix spots as the keyboard.
-inline KeyId palmKeyToKeyId(PalmKey key, bool psionKeyboard = false) {
+inline KeyId palmKeyToKeyId(PalmKey key, bool psionKeyboard = false, bool osaris = false, bool geofox = false) {
+    if (geofox) {
+        switch (key) {
+            case PalmKey::up: return geofoxKey(0, 11);
+            case PalmKey::down: return geofoxKey(0, 8);
+            case PalmKey::left: return geofoxKey(0, 7);
+            case PalmKey::right: return geofoxKey(0, 9);
+            case PalmKey::power: return keyIdPower;
+            case PalmKey::psionEnter: return geofoxKey(5, 11);
+            default: return keyInvalid;
+        }
+    }
+    if (osaris) {
+        switch (key) {
+            case PalmKey::up: return revoKey(6, 3);
+            case PalmKey::down: return revoKey(5, 5);
+            case PalmKey::left: return revoKey(4, 5);
+            case PalmKey::right: return revoKey(6, 5);
+            case PalmKey::power: return revoKey(0, 2);
+            case PalmKey::psionEnter: return revoKey(5, 1);
+            default: return keyInvalid;
+        }
+    }
     switch (key) {
         case PalmKey::up: return psionKeyboard ? revoKey(7, 3) : keyIdUp;
         case PalmKey::down: return psionKeyboard ? revoKey(5, 0) : keyIdDown;
@@ -61,17 +83,17 @@ inline KeyId palmKeyToKeyId(PalmKey key, bool psionKeyboard = false) {
 }
 
 // Android sends controller actions as SDL keycodes without physical keyboard scancodes.
-inline KeyId psionControllerKey(SDL_Keycode key) {
+inline KeyId psionControllerKey(SDL_Keycode key, bool osaris = false, bool geofox = false) {
     switch (key) {
-        case SDLK_UP: return palmKeyToKeyId(PalmKey::up, true);
-        case SDLK_DOWN: return palmKeyToKeyId(PalmKey::down, true);
-        case SDLK_LEFT: return palmKeyToKeyId(PalmKey::left, true);
-        case SDLK_RIGHT: return palmKeyToKeyId(PalmKey::right, true);
-        case SDLK_ESCAPE: return palmKeyToKeyId(PalmKey::power, true);
-        case SDLK_RETURN: return palmKeyToKeyId(PalmKey::psionEnter, true);
-        case SDLK_INSERT: return palmKeyToKeyId(PalmKey::psionRecord, true);
-        case SDLK_HOME: return palmKeyToKeyId(PalmKey::psionPlay, true);
-        case SDLK_PAGEUP: return palmKeyToKeyId(PalmKey::psionStop, true);
+        case SDLK_UP: return palmKeyToKeyId(PalmKey::up, true, osaris, geofox);
+        case SDLK_DOWN: return palmKeyToKeyId(PalmKey::down, true, osaris, geofox);
+        case SDLK_LEFT: return palmKeyToKeyId(PalmKey::left, true, osaris, geofox);
+        case SDLK_RIGHT: return palmKeyToKeyId(PalmKey::right, true, osaris, geofox);
+        case SDLK_ESCAPE: return palmKeyToKeyId(PalmKey::power, true, osaris, geofox);
+        case SDLK_RETURN: return palmKeyToKeyId(PalmKey::psionEnter, true, osaris, geofox);
+        case SDLK_INSERT: return palmKeyToKeyId(PalmKey::psionRecord, true, osaris, geofox);
+        case SDLK_HOME: return palmKeyToKeyId(PalmKey::psionPlay, true, osaris, geofox);
+        case SDLK_PAGEUP: return palmKeyToKeyId(PalmKey::psionStop, true, osaris, geofox);
         default: return keyInvalid;
     }
 }
@@ -103,7 +125,8 @@ inline PalmKey clieDetachedKey(PalmKey key) {
 // buttons reach it only while it is attached (padAttached); detached, its arrows, Home, X, Y and Hold
 // press the CLIÉ's own Up, Down, Home and second to fourth app buttons, as on Android.
 inline GamepadInput gamepadInput(const ControllerMap& map, PadKeyMask held, int16_t stickX, int16_t stickY, bool zodiac,
-                                 bool padAttached, GamepadDirections* directions = nullptr, bool psionKeyboard = false) {
+                                 bool padAttached, GamepadDirections* directions = nullptr, bool psionKeyboard = false,
+                                 bool osaris = false, bool geofox = false) {
     GamepadInput input;
     const uint64_t pressed = map.pressed(held);
     auto on = [&](PalmKey key) { return ((pressed >> int(key)) & 1) != 0; };
@@ -115,7 +138,7 @@ inline GamepadInput gamepadInput(const ControllerMap& map, PadKeyMask held, int1
             if (const KeyId id = palmKeyToKeyId(clieDetachedKey(key))) input.keys |= deviceKeyBit(id);
             continue;
         }
-        if (const KeyId id = palmKeyToKeyId(key, psionKeyboard)) input.keys |= deviceKeyBit(id);
+        if (const KeyId id = palmKeyToKeyId(key, psionKeyboard, osaris, geofox)) input.keys |= deviceKeyBit(id);
     }
     if (!zodiac) return input;
     const float x = std::max(stickX / 32767.0f, -1.0f), y = std::max(stickY / 32767.0f, -1.0f);

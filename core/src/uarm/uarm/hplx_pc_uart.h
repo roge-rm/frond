@@ -84,6 +84,19 @@ class PcUart final : public HostUartPort {
 
     bool Irq() const { return Interrupt() != 1; }
 
+    template <class A> void SaveLoad(A& a) {
+        a.Do16(divisor).Do8(lcr).Do8(ier).Do8(mcr).Do8(fcr).Do8(scratch).DoBool(txIrq);
+        uint8_t count = uint8_t(rx.size());
+        a.Do8(count);
+        a.Require(ier <= 0x0f && mcr <= 0x1f && !(fcr & ~0xc1) && count <= Capacity(), "PC Card UART");
+        if constexpr (A::loading) rx.clear();
+        for (unsigned i = 0; i < count && i < 16; ++i) {
+            uint8_t byte = A::loading ? 0 : rx[i];
+            a.Do8(byte);
+            if constexpr (A::loading) rx.push_back(byte);
+        }
+    }
+
     uint8_t ReadRegister(unsigned reg) {
         if ((lcr & 0x80) && reg < 2) return divisor >> (8 * reg);
         switch (reg) {

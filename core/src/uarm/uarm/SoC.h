@@ -185,6 +185,8 @@ class SoC {
     // A power press from the host the guest may not have had yet: held, queued or jammed.
     bool PowerKeyPending();
     void PenDown(int x, int y);
+    void PointerMove(int x, int y);
+    void PointerMenu(bool down);
     // A touch panel that runs past the LCD and silkscreen: the pen's reach in screen pixels, right and bottom
     // included. False where the pen stays on the screen and silkscreen.
     virtual bool PenPanel(int& left, int& top, int& right, int& bottom) const {
@@ -331,6 +333,9 @@ class SoC {
         // When the host made the event, steady clock milliseconds.
         uint64_t hostMsec{0};
 
+        enum class Pointer { none, move, menu };
+        Pointer pointer{Pointer::none};
+
         static PenEvent PenDown(int x, int y);
         static PenEvent PenUp();
     };
@@ -378,6 +383,9 @@ class SoC {
     bool followCoreClock{false};
     uint32_t clockMultiplierNum{1}, clockMultiplierDen{1};
     bool powerOnReset{false};
+    // Set by guest hardware that resets the board (a Zaurus reboot); Run resets at its next scheduler update,
+    // between instructions.
+    bool guestResetRequested{false};
     BatteryPower battery{};
     bool framebufferDirty{true};
     bool pcmEnabled{false};
@@ -391,6 +399,7 @@ class SoC {
     bool powerPopped{false};  // a power event reached the guest; powerPoppedAt is its time
     uint64_t powerPoppedAt{0};
     bool powerHeld{false};  // the host holds power, from KeyDown to KeyUp
+    bool selectHeld{false};  // the same for the centre key, OK on a Zaurus
     KeyId jammedKey{keyInvalid};
     uint64_t releaseJammedKeyAt{0};
     // Time of the last JamKey; only a key jammed right before Reset() (no emulated time between)

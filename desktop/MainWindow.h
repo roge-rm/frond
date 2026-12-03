@@ -398,11 +398,14 @@ class MainWindow : public QMainWindow {
     QCheckBox* zaurusRemoteToggle{};
     QWidget* zaurusRemoteKeys{};
     QTimer* zaurusRemoteRelease{};
-    QString zaurusRemoteState, zaurusRemoteKey;
+    QString zaurusRemoteState, zaurusRemoteKey, zaurusUpdateState, zaurusResetCount;
     QWidget *hpPanelKeys{}, *hpCfSocketRow{}, *hpPcCardRow{};
     QCheckBox *hpCfAdapter{}, *hpPcModem{}, *hpPcEthernet{};
     QString hpCfSocketState, hpPcCardState;
     QWidget* zaurusCfPanel{};
+    QLabel* cfHeading{};
+    QPushButton* geofoxModem{};
+    QString geofoxModemState;
     QLabel* zaurusCfState{};
     QPushButton *cfCreate{}, *zaurusCfAttach{}, *zaurusCfReinsert{}, *zaurusCfEject{}, *zaurusCfFiles{}, *zaurusCfExport{}, *zaurusCfRetry{};
     QCheckBox* zaurusCfProtect{};

@@ -4,7 +4,7 @@ import com.rm.frond.RunningSheets.ZaurusUsbMode
 
 // The rows of the running bar's menu for a device, and their states. A 68k device or a Psion lists only the hardware it has, the others grey out what isn't done yet.
 object RunningMenu {
-    enum class Id { HOLD, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, HIDE_BAR, SAVE_COPY, LOG, RESET, HARD_RESET }
+    enum class Id { HOLD, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
 
     // value is the state shown at the row's end; group sets where the dividers go.
     data class Row(
@@ -29,6 +29,8 @@ object RunningMenu {
         val gamepad: String? = null,
         val zaurusUsbCable: ZaurusUsbMode? = null,
         val zaurusUsbDriveAttached: Boolean? = null,
+        // The Zaurus NAND has Sharp's update mode; null until the core says.
+        val zaurusUpdateMode: Boolean? = null,
     )
 
     fun rows(device: Device, s: State): List<Row> {
@@ -60,6 +62,7 @@ object RunningMenu {
         rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.zaurus, group = 2)
         rows += Row(Id.LOG, "Emulator log…", group = 2)
         rows += Row(Id.RESET, "Reset…", group = 3)
+        if (device.zaurus) rows += Row(Id.UPDATE_MODE, "Start in update mode…", enabled = s.zaurusUpdateMode == true && !s.busy, group = 3)
         rows += Row(Id.HARD_RESET, "Hard reset…", enabled = device.hardResetWorks, destructive = true, group = 3)
         return rows
     }

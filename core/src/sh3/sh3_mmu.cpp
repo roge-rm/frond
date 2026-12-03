@@ -161,7 +161,7 @@ Translation Mmu::translateSlow(uint32_t va, Access access, bool privileged) {
     return {address, 0, 0, internal, cacheable};
 }
 
-bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical) {
+bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical, bool mru) {
     const auto oldPteh = pteh, oldTea = tea, oldMmucr = mmucr;
     const auto mapping = translateSlow(va, access, privileged);
     if (mapping.event) {
@@ -171,6 +171,11 @@ bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& phy
         return false;
     }
     if (!mapping.cacheable || mapping.internal || mapping.address >= 0x1c000000) return false;
+    if (!mru) {
+        if ((mapping.address & 0x1c000000) == 0x04000000) return false;
+        physical = mapping.address;
+        return true;
+    }
     if (!timingMruHit(va, mapping.address)) return false;
     physical = mapping.address;
     return true;
@@ -184,6 +189,25 @@ bool Mmu::isDirectWriteBackHit(uint32_t va, uint32_t codePc) const {
     const auto& set = timingCache[cacheIndex(va)];
     for (unsigned way = 0; way < cacheWayCount(); ++way)
         if ((set.tags[way] & ~cacheUpdated) == tag) return true;
+    return false;
+}
+
+bool Mmu::quietHit(uint32_t va, unsigned size, Access access, bool privileged, uint32_t& physical) const {
+    Translation translated;
+    if ((va & (size - 1)) || !translateCached(va, access, privileged, translated) || !translated.cacheable)
+        return false;
+    const uint32_t address = translated.address;
+    if ((address >= 0x04000000 && address < 0x08000000) || address >= 0x1c000000) return false;
+    if (access == Access::write && (ccr & ((va >> 29) == 4 ? cacheP1WriteThrough : cacheWriteThrough)))
+        return false;
+    const auto tag = (address & ~15u) | cacheValid;
+    const auto& set = timingCache[cacheIndex(va)];
+    for (unsigned way = 0; way < cacheWayCount(); ++way) {
+        if ((set.tags[way] & ~cacheUpdated) == tag) {
+            physical = address;
+            return true;
+        }
+    }
     return false;
 }
 

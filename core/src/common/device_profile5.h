@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include "sync/Sha256.h"
 #include "device_type5.h"
 #include "LegacyCardGeometry.h"
 
@@ -13,7 +14,7 @@
 enum class DisplayMode {
     mode_160x160 = 1, mode_160x220 = 2, mode_240x240 = 3, mode_240x320 = 4,
     mode_320x320 = 5, mode_320x480 = 6, mode_480x480 = 7, mode_480x720 = 8, mode_560x160 = 9,
-    mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13
+    mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13, mode_320x200 = 14, mode_640x320 = 15
 };
 
 enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip };
@@ -25,7 +26,8 @@ enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nan
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
-                          s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, pxa270Treo650 };
+                          s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
+                          pxa270Treo650 };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -150,6 +152,7 @@ constexpr DeviceProfile5 zodiacProfile5(DeviceType5 type, const char* name, cons
 inline constexpr size_t treo650IplBytes5 = 2048;
 inline constexpr size_t treo650DiskOnChipBytes5 = 528u * 131072;
 inline constexpr size_t palmZ22NandBytes5 = 34603008;
+inline constexpr size_t psionSeries5RomBytes5 = 6u << 20;
 inline constexpr size_t hp360lxNorBytes5 = 0x9086a8;
 
 inline constexpr DeviceProfile5 deviceProfiles5[] = {
@@ -158,7 +161,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, true, true, true, true, true, true, true, false, false, false, true},
      16u << 20, 2112u * 64 * 1024, 32u << 20, 32u << 20, DisplayMode::mode_320x480, 1u << 6, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048u << 20,
-     {true, "tx", 320, 480, 0, 84, "Home|Calendar|Contacts|Web",
+     {true, "tx", 320, 480, 0, 100, "Home|Calendar|Contacts|Web",
       "up|down|left|right|centre|app1|app2|app3|app4|menu|power", -1, -1, 54, 466, true, true, false,
       "85b048a692aa317763a7077ea72da6cb", "wallpaper"},
      0, 0, 312000000},
@@ -192,7 +195,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, false, true, false, true, false, true, false, false, false, true},
      0x3d0000, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 512, 1024u << 20,
-     {true, "zire31", 160, 160, 64, 56, "Calendar|Contacts||",
+     {true, "zire31", 160, 160, 64, 73, "Calendar|Contacts||",
       "up|down|left|right|centre|app1|app2|home|menu|power", 12, 177, 12, 208, false, true, false, "", "zire31"},
      0, 0, 200000000},
     {deviceTypeTreo650, "palm-treo650", "Palm Treo 650", DeviceGroup5::palmOs5, 200411,
@@ -217,7 +220,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, false, true, false, true, false, true},
      0, palmZ22NandBytes5, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, true,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "z22", 160, 160, 68, 54, "Calendar|Contacts||",
+     {true, "z22", 160, 160, 68, 69, "Calendar|Contacts||",
       "up|down|left|right|centre|app1|app2|home|menu|power", 12, 175, 12, 204, false, false, false, "", "z22"}, 0, 0, 200000000},
     // XIP NOR with a small and a big card like the E2, on a PXA270; no NAND, Wi-Fi or serial. The camera stays
     // off until it's emulated.
@@ -227,7 +230,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, false, true, true, true, true, true, true, false, false, true},
      14942208, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 2048u << 20,
-     {true, "zire", 320, 320, 120, 104, "Calendar|Contacts|Music|Camera",
+     {true, "zire", 320, 320, 120, 114, "Calendar|Contacts|Music|Camera",
       "up|down|left|right|centre|app1|app2|app3|app4|home|menu|voice|power", 23, 352, 23, 412, false, true, true,
       "0f3e0bf04ceaa5ad73a1768b7d9ede98", "wallpaper"},
      0, 0, 312000000},
@@ -248,7 +251,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, false, false, true, false, false, true},
      0, 0, 1u << 20, 1u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "palmpilot", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "palmpilot", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "palmpilot"},
      0, 0, 16580608},
     {deviceTypePilotPersonal, "pilot-personal", "PalmPilot Personal", DeviceGroup5::palmClassic, 199703,
@@ -257,7 +260,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, false, false, true, false, false, true},
      0, 0, 512u << 10, 512u << 10, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "palmpilot", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "palmpilot", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "palmpilot"},
      0, 0, 16580608},
     {deviceTypePilot1000, "pilot-1000", "Pilot 1000", DeviceGroup5::palmClassic, 199604,
@@ -266,7 +269,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, false, false, true, false, false, true},
      0, 0, 128u << 10, 128u << 10, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "pilot", 160, 160, 60, 56, "Date Book|Address|To Do List|Memo Pad",
+     {true, "pilot", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "pilot"},
      0, 0, 16580608},
     {deviceTypePilot5000, "pilot-5000", "Pilot 5000", DeviceGroup5::palmClassic, 199604,
@@ -275,7 +278,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, false, false, true, false, false, true},
      0, 0, 512u << 10, 512u << 10, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "pilot", 160, 160, 60, 56, "Date Book|Address|To Do List|Memo Pad",
+     {true, "pilot", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "pilot"},
      0, 0, 16580608},
     // The 2 MB upgrade card has its own infrared UART and Palm OS 3.0 ROM.
@@ -285,7 +288,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iii", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iii", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 16580608},
     {deviceTypePilotOriginal2MbUpgrade, "pilot-original-2mb-upgrade", "Pilot 1000/5000 with 2 MB Upgrade",
@@ -294,7 +297,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iii", 160, 160, 60, 56, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iii", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 16580608},
     // Palm III: the original 68328 board (not the EZ) with 2 MiB of RAM and OS 3.0 in flash. Its ROMs (header
@@ -305,7 +308,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iii", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iii", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 16580608},
     // DragonBall EZ with 4 MiB RAM and a 2 MiB flash part, run by frond-68k. Takes the IIIx 3.1 ROMs, the
@@ -317,7 +320,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 4u << 20, 4u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm IIIe: the IIIx board with 2 MiB of RAM and no flash. It has no ROM of its own; it runs the IIIx 3.1 ROM and
@@ -327,7 +330,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm IIIxe: the IIIx board with 8 MiB of RAM. Its ROM header has no HAL ID, so it is picked by choosing the device.
@@ -336,7 +339,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm V: 2 MiB of RAM, the IIIx peripherals (the snap-on modem is the Palm V one) and no power key in the bar.
@@ -345,7 +348,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm Vx: the V with 8 MiB of RAM.
@@ -354,7 +357,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 20250624},  // the Vx ROMs set the PLL to 20.25 MHz
     // Palm m100: 2 MiB of RAM, serial cradle and infrared. The ROM is told by its clock database (no HAL ID in the header).
@@ -363,7 +366,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, false, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 77, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm m105: the m100 with 8 MiB of RAM. Its ROM looks like the m100's, so it is picked by choosing the device.
@@ -372,7 +375,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, false, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 77, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm m125: DragonBall VZ with 8 MiB of RAM, one SD/MMC slot, serial and USB HotSync on the Universal
@@ -382,7 +385,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 77, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m500: the m125's board with the m515's keys, 8 MiB of RAM and the same slot and connector.
@@ -391,7 +394,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // IBM WorkPad c500: an m500 sold by IBM. Its ROM has the m500's HAL ID, so it is picked by choosing the device.
@@ -400,7 +403,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm IIIc: the EZ board with 8 MiB of RAM and a colour STN panel on Epson's SED1375 controller, picked by
@@ -410,7 +413,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 20250624},  // the IIIc ROM sets the PLL to 20.25 MHz
     // Palm m505: the m500 with a colour reflective TFT on Epson's SED1376 controller, 8 MiB of RAM.
@@ -419,7 +422,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m515: the m505 with a brighter colour TFT and 16 MiB of RAM.
@@ -428,7 +431,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m130: the m125's keys with a colour STN panel on a MediaQ MQ1100, 8 MiB of RAM and an SD/MMC slot.
@@ -437,7 +440,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 77, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m520: an unreleased m515 with a 320x320 colour panel on a MediaQ MQ1100 and 16 MiB of RAM.
@@ -446,7 +449,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix-hires", 320, 320, 120, 88, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix-hires", 320, 320, 120, 118, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix-hires"},
      0, 0, 33161216},
     // Dana uses its built-in keyboard and two independent SD/MMC slots.
@@ -496,7 +499,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, false, true, true, false, true, false, true, true, false, false, false, false, false, false, 3, false, true},
      264794, 69206016, 32u << 20, 32u << 20, DisplayMode::mode_240x320, 1u << 4, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "", 240, 320, 0, 89, "Calendar|Contacts|Inbox|Wireless",
+     {true, "", 240, 320, 0, 106, "Calendar|Contacts|Inbox|Wireless",
       "app1|app2|app3|app4|up|down|left|right|centre|power", -1, -1, -1, -1, false, true},
      0, 0, 296352000},
     {deviceTypeSpitz, "sharp-zaurus-sl-c3000", "Sharp Zaurus SL-C3000", DeviceGroup5::sharp, 200411,
@@ -568,6 +571,30 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "revo", 480, 160, 50, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "revo"},
      0, 0, 36864000},
+    {deviceTypePsionSeries5, "psion-series5", "Psion Series 5", DeviceGroup5::psion, 199706,
+     DeviceCohort5::epoc, DeviceSupport5::experimentalDesktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::eigerSeries5, DeviceArt::revo,
+     {false, true, true, false, false, true, false, true, true, false, true, true},
+     psionSeries5RomBytes5, 0, 4u << 20, 8u << 20, DisplayMode::mode_640x240, 1u << 13, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "series5", 640, 240, 0, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "series5"},
+     0, 0, 18432000},
+    {deviceTypeOregonOsaris, "oregon-osaris", "Oregon Osaris", DeviceGroup5::psion, 199910,
+     DeviceCohort5::epoc, DeviceSupport5::experimentalDesktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::eigerOsaris, DeviceArt::revo,
+     {false, true, true, false, false, true, false, true, false, false, true, true},
+     8u << 20, 0, 4u << 20, 16u << 20, DisplayMode::mode_320x200, 1u << 14, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "osaris", 320, 200, 0, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "osaris"},
+     0, 0, 18432000},
+    {deviceTypeGeofoxOne, "geofox-one", "Geofox One", DeviceGroup5::psion, 199710,
+     DeviceCohort5::epoc, DeviceSupport5::experimentalDesktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::eigerGeofox, DeviceArt::revo,
+     {false, true, true, false, false, true, false, true, true, false, true, true},
+     8u << 20, 0, 4u << 20, 16u << 20, DisplayMode::mode_640x320, 1u << 15, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "geofox", 640, 320, 0, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "geofox"},
+     0, 0, 18432000},
     {deviceTypePsion5mx, "psion-5mx", "Psion Series 5mx", DeviceGroup5::psion, 199906,
      DeviceCohort5::epoc, DeviceSupport5::experimentalDesktop, DeviceDetect5::epocRom, 0, 0,
      DeviceBoard5::windermereRevo, DeviceArt::revo,
@@ -602,7 +629,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, true, false, false, true, false, true, false, false, true, true},
      hp360lxNorBytes5, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x240, 1u << 13, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "hp-360lx", 640, 240, 0, 172, "", "power", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
+     {true, "hp-360lx", 640, 240, 0, 266, "", "power", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
      0, 0, 60000000},
 };
 
@@ -693,6 +720,10 @@ inline bool deviceTypeIsPsionRevo5(int32_t deviceType) {
 
 inline bool deviceTypeIsWindermere5(int32_t deviceType) {
     return deviceTypeIsPsionRevo5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType);
+}
+
+inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
+    return deviceTypeIsWindermere5(deviceType) || deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne;
 }
 
 // Identify the Z22 by the IPL and SPL on the statically mapped boot pages. The user store
@@ -1017,10 +1048,67 @@ inline Device68kRomInfo5 deviceProfileInspect68kRom5(uint64_t size, Reader read)
 
 // Header bytes for EPOC ROMs and the Series 5mx Pro v1.09 boot flash.
 inline constexpr size_t psion5mxProBootHeaderBytes5 = 0x27c;
-enum class DeviceEpocRom5 { none, revo, revo618c, series5mx, mc218, series5mxPro };
+enum class DeviceEpocRom5 { none, revo, revo618c, series5mx, mc218, series5mxPro, series5, series5Early, series5EarlyRepaired, osaris, geofox };
+inline constexpr size_t psionSeries5HeaderBytes5 = 0xd0;
+inline constexpr size_t psionSeries5NameOffset5 = 0x7bab8, psionSeries5EarlyNameOffset5 = 0x7a454;
+inline constexpr char psionSeries5RomName5[] = "SERIES5 R1";
+
+inline constexpr DeviceFirmwareFile5 psionSeries5Build113Firmware5{
+    "S5_v1.00(113)_eng.bin", psionSeries5RomBytes5,
+    "37fbd91093dfe80b49d7925da54d945eb1ee5126618aecbdd931c217d46552ce", 0xb4dd658a,
+};
+
+inline constexpr DeviceFirmwareFile5 psionSeries5Firmware5[] = {
+    {"S5_v1.01(145)_eng.bin", psionSeries5RomBytes5,
+      "6c98c2a1b5e9cca26e9075779973a4f39222d9ab9fae9123acfa5315d9ed279a", 0x1d386469},
+    {"S5_v1.01(145)_ger.bin", psionSeries5RomBytes5,
+      "91c384d94ac29b9a317216dc2d014c2797917f6fa20108647f0886ae48b8c479", 0x8f45aff3},
+    {"S5_v1.01(145)_ita.bin", psionSeries5RomBytes5,
+      "4660c499b629df4060b926e4206e8f5760362deeea9d459d61a47fc9279a5fdb", 0x798fcc74},
+    {"S5_v1.01(145)_nl.bin", psionSeries5RomBytes5,
+      "d2fd7e8b0ff01dca6ac5382c4a318c7ea26bf0c09e36d2ea687ce7815308c7c0", 0x2eccb3b0},
+    {"sys$rom.bin", psionSeries5RomBytes5,
+      "42e255222dfe3e436b020e7e51e3286e38f955ffe889e4e1a4b43bf649143d6a", 0x560bcc41},
+    psionSeries5Build113Firmware5,
+};
+
+inline DeviceEpocRom5 deviceProfilePsionSeries5Rom5(const uint8_t* header, const uint8_t* name145,
+                                                    const uint8_t* name113) {
+    auto word = [&](size_t at) {
+        return uint32_t(header[at]) | uint32_t(header[at + 1]) << 8 | uint32_t(header[at + 2]) << 16 |
+               uint32_t(header[at + 3]) << 24;
+    };
+    if (word(0) != 0xea00003e || word(4) || word(0x8c) != 0x50000000 || word(0x90) != psionSeries5RomBytes5 ||
+        word(0x94) < 0x50000000 || word(0x94) >= 0x50000000 + psionSeries5RomBytes5 ||
+        word(0x98) != 0x80100000 || word(0x9c) != 0x80000000 || word(0xcc))
+        return DeviceEpocRom5::none;
+    constexpr auto nameBytes = sizeof(psionSeries5RomName5) - 1;
+    if (word(0x80) == 0x00910101 && !std::memcmp(name145, psionSeries5RomName5, nameBytes))
+        return DeviceEpocRom5::series5;
+    if (word(0x80) == 0x00710001 && !std::memcmp(name113, psionSeries5RomName5, nameBytes))
+        return DeviceEpocRom5::series5Early;
+    return DeviceEpocRom5::none;
+}
+
+inline constexpr DeviceFirmwareFile5 osarisFirmware5[] = {
+    {"Osaris_v1.02(209)_eng.bin", 8u << 20,
+     "da4895c9363b098bd2247180ce92e978dd1e34e4c80995a9fd61adae72b032d3", 0x2ea9ff1e},
+    {"Osaris_v1.02(209)_fre.bin", 8u << 20,
+     "05ce4f3a4879c75fee75fa4b1896444ff8db0b721abf8ee1fe02f0e457ae1605", 0x9cbe31d0},
+};
+inline constexpr size_t osarisHeaderBytes5 = 0xd0;
+
 inline DeviceEpocRom5 deviceProfileEpocRom5(const uint8_t* data, size_t size) {
     constexpr size_t revoSize = 8u << 20, mc218Size = 12u << 20, fullSize = 16u << 20;
     if (!data) return DeviceEpocRom5::none;
+    if (size == psionSeries5RomBytes5) {
+        const auto kind = deviceProfilePsionSeries5Rom5(data, data + psionSeries5NameOffset5,
+                                                       data + psionSeries5EarlyNameOffset5);
+        if (kind == DeviceEpocRom5::series5Early &&
+            frondSync::Sha256Hex(data, size) == psionSeries5Build113Firmware5.sha256)
+            return DeviceEpocRom5::series5EarlyRepaired;
+        return kind;
+    }
     auto word = [&](size_t at) {
         return uint32_t(data[at]) | uint32_t(data[at + 1]) << 8 | uint32_t(data[at + 2]) << 16 | uint32_t(data[at + 3]) << 24;
     };
@@ -1028,6 +1116,14 @@ inline DeviceEpocRom5 deviceProfileEpocRom5(const uint8_t* data, size_t size) {
         return word(0) == 0xea000006 && word(4) == 0xea000006 && word(0x18) == 0xea00199b && word(0x278) == 0xeb0033ed
             ? DeviceEpocRom5::series5mxPro : DeviceEpocRom5::none;
     if (size != revoSize && size != mc218Size && size != fullSize) return DeviceEpocRom5::none;
+    if (size == revoSize && word(0) == 0xea00003e && word(4) == 0 && word(0x80) == 0x00d10201 &&
+        word(0x84) == 0xfe692c00 && word(0x8c) == 0x50000000 && word(0x90) == size &&
+        word(0x94) == 0x50000ca0 && word(0x98) == 0x80000000 && word(0xcc) == 0x50001710)
+        return DeviceEpocRom5::osaris;
+    if (size == revoSize && word(0) == 0xea00003e && word(4) == 0 && word(0x80) == 0x00920101 &&
+        word(0x84) == 0x2fc43000 && word(0x8c) == 0x50000000 && word(0x90) == size &&
+        word(0x94) == 0x50001010 && word(0x98) == 0x80100000 && word(0x9c) == 0x80000000 && word(0xcc) == 0)
+        return DeviceEpocRom5::geofox;
     // The MC218 has 12 MiB of physical ROM in a 16 MiB logical ROM image.
     if (word(0) != 0xea00003e || word(4) != 0xea0003cc || word(0x8c) != 0x50000000 ||
         word(0x90) != (size == mc218Size ? fullSize : size))
@@ -1046,11 +1142,14 @@ inline DeviceType5 deviceProfileEpocDevice5(DeviceEpocRom5 rom) {
            : rom == DeviceEpocRom5::revo618c ? deviceTypePsionRevo618c
            : rom == DeviceEpocRom5::series5mx ? deviceTypePsion5mx
            : rom == DeviceEpocRom5::mc218 ? deviceTypePsionMc218
-           : rom == DeviceEpocRom5::series5mxPro ? deviceTypePsion5mxPro : deviceTypeInvalid;
+           : rom == DeviceEpocRom5::series5mxPro ? deviceTypePsion5mxPro
+           : (rom == DeviceEpocRom5::series5 || rom == DeviceEpocRom5::series5EarlyRepaired) ? deviceTypePsionSeries5
+           : rom == DeviceEpocRom5::osaris ? deviceTypeOregonOsaris
+           : rom == DeviceEpocRom5::geofox ? deviceTypeGeofoxOne : deviceTypeInvalid;
 }
 inline bool deviceProfileTakesEpocRom5(int32_t deviceType, DeviceEpocRom5 rom) {
     if (rom == DeviceEpocRom5::revo) return deviceType == deviceTypePsionRevo || deviceType == deviceTypePsionRevoPlus;
-    return rom != DeviceEpocRom5::none && deviceType == deviceProfileEpocDevice5(rom);
+    return deviceType != deviceTypeInvalid && deviceType == deviceProfileEpocDevice5(rom);
 }
 
 // Whether a chosen 68k device can take a ROM whose header named info.profile. The IIIx, IIIxe, V, Vx, IIIe,
@@ -1102,7 +1201,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
     return profile && profile->board != DeviceBoard5::none && profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::s3c2442Rx1950 &&
-           profile->board != DeviceBoard5::pxa270Spitz && profile->board != DeviceBoard5::windermereRevo &&
+           profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
            profile->board != DeviceBoard5::sh7707HpLx;
 }
 
@@ -1111,7 +1210,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
 enum class DeviceOs5 { palmOs, windowsCe, linuxOs, epoc };
 inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (profile.board == DeviceBoard5::pxa270Spitz) return DeviceOs5::linuxOs;
-    if (profile.board == DeviceBoard5::windermereRevo) return DeviceOs5::epoc;
+    if (deviceTypeIsPsionEpoc5(profile.deviceType)) return DeviceOs5::epoc;
     if (profile.board == DeviceBoard5::s3c2442Rx1950 || profile.board == DeviceBoard5::sh7707HpLx)
         return DeviceOs5::windowsCe;
     return DeviceOs5::palmOs;
@@ -1248,13 +1347,14 @@ inline bool deviceProfileSupportsDesktop5(int32_t deviceType) {
 
 inline bool deviceProfileSupportsRam5(int32_t deviceType, uint32_t bytes) {
     const auto* profile = deviceProfile5(deviceType);
+    if (deviceType == deviceTypeGeofoxOne) return bytes == (4u << 20) || bytes == (16u << 20);
     return profile && bytes >= profile->minRam && bytes <= profile->maxRam &&
            bytes != 0 && (bytes & (bytes - 1)) == 0;
 }
 
 inline bool deviceProfileSupportsDisplay5(int32_t deviceType, int32_t mode) {
     const auto* profile = deviceProfile5(deviceType);
-    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_640x240) && (profile->displayModes & (1u << mode));
+    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_640x320) && (profile->displayModes & (1u << mode));
 }
 
 enum class DeviceFirmwareError5 { none, unknownDevice, norSize, explicitNand, nandSize, norLayout };

@@ -234,7 +234,7 @@ class RunningSheetsTest {
     }
 
     @Test fun everyPsionHasTheCaseSwitchInDisplaySettings() {
-        for (id in listOf("psion-revo", "psion-revo-plus", "psion-revo-618c", "psion-5mx", Device.PSION_MC218_ID, Device.PSION_5MX_PRO_ID))
+        for (id in listOf(Device.PSION_SERIES_5_ID, "psion-revo", "psion-revo-plus", "psion-revo-618c", "psion-5mx", Device.PSION_MC218_ID, Device.PSION_5MX_PRO_ID))
             assertTrue(id, DisplayRow.PSION_CASE in RunningSheets.displayRows(Device.byId(id)!!))
         for (device in Device.entries.filter { !it.epoc })
             assertFalse(device.id, DisplayRow.PSION_CASE in RunningSheets.displayRows(device))
@@ -251,7 +251,7 @@ class RunningSheetsTest {
     }
 
     @Test fun fiveMxUsesThePsionServicesInSavedMachines() {
-        for (id in listOf("psion-5mx", Device.PSION_MC218_ID, Device.PSION_5MX_PRO_ID)) {
+        for (id in listOf(Device.PSION_SERIES_5_ID, "psion-5mx", Device.PSION_MC218_ID, Device.PSION_5MX_PRO_ID)) {
             val device = Device.byId(id)!!
             assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
             assertEquals(SyncProtocol.PSION, SyncProtocol.forDevice(device))

@@ -22,6 +22,7 @@ struct PollLoop {
     bool staysSet;         // a pass stays while the bit is set (else while clear)
     uint8_t counter;       // register counting passes, kNoCounter: none
     uint32_t limit;        // the pass that makes counter reach limit leaves
+    uint32_t failing = 0;  // bit i: instruction i's condition fails in a pass that stays
 };
 
 constexpr uint8_t kNoCounter = 0xff;
@@ -55,16 +56,17 @@ constexpr uint32_t kPollLoopSpitzVsyncHigh[] = {0xe5943000, 0xe3130001, 0x0a0000
 
 // The Zaurus loops, matched only with cpuSetVsyncWait and kept out of kPollLoops (the ROM level polls).
 constexpr PollLoop kSpitzLoops[] = {
-    {PollLoopKind::spitzVsyncLow, kPollLoopSpitzVsyncLow, 13, 3, 4, 0x400, false, kNoCounter, 0},
-    {PollLoopKind::spitzVsyncHigh, kPollLoopSpitzVsyncHigh, 13, 3, 4, 0x400, true, kNoCounter, 0},
+    {PollLoopKind::spitzVsyncLow, kPollLoopSpitzVsyncLow, 13, 3, 4, 0x400, false, kNoCounter, 0, 0x124},
+    {PollLoopKind::spitzVsyncHigh, kPollLoopSpitzVsyncHigh, 13, 3, 4, 0x400, true, kNoCounter, 0, 0x124},
 };
 
 // What a pass that stays in the loop costs, and in *load what its load costs. Every instruction of a
-// staying pass runs. on: the cost model's table for core, otherwise 1 an instruction.
+// staying pass runs, the exits in l.failing with their condition failed. on: the cost model's table for
+// core, otherwise 1 an instruction.
 inline uint32_t pollPassCost(const PollLoop &l, bool on, cost::Core core, uint32_t *load) {
     uint32_t sum = 0;
     for (uint32_t i = 0; i < l.count; i++) {
-        const uint32_t c = on ? cost::armCost(l.code[i], core) : 1;
+        const uint32_t c = !on ? 1 : l.failing >> i & 1 ? cost::conditionFailedCost(core) : cost::armCost(l.code[i], core);
         if (!i) *load = c;
         sum += c;
     }

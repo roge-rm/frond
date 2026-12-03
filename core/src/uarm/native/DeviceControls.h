@@ -103,8 +103,10 @@ inline bool parseJogLandscape(const std::string& value, JogLandscape& placement)
 // Which hideable parts of a strip are shown.
 enum class ZaurusStyle { clamshell, view };
 // The Psion Revo family's bodies (DeviceControls' Revo art).
-// The Series 5mx family shares one wider body with a 640x240 LCD.
-enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, series5mxPro, series5mxProEnglish };
+// The Series 5mx family shares one wider body with a 640x240 LCD, the Series 5 the same body
+// with its own lid. The Oregon Osaris and the Geofox One have their own bodies.
+enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, series5mxPro, series5mxProEnglish,
+                         series5, series5German, series5Italian, series5Dutch, osaris, osarisFrench, geofox, geofoxUs };
 
 struct DeviceControlView {
     bool keyboard{true};
@@ -143,8 +145,34 @@ inline DeviceControlView deviceControlView(bool keyboard, JogPlacement jog) {
     return view;
 }
 // Pressed keys, one bit per KeyId.
-__extension__ typedef unsigned __int128 DeviceKeyMask;
-static_assert(keyIdCount<=128,"DeviceKeyMask has a bit per key");
+class DeviceKeyMask {
+    std::array<uint64_t, (keyIdCount + 63) / 64> bits{};
+   public:
+    DeviceKeyMask(uint64_t low = 0) : bits{low} {}
+    explicit operator bool() const { return std::any_of(bits.begin(), bits.end(), [](uint64_t word) { return word != 0; }); }
+    bool operator==(const DeviceKeyMask& other) const { return bits == other.bits; }
+    bool operator!=(const DeviceKeyMask& other) const { return !(*this == other); }
+    DeviceKeyMask& operator|=(const DeviceKeyMask& other) {
+        for (size_t i = 0; i < bits.size(); ++i) bits[i] |= other.bits[i];
+        return *this;
+    }
+    DeviceKeyMask operator|(const DeviceKeyMask& other) const { auto mask = *this; return mask |= other; }
+    DeviceKeyMask& operator&=(const DeviceKeyMask& other) {
+        for (size_t i = 0; i < bits.size(); ++i) bits[i] &= other.bits[i];
+        return *this;
+    }
+    DeviceKeyMask operator&(const DeviceKeyMask& other) const { auto mask = *this; return mask &= other; }
+    DeviceKeyMask operator~() const {
+        auto mask = *this;
+        for (auto& word : mask.bits) word = ~word;
+        return mask;
+    }
+    static DeviceKeyMask key(KeyId key) {
+        DeviceKeyMask mask;
+        mask.bits[key / 64] = uint64_t(1) << (key % 64);
+        return mask;
+    }
+};
 // Analogue stick position, each axis -1 to 1 with right and down positive; 0,0 and not held when let go.
 struct DeviceStick {
     float x{0}, y{0};
@@ -161,7 +189,7 @@ struct DeviceStick {
     }
     bool operator!=(const DeviceStick& o) const {return !(*this==o);}
 };
-inline DeviceKeyMask deviceKeyBit(KeyId key) {return DeviceKeyMask(1)<<key;}
+inline DeviceKeyMask deviceKeyBit(KeyId key) {return DeviceKeyMask::key(key);}
 // Button bar and silkscreen art from the device table. Reserved names have art for tests and renders.
 inline DeviceArt deviceArt(DeviceType5 device) { return deviceArtFor5(device); }
 inline DeviceArt deviceArt(const char* name) {
@@ -181,154 +209,164 @@ constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdP
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // App keys hit their whole pocket; the five-way entries place the direction parts. The TX's
-    // five-way nearly fills the bar's height, with each app key in its own pocket either side.
+    // key row is 1.21 times the LCD's width, so the bar is drawn at 260 units per LCD width: a thin
+    // join under the screen, the step to the key band at 12, the five-way reaching just above it,
+    // and a curved chin.
     static const DeviceButton tx[] = {
-        {keyIdHard1, {4,25,44,40}, "Home", DeviceControlIcon::home},
-        {keyIdHard2, {52,25,44,40}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard3, {224,25,44,40}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard4, {272,25,44,40}, "Web", DeviceControlIcon::web},
-        {keyIdUp, {150,9,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,61,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {111,32,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {191,32,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {131,28,58,28}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {2,26,38,35}, "Home", DeviceControlIcon::home},
+        {keyIdHard2, {50,26,38,35}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard3, {232,26,38,35}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard4, {280,26,38,35}, "Web", DeviceControlIcon::web},
+        {keyIdUp, {150,10,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,64,20,14}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {109,34,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {193,34,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {132,29,56,29}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile txProfile{320,84,tx,std::size(tx),{108,5,104,74},24,{131,28,58,28},
+    static const DeviceControlProfile txProfile{320,100,tx,std::size(tx),{106,7,108,73},24,{132,29,56,29},
                                                 DeviceControlStyle::tx,0.3f,1,10};
     // E2: app keys hard1-4 open Calendar, Contacts, Tasks and Note Pad, in pairs on one line either
-    // side of a rounded five-way that fills most of the bar, with a rounded select key.
+    // side of a rounded five-way, with a rounded select key. The key row is 1.21 times the LCD's
+    // width, so the bar is drawn at 261 units per LCD width, with the step to the key band at 14
+    // and a curved chin.
     static const DeviceButton e2[] = {
-        {keyIdHard1, {4,30,44,36}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {52,30,44,36}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {224,30,44,36}, "Tasks", DeviceControlIcon::tasks},
-        {keyIdHard4, {272,30,44,36}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {150,6,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,76,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {104,38,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {198,38,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {130,31,60,34}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {4,25,40,36}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {50,25,40,36}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {230,25,40,36}, "Tasks", DeviceControlIcon::tasks},
+        {keyIdHard4, {276,25,40,36}, "Note Pad", DeviceControlIcon::notes},
+        {keyIdUp, {150,7,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,67,20,14}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {105,33,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {197,33,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {132,26,56,34}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{101,3,118,90},26,{130,31,60,34},
+    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{102,4,116,78},24,{132,26,56,34},
                                                 DeviceControlStyle::e2,0.27f,1,12};
     // Zire 72: pill-shaped app keys in stacked pairs, Calendar over Contacts on the left and
     // Camera over Music on the right, round a rounded-square five-way with a rounded-rectangle
-    // select key. The ROM opens RealOne on hard3 and Camera on hard4.
+    // select key. The ROM opens RealOne on hard3 and Camera on hard4. Measured at 320 units per
+    // LCD width, under a 12-unit chrome lip, with the face's lower edge and the body's rim below.
     static const DeviceButton zire72[] = {
-        {keyIdHard1, {10,19,82,28}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {10,57,82,28}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {228,57,82,28}, "Music", DeviceControlIcon::music},
-        {keyIdHard4, {228,19,82,28}, "Camera", DeviceControlIcon::media},
-        {keyIdUp, {150,15,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,76,20,12}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {108,42,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {194,42,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {138,36,44,32}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {8,20,84,31}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {8,61,84,31}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {228,61,84,31}, "Music", DeviceControlIcon::music},
+        {keyIdHard4, {228,20,84,31}, "Camera", DeviceControlIcon::media},
+        {keyIdUp, {150,23,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,80,20,12}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {107,48,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {195,48,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {136,42,48,33}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile zire72Profile{320,104,zire72,std::size(zire72),{105,13,110,78},25,{138,36,44,32},
+    static const DeviceControlProfile zire72Profile{320,114,zire72,std::size(zire72),{103,19,114,78},25,{136,42,48,33},
                                                     DeviceControlStyle::zire72,0.5f,1,10};
     // m515 on a 160-wide screen, 2 units per pixel: four round app keys (Date Book, Address,
     // To Do, Note Pad), the outer ones higher, either side of two round scroll keys stacked in a
     // pill-shaped housing, on a tall chin. No five-way, so up and down hit as their own round keys.
+    // The real outer keys reach past the LCD, so the bar is drawn at 0.84 of the real size with
+    // its proportions kept (268 units to the LCD's width).
     static const DeviceButton m515[] = {
-        {keyIdHard1, {4,14,56,56}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {70,22,56,56}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {194,22,56,56}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {260,14,56,56}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {145,15,30,30}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {145,47,30,30}, "Down", DeviceControlIcon::down},
+        {keyIdHard1, {2,12,42,42}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {73,21,42,42}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {205,21,42,42}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {276,12,42,42}, "Note Pad", DeviceControlIcon::notes},
+        {keyIdUp, {146,17,28,28}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {146,51,28,28}, "Down", DeviceControlIcon::down},
     };
-    static const DeviceControlProfile m515Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m515Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m515,0.5f,2};
     // Palm IIIx on a 160-wide screen, 2 units per pixel: four round app keys in dark oval
     // pockets (Date Book, Address, To Do, Memo Pad), the outer ones a hair higher, round a
     // peanut-shaped scroll rocker that rocks up and down; its halves meet across the whole
     // drawn waist. The teal power key sits at the far left; the real one is outside the
-    // screen's width, so the row is pulled in to fit.
+    // screen's width, so the bar is drawn at 0.9 of the real size (288 units to the LCD's width).
     static const DeviceButton iiix[] = {
-        {keyIdHard1, {19,20,50,44}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {78,21,50,44}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {192,21,50,44}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {251,20,50,44}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {144,8,32,37}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {144,45,32,37}, "Down", DeviceControlIcon::down, 8},
-        {keyIdPower, {2,32,13,38}, "Power", DeviceControlIcon::power, 3},
+        {keyIdHard1, {18,23,46,42}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {82,24,46,42}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {192,24,46,42}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {256,23,46,42}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {145,11,30,36}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {145,47,30,36}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {2,24,13,40}, "Power", DeviceControlIcon::power, 3},
     };
-    static const DeviceControlProfile iiixProfile{320,88,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile iiixProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::iiix,0.5f,2};
     // Palm IIIe and IIIxe: the IIIx's bar, each in its own shade of grey.
-    static const DeviceControlProfile iiieProfile{320,88,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile iiieProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::iiie,0.5f,2};
-    static const DeviceControlProfile iiixeProfile{320,88,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile iiixeProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::iiixe,0.5f,2};
     // Palm III: the IIIx's keys, rocker and teal power key, in lighter grey plastic with the keys
     // in raised collars.
-    static const DeviceControlProfile palmIIIProfile{320,88,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile palmIIIProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
                                                      DeviceControlStyle::iii,0.5f,2};
     // Palm m125 on a 160-wide screen, 2 units per pixel: four round black keys sunk in pockets in
-    // the blue-grey face (Date Book, Address, To Do, Note Pad), the outer ones higher, either side
-    // of two black scroll keys in a peanut-shaped well. Each app key hits its whole pocket. The
-    // real outer keys sit wider than the LCD, so the row is pulled in to fit. Power is on the top
-    // edge, not on this face.
+    // the blue-grey plate (Date Book, Address, To Do, Note Pad), the outer ones much higher,
+    // either side of two black scroll keys in a peanut-shaped well, over the tall rounded chin.
+    // Each app key hits its whole pocket. The real outer keys sit wider than the LCD, so the bar
+    // is drawn at 0.78 of the real size (250 units to the LCD's width). Power is on the top edge,
+    // not on this face.
     static const DeviceButton m125[] = {
-        {keyIdHard1, {10,14,48,48}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {72,23,48,48}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {200,23,48,48}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {262,14,48,48}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {145,14,30,29}, "Up", DeviceControlIcon::up, 9},
-        {keyIdDown, {145,49,30,29}, "Down", DeviceControlIcon::down, 9},
+        {keyIdHard1, {2,12,48,48}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {66,46,48,48}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {206,46,48,48}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {270,12,48,48}, "Note Pad", DeviceControlIcon::notes},
+        {keyIdUp, {144,22,32,36}, "Up", DeviceControlIcon::up, 10},
+        {keyIdDown, {144,66,32,36}, "Down", DeviceControlIcon::down, 10},
     };
-    static const DeviceControlProfile m125Profile{320,88,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m125Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m125,0.5f,2};
     // Palm m100 and m105: the m125's keys and scroll well on charcoal plastic, the m105 a lighter
     // grey, with plain scroll keys.
-    static const DeviceControlProfile m100Profile{320,88,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m100Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m100,0.5f,2};
-    static const DeviceControlProfile m105Profile{320,88,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m105Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m105,0.5f,2};
     // Palm V and Vx on a 160-wide screen, 2 units per pixel: four small black oval keys, a little
     // wider than tall, in thin collars in the metal face (Date Book, Address, To Do, Memo Pad), the
     // outer ones higher, either side of one narrow, tall black rocker with a slight waist that
-    // rocks up and down. The real outer keys sit wider than the LCD, so the row is pulled in to fit. Power
-    // is on the top edge, not on this face.
+    // rocks up and down, over a chin whose lower edge curves up to the sides. The real outer keys
+    // sit wider than the LCD, so the bar is drawn at 0.9 of the real size (288 units to the LCD's
+    // width). Power is on the top edge, not on this face.
     static const DeviceButton v[] = {
-        {keyIdHard1, {20,27,38,32}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {84,35,38,32}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {198,35,38,32}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {262,27,38,32}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {144,12,32,36}, "Up", DeviceControlIcon::up, 16, DeviceControlSection::main, {144,12,32,72}},
-        {keyIdDown, {144,48,32,36}, "Down", DeviceControlIcon::down, 16, DeviceControlSection::main, {144,12,32,72}},
+        {keyIdHard1, {4,15,44,36}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {72,26,44,36}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {204,26,44,36}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {272,15,44,36}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {139,12,42,40}, "Up", DeviceControlIcon::up, 20, DeviceControlSection::main, {139,12,42,80}},
+        {keyIdDown, {139,52,42,40}, "Down", DeviceControlIcon::down, 20, DeviceControlSection::main, {139,12,42,80}},
     };
-    static const DeviceControlProfile vProfile{320,96,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile vProfile{320,110,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
                                                DeviceControlStyle::v,0.5f,2};
     // Palm Vx: the V's bar in a lighter silver.
-    static const DeviceControlProfile vxProfile{320,96,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile vxProfile{320,110,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
                                                 DeviceControlStyle::vx,0.5f,2};
     // Palm m500 and WorkPad c500: the m515's shape with black keys, on blue-grey silver and on black.
-    static const DeviceControlProfile m500Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m500Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m500,0.5f,2};
-    static const DeviceControlProfile c500Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile c500Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::c500,0.5f,2};
     // Palm m505 and m520: the m515's keys, on a lighter silver and on gunmetal.
-    static const DeviceControlProfile m505Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m505Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m505,0.5f,2};
-    static const DeviceControlProfile m520Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m520Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m520,0.5f,2};
     // Palm m130: the m125's keys on a pale silver face with a blue edge.
-    static const DeviceControlProfile m130Profile{320,88,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m130Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m130,0.5f,2};
     // Palm IIIc on a 160-wide screen, 2 units per pixel: the teal power key at the far left, then
     // four dark oval keys in matte grey collars (Date Book, Address, To Do, Memo Pad) in a straight
     // row, either side of two small separate oval scroll keys, one over the other.
+    // Drawn at 0.85 of the real size (272 units to the LCD's width) to fit the row and power key.
     static const DeviceButton iiic[] = {
-        {keyIdHard1, {22,24,48,44}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {80,24,48,44}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {192,24,48,44}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {250,24,48,44}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {147,25,26,16}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {147,47,26,16}, "Down", DeviceControlIcon::down, 8},
-        {keyIdPower, {2,32,13,38}, "Power", DeviceControlIcon::power, 3},
+        {keyIdHard1, {17,14,46,44}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {83,14,46,44}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {191,14,46,44}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {257,14,46,44}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {143,12,34,17}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {143,46,34,17}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {2,12,13,46}, "Power", DeviceControlIcon::power, 3},
     };
-    static const DeviceControlProfile iiicProfile{320,88,iiic,std::size(iiic),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile iiicProfile{320,96,iiic,std::size(iiic),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::iiic,0.5f,2};
     // CLIE PEG-TG50: round Home and Graffiti keys at the ends of the app row, five slim keys in
     // a raised bar between them (Date Book, Address, the scroll rocker split across its middle,
@@ -480,97 +518,101 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                     DeviceControlStyle::zodiac,0.5f,1,0,0,{0,0,0,0},0,150,320};
     // Windows Mobile iPAQs. Their strips are authored 480 units wide: 2 units per pixel under a
     // 240-wide screen, 1 under the iPAQ 210's 480-wide one.
-    // iPAQ 210: a thin black strip of four flat keys (Calendar, Start, OK, Messaging) split by a
-    // chrome shield five-way, wider than tall, level with the strip's top and hanging about
-    // 40% of its height below it, with a small recessed select key. The shield's art tapers to
-    // big rounded lower corners; its hit area is the navigator rect with a 24-unit corner.
+    // iPAQ 210: gloss black under the screen, a thin plain band, then a strip of four flat keys
+    // (Calendar, Start, OK, Messaging) split by a chrome shield five-way, wider than tall, level
+    // with the strip's top and hanging about 40% of its height below it, with a small recessed
+    // select key, over the measured chin. The shield's art tapers to big rounded lower corners;
+    // its hit area is the navigator rect with a 24-unit corner.
     static const DeviceButton ipaq210[] = {
-        {keyIdHard1, {2,11,80,70}, "Calendar", DeviceControlIcon::calendarGrid},
-        {keyIdHard2, {85,11,77,70}, "Start", DeviceControlIcon::start},
-        {keyIdHard3, {318,11,77,70}, "OK", DeviceControlIcon::ok},
-        {keyIdHard4, {398,11,80,70}, "Messaging", DeviceControlIcon::inbox},
-        {keyIdUp, {222,16,36,34}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {222,98,36,31}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {168,52,38,44}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {274,52,38,44}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {209,51,62,42}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {2,16,80,68}, "Calendar", DeviceControlIcon::calendarGrid},
+        {keyIdHard2, {85,16,77,68}, "Start", DeviceControlIcon::start},
+        {keyIdHard3, {318,16,77,68}, "OK", DeviceControlIcon::ok},
+        {keyIdHard4, {398,16,80,68}, "Messaging", DeviceControlIcon::inbox},
+        {keyIdUp, {222,20,36,34}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {222,102,36,31}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {168,56,38,44}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {274,56,38,44}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {209,55,62,42}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile ipaq210Profile{480,150,ipaq210,std::size(ipaq210),{166,14,148,117},24,{209,51,62,42},
+    static const DeviceControlProfile ipaq210Profile{480,176,ipaq210,std::size(ipaq210),{166,18,148,114},24,{209,55,62,42},
                                                      DeviceControlStyle::ipaq210,0.06f,1,6};
-    // iPAQ rx1950 on a 240-wide screen: four round dark keys in silver rings (Calendar, Contacts,
-    // Inbox, Wireless), the outer ones higher, close round a near-square mirror chrome five-way
-    // with a dark glossy centre key. Power is on the top edge.
+    // iPAQ rx1950 on a 240-wide screen: a thin band of the silver face, then four round dark keys
+    // in silver rings (Calendar, Contacts, Inbox, Wireless), the outer ones higher, close round a
+    // near-square mirror chrome five-way with a dark glossy centre key, over the big rounded U
+    // chin and the dark underside below it. Power is on the top edge.
     static const DeviceButton rx1950[] = {
-        {keyIdHard1, {9,27,66,66}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {80,49,66,66}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {334,49,66,66}, "Inbox", DeviceControlIcon::inbox},
-        {keyIdHard4, {405,27,66,66}, "Wireless", DeviceControlIcon::wireless},
+        {keyIdHard1, {6,21,64,64}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {78,43,64,64}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {338,43,64,64}, "Inbox", DeviceControlIcon::inbox},
+        {keyIdHard4, {410,21,64,64}, "Wireless", DeviceControlIcon::wireless},
         {keyIdUp, {222,20,36,30}, "Up", DeviceControlIcon::up},
         {keyIdDown, {222,104,36,30}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {174,60,36,34}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {270,60,36,34}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {214,54,52,46}, "Select", DeviceControlIcon::select},
+        {keyIdLeft, {176,59,36,34}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {268,59,36,34}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {215,55,50,42}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile rx1950Profile{480,150,rx1950,std::size(rx1950),{170,16,140,122},40,{214,54,52,46},
+    static const DeviceControlProfile rx1950Profile{480,212,rx1950,std::size(rx1950),{172,16,136,120},40,{215,55,50,42},
                                                     DeviceControlStyle::rx1950,0.5f,2,14};
-    // iPAQ h4350 on a 240-wide screen, the body scaled to the strip's width: four round keys
-    // (Calendar, Contacts, Inbox, Task switcher), the outer ones higher, round a chrome five-way
-    // in a chrome band, then the thumb keyboard on a slate panel: ten columns on a 46-unit
-    // pitch in four rows 44 units apart, each row sagging 24 units in the middle. Hiding the
-    // keyboard leaves the row. The keyboard keys take placeholder ids from the keyboard range
+    // iPAQ h4350 on a 240-wide screen. The real keyboard deck is about 1.37 times the screen's
+    // width; it keeps the strip's width here, the whole base scaled down with its proportions
+    // kept. A thin band of the silver face, four round keys (Calendar, Contacts, Inbox, Task
+    // switcher), the outer ones higher, round a chrome five-way in a chrome band, their lower
+    // halves on the navy deck, then the thumb keyboard: ten columns on a 45-unit pitch in four
+    // rows 44 units apart, each row sagging 24 units in the middle. Hiding the keyboard leaves
+    // the row and drops the deck. The keyboard keys take placeholder ids from the keyboard range
     // until a board maps them.
     static const DeviceButton h4350[] = {
-        {keyIdHard1, {48,42,44,44}, "Calendar", DeviceControlIcon::calendarGrid},
-        {keyIdHard2, {120,52,44,44}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {316,52,44,44}, "Inbox", DeviceControlIcon::inbox},
-        {keyIdHard4, {388,42,44,44}, "Task switcher", DeviceControlIcon::taskSwitch},
-        {keyIdUp, {228,34,24,18}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {228,90,24,16}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {192,58,22,24}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {266,58,22,24}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {222,54,36,32}, "Select", DeviceControlIcon::select},
-        {h4350Key(0), {17,117,32,30}, "Q", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(1), {63,126,32,30}, "W", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(2), {109,134,32,30}, "E", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(3), {155,138,32,30}, "R", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(4), {201,141,32,30}, "T", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(5), {247,141,32,30}, "Y", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(6), {293,138,32,30}, "U", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(7), {339,134,32,30}, "I", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(8), {385,126,32,30}, "O", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(9), {431,117,32,30}, "P", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(10), {17,161,32,30}, "A", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(11), {63,170,32,30}, "S", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(12), {109,178,32,30}, "D", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(13), {155,182,32,30}, "F", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(14), {201,185,32,30}, "G", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(15), {247,185,32,30}, "H", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(16), {293,182,32,30}, "J", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(17), {339,178,32,30}, "K", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(18), {385,170,32,30}, "L", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(19), {431,161,32,30}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(20), {17,205,32,30}, "Shift", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(21), {63,214,32,30}, "Z", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(22), {109,222,32,30}, "X", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(23), {155,226,32,30}, "C", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(24), {201,229,32,30}, "V", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(25), {247,229,32,30}, "B", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(26), {293,226,32,30}, "N", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(27), {339,222,32,30}, "M", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(28), {385,214,32,30}, "Exclamation mark", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(29), {431,205,32,30}, "OK", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(30), {17,249,32,30}, "Fn", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(31), {63,258,32,30}, "Tab", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(32), {109,266,32,30}, "Start", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(33), {155,270,32,30}, "Today", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(34), {200,273,80,30}, "Space", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(35), {293,270,32,30}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(36), {339,266,32,30}, "Comma", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(37), {385,258,32,30}, "Question mark", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(38), {431,249,32,30}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {keyIdHard1, {54,26,40,40}, "Calendar", DeviceControlIcon::calendarGrid},
+        {keyIdHard2, {124,32,40,40}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {316,32,40,40}, "Inbox", DeviceControlIcon::inbox},
+        {keyIdHard4, {386,26,40,40}, "Task switcher", DeviceControlIcon::taskSwitch},
+        {keyIdUp, {228,19,24,15}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {228,67,24,14}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {196,38,22,24}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {262,38,22,24}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {220,36,40,28}, "Select", DeviceControlIcon::select},
+        {h4350Key(0), {19,88,34,32}, "Q", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(1), {64,97,34,32}, "W", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(2), {109,105,34,32}, "E", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(3), {154,109,34,32}, "R", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(4), {199,112,34,32}, "T", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(5), {244,112,34,32}, "Y", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(6), {289,109,34,32}, "U", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(7), {334,105,34,32}, "I", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(8), {379,97,34,32}, "O", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(9), {424,88,34,32}, "P", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(10), {19,132,34,32}, "A", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(11), {64,141,34,32}, "S", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(12), {109,149,34,32}, "D", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(13), {154,153,34,32}, "F", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(14), {199,156,34,32}, "G", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(15), {244,156,34,32}, "H", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(16), {289,153,34,32}, "J", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(17), {334,149,34,32}, "K", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(18), {379,141,34,32}, "L", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(19), {424,132,34,32}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(20), {19,176,34,32}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(21), {64,185,34,32}, "Z", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(22), {109,193,34,32}, "X", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(23), {154,197,34,32}, "C", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(24), {199,200,34,32}, "V", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(25), {244,200,34,32}, "B", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(26), {289,197,34,32}, "N", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(27), {334,193,34,32}, "M", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(28), {379,185,34,32}, "Exclamation mark", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(29), {424,176,34,32}, "OK", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(30), {19,220,34,32}, "Fn", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(31), {64,229,34,32}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(32), {109,237,34,32}, "Start", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(33), {154,241,34,32}, "Today", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(34), {199,244,82,32}, "Space", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(35), {289,241,34,32}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(36), {334,237,34,32}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(37), {379,229,34,32}, "Question mark", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(38), {424,220,34,32}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
     };
-    static const DeviceControlProfile h4350Profile{480,324,h4350,std::size(h4350),{190,32,100,76},26,{222,54,36,32},
-                                                   DeviceControlStyle::h4350,0.5f,2,10,208};
+    static const DeviceControlProfile h4350Profile{480,286,h4350,std::size(h4350),{192,17,96,66},24,{220,36,40,28},
+                                                   DeviceControlStyle::h4350,0.5f,2,10,198};
     // Treo 650 under its 320x320 screen, 1 unit per pixel: a chrome band holding the round green
     // Phone and red End keys at the ends, Calendar and Mail inside them, the Home and Menu pills
     // above those and the oval five-way in the middle, then the thumb keyboard in four rows that
@@ -627,34 +669,36 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{99,36,112,70},35,{133,55,44,30},
                                                      DeviceControlStyle::treo650,0.42f,1,0,144,{0,0,0,0},0,0,0,0,0.1f};
-    // HP 360LX under its 640x240 screen, 1 unit per pixel: the lid's lower bezel with a small
-    // light at each corner and the hinge barrel, then the keyboard (hideable) in five rows of
-    // light keys with dark modifiers, from photos of Dan's US unit and a French one. The real
-    // keyboard is about 15% wider than the screen, so it is pulled in to fit; rows are 19 units
-    // apart with 15-unit keys. Legends are in hp360lxLegends, in this order.
+    // HP 360LX under its 640x240 screen, 1 unit per pixel: a thin stylised hinge join, then the
+    // base with the keyboard well in five rows of nearly square light keys and dark modifiers, from
+    // a straight-on photo of Dan's US unit. The whole strip is the keyboard: hiding it leaves
+    // nothing under the screen, as the device has no soft buttons. The real base is about 1.25 times the screen's width; it keeps the
+    // screen's width here, scaled down with its proportions kept, so keys are 33x28 on a 42.5 by 39
+    // pitch. Legends are in hp360lxLegends, in this order.
     static const DeviceButton hp360lx[] = {
-#define LX(n,x,y,w,label) {hp360lxKey(n), {x,y,w,15}, label, DeviceControlIcon::legend, 0, kb}
-        LX(0,22,58,31,"Esc"),LX(1,65,58,31,"1"),LX(2,108,58,31,"2"),LX(3,151,58,31,"3"),LX(4,194,58,31,"4"),
-        LX(5,237,58,31,"5"),LX(6,280,58,31,"6"),LX(7,322,58,31,"7"),LX(8,365,58,31,"8"),LX(9,408,58,31,"9"),
-        LX(10,451,58,31,"0"),LX(11,494,58,31,"Minus"),LX(12,537,58,31,"Equals"),LX(13,580,58,31,"Backspace"),
-        LX(14,18,77,31,"Grave"),LX(15,62,77,31,"Q"),LX(16,105,77,31,"W"),LX(17,148,77,31,"E"),LX(18,191,77,31,"R"),
-        LX(19,234,77,31,"T"),LX(20,276,77,31,"Y"),LX(21,319,77,31,"U"),LX(22,362,77,31,"I"),LX(23,405,77,31,"O"),
-        LX(24,448,77,31,"P"),LX(25,491,77,31,"Left bracket"),LX(26,534,77,31,"Right bracket"),
-        LX(27,577,77,31,"Backslash"),
-        LX(28,15,96,47,"Tab"),LX(29,76,96,31,"A"),LX(30,119,96,31,"S"),LX(31,162,96,31,"D"),LX(32,205,96,31,"F"),
-        LX(33,248,96,31,"G"),LX(34,291,96,31,"H"),LX(35,333,96,31,"J"),LX(36,376,96,31,"K"),LX(37,419,96,31,"L"),
-        LX(38,462,96,31,"Semicolon"),LX(39,505,96,31,"Apostrophe"),LX(40,562,96,57,"Enter"),
-        LX(41,13,115,68,"Shift"),LX(42,95,115,31,"Z"),LX(43,138,115,31,"X"),LX(44,181,115,31,"C"),
-        LX(45,224,115,31,"V"),LX(46,267,115,31,"B"),LX(47,310,115,31,"N"),LX(48,352,115,31,"M"),
-        LX(49,395,115,31,"Comma"),LX(50,438,115,31,"Full stop"),LX(51,481,115,31,"Slash"),LX(52,527,115,31,"Up"),
-        LX(53,573,115,42,"Caps"),
-        LX(54,13,134,40,"Ctrl"),LX(55,67,134,31,"Windows"),LX(56,113,134,42,"Alt"),LX(57,170,134,30,"Backlight"),
-        LX(58,217,134,183,"Space and on"),LX(59,414,134,30,"Fn"),LX(60,459,134,31,"Del"),LX(61,503,134,31,"Left"),
-        LX(62,547,134,31,"Down"),LX(63,594,134,32,"Right"),
+#define LX(n,x,y,w,label) {hp360lxKey(n), {x,y,w,28}, label, DeviceControlIcon::legend, 0, kb}
+        LX(0,28,36,33,"Esc"), LX(1,70,36,33,"1"), LX(2,112,36,33,"2"), LX(3,155,36,33,"3"), LX(4,198,36,33,"4"),
+        LX(5,240,36,33,"5"), LX(6,282,36,33,"6"), LX(7,325,36,33,"7"), LX(8,368,36,33,"8"), LX(9,410,36,33,"9"),
+        LX(10,452,36,33,"0"), LX(11,495,36,33,"Minus"), LX(12,538,36,33,"Equals"), LX(13,579,36,33,"Backspace"),
+        LX(14,28,75,34,"Grave"), LX(15,73,75,33,"Q"), LX(16,115,75,33,"W"), LX(17,157,75,33,"E"),
+        LX(18,199,75,33,"R"), LX(19,241,75,33,"T"), LX(20,284,75,33,"Y"), LX(21,326,75,33,"U"),
+        LX(22,368,75,33,"I"), LX(23,410,75,33,"O"), LX(24,452,75,33,"P"), LX(25,494,75,33,"Left bracket"),
+        LX(26,536,75,33,"Right bracket"), LX(27,578,75,34,"Backslash"),
+        LX(28,28,114,51,"Tab"), LX(29,88,114,33,"A"), LX(30,130,114,33,"S"), LX(31,173,114,33,"D"),
+        LX(32,215,114,33,"F"), LX(33,258,114,33,"G"), LX(34,300,114,33,"H"), LX(35,342,114,33,"J"),
+        LX(36,385,114,33,"K"), LX(37,427,114,33,"L"), LX(38,470,114,33,"Semicolon"), LX(39,512,114,33,"Apostrophe"),
+        LX(40,554,114,58,"Enter"),
+        LX(41,28,153,70,"Shift"), LX(42,108,153,33,"Z"), LX(43,151,153,33,"X"), LX(44,193,153,33,"C"),
+        LX(45,236,153,33,"V"), LX(46,278,153,33,"B"), LX(47,321,153,33,"N"), LX(48,364,153,33,"M"),
+        LX(49,406,153,33,"Comma"), LX(50,449,153,33,"Full stop"), LX(51,491,153,33,"Slash"), LX(52,533,153,33,"Up"),
+        LX(53,576,153,36,"Caps"),
+        LX(54,28,192,45,"Ctrl"), LX(55,82,192,34,"Windows"), LX(56,124,192,45,"Alt"), LX(57,180,192,33,"Backlight"),
+        LX(58,222,192,174,"Space and on"), LX(59,407,192,33,"Fn"), LX(60,450,192,33,"Del"), LX(61,493,192,33,"Left"),
+        LX(62,536,192,33,"Down"), LX(63,579,192,33,"Right"),
 #undef LX
     };
-    static const DeviceControlProfile hp360lxProfile{640,172,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::hp360lx,0.27f,1,0,124};
+    static const DeviceControlProfile hp360lxProfile{640,266,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
+                                                     DeviceControlStyle::hp360lx,0.22f,1,0,266};
     // The Sprint (CDMA) Treo 650: the same keys in Sprint's darker finish.
     static const DeviceControlProfile treo650SprintProfile=[] {
         auto p=treo650Profile;
@@ -662,62 +706,55 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         return p;
     }();
     // Zire 31 on a 160-wide screen, 2 units per pixel: a raised panel on the blue body with
-    // Calendar and Contacts as dark rounded squares either side of a black rounded-square
-    // five-way with an oval select key. The power key with its green light sits outside the
-    // screen's width on the real one, so it's pulled in to the far left.
+    // Calendar and Contacts as rounded keys either side of a black rounded-square five-way with
+    // a pill select key, and the power key with its green light left of the panel. The power key
+    // sits outside the LCD's width, so the bar is drawn at 266 units per LCD width.
     static const DeviceButton zire31[] = {
-        {keyIdPower, {2,38,13,34}, "Power", DeviceControlIcon::power},
-        {keyIdHard1, {30,31,48,48}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {242,31,48,48}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdUp, {150,11,20,16}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,86,20,16}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {117,46,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {185,46,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {140,42,40,28}, "Select", DeviceControlIcon::select},
+        {keyIdPower, {2,44,28,44}, "Power", DeviceControlIcon::power},
+        {keyIdHard1, {54,40,42,52}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {224,40,42,52}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdUp, {150,28,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,90,20,14}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {116,56,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {186,56,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {141,55,38,21}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile zire31Profile{320,112,zire31,std::size(zire31),{114,8,92,96},30,{140,42,40,28},
+    static const DeviceControlProfile zire31Profile{320,146,zire31,std::size(zire31),{112,24,96,83},24,{141,55,38,21},
                                                     DeviceControlStyle::zire31,0.3f,2};
-    // Palm Z22: silver app keys flank the wide five-way. The power cap sits at the left edge.
+    // Palm Z22: white Calendar and Contacts keys are the ends of one long capsule with the oval
+    // five-way ring over its middle; the power key and its green light sit at the left edge.
+    // Measured at 293 units per LCD width.
     static const DeviceButton palmZ22[] = {
-        {keyIdPower, {2,2,16,38}, "Power", DeviceControlIcon::power, 8},
-        {keyIdHard1, {23,22,87,60}, "Calendar", DeviceControlIcon::calendar, 30},
-        {keyIdHard2, {210,22,87,60}, "Contacts", DeviceControlIcon::contacts, 30},
-        {keyIdUp, {148,11,24,13}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {148,81,24,12}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {102,43,18,18}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {200,43,18,18}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {123,26,74,52}, "Select", DeviceControlIcon::select},
+        {keyIdPower, {2,4,16,22}, "Power", DeviceControlIcon::power, 8},
+        {keyIdHard1, {3,28,91,76}, "Calendar", DeviceControlIcon::calendar, 38},
+        {keyIdHard2, {226,28,91,76}, "Contacts", DeviceControlIcon::contacts, 38},
+        {keyIdUp, {148,16,24,13}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {148,102,24,12}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {97,56,18,18}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {205,56,18,18}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {116,34,88,62}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile palmZ22Profile{320,108,palmZ22,std::size(palmZ22),{99,8,122,88},44,{123,26,74,52},
+    static const DeviceControlProfile palmZ22Profile{320,138,palmZ22,std::size(palmZ22),{94,13,132,105},48,{116,34,88,62},
                                                      DeviceControlStyle::palmZ22,0.5f,2};
     // Pilot Professional on a 160-wide screen, 2 units per pixel: four round dark keys in round
     // collars (Date Book, Address, To Do, Memo Pad) either side of two flat scroll bars, one
-    // over the other. The teal power key sits outside the screen's width on the real one, so
-    // it's pulled in to the far left.
+    // over the other, over the chin and the lower lip. The teal power key sits outside the
+    // screen's width on the real one, so the bar is drawn at 0.89 of the real size (285 units to
+    // the LCD's width) with power at the far left. The 1000, 5000 and Personal share the body.
     static const DeviceButton pilot[] = {
-        {keyIdHard1, {17,18,46,46}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {77,18,46,46}, "Address", DeviceControlIcon::phone},
-        {keyIdUp, {136,20,48,20}, "Up", DeviceControlIcon::up, 10},
-        {keyIdDown, {136,64,48,20}, "Down", DeviceControlIcon::down, 10},
-        {keyIdHard3, {197,18,46,46}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {257,18,46,46}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdPower, {1,32,13,34}, "Power", DeviceControlIcon::power, 3},
+        {keyIdHard1, {16,11,46,46}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {74,11,46,46}, "Address", DeviceControlIcon::phone},
+        {keyIdUp, {138,12,44,18}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {138,38,44,18}, "Down", DeviceControlIcon::down, 8},
+        {keyIdHard3, {200,11,46,46}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {258,11,46,46}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdPower, {1,16,13,34}, "Power", DeviceControlIcon::power, 3},
     };
-    static const DeviceControlProfile pilotProfile{320,96,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile pilotProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::pilot,0.5f,2};
-    static const DeviceControlProfile pilotPersonalProfile{320,96,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile pilotPersonalProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
                                                            DeviceControlStyle::pilotPersonal,0.5f,2};
-    // The 1000 and 5000 share the wider key spacing and the lower lip on the front.
-    static const DeviceButton pilotEarly[] = {
-        {keyIdHard1, {16,27,38,38}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {76,27,38,38}, "Address", DeviceControlIcon::phone},
-        {keyIdUp, {138,30,44,16}, "Up", DeviceControlIcon::up, 5},
-        {keyIdDown, {138,56,44,16}, "Down", DeviceControlIcon::down, 5},
-        {keyIdHard3, {210,27,38,38}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {269,27,38,38}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdPower, {1,31,13,29}, "Power", DeviceControlIcon::power, 2},
-    };
-    static const DeviceControlProfile pilotEarlyProfile{320,112,pilotEarly,std::size(pilotEarly),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile pilotEarlyProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
                                                         DeviceControlStyle::pilotEarly,0.5f,2};
     // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel: four wide, flat chrome slats
     // edge to edge (Date Book, Address, To Do, Memo Pad) either side of a narrow rocker split
@@ -893,9 +930,14 @@ inline bool deviceControlShown(const DeviceButton& button, const DeviceControlVi
 inline bool deviceControlsAround(const DeviceControlProfile& profile, const DeviceControlView& view) {
     return profile.panelWidth>0 && view.arrangement==DeviceControlArrangement::around;
 }
+// The bar is left out: nothing of it is drawn, sized or hit. Callers pass the empty profile from
+// deviceControls(type, view) when bare. The TG50 keeps its keyboard.
+inline bool deviceControlsBare(const DeviceControlProfile& profile, const DeviceControlView& view) {
+    return view.bare && profile.style!=DeviceControlStyle::tg50;
+}
 // Visible lower controls keep their authored aspect ratio across the full TG50 body.
 inline int deviceControlsUnits(const DeviceControlProfile& profile, const DeviceControlView& view) {
-    if(deviceControlsAround(profile,view))return 0;
+    if(deviceControlsAround(profile,view) || deviceControlsBare(profile,view))return 0;
     return view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
 }
 // The TG50 profile with the game controller, which has grips for the around arrangement.
@@ -1157,6 +1199,7 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
                              int screenHeight, int x, int y, const DeviceControlView& view={},
                              KeyId* also=nullptr) {
     if(also)*also=keyInvalid;
+    if(deviceControlsBare(profile,view))return keyInvalid;
     // Integer window points hit-test at their pixel centre, in strip units.
     const DeviceControlTransform transform(profile,screenWidth,view);
     const float sx=(x+0.5f-transform.left)/transform.scale,sy=(y-screenHeight-transform.top+0.5f)/transform.scale;
@@ -1342,15 +1385,19 @@ inline DanaLayout danaLayout(int viewWidth, int viewHeight, bool keyboard) {
 // Ericsson MC218 and the German 5mx Pro) has its own wider art with the same key names and matrix
 // places, plus the three recorder buttons on the lid.
 // Key legends: UK on the Revo and Revo Plus, US on the Mako and the 618c; the 5mx's UK set, the
-// MC218's (the 5mx's legends, its own icon names) and the German 5mx Pro's.
-enum class RevoLegends { uk, us, series5mx, mc218, german };
+// MC218's (the 5mx's legends, its own icon names) and the German 5mx Pro's. The Series 5's UK,
+// German, Italian and Dutch sets, the Osaris's English and French and the Geofox One's UK and US.
+// Their keys carry the device's own keyboard matrix (column, row); see the art tables.
+enum class RevoLegends { uk, us, series5mx, mc218, german, series5, series5German, series5Italian, series5Dutch,
+                         osaris, osarisFrench, geofox, geofoxUs };
 // lid holds the 5mx's recorder buttons, in lid units.
 enum class RevoPart { keyboard, silkscreen, lid };
 enum class RevoMark { none, enter, del, up, down, left, right, fn,
                       menu, clipboard, infrared, zoomIn, zoomOut,
                       system, contacts, agenda, email, phone, time, calc, jotter, extras,
                       word, sheet, desktop, calendar, message, internet,
-                      shift, tab, record, play, stop };
+                      shift, tab, record, play, stop,
+                      data, sketch, filer, backlight, power };
 struct RevoKeyArt {
     const char* name;
     RevoPart part;
@@ -1384,12 +1431,45 @@ inline bool revoFiveMx(RevoVariant variant) {
 inline bool revoFiveMx(RevoLegends legends) {
     return legends==RevoLegends::series5mx || legends==RevoLegends::mc218 || legends==RevoLegends::german;
 }
+// Bodies that share art: the Revo's, the 5mx's, the Series 5's (the 5mx's body and keyboard, its
+// own lid), the Osaris's and the Geofox One's.
+enum class RevoFamily { revo, fiveMx, series5, osaris, geofox };
+inline RevoFamily revoFamily(RevoVariant variant) {
+    switch(variant) {
+        case RevoVariant::series5: case RevoVariant::series5German: case RevoVariant::series5Italian:
+        case RevoVariant::series5Dutch: return RevoFamily::series5;
+        case RevoVariant::osaris: case RevoVariant::osarisFrench: return RevoFamily::osaris;
+        case RevoVariant::geofox: case RevoVariant::geofoxUs: return RevoFamily::geofox;
+        default: return revoFiveMx(variant) ? RevoFamily::fiveMx : RevoFamily::revo;
+    }
+}
+inline RevoFamily revoFamily(RevoLegends legends) {
+    switch(legends) {
+        case RevoLegends::series5: case RevoLegends::series5German: case RevoLegends::series5Italian:
+        case RevoLegends::series5Dutch: return RevoFamily::series5;
+        case RevoLegends::osaris: case RevoLegends::osarisFrench: return RevoFamily::osaris;
+        case RevoLegends::geofox: case RevoLegends::geofoxUs: return RevoFamily::geofox;
+        default: return revoFiveMx(legends) ? RevoFamily::fiveMx : RevoFamily::revo;
+    }
+}
+inline bool revoHasRecorder(RevoVariant variant) {
+    const auto family = revoFamily(variant);
+    return family == RevoFamily::fiveMx || family == RevoFamily::series5;
+}
 inline RevoLegends revoDefaultLegends(RevoVariant variant) {
     switch(variant) {
         case RevoVariant::revo: case RevoVariant::revoPlus: return RevoLegends::uk;
         case RevoVariant::series5mx: case RevoVariant::series5mxProEnglish: return RevoLegends::series5mx;
         case RevoVariant::mc218: return RevoLegends::mc218;
         case RevoVariant::series5mxPro: return RevoLegends::german;
+        case RevoVariant::series5: return RevoLegends::series5;
+        case RevoVariant::series5German: return RevoLegends::series5German;
+        case RevoVariant::series5Italian: return RevoLegends::series5Italian;
+        case RevoVariant::series5Dutch: return RevoLegends::series5Dutch;
+        case RevoVariant::osaris: return RevoLegends::osaris;
+        case RevoVariant::osarisFrench: return RevoLegends::osarisFrench;
+        case RevoVariant::geofox: return RevoLegends::geofox;
+        case RevoVariant::geofoxUs: return RevoLegends::geofoxUs;
         default: return RevoLegends::us;
     }
 }
@@ -1400,7 +1480,7 @@ struct RevoGeometry {
     int bodyWidth, lidHeight, keyboardHeight;
     int digitiserWidth, digitiserHeight;
     int panelX, panelY, lcdX, lcdY, lcdWidth, lcdHeight;
-    // The charge light's window on the keyboard half, left of Q, in keyboard units.
+    // The charge light's window on the keyboard half, left of Q, in keyboard units; w 0 for none.
     SDL_Rect chargeLight;
 };
 // The Revo's: the icon names are printed under the panel.
@@ -1408,12 +1488,22 @@ constexpr RevoGeometry revoGeometryRevo{551,246,188,527,208,12,12,45,5,480,160,{
 // The 5mx's: the panel is 695x280 (MAME's psion5mx), names printed on the icon bar; the recorder
 // buttons sit in the top bezel, so the side bezels are equal.
 constexpr RevoGeometry revoGeometryFiveMx{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26}};
-inline const RevoGeometry& revoGeometry(RevoVariant variant) {
-    return revoFiveMx(variant) ? revoGeometryFiveMx : revoGeometryRevo;
+// The Osaris's: a 440x200 panel, the 320x200 LCD between five printed zones on each side, the
+// Revo's keyboard pitch and the hinge barrel under the panel. No charge light.
+constexpr RevoGeometry revoGeometryOsaris{551,282,188,440,200,55,32,60,0,320,200,{0,0,0,0}};
+// The Geofox One's: no touch panel, so the "panel" is the 640x320 LCD (taps drive the pointer);
+// the keyboard half holds the app keys, touchpad, keypad and the full keyboard.
+constexpr RevoGeometry revoGeometryGeofox{780,412,446,640,320,70,40,0,0,640,320,{0,0,0,0}};
+inline const RevoGeometry& revoGeometry(RevoFamily family) {
+    switch(family) {
+        case RevoFamily::fiveMx: case RevoFamily::series5: return revoGeometryFiveMx;
+        case RevoFamily::osaris: return revoGeometryOsaris;
+        case RevoFamily::geofox: return revoGeometryGeofox;
+        default: return revoGeometryRevo;
+    }
 }
-inline const RevoGeometry& revoGeometry(RevoLegends legends) {
-    return revoFiveMx(legends) ? revoGeometryFiveMx : revoGeometryRevo;
-}
+inline const RevoGeometry& revoGeometry(RevoVariant variant) {return revoGeometry(revoFamily(variant));}
+inline const RevoGeometry& revoGeometry(RevoLegends legends) {return revoGeometry(revoFamily(legends));}
 constexpr int revoBodyWidth=revoGeometryRevo.bodyWidth, revoLidHeight=revoGeometryRevo.lidHeight,
               revoKeyboardHeight=revoGeometryRevo.keyboardHeight;
 constexpr int revoDigitiserWidth=revoGeometryRevo.digitiserWidth, revoDigitiserHeight=revoGeometryRevo.digitiserHeight;
@@ -1515,8 +1605,13 @@ inline RevoLayout revoDeviceLayout(bool keyboard, float scale = 1, RevoVariant v
     const auto size = revoDeviceSize(keyboard, variant);
     return revoLayout(int(std::lround(size.x * scale)), int(std::lround(size.y * scale)), keyboard, variant);
 }
-// A key's matrix KeyId (revoKey), keyInvalid for a silkscreen icon.
+// True for an entry of the Geofox One's tables (revoArt's own entries, not copies).
+bool revoGeofoxKey(const RevoKeyArt& key);
+// A key's matrix KeyId, keyInvalid for a silkscreen icon or a key off the matrix. The Geofox One's
+// 8x12 matrix uses its own KeyId range (geofoxKey), and its power switch has its own input.
 inline KeyId revoArtKey(const RevoKeyArt& key) {
+    if (revoGeofoxKey(key))
+        return key.row >= 0 && key.column >= 0 ? geofoxKey(key.column, key.row) : keyIdPower;
     return key.row >= 0 && key.column >= 0 ? revoKey(key.column, key.row) : keyInvalid;
 }
 // A window point on the touch panel in the guest's pen coordinates (LCD pixels, past the LCD for the

@@ -29,6 +29,8 @@ static void vzProfiles();
 static void t415();
 static void rx1950();
 static void psionRevo();
+static void psionSeries5();
+static void geofoxOne();
 // The VZ Palms: the m125, m500 and WorkPad c500, on the Dana's board.
 static bool vzPalm(const DeviceProfile5& p) { return p.board == DeviceBoard5::vz328 && !deviceTypeIsDana5(p.deviceType); }
 static void originalHz();
@@ -80,7 +82,7 @@ int main() {
                 p.deviceType == deviceTypeTG50 || deviceTypeIsZodiac5(p.deviceType) ||
                 p.board == DeviceBoard5::ez328 ||
                 p.deviceType == deviceTypeFrankenE2 || p.board == DeviceBoard5::vz328 || p.deviceType == deviceTypeRx1950 ||
-                deviceTypeIsWindermere5(p.deviceType) || p.deviceType == deviceTypeHp360lx || deviceTypeIsZaurus5(p.deviceType)));
+                deviceTypeIsPsionEpoc5(p.deviceType) || p.deviceType == deviceTypeHp360lx || deviceTypeIsZaurus5(p.deviceType)));
         assert((p.deviceType == deviceTypeZire72) == (p.board == DeviceBoard5::pxa270Zire72));
         assert((p.deviceType == deviceTypeZire31) == (p.board == DeviceBoard5::pxa255Zire31));
         assert((p.deviceType == deviceTypePalmZ22) == (p.board == DeviceBoard5::s3c2410Z22));
@@ -102,14 +104,17 @@ int main() {
                 : p.deviceType == deviceTypeDanaWireless ? ram == (16u << 20)
                 : (p.deviceType == deviceTypeRx1950 || p.deviceType == deviceTypeTreo650) ? ram == (32u << 20)
                 : deviceTypeIsZaurus5(p.deviceType) ? ram == (64u << 20)
+                : p.deviceType == deviceTypePsionSeries5 ? ram == (4u << 20) || ram == (8u << 20)
                 : p.deviceType == deviceTypePsionRevo || p.deviceType == deviceTypeHp360lx ? ram == (8u << 20)
+                : p.deviceType == deviceTypeGeofoxOne ? ram == (4u << 20) || ram == (16u << 20)
+                : p.deviceType == deviceTypeOregonOsaris ? ram == (4u << 20) || ram == (8u << 20) || ram == (16u << 20)
                 : p.deviceType == deviceTypePsion5mxPro ? ram == (32u << 20)
                 : deviceTypeIsWindermere5(p.deviceType) ? ram == (16u << 20)
                 : ram == (32u << 20) || (p.deviceType != deviceTypeTX && p.deviceType != deviceTypeZire72 && ram == (16u << 20));
             assert(deviceConfigurationSupportsRamSize(p.deviceType, ram) == expected);
         }
-        for (int mode : {INT_MIN, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, INT_MAX}) {
-            const bool expected = mode >= 1 && mode <= 13 &&
+        for (int mode : {INT_MIN, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, INT_MAX}) {
+            const bool expected = mode >= 1 && mode <= 15 &&
                 ((p.deviceType == deviceTypePV && mode <= 8) || mode == int(p.defaultDisplay));
             assert(deviceConfigurationDeviceSupportsDisplayMode(p.deviceType, DisplayMode(mode)) == expected);
         }
@@ -154,7 +159,7 @@ int main() {
         nor.resize(at + 12);
         assert(!inspect().profile && !inspect().hasHeader);
     }
-    assert(desktopCount == 47 && names.size() == 50 && types.size() == 48);
+    assert(desktopCount == 50 && names.size() == 53 && types.size() == 51);
     assert(std::string(deviceName5(deviceTypeTX)) == "palm-tx" && std::string(deviceName5(deviceTypeE2)) == "palm-e2");
     assert(deviceProfileNamed5("palm-tx")->capabilities.serial && deviceProfileNamed5("palm-e2")->capabilities.serial);
     // Unknown names are refused, including numbers, old ids, case and prefixes.
@@ -423,20 +428,21 @@ int main() {
         assert(p.capabilities.microphone == (p.deviceType == deviceTypeTG50 || p.deviceType == deviceTypeZire72 ||
                                              p.deviceType == deviceTypeRx1950 || p.deviceType == deviceTypeTreo650 ||
                                              deviceTypeIsZaurus5(p.deviceType) ||
-                                             deviceTypeIsPsion5mxFamily5(p.deviceType)));
+                                             deviceTypeIsPsion5mxFamily5(p.deviceType) || p.deviceType == deviceTypePsionSeries5 ||
+                                             p.deviceType == deviceTypeGeofoxOne));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.backgroundPanel == (p.deviceType == deviceTypeTG50));
     // The snap-on modem: the III series and the V series connectors; the m100 series and the T415 (USB cradle) have none.
     // The Psions and HP use a modem on the serial port.
     for (const auto& p : deviceProfiles5)
         assert(p.capabilities.modem == ((p.board == DeviceBoard5::ez328 && p.art != DeviceArt::m100 && p.art != DeviceArt::m105) ||
-                                        (vzPalm(p) && p.deviceType != deviceTypeT415) || deviceTypeIsWindermere5(p.deviceType) ||
+                                        (vzPalm(p) && p.deviceType != deviceTypeT415) || deviceTypeIsPsionEpoc5(p.deviceType) ||
                                         p.deviceType == deviceTypeHp360lx));
     for (const auto& p : deviceProfiles5)
         assert(p.capabilities.irPhone == ((p.board == DeviceBoard5::ez328 && !deviceTypeIsPilot5(p.deviceType)) || vzPalm(p) || p.deviceType == deviceTypeTX ||
                                           p.deviceType == deviceTypeTG50 || p.deviceType == deviceTypeE2 ||
                                           p.deviceType == deviceTypeZire31 || p.deviceType == deviceTypeZire72 || deviceTypeIsZaurus5(p.deviceType) ||
                                           deviceTypeIsZodiac5(p.deviceType) ||
-                                          deviceTypeIsWindermere5(p.deviceType) || p.deviceType == deviceTypeHp360lx));
+                                          deviceTypeIsPsionEpoc5(p.deviceType) || p.deviceType == deviceTypeHp360lx));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.usbPrinter == deviceTypeIsDana5(p.deviceType));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.usbWifi == (p.deviceType == deviceTypeDana));
     for (const auto& p : deviceProfiles5) assert(p.capabilities.builtInWifi == (p.deviceType == deviceTypeDanaWireless));
@@ -512,6 +518,8 @@ int main() {
     danaWirelessInventory();
     originalHz();
     psionRevo();
+    psionSeries5();
+    geofoxOne();
 
     static_assert(hp360lxNorBytes5 == HpLx::romBytes);
     const auto* hp = deviceProfileNamed5("hp-360lx");
@@ -693,9 +701,57 @@ static void originalHz() {
         assert(deviceProfileOriginalHz5(p.deviceType) ==
                (pxa270 ? 312000000u : clock200 ? 200000000u : p.deviceType == deviceTypeRx1950 ? 296352000u :
                 deviceTypeIsZaurus5(p.deviceType) ? 416000000u : deviceTypeIsWindermere5(p.deviceType) ? 36864000u :
-                p.deviceType == deviceTypeHp360lx ? 60000000u : 100000000u));
+                (p.deviceType == deviceTypePsionSeries5 || p.deviceType == deviceTypeOregonOsaris || p.deviceType == deviceTypeGeofoxOne) ? 18432000u : p.deviceType == deviceTypeHp360lx ? 60000000u : 100000000u));
     }
     assert(deviceProfileOriginalHz5(deviceTypeInvalid) == 100000000 && deviceProfileOriginalHz5(deviceTypeIIIx) == 100000000);
+}
+
+static void geofoxOne() {
+    const auto* p = deviceProfileNamed5("geofox-one");
+    assert(p && p->deviceType == deviceTypeGeofoxOne && p->board == DeviceBoard5::eigerGeofox);
+    assert(p->frontend.available && deviceTypeHasCompactFlash5(p->deviceType));
+    assert(deviceProfileSupportsRam5(p->deviceType, 4u << 20));
+    assert(!deviceProfileSupportsRam5(p->deviceType, 8u << 20));
+    assert(deviceProfileSupportsRam5(p->deviceType, 16u << 20));
+    auto display = deviceConfigurationDisplayConfigForMode(p->defaultDisplay);
+    assert(display.width == 640 && display.height == 320);
+}
+
+static void psionSeries5() {
+    const auto* p = deviceProfileNamed5("psion-series5");
+    assert(p && p->deviceType == deviceTypePsionSeries5 && p->group == DeviceGroup5::psion);
+    assert(p->board == DeviceBoard5::eigerSeries5 && deviceProfileOs5(*p) == DeviceOs5::epoc);
+    assert(p->frontend.available && !deviceProfileRunnerEligible5(p->deviceType) && p->art == DeviceArt::revo);
+    assert(deviceTypeHasCompactFlash5(p->deviceType) && p->norSize == psionSeries5RomBytes5);
+    assert(p->frontend.width == 640 && p->frontend.height == 240);
+    std::vector<uint8_t> rom(p->norSize);
+    put32(rom, 0, 0xea00003e);
+    put32(rom, 0x80, 0x00910101);
+    put32(rom, 0x8c, 0x50000000);
+    put32(rom, 0x90, p->norSize);
+    put32(rom, 0x94, 0x504138a0);
+    put32(rom, 0x98, 0x80100000);
+    put32(rom, 0x9c, 0x80000000);
+    std::memcpy(rom.data() + psionSeries5NameOffset5, psionSeries5RomName5, sizeof(psionSeries5RomName5));
+    auto kind = [&] { return deviceProfileEpocRom5(rom.data(), rom.size()); };
+    assert(kind() == DeviceEpocRom5::series5);
+    assert(deviceProfileEpocDevice5(kind()) == p->deviceType);
+    for (const auto& profile : deviceProfiles5)
+        assert(deviceProfileTakesEpocRom5(profile.deviceType, kind()) == (profile.deviceType == p->deviceType));
+
+    for (auto offset : {size_t(4), size_t(0x90), size_t(0x98), size_t(0x9c), size_t(0xcc), psionSeries5NameOffset5}) {
+        rom[offset] ^= 1;
+        assert(kind() == DeviceEpocRom5::none);
+        rom[offset] ^= 1;
+    }
+    assert(deviceProfileEpocRom5(rom.data(), rom.size() - 1) == DeviceEpocRom5::none);
+    put32(rom, 0x80, 0x00710001);
+    assert(kind() == DeviceEpocRom5::none);
+    put32(rom, 0x53e1c, 0xe51ff004);
+    put32(rom, 0x53e20, 0xffd002a8);
+    std::memcpy(rom.data() + psionSeries5EarlyNameOffset5, psionSeries5RomName5, sizeof(psionSeries5RomName5));
+    assert(kind() == DeviceEpocRom5::series5Early);
+    assert(!deviceProfileTakesEpocRom5(p->deviceType, kind()));
 }
 
 // Psion Revo: the Windermere board, run by frond from its ROM image (told by its EPOC header) and offered in
@@ -1108,7 +1164,7 @@ static void ezProfiles() {
     const auto* iiic = deviceProfileNamed5("palm-iiic");
     assert(iiic && iiic->deviceType == deviceTypeIIIc && iiic->art == DeviceArt::iiic && iiic->board == DeviceBoard5::ez328);
     assert(iiic->detect == DeviceDetect5::romHeader68k && iiic->companyId == palm && iiic->halId == 0x6173746e /* astn */);
-    assert(iiic->minRam == 8u << 20 && iiic->maxRam == iiic->minRam && iiic->frontend.stripHeight == 44);
+    assert(iiic->minRam == 8u << 20 && iiic->maxRam == iiic->minRam && iiic->frontend.stripHeight == 48);
     assert(iiic->cpuHz == 20250624);
     assert(deviceProfileColourLcd5(iiic->deviceType) && !deviceProfileColourLcd5(deviceTypeIIIx));
     assert(iiic->capabilities.modem && iiic->capabilities.irPhone && iiic->capabilities.serial);
@@ -1199,13 +1255,13 @@ static void vzProfiles() {
     constexpr uint32_t palm = 0x70616c6d, vstu = 0x76737475, vtrn = 0x7674726e, base = 0x10000000, vz = 0x0040;
     constexpr uint32_t ecty = 0x65637479, vlit = 0x766c6974, vhbs = 0x76686273, sfgo = 0x7366676f;
     const Vz devices[] = {
-        {"palm-m125", deviceTypeM125, DeviceArt::m125, DeviceDetect5::romHeader68k, vstu, 44, 8, false, 160},
-        {"palm-m500", deviceTypeM500, DeviceArt::m500, DeviceDetect5::romHeader68k, vtrn, 44, 8, false, 160},
-        {"ibm-workpad-c500", deviceTypeC500, DeviceArt::c500, DeviceDetect5::none, vtrn, 44, 8, false, 160},
-        {"palm-m505", deviceTypeM505, DeviceArt::m505, DeviceDetect5::romHeader68k, ecty, 44, 8, true, 160},
-        {"palm-m515", deviceTypeM515, DeviceArt::m515, DeviceDetect5::romHeader68k, vlit, 44, 16, true, 160},
-        {"palm-m130", deviceTypeM130, DeviceArt::m130, DeviceDetect5::romHeader68k, vhbs, 44, 8, true, 160},
-        {"palm-m520", deviceTypeM520, DeviceArt::m520, DeviceDetect5::romHeader68k, sfgo, 88, 16, true, 320},
+        {"palm-m125", deviceTypeM125, DeviceArt::m125, DeviceDetect5::romHeader68k, vstu, 77, 8, false, 160},
+        {"palm-m500", deviceTypeM500, DeviceArt::m500, DeviceDetect5::romHeader68k, vtrn, 59, 8, false, 160},
+        {"ibm-workpad-c500", deviceTypeC500, DeviceArt::c500, DeviceDetect5::none, vtrn, 59, 8, false, 160},
+        {"palm-m505", deviceTypeM505, DeviceArt::m505, DeviceDetect5::romHeader68k, ecty, 59, 8, true, 160},
+        {"palm-m515", deviceTypeM515, DeviceArt::m515, DeviceDetect5::romHeader68k, vlit, 59, 16, true, 160},
+        {"palm-m130", deviceTypeM130, DeviceArt::m130, DeviceDetect5::romHeader68k, vhbs, 77, 8, true, 160},
+        {"palm-m520", deviceTypeM520, DeviceArt::m520, DeviceDetect5::romHeader68k, sfgo, 118, 16, true, 320},
     };
     for (const auto& d : devices) {
         const auto* p = deviceProfileNamed5(d.name);
@@ -1307,7 +1363,7 @@ static void rx1950() {
     assert(p->requiresExplicitNand && p->minRam == 32u << 20 && p->maxRam == p->minRam && p->cpuHz == 296352000);
     assert(p->defaultDisplay == DisplayMode::mode_240x320 && p->displayModes == (1u << 4));
     assert(p->frontend.width == 240 && p->frontend.height == 320 && !p->frontend.silkscreenHeight &&
-           p->frontend.stripHeight == 89 && p->frontend.sdSlot && p->frontend.available);
+           p->frontend.stripHeight == 106 && p->frontend.sdSlot && p->frontend.available);
     // SD cards from 32 MB to 2 GB (no SDHC in WM5).
     assert(p->sdMin == 32u << 20 && p->sdMax == 2048ull << 20 && deviceProfileSdSizeValid5(p->deviceType, 1024ull << 20) &&
            !deviceProfileSdSizeValid5(p->deviceType, 4096ull << 20));

@@ -52,6 +52,12 @@ class Guest : public SoC {
         for(auto [key,down]:expected) {auto e=keyEventQueue->Pop();assert(e.key==key && e.keyDown==down);}
     }
     void noPen() {assert(penEventQueue->GetSize()==0);}
+    void pointerEvent(bool movement, bool menu, bool down, int x = -1, int y = -1) {
+        assert(penEventQueue->GetSize());
+        const auto event = penEventQueue->Pop();
+        const auto type = movement ? PenEvent::Pointer::move : menu ? PenEvent::Pointer::menu : PenEvent::Pointer::none;
+        assert(event.pointer == type && event.penDown == down && event.x == x && event.y == y);
+    }
     void pen(bool down,int x=0,int y=0) {
         assert(penEventQueue->GetSize()==1);auto e=penEventQueue->Pop();
         assert(e.penDown==down);if(down) { if(e.x!=x || e.y!=y)std::fprintf(stderr,"pen got %d,%d expected %d,%d\n",e.x,e.y,x,y);assert(e.x==x && e.y==y); }
@@ -401,6 +407,8 @@ static void artDevice(DeviceArt art) {
         assert(at(cx,s.y-3)==keyIdUp && at(s.x-3,cy)==keyIdLeft && at(s.x+s.w+2,cy)==keyIdRight && at(cx,s.y+s.h+2)==keyIdDown);
         assert(at(n.x+1,n.y+1)==keyInvalid && at(n.x+n.w-2,n.y+n.h-2)==keyInvalid);
         assert(at(cx,n.y-2)==keyInvalid && at(n.x-2,cy)==keyInvalid);
+        // Measured: the keys start under a thin lip, and the face and rim run on under the five-way.
+        assert(b[0].bounds.y<=20 && n.y<=20 && p.height-(n.y+n.h)>=14);
     } else {
         // m515: no five-way; the scroll keys are round and stacked, with a gap between them.
         assert(p.navigator.w==0);
@@ -418,10 +426,10 @@ static void artDevice(DeviceArt art) {
         assert(at((up.x+up.w+p.buttons[2].bounds.x)*0.5f,40)==keyInvalid);
         // The outer keys sit higher, as on the device.
         assert(p.buttons[0].bounds.y<p.buttons[1].bounds.y && p.buttons[3].bounds.y<p.buttons[2].bounds.y);
-        // The scroll housing, 5 units round the keys, has the same gap above, under the
-        // 4-unit bezel edge, as below.
+        // The scroll housing, 5 units round the keys, sits clear of the 4-unit bezel edge, over
+        // a chin taller than the gap above it.
         const int above=(up.y-5)-4,below=p.height-(dn.y+dn.h+5);
-        assert(above>=2 && std::abs(above-below)<=1);
+        assert(above>=2 && below>above);
     }
     // Every key has a visible pressed state, at 1x and 2x.
     for(float scale:{1.f,2.f}) {
@@ -521,7 +529,7 @@ static void artSilkscreen(DeviceArt art) {
 static void iiixArt(DeviceArt art) {
     const auto& p=deviceControls(art);
     const int width=160,height=220,u=2;
-    assert(p.width==320 && p.height==88 && p.unit==u && deviceControlsHeight(p)==44);
+    assert(p.width==320 && p.height==110 && p.unit==u && deviceControlsHeight(p)==55);
     assert(p.count==7 && p.navigator.w==0);
     assert(p.style==(art==DeviceArt::iiie ? DeviceControlStyle::iiie : art==DeviceArt::iiixe ? DeviceControlStyle::iiixe
                      : art==DeviceArt::iii ? DeviceControlStyle::iii : DeviceControlStyle::iiix));
@@ -546,8 +554,10 @@ static void iiixArt(DeviceArt art) {
     // App keys left to right, the outer ones level or a hair higher, with gaps between them.
     for(int k=1;k<4;++k)assert(b[k].bounds.x>b[k-1].bounds.x+b[k-1].bounds.w);
     assert(b[0].bounds.y<=b[1].bounds.y && b[1].bounds.y-b[0].bounds.y<=2 && b[3].bounds.y==b[0].bounds.y && b[2].bounds.y==b[1].bounds.y);
-    assert(at((b[0].bounds.x+b[0].bounds.w+b[1].bounds.x)*0.5f,46)==keyInvalid);
-    assert(at((b[2].bounds.x+b[2].bounds.w+b[3].bounds.x)*0.5f,46)==keyInvalid);
+    assert(at((b[0].bounds.x+b[0].bounds.w+b[1].bounds.x)*0.5f,44)==keyInvalid);
+    assert(at((b[2].bounds.x+b[2].bounds.w+b[3].bounds.x)*0.5f,44)==keyInvalid);
+    // A deep chin under the row, as on the device.
+    assert(p.height-(b[5].bounds.y+b[5].bounds.h)>=24 && p.height-(b[0].bounds.y+b[0].bounds.h)>=40);
     // The rocker: up above its waist, down below, no gap, and gaps to the keys either side.
     const auto& up=b[4].bounds;const auto& dn=b[5].bounds;
     assert(up.x==dn.x && up.y+up.h==dn.y && b[1].bounds.x+b[1].bounds.w<up.x && up.x+up.w<b[2].bounds.x);
@@ -555,8 +565,8 @@ static void iiixArt(DeviceArt art) {
     assert(at(160,up.y+3)==keyIdUp && at(160,dn.y+dn.h-3)==keyIdDown);
     // The split row hits across the drawn waist, off centre too.
     for(float x:{153.f,155.f,165.f,167.f})assert(at(x,dn.y)==keyIdUp || at(x,dn.y)==keyIdDown);
-    assert(at((b[1].bounds.x+b[1].bounds.w+up.x)*0.5f,44)==keyInvalid);
-    assert(at((up.x+up.w+b[2].bounds.x)*0.5f,44)==keyInvalid);
+    assert(at((b[1].bounds.x+b[1].bounds.w+up.x)*0.5f,46)==keyInvalid);
+    assert(at((up.x+up.w+b[2].bounds.x)*0.5f,46)==keyInvalid);
     // Power: a small rounded rectangle at the left edge, apart from Date Book.
     const auto& pw=b[6].bounds;
     assert(b[6].corner>0 && b[6].corner<pw.w*0.5f && pw.x+pw.w<b[0].bounds.x);
@@ -565,7 +575,7 @@ static void iiixArt(DeviceArt art) {
     assert(at(0.5f,pw.y+pw.h*0.5f)==keyInvalid && at(pw.x+pw.w*0.5f,pw.y-2)==keyInvalid);
     // Every key, power included, has a visible pressed state at 2x and 4x.
     for(float scale:{2.f,4.f}) {
-        auto* surface=SDL_CreateRGBSurfaceWithFormat(0,int(width*scale),int(44*scale),32,SDL_PIXELFORMAT_RGBA32);
+        auto* surface=SDL_CreateRGBSurfaceWithFormat(0,int(width*scale),int(55*scale),32,SDL_PIXELFORMAT_RGBA32);
         auto* renderer=SDL_CreateSoftwareRenderer(surface);assert(surface && renderer);
         auto sum=[&](float x,float y) {return brightness(readPixel(surface,int(x/u*scale),int(y/u*scale)));};
         for(size_t i=0;i<p.count;++i) {
@@ -652,7 +662,7 @@ static void iiixArt(DeviceArt art) {
 static void m125Art(DeviceArt art) {
     const auto& p=deviceControls(art);
     const int width=160,height=220,u=2;
-    assert(p.width==320 && p.height==88 && p.unit==u && deviceControlsHeight(p)==44);
+    assert(p.width==320 && p.height==154 && p.unit==u && deviceControlsHeight(p)==77);
     assert(p.count==6 && p.navigator.w==0);
     assert(p.style==(art==DeviceArt::m100 ? DeviceControlStyle::m100 : art==DeviceArt::m105 ? DeviceControlStyle::m105
                      : art==DeviceArt::m130 ? DeviceControlStyle::m130 : DeviceControlStyle::m125));
@@ -676,18 +686,22 @@ static void m125Art(DeviceArt art) {
     // App keys left to right, the outer ones higher, with gaps between them.
     for(int k=1;k<4;++k)assert(b[k].bounds.x>b[k-1].bounds.x+b[k-1].bounds.w);
     assert(b[0].bounds.y<b[1].bounds.y && b[3].bounds.y<b[2].bounds.y);
-    assert(at((b[0].bounds.x+b[0].bounds.w+b[1].bounds.x)*0.5f,50)==keyInvalid);
-    assert(at((b[2].bounds.x+b[2].bounds.w+b[3].bounds.x)*0.5f,50)==keyInvalid);
+    // The outer keys reach the strip's ends and sit a key's radius or more higher, and the rounded
+    // chin runs on under the lowest key.
+    assert(b[0].bounds.x<=4 && b[3].bounds.x+b[3].bounds.w>=316 && b[1].bounds.y-b[0].bounds.y>=b[0].bounds.h/2);
+    assert(p.height-(b[5].bounds.y+b[5].bounds.h)>=40);
+    assert(at((b[0].bounds.x+b[0].bounds.w+b[1].bounds.x)*0.5f,52)==keyInvalid);
+    assert(at((b[2].bounds.x+b[2].bounds.w+b[3].bounds.x)*0.5f,52)==keyInvalid);
     // Scroll keys: up over down with a gap between them, and gaps to the keys either side.
     const auto& up=b[4].bounds;const auto& dn=b[5].bounds;
     assert(up.x==dn.x && up.y+up.h<dn.y && b[1].bounds.x+b[1].bounds.w<up.x && up.x+up.w<b[2].bounds.x);
     assert(at(160,(up.y+up.h+dn.y)*0.5f)==keyInvalid);
     assert(at(160,up.y+3)==keyIdUp && at(160,dn.y+dn.h-3)==keyIdDown);
-    assert(at((b[1].bounds.x+b[1].bounds.w+up.x)*0.5f,50)==keyInvalid);
-    assert(at((up.x+up.w+b[2].bounds.x)*0.5f,50)==keyInvalid);
+    assert(at((b[1].bounds.x+b[1].bounds.w+up.x)*0.5f,62)==keyInvalid);
+    assert(at((up.x+up.w+b[2].bounds.x)*0.5f,62)==keyInvalid);
     // Every key has a visible pressed state at 1x, 2x and 4x, and holding one scroll key leaves the other alone.
     for(float scale:{1.f,2.f,4.f}) {
-        auto* surface=SDL_CreateRGBSurfaceWithFormat(0,int(width*scale),int(44*scale),32,SDL_PIXELFORMAT_RGBA32);
+        auto* surface=SDL_CreateRGBSurfaceWithFormat(0,int(width*scale),int(77*scale),32,SDL_PIXELFORMAT_RGBA32);
         auto* renderer=SDL_CreateSoftwareRenderer(surface);assert(surface && renderer);
         auto sum=[&](float x,float y) {return brightness(readPixel(surface,int(x/u*scale),int(y/u*scale)));};
         for(size_t i=0;i<p.count;++i) {
@@ -764,7 +778,7 @@ static void m125Art(DeviceArt art) {
 static void vArt(DeviceArt art) {
     const auto& p=deviceControls(art);
     const int width=160,height=220,u=2;
-    assert(p.width==320 && p.height==96 && p.unit==u && deviceControlsHeight(p)==48);
+    assert(p.width==320 && p.height==110 && p.unit==u && deviceControlsHeight(p)==55);
     assert(p.count==6 && p.navigator.w==0 && p.style==(art==DeviceArt::vx ? DeviceControlStyle::vx : DeviceControlStyle::v));
     const KeyId keys[]={keyIdHard1,keyIdHard2,keyIdHard3,keyIdHard4,keyIdUp,keyIdDown};
     for(size_t i=0;i<p.count;++i)assert(p.buttons[i].key==keys[i]);
@@ -786,19 +800,21 @@ static void vArt(DeviceArt art) {
     // App keys left to right, wider than tall, the outer ones higher, with gaps between them and
     // the rocker.
     for(int k=1;k<4;++k)assert(b[k].bounds.x>b[k-1].bounds.x+b[k-1].bounds.w);
-    for(int k=0;k<4;++k)assert(b[k].bounds.w>b[k].bounds.h && b[k].bounds.w<=40);
+    for(int k=0;k<4;++k)assert(b[k].bounds.w>b[k].bounds.h && b[k].bounds.w<=48);
     assert(b[0].bounds.y<b[1].bounds.y && b[3].bounds.y<b[2].bounds.y);
     assert(b[4].shape.w<=b[0].bounds.w && b[4].shape.h>=2*b[0].bounds.h);
-    assert(at((b[0].bounds.x+b[0].bounds.w+b[1].bounds.x)*0.5f,50)==keyInvalid);
-    assert(at((b[2].bounds.x+b[2].bounds.w+b[3].bounds.x)*0.5f,50)==keyInvalid);
+    assert(at((b[0].bounds.x+b[0].bounds.w+b[1].bounds.x)*0.5f,38)==keyInvalid);
+    assert(at((b[2].bounds.x+b[2].bounds.w+b[3].bounds.x)*0.5f,38)==keyInvalid);
+    // A chin under the row, taller than the gap over the outer keys.
+    assert(p.height-(b[5].bounds.y+b[5].bounds.h)>=16 && p.height-(b[1].bounds.y+b[1].bounds.h)>b[0].bounds.y);
     // Rocker: up above the split, down below it, no gap; its rounded ends miss at the corners.
     const auto& up=b[4].bounds;const auto& dn=b[5].bounds;
     assert(up.x==dn.x && up.y+up.h==dn.y && b[4].shape.h==up.h+dn.h && b[1].bounds.x+b[1].bounds.w<up.x && up.x+up.w<b[2].bounds.x);
     assert(at(160,dn.y-1)==keyIdUp && at(160,dn.y+1)==keyIdDown && at(up.x+2,dn.y-1)==keyIdUp && at(up.x+up.w-3,dn.y+1)==keyIdDown);
     assert(at(up.x+1,up.y+1)==keyInvalid && at(dn.x+dn.w-2,dn.y+dn.h-2)==keyInvalid);
-    assert(at((b[1].bounds.x+b[1].bounds.w+up.x)*0.5f,48)==keyInvalid && at((up.x+up.w+b[2].bounds.x)*0.5f,48)==keyInvalid);
+    assert(at((b[1].bounds.x+b[1].bounds.w+up.x)*0.5f,44)==keyInvalid && at((up.x+up.w+b[2].bounds.x)*0.5f,44)==keyInvalid);
     for(float scale:{1.f,2.f,4.f}) {
-        auto* surface=SDL_CreateRGBSurfaceWithFormat(0,int(width*scale),int(48*scale),32,SDL_PIXELFORMAT_RGBA32);
+        auto* surface=SDL_CreateRGBSurfaceWithFormat(0,int(width*scale),int(55*scale),32,SDL_PIXELFORMAT_RGBA32);
         auto* renderer=SDL_CreateSoftwareRenderer(surface);assert(surface && renderer);
         auto sum=[&](float x,float y) {return brightness(readPixel(surface,int(x/u*scale),int(y/u*scale)));};
         // Every key has a visible pressed state, on the key away from its icon.
@@ -855,7 +871,7 @@ static void vArt(DeviceArt art) {
 static void iiicArt() {
     const auto& p=deviceControls(DeviceArt::iiic);
     const int width=160,height=220,u=2;
-    assert(p.width==320 && p.height==88 && p.unit==u && p.count==7 && p.style==DeviceControlStyle::iiic && p.navigator.w==0);
+    assert(p.width==320 && p.height==96 && p.unit==u && p.count==7 && p.style==DeviceControlStyle::iiic && p.navigator.w==0);
     const KeyId keys[]={keyIdHard1,keyIdHard2,keyIdHard3,keyIdHard4,keyIdUp,keyIdDown,keyIdPower};
     for(size_t i=0;i<p.count;++i)assert(p.buttons[i].key==keys[i]);
     auto at=[&](float x,float y) {
@@ -879,7 +895,7 @@ static void iiicArt() {
     // The scroll keys are flat ovals well under half an app key's height.
     assert(up.w>up.h && dn.w>dn.h && up.h*2<b[0].bounds.h*0.8f && dn.h==up.h);
     for(float scale:{2.f,4.f}) {
-        auto* surface=SDL_CreateRGBSurfaceWithFormat(0,int(width*scale),int(44*scale),32,SDL_PIXELFORMAT_RGBA32);
+        auto* surface=SDL_CreateRGBSurfaceWithFormat(0,int(width*scale),int(48*scale),32,SDL_PIXELFORMAT_RGBA32);
         auto* renderer=SDL_CreateSoftwareRenderer(surface);assert(surface && renderer);
         auto sum=[&](float x,float y) {return brightness(readPixel(surface,int(x/u*scale),int(y/u*scale)));};
         for(size_t i=0;i<p.count;++i) {
@@ -918,6 +934,21 @@ static void iiicArt() {
 }
 
 // Devices that share a bar share its keys and silkscreen, each in its own body colour.
+// The bar left out: through the full profile with the bare view, the strip has no height and
+// nothing in the area it covered hits, though keys there hit with the bar shown.
+static void bareBar(DeviceArt art, int width, int height) {
+    const auto& p=deviceControls(art);
+    DeviceControlView bare;bare.bare=true;
+    const int rows=deviceControlsHeight(p,width);
+    assert(p.count>0 && rows>0 && deviceControlsHeight(p,width,bare)==0 && deviceControlsUnits(p,bare)==0);
+    int shown=0;
+    for(int y=height;y<height+rows;y+=2)for(int x=0;x<width;x+=2) {
+        assert(deviceControlAt(p,width,height,x,y,bare)==keyInvalid);
+        if(deviceControlAt(p,width,height,x,y)!=keyInvalid)++shown;
+    }
+    assert(shown>0);
+}
+
 static void sharedArt() {
     const std::pair<const char*,DeviceArt> names[]={
         {"palm-iiie",DeviceArt::iiie},{"palm-iiixe",DeviceArt::iiixe},{"palm-v",DeviceArt::v},{"palm-vx",DeviceArt::vx},
@@ -949,14 +980,15 @@ static void sharedArt() {
     assert(deviceSilkscreen(DeviceArt::m505).buttons==deviceSilkscreen(DeviceArt::m125).buttons);
     // The IIIc has its own bar.
     assert(deviceControls(DeviceArt::iiic).buttons!=deviceControls(DeviceArt::iiix).buttons);
-    // Body colour low in the strip between the keys, away from every key.
+    // Body colour in the chin under the scroll keys, a third of the way down to the bottom.
     auto body=[](DeviceArt art) {
         const auto& p=deviceControls(art);
         auto* s=SDL_CreateRGBSurfaceWithFormat(0,320,p.height,32,SDL_PIXELFORMAT_RGBA32);
         auto* r=SDL_CreateSoftwareRenderer(s);assert(s && r);
         drawDeviceControls(r,p,160,0,2,0);
-        const auto& k0=p.buttons[0].bounds;const auto& k1=p.buttons[1].bounds;
-        const auto c=readPixel(s,(k0.x+k0.w+k1.x)/2,p.height-8);
+        int low=0;
+        for(size_t i=0;i<p.count;++i)if(p.buttons[i].key==keyIdDown)low=p.buttons[i].bounds.y+p.buttons[i].bounds.h;
+        const auto c=readPixel(s,160,low+(p.height-low)/3);
         SDL_DestroyRenderer(r);SDL_FreeSurface(s);
         return c;
     };
@@ -975,6 +1007,15 @@ static void sharedArt() {
     // The c500 is black.
     const auto c=body(DeviceArt::c500);
     assert(c.r<80 && c.g<80 && c.b<80);
+    // Controls hidden: the whole bar goes, chin and body trim with it, and nothing under the
+    // screen hits, even through the full profile; the silkscreen, which carries soft buttons, stays.
+    for(auto type:{deviceTypePilot5000,deviceTypePilotPersonal,deviceTypeIIIx,deviceTypeIIIc,deviceTypeV,deviceTypeM125,
+                   deviceTypeM130,deviceTypeM515,deviceTypeC500}) {
+        DeviceControlView bare;bare.bare=true;
+        assert(deviceControls(type,bare).count==0);
+        bareBar(deviceArt(type),160,220);
+        assert(deviceSilkscreen(deviceArt(type)).count>0);
+    }
 }
 
 static void tg50Art() {
@@ -1102,7 +1143,7 @@ static void tg50Art() {
         assert(z>31 && bs==keyIdVoice-1);
         auto [zx,zy]=centre(z);
         mouse(SDL_MOUSEBUTTONDOWN,zx,zy);input.HandleEvents();guest.expect({{z,true}});
-        assert(input.PressedButtons()==deviceKeyBit(z) && (input.PressedButtons()>>32)!=0);
+        assert(input.PressedButtons()==deviceKeyBit(z) && (z >= 32)!=0);
         mouse(SDL_MOUSEMOTION,zx,zy-14);input.HandleEvents();guest.expect({{z,false}});assert(!input.PressedButtons());
         mouse(SDL_MOUSEBUTTONUP,zx,zy-14);input.HandleEvents();guest.expect({});
         auto [bx,by]=centre(bs);
@@ -1622,16 +1663,18 @@ static void tg50PadAttachWhileHeld();
 // four app keys either side of a five-way, and the h4350's thumb keyboard, which hides.
 static void ipaqArt() {
     struct Case { const char* name; DeviceArt art; int width, height, unit, units; DeviceControlStyle style; };
-    const Case cases[]={{"hp-ipaq-210",DeviceArt::hpIpaq210,480,640,1,150,DeviceControlStyle::ipaq210},
-                        {"hp-ipaq-rx1950",DeviceArt::hpIpaqRx1950,240,320,2,150,DeviceControlStyle::rx1950},
-                        {"hp-ipaq-h4350",DeviceArt::hpIpaqH4350,240,320,2,324,DeviceControlStyle::h4350}};
+    const Case cases[]={{"hp-ipaq-210",DeviceArt::hpIpaq210,480,640,1,176,DeviceControlStyle::ipaq210},
+                        {"hp-ipaq-rx1950",DeviceArt::hpIpaqRx1950,240,320,2,212,DeviceControlStyle::rx1950},
+                        {"hp-ipaq-h4350",DeviceArt::hpIpaqH4350,240,320,2,286,DeviceControlStyle::h4350}};
     for(const auto& c:cases) {
         assert(deviceArt(c.name)==c.art && !deviceSilkscreen(c.art).count);
         const auto& p=deviceControls(c.art);
         const int width=c.width,height=c.height,u=c.unit;
         assert(p.width==480 && p.height==c.units && p.unit==u && p.style==c.style && p.width==width*u);
         const bool keyboard=c.art==DeviceArt::hpIpaqH4350;
-        assert(p.count==(keyboard ? 48u : 9u) && p.keyboardHeight==(keyboard ? 208 : 0));
+        assert(p.count==(keyboard ? 48u : 9u) && p.keyboardHeight==(keyboard ? 198 : 0));
+        // A thin band between the screen and the keys.
+        assert(p.navigator.y<=20 && p.buttons[0].bounds.y<=26);
         const KeyId keys[]={keyIdHard1,keyIdHard2,keyIdHard3,keyIdHard4,keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
         for(size_t i=0;i<9;++i)assert(p.buttons[i].key==keys[i] && p.buttons[i].section==DeviceControlSection::main);
         auto at=[&](float x,float y,const DeviceControlView& view={}) {
@@ -1668,10 +1711,11 @@ static void ipaqArt() {
         assert(at(n.x+1,n.y+1)==keyInvalid && at(n.x+n.w-2,n.y+n.h-2)==keyInvalid);
         if(c.art==DeviceArt::hpIpaq210) {
             // A shield wider than tall, its top level with the key strip's, hanging less than half
-            // its height below the keys, round a small select key in its middle.
+            // its height below the keys, round a small select key in its middle, over a chin about
+            // as deep as the keys are tall.
             const int strip=b[0].bounds.y,stripEnd=b[0].bounds.y+b[0].bounds.h;
             assert(n.w*10>=n.h*12 && n.w*10<=n.h*14 && std::abs(n.y-strip)<=4);
-            assert(n.y+n.h>stripEnd && (n.y+n.h-stripEnd)*2<n.h && p.height-(n.y+n.h)<=20);
+            assert(n.y+n.h>stripEnd && (n.y+n.h-stripEnd)*2<n.h && p.height-(n.y+n.h)>=40 && p.height-stripEnd>=80);
             assert(sel.w*2<n.w && sel.h*2<n.h && std::abs(sel.x+sel.w/2-int(ncx))<=1);
             assert(std::abs(sel.y+sel.h*0.5f-ncy)<=4);
             for(int k=0;k<4;++k)assert(b[k].bounds.y==strip && b[k].bounds.h==stripEnd-strip);
@@ -1682,6 +1726,8 @@ static void ipaqArt() {
             assert(b[1].bounds.x-(b[0].bounds.x+b[0].bounds.w)<=8 && b[3].bounds.x-(b[2].bounds.x+b[2].bounds.w)<=8);
             assert(n.x-(b[1].bounds.x+b[1].bounds.w)<=30 && b[2].bounds.x-(n.x+n.w)<=30);
             assert(b[0].bounds.y<b[1].bounds.y && b[3].bounds.y<b[2].bounds.y);
+            // The big U chin under the keys, deeper than the five-way is tall less a little.
+            assert(p.height-(n.y+n.h)>=70 && p.height-(b[1].bounds.y+b[1].bounds.h)>=100);
         }
         // Every key and direction has a visible pressed state at 1x, 2x and 3x.
         for(float scale:{1.f,2.f,3.f}) {
@@ -1724,7 +1770,7 @@ static void ipaqArt() {
         for(size_t i=0;i<9;++i)assert(b[i].bounds.y+b[i].bounds.h<=row);
         // Hiding the keyboard takes off exactly its rows: the window loses keyboardHeight units,
         // the row's keys hit where they did, the keyboard's don't hit at all, and the row draws the
-        // same down to where its lower corners start.
+        // same down to the navy deck's top, which goes with the keyboard.
         const DeviceControlView hidden{false,true,false};
         assert(deviceControlsHeight(p,width)==p.height/u && deviceControlsHeight(p,width,hidden)==row/u);
         assert(deviceControlsUnits(p,hidden)==row && deviceControlsWidth(p,width,hidden)==width);
@@ -1746,14 +1792,71 @@ static void ipaqArt() {
                 const auto px=readPixel(bare,x,hHidden+1);
                 assert(px.r==255 && px.g==0 && px.b==255);
             }
-            // Above its rounded corners the row is identical.
-            const int same=int((row-32)/u*scale);
+            // The deck shows under the app keys' ends only with the keyboard.
+            const auto deckShown=readPixel(shown,int(10/u*scale),int(60/u*scale)),deckHidden=readPixel(bare,int(10/u*scale),int(60/u*scale));
+            assert(deckShown.b>deckShown.r+20 && brightness(deckShown)<330 && brightness(deckHidden)>420);
+            // Above the deck's top the row is identical.
+            const int same=int(44/u*scale);
             for(int y=0;y<same;++y)for(int x=0;x<w;x+=2) {
                 const auto a=readPixel(shown,x,y),d=readPixel(bare,x,y);
                 assert(a.r==d.r && a.g==d.g && a.b==d.b);
             }
             SDL_DestroyRenderer(r1);SDL_DestroyRenderer(r2);SDL_FreeSurface(shown);SDL_FreeSurface(bare);
         }
+    }
+}
+
+// Windows CE bars left out, and the HP 360LX's keyboard hidden: its whole strip is the keyboard
+// (no soft buttons), so nothing is left under the screen and nothing there hits.
+// Palm OS 5 bars left out: the whole strip goes, join and chin with it; the silkscreen, which
+// carries soft buttons, stays.
+static void palmOs5Hidden() {
+    bareBar(DeviceArt::tx,320,480);
+    bareBar(DeviceArt::e2,320,440);
+    bareBar(DeviceArt::zire72,320,440);
+    bareBar(DeviceArt::zire31,160,224);
+    bareBar(DeviceArt::palmZ22,160,228);
+    bareBar(DeviceArt::treo650,320,320);
+    bareBar(DeviceArt::treo650Sprint,320,320);
+    DeviceControlView bare;bare.bare=true;
+    for(auto type:{deviceTypeTX,deviceTypeE2,deviceTypeFrankenE2,deviceTypeZire72,deviceTypeZire31,deviceTypePalmZ22,deviceTypeTreo650})
+        assert(deviceControls(type,bare).count==0 && deviceControlsHeight(deviceControls(type,bare),160,bare)==0);
+    // The Sprint Treo's view picks its own art, which goes the same way.
+    DeviceControlView sprint;sprint.treoSprint=true;
+    assert(deviceControls(deviceTypeTreo650,sprint).style==DeviceControlStyle::treo650Sprint);
+    sprint.bare=true;
+    assert(deviceControls(deviceTypeTreo650,sprint).count==0 && deviceControlsHeight(deviceControls(deviceTypeTreo650,sprint),320,sprint)==0);
+    for(auto art:{DeviceArt::e2,DeviceArt::zire72,DeviceArt::zire31,DeviceArt::palmZ22})assert(deviceSilkscreen(art).count>0);
+}
+
+static void winceHidden() {
+    bareBar(DeviceArt::hpIpaq210,480,640);
+    bareBar(DeviceArt::hpIpaqRx1950,240,320);
+    bareBar(DeviceArt::hpIpaqH4350,240,320);
+    bareBar(DeviceArt::hp360lx,640,240);
+    DeviceControlView bare;bare.bare=true;
+    assert(deviceControls(deviceTypeRx1950,bare).count==0 && deviceControls(deviceTypeHp360lx,bare).count==0);
+    const auto& hp=deviceControls(DeviceArt::hp360lx);
+    DeviceControlView hidden;hidden.keyboard=false;
+    assert(deviceControlsHeight(hp,640)==hp.height && deviceControlsHeight(hp,640,hidden)==0);
+    for(int y=240;y<240+hp.height;y+=2)for(int x=0;x<640;x+=2)assert(deviceControlAt(hp,640,240,x,y,hidden)==keyInvalid);
+    // Every hit rect stays inside its strip, with no overlaps between keys.
+    for(auto art:{DeviceArt::hpIpaq210,DeviceArt::hpIpaqRx1950,DeviceArt::hpIpaqH4350,DeviceArt::hp360lx}) {
+        const auto& p=deviceControls(art);
+        for(size_t i=0;i<p.count;++i) {
+            const auto& r=p.buttons[i].bounds;
+            assert(r.x>=0 && r.y>=0 && r.x+r.w<=p.width && r.y+r.h<=p.height);
+            if(deviceNavigatorButton(p,p.buttons[i]))continue;
+            SDL_Rect clash;
+            assert(!p.navigator.w || !SDL_IntersectRect(&r,&p.navigator,&clash));
+            for(size_t j=i+1;j<p.count;++j) {
+                if(deviceNavigatorButton(p,p.buttons[j]))continue;
+                SDL_Rect overlap;
+                assert(!SDL_IntersectRect(&r,&p.buttons[j].bounds,&overlap));
+            }
+        }
+        const auto& n=p.navigator;
+        assert(n.x>=0 && n.y>=0 && n.x+n.w<=p.width && n.y+n.h<=p.height);
     }
 }
 
@@ -1783,6 +1886,8 @@ static void zireAndM515() {
     tg50PadAttachWhileHeld();
     viewsLeaveOlderDevices();
     ipaqArt();
+    winceHidden();
+    palmOs5Hidden();
 }
 
 static void tg50ScreenBounds() {
@@ -3362,24 +3467,28 @@ static void revoControls() {
         assert(revoHostKey(scan)==revoArtKey(art.keys[index]));
         assert(revoHostKey(scan,true)==revoArtKey(art.keys[index]));
     }
-    Guest series5mx(deviceTypePsion5mx);
-    DisplayConfiguration wideDisplay{640,240,0,0};
-    series5mx.setDisplay(wideDisplay);
-    DeviceControlView wideView;
-    wideView.revo = RevoVariant::series5mx;
-    SdlEventHandler wideInput(&series5mx, 1, wideDisplay, Rotation::portrait_0, wideView);
-    // The host key and the recorder keys reach their matrix positions through SDL.
-    for (const auto [scan, column, row] : {std::tuple{SDL_SCANCODE_A, 4, 4}, std::tuple{SDL_SCANCODE_INSERT, 0, 6},
-                                          std::tuple{SDL_SCANCODE_HOME, 1, 6}, std::tuple{SDL_SCANCODE_PAGEUP, 7, 5}}) {
-        for (bool down : {true, false}) {
-            SDL_Event e{};
-            e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
-            e.key.keysym.sym = SDL_GetKeyFromScancode(scan);
-            e.key.keysym.scancode = scan;
-            wideInput.HandleEvent(e);
+    for (const auto [device, variant] : {
+             std::pair{deviceTypePsion5mx, RevoVariant::series5mx},
+             std::pair{deviceTypePsionSeries5, RevoVariant::series5German}}) {
+        Guest guest(device);
+        DisplayConfiguration wideDisplay{640,240,0,0};
+        guest.setDisplay(wideDisplay);
+        DeviceControlView wideView;
+        wideView.revo = variant;
+        SdlEventHandler wideInput(&guest, 1, wideDisplay, Rotation::portrait_0, wideView);
+        // The host key and the recorder keys reach their matrix positions through SDL.
+        for (const auto [scan, column, row] : {std::tuple{SDL_SCANCODE_A, 4, 4}, std::tuple{SDL_SCANCODE_INSERT, 0, 6},
+                                              std::tuple{SDL_SCANCODE_HOME, 1, 6}, std::tuple{SDL_SCANCODE_PAGEUP, 7, 5}}) {
+            for (bool down : {true, false}) {
+                SDL_Event e{};
+                e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+                e.key.keysym.sym = SDL_GetKeyFromScancode(scan);
+                e.key.keysym.scancode = scan;
+                wideInput.HandleEvent(e);
+            }
+            guest.expect({{revoKey(column,row),true},{revoKey(column,row),false}});
+            if (scan != SDL_SCANCODE_A) assert(revoHostKey(scan) == keyInvalid);
         }
-        series5mx.expect({{revoKey(column,row),true},{revoKey(column,row),false}});
-        if (scan != SDL_SCANCODE_A) assert(revoHostKey(scan) == keyInvalid);
     }
 }
 static void zaurusSwivelPanel() {
@@ -3538,16 +3647,16 @@ static void zaurusSwivelRepaint() {
 static void hp360lxKeyboard() {
     const auto& profile = deviceControls(deviceTypeHp360lx);
     DeviceControlView controls;
-    assert(deviceControlsUnits(profile, controls) == 172);
+    assert(deviceControlsUnits(profile, controls) == 266);
     DisplayChange change;
     std::string error;
     assert(parseDisplayChange("keyboard=off", true, false, change, error) && change.keyboard == false);
     controls.keyboard = *change.keyboard;
-    assert(deviceControlsUnits(profile, controls) == 48);
+    assert(deviceControlsUnits(profile, controls) == 0);
     assert(!parseDisplayChange("jog=hidden", true, false, change, error));
     assert(parseDisplayChange("keyboard=on", true, false, change, error) && change.keyboard == true);
     Guest guest(deviceTypeHp360lx);
-    DisplayConfiguration display{640, 240, 0, 172};
+    DisplayConfiguration display{640, 240, 0, 0};
     guest.setDisplay(display);
     SdlEventHandler input(&guest, 1, display, Rotation::portrait_0);
     std::vector<std::string> shortcuts;
@@ -3672,12 +3781,82 @@ static void treoKeyboard() {
     }
 }
 
+static void geofoxControls() {
+    Guest guest(deviceTypeGeofoxOne);
+    DisplayConfiguration display{640, 320, 0, 72};
+    guest.setDisplay(display);
+    DeviceControlView view;
+    view.revo = RevoVariant::geofox;
+    TouchInput input(&guest, 1, display, Rotation::portrait_0, view);
+    input.SetDirectCapture(false);
+    const auto layout = revoDeviceLayout(true, 1, *view.revo);
+    input.SetLayout({0, 0, 1, 1}, false);
+    auto mouse = [&](Uint32 type, int x, int y, Uint8 button = SDL_BUTTON_LEFT) {
+        SDL_Event event{};
+        event.type = type;
+        if (type == SDL_MOUSEMOTION) {
+            event.motion.x = layout.screen.x + x;
+            event.motion.y = layout.screen.y + y;
+        } else {
+            event.button.button = button;
+            event.button.x = layout.screen.x + x;
+            event.button.y = layout.screen.y + y;
+        }
+        input.HandleEvent(event);
+    };
+    auto touch = [&](Uint32 type, int x, int y) {
+        SDL_Event event{};
+        event.type = type;
+        event.tfinger.touchId = 1;
+        event.tfinger.fingerId = 1;
+        event.tfinger.x = (layout.screen.x + x + 0.5f) / layout.body.w;
+        event.tfinger.y = (layout.screen.y + y + 0.5f) / layout.body.h;
+        input.HandleEvent(event);
+    };
+
+    mouse(SDL_MOUSEMOTION, 100, 50);
+    guest.pointerEvent(true, false, true, 100, 50);
+    mouse(SDL_MOUSEBUTTONDOWN, 121, 61, SDL_BUTTON_RIGHT);
+    mouse(SDL_MOUSEBUTTONUP, 121, 61, SDL_BUTTON_RIGHT);
+    guest.pointerEvent(true, false, true, 121, 61);
+    guest.pointerEvent(false, true, true);
+    guest.pointerEvent(false, true, false);
+
+    touch(SDL_FINGERDOWN, 52, 160);
+    touch(SDL_FINGERMOTION, 96, 160);
+    touch(SDL_FINGERUP, 96, 160);
+    guest.pointerEvent(true, false, true, 52, 160);
+    guest.pointerEvent(true, false, true, 96, 160);
+    guest.noPen();
+    touch(SDL_FINGERDOWN, 23, 31);
+    touch(SDL_FINGERUP, 23, 31);
+    guest.pointerEvent(true, false, true, 23, 31);
+    guest.pointerEvent(false, false, true, 23, 31);
+    guest.pointerEvent(false, false, false);
+    guest.noPen();
+
+    SDL_Event keypad{};
+    keypad.type = SDL_KEYDOWN;
+    keypad.key.keysym = {SDL_SCANCODE_KP_PLUS, SDLK_KP_PLUS, 0, 0};
+    input.HandleEvent(keypad);
+    assert(input.PressedButtons() == deviceKeyBit(geofoxKey(4, 10)));
+    keypad.type = SDL_KEYUP;
+    input.HandleEvent(keypad);
+    guest.expect({{geofoxKey(4, 10), true}, {geofoxKey(4, 10), false}});
+}
+
 int main(int argc,char** argv) {
     SDL_setenv("SDL_VIDEODRIVER","dummy",1);assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)==0);
     if (argc == 2 && std::strcmp(argv[1], "--treo-keyboard") == 0) {
         treoKeyboard();
         SDL_Quit();
         puts("PASS: Treo 650 GSM and Sprint host keyboard and controls");
+        return 0;
+    }
+    if (argc == 2 && std::strcmp(argv[1], "--geofox") == 0) {
+        geofoxControls();
+        SDL_Quit();
+        puts("PASS: Geofox mouse, touch gestures, Menu and keypad");
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "--hp-keyboard") == 0) {
@@ -3709,19 +3888,20 @@ int main(int argc,char** argv) {
     barHidden();
     firmwarePowerInput();
     const auto& profile=deviceControls(deviceTypeTX);
-    assert(profile.count==9 && profile.style==DeviceControlStyle::tx && profile.height==84);
-    // TX: the five-way nearly fills the bar's height, its select key a rounded rectangle; each app
-    // key stands clear of it.
-    assert(profile.navigator.y==5 && profile.navigator.h==74 && profile.navigator.w==104);
-    assert(profile.select.w==58 && profile.select.h==28 && profile.selectCorner>0 && profile.selectCorner<profile.select.h*0.5f);
+    assert(profile.count==9 && profile.style==DeviceControlStyle::tx && profile.height==100);
+    // TX: the five-way reaches above the key band's step, its select key a rounded rectangle; each
+    // app key stands clear of it, and the chin runs on under the five-way.
+    assert(profile.navigator.y==7 && profile.navigator.h==73 && profile.navigator.w==108);
+    assert(profile.height-(profile.navigator.y+profile.navigator.h)>=16);
+    assert(profile.select.w==56 && profile.select.h==29 && profile.selectCorner>0 && profile.selectCorner<profile.select.h*0.5f);
     assert(profile.buttons[1].bounds.x+profile.buttons[1].bounds.w<profile.navigator.x &&
            profile.buttons[2].bounds.x>profile.navigator.x+profile.navigator.w);
     const auto& e2=deviceControls(deviceTypeE2);
     assert(e2.count==9 && e2.height==96 && e2.style==DeviceControlStyle::e2);
-    // E2: a 118x90 five-way in a 96-unit bar and 44x36 app keys.
-    assert(e2.navigator.w==118 && e2.navigator.h==90 && e2.navigator.y+e2.navigator.h<e2.height);
-    assert(e2.select.w==60 && e2.select.h==34 && e2.selectCorner>0);
-    for(int k=0;k<4;++k)assert(e2.buttons[k].bounds.w==44 && e2.buttons[k].bounds.h==36);
+    // E2: a 116x78 five-way in a 96-unit bar with a chin under it, and 40x36 app keys.
+    assert(e2.navigator.w==116 && e2.navigator.h==78 && e2.navigator.y+e2.navigator.h+12<=e2.height);
+    assert(e2.select.w==56 && e2.select.h==34 && e2.selectCorner>0);
+    for(int k=0;k<4;++k)assert(e2.buttons[k].bounds.w==40 && e2.buttons[k].bounds.h==36);
     // E2 app keys follow the ROM: hard1-4 are Calendar, Contacts, Tasks and Note Pad, left to right.
     for(int k=0;k<4;++k)assert(e2.buttons[k].key==KeyId(keyIdHard1+k) && (k==0 || e2.buttons[k].bounds.x>e2.buttons[k-1].bounds.x));
     assert(e2.buttons[1].bounds.x+e2.buttons[1].bounds.w<e2.navigator.x && e2.buttons[2].bounds.x>e2.navigator.x+e2.navigator.w);
@@ -3751,5 +3931,6 @@ int main(int argc,char** argv) {
     revoControls();
     hp360lxKeyboard();
     treoKeyboard();
+    geofoxControls();
     SDL_Quit();puts("PASS: TX, E2 and Zire 72 device buttons, holds/chords, focus/drag/rotation release, touch isolation, scales, pressed rendering and E2 and Zire 72 silkscreens; Zire 72, m515, IIIx, m125 and TG50 hit areas, the Palm III, IIIe, IIIxe, IIIc, V, Vx, m100, m105, m130, m500, c500, m505 and m520 art, pressed art and silkscreens; TG50 keyboard and side tab hiding; Zodiac arrangements, stick and keys; iPAQ 210, rx1950 and h4350 bars and h4350 keyboard hiding; T415 art, jog tab and silkscreen; TG50 game controller art; Revo keys, icons, pen and host keys");
 }

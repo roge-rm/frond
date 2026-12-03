@@ -24,6 +24,8 @@ enum FrondJitStop {
                           // the JIT up to there; the CPU takes the data abort jitLastAbort
                           // gives without running it again
     FROND_JIT_QUEUED,     // PXA270 async compilation pending, with a longer branch retry budget
+    FROND_JIT_TAIL,       // the run stopped where its block no longer fit the budget: the interpreter
+                          // runs the rest of it
 };
 
 // The failed access behind FROND_JIT_ABORT: its address, fault status, size in bytes and
@@ -35,7 +37,8 @@ struct FrondJitAbort {
 };
 
 FrondJit *jitCreate(ArmCpu *cpu, bool singleStep);
-const bool *cpuJitCostThroughAccess(const ArmCpu *cpu);
+// Fast stops at every instruction boundary for this CPU (the Treo 650 takes timer interrupts there in cold boot).
+bool cpuJitEveryBoundary(const ArmCpu *cpu);
 // Sync mode for JITs made after this: each block is compiled where it was asked for, on the
 // compile thread with the guest thread waiting, so Fast runs repeat exactly (FROND_JIT_SYNC=1
 // does the same). Without it, blocks compile in the background and runs don't repeat.
@@ -183,7 +186,8 @@ uint64_t cpuJitPermContext(ArmCpu *cpu);
 // Host page holding the code at pa: RAM or ROM's peephole copy, null for anything else. For
 // RAM, *lines gets the page's code flags, one per 64 bytes: set one and the first write to
 // that line comes back through jitCodeWritten. Null for ROM.
-uint8_t *cpuJitWatchCode(ArmCpu *cpu, uint32_t pa, uint8_t **lines);
+// rom identifies immutable pages supplied by the Fast block memory map.
+uint8_t *cpuJitWatchCode(ArmCpu *cpu, uint32_t pa, uint8_t **lines, bool &rom);
 // ARM920T Fast blocks: translation read the code word at pa, in a page cpuJitWatchCode marked. A store to its
 // 64-byte line drops the page's code; stores to the page's other lines don't.
 void cpuJitNoteArm920Code(ArmCpu *cpu, uint32_t pa);
@@ -219,6 +223,8 @@ int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool writ
 // (mmuPageClientAccess). -1 if the TLB doesn't hold va.
 int cpuJitPageClientAccess(ArmCpu *cpu, uint32_t va, bool privileged);
 bool cpuJitSlowPath(ArmCpu *cpu);
+// Where that flag is kept, for the CPU's life.
+const uint32_t *cpuJitSlowPathSlot(ArmCpu *cpu);
 // Status registers for MRS and MSR in generated code. The SPSR is read and written in
 // place (an MSR writes all of it, as in the interpreter). cpuJitSetCpsr runs an MSR CPSR
 // with the field mask as the interpreter does, from cpsr (the JIT's current CPSR) and the

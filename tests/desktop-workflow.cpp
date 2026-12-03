@@ -480,6 +480,7 @@ log=pathlib.Path(sys.argv[0]).parent/'installs'
 log.with_name('launch-args').write_text('\n'.join(sys.argv[1:]))
 s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[sys.argv.index('--desktop-socket')+1])
 s.sendall(b'0\tevent\tready\t\n')
+modem = b'off'
 for line in s.makefile('rb'):
     i,cmd,arg=line.rstrip(b'\n').split(b'\t')
     if cmd==b'display':
@@ -494,6 +495,12 @@ for line in s.makefile('rb'):
     message={b'keyboard-state':b'detached',b'network-state':b'disabled',b'sd-state':b'inserted'}.get(cmd,b'done')
     dev=log.with_name('device')
     if cmd==b'device-state' and dev.exists(): message=dev.read_bytes()
+    if cmd==b'geofox-modem':
+        modem = bytes.fromhex(arg.decode())
+    if cmd in (b'geofox-modem', b'geofox-modem-state'):
+        message = b'modem idle' if modem == b'modem' else b'off'
+    if cmd == b'cf-state':
+        message = b'none'
     if cmd==b'serial-state' and '--serial' in sys.argv: message=sys.argv[sys.argv.index('--serial')+1].encode()
     s.sendall(i+b'\tok\tresult\t'+message.hex().encode()+b'\n')
     if cmd==b'quit': break
@@ -2425,7 +2432,7 @@ for line in s.makefile('rb'):
             QStringList psion;
             for (auto* a : menu->actions())
                 if (a->text() == "Psion") for (auto* b : a->menu()->actions()) psion << b->text();
-            const QStringList expectedPsion{"Psion Series 5mx", "Ericsson MC218", "Psion Revo", "Psion Series 5mx Pro",
+            const QStringList expectedPsion{"Psion Series 5", "Geofox One", "Psion Series 5mx", "Ericsson MC218", "Psion Revo", "Oregon Osaris", "Psion Series 5mx Pro",
                                             "Psion Revo Plus", "Psion Revo 618c"};
             QCOMPARE(psion, expectedPsion);
             zodiac1->trigger();
@@ -3166,13 +3173,16 @@ with output.open('wb') as image:
     void fiveMxScreenOnly_data() {
         QTest::addColumn<QString>("deviceId");
         QTest::addColumn<QString>("serialChoice");
+        QTest::newRow("Series 5") << QString("psion-series5") << QString("printer");
+        QTest::newRow("Osaris") << QString("oregon-osaris") << QString("printer");
+        QTest::newRow("Geofox") << QString("geofox-one") << QString("printer");
         QTest::newRow("5mx") << QString("psion-5mx") << QString("plp-printer");
         QTest::newRow("MC218") << QString("psion-mc218") << QString("printer");
         QTest::newRow("5mx Pro") << QString("psion-5mx-pro") << QString("printer");
     }
 
     void serialPrinterChoice() {
-        for (const char* id : {"psion-revo", "psion-revo-plus", "psion-5mx", "psion-mc218", "psion-5mx-pro"}) {
+        for (const char* id : {"psion-series5", "oregon-osaris", "geofox-one", "psion-revo", "psion-revo-plus", "psion-5mx", "psion-mc218", "psion-5mx-pro"}) {
             QVERIFY2(frondFirmware::psionLink(frondFirmware::deviceFromId(id)), id);
         }
         QVERIFY(!frondFirmware::psionLink(frondFirmware::deviceFromId("sharp-zaurus-sl-c3000")));
@@ -3223,6 +3233,7 @@ with output.open('wb') as image:
         prefs.infrared = "phone";
         prefs.showKeyboard = false;
         prefs.screenOnly = true;
+        if (deviceId == "geofox-one") prefs.geofoxKeyboard = "us";
         QCOMPARE(frondSessions::writePreferences(path, prefs), QString());
         auto read = [&](const char* name) {
             QFile file(files.filePath(name));
@@ -3238,6 +3249,20 @@ with output.open('wb') as image:
         QVERIFY(args.contains("--hide-buttons") && args.contains("--hide-keyboard") && args.contains("--window-fit\nfit"));
         QVERIFY(args.contains("--engine\nexact") && args.contains("--serial\n" + serialChoice.toLatin1()) && args.contains("--irda\nphone"));
         QVERIFY(!args.contains("--no-sound") && args.contains("--sync-machine\n"));
+        if (deviceId == "geofox-one") {
+            QVERIFY(args.contains("--geofox-keyboard\nus"));
+            auto* modem = window.findChild<QPushButton*>("geofoxModem");
+            auto* storage = window.findChild<QPushButton*>("cfAttach");
+            QVERIFY(modem && storage);
+            QTRY_VERIFY(modem->isEnabled() && !storage->isHidden());
+            modem->click();
+            QTRY_COMPARE(modem->text(), QString("Eject PC Card modem"));
+            QVERIFY(storage->isHidden());
+            QTRY_VERIFY(modem->isEnabled());
+            modem->click();
+            QTRY_COMPARE(modem->text(), QString("Insert PC Card modem"));
+            QVERIFY(!storage->isHidden());
+        }
         auto* serial = window.findChild<QComboBox*>("serialMode");
         auto* infrared = window.findChild<QComboBox*>("irdaMode");
         QVERIFY(serial && serial->findData("plp-printer") >= 0 && serial->findData("printer") >= 0 && serial->findData("modem") >= 0);
@@ -4853,7 +4878,7 @@ for line in s.makefile('rb'):
                 buttons->button(ready ? QDialogButtonBox::Save : QDialogButtonBox::Cancel)->click();
                 QVERIFY(ready);
             });
-            return frondDesktopSync::editMachine(&parent, "active-test", frondDesktopSync::Protocol::activeSync, false);
+            return frondDesktopSync::editMachine(&parent, "active-test", frondDesktopSync::Protocol::activeSync, false, true);
         };
         const auto path = library.ProfilePath(profile);
         const auto device = frondSync::MachineDeviceKey("active-test");
@@ -6162,6 +6187,26 @@ for line in s.makefile('rb'):
         QVERIFY(fittingScaleQuarters(tg50, true, Jog::hidden) >= fittingScaleQuarters(tg50, true, Jog::screen));
         QVERIFY(fittingScaleQuarters(tg50, false, Jog::screen) >= fittingScaleQuarters(tg50, true, Jog::screen));
     }
+    void series5RamChoice() {
+        const auto device = frondFirmware::deviceFromId("psion-series5");
+        QTemporaryDir files;
+        QVERIFY(files.isValid());
+        const auto path = files.filePath("series5.frond");
+        frondSessions::Preferences prefs;
+        MachineSettings settings(prefs, false);
+        settings.newMachine = true;
+        settings.setDevice(device);
+        QVERIFY(!settings.series5Ram->isHidden());
+        QCOMPARE(settings.series5Ram->currentData().toInt(), 8);
+        settings.series5Ram->setCurrentIndex(settings.series5Ram->findData(4));
+        QVERIFY(frondSessions::writePreferences(path, settings.values()).isEmpty());
+        QVERIFY(frondSessions::readPreferences(path, &prefs));
+        QCOMPARE(prefs.series5RamMib, 4);
+        settings.newMachine = false;
+        settings.setDevice(device);
+        QVERIFY(settings.series5Ram->isHidden());
+    }
+
     void machinePreferences() {
         QSettings().clear(); QSettings().setValue("resume", false);
         QSettings().setValue("windowScale", 6); QSettings().setValue("audio", false);

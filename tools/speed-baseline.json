@@ -1,5 +1,5 @@
 {
-  "note": "Recipes for tools/speed-check.py --counts. A recipe runs in benchmark-replay, or in frond-68k with runner frond-68k; engines limits the engines it runs in. A cold boot without nand gets a blank NAND where the device has one. rom is under FROND_DEVICE_IMAGES (the Z22's is its boot NAND), card (a Zodiac SD image) under ZODIAC_CARDS, session names the variable holding a session path, replay is in tests/fixtures. results are per engine; input is the start of the SHA-256 of the ROM or session they came from. Refresh with --update after a change that's meant to move them. A recipe with measure set runs and prints what it read (read: speedy takes Speedy 7.1's detail form from RAM) but has no results to compare. Windermere Psion recipes run on guest time with the RTC at 2000-01-01; the Revo ROM is beside the Palm folder (../psion/...) and the 5mx-family ROMs and boot cards are under FROND_PSION_IMAGES, cycles are CPU clocks with halted time and, as Exact doesn't count instructions, Exact's instructions are its busy clocks.",
+  "note": "Recipes for tools/speed-check.py --counts. A recipe runs in benchmark-replay, or in frond-68k with runner frond-68k; engines limits the engines it runs in. A cold boot without nand gets a blank NAND where the device has one. rom is under FROND_DEVICE_IMAGES (the Z22's is its boot NAND), card (a Zodiac SD image) under ZODIAC_CARDS, session names the variable holding a session path, replay is in tests/fixtures. results are per engine; input is the start of the SHA-256 of the ROM or session they came from. Refresh with --update after a change that's meant to move them. A recipe with measure set runs and prints what it read (read: speedy takes Speedy 7.1's detail form from RAM) but has no results to compare. Windermere and Eiger Psion recipes run on guest time with the RTC at 2000-01-01; the Revo ROM is beside the Palm folder (../psion/...) and the Series 5 and 5mx family ROMs and boot cards are under FROND_PSION_IMAGES, cycles are CPU clocks with halted time and the instructions field holds busy clocks in Exact and Eiger Fast. jit_instructions counts translated instructions.",
   "recipes": {
     "treo650-boot": {
       "images": "FROND_TREO650_IMAGES",
@@ -157,7 +157,7 @@
           "guest_ns": 24000017083,
           "cycles": 1440001025,
           "instructions": 233534022,
-          "jit_instructions": 152796850,
+          "jit_instructions": 215480018,
           "lcd_frames": 95,
           "changed_frames": 95,
           "pcm_frames": 110927,
@@ -1078,6 +1078,108 @@
           "frame_sequence_hash": "cd2cc31671186859",
           "pcm_hash": "bdedf2ed3d3c0d11",
           "input": "d373e558b12e7428"
+        }
+      }
+    },
+    "series5-boot-word": {
+      "device": "psion-series5",
+      "images": "FROND_PSION_IMAGES",
+      "rom": "s5.bin",
+      "replay": "series5-word.replay",
+      "ms": 50000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 50000559299,
+          "cycles": 921610309,
+          "instructions": 569967700,
+          "jit_instructions": 0,
+          "lcd_frames": 120,
+          "changed_frames": 120,
+          "pcm_frames": 10059,
+          "frame_sequence_hash": "ea64a9615cc6dc12",
+          "pcm_hash": "98dec12c9eac6079",
+          "input": "6c98c2a1b5e9cca2"
+        },
+        "fast": {
+          "guest_ns": 50000559299,
+          "cycles": 921610309,
+          "instructions": 569967700,
+          "jit_instructions": 670437,
+          "lcd_frames": 120,
+          "changed_frames": 120,
+          "pcm_frames": 10059,
+          "frame_sequence_hash": "ea64a9615cc6dc12",
+          "pcm_hash": "98dec12c9eac6079",
+          "input": "6c98c2a1b5e9cca2"
+        }
+      }
+    },
+    "osaris-boot-word": {
+      "device": "oregon-osaris",
+      "images": "FROND_PSION_IMAGES",
+      "rom": "osaris.bin",
+      "replay": "osaris-word.replay",
+      "ms": 50000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 50000720920,
+          "cycles": 921613288,
+          "instructions": 388507132,
+          "jit_instructions": 0,
+          "lcd_frames": 99,
+          "changed_frames": 99,
+          "pcm_frames": 12263,
+          "frame_sequence_hash": "a7303041cd067ad4",
+          "pcm_hash": "1fe5aa3e9adf47c5",
+          "input": "da4895c9363b098b"
+        },
+        "fast": {
+          "guest_ns": 50000720920,
+          "cycles": 921613288,
+          "instructions": 388507132,
+          "jit_instructions": 22819,
+          "lcd_frames": 99,
+          "changed_frames": 99,
+          "pcm_frames": 12263,
+          "frame_sequence_hash": "a7303041cd067ad4",
+          "pcm_hash": "1fe5aa3e9adf47c5",
+          "input": "da4895c9363b098b"
+        }
+      }
+    },
+    "geofox-boot-word": {
+      "device": "geofox-one",
+      "images": "FROND_PSION_IMAGES",
+      "rom": "geofox.bin",
+      "replay": "geofox-word.replay",
+      "ms": 50000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 50000022949,
+          "cycles": 921600423,
+          "instructions": 523665192,
+          "jit_instructions": 0,
+          "lcd_frames": 104,
+          "changed_frames": 104,
+          "pcm_frames": 10059,
+          "frame_sequence_hash": "82f28f289ba45e1d",
+          "pcm_hash": "c52864319cfaca2d",
+          "input": "a35afbe8f335c1c5"
+        },
+        "fast": {
+          "guest_ns": 50000022949,
+          "cycles": 921600423,
+          "instructions": 523665192,
+          "jit_instructions": 684910,
+          "lcd_frames": 104,
+          "changed_frames": 104,
+          "pcm_frames": 10059,
+          "frame_sequence_hash": "82f28f289ba45e1d",
+          "pcm_hash": "c52864319cfaca2d",
+          "input": "a35afbe8f335c1c5"
         }
       }
     }

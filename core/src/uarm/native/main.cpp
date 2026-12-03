@@ -167,6 +167,7 @@ struct Options {
     optional<string> sd2CardIdentity;
     bool sd2CardProtected;
     optional<string> engine;
+    optional<string> geofoxKeyboard;
     optional<string> psionModel;  // --psion-model: revo-plus or mako
     optional<string> spitzProm;
     optional<string> microdrive;
@@ -176,6 +177,7 @@ struct Options {
     bool compactFlashProtected;
     bool spitzMmc;
     bool spitzFactoryReset;
+    bool spitzUpdateMode;
     bool viewFollowsWindow;  // --view-turn window
     bool disableRumble;      // --no-rumble
     bool directStick;        // --direct-stick
@@ -188,6 +190,17 @@ struct Options {
 namespace {
 // The art for a Revo: the Revo Plus shows the Mako's legends while EPOC runs with the US locale.
 RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
+    if (device == deviceTypeGeofoxOne)
+        return soc.Locale() == 2 ? RevoVariant::geofoxUs : RevoVariant::geofox;
+    if (device == deviceTypeOregonOsaris)
+        return string_view(soc.KeyboardLayout()) == "french" ? RevoVariant::osarisFrench : RevoVariant::osaris;
+    if (device == deviceTypePsionSeries5) {
+        const string_view keyboard = soc.KeyboardLayout();
+        if (keyboard == "german") return RevoVariant::series5German;
+        if (keyboard == "italian") return RevoVariant::series5Italian;
+        if (keyboard == "dutch") return RevoVariant::series5Dutch;
+        return RevoVariant::series5;
+    }
     if (device == deviceTypePsion5mx) return RevoVariant::series5mx;
     if (device == deviceTypePsionMc218) return RevoVariant::mc218;
     if (device == deviceTypePsion5mxPro)
@@ -689,12 +702,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             return true;
         } else if (const auto epoc = deviceProfileEpocRom5(norOrSessionData.get(), norOrSessionLen);
-                   deviceTypeIsWindermere5(requestedDevice) ||
+                   deviceTypeIsPsionEpoc5(requestedDevice) ||
                    (requestedDevice == deviceTypeInvalid && epoc != DeviceEpocRom5::none)) {
             if (requestedDevice == deviceTypeInvalid) requestedDevice = deviceProfileEpocDevice5(epoc);
             if (!deviceProfileTakesEpocRom5(requestedDevice, epoc)) {
                 if (epoc == DeviceEpocRom5::none && requestedDevice == deviceTypePsion5mxPro)
                     cerr << "Expected the Series 5mx Pro v1.09 bootloader image" << endl;
+                else if (epoc == DeviceEpocRom5::series5Early)
+                    cerr << "This Series 5 build 113 dump does not match the supported image" << endl;
                 else if (epoc == DeviceEpocRom5::none) cerr << "Expected a supported EPOC ROM image" << endl;
                 else if (epoc == DeviceEpocRom5::revo)
                     cerr << "This is a Psion Revo ROM image. Choose Psion Revo or Revo Plus." << endl;
@@ -921,7 +936,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool treo = deviceType == deviceTypeTreo650;
         const auto treoVariant = treo ? treo650Firmware::identifyIpl(static_cast<const uint8_t*>(nor.data), nor.size)
                                       : treo650Firmware::Variant::Unknown;
-        const bool revo = deviceTypeIsWindermere5(deviceType);
+        const bool revo = deviceTypeIsPsionEpoc5(deviceType);
         const bool hplx = deviceType == deviceTypeHp360lx;
         const bool psionPro = deviceType == deviceTypePsion5mxPro;
         const bool startWithCf = options.compactFlash || options.psionOs;
@@ -947,6 +962,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             (startWithCf && cfSwapped) ||
             (options.spitzMmc && (!spitz || !options.sd || sessionDevice != deviceTypeInvalid)) ||
             (options.spitzFactoryReset && (!spitz || deviceType == deviceTypeSpitz || sessionDevice != deviceTypeInvalid)) ||
+            (options.spitzUpdateMode && (!spitz || sessionDevice != deviceTypeInvalid)) ||
             (options.microdrive && !hasMicrodrive) ||
             (options.microdriveWritable && !options.microdrive) ||
             (options.spitzProm && sessionDevice != deviceTypeInvalid)) {
@@ -1055,7 +1071,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
             (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || treo || hplx))
-            ramSize = deviceProfile5(deviceType)->minRam;
+            ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
+                      deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
+                      deviceProfile5(deviceType)->minRam;
 
         if (!deviceConfigurationSupportsRamSize(deviceType, ramSize)) {
             cerr << "unsupported RAM size: " << ramSize << " bytes" << endl;
@@ -1247,7 +1265,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             else free(nor.data);
             nor = {};
             if (fastEngine && !hp->FastEngine()) cerr << "HP 360LX: the Fast engine is unavailable, running Exact" << endl;
-        } else if (board == DeviceBoard5::windermereRevo) {
+        } else if (deviceTypeIsPsionEpoc5(deviceType)) {
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
                 cerr << "--gdb and the low-latency audio options are unavailable on " << deviceProfile5(deviceType)->displayName << endl;
                 return false;
@@ -1268,7 +1286,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             string why;
             soc = SocRevo::Create(static_cast<const uint8_t*>(nor.data), nor.size, deviceType,
-                                  now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why);
+                                  now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why, ramSize);
             if (!soc) {
                 cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
                 return false;
@@ -1284,7 +1302,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 : static_cast<SoC*>(new SocPXA(deviceType, ramSize, nor.data, nor.size,
                                                reinterpret_cast<uint8_t*>(nand.data), nand.size,
                                                gdbPort, pxa270 ? 2 : deviceGetSocRev(),
-                                               sessionDevice != deviceTypeInvalid, options.spitzFactoryReset));
+                                               sessionDevice != deviceTypeInvalid, options.spitzFactoryReset,
+                                               options.spitzUpdateMode));
+            if (options.spitzUpdateMode && !static_cast<SocPXA*>(soc)->SpitzUpdateModeAvailable()) {
+                cerr << "This NAND has no update mode (MAINTE.BIN, the maintenance zImage and INITRD.GZ). "
+                        "Copy it from a DBK of the same model with frond --zaurus-maintenance." << endl;
+                return false;
+            }
         }
 
         if (treoVariant == treo650Firmware::Variant::Gsm120 && options.messagingFolder && options.messagingMachine) {
@@ -1345,7 +1369,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         // The Revo's DRAM, C: with it, is only in the saved state: without one the next save would replace
         // C: with a fresh ROM boot's.
-        if (deviceTypeIsWindermere5(sessionDevice) && !savestate.size) {
+        if (deviceTypeIsPsionEpoc5(sessionDevice) && !savestate.size) {
             cerr << deviceProfile5(sessionDevice)->displayName << " session has no saved machine state" << endl;
             return false;
         }
@@ -1439,6 +1463,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             static_cast<SocRevo*>(soc)->SetLocale(*options.psionModel == "mako" ? 2 : 0);
+        }
+        if (options.geofoxKeyboard) {
+            if (deviceType != deviceTypeGeofoxOne) {
+                cerr << "--geofox-keyboard is for the Geofox One" << endl;
+                return false;
+            }
+            static_cast<SocRevo*>(soc)->SetLocale(*options.geofoxKeyboard == "us" ? 2 : 0);
         }
         if (spitz) {
             const auto& managed = frondNative::managedMicrodriveFolder();
@@ -1607,8 +1638,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool savedTerminate = sigaction(SIGTERM, nullptr, &terminate) == 0;
 #endif
         auto initialWindowView = controlView;
-        // A fitted 5mx window starts at the same size with either display style.
-        if (fitted && controlView.revo && revoFiveMx(*controlView.revo)) initialWindowView.bare = false;
+        // A fitted Series 5 or 5mx window keeps its size when the case is hidden.
+        if (fitted && controlView.revo && revoHasRecorder(*controlView.revo)) initialWindowView.bare = false;
         SDL_Window* window = initSdl(windowTitle.c_str(), displayConfiguration, scale, frameRotation(rotation),
                                      deviceControls(deviceType, initialWindowView), initialWindowView, fitted,
                                      options.windowHidden);
@@ -2506,7 +2537,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (desktop) desktop->usbChanged(commandContext);
                 if (desktop) desktop->infraredChanged(commandContext);
                 if (desktop) desktop->bluetoothChanged(commandContext);
-                if (desktop && psionPro) desktop->psionKeyboardChanged(*static_cast<SocRevo*>(soc));
+                if (desktop && (psionPro || deviceType == deviceTypePsionSeries5 ||
+                                deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne))
+                    desktop->psionKeyboardChanged(*static_cast<SocRevo*>(soc));
                 if (desktop && desktop->poll(commandContext)) break;
                 if (!options.runFor && !desktop && cli::Execute(&commandContext)) break;
 
@@ -2757,6 +2790,91 @@ static int listenControllers() {
 }
 #endif
 
+namespace {
+bool readWholeFile(const std::string& path, std::vector<uint8_t>& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+
+// frond --zaurus-maintenance --nand FILE [--dbk FILE --output FILE]: with a DBK, writes a copy of a
+// raw Zaurus NAND with Sharp's update mode copied from that same-model backup. Without one, says
+// whether the NAND has update mode (exit 0) or not (exit 1).
+int zaurusMaintenanceMain(const std::vector<std::string>& args) {
+    std::string nandPath, dbkPath, output;
+    const auto usage = [] {
+        std::cerr << "Usage: frond --zaurus-maintenance --nand FILE [--dbk FILE --output FILE]" << std::endl;
+        return 2;
+    };
+    for (size_t i = 0; i < args.size(); ++i) {
+        const bool hasValue = i + 1 < args.size();
+        if (args[i] == "--nand" && hasValue) nandPath = args[++i];
+        else if (args[i] == "--dbk" && hasValue) dbkPath = args[++i];
+        else if (args[i] == "--output" && hasValue) output = args[++i];
+        else return usage();
+    }
+    if (nandPath.empty() || dbkPath.empty() != output.empty()) return usage();
+    std::vector<uint8_t> nand, dbk;
+    if (!readWholeFile(nandPath, nand)) {
+        std::cerr << "Could not read the NAND image." << std::endl;
+        return 1;
+    }
+    if (nand.size() == spitzNandDbkSize || nand.size() == spitzLargeNandDbkSize) {
+        std::vector<uint8_t> raw;
+        if (!spitzImportDbk(nand.data(), nand.size(), raw)) {
+            std::cerr << "The NAND image is not a Zaurus NAND." << std::endl;
+            return 1;
+        }
+        nand.swap(raw);
+    }
+    if (dbkPath.empty()) {
+        const bool has = spitzHasUpdateMode(nand.data(), nand.size());
+        std::cout << (has ? "update mode: yes" : "update mode: no") << std::endl;
+        return has ? 0 : 1;
+    }
+    std::error_code ec;
+    if (std::filesystem::exists(std::filesystem::symlink_status(output, ec))) {
+        std::cerr << "The output already exists: " << output << std::endl;
+        return 1;
+    }
+    if (!readWholeFile(dbkPath, dbk)) {
+        std::cerr << "Could not read the DBK." << std::endl;
+        return 1;
+    }
+    const char* problem = nullptr;
+    switch (spitzCopyMaintenance(nand, dbk.data(), dbk.size())) {
+        case SpitzMaintenanceCopy::copied: break;
+        case SpitzMaintenanceCopy::badNand: problem = "The NAND image is not a Zaurus NAND."; break;
+        case SpitzMaintenanceCopy::badDbk: problem = "The DBK is not a Zaurus NAND backup."; break;
+        case SpitzMaintenanceCopy::otherModel: problem = "The DBK is from another model."; break;
+        case SpitzMaintenanceCopy::noMaintenance: problem = "The DBK has no update mode."; break;
+        case SpitzMaintenanceCopy::noSpace: problem = "The NAND's boot area has no free blocks."; break;
+    }
+    if (problem) {
+        std::cerr << problem << std::endl;
+        return 1;
+    }
+    const std::string temp = output + ".partial";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(nand.data()), std::streamsize(nand.size()));
+        if (!out.flush()) {
+            std::filesystem::remove(temp, ec);
+            std::cerr << "Could not write the output." << std::endl;
+            return 1;
+        }
+    }
+    std::filesystem::rename(temp, output, ec);
+    if (ec) {
+        std::filesystem::remove(temp, ec);
+        std::cerr << "Could not write the output." << std::endl;
+        return 1;
+    }
+    return 0;
+}
+}  // namespace
+
 int main(int argc, char** argv) {
     // A launcher that dies leaves stdout and stderr without a reader; the core still has to save.
 #ifdef SIGPIPE
@@ -2768,6 +2886,9 @@ int main(int argc, char** argv) {
     // The Zaurus CF builder: an SL-C3000 Microdrive image from a Sharp HDD1 archive.
     if (argc >= 2 && std::string(argv[1]) == "--zaurus-cf")
         return frondZaurusCf::cliMain(std::vector<std::string>(argv + 2, argv + argc));
+    // A Zaurus NAND's update mode: check it, or copy it from a same-model DBK.
+    if (argc >= 2 && std::string(argv[1]) == "--zaurus-maintenance")
+        return zaurusMaintenanceMain(std::vector<std::string>(argv + 2, argv + argc));
 
     argparse::ArgumentParser program("frond-core", "0.22.0");
 
@@ -2779,6 +2900,9 @@ int main(int argc, char** argv) {
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
     program.add_argument("--zaurus-factory-reset")
         .help("Initialise home and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--zaurus-update-mode")
+        .help("Start a Zaurus with OK held, into Sharp's Maintenance Menu")
         .default_value(false).implicit_value(true);
     program.add_argument("--microdrive").help("Zaurus internal Microdrive disk image").metavar("<disk image>");
     program.add_argument("--microdrive-writable").help("Let the Zaurus write to the Microdrive image").default_value(false).implicit_value(true);
@@ -2827,6 +2951,12 @@ int main(int argc, char** argv) {
             return value;
         });
 
+    program.add_argument("--geofox-keyboard")
+        .help("Geofox One keyboard (uk or us, takes effect at reset)")
+        .action([](const string& value) {
+            if (value != "uk" && value != "us") throw runtime_error("--geofox-keyboard is uk or us");
+            return value;
+        });
     program.add_argument("--psion-model")
         .help("Psion Revo Plus model: revo-plus (UK) or mako (the Diamond Mako, US); a saved machine takes it from its next reset")
         .metavar("<revo-plus|mako>")
@@ -2990,6 +3120,7 @@ int main(int argc, char** argv) {
             "320x320, 320x480, 480x480, 480x720")
         .metavar("<resolution>")
         .action([](const string& value) {
+            if (value == "640x320") return DisplayMode::mode_640x320;
             if (value == "160x160") return DisplayMode::mode_160x160;
             if (value == "160x220") return DisplayMode::mode_160x220;
             if (value == "240x240") return DisplayMode::mode_240x240;
@@ -3196,6 +3327,7 @@ int main(int argc, char** argv) {
                        .sd2CardIdentity = program.present("--sd2-card-identity"),
                        .sd2CardProtected = program.get<bool>("--sd2-card-protected"),
                        .engine = program.present("--engine"),
+                       .geofoxKeyboard = program.present("--geofox-keyboard"),
                        .psionModel = program.present("--psion-model"),
                        .spitzProm = program.present("--spitz-prom"),
                        .microdrive = program.present("--microdrive"),
@@ -3205,6 +3337,7 @@ int main(int argc, char** argv) {
                        .compactFlashProtected = program.get<bool>("--cf-protected"),
                        .spitzMmc = program.get<bool>("--mmc"),
                        .spitzFactoryReset = program.get<bool>("--zaurus-factory-reset"),
+                       .spitzUpdateMode = program.get<bool>("--zaurus-update-mode"),
                        .viewFollowsWindow = program.get("--view-turn") == "window",
                        .disableRumble = program.get<bool>("--no-rumble"),
                        .directStick = program.get<bool>("--direct-stick"),

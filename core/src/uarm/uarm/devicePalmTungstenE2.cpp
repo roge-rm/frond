@@ -27,6 +27,7 @@
 #include "pxa27x_QCI.h"
 #include "soc_PXA.h"
 #include "spitz_nand.h"
+#include "pxa_MemCtrl.h"
 #include "spitz_pcmcia.h"
 #include "treo650_board.h"
 
@@ -474,6 +475,10 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
 
     if (deviceTypeIsZaurus5(type)) {
         dev->spitzNand = spitzNandInit(sp->mem, deviceReschedule, nandContent, nandSize, pageBuffer);
+        // NAND is on CS3, the upper half of MSC1.
+        spitzNandSetBusWidth(dev->spitzNand, [](void* context) {
+            return bool(pxaMemCtrlrMsc(static_cast<PxaMemCtrlr*>(context), 1) & (1u << 19));
+        }, sp->memCtrl);
         dev->spitzPcmcia = spitzPcmciaInit(sp->mem, sp->gpio, deviceTypeHasZaurusMicrodrive5(type));
         dev->spitzSsp = sp->ssp2;
         dev->spitzI2c = sp->i2c;

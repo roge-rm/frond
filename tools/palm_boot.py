@@ -964,6 +964,66 @@ def five_mx_setup(core, root):
     core.wait_frame(root / 'boot-frame.png', five_mx_desktop, 240)
 
 
+def series5_desktop(rows):
+    # The original Series 5 has the same System tabs and toolbar as the 5mx.
+    # The otherwise empty file pane also distinguishes System from the Control Panel.
+    return five_mx_desktop(rows) and sum(
+        value < 128 for row in rows[32:220] for value in row[4 * 320:4 * 564:4]) < 1000
+
+
+def series5_setup(core, root):
+    # Stock 145 goes straight from the splash to System.
+    core.wait_frame(root / 'boot-frame.png', series5_desktop, 240)
+
+
+def series5_reset(core, root, hard):
+    core.send('reset-hard' if hard else 'reset')
+    core.wait_frame(root / 'reset-splash.png', lambda rows: not series5_desktop(rows), 60)
+    series5_setup(core, root)
+
+
+def osaris_desktop(rows):
+    if rows is None or len(rows) != 200 or any(len(row) != 320 * 4 for row in rows):
+        return False
+
+    def dark(left, top, right, bottom):
+        return sum(pixel < 128 for row in rows[top:bottom] for pixel in row[4 * left:4 * right:4])
+
+    # The drive tab and directory pane differ between the English and French cold starts.
+    return dark(0, 0, 20, 200) > 1100 and dark(268, 0, 320, 200) > 1800 and 85 <= dark(267, 0, 320, 18) <= 210
+
+
+def osaris_setup(core, root):
+    core.wait_frame(root / 'boot-frame.png', osaris_desktop, 240)
+
+
+def osaris_reset(core, root, hard):
+    core.send('reset-hard' if hard else 'reset')
+    core.wait_frame(root / 'reset-splash.png', lambda rows: not osaris_desktop(rows), 60)
+    osaris_setup(core, root)
+
+
+def geofox_desktop(rows):
+    if rows is None or len(rows) != 320 or any(len(row) != 640 * 4 for row in rows):
+        return False
+
+    def dark(left, top, right, bottom):
+        return sum(pixel < 128 for row in rows[top:bottom] for pixel in row[4 * left:4 * right:4])
+
+    return (dark(0, 0, 24, 320) > 4400 and 2800 < dark(570, 23, 640, 180) < 3500 and
+            190 < dark(571, 0, 639, 24) < 280)
+
+
+def geofox_setup(core, root):
+    core.wait_frame(root / 'boot-frame.png', geofox_desktop, 240)
+
+
+def geofox_reset(core, root, hard):
+    core.send('reset-hard' if hard else 'reset')
+    core.wait_frame(root / 'reset-splash.png', lambda rows: not geofox_desktop(rows), 60)
+    geofox_setup(core, root)
+
+
 def hp360lx_geometry(rows):
     return rows is not None and len(rows) == 240 and all(len(row) == 640 * 4 for row in rows)
 
@@ -1153,7 +1213,8 @@ SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, '
                  'zire': zire_setup, 'zire31': zire31_setup, 'z22': z22_setup, 'tg50': tg50_setup, 'iiix': iiix_setup, 'iiix-hires': iiix_hires_setup,
                  'iii': iii_setup, 'pilot': pilot_setup, 'palmpilot': palmpilot_setup,
                  'dana': dana_setup, 'revo': revo_setup, '5mx': five_mx_setup,
-                 'hp-360lx': hp360lx_setup, 'treo650': treo650_setup}
+                 'series5': series5_setup, 'osaris': osaris_setup, 'geofox': geofox_setup, 'hp-360lx': hp360lx_setup,
+                 'treo650': treo650_setup}
 
 
 def launcher_check(device, variant=None):
@@ -1170,7 +1231,8 @@ LAUNCHER_CHECKS = {'wallpaper': launcher_wallpaper,
                    'iiix': iiix_launcher, 'iii': iii_launcher, 'iiix-hires': iiix_hires_launcher, 'dana': dana_launcher,
                    'pilot': pilot_launcher, 'palmpilot': palmpilot_launcher,
                    'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop, '5mx': five_mx_desktop,
-                   'hp-360lx': hp360lx_world_clock, 'treo650': treo650_launcher}
+                   'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock,
+                   'treo650': treo650_launcher}
 
 
 def tg50_date_time_prefs(rows):
@@ -1515,7 +1577,7 @@ def treo650_reset(core, root, hard):
 
 RESET_RECIPES = {'dana': dana_reset, 'tg50': tg50_reset, 'iiix': iiix_reset, 'iii': iii_reset, 'iiix-hires': iiix_hires_reset,
                  'pilot': pilot_reset, 'palmpilot': palmpilot_reset,
-                 'e3': e3_reset, 'z22': z22_reset, 'e2-denvfs': e2_denvfs_reset, 'revo': revo_reset,
+                 'e3': e3_reset, 'z22': z22_reset, 'e2-denvfs': e2_denvfs_reset, 'revo': revo_reset, 'series5': series5_reset, 'osaris': osaris_reset, 'geofox': geofox_reset,
                  'treo650': treo650_reset}
 
 

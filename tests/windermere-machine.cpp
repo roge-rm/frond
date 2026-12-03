@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,7 +28,11 @@
 #include "machine_state_archive.h"
 #include "mem.h"
 #include "psion_5mx_board.h"
+#include "psion5_board.h"
+#include "osaris_board.h"
+#include "geofox_board.h"
 #include "revo_board.h"
+#include "revo_sound.h"
 #include "revo_gauge.h"
 #include "revo_power.h"
 #include "windermere_machine.h"
@@ -203,8 +208,8 @@ void testFiveMxPeripherals() {
     assert(!m->inStandby());
 }
 
-void testCompactFlash() {
-    auto m = make({0xeafffffe}, psion5mxBoard::options(0));
+void testCompactFlash(bool series5) {
+    auto m = make({0xeafffffe}, series5 ? psion5Board::options() : psion5mxBoard::options(0));
     auto* memory = cpuGetMem(m->cpu());
     constexpr uint32_t etna = psion5mxBoard::etnaBase;
     constexpr uint32_t cf = PsionEtna::cardBase;
@@ -218,9 +223,17 @@ void testCompactFlash() {
     auto write = [&](uint32_t address, uint32_t value, unsigned size = 1) {
         assert(memAccess(memory, address, size, true, &value));
     };
-    auto raw = [&] { return read(Windermere::base + 0x504, 4); };
+    auto raw = [&] {
+        const auto status = series5 ? Eiger::base + Eiger::intStatus : Windermere::base + 0x504;
+        return read(status, 4) & (doorIrq | ataIrq);
+    };
+    auto cardSupply = [&] {
+        write(Eiger::base + 0x500, 0x70e1, 4);
+        return read(Eiger::base + 0x500, 4);
+    };
     auto& store = sdCardStore(1);
     assert(read(etna + 9) & 1);
+    if (series5) assert(cardSupply() == 0);
     assert(!m->insertCompactFlash(false));
     constexpr char id[] = "0123456789abcdef0123456789abcdef";
     store.initialize(16384, id);
@@ -228,12 +241,13 @@ void testCompactFlash() {
     assert(store.write(8, blank.data()));
     assert(m->insertCompactFlash(false));
     assert(raw() == doorIrq && read(etna + 9) == 0x38 && read(cf) == 0xff);
-    write(Windermere::base + 0x414, 0, 4);
+    write(series5 ? Eiger::base + 0x640 : Windermere::base + 0x414, 0, 4);
     assert(raw() == 0);
     write(etna + 0xb, 3);
     assert(read(etna + 9) == 0x38 && read(cf) == 0xff);
     write(etna + 0xb, 1);
     assert(read(etna + 9) == 0xb8 && read(cf) == 1 && read(cf + 1) == 0xff);
+    if (series5) assert(cardSupply() == 3300);
     write(cf + CfConfig::base, 0x41);
 
     write(io + 7, 0xec);
@@ -243,8 +257,9 @@ void testCompactFlash() {
     write(etna + 8, 1);
     assert(raw() == 0 && read(etna + 6) == 0);
     assert(read(io + 7) & 8);
-    assert(read(io, 2) == 0x848a);
-    for (unsigned i = 2; i < 512; i += 2) read(io, 2);
+    const auto dataSize = series5 ? 4 : 2;
+    assert(read(io, dataSize) == 0x848a);
+    for (unsigned i = 2; i < 512; i += 2) read(io, dataSize);
     assert((read(io + 7) & 8) == 0);
 
     auto beginWrite = [&] {
@@ -256,17 +271,18 @@ void testCompactFlash() {
         write(io + 7, 0x30);
     };
     beginWrite();
-    write(io, 0xa5b6, 2);
+    write(io, 0xa5b6, dataSize);
     std::string error;
     std::vector<uint8_t> saved;
     assert(m->saveState(saved, error));
     m->ejectCompactFlash();
     assert(raw() == doorIrq && read(etna + 6) == 0 && read(io, 2) == 0xffff);
+    if (series5) assert(cardSupply() == 0);
     std::array<uint8_t, 512> sector;
     assert(store.read(8, sector.data()) && sector == blank);
     assert(!m->loadState(saved.data(), saved.size(), error) && !m->compactFlashInserted());
     assert(m->insertCompactFlash(false) && m->loadState(saved.data(), saved.size(), error));
-    for (unsigned i = 2; i < 512; i += 2) write(io, 0x7856, 2);
+    for (unsigned i = 2; i < 512; i += 2) write(io, 0x7856, dataSize);
     assert(store.read(8, sector.data()) && sector[0] == 0xb6 && sector[1] == 0xa5);
     for (unsigned i = 2; i < 512; i += 2) assert(sector[i] == 0x56 && sector[i + 1] == 0x78);
     assert(raw() == ataIrq);
@@ -1217,6 +1233,82 @@ void testDockSerial() {
     assert((rd(*m, 0x710) & 7) == 5);
 }
 
+void testEigerSerialAndInfrared(bool osaris) {
+    auto m = make({0xeafffffe}, osaris ? osarisBoard::options() : psion5Board::options());
+    auto read = [&](uint32_t offset) {
+        uint32_t value = 0;
+        assert(memAccess(cpuGetMem(m->cpu()), Eiger::base + offset, 4, false, &value));
+        return value;
+    };
+    auto write = [&](uint32_t offset, uint32_t value, unsigned size = 4) {
+        assert(memAccess(cpuGetMem(m->cpu()), Eiger::base + offset, size, true, &value));
+    };
+    auto transfer = [&](uint8_t byte) {
+        write(0x480, byte);
+        assert(m->run(m->runHz() / 100) == WinStop::budget);
+    };
+    const unsigned serialData = osaris ? 0x03 : 0x02;
+    const uint8_t rtsOff = osaris ? 0x10 : 0x01;
+    DockPeer cable, ir;
+    auto* serial = m->serialPort();
+    auto* infrared = m->infraredPort();
+    const SerialHostHooks hooks{&ir, DockPeer::read, DockPeer::write, DockPeer::active};
+    assert(serial->Attach(DockPeer::read, DockPeer::write, DockPeer::active, nullptr, &cable));
+    assert(infrared->SetHooks(&hooks));
+
+    assert((read(0x140) >> 8 & 7) == 5);
+    serial->SetInputs(hostUartCts | hostUartDsr | hostUartDcd);
+    assert((read(0x140) >> 8 & 7) == 2);
+    assert(read(Eiger::intStatus) & (1u << 14));
+    write(0x780, 0);
+    assert(!(read(Eiger::intStatus) & (1u << 14)));
+
+    write(serialData, 0x08, 1);
+    write(0x4c0, 0x70001);
+    write(0x100, 0x100);
+    assert(serial->Mode().baud == 115200 && serial->WantsInput() && !infrared->ReceiveEnabled());
+    uint64_t now;
+    bool dtr;
+    assert(serial->ModemSide(now, dtr) && dtr);
+    cable.in = "c";
+    ir.in = "i";
+    transfer('C');
+    assert(cable.out == "C" && ir.out.empty());
+    assert(read(0x480) == 'c' && cable.in.empty() && ir.in == "i");
+
+    uint32_t drops, rises;
+    assert(serial->DtrEdges(drops, rises) && drops == 0 && rises == 1);
+    write(0x100, 0x8100);
+    assert(serial->DtrEdges(drops, rises) && drops == 1 && rises == 1);
+    if (osaris) {
+        write(0x03, 0, 1);
+        write(0xc0, 1, 1);
+        write(0x80, 1, 1);
+    } else {
+        write(0x02, 0x20, 1);
+    }
+    write(0x4c0, 0x70017);
+    assert(infrared->Mode().baud == 9600 && infrared->ReceiveEnabled() && !serial->ReceiverEnabled());
+    assert(serial->ModemSide(now, dtr) && !dtr);
+    cable.in = "b";
+    transfer('I');
+    assert(ir.out == "I" && cable.out == "C");
+    assert(read(0x480) == 'i' && ir.in.empty() && cable.in == "b");
+
+    infrared->SetHooks(nullptr);
+    write(0x100, 0x100);
+    if (osaris) write(0x80, 0, 1);
+    write(serialData, 0x08 | rtsOff, 1);
+    assert(!serial->WantsInput());
+    transfer('R');
+    assert(cable.in == "b");
+    write(serialData, 0x08, 1);
+    transfer('B');
+    assert(read(0x480) == 'b' && cable.out == "CRB");
+    serial->Detach();
+    assert((read(0x140) >> 8 & 7) == 5);
+}
+
 // The Hayes modem on the dock: AT commands answered, DSR and CTS from the modem, DCD while a call is up, DTR
 // dropped hangs up.
 void testDockModem() {
@@ -1607,7 +1699,514 @@ void testPollSkipInterrupt() {
     assert(!differ);
 }
 
-int main() {
+// The Eiger TC2 wait pushes the same two words each pass. Exercise an unbuffered stack in the first
+// bank, a buffered one in the second, a host deadline inside the wait and a change to a checked instruction.
+void testEigerPollSkip(bool osaris) {
+    const auto options = osaris ? osarisBoard::options() : psion5Board::options(0, 0);
+    const uint32_t wait = osaris ? 0xbe40 : 0x1b420;
+    const uint32_t check = osaris ? 0x3e64 : 0x186fc;
+    const uint32_t read = osaris ? 0x4140 : 0x18848;
+    const auto bl = [](uint32_t at, uint32_t target) {
+        return 0xeb000000u | (((target - at - 8) >> 2) & 0xffffff);
+    };
+    std::vector<uint8_t> rom(0x20000);
+    auto put = [&](uint32_t at, std::initializer_list<uint32_t> words) {
+        for (uint32_t word : words) {
+            for (unsigned b = 0; b < 4; ++b) rom[at + b] = uint8_t(word >> (8 * b));
+            at += 4;
+        }
+    };
+    put(0, {0xe3a00103, 0xee020f10,  // TTB = 0xc0000000
+            0xe3a00003, 0xee030f10,  // Domain 0 manager
+            0xe3a0000d, 0xee010f10,  // MMU, cache and write buffer on
+            0xe3a0d103, 0xe28dd902,  // SP = 0xc0008000
+            0xe59ff000, 0xe1a00000, 0x50000000 + wait});
+    put(wait, {0xe3a00f80, bl(wait + 4, check), 0xe3500000, 0x0afffffb,  // Wait for TC2 in INTSR
+               0xe2866001, 0xe5830800, 0xeafffffe});                    // Count completion, then HALT
+    put(check, {0xe92d4010, 0xe1a04000, 0xe3a00f90, bl(check + 12, read),  // Save r4/lr and read INTSR
+                0xe0000004, 0xe8bd8010});                                 // Mask the bit and return
+    put(read, {0xe3a03458, 0xe7900003, 0xe1a0f00e});                      // Read the offset at 0x58000000
+
+    struct Result {
+        std::array<uint32_t, 16> regs;
+        std::array<uint32_t, 2> stack;
+        uint32_t cpsr;
+        uint64_t cycles, idle, hostAt, skips;
+    };
+    auto runOnce = [&](bool fast, bool skip, bool buffered, uint64_t slice) {
+        std::string error;
+        auto m = WindermereMachine::create(options, rom, fast, error);
+        assert(m && m->fastEngine() == fast);
+        m->pollSkip = skip;
+        auto* memory = cpuGetMem(m->cpu());
+        auto write = [&](uint32_t at, uint32_t value) { assert(memAccess(memory, at, 4, true, &value)); };
+        auto section = [&](uint32_t va, uint32_t pa, uint32_t flags) {
+            write(WindermereMachine::dramBase + (va >> 20) * 4, pa | flags);
+        };
+        section(0, 0, 0xc1a);
+        section(0x50000000, 0, 0xc1a);
+        section(0x58000000, Eiger::base, 0xc12);
+        const auto stackBank = WindermereMachine::dramBase + (buffered ? WindermereMachine::bankSize : 0);
+        section(WindermereMachine::dramBase, stackBank, buffered ? 0xc1e : 0xc1a);
+        write(Eiger::base + 0x100, 0xc0); // TC2 periodic at 512 kHz
+        write(Eiger::base + 0x340, 6143); // Underflow at 12 ms
+        write(Eiger::base + 0x700, 0);
+        Result r{};
+        m->hostNextNs = 1'234'000;
+        m->hostService = [&] {
+            assert(cpuGetRegisters(m->cpu())[6] == 0);
+            r.hostAt = m->nanoseconds();
+        };
+        constexpr uint64_t end = 300000;
+        while (m->cycles() < end) assert(m->run(std::min(slice, end - m->cycles())) == WinStop::budget);
+        std::memcpy(r.regs.data(), cpuGetRegisters(m->cpu()), sizeof r.regs);
+        assert(m->readDram(stackBank + 0x7ff8, r.stack.data(), sizeof r.stack));
+        r.cpsr = cpuGetRegExternal(m->cpu(), ARM_REG_NUM_CPSR);
+        r.cycles = m->cycles();
+        r.idle = m->idleCycles();
+        r.skips = m->pollSkips();
+        assert(r.regs[6] == 1 && r.stack[1] == 0x50000008 + wait && r.idle && r.hostAt >= 1'234'000);
+        return r;
+    };
+
+    for (bool buffered : {false, true}) {
+        for (uint64_t slice : {300000, 997}) {
+            const Result with = runOnce(true, true, buffered, slice);
+            const Result without = runOnce(true, false, buffered, slice);
+            assert(with.skips > 0 && without.skips == 0);
+            assert(with.regs == without.regs && with.stack == without.stack && with.cpsr == without.cpsr);
+            assert(with.cycles == without.cycles && with.idle == without.idle && with.hostAt == without.hostAt);
+        }
+    }
+    assert(runOnce(false, true, true, 997).skips == 0);
+    put(wait, {0xe3b00f80}); // MOVS r0, #0x200, with flags overwritten by the CMP
+    assert(runOnce(true, true, true, 997).skips == 0);
+}
+
+static void testSeries5State() {
+    const auto options = psion5Board::options(1, 2);
+    std::vector<uint8_t> rom(options.romChipBytes + options.cs1Bytes());
+    const uint8_t loop[] = {0xfe, 0xff, 0xff, 0xea}; // B .
+    std::memcpy(rom.data(), loop, sizeof loop);
+    std::string why;
+    auto exact = WindermereMachine::create(options, rom, false, why);
+    auto fast = WindermereMachine::create(options, rom, true, why);
+    assert(exact && fast && fast->fastEngine());
+    auto access = [](WindermereMachine& m, uint32_t address, uint32_t v, bool write) {
+        assert(memAccess(cpuGetMem(m.cpu()), address, 4, write, &v));
+        return v;
+    };
+    constexpr uint32_t markerAddress = WindermereMachine::dramBase + 0x100, marker = 0x12345678;
+    access(*exact, markerAddress, marker, true);
+    access(*exact, Eiger::base + 0x100, 0x1000, true);
+    access(*exact, Eiger::base + 0x540, 0x76543210, true);
+    access(*exact, Eiger::base + 0x500, 0x60c1, true);
+    exact->setPen(true, 100, 50);
+    assert(exact->run(1024) == WinStop::budget);
+    std::vector<uint8_t> saved;
+    assert(exact->saveState(saved, why));
+    assert(fast->loadState(saved.data(), saved.size(), why));
+    assert(fast->lcdOn() && fast->penDown() && fast->nanoseconds() == exact->nanoseconds());
+    assert(access(*fast, markerAddress, 0, false) == marker);
+    assert(access(*fast, Eiger::base + 0x540, 0, false) == 0x76543210);
+    assert(access(*fast, Eiger::base + 0x500, 0, false) == 2048);
+    assert(fast->run(1024) == WinStop::budget);
+
+    std::vector<uint8_t> continued, after;
+    assert(fast->saveState(continued, why));
+    assert(!fast->loadState(saved.data(), saved.size() - 1, why));
+    assert(fast->saveState(after, why) && after == continued);
+    rom.back() ^= 1;
+    auto other = WindermereMachine::create(options, rom, false, why);
+    assert(other && !other->loadState(saved.data(), saved.size(), why));
+    assert(exact->loadState(continued.data(), continued.size(), why));
+    assert(exact->nanoseconds() == fast->nanoseconds());
+
+    exact->softReset();
+    assert(access(*exact, markerAddress, 0, false) == marker && !exact->lcdOn());
+    exact->hardReset(42);
+    assert(access(*exact, markerAddress, 0, false) == 0 && exact->soc.rtc.seconds == 42);
+    assert(exact->run(1024) == WinStop::budget);
+}
+
+static void testSeries5PowerAndSound() {
+    const auto board = psion5Board::options();
+    std::vector<uint8_t> rom(board.romChipBytes + board.cs1Bytes());
+    const uint8_t loop[] = {0xfe, 0xff, 0xff, 0xea};  // B .
+    std::memcpy(rom.data(), loop, sizeof loop);
+    std::string why;
+    auto machine = WindermereMachine::create(board, rom, false, why);
+    assert(machine);
+    auto access = [&](uint32_t offset, uint32_t v, bool write, unsigned size = 4) {
+        assert(memAccess(cpuGetMem(machine->cpu()), Eiger::base + offset, size, write, &v));
+        return v;
+    };
+    auto read = [&](uint32_t offset, unsigned size = 4) { return access(offset, 0, false, size); };
+    auto write = [&](uint32_t offset, uint32_t v, unsigned size = 4) { access(offset, v, true, size); };
+    auto adc = [&](uint8_t command) {
+        write(0x500, 0x7000 | command);
+        return read(0x500);
+    };
+    auto run = [&](uint64_t clocks) { assert(machine->run(clocks) == WinStop::budget); };
+    auto sleep = [&] {
+        write(0x840, 0);
+        run(1);
+        assert(machine->inStandby());
+    };
+    auto setBattery = [&](unsigned level, bool dc) {
+        machine->setPower(psion5Board::powerInputs({BatteryPower::Mode::level, level, dc}));
+    };
+
+    setBattery(25, false);
+    assert(adc(0x91) == 2250 && adc(0xd1) == 3100 && adc(0xa1) == 1000);
+    assert(adc(0xb1) == 0 && !(read(0x140) & 2));
+    setBattery(0, true);
+    assert(adc(0x91) == 2000 && adc(0xd1) == 3100 && adc(0xb1) == 3000 && (read(0x140) & 2));
+    assert(!(read(0x240) & (1u << winIrq::batteryLow)));
+    setBattery(0, false);
+    assert(read(0x240) & (1u << winIrq::batteryLow));
+    write(0x600, 0);
+    sleep();
+    machine->setKey(2, 6, true);
+    assert(machine->inStandby());
+    machine->setKey(2, 6, false);
+
+    setBattery(100, false);
+    for (const auto* name : {"esc", "record", "play", "stop"}) {
+        const auto* key = psion5Board::findKey(name);
+        if (!machine->inStandby()) sleep();
+        machine->setKey(key->column, key->row, true);
+        assert(!machine->inStandby() && (read(0x140) & 12) == 12);
+        machine->setKey(key->column, key->row, false);
+        assert((read(0x140) & 12) == 8);
+    }
+    write(0x100, 1u << 18);
+    sleep();
+    machine->setKey(2, 6, true);
+    assert(machine->inStandby() && (read(0x140) & 12) == 4);
+    machine->setKey(2, 6, false);
+
+    write(0x380, 0);
+    write(0x3c0, 1);
+    write(0x280, 1u << winIrq::rtcMatch);
+    run(machine->runHz() / 2);
+    assert(machine->inStandby());
+    run(machine->runHz());
+    assert(!machine->inStandby() && (read(0x240) & (1u << winIrq::rtcMatch)));
+    write(0x740, 0);
+    write(0x100, 0);
+    write(0x03, 0x80, 1);
+    write(0x43, 0x80, 1);
+    sleep();
+    machine->setPen(true, 300, 100);
+    assert(machine->inStandby());
+    machine->setPen(false);
+    write(0x43, 0, 1);
+    machine->setPen(true, 300, 100);
+    assert(!machine->inStandby() && (read(0x140) & 8));
+    machine->setPen(false);
+
+    machine->setCaseOpen(false);
+    assert(read(1, 1) & 0x40);
+    machine->setCaseOpen(true);
+    assert(!(read(1, 1) & 0x40));
+    write(0x100, 1u << 12);
+    write(2, 0x10, 1);
+    assert(machine->backlightOn());
+    write(0x42, 0x10, 1);
+    assert(!machine->backlightOn());
+
+    unsigned captured = 0;
+    machine->microphoneSample = [&] { ++captured; return 0x19; };
+    write(0x100, 0x4000);
+    run(machine->runHz() / 1000);
+    assert(!captured && read(0x440, 1) == WinCodec::silence);
+    write(0x100, 0);
+    write(3, 1, 1);
+    assert(machine->codecPowered() && !machine->codecGain());
+    write(0x100, 0x4000);
+    run(machine->runHz() / 1000);
+    assert(captured == 8 && (read(0x240) & (1u << winIrq::codec)));
+    assert(read(0x440, 1) == 0x19);
+    write(3, 3, 1);
+    assert(machine->codecGain() == 65536);
+    write(0x100, 0x6000);
+    for (unsigned i = 0; i < 16; ++i) write(0x440, i, 1);
+    assert(read(0x140) & (1u << 25));
+    machine->setCaseOpen(false);
+
+    std::vector<uint8_t> saved;
+    assert(machine->saveState(saved, why));
+    auto restored = WindermereMachine::create(board, rom, true, why);
+    assert(restored && restored->loadState(saved.data(), saved.size(), why));
+    assert(!restored->caseOpen() && restored->soc.codec.count == 16 && restored->soc.codec.read() == 0x19);
+    std::vector<uint8_t> played;
+    restored->soc.codecSent = [&](uint8_t byte, uint64_t) { played.push_back(byte); };
+    assert(restored->run(16 * restored->runHz() / 8000) == WinStop::budget);
+    assert(played.size() == 16);
+    for (unsigned i = 0; i < played.size(); ++i) assert(played[i] == i);
+
+    RevoSpeaker speaker;
+    unsigned loud = 0;
+    speaker.out = [&](uint32_t frame) { if (frame) ++loud; };
+    speaker.attach(machine->soc, {}, [&] { return !machine->inStandby(); });
+    write(0x300, 255);
+    write(0x100, 0x430);
+    run(machine->runHz() / 100);
+    speaker.advanceTo(machine->nanoseconds());
+    assert(loud > 200);
+    sleep();
+    run(machine->runHz() / 10);
+    speaker.advanceTo(machine->nanoseconds());
+    loud = 0;
+    run(machine->runHz() / 10);
+    speaker.advanceTo(machine->nanoseconds());
+    assert(loud == 0);
+    machine->setKey(2, 6, true);
+    run(machine->runHz() / 100);
+    speaker.advanceTo(machine->nanoseconds());
+    assert(loud > 200);
+
+    WinCodec legacyCodec;
+    legacyCodec.setConfig(1);
+    WinIntc interrupts;
+    auto discard = [](uint8_t, uint64_t) {};
+    for (unsigned i = 0; i < 8; ++i) legacyCodec.write(i);
+    legacyCodec.advance(6 * WinCodec::ticksPerSample, interrupts, discard);
+    for (unsigned i = 8; i < 14; ++i) legacyCodec.write(i);
+    legacyCodec.expandTransmitFifo();
+    played.clear();
+    legacyCodec.advance(8 * WinCodec::ticksPerSample, interrupts,
+                        [&](uint8_t byte, uint64_t) { played.push_back(byte); });
+    assert(played.size() == 8);
+    for (unsigned i = 0; i < played.size(); ++i) assert(played[i] == i + 6);
+}
+
+static void testOsarisBoard() {
+    const auto options = osarisBoard::options();
+    // Read SYSFLG, INTSR and PB, then drive PE2 and turn on the LCD.
+    auto machine = make({0xe3a00102, 0xe5901140, 0xe5902240, 0xe5d03001, 0xe3a04004,
+                         0xe5c040c0, 0xe5c04080, 0xe3a04a01, 0xe5804100, 0xeafffffe}, options);
+    assert(options.romChipBytes == 8u << 20 && !options.cs1Bytes() && machine->dramBytes() == 8u << 20);
+    assert((options.cpuid & 0xff00fff0u) == 0x41007100u);
+    revoPower::Inputs battery;
+    battery.battery = 3000;
+    battery.reference = 1000;
+    battery.mains = true;
+    machine->setPower(battery);
+    machine->setKey(8, 0, true);
+    machine->setKey(8, 2, true);
+    machine->setCaseOpen(false);
+    machine->setPen(true, -30, 20);
+    assert(machine->run(1000) == WinStop::budget);
+    const auto* regs = cpuGetRegisters(machine->cpu());
+    assert((regs[1] & 2) && (regs[2] & (1u << winIrq::eint2)) && !(regs[2] & (1u << winIrq::eint1)));
+    assert(regs[3] == 0xa0 && machine->keyDown(8, 2) && machine->backlightOn());
+    assert(!machine->codecPowered() && machine->codecGain() == 0);
+    machine->setPen(false);
+    machine->setCaseOpen(true);
+    machine->setKey(8, 0, false);
+    machine->softReset();
+    assert(machine->run(1000) == WinStop::budget);
+    assert((regs[2] & (1u << winIrq::eint1)) && !(regs[2] & (1u << winIrq::eint2)));
+    assert(regs[3] == 0xb0 && !machine->keyDown(8, 0) && machine->keyDown(8, 2));
+}
+
+static void testOsarisState() {
+    const auto options = osarisBoard::options();
+    auto exact = make({0xeafffffe}, options);
+    auto fast = make({0xeafffffe}, options);
+    assert(fast->setFastEngine(true));
+    auto& store = sdCardStore(1);
+    const std::string id(64, 'a'), other(64, 'b');
+    store.initializeWithBytes(std::vector<uint8_t>(512), id.c_str());
+    assert(exact->insertCompactFlash(false));
+    exact->setCaseOpen(false);
+    exact->setKey(8, 2, true);
+    exact->setPen(true, 350, 20);
+    assert(exact->run(1000) == WinStop::budget);
+    std::vector<uint8_t> state, before, after;
+    std::string why;
+    assert(exact->saveState(state, why));
+    assert(fast->insertCompactFlash(false));
+    assert(fast->loadState(state.data(), state.size(), why));
+    assert(!fast->caseOpen() && fast->keyDown(8, 2) && fast->penDown() && fast->compactFlashInserted());
+    assert(fast->nanoseconds() == exact->nanoseconds());
+
+    fast->ejectCompactFlash();
+    store.initializeWithBytes(std::vector<uint8_t>(512), other.c_str());
+    assert(fast->insertCompactFlash(true));
+    assert(fast->saveState(before, why));
+    assert(!fast->loadState(state.data(), state.size(), why));
+    assert(fast->saveState(after, why) && before == after);
+    fast->ejectCompactFlash();
+    assert(!fast->loadState(state.data(), state.size(), why));
+    fast->setCompactFlashSwapOnLoad(true);
+    assert(fast->loadState(state.data(), state.size(), why) && !fast->compactFlashInserted());
+    store.reset();
+}
+
+static void testGeofoxState() {
+    const auto options = geofoxBoard::options(true, 4u << 20);
+    auto exact = make({0xeafffffe}, options);
+    auto fast = make({0xeafffffe}, geofoxBoard::options(false, 4u << 20));
+    assert(fast->setFastEngine(true));
+    auto& store = sdCardStore(1);
+    const std::string id(64, 'c'), other(64, 'd');
+    store.initializeWithBytes(std::vector<uint8_t>(512), id.c_str());
+    assert(exact->insertCompactFlash(false) && fast->insertCompactFlash(false));
+    auto packetWord = [](WindermereMachine& machine) {
+        uint32_t command = 0x7080;
+        auto* memory = cpuGetMem(machine.cpu());
+        assert(memAccess(memory, Eiger::base + 0x500, 4, true, &command));
+        assert(memAccess(memory, Eiger::base + 0x500, 4, false, &command));
+        return command;
+    };
+
+    exact->setKey(7, 11, true);
+    exact->setPowerKey(true);
+    exact->setPen(true, 350, 190);
+    assert(packetWord(*exact) == 0x211e);
+    exact->setPointerMenu(true);
+    assert(exact->run(1000) == WinStop::budget);
+    std::vector<uint8_t> state, before, after;
+    std::string why;
+    assert(exact->saveState(state, why));
+    assert(fast->loadState(state.data(), state.size(), why));
+    assert(fast->geofoxUsKeyboard() && fast->keyDown(7, 11) && fast->powerKeyDown());
+    assert(fast->penDown() && fast->pointerMenuDown() && fast->compactFlashInserted());
+    assert(fast->nanoseconds() == exact->nanoseconds());
+    assert(packetWord(*fast) == 0xe200);
+    assert(packetWord(*fast) == 0x0300);
+
+    fast->ejectCompactFlash();
+    store.initializeWithBytes(std::vector<uint8_t>(512), other.c_str());
+    assert(fast->insertCompactFlash(true));
+    assert(fast->saveState(before, why));
+    assert(!fast->loadState(state.data(), state.size(), why));
+    assert(fast->saveState(after, why) && before == after);
+    fast->ejectCompactFlash();
+    store.reset();
+}
+
+static void testGeofoxBatteryReplacement() {
+    const auto options = geofoxBoard::options(false, 4u << 20);
+    auto machine = make({0xeafffffe}, options);
+    auto readFlags = [](WindermereMachine& m) {
+        uint32_t flags = 0;
+        assert(memAccess(cpuGetMem(m.cpu()), Eiger::base + 0x140, 4, false, &flags));
+        return flags;
+    };
+    const auto empty = geofoxBoard::powerInputs({BatteryPower::Mode::level, 0, false});
+    machine->setPower(empty);
+    assert(machine->soc.intc.raw & (1u << winIrq::batteryLow));
+    assert(!(readFlags(*machine) & Eiger::newBatteryFlag));
+    machine->setPower(geofoxBoard::powerInputs({BatteryPower::Mode::level, 0, true}));
+    assert(!(readFlags(*machine) & Eiger::newBatteryFlag));
+
+    const auto fresh = geofoxBoard::powerInputs({BatteryPower::Mode::level, 100, false});
+    machine->setPower(empty);
+    std::vector<uint8_t> depleted;
+    std::string why;
+    assert(machine->saveState(depleted, why));
+    machine->setPower(fresh);
+    assert(readFlags(*machine) & Eiger::newBatteryFlag);
+    std::vector<uint8_t> state;
+    assert(machine->saveState(state, why));
+    auto restored = make({0xeafffffe}, options);
+    assert(restored->loadState(state.data(), state.size(), why));
+    assert(readFlags(*restored) & Eiger::newBatteryFlag);
+    uint32_t clear = 0;
+    assert(memAccess(cpuGetMem(restored->cpu()), Eiger::base + 0x5c0, 4, true, &clear));
+    assert(!(readFlags(*restored) & Eiger::newBatteryFlag));
+
+    restored->setPower(fresh);
+    assert(restored->loadState(depleted.data(), depleted.size(), why));
+    assert(!(readFlags(*restored) & Eiger::newBatteryFlag));
+    restored->setPower(fresh);
+    assert(readFlags(*restored) & Eiger::newBatteryFlag);
+}
+
+static void testGeofoxModem() {
+    auto machine = make({0xeafffffe}, geofoxBoard::options(false, 4u << 20));
+    constexpr uint32_t status = 0x30000000, attr = 0x70000000, uart = 0x780003f8;
+    auto* memory = cpuGetMem(machine->cpu());
+    auto read = [&](uint32_t address) {
+        uint8_t value = 0;
+        assert(memAccess(memory, address, 1, false, &value));
+        return value;
+    };
+    auto write = [&](uint32_t address, uint8_t value) {
+        assert(memAccess(memory, address, 1, true, &value));
+    };
+    std::vector<uint8_t> state, older;
+    std::string error;
+    assert(machine->saveState(older, error));
+    assert(read(status) == 6);
+    assert(machine->setGeofoxModem(true, error));
+    assert(machine->geofoxModemState() == "modem idle" && read(status) == 0x18);
+    auto& store = sdCardStore(1);
+    const std::string id(64, 'c');
+    store.initializeWithBytes(std::vector<uint8_t>(512), id.c_str());
+    assert(!machine->insertCompactFlash(false) && read(attr) == 0xff);
+    write(Eiger::base + 3, 0x88);
+    assert(read(Eiger::base + 0x80) & 4);  // The 5 V rail is ready while PD7 holds reset.
+    assert(read(attr) == 0xff);
+    write(Eiger::base + 3, 8);
+    assert(read(attr) == 1 && read(attr + 1) == 0xff && read(status) == 0xf8);
+    assert(read(uart + 5) == 0xff);
+    write(attr + 0x200, 0x41);
+    write(attr + 0x202, 0x28);
+    write(uart + 3, 3);
+    write(uart + 4, 3);
+    write(uart + 7, 0xaf);
+    write(uart + 1, 2);
+    assert(read(status) == 0x78 && read(attr + 0x202) == 0x2a);
+    assert(machine->soc.intc.raw & (1u << winIrq::eint1));
+    assert(read(uart + 2) == 2 && read(status) == 0xf8);
+    assert(read(uart + 7) == 0xaf && read(uart + 5) == 0x60);
+    assert(machine->saveState(state, error));
+    assert(machine->setGeofoxModem(false, error) && read(status) == 6);
+    assert(machine->loadState(state.data(), state.size(), error));
+    assert(machine->geofoxModemInserted() && read(uart + 7) == 0xaf);
+    write(Eiger::base + 3, 0);
+    assert(read(status) == 0x18 && read(uart + 7) == 0xff);
+    write(Eiger::base + 3, 8);
+    assert(read(attr + 0x200) == 0);
+    assert(machine->loadState(older.data(), older.size(), error));
+    assert(!machine->geofoxModemInserted() && read(status) == 6);
+    assert(machine->insertCompactFlash(false));
+    assert(!machine->setGeofoxModem(true, error) && machine->compactFlashInserted());
+    machine->ejectCompactFlash();
+    store.reset();
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--geofox") == 0) {
+        testGeofoxState();
+        testGeofoxBatteryReplacement();
+        testGeofoxModem();
+        std::puts("geofox-board: ok");
+        return 0;
+    }
+    if (argc == 2 && std::strcmp(argv[1], "--osaris") == 0) {
+        testOsarisBoard();
+        testOsarisState();
+        testEigerSerialAndInfrared(true);
+        testEigerSerialAndInfrared(false);
+        testEigerPollSkip(true);
+        std::puts("osaris-board: ok");
+        return 0;
+    }
+    if (argc != 1) return 2;
+    testOsarisBoard();
+    testOsarisState();
+    testGeofoxState();
+    testGeofoxBatteryReplacement();
+    testSeries5State();
+    testSeries5PowerAndSound();
+    testEigerSerialAndInfrared(true);
+    testEigerSerialAndInfrared(false);
     testFrame();
     testContrast();
     testKeyboard();
@@ -1619,7 +2218,8 @@ int main() {
     testReset();
     testColdStartClock();
     testState();
-    testCompactFlash();
+    testCompactFlash(false);
+    testCompactFlash(true);
     testFiveMxPeripherals();
     testMc218Rom();
     testFiveMxProBootBoard();
@@ -1635,6 +2235,8 @@ int main() {
     testSerialPrinterLimit();
     testCopySkip();
     testPollSkipInterrupt();
+    testEigerPollSkip(false);
+    testEigerPollSkip(true);
     std::puts("windermere-machine: ok");
     return 0;
 }
