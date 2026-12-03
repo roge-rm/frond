@@ -227,25 +227,25 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                 DeviceControlStyle::tx,0.3f,1,10};
     // E2: app keys hard1-4 open Calendar, Contacts, Tasks and Note Pad, in pairs on one line either
     // side of a rounded five-way, with a rounded select key. The key row is 1.21 times the LCD's
-    // width, so the bar is drawn at 261 units per LCD width, with the step to the key band at 14
-    // and a curved chin.
+    // width, so the bar is drawn at 261 units per LCD width, with the step to the key band at 14,
+    // a gap of body between the silkscreen and the five-way, and a curved chin.
     static const DeviceButton e2[] = {
         {keyIdHard1, {4,25,40,36}, "Calendar", DeviceControlIcon::calendar},
         {keyIdHard2, {50,25,40,36}, "Contacts", DeviceControlIcon::contacts},
         {keyIdHard3, {230,25,40,36}, "Tasks", DeviceControlIcon::tasks},
         {keyIdHard4, {276,25,40,36}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {150,7,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,67,20,14}, "Down", DeviceControlIcon::down},
+        {keyIdUp, {150,10,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,63,20,14}, "Down", DeviceControlIcon::down},
         {keyIdLeft, {105,33,18,20}, "Left", DeviceControlIcon::left},
         {keyIdRight, {197,33,18,20}, "Right", DeviceControlIcon::right},
         {keyIdSelect, {132,26,56,34}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{102,4,116,78},24,{132,26,56,34},
+    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{102,9,116,68},24,{132,26,56,34},
                                                 DeviceControlStyle::e2,0.27f,1,12};
     // Zire 72: pill-shaped app keys in stacked pairs, Calendar over Contacts on the left and
     // Camera over Music on the right, round a rounded-square five-way with a rounded-rectangle
     // select key. The ROM opens RealOne on hard3 and Camera on hard4. Measured at 320 units per
-    // LCD width, under a 12-unit chrome lip, with the face's lower edge and the body's rim below.
+    // LCD width, in one body colour from the silkscreen down to a gently curved lower edge.
     static const DeviceButton zire72[] = {
         {keyIdHard1, {8,20,84,31}, "Calendar", DeviceControlIcon::calendar},
         {keyIdHard2, {8,61,84,31}, "Contacts", DeviceControlIcon::contacts},
