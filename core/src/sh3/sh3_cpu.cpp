@@ -674,14 +674,22 @@ bool Cpu::runBlockOp(Cpu& cpu, const BlockOp& block) {
         if (address & (size - 1)) return false;
         uint32_t physical;
         if (access == Access::write) {
+            const uint8_t* bytes;
             if (!cpu.memory.template quietLine<Access::write>(address, cpu.privileged(), physical) ||
-                !cpu.bus.readMap->contains(physical, size, true))
+                !(bytes = cpu.bus.readMap->writableAt(physical, size)))
                 return false;
             const unsigned hit = cpu.memory.touchHit(address, physical, true);
             if (!hit) return false;
             cpu.blockReordered |= hit > 1;
             cpu.quietAccess = {address, physical, size, access, true};
             cpu.executeDecoded<op>(op, word, 0);
+            // A store into one of the block's code lines (through any alias) ends the block after it,
+            // so later ops are decoded again from the new bytes.
+            const auto* line = bytes - (physical & 15);
+            const auto& running = *cpu.runningBlock;
+            for (unsigned i = 0; i < running.lineCount; ++i) {
+                if (running.lineBytes[i] == line) cpu.blockCodeStore = cpu.blockReordered = true;
+            }
         } else {
             uint32_t value;
             if (!cpu.memory.template quietLine<Access::read>(address, cpu.privileged(), physical) ||
@@ -830,15 +838,15 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
 
 // The fetch of an op in this code line: a cache hit that moves the line to the front, as read<fetch> does.
 // A line in the first line's 1 KB page has its translation; MMU pages are 1 KB or 4 KB.
-[[gnu::always_inline]] inline bool Cpu::fetchLine(const Block& block, unsigned line) {
+[[gnu::always_inline]] inline unsigned Cpu::fetchLine(const Block& block, unsigned line, Mmu::TouchUndo& undo) {
     const uint32_t va = (block.pc & ~15u) + 16 * line;
     uint32_t physical = block.linePhysical[line];
     if (block.otherPages & (1u << line)) {
         if (!memory.quietLine<Access::fetch>(va, block.privileged, physical) ||
             (physical & ~15u) != block.linePhysical[line])
-            return false;
+            return 0;
     }
-    return memory.touchHit(va, physical, false);
+    return memory.touchHit(va, physical, false, &undo);
 }
 
 namespace {
@@ -862,6 +870,7 @@ namespace {
 }  // namespace
 
 bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) {
+    if (delay.active) return false;
     if (!modelPipeline || !budget.available || !bus.readMap || !bus.fault || *bus.fault) return false;
     const auto pc = state.pc;
     if (pc == blockMissPc) {
@@ -943,17 +952,27 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
 
     state.pc = pc + 2 * count;
     unsigned index = 0, line = 0;
-    blockReordered = false;
-    // The fetch of the first op, translated above.
-    if (memory.touchHit(pc, physical, false)) {
-        fetchedWord = block->words[0];
+    blockReordered = blockCodeStore = false;
+    runningBlock = block;
+    // The fetch of the first op, translated above. A fetch that reordered its set is taken back
+    // when its op can't run, as step() won't fetch that op before an interrupt or device step.
+    Mmu::TouchUndo undo;
+    const unsigned firstHit = memory.touchHit(pc, physical, false, &undo);
+    if (firstHit) {
+        unsigned touched = firstHit > 1 ? 0 : ~0u;
         for (; index < limit; ++index) {
             if (index == block->lineStart[line + 1] || blockReordered) {
+                if (blockCodeStore) break;
                 if (index == block->lineStart[line + 1]) ++line;
-                if (!fetchLine(*block, line)) break;
+                const unsigned hit = fetchLine(*block, line, undo);
+                if (!hit) break;
+                if (hit > 1) touched = index;
                 blockReordered = false;
             }
-            if (!block->ops[index].run(*this, block->ops[index])) break;
+            if (!block->ops[index].run(*this, block->ops[index])) {
+                if (touched == index) memory.undoTouch(undo);
+                break;
+            }
         }
     }
     quietAccess.valid = false;
@@ -971,6 +990,8 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
         if (!index) {
             state.pc = pc;
             blockMissPc = pc;
+            // An MRU fetch changed nothing, so step() can take the word without fetching it again.
+            if (firstHit == 1) fetchedWord = block->words[0];
             return false;
         }
         // Stopped before op index: a delayed branch before it leaves its slot pending for step().
