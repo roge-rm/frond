@@ -166,9 +166,11 @@ int fiveMxChecks(const std::string& out) {
             SDL_UnionRect(&l.panel,&l.screen,&u);assert(SDL_RectEquals(&u,&l.panel));
             SDL_UnionRect(&l.lid,&l.panel,&u);assert(SDL_RectEquals(&u,&l.lid));
             assert(keyboard==(l.keyboard.w>0));
+            // Hidden, the body is the touch panel alone: no bezel, and the lid's buttons go with it.
+            if(!keyboard)assert(l.body.x==l.panel.x && l.body.y==l.panel.y && std::abs(l.body.w-l.panel.w)<=1 && std::abs(l.body.h-l.panel.h)<=1);
             for(size_t i=0;i<art.count;++i) {
                 const auto r=revoKeyRect(l,art.keys[i]);
-                const bool shown=art.keys[i].part!=RevoPart::keyboard || keyboard;
+                const bool shown=art.keys[i].part==RevoPart::silkscreen || keyboard;
                 assert(shown==(r.w>0));
                 if(!shown)continue;
                 assert(revoKeyAt(l,r.x+r.w/2,r.y+r.h/2)==int(i));
@@ -196,7 +198,7 @@ int fiveMxChecks(const std::string& out) {
         for(bool keyboard : {true,false}) {
             const auto l=revoDeviceLayout(keyboard,scale,RevoVariant::series5mx);
             const auto size=revoDeviceSize(keyboard,RevoVariant::series5mx);
-            assert(size.x==723 && size.y==324+(keyboard ? 292 : 0));
+            assert(keyboard ? size.x==723 && size.y==324+292 : size.x==695 && size.y==280);
             assert(l.screen.w==int(640*scale) && l.screen.h==int(240*scale));
             int px,py;
             assert(revoGuestPen(l,l.screen.x,l.screen.y,px,py) && px==0 && py==0);
@@ -209,7 +211,7 @@ int fiveMxChecks(const std::string& out) {
         DeviceControlView v;v.revo=RevoVariant::mc218;
         assert(deviceControlSize(DeviceControlProfile{},640,240,v).y==324+292);
         v.keyboard=false;
-        assert(deviceControlSize(DeviceControlProfile{},640,240,v).y==324);
+        assert(deviceControlSize(DeviceControlProfile{},640,240,v).y==280);
     }
 
     // Held keys, icons and buttons change the picture near them only; the variants differ.
@@ -373,7 +375,7 @@ int main(int argc, char** argv) {
 
     // Layouts: centred, inside the view, filling one side, the LCD 3:1 in the panel, every key
     // and icon hit at its centre, the LCD hitting nothing, pen points in digitiser units.
-    for(auto view : {SDL_Point{1080,2400},SDL_Point{2400,1080},SDL_Point{1920,1080},SDL_Point{800,600},SDL_Point{551,434}}) {
+    for(auto view : {SDL_Point{1080,2400},SDL_Point{2400,1080},SDL_Point{1920,1080},SDL_Point{800,600},SDL_Point{551,494}}) {
         for(bool keyboard : {true,false}) {
             const auto l=revoLayout(view.x,view.y,keyboard);
             assert(inside(l.body,view.x,view.y));
@@ -385,7 +387,11 @@ int main(int argc, char** argv) {
             SDL_UnionRect(&l.lid,&l.panel,&u);assert(SDL_RectEquals(&u,&l.lid));
             assert(keyboard==(l.keyboard.w>0));
             if(keyboard)assert(l.keyboard.y==l.lid.y+l.lid.h && l.keyboard.y+l.keyboard.h==l.body.y+l.body.h);
-            else assert(SDL_RectEquals(&l.lid,&l.body));
+            else {
+                // Hidden, only the touch panel and the strip of names under it are left.
+                assert(l.body.x==l.panel.x && l.body.y==l.panel.y && std::abs(l.body.w-l.panel.w)<=1);
+                assert(std::abs(l.body.h-l.panel.h*224/revoDigitiserHeight)<=2);
+            }
             for(size_t i=0;i<uk.count;++i) {
                 const auto r=revoKeyRect(l,uk.keys[i]);
                 const bool shown=uk.keys[i].part==RevoPart::silkscreen || keyboard;

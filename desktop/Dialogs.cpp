@@ -837,13 +837,23 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         const bool hidden = jog == frondSessions::JogControls::hidden, beside = keyboard && jog == frondSessions::JogControls::keyboard;
         width = hidden || beside ? 320 : 358;
         height = keyboard ? (beside ? 518 : hidden ? 544 : 571) : (hidden ? 368 : 374);
-    } else if (frondFirmware::screenOnlyChoice(device)) {
-        width = 723;
-        height = keyboard ? 324 + 292 : 324;
     } else if (frondFirmware::isPsion(device)) {
-        // The core's Revo body: 551 across, the lid 246 high and the keyboard 188 more.
-        width = 551;
-        height = keyboard ? 246 + 188 : 246;
+        // The core's Psion bodies (RevoGeometry): the lid and keyboard, or with the keyboard
+        // hidden only the touch panel and its printed names.
+        const int type = int(device);
+        if (type == deviceTypeGeofoxOne) {
+            width = keyboard ? 780 : 640;
+            height = keyboard ? 384 + 446 : 320;
+        } else if (type == deviceTypeOregonOsaris) {
+            width = keyboard ? 551 : 440;
+            height = keyboard ? 252 + 248 : 200;
+        } else if (type == deviceTypePsionSeries5 || deviceTypeIsPsion5mxFamily5(type)) {
+            width = keyboard ? 723 : 695;
+            height = keyboard ? 324 + 292 : type == deviceTypePsionSeries5 ? 294 : 280;
+        } else {
+            width = keyboard ? 551 : 527;
+            height = keyboard ? 246 + 248 : 224;
+        }
     } else if (frondFirmware::isHp360lx(device) && !keyboard) {
         // The whole HP strip is its keyboard: hidden, only the screen is left.
         height = display.height;

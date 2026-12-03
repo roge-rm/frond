@@ -1481,21 +1481,28 @@ struct RevoGeometry {
     int panelX, panelY, lcdX, lcdY, lcdWidth, lcdHeight;
     // The charge light's window on the keyboard half, left of Q, in keyboard units; w 0 for none.
     SDL_Rect chargeLight;
+    // What's left of the lid with the keyboard hidden, in lid units: the touch panel with its
+    // printed icon bar and names, none of the bezel or hinge round it.
+    SDL_Rect hidden;
 };
-// The Revo's: the icon names are printed under the panel.
-constexpr RevoGeometry revoGeometryRevo{551,246,188,527,208,12,12,45,5,480,160,{13,50,9,22}};
+// The Revo's: the icon names are printed under the panel. The keyboard half is 0.45 of the body's
+// width, with near-square keys 43 units apart in rows.
+constexpr RevoGeometry revoGeometryRevo{551,246,248,527,208,12,12,45,5,480,160,{13,63,9,31},{12,12,527,224}};
 // The 5mx's: the panel is 695x280 (MAME's psion5mx), names printed on the icon bar; the recorder
 // buttons sit in the top bezel, so the side bezels are equal.
-constexpr RevoGeometry revoGeometryFiveMx{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26}};
+constexpr RevoGeometry revoGeometryFiveMx{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26},{14,28,695,280}};
+// The Series 5's: the 5mx's, with the bar's names printed on the bezel under the panel.
+constexpr RevoGeometry revoGeometrySeries5{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26},{14,28,695,294}};
 // The Osaris's: a 440x200 panel, the 320x200 LCD between five printed zones on each side, the
-// Revo's keyboard pitch and the hinge barrel under the panel. No charge light.
-constexpr RevoGeometry revoGeometryOsaris{551,282,188,440,200,55,32,60,0,320,200,{0,0,0,0}};
+// Revo's keyboard and a slim hinge barrel under the panel. No charge light.
+constexpr RevoGeometry revoGeometryOsaris{551,252,248,440,200,55,32,60,0,320,200,{0,0,0,0},{55,32,440,200}};
 // The Geofox One's: no touch panel, so the "panel" is the 640x320 LCD (taps drive the pointer);
 // the keyboard half holds the app keys, touchpad, keypad and the full keyboard.
-constexpr RevoGeometry revoGeometryGeofox{780,412,446,640,320,70,40,0,0,640,320,{0,0,0,0}};
+constexpr RevoGeometry revoGeometryGeofox{780,384,446,640,320,70,40,0,0,640,320,{0,0,0,0},{70,40,640,320}};
 inline const RevoGeometry& revoGeometry(RevoFamily family) {
     switch(family) {
-        case RevoFamily::fiveMx: case RevoFamily::series5: return revoGeometryFiveMx;
+        case RevoFamily::fiveMx: return revoGeometryFiveMx;
+        case RevoFamily::series5: return revoGeometrySeries5;
         case RevoFamily::osaris: return revoGeometryOsaris;
         case RevoFamily::geofox: return revoGeometryGeofox;
         default: return revoGeometryRevo;
@@ -1531,26 +1538,32 @@ class RevoKeysHeld {
     void Clear() { held.reset(); }
 };
 // Window rectangles: the whole body, the lid, the touch panel, the LCD inside it and the
-// keyboard half (w 0 when hidden), and the variant whose art and sizes they're for.
+// keyboard half (w 0 when hidden), and the variant whose art and sizes they're for. With the
+// keyboard hidden the body is the geometry's hidden part and the lid runs past it.
 struct RevoLayout {
     SDL_Rect body, lid, panel, screen, keyboard;
     RevoVariant variant{RevoVariant::revo};
 };
+// The part of the art that's shown, in lid units.
+inline SDL_Rect revoShownRect(bool keyboard, RevoVariant variant) {
+    const auto& g=revoGeometry(variant);
+    return keyboard ? SDL_Rect{0,0,g.bodyWidth,g.lidHeight+g.keyboardHeight} : g.hidden;
+}
 // As large as fits the view, centred; the LCD keeps its shape.
 inline RevoLayout revoLayout(int viewWidth, int viewHeight, bool keyboard, RevoVariant variant=RevoVariant::revo) {
     const auto& g=revoGeometry(variant);
-    const float totalH=float(g.lidHeight+(keyboard ? g.keyboardHeight : 0));
-    const float k=std::max(0.f,std::min(viewWidth/float(g.bodyWidth),viewHeight/totalH));
-    const int w=int(std::floor(g.bodyWidth*k)),h=int(std::floor(totalH*k));
+    const SDL_Rect shown=revoShownRect(keyboard,variant);
+    const float k=std::max(0.f,std::min(viewWidth/float(shown.w),viewHeight/float(shown.h)));
+    const int w=int(std::floor(shown.w*k)),h=int(std::floor(shown.h*k));
     const int x=(viewWidth-w)/2,y=(viewHeight-h)/2;
     auto at=[&](float ux,float uy,float uw,float uh) {
-        const int x0=x+int(std::lround(ux*k)),y0=y+int(std::lround(uy*k));
-        return SDL_Rect{x0,y0,x+int(std::lround((ux+uw)*k))-x0,y+int(std::lround((uy+uh)*k))-y0};
+        const int x0=x+int(std::lround((ux-shown.x)*k)),y0=y+int(std::lround((uy-shown.y)*k));
+        return SDL_Rect{x0,y0,x+int(std::lround((ux-shown.x+uw)*k))-x0,y+int(std::lround((uy-shown.y+uh)*k))-y0};
     };
     RevoLayout l{};
     l.variant=variant;
     l.body={x,y,w,h};
-    l.lid=keyboard ? at(0,0,g.bodyWidth,g.lidHeight) : SDL_Rect{x,y,w,h};
+    l.lid=at(0,0,g.bodyWidth,g.lidHeight);
     l.panel=at(g.panelX,g.panelY,g.digitiserWidth,g.digitiserHeight);
     l.screen=at(g.panelX+g.lcdX,g.panelY+g.lcdY,g.lcdWidth,g.lcdHeight);
     l.keyboard=keyboard ? SDL_Rect{x,l.lid.y+l.lid.h,w,y+h-(l.lid.y+l.lid.h)} : SDL_Rect{x,y+h,0,0};
@@ -1560,7 +1573,8 @@ inline RevoLayout revoLayout(int viewWidth, int viewHeight, bool keyboard, RevoV
 inline SDL_Rect revoScaledRect(const RevoLayout& layout, RevoPart part, const SDL_Rect& b) {
     const auto& g=revoGeometry(layout.variant);
     const SDL_Rect& d=part==RevoPart::keyboard ? layout.keyboard : part==RevoPart::lid ? layout.lid : layout.panel;
-    if(d.w<=0 || b.w<=0)return {0,0,0,0};
+    // The lid's buttons go with its bezel when the keyboard is hidden.
+    if(d.w<=0 || b.w<=0 || (part==RevoPart::lid && layout.keyboard.w<=0))return {0,0,0,0};
     const float kx=float(d.w)/(part==RevoPart::silkscreen ? g.digitiserWidth : g.bodyWidth);
     const float ky=float(d.h)/(part==RevoPart::keyboard ? g.keyboardHeight : part==RevoPart::lid ? g.lidHeight : g.digitiserHeight);
     const int x0=d.x+int(std::lround(b.x*kx)),y0=d.y+int(std::lround(b.y*ky));
@@ -1597,8 +1611,8 @@ void drawRevoControls(SDL_Renderer* renderer, const RevoLayout& layout, RevoVari
                       const RevoKeysHeld& held, uint8_t light);
 // The window at a scale: one lid unit is one LCD pixel, so the LCD is its pixel size times scale.
 inline SDL_Point revoDeviceSize(bool keyboard, RevoVariant variant=RevoVariant::revo) {
-    const auto& g=revoGeometry(variant);
-    return {g.bodyWidth, g.lidHeight + (keyboard ? g.keyboardHeight : 0)};
+    const SDL_Rect shown=revoShownRect(keyboard,variant);
+    return {shown.w, shown.h};
 }
 inline RevoLayout revoDeviceLayout(bool keyboard, float scale = 1, RevoVariant variant=RevoVariant::revo) {
     const auto size = revoDeviceSize(keyboard, variant);

@@ -151,9 +151,11 @@ int familyChecks(const Family& f) {
             SDL_UnionRect(&l.panel,&l.screen,&u);assert(SDL_RectEquals(&u,&l.panel));
             SDL_UnionRect(&l.lid,&l.panel,&u);assert(SDL_RectEquals(&u,&l.lid));
             assert(keyboard==(l.keyboard.w>0));
+            // Hidden, only the touch panel (and the Series 5's names under it) is left.
+            if(!keyboard)assert(l.body.x==l.panel.x && l.body.y==l.panel.y && std::abs(l.body.w-l.panel.w)<=1 && l.body.h>=l.panel.h-1);
             for(size_t i=0;i<art.count;++i) {
                 const auto r=revoKeyRect(l,art.keys[i]);
-                const bool shown=art.keys[i].part!=RevoPart::keyboard || keyboard;
+                const bool shown=art.keys[i].part==RevoPart::silkscreen || keyboard;
                 assert(shown==(r.w>0));
                 if(!shown)continue;
                 assert(revoKeyAt(l,r.x+r.w/2,r.y+r.h/2)==int(i));
@@ -179,6 +181,8 @@ int familyChecks(const Family& f) {
         const auto l=revoDeviceLayout(true,scale,f.sets[0].variant);
         const auto size=revoDeviceSize(true,f.sets[0].variant);
         assert(size.x==g.bodyWidth && size.y==g.lidHeight+g.keyboardHeight);
+        const auto hidden=revoDeviceSize(false,f.sets[0].variant);
+        assert(hidden.x==g.hidden.w && hidden.y==g.hidden.h && g.hidden.w==g.digitiserWidth);
         assert(l.screen.w==int(g.lcdWidth*scale) && l.screen.h==int(g.lcdHeight*scale));
     }
 
