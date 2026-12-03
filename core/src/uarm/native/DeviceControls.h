@@ -257,106 +257,111 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // m515 on a 160-wide screen, 2 units per pixel: four round app keys (Date Book, Address,
     // To Do, Note Pad), the outer ones higher, either side of two round scroll keys stacked in a
     // pill-shaped housing, on a tall chin. No five-way, so up and down hit as their own round keys.
+    // The real outer keys reach past the LCD, so the bar is drawn at 0.84 of the real size with
+    // its proportions kept (268 units to the LCD's width).
     static const DeviceButton m515[] = {
-        {keyIdHard1, {4,14,56,56}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {70,22,56,56}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {194,22,56,56}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {260,14,56,56}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {145,15,30,30}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {145,47,30,30}, "Down", DeviceControlIcon::down},
+        {keyIdHard1, {2,12,42,42}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {73,21,42,42}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {205,21,42,42}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {276,12,42,42}, "Note Pad", DeviceControlIcon::notes},
+        {keyIdUp, {146,17,28,28}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {146,51,28,28}, "Down", DeviceControlIcon::down},
     };
-    static const DeviceControlProfile m515Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m515Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m515,0.5f,2};
     // Palm IIIx on a 160-wide screen, 2 units per pixel: four round app keys in dark oval
     // pockets (Date Book, Address, To Do, Memo Pad), the outer ones a hair higher, round a
     // peanut-shaped scroll rocker that rocks up and down; its halves meet across the whole
     // drawn waist. The teal power key sits at the far left; the real one is outside the
-    // screen's width, so the row is pulled in to fit.
+    // screen's width, so the bar is drawn at 0.9 of the real size (288 units to the LCD's width).
     static const DeviceButton iiix[] = {
-        {keyIdHard1, {19,20,50,44}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {78,21,50,44}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {192,21,50,44}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {251,20,50,44}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {144,8,32,37}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {144,45,32,37}, "Down", DeviceControlIcon::down, 8},
-        {keyIdPower, {2,32,13,38}, "Power", DeviceControlIcon::power, 3},
+        {keyIdHard1, {18,23,46,42}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {82,24,46,42}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {192,24,46,42}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {256,23,46,42}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {145,11,30,36}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {145,47,30,36}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {2,24,13,40}, "Power", DeviceControlIcon::power, 3},
     };
-    static const DeviceControlProfile iiixProfile{320,88,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile iiixProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::iiix,0.5f,2};
     // Palm IIIe and IIIxe: the IIIx's bar, each in its own shade of grey.
-    static const DeviceControlProfile iiieProfile{320,88,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile iiieProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::iiie,0.5f,2};
-    static const DeviceControlProfile iiixeProfile{320,88,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile iiixeProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::iiixe,0.5f,2};
     // Palm III: the IIIx's keys, rocker and teal power key, in lighter grey plastic with the keys
     // in raised collars.
-    static const DeviceControlProfile palmIIIProfile{320,88,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile palmIIIProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
                                                      DeviceControlStyle::iii,0.5f,2};
     // Palm m125 on a 160-wide screen, 2 units per pixel: four round black keys sunk in pockets in
-    // the blue-grey face (Date Book, Address, To Do, Note Pad), the outer ones higher, either side
-    // of two black scroll keys in a peanut-shaped well. Each app key hits its whole pocket. The
-    // real outer keys sit wider than the LCD, so the row is pulled in to fit. Power is on the top
-    // edge, not on this face.
+    // the blue-grey plate (Date Book, Address, To Do, Note Pad), the outer ones much higher,
+    // either side of two black scroll keys in a peanut-shaped well, over the tall rounded chin.
+    // Each app key hits its whole pocket. The real outer keys sit wider than the LCD, so the bar
+    // is drawn at 0.78 of the real size (250 units to the LCD's width). Power is on the top edge,
+    // not on this face.
     static const DeviceButton m125[] = {
-        {keyIdHard1, {10,14,48,48}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {72,23,48,48}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {200,23,48,48}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {262,14,48,48}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {145,14,30,29}, "Up", DeviceControlIcon::up, 9},
-        {keyIdDown, {145,49,30,29}, "Down", DeviceControlIcon::down, 9},
+        {keyIdHard1, {2,12,48,48}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {66,46,48,48}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {206,46,48,48}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {270,12,48,48}, "Note Pad", DeviceControlIcon::notes},
+        {keyIdUp, {144,22,32,36}, "Up", DeviceControlIcon::up, 10},
+        {keyIdDown, {144,66,32,36}, "Down", DeviceControlIcon::down, 10},
     };
-    static const DeviceControlProfile m125Profile{320,88,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m125Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m125,0.5f,2};
     // Palm m100 and m105: the m125's keys and scroll well on charcoal plastic, the m105 a lighter
     // grey, with plain scroll keys.
-    static const DeviceControlProfile m100Profile{320,88,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m100Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m100,0.5f,2};
-    static const DeviceControlProfile m105Profile{320,88,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m105Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m105,0.5f,2};
     // Palm V and Vx on a 160-wide screen, 2 units per pixel: four small black oval keys, a little
     // wider than tall, in thin collars in the metal face (Date Book, Address, To Do, Memo Pad), the
     // outer ones higher, either side of one narrow, tall black rocker with a slight waist that
-    // rocks up and down. The real outer keys sit wider than the LCD, so the row is pulled in to fit. Power
-    // is on the top edge, not on this face.
+    // rocks up and down, over a chin whose lower edge curves up to the sides. The real outer keys
+    // sit wider than the LCD, so the bar is drawn at 0.9 of the real size (288 units to the LCD's
+    // width). Power is on the top edge, not on this face.
     static const DeviceButton v[] = {
-        {keyIdHard1, {20,27,38,32}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {84,35,38,32}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {198,35,38,32}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {262,27,38,32}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {144,12,32,36}, "Up", DeviceControlIcon::up, 16, DeviceControlSection::main, {144,12,32,72}},
-        {keyIdDown, {144,48,32,36}, "Down", DeviceControlIcon::down, 16, DeviceControlSection::main, {144,12,32,72}},
+        {keyIdHard1, {4,15,44,36}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {72,26,44,36}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {204,26,44,36}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {272,15,44,36}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {139,12,42,40}, "Up", DeviceControlIcon::up, 20, DeviceControlSection::main, {139,12,42,80}},
+        {keyIdDown, {139,52,42,40}, "Down", DeviceControlIcon::down, 20, DeviceControlSection::main, {139,12,42,80}},
     };
-    static const DeviceControlProfile vProfile{320,96,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile vProfile{320,110,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
                                                DeviceControlStyle::v,0.5f,2};
     // Palm Vx: the V's bar in a lighter silver.
-    static const DeviceControlProfile vxProfile{320,96,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile vxProfile{320,110,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
                                                 DeviceControlStyle::vx,0.5f,2};
     // Palm m500 and WorkPad c500: the m515's shape with black keys, on blue-grey silver and on black.
-    static const DeviceControlProfile m500Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m500Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m500,0.5f,2};
-    static const DeviceControlProfile c500Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile c500Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::c500,0.5f,2};
     // Palm m505 and m520: the m515's keys, on a lighter silver and on gunmetal.
-    static const DeviceControlProfile m505Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m505Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m505,0.5f,2};
-    static const DeviceControlProfile m520Profile{320,88,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m520Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m520,0.5f,2};
     // Palm m130: the m125's keys on a pale silver face with a blue edge.
-    static const DeviceControlProfile m130Profile{320,88,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile m130Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::m130,0.5f,2};
     // Palm IIIc on a 160-wide screen, 2 units per pixel: the teal power key at the far left, then
     // four dark oval keys in matte grey collars (Date Book, Address, To Do, Memo Pad) in a straight
     // row, either side of two small separate oval scroll keys, one over the other.
+    // Drawn at 0.85 of the real size (272 units to the LCD's width) to fit the row and power key.
     static const DeviceButton iiic[] = {
-        {keyIdHard1, {22,24,48,44}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {80,24,48,44}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {192,24,48,44}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {250,24,48,44}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {147,25,26,16}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {147,47,26,16}, "Down", DeviceControlIcon::down, 8},
-        {keyIdPower, {2,32,13,38}, "Power", DeviceControlIcon::power, 3},
+        {keyIdHard1, {17,14,46,44}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {83,14,46,44}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {191,14,46,44}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {257,14,46,44}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {143,12,34,17}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {143,46,34,17}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {2,12,13,46}, "Power", DeviceControlIcon::power, 3},
     };
-    static const DeviceControlProfile iiicProfile{320,88,iiic,std::size(iiic),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile iiicProfile{320,96,iiic,std::size(iiic),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::iiic,0.5f,2};
     // CLIE PEG-TG50: round Home and Graffiti keys at the ends of the app row, five slim keys in
     // a raised bar between them (Date Book, Address, the scroll rocker split across its middle,
@@ -722,32 +727,23 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                      DeviceControlStyle::palmZ22,0.5f,2};
     // Pilot Professional on a 160-wide screen, 2 units per pixel: four round dark keys in round
     // collars (Date Book, Address, To Do, Memo Pad) either side of two flat scroll bars, one
-    // over the other. The teal power key sits outside the screen's width on the real one, so
-    // it's pulled in to the far left.
+    // over the other, over the chin and the lower lip. The teal power key sits outside the
+    // screen's width on the real one, so the bar is drawn at 0.89 of the real size (285 units to
+    // the LCD's width) with power at the far left. The 1000, 5000 and Personal share the body.
     static const DeviceButton pilot[] = {
-        {keyIdHard1, {17,18,46,46}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {77,18,46,46}, "Address", DeviceControlIcon::phone},
-        {keyIdUp, {136,20,48,20}, "Up", DeviceControlIcon::up, 10},
-        {keyIdDown, {136,64,48,20}, "Down", DeviceControlIcon::down, 10},
-        {keyIdHard3, {197,18,46,46}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {257,18,46,46}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdPower, {1,32,13,34}, "Power", DeviceControlIcon::power, 3},
+        {keyIdHard1, {16,11,46,46}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {74,11,46,46}, "Address", DeviceControlIcon::phone},
+        {keyIdUp, {138,12,44,18}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {138,38,44,18}, "Down", DeviceControlIcon::down, 8},
+        {keyIdHard3, {200,11,46,46}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {258,11,46,46}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdPower, {1,16,13,34}, "Power", DeviceControlIcon::power, 3},
     };
-    static const DeviceControlProfile pilotProfile{320,96,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile pilotProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::pilot,0.5f,2};
-    static const DeviceControlProfile pilotPersonalProfile{320,96,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile pilotPersonalProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
                                                            DeviceControlStyle::pilotPersonal,0.5f,2};
-    // The 1000 and 5000 share the wider key spacing and the lower lip on the front.
-    static const DeviceButton pilotEarly[] = {
-        {keyIdHard1, {16,27,38,38}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {76,27,38,38}, "Address", DeviceControlIcon::phone},
-        {keyIdUp, {138,30,44,16}, "Up", DeviceControlIcon::up, 5},
-        {keyIdDown, {138,56,44,16}, "Down", DeviceControlIcon::down, 5},
-        {keyIdHard3, {210,27,38,38}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {269,27,38,38}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdPower, {1,31,13,29}, "Power", DeviceControlIcon::power, 2},
-    };
-    static const DeviceControlProfile pilotEarlyProfile{320,112,pilotEarly,std::size(pilotEarly),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile pilotEarlyProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
                                                         DeviceControlStyle::pilotEarly,0.5f,2};
     // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel: four wide, flat chrome slats
     // edge to edge (Date Book, Address, To Do, Memo Pad) either side of a narrow rocker split
