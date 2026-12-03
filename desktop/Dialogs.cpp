@@ -29,6 +29,7 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include "WindowScale.h"
+#include "PsionWindowFit.h"
 #include <QSpinBox>
 #include "LinkCommon.h"
 #include "ControlsEditor.h"
@@ -837,13 +838,12 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         const bool hidden = jog == frondSessions::JogControls::hidden, beside = keyboard && jog == frondSessions::JogControls::keyboard;
         width = hidden || beside ? 320 : 358;
         height = keyboard ? (beside ? 518 : hidden ? 544 : 571) : (hidden ? 368 : 374);
-    } else if (frondFirmware::screenOnlyChoice(device)) {
-        width = 723;
-        height = keyboard ? 324 + 292 : 324;
     } else if (frondFirmware::isPsion(device)) {
-        // The core's Revo body: 551 across, the lid 246 high and the keyboard 188 more.
-        width = 551;
-        height = keyboard ? 246 + 188 : 246;
+        // The core's Psion bodies (RevoGeometry): the lid and keyboard, or with the keyboard
+        // hidden only the touch panel and its printed names.
+        const auto fit = psionWindowFit(int(device), keyboard);
+        width = fit.width;
+        height = fit.height;
     } else if (frondFirmware::isHp360lx(device) && !keyboard) {
         // The whole HP strip is its keyboard: hidden, only the screen is left.
         height = display.height;
