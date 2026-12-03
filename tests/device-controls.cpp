@@ -407,6 +407,8 @@ static void artDevice(DeviceArt art) {
         assert(at(cx,s.y-3)==keyIdUp && at(s.x-3,cy)==keyIdLeft && at(s.x+s.w+2,cy)==keyIdRight && at(cx,s.y+s.h+2)==keyIdDown);
         assert(at(n.x+1,n.y+1)==keyInvalid && at(n.x+n.w-2,n.y+n.h-2)==keyInvalid);
         assert(at(cx,n.y-2)==keyInvalid && at(n.x-2,cy)==keyInvalid);
+        // Measured: the keys start under a thin lip, and the face and rim run on under the five-way.
+        assert(b[0].bounds.y<=20 && n.y<=20 && p.height-(n.y+n.h)>=14);
     } else {
         // m515: no five-way; the scroll keys are round and stacked, with a gap between them.
         assert(p.navigator.w==0);
@@ -1806,6 +1808,20 @@ static void ipaqArt() {
 
 // Windows CE bars left out, and the HP 360LX's keyboard hidden: its whole strip is the keyboard
 // (no soft buttons), so nothing is left under the screen and nothing there hits.
+// Palm OS 5 bars left out: the whole strip goes, join and chin with it; the silkscreen, which
+// carries soft buttons, stays.
+static void palmOs5Hidden() {
+    bareBar(DeviceArt::tx,320,480);
+    bareBar(DeviceArt::e2,320,440);
+    bareBar(DeviceArt::zire72,320,440);
+    bareBar(DeviceArt::zire31,160,224);
+    bareBar(DeviceArt::palmZ22,160,228);
+    DeviceControlView bare;bare.bare=true;
+    for(auto type:{deviceTypeTX,deviceTypeE2,deviceTypeFrankenE2,deviceTypeZire72,deviceTypeZire31,deviceTypePalmZ22})
+        assert(deviceControls(type,bare).count==0 && deviceControlsHeight(deviceControls(type,bare),160,bare)==0);
+    for(auto art:{DeviceArt::e2,DeviceArt::zire72,DeviceArt::zire31,DeviceArt::palmZ22})assert(deviceSilkscreen(art).count>0);
+}
+
 static void winceHidden() {
     bareBar(DeviceArt::hpIpaq210,480,640);
     bareBar(DeviceArt::hpIpaqRx1950,240,320);
@@ -1864,6 +1880,7 @@ static void zireAndM515() {
     viewsLeaveOlderDevices();
     ipaqArt();
     winceHidden();
+    palmOs5Hidden();
 }
 
 static void tg50ScreenBounds() {
@@ -3813,19 +3830,20 @@ int main(int argc,char** argv) {
     barHidden();
     firmwarePowerInput();
     const auto& profile=deviceControls(deviceTypeTX);
-    assert(profile.count==9 && profile.style==DeviceControlStyle::tx && profile.height==84);
-    // TX: the five-way nearly fills the bar's height, its select key a rounded rectangle; each app
-    // key stands clear of it.
-    assert(profile.navigator.y==5 && profile.navigator.h==74 && profile.navigator.w==104);
-    assert(profile.select.w==58 && profile.select.h==28 && profile.selectCorner>0 && profile.selectCorner<profile.select.h*0.5f);
+    assert(profile.count==9 && profile.style==DeviceControlStyle::tx && profile.height==100);
+    // TX: the five-way reaches above the key band's step, its select key a rounded rectangle; each
+    // app key stands clear of it, and the chin runs on under the five-way.
+    assert(profile.navigator.y==7 && profile.navigator.h==73 && profile.navigator.w==108);
+    assert(profile.height-(profile.navigator.y+profile.navigator.h)>=16);
+    assert(profile.select.w==56 && profile.select.h==29 && profile.selectCorner>0 && profile.selectCorner<profile.select.h*0.5f);
     assert(profile.buttons[1].bounds.x+profile.buttons[1].bounds.w<profile.navigator.x &&
            profile.buttons[2].bounds.x>profile.navigator.x+profile.navigator.w);
     const auto& e2=deviceControls(deviceTypeE2);
     assert(e2.count==9 && e2.height==96 && e2.style==DeviceControlStyle::e2);
-    // E2: a 118x90 five-way in a 96-unit bar and 44x36 app keys.
-    assert(e2.navigator.w==118 && e2.navigator.h==90 && e2.navigator.y+e2.navigator.h<e2.height);
-    assert(e2.select.w==60 && e2.select.h==34 && e2.selectCorner>0);
-    for(int k=0;k<4;++k)assert(e2.buttons[k].bounds.w==44 && e2.buttons[k].bounds.h==36);
+    // E2: a 116x78 five-way in a 96-unit bar with a chin under it, and 40x36 app keys.
+    assert(e2.navigator.w==116 && e2.navigator.h==78 && e2.navigator.y+e2.navigator.h+12<=e2.height);
+    assert(e2.select.w==56 && e2.select.h==34 && e2.selectCorner>0);
+    for(int k=0;k<4;++k)assert(e2.buttons[k].bounds.w==40 && e2.buttons[k].bounds.h==36);
     // E2 app keys follow the ROM: hard1-4 are Calendar, Contacts, Tasks and Note Pad, left to right.
     for(int k=0;k<4;++k)assert(e2.buttons[k].key==KeyId(keyIdHard1+k) && (k==0 || e2.buttons[k].bounds.x>e2.buttons[k-1].bounds.x));
     assert(e2.buttons[1].bounds.x+e2.buttons[1].bounds.w<e2.navigator.x && e2.buttons[2].bounds.x>e2.navigator.x+e2.navigator.w);
