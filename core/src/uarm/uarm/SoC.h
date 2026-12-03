@@ -382,6 +382,9 @@ class SoC {
     bool followCoreClock{false};
     uint32_t clockMultiplierNum{1}, clockMultiplierDen{1};
     bool powerOnReset{false};
+    // Set by guest hardware that resets the board (a Zaurus reboot); Run resets at its next scheduler update,
+    // between instructions.
+    bool guestResetRequested{false};
     BatteryPower battery{};
     bool framebufferDirty{true};
     bool pcmEnabled{false};
