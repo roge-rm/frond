@@ -59,6 +59,20 @@ class Guest : public SoC {
         const auto type = movement ? PenEvent::Pointer::move : menu ? PenEvent::Pointer::menu : PenEvent::Pointer::none;
         assert(event.pointer == type && event.penDown == down && event.x == x && event.y == y);
     }
+    // The Geofox touchpad's relative moves up to the next other event, summed.
+    std::pair<int,int> strokes() {
+        int dx=0,dy=0;
+        while(penEventQueue->GetSize() && penEventQueue->Peek().pointer==PenEvent::Pointer::moveBy) {
+            const auto e=penEventQueue->Pop();
+            dx+=e.x;dy+=e.y;
+        }
+        return {dx,dy};
+    }
+    void pointerTouch(bool down) {
+        assert(penEventQueue->GetSize());
+        const auto e=penEventQueue->Pop();
+        assert(e.pointer==PenEvent::Pointer::touch && e.penDown==down);
+    }
     void pen(bool down,int x=0,int y=0) {
         assert(penEventQueue->GetSize()==1);auto e=penEventQueue->Pop();
         assert(e.penDown==down);if(down) { if(e.x!=x || e.y!=y)std::fprintf(stderr,"pen got %d,%d expected %d,%d\n",e.x,e.y,x,y);assert(e.x==x && e.y==y); }
@@ -3960,6 +3974,183 @@ static void geofoxControls() {
     guest.pointerEvent(false, false, false);
     guest.noPen();
 
+    // The drawn touchpad: a drag moves the pointer two guest pixels a keyboard unit, a tap is Touch
+    // in place, the right button is Menu, and none of it reaches the screen.
+    const auto pad = revoScaledRect(layout, RevoPart::keyboard, revoGeofoxTouchpadFrame);
+    const int cx = pad.x + pad.w / 2, cy = pad.y + pad.h / 2;
+    assert(pad.w == revoGeofoxTouchpadFrame.w && pad.y > layout.screen.y + layout.screen.h);
+    auto padMouse = [&](Uint32 type, int x, int y, Uint8 button = SDL_BUTTON_LEFT, Uint32 at = 0) {
+        SDL_Event event{};
+        event.type = type;
+        if (type == SDL_MOUSEMOTION) {
+            event.motion.x = x;
+            event.motion.y = y;
+        } else {
+            event.button.button = button;
+            event.button.x = x;
+            event.button.y = y;
+            event.button.timestamp = at;
+        }
+        input.HandleEvent(event);
+    };
+    padMouse(SDL_MOUSEMOTION, cx, cy);
+    guest.noPen();
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy);
+    padMouse(SDL_MOUSEMOTION, cx + 10, cy + 4);
+    padMouse(SDL_MOUSEMOTION, cx + 30, cy - 10);
+    padMouse(SDL_MOUSEMOTION, cx + 300, cy - 10);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 300, cy - 10);
+    assert(guest.strokes() == std::make_pair(600, -20));
+    guest.noPen();
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 1000);
+    padMouse(SDL_MOUSEMOTION, cx + 2, cy);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 2, cy, SDL_BUTTON_LEFT, 1100);
+    assert(guest.strokes() == std::make_pair(4, 0));
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    guest.noPen();
+    // Held too long or moved too far is no tap.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 2000);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 2000 + SdlEventHandler::touchpadTapMs + 1);
+    guest.noPen();
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy);
+    padMouse(SDL_MOUSEMOTION, cx + 8, cy);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy);
+    assert(guest.strokes() == std::make_pair(0, 0));
+    guest.noPen();
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_RIGHT);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_RIGHT);
+    guest.pointerEvent(false, true, true);
+    guest.pointerEvent(false, true, false);
+    guest.noPen();
+    // A finger: the same, and a second finger on the pad waits.
+    auto padTouch = [&](Uint32 type, int x, int y, SDL_FingerID id = 1, Uint32 at = 0) {
+        SDL_Event event{};
+        event.type = type;
+        event.tfinger.touchId = 1;
+        event.tfinger.fingerId = id;
+        event.tfinger.x = (x + 0.5f) / layout.body.w;
+        event.tfinger.y = (y + 0.5f) / layout.body.h;
+        event.tfinger.timestamp = at;
+        input.HandleEvent(event);
+    };
+    padTouch(SDL_FINGERDOWN, cx, cy);
+    padTouch(SDL_FINGERDOWN, cx + 40, cy, 2);
+    padTouch(SDL_FINGERMOTION, cx + 60, cy, 2);
+    padTouch(SDL_FINGERUP, cx + 60, cy, 2);
+    guest.noPen();
+    padTouch(SDL_FINGERMOTION, cx - 20, cy + 15);
+    padTouch(SDL_FINGERUP, cx - 20, cy + 15);
+    assert(guest.strokes() == std::make_pair(-40, 30));
+    guest.noPen();
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 500);
+    padTouch(SDL_FINGERUP, cx, cy, 1, 600);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    guest.noPen();
+    // Tap then drag holds Touch through the drag; tap, tap in place is a double click.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 5000);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 5050);
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 5200);
+    padMouse(SDL_MOUSEMOTION, cx + 20, cy);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 20, cy, SDL_BUTTON_LEFT, 5400);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    guest.pointerTouch(true);
+    assert(guest.strokes() == std::make_pair(40, 0));
+    guest.pointerTouch(false);
+    guest.noPen();
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 6000);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 6050);
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 6100);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 6150);
+    for (bool down : {true, false, true, false}) guest.pointerTouch(down);
+    guest.noPen();
+    // A second press after the tap window is a plain stroke.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 6150 + SdlEventHandler::touchpadTapMs + 1);
+    padMouse(SDL_MOUSEMOTION, cx + 20, cy);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 20, cy);
+    assert(guest.strokes() == std::make_pair(40, 0));
+    guest.noPen();
+    // The same with a finger, and losing the window mid-drag lets go of Touch.
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 7000);
+    padTouch(SDL_FINGERUP, cx, cy, 1, 7050);
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 7200);
+    padTouch(SDL_FINGERMOTION, cx, cy + 10, 1, 7300);
+    padTouch(SDL_FINGERUP, cx, cy + 10, 1, 7400);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    guest.pointerTouch(true);
+    assert(guest.strokes() == std::make_pair(0, 20));
+    guest.pointerTouch(false);
+    guest.noPen();
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 8000);
+    padTouch(SDL_FINGERUP, cx, cy, 1, 8050);
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 8100);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    guest.pointerTouch(true);
+    SDL_Event lost{};
+    lost.type = SDL_WINDOWEVENT;
+    lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+    input.HandleEvent(lost);
+    guest.pointerTouch(false);
+    guest.noPen();
+    // Menu clicked during a pad drag keeps the mouse captured for the drag.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy);
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_RIGHT);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_RIGHT);
+    assert(input.WantsCapture());
+    padMouse(SDL_MOUSEMOTION, cx + 10, cy);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 10, cy);
+    assert(!input.WantsCapture());
+    guest.pointerEvent(false, true, true);
+    guest.pointerEvent(false, true, false);
+    assert(guest.strokes() == std::make_pair(20, 0));
+    guest.noPen();
+    // A second finger tapping the screen during a tap then drag leaves the held Touch alone.
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 9000);
+    padTouch(SDL_FINGERUP, cx, cy, 1, 9050);
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 9100);
+    padTouch(SDL_FINGERDOWN, layout.screen.x + 50, layout.screen.y + 50, 2);
+    padTouch(SDL_FINGERUP, layout.screen.x + 50, layout.screen.y + 50, 2);
+    padMouse(SDL_MOUSEBUTTONDOWN, layout.screen.x + 60, layout.screen.y + 60);
+    padMouse(SDL_MOUSEBUTTONUP, layout.screen.x + 60, layout.screen.y + 60);
+    padTouch(SDL_FINGERMOTION, cx + 5, cy, 1, 9200);
+    padTouch(SDL_FINGERUP, cx + 5, cy, 1, 9300);
+    for (bool down : {true, false, true}) guest.pointerTouch(down);
+    assert(guest.strokes() == std::make_pair(10, 0));
+    guest.pointerTouch(false);
+    guest.noPen();
+    // A long drag behind a Touch up still waiting for its hold: the moves add up in one event and
+    // the up stays, even past the queue's 64 events.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 10000);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 10050);
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 20000);
+    for (int i = 1; i <= 200; ++i) padMouse(SDL_MOUSEMOTION, cx + (i % 2 ? 1 : 3) * (i / 2 + 1) % 60, cy - i % 50);
+    padMouse(SDL_MOUSEMOTION, cx + 25, cy - 7);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 25, cy - 7);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    assert(guest.strokes() == std::make_pair(50, -14));
+    guest.noPen();
+    // Taps past the queue's size: whole down and up pairs go, never one edge alone.
+    for (int i = 0; i < 40; ++i) {
+        padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 30000 + 1000 * i);
+        padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 30000 + 1000 * i + 50);
+    }
+    for (int i = 0; i < 32; ++i) {
+        guest.pointerTouch(true);
+        guest.pointerTouch(false);
+    }
+    guest.noPen();
+    // A finger dragged off the pad onto the screen keeps stroking.
+    padTouch(SDL_FINGERDOWN, cx, cy);
+    padTouch(SDL_FINGERMOTION, cx, layout.screen.y + 100);
+    padTouch(SDL_FINGERUP, cx, layout.screen.y + 100);
+    assert(guest.strokes() == std::make_pair(0, 2 * (layout.screen.y + 100 - cy)));
+    guest.noPen();
+
     SDL_Event keypad{};
     keypad.type = SDL_KEYDOWN;
     keypad.key.keysym = {SDL_SCANCODE_KP_PLUS, SDLK_KP_PLUS, 0, 0};
@@ -3981,7 +4172,7 @@ int main(int argc,char** argv) {
     if (argc == 2 && std::strcmp(argv[1], "--geofox") == 0) {
         geofoxControls();
         SDL_Quit();
-        puts("PASS: Geofox mouse, touch gestures, Menu and keypad");
+        puts("PASS: Geofox mouse, touch gestures, touchpad with tap then drag, Menu and keypad");
         return 0;
     }
     if (argc == 2 && std::strcmp(argv[1], "--hp-keyboard") == 0) {

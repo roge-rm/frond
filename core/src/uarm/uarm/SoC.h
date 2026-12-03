@@ -187,6 +187,9 @@ class SoC {
     void PenDown(int x, int y);
     void PointerMove(int x, int y);
     void PointerMenu(bool down);
+    // The Geofox touchpad: a stroke moves the pointer by dx, dy screen pixels, Touch presses where it is.
+    void PointerMoveBy(int dx, int dy);
+    void PointerTouch(bool down);
     // A touch panel that runs past the LCD and silkscreen: the pen's reach in screen pixels, right and bottom
     // included. False where the pen stays on the screen and silkscreen.
     virtual bool PenPanel(int& left, int& top, int& right, int& bottom) const {
@@ -333,12 +336,14 @@ class SoC {
         // When the host made the event, steady clock milliseconds.
         uint64_t hostMsec{0};
 
-        enum class Pointer { none, move, menu };
+        enum class Pointer { none, move, menu, moveBy, touch };
         Pointer pointer{Pointer::none};
 
         static PenEvent PenDown(int x, int y);
         static PenEvent PenUp();
     };
+
+    void PushPointer(const PenEvent& event);
 
     struct KeyEvent {
         bool keyDown;

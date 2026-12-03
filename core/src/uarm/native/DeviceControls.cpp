@@ -6327,7 +6327,7 @@ void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art
     }
     canvas.paint(244,0,536,8,[&](float,float y) {return clamp01(1-y/7.f)*0.7f;},[](float,float,Rgb) {return Rgb{6,6,8};});
     // Touchpad: dark grey in a recessed frame.
-    const SDL_Rect frame{256,30,260,140},pad{264,37,244,126};
+    const SDL_Rect frame=revoGeofoxTouchpadFrame,pad=revoGeofoxTouchpad;
     canvas.paint(frame.x-1,frame.y-1,frame.x+frame.w+1,frame.y+frame.h+1,[&](float x,float y) {
         return canvas.edge(deviceRoundedDistance(frame,7,x,y));
     },[&](float,float y,Rgb) {return mix(Rgb{14,14,16},Rgb{40,41,45},clamp01((y-frame.y)/frame.h));});
@@ -6966,7 +6966,11 @@ static const RevoArt& geofoxArt(RevoLegends legends) {
     auto px=[&](int i) {return 566+46*i;};
     auto py=[&](int i) {return 44+33*i;};
     auto app=[&](int c,int r) {return SDL_Rect{80+70*c,50+38*r,30,22};};
-    auto strip=[&](int i) {return SDL_Rect{232+56*i,178,52,20};};
+    // Five keys 56 apart, centred under the touchpad.
+    auto strip=[&](int i) {
+        const auto& t=revoGeofoxTouchpadFrame;
+        return SDL_Rect{t.x+t.w/2-(56*4+52)/2+56*i,178,52,20};
+    };
     static const RevoKeyArt uk[] = {
         {"1",K,{k1(0),r1,u,h},none,"1","!","",M::none,0,4},{"2",K,{k1(1),r1,u,h},none,"2","\"","",M::none,1,4},
         {"3",K,{k1(2),r1,u,h},none,"3","\xc2\xa3","",M::none,2,4},{"4",K,{k1(3),r1,u,h},none,"4","$","",M::none,3,4},

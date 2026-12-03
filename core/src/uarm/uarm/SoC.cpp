@@ -84,12 +84,16 @@ bool SoC::PowerKeyPending() {
 }
 
 void SoC::PenDown(int x, int y) {
+    auto push = [&](const PenEvent& event) {
+        if (GetDeviceType() == deviceTypeGeofoxOne) PushPointer(event);
+        else penEventQueue->Push(event);
+    };
     int left, top, right, bottom;
     if (PenPanel(left, top, right, bottom)) {
-        penEventQueue->Push(PenEvent::PenDown(std::clamp(x, left, right), std::clamp(y, top, bottom)));
+        push(PenEvent::PenDown(std::clamp(x, left, right), std::clamp(y, top, bottom)));
         return;
     }
-    penEventQueue->Push(PenEvent::PenDown(
+    push(PenEvent::PenDown(
         std::min<int>(std::max<int>(x, 0), displayConfiguration.width),
         std::min<int>(std::max<int>(y, 0),
                       displayConfiguration.height + displayConfiguration.graffitiHeight)));
@@ -99,7 +103,7 @@ void SoC::PointerMove(int x, int y) {
     if (GetDeviceType() != deviceTypeGeofoxOne) return;
     auto event = PenEvent::PenDown(x, y);
     event.pointer = PenEvent::Pointer::move;
-    penEventQueue->Push(event);
+    PushPointer(event);
 }
 
 void SoC::PointerMenu(bool down) {
@@ -107,7 +111,55 @@ void SoC::PointerMenu(bool down) {
     auto event = PenEvent::PenUp();
     event.pointer = PenEvent::Pointer::menu;
     event.penDown = down;
-    penEventQueue->Push(event);
+    PushPointer(event);
+}
+
+void SoC::PointerMoveBy(int dx, int dy) {
+    if (GetDeviceType() != deviceTypeGeofoxOne || (!dx && !dy)) return;
+    // Strokes not yet applied add up in one event, so a long drag can't push out a Touch edge.
+    auto& queue = *penEventQueue;
+    if (queue.GetSize() && queue.Newest().pointer == PenEvent::Pointer::moveBy) {
+        queue.Newest().x += dx;
+        queue.Newest().y += dy;
+        return;
+    }
+    auto event = PenEvent::PenDown(dx, dy);
+    event.pointer = PenEvent::Pointer::moveBy;
+    PushPointer(event);
+}
+
+// The Geofox pointer's queue: when full, a move goes first, then the oldest Touch down and up pair
+// together (one alone would leave Touch stuck), then the oldest event.
+void SoC::PushPointer(const PenEvent& event) {
+    auto& queue = *penEventQueue;
+    if (queue.GetSize() == queue.Capacity()) {
+        using P = PenEvent::Pointer;
+        auto dropped = [&] {
+            for (size_t i = 0; i < queue.GetSize(); ++i)
+                if (queue.At(i).pointer == P::move || queue.At(i).pointer == P::moveBy) {
+                    queue.Erase(i);
+                    return true;
+                }
+            for (size_t i = 0; i + 1 < queue.GetSize(); ++i) {
+                const auto &down = queue.At(i), &up = queue.At(i + 1);
+                if (down.pointer == P::touch && down.penDown && up.pointer == P::touch && !up.penDown) {
+                    queue.Erase(i + 1);
+                    queue.Erase(i);
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (!dropped()) queue.Pop();
+    }
+    queue.Push(event);
+}
+
+void SoC::PointerTouch(bool down) {
+    if (GetDeviceType() != deviceTypeGeofoxOne) return;
+    auto event = down ? PenEvent::PenDown(0, 0) : PenEvent::PenUp();
+    event.pointer = PenEvent::Pointer::touch;
+    PushPointer(event);
 }
 
 bool SoC::SpitzTabletKeyDown(unsigned index) {
@@ -117,7 +169,10 @@ bool SoC::SpitzTabletKeyDown(unsigned index) {
     return true;
 }
 
-void SoC::PenUp() { penEventQueue->Push(PenEvent::PenUp()); }
+void SoC::PenUp() {
+    if (GetDeviceType() == deviceTypeGeofoxOne) PushPointer(PenEvent::PenUp());
+    else penEventQueue->Push(PenEvent::PenUp());
+}
 
 void SoC::SetFramebufferDirty(uint32_t pa, uint32_t size) {
     const uint32_t end = pa + size - 1;

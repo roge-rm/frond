@@ -125,6 +125,9 @@ class WindermereMachine {
     void setGeofoxKeyboard(bool us) { options.series5Eeprom.words[2] = options.series5Eeprom.words[3] = us; }
     void setPointerPosition(int x, int y);
     void setPointerMenu(bool down);
+    // The Geofox touchpad: moves the pointer by screen pixels, and Touch without moving it.
+    void movePointerBy(int dx, int dy);
+    void setPointerTouch(bool down);
     bool pointerMenuDown() const { return geofoxPointer.menuDown(); }
     void setPowerKey(bool down);
     bool powerKeyDown() const { return geofoxPowerKey; }
