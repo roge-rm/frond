@@ -25,6 +25,17 @@ class Queue {
 
     void Clear();
 
+    size_t Capacity() const { return items.size(); }
+    // Item i from the oldest, and the newest item; only while the queue holds them.
+    T& At(size_t i) { return items[(next + items.size() - size + i) % items.size()]; }
+    T& Newest() { return At(size - 1); }
+    // Takes item i out, keeping the others in order.
+    void Erase(size_t i) {
+        for (; i + 1 < size; ++i) At(i) = At(i + 1);
+        next = (next + items.size() - 1) % items.size();
+        --size;
+    }
+
    private:
     std::vector<T> items;
 

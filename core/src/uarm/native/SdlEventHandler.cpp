@@ -278,6 +278,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 }
                 if (event.button.button != SDL_BUTTON_LEFT) break;
                 if (std::any_of(fingers.begin(), fingers.end(), [](const Finger& f) { return f.active && f.pen; })) break;
+                // A finger's tap then drag on the touchpad holds Touch; the screen waits for it.
+                if (padHeld) break;
                 MapPointer(event.button.x, event.button.y);
                 ReleasePointer();
                 if (MovePen(event.button.x, event.button.y)) {
@@ -313,7 +315,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     if (pointerMenu) {
                         pointerMenu = false;
                         soc->PointerMenu(false);
-                        if (!penDown && !pointerKey) Capture(false);
+                        if (!penDown && !pointerKey && !pointerStick && !padPointer) Capture(false);
                     }
                     break;
                 }
@@ -666,7 +668,8 @@ void SdlEventHandler::StartTouchpad(int x, int y, Uint32 at) {
     padX = x;
     padY = y;
     padRestX = padRestY = 0;
-    if (padTapped && at - padTapUpAt <= touchpadTapMs) {
+    // The mouse holding Touch on the screen keeps it; the pad only strokes.
+    if (padTapped && !penDown && at - padTapUpAt <= touchpadTapMs) {
         padHeld = true;
         soc->PointerTouch(true);
     }
@@ -677,7 +680,7 @@ void SdlEventHandler::EndTouchpad(int x, int y, Uint32 at, bool tap) {
     if (padHeld) {
         // The second press of a tap then drag; lifted in place it is the double click's second click.
         DropTouchpad();
-    } else if (tap) {
+    } else if (tap && !penDown) {
         soc->PointerTouch(true);
         soc->PointerTouch(false);
         padTapped = true;
@@ -788,7 +791,7 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
     };
     if (event.type == SDL_FINGERUP) {
         if (!finger) return;
-        if (Geofox() && finger->pen && geofoxTap() && MovePen(x, y))
+        if (Geofox() && finger->pen && geofoxTap() && !padHeld && MovePen(x, y))
             soc->PenUp();
         if (finger->stick && HoldStill(finger->pressPending, finger->downX, finger->downY, x, y)) TapStickPress();
         if (finger->pad)
@@ -803,6 +806,7 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         for (auto& item : fingers) if (!item.active) { finger = &item; break; }
         if (!finger) return;
         const bool pen = OnScreen(x, y) || TabletKeyAt(x, y) >= 0;
+        if (pen && padHeld) return;
         // One finger at a time strokes the Geofox touchpad, and never the screen as well.
         if (!pen && OnTouchpad(x, y)) {
             if (padPointer) return;
