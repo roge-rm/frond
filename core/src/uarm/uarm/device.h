@@ -47,6 +47,7 @@ struct SocPeriphs {
     struct PxaSsp *ssp2;  // assp for xscale
     struct PxaSsp *ssp3;  // nssp for scale
     struct ArmMem *mem;
+    struct PxaMemCtrlr *memCtrl;
     class SoC *soc;
 
     // PXA order: ffUart, hwUart, stUart, btUart

@@ -239,3 +239,15 @@ bool spitzExtractKernel(const uint8_t* raw, size_t size, std::vector<uint8_t>& k
     kernel.swap(extracted);
     return true;
 }
+
+bool spitzReadLoader(const uint8_t* raw, size_t size, std::vector<uint8_t>& loader) {
+    const auto* geometry = rawGeometry(size);
+    if (!raw || !geometry) return false;
+    BootImage image(raw, *geometry, false);
+    if (!image.MapBlocks()) return false;
+
+    std::vector<uint8_t> area(spitzLoaderSize);
+    if (!image.Read(0, area.size(), area.data()) || area[3] != 0xea) return false;
+    loader.swap(area);
+    return true;
+}

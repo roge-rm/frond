@@ -363,6 +363,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     struct SocPeriphs sp = {};
     sp.mem = mem;
+    sp.memCtrl = memCtrl;
     sp.soc = this;
     sp.gpio = gpio;
     sp.ic = ic;

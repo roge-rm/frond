@@ -29,6 +29,8 @@ struct SpitzNand {
     uint16_t eccLines{};
     bool protectedOp{};
     bool largePage{};
+    bool (*sixteenBit)(void*){};
+    void* sixteenBitContext{};
 
     template <typename T>
     void DoSaveLoad(T& helper) {
@@ -143,8 +145,11 @@ static bool spitzNandAccess(void* context, uint32_t pa, uint_fast8_t size, bool 
     }
     std::memset(bytes, 0, size);
     bytes[0] = value;
-    // A large-page word read takes one NAND byte on each 16-bit bus beat.
-    if (reg == 0x14 && size == 4 && nand.largePage) bytes[2] = nand.ReadFlash();
+    // A large-page word read on a 16-bit bus takes one NAND byte on each beat. The SL-C3200
+    // kernel sets that width; the PROM's 32-bit setting, which the NAND loader runs with, reads one.
+    if (reg == 0x14 && size == 4 && nand.largePage &&
+        (!nand.sixteenBit || nand.sixteenBit(nand.sixteenBitContext)))
+        bytes[2] = nand.ReadFlash();
     return true;
 }
 
@@ -176,6 +181,11 @@ void spitzNandDestroy(SpitzNand* controller) {
 }
 
 NAND* spitzNandGetNand(SpitzNand* controller) { return controller->flash; }
+
+void spitzNandSetBusWidth(SpitzNand* controller, bool (*sixteenBit)(void*), void* context) {
+    controller->sixteenBit = sixteenBit;
+    controller->sixteenBitContext = context;
+}
 
 template <typename T>
 void spitzNandSave(SpitzNand* controller, T& savestate) {
