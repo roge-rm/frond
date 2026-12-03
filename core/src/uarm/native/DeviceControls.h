@@ -655,34 +655,36 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{99,36,112,70},35,{133,55,44,30},
                                                      DeviceControlStyle::treo650,0.42f,1,0,144,{0,0,0,0},0,0,0,0,0.1f};
-    // HP 360LX under its 640x240 screen, 1 unit per pixel: the lid's lower bezel with a small
-    // light at each corner and the hinge barrel, then the keyboard (hideable) in five rows of
-    // light keys with dark modifiers, from photos of Dan's US unit and a French one. The real
-    // keyboard is about 15% wider than the screen, so it is pulled in to fit; rows are 19 units
-    // apart with 15-unit keys. Legends are in hp360lxLegends, in this order.
+    // HP 360LX under its 640x240 screen, 1 unit per pixel: the lid's lower bezel with a small light
+    // at each corner and the hinge barrel with the pen's ends, then the base (hideable) with the
+    // keyboard well in five rows of nearly square light keys and dark modifiers, from a straight-on
+    // photo of Dan's US unit. The real base is about 1.25 times the screen's width; it keeps the
+    // screen's width here, scaled down with its proportions kept, so keys are 33x28 on a 42.5 by 39
+    // pitch. Legends are in hp360lxLegends, in this order.
     static const DeviceButton hp360lx[] = {
-#define LX(n,x,y,w,label) {hp360lxKey(n), {x,y,w,15}, label, DeviceControlIcon::legend, 0, kb}
-        LX(0,22,58,31,"Esc"),LX(1,65,58,31,"1"),LX(2,108,58,31,"2"),LX(3,151,58,31,"3"),LX(4,194,58,31,"4"),
-        LX(5,237,58,31,"5"),LX(6,280,58,31,"6"),LX(7,322,58,31,"7"),LX(8,365,58,31,"8"),LX(9,408,58,31,"9"),
-        LX(10,451,58,31,"0"),LX(11,494,58,31,"Minus"),LX(12,537,58,31,"Equals"),LX(13,580,58,31,"Backspace"),
-        LX(14,18,77,31,"Grave"),LX(15,62,77,31,"Q"),LX(16,105,77,31,"W"),LX(17,148,77,31,"E"),LX(18,191,77,31,"R"),
-        LX(19,234,77,31,"T"),LX(20,276,77,31,"Y"),LX(21,319,77,31,"U"),LX(22,362,77,31,"I"),LX(23,405,77,31,"O"),
-        LX(24,448,77,31,"P"),LX(25,491,77,31,"Left bracket"),LX(26,534,77,31,"Right bracket"),
-        LX(27,577,77,31,"Backslash"),
-        LX(28,15,96,47,"Tab"),LX(29,76,96,31,"A"),LX(30,119,96,31,"S"),LX(31,162,96,31,"D"),LX(32,205,96,31,"F"),
-        LX(33,248,96,31,"G"),LX(34,291,96,31,"H"),LX(35,333,96,31,"J"),LX(36,376,96,31,"K"),LX(37,419,96,31,"L"),
-        LX(38,462,96,31,"Semicolon"),LX(39,505,96,31,"Apostrophe"),LX(40,562,96,57,"Enter"),
-        LX(41,13,115,68,"Shift"),LX(42,95,115,31,"Z"),LX(43,138,115,31,"X"),LX(44,181,115,31,"C"),
-        LX(45,224,115,31,"V"),LX(46,267,115,31,"B"),LX(47,310,115,31,"N"),LX(48,352,115,31,"M"),
-        LX(49,395,115,31,"Comma"),LX(50,438,115,31,"Full stop"),LX(51,481,115,31,"Slash"),LX(52,527,115,31,"Up"),
-        LX(53,573,115,42,"Caps"),
-        LX(54,13,134,40,"Ctrl"),LX(55,67,134,31,"Windows"),LX(56,113,134,42,"Alt"),LX(57,170,134,30,"Backlight"),
-        LX(58,217,134,183,"Space and on"),LX(59,414,134,30,"Fn"),LX(60,459,134,31,"Del"),LX(61,503,134,31,"Left"),
-        LX(62,547,134,31,"Down"),LX(63,594,134,32,"Right"),
+#define LX(n,x,y,w,label) {hp360lxKey(n), {x,y,w,28}, label, DeviceControlIcon::legend, 0, kb}
+        LX(0,28,72,33,"Esc"), LX(1,70,72,33,"1"), LX(2,112,72,33,"2"), LX(3,155,72,33,"3"), LX(4,198,72,33,"4"),
+        LX(5,240,72,33,"5"), LX(6,282,72,33,"6"), LX(7,325,72,33,"7"), LX(8,368,72,33,"8"), LX(9,410,72,33,"9"),
+        LX(10,452,72,33,"0"), LX(11,495,72,33,"Minus"), LX(12,538,72,33,"Equals"), LX(13,579,72,33,"Backspace"),
+        LX(14,28,111,34,"Grave"), LX(15,73,111,33,"Q"), LX(16,115,111,33,"W"), LX(17,157,111,33,"E"),
+        LX(18,199,111,33,"R"), LX(19,241,111,33,"T"), LX(20,284,111,33,"Y"), LX(21,326,111,33,"U"),
+        LX(22,368,111,33,"I"), LX(23,410,111,33,"O"), LX(24,452,111,33,"P"), LX(25,494,111,33,"Left bracket"),
+        LX(26,536,111,33,"Right bracket"), LX(27,578,111,34,"Backslash"),
+        LX(28,28,150,51,"Tab"), LX(29,88,150,33,"A"), LX(30,130,150,33,"S"), LX(31,173,150,33,"D"),
+        LX(32,215,150,33,"F"), LX(33,258,150,33,"G"), LX(34,300,150,33,"H"), LX(35,342,150,33,"J"),
+        LX(36,385,150,33,"K"), LX(37,427,150,33,"L"), LX(38,470,150,33,"Semicolon"), LX(39,512,150,33,"Apostrophe"),
+        LX(40,554,150,58,"Enter"),
+        LX(41,28,189,70,"Shift"), LX(42,108,189,33,"Z"), LX(43,151,189,33,"X"), LX(44,193,189,33,"C"),
+        LX(45,236,189,33,"V"), LX(46,278,189,33,"B"), LX(47,321,189,33,"N"), LX(48,364,189,33,"M"),
+        LX(49,406,189,33,"Comma"), LX(50,449,189,33,"Full stop"), LX(51,491,189,33,"Slash"), LX(52,533,189,33,"Up"),
+        LX(53,576,189,36,"Caps"),
+        LX(54,28,228,45,"Ctrl"), LX(55,82,228,34,"Windows"), LX(56,124,228,45,"Alt"), LX(57,180,228,33,"Backlight"),
+        LX(58,222,228,174,"Space and on"), LX(59,407,228,33,"Fn"), LX(60,450,228,33,"Del"), LX(61,493,228,33,"Left"),
+        LX(62,536,228,33,"Down"), LX(63,579,228,33,"Right"),
 #undef LX
     };
-    static const DeviceControlProfile hp360lxProfile{640,172,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::hp360lx,0.27f,1,0,124};
+    static const DeviceControlProfile hp360lxProfile{640,302,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
+                                                     DeviceControlStyle::hp360lx,0.22f,1,0,258};
     // The Sprint (CDMA) Treo 650: the same keys in Sprint's darker finish.
     static const DeviceControlProfile treo650SprintProfile=[] {
         auto p=treo650Profile;
