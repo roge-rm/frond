@@ -924,7 +924,7 @@ frondSessions::Preferences MachineSettings::values() const {
     }
     prefs.jogControls = frondSessions::JogControls(jogControls->currentData().toInt());
     prefs.jogLandscape = frondSessions::JogLandscape(jogLandscape->currentData().toInt());
-    prefs.fastEngine = engine->currentData().toBool();
+    prefs.fastEngine = engine->currentData().toBool() && (device == Device::automatic || frondFirmware::engineChoice(device));
     prefs.directStick = directStick->isChecked();
     if (contrast->value() != prefs.contrast) prefs.contrastSet = true;
     prefs.contrast = contrast->value();
@@ -1060,7 +1060,7 @@ void MachineSettings::setDevice(Device device) {
     contrastLabel->setVisible(frondFirmware::lcdContrast(device));
     contrast->setVisible(frondFirmware::lcdContrast(device));
     // Speed for every device, without 8x on a 68k; the Engine choice has no JIT to pick on a 68k.
-    const bool engineShown = !m68k;
+    const bool engineShown = frondFirmware::engineChoice(device);
     fillSpeedBox(speed, m68k, chosenSpeed);
     speedLabel->setVisible(true);
     speed->setVisible(true);
@@ -1069,6 +1069,10 @@ void MachineSettings::setDevice(Device device) {
     if (automaticEngine && device != Device::automatic) {
         const QSignalBlocker blocked(engine);
         engine->setCurrentIndex(frondFirmware::fastByDefault(device) ? 1 : 0);
+    }
+    if (device != Device::automatic && !engineShown) {
+        const QSignalBlocker blocked(engine);
+        engine->setCurrentIndex(0);
     }
     directStick->setVisible(device != Device::automatic && frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac);
     directStick->setEnabled(engine->currentData().toBool());

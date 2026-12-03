@@ -2112,7 +2112,7 @@ void MainWindow::fillNetworkModes(bool wifiOnly) {
 void MainWindow::updateBarMachine() {
     const auto speed = runningPreferences.showMips && !embedded ? speedText : QString();
     const auto machine = client.running() && !sessionPath.isEmpty() ? QFileInfo(sessionPath).completeBaseName() : QString();
-    runningBar->setMachine(machine, runningRules::subtitle(runningRules::traitsFor(currentDevice()), runningPreferences.fastEngine,
+    runningBar->setMachine(machine, runningRules::subtitle(runningRules::traitsFor(currentDevice()), runningPreferences.fastEngine && frondFirmware::engineChoice(currentDevice()),
                                                            frondFirmware::deviceName(currentDevice()), speed, machine));
 }
 void MainWindow::refresh() {
@@ -3815,7 +3815,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     if (m68k) {
         if (runningPreferences.contrastSet && frondFirmware::lcdContrast(startDevice))
             arguments << "--contrast" << QString::number(runningPreferences.contrast);
-    } else if (runningPreferences.fastEngine) arguments << "--engine" << "fast";
+    } else if (runningPreferences.fastEngine && frondFirmware::engineChoice(startDevice)) arguments << "--engine" << "fast";
     else if (frondFirmware::coreDefaultsFast(startDevice)) arguments << "--engine" << "exact";
     if (const auto speed = frondSessions::speedForCore(runningPreferences, m68k); speed != "original") arguments << "--speed" << speed;
     {

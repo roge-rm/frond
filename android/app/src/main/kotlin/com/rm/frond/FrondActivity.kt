@@ -263,7 +263,7 @@ open class FrondActivity : SDLActivity() {
         // The core names a new machine's file on its first save, so an older path may not be the one in use.
         sessionPath = Sessions.resolve(this, intent?.getStringExtra(EXTRA_SESSION))
         Sessions.forPath(this, sessionPath).let {
-            machineSettings = it?.settings ?: MachineSettings()
+            machineSettings = it?.settings?.forDevice(launchDevice()) ?: MachineSettings()
             machineId = it?.id
         }
         recordKey = machineSettings.recordKey

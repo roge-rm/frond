@@ -210,8 +210,10 @@ data class Device internal constructor(
     val compactFlash: Boolean get() = zaurus || psionWithRecorder || osaris || geofox || hp360lx
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id == "palm-tx" || id == "palm-zire-72") Engine.FAST else Engine.EXACT
+    // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
+    val engineChoice: Boolean get() = !runs68k && !hp360lx
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || hp360lx || id == "palm-treo650"
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || id == "palm-treo650"
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })
