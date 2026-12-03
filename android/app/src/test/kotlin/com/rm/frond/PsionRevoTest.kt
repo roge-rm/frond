@@ -188,7 +188,7 @@ class PsionRevoTest {
         assertEquals(revo, Firmware.detect(rom))
         assertNull(Firmware.check(revo, rom, null))
         assertNull(Firmware.check(plus, rom, null))
-        val eight = "This is a Psion Revo ROM. Choose Psion Revo or Psion Revo Plus."
+        val eight = "This is a Psion Revo ROM image. Choose Psion Revo or Psion Revo Plus."
         assertEquals(eight, Firmware.check(Device.TX, rom, null))
         assertEquals(eight, Firmware.check(Device.byId("palm-iiix")!!, rom, null))
         assertEquals(eight, Firmware.check(r618c, rom, null))
@@ -206,12 +206,12 @@ class PsionRevoTest {
         val series5mx = Device.byId(Device.PSION_5MX_ID)!!
         assertEquals(series5mx, Firmware.detect(mx))
         assertNull(Firmware.check(series5mx, mx, null))
-        assertEquals("This ROM is for the Psion Series 5mx. Choose Psion Series 5mx.", Firmware.check(r618c, mx, null))
-        val sixteen = "This is a Psion Revo 618c ROM. Choose Psion Revo 618c."
+        assertEquals("This is a Psion Series 5mx ROM image. Choose Psion Series 5mx.", Firmware.check(r618c, mx, null))
+        val sixteen = "This is a Psion Revo 618c ROM image. Choose Psion Revo 618c."
         for (d in listOf(revo, plus, Device.TX)) assertEquals(sixteen, Firmware.check(d, big, null))
         for (bad in listOf(epocRom(8L shl 20, 16L shl 20), epocRom(4L shl 20), tmp.newFile().apply { writeBytes(ByteArray(8 shl 20)) })) {
             assertEquals(Firmware.EpocRom.NONE, Firmware.epocRom(bad))
-            assertEquals("This file isn't a Psion Revo ROM.", Firmware.check(revo, bad, null))
+            assertEquals("This file isn't a Psion Revo ROM image.", Firmware.check(revo, bad, null))
         }
         for (d in listOf(plus, r618c)) assertTrue(d.epoc && d.group == "Psion" && d.keyboardChoice && !d.infraredKeyboard)
     }
@@ -309,7 +309,7 @@ class PsionRevoTest {
         assertEquals(Firmware.EpocRom.MC218, Firmware.epocRom(rom))
         assertEquals(mc218, Firmware.detect(rom))
         assertNull(Firmware.check(mc218, rom, null))
-        assertEquals("This ROM is for the Ericsson MC218. Choose Ericsson MC218.", Firmware.check(revo, rom, null))
+        assertEquals("This is an Ericsson MC218 ROM image. Choose Ericsson MC218.", Firmware.check(revo, rom, null))
         assertEquals(Engine.FAST, mc218.defaultEngine)
         assertEquals(RevoKeys.Layout.MC218, RevoKeys.layout(mc218, PsionModel.REVO_PLUS))
         RandomAccessFile(rom, "rw").use {
