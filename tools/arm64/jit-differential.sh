@@ -25,6 +25,7 @@ make -j"$JOBS" -C core/src/common bin $TOOLS "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS"
 make -j"$JOBS" -C core/src/common net $TOOLS
 make -j"$JOBS" -C core/src/uarm bin $TOOLS "CFLAGS_NATIVE=-O2 -g $SDL_CFLAGS" \
     "LDFLAGS_NATIVE=$SDL_LIBS -lSDL2_image -lreadline -lcurl -lpthread -lresolv" "$JIT" "$JIT_LIBS"
+rm -f core/src/uarm/.build/uarm/jit_sh3_dynarmic.o
 find core/src/uarm/.build -name '*.o' ! -path '*/native/*' > /work/core.rsp
 link_core_test() {
     $TRIPLE-g++ -std=c++17 -O2 -g -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
