@@ -24,7 +24,7 @@
           "guest_ns": 24000017083,
           "cycles": 1440001025,
           "instructions": 233534022,
-          "jit_instructions": 215679751,
+          "jit_instructions": 215480018,
           "lcd_frames": 95,
           "changed_frames": 95,
           "pcm_frames": 110927,
