@@ -13,6 +13,9 @@ void same(const Sh3::Registers& a, const Sh3::Registers& b) {
     assert(a.gbr == b.gbr && a.vbr == b.vbr && a.mach == b.mach && a.macl == b.macl && a.pr == b.pr);
 }
 
+void follow(const Sh3::Cpu& fast, Sh3::Cpu& exact);
+
+// Integer and system ops run by Fast's blocks from random registers, against single Exact steps.
 void integerOps() {
     constexpr uint16_t instructions[] = {
         0xe381, 0x6323, 0x0329, 0x7381, 0x332c, 0x332e, 0x332f, 0x3328, 0x332a, 0x332b,
@@ -24,35 +27,39 @@ void integerOps() {
         0x332d, 0x030a, 0x031a, 0x032a, 0x430a, 0x431a, 0x432a, 0x0028, 0x0048, 0x0058,
         0x0018, 0x0008, 0x2327, 0x0019, 0x3324, 0x3334, 0x0009, 0x431e, 0x0312,
     };
-    Sh3::FastCode::Words words{};
-    auto memory = Sh3::Bus{&words, [](void* context, uint32_t address, unsigned size, uint32_t& result) {
-        const auto& words = *static_cast<Sh3::FastCode::Words*>(context);
-        if (size != 2 || address / 2 >= words.size()) return false;
-        result = words[address / 2];
-        return true;
-    }};
-    auto jit = Sh3::makeFastCode();
-    assert(jit);
-    Sh3::Cpu cpu(memory, true);
+    constexpr uint32_t p1 = 0x80000000;
+    // The code, then illegal words that end each chain; jumps elsewhere land on them too.
+    Sh3Test::Memory<64> exactMemory, fastMemory;
+    std::array<uint16_t, 16> words{};
+    Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
+    Sh3Test::start(exact, p1);
+    Sh3Test::start(fast, p1);
+    const Sh3::RunBudget budget{nullptr, [](void*) { return 256u; }, Sh3::RomLoop::none, true};
     std::minstd_rand random(31673);
     const uint32_t values[] = {0, 1, 31, 32, 0x80000000, 0x7fffffff, 0xffffffff, 0xffffffe0};
+    uint64_t compiled = 0;
     const auto check = [&](unsigned count) {
+        for (unsigned i = 0; i < exactMemory.words.size(); ++i)
+            exactMemory.words[i] = fastMemory.words[i] = i < count ? words[i] : 0xfffd;
         for (unsigned trial = 0; trial < 24; ++trial) {
-            Sh3::Registers expected{};
-            expected.pc = 0x80000000;
-            expected.sr = 0x60000000 | (random() & 0x303);
-            for (auto& reg : expected.r) reg = trial < 8 ? values[random() % 8] : uint32_t(random()) * 7;
-            expected.mach = random();
-            expected.macl = random();
-            expected.pr = random();
-            cpu.setRegisters(expected);
-            auto actual = cpu.registers();
-            assert(jit->run(words, {}, count, actual));
-            for (unsigned i = 0; i < count; ++i) assert(cpu.step() == Sh3::StepResult::retired);
-            assert(actual.pc == cpu.registers().pc);
-            if (actual.r != cpu.registers().r || actual.sr != cpu.registers().sr)
-                std::cerr << "word=" << std::hex << words[0] << " trial=" << trial << '\n';
-            same(actual, cpu.registers());
+            Sh3::Registers regs{};
+            regs.pc = p1;
+            regs.sr = 0x60000000 | (random() & 0x303);
+            for (auto& reg : regs.r) reg = trial < 8 ? values[random() % 8] : uint32_t(random()) * 7;
+            regs.mach = random();
+            regs.macl = random();
+            regs.pr = random();
+            exact.setRegisters(regs);
+            fast.setRegisters(regs);
+            if (fast.step(true, budget) != Sh3::StepResult::retired) {
+                assert(exact.step() == Sh3::StepResult::exception);
+                same(fast.registers(), exact.registers());
+                continue;
+            }
+            compiled += fast.compiledInstructions();
+            follow(fast, exact);
+            assert(fast.inDelaySlot() == exact.inDelaySlot());
+            assert(fastMemory.transfers == exactMemory.transfers);
         }
     };
     for (const auto word : instructions) {
@@ -80,9 +87,8 @@ void integerOps() {
         words[0] = 0x0018;
         check(2);
     }
-    words[0] = 0x2212;  // A store must go through the CPU.
-    Sh3::Registers state{};
-    assert(!jit->run(words, {}, 1, state));
+    // Most trials after the first two of each sequence run as blocks.
+    assert(compiled > 512 * 8 * 10);
 }
 
 struct MappedFetch {
@@ -293,11 +299,11 @@ void follow(const Sh3::Cpu& fast, Sh3::Cpu& exact) {
 
 // Fast makes a block the second time its start misses, so both CPUs run the first instruction
 // there once (and a delay slot after it), then go back.
-void prime(Sh3::Cpu& fast, Sh3::Cpu& exact, Sh3::FastCode* jit) {
+void prime(Sh3::Cpu& fast, Sh3::Cpu& exact) {
     const auto regs = fast.registers();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
     do {
-        assert(fast.step(jit, budget) == Sh3::StepResult::retired && fast.compiledInstructions() == 0);
+        assert(fast.step(true, budget) == Sh3::StepResult::retired && fast.compiledInstructions() == 0);
         assert(exact.step() == Sh3::StepResult::retired);
     } while (fast.inDelaySlot());
     same(fast.registers(), exact.registers());
@@ -319,9 +325,8 @@ void cachedLiteral() {
         assert(cpu->step() == Sh3::StepResult::retired);
     }
 
-    const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
-    prime(fast, exact, jit.get());
+    prime(fast, exact);
     for (uint16_t literal : {uint16_t(0xff80), uint16_t(0x0040), uint16_t(0x3456)}) {
         setWord(exactMemory, fastMemory, 7, literal);
         if (literal == 0x3456) {
@@ -333,7 +338,7 @@ void cachedLiteral() {
                 cpu->setRegisters(regs);
             }
         }
-        assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+        assert(fast.step(true, budget) == Sh3::StepResult::retired);
         assert(fast.compiledInstructions() == 5);
         follow(fast, exact);
         assert(fastMemory.transfers == exactMemory.transfers);
@@ -341,7 +346,7 @@ void cachedLiteral() {
 
     fast.setInterrupt(0x400, 15);
     exact.setInterrupt(0x400, 15);
-    assert(fast.step(jit.get(), budget) == Sh3::StepResult::exception);
+    assert(fast.step(true, budget) == Sh3::StepResult::exception);
     assert(exact.step() == Sh3::StepResult::exception);
     assert(fast.compiledInstructions() == 0);
     same(fast.registers(), exact.registers());
@@ -355,7 +360,6 @@ void conditionalBlocks() {
         Sh3Test::start(*cpu, 0x80000000);
         assert(cpu->step() == Sh3::StepResult::retired);
     }
-    const auto jit = Sh3::makeFastCode();
     unsigned budgetCycles = 24;
     const Sh3::RunBudget budget{&budgetCycles, [](void* opaque) { return *static_cast<unsigned*>(opaque); }};
     const auto check = [&](bool inputT, unsigned count) {
@@ -365,7 +369,7 @@ void conditionalBlocks() {
         regs.r[0] = inputT ? 0 : 0x1234;
         exact.setRegisters(regs);
         fast.setRegisters(regs);
-        assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+        assert(fast.step(true, budget) == Sh3::StepResult::retired);
         assert(fast.retiredInstructions() == count);
         assert(fast.compiledInstructions() == (count > 1 ? count : 0));
         follow(fast, exact);
@@ -376,7 +380,7 @@ void conditionalBlocks() {
     start.sr = 0x40000000;
     exact.setRegisters(start);
     fast.setRegisters(start);
-    prime(fast, exact, jit.get());
+    prime(fast, exact);
     check(true, 3);
     setWord(exactMemory, fastMemory, 7, 0x1234);
     check(false, 3);
@@ -409,20 +413,19 @@ void blockSpansCodeLines() {
             assert(cpu->step() == Sh3::StepResult::retired);
         }
     }
-    const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 64u; }};
     regs.pc = 0x80000002;
     const auto run = [&](const Sh3::RunBudget& limit, unsigned count) {
         exact.setRegisters(regs);
         fast.setRegisters(regs);
-        assert(fast.step(jit.get(), limit) == Sh3::StepResult::retired);
+        assert(fast.step(true, limit) == Sh3::StepResult::retired);
         assert(fast.compiledInstructions() == count);
         follow(fast, exact);
         assert(fastMemory.transfers == exactMemory.transfers);
     };
     exact.setRegisters(regs);
     fast.setRegisters(regs);
-    prime(fast, exact, jit.get());
+    prime(fast, exact);
     // Four code lines up to the RTS and its slot.
     run(budget, 25);
     assert(fast.registers().pc == 0x80000040 && fast.registers().r[1] == 22);
@@ -445,7 +448,6 @@ void laterLoadsUseUpdatedAddresses() {
         0xff80, 0x007f, 0, 0, 0, 0, 0, 0x0009,
     };
     Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
-    const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
     Sh3::Registers regs{};
     regs.sr = 0x40000000;
@@ -461,12 +463,12 @@ void laterLoadsUseUpdatedAddresses() {
     }
     regs.pc = 0x80000000;
     for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
-    prime(fast, exact, jit.get());
+    prime(fast, exact);
     for (uint16_t value : {uint16_t{0xff80}, uint16_t{0x4321}}) {
         setWord(exactMemory, fastMemory, 8, value);
         regs.pc = 0x80000000;
         for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
-        assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+        assert(fast.step(true, budget) == Sh3::StepResult::retired);
         assert(fast.compiledInstructions() == 8 && fast.registers().pc == 0x8000000c);
         assert(fast.registers().r[3] == 0x007f);
         follow(fast, exact);
@@ -475,10 +477,10 @@ void laterLoadsUseUpdatedAddresses() {
     // A block stops before a load whose computed address faults.
     regs.r[7] |= 1;
     for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
-    assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+    assert(fast.step(true, budget) == Sh3::StepResult::retired);
     assert(fast.compiledInstructions() == 4 && fast.registers().pc == 0x80000008);
     follow(fast, exact);
-    assert(fast.step(jit.get(), budget) == Sh3::StepResult::exception);
+    assert(fast.step(true, budget) == Sh3::StepResult::exception);
     assert(exact.step() == Sh3::StepResult::exception);
     assert(fast.pipelineCycles() == exact.pipelineCycles() && fast.lastEvent() == exact.lastEvent());
     same(fast.registers(), exact.registers());
@@ -490,7 +492,6 @@ void gbrLoadsUseUpdatedBase() {
         0x0009, 0x451e, 0xc500, 0x6603, 0x0712, 0xaffe, 0x0009, 0, 0xff80, 0x1234, 0, 0, 0, 0, 0, 0x0009,
     };
     Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
-    const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
     Sh3::Registers regs{};
     regs.sr = 0x40000000;
@@ -506,16 +507,16 @@ void gbrLoadsUseUpdatedBase() {
     }
     regs.pc = 0x80000000;
     for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
-    prime(fast, exact, jit.get());
+    prime(fast, exact);
     for (bool misaligned : {false, true}) {
         regs.pc = 0x80000000;
         regs.r[5] = 0x80000010 | unsigned(misaligned);
         for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
-        assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+        assert(fast.step(true, budget) == Sh3::StepResult::retired);
         assert(fast.compiledInstructions() == (misaligned ? 2u : 7u));
         follow(fast, exact);
         if (misaligned) {
-            assert(fast.step(jit.get(), budget) == Sh3::StepResult::exception);
+            assert(fast.step(true, budget) == Sh3::StepResult::exception);
             assert(exact.step() == Sh3::StepResult::exception);
             assert(fast.lastEvent() == exact.lastEvent());
             same(exact.registers(), fast.registers());
@@ -526,7 +527,6 @@ void gbrLoadsUseUpdatedBase() {
 }
 
 void conditionalDelayKeepsInputT() {
-    const auto jit = Sh3::makeFastCode();
     for (const uint16_t branch : {0x8d02u, 0x8f02u, 0x8d00u}) {
         for (const bool initialT : {false, true}) {
             for (unsigned cap : {2u, 3u, 4u}) {
@@ -544,9 +544,9 @@ void conditionalDelayKeepsInputT() {
                     regs.pc = 0x80000000;
                     cpu->setRegisters(regs);
                 }
-                prime(fast, exact, jit.get());
+                prime(fast, exact);
                 const Sh3::RunBudget budget{&cap, [](void* context) { return *static_cast<unsigned*>(context); }};
-                assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+                assert(fast.step(true, budget) == Sh3::StepResult::retired);
                 // The whole block runs only when its longer path fits.
                 assert(fast.compiledInstructions() == (cap >= 4 ? 3u : 1u));
                 follow(fast, exact);
@@ -557,7 +557,6 @@ void conditionalDelayKeepsInputT() {
 }
 
 void delaySlotAtCacheLineBoundary() {
-    const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
     for (bool warmSlot : {false, true}) {
         Sh3Test::Memory<16> exactMemory, fastMemory;
@@ -571,7 +570,7 @@ void delaySlotAtCacheLineBoundary() {
         regs.pc = 0x8000000e;
         regs.sr = 0x40000000;
         for (auto* cpu : {&exact, &fast}) Sh3Test::start(*cpu, regs.pc);
-        prime(fast, exact, jit.get());
+        prime(fast, exact);
         for (auto* cpu : {&exact, &fast}) {
             // Flush the cache, then warm the branch line and maybe the slot line.
             Sh3::Translation fault;
@@ -588,7 +587,7 @@ void delaySlotAtCacheLineBoundary() {
             regs.pc = 0x8000000e;
             cpu->setRegisters(regs);
         }
-        assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+        assert(fast.step(true, budget) == Sh3::StepResult::retired);
         // A cold slot line leaves the slot to the interpreter.
         assert(fast.compiledInstructions() == (warmSlot ? 2u : 1u));
         assert(fast.inDelaySlot() == !warmSlot);
@@ -620,15 +619,14 @@ void chainsOnlyWithinDeadline() {
         ++*static_cast<unsigned*>(opaque);
         return 10u;
     }, Sh3::RomLoop::none, true};
-    auto jit = Sh3::makeFastCode();
-    prime(fast, exact, jit.get());
-    assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+    prime(fast, exact);
+    assert(fast.step(true, budget) == Sh3::StepResult::retired);
     assert(fast.compiledInstructions() == 6 && deadlineChecks == 1);
     follow(fast, exact);
     assert(fast.registers().r[1] == 3 && !fast.inDelaySlot());
 
     fast.setInterrupt(0x400, 15);
-    assert(fast.step(jit.get(), budget) == Sh3::StepResult::exception);
+    assert(fast.step(true, budget) == Sh3::StepResult::exception);
     assert(fast.compiledInstructions() == 0 && deadlineChecks == 1);
 }
 

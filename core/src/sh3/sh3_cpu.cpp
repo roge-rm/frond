@@ -393,7 +393,7 @@ void Cpu::load(uint32_t address, unsigned size, uint32_t& value) {
         value = size < 4 ? signExtend(raw, size * 8) : raw;
 }
 
-StepResult Cpu::step(FastCode* fast, RunBudget budget) {
+StepResult Cpu::step(bool fast, RunBudget budget) {
     lastEventCode = 0;
     fastCycles = retired = shortRetired = interpretedRetired = 0;
     fastExecuted = false;

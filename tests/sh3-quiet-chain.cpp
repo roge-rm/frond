@@ -35,11 +35,11 @@ struct Pair {
     Sh3Test::Memory<memoryWords> referenceMemory, memory;
     Sh3::Cpu reference{referenceMemory.bus(), true};
     Sh3::Cpu cpu{memory.bus(), true};
-    std::unique_ptr<Sh3::FastCode> fast;
+    bool fast;
     Budget budget;
     unsigned blockInstructions{};
 
-    explicit Pair(bool useFast) : fast(useFast ? Sh3::makeFastCode() : nullptr) { budget.cpu = &cpu; }
+    explicit Pair(bool useFast) : fast(useFast) { budget.cpu = &cpu; }
 
     void word(uint32_t address, uint16_t value) {
         referenceMemory.words[(address & 0xffff) / 2] = memory.words[(address & 0xffff) / 2] = value;
@@ -60,7 +60,7 @@ struct Pair {
 
     // One chained step, then the reference catches up one instruction at a time.
     Sh3::StepResult step() {
-        const auto result = cpu.step(fast.get(), chainBudget(budget));
+        const auto result = cpu.step(fast, chainBudget(budget));
         if (result == Sh3::StepResult::retired) {
             blockInstructions += cpu.compiledInstructions();
             unsigned cycles = 0;

@@ -26,22 +26,6 @@ struct Registers {
     uint32_t pr{};
 };
 
-class FastCode {
-   public:
-    static constexpr unsigned capacity = 2 * Bus::CodeLine{}.size();
-    using Words = std::array<uint16_t, capacity>;
-    virtual ~FastCode() = default;
-    using Literals = std::array<uint32_t, capacity>;
-    struct Memory {
-        void* context;
-        bool (*read)(void*, uint32_t, unsigned, uint32_t&);
-    };
-    virtual bool run(const Words& words, const Literals& literals, unsigned count, Registers& regs,
-                     unsigned readMask = 0, Memory memory = {nullptr, nullptr}, bool* branchT = nullptr) = 0;
-};
-
-std::unique_ptr<FastCode> makeFastCode();
-
 enum class RomLoop { none, delay, fill };
 
 struct RunBudget {
@@ -67,7 +51,8 @@ class Cpu {
     void setInterrupt(uint16_t event, unsigned priority);
     void setInterrupt(uint16_t event, uint16_t event2, unsigned priority, bool ignoreBlock = false);
     void clearInterrupt();
-    StepResult step(FastCode* fast = nullptr, RunBudget budget = {});
+    // fast runs decoded blocks of quiet instructions (the Fast engine); results and timing match Exact.
+    StepResult step(bool fast = false, RunBudget budget = {});
     unsigned retiredInstructions() const { return retired; }
     unsigned compiledInstructions() const { return fastExecuted ? retired - shortRetired - interpretedRetired : 0; }
     unsigned interpretedInstructions() const { return interpretedRetired; }

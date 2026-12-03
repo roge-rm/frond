@@ -239,7 +239,7 @@ Machine::Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming, bool 
             }, [](void* context, unsigned socket, uint8_t old, uint8_t value) {
                 static_cast<Machine*>(context)->cardControlChanged(socket, old, value);
             }}, !oracleTiming && modelCost, &readMap),
-      fastCode(!oracleTiming && modelCost && fastEngine ? Sh3::makeFastCode() : nullptr) {
+      fastOn(!oracleTiming && modelCost && fastEngine) {
     initialiseInputs();
 }
 
@@ -596,9 +596,9 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
                       fillLoop && pc == fillLoopAddress ? Sh3::RomLoop::fill : Sh3::RomLoop::none;
     constexpr uint64_t delayLoopLimit = 65536;
     const uint64_t limit = loop == Sh3::RomLoop::delay ? delayLoopLimit :
-                           (loop == Sh3::RomLoop::none && fastCode) ? 1024 : 256;
+                           (loop == Sh3::RomLoop::none && fastOn) ? 1024 : 256;
     Context context{*this, rates, std::min(budgetTicks, limit)};
-    const auto result = chip.step(fastCode.get(), {&context, [](void* opaque) {
+    const auto result = chip.step(fastOn, {&context, [](void* opaque) {
         const auto& context = *static_cast<Context*>(opaque);
         auto& machine = context.machine;
         if (context.budget < 2) return 0u;
