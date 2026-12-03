@@ -147,9 +147,10 @@ void mappedFetchTiming() {
     for (unsigned offset = 0; offset < 8; offset += 2)
         fixture.instruction(offset, 0x0009);  // NOP
 
+    // With no bus fault the CPU reads the map itself, so only faulted reads reach bus.read.
     fixture.dma = MappedFetch::Dma::modifyCode;
     assert(cpu.step() == StepResult::retired);
-    assert(fixture.transfers == 1 && fixture.lastSize == 16 && fixture.reads == 1);
+    assert(fixture.transfers == 1 && fixture.lastSize == 16 && fixture.reads == 0);
     assert(cpu.registers().r[0] == 7);
 
     fixture.dma = MappedFetch::Dma::idle;
@@ -157,29 +158,29 @@ void mappedFetchTiming() {
     assert(fixture.transfers == 2 && fixture.lastSize == 4);
     fixture.instruction(2, 0xe009);  // MOV #9,R0
     assert(cpu.step() == StepResult::retired);
-    assert(fixture.transfers == 2 && fixture.reads == 1 && cpu.registers().r[0] == 9);
+    assert(fixture.transfers == 2 && fixture.reads == 0 && cpu.registers().r[0] == 9);
     fixture.accountFetch(p2 + 2);
     assert(fixture.transfers == 3 && fixture.lastAddress == 2 && fixture.lastSize == 2);
 
     fixture.cache(0);
     assert(cpu.step() == StepResult::retired);
-    assert(fixture.transfers == 4 && fixture.lastAddress == 4 && fixture.lastSize == 4 && fixture.reads == 2);
+    assert(fixture.transfers == 4 && fixture.lastAddress == 4 && fixture.lastSize == 4 && fixture.reads == 0);
     fixture.cache(9);
     assert(cpu.step() == StepResult::retired);
-    assert(fixture.transfers == 5 && fixture.lastAddress == 0 && fixture.lastSize == 16 && fixture.reads == 3);
+    assert(fixture.transfers == 5 && fixture.lastAddress == 0 && fixture.lastSize == 16 && fixture.reads == 0);
 
     cpu.reset(p1);
     fixture.cache(1);
     fixture.dma = MappedFetch::Dma::fault;
     assert(cpu.step() == StepResult::exception && cpu.lastEvent() == 0xe0);
-    assert(fixture.transfers == 6 && fixture.reads == 4 && cpu.registers().r[0] == 0);
+    assert(fixture.transfers == 6 && fixture.reads == 1 && cpu.registers().r[0] == 0);
     assert(fixture.fault && fixture.fault->address == 0x100000 && fixture.fault->dma);
 
     auto registers = cpu.registers();
     registers.pc = p1;
     cpu.setRegisters(registers);
     assert(cpu.step() == StepResult::exception && cpu.lastEvent() == 0xe0);
-    assert(fixture.transfers == 6 && fixture.reads == 5 && cpu.registers().r[0] == 0);
+    assert(fixture.transfers == 6 && fixture.reads == 2 && cpu.registers().r[0] == 0);
 }
 
 void mappedFetchDelayPrivilege() {
@@ -197,11 +198,11 @@ void mappedFetchDelayPrivilege() {
     registers.sr = 0x40000000;
     cpu.setRegisters(registers);
     assert(cpu.step() == StepResult::retired && cpu.inDelaySlot() && cpu.registers().sr == 0);
-    assert(fixture.transfers == 1 && fixture.reads == 1);
+    assert(fixture.transfers == 1 && fixture.reads == 0);
     assert(cpu.step() == StepResult::retired && cpu.registers().pc == p1 + 4 && cpu.registers().r[0] == 5);
-    assert(fixture.transfers == 1 && fixture.reads == 1);
+    assert(fixture.transfers == 1 && fixture.reads == 0);
     assert(cpu.step() == StepResult::exception && cpu.lastEvent() == 0xe0);
-    assert(fixture.transfers == 1 && fixture.reads == 1 && cpu.registers().bank[0] == 5);
+    assert(fixture.transfers == 1 && fixture.reads == 0 && cpu.registers().bank[0] == 5);
 }
 
 void hotLineTranslations() {
