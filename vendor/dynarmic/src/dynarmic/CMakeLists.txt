@@ -100,14 +100,6 @@ add_library(dynarmic
 )
 
 if ("A32" IN_LIST DYNARMIC_FRONTENDS)
-    if (NOT DEFINED FROND_SH3_INCLUDE)
-        set(FROND_SH3_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../core/src/sh3")
-    endif()
-    if (EXISTS "${FROND_SH3_INCLUDE}/sh3_decode.h")
-        target_sources(dynarmic PRIVATE frontend/SH3/translate.cpp interface/SH3/sh3.cpp)
-        set_source_files_properties(frontend/SH3/translate.cpp interface/SH3/sh3.cpp PROPERTIES
-            INCLUDE_DIRECTORIES "${FROND_SH3_INCLUDE}")
-    endif()
     target_sources(dynarmic PRIVATE
         frontend/A32/a32_ir_emitter.cpp
         frontend/A32/a32_ir_emitter.h

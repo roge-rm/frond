@@ -338,7 +338,7 @@ void Soc::enterSleep() {
     }
 }
 
-Soc::Step Soc::step(Sh3::FastCode* fast, Sh3::RunBudget budget) {
+Soc::Step Soc::step(bool fast, Sh3::RunBudget budget) {
     clockBatchBarrier = false;
     if (!stepBusCycles) previousBusAccess = false;
     stepBusCycles = 0;

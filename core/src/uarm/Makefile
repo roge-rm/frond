@@ -61,7 +61,6 @@ SOURCE_CXX =		 					\
 	uarm/rx1950_nand_image.cpp			\
 	uarm/soc_HpLx.cpp \
 	uarm/hplx_machine.cpp \
-	uarm/jit_sh3_dynarmic.cpp \
 	uarm/sh7707_bsc.cpp \
 	uarm/sh7707_cpg.cpp \
 	uarm/sh7707_dmac.cpp \
@@ -241,7 +240,6 @@ LDFLAGS_NATIVE_EXTRA += $(shell pkg-config --libs slirp)
 
 ifneq ($(FROND_DYNARMIC_SRC),)
 CXXFLAGS_NATIVE_EXTRA += -DFROND_DYNARMIC
-$(BUILDDIR_NATIVE)/uarm/jit_sh3_dynarmic.o: INCLUDE = -I$(FROND_DYNARMIC_SRC)/src
 $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: STD_CXX = -std=c++20
 # Only Dynarmic's headers: the core's include folders hide system ones (uarm/syscall.h).
 $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: INCLUDE = -I$(FROND_DYNARMIC_SRC)/src \
@@ -251,6 +249,5 @@ endif
 # These objects change with FROND_DYNARMIC, so switching it rebuilds them.
 JIT_STAMP := $(BUILDDIR_NATIVE)/.jit-$(if $(FROND_DYNARMIC_SRC),on,off)
 $(BUILDDIR_NATIVE)/uarm/CPU.o $(BUILDDIR_NATIVE)/uarm/icache.o $(BUILDDIR_NATIVE)/uarm/guest_memory.o: $(JIT_STAMP)
-$(BUILDDIR_NATIVE)/uarm/jit_sh3_dynarmic.o: $(JIT_STAMP)
 $(JIT_STAMP):
 	mkdir -p $(BUILDDIR_NATIVE) && rm -f $(BUILDDIR_NATIVE)/.jit-* && touch $@

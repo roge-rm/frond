@@ -26,7 +26,7 @@ class Soc {
     Soc& operator=(const Soc&) = delete;
 
     void reset(bool powerOn = true);
-    Step step(Sh3::FastCode* fast = nullptr, Sh3::RunBudget budget = {});
+    Step step(bool fast = false, Sh3::RunBudget budget = {});
     unsigned cpuCycles() const { return processor.pipelineCycles(); }
     uint64_t busCycles() const { return stepBusCycles; }
     void clearBusTiming() { stepBusCycles = 0; }
