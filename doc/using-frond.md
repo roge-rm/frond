@@ -1,6 +1,6 @@
 # Using Frond
 
-How to run machines in Frond on Linux and Android. This guide covers both and says where they differ. The 68k Palms (see the Devices table in the [README](../README.md)) have their own notes under Settings, Buttons and Connections. Install and firmware sizes are in the [README](../README.md). For command line options, console commands and the control socket see [developer-reference.md](developer-reference.md), for tests [testing.md](testing.md) and for speed and audio diagnostics [performance.md](performance.md).
+How to run machines in Frond on Linux and Android. This guide covers both and says where they differ. The 68k Palms (see the Devices table in the [README](../README.md)) have their own notes under Settings, Buttons and Connections. Install steps and the firmware each device takes are in the [README](../README.md#firmware). For command line options, console commands and the control socket see [developer-reference.md](developer-reference.md), for tests [testing.md](testing.md) and for speed and audio diagnostics [performance.md](performance.md).
 
 ## Firmware and machines
 
@@ -38,7 +38,7 @@ Which ROM each 68k device and the Zodiac take:
 
 - The Series 5, Osaris and Geofox One each take a single EPOC ROM. Choose the RAM size when adding the machine. See [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
 
-A session has your firmware, installed apps and personal data in it. Keep it to yourself.
+Which file each device takes is in the [Firmware table](../README.md#firmware) in the README, and the sections below cover the ones that need more. A session has your firmware, installed apps and personal data in it. Keep it to yourself.
 
 ### Palm Treo 650
 
@@ -205,15 +205,15 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Smooth pixels | Softens the LCD. Pixels are sharp by default. |
 | Show speed | Not on the 68k Palms and Dana. Shows the clock in MHz the emulated device is running at (the Zodiac shows million instructions a second), in a small box at the bottom right of the screen, updated every second. Where the device can't be embedded in the window (Wayland, Windows, macOS) it follows the engine under the machine name instead, like "Fast · 312 MHz". Off by default. It is in the Display panel too and is saved with the machine. |
 | Screen only | Series 5 and 5mx families, Osaris and Geofox One. Hides the frame and its controls and scales the LCD into the available space. |
-| Show keyboard | TG50, HP 360LX and the Psions. It draws the keyboard under the screen on the HP 360LX and the Psions. |
+| Show keyboard | Treo 650, TG50, HP 360LX and the Psions. It draws the keyboard under the screen on the Treo 650, the HP 360LX and the Psions. |
 | Jog controls, Jog in landscape | TG50 only. Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
 | Low-latency audio | Less delay between a tap and the sound. See below. |
 | Music output | Zodiac only. Where the games' music goes. See [Music output](#music-output). |
 | Contrast | The grey 68k Palms and Dana only. 0 to 100, default 50, lower fades the ink and higher darkens the panel. It's in the Display panel too and is saved with the machine. |
 | Battery | Maximum (the default, with Charging off), Set level (a 0 to 100 slider) or Host battery, which follows this computer's level and charging, read about once a minute (a computer with no battery reads 100% on external power). Charging says whether the device sits on its charger, for Maximum and Set level. Low levels bring up the device's own warnings and auto-off. It applies at once, is in the Display panel too, and is saved with the machine, not the session. Greyed in the Display panel on devices that don't have it yet, and Charging is greyed there where the charger isn't modelled (the saved choice is kept). |
-| Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515 and m520) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the Palm OS sets (312 MHz turbo on the T|X and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. |
-| Engine | Exact or Fast. See [performance.md](performance.md). The 68k Palms and Dana only have Exact, so it never shows there. |
+| Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the Zaurus at 416 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
+| Engine | Exact or Fast. See [performance.md](performance.md). New machines start on Fast. The 68k Palms, the Danas and the HP 360LX only run Exact, so it never shows there. |
 
 Android also has Settings in the home menu: Orientation (follow the phone, portrait or landscape), the gdb server and its port, and the controller keys.
 
@@ -235,7 +235,7 @@ Anything else the FM chip plays outside the games' MIDI music isn't heard with S
 
 Off by default. On the T|X, E2, E3 and Zire 72 with their qualified firmware, it plays one open 44.1 kHz stereo stream with less delay, for music apps like SunVox, and goes back to normal audio when your computer or phone can't keep up, which can pause the sound for a moment. Anything else, like several streams or other formats, uses normal audio.
 
-On the Zire 31, TG50 and rx1950, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine. Diagnostics are in [performance.md](performance.md).
+On the Zire 31, Treo 650, TG50, rx1950 and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine. Diagnostics are in [performance.md](performance.md).
 
 ## Buttons, keys and controllers
 
@@ -257,7 +257,7 @@ Keys, with the infrared keyboard detached (attached, they go to the Palm's keybo
 | F10 | | | | | Stick centre | |
 | Escape | Power | E2: Power | Power | Power | | Power |
 
-On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
+The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
 
 On the Zodiac, F1 to F4 are the Action buttons and Enter and F10 press the stick's centre. On the TG50 type with the computer keyboard, left Alt is Blue and right Alt is Red. Its jog wheel, jog press and Back are on the side tab. Help → Hardware Keyboard Controls lists the same keys.
 
@@ -318,7 +318,7 @@ Panning is manual.
 
 ## Storage cards
 
-The T|X, E2, E3, Zire 31, Zire 72 and rx1950 take an SD card, the TG50 a Memory Stick. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
+The T|X, Treo 650, E2, E3, Zire 31, Zire 72 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50 and CLIÉ T415 a Memory Stick. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
 While a machine runs, Storage (the bar button, Ctrl+2 on Linux) lists its card slot, where the device has one, and Internal, the device's own databases on Palm OS. Each has Files…, the same file manager, see [Files](#files).
 
@@ -748,24 +748,39 @@ Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted De
 
 ## Availability and limits
 
-What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus.
+What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
-| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo | Psion 5mx family | HP 360LX | Series 5 | Osaris | Geofox One | Treo 650 |
-|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- | --- |
-| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes | yes | yes | buzzer | yes | yes |
-| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |  |  |  |  |  |
-| Microphone | | | | yes | yes | | yes |  | yes |  | yes |  | yes | yes |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | GSM GPRS or Sprint 1x |
-| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes | yes | yes | yes | yes | yes |
-| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |  |  |  |  | yes |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | | |  | |  |  |  |  | |
-| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes | yes |  | yes | yes | yes |  |
-| Dial-up modem | | | | | | yes, not m100, m105 | | yes | yes | yes | yes | yes | yes |  |
-| Bluetooth | yes | yes | | yes | yes | | |  | |  |  |  |  | yes |
-| Camera | | | | yes | | | |  | |  |  |  |  | yes |
-| Hold | | | | | yes | | |  | |  |  |  |  | Silent switch |
-| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none | CompactFlash | CompactFlash, PC Card | CompactFlash | CompactFlash | PC Card | SD |
+| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes, piezo | yes | yes | yes |
+| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | | | | | shorter queue |
+| Microphone | | | | | | yes | yes | | | | | yes |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless) | GSM GPRS or Sprint 1x |
+| Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | not offered | yes |
+| USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes |
+| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | | | | | |
+| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | | |
+| Dial-up modem | | | | | | | | | yes, not m100, m105 | | | |
+| Bluetooth | yes | yes | | | | yes | yes | yes | | | | yes |
+| Camera | | | | | | yes | | | | | | yes |
+| Hold | | | | | | | yes | | | | | Silent switch |
+| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD |
+
+| | rx1950 | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
+|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | yes | yes | buzzer | yes |
+| Low-latency audio | shorter queue | shorter queue | | | | | | |
+| Microphone | yes | yes | | | yes | yes | | yes |
+| Network | Virtual Wi-Fi | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
+| Serial port | ActiveSync | not offered | yes | yes, the dock | yes | yes | yes | yes |
+| USB HotSync | ActiveSync | PC Link | | | | | | |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes |
+| Mobile phone (infrared) | | yes | | yes | yes | yes | yes | yes |
+| Dial-up modem | | | yes | yes | yes | yes | yes | yes |
+| Card | SD | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card |
+
+The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 
 ### Device notes
 
