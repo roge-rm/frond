@@ -29,7 +29,7 @@ class Machine {
     void flushClocks() { chip.flushClocks(); }
     uint64_t batchedClockSteps() const { return deferredSteps; }
     uint64_t clockBatches() const { return deferredBatches; }
-    bool fastEngine() const { return bool(fastCode); }
+    bool fastEngine() const { return fastOn; }
     uint64_t retiredInstructions() const { return retiredCount; }
     uint64_t compiledInstructions() const { return jitInstructions; }
     uint64_t shortPlanInstructions() const { return shortInstructions; }
@@ -140,7 +140,7 @@ class Machine {
     bool accessCard(uint32_t address, unsigned size, bool write, uint32_t& value);
     void resetCard(unsigned socket);
     void cardControlChanged(unsigned socket, uint8_t old, uint8_t value);
-    std::unique_ptr<Sh3::FastCode> fastCode;
+    bool fastOn{};
     uint64_t retiredCount{};
     uint64_t jitInstructions{};
     uint64_t shortInstructions{};
