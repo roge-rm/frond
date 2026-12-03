@@ -458,7 +458,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceBoard5::vz328, DeviceArt::none, {false, true, false, false, false, true, false, true, false, false, false, false, true, true, false, 3},
      6u << 20, 0, 8u << 20, 8u << 20, DisplayMode::mode_560x160, 1u << 9, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 32u << 20, 2048ull << 20,
-     {true, "dana", 560, 160, 0, 0, "", "", -1, -1, -1, -1, false, true, false, "", "dana"}},
+     {true, "dana", 560, 160, 0, 0, "", "", -1, -1, -1, -1, false, true, false, "", "dana"},
+     0, 0, 33161216},
     // The Dana board with 16 MiB and built-in Wi-Fi, on the same ROM: the core makes the ROM's serial
     // number token read as a Wireless one. The USB host port takes the printer only, as the module
     // already gives it Wi-Fi.
@@ -467,7 +468,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceBoard5::vz328, DeviceArt::none, {false, true, false, false, false, true, false, true, false, false, false, false, true, false, true, 3},
      6u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_560x160, 1u << 9, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 32u << 20, 2048ull << 20,
-     {true, "dana", 560, 160, 0, 0, "", "", -1, -1, -1, -1, false, true, false, "", "dana"}},
+     {true, "dana", 560, 160, 0, 0, "", "", -1, -1, -1, -1, false, true, false, "", "dana"},
+     0, 0, 33161216},
     // Both models use the same ROM; the header inspector defaults to the Zodiac 2.
     zodiacProfile5(deviceTypeZodiac2, "tapwave-zodiac-2", "Tapwave Zodiac 2", 200310, 128u << 20),
     zodiacProfile5(deviceTypeZodiac1, "tapwave-zodiac-1", "Tapwave Zodiac 1", 200310, 32u << 20),
