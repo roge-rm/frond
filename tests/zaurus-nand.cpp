@@ -14,6 +14,7 @@
 #include "mem.h"
 #include "memory_buffer.h"
 #include "nand.h"
+#include "soc_PXA.h"
 
 namespace {
 constexpr uint32_t base = 0x0c000000;
@@ -348,6 +349,75 @@ void unknownModelTest() {
     assert(spitzNandBootPrefixSize(backup.bytes.size() - 1) == 0);
 }
 
+
+// Update mode starts Sharp's NAND loader (logical 0) at 0x210000 in the state the PROM leaves:
+// SVC mode, MMU on with the section table at 0xa1ff0000, PSPR clear. The stub stores what it sees.
+constexpr uint32_t loaderResults = 0xa0200000;
+
+uint32_t readPhysical(SocPXA& soc, uint32_t address) {
+    uint32_t value = 0;
+    assert(memAccess(cpuGetMem(soc.GetCpu()), address, 4, false, &value));
+    return value;
+}
+
+void runLoaderStub(SocPXA& soc) {
+    for (unsigned i = 0; i < 100 && readPhysical(soc, loaderResults + 28) != 0x55; ++i) soc.Run(20000, 1000000);
+    const auto result = [&](unsigned index) { return readPhysical(soc, loaderResults + index * 4); };
+    assert(result(7) == 0x55);
+    assert(result(0) == 0x5877);             // control: MMU, caches, high-vector bit clear
+    assert(result(1) == 0xa1ff0000);         // TTB
+    assert(result(2) == 1);                  // DACR: domain 0 client
+    assert((result(3) & 0xff) == 0x93);      // SVC, IRQ masked
+    assert(result(4) == 0);                  // PSPR
+    assert(result(5) == 0xa0200c0e);         // the section holding 0x210000: RAM, cached and buffered
+    assert(result(6) == 0x01effdac);         // sp
+}
+
+void loaderTest() {
+    Backup backup(true);
+    std::array<uint8_t, 0x40> param{};
+    std::memcpy(param.data(), "SHARP SL-series ", 16);
+    std::memcpy(param.data() + 0x30, "SL-C1000 ", 9);
+    backup.WriteLogical(0x68000, param.data(), param.size());
+    std::vector<uint8_t> raw;
+    assert(spitzImportDbk(backup.bytes.data(), backup.bytes.size(), raw));
+    std::vector<uint8_t> rom(8u << 20, 0xff);
+    {
+        // Without a loader there is no update mode.
+        SocPXA soc(deviceTypeAkita, 64u << 20, rom.data(), rom.size(), raw.data(), raw.size(), -1, 2, true);
+        assert(!soc.SpitzUpdateModeAvailable() && !soc.RequestSpitzUpdateMode());
+    }
+    constexpr uint32_t stub[] = {
+        0xea000000, 0xffffffff,  // b 0x08
+        0xe3a00602,              // mov r0, #0x200000
+        0xee111f10, 0xe5801000,  // control
+        0xee121f10, 0xe5801004,  // TTB
+        0xee131f10, 0xe5801008,  // DACR
+        0xe10f1000, 0xe580100c,  // CPSR
+        0xe3a02101, 0xe382260f, 0xe5921008, 0xe5801010,  // PSPR at 0x40f00008
+        0xee122f10, 0xe242220a, 0xe5921008, 0xe5801014,  // section entry 2, through VA 0 = 0xa0000000
+        0xe580d018,              // sp
+        0xe3a01055, 0xe580101c,  // done
+        0xeafffffe,
+    };
+    std::vector<uint8_t> code(spitzLoaderSize);  // the loader area spans two large-page blocks
+    for (size_t i = 0; i < std::size(stub); ++i) store32(code.data() + i * 4, stub[i]);
+    backup.WriteLogical(0, code.data(), code.size());
+    assert(spitzImportDbk(backup.bytes.data(), backup.bytes.size(), raw));
+    std::vector<uint8_t> loader;
+    assert(spitzReadLoader(raw.data(), raw.size(), loader) && loader.size() == spitzLoaderSize &&
+           std::equal(code.begin(), code.end(), loader.begin()));
+
+    SocPXA soc(deviceTypeAkita, 64u << 20, rom.data(), rom.size(), raw.data(), raw.size(), -1, 2, false, false, true);
+    runLoaderStub(soc);
+    // Asked for at run time, update mode takes the next reset.
+    uint32_t zero = 0;
+    assert(memAccess(cpuGetMem(soc.GetCpu()), loaderResults + 28, 4, true, &zero));
+    assert(soc.RequestSpitzUpdateMode());
+    soc.Reset();
+    runLoaderStub(soc);
+}
+
 int main() {
     fallbackFontTest();
     imageTest(SpitzNandModel::slC3000, false);
@@ -355,5 +425,6 @@ int main() {
     imageTest(SpitzNandModel::slC1000, false);
     imageTest(SpitzNandModel::slC3200, false);
     unknownModelTest();
-    puts("Sharp NAND backup, FTL, partition and large-page controller tests passed.");
+    loaderTest();
+    puts("Sharp NAND backup, FTL, partition, large-page controller and update mode loader tests passed.");
 }

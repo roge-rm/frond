@@ -173,6 +173,7 @@ struct Options {
     bool compactFlashProtected;
     bool spitzMmc;
     bool spitzFactoryReset;
+    bool spitzUpdateMode;
     bool viewFollowsWindow;  // --view-turn window
     bool disableRumble;      // --no-rumble
     bool directStick;        // --direct-stick
@@ -928,6 +929,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             (startWithCf && cfSwapped) ||
             (options.spitzMmc && (!spitz || !options.sd || sessionDevice != deviceTypeInvalid)) ||
             (options.spitzFactoryReset && (!spitz || deviceType == deviceTypeSpitz || sessionDevice != deviceTypeInvalid)) ||
+            (options.spitzUpdateMode && (!spitz || sessionDevice != deviceTypeInvalid)) ||
             (options.microdrive && !hasMicrodrive) ||
             (options.microdriveWritable && !options.microdrive) ||
             (options.spitzProm && sessionDevice != deviceTypeInvalid)) {
@@ -1265,7 +1267,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 : static_cast<SoC*>(new SocPXA(deviceType, ramSize, nor.data, nor.size,
                                                reinterpret_cast<uint8_t*>(nand.data), nand.size,
                                                gdbPort, pxa270 ? 2 : deviceGetSocRev(),
-                                               sessionDevice != deviceTypeInvalid, options.spitzFactoryReset));
+                                               sessionDevice != deviceTypeInvalid, options.spitzFactoryReset,
+                                               options.spitzUpdateMode));
+            if (options.spitzUpdateMode && !static_cast<SocPXA*>(soc)->SpitzUpdateModeAvailable()) {
+                cerr << "This NAND has no Sharp maintenance loader, so it has no update mode" << endl;
+                return false;
+            }
         }
 
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
@@ -2757,6 +2764,9 @@ int main(int argc, char** argv) {
     program.add_argument("--zaurus-factory-reset")
         .help("Initialise home and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200")
         .default_value(false).implicit_value(true);
+    program.add_argument("--zaurus-update-mode")
+        .help("Start a Zaurus with OK held, into Sharp's Maintenance Menu")
+        .default_value(false).implicit_value(true);
     program.add_argument("--microdrive").help("Zaurus internal Microdrive disk image").metavar("<disk image>");
     program.add_argument("--microdrive-writable").help("Let the Zaurus write to the Microdrive image").default_value(false).implicit_value(true);
 
@@ -3186,6 +3196,7 @@ int main(int argc, char** argv) {
                        .compactFlashProtected = program.get<bool>("--cf-protected"),
                        .spitzMmc = program.get<bool>("--mmc"),
                        .spitzFactoryReset = program.get<bool>("--zaurus-factory-reset"),
+                       .spitzUpdateMode = program.get<bool>("--zaurus-update-mode"),
                        .viewFollowsWindow = program.get("--view-turn") == "window",
                        .disableRumble = program.get<bool>("--no-rumble"),
                        .directStick = program.get<bool>("--direct-stick"),
