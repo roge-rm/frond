@@ -24,6 +24,7 @@
 #include "guest_orientation.h"
 #include "zodiac_panel.h"
 #include <SDL_image.h>
+#include "Tg50WindowFit.h"
 // Synthetic finger events come from a touch id SDL doesn't know, so count them as a touch screen.
 struct TouchInput : SdlEventHandler {
     using SdlEventHandler::SdlEventHandler;
@@ -1022,12 +1023,12 @@ static void tg50Art() {
     const auto& p=deviceControls(DeviceArt::tg50);
     const int width=320,height=320;
     const DeviceControlView all{},noKeyboard{false,true},noTab{true,false},neither{false,false};
-    assert(p.width==320 && p.height==224 && p.unit==1 && p.style==DeviceControlStyle::tg50 && p.navigator.w==0);
+    assert(p.width==320 && p.height==232 && p.unit==1 && p.style==DeviceControlStyle::tg50 && p.navigator.w==0);
     assert(p.count==8+42+4 && p.keyboardHeight==176 && p.sideTabWidth==38);
     assert(deviceSilkscreen(DeviceArt::tg50).count==0);
     // The strip shrinks without the keyboard; with the side tab it scales up to the full body width.
-    assert(deviceControlsHeight(p)==251 && deviceControlsHeight(p,noTab)==224);
-    assert(deviceControlsHeight(p,noKeyboard)==54 && deviceControlsHeight(p,neither)==48);
+    assert(deviceControlsHeight(p)==260 && deviceControlsHeight(p,noTab)==232);
+    assert(deviceControlsHeight(p,noKeyboard)==63 && deviceControlsHeight(p,neither)==56);
     assert(deviceControlsWidth(p,width)==358 && deviceControlsWidth(p,width,noKeyboard)==358);
     assert(deviceControlsWidth(p,width,noTab)==320 && deviceControlsWidth(p,width,neither)==320);
     // Every key once: the app row, all 42 keyboard keys and the tab's four; none of the Zodiac's keys.
@@ -1046,13 +1047,14 @@ static void tg50Art() {
         const bool keyboard=b.key>=keyIdKeyboard,tab=b.key>=keyIdJogUp && b.key<=keyIdBack;
         assert(b.section==(keyboard ? DeviceControlSection::keyboard : tab ? DeviceControlSection::sideTab : DeviceControlSection::main));
         // Inside the strip and clear of its edges; the tab's keys inside its panel, right of the screen.
-        assert(tab || (k.y>=4 && k.y+k.h<=(keyboard ? p.height-8 : 48-4)));
+        const int appRow=p.height-p.keyboardHeight;
+        assert(tab || (k.y>=4 && k.y+k.h<=(keyboard ? p.height-8 : appRow-2)));
         if(tab) {
             const auto& t=p.sideTab;
             assert(k.x>t.x && k.x+k.w<t.x+t.w && k.y>t.y && k.y+k.h<t.y+t.h && t.x+t.w==0);
             assert(t.w==38 && k.w==30 && k.x-t.x==4 && t.x+t.w-k.x-k.w==4);
         } else assert(k.x>=4 && k.x+k.w<=width-4);
-        if(keyboard)assert(k.y>=48);
+        if(keyboard)assert(k.y>=appRow+8);
         const float cx=k.x+k.w*0.5f,cy=k.y+k.h*0.5f;
         const bool rocker=b.key==keyIdUp || b.key==keyIdDown;
         assert(at(cx,cy,all)==b.key);
@@ -1068,7 +1070,7 @@ static void tg50Art() {
         assert(at(cx,cy,noTab)==(tab ? keyInvalid : b.key));
         assert(at(cx,cy,neither)==(keyboard || tab ? keyInvalid : b.key));
     }
-    // Keyboard rows: 27x24 keys, gaps of 4 across and 10 down, the rows below set in.
+    // Keyboard rows: 27x22 keys, gaps of 4 across and 9 down, the rows below set in.
     for(size_t i=1;i<p.count;++i) {
         const auto& a=p.buttons[i-1].bounds;const auto& b=p.buttons[i].bounds;
         if(p.buttons[i-1].key>=keyIdKeyboard && p.buttons[i].key>=keyIdKeyboard && a.y==b.y) {
@@ -1095,7 +1097,7 @@ static void tg50Art() {
     const std::pair<int,int> first[]={{2,1},{4,1},{3,0},{5,0},{4,0}};
     for(int row=1;row<5;++row) {
         const auto& r=key(first[row].first,first[row].second);
-        assert(r.y-key(first[row-1].first,first[row-1].second).y==34);
+        assert(r.y-key(first[row-1].first,first[row-1].second).y==31);
         assert(at(r.x+10,r.y-5,all)==keyInvalid);
     }
     // App row: Up over Down with no gap, gaps to the slim keys either side and round keys at the ends.
@@ -1116,7 +1118,7 @@ static void tg50Art() {
     assert(at(pill.x+pill.w-2,pill.y+1,noTab)==keyInvalid && at(pill.x+pill.w-2,pill.y+pill.h-2,noTab)==keyInvalid);
     for(int i:{0,1,2,4,5,6}) {
         const auto& l=b[i].bounds;const auto& r=b[i==2 ? 3 : i+1].bounds;
-        assert(r.x-(l.x+l.w)>=4 && at((l.x+l.w+r.x)*0.5f,30,all)==keyInvalid);
+        assert(r.x-(l.x+l.w)>=4 && at((l.x+l.w+r.x)*0.5f,40,all)==keyInvalid);
     }
     // Side tab: jog up, press, jog down, then Back, with gaps between, level with the app row.
     const auto& t=p.buttons+50;
@@ -1244,12 +1246,12 @@ static void t415Art() {
            profile->frontend.stripHeight==p.height && profile->frontend.sideTabWidth==p.sideTabWidth);
     assert(profile->art==DeviceArt::t415 && profile->defaultDisplay==DisplayMode::mode_320x320);
     assert(deviceArt("sony-clie-t415")==DeviceArt::t415);
-    assert(p.width==320 && p.height==104 && p.unit==1 && p.style==DeviceControlStyle::t415 && p.navigator.w==0);
+    assert(p.width==320 && p.height==164 && p.unit==1 && p.style==DeviceControlStyle::t415 && p.navigator.w==0);
     assert(p.count==10 && p.keyboardHeight==0 && p.sideTabWidth==38);
     const DeviceControlView all{},noTab{true,false};
     // The tab widens the window; there is no keyboard, so the keyboard placement puts the tab
     // beside the silkscreen and buttons (checked at the end).
-    assert(deviceControlsHeight(p)==104 && deviceControlsHeight(p,noTab)==104);
+    assert(deviceControlsHeight(p)==164 && deviceControlsHeight(p,noTab)==164);
     assert(deviceControlsWidth(p,width)==358 && deviceControlsWidth(p,width,noTab)==320);
     assert(!deviceSideTabBelowScreen(p,deviceControlView(true,JogPlacement::keyboard)));
     assert(deviceScreenLeft(p,deviceControlView(true,JogPlacement::keyboard))==0);
@@ -1296,16 +1298,16 @@ static void t415Art() {
     assert(at(160,dn.y-1,all)==keyIdUp && at(160,dn.y,all)==keyIdDown);
     for(int k=0;k<3;++k) {
         const auto& l=b[k==2 ? 4 : k].bounds;const auto& r=b[k==0 ? 1 : k==1 ? 4 : 2].bounds;
-        assert(at((l.x+l.w+r.x)*0.5f,56,all)==keyInvalid);
+        assert(at((l.x+l.w+r.x)*0.5f,70,all)==keyInvalid);
     }
-    assert(at((b[2].bounds.x+b[2].bounds.w+b[3].bounds.x)*0.5f,56,all)==keyInvalid);
+    assert(at((b[2].bounds.x+b[2].bounds.w+b[3].bounds.x)*0.5f,70,all)==keyInvalid);
     // The jog parts stack with gaps: up, the wheel, down, then Back.
     for(int k=7;k<10;++k)assert(b[k].bounds.y>b[k-1].bounds.y+b[k-1].bounds.h);
 
     // Every key has a visible pressed state at 1x and 2x, and holding one half of the rocker
     // leaves the other alone.
     for(float scale:{1.f,2.f}) {
-        const int sw=int(358*scale),sh=int((height+104)*scale);
+        const int sw=int(358*scale),sh=int((height+164)*scale);
         auto* surface=SDL_CreateRGBSurfaceWithFormat(0,sw,sh,32,SDL_PIXELFORMAT_RGBA32);
         auto* renderer=SDL_CreateSoftwareRenderer(surface);assert(surface && renderer);
         auto sum=[&](float x,float y) {return brightness(readPixel(surface,int((x+38)*scale),int((y+height)*scale)));};
@@ -1335,15 +1337,18 @@ static void t415Art() {
             const auto held=readPixel(surface,int((x+38)*scale),int((y+height)*scale));
             assert(idle.r==held.r && idle.g==held.g && idle.b==held.b);
         }
-        // The tab and the strip's bottom corners are body metal, not the clear colour; the strip
-        // and the ledge under the slats are the black surround.
+        // The tab and the metal beside the surround are body metal, not the clear colour; the strip
+        // and the ledge under the slats are the black surround, and the chin's rounded corners show
+        // the window background.
         SDL_SetRenderDrawColor(renderer,255,0,255,255);SDL_RenderClear(renderer);
         draw(0);
-        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{2,2},{2,height-2},{2,height+8},{2,height+95},{356,height+98}}) {
+        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{2,2},{2,height-2},{2,height+8},{2,height+95},{356,height+98},
+                                                                    {38+160,height+150}}) {
             const auto c=readPixel(surface,int(x*scale),int(y*scale));
             assert(!(c.r==255 && c.g==0 && c.b==255) && c.r>90 && c.r<240);
         }
-        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{38+1,height+20},{38+318,height+20},{38+100,height+88}}) {
+        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{38+1,height+20},{38+318,height+20},{38+100,height+96},
+                                                                    {0,height+163},{357,height+163}}) {
             const auto c=readPixel(surface,int(x*scale),int(y*scale));
             assert(c.r<40 && c.g<40 && c.b<40);
         }
@@ -1419,7 +1424,7 @@ static void t415BesideButtons() {
     assert(deviceScreenLeft(p,beside)==0 && deviceControlsWidth(p,width,beside)==width);
     assert(transform.left==38 && std::fabs(transform.scale-282.f/320)<1e-6f && transform.top==113-128);
     const int bottom=height+deviceControlsHeight(p,width,beside);
-    assert(bottom==320+113+92);
+    assert(bottom==320+113+145);
     const SDL_Rect sr=deviceSilkscreenRect(p,silk,width,height,beside);
     assert(same(sr,{38,320,282,113}));
     assert(same(deviceSilkscreenRect(p,silk,width,height,screen),{38,320,320,128}));
@@ -1493,13 +1498,18 @@ static void t415BesideButtons() {
             assert(!(c.r==255 && c.g==0 && c.b==255));
         }
         // One black body: the tab is dark like the silkscreen and surround, with no divider at the
-        // tab's edge, and metal only below the body's bottom edge, the bottom left corner included.
+        // tab's edge, and metal only below the surround's bottom edge, the chin's left end included.
+        // The chin's rounded corners show the window background.
         assert(tabTop>326);
         for(int x:{1,2,37,38,39,40})for(int y:{326,330,380,sr.y+sr.h+20})
             if(x>=37 || y<tabTop)assert(sum(float(x),float(y))<120);
-        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{1,bottom-2},{36,bottom-2},{width-2,bottom-2}}) {
+        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{1,bottom-25},{36,bottom-2},{width-2,bottom-25}}) {
             const auto c=readPixel(surface,int(x*scale),int(y*scale));
             assert(c.r>90 && c.r<240);
+        }
+        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{0,bottom-1},{width-1,bottom-1}}) {
+            const auto c=readPixel(surface,int(x*scale),int(y*scale));
+            assert(c.r<40 && c.g<40 && c.b<40);
         }
         assert(sum(39,sr.y+sr.h+20)<120 && sum(width-2,sr.y+sr.h+20)<120);
         for(size_t i=0;i<4;++i) {
@@ -1577,11 +1587,11 @@ static void tg50JogBesideKeyboard() {
     assert(parseJogPlacement("keyboard",parsed) && parsed==JogPlacement::keyboard && !parseJogPlacement("left",parsed));
     // Older devices ignore the placement.
     assert(!deviceSideTabBelowScreen(deviceControls(DeviceArt::tx),beside) && deviceScreenLeft(deviceControls(DeviceArt::tx),beside)==0);
-    assert(deviceScreenLeft(p,beside)==0 && deviceControlsWidth(p,width,beside)==320 && deviceControlsHeight(p,beside)==198);
-    assert(deviceScreenLeft(p,fallback)==38 && deviceControlsWidth(p,width,fallback)==358 && deviceControlsHeight(p,fallback)==54);
-    assert(deviceControlsWidth(p,width,hidden)==320 && deviceControlsHeight(p,hidden)==224);
+    assert(deviceScreenLeft(p,beside)==0 && deviceControlsWidth(p,width,beside)==320 && deviceControlsHeight(p,beside)==205);
+    assert(deviceScreenLeft(p,fallback)==38 && deviceControlsWidth(p,width,fallback)==358 && deviceControlsHeight(p,fallback)==63);
+    assert(deviceControlsWidth(p,width,hidden)==320 && deviceControlsHeight(p,hidden)==232);
     const DeviceControlTransform t(p,width,beside);
-    assert(t.left==38 && t.sidebarLeft==38 && std::fabs(t.scale-282.f/320)<1e-6f && t.sidebarTop==244);
+    assert(t.left==38 && t.sidebarLeft==38 && std::fabs(t.scale-282.f/320)<1e-6f && t.sidebarTop==247);
     const DeviceControlTransform ts(p,width,fallback);
     assert(ts.sidebarTop==0 && ts.sidebarLeft==38);
     const int strip=deviceControlsHeight(p,beside);
@@ -1822,6 +1832,46 @@ static void palmOs5Hidden() {
     for(auto art:{DeviceArt::e2,DeviceArt::zire72,DeviceArt::zire31,DeviceArt::palmZ22})assert(deviceSilkscreen(art).count>0);
 }
 
+// CLIE bars left out: the strip, chin and jog tab go; the silkscreen, which carries soft buttons,
+// stays. The TG50 keeps its keyboard and app row. With the keyboard hidden the TG50 and NX70V keep
+// only the part holding the app keys.
+static void clieHidden() {
+    bareBar(DeviceArt::t415,320,448);
+    bareBar(DeviceArt::t615c,320,440);
+    bareBar(DeviceArt::n710c,320,464);
+    bareBar(DeviceArt::nx70v,320,480);
+    for(auto art:{DeviceArt::t415,DeviceArt::t615c,DeviceArt::n710c})assert(deviceSilkscreen(art).count>0);
+    DeviceControlView bare;bare.bare=true;
+    assert(deviceControls(deviceTypeT415,bare).count==0);
+    const auto& tg50=deviceControls(deviceTypeTG50,bare);
+    assert(&tg50==&deviceControls(DeviceArt::tg50) && deviceControlsUnits(tg50,bare)==tg50.height);
+    const DeviceControlView noKeyboard{false,true};
+    assert(deviceControlsUnits(tg50,noKeyboard)==56);
+    // The Menu and Find marks beside the round keys still draw in the 56-row hidden view.
+    {
+        const DeviceControlView neither{false,false};
+        auto* surf=SDL_CreateRGBSurfaceWithFormat(0,320,56,32,SDL_PIXELFORMAT_RGBA32);
+        auto* r=SDL_CreateSoftwareRenderer(surf);
+        drawDeviceControls(r,tg50,320,0,1.f,0,neither);
+        for(int side=0;side<2;++side) {
+            int darkest=999;
+            for(int y=36;y<=48;++y)for(int x=side ? 285 : 31;x<=(side ? 289 : 35);++x)darkest=std::min(darkest,brightness(readPixel(surf,x,y)));
+            assert(darkest<330);
+        }
+        SDL_DestroyRenderer(r);SDL_FreeSurface(surf);
+    }
+    for(size_t i=0;i<tg50.count;++i) {
+        const auto& b=tg50.buttons[i];
+        if(b.section==DeviceControlSection::main)assert(b.bounds.y+b.bounds.h<=56);
+    }
+    const auto& nx70v=deviceControls(DeviceArt::nx70v);
+    assert(deviceControlsUnits(nx70v,noKeyboard)==116);
+    for(size_t i=0;i<nx70v.count;++i) {
+        const auto& b=nx70v.buttons[i];
+        if(b.section==DeviceControlSection::main)assert(b.bounds.y+b.bounds.h<=116);
+    }
+}
+
 // Psion and EPOC keyboards hidden: the bezel, hinge and lid buttons go, the touch panel with its
 // printed icons (and the Revo's and Series 5's names under it) stays, flush with the window.
 // Nothing outside the icons hits, and the view left out draws only the screen.
@@ -1923,6 +1973,7 @@ static void zireAndM515() {
     winceHidden();
     palmOs5Hidden();
     psionHidden();
+    clieHidden();
 }
 
 static void tg50ScreenBounds() {
@@ -1960,10 +2011,9 @@ static void tg50Visibility() {
     for(float scale : {1.f,1.25f,1.75f,2.f}) {
         if(fit!=WindowFit::none && scale!=1)continue;
         const DeviceControlView view=deviceControlView(keyboard,jog);
-        const bool beside=keyboard && jog==JogPlacement::keyboard;
-        const int deviceWidth=jog==JogPlacement::hidden || beside ? 320 : 358;
-        const int deviceHeight=keyboard ? (beside ? 518 : jog==JogPlacement::hidden ? 544 : 571)
-                                        : (jog==JogPlacement::hidden ? 368 : 374);
+        // The desktop's fit sizes (Tg50WindowFit.h) match the layout.
+        const auto fitSize=tg50WindowFit(keyboard,jog==JogPlacement::hidden,jog==JogPlacement::keyboard);
+        const int deviceWidth=fitSize.width,deviceHeight=fitSize.height;
         assert(deviceWidth==deviceControlsWidth(controls,320,view) && deviceHeight==320+deviceControlsHeight(controls,view));
         const int ww=fit==WindowFit::none ? int(deviceWidth*scale) : 521;
         const int wh=fit==WindowFit::none ? int(deviceHeight*scale) : 761;
@@ -2321,27 +2371,27 @@ static void tg50HostKeyboard() {
         input.HandleEvent(e);
     };
     finger(SDL_FINGERDOWN,1,85,485); guest.expect({{tg50Key(6,0),true}});
-    finger(SDL_FINGERDOWN,2,20,384); guest.expect({{tg50Key(2,1),true}});
+    finger(SDL_FINGERDOWN,2,20,400); guest.expect({{tg50Key(2,1),true}});
     // SDL's duplicate mouse copy must not replace the first finger's modifier.
     SDL_Event duplicate{}; duplicate.type=SDL_MOUSEBUTTONDOWN;
     duplicate.button.which=SDL_TOUCH_MOUSEID; duplicate.button.button=SDL_BUTTON_LEFT;
     duplicate.button.x=q.x+q.w/2; duplicate.button.y=q.y+q.h/2; input.HandleEvent(duplicate);
     guest.expect({});
-    finger(SDL_FINGERUP,2,20,384); guest.expect({{tg50Key(2,1),false}});
+    finger(SDL_FINGERUP,2,20,400); guest.expect({{tg50Key(2,1),false}});
     finger(SDL_FINGERUP,1,85,485); guest.expect({{tg50Key(6,0),false}});
     finger(SDL_FINGERDOWN,3,40,520); guest.expect({{tg50Key(4,0),true}});
     physical(SDL_SCANCODE_LSHIFT,true); guest.expect({});
     finger(SDL_FINGERUP,3,40,520); guest.expect({});
     physical(SDL_SCANCODE_LSHIFT,false); guest.expect({{tg50Key(4,0),false}});
-    finger(SDL_FINGERDOWN,4,40,520); finger(SDL_FINGERDOWN,5,20,384);
+    finger(SDL_FINGERDOWN,4,40,520); finger(SDL_FINGERDOWN,5,20,400);
     guest.expect({{tg50Key(4,0),true},{tg50Key(2,1),true}});
     input.HandleEvent(lost);
     guest.expect({{tg50Key(4,0),false},{tg50Key(2,1),false}});
-    finger(SDL_FINGERUP,4,40,520); finger(SDL_FINGERUP,5,20,384); guest.expect({});
-    finger(SDL_FINGERDOWN,6,20,384); guest.expect({{tg50Key(2,1),true}});
+    finger(SDL_FINGERUP,4,40,520); finger(SDL_FINGERUP,5,20,400); guest.expect({});
+    finger(SDL_FINGERDOWN,6,20,400); guest.expect({{tg50Key(2,1),true}});
     SDL_Event resize{}; resize.type=SDL_WINDOWEVENT; resize.window.event=SDL_WINDOWEVENT_SIZE_CHANGED;
     input.HandleEvent(resize); guest.expect({{tg50Key(2,1),false}});
-    finger(SDL_FINGERDOWN,7,20,384); guest.expect({{tg50Key(2,1),true}});
+    finger(SDL_FINGERDOWN,7,20,400); guest.expect({{tg50Key(2,1),true}});
     input.SetRotation(Rotation::portrait_180); guest.expect({{tg50Key(2,1),false}});
     input.SetRotation(Rotation::portrait_0);
     finger(SDL_FINGERDOWN,8,100,100); guest.pen(true,100,100);
