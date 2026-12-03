@@ -688,8 +688,7 @@ void SocPXA::BootSpitzKernel(bool rtcReset, bool factoryReset) {
 bool SocPXA::SpitzUpdateModeAvailable() {
     if (!deviceTypeIsZaurus5(GetDeviceType()) || !nand) return false;
     const auto image = nandGetData(nand);
-    std::vector<uint8_t> loader;
-    return spitzReadLoader(static_cast<const uint8_t*>(image.data), image.size, loader);
+    return spitzHasUpdateMode(static_cast<const uint8_t*>(image.data), image.size);
 }
 
 bool SocPXA::RequestSpitzUpdateMode() {
