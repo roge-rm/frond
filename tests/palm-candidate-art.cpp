@@ -2,6 +2,7 @@
 // held keys and a few colours of each bar and silkscreen. With an output folder it also writes
 // preview PNGs: each device whole at 1x and 3x and with a key held.
 #include "DeviceControls.h"
+#include "Treo650WindowFit.h"
 #include <SDL_image.h>
 #include <cassert>
 #include <cstdio>
@@ -187,6 +188,9 @@ void treo650(const std::string& out) {
     DeviceControlView hidden;hidden.keyboard=false;
     assert(deviceControlsHeight(p,320)==252 && deviceControlsHeight(p,320,hidden)==97);
     assert(keyAt(d,17,top+124,hidden)==keyInvalid && keyAt(d,17,top+124)==treoKey(0));
+    // The desktop's fit sizes (Treo650WindowFit.h) match the art.
+    assert(treo650WindowFit(true).width==320 && treo650WindowFit(true).height==320+deviceControlsHeight(p,320));
+    assert(treo650WindowFit(false).width==320 && treo650WindowFit(false).height==320+deviceControlsHeight(p,320,hidden));
     {
         Image image(320,imageHeight(d,1,hidden));
         drawDevice(image,d,1,0,hidden);
