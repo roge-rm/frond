@@ -18,6 +18,8 @@ $(shell mkdir -p $(OBJ_ROOT))
 # The core sub-makes put each folder's objects in FROND_CORE_OBJ/<folder>/.
 CORE_OBJ_FLAGS = FROND_CORE_OBJ=$(abspath $(OBJ_ROOT))/core
 UARM_OBJ = $(OBJ_ROOT)/core/uarm/.build
+# The link lists below take every object in UARM_OBJ, so drop the ones whose source was removed.
+$(shell rm -f $(UARM_OBJ)/uarm/jit_sh3_dynarmic.o)
 COMMON_OBJ = $(OBJ_ROOT)/core/common/.build
 COMMON_LIB = $(OBJ_ROOT)/core/common/libcommon.a
 COMMON_NET_LIB = $(OBJ_ROOT)/core/common/libcommon-net.a
