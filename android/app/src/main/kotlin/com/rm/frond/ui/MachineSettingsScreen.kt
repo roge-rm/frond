@@ -213,11 +213,14 @@ fun MachineSettingsScreen(model: HomeModel) {
                 val choices = remember(draft.device, draft.settings.serial) {
                     InfraredChoice.serialChoices(draft.settings.serial, LinkStore.choices(InfraredChoice.folder(context)),
                         draft.device.modem, SyncProtocol.cradleHotSync(draft.device), ppp = draft.device.directPpp,
-                        keyboard = draft.device.serialKeyboard, listenPort = com.rm.frond.SerialRelay.defaultPort,
+                        keyboard = draft.device.has(Device.SERIAL_KEYBOARD), listenPort = com.rm.frond.SerialRelay.defaultPort,
                         plpPrinter = draft.device.epoc, printer = draft.device.serialPrinter)
                 }
-                val current = draft.settings.serial.takeIf { value -> choices.any { it.first == value } } ?: InfraredChoice.OFF
-                Choice("Serial port", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
+                val keyboardGreyed = draft.device.reasonFor(Device.SERIAL_KEYBOARD)
+                val current = draft.settings.serial.takeIf { value -> choices.any { it.first == value } &&
+                    !(value == InfraredChoice.KEYBOARD && keyboardGreyed != null) } ?: InfraredChoice.OFF
+                Choice("Serial port", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
+                    { v -> keyboardGreyed.takeIf { v == InfraredChoice.KEYBOARD } }) {
                     model.changeMachineSettings(draft.settings.copy(serial = it))
                 }
                 MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(serial = it)) }

@@ -123,14 +123,39 @@ class RunningMenuTest {
         }
     }
 
-    @Test fun otherDevicesGreyOutWhatIsMissing() {
-        for (device in Device.entries.filter { !it.listsPresentOnly && !it.zaurus }) {
+    // Hardware a device doesn't have isn't listed; what it has and Frond runs works, with no note.
+    @Test fun absentHardwareIsHidden() {
+        for (device in Device.entries) {
             val byId = rows(device, RunningMenu.State(keyboard = false, network = NetworkMode.DISABLED)).associateBy { it.id }
-            if (device.phoneRadio) assertFalse(device.id, RunningMenu.Id.KEYBOARD in byId)
-            else assertEquals(device.id, device.infraredKeyboard, byId.getValue(RunningMenu.Id.KEYBOARD).enabled)
-            assertEquals(device.id, device.microphone, byId.getValue(RunningMenu.Id.MICROPHONE).enabled)
-            assertEquals(device.id, device.networkSupported, byId.getValue(RunningMenu.Id.NETWORK).enabled)
+            assertEquals(device.id, device.has(Device.INFRARED_KEYBOARD), RunningMenu.Id.KEYBOARD in byId)
+            assertEquals(device.id, device.has(Device.MICROPHONE), RunningMenu.Id.MICROPHONE in byId)
+            assertEquals(device.id, device.has(Device.NETWORK), RunningMenu.Id.NETWORK in byId)
+            for (id in listOf(RunningMenu.Id.KEYBOARD, RunningMenu.Id.MICROPHONE, RunningMenu.Id.NETWORK))
+                byId[id]?.let { assertEquals(device.id, it.enabled, it.note == null) }
         }
+        assertFalse(RunningMenu.Id.MICROPHONE in ids(Device.TX))
+        assertFalse(RunningMenu.Id.NETWORK in ids(Device.byId("palm-zire-31")!!))
+        for (id in listOf("tapwave-zodiac-2", "hp-ipaq-rx1950", "alphasmart-dana", "palm-treo650"))
+            assertFalse(id, RunningMenu.Id.KEYBOARD in ids(Device.byId(id)!!))
+    }
+
+    // A part the device has that Frond doesn't run yet is greyed with the reason, worded as on the desktop.
+    @Test fun unsupportedIsGreyedWithReason() {
+        val tg50 = Device.byId("sony-clie-tg50")!!.copy(holdSupported = false)
+        val hold = rows(tg50, RunningMenu.State(hold = false)).first { it.id == RunningMenu.Id.HOLD }
+        assertFalse(hold.enabled)
+        assertEquals("Not emulated yet", hold.note)
+        val keyboard = rows(Device.TX, RunningMenu.State(keyboard = false, beamOff = false)).first { it.id == RunningMenu.Id.KEYBOARD }
+        assertFalse(keyboard.enabled)
+        assertEquals("Infrared beaming is on", keyboard.note)
+        val v = Device.byId("palm-v")!!
+        assertTrue(v.has(Device.SERIAL_KEYBOARD) && !v.runs(Device.SERIAL_KEYBOARD))
+        assertEquals("Not emulated yet", v.reasonFor(Device.SERIAL_KEYBOARD))
+        assertEquals(null, Device.byId("palm-iiix")!!.reasonFor(Device.SERIAL_KEYBOARD))
+        val zaurus = rows(Device.byId(Device.ZAURUS_ID)!!, RunningMenu.State(zaurusUpdateMode = false)).associateBy { it.id }
+        assertEquals("Not available on this device yet", zaurus.getValue(RunningMenu.Id.SAVE_COPY).note)
+        assertEquals("Not emulated yet", zaurus.getValue(RunningMenu.Id.HARD_RESET).note)
+        assertEquals("This NAND has no update mode", zaurus.getValue(RunningMenu.Id.UPDATE_MODE).note)
     }
 
     @Test fun zaurusHasNoInfraredKeyboardOrNetworkRow() {
@@ -139,7 +164,7 @@ class RunningMenuTest {
         for (device in zaurus) {
             val ids = rows(device, RunningMenu.State()).map { it.id }
             assertFalse(device.id, RunningMenu.Id.KEYBOARD in ids || RunningMenu.Id.NETWORK in ids)
-            assertTrue(device.id, device.serialAbsent && device.usb && device.network)
+            assertTrue(device.id, device.serialAbsent && device.usb && device.network && !device.has(Device.NETWORK))
         }
     }
 

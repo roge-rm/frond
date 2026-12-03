@@ -246,7 +246,12 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
         for (row in rows) {
             if (row.group != group) { HorizontalDivider(); group = row.group }
             DropdownMenuItem(
-                text = { Text(row.label, color = if (row.destructive) MaterialTheme.colorScheme.error else Color.Unspecified) },
+                text = {
+                    Column {
+                        Text(row.label, color = if (row.destructive) MaterialTheme.colorScheme.error else Color.Unspecified)
+                        if (!row.enabled) row.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                },
                 trailingIcon = row.value?.let { value ->
                     { Text(value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 },

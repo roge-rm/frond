@@ -113,7 +113,15 @@ data class Device internal constructor(
     val firmwareVariants: List<FirmwareVariant> = emptyList(),
     val storageSlots: List<StorageSlot> = emptyList(),
     val vibrate: Boolean = false,
+    // The peripheral rows (deviceHardware5 names): present is what the real device has, supported what Frond runs.
+    // A row is hidden without the part, greyed with HARDWARE_REASON when it's present but not supported.
+    val hardwarePresent: Set<String> = emptySet(),
+    val hardwareSupported: Set<String> = emptySet(),
 ) {
+    fun has(part: String) = part in hardwarePresent
+    fun runs(part: String) = part in hardwareSupported
+    // The note on a greyed row for a part the device has, or null when it works or isn't there.
+    fun reasonFor(part: String): String? = if (has(part) && !runs(part)) HARDWARE_REASON else null
     // Palm OS device profiles use the core’s Palm guest services.
     val palmOs: Boolean get() = os == "palm-os"
     // Windows CE installs through the SD card.
@@ -139,10 +147,9 @@ data class Device internal constructor(
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
 
-    // The real Zire 72, Zire 31 and Z22 have no serial port (USB only), nor do the Zaurus models, so it's left out of the list rather than greyed.
-    val serialAbsent: Boolean get() = id == "palm-zire-72" || id == "palm-zire-31" || id == "palm-z22" || zaurus
-    // The Palm infrared keyboard. The Dana, Psion, HP 360LX and Zaurus have built-in keyboards.
-    val infraredKeyboard: Boolean get() = keyboard && !isDana() && !epoc && !hp360lx && !zaurus && !phoneRadio
+    val serialAbsent: Boolean get() = !has(SERIAL)
+    // The Palm infrared keyboard. The Dana, Psion, HP 360LX, Zaurus and Treo have built-in keyboards.
+    val infraredKeyboard: Boolean get() = runs(INFRARED_KEYBOARD)
     // A CLIE with the jog side tab gets the Jog controls choice; with a silkscreen it has no
     // keyboard, so the keyboard choice puts them beside the silkscreen and buttons.
     val jogControls: Boolean get() = sideTabWidth > 0
@@ -152,7 +159,7 @@ data class Device internal constructor(
         else -> false
     }
     val palmWifiCard: Boolean get() = pxaPalm && id != "palm-tx"
-    val networkSupported: Boolean get() = network || palmWifiCard
+    val networkSupported: Boolean get() = runs(NETWORK)
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || id == "palm-treo650"
@@ -224,6 +231,17 @@ data class Device internal constructor(
 
     companion object {
         val SD_SIZES = listOf(32, 64, 128, 256, 512, 1024, 1886)
+        // deviceHardwareName5 and deviceHardwareReason5 in the core.
+        const val NETWORK = "network"
+        const val INFRARED_KEYBOARD = "infrared-keyboard"
+        const val SERIAL = "serial"
+        const val USB = "usb"
+        const val INFRARED = "infrared"
+        const val BLUETOOTH = "bluetooth"
+        const val MICROPHONE = "microphone"
+        const val CAMERA = "camera"
+        const val SERIAL_KEYBOARD = "serial-keyboard"
+        const val HARDWARE_REASON = "Not emulated yet"
         const val ZODIAC_ID = "tapwave-zodiac-2"
         const val RX1950_ID = "hp-ipaq-rx1950"
         const val HP360LX_ID = "hp-360lx"

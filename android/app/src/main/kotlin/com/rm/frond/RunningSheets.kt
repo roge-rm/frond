@@ -123,7 +123,7 @@ object RunningSheets {
     fun audioRows(device: Device): List<AudioRow> {
         val rows = mutableListOf(AudioRow.SOUND)
         if (device.headphonesSupported) rows += AudioRow.HEADPHONES
-        if (!device.listsPresentOnly || device.microphone) rows += AudioRow.MICROPHONE
+        if (device.has(Device.MICROPHONE)) rows += AudioRow.MICROPHONE
         if (!device.listsPresentOnly) rows += AudioRow.AUDIO_PREVIEW
         if (device.vibrate) rows += AudioRow.RUMBLE
         if (device.voiceKey) rows += AudioRow.RECORD_KEY
@@ -144,7 +144,7 @@ object RunningSheets {
     enum class ZaurusUsbMode(val arg: String, val label: String) {
         OFF("off", "Off"),
         PC_LINK("pc-link", "PC Link cable"),
-        DRIVE_PROBE("storage-probe", "Drive probe");
+        DRIVE_PROBE("storage-probe", "Computer (USB drive)");
 
         companion object {
             fun fromState(state: String): ZaurusUsbMode? = entries.firstOrNull { it.arg == state.substringBefore(' ') }
@@ -158,12 +158,12 @@ object RunningSheets {
     fun connectionRows(
         device: Device, usb: NetRelay.Phase, debuggerShown: Boolean,
     ): List<ConnRow> {
-        val presentOnly = device.listsPresentOnly
-        val rows = mutableListOf(ConnRow.BEAM)
-        if (!presentOnly || device.bluetooth) rows += ConnRow.BLUETOOTH
-        if (!device.serialAbsent) rows += ConnRow.SERIAL
+        val rows = mutableListOf<ConnRow>()
+        if (device.has(Device.INFRARED)) rows += ConnRow.BEAM
+        if (device.has(Device.BLUETOOTH)) rows += ConnRow.BLUETOOTH
+        if (device.has(Device.SERIAL)) rows += ConnRow.SERIAL
         if (device.zaurus) rows += ConnRow.ZAURUS_USB
-        else if (!presentOnly || device.usb) rows += ConnRow.USB
+        else if (device.has(Device.USB)) rows += ConnRow.USB
         if (device.usb && !device.usbNetwork && !device.zaurus && usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
         if (PrintJob.rowShown(device)) rows += ConnRow.USB_PORT
         if (device.builtInWifi) rows += ConnRow.WIFI_MODULE
