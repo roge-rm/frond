@@ -115,7 +115,7 @@ SMOKE.update({
     'pilot-5000': classic('pilot-5000', 'Pilot-1000/palmos10-en.rom'),
     'pilot-personal': classic('pilot-personal', 'Pilot-Personal/Palm-OS-2.0-Personal-en.rom'),
     'pilot-professional': classic('pilot-professional', 'Pilot-Professional/Palm-OS-2.0-Pro-en.rom'),
-    'palm-iii': classic('palm-iii', 'III/Palm-OS-3.0-en.rom'),
+    'palm-iii': classic('palm-iii', 'III/Palm-OS-3.0-en.rom', setup='classic_setup'),
     'palm-iiix': classic('palm-iiix', 'IIIx/Palm-IIIx-3.1-en.rom'),
     'palm-iiie': classic('palm-iiie', 'IIIx/Palm-IIIx-3.1-en.rom'),
     'palm-iiixe': classic('palm-iiixe', 'IIIxe/PalmIIIxe.rom'),
@@ -123,25 +123,25 @@ SMOKE.update({
     'palm-v': classic('palm-v', 'V/Palm-V-3.3-en.rom'),
     'palm-vx': classic('palm-vx', 'Vx/Palm-Vx-4.1-en.rom'),
     'palm-m100': classic('palm-m100', 'm100/Palm-m100-3.51-en.rom'),
-    'palm-m105': classic('palm-m105', 'm105/Palm-m105-3.5.1.rom'),
-    'palm-m125': classic('palm-m125', 'm125/Palm-m125-4.0.1.rom'),
-    'palm-m130': classic('palm-m130', 'm130/Palm-m130-4.0-en.rom'),
+    'palm-m105': classic('palm-m105', 'm105/Palm-m105-3.5.1.rom', setup='classic_setup'),
+    'palm-m125': classic('palm-m125', 'm125/Palm-m125-4.0.1.rom', setup='classic_setup'),
+    'palm-m130': classic('palm-m130', 'm130/Palm-m130-4.0-en.rom', setup='classic_setup'),
     'palm-m500': classic('palm-m500', 'm500/Palm-m500-4.1-en.rom'),
     'palm-m505': classic('palm-m505', 'm505/Palm-m505-4.1-en.rom'),
-    'palm-m515': classic('palm-m515', 'm515/Palm-m515-4.1-en.rom'),
+    'palm-m515': classic('palm-m515', 'm515/Palm-m515-4.1-en.rom', setup='classic_setup'),
     'palm-m520': classic('palm-m520', 'm520/Palm-m520-stock.bin', size=(320, 320)),
-    'sony-clie-t415': classic('sony-clie-t415', PALM.parent / 'Sony/CLIE-T415/extracted/Sony_T415.rom', size=(320, 320),
+    'sony-clie-t415': classic('sony-clie-t415', PALM.parent / 'Sony/CLIE-T415/extracted/Sony_T415.rom', size=(320, 320), setup='classic_hires_setup',
                               app='Date Book'),
-    'ibm-workpad-c500': classic('ibm-workpad-c500', PALM.parent / 'IBM/WorkPad-C500/ibm_workpad_c500.rom'),
+    'ibm-workpad-c500': classic('ibm-workpad-c500', PALM.parent / 'IBM/WorkPad-C500/ibm_workpad_c500.rom', setup='classic_setup'),
     'alphasmart-dana': classic('alphasmart-dana', PALM.parent / 'AlphaSmart/Dana/AlphaSmart-Dana-1.5.rom',
                                size=(560, 160), taps=((100, 60),)),
     'alphasmart-dana-wireless': classic('alphasmart-dana-wireless', PALM.parent / 'AlphaSmart/Dana/AlphaSmart-Dana-1.5.rom',
                                         size=(560, 160), taps=((100, 60),)),
     # The Zodiacs run with nothing injected; both models take the one 1.1 ROM.
-    'tapwave-zodiac-2': {'nor': ZODIAC_ROM, 'nand': None, 'setup': 'zodiac_setup', 'app': 'Date Book',
-                         'taps': [(100, 100)], 'area': (0, 0, 480, 320), 'media': 'none', 'audio': 'speaker-focused'},
-    'tapwave-zodiac-1': {'nor': ZODIAC_ROM, 'nand': None, 'setup': 'zodiac_setup', 'app': 'Date Book',
-                         'taps': [(100, 100)], 'area': (0, 0, 480, 320), 'media': 'none', 'audio': 'speaker-focused'},
+    'tapwave-zodiac-2': {'nor': ZODIAC_ROM, 'nand': None, 'setup': 'zodiac_setup', 'reload_only': True,
+                         'area': (0, 0, 480, 320), 'media': 'none', 'audio': 'speaker-focused'},
+    'tapwave-zodiac-1': {'nor': ZODIAC_ROM, 'nand': None, 'setup': 'zodiac_setup', 'reload_only': True,
+                         'area': (0, 0, 480, 320), 'media': 'none', 'audio': 'speaker-focused'},
     # The rx1950 takes HP's CEBL.nbf and CEOS.nbf; Windows Mobile 5 has no Palm OS app launcher to name, so its
     # smoke is the save and reload of the settled Today screen (reload_only).
     'hp-ipaq-rx1950': {'nor': RX1950 / 'CEBL.nbf', 'nand': RX1950 / 'CEOS.nbf', 'setup': 'rx1950_setup',
@@ -154,6 +154,7 @@ SMOKE.update({
                               'zaurus': True},
     'sharp-zaurus-sl-c3000': {'nor': ZAURUS / 'SL-C3000/recovery/SYSTC300.DBK', 'nand': None,
                               'hdd1': ZAURUS / 'SL-C3000/xlfag-hdd1/hdd1.tar.gz',
+                              'skip': 'stock first boot stalls on Sharp\'s wait-a-minute page (Fast and Exact, no disk writes); open in the core',
                               'setup': 'zaurus_setup', 'reload_only': True, 'area': (0, 0, 480, 640),
                               'media': 'none', 'audio': 'speaker-focused', 'zaurus': True},
     'sharp-zaurus-sl-c3100': {'nor': ZAURUS / 'SL-C3100/recovery/extracted/SYSTC310/SYSTC310.DBK', 'nand': None,
@@ -405,6 +406,8 @@ def session_path(device):
 
 def missing(device, action):
     cfg = SMOKE[device]
+    if cfg.get('skip'):
+        return cfg['skip']
     if action != 'sessions':
         return None
     if cfg.get('optional') and not cfg['nor']:

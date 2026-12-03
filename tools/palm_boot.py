@@ -867,6 +867,69 @@ def iiix_hires_setup(core, root):
     return iiix_setup(HalfCore(core), root)
 
 
+def classic_target(rows, x, y):
+    """A calibration cross as iiix_target sees it, with text allowed beside it (the m105's first page)."""
+    if rows is None or len(rows) != 160:
+        return False
+    tips = all(iiix_dark(rows, x + dx, y + dy) for dx in (-10, 10) for dy in (-10, 10))
+    gaps = not any(iiix_dark(rows, x + dx, y + dy) for dx, dy in ((0, -5), (0, 5), (-5, 0), (5, 0)))
+    return tips and gaps and iiix_dark(rows, x, y)
+
+
+def classic_setup(core, root, tries=40):
+    """First boot of a 68k Palm whatever its ROM shows: calibration targets, tap-anywhere pages, language
+    (its one button, then the first button of the confirmation), Next and Done pages, Preferences left through Applications.
+    Each frame is read for what it shows, so the order of the pages doesn't matter."""
+    frame = root / 'boot-frame.png'
+    shown, confirm = None, False
+    for count in range(tries):
+        rows = core.wait_frame(frame, lambda rows: rows is not None and len(rows) == 160, 120)
+        time.sleep(1.5)
+        rows = core.frame(frame)
+        if rows is None or len(rows) != 160:
+            continue
+        if iiix_launcher(rows) or iii_launcher(rows):
+            return rows
+        point = next(((x, y) for x, y in IIIX_CALIBRATION if classic_target(rows, x, y)), None)
+        buttons = iiix_buttons(rows)
+        if point:
+            action = point
+            (root / f'step-{count}-target.png').write_bytes(frame.read_bytes())
+        elif iii_prefs(rows) and not buttons:
+            action = (13, 178)
+        elif buttons:
+            # A language page or its confirmation has its OK or Yes at the left; Next and Done are at the right.
+            if len(buttons) == 1 or confirm:
+                action = buttons[0]
+            else:
+                action = buttons[-1]
+            confirm = len(buttons) == 1
+        elif iiix_title(rows):
+            action = (80, 120)
+        else:
+            time.sleep(2)
+            continue
+        (root / f'step-{count}.png').write_bytes(frame.read_bytes())
+        core.tap(root, *action)
+        # The next page replaces this one: wait for a different, still frame.
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            time.sleep(1)
+            now = core.frame(frame)
+            if now is not None and now != rows:
+                break
+        else:
+            if shown == action:
+                raise AssertionError(f'classic setup: {action} did not change the page')
+        shown = action
+    raise AssertionError('classic setup: no launcher')
+
+
+def classic_hires_setup(core, root):
+    """classic_setup on a 320x320 LCD."""
+    return classic_setup(HalfCore(core), root)
+
+
 def iiix_hires_launcher(rows):
     return iiix_launcher(halve(rows))
 
