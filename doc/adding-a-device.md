@@ -159,7 +159,7 @@ A `DeviceProfile5` has these fields. The name is what sessions, settings, the co
 | NAND (raw) | 138,412,032, given explicitly | 34,603,008 | none | none | none | none |
 | RAM | 32 MiB | 16 or 32 MiB | 32 MiB | 16 MiB | 4 MiB | 8 MiB (16 MiB on the Revo Plus and 618c) |
 | Screen | 320x480 | 320x320 | 320x320 | 320x320 | 160x160 | 480x160 |
-| Silkscreen, bar | 0, 84 | 120, 80 | 120, 96 | 0, 251, side panel 38 | 60, 44 | 50, 0 |
+| Silkscreen, bar | 0, 100 | 120, 96 | 120, 114 | 0, 251, side panel 38 | 60, 44 | 50, 0 |
 | Cards | SD 32 MiB to 2 GiB | SD 512 bytes to 1 GiB | SD 32 MiB to 2 GiB | Memory Stick 4 to 128 MB, Pro up to 1886 MiB | none | none |
 | `network` | yes | no | no | no | no | no |
 | `serial` | yes | no | no | yes | yes | yes, the dock port |
@@ -318,7 +318,7 @@ The bar should be a recognisable approximation of the real one, not a close copy
 ### Profiles (DeviceControls.h)
 
 - `DeviceControlProfile` is one device's bar: size in strip coordinates, its `DeviceButton`s, the five-way ring and select pill, a `DeviceControlStyle`, the app key corner radius, `unit` (strip units per screen pixel, 2 for 160-wide screens), and for a keyboard or side panel `keyboardHeight`, `sideTab` and `sideTabWidth`. A device with a side panel and a silkscreen but no keyboard sets `silkscreenHeight` too.
-- Strips are authored 320 units wide. The TX is 320x84, the E2 320x96, the Zire 72 320x104, the TG50 320x224 and the IIIx 320x44.
+- Strips are authored 320 units wide. The TX is 320x100, the E2 320x96, the Zire 72 320x114, the TG50 320x224 and the IIIx 320x44.
 - `DeviceButton` is a key (`keyIdHard1` to `keyIdHard4`, `keyIdUp` and so on), its rectangle, a label for tooltips, a `DeviceControlIcon`, an optional corner and the `section` it belongs to (`main`, `keyboard` or `sideTab`). A key that is half of a bigger shape, like a rocker, gets a `shape` to hit against.
 - `deviceControls(DeviceArt)` returns the profile for an art value. Add the new one there, and a value in `DeviceArt` in `device_profile5.h`.
 - Hit testing and drawing share the same geometry. App keys hit their whole rounded rectangle. The five-way hits the select pill first, then the ring split along its diagonals (`deviceNavigatorAt`). Moving a shape moves its hit area.

@@ -726,8 +726,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // Measured at 293 units per LCD width.
     static const DeviceButton palmZ22[] = {
         {keyIdPower, {2,4,16,22}, "Power", DeviceControlIcon::power, 8},
-        {keyIdHard1, {3,28,90,76}, "Calendar", DeviceControlIcon::calendar, 38},
-        {keyIdHard2, {227,28,90,76}, "Contacts", DeviceControlIcon::contacts, 38},
+        {keyIdHard1, {3,28,91,76}, "Calendar", DeviceControlIcon::calendar, 38},
+        {keyIdHard2, {226,28,91,76}, "Contacts", DeviceControlIcon::contacts, 38},
         {keyIdUp, {148,16,24,13}, "Up", DeviceControlIcon::up},
         {keyIdDown, {148,102,24,12}, "Down", DeviceControlIcon::down},
         {keyIdLeft, {97,56,18,18}, "Left", DeviceControlIcon::left},

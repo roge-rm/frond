@@ -259,6 +259,8 @@ void zire31(const std::string& out) {
     assert(blue.b>blue.r+30);
     const auto app=pixel(30,top+33);
     assert(brightness(app)<420 && app.b>app.r+30);
+    // The key face is clearly darker than the raised panel face beside it.
+    assert(brightness(pixel(12,top+33))>brightness(app)+40);
     assert(brightness(pixel(64,top+33))<200);
     int green=0;
     for(int y=(top+29)*2;y<(top+37)*2;++y)for(int x=0;x<20;++x) {
