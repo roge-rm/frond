@@ -38,12 +38,13 @@ import com.rm.frond.MachineSettings
 import com.rm.frond.MusicOutput
 import com.rm.frond.ZodiacMidiChoice
 import com.rm.frond.PhoneCamera
+import com.rm.frond.RunningMenu
 import com.rm.frond.RunningModel
 import com.rm.frond.ScreenSize
 import kotlin.math.roundToInt
 
 // Per-machine settings rows shared by the Edit settings screen (form style) and the running menu (list style).
-// note is a one-clause line under a row, used for "Applies at next start".
+// note is a one-clause line under a row, used for "Applies at next start"; reason replaces it while the row is greyed.
 const val APPLIES_AT_NEXT_START = "Applies at next start"
 
 fun Device.isTg50() = id == "sony-clie-tg50"
@@ -51,16 +52,17 @@ fun Device.isTg50() = id == "sony-clie-tg50"
 @Composable
 fun MachineSwitchRow(
     label: String, checked: Boolean, listStyle: Boolean, enabled: Boolean = true, note: String? = null,
-    onChange: (Boolean) -> Unit,
+    reason: String? = null, onChange: (Boolean) -> Unit,
 ) {
     if (!listStyle) {
-        SwitchRow(label, checked, enabled, onChange)
+        SwitchRow(label, checked, enabled, if (enabled) null else reason, onChange)
         return
     }
     val faded = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    val line = if (enabled) note else reason
     ListItem(
         headlineContent = { Text(label, color = if (enabled) Color.Unspecified else faded) },
-        supportingContent = if (note != null && enabled) ({ Text(note) }) else null,
+        supportingContent = if (line != null) ({ Text(line) }) else null,
         trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = onChange) },
         modifier = if (enabled) Modifier.clickableRow { onChange(!checked) } else Modifier,
     )
@@ -152,7 +154,7 @@ fun MachineAudioPreviewRow(
     onChange: (MachineSettings) -> Unit,
 ) {
     val usable = device.lowLatencyAudio
-    MachineSwitchRow("Low-latency audio", usable && settings.fastAudio, listStyle, usable, note) {
+    MachineSwitchRow("Low-latency audio", usable && settings.fastAudio, listStyle, usable, note, RunningMenu.NOT_ON_DEVICE) {
         onChange(settings.copy(fastAudio = it))
     }
 }
@@ -283,6 +285,7 @@ fun MicrophoneRow(model: RunningModel) {
     ListItem(
         headlineContent = { Text("Microphone", color = if (supported) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
         supportingContent = when {
+            !supported -> model.device.reasonFor(com.rm.frond.Device.MICROPHONE)?.let { reason -> { Text(reason) } }
             model.microphone == "pending" -> ({ Text("Ready on return") })
             model.microphone.startsWith("off ") -> ({ Text(model.microphone.removePrefix("off ")) })
             else -> null
