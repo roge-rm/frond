@@ -196,6 +196,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* root = drivers;
     auto* appsLayout = panels->addPage(tr("Applications"));
     auto* cardLayout = panels->addPage(tr("Storage"));
+    storageLayout = cardLayout;
     auto* displayLayout = panels->addPage(tr("Settings"));
     auto* connectionsLayout = panels->addPage(tr("Connections"));
     settingsDialog = new SettingsDialog(this);
@@ -279,7 +280,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     pcPrint.panel->setObjectName("pcPrinterPanel");
     for (auto* widget : pcPrint.panel->findChildren<QWidget*>())
         if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("pc" + widget->objectName().mid(2));
-    pcPrint.panel->setRawOnlyNote(tr("This job can be saved as a raw file."));
+    pcPrint.panel->setRawOnlyNote(tr("This Printer via PC job can be saved as raw data"));
     pcPrint.panel->hide();
     connectionsLayout->addWidget(pcPrint.panel);
     serialPrint = PrintSource{"serialprinter", new PrinterPanel(root, true)};
@@ -471,10 +472,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             changeCard(slot.link);
         });
         connect(n ? sd2Eject : sdEject, &QPushButton::clicked, this, [this, n] {
-            if (QMessageBox::question(this, tr("Eject the card?"), frondFirmware::isZaurus(runningDevice)
-                                          ? tr("Unmount the SD card in the Zaurus before ejecting it here.")
-                                          : tr("Close any files open on the device first."),
-                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) send(cardCommand("eject", n));
+            if (confirmEject(frondFirmware::isZaurus(runningDevice))) send(cardCommand("eject", n));
         });
         connect(n ? sd2Reinsert : sdReinsert, &QPushButton::clicked, this, [this, n] { send(cardCommand("reinsert", n)); });
         connect(n ? sd2Exchange : sdExchange, &QPushButton::clicked, this, [this, n] { beginExchange(n); });
@@ -585,11 +583,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(zaurusCfReinsert, &QPushButton::clicked, this, [this] { send("cf-reinsert"); });
     connect(zaurusCfEject, &QPushButton::clicked, this, [this] {
-        const auto message = frondFirmware::isZaurus(runningDevice)
-            ? tr("Unmount the CF card in the Zaurus before ejecting it here.")
-            : tr("Close any files open on the device first.");
-        if (QMessageBox::question(this, tr("Eject the card?"), message,
-                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) send("cf-eject");
+        if (confirmEject(frondFirmware::isZaurus(runningDevice))) send("cf-eject");
     });
     connect(zaurusCfFiles, &QPushButton::clicked, this, [this] { beginExchange(compactFlashSlot); });
     connect(zaurusCfExport, &QPushButton::clicked, this, [this] {
@@ -1222,19 +1216,29 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
     auto* help = menuBar()->addMenu(tr("&Help"));
     helpMenu = help;
-    help->addAction(tr("Hardware &Keyboard Controls…"), this, [this] {
-        QMessageBox::information(this, tr("Hardware Keyboard Controls"),
+    help->addAction(tr("Hardware &keyboard…"), this, [this] {
+        QMessageBox::information(this, tr("Hardware keyboard"),
             tr("With the device window focused and the infrared keyboard detached:\n\n"
-               "Arrow keys: five-way navigation\nEnter: centre select\n"
-               "F1: Home\nF2: Calendar\nF3: Contacts\nF4: Web\n"
+               "Arrow keys: five-way navigation\n"
+               "Enter: centre select\n"
+               "F1: Home\n"
+               "F2: Calendar\n"
+               "F3: Contacts\n"
+               "F4: Web\n"
+               "Escape: Power, on devices with a power key in the button bar, except the de-NVFS E2\n"
                "On the Tungsten E2 and E3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad.\n"
                "On the Zire 72, F1 to F4 are Calendar, Contacts, Music and Camera, and F5 is the side voice button.\n"
                "On the Zire 31, F1 and F2 are Calendar and Contacts.\n"
+               "On the Palm Z22, F1 and F2 are Calendar and Contacts.\n"
+               "On the Pilots, F1 to F4 are Date Book, Address, To Do and Memo Pad, and the up and down arrows scroll.\n"
                "On the Sony CLIÉ TG50, F1 to F4 are Date Book, Address, To Do and Memo Pad, F5 is the voice button, F6 is Home, and left and right Alt are Blue and Red.\n"
                "On the Sony CLIÉ T415, F1 to F4 are Date Book, Address, To Do and Memo Pad, Page Up and Page Down turn the Jog Dial, End presses it, and Home is the Jog Dial's Back.\n"
                "On the Tapwave Zodiac, the arrow keys push the stick, Enter and F10 press its centre, F1 to F4 are the Action buttons (bottom, right, left, top), F6 is Home, F7 is Function, and F8 and F9 are the left and right triggers.\n"
                "On the HP iPAQ rx1950, F5 is the record button.\n"
-               "Escape: Power, on devices with a power key in the button bar, except the de-NVFS E2\n\n"
+               "On the Psions, the host keyboard is the device's keyboard, by key position: Alt is Fn, F1 and the Menu key are Menu, Escape is Esc, and Backspace and Delete are Delete.\n"
+               "On the Series 5 and Series 5mx family, Insert, Home and Page Up are Record, Play and Stop.\n"
+               "On the Geofox One, the number pad is the device's number pad.\n"
+               "\n"
                "Shortcuts, in the device window and in this one:\n"
                "Ctrl+S: Save. Ctrl+Shift+S: Save a copy. Ctrl+W: Save and Stop. Ctrl+I: Install.\n"
                "Ctrl+1 to Ctrl+4: Applications, Card, Display and Connections panels.\n"
@@ -2369,6 +2373,16 @@ void MainWindow::refresh() {
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
+    // A Psion lists its C: drive before the CompactFlash slot.
+    if (psion && !psionDriveFirst) {
+        psionDriveFirst = true;
+        int at = storageLayout->indexOf(zaurusCfPanel);
+        for (QWidget* w : {static_cast<QWidget*>(internalHeading), static_cast<QWidget*>(internalButton),
+                           static_cast<QWidget*>(psionBackupButton), static_cast<QWidget*>(psionRestoreButton)}) {
+            storageLayout->removeWidget(w);
+            storageLayout->insertWidget(at++, w);
+        }
+    }
     const bool hp = frondFirmware::isHp360lx(currentDevice());
     internalHeading->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
     internalButton->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && !zaurus && (!psion || sisInstall));
@@ -2431,8 +2445,8 @@ void MainWindow::refresh() {
     zaurusCfEject->setVisible(zaurusCfInserted);
     zaurusCfFiles->setVisible(zaurusCfPresent && (cfSlotFree || (!zaurus && zaurusCfInserted)));
     zaurusCfExport->setVisible(zaurusCfPresent && cfSlotFree);
-    zaurusCfProtect->setVisible(zaurusCfPresent && cfSlotFree);
-    zaurusCfProtect->setEnabled(zaurusCfProtectKnown);
+    zaurusCfProtect->setVisible(zaurusCfPresent && !cfNetworkAttached && !geofoxModemIn);
+    zaurusCfProtect->setEnabled(zaurusCfProtectKnown && !zaurusCfInserted);
     installBenchAction->setEnabled(enabled && guest);
     hardResetButton->setEnabled(runningRules::hardResetEnabled(enabled, traits));
     hardResetButton->setToolTip(traits.hardReset ? QString() : frondFirmware::hardwareReason());
@@ -3692,7 +3706,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         const QFileInfo os(folder + '/' + frondSessions::psionProBootOs);
         if (os.isFile() && !os.isSymLink()) arguments << "--psion-os" << os.absoluteFilePath();
         else if (card.isFile() && !card.isSymLink()) arguments << "--cf" << card.absoluteFilePath();
-        else return failure(tr("The machine's Series 5mx Pro boot image is missing."));
+        else return failure(tr("Choose an OS image or CompactFlash boot card when adding a Series 5mx Pro."));
     }
     if (frondFirmware::isZaurus(device)) {
         const QFileInfo cf(folder + '/' + frondSessions::zaurusCf);
@@ -5099,9 +5113,9 @@ void MainWindow::installFiles(const QStringList& paths) {
     if (frondFirmware::isZaurus(runningDevice)) {
         const bool sd = canQueueZaurus(0), cf = canQueueZaurus(compactFlashSlot);
         if (!sd && !cf)
-            return failure(tr("Unmount and eject a writable SD or external CF card before queuing packages."));
+            return failure(tr("Unmount and eject a writable SD or CompactFlash card before queuing packages."));
         if (sd && cf) {
-            const QStringList names{tr("SD card"), tr("External CF")};
+            const QStringList names{tr("SD card"), tr("CompactFlash")};
             bool chosen = false;
             const auto card = QInputDialog::getItem(this, tr("Queue IPK packages"), tr("Card"), names, 0, false, &chosen);
             if (!chosen) return;
@@ -5485,7 +5499,7 @@ QString MainWindow::runningCardName(int n) const {
     if (!present(n) && (exchangeStage == ExchangeStage::None || cardSlot != n)) return tr("No card");
     if (n == compactFlashSlot) {
         if (frondFirmware::isGeofox(runningDevice)) return tr("PC Card");
-        return frondFirmware::isZaurus(runningDevice) ? tr("External CF") : tr("CompactFlash");
+        return tr("CompactFlash");
     }
     const auto dir = runningMachineDir();
     const auto slot = frondCards::readSlot(dir, n);
@@ -5534,6 +5548,15 @@ void MainWindow::pickCard(int n) {
     cardSlot = n;
     changeCard(chosen);
 }
+bool MainWindow::confirmEject(bool zaurus) {
+    QMessageBox box(QMessageBox::Question, tr("Eject the card?"),
+                    zaurus ? tr("Unmount the card in Qtopia first.") : tr("Close any files open on the device first."),
+                    QMessageBox::Yes | QMessageBox::No, this);
+    box.setButtonText(QMessageBox::Yes, tr("Eject"));
+    box.setButtonText(QMessageBox::No, tr("Cancel"));
+    box.setDefaultButton(QMessageBox::No);
+    return box.exec() == QMessageBox::Yes;
+}
 // Each step goes through the core so the card's writes reach its file before it moves: eject (with
 // the usual confirmation), take out, then put the new card in.
 void MainWindow::changeCard(const QString& in) {
@@ -5541,8 +5564,7 @@ void MainWindow::changeCard(const QString& in) {
         return failure(tr("Unmount the SD card in the Zaurus and eject it before changing cards."));
     cardMove = {CardMove::None, in};
     if (present(cardSlot) && inserted(cardSlot)) {
-        if (QMessageBox::question(this, tr("Eject the card?"), tr("Close any files open on the device first."),
-                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        if (!confirmEject(false)) {
             cardMove = {};
             return refresh();
         }
