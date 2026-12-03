@@ -238,6 +238,38 @@ class SessionStoreTest : public QObject {
     void initTestCase() { QVERIFY(directory.isValid()); QVERIFY(QDir().mkpath(folder())); }
     void cleanup() { QDir(folder()).removeRecursively(); QDir().mkpath(folder()); }
 
+    // Each Zaurus takes its own NAND size, and a blank image is no model's NAND. The model inside a large NAND is
+    // checked against the chosen device in tests/zaurus-nand.cpp.
+    void zaurusNandChoice() {
+        const auto zaurus = frondFirmware::deviceFromId("sharp-zaurus-sl-c3000");
+        const QStringList large = {"sharp-zaurus-sl-c1000", "sharp-zaurus-sl-c3100", "sharp-zaurus-sl-c3200"};
+        QVERIFY(frondFirmware::isZaurus(zaurus));
+        auto image = [&](const char* name, qint64 bytes) {
+            const auto path = folder() + "/" + name;
+            QFile file(path);
+            [&] { QVERIFY(file.open(QIODevice::WriteOnly)); QVERIFY(file.resize(bytes)); }();
+            file.close();
+            return path;
+        };
+        const auto small = image("small.nand", spitzNandRawSize), big = image("big.nand", spitzLargeNandRawSize),
+                   odd = image("odd.nand", spitzNandRawSize + 528);
+        {
+            QFile file(small);
+            QVERIFY(frondSessions::validZaurusNand(file, zaurus));
+        }
+        for (const auto& id : large) {
+            const auto device = frondFirmware::deviceFromId(id.toUtf8());
+            QVERIFY2(frondFirmware::isZaurus(device), qPrintable(id));
+            QFile smallFile(small), bigFile(big), oddFile(odd);
+            QVERIFY2(!frondSessions::validZaurusNand(smallFile, device), qPrintable(id));
+            QVERIFY2(!frondSessions::validZaurusNand(bigFile, device), qPrintable(id));
+            QVERIFY2(!frondSessions::validZaurusNand(oddFile, device), qPrintable(id));
+        }
+        QFile bigFile(big), oddFile(odd);
+        QVERIFY(!frondSessions::validZaurusNand(bigFile, zaurus));
+        QVERIFY(!frondSessions::validZaurusNand(oddFile, zaurus));
+    }
+
     // A saved port or microphone the device doesn't have loads off; what it has stays.
     void absentPeripheralsLoadOff() {
         using frondFirmware::deviceFromId;
