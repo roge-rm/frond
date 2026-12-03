@@ -158,7 +158,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, true, true, true, true, true, true, true, false, false, false, true},
      16u << 20, 2112u * 64 * 1024, 32u << 20, 32u << 20, DisplayMode::mode_320x480, 1u << 6, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048u << 20,
-     {true, "tx", 320, 480, 0, 84, "Home|Calendar|Contacts|Web",
+     {true, "tx", 320, 480, 0, 100, "Home|Calendar|Contacts|Web",
       "up|down|left|right|centre|app1|app2|app3|app4|menu|power", -1, -1, 54, 466, true, true, false,
       "85b048a692aa317763a7077ea72da6cb", "wallpaper"},
      0, 0, 312000000},
@@ -192,7 +192,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, false, true, false, true, false, true, false, false, false, true},
      0x3d0000, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 512, 1024u << 20,
-     {true, "zire31", 160, 160, 64, 56, "Calendar|Contacts||",
+     {true, "zire31", 160, 160, 64, 73, "Calendar|Contacts||",
       "up|down|left|right|centre|app1|app2|home|menu|power", 12, 177, 12, 208, false, true, false, "", "zire31"},
      0, 0, 200000000},
     // Samsung S3C2410 boots this Palm directly from its small-page NAND. Its ROM has no PPP or Network panel, so
@@ -203,7 +203,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, false, true, false, true, false, true},
      0, palmZ22NandBytes5, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, true,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "z22", 160, 160, 68, 54, "Calendar|Contacts||",
+     {true, "z22", 160, 160, 68, 69, "Calendar|Contacts||",
       "up|down|left|right|centre|app1|app2|home|menu|power", 12, 175, 12, 204, false, false, false, "", "z22"}, 0, 0, 200000000},
     // XIP NOR with a small and a big card like the E2, on a PXA270; no NAND, Wi-Fi or serial. The camera stays
     // off until it's emulated.
@@ -213,7 +213,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, false, true, true, true, true, true, true, false, false, true},
      14942208, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 2048u << 20,
-     {true, "zire", 320, 320, 120, 104, "Calendar|Contacts|Music|Camera",
+     {true, "zire", 320, 320, 120, 114, "Calendar|Contacts|Music|Camera",
       "up|down|left|right|centre|app1|app2|app3|app4|home|menu|voice|power", 23, 352, 23, 412, false, true, true,
       "0f3e0bf04ceaa5ad73a1768b7d9ede98", "wallpaper"},
      0, 0, 312000000},
