@@ -137,6 +137,8 @@ class Cpu {
     // A block start whose first op just failed; the next runFast call there goes straight to step().
     uint32_t blockMissPc = 1;
     Block* lastBlock{};  // The block before this one in the chain
+    const Block* runningBlock{};
+    bool blockCodeStore{};  // An op stored into the running block's code
     Bus bus;
     const bool modelPipeline;
     Pipeline pipeline;
@@ -198,7 +200,7 @@ class Cpu {
     bool blockEligible(Dynarmic::SH3::Op op, unsigned m, bool slot) const;
     bool buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t* lineBytes);
     bool runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord);
-    bool fetchLine(const Block& block, unsigned line);
+    unsigned fetchLine(const Block& block, unsigned line, Mmu::TouchUndo& undo);
     bool skipDelayLoop(RunBudget budget);
     bool skipFillLoop(RunBudget budget);
 };

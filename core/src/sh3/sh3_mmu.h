@@ -57,6 +57,14 @@ struct ReadMap {
         }
         return nullptr;
     }
+    // The backing bytes of a range the CPU can write directly, or null.
+    const uint8_t* writableAt(uint32_t address, unsigned width) const {
+        for (const auto& region : regions) {
+            if (region.writable && region.contains(address, width))
+                return region.bytes + ((address - region.base) & region.mirrorMask);
+        }
+        return nullptr;
+    }
     bool write(uint32_t address, unsigned width, uint32_t value) const {
         for (const auto& region : regions) {
             if (region.writable && region.contains(address, width)) {
@@ -178,9 +186,17 @@ class Mmu {
         physical = address;
         return true;
     }
+    // A set's order before touchHit changed it, so a fetch whose instruction then can't run quietly
+    // can be taken back.
+    struct TouchUndo {
+        unsigned set;
+        uint32_t mru;
+        std::array<uint8_t, 4> order;
+    };
     // accountBusAccess for a cache hit in any way: the line moves to the front and a store marks it
-    // updated. Returns 0 on a miss (nothing changes), 1 for an MRU hit and 2 when the order changed.
-    unsigned touchHit(uint32_t va, uint32_t physical, bool write) {
+    // updated. Returns 0 on a miss (nothing changes), 1 for an MRU hit and 2 when the order changed,
+    // in which case undo (if given) gets the order before.
+    unsigned touchHit(uint32_t va, uint32_t physical, bool write, TouchUndo* undo = nullptr) {
         const auto index = cacheIndex(va);
         const auto line = (physical & ~15u) | cacheValid;
         auto& set = timingCache[index];
@@ -193,11 +209,26 @@ class Mmu {
         while (rank < ways && (set.tags[set.order[rank]] & ~cacheUpdated) != line) ++rank;
         if (rank >= ways) return 0;
         const auto way = set.order[rank];
+        if (undo) *undo = {index, timingMruTags[index], set.order};
         for (; rank; --rank) set.order[rank] = set.order[rank - 1];
         set.order[0] = way;
         timingMruTags[index] = line;
         if (write) set.tags[way] |= cacheUpdated;
         return 2;
+    }
+    // Takes back a fetch's touchHit that changed the order (no store flags are involved).
+    void undoTouch(const TouchUndo& undo) {
+        timingCache[undo.set].order = undo.order;
+        timingMruTags[undo.set] = undo.mru;
+    }
+    // The timing cache tags and way order, for tests.
+    bool sameTimingCache(const Mmu& other) const {
+        for (unsigned set = 0; set < timingCache.size(); ++set) {
+            if (timingCache[set].tags != other.timingCache[set].tags ||
+                timingCache[set].order != other.timingCache[set].order)
+                return false;
+        }
+        return timingMruTags == other.timingMruTags;
     }
     // This is the P1 case of translate() and accountBusAccess() when no transfer is needed.
     // The caller checks alignment and clears the fetch pair.
