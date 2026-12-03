@@ -1129,7 +1129,8 @@ class DesktopControl {
             SpitzPowerState power{};
             spitz.GetSpitzPower(power);
             return {true, "hardware", std::string(lid) + (power.batteryDoorLocked ? " locked" : " unlocked") +
-                    (power.chargeLed ? " charging-led" : "") + (power.diskLed ? " disk-led" : "")};
+                    (power.chargeLed ? " charging-led" : "") + (power.diskLed ? " disk-led" : "") +
+                    " reset=" + std::to_string(spitz.ResetCount())};
         }
         if (command == "power-state") {
             return {true, "power", std::string(ctx.soc->PowerSleeping() ? "asleep" : "awake") +

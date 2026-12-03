@@ -80,6 +80,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool spitzUpdateModePending{false};
     // Update mode's Power press, held back until this time; 0 without one.
     uint64_t spitzUpdatePowerAt{0};
+    uint32_t resetCount{0};
     static constexpr uint32_t spitzUpdatePowerDelayMsec = 1000, spitzUpdateOkHoldMsec = 3000;
     bool TakeSpitzUpdateMode();
     std::vector<uint8_t> e3WifiRom;
@@ -105,6 +106,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool RequestSpitzUpdateMode();
     // Whether this NAND has update mode (spitzHasUpdateMode). A NAND built from an updater gets it
     // from a DBK with spitzCopyMaintenance.
+    uint32_t ResetCount() const { return resetCount; }
     bool SpitzUpdateModeAvailable();
 
     bool MountMicrodrive(const char* path, bool writable, const char* mediaId = nullptr);

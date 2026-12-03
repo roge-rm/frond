@@ -164,6 +164,7 @@ template <class T>
 void SocGeneric<T>::Load(SavestateLoader<ChunkType>& loader) {
     // The cached injection boundary belongs to the previous CPU execution state.
     paceBreakSyscall = 0;
+    guestResetRequested = false;
     cpuLoad(cpu, loader);
     scheduler->Load(loader);
     systemStateLoad(systemState, loader);

@@ -698,7 +698,8 @@ bool SocPXA::RequestSpitzUpdateMode() {
 }
 
 bool SocPXA::TakeSpitzUpdateMode() {
-    if (!std::exchange(spitzUpdateModePending, false) && !selectHeld) return false;
+    const bool pending = std::exchange(spitzUpdateModePending, false);
+    if (!pending && !(selectHeld && (!spitzDirectBoot || SpitzUpdateModeAvailable()))) return false;
     // Update mode is OK held while Power is pressed. The NAND loader waits for Power after a cold start
     // with the charger in, then checks OK.
     JamKey(keyIdSelect, spitzUpdateOkHoldMsec);
@@ -1496,6 +1497,7 @@ void SocPXA::OnReset() {
         cpuInvalidateCodeCache(cpu);
     }
     spitzUpdatePowerAt = 0;
+    resetCount++;
     const bool updateMode = deviceTypeIsZaurus5(GetDeviceType()) && TakeSpitzUpdateMode();
     if (spitzDirectBoot && !(updateMode && BootSpitzLoader())) BootSpitzKernel(powerOnReset);
     powerOnReset = false;
@@ -1522,7 +1524,12 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
         }
     } checkpointCpuGuard{cpu,RestoringCheckpoint()};
     // Emulated time starts again from the loaded state; a checkpoint restores these with the input.
-    if (!RestoringCheckpoint()) powerKeyDownAt = powerPressHeldSince = 0;
+    if (!RestoringCheckpoint()) {
+        powerKeyDownAt = powerPressHeldSince = 0;
+        // The update-mode Power deadline and its queued press are not saved.
+        if (spitzUpdatePowerAt) keyEventQueue->Clear();
+        spitzUpdatePowerAt = 0;
+    }
     restoringPowerState = true;
     pxaPwrClkRestoreInProgress(pwrClk, true);
     struct RestoreGuard {

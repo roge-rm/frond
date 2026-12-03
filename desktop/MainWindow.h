@@ -384,7 +384,7 @@ class MainWindow : public QMainWindow {
     QCheckBox* zaurusRemoteToggle{};
     QWidget* zaurusRemoteKeys{};
     QTimer* zaurusRemoteRelease{};
-    QString zaurusRemoteState, zaurusRemoteKey, zaurusUpdateState;
+    QString zaurusRemoteState, zaurusRemoteKey, zaurusUpdateState, zaurusResetCount;
     QWidget *hpPanelKeys{}, *hpCfSocketRow{}, *hpPcCardRow{};
     QCheckBox *hpCfAdapter{}, *hpPcModem{}, *hpPcEthernet{};
     QString hpCfSocketState, hpPcCardState;
