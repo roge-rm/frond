@@ -1508,6 +1508,8 @@ constexpr RevoGeometry revoGeometryOsaris{551,252,248,440,200,55,32,60,0,320,200
 // The Geofox One's: no touch panel, so the "panel" is the 640x320 LCD (taps drive the pointer);
 // the keyboard half holds the app keys, touchpad, keypad and the full keyboard.
 constexpr RevoGeometry revoGeometryGeofox{780,384,446,640,320,70,40,0,0,640,320,{0,0,0,0},{70,40,640,320}};
+// The Geofox One's touchpad in keyboard units: its recessed frame and the pad inside it.
+constexpr SDL_Rect revoGeofoxTouchpadFrame{256,30,260,140}, revoGeofoxTouchpad{264,37,244,126};
 inline const RevoGeometry& revoGeometry(RevoFamily family) {
     switch(family) {
         case RevoFamily::fiveMx: return revoGeometryFiveMx;
