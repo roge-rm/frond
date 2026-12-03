@@ -371,15 +371,6 @@ auto palmBox(float W, float H, float corner) {
     return [=](float x, float y) {return deviceRoundedDistance(SDL_Rect{0,-200,int(W),int(H)+200},corner,x,y);};
 }
 
-// Palm OS 5 bodies: the strip's lower edge curving up by drop units at its ends, with rounded
-// corners; negative inside.
-auto os5Chin(float W, float H, float drop, float corner) {
-    return [=](float x, float y) {
-        const float t=(x-W*0.5f)/(W*0.5f);
-        return std::max(palmBox(W,H,corner)(x,y),y-(H-drop*t*t));
-    };
-}
-
 // A body whose sides run straight down into rounded lower corners and a bottom edge bowing down
 // by drop units in the middle, as one smooth outline; negative inside.
 auto smoothChin(float W, float H, float drop, float corner) {
@@ -616,7 +607,8 @@ void paintE2Controls(Canvas& canvas, const DeviceControlProfile& profile, int wi
             return canvas.edge(std::fabs(dh(x,y)-0.9f)-0.4f)*0.8f;
         },[](float,float,Rgb) {return Rgb{244,246,249};});
     }
-    paintPalmFoot(canvas,W,H-30,H,os5Chin(W,H,21,16),8,Rgb{226,228,232},0.4f);
+    // The sides run straight down into rounded corners and a gently curved bottom, rolling under.
+    paintSmoothFoot(canvas,W,H-46,H,16,18,8,Rgb{226,228,232},0.4f);
 
     for(size_t i=0;i<profile.count;++i) {
         const auto& button=profile.buttons[i];
