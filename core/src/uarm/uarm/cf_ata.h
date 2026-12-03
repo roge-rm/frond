@@ -282,6 +282,12 @@ private:
                 count = 0xff;
                 Complete(bus);
                 break;
+            case 0x90:  // EXECUTE DEVICE DIAGNOSTIC: passed, code 1 in the error register with ERR clear
+                count = sector = 1;
+                cylinderLow = cylinderHigh = 0;
+                Complete(bus);
+                error = 0x01;
+                break;
             case 0x10: case 0x70: case 0x91:  // RECALIBRATE, SEEK, INITIALIZE DEVICE PARAMETERS
                 Complete(bus);
                 break;
