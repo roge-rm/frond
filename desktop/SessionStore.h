@@ -1973,7 +1973,7 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
         return error;
     }
     Preferences prefs;
-    if (readPreferences(from, &prefs)) {
+    if (readPreferences(from, &prefs, frondFirmware::fastByDefault(frondFirmware::deviceFromId(header.device)))) {
         if (const auto error = writePreferences(target, prefs); !error.isEmpty()) return fail();
     }
     if (newName) *newName = name;
@@ -2200,7 +2200,7 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     }
     if (QFileInfo::exists(preferencesPath(info.path))) {
         Preferences prefs;
-        if (readPreferences(info.path, &prefs)) {
+        if (readPreferences(info.path, &prefs, frondFirmware::fastByDefault(frondFirmware::deviceFromId(info.device)))) {
             if (const auto error = writePreferences(part + '/' + destName + ".frond", prefs); !error.isEmpty()) {
                 removeStaging(staging);
                 return error;

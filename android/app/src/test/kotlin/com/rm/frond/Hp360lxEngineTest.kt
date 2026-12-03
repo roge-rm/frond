@@ -24,7 +24,7 @@ class Hp360lxEngineTest {
 
     @Test fun armDevicesDefaultToFastAndAnOldSettingsFileFollowsThem() {
         for (id in listOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50", "tapwave-zodiac-2", "hp-ipaq-rx1950")) {
-            val device = Device.byId(id) ?: continue
+            val device = Device.byId(id)!!
             assertEquals(id, Engine.FAST, device.defaultEngine)
             val old = org.json.JSONObject("{\"smoothing\":true}")
             assertEquals(id, Engine.FAST, MachineSettings.from(old, MachineSettings.defaults(device)).engine)
