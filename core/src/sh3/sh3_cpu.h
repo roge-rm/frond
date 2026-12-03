@@ -121,8 +121,8 @@ class Cpu {
         Pipeline input;
         std::array<uint32_t, blockLines> linePhysical{};
         std::array<uint8_t, blockLines + 1> lineStart{};  // First op index in each code line
-        uint32_t target{};  // Static branch target, for the prefetch of the next block
         std::array<const uint8_t*, blockLines> lineBytes{};
+        const Block* next{};  // The block that ran after this one last time, to prefetch
         std::array<uint16_t, blockLimit> words{};
         Pipeline end;
         Pipeline alternate;
@@ -133,8 +133,10 @@ class Cpu {
     static constexpr unsigned blockSets = 8192;
     std::unique_ptr<Block[]> blocks;
     std::unique_ptr<uint8_t[]> blockRecent;
+    std::unique_ptr<uint32_t[]> blockSeen;  // The last start that missed in each set
     // A block start whose first op just failed; the next runFast call there goes straight to step().
     uint32_t blockMissPc = 1;
+    Block* lastBlock{};  // The block before this one in the chain
     Bus bus;
     const bool modelPipeline;
     Pipeline pipeline;
@@ -197,7 +199,6 @@ class Cpu {
     bool buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t* lineBytes);
     bool runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord);
     bool fetchLine(const Block& block, unsigned line);
-    void prefetchBlock(uint32_t pc) const;
     bool skipDelayLoop(RunBudget budget);
     bool skipFillLoop(RunBudget budget);
 };

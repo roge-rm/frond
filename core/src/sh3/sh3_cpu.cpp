@@ -712,7 +712,12 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
     static constexpr auto table = blockOpTable(std::make_index_sequence<unsigned(Op::trapa) + 1>{});
     constexpr unsigned wordsPerLine = Bus::CodeLine{}.size();
     const bool inPrivilegedMode = privileged();
-    block = {};
+    // Only the header is reset: ops and lines past count are never read.
+    block.rejected = block.alternateOnT = false;
+    block.count = 0;
+    block.alternateCycles = 0;
+    block.otherPages = 0;
+    block.next = nullptr;
     block.pc = pc;
     block.privileged = inPrivilegedMode;
     block.linePhysical[0] = physical & ~15u;
@@ -774,10 +779,6 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
                 return total;
             };
             const bool takenOnT = Dynarmic::SH3::branchesOnT(op);
-            if (op == Op::bt || op == Op::bf || op == Op::btDelay || op == Op::bfDelay)
-                block.target = address + 4 + ((word & 0xff) ^ 0x80u) * 2 - 0x100u;
-            else if (op == Op::bra || op == Op::bsr)
-                block.target = address + 4 + ((word & 0xfff) ^ 0x800u) * 2 - 0x1000u;
             if (conditional) {
                 auto taken = next;
                 block.alternateCycles = uint16_t(cycles + branchCycles(taken, takenOnT));
@@ -806,10 +807,8 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
         // Only the first word decided this unless it was a branch with an unusable slot.
         uint16_t word = 0;
         fetch(0, word);
-        if (Dynarmic::SH3::hasJitDelaySlot(decodeWord(word)) && blockEligible(decodeWord(word), (word >> 4) & 15, false)) {
-            block = {};
+        if (Dynarmic::SH3::hasJitDelaySlot(decodeWord(word)) && blockEligible(decodeWord(word), (word >> 4) & 15, false))
             return false;
-        }
         block.rejected = true;
         block.words[0] = word;
         return false;
@@ -862,12 +861,6 @@ namespace {
 
 }  // namespace
 
-void Cpu::prefetchBlock(uint32_t pc) const {
-    const unsigned set = ((pc >> 1) ^ (pc >> 13)) % blockSets;
-    const auto* bytes = reinterpret_cast<const char*>(&blocks[2 * set + blockRecent[set]]);
-    for (unsigned offset = 0; offset < 320; offset += 64) __builtin_prefetch(bytes + offset);
-}
-
 bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) {
     if (!modelPipeline || !budget.available || !bus.readMap || !bus.fault || *bus.fault) return false;
     const auto pc = state.pc;
@@ -886,6 +879,7 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
     if (!blocks) {
         blocks = std::make_unique<Block[]>(2 * blockSets);
         blockRecent = std::make_unique<uint8_t[]>(blockSets);
+        blockSeen = std::make_unique<uint32_t[]>(blockSets);
     }
     const unsigned set = ((pc >> 1) ^ (pc >> 13)) % blockSets;
     const auto matches = [&](const Block& block) {
@@ -900,6 +894,11 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
         blockRecent[set] = uint8_t(way);
         lineBytes = block->lineBytes[0];
     } else {
+        // Code that runs once stays with step(): a block is made when its start misses twice in a row.
+        if (blockSeen[set] != pc) {
+            blockSeen[set] = pc;
+            return false;
+        }
         way = blockRecent[set] ^ 1;
         blockRecent[set] = uint8_t(way);
         block = &blocks[2 * set + way];
@@ -933,9 +932,14 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
         while (limit && block->ops[limit - 1].cycles > available) --limit;
         if (!limit) return false;
     }
-    // Start loading the likely next blocks while this one runs.
-    prefetchBlock(pc + 2 * count);
-    if (block->target) prefetchBlock(block->target);
+    // Start loading the block that followed this one last time while this one runs.
+    if (const auto* next = reinterpret_cast<const char*>(block->next)) {
+        __builtin_prefetch(next);
+        __builtin_prefetch(next + 64);
+        __builtin_prefetch(next + 128);
+    }
+    if (lastBlock) lastBlock->next = block;
+    lastBlock = block;
 
     state.pc = pc + 2 * count;
     unsigned index = 0, line = 0;
