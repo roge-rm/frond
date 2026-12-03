@@ -1232,8 +1232,8 @@ inline bool deviceProfileDirectPpp5(int32_t deviceType) {
 // The peripheral rows both apps show, one bit each. A part the device doesn't have is hidden; one it has that
 // Frond doesn't run yet is greyed with deviceHardwareReason5; the rest work.
 enum class DeviceHardware5 : uint32_t {
-    network = 1u << 0,          // the Network row: host network over Wi-Fi or NAT (a Zaurus's is its CF card)
-    infraredKeyboard = 1u << 1, // Palm's infrared keyboard, on Palm OS devices without one built in
+    network = 1u << 0,          // the Network row: host network over Wi-Fi or NAT; not the Zaurus, whose is its CF card
+    infraredKeyboard = 1u << 1, // an infrared keyboard, on devices with infrared and no full keyboard of their own
     serial = 1u << 2,
     usb = 1u << 3,
     infrared = 1u << 4,
@@ -1282,10 +1282,14 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
 // What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
 // the Portable Keyboard for the V, m100 and m500 connectors too, and Frond only runs the cradle-port one.
 // It never fit the Pilot 1000 and 5000. Every device with infrared can take an infrared keyboard, except
-// the Zaurus with its built-in one.
+// those with a full keyboard of their own: the Zaurus, the Psions, Osaris and Geofox, the HP 360LX and the Dana.
+inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
+    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) || deviceType == deviceTypeHp360lx ||
+           deviceTypeIsDana5(deviceType);
+}
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint32_t pending = 0;
-    if (p.capabilities.infrared && !deviceTypeIsZaurus5(p.deviceType))
+    if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::infraredKeyboard);
     if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&
         (p.group == DeviceGroup5::palmClassic || p.group == DeviceGroup5::ibm))

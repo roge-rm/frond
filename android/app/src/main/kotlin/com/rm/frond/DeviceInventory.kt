@@ -2104,7 +2104,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "palm-os",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "infrared"),
+        hardwarePresent = setOf("infrared"),
         hardwareSupported = setOf("infrared"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
@@ -2179,7 +2179,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "palm-os",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "infrared"),
+        hardwarePresent = setOf("infrared"),
         hardwareSupported = setOf("infrared"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
@@ -2819,7 +2819,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared"),
+        hardwarePresent = setOf("serial", "infrared"),
         hardwareSupported = setOf("serial", "infrared"),
     ),
     Device(
@@ -2884,7 +2884,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared"),
+        hardwarePresent = setOf("serial", "infrared"),
         hardwareSupported = setOf("serial", "infrared"),
     ),
     Device(
@@ -2949,7 +2949,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared"),
+        hardwarePresent = setOf("serial", "infrared"),
         hardwareSupported = setOf("serial", "infrared"),
     ),
     Device(
@@ -3014,7 +3014,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone"),
+        hardwarePresent = setOf("serial", "infrared", "microphone"),
         hardwareSupported = setOf("serial", "infrared", "microphone"),
     ),
     Device(
@@ -3079,7 +3079,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared"),
+        hardwarePresent = setOf("serial", "infrared"),
         hardwareSupported = setOf("serial", "infrared"),
     ),
     Device(
@@ -3144,7 +3144,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone"),
+        hardwarePresent = setOf("serial", "infrared", "microphone"),
         hardwareSupported = setOf("serial", "infrared", "microphone"),
     ),
     Device(
@@ -3209,7 +3209,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone"),
+        hardwarePresent = setOf("serial", "infrared", "microphone"),
         hardwareSupported = setOf("serial", "infrared", "microphone"),
     ),
     Device(
@@ -3274,7 +3274,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone"),
+        hardwarePresent = setOf("serial", "infrared", "microphone"),
         hardwareSupported = setOf("serial", "infrared", "microphone"),
     ),
     Device(
@@ -3339,7 +3339,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "epoc",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "microphone"),
+        hardwarePresent = setOf("serial", "infrared", "microphone"),
         hardwareSupported = setOf("serial", "infrared", "microphone"),
     ),
     Device(
@@ -3404,7 +3404,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "windows-ce",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "infrared"),
+        hardwarePresent = setOf("serial", "infrared"),
         hardwareSupported = setOf("serial", "infrared"),
     ),
 )

@@ -832,7 +832,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usb->setObjectName("usbMode");
     usb->addItem(tr("Off"), "off");
     usb->addItem(tr("On"), "on");
-    usb->addItem(tr("Computer (USB drive)"), "storage-probe");
+    usb->addItem(tr("Read first sector"), "storage-probe");
     usb->addItem(tr("PC Link cable"), "pc-link");
     usb->addItem(tr("Terminal (PTY)"), "pty");
     usb->addItem(tr("Wait for a peer"), "tcp");
@@ -3280,9 +3280,10 @@ void MainWindow::savePeripherals() {
 }
 QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs) {
     if (frondSessions::readPreferences(path, prefs)) {
+        // Peripherals the device hasn't got are dropped in memory only; the file keeps them until the next save.
         if (prefs->peripheralsSet) {
-            if (!frondSessions::dropAbsentPeripherals(device, prefs)) return {};
-            return frondSessions::writePreferences(path, *prefs);
+            frondSessions::dropAbsentPeripherals(device, prefs);
+            return {};
         }
         migratePeripherals(prefs);
         frondSessions::dropAbsentPeripherals(device, prefs);
@@ -3295,6 +3296,7 @@ QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device d
     prefs->jogControls = frondSessions::JogControls::screen;
     prefs->peripheralsSet = false;
     migratePeripherals(prefs);
+    frondSessions::dropAbsentPeripherals(device, prefs);
     return frondSessions::writePreferences(path, *prefs);
 }
 void MainWindow::editSession(const QString& path) {
@@ -3771,7 +3773,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         if (usb->currentData() == "sync") usb->setCurrentIndex(usb->findData("off"));
         if (irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     }
-    if (caps.serial && serialArgument() != "off") arguments << "--serial" << serialArgument();
+    if (caps.serial && serialArgument() != "off" &&
+        (serialArgument() != "keyboard" || frondFirmware::runs(startDevice, DeviceHardware5::serialKeyboard)))
+        arguments << "--serial" << serialArgument();
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
     if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
     if (caps.usb && usbArgument() != "off") arguments << "--usb" << usbArgument();

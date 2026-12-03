@@ -135,13 +135,14 @@ class RunningMenuTest {
         }
         assertFalse(RunningMenu.Id.MICROPHONE in ids(Device.TX))
         assertFalse(RunningMenu.Id.NETWORK in ids(Device.byId("palm-zire-31")!!))
-        // Every device with infrared but the Zaurus has the keyboard row, greyed where Frond doesn't run it.
-        for (id in listOf("tapwave-zodiac-2", "hp-ipaq-rx1950", "alphasmart-dana", "palm-treo650", "palm-v")) {
+        // Every device with infrared and no full keyboard of its own has the keyboard row, greyed where Frond doesn't run it.
+        for (id in listOf("tapwave-zodiac-2", "hp-ipaq-rx1950", "palm-treo650", "palm-v")) {
             val row = rows(Device.byId(id)!!, RunningMenu.State(keyboard = false)).first { it.id == RunningMenu.Id.KEYBOARD }
             assertFalse(id, row.enabled)
             assertEquals(id, Device.HARDWARE_REASON, row.note)
         }
-        assertFalse(RunningMenu.Id.KEYBOARD in ids(Device.byId("sharp-zaurus-sl-c3000")!!))
+        for (id in listOf("sharp-zaurus-sl-c3000", "alphasmart-dana", "psion-revo", "psion-5mx", "oregon-osaris", "geofox-one", "hp-360lx"))
+            assertFalse(id, RunningMenu.Id.KEYBOARD in ids(Device.byId(id)!!))
     }
 
     // A part the device has that Frond doesn't run yet is greyed with the reason, worded as on the desktop.

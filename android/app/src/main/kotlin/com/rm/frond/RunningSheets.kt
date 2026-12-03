@@ -144,7 +144,7 @@ object RunningSheets {
     enum class ZaurusUsbMode(val arg: String, val label: String) {
         OFF("off", "Off"),
         PC_LINK("pc-link", "PC Link cable"),
-        DRIVE_PROBE("storage-probe", "Computer (USB drive)");
+        DRIVE_PROBE("storage-probe", "Read first sector");
 
         companion object {
             fun fromState(state: String): ZaurusUsbMode? = entries.firstOrNull { it.arg == state.substringBefore(' ') }

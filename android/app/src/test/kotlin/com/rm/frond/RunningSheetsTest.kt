@@ -304,7 +304,7 @@ class RunningSheetsTest {
         assertNull(ZaurusUsbMode.fromState("probe running"))
         assertNull(ZaurusUsbMode.fromState("on running rndis up"))
         assertEquals(listOf("off", "pc-link", "storage-probe"), ZaurusUsbMode.choices().map { it.first })
-        assertEquals(listOf("Off", "PC Link cable", "Computer (USB drive)"), ZaurusUsbMode.choices().map { it.second })
+        assertEquals(listOf("Off", "PC Link cable", "Read first sector"), ZaurusUsbMode.choices().map { it.second })
     }
 
     @Test fun retryAndDebuggerRowsAppearWhenNeeded() {
