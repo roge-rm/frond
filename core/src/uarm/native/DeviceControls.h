@@ -209,50 +209,55 @@ constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdP
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // App keys hit their whole pocket; the five-way entries place the direction parts. The TX's
-    // five-way nearly fills the bar's height, with each app key in its own pocket either side.
+    // key row is 1.21 times the LCD's width, so the bar is drawn at 260 units per LCD width: a thin
+    // join under the screen, the step to the key band at 12, the five-way reaching just above it,
+    // and a curved chin.
     static const DeviceButton tx[] = {
-        {keyIdHard1, {4,25,44,40}, "Home", DeviceControlIcon::home},
-        {keyIdHard2, {52,25,44,40}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard3, {224,25,44,40}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard4, {272,25,44,40}, "Web", DeviceControlIcon::web},
-        {keyIdUp, {150,9,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,61,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {111,32,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {191,32,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {131,28,58,28}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {2,26,38,35}, "Home", DeviceControlIcon::home},
+        {keyIdHard2, {50,26,38,35}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard3, {232,26,38,35}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard4, {280,26,38,35}, "Web", DeviceControlIcon::web},
+        {keyIdUp, {150,10,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,64,20,14}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {109,34,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {193,34,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {132,29,56,29}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile txProfile{320,84,tx,std::size(tx),{108,5,104,74},24,{131,28,58,28},
+    static const DeviceControlProfile txProfile{320,100,tx,std::size(tx),{106,7,108,73},24,{132,29,56,29},
                                                 DeviceControlStyle::tx,0.3f,1,10};
     // E2: app keys hard1-4 open Calendar, Contacts, Tasks and Note Pad, in pairs on one line either
-    // side of a rounded five-way that fills most of the bar, with a rounded select key.
+    // side of a rounded five-way, with a rounded select key. The key row is 1.21 times the LCD's
+    // width, so the bar is drawn at 261 units per LCD width, with the step to the key band at 14
+    // and a curved chin.
     static const DeviceButton e2[] = {
-        {keyIdHard1, {4,30,44,36}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {52,30,44,36}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {224,30,44,36}, "Tasks", DeviceControlIcon::tasks},
-        {keyIdHard4, {272,30,44,36}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {150,6,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,76,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {104,38,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {198,38,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {130,31,60,34}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {4,25,40,36}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {50,25,40,36}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {230,25,40,36}, "Tasks", DeviceControlIcon::tasks},
+        {keyIdHard4, {276,25,40,36}, "Note Pad", DeviceControlIcon::notes},
+        {keyIdUp, {150,7,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,67,20,14}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {105,33,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {197,33,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {132,26,56,34}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{101,3,118,90},26,{130,31,60,34},
+    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{102,4,116,78},24,{132,26,56,34},
                                                 DeviceControlStyle::e2,0.27f,1,12};
     // Zire 72: pill-shaped app keys in stacked pairs, Calendar over Contacts on the left and
     // Camera over Music on the right, round a rounded-square five-way with a rounded-rectangle
-    // select key. The ROM opens RealOne on hard3 and Camera on hard4.
+    // select key. The ROM opens RealOne on hard3 and Camera on hard4. Measured at 320 units per
+    // LCD width, under a 12-unit chrome lip, with the face's lower edge and the body's rim below.
     static const DeviceButton zire72[] = {
-        {keyIdHard1, {10,19,82,28}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {10,57,82,28}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {228,57,82,28}, "Music", DeviceControlIcon::music},
-        {keyIdHard4, {228,19,82,28}, "Camera", DeviceControlIcon::media},
-        {keyIdUp, {150,15,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,76,20,12}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {108,42,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {194,42,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {138,36,44,32}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {8,20,84,31}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {8,61,84,31}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {228,61,84,31}, "Music", DeviceControlIcon::music},
+        {keyIdHard4, {228,20,84,31}, "Camera", DeviceControlIcon::media},
+        {keyIdUp, {150,23,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,80,20,12}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {107,48,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {195,48,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {136,42,48,33}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile zire72Profile{320,104,zire72,std::size(zire72),{105,13,110,78},25,{138,36,44,32},
+    static const DeviceControlProfile zire72Profile{320,114,zire72,std::size(zire72),{103,19,114,78},25,{136,42,48,33},
                                                     DeviceControlStyle::zire72,0.5f,1,10};
     // m515 on a 160-wide screen, 2 units per pixel: four round app keys (Date Book, Address,
     // To Do, Note Pad), the outer ones higher, either side of two round scroll keys stacked in a
@@ -701,33 +706,35 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         return p;
     }();
     // Zire 31 on a 160-wide screen, 2 units per pixel: a raised panel on the blue body with
-    // Calendar and Contacts as dark rounded squares either side of a black rounded-square
-    // five-way with an oval select key. The power key with its green light sits outside the
-    // screen's width on the real one, so it's pulled in to the far left.
+    // Calendar and Contacts as rounded keys either side of a black rounded-square five-way with
+    // a pill select key, and the power key with its green light left of the panel. The power key
+    // sits outside the LCD's width, so the bar is drawn at 266 units per LCD width.
     static const DeviceButton zire31[] = {
-        {keyIdPower, {2,38,13,34}, "Power", DeviceControlIcon::power},
-        {keyIdHard1, {30,31,48,48}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {242,31,48,48}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdUp, {150,11,20,16}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,86,20,16}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {117,46,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {185,46,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {140,42,40,28}, "Select", DeviceControlIcon::select},
+        {keyIdPower, {2,44,28,44}, "Power", DeviceControlIcon::power},
+        {keyIdHard1, {54,40,42,52}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {224,40,42,52}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdUp, {150,28,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,90,20,14}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {116,56,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {186,56,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {141,55,38,21}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile zire31Profile{320,112,zire31,std::size(zire31),{114,8,92,96},30,{140,42,40,28},
+    static const DeviceControlProfile zire31Profile{320,146,zire31,std::size(zire31),{112,24,96,83},24,{141,55,38,21},
                                                     DeviceControlStyle::zire31,0.3f,2};
-    // Palm Z22: silver app keys flank the wide five-way. The power cap sits at the left edge.
+    // Palm Z22: white Calendar and Contacts keys are the ends of one long capsule with the oval
+    // five-way ring over its middle; the power key and its green light sit at the left edge.
+    // Measured at 293 units per LCD width.
     static const DeviceButton palmZ22[] = {
-        {keyIdPower, {2,2,16,38}, "Power", DeviceControlIcon::power, 8},
-        {keyIdHard1, {23,22,87,60}, "Calendar", DeviceControlIcon::calendar, 30},
-        {keyIdHard2, {210,22,87,60}, "Contacts", DeviceControlIcon::contacts, 30},
-        {keyIdUp, {148,11,24,13}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {148,81,24,12}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {102,43,18,18}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {200,43,18,18}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {123,26,74,52}, "Select", DeviceControlIcon::select},
+        {keyIdPower, {2,4,16,22}, "Power", DeviceControlIcon::power, 8},
+        {keyIdHard1, {3,28,90,76}, "Calendar", DeviceControlIcon::calendar, 38},
+        {keyIdHard2, {227,28,90,76}, "Contacts", DeviceControlIcon::contacts, 38},
+        {keyIdUp, {148,16,24,13}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {148,102,24,12}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {97,56,18,18}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {205,56,18,18}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {116,34,88,62}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile palmZ22Profile{320,108,palmZ22,std::size(palmZ22),{99,8,122,88},44,{123,26,74,52},
+    static const DeviceControlProfile palmZ22Profile{320,138,palmZ22,std::size(palmZ22),{94,13,132,105},48,{116,34,88,62},
                                                      DeviceControlStyle::palmZ22,0.5f,2};
     // Pilot Professional on a 160-wide screen, 2 units per pixel: four round dark keys in round
     // collars (Date Book, Address, To Do, Memo Pad) either side of two flat scroll bars, one

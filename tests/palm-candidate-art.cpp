@@ -5,6 +5,7 @@
 #include <SDL_image.h>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 #include <string>
@@ -229,7 +230,7 @@ void zire31(const std::string& out) {
     const Device d{"zire-31",DeviceArt::zire31,160,160};
     const auto& p=deviceControls(d.art);
     const auto& silk=deviceSilkscreen(d.art);
-    assert(p.width==320 && p.height==112 && p.unit==2 && p.count==8 && p.style==DeviceControlStyle::zire31);
+    assert(p.width==320 && p.height==146 && p.unit==2 && p.count==8 && p.style==DeviceControlStyle::zire31);
     assert(silk.count==8 && silk.unit==2 && silk.height==128 && silkRows(d)==64 && silk.style==SilkscreenStyle::zire31);
     for(size_t i=0;i<silk.count;++i) {
         const auto& r=silk.buttons[i].bounds;
@@ -238,12 +239,17 @@ void zire31(const std::string& out) {
     checkKeys(d);
     // Window pixels: the strip starts under the 160 LCD rows and the 64 silkscreen rows.
     const int top=224;
-    assert(deviceControlsHeight(p,160)==56);
-    assert(keyAt(d,80,top+28)==keyIdSelect && keyAt(d,80,top+9)==keyIdUp && keyAt(d,62,top+28)==keyIdLeft);
-    assert(keyAt(d,27,top+27)==keyIdHard1 && keyAt(d,133,top+27)==keyIdHard2 && keyAt(d,4,top+27)==keyIdPower);
-    assert(keyAt(d,48,top+27)==keyInvalid && keyAt(d,110,top+50)==keyInvalid && keyAt(d,27,top+50)==keyInvalid);
+    assert(deviceControlsHeight(p,160)==73);
+    assert(keyAt(d,80,top+33)==keyIdSelect && keyAt(d,80,top+15)==keyIdUp && keyAt(d,62,top+33)==keyIdLeft);
+    assert(keyAt(d,37,top+33)==keyIdHard1 && keyAt(d,122,top+33)==keyIdHard2 && keyAt(d,8,top+33)==keyIdPower);
+    assert(keyAt(d,52,top+33)==keyInvalid && keyAt(d,110,top+50)==keyInvalid && keyAt(d,27,top+50)==keyInvalid);
+    // Measured: the power key outside the panel on the left, the keys level with the five-way's
+    // middle, and a chin under the panel.
+    const auto& nav=p.navigator;
+    assert(p.buttons[0].bounds.x+p.buttons[0].bounds.w<37 && p.height-(nav.y+nav.h)>=36);
+    for(int k=1;k<3;++k)assert(std::abs(p.buttons[k].bounds.y*2+p.buttons[k].bounds.h-(nav.y*2+nav.h))<=2);
 
-    // Colours at 2x: the black silkscreen and its light discs, the blue body, dark app keys,
+    // Colours at 2x: the black silkscreen and its light discs, the blue body, blue app keys,
     // the black five-way and the green power light.
     Image image(320,imageHeight(d,2));
     drawDevice(image,d,2,0);
@@ -251,11 +257,11 @@ void zire31(const std::string& out) {
     assert(brightness(pixel(80,163))<150 && brightness(pixel(12,176))>450 && brightness(pixel(149,176))>450);
     const auto blue=pixel(5,top+6);
     assert(blue.b>blue.r+30);
-    const auto app=pixel(27,top+31);
-    assert(brightness(app)<330 && app.b>app.r);
-    assert(brightness(pixel(64,top+10))<200);
+    const auto app=pixel(30,top+33);
+    assert(brightness(app)<420 && app.b>app.r+30);
+    assert(brightness(pixel(64,top+33))<200);
     int green=0;
-    for(int y=(top+19)*2;y<(top+27)*2;++y)for(int x=0;x<20;++x) {
+    for(int y=(top+29)*2;y<(top+37)*2;++y)for(int x=0;x<20;++x) {
         const auto c=image.at(x,y);
         if(c.g>c.r+60 && c.g>c.b+40)++green;
     }
@@ -282,7 +288,7 @@ void palmZ22(const std::string& out) {
     const Device d{"palm-z22",DeviceArt::palmZ22,160,160};
     const auto& p=deviceControls(d.art);
     const auto& silk=deviceSilkscreen(d.art);
-    assert(p.style==DeviceControlStyle::palmZ22 && p.count==8 && deviceControlsHeight(p,d.lcdWidth)==54);
+    assert(p.style==DeviceControlStyle::palmZ22 && p.count==8 && deviceControlsHeight(p,d.lcdWidth)==69);
     assert(silk.style==SilkscreenStyle::palmZ22 && silk.count==8 && silk.unit==2 && silkRows(d)==68);
     for(size_t i=0;i<silk.count;++i) {
         const auto& r=silk.buttons[i].bounds;
@@ -291,7 +297,14 @@ void palmZ22(const std::string& out) {
     assert(silk.letters.y+silk.letters.h==134 && silk.numbers.y+silk.numbers.h==134);
     checkKeys(d);
     const int top=d.lcdHeight+silkRows(d);
-    assert(keyAt(d,80,top-1)==keyInvalid && keyAt(d,80,top+52)==keyInvalid);
+    assert(keyAt(d,80,top-1)==keyInvalid && keyAt(d,80,top+62)==keyInvalid);
+    // Measured: Calendar and Contacts are the two ends of one capsule either side of the five-way,
+    // level with its middle, over a chin.
+    const auto& nav=p.navigator;const auto& cal=p.buttons[1].bounds;const auto& con=p.buttons[2].bounds;
+    assert(p.buttons[1].key==keyIdHard1 && p.buttons[2].key==keyIdHard2);
+    assert(cal.x+cal.w<=nav.x && con.x>=nav.x+nav.w && cal.y==con.y && cal.h==con.h && cal.x+con.x+con.w==320);
+    assert(std::abs(cal.y*2+cal.h-(nav.y*2+nav.h))<=2 && p.height-(nav.y+nav.h)>=16);
+    assert(keyAt(d,30,top+33)==keyIdHard1 && keyAt(d,130,top+33)==keyIdHard2 && keyAt(d,5,top+7)==keyIdPower);
 
     Image image(320,imageHeight(d,2));
     drawDevice(image,d,2,0);
