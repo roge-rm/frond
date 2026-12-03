@@ -39,12 +39,14 @@ DEVICES_68K = profile_devices(PROFILES, 'runs_68k')
 # EPOC devices (the Psion Revo): run by frond from their ROM image, but not Palm OS runner devices.
 DEVICES_EPOC = profile_devices(PROFILES, lambda p: p['os'] == 'epoc' and p['device_type'] >= 0)
 DEVICES_HPLX = profile_devices(PROFILES, lambda p: p['name'] == 'hp-360lx')
-ROM_DEVICES = {**DEVICES, **DEVICES_68K, **DEVICES_EPOC, **DEVICES_HPLX}
+# The HP iPAQ rx1950 (Windows Mobile 5) and the Sharp Zaurus models (Linux): run by frond from their own firmware.
+DEVICES_OTHER_ARM = profile_devices(PROFILES, lambda p: p['name'] == 'hp-ipaq-rx1950' or p['name'].startswith('sharp-zaurus-'))
+ROM_DEVICES = {**DEVICES, **DEVICES_68K, **DEVICES_EPOC, **DEVICES_HPLX, **DEVICES_OTHER_ARM}
 
 
 def rom_device(device):
     """Look up the ROM profile, including temporary fixtures added to DEVICES."""
-    for profiles in (DEVICES, DEVICES_68K, DEVICES_EPOC, DEVICES_HPLX):
+    for profiles in (DEVICES, DEVICES_68K, DEVICES_EPOC, DEVICES_HPLX, DEVICES_OTHER_ARM):
         if device in profiles:
             return profiles[device]
     raise KeyError(device)
@@ -1083,6 +1085,74 @@ def hp360lx_setup(core, root):
     return core.wait_frame(root / 'hp-world-clock.png', hp360lx_world_clock, 240)
 
 
+def zodiac_frame(rows):
+    return rows is not None and len(rows) == 320 and len(rows[0]) == 480 * 4
+
+
+def zodiac_panel(rows):
+    """A wizard page with the blue side panel (Welcome, Touch Screen, Analog Controller)."""
+    return zodiac_frame(rows) and rows[250][40] < 100 and rows[250][42] > 180
+
+
+def zodiac_calibration_page(rows):
+    """The stick calibration screens, with a purple title bar."""
+    return zodiac_frame(rows) and rows[20][1200] < 80 and rows[20][1201] < 40 and rows[20][1202] > 130
+
+
+def zodiac_target(rows, x, y):
+    """A black stylus target (a cross of four petals) at x, y on the white calibration screen."""
+    if not zodiac_frame(rows) or zodiac_panel(rows) or zodiac_calibration_page(rows):
+        return False
+    dark = sum(1 for yy in range(max(0, y - 18), min(320, y + 18)) for xx in range(max(0, x - 18), min(480, x + 18))
+               if max(rows[yy][4 * xx:4 * xx + 3]) < 100)
+    return dark > 150
+
+
+def zodiac_launcher(rows):
+    """Past the wizard: content on the screen (not the blank repaint, the side strip aside) and none of the wizard's pages."""
+    if not zodiac_frame(rows) or zodiac_panel(rows) or zodiac_calibration_page(rows):
+        return False
+    return sum(1 for row in rows for x in range(0, 440, 2) if min(row[4 * x:4 * x + 3]) < 200) > 500
+
+
+ZODIAC_STICK = ['0 stick 0 -100', '2000 stick 0 0', '3500 stick 0 100', '5500 stick 0 0', '7000 stick -100 0',
+                '9000 stick 0 0', '10500 stick 100 0', '12500 stick 0 0', '14000 stick 0 -100', '15000 stick 71 -71',
+                '16000 stick 100 0', '17000 stick 71 71', '18000 stick 0 100', '19000 stick -71 71',
+                '20000 stick -100 0', '21000 stick -71 -71', '22000 stick 0 -100', '23000 stick 0 0']
+
+
+def zodiac_setup(core, root):
+    """The Zodiac's first-boot wizard (both models): touch calibration on three targets, the stick (Function
+    held, then up, down, left, right and a circle), then Next through the last pages."""
+    core.wait_frame(root / 'zodiac-welcome.png', zodiac_panel, 300)
+    core.tap(root, 240, 160, hold_ms=300)
+    time.sleep(4)
+    core.tap(root, 240, 160, hold_ms=300)
+    for x, y in ((20, 20), (459, 298), (240, 120)):
+        core.wait_frame(root / f'zodiac-target-{x}-{y}.png', lambda rows: zodiac_target(rows, x, y), 60)
+        core.tap(root, x, y, hold_ms=300)
+    core.wait_frame(root / 'zodiac-analog.png', zodiac_panel, 60)
+    time.sleep(1)
+    core.tap(root, 440, 305, hold_ms=300)
+    core.wait_frame(root / 'zodiac-function.png', zodiac_calibration_page, 60)
+    time.sleep(1)
+    core.key(root, 'function', 3000)
+    time.sleep(2)
+    # A socket runner's replay takes only the lines and waits for them to finish.
+    try:
+        core.replay(root, ZODIAC_STICK)
+    except TypeError:
+        core.replay(ZODIAC_STICK)
+    time.sleep(26)
+    # Next, Next, Next and Done sit under x=425 on their pages.
+    for _ in range(8):
+        core.tap(root, 425, 305, hold_ms=300)
+        time.sleep(3)
+        if zodiac_launcher(core.frame(root / 'zodiac-page.png')):
+            break
+    return core.wait_frame(root / 'zodiac-launcher.png', zodiac_launcher, 120)
+
+
 def revo_reset(core, root, hard):
     # Soft: the reset button, a warm boot with C: kept. Hard: a cold start with DRAM cleared.
     # frond prints nothing for either; both go through the splash screen before the desktop.
@@ -1212,7 +1282,7 @@ def setup_device(device, core, root, variant=None):
 SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, 'e3': e3_setup,
                  'zire': zire_setup, 'zire31': zire31_setup, 'z22': z22_setup, 'tg50': tg50_setup, 'iiix': iiix_setup, 'iiix-hires': iiix_hires_setup,
                  'iii': iii_setup, 'pilot': pilot_setup, 'palmpilot': palmpilot_setup,
-                 'dana': dana_setup, 'revo': revo_setup, '5mx': five_mx_setup,
+                 'dana': dana_setup, 'revo': revo_setup, 'zodiac': zodiac_setup, '5mx': five_mx_setup,
                  'series5': series5_setup, 'osaris': osaris_setup, 'geofox': geofox_setup, 'hp-360lx': hp360lx_setup,
                  'treo650': treo650_setup}
 
@@ -1231,7 +1301,7 @@ LAUNCHER_CHECKS = {'wallpaper': launcher_wallpaper,
                    'iiix': iiix_launcher, 'iii': iii_launcher, 'iiix-hires': iiix_hires_launcher, 'dana': dana_launcher,
                    'pilot': pilot_launcher, 'palmpilot': palmpilot_launcher,
                    'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop, '5mx': five_mx_desktop,
-                   'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock,
+                   'zodiac': zodiac_launcher, 'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock,
                    'treo650': treo650_launcher}
 
 

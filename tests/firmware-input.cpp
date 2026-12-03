@@ -665,11 +665,15 @@ class FirmwareInputTest : public QObject {
         QCOMPARE(rom.write("PADHTAL Library", 16), 16);
         QVERIFY(rom.flush());
         QCOMPARE(frondFirmware::detectDevice(path), personal);
+        // A Pilot 1000 chosen for a Personal ROM is refused.
+        QVERIFY(frondFirmware::validateFiles(pilot, path, {}).contains("Choose PalmPilot Personal"));
         QVERIFY(rom.seek(0x300));
         QCOMPARE(rom.write("Net Library", 12), 12);
         QVERIFY(rom.flush());
         QCOMPARE(frondFirmware::detectDevice(path), professional);
         QVERIFY(!frondFirmware::validateFiles(personal, path, {}).isEmpty());
+        QVERIFY(frondFirmware::validateFiles(pilot, path, {}).contains("Professional"));
+        QVERIFY(frondFirmware::validateFiles(pilot5000, path, {}).contains("Professional"));
     }
     void pilotUpgradeRoms() {
         QTemporaryDir dir;
@@ -896,6 +900,70 @@ class FirmwareInputTest : public QObject {
         put(0x10082, 0x766c6974);
         rom.flush();
         QCOMPARE(frondFirmware::detectDevice(romPath), m515);
+    }
+    // The Zodiac 2, Zire 31 and TG50 NOR images are told by their card header's IDs, the big card running to the end.
+    // Each is detected, taken by its own device and refused for every other one.
+    void cardHeaderNors() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const char* ids[] = {"tapwave-zodiac-2", "palm-zire-31", "sony-clie-tg50"};
+        const auto other = {Device::tx, Device::e2, Device::zire72};
+        for (auto id : ids) {
+            const auto device = frondFirmware::deviceFromId(id);
+            QVERIFY2(device != Device::automatic, id);
+            const auto& p = frondFirmware::profile(device);
+            QFile nor(dir.filePath(id));
+            QVERIFY(nor.open(QIODevice::ReadWrite));
+            zireNor(nor, qint64(p.norSize), p.halId, 0, qint64(p.bigCardOffset), qint64(p.norSize - p.bigCardOffset));
+            for (qint64 at : {qint64(0x80), qint64(p.bigCardOffset + 0x80)}) {
+                const char company[] = {char(p.companyId), char(p.companyId >> 8), char(p.companyId >> 16), char(p.companyId >> 24)};
+                QVERIFY(nor.seek(at));
+                QCOMPARE(nor.write(company, 4), qint64(4));
+            }
+            nor.flush();
+            QCOMPARE(frondFirmware::detectDevice(nor.fileName()), device);
+            Device resolved = Device::automatic;
+            QCOMPARE(frondFirmware::validateFiles(Device::automatic, nor.fileName(), {}, &resolved), QString());
+            QCOMPARE(resolved, device);
+            QCOMPARE(frondFirmware::validateFiles(device, nor.fileName(), {}), QString());
+            QVERIFY2(frondFirmware::validateFiles(device, nor.fileName(), nor.fileName()).contains("no NAND"), id);
+            for (auto wrong : other)
+                QVERIFY2(!frondFirmware::validateFiles(wrong, nor.fileName(), {}).isEmpty(), id);
+            for (auto wrongId : ids)
+                if (QString(wrongId) != id)
+                    QVERIFY2(frondFirmware::validateFiles(frondFirmware::deviceFromId(wrongId), nor.fileName(), {}).contains("Choose"), id);
+            // The wrong size for the device is refused, and a card with no header is not detected.
+            QVERIFY(nor.resize(qint64(p.norSize) + 0x1000));
+            QVERIFY2(!frondFirmware::validateFiles(device, nor.fileName(), {}).isEmpty(), id);
+            QVERIFY(nor.resize(0));
+            QVERIFY(nor.resize(qint64(p.norSize)));
+            QCOMPARE(frondFirmware::detectDevice(nor.fileName()), Device::automatic);
+            QVERIFY2(!frondFirmware::validateFiles(device, nor.fileName(), {}).isEmpty(), id);
+        }
+    }
+    // The CLIE T415 takes the m500 family's ROM format with Sony's IDs; no other 68k device takes it, and it takes no other's.
+    void clieT415Rom() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto romPath = dir.filePath("rom");
+        QFile rom(romPath);
+        QVERIFY(rom.open(QIODevice::ReadWrite));
+        const auto t415 = frondFirmware::deviceFromId("sony-clie-t415"), m500 = frondFirmware::deviceFromId("palm-m500");
+        QVERIFY(t415 != Device::automatic && frondFirmware::runs68k(t415));
+        const auto& p = frondFirmware::profile(t415);
+        rom68k(rom, 0x300000, 5, 0x0040, p.companyId, p.halId, 0x2a2, 0x10000000);
+        QCOMPARE(frondFirmware::detectDevice(romPath), t415);
+        Device resolved = Device::automatic;
+        QVERIFY(frondFirmware::validateFiles(Device::automatic, romPath, {}, &resolved).isEmpty());
+        QCOMPARE(resolved, t415);
+        QVERIFY(frondFirmware::validateFiles(t415, romPath, {}).isEmpty());
+        QVERIFY(frondFirmware::validateFiles(t415, romPath, romPath).contains("no NAND"));
+        for (auto wrong : {m500, frondFirmware::deviceFromId("palm-m125"), frondFirmware::deviceFromId("palm-iiix"), Device::tx})
+            QVERIFY(frondFirmware::validateFiles(wrong, romPath, {}).contains("Choose Sony CLI\u00c9 T415"));
+        // The m500's ROM isn't the T415's.
+        rom68k(rom, 0x250000, 5, 0x0040, 0x70616c6d, 0x7674726e, 0x14772, 0x10000000);
+        QCOMPARE(frondFirmware::detectDevice(romPath), m500);
+        QVERIFY(!frondFirmware::validateFiles(t415, romPath, {}).isEmpty());
     }
     void deviceNames() {
         // Settings and the core get the fixed name; it round-trips, and other names detect.

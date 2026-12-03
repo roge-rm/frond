@@ -36,6 +36,8 @@ frond_run = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(frond_run)
 
 CORE = Path(os.environ.get('FROND_CORE') or ROOT / 'out/frond').absolute()
+# The 68k devices run in frond-68k; FROND_CORE_68K picks another binary.
+CORE_68K = Path(os.environ.get('FROND_CORE_68K') or ROOT / 'out/frond-68k').absolute()
 OUT = ROOT / 'build/smoke'
 # FROND_DEVICE_IMAGES points at another copy of the firmware folder (deviceimages/palm).
 PALM = palm_boot.palm_images() / 'Palm'
@@ -92,6 +94,84 @@ SMOKE = {
     'psion-5mx-pro-en': {'device': 'psion-5mx-pro', 'nor': PSION / 'pro.bin',
                         'cf': PSION / 'pro-en.img', 'psion': True, 'word': (72, 258)},
 }
+
+
+def classic(device, rom, size=(160, 160), app='Date Book', taps=((60, 60),), **extra):
+    """A 68k device: its ROM under PALM (run by frond-68k), the launcher's first app and a tap in it. The setup
+    recipe is the profile's. Card slots and sound aren't exercised here (media none, speaker only)."""
+    recipe = palm_boot.rom_device(device)['setup']
+    return dict({'nor': rom, 'nand': None, 'setup': palm_boot.SETUP_RECIPES[recipe].__name__, 'app': app,
+                 'taps': list(taps), 'area': (0, 0, *size), 'media': 'none', 'audio': 'speaker-focused'}, **extra)
+
+
+# Where the other firmware lives next to deviceimages/palm.
+IMAGES = PALM.parent.parent
+ZODIAC_ROM = PALM.parent / 'Tapwave/Zodiac-2/Tapwave-Zodiac-2-v1.1.rom'
+RX1950 = IMAGES / 'winmobile/HP/iPAQ-rx1950/ipaq_rx1950_wm5'
+ZAURUS = IMAGES / 'zaurus/Sharp'
+SMOKE.update({
+    # The Pilots and the OS 3 Palms.
+    'pilot-1000': classic('pilot-1000', 'Pilot-1000/palmos10-en.rom'),
+    'pilot-5000': classic('pilot-5000', 'Pilot-1000/palmos10-en.rom'),
+    'pilot-personal': classic('pilot-personal', 'Pilot-Personal/Palm-OS-2.0-Personal-en.rom'),
+    'pilot-professional': classic('pilot-professional', 'Pilot-Professional/Palm-OS-2.0-Pro-en.rom'),
+    'palm-iii': classic('palm-iii', 'III/Palm-OS-3.0-en.rom'),
+    'palm-iiix': classic('palm-iiix', 'IIIx/Palm-IIIx-3.1-en.rom'),
+    'palm-iiie': classic('palm-iiie', 'IIIx/Palm-IIIx-3.1-en.rom'),
+    'palm-iiixe': classic('palm-iiixe', 'IIIxe/PalmIIIxe.rom'),
+    'palm-iiic': classic('palm-iiic', 'IIIc/Palm-IIIc-4.1-en.rom', taps=((60, 60),)),
+    'palm-v': classic('palm-v', 'V/Palm-V-3.3-en.rom'),
+    'palm-vx': classic('palm-vx', 'Vx/Palm-Vx-4.1-en.rom'),
+    'palm-m100': classic('palm-m100', 'm100/Palm-m100-3.51-en.rom'),
+    'palm-m105': classic('palm-m105', 'm105/Palm-m105-3.5.1.rom'),
+    'palm-m125': classic('palm-m125', 'm125/Palm-m125-4.0.1.rom'),
+    'palm-m130': classic('palm-m130', 'm130/Palm-m130-4.0-en.rom'),
+    'palm-m500': classic('palm-m500', 'm500/Palm-m500-4.1-en.rom'),
+    'palm-m505': classic('palm-m505', 'm505/Palm-m505-4.1-en.rom'),
+    'palm-m515': classic('palm-m515', 'm515/Palm-m515-4.1-en.rom'),
+    'palm-m520': classic('palm-m520', 'm520/Palm-m520-stock.bin', size=(320, 320)),
+    'sony-clie-t415': classic('sony-clie-t415', PALM.parent / 'Sony/CLIE-T415/extracted/Sony_T415.rom', size=(320, 320),
+                              app='Date Book'),
+    'ibm-workpad-c500': classic('ibm-workpad-c500', PALM.parent / 'IBM/WorkPad-C500/ibm_workpad_c500.rom'),
+    'alphasmart-dana': classic('alphasmart-dana', PALM.parent / 'AlphaSmart/Dana/AlphaSmart-Dana-1.5.rom',
+                               size=(560, 160), taps=((100, 60),)),
+    'alphasmart-dana-wireless': classic('alphasmart-dana-wireless', PALM.parent / 'AlphaSmart/Dana/AlphaSmart-Dana-1.5.rom',
+                                        size=(560, 160), taps=((100, 60),)),
+    # The Zodiacs run with nothing injected; both models take the one 1.1 ROM.
+    'tapwave-zodiac-2': {'nor': ZODIAC_ROM, 'nand': None, 'setup': 'zodiac_setup', 'app': 'Date Book',
+                         'taps': [(100, 100)], 'area': (0, 0, 480, 320), 'media': 'none', 'audio': 'speaker-focused'},
+    'tapwave-zodiac-1': {'nor': ZODIAC_ROM, 'nand': None, 'setup': 'zodiac_setup', 'app': 'Date Book',
+                         'taps': [(100, 100)], 'area': (0, 0, 480, 320), 'media': 'none', 'audio': 'speaker-focused'},
+    # The rx1950 takes HP's CEBL.nbf and CEOS.nbf; Windows Mobile 5 has no Palm OS app launcher to name, so its
+    # smoke is the save and reload of the settled Today screen (reload_only).
+    'hp-ipaq-rx1950': {'nor': RX1950 / 'CEBL.nbf', 'nand': RX1950 / 'CEOS.nbf', 'setup': 'rx1950_setup',
+                       'reload_only': True, 'area': (0, 0, 240, 320), 'media': 'none', 'audio': 'speaker-focused'},
+    # The Zaurus models boot from their Sharp DBK; the C3000, C3100 and C3200 also need an internal disk made from
+    # the model's HDD1 archive (hdd1), put in the machine folder before the first boot.
+    'sharp-zaurus-sl-c1000': {'nor': ZAURUS / 'SL-C1000/recovery/extracted/C1000NAND240305/SYSTC100.DBK',
+                              'nand': None, 'setup': 'zaurus_setup', 'reload_only': True,
+                              'area': (0, 0, 480, 640), 'media': 'none', 'audio': 'speaker-focused',
+                              'zaurus': True},
+    'sharp-zaurus-sl-c3000': {'nor': ZAURUS / 'SL-C3000/recovery/SYSTC300.DBK', 'nand': None,
+                              'hdd1': ZAURUS / 'SL-C3000/extracted/hdd1.tar',
+                              'setup': 'zaurus_setup', 'reload_only': True, 'area': (0, 0, 480, 640),
+                              'media': 'none', 'audio': 'speaker-focused', 'zaurus': True},
+    'sharp-zaurus-sl-c3100': {'nor': ZAURUS / 'SL-C3100/recovery/extracted/SYSTC310/SYSTC310.DBK', 'nand': None,
+                              'hdd1': ZAURUS / 'SL-C3100/recovery/SLC3100SYSPART.zip',
+                              'setup': 'zaurus_setup', 'reload_only': True, 'area': (0, 0, 480, 640),
+                              'media': 'none', 'audio': 'speaker-focused', 'zaurus': True},
+    'sharp-zaurus-sl-c3200': {'nor': ZAURUS / 'SL-C3200/recovery/extracted/SYSTC320/SYSTC320.DBK', 'nand': None,
+                              'hdd1': ZAURUS / 'SL-C3200/recovery/SLC3200SYSPART.zip',
+                              'setup': 'zaurus_setup', 'reload_only': True, 'area': (0, 0, 480, 640),
+                              'media': 'none', 'audio': 'speaker-focused', 'zaurus': True},
+    # The Revo Plus runs the Revo's ROM; the 618c has its own 16 MiB one. The HP 360LX runs HP's CE 2.0 nk.bin.
+    'psion-revo-plus': {'nor': PALM.absolute().parents[1] / 'psion/Psion/Revo/Revo_v1.06(390)_eng.bin',
+                        'nand': None, 'setup': 'revo_setup', 'area': (0, 0, 480, 160)},
+    'psion-revo-618c': {'nor': PALM.absolute().parents[1] / 'psion/Psion/Revo-618c/Revo_v1.08(14)_chitr.bin',
+                        'nand': None, 'setup': 'revo_setup', 'area': (0, 0, 480, 160)},
+    'hp-360lx': {'nor': IMAGES / 'winmobile/HP/320LX/hp_320lx_ce2/nk.bin', 'nand': None, 'setup': 'hp360lx_setup',
+                 'reload_only': True, 'area': (0, 0, 640, 240), 'media': 'none', 'audio': 'speaker-focused'},
+})
 PROBES = {'sd': 'FrondSDProbe.prc', 'audio': 'FrondAudioProbe.prc'}
 SD_MIB = 32
 
@@ -130,6 +210,10 @@ class Run:
             boot = ['--device', cfg.get('device', device), str(PALM / primary)]
             if cfg.get('nand'):
                 boot += ['--nand', str(PALM / cfg['nand'])]
+            if cfg.get('zaurus'):
+                boot += ['--zaurus-factory-reset', '--work-folder', str(work)]
+                if (work / 'microdrive.img').is_file():
+                    boot += ['--microdrive', str(work / 'microdrive.img'), '--microdrive-writable']
             for source, flag in (('os', '--psion-os'), ('cf', '--cf')):
                 if cfg.get(source):
                     boot += [flag, str(cfg[source]), '--work-folder', str(work)]
@@ -139,7 +223,8 @@ class Run:
         # Under a heavy emulator slot where the machine has heavy (not on a plain test host).
         if cfg.get('setup') == 'treo650_setup':
             boot.append('--emulated-time')
-        command = (['heavy', 'emulator'] if shutil.which('heavy') else []) + [str(CORE), *boot, *map(str, extra), '--desktop-socket', address]
+        core = CORE_68K if cfg.get('device', device) in palm_boot.DEVICES_68K else CORE
+        command = (['heavy', 'emulator'] if shutil.which('heavy') else []) + [str(core), *boot, *map(str, extra), '--desktop-socket', address]
         if sound:
             env.update(SDL_AUDIODRIVER='disk', SDL_DISKAUDIOFILE=str(sound))
         else:
@@ -327,7 +412,7 @@ def missing(device, action):
         return 'set FROND_PSION_IMAGES to the private Psion fixtures'
     if not cfg.get('psion') and not os.environ.get('FROND_DEVICE_IMAGES') and not cfg.get('optional'):
         return 'set FROND_DEVICE_IMAGES to the firmware folder (deviceimages/palm)'
-    for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand'), cfg.get('os'), cfg.get('cf')):
+    for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand'), cfg.get('os'), cfg.get('cf'), cfg.get('hdd1')):
         if name and not (PALM / name).is_file():
             return f'firmware {PALM / name} is missing'
     return None
@@ -343,13 +428,17 @@ def workdir(device):
 def make_session(device):
     work = workdir(device)
     cfg = SMOKE[device]
+    if cfg.get('hdd1'):
+        # The internal disk of the Zaurus models that have one, made from the model's HDD1 archive.
+        subprocess.run([str(CORE), '--zaurus-cf', '--device', device, '--hdd1', str(cfg['hdd1']),
+                        '--output', str(work / 'microdrive.img')], check=True, capture_output=True)
     run = Run(device, work)
     try:
         if cfg.get('psion'):
             palm_boot.setup_device(cfg.get('device', device), run.boot, work)
         else:
             getattr(palm_boot, cfg['setup'])(run.boot, work)
-            if device != 'psion-revo' and cfg.get('setup') != 'treo650_setup':
+            if palm_boot.rom_device(cfg.get('device', device))['os'] == 'palm-os' and cfg.get('setup') != 'treo650_setup':
                 run.ready()
         time.sleep(1)
         session = OUT / 'machines' / device
@@ -409,6 +498,28 @@ def smoke_revo(device):
     finally:
         run.close()
     return ['Calc', 'save+reload']
+
+
+def smoke_reload(device):
+    """A device with no app launcher to name: the settled screen survives a save and a reload in a new process."""
+    work = workdir(device)
+    area = SMOKE[device]['area']
+    run = Run(device, work, session_path(device))
+    try:
+        time.sleep(3)
+        first = run.frame(work / 'launcher.png')
+        need(first is not None, 'the LCD is off')
+        run.require('save', work / 'saved.session')
+    finally:
+        run.close()
+    run = Run(device, work, work / 'saved.session')
+    try:
+        time.sleep(3)
+        again = run.frame(work / 'reloaded.png')
+        need(again and differing(first, again, area) < .02, 'the reloaded screen differs from the saved one')
+    finally:
+        run.close()
+    return ['save+reload']
 
 
 def smoke_psion_cf(device):
@@ -547,13 +658,31 @@ def smoke(device, probes):
     return steps
 
 
+def list_devices(devices):
+    """Prints each device's core, firmware files and setup recipe, and whether its firmware is on this machine."""
+    bad = 0
+    for device in devices:
+        cfg = SMOKE[device]
+        core = 'frond-68k' if cfg.get('device', device) in palm_boot.DEVICES_68K else 'frond'
+        files = [cfg.get(k) for k in ('boot_nand', 'nor', 'nand', 'os', 'cf', 'hdd1') if cfg.get(k)]
+        recipe = cfg.get('setup') or 'psion'
+        found = [(PALM / f).is_file() for f in files]
+        ok = hasattr(palm_boot, recipe) or cfg.get('psion')
+        bad += not ok
+        print(f'{device:28} {core:10} {recipe:16} firmware {"found" if found and all(found) else "missing"}'
+              f'{"" if ok else "  NO RECIPE"}')
+    return 1 if bad else 0
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('action', choices=['sessions', 'run'])
+    p.add_argument('action', choices=['sessions', 'run', 'list'])
     p.add_argument('devices', nargs='*', choices=list(SMOKE))
     args = p.parse_args()
     for device in SMOKE:
         need(SMOKE[device].get('device', device) in ROM_DEVICES, f'{device} is not in tools/palm_boot.py')
+    if args.action == 'list':
+        return list_devices(args.devices or list(SMOKE))
     need(CORE.is_file(), 'build the core first: make')
     OUT.mkdir(parents=True, exist_ok=True)
     OUT.chmod(0o700)
@@ -577,8 +706,10 @@ def main():
                     failed.append(device)
                 continue
             cfg = SMOKE[device]
-            if device == 'psion-revo':
+            if cfg.get('setup') == 'revo_setup':
                 steps = smoke_revo(device)
+            elif cfg.get('reload_only'):
+                steps = smoke_reload(device)
             elif cfg.get('psion'):
                 steps = smoke_psion_cf(device)
             else:
