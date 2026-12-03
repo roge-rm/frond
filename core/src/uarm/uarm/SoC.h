@@ -343,6 +343,8 @@ class SoC {
         static PenEvent PenUp();
     };
 
+    void PushPointer(const PenEvent& event);
+
     struct KeyEvent {
         bool keyDown;
         enum KeyId key;

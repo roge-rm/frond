@@ -64,7 +64,6 @@ class Guest : public SoC {
         int dx=0,dy=0;
         while(penEventQueue->GetSize() && penEventQueue->Peek().pointer==PenEvent::Pointer::moveBy) {
             const auto e=penEventQueue->Pop();
-            assert(e.x || e.y);
             dx+=e.x;dy+=e.y;
         }
         return {dx,dy};
@@ -4096,6 +4095,54 @@ static void geofoxControls() {
     lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
     input.HandleEvent(lost);
     guest.pointerTouch(false);
+    guest.noPen();
+    // Menu clicked during a pad drag keeps the mouse captured for the drag.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy);
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_RIGHT);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_RIGHT);
+    assert(input.WantsCapture());
+    padMouse(SDL_MOUSEMOTION, cx + 10, cy);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 10, cy);
+    assert(!input.WantsCapture());
+    guest.pointerEvent(false, true, true);
+    guest.pointerEvent(false, true, false);
+    assert(guest.strokes() == std::make_pair(20, 0));
+    guest.noPen();
+    // A second finger tapping the screen during a tap then drag leaves the held Touch alone.
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 9000);
+    padTouch(SDL_FINGERUP, cx, cy, 1, 9050);
+    padTouch(SDL_FINGERDOWN, cx, cy, 1, 9100);
+    padTouch(SDL_FINGERDOWN, layout.screen.x + 50, layout.screen.y + 50, 2);
+    padTouch(SDL_FINGERUP, layout.screen.x + 50, layout.screen.y + 50, 2);
+    padMouse(SDL_MOUSEBUTTONDOWN, layout.screen.x + 60, layout.screen.y + 60);
+    padMouse(SDL_MOUSEBUTTONUP, layout.screen.x + 60, layout.screen.y + 60);
+    padTouch(SDL_FINGERMOTION, cx + 5, cy, 1, 9200);
+    padTouch(SDL_FINGERUP, cx + 5, cy, 1, 9300);
+    for (bool down : {true, false, true}) guest.pointerTouch(down);
+    assert(guest.strokes() == std::make_pair(10, 0));
+    guest.pointerTouch(false);
+    guest.noPen();
+    // A long drag behind a Touch up still waiting for its hold: the moves add up in one event and
+    // the up stays, even past the queue's 64 events.
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 10000);
+    padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 10050);
+    padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 20000);
+    for (int i = 1; i <= 200; ++i) padMouse(SDL_MOUSEMOTION, cx + (i % 2 ? 1 : 3) * (i / 2 + 1) % 60, cy - i % 50);
+    padMouse(SDL_MOUSEMOTION, cx + 25, cy - 7);
+    padMouse(SDL_MOUSEBUTTONUP, cx + 25, cy - 7);
+    guest.pointerTouch(true);
+    guest.pointerTouch(false);
+    assert(guest.strokes() == std::make_pair(50, -14));
+    guest.noPen();
+    // Taps past the queue's size: whole down and up pairs go, never one edge alone.
+    for (int i = 0; i < 40; ++i) {
+        padMouse(SDL_MOUSEBUTTONDOWN, cx, cy, SDL_BUTTON_LEFT, 30000 + 1000 * i);
+        padMouse(SDL_MOUSEBUTTONUP, cx, cy, SDL_BUTTON_LEFT, 30000 + 1000 * i + 50);
+    }
+    for (int i = 0; i < 32; ++i) {
+        guest.pointerTouch(true);
+        guest.pointerTouch(false);
+    }
     guest.noPen();
     // A finger dragged off the pad onto the screen keeps stroking.
     padTouch(SDL_FINGERDOWN, cx, cy);
