@@ -441,6 +441,16 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 }
             }, this);
         }
+        // Sharp's reboot puts the loader's reboot mark in MSC0's upper half, 0x7ee0, then drives ON_RESET high.
+        // The PROM boots again on that mark. Without it (power off) the PROM waits for Power, which a direct
+        // boot doesn't model, so only the reboot resets here.
+        pxaGpioSetNotif(gpio, spitzOnReset, [](void* context, uint32_t, bool, bool high) {
+            auto& soc = *static_cast<SocPXA*>(context);
+            if (high && !soc.restoringPowerState && soc.spitzDirectBoot &&
+                pxaGpioGetState(soc.gpio, spitzOnReset) == PxaGpioStateHigh &&
+                (pxaMemCtrlrMsc(soc.memCtrl, 0) >> 16) == 0x7ee0)
+                soc.guestResetRequested = true;
+        }, this);
         pxaPwrClkSetClockObserver(pwrClk, this, [](void* context) {
             auto& soc = *static_cast<SocPXA*>(context);
             RefreshIrConfiguration(context);

@@ -252,6 +252,12 @@ uint64_t SocGeneric<T>::RunUntil(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         }
 
         scheduler->Advance(cyclesAdvanced, rate);
+        if constexpr (!injected) {
+            if (this->guestResetRequested) {
+                this->guestResetRequested = false;
+                this->Reset();
+            }
+        }
         if (rate == cyclesPerSecond) {
             cycles += cyclesAdvanced;
         } else {
