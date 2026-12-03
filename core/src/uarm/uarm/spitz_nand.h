@@ -50,10 +50,27 @@ bool spitzReadNandInfo(const uint8_t* data, size_t size, SpitzNandInfo& info);
 bool spitzImportDbk(const uint8_t* data, size_t size, std::vector<uint8_t>& raw);
 // Reads the stock Linux zImage from the Sharp logical boot partition.
 bool spitzExtractKernel(const uint8_t* raw, size_t size, std::vector<uint8_t>& kernel);
+// Sharp's NAND loader (MAINTE.BIN): the first 0x40000 bytes of the logical boot area, which the
+// PROM copies to VA 0x210000. Fails when the area isn't mapped or doesn't start with an ARM branch.
+constexpr size_t spitzLoaderSize = 0x40000;
+bool spitzReadLoader(const uint8_t* raw, size_t size, std::vector<uint8_t>& loader);
+
+// Whether a raw NAND holds Sharp's update mode: the loader, the maintenance zImage at logical
+// 0x220000 and the maintenance INITRD.GZ at 0x360000, all three read by MAINTE.
+bool spitzHasUpdateMode(const uint8_t* raw, size_t size);
+
+enum class SpitzMaintenanceCopy { copied, badNand, badDbk, otherModel, noMaintenance, noSpace };
+// Copies MAINTE.BIN, the maintenance zImage and INITRD.GZ with their version-block entries from a
+// Sharp service backup (DBK) of the same model into a raw NAND, for NANDs built from an updater,
+// which has none of them. The rest of the NAND is left as it was.
+SpitzMaintenanceCopy spitzCopyMaintenance(std::vector<uint8_t>& raw, const uint8_t* dbk, size_t dbkSize);
 
 SpitzNand* spitzNandInit(ArmMem* mem, Reschedule reschedule, uint8_t* raw, size_t size,
                          const MemoryBuffer* pageBuffer);
 void spitzNandDestroy(SpitzNand* controller);
+// Whether the NAND's chip select is a 16-bit bus (MSC1 RBW3), where a word read is two bus beats
+// that each read a NAND byte. Without it every word read is two beats.
+void spitzNandSetBusWidth(SpitzNand* controller, bool (*sixteenBit)(void* context), void* context);
 NAND* spitzNandGetNand(SpitzNand* controller);
 
 template <typename T>

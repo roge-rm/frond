@@ -282,6 +282,12 @@ private:
                 count = 0xff;
                 Complete(bus);
                 break;
+            case 0x90:  // EXECUTE DEVICE DIAGNOSTIC: passed, code 1 in the error register with ERR clear
+                count = sector = 1;
+                cylinderLow = cylinderHigh = 0;
+                Complete(bus);
+                error = 0x01;
+                break;
             case 0x10: case 0x70: case 0x91:  // RECALIBRATE, SEEK, INITIALIZE DEVICE PARAMETERS
                 Complete(bus);
                 break;
@@ -365,7 +371,7 @@ struct CfConfig {
     uint8_t IoMode() const { return option & 0x3f; }
 
     uint8_t Attribute(uint32_t offset, bool write, uint8_t value, bool powered, bool ready,
-                      bool rawIrq, bool microdrive = false) {
+                      bool rawIrq, bool microdrive = false, bool primaryModes = false) {
         if (!powered || (offset & 1)) return 0xff;
         switch (offset) {
             case base:
@@ -384,7 +390,10 @@ struct CfConfig {
                 if (ready) {
                     const auto index = offset / 2;
                     if (microdrive && index < sizeof(microdriveCis)) return microdriveCis[index];
-                    if (!microdrive && index < sizeof(compactFlashCis)) return compactFlashCis[index];
+                    if (!microdrive && primaryModes && index < sizeof(compactFlashCisPrimary))
+                        return compactFlashCisPrimary[index];
+                    if (!microdrive && !primaryModes && index < sizeof(compactFlashCis))
+                        return compactFlashCis[index];
                 }
                 return 0xff;
         }
@@ -418,6 +427,23 @@ private:
         0x22, 2, 1, 1,
         0x1a, 5, 1, 1, 0, 2, 0x0f,
         0x1b, 8, 0xc1, 0x41, 0x19, 1, 0xb5, 0x1e, 0x64, 0x20,
+        0x14, 0,
+        0xff,
+    };
+
+    // The same card listing the primary (0x1f0, 0x3f6) and secondary (0x170, 0x376) I/O modes after the
+    // contiguous one, like real CF cards. Sharp's MAINTE only takes an entry with an I/O address range.
+    static constexpr uint8_t compactFlashCisPrimary[] = {
+        0x01, 3, 0xdb, 0x01, 0xff,
+        0x18, 2, 0xdf, 1,
+        0x15, 22, 4, 1, 'F','r','o','n','d', 0,
+                        'C','o','m','p','a','c','t','F','l','a','s','h', 0, 0xff,
+        0x21, 2, 4, 1,
+        0x22, 2, 1, 1,
+        0x1a, 5, 1, 3, 0, 2, 0x0f,
+        0x1b, 8, 0xc1, 0x41, 0x19, 1, 0xb5, 0x1e, 0x64, 0x20,
+        0x1b, 15, 0xc2, 0x41, 0x19, 1, 0xb5, 0x1e, 0xea, 0x61, 0xf0, 0x01, 0x07, 0xf6, 0x03, 0x01, 0x20,
+        0x1b, 15, 0xc3, 0x41, 0x19, 1, 0xb5, 0x1e, 0xea, 0x61, 0x70, 0x01, 0x07, 0x76, 0x03, 0x01, 0x20,
         0x14, 0,
         0xff,
     };

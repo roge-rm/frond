@@ -4,13 +4,22 @@
 #include <array>
 #include <cstdint>
 
-class Microwire64x16 {
+template <unsigned addressBits>
+class Microwire16 {
+    static_assert(addressBits >= 2 && addressBits <= 6);
+    static constexpr unsigned wordCount = 1u << addressBits;
+    static constexpr unsigned addressMask = wordCount - 1;
+    // Both the 93C06 and 93C46 use six address clocks. Only the low four select a 93C06 word.
+    static constexpr unsigned commandAddressBits = 6;
+    static constexpr unsigned commandLength = commandAddressBits + 3;
+    static constexpr unsigned controlShift = commandAddressBits - 2;
+    static constexpr unsigned startBit = 1u << (commandLength - 1);
  public:
     enum Phase : uint32_t { start, command, read, write, writeAll, done, aborted };
     enum Operation : uint32_t { none, programWord, eraseWord, programAll, eraseAll };
     // Serial state and write time use integers so untrusted snapshots can be checked before adoption.
     struct State {
-        std::array<uint16_t, 64> words{};
+        std::array<uint16_t, wordCount> words{};
         uint32_t selected{}, clock{}, enabled{}, phase{}, commandBits{}, commandValue{};
         uint32_t address{}, readBit{}, dataBits{}, data{}, queued{}, polling{};
         uint32_t pending{}, pendingAddress{}, pendingValue{};
@@ -21,7 +30,7 @@ class Microwire64x16 {
     static constexpr uint64_t writeTimeNs = 6000000;
     static constexpr uint64_t writeAllTimeNs = 15000000;
 
-    Microwire64x16() { state.words.fill(0xffff); }
+    Microwire16() { state.words.fill(0xffff); }
     const State& Save() const { return state; }
     bool Load(const State& candidate) {
         if (!Valid(candidate)) return false;
@@ -30,9 +39,9 @@ class Microwire64x16 {
     }
     static bool Valid(const State& s) {
         if (s.selected > 1 || s.clock > 1 || s.enabled > 1 || s.polling > 1 ||
-            s.phase > aborted || s.commandBits > 9 || s.commandValue > 0x1ff ||
-            s.address >= 64 || s.readBit > 16 || s.dataBits > 16 || s.data > 0xffff ||
-            s.queued > eraseAll || s.pending > eraseAll || s.pendingAddress >= 64 ||
+            s.phase > aborted || s.commandBits > commandLength || s.commandValue >= 2 * startBit ||
+            s.address >= wordCount || s.readBit > 16 || s.dataBits > 16 || s.data > 0xffff ||
+            s.queued > eraseAll || s.pending > eraseAll || s.pendingAddress >= wordCount ||
             s.pendingValue > 0xffff || s.remainingNs >
                 (s.pending == programAll ? writeAllTimeNs : writeTimeNs)) return false;
         if (bool(s.remainingNs) != bool(s.pending)) return false;
@@ -40,11 +49,11 @@ class Microwire64x16 {
         if (!s.selected && (s.phase != start || s.commandBits || s.commandValue ||
                             s.readBit || s.dataBits || s.data || s.queued || s.polling)) return false;
         if (s.phase == start && (s.commandBits || s.commandValue || s.address || s.readBit || s.dataBits || s.data || s.queued)) return false;
-        if (s.phase == command && (s.address || !s.commandBits || s.commandBits >= 9 ||
+        if (s.phase == command && (s.address || !s.commandBits || s.commandBits >= commandLength ||
                                    s.commandValue < (1u << (s.commandBits - 1)) ||
                                    s.commandValue >= (1u << s.commandBits))) return false;
         if (s.phase >= read && s.phase <= done &&
-            (s.commandBits != 9 || s.commandValue < 0x100)) return false;
+            (s.commandBits != commandLength || s.commandValue < startBit)) return false;
         if (s.phase != read && s.readBit) return false;
         if (s.phase != write && s.phase != writeAll && s.phase != done && (s.dataBits || s.data)) return false;
         if (s.dataBits < 16 && s.data >= (1u << s.dataBits)) return false;
@@ -54,13 +63,13 @@ class Microwire64x16 {
         if (s.polling && (s.phase != start || s.commandBits || s.queued)) return false;
         if (s.phase == aborted && (s.commandBits || s.commandValue || s.address ||
                                    s.readBit || s.dataBits || s.data || s.queued || s.polling)) return false;
-        if (s.phase == read && ((s.commandValue >> 6) != 6 || s.dataBits || s.data || s.queued)) return false;
-        if (s.phase == write && ((s.commandValue >> 6) != 5 || s.address != (s.commandValue & 63))) return false;
-        if (s.phase == writeAll && ((s.commandValue & 0x1f0) != 0x110 || s.address != (s.commandValue & 63))) return false;
+        if (s.phase == read && ((s.commandValue >> commandAddressBits) != 6 || s.dataBits || s.data || s.queued)) return false;
+        if (s.phase == write && ((s.commandValue >> commandAddressBits) != 5 || s.address != (s.commandValue & addressMask))) return false;
+        if (s.phase == writeAll && ((s.commandValue >> controlShift) != 0x11 || s.address != (s.commandValue & addressMask))) return false;
         if (s.phase == done && s.commandValue) {
-            const auto op = (s.commandValue >> 6) & 3;
-            const auto control = (s.commandValue & 63) >> 4;
-            if (s.address != (s.commandValue & 63) || op == 2) return false;
+            const auto op = (s.commandValue >> commandAddressBits) & 3;
+            const auto control = (s.commandValue >> controlShift) & 3;
+            if (s.address != (s.commandValue & addressMask) || op == 2) return false;
             if (op == 0 && ((control == 0 && s.enabled) || (control == 3 && !s.enabled))) return false;
             if ((op == 1 || (op == 0 && control == 1)) && s.dataBits != 16) return false;
             if ((op == 3 || (op == 0 && control != 1)) && (s.dataBits || s.data)) return false;
@@ -103,7 +112,7 @@ class Microwire64x16 {
         if (!rising || state.polling || state.remainingNs) return;
         if (state.phase == read) {
             if (state.readBit == 16) {
-                state.address = (state.address + 1) & 63;
+                state.address = (state.address + 1) & addressMask;
                 state.readBit = 1;
             } else ++state.readBit;
             return;
@@ -119,7 +128,7 @@ class Microwire64x16 {
             if (data) { state.phase = command; state.commandValue = 1; state.commandBits = 1; }
         } else if (state.phase == command) {
             state.commandValue = (state.commandValue << 1) | data;
-            if (++state.commandBits == 9) Decode();
+            if (++state.commandBits == commandLength) Decode();
         } else {
             state.data = (state.data << 1) | data;
             if (++state.dataBits == 16) {
@@ -155,15 +164,15 @@ class Microwire64x16 {
         state.address = state.readBit = state.dataBits = state.data = state.queued = state.polling = 0;
     }
     void Decode() {
-        state.address = state.commandValue & 63;
-        const auto op = (state.commandValue >> 6) & 3;
+        state.address = state.commandValue & addressMask;
+        const auto op = (state.commandValue >> commandAddressBits) & 3;
         if (op == 2) state.phase = read;
         else if (op == 1) state.phase = write;
         else if (op == 3) {
             state.phase = done;
             state.queued = state.enabled ? eraseWord : none;
         } else {
-            const auto control = state.address >> 4;
+            const auto control = (state.commandValue >> controlShift) & 3;
             state.phase = done;
             if (control == 0) state.enabled = 0;
             else if (control == 3) state.enabled = 1;
@@ -172,4 +181,7 @@ class Microwire64x16 {
         }
     }
 };
+
+using Microwire64x16 = Microwire16<6>;
+using Microwire16x16 = Microwire16<4>;
 #endif

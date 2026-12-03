@@ -67,11 +67,13 @@ SoC::~SoC() {
 
 void SoC::KeyDown(enum KeyId key) {
     if (key == keyIdPower) powerHeld = true;
+    if (key == keyIdSelect) selectHeld = true;
     if (key != keyIdPower || PowerButtonSupported()) keyEventQueue->Push(KeyEvent::KeyDown(key));
 }
 
 void SoC::KeyUp(enum KeyId key) {
     if (key == keyIdPower) powerHeld = false;
+    if (key == keyIdSelect) selectHeld = false;
     if (key != keyIdPower || PowerButtonSupported()) keyEventQueue->Push(KeyEvent::KeyUp(key));
 }
 
@@ -91,6 +93,21 @@ void SoC::PenDown(int x, int y) {
         std::min<int>(std::max<int>(x, 0), displayConfiguration.width),
         std::min<int>(std::max<int>(y, 0),
                       displayConfiguration.height + displayConfiguration.graffitiHeight)));
+}
+
+void SoC::PointerMove(int x, int y) {
+    if (GetDeviceType() != deviceTypeGeofoxOne) return;
+    auto event = PenEvent::PenDown(x, y);
+    event.pointer = PenEvent::Pointer::move;
+    penEventQueue->Push(event);
+}
+
+void SoC::PointerMenu(bool down) {
+    if (GetDeviceType() != deviceTypeGeofoxOne) return;
+    auto event = PenEvent::PenUp();
+    event.pointer = PenEvent::Pointer::menu;
+    event.penDown = down;
+    penEventQueue->Push(event);
 }
 
 bool SoC::SpitzTabletKeyDown(unsigned index) {

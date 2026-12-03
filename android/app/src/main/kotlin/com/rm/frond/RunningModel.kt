@@ -46,7 +46,7 @@ class RunningModel(
         private set
     private var secondWriteProtected by mutableStateOf<Boolean?>(null)
     fun protectionOf(n: Int) = if (n == 0) writeProtected else secondWriteProtected
-    override val title get() = if (device.compactFlash && cardSlot == 1) "CompactFlash" else device.cardLabel
+    override val title get() = if (device.compactFlash && cardSlot == 1) device.compactFlashLabel else device.cardLabel
     override val canWrite get() =
         (!(device.compactFlash && cardSlot == 1) && !device.memoryStick && !device.sdWriteProtection) || protectionOf(cardSlot) == false
     override val leaveLabel get() = if (device.zaurus || device.compactFlash && cardSlot == 1) "Done" else "Insert"
@@ -99,7 +99,9 @@ class RunningModel(
             val saved = machineDir?.let { ZaurusCfSlot.read(it) }
             if (saved != null) {
                 try {
-                    s = c.restoreCompactFlash(s, saved)
+                    val modemIn = device.geofox && saved.inserted &&
+                        link?.request("geofox-modem-state", timeoutSeconds = 10)?.message?.startsWith("modem ") == true
+                    s = c.restoreCompactFlash(s, if (modemIn) saved.copy(inserted = false) else saved)
                 } catch (e: Exception) {
                     startPutInError = "Couldn't restore the removable CF card" to SdCard.message(e)
                     return SdCard.State.UNKNOWN
@@ -267,6 +269,27 @@ class RunningModel(
     var hpPcCard by mutableStateOf<String?>(null)
         private set
 
+    var geofoxModem by mutableStateOf<String?>(null)
+        private set
+
+    fun readGeofoxModem() {
+        if (!device.geofox || busy != null || waitingForGdb) return
+        val l = link ?: return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("geofox-modem-state", timeoutSeconds = 10) }
+            if (busy == null && reply.ok) geofoxModem = reply.message.substringBefore(' ')
+        }
+    }
+
+    fun changeGeofoxModem(insert: Boolean) {
+        device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
+            val reply = l.request("geofox-modem", if (insert) "modem" else "off", timeoutSeconds = 10)
+            if (!reply.ok) return@device reply.message
+            activity.runOnUiThread { geofoxModem = reply.message.substringBefore(' ') }
+            null
+        }
+    }
+
     fun readHpCards() {
         if (!device.hp360lx || busy != null || waitingForGdb) return
         val l = link ?: return
@@ -384,7 +407,7 @@ class RunningModel(
         private set
 
     private fun slotInfo(s: SdCard.State, n: Int = 0): SlotShown {
-        if (device.compactFlash && n == 1) return SlotShown(if (s == SdCard.State.NONE) "No card" else "CompactFlash card")
+        if (device.compactFlash && n == 1) return SlotShown(if (s == SdCard.State.NONE) "No card" else if (device.geofox) "PC Card" else "CompactFlash card")
         val dir = machineDir
         val pending = n == 0 && SdCard.pendingFor(activity.applicationContext, FrondActivity.running?.session) != null
         if (s == SdCard.State.PALM_WIFI) return SlotShown("Palm Wi-Fi Card")
@@ -1394,6 +1417,21 @@ class RunningModel(
     // Both go back to the Palm, where the reset or rotation shows.
     fun reset() = device("Resetting", "Couldn't reset", true) { send(it, "reset") }
 
+    // Whether the Zaurus NAND has Sharp's update mode; null until the core says.
+    var zaurusUpdateMode by mutableStateOf<Boolean?>(null)
+        private set
+
+    fun readZaurusUpdateMode() {
+        val l = link ?: return
+        if (!device.zaurus || waitingForGdb || busy != null) return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("zaurus-update-state", timeoutSeconds = 5) }
+            zaurusUpdateMode = if (reply.ok) reply.message == "available" else null
+        }
+    }
+
+    fun startUpdateMode() = device("Resetting", "Couldn't start update mode", true) { send(it, "zaurus-update-mode") }
+
     fun rotate() = device("Rotating", "Couldn't rotate", true) { send(it, "rotate") }
 
     var zaurusMmc by mutableStateOf<Boolean?>(null)
@@ -1604,7 +1642,7 @@ class RunningModel(
 
     fun readPsionCase() {
         val l = link ?: return
-        if (!device.epoc || waitingForGdb) return
+        if ((!device.epoc || device.geofox) || waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("psion-case", timeoutSeconds = 5) }
             if (reply.ok && link === l) psionCase = reply.message

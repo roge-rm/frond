@@ -128,6 +128,10 @@ struct Preferences {
     bool wifiModule{true};
     // Psion Revo Plus: the Diamond Mako model (US locale) instead of the Revo Plus (UK).
     bool mako{false};
+    int series5RamMib{8};
+    int osarisRamMib{8};
+    int geofoxRamMib{16};
+    QString geofoxKeyboard;
     frondDana::Preferences danaView;
     // ARM devices: a MIPS readout in the corner of the Palm.
     bool showMips{false};
@@ -232,6 +236,12 @@ inline bool readPreferences(const QString& path, Preferences* result) {
     const auto port = object.value("usbPort").toString();
     result->usbPort = port == "printer" || port == "wifi" ? port : object.value("usbPrinter").toBool(false) ? "printer" : "off";
     result->wifiModule = object.value("wifiModule").toBool(true);
+    result->series5RamMib = object.value("series5RamMib").toInt() == 4 ? 4 : 8;
+    const int osarisRam = object.value("osarisRamMib").toInt();
+    result->osarisRamMib = osarisRam == 4 || osarisRam == 16 ? osarisRam : 8;
+    result->geofoxRamMib = object.value("geofoxRamMib").toInt() == 4 ? 4 : 16;
+    const auto keyboard = object.value("geofoxKeyboard").toString();
+    result->geofoxKeyboard = keyboard == "uk" || keyboard == "us" ? keyboard : QString();
     result->mako = object.value("psionModel").toString() == QLatin1String("mako");
     if (object.value("infrared").isString()) {
         result->infrared = object.value("infrared").toString();
@@ -271,6 +281,10 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (prefs.usbPort == "printer") object.insert("usbPrinter", true);
     if (!prefs.wifiModule) object.insert("wifiModule", false);
     if (prefs.mako) object.insert("psionModel", "mako");
+    if (prefs.geofoxRamMib == 4) object.insert("geofoxRamMib", 4);
+    if (!prefs.geofoxKeyboard.isEmpty()) object.insert("geofoxKeyboard", prefs.geofoxKeyboard);
+    if (prefs.series5RamMib == 4) object.insert("series5RamMib", 4);
+    if (prefs.osarisRamMib != 8) object.insert("osarisRamMib", prefs.osarisRamMib);
     if (prefs.contrastSet) object.insert("contrast", std::clamp(prefs.contrast, 0, 100));
     if (prefs.peripheralsSet) {
         object.insert("infrared", prefs.infrared);

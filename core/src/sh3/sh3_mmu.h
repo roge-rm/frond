@@ -18,14 +18,16 @@ struct ReadRegion {
     uint32_t base;
     uint32_t size;       // Guest address window in bytes.
     uint32_t mirrorMask; // Contiguous low bits of the backing offset.
+    bool writable{};     // CPU writes reach the same bytes with no other effect.
 
+    bool contains(uint32_t address, unsigned width) const {
+        const auto offset = address - base;
+        return offset < size && size - offset >= width && mirrorMask - (offset & mirrorMask) >= width - 1;
+    }
     // The caller checks the access width and alignment.
     bool read(uint32_t address, unsigned width, uint32_t& value) const {
-        const auto offset = address - base;
-        if (offset >= size || size - offset < width) return false;
-        const auto mirrored = offset & mirrorMask;
-        if (mirrorMask - mirrored < width - 1) return false;
-        const auto* data = bytes + mirrored;
+        if (!contains(address, width)) return false;
+        const auto* data = bytes + ((address - base) & mirrorMask);
         if (width == 4) {
             value = uint32_t{data[0]} | (uint32_t{data[1]} << 8) |
                     (uint32_t{data[2]} << 16) | (uint32_t{data[3]} << 24);
@@ -48,6 +50,37 @@ struct ReadMap {
         }
         return false;
     }
+    // The backing bytes of a range inside one region, or null.
+    const uint8_t* bytesAt(uint32_t address, unsigned width) const {
+        for (const auto& region : regions) {
+            if (region.contains(address, width)) return region.bytes + ((address - region.base) & region.mirrorMask);
+        }
+        return nullptr;
+    }
+    // The backing bytes of a range the CPU can write directly, or null.
+    const uint8_t* writableAt(uint32_t address, unsigned width) const {
+        for (const auto& region : regions) {
+            if (region.writable && region.contains(address, width))
+                return region.bytes + ((address - region.base) & region.mirrorMask);
+        }
+        return nullptr;
+    }
+    bool write(uint32_t address, unsigned width, uint32_t value) const {
+        for (const auto& region : regions) {
+            if (region.writable && region.contains(address, width)) {
+                auto* data = const_cast<uint8_t*>(region.bytes) + ((address - region.base) & region.mirrorMask);
+                for (unsigned i = 0; i < width; ++i) data[i] = uint8_t(value >> (i * 8));
+                return true;
+            }
+        }
+        return false;
+    }
+    bool contains(uint32_t address, unsigned width, bool write) const {
+        for (const auto& region : regions) {
+            if ((region.writable || !write) && region.contains(address, width)) return true;
+        }
+        return false;
+    }
 };
 
 struct Bus {
@@ -62,6 +95,7 @@ struct Bus {
     bool (*fillWords)(void*, uint32_t address, unsigned words, uint32_t value){};
     bool (*peekCodeLine)(void*, uint32_t alignedAddress, CodeLine& words){};
     // A direct CPU fetch requires both the backing map and the current bus fault.
+    // CPU reads and writes outside the on-chip areas use it directly too.
     const ReadMap* readMap{};
     const std::optional<BusFault>* fault{};
 };
@@ -124,6 +158,78 @@ class Mmu {
         physical = address;
         return true;
     }
+    // The translation of a cached access that can hit without a bus transfer: no fault, cacheable,
+    // outside area 1 and the on-chip areas, and for a store, write-back. The caller checks alignment.
+    template <Access access>
+    [[gnu::always_inline]] bool quietLine(uint32_t va, bool privileged, uint32_t& physical) {
+        if constexpr (access == Access::fetch) {
+            if (va & 1) return false;
+        }
+        if (!(ccr & cacheEnabled)) return false;
+        const unsigned region = va >> 29;
+        if ((va >= 0x80000000 && !privileged) || region == 5 || region == 7) return false;
+        if constexpr (access == Access::write) {
+            if (ccr & (region == 4 ? p1WriteThroughBit : writeThroughBit)) return false;
+        }
+        uint32_t address = va & physicalAddressMask;
+        if (region != 4) {
+            if (ramAddress(va)) return false;
+            if (mmucr & translateEnabled) {
+                const auto& memo = softTlb[unsigned(access)][(va >> 10) & 31];
+                if (memo.page != ((va & pageMask) | unsigned(privileged)))
+                    return hotLineSlow(va, access, privileged, physical, false);
+                if (!memo.cacheable) return false;
+                address = memo.physical | (va & ~pageMask);
+            }
+        }
+        if ((address & 0x1c000000) == 0x04000000 || address >= 0x1c000000) return false;
+        physical = address;
+        return true;
+    }
+    // A set's order before touchHit changed it, so a fetch whose instruction then can't run quietly
+    // can be taken back.
+    struct TouchUndo {
+        unsigned set;
+        uint32_t mru;
+        std::array<uint8_t, 4> order;
+    };
+    // accountBusAccess for a cache hit in any way: the line moves to the front and a store marks it
+    // updated. Returns 0 on a miss (nothing changes), 1 for an MRU hit and 2 when the order changed,
+    // in which case undo (if given) gets the order before.
+    unsigned touchHit(uint32_t va, uint32_t physical, bool write, TouchUndo* undo = nullptr) {
+        const auto index = cacheIndex(va);
+        const auto line = (physical & ~15u) | cacheValid;
+        auto& set = timingCache[index];
+        if (timingMruTags[index] == line) {
+            if (write) set.tags[set.order[0]] |= cacheUpdated;
+            return 1;
+        }
+        const auto ways = cacheWayCount();
+        unsigned rank = 1;
+        while (rank < ways && (set.tags[set.order[rank]] & ~cacheUpdated) != line) ++rank;
+        if (rank >= ways) return 0;
+        const auto way = set.order[rank];
+        if (undo) *undo = {index, timingMruTags[index], set.order};
+        for (; rank; --rank) set.order[rank] = set.order[rank - 1];
+        set.order[0] = way;
+        timingMruTags[index] = line;
+        if (write) set.tags[way] |= cacheUpdated;
+        return 2;
+    }
+    // Takes back a fetch's touchHit that changed the order (no store flags are involved).
+    void undoTouch(const TouchUndo& undo) {
+        timingCache[undo.set].order = undo.order;
+        timingMruTags[undo.set] = undo.mru;
+    }
+    // The timing cache tags and way order, for tests.
+    bool sameTimingCache(const Mmu& other) const {
+        for (unsigned set = 0; set < timingCache.size(); ++set) {
+            if (timingCache[set].tags != other.timingCache[set].tags ||
+                timingCache[set].order != other.timingCache[set].order)
+                return false;
+        }
+        return timingMruTags == other.timingMruTags;
+    }
     // This is the P1 case of translate() and accountBusAccess() when no transfer is needed.
     // The caller checks alignment and clears the fetch pair.
     bool directFetchHit(uint32_t va, bool privileged, uint32_t& physical) const {
@@ -136,6 +242,18 @@ class Mmu {
         return true;
     }
     bool isDirectWriteBackHit(uint32_t va, uint32_t codePc) const;
+    // A cached translation and timing cache hit, so the access makes no bus transfer.
+    bool quietHit(uint32_t va, unsigned size, Access access, bool privileged, uint32_t& physical) const;
+    // A fetch from the most recently used line only clears the fetch pair in accountBusAccess.
+    bool mruLine(uint32_t va, uint32_t physical) const { return timingMruHit(va, physical); }
+    // accountBusAccess for a write-back store to the MRU line: the set order stays and the line is updated.
+    bool storeMru(uint32_t va, uint32_t physical) {
+        auto& set = timingCache[cacheIndex(va)];
+        auto& tag = set.tags[set.order[0]];
+        if ((tag & ~cacheUpdated) != ((physical & ~15u) | cacheValid)) return false;
+        tag |= cacheUpdated;
+        return true;
+    }
     void clearFetchPair() { pairedFetch = 0; }
     void loadTlb();
     void addressError(uint32_t va);
@@ -169,6 +287,8 @@ class Mmu {
         std::array<uint8_t, 4> order{0, 1, 2, 3};
     };
 
+    static constexpr uint32_t p1WriteThroughBit = 0x04;
+    static constexpr uint32_t writeThroughBit = 0x02;
     static constexpr uint32_t cacheValid = 0x01;
     static constexpr uint32_t cacheUpdated = 0x02;
     static unsigned cacheIndex(uint32_t address) { return (address >> 4) & 127; }
@@ -208,7 +328,7 @@ class Mmu {
         return true;
     }
     Translation translateSlow(uint32_t va, Access access, bool privileged);
-    bool hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical);
+    bool hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical, bool mru = true);
     unsigned cacheWayCount() const;
     uint32_t& ramWord(uint32_t address);
     const uint32_t& ramWord(uint32_t address) const;

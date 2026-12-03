@@ -198,9 +198,16 @@ data class Device internal constructor(
     val hp360lx: Boolean get() = id == HP360LX_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
+    val geofox: Boolean get() = id == GEOFOX_ID
+    val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)
+    val externalPower: Boolean get() = psionWithRecorder || osaris || geofox || hp360lx
+    val compactFlashLabel: String get() = if (geofox) "PC Card" else "CompactFlash"
+    val osaris: Boolean get() = id == OSARIS_ID
+    val psionSeries5: Boolean get() = id == PSION_SERIES_5_ID
+    val psionWithRecorder: Boolean get() = psionSeries5 || psion5mxFamily
     val psion5mxFamily: Boolean get() = isPsion5mxFamily(id)
     val psion5mxPro: Boolean get() = id == PSION_5MX_PRO_ID
-    val compactFlash: Boolean get() = zaurus || psion5mxFamily || hp360lx
+    val compactFlash: Boolean get() = zaurus || psionWithRecorder || osaris || geofox || hp360lx
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id == "palm-tx" || id == "palm-zire-72") Engine.FAST else Engine.EXACT
     // These cores need an explicit Exact override.
@@ -221,6 +228,9 @@ data class Device internal constructor(
         const val ZAURUS_ID = "sharp-zaurus-sl-c3000"
         const val ZAURUS_C1000_ID = "sharp-zaurus-sl-c1000"
         const val ZAURUS_C3200_ID = "sharp-zaurus-sl-c3200"
+        const val GEOFOX_ID = "geofox-one"
+        const val OSARIS_ID = "oregon-osaris"
+        const val PSION_SERIES_5_ID = "psion-series5"
         const val PSION_5MX_ID = "psion-5mx"
         const val PSION_MC218_ID = "psion-mc218"
         const val PSION_5MX_PRO_ID = "psion-5mx-pro"

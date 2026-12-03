@@ -83,7 +83,7 @@ template<>
     EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp.cvt64());
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint), in page and t.
-    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
+    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
         const Xbyak::Reg32 t = ctx.conf.absolute_offset_page_table ? ctx.reg_alloc.ScratchGpr().cvt32() : tmp;
         code.mov(page, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         Xbyak::Label left;

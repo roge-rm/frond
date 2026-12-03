@@ -259,8 +259,26 @@ struct UserConfig {
     /// Needs enable_cycle_counting. x64 and arm64.
     const std::uint32_t* frond_cost_hint = nullptr;
     const bool* frond_cost_hint_on = nullptr;
-    /// Include the block's cycles through the current memory or coprocessor instruction in its timing.
-    const bool* frond_cost_through_access = nullptr;
+    /// Frond: false leaves out the hint's line entries: every access goes to its callback, and
+    /// frond_cost_hint is still used for the pending charge and the block position.
+    bool frond_cost_hint_entries = true;
+
+    /// Frond: with the cost hint on and these set, a run stops where an interpreter that checks
+    /// the cycles left before each instruction would. A block whose cycles up to its last
+    /// instruction (FrondLastStart) don't fit in the cycles left ends the run at its start with
+    /// frond_deadline_halt set. Each instruction after one with a memory or coprocessor access
+    /// ends the run there when halt_reason has a frond_deadline_check bit set (the callback that
+    /// found its charges past the deadline sets one; Jit::FrondBlockGuardNow). x64 and arm64.
+    std::uint32_t frond_deadline_halt = 0;
+    std::uint32_t frond_deadline_check = 0;
+    /// Frond: with deadline checks, a block that doesn't fit goes to its checked version instead (a compiled
+    /// tail, A32::LocationDescriptor::FrondChecked), which ends the run before the first instruction that
+    /// doesn't fit. Its condition failing where the failed instructions may not fit still halts with
+    /// frond_deadline_halt. x64 and arm64.
+    bool frond_compiled_tails = false;
+    bool FrondDeadlineChecks() const {
+        return frond_deadline_halt && frond_cost_hint && frond_cost_hint_on && *frond_cost_hint_on && enable_cycle_counting;
+    }
 
     /// Frond, arm64 only: page tables for loads and for stores, each entry the host page's
     /// address less the guest page's (page_table[addr >> 12] + addr), null where the access

@@ -44,6 +44,7 @@ public:
         fpscr = (o.Value() >> 32) & FPSCR_MODE_MASK;
         cpsr.IT(ITState{static_cast<u8>(o.Value() >> 40)});
         single_stepping = (o.Value() >> 32) & 4;
+        frond_checked = (o.Value() >> 32) & 8;
     }
 
     u32 PC() const { return arm_pc; }
@@ -56,8 +57,18 @@ public:
 
     bool SingleStepping() const { return single_stepping; }
 
+    /// Frond: a block's checked version (a compiled tail), which ends the run before any instruction that no
+    /// longer fits the cycles left. Only the block's own descriptor has it: SetPC, AdvancePC and the rest
+    /// leave it out, so its exits and terminals go back to normal blocks.
+    bool FrondChecked() const { return frond_checked; }
+    LocationDescriptor SetFrondChecked(bool checked) const {
+        LocationDescriptor result = *this;
+        result.frond_checked = checked;
+        return result;
+    }
+
     bool operator==(const LocationDescriptor& o) const {
-        return std::tie(arm_pc, cpsr, fpscr, single_stepping) == std::tie(o.arm_pc, o.cpsr, o.fpscr, o.single_stepping);
+        return std::tie(arm_pc, cpsr, fpscr, single_stepping, frond_checked) == std::tie(o.arm_pc, o.cpsr, o.fpscr, o.single_stepping, o.frond_checked);
     }
 
     bool operator!=(const LocationDescriptor& o) const {
@@ -113,8 +124,9 @@ public:
         const u64 t_u64 = cpsr.T() ? 1 : 0;
         const u64 e_u64 = cpsr.E() ? 2 : 0;
         const u64 single_stepping_u64 = single_stepping ? 4 : 0;
+        const u64 frond_checked_u64 = frond_checked ? 8 : 0;
         const u64 it_u64 = u64(cpsr.IT().Value()) << 8;
-        const u64 upper = (fpscr_u64 | t_u64 | e_u64 | single_stepping_u64 | it_u64) << 32;
+        const u64 upper = (fpscr_u64 | t_u64 | e_u64 | single_stepping_u64 | frond_checked_u64 | it_u64) << 32;
         return pc_u64 | upper;
     }
 
@@ -127,6 +139,7 @@ private:
     PSR cpsr;          ///< Current program status register.
     A32::FPSCR fpscr;  ///< Floating point status control register.
     bool single_stepping;
+    bool frond_checked = false;
 };
 
 /**

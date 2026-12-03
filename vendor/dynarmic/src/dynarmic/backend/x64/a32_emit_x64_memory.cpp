@@ -137,8 +137,7 @@ void A32EmitX64::GenFastmemFallbacks() {
 // count is noted for the access's lookup (frond_through) and stored around its callback calls.
 static u32 FrondNoteThrough(A32EmitContext& ctx, IR::Inst* inst) {
     ctx.frond_through = 0;
-    if (!ctx.conf.enable_cycle_counting || !ctx.conf.frond_cost_hint ||
-        !ctx.conf.frond_cost_through_access || !*ctx.conf.frond_cost_through_access) return 0;
+    if (!ctx.conf.enable_cycle_counting || !ctx.conf.frond_cost_hint) return 0;
     const A32::LocationDescriptor location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
     ctx.frond_through = static_cast<u32>(ctx.block.FrondCyclesThrough(location.PC()));
     return ctx.frond_through;
@@ -146,8 +145,11 @@ static u32 FrondNoteThrough(A32EmitContext& ctx, IR::Inst* inst) {
 
 static void FrondNoteDone(A32EmitContext& ctx) { ctx.frond_through = 0; }
 
-static void FrondCyclesNow(BlockOfCode& code, u32 through, bool set) {
-    if (through) code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], set ? through : 0);
+// With deadline checks the block's guard goes with it (Jit::FrondBlockGuardNow).
+static void FrondCyclesNow(BlockOfCode& code, A32EmitContext& ctx, u32 through, bool set) {
+    if (!through) return;
+    code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], set ? through : 0);
+    if (set && ctx.conf.FrondDeadlineChecks()) code.mov(dword[r15 + offsetof(A32JitState, frond_block_guard)], ctx.frond_guard);
 }
 
 #define Axx A32
@@ -264,14 +266,14 @@ void A32EmitX64::EmitCheckCoprocessorAbort(A32EmitContext& ctx, IR::Inst* inst) 
     EmitCheckMemoryAbortAt(ctx, A32::LocationDescriptor{IR::LocationDescriptor{inst->GetArg(2).GetU64()}}, nullptr);
 }
 
-void A32EmitX64::EmitCheckMemoryAbortAt(A32EmitContext& ctx, const A32::LocationDescriptor& current_location, Xbyak::Label* end) {
+void A32EmitX64::EmitCheckMemoryAbortAt(A32EmitContext& ctx, const A32::LocationDescriptor& current_location, Xbyak::Label* end, u32 halt_mask) {
     if (!conf.check_halt_on_memory_access) {
         return;
     }
 
     Xbyak::Label skip;
 
-    code.test(dword[r15 + offsetof(A32JitState, halt_reason)], static_cast<u32>(HaltReason::MemoryAbort));
+    code.test(dword[r15 + offsetof(A32JitState, halt_reason)], halt_mask);
     if (end) {
         code.jz(*end, code.T_NEAR);
     } else {

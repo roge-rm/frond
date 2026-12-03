@@ -43,6 +43,7 @@ struct A32JitState {
     volatile u32 halt_reason = 0;
     // Frond: set around memory callbacks, see Jit::FrondCyclesInBlockNow.
     u32 frond_cycles_in_block = 0;
+    u32 frond_block_guard = 0;  // Frond: see Jit::FrondBlockGuardNow
 
     // Exclusive state
     u32 exclusive_state = 0;

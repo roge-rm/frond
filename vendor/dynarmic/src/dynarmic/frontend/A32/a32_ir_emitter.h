@@ -53,6 +53,14 @@ public:
 
     void CallSupervisor(const IR::U32& value);
     void ExceptionRaised(Exception exception);
+    /// Frond: the run may end here, before the current instruction (TranslationOptions::frond_deadline_checks).
+    void FrondCheckDeadline();
+    /// Frond: in a checked block (LocationDescriptor::FrondChecked), the run ends before the current
+    /// instruction when the cycles left don't reach it.
+    void FrondCheckCycles();
+    /// Frond: before a Thumb BL or BLX pair, which runs as one instruction here: when the cycles left end
+    /// within its first half, the interpreter runs from the pair (it stops between the halves).
+    void FrondCheckPair(u64 first_half_ticks);
 
     IR::U32 GetCpsr();
     void SetCpsr(const IR::U32& value);

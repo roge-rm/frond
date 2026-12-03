@@ -26,22 +26,6 @@ struct Registers {
     uint32_t pr{};
 };
 
-class FastCode {
-   public:
-    static constexpr unsigned capacity = 2 * Bus::CodeLine{}.size();
-    using Words = std::array<uint16_t, capacity>;
-    virtual ~FastCode() = default;
-    using Literals = std::array<uint32_t, capacity>;
-    struct Memory {
-        void* context;
-        bool (*read)(void*, uint32_t, unsigned, uint32_t&);
-    };
-    virtual bool run(const Words& words, const Literals& literals, unsigned count, Registers& regs,
-                     unsigned readMask = 0, Memory memory = {nullptr, nullptr}, bool* branchT = nullptr) = 0;
-};
-
-std::unique_ptr<FastCode> makeFastCode();
-
 enum class RomLoop { none, delay, fill };
 
 struct RunBudget {
@@ -67,9 +51,11 @@ class Cpu {
     void setInterrupt(uint16_t event, unsigned priority);
     void setInterrupt(uint16_t event, uint16_t event2, unsigned priority, bool ignoreBlock = false);
     void clearInterrupt();
-    StepResult step(FastCode* fast = nullptr, RunBudget budget = {});
+    // fast runs decoded blocks of quiet instructions (the Fast engine); results and timing match Exact.
+    StepResult step(bool fast = false, RunBudget budget = {});
     unsigned retiredInstructions() const { return retired; }
-    unsigned compiledInstructions() const { return fastExecuted ? retired - shortRetired : 0; }
+    unsigned compiledInstructions() const { return fastExecuted ? retired - shortRetired - interpretedRetired : 0; }
+    unsigned interpretedInstructions() const { return interpretedRetired; }
     unsigned shortPlanInstructions() const { return shortRetired; }
     unsigned pipelineCycles() const { return fastCycles ? fastCycles : pipeline.cycles(); }
     uint16_t lastEvent() const { return lastEventCode; }
@@ -95,27 +81,49 @@ class Cpu {
         bool ignoreBlock{};
     };
 
-    using ShortOp = void (*)(Cpu&, uint16_t, uint32_t);
-    static constexpr unsigned shortPlanLimit = 6;
-
-    struct FastPlan {
-        FastCode::Words words;
+    // A decoded block runs ops until one would leave the quiet path, all on one clock boundary.
+    // The op's word is in Block::words at the same index.
+    struct BlockOp {
+        uint32_t value;   // Branch: its address. PC-relative: the address or MOVA result.
+        uint16_t cycles;  // Cycles from the block start through this op, before any branch.
+        uint8_t run;      // Its op function in blockOpTable
+    };
+    static constexpr unsigned blockLimit = 32;
+    static constexpr unsigned blockLines = (2 * blockLimit + 14) / 16 + 1;
+    // The fields runFast reads for a short block come first, so they share a few cache lines.
+    struct Block {
+        uint32_t pc{};
+        bool privileged{};
+        // The first word can't start a block in this mode.
+        bool rejected{};
+        uint8_t count{};
+        uint8_t lineCount{};
+        uint8_t branchIndex{};  // count when the block has no branch
+        bool alternateOnT{};
+        uint16_t cycles{};
+        uint16_t alternateCycles{};
+        uint8_t otherPages{};  // Bit per code line in another 1 KB page than the first
         Pipeline input;
+        std::array<uint32_t, blockLines> linePhysical{};
+        std::array<uint8_t, blockLines + 1> lineStart{};  // First op index in each code line
+        std::array<const uint8_t*, blockLines> lineBytes{};
+        const Block* next{};  // The block that ran after this one last time, to prefetch
         Pipeline end;
         Pipeline alternate;
-        uint32_t pc;
-        unsigned count{};
-        unsigned literalMask;
-        unsigned readMask;
-        unsigned cycles;
-        unsigned alternateCycles;
-        bool alternateOnT;
-        std::array<ShortOp, shortPlanLimit> shortOps{};
-        unsigned branchIndex{shortPlanLimit};
+        std::array<uint16_t, blockLimit> words{};
+        std::array<BlockOp, blockLimit> ops{};
     };
 
-    static constexpr unsigned fastPlanCount = 1024;
-    std::unique_ptr<FastPlan[]> fastPlans;
+    // Two ways a set; blockRecent marks the way to keep when a new block replaces one.
+    static constexpr unsigned blockSets = 8192;
+    std::unique_ptr<Block[]> blocks;
+    std::unique_ptr<uint8_t[]> blockRecent;
+    std::unique_ptr<uint32_t[]> blockSeen;  // The last start that missed in each set
+    // A block start whose first op just failed; the next runFast call there goes straight to step().
+    uint32_t blockMissPc = 1;
+    Block* lastBlock{};  // The block before this one in the chain
+    const Block* runningBlock{};
+    bool blockCodeStore{};  // An op stored into the running block's code
     Bus bus;
     const bool modelPipeline;
     Pipeline pipeline;
@@ -129,6 +137,17 @@ class Cpu {
     unsigned retired{};
     unsigned fastCycles{};
     unsigned shortRetired{};
+    bool blockBranchT{};
+    bool blockReordered{};
+    unsigned interpretedRetired{};
+    // The data access a quiet instruction checked, when it hits the MRU line of its set.
+    struct QuietAccess {
+        uint32_t address;
+        uint32_t physical;
+        unsigned size;
+        Access access;
+        bool valid;
+    } quietAccess{};
     bool fastExecuted{};
 
     bool privileged() const;
@@ -138,7 +157,11 @@ class Cpu {
     void enterException(uint32_t savedPc, uint32_t vector);
     void fault(uint16_t event, uint16_t vector);
     void illegal();
+    bool interruptReady() const;
     bool acceptInterrupt();
+    bool illegalInstruction(Dynarmic::SH3::Op op, unsigned m) const;
+    bool quietData(uint32_t address, unsigned size, Access access);
+    bool quietInstruction(uint16_t instruction, Pipeline& issued);
     void branchDelayed(uint32_t target);
     uint32_t literalBase() const;
 
@@ -152,21 +175,19 @@ class Cpu {
     uint32_t readControl(unsigned reg) const;
     void writeControl(unsigned reg, uint32_t value);
     uint32_t& systemRegister(unsigned reg);
-    void execute(uint16_t instruction);
+    void execute(uint16_t instruction, const Pipeline* issued = nullptr);
     template <Dynarmic::SH3::Op operation>
     void executeDecoded(Dynarmic::SH3::Op op, uint16_t instruction, uint32_t literal);
     template <Dynarmic::SH3::Op op>
-    static void executeShortOp(Cpu& cpu, uint16_t instruction, uint32_t literal);
+    static bool runBlockOp(Cpu& cpu, const BlockOp& block, uint16_t word);
     template <std::size_t... index>
-    static constexpr auto shortOpTable(std::index_sequence<index...>);
-    static void prepareShortPlan(FastPlan& plan);
-    bool runShortPlan(const FastPlan& plan, const FastCode::Literals& literals);
-    bool runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_t& fetchedWord,
-                 bool allowDependentReads = true);
+    static constexpr auto blockOpTable(std::index_sequence<index...>);
+    bool blockEligible(Dynarmic::SH3::Op op, unsigned m, bool slot) const;
+    bool buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t* lineBytes);
+    bool runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord);
+    unsigned fetchLine(const Block& block, unsigned line, Mmu::TouchUndo& undo);
     bool skipDelayLoop(RunBudget budget);
     bool skipFillLoop(RunBudget budget);
-    bool fastRead(uint16_t word, uint32_t pcBase, uint32_t& value);
-    bool peekFastData(uint32_t address, unsigned size, uint32_t& value);
 };
 
 }  // namespace Sh3

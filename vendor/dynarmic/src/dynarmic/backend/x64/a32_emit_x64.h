@@ -39,6 +39,10 @@ struct A32EmitContext final : public EmitContext {
     const A32::UserConfig& conf;
     // Frond: the block's cycles through the memory access being emitted (FrondCyclesThrough), 0 for none.
     u32 frond_through = 0;
+    // Frond: the block's cycles before its last instruction with deadline checks, else 0 (FrondLastStart).
+    u32 frond_guard = 0;
+    // Frond: a checked block (A32::LocationDescriptor::FrondChecked): callbacks see guard 0.
+    bool frond_checked = false;
 };
 
 class A32EmitX64 final : public EmitX64 {
@@ -76,7 +80,7 @@ protected:
     A32::Jit* jit_interface;
     BlockRangeInformation<u32> block_ranges;
 
-    void EmitCondPrelude(const A32EmitContext& ctx);
+    void EmitCondPrelude(A32EmitContext& ctx);
 
     struct FastDispatchEntry {
         u64 location_descriptor = 0xFFFF'FFFF'FFFF'FFFFull;
@@ -129,7 +133,7 @@ protected:
     // Memory access helpers
     void EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);
     void EmitCheckCoprocessorAbort(A32EmitContext& ctx, IR::Inst* inst);
-    void EmitCheckMemoryAbortAt(A32EmitContext& ctx, const A32::LocationDescriptor& current_location, Xbyak::Label* end);
+    void EmitCheckMemoryAbortAt(A32EmitContext& ctx, const A32::LocationDescriptor& current_location, Xbyak::Label* end, u32 halt_mask = static_cast<u32>(HaltReason::MemoryAbort));
     template<std::size_t bitsize, auto callback>
     void EmitMemoryRead(A32EmitContext& ctx, IR::Inst* inst);
     template<std::size_t bitsize, auto callback>
@@ -149,7 +153,6 @@ protected:
     void EmitTerminalImpl(IR::Term::ReturnToDispatch terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
     void EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
     void EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
-    bool EmitFrondBudgetCheck();
     void EmitFrondIndirectCheck();
     void EmitTerminalImpl(IR::Term::PopRSBHint terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
     void EmitTerminalImpl(IR::Term::FastDispatchHint terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;

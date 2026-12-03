@@ -35,6 +35,17 @@ class RunningMenuTest {
         }
     }
 
+    @Test fun updateModeIsAZaurusRowGreyedWithoutIt() {
+        for (d in Device.entries.filter { !it.zaurus }) assertFalse(d.id, RunningMenu.Id.UPDATE_MODE in ids(d))
+        for (d in Device.entries.filter { it.zaurus }) {
+            fun row(s: RunningMenu.State) = rows(d, s).first { it.id == RunningMenu.Id.UPDATE_MODE }
+            assertFalse(d.id, row(RunningMenu.State()).enabled)
+            assertFalse(d.id, row(RunningMenu.State(zaurusUpdateMode = false)).enabled)
+            assertTrue(d.id, row(RunningMenu.State(zaurusUpdateMode = true)).enabled)
+            assertFalse(d.id, row(RunningMenu.State(zaurusUpdateMode = true, busy = true)).enabled)
+        }
+    }
+
     @Test fun pcLinkNeedsTheZaurusUsbPortFree() {
         val device = Device.byId(Device.ZAURUS_ID)!!
         fun row(s: RunningMenu.State) = rows(device, s).first { it.id == RunningMenu.Id.PC_LINK }

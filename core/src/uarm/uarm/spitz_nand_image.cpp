@@ -9,6 +9,13 @@ namespace {
     constexpr uint32_t headerBytes = 16;
     constexpr uint32_t bootBytes = 0x700000;
     constexpr uint32_t kernelOffset = 0xe0000;
+    constexpr uint32_t maintenanceKernelOffset = 0x220000;
+    constexpr uint32_t maintenanceInitrdOffset = 0x360000;
+    // The version block: 0x30-byte entries in slots by part ID (1 MAINTE.BIN, 3 the maintenance
+    // ZIMAGE.BIN, 4 INITRD.GZ), each starting 55 aa 55 aa.
+    constexpr uint32_t versionOffset = 0x48000;
+    constexpr uint32_t versionEntryBytes = 0x30;
+    constexpr uint32_t maintenanceIds[] = {1, 3, 4};
     constexpr uint32_t noBlock = blocks;
     constexpr uint32_t duplicateBlock = blocks + 1;
 
@@ -100,6 +107,10 @@ namespace {
             }
             return true;
         }
+
+        // The physical block holding a logical one: noBlock when none does, duplicateBlock when
+        // more than one claims it.
+        uint32_t Physical(uint32_t logical) const { return physical[logical]; }
 
         bool Read(uint32_t offset, size_t size, uint8_t* out) const {
             if (offset > geometry.logicalBytes || size > geometry.logicalBytes - offset)
@@ -238,4 +249,156 @@ bool spitzExtractKernel(const uint8_t* raw, size_t size, std::vector<uint8_t>& k
     if (!image.Read(kernelOffset, extracted.size(), extracted.data())) return false;
     kernel.swap(extracted);
     return true;
+}
+
+bool spitzReadLoader(const uint8_t* raw, size_t size, std::vector<uint8_t>& loader) {
+    const auto* geometry = rawGeometry(size);
+    if (!raw || !geometry) return false;
+    BootImage image(raw, *geometry, false);
+    if (!image.MapBlocks()) return false;
+
+    std::vector<uint8_t> area(spitzLoaderSize);
+    if (!image.Read(0, area.size(), area.data()) || area[3] != 0xea) return false;
+    loader.swap(area);
+    return true;
+}
+
+namespace {
+    void eccStep(const uint8_t* data, uint8_t* out) {
+        if (std::all_of(data, data + 256, [](uint8_t byte) { return byte == 0xff; })) {
+            out[0] = out[1] = out[2] = 0xff;
+            return;
+        }
+        uint16_t lines = 0;
+        uint8_t columns = 0;
+        for (unsigned position = 0; position < 256; ++position) {
+            columns ^= data[position];
+            if (__builtin_parity(data[position]))
+                for (unsigned bit = 0; bit < 8; ++bit) lines ^= 1u << (2 * bit + ((position >> bit) & 1));
+        }
+        constexpr uint8_t masks[] = {0x55, 0xaa, 0x33, 0xcc, 0x0f, 0xf0};
+        uint8_t parity = 0;
+        for (unsigned bit = 0; bit < 6; ++bit) parity |= __builtin_parity(columns & masks[bit]) << bit;
+        out[0] = (lines >> 8) ^ 0xff;
+        out[1] = (lines & 0xff) ^ 0xff;
+        out[2] = (parity << 2) ^ 0xff;
+    }
+
+    // Writes one logical block the way Sharp's FTL does: two ECC triples for each 512 bytes of a
+    // page (large pages spread them over each 16-byte quarter of the spare) and the logical tag in
+    // spare bytes 8-13 of the first page.
+    void writeBlock(uint8_t* raw, const Geometry& geometry, uint32_t physical, uint32_t logical,
+                    const uint8_t* data) {
+        constexpr uint8_t largeOffsets[] = {5, 1, 2, 3, 6, 7}, smallOffsets[] = {0, 1, 2, 3, 6, 7};
+        const auto* offsets = geometry.LargePage() ? largeOffsets : smallOffsets;
+        auto* block = raw + size_t(physical) * geometry.BlockBytes();
+        for (uint32_t page = 0; page < geometry.pagesPerBlock; ++page) {
+            const auto* main = data + page * geometry.pageData;
+            auto* out = block + page * geometry.PageBytes();
+            auto* spare = out + geometry.pageData;
+            std::memcpy(out, main, geometry.pageData);
+            std::memset(spare, 0xff, geometry.pageSpare);
+            for (uint32_t quarter = 0; quarter < geometry.pageData / 512; ++quarter) {
+                uint8_t codes[6];
+                eccStep(main + quarter * 512, codes);
+                eccStep(main + quarter * 512 + 256, codes + 3);
+                for (unsigned i = 0; i < 6; ++i) spare[quarter * 16 + offsets[i]] = codes[i];
+            }
+            if (page == 0) {
+                const uint16_t base = 0x1000 | (logical << 1);
+                const uint16_t tag = base | __builtin_parity(base);
+                for (unsigned i = 8; i < 14; i += 2) {
+                    spare[i] = uint8_t(tag);
+                    spare[i + 1] = uint8_t(tag >> 8);
+                }
+            }
+        }
+    }
+
+    bool hasMaintenance(const BootImage& image) {
+        std::array<uint8_t, 4> loader, kernel, initrd;
+        return image.Read(0, loader.size(), loader.data()) && loader[3] == 0xea &&
+               image.Read(maintenanceKernelOffset + 0x24, kernel.size(), kernel.data()) &&
+               read32(kernel.data()) == 0x016f2818 &&
+               image.Read(maintenanceInitrdOffset, initrd.size(), initrd.data()) && initrd[0] == 0x1f &&
+               initrd[1] == 0x8b;
+    }
+}
+
+bool spitzHasUpdateMode(const uint8_t* raw, size_t size) {
+    const auto* geometry = rawGeometry(size);
+    if (!raw || !geometry) return false;
+    BootImage image(raw, *geometry, false);
+    return image.MapBlocks() && hasMaintenance(image);
+}
+
+SpitzMaintenanceCopy spitzCopyMaintenance(std::vector<uint8_t>& raw, const uint8_t* dbk, size_t dbkSize) {
+    const auto* geometry = rawGeometry(raw.size());
+    if (!geometry) return SpitzMaintenanceCopy::badNand;
+    const auto* dbkFormat = dbk ? dbkGeometry(dbkSize) : nullptr;
+    if (!dbkFormat) return SpitzMaintenanceCopy::badDbk;
+    if (dbkFormat != geometry) return SpitzMaintenanceCopy::otherModel;
+
+    BootImage target(raw.data(), *geometry, false), source(dbk, *geometry, true);
+    if (!target.MapBlocks()) return SpitzMaintenanceCopy::badNand;
+    if (!source.MapBlocks()) return SpitzMaintenanceCopy::badDbk;
+    const auto model = readModel(target);
+    if (model == SpitzNandModel::unknown || readModel(source) != model) return SpitzMaintenanceCopy::otherModel;
+    if (!hasMaintenance(source)) return SpitzMaintenanceCopy::noMaintenance;
+
+    const uint32_t blockData = geometry->BlockData();
+    std::vector<uint32_t> logicalBlocks;
+    for (uint32_t logical = 0; logical < spitzLoaderSize / blockData; ++logical) logicalBlocks.push_back(logical);
+    const uint32_t versionBlock = versionOffset / blockData;
+    logicalBlocks.push_back(versionBlock);
+    for (uint32_t logical = maintenanceKernelOffset / blockData; logical < geometry->LogicalBlocks(); ++logical)
+        logicalBlocks.push_back(logical);
+
+    // Blocks without a logical tag that are fully erased take the logical blocks the NAND lacks.
+    std::vector<bool> used(geometry->BootBlocks());
+    for (uint32_t logical = 0; logical < geometry->LogicalBlocks(); ++logical) {
+        const auto physical = target.Physical(logical);
+        if (physical == duplicateBlock) return SpitzMaintenanceCopy::badNand;
+        if (physical < used.size()) used[physical] = true;
+    }
+    const auto erased = [&](uint32_t physical) {
+        const auto* block = raw.data() + size_t(physical) * geometry->BlockBytes();
+        return std::all_of(block, block + geometry->BlockBytes(), [](uint8_t byte) { return byte == 0xff; });
+    };
+
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> blocksOut;
+    for (const auto logical : logicalBlocks) {
+        std::vector<uint8_t> data(blockData, 0xff);
+        const uint32_t start = logical * blockData;
+        if (logical == versionBlock) {
+            const auto mapped = target.Physical(logical);
+            if (mapped < blocks && !target.Read(start, data.size(), data.data())) return SpitzMaintenanceCopy::badNand;
+            for (const auto id : maintenanceIds) {
+                const uint32_t entry = versionOffset + (id - 1) * versionEntryBytes;
+                std::array<uint8_t, versionEntryBytes> bytes;
+                if (!source.Read(entry, bytes.size(), bytes.data())) return SpitzMaintenanceCopy::badDbk;
+                if (read32(bytes.data()) != 0xaa55aa55 || read32(bytes.data() + 16) != id) continue;
+                std::memcpy(data.data() + (entry - start), bytes.data(), bytes.size());
+            }
+        } else if (!source.Read(start, data.size(), data.data())) {
+            return SpitzMaintenanceCopy::badDbk;
+        }
+        blocksOut.emplace_back(logical, std::move(data));
+    }
+
+    std::vector<std::pair<uint32_t, uint32_t>> placement;
+    uint32_t nextFree = 0;
+    for (const auto& [logical, data] : blocksOut) {
+        auto physical = target.Physical(logical);
+        if (physical >= blocks) {
+            while (nextFree < used.size() && (used[nextFree] || !erased(nextFree))) ++nextFree;
+            if (nextFree == used.size()) return SpitzMaintenanceCopy::noSpace;
+            physical = nextFree;
+            used[physical] = true;
+        }
+        placement.emplace_back(logical, physical);
+    }
+    for (size_t i = 0; i < blocksOut.size(); ++i)
+        writeBlock(raw.data(), *geometry, placement[i].second, placement[i].first, blocksOut[i].second.data());
+    return SpitzMaintenanceCopy::copied;
 }

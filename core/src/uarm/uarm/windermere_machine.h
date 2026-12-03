@@ -1,10 +1,11 @@
 #ifndef FROND_WINDERMERE_MACHINE_H
 #define FROND_WINDERMERE_MACHINE_H
 
-// A Windermere machine (the Psion Revo) on the ARM710T; guest time is the CPU's clocks at the clock PWRCNT
+// The Psion ARM710 machine. On Windermere (Revo and 5mx), guest time is the CPU's clocks at the rate PWRCNT
 // picks. Exact runs the interpreter with the ARM710T cost model. Fast runs Dynarmic blocks and the lean path
 // over DRAM and ROM, with the interpreter for register accesses, CP15 writes, aborts and interrupts, and
-// charges a flat 3.5 clocks an instruction. CS0 and CS1 ROM repeat through their 256 MiB windows.
+// charges a flat 3.5 clocks an instruction. Eiger Fast uses bounded Dynarmic blocks with the Exact clocks.
+// CS0 and CS1 ROM repeat through their 256 MiB windows.
 // The 5mx Pro has only 128 KiB boot flash at 0. Windermere registers start at 0x80000000. DRAM starts at
 // 0xc0000000 and repeats through its bank, with the other three banks empty for the bootstrap's sizing. Any other
 // access, and any Windermere register not modelled, stops the run with the address and pc.
@@ -12,20 +13,27 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "HostUartPort.h"
+#include "geofox_keys.h"
+#include "geofox_pointer.h"
 #include "memory_buffer.h"
 #include "psion_etna.h"
 #include "revo_board.h"
 #include "revo_eeprom.h"
 #include "revo_gauge.h"
 #include "revo_power.h"
+#include "soc_Eiger.h"
 #include "soc_Windermere.h"
 
 struct ArmCpu;
 struct ArmMem;
+class ClPs6700;
+class GeofoxPcCard;
+class GeofoxModem;
 
 enum class WinStop : uint8_t {
     running,
@@ -45,13 +53,14 @@ struct WinStopInfo {
 
 class WindermereMachine {
    public:
-    static constexpr uint32_t cpuid = 0x41807100;
     static constexpr uint32_t dramBase = 0xc0000000, bankSize = 0x10000000;
 
     // nullptr with the reason in error when the machine can't be made. fast picks the Fast engine
     // (setFastEngine); a build without Dynarmic runs Exact.
     static std::unique_ptr<WindermereMachine> create(const WindermereOptions& options, std::vector<uint8_t> rom,
                                                      bool fast, std::string& error);
+    static std::unique_ptr<WindermereMachine> create(const WindermereOptions& options, std::vector<uint8_t> rom,
+                                                     std::string& error);
     ~WindermereMachine();
 
     // Power on: every block to its reset state, the CPU at 0 in SVC with the MMU off, PWRSR's cold start
@@ -77,7 +86,7 @@ class WindermereMachine {
     // False when Fast isn't in this build. Switching drops translated code.
     bool setFastEngine(bool fast);
     bool fastEngine() const { return fastOn; }
-    // Fast: instructions run in translated blocks, on the lean path and in the interpreter.
+    // Fast instruction counts. The lean and interpreter counts are for Windermere.
     uint64_t jitRetired() const { return jitRetiredCount; }
     uint64_t leanRetired() const { return leanRetiredCount; }
     uint64_t stepRetired() const { return stepRetiredCount; }
@@ -101,16 +110,30 @@ class WindermereMachine {
 
     // Inputs. A key at its matrix spot (revoKeys); Esc also drives the wake-up pin (the On key).
     void setKey(unsigned column, unsigned row, bool down);
-    bool keyDown(unsigned column, unsigned row) const { return column < 8 && row < 7 && (matrix[column] >> row) & 1; }
+    bool keyDown(unsigned column, unsigned row) const {
+        if (!validKey(column, row)) return false;
+        const uint16_t keys = geofox() ? geofoxMatrix[column] : column < 8 ? matrix[column] : osarisModifiers;
+        return keys & (1u << row);
+    }
     void setCaseOpen(bool open);
     bool caseOpen() const { return lidOpen; }
     // The pen on the panel at LCD pixel x, y (outside the LCD for the panel around it): EINT3 follows it
     // and the touch channels read the point (revoBoard::touchReading).
     void setPen(bool down, int x = 0, int y = 0);
     bool penDown() const { return pen; }
+    bool geofoxUsKeyboard() const { return options.series5Eeprom.words[2] != 0; }
+    void setGeofoxKeyboard(bool us) { options.series5Eeprom.words[2] = options.series5Eeprom.words[3] = us; }
+    void setPointerPosition(int x, int y);
+    void setPointerMenu(bool down);
+    bool pointerMenuDown() const { return geofoxPointer.menuDown(); }
+    void setPowerKey(bool down);
+    bool powerKeyDown() const { return geofoxPowerKey; }
     bool insertCompactFlash(bool writeProtected);
     void ejectCompactFlash();
-    bool compactFlashInserted() const { return options.series5mx && etna.present(); }
+    bool compactFlashInserted() const;
+    bool setGeofoxModem(bool inserted, std::string& error);
+    bool geofoxModemInserted() const { return bool(geofoxModem); }
+    std::string geofoxModemState() const;
     void setCompactFlashWriteProtect(bool locked);
     void setCompactFlashSwapOnLoad(bool allow) { cfSwapOnLoad = allow; }
     // The battery and mains inputs (revo_power.h): the battery and reference channels, PWRSR's mains bit, PB7
@@ -123,16 +146,17 @@ class WindermereMachine {
     // Screen contrast, 0 to 31: the guest's setting plus the user's offset, clamped.
     unsigned contrast() const;
     bool backlightOn() const;
+    bool fixedBuzzer() const { return eiger && eiger->fixedBuzzer(); }
     bool recorderLightOn() const;
     uint32_t codecGain() const;
+    bool codecPowered() const;
     std::function<uint8_t()> microphoneSample;
     int userContrast = 0;
     // Accesses to the empty DRAM banks (the bootstrap's sizing makes some).
     uint64_t emptyBankAccesses = 0;
 
-    // EPOC's register polls that wait for an interrupt or a pin (pollLoops in windermere_machine.cpp) pass at
-    // once in both engines, with the result the interpreter would have reached: passes that repeat exactly,
-    // up to the next event. pollSkip turns it off for measuring (FROND_POLL_SKIP=0 at create does too).
+    // Repeated passes of known EPOC register polls can run at once up to the next event. Windermere uses
+    // the skip in both engines and Eiger uses it in Fast. Set pollSkip=false or FROND_POLL_SKIP=0 to disable it.
     // The Pro bootloader's sector copy from the CompactFlash data port (copyPass) goes the same way; pollSkip
     // turns it off too, FROND_COPY_SKIP=0 at create turns off only the copy.
     bool pollSkip = true;
@@ -147,7 +171,7 @@ class WindermereMachine {
     // Uncapped: the CPU runs hz clocks a guest second, or PWRCNT's clock when that's more, read at every use
     // so a PWRCNT change inside a run takes effect at once. Ends a multiplier; setClockMultiplier ends it.
     void setClockRate(uint64_t hz);
-    // CPU clocks a guest second: soc.cpuHz() times the multiplier, or the rate.
+    // CPU clocks a guest second at the board clock, with the selected speed applied.
     uint64_t runHz() const;
 
     // Keeps the pc of the last n instructions, one instruction per step while on.
@@ -157,14 +181,16 @@ class WindermereMachine {
     std::function<void(uint32_t)> stepHook;
 
     const uint8_t* dram() const { return ramBuffer; }
-    // Reads physical DRAM (the first bank and its copies); false outside it.
+    // Reads physical DRAM in a populated bank and its copies.
     bool readDram(uint32_t address, void* data, size_t n) const;
     bool writeDram(uint32_t address, const void* data, size_t n);
     bool englishProKeyboard() const;
     // The frame the LCD shows now (winLcdDecode); false if DBAR1 isn't in DRAM or the depth isn't known.
+    bool lcdOn() const { return !standby && (eiger ? eiger->lcdOn() : soc.lcd.on()); }
     bool screen(WinFrame& out) const;
     // The frame as greys at contrast() (revoBoard::shade), width x height bytes.
     bool screenGrey(std::vector<uint8_t>& grey, unsigned& width, unsigned& height) const;
+    uint32_t romChecksum() const { return romCrc; }
     uint32_t dramBytes() const { return options.ramBytes; }
 
     // Every register access: pc, physical address, size, write, value.
@@ -174,14 +200,14 @@ class WindermereMachine {
     // The infrared port for HostInfrared: UART1, whose bytes reach the peer while the transceiver is on
     // (infraredOn). A reset or a state load tells the peer (SerialHostHooks::replaced).
     HostInfraredPort* infraredPort();
-    // The dock's serial port for HostSerial: UART2 with RTS and DTR on PC0 and PC1 (low is asserted), the RS-232
+    // The serial port for HostSerial: UART2 (UART1 on Series 5), RTS and DTR on PC0 and PC1 (low), the RS-232
     // driver on PC3 and CTS, DSR and DCD in on FLG. A reset or a state load detaches the host, which attaches
     // again; the host's modem inputs stay.
     HostUartPort* serialPort();
     bool serialPowered() const;
     bool serialRts() const;
     bool serialDtr() const;
-    // The host's modem inputs (hostUart* bits) on UART2.
+    // The host's modem inputs (hostUart* bits).
     void setSerialInputs(uint8_t asserted);
     // Guest time for a UART's far end: a byte slot's own time while one is handled, else now.
     uint64_t uartTimeNs() const;
@@ -198,11 +224,30 @@ class WindermereMachine {
    private:
     explicit WindermereMachine(const WindermereOptions& options);
     bool wakeKeyDown() const;
+    void driveWakePin(bool level);
+    void pulseWakePin();
+    void setStandby(bool sleeping);
     void applyCase();
     bool lidOpen = true;
     void boot(bool cold);
     static bool access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data);
-    bool mmio(uint32_t offset, unsigned size, bool write, uint32_t& value);
+    struct Asic {
+        uint32_t base, size;
+        bool (WindermereMachine::*access)(uint32_t offset, unsigned size, bool write, uint32_t& value);
+    };
+    bool windermereMmio(uint32_t offset, unsigned size, bool write, uint32_t& value);
+    bool eigerMmio(uint32_t offset, unsigned size, bool write, uint32_t& value);
+    const Asic asic;
+    std::optional<Eiger> eiger;
+    Microwire16x16 series5Eeprom;
+    bool geofox() const { return options.asic == WindermereOptions::Asic::eigerGeofox; }
+    bool osaris() const { return options.asic == WindermereOptions::Asic::eiger7111; }
+    bool validKey(unsigned column, unsigned row) const;
+    bool hasEtna() const { return options.series5mx || series5Etna(); }
+    bool series5Etna() const { return options.asic == WindermereOptions::Asic::eiger7110; }
+    uint32_t ramBankBytes() const { return options.ramBankBytes ? options.ramBankBytes : options.ramBytes; }
+    // Physical DRAM bank number, or -1 outside a populated bank.
+    int dramBank(uint32_t address) const;
     bool refuse(uint32_t address, unsigned size, bool write, uint32_t value, const std::string& text);
     static void undefinedTaken(void* context, uint32_t pc, uint32_t instr);
     void pins();
@@ -214,6 +259,8 @@ class WindermereMachine {
     void runFast(uint64_t clocks);
     void chargeFast(uint64_t instructions);
     void settle(uint64_t ran);
+    bool flatFastTiming() const { return fastOn && !eiger; }
+    void notePollRead();
     void pollPass(unsigned loop, uint64_t target);
     bool pollCodeHere(unsigned loop) const;
     void copyPass(uint64_t target);
@@ -223,8 +270,17 @@ class WindermereMachine {
     WindermereOptions options;
     WinStopInfo stopped;
     PsionEtna etna;
+    std::unique_ptr<ClPs6700> osarisCard;
+    std::unique_ptr<GeofoxPcCard> geofoxCard;
+    std::unique_ptr<GeofoxModem> geofoxModem;
+    uint64_t cardStoreEpoch = 0;
+    void updateGeofoxCardLines();
+    bool geofoxCardAccess(uint32_t address, unsigned size, bool write, void* data);
+    PsionEtna::CardId cardStoreId{};
     bool cfSwapOnLoad = false;
     void updateEtnaLines();
+    void updateOsarisCardLines();
+    bool osarisCardAccess(uint32_t address, unsigned size, bool write, void* data);
     bool etnaAccess(uint32_t offset, unsigned size, bool write, uint32_t& value);
     std::vector<uint8_t> romImage;
     uint32_t romCrc = 0;
@@ -235,7 +291,11 @@ class WindermereMachine {
     bool irqLine = false, fiqLine = false, halt = false, standby = false, pen = false;
     revoPower::Inputs powerIn;
     void applyPower(bool edges);
-    uint8_t matrix[8]{};
+    uint8_t matrix[8]{}, osarisModifiers = 0;
+    std::array<uint16_t, geofoxKeys::columns> geofoxMatrix{};
+    GeofoxPointer geofoxPointer;
+    bool geofoxPowerKey = false;
+    void updateGeofoxPointerLine();
     // The touch panel's X and Y readings for the pen's last point; a reset puts them back on the ADC while
     // the pen is down, the --adc levels otherwise.
     uint16_t touchRaw[2]{};
@@ -272,6 +332,10 @@ class WindermereMachine {
     // DTR at the dock cable as pins() last saw it and its edges, for the host's job boundaries. Not saved.
     bool cableDtr = false;
     uint32_t dtrDrops = 0, dtrRises = 0;
+    bool sharedUart() const { return series5Etna() || osaris() || geofox(); }
+    unsigned serialUartIndex() const { return sharedUart() ? 0 : 1; }
+    void bindSharedUart();
+    void serialDtrChanged();
     void serialSend(uint8_t byte);
     void serialReplaced();
     bool irWasOn = false;

@@ -11,6 +11,7 @@
 #include "dynarmic/backend/arm64/emit_arm64.h"
 #include "dynarmic/backend/arm64/emit_context.h"
 #include "dynarmic/backend/arm64/reg_alloc.h"
+#include "dynarmic/interface/A32/config.h"
 #include "dynarmic/interface/A32/coprocessor.h"
 #include "dynarmic/ir/basic_block.h"
 #include "dynarmic/ir/microinstruction.h"
@@ -27,8 +28,7 @@ static void EmitCoprocessorException() {
 // Frond: with the cost hint, a coprocessor callback sees the block's cycles through its instruction, as a
 // memory callback does (the hint's word at 12300); 0 when there's nothing to store.
 static u32 FrondCoprocThrough(EmitContext& ctx, IR::Inst* op) {
-    if (!ctx.conf.frond_cost_hint || !ctx.conf.enable_cycle_counting ||
-        !ctx.conf.frond_cost_through_access || !*ctx.conf.frond_cost_through_access) return 0;
+    if (!ctx.conf.frond_cost_hint || !ctx.conf.enable_cycle_counting) return 0;
     return static_cast<u32>(ctx.block.FrondCyclesThrough(op->frond_pc));
 }
 
@@ -39,6 +39,10 @@ static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, u3
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         code.MOV(Wscratch0, through);
         code.STR(Wscratch0, Xscratch1, 12300);
+        if (ctx.conf.frond_page_guard_config && ctx.conf.frond_page_guard_config->FrondDeadlineChecks()) {
+            code.MOV(Wscratch0, ctx.frond_guard);
+            code.STR(Wscratch0, Xstate, offsetof(A32JitState, frond_block_guard));
+        }
         // The callback's clock counts from the cycles left at this block's start.
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_ticks_now));
         code.STR(Xticks, Xscratch1);
@@ -54,6 +58,9 @@ static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, u3
     if (through) {
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         code.STR(WZR, Xscratch1, 12300);
+        // Less the charges the callback took (Jit::FrondChargeTicks).
+        code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_ticks_now));
+        code.LDR(Xticks, Xscratch1);
     }
 
     if (inst) {
