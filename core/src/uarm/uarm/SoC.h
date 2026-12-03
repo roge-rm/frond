@@ -171,11 +171,12 @@ class SoC {
     // False on a board with no PACE or guest calls: installs, exports, launches and the database list.
     virtual bool GuestServicesSupported() const { return true; }
     virtual bool HardResetSupported() const { return true; }
+    bool TreoHardResetPowerHeld() { return jammedKey == keyIdPower && GetDeviceType() == deviceTypeTreo650; }
     // The rx1950 was made with a CEBL of any firmware; its session records that (MachineSession.h).
     virtual bool AnyFirmware() const { return false; }
     // A saved session opened again after `seconds` closed: a board whose RTC is kept in the state and runs on guest
     // time moves it on by that much, as if the device had slept. Boards that read the host's clock live (PXA, PV)
-    // have nothing to do.
+    // have nothing to do, but the Treo's state keeps its time at the save.
     virtual void ForwardClock(uint64_t seconds) { (void)seconds; }
     // Install copies the file onto the SD card for the guest's own tools (Windows CE, frondNative::installToSdCard).
     virtual bool InstallsToCard() const { return false; }

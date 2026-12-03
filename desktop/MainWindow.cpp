@@ -3,6 +3,7 @@
 #include <QtConcurrent>
 #include "DimText.h"
 #include "MainWindow.h"
+#include "MessagingWindow.h"
 #include "InstallerRunner.h"
 #include "DanaViewControls.h"
 #include "LicencesDialog.h"
@@ -312,6 +313,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (ok) voiceSent = message == "down"; else voiceWanted = voiceSent = false;
         }
         if (command == "gamepad-state" && ok) gamepadReply(message);
+        if (command == "phone-state" && ok) phoneReply(message);
         if (command == "activesync-answer" && !ok) log->appendPlainText(command + ": " + message);
         if (command == "cradle-setting") showCradle(ok ? message : QString());
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
@@ -344,12 +346,43 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(printerTimer, &QTimer::timeout, this, [this] {
         printerPoll();
         pollGamepad();
+        pollPhone();
         sendPartnershipAnswer();
         if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
             client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
                                      : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
     });
     printerTimer->start(1000);
+    phoneGroup = new QGroupBox(tr("Phone"), root);
+    phoneGroup->setObjectName("phoneControls");
+    auto* phoneLayout = new QFormLayout(phoneGroup);
+    phonePower = new QCheckBox(tr("Radio on"), phoneGroup);
+    phonePower->setObjectName("phonePower");
+    phoneSim = new QCheckBox(tr("SIM inserted"), phoneGroup);
+    phoneSim->setObjectName("phoneSim");
+    phoneSignal = new QSlider(Qt::Horizontal, phoneGroup);
+    phoneSignal->setObjectName("phoneSignal");
+    phoneSignal->setRange(0, 31);
+    phoneSignal->setTracking(false);
+    phoneSignalValue = new QLabel(phoneGroup);
+    phoneSignalValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    auto* signalRow = new QHBoxLayout;
+    signalRow->addWidget(phoneSignal, 1);
+    signalRow->addWidget(phoneSignalValue);
+    phoneLayout->addRow(phonePower);
+    phoneLayout->addRow(phoneSim);
+    phoneLayout->addRow(tr("Signal"), signalRow);
+    connectionsLayout->addWidget(phoneGroup);
+    connect(phonePower, &QCheckBox::clicked, this, &MainWindow::changePhonePower);
+    connect(phoneSim, &QCheckBox::clicked, this, [this](bool inserted) {
+        if (!send("phone-sim", inserted ? "in" : "out")) refresh();
+    });
+    connect(phoneSignal, &QSlider::valueChanged, this, [this](int value) {
+        if (!send("phone-signal", QString::number(value))) refresh();
+    });
+    connect(phoneSignal, &QSlider::sliderMoved, this, [this](int value) {
+        phoneSignalValue->setText(QString::number(value));
+    });
     auto* danaPending = new QLabel(root);
     danaPending->setObjectName("danaPendingPeripherals"); danaPending->setEnabled(false); connectionsLayout->addWidget(danaPending);
     // One row: the card in the slot (opens the picker), its state when the buttons don't say it
@@ -1056,6 +1089,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* pair = new QPushButton(tr("Pair with another Frond…"), root);
     pair->setObjectName("pairWith");
     connectionsLayout->addWidget(pair, 0, Qt::AlignLeft);
+    messagesButton = new QPushButton(tr("Messages"), root);
+    messagesButton->setObjectName("sessionMessages");
+    connectionsLayout->addWidget(messagesButton, 0, Qt::AlignLeft);
+    connect(messagesButton, &QPushButton::clicked, this, [this] { showMessages(runningMessagingId); });
     connectionsLayout->addStretch();
     // The side panels have a fixed width: lists shrink to it and readouts wrap instead of running off the right.
     // The USB port list keeps its own sizing, so "Wi-Fi adapter" isn't cut off.
@@ -1166,7 +1203,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     addToolBar(Qt::TopToolBarArea, runningBar);
     runningBar->installEventFilter(this);
     connect(runningBar, &RunningBar::chosen, this, &MainWindow::barChosen);
-    connect(runningBar->menu(), &QMenu::aboutToShow, this, [this] { pollGamepad(); });
+    connect(runningBar->menu(), &QMenu::aboutToShow, this, [this] { pollGamepad(); pollPhone(); });
     connect(runningBar, &RunningBar::pressed, this, &MainWindow::barPressed);
     connect(runningBar, &RunningBar::recordHeld, this, [this](bool down) { voiceWanted = down; sendVoiceKey(); });
     connect(runningBar, &RunningBar::networkChosen, this, [this](const QString& mode) {
@@ -1177,6 +1214,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     importAction->setShortcut(QKeySequence::Open);
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
     file->addAction(tr("&Connections…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
+    file->addAction(tr("Messaging Centre…"), this, [this] { showMessages(); })->setObjectName("messagingCentreAction");
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
     file->addAction(tr("&Settings…"), this, [this] { settingsDialog->exec(); });
@@ -1257,6 +1295,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else send("device-state");
     });
     connect(&client, &DesktopClient::finished, this, [this] {
+        phonePowered.reset(); phoneSimIn.reset(); phonePowerTarget.reset(); ++phoneOperation;
         gdbRelay.stop();
         zaurusPcLink->machineStopped();
         zaurusRemoteRelease->stop();
@@ -1671,6 +1710,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 send(secondStartPending ? "sd2-state" : "network-state");
                 return;
             }
+            if (command == "phone-power" || command == "phone-sim" || command == "phone-signal") {
+                phonePowerTarget.reset();
+                refresh();
+            }
             if (command == "headphones") refresh();
             if (command == "sd2-protection" && protection2StartPending) {
                 protection2StartPending = false;
@@ -1863,6 +1906,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             keyboardDriverCheck = false;
         }
         if (command == "gamepad") gamepadReply(message);
+        if (command == "phone-power" || command == "phone-sim" || command == "phone-signal")
+            phoneReply(message);
         if (command == "headphones" || command == "zaurus-remote") {
             if (command == "zaurus-remote") zaurusRemoteState = message;
             else if (zaurusRemoteState == "in") zaurusRemoteState = "out";
@@ -2071,6 +2116,7 @@ void MainWindow::updateBarMachine() {
                                                            frondFirmware::deviceName(currentDevice()), speed, machine));
 }
 void MainWindow::refresh() {
+    if (messagesButton) messagesButton->setVisible(client.running() && !runningMessagingId.isEmpty());
     const bool running = client.running();
     danaControls->setVisible(running && frondFirmware::isDana(runningDevice));
     danaControls->setEnabled(running && !stopping);
@@ -2163,6 +2209,19 @@ void MainWindow::refresh() {
     const bool m68k = frondFirmware::runs68k(currentDevice());
     const auto rowTraits = runningRules::traitsFor(currentDevice());
     const bool listsPresentOnly = rowTraits.listsPresentOnly;
+    phoneGroup->setVisible(running && rowTraits.phone);
+    phonePower->setChecked(phonePowerTarget.value_or(phonePowered.value_or(false)));
+    phonePower->setEnabled(enabled && phonePowered.has_value() && !phonePowerTarget.has_value());
+    phoneSim->setVisible(phoneSimIn.has_value());
+    phoneSim->setChecked(phoneSimIn.value_or(false));
+    phoneSim->setEnabled(enabled && phonePowered == false && !phonePowerTarget.has_value());
+    const bool movingSignal = phoneSignal->isSliderDown();
+    phoneSignal->setEnabled(enabled && phonePowered.has_value());
+    if (!movingSignal) {
+        const QSignalBlocker blocked(phoneSignal);
+        phoneSignal->setValue(phoneStrength);
+        phoneSignalValue->setText(phonePowered.has_value() ? QString::number(phoneStrength) : QString());
+    }
     auto shown = [&](bool present, std::initializer_list<QWidget*> widgets) {
         for (auto* w : widgets) w->setVisible(present);
     };
@@ -2224,6 +2283,7 @@ void MainWindow::refresh() {
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     contrast->setEnabled(enabled);
     const auto& frontend = frondFirmware::profile(currentDevice()).frontend;
+    holdLabel->setText(int(currentDevice()) == deviceTypeTreo650 ? tr("Silent") : tr("Hold"));
     holdLabel->setVisible(frontend.holdPresent);
     holdToggle->setVisible(frontend.holdPresent);
     holdLabel->setEnabled(frontend.holdSupported);
@@ -2301,8 +2361,8 @@ void MainWindow::refresh() {
     const bool psion = frondFirmware::isPsion(currentDevice());
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     const bool hp = frondFirmware::isHp360lx(currentDevice());
-    internalHeading->setVisible(!hp && (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
-    internalButton->setVisible(!hp && !zaurus && (!psion || sisInstall));
+    internalHeading->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
+    internalButton->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && !zaurus && (!psion || sisInstall));
     psionBackupButton->setVisible(sisInstall);
     psionRestoreButton->setVisible(sisInstall);
     psionBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active);
@@ -2468,6 +2528,7 @@ void MainWindow::refresh() {
     state.ready = enabled;
     state.running = running;
     if (holdKnown) state.hold = holdOn;
+    state.phonePowered = phonePowered;
     state.keyboardAttached = keyboard->isChecked();
     if (gamepadState == "attached" || gamepadState == "detached") state.gamepad = gamepadState == "attached";
     if (gamepadState == "busy") state.gamepad = false;
@@ -2904,6 +2965,43 @@ void MainWindow::showCradle(const QString& state) {
 
 // The game controller's state, asked in the background each second and when the Machine menu opens,
 // so a session load or a peripheral taking the connector shows in the menu.
+void MainWindow::pollPhone() {
+    if (client.running() && !stopping && runningRules::traitsFor(runningDevice).phone)
+        client.requestBackground("phone-state");
+}
+
+void MainWindow::phoneReply(const QString& message) {
+    const auto words = message.split(' ');
+    if (words.size() != 3 || (words[0] != "on" && words[0] != "off")) return;
+    bool valid = false;
+    const int signal = words[2].toInt(&valid);
+    if (!valid || signal < 0 || signal > 31) return;
+    const bool on = words[0] == "on";
+    const std::optional<bool> sim = words[1] == "-" ? std::nullopt :
+        words[1] == "in" ? std::optional(true) : words[1] == "out" ? std::optional(false) : std::nullopt;
+    const bool reachedTarget = phonePowerTarget == on;
+    if (reachedTarget) phonePowerTarget.reset();
+    if (!reachedTarget && phonePowered == on && phoneSimIn == sim && phoneStrength == signal) return;
+    phonePowered = on;
+    phoneSimIn = sim;
+    phoneStrength = signal;
+    refresh();
+}
+
+void MainWindow::changePhonePower(bool on) {
+    if (phonePowerTarget || !phonePowered || phonePowered == on) { refresh(); return; }
+    if (!send("phone-power", on ? "on" : "off")) { refresh(); return; }
+    phonePowerTarget = on;
+    refresh();
+    const auto operation = ++phoneOperation;
+    QTimer::singleShot(6000, this, [this, operation] {
+        if (phoneOperation != operation || !phonePowerTarget) return;
+        phonePowerTarget.reset();
+        pollPhone();
+        refresh();
+    });
+}
+
 void MainWindow::pollGamepad() {
     if (!client.running() || stopping || !frondFirmware::profile(runningDevice).frontend.clieGamepad) return;
     client.requestBackground("gamepad-state");
@@ -2935,6 +3033,7 @@ void MainWindow::barChosen(runningRules::Id id) {
             break;
         case Id::Microphone: microphoneToggle->click(); break;
         case Id::Display: panels->open(2); break;
+        case Id::Phone: pollPhone(); panels->open(3); break;
         case Id::Connections: panels->open(3); break;
         case Id::Screenshot: screenshot(); break;
         case Id::HideBar: setBarShown(!runningBar->barShown()); break;
@@ -2967,7 +3066,9 @@ void MainWindow::runShortcut(runningRules::Shortcut what) {
         case Shortcut::Install:
             if (idle && installDropAllowed()) emit appsPanel->installRequested();
             break;
-        case Shortcut::Applications: togglePanel(0); break;
+        case Shortcut::Applications:
+            if (!frondFirmware::isTreo(currentDevice())) togglePanel(0);
+            break;
         case Shortcut::Card: togglePanel(1); break;
         case Shortcut::Display: togglePanel(2); break;
         case Shortcut::Connections: togglePanel(3); break;
@@ -3554,9 +3655,10 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         arguments << source;
     } else if (!frondFirmware::isZaurus(device)) {
         if (!ensureFirmware(device)) return;
-        arguments << "--device" << frondFirmware::deviceId(device) << frondFirmware::storedPrimaryFirmware(firmwareRoot(), device);
-        if (!frondFirmware::storedNand(firmwareRoot(), device).isEmpty())
-            arguments << "--nand" << frondFirmware::storedNand(firmwareRoot(), device);
+        const auto [primary, nand] = frondFirmware::isTreo(device) ? frondFirmware::storedTreoPair(firmwareRoot()) :
+            qMakePair(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device), frondFirmware::storedNand(firmwareRoot(), device));
+        arguments << "--device" << frondFirmware::deviceId(device) << primary;
+        if (!nand.isEmpty()) arguments << "--nand" << nand;
         if (frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
         if (int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris || frondFirmware::isGeofox(device)) {
             frondSessions::Preferences prefs;
@@ -3740,6 +3842,15 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     linked2Watcher.reset(); linked2WatcherId.clear(); cardSlot = 0; secondStartPending = false;
     firstStartPending = frondFirmware::linkedCards(startDevice);
     const auto machine = frondSessions::machineDirOf(target);
+    runningMessagingId.clear();
+    if (frondFirmware::isTreo(startDevice)) {
+        const auto variant = !sourceSession.isEmpty() ? frondFirmware::treoIpl(frondAudio::sessionNor(sourceSession)) :
+            frondFirmware::treoVariant(arguments.value(2));
+        if (variant == treo650Firmware::Variant::Gsm120 && !syncMachineId.isEmpty()) {
+            runningMessagingId = syncMachineId;
+            arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
+        }
+    }
     if ((!m68k || frondFirmware::linkedCards(startDevice)) && !sourceSession.isEmpty() &&
         QFileInfo(sourceSession).canonicalFilePath() == QFileInfo(target).canonicalFilePath() &&
         QFileInfo(frondCards::sessionsOf(machine)).canonicalFilePath() == QFileInfo(sessionFolder()).canonicalFilePath()) {
@@ -4022,6 +4133,41 @@ void MainWindow::showIrdaLink(const QJsonObject& s) {
     irdaLinkText = text;
     if (client.running() && irda->currentData().toString().startsWith("link:")) { irdaState->setText(text); refresh(); }
 }
+QString MainWindow::messagingRoot() const {
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/messaging";
+}
+
+void MainWindow::showMessages(const QString& selected) {
+    auto store = frondRadio::MessagingStore::Open(messagingRoot().toStdString());
+    if (!store) return failure(tr("Couldn't open Messaging Centre."));
+    std::vector<MessagingWindow::Recipient> recipients;
+    for (const auto& info : frondSessions::list(sessionFolder())) {
+        const auto device = frondFirmware::deviceFromId(info.device);
+        if (info.old || !frondFirmware::isTreo(device)) continue;
+        QString id = frondDesktopSync::readMachineId(info.path);
+        if (id.isEmpty()) {
+            QLockFile lock(info.path + ".lock");
+            lock.setStaleLockTime(0);
+            if (!frondSessions::tryLockSession(lock, info.path)) continue;
+            QString problem;
+            id = frondDesktopSync::machineId(info.path, problem);
+        }
+        if (id.isEmpty()) continue;
+        const auto variant = info.saved ? frondFirmware::treoIpl(frondAudio::sessionNor(info.path)) :
+            frondFirmware::treoVariant(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
+        if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) continue;
+        const bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
+        const frondRadio::MessagingCapabilities caps{gsm, gsm};
+        const auto number = store->Register(id.toStdString(), caps);
+        if (!number.empty() && (caps.sms || caps.mms || !store->Messages(number).empty()))
+            recipients.push_back({id, info.name, QString::fromStdString(number), caps});
+    }
+    auto* window = new MessagingWindow(std::move(store), std::move(recipients), selected, this);
+    window->show();
+    window->raise();
+    window->activateWindow();
+}
+
 void MainWindow::showConnections() {
     if (!connectionsWindow) connectionsWindow = new ConnectionsWindow(&link, this);
     connectionsWindow->show();
@@ -4606,7 +4752,7 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
     appsPanel->setDatabases(all);
 }
 void MainWindow::openInternal() {
-    if (!client.running()) return;
+    if (!client.running() || frondFirmware::isTreo(currentDevice())) return;
     if (internalFiles) { internalFiles->raise(); internalFiles->activateWindow(); return; }
     if (frondFirmware::isPsion(runningDevice)) {
         if (frondFirmware::psionLink(runningDevice)) openPsionFiles();

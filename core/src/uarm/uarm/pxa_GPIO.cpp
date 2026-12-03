@@ -79,16 +79,15 @@ static uint32_t pxaGpioPrvReadLevels(const PxaGpio* gpio, unsigned bank) {
 }
 
 static void pxaGpioPrvRecalcValues(struct PxaGpio *gpio, uint_fast8_t which) {
-    uint32_t val, newVal, oldVal = gpio->levels[which], t;
-
     if (which >= 4) {
         fprintf(stderr, "gpio overflow. halt\n");
         uarmAbort();
     }
 
-    val = gpio->holdOutputs ? gpio->heldDirs[which] : gpio->dirs[which];
+    const uint32_t oldVal = gpio->levels[which];
+    uint32_t val = gpio->holdOutputs ? gpio->heldDirs[which] : gpio->dirs[which];
     const uint32_t latch = gpio->holdOutputs ? gpio->heldLatches[which] : gpio->latches[which];
-    newVal = (latch & val) | (gpio->inputs[which] & (~val));
+    const uint32_t newVal = (latch & val) | (gpio->inputs[which] & (~val));
 
     // -- even AFRs read input value
     /*
@@ -127,15 +126,15 @@ static void pxaGpioPrvRecalcValues(struct PxaGpio *gpio, uint_fast8_t which) {
     }
 
     // A callback can change an input on this bank. Commit the strobe and its edges first.
-    t = newVal ^ oldVal;
+    uint32_t t = newVal ^ oldVal;
     while (t) {
         uint32_t bit = 31 - __builtin_clz(t), num = 32 * which + bit;
 
-        t &= ~(1 << bit);
+        const uint32_t mask = 1u << bit;
+        t &= ~mask;
 
-        if (gpio->notifF[num])
-            gpio->notifF[num](gpio->notifD[num], num, !!(oldVal & (1 << bit)),
-                              !!(newVal & (1 << bit)));
+        if (num < gpio->nGpios && gpio->notifF[num])
+            gpio->notifF[num](gpio->notifD[num], num, oldVal & mask, newVal & mask);
     }
 }
 
@@ -242,7 +241,7 @@ static bool pxaGpioPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size,
             case 25:
             case 26:
             case 27:
-            case 29:
+            case 28:
                 pa -= 21;
                 gpio->AFRs[pa] = val;
                 pa /= 2;

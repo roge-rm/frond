@@ -903,6 +903,71 @@ class RunningModel(
         }
     }
 
+    var phone by mutableStateOf<PhoneRadio?>(null)
+        private set
+    var phonePowerTarget by mutableStateOf<Boolean?>(null)
+        private set
+    private var phoneOperation = 0
+
+    fun readPhone() {
+        if (!device.phoneRadio || waitingForGdb) return
+        activity.lifecycleScope.launch { refreshPhone() }
+    }
+
+    suspend fun refreshPhone() {
+        val l = link ?: return
+        if (!device.phoneRadio || waitingForGdb || busy != null) return
+        val response = withContext(Dispatchers.IO) { l.request("phone-state", timeoutSeconds = 5) }
+        if (response.ok) acceptPhone(response.message)
+    }
+
+    private fun acceptPhone(message: String) {
+        val current = PhoneRadio.parse(message) ?: return
+        phone = current
+        if (phonePowerTarget == current.powered) phonePowerTarget = null
+    }
+
+    fun changePhonePower(on: Boolean) {
+        val l = link ?: return
+        val current = phone ?: return
+        if (waitingForGdb || busy != null || phonePowerTarget != null || current.powered == on) return
+        phonePowerTarget = on
+        val operation = ++phoneOperation
+        activity.lifecycleScope.launch {
+            val response = withContext(Dispatchers.IO) { l.request("phone-power", if (on) "on" else "off", timeoutSeconds = 5) }
+            if (!response.ok) {
+                phonePowerTarget = null
+                alert = "Couldn't change the radio" to response.message
+                return@launch
+            }
+            acceptPhone(response.message)
+            repeat(6) {
+                if (operation != phoneOperation || phonePowerTarget == null) return@launch
+                delay(1000)
+                refreshPhone()
+            }
+            if (operation == phoneOperation) phonePowerTarget = null
+        }
+    }
+
+    fun changePhoneSim(inserted: Boolean) {
+        if (phone?.simInserted == null || phone?.powered != false || phonePowerTarget != null) return
+        changePhone("phone-sim", if (inserted) "in" else "out", "Couldn't change the SIM")
+    }
+
+    fun changePhoneSignal(signal: Int) {
+        if (phone?.signal == signal || phone == null) return
+        changePhone("phone-signal", signal.toString(), "Couldn't change the signal")
+    }
+
+    private fun changePhone(command: String, value: String, failure: String) {
+        device("Changing phone settings", failure, false) { l ->
+            val response = l.request(command, value, timeoutSeconds = 5)
+            if (response.ok) activity.runOnUiThread { acceptPhone(response.message) }
+            if (response.ok) null else response.message
+        }
+    }
+
     // The saved machine settings. Sound applies when the Palm shows again, display changes go to the core at
     // once and show with the Palm, and the audio preview applies at the next start.
     var settings by mutableStateOf(machineSettings())

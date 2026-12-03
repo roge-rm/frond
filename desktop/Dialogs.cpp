@@ -98,7 +98,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
-    const auto images = tr("Firmware images (*.bin *.rom *.zip *.prc *.nbf *.DBK *.dbk);;All files (*)");
+    const auto images = tr("Firmware images (*.bin *.rom *.zip *.exe *.prc *.nbf *.DBK *.dbk);;All files (*)");
     auto field = [&](const QString& label, const QString& key, QLabel** labelWidget, const QString& filter) {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit(this);
@@ -118,6 +118,9 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     };
     nor = field(tr("Firmware image"), "nor", &norLabel, images);
     nand = field(tr("NAND image (optional)"), "nand", &nandLabel, images);
+    treoChoice = new QComboBox(this);
+    treoChoice->setObjectName("treoFirmwareChoice");
+    form->addRow(tr("Firmware variant"), treoChoice);
     if (initialSettings) {
         psionBootMode = new QComboBox(this);
         psionBootMode->setObjectName("psionBootMode");
@@ -148,19 +151,29 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     auto nandShown = [this] {
         auto selected = frondFirmware::deviceFromId(device->currentData().toString());
         if (selected == Device::automatic) {
-            const auto detected = frondFirmware::detectDevice(nor->text());
-            if (frondFirmware::isPsion(detected) || detected == Device::z22) selected = detected;
+            const auto detected = frondFirmware::detectPicked(nor->text());
+            if (frondFirmware::isPsion(detected) || detected == Device::z22 || frondFirmware::isTreo(detected)) selected = detected;
         }
+        const bool treo = frondFirmware::isTreo(selected);
+        const QString selectedVariant = treoChoice->currentData().toString();
+        const auto variants = treo && nor->text().isEmpty() ? frondFirmware::treoInstalled(this->root) : QStringList();
+        treoChoice->clear();
+        for (const auto& variant : variants)
+            treoChoice->addItem(variant == "sprint" ? tr("Sprint 1.12") : tr("GSM 1.20"), variant);
+        const auto value = selectedVariant.isEmpty() ? frondFirmware::treoSelected(this->root) : selectedVariant;
+        treoChoice->setCurrentIndex(std::max(0, treoChoice->findData(value)));
+        form->setRowVisible(treoChoice, !variants.isEmpty());
         const bool zaurus = frondFirmware::isZaurus(selected);
         const bool psionPro = frondFirmware::isPsionPro(selected);
         const bool bootNand = frondFirmware::nandBootDevice(selected);
-        const bool none = bootNand || frondFirmware::profile(selected).nandSize == 0;
-        form->setRowVisible(nandLabel, !bootNand && !frondFirmware::isPsion(selected));
+        const bool none = treo || bootNand || frondFirmware::profile(selected).nandSize == 0;
+        form->setRowVisible(nandLabel, !treo && !bootNand && !frondFirmware::isPsion(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
         const bool microdrive = frondFirmware::hasZaurusMicrodrive(selected);
         const bool create = microdrive && cfMode && cfMode->currentIndex() == 1;
         norLabel->setText(zaurus ? (create ? tr("CS0 font source (optional)") : tr("CS0 dump (optional)"))
+                                 : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
                                  : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ||
@@ -274,6 +287,11 @@ bool FirmwareDialog::psionBootUsesCard() const { return psionBootMode && psionBo
 
 QString FirmwareDialog::importImages() {
     auto chosen = frondFirmware::deviceFromId(device->currentData().toString());
+    if (frondFirmware::isTreo(chosen) && nor->text().isEmpty() && treoChoice->currentIndex() >= 0) {
+        const auto error = frondFirmware::selectTreo(root, treoChoice->currentData().toString());
+        if (error.isEmpty()) stored = chosen;
+        return error;
+    }
     const auto detected = chosen == Device::automatic ? frondFirmware::detectDevice(nor->text()) : chosen;
     if (frondFirmware::isPsionPro(detected) && psionBootMode) {
         const bool reuse = nor->text().isEmpty() && frondFirmware::ready(root, detected);

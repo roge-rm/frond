@@ -54,6 +54,8 @@ enum class ChunkType : uint32_t {
     spitzOhci = 0x02c6,
     max7310 = 0x02c7,
     pxa27xPmuCycleCounter = 0x02d0,
+    treo650Board = 0x02e0,
+    mt9v111 = 0x02f0,
 
     pvIc = 0x1000,
     pvTimer = 0x1010,

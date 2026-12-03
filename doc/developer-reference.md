@@ -966,6 +966,16 @@ With CDT and its GDB Hardware Debugging feature:
 
 The 68k Palms work as in VS Code, in Eclipse's Terminal view.
 
+### Treo 650 controls
+
+Use `tools/frond-run.py` with `--device palm-treo650 --resume-app --emulated-time`. For a fresh boot pass the IPL as `--nor` and the DiskOnChip image as `--nand`. To open an app, pass `--replay` with stock key or pen input. Direct `--app`, `--install` and `--export-db` need guest helpers that the stock Treo firmware does not have.
+
+`phone-state` reads radio, SIM and signal state. Send `phone-power` with `on` or `off`, `phone-sim` with `in` or `out` on GSM with the radio off, and `phone-signal` with a number from 0 to 31. The controls return the new phone state.
+
+The frontends pass `--messaging-folder` for the local Messaging Centre store and `--messaging-machine` for the saved machine's ID. The same ID opens the same conversation after a rename.
+
+To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LINK` set to two unused loopback UDP ports, separated by a colon. Reverse the port order for the second core. The core with the lower local port has +12025550101 and the core with the higher one has +12025550102. Turn both radios on and dial the other number in Phone. The Messaging Centre's session numbers are for SMS and MMS.
+
 ## Environment variables
 
 ### Core
@@ -1058,6 +1068,10 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `ISP_FRAME_AREA`, `ISP_HOST_AREA`, `ISP_ATL_AREA`, `ISP_IRQ_AREA`, `ISP_ROOT_AREA` | Scratch folders of `test-isp-frame`, `test-isp-host-pio`, `test-isp-host-atl`, `test-isp-host-irq` and `test-isp-host-root`. |
 | `RAW_PRINT_BUILD`, `RAW_PRINT_SOURCE`, `RAW_PRINT_FILE_BUILD` | Scratch folders of `test-raw-print-job` and `test-raw-print-file`. |
 | `USB_PRINTER_AREA`, `USB_RUNTIME_AREA`, `USB_PRISM2_AREA`, `USB_WIFI_AREA` | Scratch folders of `test-usb-raw-printer`, `test-usb-printer-runtime`, `test-usb-prism2-adapter` and `test-usb-wifi-runtime`. |
+| `FROND_TREO650_IMAGES`, `TREO650_GSM_SESSION`, `TREO650_SPRINT_SESSION` | Stock Treo 650 flash and launcher sessions for count-check. See [Treo 650 hardware notes](adding-a-device.md#palm-treo-650). |
+| `FROND_TREO_GSM_TRACE`, `FROND_TREO_CDMA_TRACE` | If set, log the corresponding Treo modem traffic for diagnostics. Logs can contain phone and message data. |
+| `FROND_TREO_GSM_LINK` | Pair a GSM core with a local test peer using local and remote UDP port numbers separated by a colon. |
+| `TREO650_UPDATERS`, `TREO650_NATIVE_IMPORT_TEST_ARGS` | Private stock updater folder for the Python import test, and optional ZIP or EXE paths for the native test. |
 | `FROND_CORE` | Core binary for `tests/smoke.py` and similar, such as `build/out/frond-jit`. |
 | `FROND_DEVICE_IMAGES` | Firmware folder (laid out as `Palm/` with the device images) for `tests/smoke.py` and `tests/zire72-rom.py`. No default; those tests skip without it. |
 | `FROND_EMULATOR_CMD` | Command that launches the core in `tools/qualify-peripherals.py`, such as `heavy emulator`. Default `emulator`. |
@@ -1216,6 +1230,8 @@ All in `tools/`. Most take `--help`.
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
 | `check-record.py` | Records each `make test-NAME` result in `build/check-passes.tsv` and picks the checks to rerun from `tests/check-paths.tsv` (`make recheck-list` and `make recheck`, see [testing.md](testing.md)). The targets are `recheck` and `recheck-list`. |
 | `commit-build.sh` | Builds `frond`, `frond-68k` and `benchmark-replay` once per clean commit into `/mnt/scratch/frond/commit-builds/out-<hash>/`, copies that folder to tinydeck once, lists and prunes old folders (see [testing.md](testing.md)). |
+| `treo650-import.py`, `treo650-make-flash.py` | Extract the Treo updater's boot files and build the initial DiskOnChip image, for native boot tests. |
+| `treo-boot-probe.cpp` | Fixed-time native Treo boot with optional RAM, flash and framebuffer dumps. Build with `treo-boot-probe`. |
 | `speed-check.py` | Emulation speed against fixed guest work (`make speed-check`), and guest counts against `tools/speed-baseline.json` (`make count-check`). |
 | `benchmark-replay.cpp`, `benchmark-session.cpp`, `benchmark-menu.cpp` | Benchmark programs that run a replay or session for a fixed guest time. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). |
@@ -1279,6 +1295,9 @@ The embedded desktop SL-C3000 creation check uses X11 and takes private inputs a
 | `test-desktop` | The Qt tests. Needs `mtools`. Outside `make test`. |
 | `smoke`, `smoke-sessions` | Real-firmware check per device, and making its sessions. Skips a device without firmware. |
 | `speed-check` | Speed against fixed guest work. |
+| `test-diskonchip`, `test-treo650-machine` | DiskOnChip commands, Treo board wiring and saved state. |
+| `test-treo650-import`, `test-treo650-native-import` | Updater validation and extraction, with optional private stock fixtures. |
+| `test-treo650-gsm`, `test-treo650-cdma`, `test-messaging-centre` | Treo radio protocol tests and local Messaging Centre routing and storage. |
 | `count-check` | Guest counts and hashes against `tools/speed-baseline.json`, wall-clock rounds only where they moved. |
 | `benchmark-replay`, `benchmark-replay-jit`, `benchmark-session`, `benchmark-menu` | Build and run the benchmark programs. |
 | `frondbench` | Build FrondBench with m68k-palmos-gcc. |

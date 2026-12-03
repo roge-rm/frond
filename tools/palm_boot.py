@@ -1100,6 +1100,105 @@ def variant_recipe(device, variant=None):
     return name
 
 
+def treo650_pixels(rows, *samples):
+    if rows is None or len(rows) != 320 or len(rows[0]) != 1280:
+        return False
+    observed = [(rows[y][4*x:4*x+3], colour) for x, y, colour in samples]
+    if not any(any(pixel) for pixel, _ in observed):
+        return False
+    # PWM scales every RGB channel by the same brightness before capture.
+    return any(all(pixel == bytes(channel * level // 255 for channel in colour)
+                   for pixel, colour in observed) for level in range(1, 256))
+
+
+def treo650_launcher(rows):
+    return treo650_pixels(rows, (2, 4, (49, 0, 156)), (318, 27, (49, 0, 156)),
+                          (314, 55, (0, 0, 0)), (310, 100, (0, 0, 0)),
+                          (5, 252, (255, 255, 255)))
+
+
+def treo650_phone(rows):
+    return treo650_pixels(rows, (318, 27, (156, 207, 255)), (314, 55, (156, 207, 255)),
+                          (5, 252, (49, 154, 255)))
+
+
+def treo650_tip(rows):
+    return treo650_pixels(rows, (160, 25, (49, 0, 156)), (2, 150, (49, 0, 156)),
+                          (120, 291, (99, 207, 255)), (157, 293, (0, 0, 0)))
+
+
+def treo650_open_launcher(core, root, filename, timeout=60):
+    frame = root / filename
+
+    def ready(rows):
+        return treo650_launcher(rows) or treo650_phone(rows)
+
+    rows = core.wait_frame(frame, lambda rows: ready(rows) or treo650_tip(rows), timeout)
+    if treo650_tip(rows):
+        core.tap(root, 155, 295, hold_ms=300)
+        rows = core.wait_frame(frame, ready, 60)
+    if not treo650_launcher(rows):
+        core.key(root, 'home-key', hold_ms=300)
+        core.wait_frame(frame, treo650_launcher, 60)
+
+
+def treo650_language(rows):
+    return treo650_pixels(rows, (2, 4, (49, 0, 156)), (96, 120, (49, 0, 156)),
+                          (5, 252, (156, 207, 255)))
+
+
+def treo650_keyboard(rows):
+    return treo650_pixels(rows, (2, 4, (49, 0, 156)), (5, 252, (156, 207, 255)),
+                          (143, 234, (49, 0, 156)), (154, 246, (49, 101, 255)))
+
+
+def treo650_confirm_language(core, root):
+    core.key(root, 'center', hold_ms=300)
+    core.wait_frame(root / 'confirm-language.png', lambda rows: treo650_pixels(
+        rows, (2, 4, (49, 0, 156)), (24, 48, (49, 0, 156)),
+        (5, 252, (255, 255, 255))), 60)
+    core.key(root, 'center', hold_ms=300)
+
+
+TREO650_CALIBRATION = ((292, 292), (28, 28), (160, 160))
+
+
+def treo650_calibration(rows, x, y):
+    # Sprint starts at less than full brightness. Compare the red and green channels.
+    return rows is not None and sum(
+        1 for dy in range(-12, 13, 3) for dx in range(-12, 13, 3)
+        if rows[y + dy][4 * (x + dx)] > 90
+        and rows[y + dy][4 * (x + dx) + 1] * 3 < rows[y + dy][4 * (x + dx)]
+    ) > 10
+
+
+def treo650_setup_start(rows):
+    return treo650_language(rows) or treo650_calibration(rows, *TREO650_CALIBRATION[0])
+
+
+def treo650_setup(core, root):
+    first = root / 'setup-start.png'
+    rows = core.wait_frame(first, treo650_setup_start, 180)
+    gsm = treo650_language(rows)
+    if gsm:
+        (root / 'language.png').write_bytes(first.read_bytes())
+        treo650_confirm_language(core, root)
+        core.wait_frame(root / 'keyboard.png', treo650_keyboard, 180)
+        core.key(root, 38, hold_ms=300)  # Physical Z.
+    for x, y in TREO650_CALIBRATION:
+        core.wait_frame(root / f'calibrate-{x}-{y}.png', lambda rows: treo650_calibration(rows, x, y), 180)
+        core.tap(root, x, y, hold_ms=300)
+    core.wait_frame(root / 'date-time.png', lambda rows: treo650_pixels(
+        rows, (2, 4, (49, 0, 156)), (120, 22, (49, 0, 156)),
+        (14, 49, (0, 0, 0)) if gsm else (25, 65, (0, 0, 0)), (1, 300, (0, 48, 206))), 90)
+    core.tap(root, 35, 304, hold_ms=300)
+    core.wait_frame(root / 'setup-complete.png', lambda rows: treo650_pixels(
+        rows, (2, 4, (49, 0, 156)), (168, 22, (49, 0, 156)),
+        (171, 22, (255, 255, 255)), (25, 46, (0, 0, 0))), 75)
+    core.tap(root, 110, 305, hold_ms=300)
+    treo650_open_launcher(core, root, 'launcher.png')
+
+
 def setup_device(device, core, root, variant=None):
     """Run the profile's measured setup recipe; unknown recipes fail before sending input."""
     recipe = variant_recipe(device, variant)
@@ -1114,7 +1213,8 @@ SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, '
                  'zire': zire_setup, 'zire31': zire31_setup, 'z22': z22_setup, 'tg50': tg50_setup, 'iiix': iiix_setup, 'iiix-hires': iiix_hires_setup,
                  'iii': iii_setup, 'pilot': pilot_setup, 'palmpilot': palmpilot_setup,
                  'dana': dana_setup, 'revo': revo_setup, '5mx': five_mx_setup,
-                 'series5': series5_setup, 'osaris': osaris_setup, 'geofox': geofox_setup, 'hp-360lx': hp360lx_setup}
+                 'series5': series5_setup, 'osaris': osaris_setup, 'geofox': geofox_setup, 'hp-360lx': hp360lx_setup,
+                 'treo650': treo650_setup}
 
 
 def launcher_check(device, variant=None):
@@ -1131,7 +1231,8 @@ LAUNCHER_CHECKS = {'wallpaper': launcher_wallpaper,
                    'iiix': iiix_launcher, 'iii': iii_launcher, 'iiix-hires': iiix_hires_launcher, 'dana': dana_launcher,
                    'pilot': pilot_launcher, 'palmpilot': palmpilot_launcher,
                    'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop, '5mx': five_mx_desktop,
-                   'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock}
+                   'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock,
+                   'treo650': treo650_launcher}
 
 
 def tg50_date_time_prefs(rows):
@@ -1452,9 +1553,32 @@ def z22_reset(core, root, hard):
     z22_setup(core, root)
 
 
+def treo650_wait_reset(core, root):
+    core.wait_frame(root / 'reset-started.png', lambda rows: not treo650_launcher(rows), 60)
+    treo650_open_launcher(core, root, 'reset-launcher.png', 140)
+
+
+def treo650_erase_prompt(rows):
+    return treo650_pixels(rows, (47, 157, (156, 48, 0)), (163, 214, (156, 48, 0)),
+                          (90, 16, (0, 0, 0))) or treo650_pixels(
+        rows, (2, 4, (255, 255, 255)), (60, 128, (0, 0, 0)), (88, 182, (0, 0, 0)),
+        (205, 136, (255, 255, 255)), (220, 165, (255, 255, 255)))
+
+
+def treo650_reset(core, root, hard):
+    core.send('reset-hard' if hard else 'reset')
+    if hard:
+        core.wait_frame(root / 'erase-prompt.png', treo650_erase_prompt, 90)
+        core.key(root, 'up', hold_ms=300)
+        core.wait_frame(root / 'reset-setup.png', treo650_setup_start, 140)
+    else:
+        treo650_wait_reset(core, root)
+
+
 RESET_RECIPES = {'dana': dana_reset, 'tg50': tg50_reset, 'iiix': iiix_reset, 'iii': iii_reset, 'iiix-hires': iiix_hires_reset,
                  'pilot': pilot_reset, 'palmpilot': palmpilot_reset,
-                 'e3': e3_reset, 'z22': z22_reset, 'e2-denvfs': e2_denvfs_reset, 'revo': revo_reset, 'series5': series5_reset, 'osaris': osaris_reset, 'geofox': geofox_reset}
+                 'e3': e3_reset, 'z22': z22_reset, 'e2-denvfs': e2_denvfs_reset, 'revo': revo_reset, 'series5': series5_reset, 'osaris': osaris_reset, 'geofox': geofox_reset,
+                 'treo650': treo650_reset}
 
 
 def reset_recipe(device, variant=None):

@@ -118,6 +118,10 @@ fun HomeScreen(model: HomeModel) {
                                 menu = false
                                 model.openConnections()
                             })
+                            DropdownMenuItem(text = { Text("Messaging Centre…") }, onClick = {
+                                menu = false
+                                com.rm.frond.MessagingCentre.launch(context)
+                            })
                             DropdownMenuItem(text = { Text("Sync Manager…") }, onClick = {
                                 menu = false
                                 model.syncManagerOpen = true

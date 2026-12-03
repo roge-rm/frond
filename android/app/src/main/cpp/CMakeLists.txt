@@ -271,8 +271,8 @@ target_link_libraries(main68k PRIVATE frond68kcore frondcommon SDL2 SDL2main SDL
 # ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
 set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
-add_library(frondcard SHARED CardToolJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
-target_include_directories(frondcard PRIVATE "${UARM}/native" "${ZODIAC_ROM}")
+add_library(frondcard SHARED CardToolJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TreoMessagingJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
+target_include_directories(frondcard PRIVATE "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)
 

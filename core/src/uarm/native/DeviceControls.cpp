@@ -3573,7 +3573,7 @@ const Treo650Look treo650SprintLook{
 // red). Below it the keyboard: light letter keys with dark legends and dark number keys with
 // light ones, each Alt character small at its upper right. Hidden, the strip ends under the band.
 void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
-                          const DeviceControlView& view, const Treo650Look& look) {
+                          const DeviceControlView& view, const Treo650Look& look, bool keyboardLit) {
     const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
     const float W=width;
     const int ox=(width-profile.width)/2;
@@ -3676,7 +3676,8 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
                      [](float,float,Rgb) {return Rgb{0,0,0};});
         paintSilverKey(canvas,r,kc,held,b.icon,1,look,false);
         const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink;
-        const Rgb ink=held ? look.ink*0.8f+look.faceBottom*0.2f : look.ink;
+        const Rgb ink = keyboardLit && legend.dark ? Rgb{210, 229, 249} :
+                        held ? look.ink*0.8f+look.faceBottom*0.2f : look.ink;
         auto text=[&](const char* t,float gx,float gy,float size,float weight) {
             const float hw=tg50TextWidth(t,size)*0.5f+2,ty=gy-3*size;
             canvas.paint(gx-hw,ty-2*size-1,gx+hw,ty+8*size+1,[&](float x,float y) {
@@ -6431,10 +6432,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ipaq210: paintIpaq210Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::rx1950: paintRx1950Controls(canvas,profile,width*u,pressed,stick);break;
         case DeviceControlStyle::h4350: paintH4350Controls(canvas,profile,width*u,pressed,view);break;
-        case DeviceControlStyle::treo650: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650Look);break;
+        case DeviceControlStyle::treo650: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650Look,stick.keyboardLit);break;
         case DeviceControlStyle::hp360lx: paintHp360lxControls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::treo650Sprint:
-            paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650SprintLook);
+            paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650SprintLook,stick.keyboardLit);
             break;
         case DeviceControlStyle::zire31: paintZire31Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::palmZ22: paintPalmZ22Controls(canvas,profile,width*u,pressed);break;
@@ -6455,6 +6456,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             case DeviceControlStyle::m520:
             case DeviceControlStyle::c500:
                 paintLedLamp(canvas, width * u / 2.f + 29, 12, stick.lamp, 1);
+                break;
+            case DeviceControlStyle::treo650:
+            case DeviceControlStyle::treo650Sprint:
+                paintLedLamp(canvas, width * u - 26, 12, stick.lamp, 1);
                 break;
             case DeviceControlStyle::t415:
             case DeviceControlStyle::t615c:

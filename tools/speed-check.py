@@ -31,6 +31,8 @@ the guest showed (Speedy's three times, FrondBench's four, ZQuake's timedemo lin
 
   FROND_DEVICE_IMAGES   firmware folder (deviceimages/palm) for the cold-boot recipes
   ZODIAC_CARDS          folder of Zodiac game cards for the recipes with a card (s1/, s2/)
+  FROND_TREO650_IMAGES  private CVT2 IPLs and provisioned DiskOnChip images
+  TREO650_GSM_SESSION, TREO650_SPRINT_SESSION  stock All launcher sessions with radio off
   FROND_PSION_IMAGES    private Series 5 and 5mx family firmware and Pro raw CF images
   FROND_HPLX_IMAGES     private Windows CE firmware folder (deviceimages/winmobile)
   HPLX_SESSION         a calibrated HP 360LX stock desktop session, without a card inserted
@@ -281,11 +283,15 @@ def card_path(name):
     return Path(os.environ.get('ZODIAC_CARDS', '')) / name
 
 
+def nand_path(recipe):
+    return images_path(recipe['nand'], recipe.get('images', 'FROND_DEVICE_IMAGES'))
+
+
 def recipe_key(r, path):
     """Digest of everything a recipe starts from: its ROM or session, its NAND image and its card."""
     key = digest(path)
     if 'nand' in r:
-        key = hashlib.sha256((key + digest(images_path(r['nand']))).encode()).hexdigest()[:16]
+        key = hashlib.sha256((key + digest(nand_path(r))).encode()).hexdigest()[:16]
     if 'psion_cf' in r:
         key = hashlib.sha256((key + digest(images_path(r['psion_cf'], 'FROND_PSION_IMAGES'))).encode()).hexdigest()[:16]
     if 'card' in r:
@@ -307,8 +313,8 @@ def recipe_input(r):
         path = Path(value)
     if r.get('runner') == 'frond-68k' and not CORE_68K.exists():
         return None, f'{CORE_68K} is missing (set SPEED_68K or use a tools/commit-build.sh folder)'
-    if 'nand' in r and not images_path(r['nand']).exists():
-        return None, f"{images_path(r['nand'])} is missing"
+    if 'nand' in r and not nand_path(r).exists():
+        return None, f"{nand_path(r)} is missing"
     if 'psion_cf' in r and not images_path(r['psion_cf'], 'FROND_PSION_IMAGES').exists():
         return None, f"{images_path(r['psion_cf'], 'FROND_PSION_IMAGES')} is missing"
     if 'card' in r:
@@ -372,7 +378,7 @@ def replay_run(bench, r, path, engine, out, exclusive, asynchronous=False):
         env['BENCH_JIT_ASYNC'] = '1'
     replay = r.get('replay', '-')
     cmd = [str(bench), *(['--device', r['device']] if 'rom' in r else []),
-           *(['--nand', str(images_path(r['nand']))] if 'nand' in r else []),
+           *(['--nand', str(nand_path(r))] if 'nand' in r else []),
            *(['--sd', str(card_path(r['card']))] if 'card' in r else []),
            *(['--cf', str(images_path(r['psion_cf'], 'FROND_PSION_IMAGES'))] if 'psion_cf' in r else []), str(path),
            replay if replay == '-' else str(FIXTURES / replay), str(r['ms']), str(r['mips']),

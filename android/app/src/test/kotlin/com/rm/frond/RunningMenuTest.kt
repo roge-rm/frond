@@ -9,6 +9,19 @@ import org.junit.Test
 
 class RunningMenuTest {
     private fun rows(device: Device, state: RunningMenu.State = RunningMenu.State()) = RunningMenu.rows(device, state)
+
+    @Test fun treoPhoneControls() {
+        val treo = Device.byId("palm-treo650")!!
+        val rows = rows(treo, RunningMenu.State(phonePowered = true))
+        assertEquals("On", rows.first { it.id == RunningMenu.Id.PHONE }.value)
+        assertEquals("Silent", rows.first { it.id == RunningMenu.Id.HOLD }.label)
+        assertTrue(rows.none { it.id == RunningMenu.Id.KEYBOARD })
+        assertTrue(treo.sdWriteProtection)
+        assertEquals(RunningSheets.Sheet.CONNECTIONS, RunningSheets.menuSheet(RunningMenu.Id.PHONE))
+        assertEquals(PhoneRadio(false, false, 17), PhoneRadio.parse("off out 17"))
+        assertEquals(PhoneRadio(true, null, 0), PhoneRadio.parse("on - 0"))
+        assertNull(PhoneRadio.parse("on in 32"))
+    }
     private fun ids(device: Device) = rows(device).map { it.id }
 
     @Test fun everyDeviceGetsTheFixedRowsInOrder() {
@@ -113,7 +126,8 @@ class RunningMenuTest {
     @Test fun otherDevicesGreyOutWhatIsMissing() {
         for (device in Device.entries.filter { !it.listsPresentOnly && !it.zaurus }) {
             val byId = rows(device, RunningMenu.State(keyboard = false, network = NetworkMode.DISABLED)).associateBy { it.id }
-            assertEquals(device.id, device.infraredKeyboard, byId.getValue(RunningMenu.Id.KEYBOARD).enabled)
+            if (device.phoneRadio) assertFalse(device.id, RunningMenu.Id.KEYBOARD in byId)
+            else assertEquals(device.id, device.infraredKeyboard, byId.getValue(RunningMenu.Id.KEYBOARD).enabled)
             assertEquals(device.id, device.microphone, byId.getValue(RunningMenu.Id.MICROPHONE).enabled)
             assertEquals(device.id, device.networkSupported, byId.getValue(RunningMenu.Id.NETWORK).enabled)
         }

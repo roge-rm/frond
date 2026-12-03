@@ -22,12 +22,14 @@
 #include "LibertasCF.h"
 #include "i2cdev_MAX7310.h"
 #include "i2cdev_OV9640.h"
+#include "i2cdev_MT9V111.h"
 #include "i2cdev_WM8750.h"
 #include "pxa27x_QCI.h"
 #include "soc_PXA.h"
 #include "spitz_nand.h"
 #include "pxa_MemCtrl.h"
 #include "spitz_pcmcia.h"
+#include "treo650_board.h"
 
 // clang-format off
 /*
@@ -121,7 +123,11 @@
 */
 // clang-format on
 
+// The bootloader keypad test exits when GPLR1 bit 1 goes low.
+static constexpr unsigned treoRingerSwitchPin = 33;
+
 struct Device {
+    bool treoBoot{};
     Tg50Board *tg50;
     SpitzNand* spitzNand;
     SpitzPcmcia* spitzPcmcia;
@@ -145,6 +151,7 @@ struct Device {
     struct Bcm2035 *bcm2035;
     struct PxaGpio *gpio;
     struct Ov9640 *ov9640;
+    struct Mt9v111 *mt9v111;
     struct PxaQci *qci;
 
     struct Reschedule reschedule;
@@ -216,7 +223,7 @@ static void deviceApplyBattery(Device *dev) {
         tg50BoardSetCharging(dev->tg50, charging, dev->battery.ChargeInProgress());
         return;
     }
-    if (!dev->wm9712L) return;
+    if (!dev->wm9712L || dev->treoBoot) return;
     const PxaBatteryBoard board = dev->type == deviceTypeZire31 ? PxaBatteryBoard::zire31
                                   : dev->type == DeviceType5::deviceTypeZire72 ? PxaBatteryBoard::zire72
                                   : dev->type == DeviceType5::deviceTypeTX   ? PxaBatteryBoard::tx
@@ -266,6 +273,10 @@ bool deviceGetSpitzPower(const Device* dev, SpitzPowerState& state) {
 }
 
 void deviceSetCodecHeadphones(Device* dev, bool in) {
+    if (dev->treoBoot) {
+        wm9712LSetTreoHeadset(dev->wm9712L, in);
+        return;
+    }
     // The Zire 72 DAL configures WM9712 GPIO1 at 0x2009865c and reads its state at 0x20098e3c.
     wm9712LsetHeadphones(dev->wm9712L, in);
 }
@@ -423,7 +434,7 @@ static uint_fast16_t spitzSspTransfer(void* context, uint_fast8_t bits, uint_fas
 struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
                            struct Reschedule reschedule, struct GetEmuTime getTime,
                            struct Keypad *kp, struct VSD *vsd, uint8_t *nandContent,
-                           size_t nandSize, const struct MemoryBuffer *pageBuffer) {
+                           size_t nandSize, const struct MemoryBuffer *pageBuffer, bool treoBoot) {
     static const struct NandSpecs nandSpecs = {
         .bytesPerPage = 528,
         .blocksPerDevice = 2048,
@@ -448,6 +459,19 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
     struct Reschedule deviceReschedule = {.rescheduleCb = devicePrvReschedule, .ctx = dev};
 
     dev->reschedule = reschedule;
+
+    if (treoBoot) {
+        dev->treoBoot = true;
+        dev->kpc = static_cast<PxaKpc*>(sp->kpc);
+        dev->wm9712L = wm9712LInit(sp->ac97, sp->gpio, -1, -1);
+        if (!dev->wm9712L || !dev->kpc) ERR("cannot initialise Treo boot peripherals");
+        pxaKpcSetDirectKeysActiveHigh(dev->kpc, true);
+        wm9712LEnableTreoAudio(dev->wm9712L, getTime);
+        dev->mt9v111 = mt9v111Init(sp->i2c, sp->gpio, 82, 83);
+        dev->qci = pxaQciInit(sp->mem, sp->ic, sp->dma, dev->mt9v111, getTime, reschedule);
+        pxaGpioSetState(dev->gpio, treoRingerSwitchPin, true);
+        return dev;
+    }
 
     if (deviceTypeIsZaurus5(type)) {
         dev->spitzNand = spitzNandInit(sp->mem, deviceReschedule, nandContent, nandSize, pageBuffer);
@@ -708,6 +732,11 @@ void deviceTouch(struct Device *dev, int x, int y) {
         return;
     }
     if (!dev->wm9712L) return;
+    if (dev->treoBoot) {
+        if (x < 0 || y < 0) wm9712LsetPen(dev->wm9712L, -1, -1, 0);
+        else wm9712LsetPen(dev->wm9712L, 280 + 10 * x, 3800 - (3450 * y + 159) / 319, 1000);
+        return;
+    }
     if (dev->type == DeviceType5::deviceTypeTX) {
         if (x < 0 || y < 0) {
             wm9712LsetPen(dev->wm9712L, -1, -1, 0);
@@ -744,7 +773,40 @@ void deviceTouch(struct Device *dev, int x, int y) {
                   (x >= 0 && y >= 0) ? 210 + 7 * y : -1, 1000);
 }
 
+static void treo650Key(PxaKpc* kpc, uint32_t key, bool down) {
+    // DAL matrix in MKOUT order, with one bit per MKIN line.
+    static constexpr KeyId matrix[7][8] = {
+        {treoKey(8), treoKey(9), keyIdHard1, keyIdHard2, keyIdHard3, keyIdPower,
+         treoKey(35), treoKey(33)},
+        {keyIdLeft, keyIdRight, keyIdUp, keyIdDown, keyIdSelect, keyIdVolumeUp,
+         keyIdVolumeDown, treoKey(20)},
+        {keyIdVoice, treoKey(30), treoKey(31), treoKey(32), keyIdHome, treoKey(28),
+         treoKey(29), treoKey(19)},
+        {treoKey(18), treoKey(21), treoKey(22), treoKey(23), treoKey(24), treoKey(25),
+         treoKey(26), treoKey(27)},
+        {treoKey(10), treoKey(11), treoKey(12), treoKey(13), treoKey(14), treoKey(15),
+         treoKey(16), treoKey(17)},
+        {treoKey(0), treoKey(1), treoKey(2), treoKey(3), treoKey(4), treoKey(5),
+         treoKey(6), treoKey(7)},
+        {treoKey(34), keyInvalid, keyInvalid, keyInvalid, keyInvalid, keyInvalid,
+         keyInvalid, keyInvalid},
+    };
+    if (key == keyIdHotSync) {
+        pxaKpcDirectKeyChange(kpc, 0, down);
+        return;
+    }
+    if (key == keyInvalid) return;
+    for (unsigned col = 0; col < 7; ++col)
+        for (unsigned row = 0; row < 8; ++row)
+            if (matrix[col][row] == key) pxaKpcMatrixKeyChange(kpc, row, col, down);
+}
+
 void deviceKey(struct Device *dev, uint32_t key, bool down) {
+    if (dev->treoBoot) {
+        if (key == keyIdHold) pxaGpioSetState(dev->gpio, treoRingerSwitchPin, !down);
+        else treo650Key(dev->kpc, key, down);
+        return;
+    }
     if (dev->tg50) { tg50BoardKey(dev->tg50, key, down); return; }
     if (dev->type != DeviceType5::deviceTypeTX && dev->type != DeviceType5::deviceTypeZire72) return;
     // [MKOUT column][MKIN row]
@@ -794,8 +856,9 @@ bool deviceI2sConnected() { return false; }
 
 void deviceSetSdCardInserted(struct Device *dev, bool inserted) {
     if (dev->tg50) return;
-    const unsigned pin = dev->spitzNand ? 9 : (dev->type == deviceTypeTX ||
-                         dev->type == deviceTypeZire72 ? 14 : 10);
+    // The Treo bootloader tests GPLR3 bit 17 for an empty slot.
+    const unsigned pin = dev->treoBoot ? 113 : dev->spitzNand ? 9 :
+                         (dev->type == deviceTypeTX || dev->type == deviceTypeZire72 ? 14 : 10);
     pxaGpioSetState(dev->gpio, pin, !inserted);
 }
 
@@ -828,6 +891,7 @@ bool deviceSpitzPanelQvga(const Device* dev) {
 }
 
 bool deviceHoldSwitchOn(Device *dev) {
+    if (dev->treoBoot) return !pxaGpioInputLevel(dev->gpio, treoRingerSwitchPin);
     return dev->tg50 && tg50BoardHoldSwitchOn(dev->tg50);
 }
 
@@ -940,6 +1004,7 @@ void deviceSave(struct Device *dev, T &savestate) {
     if(dev->wifi)dev->wifi->Save(savestate);
     wm9712Lsave(dev->wm9712L, savestate);
     if (dev->ov9640) ov9640Save(dev->ov9640, savestate);
+    if (dev->mt9v111) mt9v111Save(dev->mt9v111, savestate);
     if (dev->qci) pxaQciSave(dev->qci, savestate);
     if (dev->nand) directNandSave(dev->nand, savestate);
     if (dev->bcm2035) bcm2035Save(dev->bcm2035, savestate);
@@ -1050,6 +1115,7 @@ void deviceLoad(struct Device *dev, T &loader, bool preserveInput) {
     if(dev->wifi)dev->wifi->Load(loader);
     wm9712Load(dev->wm9712L, loader, preserveInput);
     if (dev->ov9640 && !ov9640Load(dev->ov9640, loader)) return;
+    if (dev->mt9v111 && !mt9v111Load(dev->mt9v111, loader)) return;
     if (dev->qci && !pxaQciLoad(dev->qci, loader)) return;
     if (dev->nand) directNandLoad(dev->nand, loader);
     if (dev->bcm2035) bcm2035Load(dev->bcm2035, loader);
@@ -1064,6 +1130,15 @@ template void deviceLoad<SavestateLoader<ChunkType>>(Device *dev,
 
 void deviceNetworkPeriodic(Device* dev){
     if(dev->wifi)dev->wifi->Poll();
+}
+
+void deviceAttachTreoRadio(Device* dev, frondRadio::GsmModem* radio) {
+    wm9712LSetTreoRadio(dev->wm9712L, radio);
+}
+
+void deviceAttachTreoBluetooth(Device* dev, Treo650BootBoard& board, GetEmuTime clock) {
+    dev->bcm2035 = bcm2035Init(clock, nullptr, true);
+    board.ConnectBluetooth(dev->bcm2035);
 }
 
 bool deviceSetBluetooth(Device* dev,const std::string& path,std::string& error){
@@ -1085,8 +1160,10 @@ void deviceBluetoothStateReplaced(Device* dev){if(dev->tg50){tg50BoardBluetooth(
 void deviceStopBluetooth(Device* dev){
     if(dev->tg50){tg50BoardBluetooth(dev->tg50)->Reset();return;}
     if(!dev->bcm2035)return;
-    const bool tx=dev->type==deviceTypeTX || dev->type==deviceTypeZire72;
-    for(unsigned pin:{tx?17u:32u,tx?83u:80u})pxaGpioSetNotif(dev->gpio,pin,nullptr,nullptr);
+    if (!dev->treoBoot) {
+        const bool tx = dev->type == deviceTypeTX || dev->type == deviceTypeZire72;
+        for (unsigned pin : {tx ? 17u : 32u, tx ? 83u : 80u}) pxaGpioSetNotif(dev->gpio, pin, nullptr, nullptr);
+    }
     bcm2035Stop(dev->bcm2035);dev->bcm2035=nullptr;
 }
 
@@ -1103,6 +1180,9 @@ void deviceDestroy(Device *dev) {
         pxaGpioSetNotif(dev->gpio, spitzAdcSelect, nullptr, nullptr);
         spitzPcmciaDeinit(dev->spitzPcmcia);
         spitzNandDestroy(dev->spitzNand);
+    } else if (dev->mt9v111) {
+        pxaQciDestroy(dev->qci);
+        mt9v111Destroy(dev->mt9v111);
     } else if (dev->tg50) {
         tg50BoardDestroy(dev->tg50);
     } else {

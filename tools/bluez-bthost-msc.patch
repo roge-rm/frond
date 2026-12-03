@@ -1,0 +1,61 @@
+--- a/emulator/bthost.c
++++ b/emulator/bthost.c
+@@ -3063,6 +3063,9 @@
+ 
+ 	if (channel && conn_data && conn_data->channel == channel) {
+ 		bthost_add_rfcomm_conn(bthost, conn, l2conn, channel);
++		struct rfcomm_msc status = { .dlci = RFCOMM_ADDR(1, channel * 2), .v24_sig = 0x8d };
++		rfcomm_uih_send(bthost, conn, l2conn, RFCOMM_ADDR(1, 0),
++			RFCOMM_MCC_TYPE(1, RFCOMM_MSC), &status, sizeof(status));
+ 		if (conn_data->cb)
+ 			conn_data->cb(conn->handle, l2conn->scid,
+ 						conn_data->user_data, true);
+@@ -3110,16 +3113,18 @@
+ }
+ 
+ static void rfcomm_msc_recv(struct bthost *bthost, struct btconn *conn,
+-					struct l2conn *l2conn, uint8_t cr,
++					struct l2conn *l2conn, uint8_t address, uint8_t cr,
+ 					const struct rfcomm_msc *msc)
+ {
+ 	struct rfcomm_msc msc_cmd;
+ 
++	if (!cr)
++		return;
+ 	msc_cmd.dlci = msc->dlci;
+ 	msc_cmd.v24_sig = msc->v24_sig;
+ 
+-	rfcomm_uih_send(bthost, conn, l2conn, RFCOMM_ADDR(0, 0),
+-				RFCOMM_MCC_TYPE(cr, RFCOMM_MSC), &msc_cmd,
++	rfcomm_uih_send(bthost, conn, l2conn, address,
++				RFCOMM_MCC_TYPE(0, RFCOMM_MSC), &msc_cmd,
+ 				sizeof(msc_cmd));
+ }
+ 
+@@ -3164,7 +3169,7 @@
+ }
+ 
+ static void rfcomm_mcc_recv(struct bthost *bthost, struct btconn *conn,
+-			struct l2conn *l2conn, const void *data, uint16_t len)
++			struct l2conn *l2conn, uint8_t address, const void *data, uint16_t len)
+ {
+ 	const struct rfcomm_mcc *mcc = data;
+ 	const struct rfcomm_msc *msc;
+@@ -3180,7 +3185,7 @@
+ 
+ 		msc = data + sizeof(*mcc);
+ 
+-		rfcomm_msc_recv(bthost, conn, l2conn,
++		rfcomm_msc_recv(bthost, conn, l2conn, address,
+ 				RFCOMM_TEST_CR(mcc->type) / 2, msc);
+ 		break;
+ 	case RFCOMM_PN:
+@@ -3264,7 +3269,7 @@
+ 		if (hook && data_len)
+ 			hook->func(p, data_len, hook->user_data);
+ 	} else {
+-		rfcomm_mcc_recv(bthost, conn, l2conn, p, data_len);
++		rfcomm_mcc_recv(bthost, conn, l2conn, hdr->address, p, data_len);
+ 	}
+ }
+ 

@@ -149,30 +149,30 @@ A `DeviceProfile5` has these fields. The name is what sessions, settings, the co
 
 ### The devices
 
-| | Palm TX | Tungsten E2 | Zire 72 | Sony CLIÉ TG50 | Palm IIIx | Psion Revo |
-|---|---|---|---|---|---|---|
-| `name` | `palm-tx` | `palm-e2` | `palm-zire-72` | `sony-clie-tg50` | `palm-iiix` | `psion-revo` |
-| `board` | `pxa270Tx` | `pxa255E2` | `pxa270Zire72` | `pxa250SonyTG50` | `ez328` | `windermereRevo` |
-| `art` | `tx` | `e2` | `zire72` | `tg50` | `iiix` | `revo` |
-| `detect` | NOR size | card header, Palm `hspr` | card header, Palm `aZ72` | card header, `sony` `vrna` | `romHeader68k` | EPOC ROM header (`epocRom`) |
-| NOR | 16 MiB | 8 MiB, header at 0x20000 | 14,942,208 bytes, small and big cards | 13,041,664 bytes, small and big cards | one ROM, up to 2 MiB, header at 0 | 8 MiB (16 MiB for the 618c) |
-| NAND (raw) | 138,412,032, given explicitly | 34,603,008 | none | none | none | none |
-| RAM | 32 MiB | 16 or 32 MiB | 32 MiB | 16 MiB | 4 MiB | 8 MiB (16 MiB on the Revo Plus and 618c) |
-| Screen | 320x480 | 320x320 | 320x320 | 320x320 | 160x160 | 480x160 |
-| Silkscreen, bar | 0, 100 | 120, 96 | 120, 114 | 0, 251, side panel 38 | 60, 44 | 50, 0 |
-| Cards | SD 32 MiB to 2 GiB | SD 512 bytes to 1 GiB | SD 32 MiB to 2 GiB | Memory Stick 4 to 128 MB, Pro up to 1886 MiB | none | none |
-| `network` | yes | no | no | no | no | no |
-| `serial` | yes | no | no | yes | yes | yes, the dock port |
-| `keyboard`, `usb`, `bluetooth` | yes | yes | yes | yes | no | yes, no, no |
-| `infrared`, `sound` | yes | yes | yes | yes | yes | yes |
-| `fastAudio` | yes | yes | no | no | no | no |
-| `microphone`, `backgroundPanel` | no | no | no | yes | no | no |
-| `modem` | no | no | no | no | yes | yes |
-| `irPhone` | yes | yes | yes | yes | yes | yes |
-| Camera, Hold | no, no | no, no | camera present (no sensor, stays off), no | no, Hold switch works | no, no | no, no |
-| Home and Menu taps | Menu 54,466 | 27,351 and 27,405 | 23,352 and 23,412 | none (Home key F6) | none | none |
-| `setup`, `launcher` | `tx`, `wallpaper` | `e2`, `wallpaper-upper` | `zire`, `wallpaper` | `tg50`, `tg50-clie` | `iiix`, `iiix` | `revo`, `revo` |
-| Runner | `frond` | `frond` | `frond` | `frond` | `frond-68k` | `frond` |
+| | Palm TX | Tungsten E2 | Zire 72 | Sony CLIÉ TG50 | Palm IIIx | Psion Revo | Palm Treo 650 |
+|---|---|---|---|---|---|---| --- |
+| `name` | `palm-tx` | `palm-e2` | `palm-zire-72` | `sony-clie-tg50` | `palm-iiix` | `psion-revo` | `palm-treo650` |
+| `board` | `pxa270Tx` | `pxa255E2` | `pxa270Zire72` | `pxa250SonyTG50` | `ez328` | `windermereRevo` | `pxa270Treo650` |
+| `art` | `tx` | `e2` | `zire72` | `tg50` | `iiix` | `revo` | `treo650` (Sprint art selected by firmware) |
+| `detect` | NOR size | card header, Palm `hspr` | card header, Palm `aZ72` | card header, `sony` `vrna` | `romHeader68k` | EPOC ROM header (`epocRom`) | Palm updater (`treoUpdater`) |
+| NOR | 16 MiB | 8 MiB, header at 0x20000 | 14,942,208 bytes, small and big cards | 13,041,664 bytes, small and big cards | one ROM, up to 2 MiB, header at 0 | 8 MiB (16 MiB for the 618c) | 2 KiB CVT2 IPL |
+| NAND (raw) | 138,412,032, given explicitly | 34,603,008 | none | none | none | none | 69,206,016 bytes DiskOnChip, built from the updater |
+| RAM | 32 MiB | 16 or 32 MiB | 32 MiB | 16 MiB | 4 MiB | 8 MiB (16 MiB on the Revo Plus and 618c) | 32 MiB |
+| Screen | 320x480 | 320x320 | 320x320 | 320x320 | 160x160 | 480x160 | 320x320 |
+| Silkscreen, bar | 0, 100 | 120, 96 | 120, 114 | 0, 251, side panel 38 | 60, 44 | 50, 0 | 0, 150 |
+| Cards | SD 32 MiB to 2 GiB | SD 512 bytes to 1 GiB | SD 32 MiB to 2 GiB | Memory Stick 4 to 128 MB, Pro up to 1886 MiB | none | none | SD 512 bytes to 2 GiB |
+| `network` | yes | no | no | no | no | no | phone data |
+| `serial` | yes | no | no | yes | yes | yes, the dock port | yes |
+| `keyboard`, `usb`, `bluetooth` | yes | yes | yes | yes | no | yes, no, no | yes |
+| `infrared`, `sound` | yes | yes | yes | yes | yes | yes | yes |
+| `fastAudio` | yes | yes | no | no | no | no | no |
+| `microphone`, `backgroundPanel` | no | no | no | yes | no | no | yes, no |
+| `modem` | no | no | no | no | yes | yes | no |
+| `irPhone` | yes | yes | yes | yes | yes | yes | no |
+| Camera, Hold | no, no | no, no | camera present (no sensor, stays off), no | no, Hold switch works | no, no | no, no | MT9V111, Silent switch |
+| Home and Menu taps | Menu 54,466 | 27,351 and 27,405 | 23,352 and 23,412 | none (Home key F6) | none | none | none (physical keys) |
+| `setup`, `launcher` | `tx`, `wallpaper` | `e2`, `wallpaper-upper` | `zire`, `wallpaper` | `tg50`, `tg50-clie` | `iiix`, `iiix` | `revo`, `revo` | `treo650` |
+| Runner | `frond` | `frond` | `frond` | `frond` | `frond-68k` | `frond` | `frond` |
 
 The IIIx also has `cpuHz` (16,580,608, the speed setting's Original) and `runs68k`. The Revo's `cpuHz` is 36,864,000. The Revo Plus (`psion-revo-plus`, 16 MiB RAM) and the 618c (`psion-revo-618c`, 16 MiB ROM and RAM) have the same profile otherwise. The Diamond Mako is a Revo Plus with the US locale in its EEPROM, it's a Model setting on the Revo Plus.
 
@@ -409,6 +409,20 @@ Run the CPU and JIT differential, SH7707 and HP machine tests for changes to the
 - The AC97 controller honours interrupt masks, updates FIFO and global status, and completes mapped FIFO reads and writes on underrun or overflow. An empty receive read returns stale FIFO storage without moving the pointer and sets FIFOE. A transmit underrun repeats the last sample. Halfword reads write only two bytes.
 - The virtual panel maps all 320x480 pixels onto ADC range 320 to 3800, both axes in the direction the driver expects. Mouse pressure is a fixed 100, as the TX driver rejects 320 and above.
 - The USB cable detect is GPIO13, active low. The PACE patch lives in RAM.
+
+### Palm Treo 650
+
+- The CVT2 IPL loads the SPL from the CS0 DiskOnChip. The native importer in `core/src/common/treo650_import.cpp` builds the 512 Mbit G3 MLC image with 512-byte data and 16-byte spare areas. The OS mounts BinFS and uses TrueFFS for NVFS. `mmiodev_DiskOnChip.cpp` handles the boot window, page access, erase and status. Keep the spare bytes with each page when changing the image writer or NAND backing.
+- The CS2 HTC ASIC6 provides the Bluetooth controller's UART and remote GPIOs. The board also attaches the WM9712L touch and audio codec, keypad, SD and USB, MT9V111 camera and the DS2761 battery monitor. GSM radio control and data use FFUART. Sprint uses BTUART for radio control and FFUART for 1x data. The shared radio services handle GSM data, calls and messages.
+- Keep the saved-launcher replay and the cold comparison. Run the cold Exact and Fast probes at the same fixed Palm epoch and compare full RAM, DiskOnChip and final launcher pixels. Check that Fast used the JIT.
+
+For smoke setup, put the GSM IPL and uncalibrated image under `Palm/Treo-650` in `FROND_DEVICE_IMAGES` as `ace-ipl` and `initial-flash.bin`. Use `sprint-ace-ipl` and `sprint-initial-flash.bin` for Sprint. Run `python3 tests/smoke.py sessions palm-treo650 palm-treo650-sprint` and repeat with `run` to check Calendar and session reload.
+
+For count-check, put the stock CVT2 IPL and its calibrated flash under `FROND_TREO650_IMAGES` as `ace-ipl` and `launcher-flash.bin` for GSM and `sprint-ace-ipl` and `sprint-launcher-flash.bin` for Sprint. Point `TREO650_GSM_SESSION` and `TREO650_SPRINT_SESSION` at saved machine folders at the All launcher, with the radio off and no card inserted. Keep the NAND sidecars with the session. The cold and launcher recipes use Original speed.
+
+```sh
+make count-check COUNT_ARGS=--only=treo650-boot,treo650-sprint-boot,treo650-gsm-launcher,treo650-sprint-launcher
+```
 
 ### PXA255 (Tungsten E2)
 

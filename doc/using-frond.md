@@ -40,6 +40,20 @@ Which ROM each 68k device and the Zodiac take:
 
 A session has your firmware, installed apps and personal data in it. Keep it to yourself.
 
+### Palm Treo 650
+
+Choose **Add device → Palm Treo 650** and pick the Palm GSM 1.20 or Sprint 1.12 updater as an EXE or its original ZIP. Frond takes the boot loader from the updater and builds the internal flash. Import both if you want to choose a variant when making a new machine. A saved machine keeps the firmware it started with.
+
+Follow the Palm OS setup and tap the calibration targets. On GSM, choose the language and press the physical Z when setup asks about the keyboard. **Settings… → Display → Show keyboard** opens the keys below the screen. The default engine is **Fast**.
+
+Open apps from the stock Palm launcher. Install PRC and PDB files through USB HotSync, infrared or Bluetooth beaming, or copy files from an SD card in Palm OS. Frond's direct Applications and internal Files controls need guest helpers that the stock Treo firmware does not have.
+
+While the machine runs, choose **Phone…** from the running menu or open the **Phone** section in **Connections**. **Radio on** turns on the virtual phone, and **Signal** sets reception. On GSM, switch the radio off before changing **SIM inserted**. You can also hold the red Power/End key to switch the radio. GSM has GPRS data, SMS and picture messages. Sprint has 1x data. Use stock Messaging to send to another session's virtual number. See [Messaging Centre](#messaging-centre). GSM voice calls work between two [paired native cores](developer-reference.md#treo-650-controls).
+
+For GSM data, open **Prefs → Network** in Palm OS. Tap **Modify** on the factory service, select **GPRS** under **Connection**, and enter `frond` in **APN**. Tap **Connect**. GSM and Sprint data reach services listening on the host loopback address as `10.0.2.2` in the guest. For example, type `http://10.0.2.2:8000/` in stock Web when a local web server is listening on port 8000.
+
+**Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera available on the host. The stock Camera can save a 640 × 480 JPEG. Turn on **Microphone** in the running menu to send host microphone audio to the guest.
+
 ### HP 360LX
 
 Choose **Add device → HP 360LX** and pick your Windows CE 2.0 ROM. A raw `nk.bin` is 9,471,656 bytes. To dump your own handheld, run Gadgetoid's romdump on the HP and save the full 32 MiB dump to CompactFlash. Frond imports the full dump if the rest after the ROM is erased. The same Windows CE 2.0 image is used in the 320LX and 360LX. [ROM dump notes](https://github.com/Gadgetoid/sh3-emu/blob/f9c35750d57b68c65bed8944481be23a9388eda3/docs/machines/hp-320lx.md#L18)
@@ -412,6 +426,16 @@ On a Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, se
 
 Each device only gets the connections it really has. A control it doesn't have yet is greyed out, with "Not available on the <device> yet". The Zire 72 has no serial port, so that row isn't shown, and on the 68k Palm and Dana rows for hardware they don't have aren't shown.
 
+### Messaging Centre
+
+Open **Messaging Centre…** from the Linux File menu or the Android Home menu. It works with all machines stopped. In a supported running machine, **Connections → Messages** opens its conversation.
+
+Choose a machine under **To**, type your message and tap **Send**. **Attach** adds a JPEG under 300 KB on machines with picture messaging. Messages stay queued while the machine is stopped or its radio is off. Replies to the Centre's number, **+15550100000**, appear in the same conversation. To send between machines in the same Frond installation, use the destination number shown in the Centre. A renamed machine keeps its number and a copy gets its own. Frond uses virtual numbers for this feature.
+
+For pictures on a Treo 650 with GSM 1.20, set up the [GPRS service](#palm-treo-650) first. In stock Messaging, open **Options → Preferences → Network**, select **Manual** and tap **Edit**. Enter `10.0.2.5` as **Gateway Address** and `http://10.0.2.5:8080/mms` as **MMS URL**, then select the GPRS service with APN `frond`. The gateway is inside the emulated connection.
+
+Clear **Automatically collect MMS messages** in the same Network preferences. When the incoming alert appears, tap **Fetch**, then **Go To Msg** when the picture arrives.
+
 ### Connections between Fronds
 
 <img src="images/android-tx-connections.png" width="200" alt="T|X Connections on Android, infrared joined to a Tungsten E2 on a computer">
@@ -726,22 +750,22 @@ Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted De
 
 What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus.
 
-| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo | Psion 5mx family | HP 360LX | Series 5 | Osaris | Geofox One |
-|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
-| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes | yes | yes | buzzer | yes |
-| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |  |  |  |  |
-| Microphone | | | | yes | yes | | yes |  | yes |  | yes |  | yes |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
-| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes | yes | yes | yes | yes |
-| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |  |  |  |  |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | | |  | |  |  |  |  |
-| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes | yes |  | yes | yes | yes |
-| Dial-up modem | | | | | | yes, not m100, m105 | | yes | yes | yes | yes | yes | yes |
-| Bluetooth | yes | yes | | yes | yes | | |  | |  |  |  |  |
-| Camera | | | | yes | | | |  | |  |  |  |  |
-| Hold | | | | | yes | | |  | |  |  |  |  |
-| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none | CompactFlash | CompactFlash, PC Card | CompactFlash | CompactFlash | PC Card |
+| | T\|X | E2 | E3 | Zire 72 | TG50 | 68k Palms | rx1950 | Psion Revo | Psion 5mx family | HP 360LX | Series 5 | Osaris | Geofox One | Treo 650 |
+|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- | --- |
+| Sound | yes | yes | yes | yes | yes, see below | yes, piezo | yes | yes | yes | yes | yes | buzzer | yes | yes |
+| Low-latency audio | yes | yes | yes | yes | shorter queue | | shorter queue |  | |  |  |  |  |  |
+| Microphone | | | | yes | yes | | yes |  | yes |  | yes |  | yes | yes |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Virtual Wi-Fi | IR and dial-up modem | IR and dial-up modem | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | GSM GPRS or Sprint 1x |
+| Serial port | yes | yes | yes | not offered | yes | yes | ActiveSync | yes, the dock | yes | yes | yes | yes | yes | yes |
+| USB HotSync | yes | yes | yes | yes | yes | | ActiveSync |  | |  |  |  |  | yes |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Infrared keyboard | yes | yes | yes | yes | yes | | |  | |  |  |  |  | |
+| Mobile phone (infrared) | yes | yes | | yes | yes | yes | | yes | yes |  | yes | yes | yes |  |
+| Dial-up modem | | | | | | yes, not m100, m105 | | yes | yes | yes | yes | yes | yes |  |
+| Bluetooth | yes | yes | | yes | yes | | |  | |  |  |  |  | yes |
+| Camera | | | | yes | | | |  | |  |  |  |  | yes |
+| Hold | | | | | yes | | |  | |  |  |  |  | Silent switch |
+| Card | SD | SD | SD | SD | Memory Stick, Pro | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | SD | none | CompactFlash | CompactFlash, PC Card | CompactFlash | CompactFlash | PC Card | SD |
 
 ### Device notes
 

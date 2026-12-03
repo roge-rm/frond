@@ -52,6 +52,7 @@ enum DeviceType5 {
     deviceTypePsionSeries5 = 47,
     deviceTypeOregonOsaris = 48,
     deviceTypeGeofoxOne = 49,
+    deviceTypeTreo650 = 50,
     deviceTypeInvalid = -1
 };
 

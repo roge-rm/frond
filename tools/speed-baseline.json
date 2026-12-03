@@ -1,6 +1,139 @@
 {
   "note": "Recipes for tools/speed-check.py --counts. A recipe runs in benchmark-replay, or in frond-68k with runner frond-68k; engines limits the engines it runs in. A cold boot without nand gets a blank NAND where the device has one. rom is under FROND_DEVICE_IMAGES (the Z22's is its boot NAND), card (a Zodiac SD image) under ZODIAC_CARDS, session names the variable holding a session path, replay is in tests/fixtures. results are per engine; input is the start of the SHA-256 of the ROM or session they came from. Refresh with --update after a change that's meant to move them. A recipe with measure set runs and prints what it read (read: speedy takes Speedy 7.1's detail form from RAM) but has no results to compare. Windermere and Eiger Psion recipes run on guest time with the RTC at 2000-01-01; the Revo ROM is beside the Palm folder (../psion/...) and the Series 5 and 5mx family ROMs and boot cards are under FROND_PSION_IMAGES, cycles are CPU clocks with halted time and the instructions field holds busy clocks in Exact and Eiger Fast. jit_instructions counts translated instructions.",
   "recipes": {
+    "treo650-boot": {
+      "images": "FROND_TREO650_IMAGES",
+      "rom": "ace-ipl",
+      "nand": "launcher-flash.bin",
+      "device": "palm-treo650",
+      "ms": 18300,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 18300483355,
+          "cycles": 5709646804,
+          "instructions": 3623691988,
+          "jit_instructions": 0,
+          "lcd_frames": 218,
+          "changed_frames": 101,
+          "pcm_frames": 810724,
+          "frame_sequence_hash": "40d28d255fe0e5d3",
+          "pcm_hash": "36805d6e5fb9ca65",
+          "input": "12b1272a2b76f6bb"
+        },
+        "fast": {
+          "guest_ns": 18300483355,
+          "cycles": 5709646804,
+          "instructions": 3623691988,
+          "jit_instructions": 3151799901,
+          "lcd_frames": 218,
+          "changed_frames": 101,
+          "pcm_frames": 810724,
+          "frame_sequence_hash": "40d28d255fe0e5d3",
+          "pcm_hash": "36805d6e5fb9ca65",
+          "input": "12b1272a2b76f6bb"
+        }
+      }
+    },
+    "treo650-sprint-boot": {
+      "images": "FROND_TREO650_IMAGES",
+      "rom": "sprint-ace-ipl",
+      "nand": "sprint-launcher-flash.bin",
+      "device": "palm-treo650",
+      "replay": "treo650-sprint-boot.replay",
+      "ms": 19400,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 19400373798,
+          "cycles": 6052396622,
+          "instructions": 3111143478,
+          "jit_instructions": 0,
+          "lcd_frames": 171,
+          "changed_frames": 98,
+          "pcm_frames": 859450,
+          "frame_sequence_hash": "7f912b7e02c4c26f",
+          "pcm_hash": "1e7f6bc668a7b45",
+          "input": "f3cea1c29830811d"
+        },
+        "fast": {
+          "guest_ns": 19400373798,
+          "cycles": 6052396622,
+          "instructions": 3111143478,
+          "jit_instructions": 2567932725,
+          "lcd_frames": 171,
+          "changed_frames": 98,
+          "pcm_frames": 859450,
+          "frame_sequence_hash": "7f912b7e02c4c26f",
+          "pcm_hash": "1e7f6bc668a7b45",
+          "input": "f3cea1c29830811d"
+        }
+      }
+    },
+    "treo650-gsm-launcher": {
+      "session": "TREO650_GSM_SESSION",
+      "replay": "treo650-launcher.replay",
+      "ms": 5000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 5000013237,
+          "cycles": 1560004130,
+          "instructions": 158275116,
+          "jit_instructions": 0,
+          "lcd_frames": 17,
+          "changed_frames": 13,
+          "pcm_frames": 221504,
+          "frame_sequence_hash": "53fe632c8eab3ebf",
+          "pcm_hash": "514c8dae95000725",
+          "input": "f1303054a06f9e60"
+        },
+        "fast": {
+          "guest_ns": 5000013237,
+          "cycles": 1560004130,
+          "instructions": 158275116,
+          "jit_instructions": 135580249,
+          "lcd_frames": 17,
+          "changed_frames": 13,
+          "pcm_frames": 221504,
+          "frame_sequence_hash": "53fe632c8eab3ebf",
+          "pcm_hash": "514c8dae95000725",
+          "input": "f1303054a06f9e60"
+        }
+      }
+    },
+    "treo650-sprint-launcher": {
+      "session": "TREO650_SPRINT_SESSION",
+      "replay": "treo650-launcher.replay",
+      "ms": 5000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 5000014408,
+          "cycles": 1560004495,
+          "instructions": 250740874,
+          "jit_instructions": 0,
+          "lcd_frames": 16,
+          "changed_frames": 9,
+          "pcm_frames": 221504,
+          "frame_sequence_hash": "809b61f0468c12b9",
+          "pcm_hash": "514c8dae95000725",
+          "input": "d67c20ce4cca52ed"
+        },
+        "fast": {
+          "guest_ns": 5000014408,
+          "cycles": 1560004495,
+          "instructions": 250740874,
+          "jit_instructions": 154912993,
+          "lcd_frames": 16,
+          "changed_frames": 9,
+          "pcm_frames": 221504,
+          "frame_sequence_hash": "809b61f0468c12b9",
+          "pcm_hash": "514c8dae95000725",
+          "input": "d67c20ce4cca52ed"
+        }
+      }
+    },
     "hp360lx-boot": {
       "images": "FROND_HPLX_IMAGES",
       "rom": "HP/320LX/hp_320lx_ce2/nk.bin",

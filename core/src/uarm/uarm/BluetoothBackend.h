@@ -26,7 +26,8 @@ class BluetoothBackend {
     bool Connected() const {return fd!=-1;}
     bool Write(const uint8_t* data,size_t size);
     void Poll(bool receive = true);
-    uint16_t Read(); // 0x100 means no byte, same as UART_CHAR_NONE.
+    // Reports a Command Complete opcode with the last byte of its event.
+    uint16_t Read(uint16_t* completedCommand = nullptr); // 0x100 means no byte.
     bool FrameInProgress() const {return frameRemaining!=0;}
     size_t Pending() const {return received.size()-readAt;}
     size_t Queued() const {return outgoing.size()-sentAt;}
@@ -34,6 +35,7 @@ class BluetoothBackend {
     intptr_t fd{-1};
     std::vector<uint8_t> incoming,outgoing,received;
     size_t expected{},sentAt{},readAt{},frameRemaining{};
+    uint16_t frameCompletionOpcode{};
     std::array<uint8_t,6> localAddress{};
     bool hasAddress{},addressReplyDue{};
     bool AddressReply() const;

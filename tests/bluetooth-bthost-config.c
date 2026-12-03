@@ -106,6 +106,31 @@ static void stream_pn(struct stream_fixture* f, uint16_t mtu, uint8_t credits) {
     stream_wire(f, RFCOMM_ADDR(1, 18), 0x3f, 1, NULL, 0);
 }
 
+static void modem_status_test(void) {
+    struct stream_fixture f = {0};
+    f.host.conns = &f.connection;
+    f.host.acl_mtu = 192;
+    f.host.send_handler = stream_output;
+    f.host.send_data = &f;
+    f.connection.handle = 1;
+    f.connection.l2conns = &f.link;
+    f.link.scid = 0x40;
+    f.link.dcid = 0x41;
+    f.link.psm = 3;
+
+    uint8_t status[] = {RFCOMM_MCC_TYPE(1, RFCOMM_MSC), RFCOMM_LEN8(2), 0x0b, 0x8d};
+    for (uint8_t address = 1; address <= 3; address += 2) {
+        const unsigned before = f.frames;
+        stream_wire(&f, address, 0xef, RFCOMM_LEN8(sizeof(status)), status, sizeof(status));
+        assert(f.frames == before + 1 && f.frame[0] == address && f.frame_size == 8);
+        assert(f.frame[3] == RFCOMM_MCC_TYPE(0, RFCOMM_MSC));
+        assert(!memcmp(f.frame + 4, status + 1, sizeof(status) - 1));
+        stream_wire(&f, address, 0xef, RFCOMM_LEN8(sizeof(status)), f.frame + 3, sizeof(status));
+        assert(f.frames == before + 1);
+    }
+    puts("PASS RFCOMM modem status acknowledges each command once");
+}
+
 static unsigned stream_disconnects;
 
 static void stream_disconnect(uint16_t handle, uint16_t cid) {
@@ -187,6 +212,7 @@ static void stream_wire_test(void) {
 int main(void) {
     unsigned failure;for(failure=0;failure<5;++failure){run(false,failure);run(true,failure);}
     stream_wire_test();
+    modem_status_test();
     closed_channel_hooks(false);closed_channel_hooks(true);puts("PASS closed channel drops its CID hook");
     puts("PASS bilateral RFCOMM config orders, duplicate, failure, continuation and removed-channel response");return 0;
 }

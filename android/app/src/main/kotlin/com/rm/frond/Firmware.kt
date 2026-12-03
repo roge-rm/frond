@@ -10,8 +10,8 @@ import java.io.RandomAccessFile
 object Firmware {
     fun folder(context: Context, device: Device) = File(File(context.filesDir, "firmware"), device.id)
     fun primaryFirmware(context: Context, device: Device) =
-        File(folder(context, device), if (device.nandBoot) "boot-nand.bin" else "nor.bin")
-    fun nand(context: Context, device: Device) = File(folder(context, device), "nand.bin")
+        if (device.treo650) TreoFirmware.pair(context).first else File(folder(context, device), if (device.nandBoot) "boot-nand.bin" else "nor.bin")
+    fun nand(context: Context, device: Device) = if (device.treo650) TreoFirmware.pair(context).second else File(folder(context, device), "nand.bin")
     // Present when the firmware was imported with "Allow other firmware" on; launches then pass --any-firmware.
     fun anyFirmwareMarker(context: Context, device: Device) = File(folder(context, device), "any-firmware")
     fun storedAnyFirmware(context: Context, device: Device) = device.rx1950 && anyFirmwareMarker(context, device).isFile
@@ -19,9 +19,11 @@ object Firmware {
     // The rx1950's files are checked by SHA-256 at import only (HP's size alone with other firmware allowed);
     // here by size, and the core checks their CRC-32 at start.
     fun ready(context: Context, device: Device): Boolean =
-        ready(device, primaryFirmware(context, device), nand(context, device))
+        if (device.treo650) TreoFirmware.ready(context)
+        else ready(device, primaryFirmware(context, device), nand(context, device))
 
     internal fun ready(device: Device, primary: File, secondary: File): Boolean {
+        if (device.treo650) return TreoFirmware.valid(primary, secondary)
         if (device.rx1950) return primary.length() == RX1950_CEBL.bytes && rx1950SizeFits(secondary.length())
         val nand = secondary.takeIf { !device.nandBoot && it.isFile }
         return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
@@ -243,6 +245,7 @@ object Firmware {
     }
 
     fun detect(nor: File): Device? {
+        if (TreoFirmware.updater(nor)) return Device.byId("palm-treo650")
         if (hp360lxRom(nor)) return Device.shown.firstOrNull { it.hp360lx }
         if (z22Nand(nor)) return Device.byId("palm-z22")
         when (val kind = try { epocRom(nor) } catch (e: IOException) { return null }) {
@@ -561,7 +564,7 @@ object Firmware {
                     }
                 }
             }
-            if (device == null || device.zodiac) {
+            if ((device == null || device.zodiac) && !TreoFirmware.updater(to)) {
                 val rom = File(to.path + ".rom")
                 try {
                     when (val made = ZodiacRom.make(to, rom)) {
@@ -592,6 +595,7 @@ object Firmware {
     // The same checks as desktop/FirmwareInput.h: the header names this device and the sizes fit.
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false): String? {
+        if (device.treo650) return if (TreoFirmware.valid(nor, nand)) null else "Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater."
         val bootNand = z22Nand(nor)
         if (device.nandBoot || bootNand) return when {
             !device.nandBoot -> "This is a Palm Z22 NAND image. Choose Palm Z22."
@@ -720,6 +724,7 @@ object Firmware {
     // With anyFirmware on for the rx1950 and no NOR chosen (norChosen false), the stored one stays.
     // A NOR that was chosen but failed to load blocks the import.
     fun import(context: Context, device: Device, nandUri: Uri?, anyFirmware: Boolean = false, norChosen: Boolean? = null): String? = synchronized(lock) {
+        if (device.treo650) return TreoFirmware.install(context, picked(context))
         return importLocked(context, device, picked(context), nandUri, anyFirmware && device.rx1950, norChosen)
     }
 

@@ -39,7 +39,7 @@ def main():
     stage = output / 'emulator'
     stage.mkdir(exist_ok=True)
     (stage / 'bthost.c').write_bytes(original)
-    for patch in ('bluez-bthost-config.patch', 'bluez-bthost-stream.patch'):
+    for patch in ('bluez-bthost-config.patch', 'bluez-bthost-stream.patch', 'bluez-bthost-msc.patch'):
         run('patch', '--batch', '-p1', '-i', ROOT / 'tools' / patch, cwd=output)
     patched = output / 'frond-bthost.c'
     shutil.copyfile(stage / 'bthost.c', patched)

@@ -4,7 +4,7 @@ import com.rm.frond.RunningSheets.ZaurusUsbMode
 
 // The rows of the running bar's menu for a device, and their states. A 68k device or a Psion lists only the hardware it has, the others grey out what isn't done yet.
 object RunningMenu {
-    enum class Id { HOLD, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
+    enum class Id { HOLD, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
 
     // value is the state shown at the row's end; group sets where the dividers go.
     data class Row(
@@ -20,6 +20,7 @@ object RunningMenu {
     data class State(
         val hold: Boolean? = null,
         val keyboard: Boolean? = null,
+        val phonePowered: Boolean? = null,
         val beamOff: Boolean = true,
         val microphone: String = "off",
         val network: NetworkMode? = null,
@@ -36,15 +37,16 @@ object RunningMenu {
         fun has(present: Boolean) = !device.listsPresentOnly || present
         fun onOff(on: Boolean?) = when (on) { true -> "On"; false -> "Off"; null -> null }
         val rows = mutableListOf<Row>()
-        if (device.holdPresent) rows += Row(Id.HOLD, "Hold", onOff(s.hold), enabled = device.holdSupported && s.hold != null && !s.busy)
+        if (device.holdPresent) rows += Row(Id.HOLD, if (device.id == "palm-treo650") "Silent" else "Hold", onOff(s.hold), enabled = device.holdSupported && s.hold != null && !s.busy)
         // The keyboard and beaming share the Palm's infrared port. The Revo's keyboard is built in.
-        if (!device.epoc && !device.zaurus && has(device.infraredKeyboard)) rows += Row(Id.KEYBOARD, "Infrared keyboard", onOff(s.keyboard), enabled = device.infraredKeyboard && s.keyboard != null && s.beamOff)
+        if (!device.epoc && !device.zaurus && !device.phoneRadio && has(device.infraredKeyboard)) rows += Row(Id.KEYBOARD, "Infrared keyboard", onOff(s.keyboard), enabled = device.infraredKeyboard && s.keyboard != null && s.beamOff)
         if (device.clieGamepad) rows += gamepadRow(s)
         if (has(device.microphone)) rows += Row(Id.MICROPHONE, "Microphone", microphoneValue(s.microphone), enabled = device.microphone)
         // A Zaurus's network is its CF card, set in the card sheet.
         if (!device.zaurus && has(device.networkSupported)) rows += Row(Id.NETWORK, "Network", s.network?.label, enabled = device.networkSupported && s.network != null)
         if (SyncProtocol.forDevice(device) != null) rows += Row(Id.SYNC_MANAGER, "Sync Manager…", group = 1)
         rows += Row(Id.DISPLAY, "Settings…", group = 1)
+        if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)
         if (device.zaurus) {
             val portUse = when {

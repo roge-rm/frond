@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.rm.frond.Device
 import com.rm.frond.Firmware
 import com.rm.frond.HomeModel
+import com.rm.frond.TreoFirmware
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,6 +62,9 @@ fun FirmwareScreen(model: HomeModel) {
     // Only the rx1950 has it: any NOR of HP's size, and the stored NOR may stay.
     var anyFirmware by remember { mutableStateOf(false) }
     val device = chosen ?: detected
+    var variant by remember { mutableStateOf(TreoFirmware.current(context)) }
+    var choosingVariant by remember { mutableStateOf(false) }
+    val installed = remember(device, busy) { if (device?.treo650 == true) TreoFirmware.installed(context) else emptyList() }
 
     DisposableEffect(Unit) { onDispose { Firmware.picked(context).delete() } }
 
@@ -141,6 +145,23 @@ fun FirmwareScreen(model: HomeModel) {
                 supportingContent = { Text(name(nor) ?: "Not chosen", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingContent = { TextButton(onClick = { pickNor.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Choose") } },
             )
+            if (installed.isNotEmpty() && norUri == null) ListItem(
+                headlineContent = { Text("Firmware variant") },
+                supportingContent = { Text(variant?.label.orEmpty()) },
+                trailingContent = {
+                    Box {
+                        TextButton(onClick = { choosingVariant = true }, enabled = !busy) { Text("Change") }
+                        DropdownMenu(expanded = choosingVariant, onDismissRequest = { choosingVariant = false }) {
+                            installed.forEach { item ->
+                                DropdownMenuItem(text = { Text(item.label) }, onClick = {
+                                    variant = item
+                                    choosingVariant = false
+                                })
+                            }
+                        }
+                    }
+                },
+            )
             if (device?.rx1950 == true) MachineSwitchRow("Allow other firmware", anyFirmware, listStyle = true, enabled = !busy) {
                 anyFirmware = it
                 error = null
@@ -155,7 +176,7 @@ fun FirmwareScreen(model: HomeModel) {
                 Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
             Button(
-                enabled = !busy && device != null && (nor != null || (anyFirmware && device.rx1950 && Firmware.primaryFirmware(context, device).isFile)) && (nand != null || !device.hasSecondaryNand || !device.nandRequired),
+                enabled = !busy && device != null && (nor != null || (device.treo650 && norUri == null && variant in installed) || (anyFirmware && device.rx1950 && Firmware.primaryFirmware(context, device).isFile)) && (nand != null || !device.hasSecondaryNand || !device.nandRequired),
                 shape = MaterialTheme.shapes.small,
                 onClick = {
                     val d = device ?: return@Button
@@ -164,7 +185,9 @@ fun FirmwareScreen(model: HomeModel) {
                     scope.launch {
                         val (result, warning) = withContext(Dispatchers.IO) {
                             val any = anyFirmware && d.rx1950
-                            val r = Firmware.import(context, d, nand.takeIf { d.hasSecondaryNand }, any, norUri != null)
+                            val r = if (d.treo650 && norUri == null) {
+                                variant?.let { TreoFirmware.select(context, it) } ?: "Import firmware first."
+                            } else Firmware.import(context, d, nand.takeIf { d.hasSecondaryNand }, any, norUri != null)
                             r to if (r == null) Firmware.importWarning(context, d, any) else null
                         }
                         busy = false

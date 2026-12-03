@@ -241,7 +241,7 @@ Machine makeMachine(bool fast) {
     m.timer = new TestTimer;
     m.timer->cpu = m.cpu;
     if (!memRegionAdd(mem, kTimer, 0x1000, timerAccess, m.timer)) abort();
-    cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer, true);
+    cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer, CpuDelayProfile::zire31);
     m.levels = new TestLevels;
     if (!memRegionAdd(mem, kLevels, 0x1000, levelsAccess, m.levels)) abort();
     cpuSetPollPeek(m.cpu, levelsPeek, m.levels);
@@ -2861,7 +2861,7 @@ bool idleMatchRemaskInRun(Engines& e) {
 }
 
 // The ROM OSCR delay loops (delay_loops.h) at kCode with a B . after them, the timer base register at
-// kTimerVa (OSCR at +0x10). r3 holds the target too, for delayMatchDropped.
+// kTimerVa (OSCR at +0x10). r7 holds the target too, for delayMatchDropped.
 struct DelaySetup {
     const DelayLoop* loop = nullptr;
     Case c;
@@ -2874,6 +2874,9 @@ const char* delayName(DelayLoopKind kind) {
         case DelayLoopKind::tg50: return "tg50";
         case DelayLoopKind::zire72: return "zire 72";
         case DelayLoopKind::zire31: return "zire 31";
+        case DelayLoopKind::treoIpl: return "treo ipl";
+        case DelayLoopKind::treoTpl: return "treo tpl";
+        case DelayLoopKind::treoDal: return "treo dal";
     }
     return "";
 }
@@ -2883,7 +2886,8 @@ DelaySetup delaySetup(const char* name, DelayLoopKind kind, uint32_t target, uin
     for (const DelayLoop& x : kDelayLoops)
         if (x.kind == kind) s.loop = &x;
     const DelayLoop& l = *s.loop;
-    std::vector<std::pair<int, uint32_t>> regs = {{l.base, kTimerVa}, {l.target, target}, {3, target}};
+    std::vector<std::pair<int, uint32_t>> regs = {{l.base, kTimerVa}, {l.target, target}, {7, target}};
+    if (l.start != kNoLow) regs.emplace_back(l.start, target - 32);
     if (l.low != kNoLow) regs.push_back({l.low, low});
     Directed d{name, std::vector<uint32_t>(l.code, l.code + l.count), l.thumb, SVC, regs, {}};
     d.timerPage = true;
@@ -2894,6 +2898,15 @@ DelaySetup delaySetup(const char* name, DelayLoopKind kind, uint32_t target, uin
 
 void delayPrepare(Machine& m, const DelaySetup& s, uint32_t start, uint32_t period, uint32_t match) {
     prepare(m, s.c, s.a);
+    if (s.loop->start != kNoLow) {
+        auto* regs = cpuGetRegisters(m.cpu);
+        const uint32_t reference = regs[s.loop->target] < start ? regs[s.loop->target] : start;
+        regs[s.loop->start] = reference;
+        regs[s.loop->target] -= reference;
+        regs[7] = regs[s.loop->target];
+    }
+    const auto profile = s.loop->start != kNoLow ? CpuDelayProfile::treo650 : CpuDelayProfile::zire31;
+    cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer, profile);
     *m.timer = TestTimer{m.cpu, 0, start, period, match};
 }
 
@@ -3013,7 +3026,7 @@ bool delaySkip(Engines& e) {
     return ok;
 }
 
-// Fast keeps a delay loop's match per head. A store to the loop's code (cmp against r3, which holds the
+// Fast keeps a delay loop's match per head. A store to the loop's code (cmp against r7, which holds the
 // target too, so the passes run the same) must drop it: the next run makes no skip, and lands where Fast
 // without the skip does. OSCR stands still, so both run the same passes.
 bool delayMatchDropped(Engines& e) {
@@ -3032,13 +3045,14 @@ bool delayMatchDropped(Engines& e) {
             delayPrepare(m, s, start, 1u << 30, 0);
             for (int run = 0; run < 2; ++run) {
                 if (run) {
-                    // The compare with the target: cmp r1, r3 (E2, TG50) or cmp r0, r3 (Zire 72).
-                    const uint32_t at = kCode + (l.thumb ? 2 : 4);
+                    // Change just the CMP source register, keeping the comparison result.
+                    const uint32_t compare = l.start == kNoLow ? 1 : 2;
+                    const uint32_t at = kCode + compare * (l.thumb ? 2 : 4);
                     if (l.thumb) {
-                        const uint16_t h = 0x4299;
+                        const uint16_t h = (l.code[compare] & ~0x38u) | (7u << 3);
                         memAccess(m.mem, at, 2, true, (void*)&h);
                     } else {
-                        const uint32_t word = (l.code[1] & ~15u) | 3;
+                        const uint32_t word = (l.code[compare] & ~15u) | 7;
                         memAccess(m.mem, at, 4, true, (void*)&word);
                     }
                 }

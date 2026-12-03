@@ -4285,11 +4285,14 @@ mic=b'off'
 hung=None
 hpsock=b'cf'
 hpcard=b'off'
+phone=b'off'
+sim=b'in'
+signal=b'24'
 for line in s.makefile('rb'):
     i,cmd,arg=line.rstrip(b'\n').split(b'\t')
     text=bytes.fromhex(arg.decode())
     if cmd==b'input-replay': text=open(text,'rb').read().replace(b'\n',b'|')
-    if cmd not in (b'keyboard-state',b'network-state',b'device-state',b'sd-state',b'microphone-state',b'gamepad-state',b'battery-state',b'app-active'):
+    if cmd not in (b'keyboard-state',b'network-state',b'device-state',b'sd-state',b'microphone-state',b'gamepad-state',b'phone-state',b'battery-state',b'app-active'):
         log.write(cmd.decode()+' '+text.decode()+'\n'); log.flush()
     if cmd==b'microphone-mode': mic=text
     # A "hang" file makes a Psion job run until it is cancelled.
@@ -4311,6 +4314,11 @@ for line in s.makefile('rb'):
             s.sendall(i+b'\terror\tbusy\t'+b'The connector is in use.'.hex().encode()+b'\n'); continue
         pad=b'attached waiting' if text==b'on' else b'detached'
     if cmd in (b'gamepad',b'gamepad-state'): message=padstate()
+    if cmd==b'phone-power': phone=text
+    if cmd==b'phone-sim': sim=text
+    if cmd==b'phone-signal': signal=text
+    if cmd in (b'phone-state',b'phone-power',b'phone-sim',b'phone-signal'):
+        message=b' '.join((phone,b'-' if os.path.exists(here+'/sprint') else sim,signal))
     # The HP 360LX's CF slot (cf or pc-card) and PC Card (off, modem or storage).
     if cmd==b'hp-cf-socket':
         if text: hpsock=text
@@ -5289,6 +5297,62 @@ for line in s.makefile('rb'):
         QVERIFY(frondSessions::readPreferences(managedSession("Speed"), &kept));
         QCOMPARE(frondSessions::speedName(kept), QString("1.5x"));
     }
+    void treoPhoneControls() {
+        QSettings().clear(); QSettings().setValue("resume", false);
+        QDir(managedFolder()).removeRecursively();
+        putSession("Phone", 6, "palm-treo650", 0);
+        QTemporaryDir files;
+        menuCore(files.path(), "palm-treo650");
+        if (QTest::currentTestFailed()) return;
+        MainWindow window(files.path() + "/core");
+        window.show();
+        window.openSession(managedSession("Phone"), true);
+        auto* entry = window.findChild<QAction*>("machinePhone");
+        auto* power = window.findChild<QCheckBox*>("phonePower");
+        auto* sim = window.findChild<QCheckBox*>("phoneSim");
+        auto* signal = window.findChild<QSlider*>("phoneSignal");
+        auto* applications = window.findChild<QAction*>("barApplications");
+        auto* internal = window.findChild<QPushButton*>("internalFiles");
+        QVERIFY(entry && power && sim && signal && applications && internal);
+        QTRY_VERIFY_WITH_TIMEOUT(entry->isVisible() && entry->isEnabled(), 5000);
+        QVERIFY(!applications->isVisible() && internal->isHidden());
+        QVERIFY(runningRules::traitsFor(frondFirmware::treoDevice).hardReset);
+        entry->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(power->isVisible() && power->isEnabled(), 5000);
+        QVERIFY(!power->isChecked() && sim->isVisible() && sim->isChecked() && sim->isEnabled());
+        QCOMPARE(signal->value(), 24);
+        sim->click();
+        QTRY_VERIFY_WITH_TIMEOUT(sim->isEnabled() && !sim->isChecked(), 5000);
+        signal->setValue(12);
+        QTRY_VERIFY_WITH_TIMEOUT(signal->isEnabled() && signal->value() == 12, 5000);
+        power->click();
+        QTRY_VERIFY_WITH_TIMEOUT(power->isEnabled() && power->isChecked(), 5000);
+        QVERIFY(!sim->isEnabled());
+        QCOMPARE(entry->text(), QString("Phone…\tOn"));
+        {
+            QFile sprint(files.path() + "/sprint");
+            QVERIFY(sprint.open(QIODevice::WriteOnly));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!sim->isVisible() && signal->isEnabled(), 5000);
+    }
+
+    void messagingCentreWithNoRunningSession() {
+        QSettings().clear(); QSettings().setValue("resume", false);
+        QDir(managedFolder()).removeRecursively();
+        MainWindow window(QStringLiteral("/no-core-started"));
+        window.show();
+        auto* entry = window.findChild<QAction*>("messagingCentreAction");
+        QVERIFY(entry && entry->isEnabled());
+        entry->trigger();
+        QTRY_VERIFY(window.findChild<QDialog*>("messagingCentre"));
+        auto* centre = window.findChild<QDialog*>("messagingCentre");
+        QTRY_VERIFY(centre->isVisible());
+        QCOMPARE(centre->windowTitle(), QString("Messaging Centre"));
+        const auto* to = centre->findChild<QComboBox*>("messageRecipient");
+        const auto* send = centre->findChild<QPushButton*>("messageSend");
+        QVERIFY(to && send && to->count() == 0 && !send->isEnabled());
+    }
+
     void clieGamepadSwitch() {
         QSettings().clear(); QSettings().setValue("resume", false);
         QDir(managedFolder()).removeRecursively();

@@ -30,6 +30,7 @@ bool pxaAC97clientClientWantData(PxaAC97*, Ac97Codec, uint32_t*) { return false;
 void pxaAC97clientClientHaveData(PxaAC97*, Ac97Codec, uint32_t) {}
 void audioQueuePush(AudioQueue*, uint32_t) {}
 void pxaGpioSetState(PxaGpio*, uint_fast8_t, bool) {}
+PxaGpioState pxaGpioGetState(PxaGpio*, uint_fast8_t) { return PxaGpioStateLow; }
 bool pxaSspAddClient(PxaSsp*, SspClientProcF proc, void* context) {
     sspProc = proc, sspContext = context;
     return true;

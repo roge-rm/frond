@@ -12,6 +12,7 @@
 #include "mem.h"
 #include "pxa_UART.h"
 #include "soc_PXA.h"
+#include "treo650_board.h"
 struct Server {
  int listener=-1,peer=-1;std::string dir,path;
  Server(){char name[]="/tmp/frond-bt-soc-XXXXXX";auto*p=mkdtemp(name);assert(p);dir=p;path=dir+"/hci";listener=socket(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);sockaddr_un a{};a.sun_family=AF_UNIX;strcpy(a.sun_path,path.c_str());assert(!bind(listener,reinterpret_cast<sockaddr*>(&a),sizeof(a)));assert(!listen(listener,4));}
@@ -49,7 +50,134 @@ static std::vector<uint8_t> withoutChunk(const std::vector<uint8_t>& bytes,Chunk
  std::vector<uint32_t> words{count-1};words.insert(words.end(),header.begin(),header.end());words.insert(words.end(),data.begin(),data.end());
  return {reinterpret_cast<uint8_t*>(words.data()),reinterpret_cast<uint8_t*>(words.data()+words.size())};
 }
+static void treo() {
+    Server server;
+    constexpr uint32_t uart = 0x08000000, gplr0 = 0x40e00000;
+    constexpr unsigned deviceWake = 25, irq = 21, wake = 14;
+    std::vector<uint8_t> ipl(treo650IplBytes5), nand(treo650DiskOnChipBytes5, 0xff);
+    SocPXA soc(deviceTypeTreo650, 32u << 20, ipl.data(), ipl.size(), nand.data(), nand.size(), -1, 2);
+    auto* cpu = soc.GetCpu();
+    auto* mem = cpuGetMem(cpu);
+    write(soc, 0xa0003000, 0xeafffffe);
+    cpuInvalidateCodeCache(cpu);
+    cpuSetReg(cpu, ARM_REG_NUM_CPSR, ARM_SR_MODE_SVC | ARM_SR_I | ARM_SR_F);
+    cpuSetReg(cpu, 15, 0xa0003000);
+    const auto wr = [mem](unsigned reg, uint8_t value) {
+        assert(memAccess(mem, uart + reg * 2, sizeof(value), true, &value));
+    };
+    const auto rd = [mem](unsigned reg) {
+        uint8_t value{};
+        assert(memAccess(mem, uart + reg * 2, sizeof(value), false, &value));
+        return value;
+    };
+    std::string error;
+    assert(soc.SetBluetooth(server.path, error));
+    server.Accept();
+    uint8_t frame[32];
+    assert(recv(server.peer, frame, sizeof(frame), 0) == 0);
+
+    pin(soc, deviceWake, true);
+    wr(9, 0x20);
+    wr(3, 0x83);
+    wr(0, 8);
+    wr(1, 0);
+    wr(3, 3);
+    wr(4, 2);
+    wr(2, 0x41);
+    wr(1, 1);
+    for (uint8_t byte : {1, 3, 12, 0}) wr(0, byte);
+    server.Accept();
+    run(soc);
+    assert(recv(server.peer, frame, 10, 0) == 10 && !memcmp(frame, "\1\1\374\6", 4));
+    server.Send({4, 14, 4, 1, 1, 0xfc, 0});
+    run(soc);
+    assert(recv(server.peer, frame, sizeof(frame), 0) == 4 && !memcmp(frame, "\1\3\14\0", 4));
+    assert(soc.BluetoothState() == "connected");
+    assert(!(read(soc, gplr0) & (1u << irq)));
+
+    const std::vector<uint8_t> event{4, 0xff, 20, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99,
+                                     0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x10, 0x20, 0x30, 0x40,
+                                     0x50, 0x60, 0x70};
+    wr(4, 0);
+    server.Send(event);
+    run(soc);
+    assert(!(rd(5) & 1));
+    wr(4, 2);
+    run(soc);
+    assert((rd(2) & 7) == 4 && (read(soc, gplr0) & (1u << irq)));
+    std::vector<uint8_t> received;
+    for (unsigned batch = 0; batch < 2; ++batch) {
+        while (rd(5) & 1) received.push_back(rd(0));
+        run(soc);
+    }
+    assert(received == event && !(read(soc, gplr0) & (1u << irq)));
+
+    const auto command = [&](std::initializer_list<uint8_t> bytes, std::vector<uint8_t> expected) {
+        for (auto byte : bytes) wr(0, byte);
+        run(soc);
+        std::vector<uint8_t> actual;
+        while (rd(5) & 1) actual.push_back(rd(0));
+        assert(actual == expected);
+    };
+    command({1, 0x1c, 0xfc, 5, 0, 0, 0, 0, 0}, {4, 14, 4, 1, 0x1c, 0xfc, 0});
+    command({1, 0x1e, 0xfc, 5, 0, 0, 1, 2, 1}, {4, 14, 4, 1, 0x1e, 0xfc, 0});
+    command({1, 0x22, 0xfc, 0}, {4, 14, 4, 1, 0x22, 0xfc, 0x12});
+    command({1, 0x22, 0xfc, 1, 0}, {4, 14, 4, 1, 0x22, 0xfc, 0});
+    const std::initializer_list<uint8_t> voiceSettings{1, 0x26, 0x0c, 2, 0x60, 0};
+    command(voiceSettings, {});
+    assert(recv(server.peer, frame, sizeof(frame), 0) == ssize_t(voiceSettings.size()));
+    assert(!memcmp(frame, voiceSettings.begin(), voiceSettings.size()));
+    command({1, 0x1c, 0xfc, 5, 0, 0, 0, 0, 0}, {});
+    command({1, 0x1e, 0xfc, 5, 0, 0, 1, 2, 1}, {});
+    command({1, 0x0b, 0xfc, 8, 0xbf, 0xfe, 0xd, 0, 0, 0, 0, 0}, {});
+    server.Send({4, 14, 4, 1, 0x26, 0x0c, 0});
+    run(soc);
+    received.clear();
+    for (unsigned batch = 0; batch < 2; ++batch) {
+        while (rd(5) & 1) received.push_back(rd(0));
+        run(soc);
+    }
+    assert((received == std::vector<uint8_t>{4, 14, 4, 1, 0x26, 0x0c, 0,
+                                             4, 14, 4, 1, 0x1c, 0xfc, 0,
+                                             4, 14, 4, 1, 0x1e, 0xfc, 0,
+                                             4, 14, 4, 1, 0x0b, 0xfc, 1}));
+    assert(!(read(soc, gplr0) & (1u << wake)));
+    wr(4, 0);
+    for (unsigned i = 0; i < 3; ++i)
+        for (auto byte : {1, 0x22, 0xfc, 1, 0}) wr(0, byte);
+    for (auto byte : {1, 0x29, 0xfc, 1, 1}) wr(0, byte);
+    run(soc);
+    assert(!(read(soc, gplr0) & (1u << wake)));
+    wr(4, 2);
+    soc.TreoBoard()->TickBluetooth();
+    assert(!(read(soc, gplr0) & (1u << wake)));
+    const uint8_t pcmReply[]{4, 14, 4, 1, 0x22, 0xfc, 0};
+    for (unsigned i = 0; i < 16; ++i) assert(rd(0) == pcmReply[i % sizeof(pcmReply)]);
+    soc.TreoBoard()->TickBluetooth();
+    assert(read(soc, gplr0) & (1u << wake));
+    soc.TreoBoard()->TickBluetooth();
+    assert(!(read(soc, gplr0) & (1u << wake)));
+    for (unsigned i = 16; i < 21; ++i) assert(rd(0) == pcmReply[i % sizeof(pcmReply)]);
+    for (auto byte : {4, 0xef, 1, 4}) assert(rd(0) == byte);
+
+    command({1, 0x29, 0xfc, 1, 3}, {4, 0xef, 1, 6});
+    for (auto byte : {1, 3, 12, 0}) wr(0, byte);
+    run(soc);
+    assert(recv(server.peer, frame, sizeof(frame), 0) == 4 && !memcmp(frame, "\1\3\14\0", 4));
+    server.Send({4, 14, 4, 1, 3, 12, 0});
+    run(soc);
+    for (auto byte : {4, 0xef, 1, 3}) assert(rd(0) == byte);
+    assert(!(rd(5) & 1));
+    command({1, 0x29, 0xfc, 1, 2}, {4, 14, 4, 1, 3, 12, 0});
+    pin(soc, deviceWake, false);
+    assert(soc.BluetoothState() == "connected");
+    wr(9, 0);
+    assert(soc.BluetoothState() == "configured; radio off" && recv(server.peer, frame, sizeof(frame), 0) == 0);
+    puts("PASS Treo 650 ASIC6 UART: handshake, receive FIFO, RTS, interrupt and power-off");
+}
+
 int main(){
+ treo();
  for(auto device:{deviceTypeTX,deviceTypeE2,deviceTypeFrankenE2}){
     Server server;const bool tx=device==deviceTypeTX;const unsigned power=tx?17:32,reset=tx?83:80;const uint32_t uart=tx?PXA_BTUART_BASE:PXA_HWUART_BASE;
     std::vector<uint8_t> nor((tx?16:8)*1024*1024),nand(tx?132*1024*1024:34603008,0xff);

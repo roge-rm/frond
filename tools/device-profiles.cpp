@@ -20,6 +20,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::rx1950Nand: return "rx1950-nand";
         case DeviceCohort5::spitzNand: return "spitz-nand";
         case DeviceCohort5::epoc: return "epoc-rom";
+        case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
         case DeviceCohort5::hplxRom: return "hplx-rom";
     }
     return "unknown";

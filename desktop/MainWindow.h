@@ -174,6 +174,8 @@ class MainWindow : public QMainWindow {
     void attachSerial();
     void showSerialLink(const QJsonObject& status);
     void showConnections();
+    QString messagingRoot() const;
+    void showMessages(const QString& selected = {});
     void failure(const QString& message, const QString& details = {});
     // A status message: beside the name in the bar while a machine runs, else in the status bar.
     void notify(const QString& text, int ms = 5000);
@@ -246,6 +248,8 @@ class MainWindow : public QMainWindow {
     DanaViewControls* danaControls;
     LinkClient link;
     QPointer<ConnectionsWindow> connectionsWindow;
+    QPushButton* messagesButton = nullptr;
+    QString runningMessagingId;
     RunningBar* runningBar{nullptr};
     PanelHost* panels{nullptr};
     AppsPanel* appsPanel{nullptr};
@@ -374,6 +378,16 @@ class MainWindow : public QMainWindow {
     QLabel *serialLabel, *networkLabel, *keyboardLabel, *usbLabel, *bluetoothLabel, *contrastLabel;
     QSlider* contrast;
     QPushButton *hotSyncButton;
+    QGroupBox* phoneGroup{};
+    QCheckBox *phonePower{}, *phoneSim{};
+    QSlider* phoneSignal{};
+    QLabel* phoneSignalValue{};
+    std::optional<bool> phonePowered, phoneSimIn, phonePowerTarget;
+    int phoneStrength{};
+    unsigned phoneOperation{};
+    void pollPhone();
+    void phoneReply(const QString& message);
+    void changePhonePower(bool on);
     QGroupBox* controllerGroup{};
     QPushButton* psionCaseButton{nullptr};
     QString psionCase;

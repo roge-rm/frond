@@ -31,11 +31,18 @@ class RunningSheetsTest {
 
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
-            assertEquals(device.id, listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
+            val expected = if (device.treo650) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
+            assertEquals(device.id, expected, RunningSheets.barSheets(device))
             assertEquals("Storage", RunningSheets.title(Sheet.CARD, device))
         }
         val slotless = Device.entries.first { !it.cardSupported }
         assertTrue(RunningSheets.cardRows(slotless, SdCard.State.NONE, false, false).isEmpty())
+    }
+
+    @Test fun treoOffersStorageWithoutDirectPalmDatabaseActions() {
+        val device = checkNotNull(Device.byId("palm-treo650"))
+        assertEquals(listOf(Sheet.CARD), RunningSheets.barSheets(device))
+        assertTrue(device.hardResetWorks)
     }
 
     @Test fun menuRowsOpenTheirSheets() {
@@ -145,7 +152,7 @@ class RunningSheetsTest {
     }
 
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
-        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72")
+        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650")
         for (device in Device.entries) {
             val supported = device.id in armPalms
             assertEquals(device.id, supported || device.zaurus, AudioRow.HEADPHONES in RunningSheets.audioRows(device))
@@ -255,14 +262,15 @@ class RunningSheetsTest {
         }
     }
 
-    @Test fun onlyTheZire72HasACameraRow() {
-        assertEquals(listOf("palm-zire-72"), Device.entries.filter { DisplayRow.CAMERA in RunningSheets.displayRows(it) }.map { it.id })
+    @Test fun cameraRowsFollowTheBoard() {
+        val cameras = Device.entries.filter { DisplayRow.CAMERA in RunningSheets.displayRows(it) }.map { it.id }.toSet()
+        assertEquals(setOf("palm-zire-72", "palm-treo650"), cameras)
         assertEquals(DisplayRow.CAMERA, RunningSheets.displayRows(Device.ZIRE72).last())
     }
 
     @Test fun audioRowsFollowTheHardware() {
         val vibrating = setOf("palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
-            "sony-clie-t415", "tapwave-zodiac-1", "tapwave-zodiac-2")
+            "sony-clie-t415", "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650")
         for (device in Device.entries) {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())

@@ -2,7 +2,8 @@
 """Real-firmware device checks. Missing private inputs are reported as skips.
 
 The Zire 72 also runs its existing rejection, setup, storage and peripheral suite,
-including the FROND_ZIRE_* opt-ins. The Z22 takes --boot-nand. Other profiles take --nor and optional --nand;
+including the FROND_ZIRE_* opt-ins. The Z22 takes --boot-nand. For the Treo 650,
+pass the updater's prepared ace-ipl and flash.bin as --nor and --nand.
 --launcher adds measured setup and a fresh-process saved-session check.
 """
 import argparse
@@ -160,7 +161,8 @@ def suite(args):
         return unittest.defaultTestLoader.loadTestsFromModule(legacy)
 
     def session_args(path):
-        return [path, '--device', args.device, '--engine', getattr(args, 'engine', 'exact')]
+        timing = ['--emulated-time'] if args.device == 'palm-treo650' else []
+        return [path, '--device', args.device, '--engine', getattr(args, 'engine', 'exact'), *timing]
 
     @unittest.skipUnless(primary and primary.is_file() and core_for(args.device).is_file(),
                          'private firmware or built core missing; pass --nor or --boot-nand')
@@ -389,6 +391,8 @@ def main():
         parser.error('the Palm Z22 takes a single --boot-nand image')
     if args.boot_nand and args.device != 'palm-z22':
         parser.error('--boot-nand is for the Palm Z22')
+    if args.device == 'palm-treo650' and not (args.nor and args.nand):
+        parser.error('the Palm Treo 650 takes --nor ace-ipl and --nand flash.bin from treo650-make-flash.py --updater')
     if args.device in DEVICES_68K and args.engine == 'fast':
         parser.error('the Fast engine is not available for 68k devices')
     if args.boot_timeout <= 0:

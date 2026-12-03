@@ -60,6 +60,13 @@ SMOKE = {
                        if os.environ.get('FROND_TEST_E2_DENVFS_NOR') else None,
                        'nand': None, 'setup': 'e2_denvfs_setup', 'app': 'Date Book',
                        'taps': [(31, 306)], 'area': (0, 0, 320, 320), 'optional': True},
+    'palm-treo650': {'nor': 'Treo-650/ace-ipl', 'nand': 'Treo-650/initial-flash.bin',
+                     'setup': 'treo650_setup', 'app': 'Calendar-PDat', 'taps': [(131, 14)],
+                     'area': (0, 0, 320, 320), 'media': 'none', 'audio': 'speaker-focused'},
+    'palm-treo650-sprint': {'device': 'palm-treo650', 'nor': 'Treo-650/sprint-ace-ipl',
+                            'nand': 'Treo-650/sprint-initial-flash.bin', 'setup': 'treo650_setup',
+                            'app': 'Calendar-PDat', 'taps': [(131, 14)], 'area': (0, 0, 320, 320),
+                            'media': 'none', 'audio': 'speaker-focused'},
     'palm-zire-31': {'nor': 'Zire-31/Palm-Zire-31-nor.bin', 'nand': None, 'setup': 'zire31_setup',
                      'app': 'Calculator', 'taps': [(30, 100)], 'area': (0, 0, 160, 160)},
     'palm-z22': {'boot_nand': 'Z22/Palm-Z22-nand.bin', 'setup': 'z22_setup',
@@ -104,14 +111,6 @@ def need(condition, message):
         raise Fail(message)
 
 
-class SmokeBoot(frond_run.SocketBoot):
-    def tap(self, root, x, y, hold_ms=150):
-        self.replay([f'0 pen-down {x} {y}', f'{hold_ms} pen-up'])
-
-    def key(self, root, name, hold_ms=200):
-        self.replay([f'0 key-down {name}', f'{hold_ms} key-up {name}'])
-
-
 class Run:
     """One core process on the desktop control socket, run under a heavy emulator slot."""
 
@@ -138,6 +137,8 @@ class Run:
         # Fast compiles in sync mode, so a run repeats; FROND_JIT_SYNC=0 tries the compile thread.
         env.setdefault('FROND_JIT_SYNC', '1')
         # Under a heavy emulator slot where the machine has heavy (not on a plain test host).
+        if cfg.get('setup') == 'treo650_setup':
+            boot.append('--emulated-time')
         command = (['heavy', 'emulator'] if shutil.which('heavy') else []) + [str(CORE), *boot, *map(str, extra), '--desktop-socket', address]
         if sound:
             env.update(SDL_AUDIODRIVER='disk', SDL_DISKAUDIOFILE=str(sound))
@@ -173,7 +174,7 @@ class Run:
         self.deadline = time.monotonic() + timeout
         self.control = frond_run.Control(self.connection, self.process, self.deadline, 60, [])
         need(self.control.line(self.deadline) == ['0', 'event', 'ready', ''], 'no ready event')
-        self.boot = SmokeBoot(self.control, work)
+        self.boot = frond_run.SocketBoot(self.control, work)
         self.tap, self.wait_frame, self.frame = self.boot.tap, self.boot.wait_frame, self.boot.frame
 
     def slot_queued(self):
@@ -341,14 +342,14 @@ def workdir(device):
 
 def make_session(device):
     work = workdir(device)
+    cfg = SMOKE[device]
     run = Run(device, work)
     try:
-        cfg = SMOKE[device]
         if cfg.get('psion'):
             palm_boot.setup_device(cfg.get('device', device), run.boot, work)
         else:
             getattr(palm_boot, cfg['setup'])(run.boot, work)
-            if device != 'psion-revo':
+            if device != 'psion-revo' and cfg.get('setup') != 'treo650_setup':
                 run.ready()
         time.sleep(1)
         session = OUT / 'machines' / device
@@ -518,6 +519,9 @@ def smoke(device, probes):
             run.boot.key(work, 'hard1', hold_ms=600)
             run.wait_frame(work / 'datebook-ready.png', palm_boot.tg50_datebook, 30)
             run.ready()
+        elif cfg.get('setup') == 'treo650_setup':
+            run.boot.key(work, 'calendar', hold_ms=250)
+            time.sleep(3)
         else:
             run.ready()
             run.control.retry_ready('launch-app', cfg['app'], 60)
