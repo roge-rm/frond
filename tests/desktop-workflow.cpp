@@ -4397,6 +4397,7 @@ for line in s.makefile('rb'):
         frondSessions::Preferences prefs;
         prefs.peripheralsSet = true;
         prefs.infrared = "phone";
+        prefs.fastEngine = true;
         QCOMPARE(frondSessions::writePreferences(managedSession("HP"), prefs), QString());
         QTemporaryDir files;
         const auto sent = files.path() + "/sent";
@@ -4443,11 +4444,17 @@ for line in s.makefile('rb'):
         {
             QFile args(files.path() + "/args");
             QVERIFY(args.open(QIODevice::ReadOnly));
-            QVERIFY(!args.readAll().contains("--irda"));
+            const auto text = args.readAll();
+            QVERIFY(!text.contains("--irda"));
+            // A saved Fast engine starts as Exact: no --engine at all.
+            QVERIFY(!text.contains("--engine"));
         }
         window.close();
         // The settings dialog shows it as Off too, so OK saves Off.
         MachineSettingsDialog dialog(frondFirmware::deviceFromId("hp-360lx"), prefs); dialog.show();
+        // The HP 360LX has no engine row, and a saved Fast loads as Exact.
+        QVERIFY(!dialog.controls->engine->isVisibleTo(&dialog));
+        QVERIFY(!dialog.controls->engine->currentData().toBool() && !dialog.controls->values().fastEngine);
         QCOMPARE(dialog.findChild<QComboBox*>("machineInfrared")->currentData().toString(), QString("off"));
         QCOMPARE(dialog.controls->values().infrared, QString("off"));
         auto* machineSerial = dialog.findChild<QComboBox*>("machineSerial");

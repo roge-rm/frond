@@ -41,7 +41,7 @@ struct Pair {
     Budget budget;
     unsigned blockInstructions{};
     unsigned longestStep{};
-    unsigned retired{}, referenceRetired{};
+    unsigned retired{};
 
     explicit Pair(bool useFast) : fast(useFast) { budget.cpu = &cpu; }
 
@@ -73,7 +73,6 @@ struct Pair {
         for (unsigned i = 0; i < cpu.retiredInstructions(); ++i) {
             assert(reference.step() == Sh3::StepResult::retired);
             cycles += reference.pipelineCycles();
-            ++referenceRetired;
         }
         if (result == Sh3::StepResult::exception) {
             assert(reference.step() == Sh3::StepResult::exception);
@@ -83,7 +82,6 @@ struct Pair {
             assert(result == Sh3::StepResult::retired);
         }
         assert(cpu.pipelineCycles() == cycles);
-        assert(retired == referenceRetired);
         check();
         return result;
     }
@@ -529,7 +527,7 @@ void rteUnblocksInterrupt(bool useFast, bool imask) {
 }
 
 // A translation held in the soft TLB, then a quiet PTEH write that changes the ASID or an MMUCR
-// write that flushes the TLB, then a load from the same page in the same chain: it must fault.
+// write that flushes the TLB: the chain stops before the next load, at 0x80e, and that load must fault.
 void translationChangeInChain(bool useFast, bool flushTlb) {
     Pair pair(useFast);
     constexpr uint32_t userVa = 0x00400000, dataPhysical = 0x3000;

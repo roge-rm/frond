@@ -96,8 +96,8 @@ bool idleSkipEnabled() {
     return !value || std::string_view(value) != "0";
 }
 
-// Test only: FROND_SH3_SINGLE_STEP=1 runs Exact one instruction a step, without the block
-// runner or quiet chains, as the reference the runner is checked against.
+// Test only: FROND_SH3_SINGLE_STEP=1 runs Exact without the block runner or quiet chains, as the
+// reference the runner is checked against. The ROM delay and fill loop skips still take one step.
 bool singleStepEnabled() {
     const char* value = std::getenv("FROND_SH3_SINGLE_STEP");
     return value && std::string_view(value) == "1";

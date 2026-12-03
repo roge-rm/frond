@@ -167,9 +167,10 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || isPsion(device) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeHp360lx ||
-           int(device) == deviceTypeTreo650;
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650;
 }
+// A 68k device has no JIT to pick and the HP 360LX always runs Exact.
+inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
 
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
