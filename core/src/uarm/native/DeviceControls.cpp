@@ -3558,7 +3558,7 @@ const Treo650Look treo650Look{
 // The Sprint (CDMA) unit: near-black rails round the same silver face and chrome band, a slate
 // blue keyboard deck, pale blue-silver letter keys and dark teal-blue number keys.
 const Treo650Look treo650SprintLook{
-    Rgb{112,130,148},Rgb{70,86,102},Rgb{22,26,30},7,
+    Rgb{112,130,148},Rgb{70,86,102},Rgb{22,26,30},5,
     Rgb{206,212,214},Rgb{170,178,182},Rgb{232,236,240},Rgb{118,126,136},0.55f,Rgb{14,16,20},
     {Rgb{24,28,34},Rgb{240,244,246},Rgb{168,176,184},Rgb{14,14,16},Rgb{150,158,166},Rgb{40,50,84},Rgb{36,42,66},1.3f,0.7f,0.12f},
     {Rgb{18,20,24},Rgb{246,250,250},Rgb{168,178,182},Rgb{214,222,224},Rgb{170,180,184},Rgb{255,255,255},7,0.45f,0.25f,0.7f,
