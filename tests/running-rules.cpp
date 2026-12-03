@@ -46,6 +46,19 @@ class RunningRulesTest : public QObject {
         QVERIFY(!row(t, s, Id::PcLink).enabled);
         QCOMPARE(row(t, s, Id::PcLink).value, s.pcLinkUse);
     }
+    void updateModeIsAZaurusRowGreyedWithoutIt() {
+        for (auto* id : devices()) QVERIFY2(!has(ids(traitsFor(named(id))), Id::UpdateMode), id);
+        for (auto* id : {"sharp-zaurus-sl-c1000", "sharp-zaurus-sl-c3000", "sharp-zaurus-sl-c3100", "sharp-zaurus-sl-c3200"}) {
+            const auto t = traitsFor(named(id));
+            QVERIFY2(has(ids(t), Id::UpdateMode), id);
+            State s; s.ready = true;
+            QVERIFY2(!row(t, s, Id::UpdateMode).enabled, id);
+            s.updateAvailable = true;
+            QVERIFY2(row(t, s, Id::UpdateMode).enabled, id);
+            s.ready = false;
+            QVERIFY2(!row(t, s, Id::UpdateMode).enabled, id);
+        }
+    }
     void zaurusHasNoInfraredKeyboardOrNetworkRow() {
         for (auto* id : {"sharp-zaurus-sl-c1000", "sharp-zaurus-sl-c3000", "sharp-zaurus-sl-c3100", "sharp-zaurus-sl-c3200"}) {
             const auto list = ids(traitsFor(named(id)));
