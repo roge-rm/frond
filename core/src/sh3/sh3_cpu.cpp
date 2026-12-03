@@ -637,8 +637,7 @@ bool Cpu::blockEligible(Op op, unsigned m, bool slot) const {
 // A quiet access is a cache hit; one outside the most recently used way reorders its set as
 // accountBusAccess would, and the next fetch is checked again.
 template <Op op>
-bool Cpu::runBlockOp(Cpu& cpu, const BlockOp& block) {
-    const uint16_t word = block.word;
+bool Cpu::runBlockOp(Cpu& cpu, const BlockOp& block, uint16_t word) {
     const unsigned n = (word >> 8) & 15, m = (word >> 4) & 15;
     auto& r = cpu.state.r;
     uint32_t address{};
@@ -713,11 +712,10 @@ bool Cpu::runBlockOp(Cpu& cpu, const BlockOp& block) {
 
 template <std::size_t... index>
 constexpr auto Cpu::blockOpTable(std::index_sequence<index...>) {
-    return std::array<bool (*)(Cpu&, const BlockOp&), sizeof...(index)>{&Cpu::runBlockOp<Op(index)>...};
+    return std::array<bool (*)(Cpu&, const BlockOp&, uint16_t), sizeof...(index)>{&Cpu::runBlockOp<Op(index)>...};
 }
 
 bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t* lineBytes) {
-    static constexpr auto table = blockOpTable(std::make_index_sequence<unsigned(Op::trapa) + 1>{});
     constexpr unsigned wordsPerLine = Bus::CodeLine{}.size();
     const bool inPrivilegedMode = privileged();
     // Only the header is reset: ops and lines past count are never read.
@@ -796,11 +794,11 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
             cycles += branchCycles(next, !takenOnT);
             block.branchIndex = uint8_t(count);
             block.words[count] = word;
-            block.ops[count] = {table[unsigned(op)], address, word, uint16_t(cycles)};
+            block.ops[count] = {address, uint16_t(cycles), uint8_t(op)};
             ++count;
             if (delayed) {
                 block.words[count] = slotWord;
-                block.ops[count] = {table[unsigned(slotOp)], 0, slotWord, uint16_t(cycles)};
+                block.ops[count] = {0, uint16_t(cycles), uint8_t(slotOp)};
                 ++count;
             }
             break;
@@ -808,7 +806,7 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
         issue(next, op, m, n, false);
         cycles += next.cycles();
         block.words[count] = word;
-        block.ops[count] = {table[unsigned(op)], value, word, uint16_t(cycles)};
+        block.ops[count] = {value, uint16_t(cycles), uint8_t(op)};
         ++count;
     }
     if (!count) {
@@ -870,6 +868,8 @@ namespace {
 }  // namespace
 
 bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) {
+    static constexpr auto table = blockOpTable(std::make_index_sequence<unsigned(Op::trapa) + 1>{});
+    static_assert(table.size() <= 256);
     if (delay.active) return false;
     if (!modelPipeline || !budget.available || !bus.readMap || !bus.fault || *bus.fault) return false;
     const auto pc = state.pc;
@@ -969,7 +969,8 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
                 if (hit > 1) touched = index;
                 blockReordered = false;
             }
-            if (!block->ops[index].run(*this, block->ops[index])) {
+            const auto& op = block->ops[index];
+            if (!table[op.run](*this, op, block->words[index])) {
                 if (touched == index) memory.undoTouch(undo);
                 break;
             }

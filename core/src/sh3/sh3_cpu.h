@@ -82,11 +82,11 @@ class Cpu {
     };
 
     // A decoded block runs ops until one would leave the quiet path, all on one clock boundary.
+    // The op's word is in Block::words at the same index.
     struct BlockOp {
-        bool (*run)(Cpu&, const BlockOp&);
         uint32_t value;   // Branch: its address. PC-relative: the address or MOVA result.
-        uint16_t word;
         uint16_t cycles;  // Cycles from the block start through this op, before any branch.
+        uint8_t run;      // Its op function in blockOpTable
     };
     static constexpr unsigned blockLimit = 32;
     static constexpr unsigned blockLines = (2 * blockLimit + 14) / 16 + 1;
@@ -108,9 +108,9 @@ class Cpu {
         std::array<uint8_t, blockLines + 1> lineStart{};  // First op index in each code line
         std::array<const uint8_t*, blockLines> lineBytes{};
         const Block* next{};  // The block that ran after this one last time, to prefetch
-        std::array<uint16_t, blockLimit> words{};
         Pipeline end;
         Pipeline alternate;
+        std::array<uint16_t, blockLimit> words{};
         std::array<BlockOp, blockLimit> ops{};
     };
 
@@ -179,7 +179,7 @@ class Cpu {
     template <Dynarmic::SH3::Op operation>
     void executeDecoded(Dynarmic::SH3::Op op, uint16_t instruction, uint32_t literal);
     template <Dynarmic::SH3::Op op>
-    static bool runBlockOp(Cpu& cpu, const BlockOp& block);
+    static bool runBlockOp(Cpu& cpu, const BlockOp& block, uint16_t word);
     template <std::size_t... index>
     static constexpr auto blockOpTable(std::index_sequence<index...>);
     bool blockEligible(Dynarmic::SH3::Op op, unsigned m, bool slot) const;
