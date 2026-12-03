@@ -99,7 +99,7 @@ Dan
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Psion EPOC, ARM** | | | | | | | | |
 | Psion Revo | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
-| Psion Revo Plus, Diamond Mako | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
+| Psion Revo Plus (also sold as Diamond Mako) | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
 | Psion Revo 618c | EPOC R5, Chinese | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
 | Psion Series 5mx, Ericsson MC218, Series 5mx Pro | EPOC R5 | 640×240 grey | CompactFlash | yes | yes | | IR phone or modem | PLP link |
 | Psion Series 5 | EPOC R3, prototype R1 | 640×240 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
@@ -111,7 +111,7 @@ Dan
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 
-- The ARM devices and the HP 360LX have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. Pick one in each machine's [Settings](doc/using-frond.md#settings).
+- The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](doc/using-frond.md#settings). The HP 360LX always runs Exact.
 - The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](doc/using-frond.md#68k-palm-serial-and-ppp).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](doc/using-frond.md#activesync).
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](doc/using-frond.md#hp-360lx).
