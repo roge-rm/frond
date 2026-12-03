@@ -85,10 +85,17 @@ class Cpu {
     // The op's word is in Block::words at the same index.
     struct BlockOp {
         uint32_t value;   // Branch: its address. PC-relative: the address or MOVA result.
-        uint16_t cycles;  // Cycles from the block start through this op, before any branch.
+        uint16_t cycles;  // Cycles from the block start through this op on its longest path
         uint8_t run;      // Its op function in blockOpTable
     };
     static constexpr unsigned blockLimit = 32;
+    static constexpr unsigned blockSideExits = 4;
+    // A BT or BF before the block's end: the block goes on past it when it isn't taken.
+    struct SideExit {
+        uint16_t cycles;  // Cycles from the block start through the taken branch
+        uint8_t index;
+        Pipeline taken;
+    };
     static constexpr unsigned blockLines = (2 * blockLimit + 14) / 16 + 1;
     // The fields runFast reads for a short block come first, so they share a few cache lines.
     struct Block {
@@ -103,6 +110,8 @@ class Cpu {
         uint16_t cycles{};
         uint16_t alternateCycles{};
         uint8_t otherPages{};  // Bit per code line in another 1 KB page than the first
+        uint16_t worstCycles{};  // The longest path's cycles, through any exit
+        uint32_t sideMask{};     // Bit per op index that is a side exit
         Pipeline input;
         std::array<uint32_t, blockLines> linePhysical{};
         std::array<uint8_t, blockLines + 1> lineStart{};  // First op index in each code line
@@ -112,6 +121,7 @@ class Cpu {
         Pipeline alternate;
         std::array<uint16_t, blockLimit> words{};
         std::array<BlockOp, blockLimit> ops{};
+        std::array<SideExit, blockSideExits> sides{};
     };
 
     // Two ways a set; blockRecent marks the way to keep when a new block replaces one.
@@ -184,6 +194,7 @@ class Cpu {
     static constexpr auto blockOpTable(std::index_sequence<index...>);
     bool blockEligible(Dynarmic::SH3::Op op, unsigned m, bool slot) const;
     bool buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t* lineBytes);
+    void timeBlock(Block& block);
     bool runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord);
     unsigned fetchLine(const Block& block, unsigned line, Mmu::TouchUndo& undo);
     bool skipDelayLoop(RunBudget budget);
