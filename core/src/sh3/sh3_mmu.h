@@ -18,14 +18,16 @@ struct ReadRegion {
     uint32_t base;
     uint32_t size;       // Guest address window in bytes.
     uint32_t mirrorMask; // Contiguous low bits of the backing offset.
+    bool writable{};     // CPU writes reach the same bytes with no other effect.
 
+    bool contains(uint32_t address, unsigned width) const {
+        const auto offset = address - base;
+        return offset < size && size - offset >= width && mirrorMask - (offset & mirrorMask) >= width - 1;
+    }
     // The caller checks the access width and alignment.
     bool read(uint32_t address, unsigned width, uint32_t& value) const {
-        const auto offset = address - base;
-        if (offset >= size || size - offset < width) return false;
-        const auto mirrored = offset & mirrorMask;
-        if (mirrorMask - mirrored < width - 1) return false;
-        const auto* data = bytes + mirrored;
+        if (!contains(address, width)) return false;
+        const auto* data = bytes + ((address - base) & mirrorMask);
         if (width == 4) {
             value = uint32_t{data[0]} | (uint32_t{data[1]} << 8) |
                     (uint32_t{data[2]} << 16) | (uint32_t{data[3]} << 24);
@@ -48,6 +50,29 @@ struct ReadMap {
         }
         return false;
     }
+    // The backing bytes of a range inside one region, or null.
+    const uint8_t* bytesAt(uint32_t address, unsigned width) const {
+        for (const auto& region : regions) {
+            if (region.contains(address, width)) return region.bytes + ((address - region.base) & region.mirrorMask);
+        }
+        return nullptr;
+    }
+    bool write(uint32_t address, unsigned width, uint32_t value) const {
+        for (const auto& region : regions) {
+            if (region.writable && region.contains(address, width)) {
+                auto* data = const_cast<uint8_t*>(region.bytes) + ((address - region.base) & region.mirrorMask);
+                for (unsigned i = 0; i < width; ++i) data[i] = uint8_t(value >> (i * 8));
+                return true;
+            }
+        }
+        return false;
+    }
+    bool contains(uint32_t address, unsigned width, bool write) const {
+        for (const auto& region : regions) {
+            if ((region.writable || !write) && region.contains(address, width)) return true;
+        }
+        return false;
+    }
 };
 
 struct Bus {
@@ -62,6 +87,7 @@ struct Bus {
     bool (*fillWords)(void*, uint32_t address, unsigned words, uint32_t value){};
     bool (*peekCodeLine)(void*, uint32_t alignedAddress, CodeLine& words){};
     // A direct CPU fetch requires both the backing map and the current bus fault.
+    // CPU reads and writes outside the on-chip areas use it directly too.
     const ReadMap* readMap{};
     const std::optional<BusFault>* fault{};
 };
@@ -136,6 +162,18 @@ class Mmu {
         return true;
     }
     bool isDirectWriteBackHit(uint32_t va, uint32_t codePc) const;
+    // A cached translation and timing cache hit, so the access makes no bus transfer.
+    bool quietHit(uint32_t va, unsigned size, Access access, bool privileged, uint32_t& physical) const;
+    // A fetch from the most recently used line only clears the fetch pair in accountBusAccess.
+    bool mruLine(uint32_t va, uint32_t physical) const { return timingMruHit(va, physical); }
+    // accountBusAccess for a write-back store to the MRU line: the set order stays and the line is updated.
+    bool storeMru(uint32_t va, uint32_t physical) {
+        auto& set = timingCache[cacheIndex(va)];
+        auto& tag = set.tags[set.order[0]];
+        if ((tag & ~cacheUpdated) != ((physical & ~15u) | cacheValid)) return false;
+        tag |= cacheUpdated;
+        return true;
+    }
     void clearFetchPair() { pairedFetch = 0; }
     void loadTlb();
     void addressError(uint32_t va);
