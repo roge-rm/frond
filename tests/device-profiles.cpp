@@ -1147,7 +1147,7 @@ static void ezProfiles() {
     const auto* iiic = deviceProfileNamed5("palm-iiic");
     assert(iiic && iiic->deviceType == deviceTypeIIIc && iiic->art == DeviceArt::iiic && iiic->board == DeviceBoard5::ez328);
     assert(iiic->detect == DeviceDetect5::romHeader68k && iiic->companyId == palm && iiic->halId == 0x6173746e /* astn */);
-    assert(iiic->minRam == 8u << 20 && iiic->maxRam == iiic->minRam && iiic->frontend.stripHeight == 44);
+    assert(iiic->minRam == 8u << 20 && iiic->maxRam == iiic->minRam && iiic->frontend.stripHeight == 48);
     assert(iiic->cpuHz == 20250624);
     assert(deviceProfileColourLcd5(iiic->deviceType) && !deviceProfileColourLcd5(deviceTypeIIIx));
     assert(iiic->capabilities.modem && iiic->capabilities.irPhone && iiic->capabilities.serial);
@@ -1238,13 +1238,13 @@ static void vzProfiles() {
     constexpr uint32_t palm = 0x70616c6d, vstu = 0x76737475, vtrn = 0x7674726e, base = 0x10000000, vz = 0x0040;
     constexpr uint32_t ecty = 0x65637479, vlit = 0x766c6974, vhbs = 0x76686273, sfgo = 0x7366676f;
     const Vz devices[] = {
-        {"palm-m125", deviceTypeM125, DeviceArt::m125, DeviceDetect5::romHeader68k, vstu, 44, 8, false, 160},
-        {"palm-m500", deviceTypeM500, DeviceArt::m500, DeviceDetect5::romHeader68k, vtrn, 44, 8, false, 160},
-        {"ibm-workpad-c500", deviceTypeC500, DeviceArt::c500, DeviceDetect5::none, vtrn, 44, 8, false, 160},
-        {"palm-m505", deviceTypeM505, DeviceArt::m505, DeviceDetect5::romHeader68k, ecty, 44, 8, true, 160},
-        {"palm-m515", deviceTypeM515, DeviceArt::m515, DeviceDetect5::romHeader68k, vlit, 44, 16, true, 160},
-        {"palm-m130", deviceTypeM130, DeviceArt::m130, DeviceDetect5::romHeader68k, vhbs, 44, 8, true, 160},
-        {"palm-m520", deviceTypeM520, DeviceArt::m520, DeviceDetect5::romHeader68k, sfgo, 88, 16, true, 320},
+        {"palm-m125", deviceTypeM125, DeviceArt::m125, DeviceDetect5::romHeader68k, vstu, 77, 8, false, 160},
+        {"palm-m500", deviceTypeM500, DeviceArt::m500, DeviceDetect5::romHeader68k, vtrn, 59, 8, false, 160},
+        {"ibm-workpad-c500", deviceTypeC500, DeviceArt::c500, DeviceDetect5::none, vtrn, 59, 8, false, 160},
+        {"palm-m505", deviceTypeM505, DeviceArt::m505, DeviceDetect5::romHeader68k, ecty, 59, 8, true, 160},
+        {"palm-m515", deviceTypeM515, DeviceArt::m515, DeviceDetect5::romHeader68k, vlit, 59, 16, true, 160},
+        {"palm-m130", deviceTypeM130, DeviceArt::m130, DeviceDetect5::romHeader68k, vhbs, 77, 8, true, 160},
+        {"palm-m520", deviceTypeM520, DeviceArt::m520, DeviceDetect5::romHeader68k, sfgo, 118, 16, true, 320},
     };
     for (const auto& d : devices) {
         const auto* p = deviceProfileNamed5(d.name);

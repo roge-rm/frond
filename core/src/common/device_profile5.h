@@ -234,7 +234,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, false, false, true, false, false, true},
      0, 0, 1u << 20, 1u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "palmpilot", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "palmpilot", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "palmpilot"},
      0, 0, 16580608},
     {deviceTypePilotPersonal, "pilot-personal", "PalmPilot Personal", DeviceGroup5::palmClassic, 199703,
@@ -243,7 +243,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, false, false, true, false, false, true},
      0, 0, 512u << 10, 512u << 10, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "palmpilot", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "palmpilot", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "palmpilot"},
      0, 0, 16580608},
     {deviceTypePilot1000, "pilot-1000", "Pilot 1000", DeviceGroup5::palmClassic, 199604,
@@ -252,7 +252,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, false, false, true, false, false, true},
      0, 0, 128u << 10, 128u << 10, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "pilot", 160, 160, 60, 56, "Date Book|Address|To Do List|Memo Pad",
+     {true, "pilot", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "pilot"},
      0, 0, 16580608},
     {deviceTypePilot5000, "pilot-5000", "Pilot 5000", DeviceGroup5::palmClassic, 199604,
@@ -261,7 +261,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, false, false, true, false, false, true},
      0, 0, 512u << 10, 512u << 10, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "pilot", 160, 160, 60, 56, "Date Book|Address|To Do List|Memo Pad",
+     {true, "pilot", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "pilot"},
      0, 0, 16580608},
     // The 2 MB upgrade card has its own infrared UART and Palm OS 3.0 ROM.
@@ -271,7 +271,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iii", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iii", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 16580608},
     {deviceTypePilotOriginal2MbUpgrade, "pilot-original-2mb-upgrade", "Pilot 1000/5000 with 2 MB Upgrade",
@@ -280,7 +280,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iii", 160, 160, 60, 56, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iii", 160, 160, 60, 54, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 16580608},
     // Palm III: the original 68328 board (not the EZ) with 2 MiB of RAM and OS 3.0 in flash. Its ROMs (header
@@ -291,7 +291,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iii", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iii", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iii"},
      0, 0, 16580608},
     // DragonBall EZ with 4 MiB RAM and a 2 MiB flash part, run by frond-68k. Takes the IIIx 3.1 ROMs, the
@@ -303,7 +303,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 4u << 20, 4u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm IIIe: the IIIx board with 2 MiB of RAM and no flash. It has no ROM of its own; it runs the IIIx 3.1 ROM and
@@ -313,7 +313,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm IIIxe: the IIIx board with 8 MiB of RAM. Its ROM header has no HAL ID, so it is picked by choosing the device.
@@ -322,7 +322,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm V: 2 MiB of RAM, the IIIx peripherals (the snap-on modem is the Palm V one) and no power key in the bar.
@@ -331,7 +331,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm Vx: the V with 8 MiB of RAM.
@@ -340,7 +340,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 20250624},  // the Vx ROMs set the PLL to 20.25 MHz
     // Palm m100: 2 MiB of RAM, serial cradle and infrared. The ROM is told by its clock database (no HAL ID in the header).
@@ -349,7 +349,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, false, true},
      0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 77, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm m105: the m100 with 8 MiB of RAM. Its ROM looks like the m100's, so it is picked by choosing the device.
@@ -358,7 +358,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, false, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 77, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
     // Palm m125: DragonBall VZ with 8 MiB of RAM, one SD/MMC slot, serial and USB HotSync on the Universal
@@ -368,7 +368,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 77, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m500: the m125's board with the m515's keys, 8 MiB of RAM and the same slot and connector.
@@ -377,7 +377,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // IBM WorkPad c500: an m500 sold by IBM. Its ROM has the m500's HAL ID, so it is picked by choosing the device.
@@ -386,7 +386,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm IIIc: the EZ board with 8 MiB of RAM and a colour STN panel on Epson's SED1375 controller, picked by
@@ -396,7 +396,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, false, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Memo Pad",
+     {true, "iiix", 160, 160, 60, 48, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 20250624},  // the IIIc ROM sets the PLL to 20.25 MHz
     // Palm m505: the m500 with a colour reflective TFT on Epson's SED1376 controller, 8 MiB of RAM.
@@ -405,7 +405,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m515: the m505 with a brighter colour TFT and 16 MiB of RAM.
@@ -414,7 +414,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m130: the m125's keys with a colour STN panel on a MediaQ MQ1100, 8 MiB of RAM and an SD/MMC slot.
@@ -423,7 +423,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 44, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 77, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m520: an unreleased m515 with a 320x320 colour panel on a MediaQ MQ1100 and 16 MiB of RAM.
@@ -432,7 +432,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix-hires", 320, 320, 120, 88, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix-hires", 320, 320, 120, 118, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix-hires"},
      0, 0, 33161216},
     // Dana uses its built-in keyboard and two independent SD/MMC slots.

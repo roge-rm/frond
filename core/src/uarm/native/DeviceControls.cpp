@@ -667,18 +667,47 @@ void paintZire72Controls(Canvas& canvas, const DeviceControlProfile& profile, in
     }
 }
 
-// The m515's metal colour, whether its keys are black (silver otherwise) and the width of the dark
-// ring round each app key.
+// Behind the Palm 68k bodies, where the strip runs past a body's rounded lower edge.
+const Rgb palmBackdrop{16,16,18};
+
+// Signed distance to an ellipse round the origin, near enough for edges; negative inside.
+float palmEllipse(float x, float y, float rx, float ry) {
+    const float k0=std::hypot(x/rx,y/ry),k1=std::hypot(x/(rx*rx),y/(ry*ry));
+    return k1>0 ? k0*(k0-1)/k1 : -std::min(rx,ry);
+}
+
+// A Palm body's lower edge in the strip: d is the body's outline, negative inside. The face
+// darkens as it rolls under within turn units of the edge, a fine line of light runs along the
+// turn, and the backdrop shows outside.
+template <class D>
+void paintPalmFoot(Canvas& canvas, float W, float y0, float H, D d, float turn, Rgb rim, float rimStrength=0.5f) {
+    canvas.paint(0,y0,W,H,[&](float x,float y) {return float(d(x,y)>-turn);},[&](float x,float y,Rgb c) {
+        const float t=clamp01(1+d(x,y)/turn);
+        return c*(1-0.55f*t*t);
+    });
+    canvas.paint(0,y0,W,H,[&](float x,float y) {return canvas.edge(std::fabs(d(x,y)+turn*0.85f)-0.5f)*rimStrength;},
+                 [&](float,float,Rgb) {return rim;});
+    canvas.paint(0,y0,W,H,[&](float x,float y) {return canvas.edge(-d(x,y));},[](float,float,Rgb) {return palmBackdrop;});
+}
+
+// The flat-bottomed Palm bodies: the strip's lower edge with rounded corners at its ends.
+auto palmBox(float W, float H, float corner) {
+    return [=](float x, float y) {return deviceRoundedDistance(SDL_Rect{0,-200,int(W),int(H)+200},corner,x,y);};
+}
+
+// The m515's metal colour, whether its keys are black (silver otherwise), the width of the dark
+// ring round each app key and the scroll housing's corner (0 for a pill).
 struct M515Look {
     Rgb body;
     bool blackKeys;
     float ring;
+    float housingCorner{0};
 };
-// m515: satin silver metal with a faint mauve tint. m500: blue-grey silver with black keys.
-// WorkPad c500: black with black keys. m505: a lighter, plain silver with thinner rings. m520:
-// darker gunmetal.
-const M515Look m515Look{Rgb{170,166,174},false,3.8f},m500Look{Rgb{158,163,172},true,3.8f},
-               c500Look{Rgb{58,59,63},true,3.8f},m505Look{Rgb{180,181,184},false,3.f},
+// m515: satin silver metal with a faint mauve tint. m500: graphite silver with a blue cast and
+// black keys. WorkPad c500: black with black keys in a squarer housing. m505: a lighter, plain
+// silver with thinner rings. m520: darker gunmetal.
+const M515Look m515Look{Rgb{170,166,174},false,3.8f},m500Look{Rgb{142,147,160},true,3.8f},
+               c500Look{Rgb{58,59,63},true,3.8f,10},m505Look{Rgb{180,181,184},false,3.f},
                m520Look{Rgb{136,138,144},false,3.8f};
 
 void paintM515Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
@@ -700,6 +729,12 @@ void paintM515Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     canvas.paint(0,0,width,4,[&](float,float y) {return canvas.edge(y-1.4f);},[](float,float,Rgb) {return Rgb{62,60,66};});
     canvas.paint(0,0,width,6,[&](float,float y) {return canvas.edge(std::fabs(y-2.6f)-1)*0.85f;},
                  [](float,float,Rgb) {return Rgb{226,224,230};});
+    // The chin under the keys, its lower edge curving up a little to the rounded corners.
+    auto outline=[&](float x,float y) {
+        const float t=(x-width*0.5f)/(width*0.5f);
+        return std::max(palmBox(width,H,26)(x,y),y-(H-12*t*t));
+    };
+    paintPalmFoot(canvas,width,H-40,H,outline,10,body*1.3f,0.3f);
 
     // Each key is a silver or black dome in a dark ring; the ring's outer edge is the hit area.
     const SilverKeyLook silver{Rgb{24,24,28},Rgb{224,222,228},Rgb{160,158,166},Rgb{18,18,18},Rgb{214,212,220},
@@ -715,7 +750,7 @@ void paintM515Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
         const auto& look=icon ? keys : scroll;
         const int g=int(look.grooveWidth+0.5f)+(icon ? 0 : 1);
         const SDL_Rect dome{hit.x+g,hit.y+g,hit.w-2*g,hit.h-2*g};
-        paintSilverKey(canvas,dome,dome.w*0.5f,down(button.key),button.icon,1.5f,look,icon);
+        paintSilverKey(canvas,dome,dome.w*0.5f,down(button.key),button.icon,1.2f,look,icon);
     };
     for(size_t i=0;i<profile.count;++i) {
         const auto& button=profile.buttons[i];
@@ -732,7 +767,7 @@ void paintM515Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     if(up && dn) {
         const SDL_Rect a=shifted(up->bounds),b=shifted(dn->bounds);
         const SDL_Rect housing{a.x-5,a.y-5,a.w+10,b.y+b.h-a.y+10};
-        const float hr=housing.w*0.5f;
+        const float hr=look515.housingCorner>0 ? look515.housingCorner : housing.w*0.5f;
         auto dh=[&](float x,float y) {return deviceRoundedDistance(housing,hr,x,y);};
         const float x0=housing.x-4,y0=housing.y-3,x1=housing.x+housing.w+4,y1=housing.y+housing.h+4;
         canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
@@ -803,7 +838,7 @@ struct IIIxLook {
 const IIIxLook iiixLook{Rgb{60,64,61}},iiieLook{Rgb{67,64,57}},iiixeLook{Rgb{61,65,68}};
 // Palm III: lighter blue-grey plastic, the keys and rocker the body's grey in raised collars a
 // shade darker, with white print.
-const IIIxLook palmIIILook{Rgb{100,106,110},Rgb{70,75,79},Rgb{86,92,96},Rgb{150,156,160},Rgb{146,152,156},
+const IIIxLook palmIIILook{Rgb{116,122,128},Rgb{70,75,79},Rgb{86,92,96},Rgb{150,156,160},Rgb{146,152,156},
                            Rgb{90,96,100},Rgb{44,46,47},Rgb{60,64,67},Rgb{164,170,174},
                            Rgb{94,100,104},Rgb{44,46,47},Rgb{166,172,176},Rgb{46,50,53},Rgb{156,162,166},
                            Rgb{232,236,236},Rgb{140,146,148}};
@@ -816,9 +851,9 @@ void paintIIIxControls(Canvas& canvas, const DeviceControlProfile& profile, int 
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto all=[&](float,float) {return 1.f;};
     auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
-    // Textured plastic, lit from above.
+    // Textured plastic, lit from above, over the deep chin under the keys.
     canvas.paint(0,0,width,H,all,[&](float x,float y,Rgb) {
-        Rgb c=mix(body*1.08f,body*0.78f,std::pow(y/H,1.2f));
+        Rgb c=mix(body*1.08f,body*0.84f,std::pow(y/H,1.2f));
         c=c+Rgb{7,7,7}*speckle(x,y);
         const float t=std::fabs(x-width*0.5f)/(width*0.5f);
         return c*(1-0.16f*t*t);
@@ -827,6 +862,8 @@ void paintIIIxControls(Canvas& canvas, const DeviceControlProfile& profile, int 
     canvas.paint(0,0,width,3,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{18,19,18};});
     canvas.paint(0,0,width,9,[&](float,float y) {return canvas.edge(std::fabs(y-3.6f)-1.2f)*0.55f;},
                  [&](float,float,Rgb) {return look.lip;});
+    // The face's raised rim along the bottom, then the body rolling under to its rounded corners.
+    paintPalmFoot(canvas,width,H-30,H,palmBox(width,H,22),12,look.lip,0.2f);
 
     for(size_t i=0;i<profile.count;++i) {
         const auto& button=profile.buttons[i];
@@ -861,7 +898,7 @@ void paintIIIxControls(Canvas& canvas, const DeviceControlProfile& profile, int 
             return canvas.edge(std::fabs(dk(x,y)+0.8f)-0.35f)*(held?0.1f:0.45f)*clamp01((kcy-y)/(key.h*0.5f));
         },[&](float,float,Rgb) {return look.keyRim;});
         const Rgb ink=held ? look.inkHeld : look.ink;
-        const float k=1.65f,reach=11*k;
+        const float k=1.5f,reach=11*k;
         canvas.paint(kcx-reach,kcy-reach,kcx+reach,kcy+reach,[&](float x,float y) {
             return canvas.edge(iconDistance(button.icon,(x-kcx)/k,(y-kcy)/k)*k-0.6f*k);
         },[&](float,float,Rgb) {return ink;});
@@ -929,22 +966,23 @@ struct RecessFaceLook {
     float edgeWidth{0};
     bool plainScroll{false};
 };
-// Palm m125: blue-grey metallic face with a fine flake.
+// Palm m125: a blue-grey metallic plate with a fine flake in a black rubber body.
 const RecessFaceLook m125Look{Rgb{148,155,168},Rgb{222,227,236},Rgb{252,253,255},Rgb{74,80,92},Rgb{34,37,43},
-                              Rgb{40,43,50},Rgb{236,240,248},Rgb{58,63,74},Rgb{204,210,222},Rgb{244,247,252},7,12};
-// Palm m100: charcoal plastic with a faint texture; dimmer light on the recess edges; plain
-// scroll keys.
-const RecessFaceLook m100Look{Rgb{66,68,72},Rgb{112,116,122},Rgb{140,144,150},Rgb{30,31,34},Rgb{18,19,21},
+                              Rgb{40,43,50},Rgb{236,240,248},Rgb{58,63,74},Rgb{204,210,222},Rgb{244,247,252},7,12,
+                              Rgb{36,37,41}};
+// Palm m100: a charcoal plastic face with a faint texture in a near-black body; dimmer light on
+// the recess edges; plain scroll keys.
+const RecessFaceLook m100Look{Rgb{58,60,64},Rgb{112,116,122},Rgb{140,144,150},Rgb{30,31,34},Rgb{18,19,21},
                               Rgb{22,23,25},Rgb{118,122,128},Rgb{20,21,24},Rgb{92,96,102},Rgb{132,136,142},6,5,
-                              Rgb{},0,true};
-// Palm m130: a pale, nearly white silver face in a blue body.
+                              Rgb{36,37,40},0,true};
+// Palm m130: a pale, nearly white silver plate in a blue body.
 const RecessFaceLook m130Look{Rgb{208,212,218},Rgb{236,239,244},Rgb{253,254,255},Rgb{110,116,128},Rgb{34,38,46},
                               Rgb{42,46,56},Rgb{246,248,252},Rgb{84,90,102},Rgb{222,226,234},Rgb{250,251,254},5,10,
-                              Rgb{58,104,150},5};
+                              Rgb{62,106,152}};
 // Palm m105: the m100's plastic a step lighter.
-const RecessFaceLook m105Look{Rgb{94,96,100},Rgb{126,130,136},Rgb{152,156,162},Rgb{36,37,40},Rgb{18,19,21},
+const RecessFaceLook m105Look{Rgb{72,74,79},Rgb{126,130,136},Rgb{152,156,162},Rgb{36,37,40},Rgb{18,19,21},
                               Rgb{26,27,30},Rgb{130,134,140},Rgb{24,25,28},Rgb{104,108,114},Rgb{144,148,154},6,5,
-                              Rgb{},0,true};
+                              Rgb{48,50,54},0,true};
 // Palm V: darker, warmer pewter. Vx: lighter, neutral silver.
 const RecessFaceLook vLook{Rgb{124,118,111},Rgb{196,190,182},Rgb{236,232,226},Rgb{70,66,62},Rgb{36,34,32},
                            Rgb{50,47,44},Rgb{214,208,200},Rgb{54,51,48},Rgb{180,174,166},Rgb{226,221,214},4,9};
@@ -1061,13 +1099,57 @@ void paintRecessFace(Canvas& canvas, const RecessFaceLook& look, int width, floa
                  [&](float,float,Rgb) {return look.chamferHighlight;});
 }
 
+// The m100 family's body in 250 strip units to the LCD's width: the face plate, its lower edge
+// one wide curve, sits in the body (look.edge), which rounds off under it into a tall chin. The
+// silkscreen window's surround is a thin step down onto the plate.
+void paintM1xxBody(Canvas& canvas, const RecessFaceLook& look, float W, float H) {
+    const float cx=W*0.5f;
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return palmBackdrop;});
+    auto shell=[&](float x,float y) {
+        const float dx=x-cx,dy=y-(H-101);
+        return dy<0 ? std::fabs(dx)-191 : palmEllipse(dx,dy,191,101);
+    };
+    auto plate=[&](float x,float y) {
+        const float dx=x-cx,dy=y-34;
+        return dy<0 ? std::fabs(dx)-162 : palmEllipse(dx,dy,162,H-49);
+    };
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(shell(x,y));},[&](float x,float y,Rgb) {
+        return mix(look.edge*1.25f,look.edge*0.8f,clamp01(y/H))+Rgb{3,3,4}*speckle(x,y);
+    });
+    paintPalmFoot(canvas,W,H-60,H,shell,9,look.edge*2.2f,0.4f);
+    // The plate's shadow on the body, then the plate.
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(plate(x,y-2.5f)-1)*0.5f;},
+                 [](float,float,Rgb) {return Rgb{8,8,10};});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(plate(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.face*1.08f,look.face*0.74f,std::pow(clamp01(y/(H-10)),1.3f));
+        c=c+Rgb{1,1,1.05f}*look.sheen*std::exp(-std::pow((y-16)/12,2.f));
+        c=c+Rgb{1,1,1.1f}*look.flake*speckle(x,y);
+        const float t=std::fabs(x-cx)/cx;
+        return c*(1-0.16f*t*t);
+    });
+    // The plate's edge rolls away from the light: lit along the top of the curve, dark under it.
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(std::fabs(plate(x,y)+1.2f)-0.6f)*0.7f;},
+                 [&](float,float,Rgb) {return look.chamferHighlight;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(std::fabs(plate(x,y)+3)-1.1f)*0.35f;},
+                 [&](float,float,Rgb) {return look.chamferShadow;});
+    // The window's surround, a thin step lower than the plate, with a bright chamfer round its foot.
+    const SDL_Rect step{int(cx-140),-40,280,47};
+    auto ds=[&](float x,float y) {return deviceRoundedDistance(step,10,x,y);};
+    canvas.paint(0,0,W,9,[&](float x,float y) {return canvas.edge(ds(x,y));},[&](float,float,Rgb c) {return c*0.9f;});
+    canvas.paint(0,0,W,11,[&](float x,float y) {return canvas.edge(std::fabs(ds(x,y)-0.8f)-0.7f)*0.8f;},
+                 [&](float,float,Rgb) {return look.chamfer;});
+    canvas.paint(0,0,W,11,[&](float x,float y) {return canvas.edge(std::fabs(ds(x,y)+1)-0.5f)*0.35f;},
+                 [&](float,float,Rgb) {return look.chamferShadow;});
+    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.2f);},[&](float,float,Rgb) {return look.bezel;});
+}
+
 void paintM125Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                        const RecessFaceLook& look) {
     const float H=profile.height;
     const int ox=(width-profile.width)/2;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
-    paintRecessFace(canvas,look,width,H);
+    paintM1xxBody(canvas,look,width,H);
 
     paintRecessedAppKeys(canvas,profile,ox,pressed,look);
 
@@ -1121,8 +1203,14 @@ void paintVControls(Canvas& canvas, const DeviceControlProfile& profile, int wid
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
     paintRecessFace(canvas,vLook,width,H);
+    // The chin's lower edge curves up a little towards the sides and rounds into them.
+    auto outline=[&](float x,float y) {
+        const float t=(x-width*0.5f)/(width*0.5f);
+        return std::max(palmBox(width,H,24)(x,y),y-(H-10*t*t));
+    };
+    paintPalmFoot(canvas,width,H-40,H,outline,10,vLook.rollover,0.3f);
     // Small oval keys in thin collars.
-    paintRecessedAppKeys(canvas,profile,ox,pressed,vLook,3,1.0f);
+    paintRecessedAppKeys(canvas,profile,ox,pressed,vLook,3,1.1f);
 
     // Rocker: one narrow black pill in a matching recess, a little waisted, its upper half rocking
     // up and its lower half down, with a fine seam across the waist.
@@ -1153,17 +1241,18 @@ void paintIIIcControls(Canvas& canvas, const DeviceControlProfile& profile, int 
     const int ox=(width-profile.width)/2;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
-    // Blue-black textured plastic, lit from above.
-    const Rgb body{44,47,57};
+    // Dark navy textured plastic, lit from above, over the deep chin under the keys.
+    const Rgb body{46,52,70};
     canvas.paint(0,0,width,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
-        Rgb c=mix(body*1.1f,body*0.75f,std::pow(y/H,1.2f));
+        Rgb c=mix(body*1.1f,body*0.8f,std::pow(y/H,1.2f));
         c=c+Rgb{6,6,7}*speckle(x,y);
         const float t=std::fabs(x-width*0.5f)/(width*0.5f);
         return c*(1-0.16f*t*t);
     });
     canvas.paint(0,0,width,3,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{14,15,19};});
     canvas.paint(0,0,width,9,[&](float,float y) {return canvas.edge(std::fabs(y-3.6f)-1.2f)*0.5f;},
-                 [](float,float,Rgb) {return Rgb{92,97,110};});
+                 [](float,float,Rgb) {return Rgb{92,98,116};});
+    paintPalmFoot(canvas,width,H-30,H,palmBox(width,H,22),12,Rgb{96,104,124},0.2f);
 
     // Dark oval keys, each in a matte dark grey collar.
     const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;const DeviceButton* power=nullptr;
@@ -1180,11 +1269,11 @@ void paintIIIcControls(Canvas& canvas, const DeviceControlProfile& profile, int 
         const float x0=pocket.x-3,y0=pocket.y-3,x1=pocket.x+pocket.w+3,y1=pocket.y+pocket.h+4;
         // The collar, a little lighter along the bottom, with a faint lit lip.
         canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dp(x,y));},[&](float x,float y,Rgb) {
-            return mix(Rgb{50,53,62},Rgb{66,70,80},clamp01((y-pocket.y)/pocket.h))+Rgb{4,4,5}*speckle(x,y);
+            return mix(Rgb{50,55,70},Rgb{68,74,92},clamp01((y-pocket.y)/pocket.h))+Rgb{4,4,5}*speckle(x,y);
         });
         canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
             return canvas.edge(std::fabs(dp(x,y)+0.6f)-0.4f)*0.5f*clamp01((y-pocket.y)/pocket.h-0.3f);
-        },[](float,float,Rgb) {return Rgb{96,101,114};});
+        },[](float,float,Rgb) {return Rgb{100,108,128};});
         const SDL_Rect key{pocket.x+5,pocket.y+5,pocket.w-10,pocket.h-10};
         const float kr=std::min(key.w,key.h)*0.5f;
         paintBlackKey(canvas,key,held,[&](float x,float y) {return deviceRoundedDistance(key,kr,x,y);});
@@ -1203,7 +1292,7 @@ void paintIIIcControls(Canvas& canvas, const DeviceControlProfile& profile, int 
             const float kr=deviceButtonCorner(profile,*button);
             auto dk=[&](float x,float y) {return deviceRoundedDistance(key,kr,x,y);};
             canvas.paint(key.x-4,key.y-4,key.x+key.w+4,key.y+key.h+4,[&](float x,float y) {return canvas.edge(dk(x,y)-2.2f);},
-                         [&](float x,float y,Rgb) {return Rgb{54,57,66}+Rgb{4,4,5}*speckle(x,y);});
+                         [&](float x,float y,Rgb) {return Rgb{54,60,76}+Rgb{4,4,5}*speckle(x,y);});
             paintBlackKey(canvas,key,down(button->key),dk);
         }
     }
@@ -3933,15 +4022,26 @@ void paintPilotControls(Canvas& canvas, const DeviceControlProfile& profile, int
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto all=[&](float,float) {return 1.f;};
     auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
-    const Rgb body=early ? Rgb{58,67,66} : personal ? Rgb{66,64,68} : Rgb{60,62,63};
-    const float lip=early ? 16.f : 5.f, curve=early ? 14.f : 9.f;
-    auto seam=[&](float x) {const float t=(x-width*0.5f)/(width*0.5f);return H-lip-curve*t*t;};
+    // Speckled charcoal plastic: the 1000 and 5000 a neutral grey, the Personal a little warmer.
+    // Under the keys the front's lower edge sweeps down from under power on the left, runs on
+    // level and lifts a little at the right end, over the darker lip of the base.
+    const Rgb body=early ? Rgb{66,68,70} : personal ? Rgb{68,65,70} : Rgb{60,62,64};
+    const float lip=12, curve=24;
+    auto smooth=[](float a,float b,float v) {const float t=clamp01((v-a)/(b-a));return t*t*(3-2*t);};
+    auto seam=[&](float x) {
+        const float u=x/width;
+        return H-lip-curve*(1-smooth(0.04f,0.55f,u))-5*smooth(0.82f,1,u);
+    };
     canvas.paint(0,0,width,H,all,[&](float x,float y,Rgb) {
-        Rgb c=mix(body*1.08f,body*0.8f,std::pow(y/H,1.2f))+Rgb{8,8,8}*speckle(x,y);
-        if(y>seam(x))c=c*0.72f;
+        Rgb c=mix(body*1.08f,body*0.84f,std::pow(y/H,1.2f))+Rgb{12,12,12}*speckle(x,y);
+        if(y>seam(x))c=c*(0.7f-0.12f*clamp01((y-seam(x))/lip));
         const float t=std::fabs(x-width*0.5f)/(width*0.5f);
         return c*(1-0.16f*t*t);
     });
+    // The front rolls under along the seam, the base's own lower edge has squarer corners.
+    canvas.paint(0,H-lip-curve-12,width,H,[&](float x,float y) {return clamp01((y-seam(x)+6)/6)*float(y<seam(x));},
+                 [&](float,float,Rgb c) {return c*0.82f;});
+    paintPalmFoot(canvas,width,H-14,H,palmBox(width,H,10),4,Rgb{100,104,104},0.35f);
     canvas.paint(0,H-lip-curve-2,width,H,[&](float x,float y) {return canvas.edge(std::fabs(y-seam(x))-0.6f);},
                  [](float,float,Rgb) {return Rgb{18,19,19};});
     canvas.paint(0,H-lip-curve-2,width,H,[&](float x,float y) {return canvas.edge(std::fabs(y-seam(x)+1.4f)-0.5f)*0.5f;},
@@ -3977,7 +4077,7 @@ void paintPilotControls(Canvas& canvas, const DeviceControlProfile& profile, int
         canvas.paint(key.x-2,key.y-2,key.x+key.w+2,key.y+key.h+3,[&](float x,float y) {
             return canvas.edge(std::fabs(deviceRoundedDistance(key,corner,x,y)-0.8f)-0.5f)*clamp01((y-key.y)/key.h-0.2f)*0.7f;
         },[](float,float,Rgb) {return Rgb{106,110,108};});
-        paintSilverKey(canvas,key,corner,down(button.key),button.icon,early ? 0.9f : 1.05f,keyLook,true,early ? 3 : 5);
+        paintSilverKey(canvas,key,corner,down(button.key),button.icon,1.05f,keyLook,true,5);
     }
     if(power)paintTealPower(canvas,profile,power,ox,pressed);
 }
