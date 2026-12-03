@@ -422,7 +422,7 @@ StepResult Cpu::step(bool fast, RunBudget budget) {
             if (fast && runFast(budget, available, word)) {
                 do {
                     word = UINT32_MAX;
-                } while (budget.chain && available > 1 && runFast(budget, available, word));
+                } while (budget.chain && available > 1 && state.pc != blockMissPc && runFast(budget, available, word));
                 if (!chain || !available) return StepResult::retired;
             }
         }
@@ -986,6 +986,7 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
     // when its op can't run, as step() won't fetch that op before an interrupt or device step.
     Mmu::TouchUndo undo;
     const unsigned firstHit = memory.touchHit(pc, physical, false, &undo);
+    bool opFailed = false;  // The op at index can't run quietly now
     if (firstHit) {
         unsigned touched = firstHit > 1 ? 0 : ~0u;
         for (; index < limit; ++index) {
@@ -993,13 +994,17 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
                 if (blockCodeStore) break;
                 if (index == block->lineStart[line + 1]) ++line;
                 const unsigned hit = fetchLine(*block, line, undo);
-                if (!hit) break;
+                if (!hit) {
+                    opFailed = true;
+                    break;
+                }
                 if (hit > 1) touched = index;
                 blockReordered = false;
             }
             const auto& op = block->ops[index];
             if (!table[op.run](*this, op, block->words[index])) {
                 if (touched == index) memory.undoTouch(undo);
+                opFailed = true;
                 break;
             }
         }
@@ -1025,6 +1030,8 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
         }
         // Stopped before op index: a delayed branch before it leaves its slot pending for step().
         state.pc = pc + 2 * index;
+        // A block starting at the op that failed would fail the same way, so step() takes it next.
+        if (opFailed) blockMissPc = state.pc;
         pipeline = block->input;
         cycles = 0;
         for (unsigned i = 0; i < index; ++i) {
