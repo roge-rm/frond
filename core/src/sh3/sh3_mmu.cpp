@@ -161,7 +161,7 @@ Translation Mmu::translateSlow(uint32_t va, Access access, bool privileged) {
     return {address, 0, 0, internal, cacheable};
 }
 
-bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical) {
+bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical, bool mru) {
     const auto oldPteh = pteh, oldTea = tea, oldMmucr = mmucr;
     const auto mapping = translateSlow(va, access, privileged);
     if (mapping.event) {
@@ -171,6 +171,11 @@ bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& phy
         return false;
     }
     if (!mapping.cacheable || mapping.internal || mapping.address >= 0x1c000000) return false;
+    if (!mru) {
+        if ((mapping.address & 0x1c000000) == 0x04000000) return false;
+        physical = mapping.address;
+        return true;
+    }
     if (!timingMruHit(va, mapping.address)) return false;
     physical = mapping.address;
     return true;

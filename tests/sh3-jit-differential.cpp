@@ -1,4 +1,5 @@
 #include "hplx_machine.h"
+#include "sh3-test-memory.h"
 
 #include <cassert>
 #include <iostream>
@@ -279,43 +280,38 @@ void hotLineTranslations() {
     assert(!mmu.hotLine<Access::fetch>(va, true, physical));
 }
 
+// Steps Exact once for each instruction Fast retired and checks the cycles and registers match.
+void follow(const Sh3::Cpu& fast, Sh3::Cpu& exact) {
+    unsigned cycles = 0;
+    for (unsigned i = 0; i < fast.retiredInstructions(); ++i) {
+        assert(exact.step() == Sh3::StepResult::retired);
+        cycles += exact.pipelineCycles();
+    }
+    assert(fast.pipelineCycles() == cycles);
+    same(fast.registers(), exact.registers());
+}
+
+template <size_t Words>
+void setWord(Sh3Test::Memory<Words>& a, Sh3Test::Memory<Words>& b, unsigned index, uint16_t word) {
+    a.words[index] = b.words[index] = word;
+}
+
 void cachedLiteral() {
-    struct Memory {
-        std::array<uint16_t, 8> words{0x0009, 0x9104, 0x7102, 0xc701, 0xaffb, 0x0009, 0, 0xff80};
-        unsigned transfers{};
-    } exactMemory, fastMemory;
-    const auto read = [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        if (size != 2 || address >= 16) return false;
-        value = static_cast<Memory*>(opaque)->words[address / 2];
-        return true;
-    };
-    const auto bus = [=](Memory& memory) -> Sh3::Bus {
-        return {&memory, read, nullptr, [](void* opaque, uint32_t, unsigned, bool) {
-                    ++static_cast<Memory*>(opaque)->transfers;
-                }, read, nullptr, [](void* opaque, uint32_t address, Sh3::Bus::CodeLine& words) {
-                    if (address) return false;
-                    words = static_cast<Memory*>(opaque)->words;
-                    return true;
-                }};
-    };
-    Sh3::Cpu exact(bus(exactMemory), true), fast(bus(fastMemory), true);
+    Sh3Test::Memory<8> exactMemory, fastMemory;
+    exactMemory.words = fastMemory.words = {0x0009, 0x9104, 0x7102, 0xc701, 0xaffb, 0x0009, 0, 0xff80};
+    Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
     for (auto* cpu : {&exact, &fast}) {
-        Sh3::Registers regs{};
-        regs.pc = 0x80000000;
-        regs.sr = 0x40000000;
-        cpu->setRegisters(regs);
-        Sh3::Translation fault;
-        assert(cpu->mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
+        Sh3Test::start(*cpu, 0x80000000);
         assert(cpu->step() == Sh3::StepResult::retired);
     }
 
     const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
     for (uint16_t literal : {uint16_t(0xff80), uint16_t(0x0040), uint16_t(0x3456)}) {
-        exactMemory.words[7] = fastMemory.words[7] = literal;
+        setWord(exactMemory, fastMemory, 7, literal);
         if (literal == 0x3456) {
             // Change the hot code and read the literal through a register.
-            exactMemory.words[1] = fastMemory.words[1] = 0x6155;
+            setWord(exactMemory, fastMemory, 1, 0x6155);
             for (auto* cpu : {&exact, &fast}) {
                 auto regs = cpu->registers();
                 regs.r[5] = 0x8000000e;
@@ -323,15 +319,9 @@ void cachedLiteral() {
             }
         }
         assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-        assert(fast.compiledInstructions() + fast.shortPlanInstructions() == 5);
-        unsigned cycles = 0;
-        for (unsigned i = 0; i < fast.retiredInstructions(); ++i) {
-            assert(exact.step() == Sh3::StepResult::retired);
-            cycles += exact.pipelineCycles();
-        }
-        assert(fast.pipelineCycles() == cycles);
+        assert(fast.compiledInstructions() == 5);
+        follow(fast, exact);
         assert(fastMemory.transfers == exactMemory.transfers);
-        same(fast.registers(), exact.registers());
     }
 
     fast.setInterrupt(0x400, 15);
@@ -342,176 +332,103 @@ void cachedLiteral() {
     same(fast.registers(), exact.registers());
 }
 
-void shortPlan(bool cachePlan) {
-    Sh3::Bus::CodeLine line{0x0009, 0x9104, 0x8d02, 0x3010, 0, 0, 0, 0xff80};
-    const auto read = [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        const auto& words = *static_cast<Sh3::Bus::CodeLine*>(opaque);
-        if (size != 2 || address / 2 >= words.size()) return false;
-        value = words[address / 2];
-        return true;
-    };
-    Sh3::Bus bus{&line, read, nullptr, [](void*, uint32_t, unsigned, bool) {}, read, nullptr,
-                 [](void* opaque, uint32_t address, Sh3::Bus::CodeLine& words) {
-                     if (address) return false;
-                     words = *static_cast<Sh3::Bus::CodeLine*>(opaque);
-                     return true;
-                 }};
-    if (!cachePlan) bus.peekCodeLine = nullptr;
-    Sh3::Cpu exact(bus, true), fast(bus, true);
+void conditionalBlocks() {
+    Sh3Test::Memory<8> exactMemory, fastMemory;
+    exactMemory.words = fastMemory.words = {0x0009, 0x9104, 0x8d02, 0x3010, 0, 0, 0, 0xff80};
+    Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
     for (auto* cpu : {&exact, &fast}) {
-        Sh3::Registers regs{};
-        regs.pc = 0x80000000;
-        regs.sr = 0x40000000;
-        cpu->setRegisters(regs);
-        Sh3::Translation fault;
-        assert(cpu->mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
+        Sh3Test::start(*cpu, 0x80000000);
         assert(cpu->step() == Sh3::StepResult::retired);
     }
-
-    struct CountedCode : Sh3::FastCode {
-        std::unique_ptr<Sh3::FastCode> jit = Sh3::makeFastCode();
-        unsigned calls{};
-        bool run(const Words& words, const Literals& literals, unsigned count, Sh3::Registers& regs,
-                 unsigned readMask, Memory memory, bool* branchT) override {
-            ++calls;
-            return jit->run(words, literals, count, regs, readMask, memory, branchT);
-        }
-    } jit;
+    const auto jit = Sh3::makeFastCode();
     unsigned budgetCycles = 24;
     const Sh3::RunBudget budget{&budgetCycles, [](void* opaque) { return *static_cast<unsigned*>(opaque); }};
-    const auto check = [&](bool inputT, unsigned count, unsigned nativeCalls) {
+    const auto check = [&](bool inputT, unsigned count) {
         Sh3::Registers regs{};
         regs.pc = 0x80000002;
         regs.sr = 0x40000000 | unsigned(inputT);
         regs.r[0] = inputT ? 0 : 0x1234;
         exact.setRegisters(regs);
         fast.setRegisters(regs);
-        const auto priorCalls = jit.calls;
-        assert(fast.step(&jit, budget) == Sh3::StepResult::retired);
-        assert(fast.retiredInstructions() == count && jit.calls == nativeCalls);
-        assert(fast.compiledInstructions() == (nativeCalls != priorCalls ? count : 0));
-        assert(fast.shortPlanInstructions() == (count > 1 && nativeCalls == priorCalls ? count : 0));
-        unsigned cycles = 0;
-        for (unsigned i = 0; i < count; ++i) {
-            assert(exact.step() == Sh3::StepResult::retired);
-            cycles += exact.pipelineCycles();
-        }
-        assert(fast.pipelineCycles() == cycles);
+        assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
+        assert(fast.retiredInstructions() == count);
+        assert(fast.compiledInstructions() == (count > 1 ? count : 0));
+        follow(fast, exact);
         assert(!fast.inDelaySlot());
-        same(exact.registers(), fast.registers());
     };
-    check(true, 3, 0);
-    line[7] = 0x1234;
-    check(false, 3, 0);
-    check(true, 3, 0);
+    check(true, 3);
+    setWord(exactMemory, fastMemory, 7, 0x1234);
+    check(false, 3);
+    check(true, 3);
     budgetCycles = 1;
-    check(false, 1, 0);
+    check(false, 1);
     budgetCycles = 24;
-    line[3] = 0x7101;  // Change the slot on the same hot line.
-    check(false, 3, 0);
-    check(true, 3, 0);
+    setWord(exactMemory, fastMemory, 3, 0x7101);  // Change the slot on the same hot line.
+    check(false, 3);
+    check(true, 3);
 }
 
-void stopsAfterTwoCacheLines() {
-    struct Memory {
-        std::array<uint16_t, 24> words{};
-        unsigned reads{};
-    } memory;
-    memory.words.fill(0x7101);  // ADD #1,R1
-    memory.words[14] = 0xc700;  // MOVA as a late literal inside the second cache line.
-    const auto peek = [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        const auto& words = static_cast<Memory*>(opaque)->words;
-        if (size != 2 || address / 2 >= words.size()) return false;
-        value = words[address / 2];
-        return true;
-    };
-    Sh3::Bus bus{&memory, [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        ++static_cast<Memory*>(opaque)->reads;
-        const auto& words = static_cast<Memory*>(opaque)->words;
-        if (size != 2 || address / 2 >= words.size()) return false;
-        value = words[address / 2];
-        return true;
-    }, nullptr, [](void*, uint32_t, unsigned, bool) {}, peek, nullptr,
-        [](void* opaque, uint32_t address, Sh3::Bus::CodeLine& line) {
-            const auto& words = static_cast<Memory*>(opaque)->words;
-            if (address / 2 + line.size() > words.size()) return false;
-            for (unsigned i = 0; i < line.size(); ++i) line[i] = words[address / 2 + i];
-            return true;
-        }};
-    Sh3::Cpu fast(bus, true);
-    Sh3::Translation fault;
-    assert(fast.mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
+void blockSpansCodeLines() {
+    Sh3Test::Memory<32> exactMemory, fastMemory;
+    for (auto* memory : {&exactMemory, &fastMemory}) {
+        memory->words.fill(0x7101);  // ADD #1,R1
+        memory->words[14] = 0xc700;  // MOVA in the second code line
+        memory->words[24] = 0x000b;  // RTS
+        memory->words[25] = 0x0009;
+    }
+    Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
     Sh3::Registers regs{};
     regs.sr = 0x40000000;
-    for (const unsigned offset : {0u, 16u, 32u}) {
-        regs.pc = 0x80000000 + offset;
-        fast.setRegisters(regs);
-        assert(fast.step() == Sh3::StepResult::retired);
+    regs.pr = 0x80000040;
+    for (auto* cpu : {&exact, &fast}) {
+        Sh3Test::start(*cpu, 0x80000000);
+        for (const unsigned offset : {0u, 16u, 32u, 48u}) {
+            regs.pc = 0x80000000 + offset;
+            cpu->setRegisters(regs);
+            assert(cpu->step() == Sh3::StepResult::retired);
+        }
     }
-    auto jit = Sh3::makeFastCode();
-    const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
+    const auto jit = Sh3::makeFastCode();
+    const Sh3::RunBudget budget{nullptr, [](void*) { return 64u; }};
     regs.pc = 0x80000002;
-    fast.setRegisters(regs);
-    const unsigned reads = memory.reads;
-    assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-    assert(fast.compiledInstructions() == 15);
-    assert(fast.registers().pc == 0x80000020 && fast.registers().r[1] == 14);
+    const auto run = [&](const Sh3::RunBudget& limit, unsigned count) {
+        exact.setRegisters(regs);
+        fast.setRegisters(regs);
+        assert(fast.step(jit.get(), limit) == Sh3::StepResult::retired);
+        assert(fast.compiledInstructions() == count);
+        follow(fast, exact);
+        assert(fastMemory.transfers == exactMemory.transfers);
+    };
+    // Four code lines up to the RTS and its slot.
+    run(budget, 25);
+    assert(fast.registers().pc == 0x80000040 && fast.registers().r[1] == 22);
     assert(fast.registers().r[0] == 0x80000020);
-    assert(fast.pipelineCycles() == 15 && memory.reads == reads);
 
-    // The prefetched word is used for Exact fallback, without fetching it again.
-    const Sh3::RunBudget oneCycle{nullptr, [](void*) { return 1u; }};
-    memory.words[16] = 0x7102;
-    assert(fast.step(jit.get(), oneCycle) == Sh3::StepResult::retired);
-    assert(fast.compiledInstructions() == 0 && fast.registers().r[1] == 16);
-    assert(fast.pipelineCycles() == 1 && memory.reads == reads);
+    // The third line changes after the block was made.
+    setWord(exactMemory, fastMemory, 20, 0x7103);
+    run(budget, 25);
+    assert(fast.registers().r[1] == 24);
 
-    // A warm plan reuses its timing, but still checks opcodes on its second line.
-    fast.setRegisters(regs);
-    assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-    assert(fast.compiledInstructions() == 15 && fast.registers().r[1] == 14);
-    memory.words[14] = 0x7103;
-    fast.setRegisters(regs);
-    assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-    assert(fast.compiledInstructions() == 15 && fast.registers().r[1] == 17);
-    assert(fast.registers().r[0] == 0 && fast.pipelineCycles() == 15 && memory.reads == reads);
-
-    // A plan that ran to the second line cannot skip a closer event.
-    const Sh3::RunBudget twoCycles{nullptr, [](void*) { return 2u; }};
-    fast.setRegisters(regs);
-    assert(fast.step(jit.get(), twoCycles) == Sh3::StepResult::retired);
-    assert(fast.shortPlanInstructions() == 2 && fast.registers().r[1] == 2);
-    assert(fast.registers().pc == 0x80000006 && fast.pipelineCycles() == 2);
+    // Only the part that fits before the deadline runs.
+    run({nullptr, [](void*) { return 2u; }}, 2);
+    assert(fast.registers().pc == 0x80000006 && fast.registers().r[1] == 2);
 }
 
 void laterLoadsUseUpdatedAddresses() {
-    std::array<uint16_t, 16> words{
+    Sh3Test::Memory<16> exactMemory, fastMemory;
+    exactMemory.words = fastMemory.words = {
         0x0009, 0x6151, 0x6251, 0x6573, 0x6351, 0x0009, 0xaffe, 0x0009,
         0xff80, 0x007f, 0, 0, 0, 0, 0, 0x0009,
     };
-    const auto peek = [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        const auto& words = *static_cast<std::array<uint16_t, 16>*>(opaque);
-        if (size != 2 || address / 2 >= words.size()) return false;
-        value = words[address / 2];
-        return true;
-    };
-    Sh3::Bus bus{&words, peek, nullptr, [](void*, uint32_t, unsigned, bool) {}, peek, nullptr,
-        [](void* opaque, uint32_t address, Sh3::Bus::CodeLine& line) {
-            const auto& words = *static_cast<std::array<uint16_t, 16>*>(opaque);
-            if (address / 2 + line.size() > words.size()) return false;
-            for (unsigned i = 0; i < line.size(); ++i) line[i] = words[address / 2 + i];
-            return true;
-        }};
-    Sh3::Cpu exact(bus, true), fast(bus, true);
-    auto jit = Sh3::makeFastCode();
+    Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
+    const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
     Sh3::Registers regs{};
     regs.sr = 0x40000000;
     regs.r[5] = 0x80000010;
     regs.r[7] = 0x80000012;
     for (auto* cpu : {&exact, &fast}) {
-        Sh3::Translation fault;
-        assert(cpu->mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
+        Sh3Test::start(*cpu, 0x80000000);
         for (uint32_t pc : {0x80000000u, 0x8000001eu}) {
             regs.pc = pc;
             cpu->setRegisters(regs);
@@ -519,33 +436,21 @@ void laterLoadsUseUpdatedAddresses() {
         }
     }
     for (uint16_t value : {uint16_t{0xff80}, uint16_t{0x4321}}) {
-        words[8] = value;
+        setWord(exactMemory, fastMemory, 8, value);
         regs.pc = 0x80000000;
         for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
         assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
         assert(fast.compiledInstructions() == 8 && fast.registers().pc == 0x8000000c);
         assert(fast.registers().r[3] == 0x007f);
-        unsigned cycles = 0;
-        for (unsigned i = 0; i < fast.retiredInstructions(); ++i) {
-            assert(exact.step() == Sh3::StepResult::retired);
-            cycles += exact.pipelineCycles();
-        }
-        assert(fast.pipelineCycles() == cycles);
-        same(fast.registers(), exact.registers());
+        follow(fast, exact);
     }
 
-    // A warmed block must discard its private results if its generated address faults.
+    // A block stops before a load whose computed address faults.
     regs.r[7] |= 1;
     for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
     assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-    assert(fast.shortPlanInstructions() == 4 && fast.registers().pc == 0x80000008);
-    unsigned cycles = 0;
-    for (unsigned i = 0; i < fast.retiredInstructions(); ++i) {
-        assert(exact.step() == Sh3::StepResult::retired);
-        cycles += exact.pipelineCycles();
-    }
-    assert(fast.pipelineCycles() == cycles);
-    same(fast.registers(), exact.registers());
+    assert(fast.compiledInstructions() == 4 && fast.registers().pc == 0x80000008);
+    follow(fast, exact);
     assert(fast.step(jit.get(), budget) == Sh3::StepResult::exception);
     assert(exact.step() == Sh3::StepResult::exception);
     assert(fast.pipelineCycles() == exact.pipelineCycles() && fast.lastEvent() == exact.lastEvent());
@@ -553,17 +458,11 @@ void laterLoadsUseUpdatedAddresses() {
 }
 
 void gbrLoadsUseUpdatedBase() {
-    std::array<uint16_t, 16> words{
+    Sh3Test::Memory<16> exactMemory, fastMemory;
+    exactMemory.words = fastMemory.words = {
         0x0009, 0x451e, 0xc500, 0x6603, 0x0712, 0xaffe, 0x0009, 0, 0xff80, 0x1234, 0, 0, 0, 0, 0, 0x0009,
     };
-    const auto read = [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        const auto& words = *static_cast<std::array<uint16_t, 16>*>(opaque);
-        if (size != 2 || address / 2 >= words.size()) return false;
-        value = words[address / 2];
-        return true;
-    };
-    Sh3::Bus bus{&words, read, nullptr, [](void*, uint32_t, unsigned, bool) {}, read};
-    Sh3::Cpu exact(bus, true), fast(bus, true);
+    Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
     const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
     Sh3::Registers regs{};
@@ -571,8 +470,7 @@ void gbrLoadsUseUpdatedBase() {
     regs.gbr = 0x80000012;
     regs.r[5] = 0x80000010;
     for (auto* cpu : {&exact, &fast}) {
-        Sh3::Translation fault;
-        assert(cpu->mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
+        Sh3Test::start(*cpu, 0x80000000);
         for (uint32_t pc : {0x80000000u, 0x8000001eu}) {
             regs.pc = pc;
             cpu->setRegisters(regs);
@@ -584,15 +482,8 @@ void gbrLoadsUseUpdatedBase() {
         regs.r[5] = 0x80000010 | unsigned(misaligned);
         for (auto* cpu : {&exact, &fast}) cpu->setRegisters(regs);
         assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-        assert(fast.compiledInstructions() == (misaligned ? 0u : 7u));
-        assert(fast.shortPlanInstructions() == (misaligned ? 2u : 0u));
-        unsigned cycles = 0;
-        for (unsigned i = 0; i < fast.retiredInstructions(); ++i) {
-            assert(exact.step() == Sh3::StepResult::retired);
-            cycles += exact.pipelineCycles();
-        }
-        assert(fast.pipelineCycles() == cycles);
-        same(exact.registers(), fast.registers());
+        assert(fast.compiledInstructions() == (misaligned ? 2u : 7u));
+        follow(fast, exact);
         if (misaligned) {
             assert(fast.step(jit.get(), budget) == Sh3::StepResult::exception);
             assert(exact.step() == Sh3::StepResult::exception);
@@ -605,73 +496,50 @@ void gbrLoadsUseUpdatedBase() {
 }
 
 void conditionalDelayKeepsInputT() {
-    std::array<uint16_t, 8> words{};
-    const auto read = [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        const auto& words = *static_cast<std::array<uint16_t, 8>*>(opaque);
-        if (size != 2 || address / 2 >= words.size()) return false;
-        value = words[address / 2];
-        return true;
-    };
-    Sh3::Bus bus{&words, read, nullptr, [](void*, uint32_t, unsigned, bool) {}, read};
     const auto jit = Sh3::makeFastCode();
     for (const uint16_t branch : {0x8d02u, 0x8f02u, 0x8d00u}) {
         for (const bool initialT : {false, true}) {
-            for (unsigned cap : {2u, 3u}) {
-                words[0] = 0x0009;
-                words[1] = branch;
-                words[2] = initialT ? 0x0008 : 0x0018;
-                Sh3::Cpu exact(bus, true), fast(bus, true);
+            for (unsigned cap : {2u, 3u, 4u}) {
+                Sh3Test::Memory<8> exactMemory, fastMemory;
+                for (auto* memory : {&exactMemory, &fastMemory}) {
+                    memory->words.fill(0x0009);
+                    memory->words[1] = branch;
+                    memory->words[2] = initialT ? 0x0008 : 0x0018;  // The slot flips T.
+                }
+                Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
                 for (auto* cpu : {&exact, &fast}) {
-                    Sh3::Registers regs{};
-                    regs.pc = 0x80000000;
-                    regs.sr = 0x40000000 | unsigned(initialT);
-                    cpu->setRegisters(regs);
-                    Sh3::Translation fault;
-                    assert(cpu->mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
+                    Sh3Test::start(*cpu, 0x80000000, 0x40000000 | unsigned(initialT));
                     assert(cpu->step() == Sh3::StepResult::retired);
+                    auto regs = cpu->registers();
+                    regs.pc = 0x80000000;
+                    cpu->setRegisters(regs);
                 }
                 const Sh3::RunBudget budget{&cap, [](void* context) { return *static_cast<unsigned*>(context); }};
                 assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-                assert(fast.compiledInstructions() == 0);
-                assert(fast.shortPlanInstructions() == (cap == 3 ? 2u : 0u));
-                unsigned cycles = 0;
-                for (unsigned i = 0; i < fast.retiredInstructions(); ++i) {
-                    assert(exact.step() == Sh3::StepResult::retired);
-                    cycles += exact.pipelineCycles();
-                }
-                assert(fast.pipelineCycles() == cycles);
+                // The whole block runs only when its longer path fits.
+                assert(fast.compiledInstructions() == (cap >= 4 ? 3u : 1u));
+                follow(fast, exact);
                 assert(fast.inDelaySlot() == exact.inDelaySlot());
-                same(exact.registers(), fast.registers());
             }
         }
     }
 }
 
 void delaySlotAtCacheLineBoundary() {
-    using Memory = std::array<uint16_t, 16>;
-    Memory words{};
-    words[0] = 0x0009;
-    words[7] = 0xa001;
-    words[8] = 0xe12a;
-    const auto read = [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        const auto& words = *static_cast<Memory*>(opaque);
-        if (size != 2 || address / 2 >= words.size()) return false;
-        value = words[address / 2];
-        return true;
-    };
-    Sh3::Bus bus{&words, read, nullptr, [](void*, uint32_t, unsigned, bool) {}, read};
     const auto jit = Sh3::makeFastCode();
     const Sh3::RunBudget budget{nullptr, [](void*) { return 24u; }};
     for (bool warmSlot : {false, true}) {
-        Sh3::Cpu exact(bus, true), fast(bus, true);
+        Sh3Test::Memory<16> exactMemory, fastMemory;
+        for (auto* memory : {&exactMemory, &fastMemory}) {
+            memory->words[0] = 0x0009;
+            memory->words[7] = 0xa001;
+            memory->words[8] = 0xe12a;
+        }
+        Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
         for (auto* cpu : {&exact, &fast}) {
-            Sh3::Registers regs{};
-            regs.pc = 0x80000000;
-            regs.sr = 0x40000000;
-            cpu->setRegisters(regs);
-            Sh3::Translation fault;
-            assert(cpu->mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
+            Sh3Test::start(*cpu, 0x80000000);
             assert(cpu->step() == Sh3::StepResult::retired);
+            auto regs = cpu->registers();
             if (warmSlot) {
                 regs.pc = 0x80000010;
                 cpu->setRegisters(regs);
@@ -681,36 +549,28 @@ void delaySlotAtCacheLineBoundary() {
             cpu->setRegisters(regs);
         }
         assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-        assert(fast.shortPlanInstructions() == (warmSlot ? 2u : 0u));
+        // A cold slot line leaves the slot to the interpreter.
+        assert(fast.compiledInstructions() == (warmSlot ? 2u : 1u));
         assert(fast.inDelaySlot() == !warmSlot);
-        unsigned cycles = 0;
-        for (unsigned i = 0; i < fast.retiredInstructions(); ++i) {
-            assert(exact.step() == Sh3::StepResult::retired);
-            cycles += exact.pipelineCycles();
-        }
-        assert(fast.pipelineCycles() == cycles);
-        same(fast.registers(), exact.registers());
+        follow(fast, exact);
+        assert(fastMemory.transfers == exactMemory.transfers);
     }
 }
 
 void chainsOnlyWithinDeadline() {
     // BRA to its own address with ADD #1,R1 in the delay slot.
-    uint16_t words[] = {0xaffe, 0x7101};
-    const auto peek = [](void* opaque, uint32_t address, unsigned size, uint32_t& value) {
-        if (address >= 4 || size != 2) return false;
-        value = static_cast<uint16_t*>(opaque)[address / 2];
-        return true;
-    };
-    Sh3::Bus bus{words, peek, nullptr, [](void*, uint32_t, unsigned, bool) {}, peek};
-    Sh3::Cpu exact(bus, true), fast(bus, true);
-    Sh3::Registers regs{};
-    regs.pc = 0x80000000;
-    regs.sr = 0x40000000;
+    Sh3Test::Memory<8> exactMemory, fastMemory;
+    for (auto* memory : {&exactMemory, &fastMemory}) {
+        memory->words[0] = 0xaffe;
+        memory->words[1] = 0x7101;
+    }
+    Sh3::Cpu exact(exactMemory.bus(), true), fast(fastMemory.bus(), true);
     for (auto* cpu : {&exact, &fast}) {
-        cpu->setRegisters(regs);
-        Sh3::Translation fault;
-        assert(cpu->mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
+        Sh3Test::start(*cpu, 0x80000000);
         assert(cpu->step() == Sh3::StepResult::retired);
+        auto regs = cpu->registers();
+        regs.pc = 0x80000000;
+        regs.r[1] = 0;
         cpu->setRegisters(regs);
     }
 
@@ -722,19 +582,13 @@ void chainsOnlyWithinDeadline() {
     }, Sh3::RomLoop::none, true};
     auto jit = Sh3::makeFastCode();
     assert(fast.step(jit.get(), budget) == Sh3::StepResult::retired);
-    assert(fast.shortPlanInstructions() == 6 && deadlineChecks == 1);
-    unsigned cycles = 0;
-    for (unsigned i = 0; i < 6; ++i) {
-        assert(exact.step() == Sh3::StepResult::retired);
-        cycles += exact.pipelineCycles();
-    }
-    assert(fast.pipelineCycles() == cycles);
-    same(fast.registers(), exact.registers());
+    assert(fast.compiledInstructions() == 6 && deadlineChecks == 1);
+    follow(fast, exact);
     assert(fast.registers().r[1] == 3 && !fast.inDelaySlot());
 
     fast.setInterrupt(0x400, 15);
     assert(fast.step(jit.get(), budget) == Sh3::StepResult::exception);
-    assert(fast.compiledInstructions() == 0 && fast.shortPlanInstructions() == 0 && deadlineChecks == 1);
+    assert(fast.compiledInstructions() == 0 && deadlineChecks == 1);
 }
 
 void boardDeadlineChangesWithInput() {
@@ -771,9 +625,9 @@ void boardDeadlineChangesWithInput() {
             assert(cpu.mmu().writeInternal(0xffffffec, 4, 1, {}, fault) && !fault.event);
         }
 
-        for (unsigned i = 0; i < 16 && !(fast.compiledInstructions() + fast.shortPlanInstructions()); ++i)
+        for (unsigned i = 0; i < 16 && !(fast.compiledInstructions()); ++i)
             assert(fast.step(32) == Step::retired);
-        assert(fast.compiledInstructions() + fast.shortPlanInstructions() > 0);
+        assert(fast.compiledInstructions() > 0);
         while (exact.ticks() < fast.ticks()) assert(exact.step() == Step::retired);
         assert(exact.ticks() == fast.ticks());
         same(exact.soc().cpu().registers(), fast.soc().cpu().registers());
@@ -804,14 +658,13 @@ int main() {
     mappedFetchDelayPrivilege();
     hotLineTranslations();
     cachedLiteral();
-    shortPlan(true);
-    shortPlan(false);
+    conditionalBlocks();
     delaySlotAtCacheLineBoundary();
-    stopsAfterTwoCacheLines();
+    blockSpansCodeLines();
     laterLoadsUseUpdatedAddresses();
     gbrLoadsUseUpdatedBase();
     conditionalDelayKeepsInputT();
     chainsOnlyWithinDeadline();
     boardDeadlineChangesWithInput();
-    std::cout << "SH-3 JIT differential passed\n";
+    std::cout << "SH-3 Fast differential passed\n";
 }
