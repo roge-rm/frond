@@ -3500,7 +3500,7 @@
       "width": 320,
       "height": 320,
       "silkscreen_height": 128,
-      "strip_height": 164,
+      "strip_height": 110,
       "app_names": "Date Book|Address|To Do|Memo Pad",
       "buttons": "up|down|app1|app2|app3|app4|jog-up|jog-down|jog-press|back",
       "memory_stick_supported": true,

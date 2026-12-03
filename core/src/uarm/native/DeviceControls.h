@@ -762,9 +762,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel, the black surround round the
     // silkscreen and keys spanning the strip: a dark metal strip with the
     // keys' icons stamped on it, then four wide, flat chrome slats edge to edge (Date Book, Address,
-    // To Do, Memo Pad) either side of a narrow rocker split across its middle, and the silver chin
+    // To Do, Memo Pad) either side of a narrow rocker split across its middle, and a thin silver edge
     // below the surround. The Jog Dial and Back are on the left side, beside the top half of the
-    // LCD, as on the TG50. Power is in the chin, not drawn.
+    // LCD, as on the TG50. Power is below the keys, left out with the chin.
     static const DeviceButton t415[] = {
         {keyIdHard1, {4,49,66,42}, "Date Book", DeviceControlIcon::calendar, 3},
         {keyIdHard2, {72,49,66,42}, "Address", DeviceControlIcon::phone, 3},
@@ -774,9 +774,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdDown, {143,70,34,21}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,49,34,42}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
     };
-    static const DeviceControlProfile t415Profile{320,164,t415,std::size(t415),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile t415Profile{320,110,t415,std::size(t415),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::t415,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
-    // CLIE PEG-T615C: the T415's keys and chin, with the surround only round the silkscreen: a light
+    // CLIE PEG-T615C: the T415's keys and thin lower edge, with the surround only round the silkscreen: a light
     // brushed strip with the icons, then flatter chrome slats in a silver housing with the down
     // arrow under the rocker. Its silkscreen is 120 rows to the T415's 128, so the side tab's top
     // moves up by the difference to stay beside the same LCD rows.
@@ -789,13 +789,13 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdDown, {143,60,34,14}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,46,34,28}},
         clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
     };
-    static const DeviceControlProfile t615cProfile{320,164,t615c,std::size(t615c),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile t615cProfile{320,102,t615c,std::size(t615c),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::t615c,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
     // CLIE PEG-N710C under its 320-wide screen, 1 unit per pixel, the black surround spanning the
     // strip: a chrome band, then a chrome face with four oval keys (Date Book, Address, To Do, Memo
-    // Pad) in dark rings either side of a wide hourglass rocker split across its waist, and the
-    // silver chin below. The Jog Dial and Back are on the left side, below the headphone and remote
-    // jack and above the Hold slide. Power is in the chin, not drawn.
+    // Pad) in dark rings either side of a wide hourglass rocker split across its waist, and a
+    // thin silver edge below. The Jog Dial and Back are on the left side, below the headphone and remote
+    // jack and above the Hold slide. Power is below the keys, left out with the chin.
     static const DeviceButton n710c[] = {
         {keyIdHard1, {14,57,46,30}, "Date Book", DeviceControlIcon::calendar, 15},
         {keyIdHard2, {76,57,46,30}, "Address", DeviceControlIcon::phone, 15},
@@ -805,12 +805,12 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdDown, {132,74,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,45,56,58}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
     };
-    static const DeviceControlProfile n710cProfile{320,180,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile n710cProfile{320,116,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::n710c,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,144};
     // CLIE PEG-NX70V, the base of the swivel clamshell under its 320x480 screen, 1 unit per pixel:
     // a panel with round Date Book and Memo Pad keys either side of a round rocker split across its
     // middle and Address and To Do below between them, then the thumb keyboard of round keys in
-    // five rows in its well, and a short foot below it (the real base runs on another 230 units
+    // five rows in its well, and a thin edge below it (the real base runs on another 230 units
     // under the lid; that's left out). The Jog Dial and Back are on the base's left side, so with
     // the keyboard shown the side tab sits left of the base and the LCD has nothing beside it; with
     // the keyboard hidden it goes beside the LCD's lower half.
@@ -868,8 +868,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {nx70vKey(41), {270,287,23,23}, "Caps lock", DeviceControlIcon::legend, 11.5f, kb},
         clieJogKey(0,-236),clieJogKey(1,-236),clieJogKey(2,-236),clieJogKey(3,-236),
     };
-    static const DeviceControlProfile nx70vProfile{320,384,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::nx70v,0.5f,1,0,268,clieJogTab(-236,208),clieJogWidth,
+    static const DeviceControlProfile nx70vProfile{320,330,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
+                                                   DeviceControlStyle::nx70v,0.5f,1,0,214,clieJogTab(-236,208),clieJogWidth,
                                                    0,0,0,0,true};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
     switch(art) {
