@@ -100,9 +100,11 @@ class SocPXA : public SocGeneric<SocPXA> {
            uint8_t *nandContent, size_t nandSize, int gdbPort, uint_fast8_t socRev,
            bool deferSpitzBoot = false, bool spitzFactoryReset = false, bool spitzUpdateMode = false);
 
-    // A Zaurus whose NAND has Sharp's loader: the next reset starts in update mode (Sharp's
-    // Maintenance Menu). False, with nothing asked, for anything else.
+    // A Zaurus whose NAND has Sharp's loader, maintenance zImage and INITRD.GZ: the next reset
+    // starts in update mode (Sharp's Maintenance Menu). False, with nothing asked, for anything else.
     bool RequestSpitzUpdateMode();
+    // Whether this NAND has update mode (spitzHasUpdateMode). A NAND built from an updater gets it
+    // from a DBK with spitzCopyMaintenance.
     bool SpitzUpdateModeAvailable();
 
     bool MountMicrodrive(const char* path, bool writable, const char* mediaId = nullptr);

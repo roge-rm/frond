@@ -55,6 +55,16 @@ bool spitzExtractKernel(const uint8_t* raw, size_t size, std::vector<uint8_t>& k
 constexpr size_t spitzLoaderSize = 0x40000;
 bool spitzReadLoader(const uint8_t* raw, size_t size, std::vector<uint8_t>& loader);
 
+// Whether a raw NAND holds Sharp's update mode: the loader, the maintenance zImage at logical
+// 0x220000 and the maintenance INITRD.GZ at 0x360000, all three read by MAINTE.
+bool spitzHasUpdateMode(const uint8_t* raw, size_t size);
+
+enum class SpitzMaintenanceCopy { copied, badNand, badDbk, otherModel, noMaintenance, noSpace };
+// Copies MAINTE.BIN, the maintenance zImage and INITRD.GZ with their version-block entries from a
+// Sharp service backup (DBK) of the same model into a raw NAND, for NANDs built from an updater,
+// which has none of them. The rest of the NAND is left as it was.
+SpitzMaintenanceCopy spitzCopyMaintenance(std::vector<uint8_t>& raw, const uint8_t* dbk, size_t dbkSize);
+
 SpitzNand* spitzNandInit(ArmMem* mem, Reschedule reschedule, uint8_t* raw, size_t size,
                          const MemoryBuffer* pageBuffer);
 void spitzNandDestroy(SpitzNand* controller);

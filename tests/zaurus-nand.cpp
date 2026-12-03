@@ -373,6 +373,145 @@ void runLoaderStub(SocPXA& soc) {
     assert(result(6) == 0x01effdac);         // sp
 }
 
+// The maintenance zImage header at 0x220000 and INITRD.GZ's gzip magic at 0x360000.
+void writeMaintenanceKernel(Backup& backup) {
+    uint8_t magic[4];
+    store32(magic, 0x016f2818);
+    backup.WriteLogical(0x220024, magic, sizeof(magic));
+    const uint8_t gzip[] = {0x1f, 0x8b, 0x08, 0x08};
+    backup.WriteLogical(0x360000, gzip, sizeof(gzip));
+}
+
+void writeModel(Backup& backup, const char* name) {
+    std::array<uint8_t, 0x40> param{};
+    std::memcpy(param.data(), "SHARP SL-series ", 16);
+    std::memcpy(param.data() + 0x30, name, 9);
+    backup.WriteLogical(0x68000, param.data(), param.size());
+}
+
+// Reads logical boot-area bytes from a raw NAND by its spare tags.
+std::vector<uint8_t> readRawLogical(const std::vector<uint8_t>& raw, bool large, uint32_t offset, size_t size) {
+    const unsigned page = large ? 2048 : 512, spare = page / 32, pages = large ? 64 : 32;
+    const unsigned blockData = page * pages, blockBytes = pages * (page + spare);
+    std::vector<int> physical(1024, -1);
+    for (unsigned block = 0; block < bootSize / blockData; ++block) {
+        const auto* tag = raw.data() + block * blockBytes + page + 8;
+        const unsigned value = tag[0] | tag[1] << 8;
+        if ((value & 0xf000) != 0x1000) continue;
+        assert(physical[(value >> 1) & 0x3ff] < 0);  // one block for each logical block
+        physical[(value >> 1) & 0x3ff] = block;
+    }
+    std::vector<uint8_t> out;
+    for (uint32_t at = offset; at < offset + size; ++at) {
+        const int block = physical[at / blockData];
+        const unsigned column = at % blockData;
+        out.push_back(block < 0 ? 0xff
+                                : raw[block * blockBytes + column / page * (page + spare) + column % page]);
+    }
+    return out;
+}
+
+// A same-model DBK gives an updater-built NAND MAINTE.BIN, the maintenance zImage and INITRD.GZ with
+// their version entries; nothing else in the NAND changes.
+void maintenanceCopyTest(bool large) {
+    const char* model = large ? "SL-C3100" : "SL-C3000";
+    const uint32_t logicalBytes = large ? 0x680000 : 0x6a0000;
+    Backup donor(large);
+    writeModel(donor, model);
+    donor.WriteParts(0x60000, 0x2000000);
+    std::vector<uint8_t> pattern(logicalBytes);
+    uint32_t seed = 1;
+    for (auto& byte : pattern) {
+        seed = seed * 1103515245u + 12345u;
+        byte = seed >> 24;
+    }
+    pattern[3] = 0xea;  // the loader's branch
+    donor.WriteLogical(0, pattern.data(), spitzLoaderSize);
+    donor.WriteLogical(0x220000, pattern.data() + 0x220000, logicalBytes - 0x220000);
+    writeMaintenanceKernel(donor);
+    std::array<uint8_t, 8 * 0x30> versions;
+    versions.fill(0);
+    for (unsigned id = 1; id <= 8; ++id) {
+        auto* entry = versions.data() + (id - 1) * 0x30;
+        store32(entry, 0xaa55aa55);
+        std::memcpy(entry + 4, "PART", 4);
+        store32(entry + 16, id);
+    }
+    donor.WriteLogical(0x48000, versions.data(), versions.size());
+    donor.WriteLogical(0x41000, reinterpret_cast<const uint8_t*>("DONOR"), 5);
+    std::vector<uint8_t> donorRaw;
+    assert(spitzImportDbk(donor.bytes.data(), donor.bytes.size(), donorRaw));
+
+    for (const bool mapped : {false, true}) {
+        // mapped: every logical block is written, erased where the updater has nothing, like
+        // tools/create-zaurus-nand.py; otherwise the blocks for update mode are missing.
+        Backup nand(large);
+        if (mapped) {
+            const std::vector<uint8_t> erased(logicalBytes, 0xff);
+            nand.WriteLogical(0, erased.data(), erased.size());
+            nand.WriteLogical(0x41000, reinterpret_cast<const uint8_t*>("OWN"), 3);
+        }
+        writeModel(nand, model);
+        nand.WriteParts(0x60000, 0x2000000);
+        nand.WriteLogical(kernelOffset, pattern.data() + 0x1000, 0x1000);
+        std::vector<uint8_t> raw;
+        assert(spitzImportDbk(nand.bytes.data(), nand.bytes.size(), raw));
+        const auto before = raw;
+        assert(!spitzHasUpdateMode(raw.data(), raw.size()));
+
+        // Another model, another page size or a NAND without update mode in the DBK are refused.
+        Backup other(large);
+        writeModel(other, large ? "SL-C3200" : "SL-C1000");
+        assert(spitzCopyMaintenance(raw, other.bytes.data(), other.bytes.size()) ==
+               SpitzMaintenanceCopy::otherModel);
+        Backup wrongSize(!large);
+        assert(spitzCopyMaintenance(raw, wrongSize.bytes.data(), wrongSize.bytes.size()) ==
+               SpitzMaintenanceCopy::otherModel);
+        assert(spitzCopyMaintenance(raw, nand.bytes.data(), nand.bytes.size()) ==
+               SpitzMaintenanceCopy::noMaintenance);
+        assert(raw == before);
+
+        assert(spitzCopyMaintenance(raw, donor.bytes.data(), donor.bytes.size()) == SpitzMaintenanceCopy::copied);
+        assert(spitzHasUpdateMode(raw.data(), raw.size()));
+        assert(readRawLogical(raw, large, 0, spitzLoaderSize) == readRawLogical(donorRaw, large, 0, spitzLoaderSize));
+        assert(readRawLogical(raw, large, 0x220000, logicalBytes - 0x220000) ==
+               readRawLogical(donorRaw, large, 0x220000, logicalBytes - 0x220000));
+        const auto version = readRawLogical(raw, large, 0x48000, versions.size());
+        for (unsigned id = 1; id <= 8; ++id) {
+            const bool copied = id == 1 || id == 3 || id == 4;
+            const auto* entry = version.data() + (id - 1) * 0x30;
+            if (copied) assert(std::equal(entry, entry + 0x30, versions.data() + (id - 1) * 0x30));
+            else assert(std::all_of(entry, entry + 0x30, [](uint8_t b) { return b == 0xff; }));
+        }
+        const auto own = readRawLogical(raw, large, 0x41000, 5);
+        assert(mapped ? std::equal(own.begin(), own.begin() + 3, "OWN")
+                      : std::all_of(own.begin(), own.end(), [](uint8_t b) { return b == 0xff; }));
+        assert(readRawLogical(raw, large, kernelOffset, 0x1000) ==
+               std::vector<uint8_t>(pattern.data() + 0x1000, pattern.data() + 0x2000));
+        assert(readRawLogical(raw, large, 0x60000, 0x10000) == readRawLogical(before, large, 0x60000, 0x10000));
+        // Past the boot area nothing changes.
+        assert(std::equal(raw.begin() + bootSize / 32 * 33, raw.end(),
+                          before.begin() + bootSize / 32 * 33));
+        if (large) {
+            // Sharp's ECC and tag, checked against tools/create-zaurus-nand.py, on the first page of
+            // logical block 1 (the pattern from seed 1, past the changed branch byte).
+            const uint8_t expected[] = {
+                0xff, 0xfc, 0xc3, 0xcf, 0xff, 0xfc, 0x0c, 0xff, 0x02, 0x10, 0x02, 0x10, 0x02, 0x10, 0xff, 0xff,
+                0xff, 0xa5, 0x6b, 0x3c, 0xff, 0x99, 0xcf, 0xc3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0xa5, 0x9b, 0x96, 0xff, 0xa9, 0xa6, 0xa7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                0xff, 0x33, 0xc3, 0x5a, 0xff, 0xf0, 0x69, 0x97, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+            bool found = false;
+            for (unsigned block = 0; block < bootSize / 0x20000; ++block) {
+                const auto* spare = raw.data() + block * 64 * 2112 + 2048;
+                if (spare[8] != 0x02 || spare[9] != 0x10) continue;
+                assert(std::equal(std::begin(expected), std::end(expected), spare));
+                found = true;
+            }
+            assert(found);
+        }
+    }
+}
+
 void loaderTest() {
     Backup backup(true);
     std::array<uint8_t, 0x40> param{};
@@ -404,6 +543,10 @@ void loaderTest() {
     for (size_t i = 0; i < std::size(stub); ++i) store32(code.data() + i * 4, stub[i]);
     backup.WriteLogical(0, code.data(), code.size());
     assert(spitzImportDbk(backup.bytes.data(), backup.bytes.size(), raw));
+    assert(!spitzHasUpdateMode(raw.data(), raw.size()));  // the loader alone isn't update mode
+    writeMaintenanceKernel(backup);
+    assert(spitzImportDbk(backup.bytes.data(), backup.bytes.size(), raw));
+    assert(spitzHasUpdateMode(raw.data(), raw.size()));
     std::vector<uint8_t> loader;
     assert(spitzReadLoader(raw.data(), raw.size(), loader) && loader.size() == spitzLoaderSize &&
            std::equal(code.begin(), code.end(), loader.begin()));
@@ -426,5 +569,7 @@ int main() {
     imageTest(SpitzNandModel::slC3200, false);
     unknownModelTest();
     loaderTest();
+    maintenanceCopyTest(true);
+    maintenanceCopyTest(false);
     puts("Sharp NAND backup, FTL, partition, large-page controller and update mode loader tests passed.");
 }

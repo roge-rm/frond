@@ -1270,7 +1270,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                sessionDevice != deviceTypeInvalid, options.spitzFactoryReset,
                                                options.spitzUpdateMode));
             if (options.spitzUpdateMode && !static_cast<SocPXA*>(soc)->SpitzUpdateModeAvailable()) {
-                cerr << "This NAND has no Sharp maintenance loader, so it has no update mode" << endl;
+                cerr << "This NAND has no update mode (MAINTE.BIN, the maintenance zImage and INITRD.GZ). "
+                        "Copy it from a DBK of the same model with frond --zaurus-maintenance." << endl;
                 return false;
             }
         }
@@ -2741,6 +2742,91 @@ static int listenControllers() {
 }
 #endif
 
+namespace {
+bool readWholeFile(const std::string& path, std::vector<uint8_t>& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+
+// frond --zaurus-maintenance --nand FILE [--dbk FILE --output FILE]: with a DBK, writes a copy of a
+// raw Zaurus NAND with Sharp's update mode copied from that same-model backup. Without one, says
+// whether the NAND has update mode (exit 0) or not (exit 1).
+int zaurusMaintenanceMain(const std::vector<std::string>& args) {
+    std::string nandPath, dbkPath, output;
+    const auto usage = [] {
+        std::cerr << "Usage: frond --zaurus-maintenance --nand FILE [--dbk FILE --output FILE]" << std::endl;
+        return 2;
+    };
+    for (size_t i = 0; i < args.size(); ++i) {
+        const bool hasValue = i + 1 < args.size();
+        if (args[i] == "--nand" && hasValue) nandPath = args[++i];
+        else if (args[i] == "--dbk" && hasValue) dbkPath = args[++i];
+        else if (args[i] == "--output" && hasValue) output = args[++i];
+        else return usage();
+    }
+    if (nandPath.empty() || dbkPath.empty() != output.empty()) return usage();
+    std::vector<uint8_t> nand, dbk;
+    if (!readWholeFile(nandPath, nand)) {
+        std::cerr << "Could not read the NAND image." << std::endl;
+        return 1;
+    }
+    if (nand.size() == spitzNandDbkSize || nand.size() == spitzLargeNandDbkSize) {
+        std::vector<uint8_t> raw;
+        if (!spitzImportDbk(nand.data(), nand.size(), raw)) {
+            std::cerr << "The NAND image is not a Zaurus NAND." << std::endl;
+            return 1;
+        }
+        nand.swap(raw);
+    }
+    if (dbkPath.empty()) {
+        const bool has = spitzHasUpdateMode(nand.data(), nand.size());
+        std::cout << (has ? "update mode: yes" : "update mode: no") << std::endl;
+        return has ? 0 : 1;
+    }
+    std::error_code ec;
+    if (std::filesystem::exists(std::filesystem::symlink_status(output, ec))) {
+        std::cerr << "The output already exists: " << output << std::endl;
+        return 1;
+    }
+    if (!readWholeFile(dbkPath, dbk)) {
+        std::cerr << "Could not read the DBK." << std::endl;
+        return 1;
+    }
+    const char* problem = nullptr;
+    switch (spitzCopyMaintenance(nand, dbk.data(), dbk.size())) {
+        case SpitzMaintenanceCopy::copied: break;
+        case SpitzMaintenanceCopy::badNand: problem = "The NAND image is not a Zaurus NAND."; break;
+        case SpitzMaintenanceCopy::badDbk: problem = "The DBK is not a Zaurus NAND backup."; break;
+        case SpitzMaintenanceCopy::otherModel: problem = "The DBK is from another model."; break;
+        case SpitzMaintenanceCopy::noMaintenance: problem = "The DBK has no update mode."; break;
+        case SpitzMaintenanceCopy::noSpace: problem = "The NAND's boot area has no free blocks."; break;
+    }
+    if (problem) {
+        std::cerr << problem << std::endl;
+        return 1;
+    }
+    const std::string temp = output + ".partial";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(nand.data()), std::streamsize(nand.size()));
+        if (!out.flush()) {
+            std::filesystem::remove(temp, ec);
+            std::cerr << "Could not write the output." << std::endl;
+            return 1;
+        }
+    }
+    std::filesystem::rename(temp, output, ec);
+    if (ec) {
+        std::filesystem::remove(temp, ec);
+        std::cerr << "Could not write the output." << std::endl;
+        return 1;
+    }
+    return 0;
+}
+}  // namespace
+
 int main(int argc, char** argv) {
     // A launcher that dies leaves stdout and stderr without a reader; the core still has to save.
 #ifdef SIGPIPE
@@ -2752,6 +2838,9 @@ int main(int argc, char** argv) {
     // The Zaurus CF builder: an SL-C3000 Microdrive image from a Sharp HDD1 archive.
     if (argc >= 2 && std::string(argv[1]) == "--zaurus-cf")
         return frondZaurusCf::cliMain(std::vector<std::string>(argv + 2, argv + argc));
+    // A Zaurus NAND's update mode: check it, or copy it from a same-model DBK.
+    if (argc >= 2 && std::string(argv[1]) == "--zaurus-maintenance")
+        return zaurusMaintenanceMain(std::vector<std::string>(argv + 2, argv + argc));
 
     argparse::ArgumentParser program("frond-core", "0.22.0");
 
