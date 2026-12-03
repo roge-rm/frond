@@ -350,9 +350,13 @@ class FirmwareDetectTest {
             file.seek(0x200)
             file.write("PADHTAL Library\u0000".toByteArray(Charsets.US_ASCII))
             assertEquals(personal, Firmware.detect(rom))
+            // A Pilot 1000 chosen for a Personal ROM is refused.
+            assertEquals("This is a PalmPilot Personal ROM. Choose PalmPilot Personal.", Firmware.check(pilot, rom, null))
             file.seek(0x300)
             file.write("Net Library\u0000".toByteArray(Charsets.US_ASCII))
             assertEquals(professional, Firmware.detect(rom))
+            assertNotNull(Firmware.check(pilot, rom, null))
+            assertNotNull(Firmware.check(pilot5000, rom, null))
             file.seek(0x0e)
             file.writeShort(1)
             assertNull(Firmware.detect(rom))
@@ -386,5 +390,78 @@ class FirmwareDetectTest {
             assertNull(Firmware.check(pilot, rom, null))
             assertNotNull(Firmware.check(palmIII, rom, null))
         }
+    }
+
+    // The Zodiac 2, Zire 31 and TG50 NORs are told by their card header's IDs, the big card running to the end.
+    // Each is detected, taken by its own device and refused for every other one.
+    @Test fun cardHeaderNorsAreDetectedAndRefusedForOtherDevices() {
+        val ids = listOf("tapwave-zodiac-2", "palm-zire-31", "sony-clie-tg50")
+        fun image(device: Device): File {
+            val f = tmp.newFile()
+            RandomAccessFile(f, "rw").use { file ->
+                file.setLength(device.norSize)
+                for (at in listOf(0L, device.bigCardOffset)) {
+                    file.seek(at + 0x10)
+                    file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+                    le32(file, at + 8, 0xfeedbeefL)
+                    le32(file, at + 0x80, device.companyId)
+                    le32(file, at + 0x84, device.halId)
+                }
+                le32(file, device.bigCardOffset + 0x6c, device.norSize - device.bigCardOffset)
+            }
+            return f
+        }
+        for (id in ids) {
+            val device = checkNotNull(Device.byId(id), { id })
+            val f = image(device)
+            assertEquals(id, device, Firmware.detect(f))
+            assertNull(id, Firmware.check(device, f, null))
+            assertNotNull(id, Firmware.check(device, f, f))
+            for (wrong in listOf(Device.TX, Device.E2, Device.ZIRE72))
+                assertNotNull("$id for ${wrong.id}", Firmware.check(wrong, f, null))
+            for (other in ids.filter { it != id }.map { checkNotNull(Device.byId(it)) })
+                assertEquals(id, "This is ${if (device.label.first() in "AEIOU") "an" else "a"} ${device.label} NOR image. Choose ${device.label}.",
+                    Firmware.check(other, f, null))
+            // A wrong size is refused for the device, and a card without a header is not detected.
+            RandomAccessFile(f, "rw").use { it.setLength(device.norSize + 0x1000) }
+            assertNotNull(id, Firmware.check(device, f, null))
+            val blank = tmp.newFile().apply { RandomAccessFile(this, "rw").use { it.setLength(device.norSize) } }
+            assertNull(id, Firmware.detect(blank))
+            assertNotNull(id, Firmware.check(device, blank, null))
+        }
+    }
+
+    // The CLIE T415 takes the m500 family's ROM format with Sony's IDs; it takes no other 68k device's ROM.
+    @Test fun clieT415RomIsItsOwn() {
+        val t415 = checkNotNull(Device.byId("sony-clie-t415"))
+        val m500 = checkNotNull(Device.byId("palm-m500"))
+        fun rom(company: Long, hal: Long, size: Long = 0x300000, reset: Long = 0x2a2): File {
+            val f = tmp.newFile()
+            RandomAccessFile(f, "rw").use { file ->
+                file.setLength(size)
+                file.writeInt(0x3000)
+                file.writeInt((0x10000000L + reset).toInt())
+                file.writeInt(0xfeedbeef.toInt())
+                file.writeShort(5)
+                file.writeShort(0x40)
+                file.write("PalmCard\u0000".toByteArray(Charsets.US_ASCII))
+                file.seek(0x6c)
+                file.writeInt(size.toInt())
+                file.seek(0x7e)
+                file.writeInt(company.toInt())
+                file.seek(0x82)
+                file.writeInt(hal.toInt())
+            }
+            return f
+        }
+        val sony = rom(t415.companyId, t415.halId)
+        assertEquals(t415, Firmware.detect(sony))
+        assertNull(Firmware.check(t415, sony, null))
+        assertNotNull(Firmware.check(t415, sony, sony))
+        for (wrong in listOf(m500, checkNotNull(Device.byId("palm-m125")), checkNotNull(Device.byId("palm-iiix")), Device.TX))
+            assertNotNull(wrong.id, Firmware.check(wrong, sony, null))
+        val palm = rom(m500.companyId, m500.halId, 0x250000, 0x14772)
+        assertEquals(m500, Firmware.detect(palm))
+        assertNotNull(Firmware.check(t415, palm, null))
     }
 }
