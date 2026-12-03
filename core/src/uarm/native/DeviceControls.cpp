@@ -380,6 +380,34 @@ auto os5Chin(float W, float H, float drop, float corner) {
     };
 }
 
+// A body whose sides run straight down into rounded lower corners and a bottom edge bowing down
+// by drop units in the middle, as one smooth outline; negative inside.
+auto smoothChin(float W, float H, float drop, float corner) {
+    return [=](float x, float y) {
+        const float half=W*0.5f,t=(x-half)/half;
+        const float slope=2*drop*t/half;
+        const float side=std::max(-x,x-W),bottom=(y-(H-drop*t*t))/std::sqrt(1+slope*slope);
+        const float qx=side+corner,qy=bottom+corner;
+        return std::min(std::max(qx,qy),0.f)+std::hypot(std::max(qx,0.f),std::max(qy,0.f))-corner;
+    };
+}
+
+// paintPalmFoot for a smoothChin body: the line of light runs along the bottom and round the
+// corners, fading out as it climbs the sides.
+void paintSmoothFoot(Canvas& canvas, float W, float y0, float H, float drop, float corner, float turn, Rgb rim,
+                     float rimStrength=0.5f) {
+    const auto d=smoothChin(W,H,drop,corner);
+    canvas.paint(0,y0,W,H,[&](float x,float y) {return float(d(x,y)>-turn);},[&](float x,float y,Rgb c) {
+        const float t=clamp01(1+d(x,y)/turn);
+        return c*(1-0.55f*t*t);
+    });
+    canvas.paint(0,y0,W,H,[&](float x,float y) {
+        const float t=(x-W*0.5f)/(W*0.5f),bottom=y-(H-drop*t*t),side=std::max(-x,x-W);
+        return canvas.edge(std::fabs(d(x,y)+turn*0.85f)-0.5f)*rimStrength*clamp01((bottom-side)/corner+0.5f);
+    },[&](float,float,Rgb) {return rim;});
+    canvas.paint(0,y0,W,H,[&](float x,float y) {return canvas.edge(-d(x,y));},[](float,float,Rgb) {return palmBackdrop;});
+}
+
 void paintTxControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
     const float H=profile.height,W=width;
     const int ox=(width-profile.width)/2;
@@ -418,8 +446,8 @@ void paintTxControls(Canvas& canvas, const DeviceControlProfile& profile, int wi
             },[](float,float,Rgb) {return Rgb{62,65,74};});
         }
     }
-    // The curved chin rolling under at the bottom.
-    paintPalmFoot(canvas,W,H-34,H,os5Chin(W,H,24,18),8,Rgb{70,73,84},0.45f);
+    // The sides run straight down into rounded corners and a wide, gently curved bottom, rolling under.
+    paintSmoothFoot(canvas,W,H-44,H,14,16,8,Rgb{70,73,84},0.45f);
 
     for(size_t i=0;i<profile.count;++i) {
         const auto& button=profile.buttons[i];
@@ -692,30 +720,17 @@ void paintZire72Controls(Canvas& canvas, const DeviceControlProfile& profile, in
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto all=[&](float,float) {return 1.f;};
     auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
-    // The recessed satin face holding the keys, ending in a seam at faceEnd; below it the body's
-    // lighter rim rolls under along a gently curved lower edge.
-    const float lip=11,faceEnd=H-12;
+    // One satin body colour from the silkscreen glass down, lit a little from above, its lower
+    // edge rolling under along a gentle curve.
     canvas.paint(0,0,W,H,all,[&](float x,float y,Rgb) {
-        Rgb c=y<faceEnd ? mix(zire72Body*1.0f,zire72Body*0.82f,std::pow(y/faceEnd,1.2f))
-                        : mix(zire72Body*1.12f,zire72Body*0.9f,(y-faceEnd)/(H-faceEnd));
+        Rgb c=mix(zire72Body*1.04f,zire72Body*0.88f,std::pow(y/H,1.2f));
         c=c+Rgb{2.5f,2.5f,2.5f}*std::sin(y*8.3f+std::sin(x*0.29f)*0.7f);
         const float t=std::fabs(x-W*0.5f)/(W*0.5f);
         return c*(1-0.16f*t*t);
     });
-    // The bright chrome lip under the silkscreen glass, its top edge in the glass's shadow.
-    canvas.paint(0,0,W,lip+2,[&](float,float y) {return canvas.edge(y-lip);},[&](float,float y,Rgb) {
-        const float t=y/lip;
-        return mix(Rgb{214,219,229},Rgb{246,248,252},std::sin(t*3.1416f))*(1-0.1f*t);
-    });
+    // The silkscreen glass's dark lower edge.
     canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1);},[](float,float,Rgb) {return Rgb{40,43,50};});
-    canvas.paint(0,lip-1,W,lip+4,[&](float,float y) {return canvas.edge(std::fabs(y-lip-1.2f)-0.9f)*0.45f;},
-                 [](float,float,Rgb) {return Rgb{60,64,78};});
-    // Seam at the face's lower edge, lit just below.
-    canvas.paint(0,faceEnd-2,W,faceEnd+3,[&](float,float y) {return canvas.edge(std::fabs(y-faceEnd)-0.5f)*0.7f;},
-                 [](float,float,Rgb) {return Rgb{58,62,76};});
-    canvas.paint(0,faceEnd-1,W,faceEnd+4,[&](float,float y) {return canvas.edge(std::fabs(y-faceEnd-1.4f)-0.5f)*0.6f;},
-                 [](float,float,Rgb) {return Rgb{232,236,244};});
-    paintPalmFoot(canvas,W,faceEnd,H,os5Chin(W,H,6,12),5,Rgb{230,234,242},0.35f);
+    paintSmoothFoot(canvas,W,H-30,H,6,12,5,Rgb{230,234,242},0.35f);
 
     const SilverKeyLook keys{Rgb{30,33,42},Rgb{222,226,234},Rgb{176,181,192},Rgb{12,12,13},Rgb{230,234,242},
                              Rgb{44,47,56},Rgb{36,38,46},1.7f,0.72f};
@@ -4092,8 +4107,8 @@ void paintZire31Controls(Canvas& canvas, const DeviceControlProfile& profile, in
     canvas.paint(panel.x,panel.y,panel.x+panel.w,panel.y+panel.h,[&](float x,float y) {
         return canvas.edge(std::fabs(dpanel(x,y)+1)-0.5f)*clamp01((panel.y+panel.h*0.6f-y)/(panel.h*0.6f));
     },[](float,float,Rgb) {return Rgb{206,222,244};});
-    // The chin curves up to the strip's ends, its lower edge rolling under.
-    paintPalmFoot(canvas,W,H-30,H,os5Chin(W,H,15,16),8,Rgb{190,210,240},0.4f);
+    // Large rounded lower corners sweeping into a gently curved bottom, rolling under.
+    paintSmoothFoot(canvas,W,H-60,H,12,36,8,Rgb{190,210,240},0.4f);
 
     // Translucent blue keys in a dark blue groove; held ones sink well in: much darker, a dimmed
     // icon and a shadow under the top edge.
@@ -4145,8 +4160,8 @@ void paintPalmZ22Controls(Canvas& canvas, const DeviceControlProfile& profile, i
     canvas.paint(0,0,W,bevel,[](float,float) {return 1.f;},[](float,float y,Rgb) {
         return mix(Rgb{150,153,153},Rgb{248,249,247},std::sqrt(y/bevel));
     });
-    // A grey edge round the bottom, curving up a little to the corners.
-    paintPalmFoot(canvas,W,H-24,H,os5Chin(W,H,8,20),7,Rgb{252,252,252},0.5f);
+    // Large rounded lower corners sweeping into a gently curved bottom, with a grey edge.
+    paintSmoothFoot(canvas,W,H-50,H,8,30,7,Rgb{252,252,252},0.5f);
     const DeviceButton* k1=nullptr;const DeviceButton* k2=nullptr;const DeviceButton* power=nullptr;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
