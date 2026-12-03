@@ -85,7 +85,7 @@ class RunningRulesTest : public QObject {
         const auto t = traitsFor(named("palm-iiix"));
         QVERIFY(t.runs68k);
         const auto list = ids(t);
-        QCOMPARE(has(list, Id::Keyboard), t.keyboard);
+        QCOMPARE(has(list, Id::Keyboard), t.hasKeyboard);
         QCOMPARE(has(list, Id::Microphone), t.microphone);
         QCOMPARE(has(list, Id::Network), t.network);
     }
@@ -96,16 +96,52 @@ class RunningRulesTest : public QObject {
         // The Dana lists no buttons, as on Android.
         QVERIFY(!traitsFor(named("alphasmart-dana")).controls);
     }
-    void otherDevicesGreyOutWhatIsMissing() {
-        for (auto* id : {"palm-tx", "palm-e2"}) {
-            const auto t = traitsFor(named(id));
-            QVERIFY(!t.runs68k);
+    // Hardware a device doesn't have isn't listed, on every device; what it has and Frond runs works.
+    void absentHardwareIsHidden() {
+        for (auto device : frondFirmware::devices) {
+            const auto* id = frondFirmware::profile(device).name;
+            const auto t = traitsFor(device);
             State s; s.ready = true; s.network = "disabled";
-            QCOMPARE(row(t, s, Id::Keyboard).enabled, t.keyboard);
-            QCOMPARE(row(t, s, Id::Microphone).enabled, t.microphone);
-            QCOMPARE(row(t, s, Id::Network).enabled, t.network);
-            QVERIFY(has(ids(t), Id::Network));
+            const auto list = ids(t, s);
+            QCOMPARE(has(list, Id::Keyboard), frondFirmware::has(device, DeviceHardware5::infraredKeyboard));
+            QCOMPARE(has(list, Id::Microphone), frondFirmware::has(device, DeviceHardware5::microphone));
+            QCOMPARE(has(list, Id::Network), frondFirmware::has(device, DeviceHardware5::network));
+            for (Id id2 : {Id::Keyboard, Id::Microphone, Id::Network})
+                if (has(list, id2)) QVERIFY2(row(t, s, id2).enabled == row(t, s, id2).reason.isEmpty(), id);
         }
+        // The TX has no microphone, the Zire 31 no network; the infrared keyboard is greyed where Frond doesn't run it.
+        QVERIFY(!has(ids(traitsFor(named("palm-tx"))), Id::Microphone));
+        QVERIFY(!has(ids(traitsFor(named("palm-zire-31"))), Id::Network));
+        State s; s.ready = true; s.beamOff = true;
+        for (auto* id : {"tapwave-zodiac-2", "hp-ipaq-rx1950", "palm-treo650", "palm-v"}) {
+            const auto keyboard = row(traitsFor(named(id)), s, Id::Keyboard);
+            QVERIFY2(!keyboard.enabled && keyboard.reason == frondFirmware::hardwareReason(), id);
+        }
+    }
+    // A part the device has that Frond doesn't run yet is greyed with the reason; so is a passing state that says why.
+    void unsupportedIsGreyedWithReason() {
+        auto tg50 = traitsFor(named("sony-clie-tg50"));
+        tg50.holdSupported = false;
+        State s; s.ready = true; s.hold = false;
+        QVERIFY(!row(tg50, s, Id::Hold).enabled);
+        QCOMPARE(row(tg50, s, Id::Hold).reason, frondFirmware::hardwareReason());
+        QCOMPARE(frondFirmware::hardwareReason(), QString("Not emulated yet"));
+        const auto tx = traitsFor(named("palm-tx"));
+        s.beamOff = false;
+        QCOMPARE(row(tx, s, Id::Keyboard).reason, beamingOnReason());
+        s.beamOff = true;
+        QVERIFY(row(tx, s, Id::Keyboard).enabled && row(tx, s, Id::Keyboard).reason.isEmpty());
+        // The Palm Portable Keyboard came for the Palm V too; Frond runs only the cradle-port one.
+        const auto v = named("palm-v");
+        QVERIFY(frondFirmware::has(v, DeviceHardware5::serialKeyboard) && !frondFirmware::runs(v, DeviceHardware5::serialKeyboard));
+        QCOMPARE(frondFirmware::hardwareTip(v, DeviceHardware5::serialKeyboard, "tip"), QString("Not emulated yet"));
+        QCOMPARE(frondFirmware::hardwareTip(named("palm-iiix"), DeviceHardware5::serialKeyboard, "tip"), QString("tip"));
+        const auto zaurus = traitsFor(named("sharp-zaurus-sl-c3000"));
+        QCOMPARE(row(zaurus, s, Id::SaveCopy).reason, notOnDeviceReason());
+        QCOMPARE(row(zaurus, s, Id::HardReset).reason, frondFirmware::hardwareReason());
+        QVERIFY(row(zaurus, s, Id::UpdateMode).reason.isEmpty());
+        s.updateKnown = true;
+        QCOMPARE(row(zaurus, s, Id::UpdateMode).reason, noUpdateModeReason());
     }
     void keyboardNeedsTheCoreAndFreeInfraredPort() {
         const auto t = traitsFor(named("palm-tx"));
@@ -132,13 +168,12 @@ class RunningRulesTest : public QObject {
         QCOMPARE(microphoneValue("pending"), QString("On"));
         QCOMPARE(microphoneValue("off"), QString("Off"));
         QCOMPARE(microphoneValue("off Permission denied"), QString("Permission denied"));
-        const auto t = traitsFor(named("palm-tx"));
+        const auto t = traitsFor(named("palm-zire-72"));
         State s; s.ready = true; s.microphone = "off Permission denied";
         QVERIFY(!*row(t, s, Id::Microphone).on);
         QCOMPARE(row(t, s, Id::Microphone).value, QString("Permission denied"));
     }
-    // The Revo's keyboard is its own: no Palm infrared keyboard row, and like Android it lists only what it has.
-    // The Dana keeps the row.
+    // The Revo's and the Dana's keyboards are their own: no infrared keyboard row, as on Android.
     void revoHasNoInfraredKeyboard() {
         const auto t = traitsFor(Device(deviceTypePsionRevo));
         QVERIFY(!t.keyboard && t.listsPresentOnly);
@@ -148,7 +183,8 @@ class RunningRulesTest : public QObject {
         QCOMPARE(has(list, Id::Microphone), t.microphone);
         QCOMPARE(has(list, Id::Network), t.network);
         const auto dana = traitsFor(named("alphasmart-dana"));
-        QVERIFY(dana.keyboard && row(dana, s, Id::Keyboard).enabled);
+        QVERIFY(!dana.keyboard && !has(ids(dana, s), Id::Keyboard));
+        QVERIFY(!has(ids(traitsFor(named("hp-360lx")), s), Id::Keyboard));
     }
     void onlyHardResetIsRedAndGroupsOnlyGrow() {
         for (auto* id : devices()) {
@@ -228,12 +264,13 @@ class RunningRulesTest : public QObject {
         QCOMPARE(speedFigure("- MIPS, limit - MIPS, 0%, 0 underruns, original"), QString("- MIPS"));
         QCOMPARE(speedFigure("idle"), QString());
     }
-    // The Zodiac's unfinished hardware is listed and greyed; it has a hard reset.
+    // The Zodiac has no microphone or network, so they aren't listed; its infrared keyboard is greyed.
     void zodiacRows() {
         const auto t = traitsFor(named("tapwave-zodiac-2"));
         State s; s.ready = true; s.network = "off";
         QVERIFY(!t.runs68k && t.guestServices && t.cardSlot && t.powerKey);
-        for (Id id : {Id::Keyboard, Id::Microphone, Id::Network}) QVERIFY(!row(t, s, id).enabled);
+        for (Id id : {Id::Microphone, Id::Network}) QVERIFY(!has(ids(t, s), id));
+        QVERIFY(!row(t, s, Id::Keyboard).enabled);
         for (Id id : {Id::Reset, Id::Save, Id::SaveStop, Id::Screenshot, Id::HardReset}) QVERIFY(row(t, s, id).enabled);
         QVERIFY(row(traitsFor(named("palm-tx")), s, Id::HardReset).enabled);
     }

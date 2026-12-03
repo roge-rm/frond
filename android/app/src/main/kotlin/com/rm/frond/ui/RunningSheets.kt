@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.rm.frond.BatteryInfo
 import com.rm.frond.Device
+import com.rm.frond.RunningMenu
 import com.rm.frond.FrondActivity
 import com.rm.frond.InfraredChoice
 import com.rm.frond.NetRelay
@@ -237,8 +238,6 @@ private fun WindowsCeApplications(model: RunningModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> model.install(uris) }
     Row(Modifier.padding(horizontal = 8.dp)) {
         TextButton(enabled = model.device.installsToCard, onClick = { pick.launch(arrayOf("*/*")) }) { Text("Install…") }
-        TextButton(enabled = false, onClick = {}) { Text("Export all…") }
-        TextButton(enabled = false, onClick = {}) { Text("Other…") }
         if (model.device.rx1950) TextButton(
             enabled = !model.readingInstalledPrograms && model.busy == null,
             onClick = model::refreshInstalledPrograms,
@@ -251,7 +250,7 @@ private fun WindowsCeApplications(model: RunningModel) {
             headlineContent = { Text(name) },
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
-    } else EmptyNote("Not available yet")
+    } else EmptyNote(RunningMenu.NOT_ON_DEVICE)
 }
 
 // Launch or export any RAM database by name, picked from the list or typed.
@@ -687,22 +686,23 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         when (row) {
             ConnRow.BEAM -> {
                 val usable = RunningSheets.beamUsable(device, model.keyboard)
+                val reason = if (usable) null else device.reasonFor(Device.INFRARED) ?: if (model.keyboard == true) RunningMenu.KEYBOARD_ON else null
                 ListItem(
                     headlineContent = { Text("Infrared beaming", color = if (usable) Color.Unspecified else Faded) },
                     supportingContent = {
                         val jobs = model.irPrinter
-                        Text(if (model.beam.choice == InfraredChoice.PRINTER && jobs != null) "Printer, ${jobs.bytes} bytes received" else portText(model.beam, model.beamRelay),
+                        Text(reason ?: if (model.beam.choice == InfraredChoice.PRINTER && jobs != null) "Printer, ${jobs.bytes} bytes received" else portText(model.beam, model.beamRelay),
                             color = if (usable) Color.Unspecified else Faded)
                     },
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = if (usable) Modifier.clickableRow { choosing = LinkKind.BEAM } else Modifier,
                 )
             }
-            ConnRow.BLUETOOTH -> ConnItem("Bluetooth", device.bluetooth, if (device.bluetooth) bluetoothText(model.bluetooth, model.radio) else null) { choosing = LinkKind.BLUETOOTH }
+            ConnRow.BLUETOOTH -> ConnItem("Bluetooth", device.bluetooth, if (device.bluetooth) bluetoothText(model.bluetooth, model.radio) else device.reasonFor(Device.BLUETOOTH)) { choosing = LinkKind.BLUETOOTH }
             ConnRow.SERIAL -> {
                 val jobs = model.plpPrinter
                 val text = when {
-                    !device.serialPort -> null
+                    !device.serialPort -> device.reasonFor(Device.SERIAL)
                     model.serialSync -> "Sync Manager"
                     model.serial.choice == InfraredChoice.PLP_PRINTER && model.serial.error == null && jobs != null ->
                         RunningSheets.pcPrinterText(jobs.state)
@@ -712,8 +712,8 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                 }
                 ConnItem("Serial port", device.serialPort, text) { choosing = LinkKind.SERIAL }
             }
-            ConnRow.USB -> if (device.usbNetwork) ConnItem("USB", device.usb, if (device.usb) (if (model.usbCable) "On" else "Off") else null) { choosing = LinkKind.USB }
-                else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else null) { choosing = LinkKind.USB }
+            ConnRow.USB -> if (device.usbNetwork) ConnItem("USB", device.usb, if (device.usb) (if (model.usbCable) "On" else "Off") else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
+                else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
                 val drive = model.zaurusUsbDriveAttached
@@ -747,7 +747,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             enabled = ready && !adapter && model.hpPcCard in listOf("off", "ethernet"),
             onChange = model::changeHpEthernet)
     }
-    if (model.device.pendingUsb.isNotEmpty()) ConnItem(model.device.pendingUsb, false, null) { }
+    if (model.device.pendingUsb.isNotEmpty()) ConnItem(model.device.pendingUsb, false, Device.HARDWARE_REASON) { }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }
 }
 

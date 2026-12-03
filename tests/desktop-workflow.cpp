@@ -2004,8 +2004,10 @@ for line in s.makefile('rb'):
             if (QTest::currentTestFailed()) return;
             for (const char* name : {"machineReset", "machineSave", "machineSaveCopy", "machineHardReset"})
                 QVERIFY2(window.findChild<QAction*>(name)->isVisible(), name);
-            for (const char* name : {"machineNetwork", "machineKeyboard", "machineHold"})
+            for (const char* name : {"machineNetwork", "machineHold"})
                 QVERIFY2(!window.findChild<QAction*>(name)->isVisible(), name);
+            // It has infrared, so the infrared keyboard shows, greyed until Frond runs it there.
+            QVERIFY(window.findChild<QAction*>("machineKeyboard")->isVisible() && !window.findChild<QAction*>("machineKeyboard")->isEnabled());
             QTRY_VERIFY(window.findChild<QComboBox*>("serialMode")->isEnabled());
             QCOMPARE(window.findChild<QSlider*>("runningContrast")->value(), 30);
             hotSync->click();
@@ -4187,7 +4189,7 @@ for line in s.makefile('rb'):
         QVERIFY(!window.findChild<RunningBar*>("runningBar")->isVisible());
         QStringList items;
         for (auto* action : window.menuBar()->actions().first()->menu()->actions()) if (!action->isSeparator()) items << action->text();
-        QCOMPARE(items, QStringList({"&Import session…", "C&ards…", "&Connections…", "Sync Manager…", "&Firmware…", "&Settings…", "&Quit"}));
+        QCOMPARE(items, QStringList({"&Import session…", "C&ards…", "&Connections…", "Messaging Centre…", "Sync Manager…", "&Firmware…", "&Settings…", "&Quit"}));
         auto* list = window.findChild<QListWidget*>("sessionList");
         emit list->itemActivated(list->item(0));
         auto* sd = window.findChild<QLabel*>("sdState");
@@ -5148,10 +5150,10 @@ for line in s.makefile('rb'):
         QCOMPARE(bar->findChild<QLabel*>("barName")->text(), QString("Menu"));
         QCOMPARE(bar->findChild<QLabel*>("barSubtitle")->text(), QString("Exact"));
         auto menuAction = [&](const char* name) { auto* a = window.findChild<QAction*>(name); if (!a) qWarning("no %s", name); return a; };
-        // The T|X has no Hold; the rows it has are there and the others are not.
+        // The T|X has no Hold or microphone; the rows it has are there and the others are not.
         QVERIFY(!menuAction("machineHold")->isVisible());
         QVERIFY(!menuAction("machineGamepad")->isVisible());
-        QVERIFY(menuAction("machineMicrophone")->isVisible() && !menuAction("machineMicrophone")->isEnabled());
+        QVERIFY(!menuAction("machineMicrophone")->isVisible());
         for (auto* name : {"machineKeyboard", "machineNetwork", "machineScreenshot", "machineSave", "machineReset"})
             QTRY_VERIFY2_WITH_TIMEOUT(menuAction(name)->isVisible() && menuAction(name)->isEnabled(), name, 4000);
         QTimer answer; answer.setInterval(30);

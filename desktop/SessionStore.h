@@ -159,6 +159,24 @@ struct Preferences {
     bool controllerMapSet{false};
     QString controllerMap;
 };
+// A port or microphone the device doesn't have starts off, so an older session that had one on loads
+// without it. Returns whether anything changed.
+inline bool dropAbsentPeripherals(frondFirmware::Device device, Preferences* prefs) {
+    if (device == frondFirmware::Device::automatic) return false;
+    const auto off = QStringLiteral("off");
+    bool changed = false;
+    auto drop = [&](DeviceHardware5 part, QString& value) {
+        if (value != off && !frondFirmware::has(device, part)) value = off, changed = true;
+    };
+    drop(DeviceHardware5::infrared, prefs->infrared);
+    drop(DeviceHardware5::serial, prefs->serial);
+    drop(DeviceHardware5::usb, prefs->usb);
+    drop(DeviceHardware5::bluetooth, prefs->bluetooth);
+    if (prefs->serial == QLatin1String("keyboard") && !frondFirmware::runs(device, DeviceHardware5::serialKeyboard))
+        prefs->serial = off, changed = true;
+    if (prefs->microphone && !frondFirmware::has(device, DeviceHardware5::microphone)) prefs->microphone = false, changed = true;
+    return changed;
+}
 // The core's arguments for the Music output setting: none for FM, or for a choice with nothing picked.
 inline QStringList musicArguments(const Preferences& prefs) {
     if (prefs.musicOutput == QLatin1String("soundfont") && !prefs.soundFont.isEmpty()) return {"--music-soundfont", prefs.soundFont};

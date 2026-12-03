@@ -215,8 +215,19 @@ data class MachineSettings(
         if (speed != CpuSpeed.ORIGINAL) addAll(listOf("--speed", CpuSpeed.forCore(speed, m68k).arg))
     }
 
-    // A device without an engine choice runs Exact, whatever was saved.
-    fun forDevice(device: Device) = if (!device.engineChoice && engine != Engine.EXACT) copy(engine = Engine.EXACT) else this
+    // A device without an engine choice runs Exact, whatever was saved. A port or microphone the device doesn't have
+    // starts off, so an older session that had one on loads without it.
+    fun forDevice(device: Device): MachineSettings = copy(
+        engine = if (device.engineChoice) engine else Engine.EXACT,
+        infrared = if (device.has(Device.INFRARED)) infrared else InfraredChoice.OFF,
+        serial = when {
+            !device.has(Device.SERIAL) -> InfraredChoice.OFF
+            serial == InfraredChoice.KEYBOARD && !device.runs(Device.SERIAL_KEYBOARD) -> InfraredChoice.OFF
+            else -> serial
+        },
+        bluetooth = if (device.has(Device.BLUETOOTH)) bluetooth else BluetoothChoice.OFF,
+        microphone = microphone && device.has(Device.MICROPHONE),
+    )
 
     // The Revo Plus's model for the core.
     fun psionModelArguments(device: Device): List<String> =

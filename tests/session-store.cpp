@@ -238,6 +238,32 @@ class SessionStoreTest : public QObject {
     void initTestCase() { QVERIFY(directory.isValid()); QVERIFY(QDir().mkpath(folder())); }
     void cleanup() { QDir(folder()).removeRecursively(); QDir().mkpath(folder()); }
 
+    // A saved port or microphone the device doesn't have loads off; what it has stays.
+    void absentPeripheralsLoadOff() {
+        using frondFirmware::deviceFromId;
+        frondSessions::Preferences pilot;
+        pilot.infrared = "tcp:5030"; pilot.serial = "pty"; pilot.usb = "pty"; pilot.bluetooth = "socket:/x"; pilot.microphone = true;
+        QVERIFY(frondSessions::dropAbsentPeripherals(deviceFromId("pilot-1000"), &pilot));
+        QCOMPARE(pilot.infrared, QString("off"));
+        QCOMPARE(pilot.usb, QString("off"));
+        QCOMPARE(pilot.bluetooth, QString("off"));
+        QVERIFY(!pilot.microphone);
+        QCOMPARE(pilot.serial, QString("pty"));
+        frondSessions::Preferences dana;
+        dana.serial = "tcp:5023"; dana.infrared = "pty";
+        QVERIFY(frondSessions::dropAbsentPeripherals(deviceFromId("alphasmart-dana"), &dana));
+        QCOMPARE(dana.serial, QString("off"));
+        QCOMPARE(dana.infrared, QString("pty"));
+        // The Palm Portable Keyboard on a Palm V is greyed, so it starts off too.
+        frondSessions::Preferences v;
+        v.serial = "keyboard";
+        QVERIFY(frondSessions::dropAbsentPeripherals(deviceFromId("palm-v"), &v));
+        QCOMPARE(v.serial, QString("off"));
+        frondSessions::Preferences tx;
+        tx.serial = "pty"; tx.infrared = "pty"; tx.bluetooth = "socket:/x";
+        QVERIFY(!frondSessions::dropAbsentPeripherals(deviceFromId("palm-tx"), &tx));
+        QCOMPARE(tx.bluetooth, QString("socket:/x"));
+    }
     void refusalReason() {
         // A load refusal from the core is the failure's main text, not only under Details.
         QCOMPARE(frondSessions::refusal("args: x\nsession refused: linked card committed history missing or invalid\nexit 1"),

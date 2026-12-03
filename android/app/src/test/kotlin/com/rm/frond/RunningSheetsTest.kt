@@ -274,7 +274,7 @@ class RunningSheetsTest {
         for (device in Device.entries) {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())
-            assertEquals(device.id, !device.listsPresentOnly || device.microphone, AudioRow.MICROPHONE in rows)
+            assertEquals(device.id, device.has(Device.MICROPHONE), AudioRow.MICROPHONE in rows)
             assertEquals(device.id, !device.listsPresentOnly, AudioRow.AUDIO_PREVIEW in rows)
             assertEquals(device.id, device.id in vibrating, AudioRow.RUMBLE in rows)
         }
@@ -283,13 +283,13 @@ class RunningSheetsTest {
     @Test fun connectionRowsFollowTheDevice() {
         for (device in Device.entries) {
             val rows = RunningSheets.connectionRows(device, off, false)
-            assertEquals(ConnRow.BEAM, rows.first())
+            assertEquals(device.id, device.has(Device.INFRARED), ConnRow.BEAM in rows)
             assertEquals(device.id, device.hotSyncButton, ConnRow.HOTSYNC in rows)
             assertEquals(device.id, device.zodiac, ConnRow.CRADLE in rows)
             assertEquals(device.id, !device.serialAbsent, ConnRow.SERIAL in rows)
-            assertEquals(device.id, !device.zaurus && (!device.listsPresentOnly || device.usb), ConnRow.USB in rows)
+            assertEquals(device.id, !device.zaurus && device.has(Device.USB), ConnRow.USB in rows)
             assertEquals(device.id, device.zaurus, ConnRow.ZAURUS_USB in rows)
-            assertEquals(device.id, !device.listsPresentOnly || device.bluetooth, ConnRow.BLUETOOTH in rows)
+            assertEquals(device.id, device.has(Device.BLUETOOTH), ConnRow.BLUETOOTH in rows)
             assertEquals(device.id, device.usbPrinter || device.usbWifi, ConnRow.USB_PORT in rows)
             assertEquals(device.id, device.builtInWifi, ConnRow.WIFI_MODULE in rows)
             assertFalse(ConnRow.DEBUGGER in rows)
@@ -304,7 +304,7 @@ class RunningSheetsTest {
         assertNull(ZaurusUsbMode.fromState("probe running"))
         assertNull(ZaurusUsbMode.fromState("on running rndis up"))
         assertEquals(listOf("off", "pc-link", "storage-probe"), ZaurusUsbMode.choices().map { it.first })
-        assertEquals(listOf("Off", "PC Link cable", "Drive probe"), ZaurusUsbMode.choices().map { it.second })
+        assertEquals(listOf("Off", "PC Link cable", "Read first sector"), ZaurusUsbMode.choices().map { it.second })
     }
 
     @Test fun retryAndDebuggerRowsAppearWhenNeeded() {

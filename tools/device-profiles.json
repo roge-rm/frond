@@ -80,6 +80,22 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "network",
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth"
+      ],
+      "hardware_supported": [
+        "network",
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 312000000,
@@ -177,6 +193,22 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "network",
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth"
+      ],
+      "hardware_supported": [
+        "network",
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 200000000,
@@ -287,6 +319,20 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "network",
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "network",
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 200000000,
@@ -384,6 +430,8 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [],
+      "hardware_supported": [],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 0,
@@ -463,6 +511,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "usb",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "infrared-keyboard",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 200000000,
@@ -560,6 +618,23 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth",
+        "microphone",
+        "camera"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth",
+        "microphone",
+        "camera"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 312000000,
@@ -657,6 +732,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "usb",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "infrared-keyboard",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 200000000,
@@ -736,6 +821,24 @@
       "hot_sync_button": false,
       "voice_key": true,
       "pending_usb": "",
+      "hardware_present": [
+        "network",
+        "infrared-keyboard",
+        "usb",
+        "infrared",
+        "bluetooth",
+        "microphone",
+        "camera"
+      ],
+      "hardware_supported": [
+        "network",
+        "infrared-keyboard",
+        "usb",
+        "infrared",
+        "bluetooth",
+        "microphone",
+        "camera"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 312000000,
@@ -833,6 +936,22 @@
       "hot_sync_button": false,
       "voice_key": true,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 200000000,
@@ -929,6 +1048,14 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "serial-keyboard"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1008,6 +1135,14 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "serial-keyboard"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1087,6 +1222,12 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial"
+      ],
+      "hardware_supported": [
+        "serial"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1166,6 +1307,12 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial"
+      ],
+      "hardware_supported": [
+        "serial"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1245,6 +1392,17 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1324,6 +1482,17 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1403,6 +1572,17 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1482,6 +1662,17 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1561,6 +1752,17 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1640,6 +1842,17 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1719,6 +1932,16 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1798,6 +2021,16 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 20250624,
@@ -1877,6 +2110,16 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -1956,6 +2199,16 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 16580608,
@@ -2035,6 +2288,18 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 33161216,
@@ -2151,6 +2416,18 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 33161216,
@@ -2267,6 +2544,18 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 33161216,
@@ -2383,6 +2672,17 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "serial-keyboard"
+      ],
       "colour_lcd": true,
       "os": "palm-os",
       "cpu_hz": 20250624,
@@ -2462,6 +2762,18 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": true,
       "os": "palm-os",
       "cpu_hz": 33161216,
@@ -2578,6 +2890,18 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": true,
       "os": "palm-os",
       "cpu_hz": 33161216,
@@ -2694,6 +3018,18 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": true,
       "os": "palm-os",
       "cpu_hz": 33161216,
@@ -2810,6 +3146,18 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "serial-keyboard"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": true,
       "os": "palm-os",
       "cpu_hz": 33161216,
@@ -2926,6 +3274,12 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "USB computer",
+      "hardware_present": [
+        "infrared"
+      ],
+      "hardware_supported": [
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 0,
@@ -3078,6 +3432,12 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "USB computer",
+      "hardware_present": [
+        "infrared"
+      ],
+      "hardware_supported": [
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 0,
@@ -3230,6 +3590,19 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 0,
@@ -3344,6 +3717,19 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared",
+        "bluetooth"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 0,
@@ -3458,6 +3844,17 @@
       "hot_sync_button": true,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "serial",
+        "usb",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 33161216,
@@ -3554,6 +3951,8 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [],
+      "hardware_supported": [],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 0,
@@ -3633,6 +4032,21 @@
       "hot_sync_button": false,
       "voice_key": true,
       "pending_usb": "",
+      "hardware_present": [
+        "network",
+        "infrared-keyboard",
+        "serial",
+        "usb",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "network",
+        "serial",
+        "usb",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "windows-ce",
       "cpu_hz": 296352000,
@@ -3730,6 +4144,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "usb",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "usb",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "linux",
       "cpu_hz": 416000000,
@@ -3829,6 +4253,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "usb",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "usb",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "linux",
       "cpu_hz": 416000000,
@@ -3928,6 +4362,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "usb",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "usb",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "linux",
       "cpu_hz": 416000000,
@@ -4027,6 +4471,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "usb",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "usb",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "linux",
       "cpu_hz": 416000000,
@@ -4126,6 +4580,14 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 36864000,
@@ -4205,6 +4667,14 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 36864000,
@@ -4284,6 +4754,14 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 36864000,
@@ -4363,6 +4841,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 18432000,
@@ -4444,6 +4932,14 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 18432000,
@@ -4525,6 +5021,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 18432000,
@@ -4606,6 +5112,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 36864000,
@@ -4687,6 +5203,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 36864000,
@@ -4768,6 +5294,16 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared",
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "epoc",
       "cpu_hz": 36864000,
@@ -4849,6 +5385,8 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [],
+      "hardware_supported": [],
       "colour_lcd": false,
       "os": "palm-os",
       "cpu_hz": 0,
@@ -4928,6 +5466,14 @@
       "hot_sync_button": false,
       "voice_key": false,
       "pending_usb": "",
+      "hardware_present": [
+        "serial",
+        "infrared"
+      ],
+      "hardware_supported": [
+        "serial",
+        "infrared"
+      ],
       "colour_lcd": false,
       "os": "windows-ce",
       "cpu_hz": 60000000,

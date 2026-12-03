@@ -59,7 +59,8 @@ class PsionRevoTest {
         val d = revo
         assertFalse(d.infraredKeyboard)
         assertTrue(Device.TX.infraredKeyboard)
-        val ids = RunningMenu.rows(d, RunningMenu.State()).map { it.id }
+        val rows = RunningMenu.rows(d, RunningMenu.State())
+        val ids = rows.map { it.id }
         assertFalse(RunningMenu.Id.KEYBOARD in ids)
         assertFalse(RunningMenu.Id.MICROPHONE in ids || RunningMenu.Id.NETWORK in ids || RunningMenu.Id.PC_LINK in ids)
         assertTrue(RunningMenu.Id.HARD_RESET in ids && d.hardResetWorks)

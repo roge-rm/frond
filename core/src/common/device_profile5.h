@@ -1229,6 +1229,84 @@ inline bool deviceProfileDirectPpp5(int32_t deviceType) {
            deviceType != deviceTypePilotPersonal;
 }
 
+// The peripheral rows both apps show, one bit each. A part the device doesn't have is hidden; one it has that
+// Frond doesn't run yet is greyed with deviceHardwareReason5; the rest work.
+enum class DeviceHardware5 : uint32_t {
+    network = 1u << 0,          // the Network row: host network over Wi-Fi or NAT; not the Zaurus, whose is its CF card
+    infraredKeyboard = 1u << 1, // an infrared keyboard, on devices with infrared and no full keyboard of their own
+    serial = 1u << 2,
+    usb = 1u << 3,
+    infrared = 1u << 4,
+    bluetooth = 1u << 5,
+    microphone = 1u << 6,
+    camera = 1u << 7,
+    serialKeyboard = 1u << 8,   // the Palm Portable Keyboard, a serial port choice
+};
+inline constexpr DeviceHardware5 deviceHardwareAll5[] = {
+    DeviceHardware5::network, DeviceHardware5::infraredKeyboard, DeviceHardware5::serial, DeviceHardware5::usb,
+    DeviceHardware5::infrared, DeviceHardware5::bluetooth, DeviceHardware5::microphone, DeviceHardware5::camera,
+    DeviceHardware5::serialKeyboard};
+inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
+    switch (part) {
+        case DeviceHardware5::network: return "network";
+        case DeviceHardware5::infraredKeyboard: return "infrared-keyboard";
+        case DeviceHardware5::serial: return "serial";
+        case DeviceHardware5::usb: return "usb";
+        case DeviceHardware5::infrared: return "infrared";
+        case DeviceHardware5::bluetooth: return "bluetooth";
+        case DeviceHardware5::microphone: return "microphone";
+        case DeviceHardware5::camera: return "camera";
+        case DeviceHardware5::serialKeyboard: return "serial-keyboard";
+    }
+    return "";
+}
+// The note or tooltip on a greyed row for a part the device has.
+inline constexpr const char* deviceHardwareReason5 = "Not emulated yet";
+
+// What Frond runs, from the capabilities.
+inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
+    const auto& caps = p.capabilities;
+    const bool palmOs = deviceProfileOs5(p) == DeviceOs5::palmOs;
+    auto bit = [](bool on, DeviceHardware5 part) { return on ? uint32_t(part) : 0u; };
+    return bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
+               DeviceHardware5::network) |
+           // The Dana and the Treo have their own keyboards.
+           bit(palmOs && caps.keyboard && caps.infrared && !deviceTypeIsDana5(p.deviceType) &&
+               p.board != DeviceBoard5::pxa270Treo650, DeviceHardware5::infraredKeyboard) |
+           bit(caps.serial, DeviceHardware5::serial) | bit(caps.usb, DeviceHardware5::usb) |
+           bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
+           bit(caps.microphone, DeviceHardware5::microphone) | bit(p.frontend.camera, DeviceHardware5::camera) |
+           bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard);
+}
+
+// What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
+// the Portable Keyboard for the V, m100 and m500 connectors too, and Frond only runs the cradle-port one.
+// It never fit the Pilot 1000 and 5000. Every device with infrared can take an infrared keyboard, except
+// those with a full keyboard of their own: the Zaurus, the Psions, Osaris and Geofox, the HP 360LX and the Dana.
+inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
+    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) || deviceType == deviceTypeHp360lx ||
+           deviceTypeIsDana5(deviceType);
+}
+inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
+    uint32_t pending = 0;
+    if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))
+        pending |= uint32_t(DeviceHardware5::infraredKeyboard);
+    if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&
+        (p.group == DeviceGroup5::palmClassic || p.group == DeviceGroup5::ibm))
+        pending |= uint32_t(DeviceHardware5::serialKeyboard);
+    return pending & ~deviceProfileSupportedHardware5(p);
+}
+
+inline uint32_t deviceProfilePresentHardware5(const DeviceProfile5& p) {
+    return deviceProfileSupportedHardware5(p) | deviceProfilePendingHardware5(p);
+}
+inline bool deviceProfileHas5(const DeviceProfile5& p, DeviceHardware5 part) {
+    return (deviceProfilePresentHardware5(p) & uint32_t(part)) != 0;
+}
+inline bool deviceProfileRuns5(const DeviceProfile5& p, DeviceHardware5 part) {
+    return (deviceProfileSupportedHardware5(p) & uint32_t(part)) != 0;
+}
+
 // The clock an ARM device runs at in Original speed before its guest has set one: the profile's CPU
 // clock, 100 MHz for the boards without one (the Zodiac works its own out). PXA devices then follow
 // their CCCR and CLKCFG.

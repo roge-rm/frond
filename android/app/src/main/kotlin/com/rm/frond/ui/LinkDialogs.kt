@@ -307,7 +307,7 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             val current = if (model.serialSync) InfraredChoice.SYNC_MANAGER else model.serial.choice
             val choices = remember(current, sync, model.device) {
                 InfraredChoice.serialChoices(current, LinkStore.choices(InfraredChoice.folder(context)), model.device.modem, sync,
-                    ppp = model.device.directPpp, keyboard = model.device.serialKeyboard, listenPort = SerialRelay.defaultPort,
+                    ppp = model.device.directPpp, keyboard = model.device.has(com.rm.frond.Device.SERIAL_KEYBOARD), listenPort = SerialRelay.defaultPort,
                     plpPrinter = model.plpPrinter != null, printer = model.serialPrinterJobs != null)
             }
             val ask = rememberPrintPermissionRequest()
@@ -323,7 +323,8 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
                 else -> null
             }
             var leaving by remember { mutableStateOf<String?>(null) }
-            ConnectionChoiceDialog("Serial port", current, onDismiss, choices) {
+            val greyed = model.device.reasonFor(com.rm.frond.Device.SERIAL_KEYBOARD)?.let { mapOf(InfraredChoice.KEYBOARD to it) } ?: emptyMap()
+            ConnectionChoiceDialog("Serial port", current, onDismiss, choices, greyed) {
                 if (it != current && arriving?.receiving == true) leaving = it else change(it)
             }
             leaving?.let { next ->
