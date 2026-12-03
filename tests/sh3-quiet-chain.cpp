@@ -1,4 +1,5 @@
-// Chained steps (Exact's quiet chain and Fast's block runner) against single Exact steps.
+// Chained steps (the block runner both engines use, and the quiet chain alone) against
+// one-instruction steps, the path FROND_SH3_SINGLE_STEP gives the HP LX machine.
 #include "sh3-test-memory.h"
 
 #include <algorithm>
@@ -40,6 +41,7 @@ struct Pair {
     Budget budget;
     unsigned blockInstructions{};
     unsigned longestStep{};
+    unsigned retired{}, referenceRetired{};
 
     explicit Pair(bool useFast) : fast(useFast) { budget.cpu = &cpu; }
 
@@ -60,24 +62,28 @@ struct Pair {
         cpu.setRegisters(regs);
     }
 
-    // One chained step, then the reference catches up one instruction at a time.
+    // One chained step, then the reference catches up one instruction at a time. An exception
+    // can end a chain after some retired instructions, so the reference steps those first.
     Sh3::StepResult step() {
         const auto result = cpu.step(fast, chainBudget(budget));
-        if (result == Sh3::StepResult::retired) {
-            blockInstructions += cpu.compiledInstructions();
-            longestStep = std::max(longestStep, cpu.retiredInstructions());
-            unsigned cycles = 0;
-            for (unsigned i = 0; i < cpu.retiredInstructions(); ++i) {
-                assert(reference.step() == Sh3::StepResult::retired);
-                cycles += reference.pipelineCycles();
-            }
-            assert(cpu.pipelineCycles() == cycles);
-        } else {
-            assert(result == Sh3::StepResult::exception);
-            assert(reference.step() == Sh3::StepResult::exception);
-            assert(cpu.pipelineCycles() == reference.pipelineCycles());
-            assert(cpu.lastEvent() == reference.lastEvent());
+        blockInstructions += cpu.compiledInstructions();
+        longestStep = std::max(longestStep, cpu.retiredInstructions());
+        retired += cpu.retiredInstructions();
+        unsigned cycles = 0;
+        for (unsigned i = 0; i < cpu.retiredInstructions(); ++i) {
+            assert(reference.step() == Sh3::StepResult::retired);
+            cycles += reference.pipelineCycles();
+            ++referenceRetired;
         }
+        if (result == Sh3::StepResult::exception) {
+            assert(reference.step() == Sh3::StepResult::exception);
+            cycles += reference.pipelineCycles();
+            assert(cpu.lastEvent() == reference.lastEvent());
+        } else {
+            assert(result == Sh3::StepResult::retired);
+        }
+        assert(cpu.pipelineCycles() == cycles);
+        assert(retired == referenceRetired);
         check();
         return result;
     }
@@ -426,6 +432,165 @@ void exceptionHandler(bool useFast) {
     assert(pair.cpu.registers().pc == p1 + 0x600 && pair.cpu.registers().spc == p1 + 0x116);
 }
 
+// Faults that end a chain: RTE, LDC SR or LDTLB reached in user mode after a few ADDs, or
+// LDC SR or RTE in a branch's delay slot in privileged code. The handler reloads the TLB entry
+// and returns to the code with RTE, so the faults repeat with warm lines.
+enum class Fault { userRte, userLdcSr, userLdtlb, slotLdcSr, slotRte };
+
+void faultInChain(bool useFast, Fault fault) {
+    Pair pair(useFast);
+    constexpr uint32_t userVa = 0x00400000, userPhysical = 0x1000, privilegedCode = p1 + 0x800;
+    pair.code(p1 + 0x100, {
+        0x1738,  // MOV.L R3,@(0x20,R7): PTEH
+        0x1749,  // MOV.L R4,@(0x24,R7): PTEL
+        0x0038,  // LDTLB
+        0x7b01,  // ADD #1,R11
+        0x460e,  // LDC R6,SR: BL clear
+        0x484e,  // LDC R8,SPC
+        0x493e,  // LDC R9,SSR
+        0x002b,  // RTE
+        0x0009,  // NOP
+    });
+    const bool user = fault == Fault::userRte || fault == Fault::userLdcSr || fault == Fault::userLdtlb;
+    const uint16_t faulting = fault == Fault::userRte || fault == Fault::slotRte ? 0x002b :
+                              fault == Fault::userLdtlb ? 0x0038 : 0x450e;
+    const std::vector<uint16_t> body = user ? std::vector<uint16_t>{0x7a01, 0x7a01, 0x7a01, faulting, 0x0009}
+                                            : std::vector<uint16_t>{0x7a01, 0x7a01, 0x7a01, 0xa002, faulting, 0x0009};
+    pair.code(user ? p1 + userPhysical : privilegedCode, body);
+    Sh3::Registers regs{};
+    regs.pc = p1 + 0x100;
+    regs.sr = 0x700000f0;  // MD, RB, BL as on exception entry
+    regs.vbr = p1;
+    regs.r[3] = userVa;
+    regs.r[4] = userPhysical | 0x17c;  // V, user read/write, 4 KB, cacheable, dirty
+    regs.r[6] = 0x60000000;
+    regs.r[7] = 0xffffffd0;
+    regs.r[8] = user ? userVa : privilegedCode;
+    regs.r[9] = user ? 0 : 0x40000000;
+    pair.start(regs);
+    for (auto* each : {&pair.cpu, &pair.reference}) {
+        Sh3::Translation translation;
+        assert(each->mmu().writeInternal(0xffffffe0, 4, 5, {}, translation) && !translation.event);
+    }
+    unsigned exceptions = 0;
+    for (unsigned budget : {64u, 5u, 7u, 13u, 1024u}) {
+        pair.budget.cycles = budget;
+        for (unsigned i = 0; i < 120; ++i) exceptions += pair.step() == Sh3::StepResult::exception;
+    }
+    assert(exceptions > 20 && pair.cpu.registers().r[10] > 20);
+    assert(pair.cpu.lastEvent() == 0 || pair.cpu.lastEvent() == (user ? 0x180 : 0x1a0));
+    // The handler and RTE in one step; in privileged code the ADDs and the branch too.
+    assert(pair.longestStep >= (user ? 9u : 13u));
+    assert(!useFast || pair.blockInstructions > 0);
+}
+
+// An interrupt held by BL or IMASK is taken right after an RTE whose SSR clears it, at the
+// first instruction of the return address, with the RTE inside a chain.
+void rteUnblocksInterrupt(bool useFast, bool imask) {
+    Pair pair(useFast);
+    const uint32_t masked = imask ? 0x400000f0 : 0x50000000;
+    pair.code(p1 + 0x800, {
+        0x7a01,  // ADD #1,R10
+        0x7a01,  // ADD #1,R10
+        0x002b,  // RTE to SPC with SSR: MD only
+        0x7c01,  // ADD #1,R12 in the slot
+    });
+    pair.code(p1 + 0x900, {
+        0x7d01,  // ADD #1,R13
+        0x4e0e,  // LDC R14,SR: masked again
+        0xaf7c,  // BRA back to 0x800
+        0x0009,  // NOP
+    });
+    pair.code(p1 + 0x600, {0xaffe, 0x0009});  // Interrupt handler: BRA to itself
+    Sh3::Registers regs{};
+    regs.pc = p1 + 0x800;
+    regs.sr = masked;
+    regs.ssr = 0x40000000;
+    regs.spc = p1 + 0x900;
+    regs.vbr = p1;
+    regs.r[14] = masked;
+    pair.start(regs);
+    for (unsigned i = 0; i < 100; ++i) assert(pair.step() == Sh3::StepResult::retired);
+    const auto isMasked = [&] {
+        const auto pc = pair.cpu.registers().pc;
+        return (pc >= p1 + 0x904 && pc <= p1 + 0x906) || (pc >= p1 + 0x800 && pc <= p1 + 0x806);
+    };
+    pair.budget.cycles = 3;
+    while (!isMasked()) assert(pair.step() == Sh3::StepResult::retired);
+    assert((pair.cpu.registers().sr & 0x100000f0) == (masked & 0x100000f0));
+    pair.budget.cycles = 64;
+    pair.cpu.setInterrupt(0x400, 15);
+    pair.reference.setInterrupt(0x400, 15);
+    unsigned steps = 0;
+    while (pair.step() == Sh3::StepResult::retired) assert(++steps < 10);
+    assert(pair.cpu.registers().pc == p1 + 0x600 && pair.cpu.registers().spc == p1 + 0x900);
+    assert(pair.cpu.lastEvent() == 0x400);
+    assert(pair.longestStep >= 8);
+}
+
+// A translation held in the soft TLB, then a quiet PTEH write that changes the ASID or an MMUCR
+// write that flushes the TLB, then a load from the same page in the same chain: it must fault.
+void translationChangeInChain(bool useFast, bool flushTlb) {
+    Pair pair(useFast);
+    constexpr uint32_t userVa = 0x00400000, dataPhysical = 0x3000;
+    // The handler for a TLB miss (ASID change) and for TLB invalid (flushed entry), event 0x040 both.
+    for (uint32_t vector : {0x100u, 0x400u})
+        pair.code(p1 + vector, {
+            0x7b01,  // ADD #1,R11
+            0x4c4e,  // LDC R12,SPC
+            0x4d3e,  // LDC R13,SSR
+            0x002b,  // RTE
+            0x0009,  // NOP
+        });
+    pair.code(p1 + 0x800, {
+        0x1758,                     // MOV.L R5,@(0x20,R7): PTEH, ASID 0
+        0x1749,                     // MOV.L R4,@(0x24,R7): PTEL
+        0x0038,                     // LDTLB
+        0x6132,                     // MOV.L @R3,R1
+        0x6132,                     // MOV.L @R3,R1
+        0x7a01,                     // ADD #1,R10
+        flushTlb ? uint16_t(0x1784)   // MOV.L R8,@(0x10,R7): MMUCR, TF
+                 : uint16_t(0x1768),  // MOV.L R6,@(0x20,R7): PTEH, ASID 1
+        0x6132,                     // MOV.L @R3,R1: TLB miss
+        0x7a01,                     // ADD #1,R10, not reached
+    });
+    pair.word(p1 + dataPhysical, 0x1234);
+    Sh3::Registers regs{};
+    regs.pc = p1 + 0x800;
+    regs.sr = 0x40000000;
+    regs.vbr = p1;
+    regs.r[3] = userVa;
+    regs.r[4] = dataPhysical | 0x17c;  // V, user read/write, 4 KB, cacheable, dirty, not shared
+    regs.r[5] = userVa;
+    regs.r[6] = userVa | 1;
+    regs.r[7] = 0xffffffd0;
+    regs.r[8] = 5;
+    regs.r[12] = p1 + 0x800;
+    regs.r[13] = 0x40000000;
+    pair.start(regs);
+    for (auto* each : {&pair.cpu, &pair.reference}) {
+        Sh3::Translation translation;
+        assert(each->mmu().writeInternal(0xffffffe0, 4, 5, {}, translation) && !translation.event);
+    }
+    unsigned misses = 0, chained = 0;
+    for (unsigned budget : {64u, 9u, 13u, 1024u}) {
+        pair.budget.cycles = budget;
+        for (unsigned i = 0; i < 80; ++i) {
+            const auto from = pair.cpu.registers().pc;
+            const auto result = pair.step();
+            if (result == Sh3::StepResult::exception) misses += pair.cpu.lastEvent() == 0x040;
+            // A load through the soft TLB and the write that changes it in one step.
+            else if (from >= p1 + 0x800 && from <= p1 + 0x808 && pair.cpu.registers().pc == p1 + 0x80e)
+                ++chained;
+        }
+    }
+    const auto& now = pair.cpu.registers();
+    assert(misses > 20 && (now.r[11] == misses || now.r[11] + 1 == misses));
+    assert(now.r[10] == misses || now.r[10] == misses + 1);
+    assert(chained > 10);
+    assert(!useFast || pair.blockInstructions > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -440,6 +605,10 @@ int main() {
         blockEnteredAfterLoad(useFast);
         exceptionHandler(useFast);
         sideExits(useFast);
+        for (auto fault : {Fault::userRte, Fault::userLdcSr, Fault::userLdtlb, Fault::slotLdcSr, Fault::slotRte})
+            faultInChain(useFast, fault);
+        for (bool imask : {false, true}) rteUnblocksInterrupt(useFast, imask);
+        for (bool flushTlb : {false, true}) translationChangeInChain(useFast, flushTlb);
     }
     std::cout << "SH-3 quiet chain passed\n";
 }

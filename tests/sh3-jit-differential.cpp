@@ -2,6 +2,7 @@
 #include "sh3-test-memory.h"
 
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <random>
 
@@ -632,13 +633,17 @@ void chainsOnlyWithinDeadline() {
 
 void boardDeadlineChangesWithInput() {
     using Step = Sh7707::Soc::Step;
-    for (bool useIrqPin : {false, true}) {
+    for (bool useIrqPin : {false, true})
+    for (bool fastEngine : {false, true}) {
         std::vector<uint8_t> rom(48);
         rom[0] = 0xfe; rom[1] = 0xaf;    // BRA to itself
         rom[2] = 0x01; rom[3] = 0x72;    // ADD #1,R2
         rom[32] = 0x01; rom[33] = 0x21;  // MOV.W R0,@R1
+        // Exact runs the block runner too, so the reference is the test-only single-step path.
+        setenv("FROND_SH3_SINGLE_STEP", "1", 1);
         HpLx::Machine exact(HpLx::Board::spitfire, rom);
-        HpLx::Machine fast(HpLx::Board::spitfire, rom, false, true, true);
+        unsetenv("FROND_SH3_SINGLE_STEP");
+        HpLx::Machine fast(HpLx::Board::spitfire, rom, false, true, fastEngine);
         for (auto* machine : {&exact, &fast}) {
             auto& cpu = machine->soc().cpu();
             const auto programInterrupt = [&](uint32_t address, uint16_t value) {

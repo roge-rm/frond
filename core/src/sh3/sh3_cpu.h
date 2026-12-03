@@ -51,7 +51,8 @@ class Cpu {
     void setInterrupt(uint16_t event, unsigned priority);
     void setInterrupt(uint16_t event, uint16_t event2, unsigned priority, bool ignoreBlock = false);
     void clearInterrupt();
-    // fast runs decoded blocks of quiet instructions (the Fast engine); results and timing match Exact.
+    // fast runs decoded blocks of quiet instructions (both HP LX engines); results and timing match
+    // one-instruction steps.
     StepResult step(bool fast = false, RunBudget budget = {});
     unsigned retiredInstructions() const { return retired; }
     unsigned compiledInstructions() const { return fastExecuted ? retired - shortRetired - interpretedRetired : 0; }

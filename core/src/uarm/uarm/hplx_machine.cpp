@@ -96,6 +96,13 @@ bool idleSkipEnabled() {
     return !value || std::string_view(value) != "0";
 }
 
+// Test only: FROND_SH3_SINGLE_STEP=1 runs Exact one instruction a step, without the block
+// runner or quiet chains, as the reference the runner is checked against.
+bool singleStepEnabled() {
+    const char* value = std::getenv("FROND_SH3_SINGLE_STEP");
+    return value && std::string_view(value) == "1";
+}
+
 template <size_t Count>
 bool romWords(const std::vector<uint8_t>& rom, uint32_t offset, const uint16_t (&words)[Count]) {
     if (rom.size() < offset + Count * 2) return false;
@@ -239,7 +246,9 @@ Machine::Machine(Board board, std::vector<uint8_t> rom, bool oracleTiming, bool 
             }, [](void* context, unsigned socket, uint8_t old, uint8_t value) {
                 static_cast<Machine*>(context)->cardControlChanged(socket, old, value);
             }}, !oracleTiming && modelCost, &readMap),
-      fastOn(!oracleTiming && modelCost && fastEngine) {
+      fastOn(!oracleTiming && modelCost && fastEngine),
+      singleStep(!fastOn && singleStepEnabled()),
+      runnerOn(!oracleTiming && modelCost && !singleStep) {
     initialiseInputs();
 }
 
@@ -598,7 +607,8 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
     const uint64_t limit = loop == Sh3::RomLoop::delay ? delayLoopLimit :
                            (loop == Sh3::RomLoop::none && fastOn) ? 1024 : 256;
     Context context{*this, rates, std::min(budgetTicks, limit)};
-    const auto result = chip.step(fastOn, {&context, [](void* opaque) {
+    // Both engines run the block runner; Exact keeps its shorter step limit.
+    const auto result = chip.step(runnerOn, {&context, [](void* opaque) {
         const auto& context = *static_cast<Context*>(opaque);
         auto& machine = context.machine;
         if (context.budget < 2) return 0u;
@@ -608,7 +618,7 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
         // requested stop tick. This also preserves the probe's end-of-run state.
         const auto budget = 2 * context.budget - (now & 1) - 1;
         return unsigned(std::min(budget, machine.executionDeadline - now) / machine.lastRunningHalfTicks);
-    }, loop, true});
+    }, loop, !singleStep});
     if (result == Sh7707::Soc::Step::retired) {
         const auto& cpu = chip.cpu();
         retiredCount += cpu.retiredInstructions();

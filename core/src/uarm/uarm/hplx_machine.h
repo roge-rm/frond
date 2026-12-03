@@ -141,6 +141,8 @@ class Machine {
     void resetCard(unsigned socket);
     void cardControlChanged(unsigned socket, uint8_t old, uint8_t value);
     bool fastOn{};
+    bool singleStep{};  // Test-only single-instruction Exact
+    bool runnerOn{};    // Decoded block runner, in Fast and Exact
     uint64_t retiredCount{};
     uint64_t jitInstructions{};
     uint64_t shortInstructions{};
