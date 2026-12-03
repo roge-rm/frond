@@ -1311,6 +1311,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
 
+        // The Treo's RTC follows the host's clock as the other PXA Palms do, and guest time where runs must repeat.
+        if (treo && !(options.emulatedTime || options.runFor || options.script))
+            static_cast<SocPXA*>(soc)->SetRtcHostTimed(true);
+
         if (treoVariant == treo650Firmware::Variant::Gsm120 && options.messagingFolder && options.messagingMachine) {
             auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
             constexpr frondRadio::MessagingCapabilities capabilities{true, true};

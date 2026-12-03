@@ -157,6 +157,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool HoldSwitchSupported() const override;
     Attention GuestAttention() override;
     bool TreoKeyboardLight() const;
+    // The Treo's RTC: host time plus the guest's offset, or guest seconds (the default) where runs must repeat.
+    void SetRtcHostTimed(bool hostTimed);
+    void ForwardClock(uint64_t seconds) override;
     std::string PhoneState() const;
     bool SetPhonePower(bool on);
     bool SetPhoneSim(bool in);

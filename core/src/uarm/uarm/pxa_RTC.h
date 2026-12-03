@@ -10,6 +10,12 @@
 struct PxaRtc;
 
 void pxaRtcUseGuestClock(PxaRtc* rtc, uint32_t (*seconds)(void*), void* context);
+// A guest-clock RTC (the Treo's) counts the host's Palm-epoch time plus its offset when host-timed, and guest
+// seconds in runs that must repeat. Switching keeps the time it reads.
+void pxaRtcSetHostTimed(PxaRtc* rtc, bool hostTimed);
+bool pxaRtcHostTimed(const PxaRtc* rtc);
+// Moves a writable counter on by `seconds`, as for a session closed that long.
+void pxaRtcForward(PxaRtc* rtc, uint64_t seconds);
 void pxaRtcSetWakeCallback(PxaRtc* rtc, void (*callback)(void*), void* context);
 void pxaRtcRefreshInterrupts(PxaRtc* rtc);
 

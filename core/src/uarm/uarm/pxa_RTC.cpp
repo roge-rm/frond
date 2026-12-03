@@ -26,6 +26,7 @@ struct PxaRtc {
     bool unixEpoch;
     uint32_t (*guestSeconds)(void*);
     void* guestClockContext;
+    bool hostTimed;  // a guest-clock RTC counting the host's Palm-epoch time instead
 
     uint32_t RTAR;  // RTC alarm
     uint32_t RTTR;  // RTC trim - we ignore this alltogether
@@ -59,7 +60,9 @@ static bool pxaRtcWritableCounter(const PxaRtc* rtc) {
 }
 
 static uint32_t pxaRtcSourceSeconds(const PxaRtc* rtc) {
-    return rtc->guestSeconds ? rtc->guestSeconds(rtc->guestClockContext) : pxaRtcHostNow();
+    if (rtc->guestSeconds)
+        return rtc->hostTimed ? uint32_t(palmEpochSeconds()) : rtc->guestSeconds(rtc->guestClockContext);
+    return pxaRtcHostNow();
 }
 
 static uint64_t pxaRtcCounter(const PxaRtc* rtc) {
@@ -205,6 +208,20 @@ void pxaRtcUseGuestClock(PxaRtc* rtc, uint32_t (*seconds)(void*), void* context)
     rtc->lastAlarmCheck = pxaRtcCounter(rtc);
 }
 
+void pxaRtcSetHostTimed(PxaRtc* rtc, bool hostTimed) {
+    if (!rtc->guestSeconds || rtc->hostTimed == hostTimed) return;
+    const uint32_t value = pxaRtcCounter(rtc);
+    rtc->hostTimed = hostTimed;
+    rtc->counterOffset = value - pxaRtcSourceSeconds(rtc);
+}
+
+bool pxaRtcHostTimed(const PxaRtc* rtc) { return rtc->guestSeconds && rtc->hostTimed; }
+
+void pxaRtcForward(PxaRtc* rtc, uint64_t seconds) {
+    // The next tick matches any alarm passed, as the elapsed-count compare allows.
+    if (pxaRtcWritableCounter(rtc)) rtc->counterOffset += uint32_t(seconds);
+}
+
 void pxaRtcSetWakeCallback(PxaRtc* rtc, void (*callback)(void*), void* context) {
     rtc->wakeCallback = callback;
     rtc->wakeContext = context;
@@ -218,8 +235,14 @@ void pxaRtcSave(struct PxaRtc *rtc, T &savestate) {
     auto chunk = savestate.GetChunk(ChunkType::pxaRtc, version);
     if (!chunk) ERR("unable to allocate chunk");
 
+    // A guest-clock counter saves its offset from guest seconds either way, so the state restores the same in
+    // guest-timed runs.
+    const uint32_t offset = rtc->counterOffset;
+    if (pxaRtcHostTimed(rtc))
+        rtc->counterOffset = uint32_t(pxaRtcCounter(rtc)) - rtc->guestSeconds(rtc->guestClockContext);
     SaveChunkHelper helper(*chunk);
     rtc->DoSaveLoad(helper, version);
+    rtc->counterOffset = offset;
 }
 
 template <typename T>
@@ -241,6 +264,9 @@ void pxaRtcLoad(struct PxaRtc *rtc, T &loader) {
         rtc->lastAlarmCheck = now;
     } else if (gotVersion == 0) {
         rtc->lastAlarmCheck = pxaRtcCounter(rtc);
+    } else if (pxaRtcHostTimed(rtc) && gotVersion >= 2) {
+        // The saved time goes on from the host's clock; the scheduler is restored first.
+        rtc->counterOffset += rtc->guestSeconds(rtc->guestClockContext) - uint32_t(palmEpochSeconds());
     }
 }
 

@@ -269,7 +269,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     cpuSetPollPeek(cpu, GpioPeekCB, this);
     rtc = pxaRtcInit(mem, ic, spitz);
     if (treo) pxaRtcUseGuestClock(rtc, [](void* context) {
-        // The Treo restarts setup through a two-second RTC alarm during sleep.
+        // Guest seconds for runs that must repeat. The front end makes it host-timed (SetRtcHostTimed), as the
+        // other PXA Palms read the host's clock.
         return uint32_t(static_cast<SocPXA*>(context)->GetTime() / 1_sec);
     }, this);
     ffUart = pxaUartInit(mem, rescheduleCb, ic, PXA_FFUART_BASE, PXA_I_FFUART, socRev == 2);
@@ -914,6 +915,14 @@ bool SocPXA::PressHotSync() {
     return true;
 }
 bool SocPXA::HoldSwitchOn() const { return deviceHoldSwitchOn(dev); }
+void SocPXA::SetRtcHostTimed(bool hostTimed) {
+    if (treoBoard) pxaRtcSetHostTimed(rtc, hostTimed);
+}
+
+void SocPXA::ForwardClock(uint64_t seconds) {
+    if (treoBoard) pxaRtcForward(rtc, seconds);
+}
+
 SoC::Attention SocPXA::GuestAttention() { return treoBoard ? treoBoard->Attention() : Attention{}; }
 
 bool SocPXA::TreoKeyboardLight() const {
@@ -1558,7 +1567,8 @@ void SocPXA::OnBeforeReset() {
     if (!checkpointFenceDepth && !irReplacementDepth) deviceDisarmInput(dev);
     else microphoneInvalidatePending = true;
     resetRtc = pxaRtcRetained(rtc);
-    if (treoBoard) resetRtc.counterOffset += uint32_t(GetTime() / 1_sec);
+    // Guest time starts again from the power-on state; a guest-timed counter keeps its time.
+    if (treoBoard && !pxaRtcHostTimed(rtc)) resetRtc.counterOffset += uint32_t(GetTime() / 1_sec);
     resetHold = deviceHoldSwitchOn(dev);
     resetSpitzLidClosed = SpitzLidClosed();
     resetSpitzSwivelled = SpitzSwivelled();
