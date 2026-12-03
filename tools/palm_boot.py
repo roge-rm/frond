@@ -1334,12 +1334,13 @@ def zaurus_setup(core, root):
     a tap on the first page, five touch-panel targets, OK on the settings dialog, then the lower button on the
     pages after it until the launcher. The frame is the 480x640 panel, rotated."""
     end = time.monotonic() + 900
-    while zaurus_cross(core.frame(root / 'zaurus-page.png')) is None:
+    # A NAND that comes already calibrated (TRIsoft's SL-C3000 one) opens on the settings dialog instead.
+    while zaurus_cross(rows := core.frame(root / 'zaurus-page.png')) is None and not zaurus_dialog(rows):
         if time.monotonic() > end:
             raise AssertionError('zaurus first boot: no calibration target')
         core.tap(root, 240, 320, hold_ms=300)
         time.sleep(6)
-    for _ in range(5):
+    for _ in range(0 if zaurus_dialog(rows) else 5):
         target = core.wait_frame(root / 'zaurus-target.png', lambda rows: zaurus_cross(rows) is not None, 60)
         x, y = zaurus_cross(target)
         core.tap(root, x, y, hold_ms=400)
@@ -1348,9 +1349,10 @@ def zaurus_setup(core, root):
     for _ in range(6):
         core.tap(root, 465, 607, hold_ms=300)
         time.sleep(5)
-        if not zaurus_dialog(core.frame(root / 'zaurus-after-ok.png')):
+        if not zaurus_dialog(rows := core.frame(root / 'zaurus-after-ok.png')):
             break
-    for _ in range(10):
+    # Without more pages the launcher is up already, and a tap there would open the input method menu.
+    for _ in range(0 if zaurus_launcher(rows) else 10):
         core.tap(root, 20, 495, hold_ms=300)
         time.sleep(5)
         if zaurus_launcher(core.frame(root / 'zaurus-next.png')):

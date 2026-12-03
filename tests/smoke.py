@@ -109,6 +109,9 @@ IMAGES = PALM.parent.parent
 ZODIAC_ROM = PALM.parent / 'Tapwave/Zodiac-2/Tapwave-Zodiac-2-v1.1.rom'
 RX1950 = IMAGES / 'winmobile/HP/iPAQ-rx1950/ipaq_rx1950_wm5'
 ZAURUS = IMAGES / 'zaurus/Sharp'
+# The C3000's HDD1 archives have empty LC Font files, which its boot PROM supplies; without them Qtopia aborts and
+# the first boot never gets past Sharp's wait page. The disk takes the fonts from an 8 MiB CS0 dump of a real unit.
+ZAURUS_CS0 = Path(os.environ['FROND_ZAURUS_CS0']).expanduser() if os.environ.get('FROND_ZAURUS_CS0') else None
 SMOKE.update({
     # The Pilots and the OS 3 Palms.
     'pilot-1000': classic('pilot-1000', 'Pilot-1000/palmos10-en.rom'),
@@ -154,7 +157,7 @@ SMOKE.update({
                               'zaurus': True},
     'sharp-zaurus-sl-c3000': {'nor': ZAURUS / 'SL-C3000/recovery/SYSTC300.DBK', 'nand': None,
                               'hdd1': ZAURUS / 'SL-C3000/xlfag-hdd1/hdd1.tar.gz',
-                              'skip': 'stock first boot stalls on Sharp\'s wait-a-minute page (Fast and Exact, no disk writes); open in the core',
+                              'font_rom': ZAURUS_CS0,
                               'setup': 'zaurus_setup', 'reload_only': True, 'area': (0, 0, 480, 640),
                               'media': 'none', 'audio': 'speaker-focused', 'zaurus': True},
     'sharp-zaurus-sl-c3100': {'nor': ZAURUS / 'SL-C3100/recovery/extracted/SYSTC310/SYSTC310.DBK', 'nand': None,
@@ -416,7 +419,10 @@ def missing(device, action):
         return 'set FROND_PSION_IMAGES to the private Psion fixtures'
     if not cfg.get('psion') and not os.environ.get('FROND_DEVICE_IMAGES') and not cfg.get('optional'):
         return 'set FROND_DEVICE_IMAGES to the firmware folder (deviceimages/palm)'
-    for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand'), cfg.get('os'), cfg.get('cf'), cfg.get('hdd1')):
+    if 'font_rom' in cfg and not cfg['font_rom']:
+        return 'set FROND_ZAURUS_CS0 to an SL-C3000 CS0 dump for the LC Fonts'
+    for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand'), cfg.get('os'), cfg.get('cf'), cfg.get('hdd1'),
+                 cfg.get('font_rom')):
         if name and not (PALM / name).is_file():
             return f'firmware {PALM / name} is missing'
     return None
@@ -434,7 +440,8 @@ def make_session(device):
     cfg = SMOKE[device]
     if cfg.get('hdd1'):
         # The internal disk of the Zaurus models that have one, made from the model's HDD1 archive.
-        subprocess.run([str(CORE), '--zaurus-cf', '--device', device, '--hdd1', str(cfg['hdd1']),
+        fonts = ['--font-rom', str(cfg['font_rom']), '--require-fonts'] if cfg.get('font_rom') else []
+        subprocess.run([str(CORE), '--zaurus-cf', '--device', device, '--hdd1', str(cfg['hdd1']), *fonts,
                         '--output', str(work / 'microdrive.img')], check=True, capture_output=True)
     run = Run(device, work)
     try:
@@ -671,7 +678,7 @@ def list_devices(devices):
     for device in devices:
         cfg = SMOKE[device]
         core = 'frond-68k' if cfg.get('device', device) in palm_boot.DEVICES_68K else 'frond'
-        files = [cfg.get(k) for k in ('boot_nand', 'nor', 'nand', 'os', 'cf', 'hdd1') if cfg.get(k)]
+        files = [cfg.get(k) for k in ('boot_nand', 'nor', 'nand', 'os', 'cf', 'hdd1', 'font_rom') if cfg.get(k)]
         recipe = cfg.get('setup') or 'psion'
         found = [(PALM / f).is_file() for f in files]
         ok = hasattr(palm_boot, recipe) or cfg.get('psion')
