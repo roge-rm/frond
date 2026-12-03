@@ -5651,7 +5651,13 @@ void paintRevoKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art, 
     const RevoKeyLook look=revoKeyLook(variant);
     auto keys=[&] {
         for(size_t i=0;i<art.count;++i)
-            if(art.keys[i].part==RevoPart::keyboard)paintRevoKey(canvas,art.keys[i],held.Held(i),look);
+            if(art.keys[i].part==RevoPart::keyboard) {
+                RevoKeyArt key=art.keys[i];
+                // The Revo's rows are as far apart as the caps are high: the painted cap is
+                // shorter, the hit rect stays the art's.
+                if(revoFamily(variant)==RevoFamily::revo && key.bounds.h>=40) {++key.bounds.y;key.bounds.h-=3;}
+                paintRevoKey(canvas,key,held.Held(i),look);
+            }
     };
     if(g.chargeLight.w<=0) {keys();return;}
     const bool green = light == AttentionState::green;
