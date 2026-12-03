@@ -3487,11 +3487,14 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
 }
 
 // What's printed on each HP 360LX key, in hp360lxKey and profile order (US layout): the face, the shifted
-// character above it, the blue number-pad digit at its upper right, a drawn mark and the key's
-// colour.
-enum class LxMark { none, backspace, shift, caps, up, down, left, right, window, sun, on };
+// character above it, the number-pad digit in a small dark box at its upper right, a drawn mark,
+// the key's colour and the face's ink where it isn't the key's usual one.
+enum class LxMark { none, backspace, shift, caps, up, down, left, right, window, sun, on, homing };
 enum class LxKey { light, dark, teal };
-struct Hp360lxLegend { const char* face; const char* upper; const char* blue; LxMark mark; LxKey colour; };
+enum class LxInk { plain, blue, orange };
+struct Hp360lxLegend {
+    const char* face; const char* upper; const char* pad; LxMark mark; LxKey colour; LxInk ink{LxInk::plain};
+};
 const Hp360lxLegend hp360lxLegends[64]={
     {"ESC","","",LxMark::none,LxKey::dark},{"1","!","",LxMark::none,LxKey::light},
     {"2","@","",LxMark::none,LxKey::light},{"3","#","",LxMark::none,LxKey::light},
@@ -3509,8 +3512,8 @@ const Hp360lxLegend hp360lxLegends[64]={
     {"]","}","",LxMark::none,LxKey::light},{"\\","|","",LxMark::none,LxKey::light},
     {"TAB","","",LxMark::none,LxKey::dark},{"A","","",LxMark::none,LxKey::light},
     {"S","","",LxMark::none,LxKey::light},{"D","","",LxMark::none,LxKey::light},
-    {"F","","",LxMark::none,LxKey::light},{"G","","",LxMark::none,LxKey::light},
-    {"H","","",LxMark::none,LxKey::light},{"J","","1",LxMark::none,LxKey::light},
+    {"F","","",LxMark::homing,LxKey::light},{"G","","",LxMark::none,LxKey::light},
+    {"H","","",LxMark::none,LxKey::light},{"J","","1",LxMark::homing,LxKey::light},
     {"K","","2",LxMark::none,LxKey::light},{"L","","3",LxMark::none,LxKey::light},
     {";",":","",LxMark::none,LxKey::light},{"'","\"","",LxMark::none,LxKey::light},
     {"ENTER","","",LxMark::none,LxKey::dark},
@@ -3522,228 +3525,299 @@ const Hp360lxLegend hp360lxLegends[64]={
     {"/","?","",LxMark::none,LxKey::light},{"","","",LxMark::up,LxKey::dark},
     {"","","",LxMark::caps,LxKey::dark},
     {"CTRL","","",LxMark::none,LxKey::dark},{"","","",LxMark::window,LxKey::dark},
-    {"ALT","","",LxMark::none,LxKey::dark},{"","","",LxMark::sun,LxKey::teal},
-    {"","","",LxMark::on,LxKey::light},{"FN","","",LxMark::none,LxKey::dark},
+    {"ALT","","",LxMark::none,LxKey::dark,LxInk::blue},{"","","",LxMark::sun,LxKey::teal},
+    {"","","",LxMark::on,LxKey::light},{"Fn","","",LxMark::none,LxKey::dark,LxInk::orange},
     {"DEL","","",LxMark::none,LxKey::dark},{"","","",LxMark::left,LxKey::dark},
     {"","","",LxMark::down,LxKey::dark},{"","","",LxMark::right,LxKey::dark},
 };
 
-// HP 360LX: a charcoal clamshell. The lid's lower bezel with a small round light at each corner and
-// the hinge barrel across the middle, then the base with its keyboard in a darker recessed deck:
-// light grey keys with black legends, dark grey modifiers with white ones, the teal backlight key,
-// blue number-pad digits and the Fn functions printed in blue and orange round the keys. Hidden,
-// the strip ends under the barrel.
+// HP 360LX: a slate grey clamshell. The lid's lower bezel with the dark slot behind the hinge and
+// a small round light at each corner, the hinge barrel with the pen's ends either side of it, then
+// the base: the keyboard well with a thin rim, light grey keys with dark italic legends, slate
+// modifiers with a pale edge and white legends, the teal backlight key, number-pad digits in small
+// dark boxes, the Fn functions printed in blue and orange round the keys, and the front lip curving
+// down to the latch in the middle. Hidden, the strip ends under the barrel.
 void paintHp360lxControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                           const DeviceControlView& view) {
     const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
     const float W=width;
     const int ox=(width-profile.width)/2;
+    const float L=ox,R=ox+profile.width,cx=(L+R)*0.5f;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
-    const Rgb body{54,55,59};
+    const Rgb body{60,65,74};
     auto grain=[&](float x,float y) {return Rgb{3,3,3}*speckle(x,y);};
     canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{16,16,18};});
-    // The lid's lower bezel, darkening into the shadow above the barrel.
-    const float lidEnd=20;
-    canvas.paint(0,0,W,lidEnd+1,[&](float,float y) {return canvas.edge(y-lidEnd);},[&](float x,float y,Rgb) {
-        return body*(1.04f-0.22f*std::pow(clamp01(y/lidEnd),2.f))+grain(x,y);
-    });
-    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{24,25,28};});
-    canvas.paint(0,lidEnd-2,W,lidEnd+2,[&](float,float y) {return canvas.edge(std::fabs(y-lidEnd+1)-0.5f)*0.5f;},
-                 [](float,float,Rgb) {return Rgb{96,98,104};});
-    // The small round lights at the bezel's lower corners.
-    for(float lx:{ox+18.f,ox+profile.width-18.f}) {
-        const float ly=10;
-        canvas.paint(lx-5,ly-5,lx+5,ly+5,[&](float x,float y) {return canvas.edge(std::hypot(x-lx,y-ly)-3.4f);},
-                     [&](float,float y,Rgb) {return mix(Rgb{20,21,24},Rgb{70,72,78},clamp01((y-ly+3.4f)/6.8f));});
-        canvas.paint(lx-5,ly-5,lx+5,ly+5,[&](float x,float y) {return canvas.edge(std::hypot(x-lx,y-ly)-2.4f);},
+
+    // The lid's lower bezel: a dark line under the LCD, the slot the barrel turns in and the lights.
+    const float lidEnd=34;
+    const SDL_Rect lid{int(L),-20,profile.width,int(lidEnd)+20};
+    canvas.paint(L,0,R,lidEnd+1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(lid,10,x,y));},
+                 [&](float x,float y,Rgb) {return body*(1.08f-0.16f*clamp01(y/lidEnd))+grain(x,y);});
+    canvas.paint(L,0,R,3,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{22,24,28};});
+    const SDL_Rect slot{int(cx-224),4,448,14};
+    canvas.paint(slot.x-1,slot.y-1,slot.x+slot.w+1,slot.y+slot.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(slot,3,x,y));
+    },[](float,float,Rgb) {return Rgb{12,12,15};});
+    canvas.paint(slot.x-2,slot.y-2,slot.x+slot.w+2,slot.y+2,[&](float x,float y) {
+        return canvas.edge(std::fabs(deviceRoundedDistance(slot,3,x,y)+0.2f)-0.4f)*0.5f*float(y<slot.y+1);
+    },[](float,float,Rgb) {return Rgb{24,26,30};});
+    for(float lx:{L+21.f,R-21.f}) {
+        const float ly=25;
+        canvas.paint(lx-5,ly-5,lx+5,ly+5,[&](float x,float y) {return canvas.edge(std::fabs(std::hypot(x-lx,y-ly)-3.2f)-0.6f);},
+                     [&](float,float y,Rgb) {return mix(Rgb{24,26,30},Rgb{104,110,120},clamp01((y-ly+3.2f)/6.4f));});
+        canvas.paint(lx-4,ly-4,lx+4,ly+4,[&](float x,float y) {return canvas.edge(std::hypot(x-lx,y-ly)-2.6f);},
                      [&](float x,float y,Rgb) {
-            return mix(Rgb{58,62,60},Rgb{30,32,32},clamp01((y-ly+2.4f)/4.8f))+Rgb{60,62,60}*clamp01(1-std::hypot(x-lx+0.8f,y-ly+0.9f));
+            return Rgb{70,74,76}+Rgb{40,42,42}*clamp01(1-std::hypot(x-lx+0.7f,y-ly+0.8f)/1.6f);
         });
     }
-    // The base's top behind the hinge, and the hinge barrel between the base's two arms.
-    const float baseTop=lidEnd+1,c0=lidEnd+3,c1=44;
-    canvas.paint(0,baseTop,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
-        return body*(0.86f+0.1f*clamp01((y-baseTop)/30))+grain(x,y);
-    });
-    const SDL_Rect barrel{int(ox+70),int(c0),profile.width-140,int(c1-c0)};
-    canvas.paint(barrel.x-2,c0-2,barrel.x+barrel.w+2,c1+3,[&](float x,float y) {
-        return canvas.edge(deviceRoundedDistance(barrel,8,x,y-1.5f)-1)*0.6f;
-    },[](float,float,Rgb) {return Rgb{8,8,10};});
-    canvas.paint(barrel.x-1,c0-1,barrel.x+barrel.w+1,c1+1,[&](float x,float y) {
-        return canvas.edge(deviceRoundedDistance(barrel,8,x,y));
-    },[&](float x,float y,Rgb) {
-        const float t=clamp01((y-c0)/(c1-c0));
-        return body*(0.5f+0.62f*std::pow(std::sin(t*3.14159265f),0.6f)-0.12f*t)+grain(x,y);
-    });
-    canvas.paint(barrel.x,c0,barrel.x+barrel.w,c1,[&](float x,float y) {
-        return canvas.edge(std::fabs(y-c0-7)-0.5f)*0.35f*canvas.edge(deviceRoundedDistance(barrel,8,x,y)+2);
-    },[](float,float,Rgb) {return Rgb{130,132,138};});
-    if(!view.keyboard) {
-        canvas.paint(0,H-2,W,H,[&](float,float y) {return canvas.edge(std::fabs(y-H+0.6f)-0.6f)*0.7f;},
-                     [](float,float,Rgb) {return Rgb{90,92,98};});
-        return;
-    }
 
-    // The keyboard deck: recessed and darker, its upper edge in shadow, and the base's front lip
-    // under it with the latch slot in the middle and rounded lower corners.
-    const float corner=22;
-    auto bodyEdge=[&](float x,float y) {
-        const SDL_Rect r{0,-int(corner)-2,int(W),int(H+corner)+2};
-        return deviceRoundedDistance(r,corner,x,y);
+    // The base behind and below the hinge, its front lip curving down to the latch in the middle.
+    const float baseTop=28,lip=view.keyboard ? 286 : H-2,front=view.keyboard ? 295 : H,bump=7;
+    auto baseDistance=[&](float x,float y) {
+        if(!view.keyboard)return std::max(y-H,baseTop-y);
+        const SDL_Rect r{int(L),int(baseTop),profile.width,int(front-baseTop)};
+        const float d=deviceRoundedDistance(r,28,x,y);
+        // A shallow curve below the lip's middle, blended in.
+        const float e=std::max(std::fabs(x-cx)-50,0.f)/40,curve=front+bump*(1-std::min(1.f,e*e))-y;
+        return std::min(d,std::max(-curve,std::fabs(x-cx)-94));
     };
-    canvas.paint(0,H-corner-2,W,H,[&](float x,float y) {return canvas.edge(-bodyEdge(x,y))*float(y>H-corner-1);},
-                 [](float,float,Rgb) {return Rgb{16,16,18};});
-    const SDL_Rect deck=shifted({6,52,628,110});
-    auto dd=[&](float x,float y) {return deviceRoundedDistance(deck,10,x,y);};
-    canvas.paint(deck.x-2,deck.y-2,deck.x+deck.w+2,deck.y+deck.h+2,[&](float x,float y) {
-        return canvas.edge(std::fabs(dd(x,y)-0.8f)-0.6f)*clamp01((y-deck.y-deck.h*0.4f)/30);
-    },[](float,float,Rgb) {return Rgb{110,112,118};});
-    canvas.paint(deck.x,deck.y,deck.x+deck.w,deck.y+deck.h,[&](float x,float y) {return canvas.edge(dd(x,y));},
-                 [&](float x,float y,Rgb) {
-        Rgb c=Rgb{33,34,37}+grain(x,y);
-        return c*(1-0.45f*clamp01(1-(y-deck.y)/5.f));
+    canvas.paint(L,baseTop,R,H,[&](float x,float y) {return canvas.edge(baseDistance(x,y));},[&](float x,float y,Rgb) {
+        if(y>lip)return body*(0.74f-0.08f*clamp01((y-lip)/10))+grain(x,y);
+        return body*(0.86f+0.08f*clamp01((y-baseTop)/120))+grain(x,y);
     });
-    const float lip=H-7;
-    canvas.paint(0,lip-1,W,lip+1,[&](float,float y) {return canvas.edge(std::fabs(y-lip)-0.4f)*0.5f;},
-                 [](float,float,Rgb) {return Rgb{100,102,108};});
-    {
-        const SDL_Rect slot=shifted({300,int(lip)+1,40,4});
-        canvas.paint(slot.x-1,slot.y-1,slot.x+slot.w+1,slot.y+slot.h+1,[&](float x,float y) {
-            return canvas.edge(deviceRoundedDistance(slot,2,x,y));
+    if(view.keyboard) {
+        canvas.paint(L,lip-1,R,lip+2,[&](float x,float y) {
+            return canvas.edge(std::fabs(y-lip-0.3f)-0.5f)*0.55f*canvas.edge(baseDistance(x,y)+4);
+        },[](float,float,Rgb) {return Rgb{116,122,132};});
+        const SDL_Rect latch{int(cx-15),int(front),30,5};
+        canvas.paint(latch.x-1,latch.y-1,latch.x+latch.w+1,latch.y+latch.h+1,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(latch,1.2f,x,y));
         },[](float,float,Rgb) {return Rgb{14,14,16};});
     }
 
-    const Rgb black{26,26,28},white{238,238,236},blue{86,128,214},orange{226,128,40};
-    const SilverKeyLook light{Rgb{14,14,16},Rgb{228,228,222},Rgb{198,198,192},Rgb{6,6,6},Rgb{72,74,80},black,black,
-                              0.7f,0.72f,0.08f};
-    const SilverKeyLook dark{Rgb{12,12,14},Rgb{116,120,128},Rgb{80,84,92},Rgb{6,6,8},Rgb{72,74,80},white,white,
-                             0.7f,0.65f,0.08f};
-    const SilverKeyLook teal{Rgb{12,12,14},Rgb{78,182,156},Rgb{36,134,112},Rgb{6,8,8},Rgb{72,74,80},white,white,
-                             0.7f,0.65f,0.08f};
-    auto text=[&](const char* t,float gx,float gy,float size,float weight,Rgb ink) {
-        const float hw=tg50TextWidth(t,size)*0.5f+2;
-        canvas.paint(gx-hw,gy-2*size-1,gx+hw,gy+8*size+1,[&](float x,float y) {
-            return canvas.edge(tg50TextDistance(t,x-gx,y-gy,size)-weight);
-        },[&](float,float,Rgb) {return ink;});
+    // The hinge barrel and the pen's ends either side of it, shaded as cylinders, with their
+    // shadow on the base.
+    const float c0=12,c1=42;
+    canvas.paint(L+30,c1-4,R-30,c1+6,[&](float x,float y) {
+        return canvas.edge(std::max(y-c1-4,std::fabs(x-cx)-276))*0.55f*clamp01((y-c1+4)/4);
+    },[](float,float,Rgb) {return Rgb{14,15,18};});
+    auto cylinder=[&](float top,float bottom,float x,float y,Rgb base) {
+        const float t=clamp01((y-top)/(bottom-top));
+        return base*(0.45f+0.7f*std::pow(std::sin(t*3.14159265f),0.7f)-0.25f*t+0.18f*clamp01(1-std::fabs(t-0.28f)*6))+grain(x,y);
     };
-    auto mark=[&](float gx,float gy,float reach,Rgb ink,auto distance) {
+    for(int side:{-1,1}) {
+        // The pen's end: rounded at the outside, butting against the barrel.
+        const float p0=14,p1=40,inner=cx+side*222.f,outer=cx+side*286.f;
+        const SDL_Rect pen{int(std::min(inner,outer)),int(p0),int(std::fabs(outer-inner)),int(p1-p0)};
+        auto pd=[&](float x,float y) {
+            const float tip=deviceRoundedDistance(pen,11,x,y);
+            const float flat=box(x,y,pen.x,pen.y,pen.x+pen.w,pen.y+pen.h);
+            return side*(x-cx-side*254.f)<0 ? flat : tip;
+        };
+        canvas.paint(pen.x-1,p0-1,pen.x+pen.w+1,p1+1,[&](float x,float y) {return canvas.edge(pd(x,y));},
+                     [&](float x,float y,Rgb) {return cylinder(p0,p1,x,y,Rgb{74,78,82});});
+    }
+    const SDL_Rect barrel{int(cx-224),int(c0),448,int(c1-c0)};
+    canvas.paint(barrel.x-1,c0-1,barrel.x+barrel.w+1,c1+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(barrel,5,x,y));
+    },[&](float x,float y,Rgb) {return cylinder(c0,c1,x,y,body);});
+    for(float bx:{float(barrel.x),float(barrel.x+barrel.w)})
+        canvas.paint(bx-1.5f,c0,bx+1.5f,c1,[&](float x,float y) {
+            return canvas.edge(std::fabs(x-bx)-0.5f)*canvas.edge(deviceRoundedDistance(barrel,5,x,y)+0.5f)*0.7f;
+        },[](float,float,Rgb) {return Rgb{20,22,26};});
+    if(!view.keyboard) {
+        canvas.paint(L,H-2,R,H,[&](float,float y) {return canvas.edge(std::fabs(y-H+0.6f)-0.6f)*0.7f;},
+                     [](float,float,Rgb) {return Rgb{100,104,112};});
+        return;
+    }
+
+    // The keyboard well: a thin rim, lit along its lower edge, round a slightly lighter panel.
+    const SDL_Rect well=shifted({12,54,616,222});
+    auto wd=[&](float x,float y) {return deviceRoundedDistance(well,12,x,y);};
+    canvas.paint(well.x-2,well.y-2,well.x+well.w+2,well.y+well.h+2,[&](float x,float y) {return canvas.edge(wd(x,y)-1.4f);},
+                 [&](float x,float y,Rgb) {
+        const float t=clamp01((y-well.y)/well.h);
+        return mix(Rgb{24,26,30},Rgb{118,124,134},clamp01(t*1.4f-0.2f))+grain(x,y);
+    });
+    canvas.paint(well.x,well.y,well.x+well.w,well.y+well.h,[&](float x,float y) {return canvas.edge(wd(x,y));},
+                 [&](float x,float y,Rgb) {
+        Rgb c=body*(1.08f-0.14f*clamp01((y-well.y)/well.h))+grain(x,y);
+        return c*(1-0.3f*clamp01(1-(y-well.y)/4.f));
+    });
+
+    const Rgb ink{34,36,42},white{236,238,240},blue{104,138,228},orange{226,142,52};
+    const Rgb printBlue{88,124,220};
+    const SilverKeyLook light{Rgb{34,37,43},Rgb{210,212,208},Rgb{174,177,175},Rgb{6,6,6},Rgb{84,90,100},ink,ink,
+                              0.9f,0.74f,0.1f};
+    const SilverKeyLook dark{Rgb{18,20,24},Rgb{104,114,128},Rgb{74,82,96},Rgb{6,6,8},Rgb{84,90,100},white,white,
+                             0.9f,0.72f,0.1f};
+    const SilverKeyLook teal{Rgb{14,20,20},Rgb{44,170,150},Rgb{18,124,108},Rgb{8,10,10},Rgb{84,90,100},white,white,
+                             0.9f,0.72f,0.1f};
+    // Italic text in the keyboard's font: slant leans the top right; gx is the line's centre.
+    auto text=[&](const char* t,float gx,float gy,float size,float weight,Rgb colour,float slant=0.22f) {
+        const float hw=tg50TextWidth(t,size)*0.5f+2+slant*4*size;
+        canvas.paint(gx-hw,gy-2*size-1,gx+hw,gy+8*size+1,[&](float x,float y) {
+            return canvas.edge(tg50TextDistance(t,x-gx+slant*(y-gy-3*size),y-gy,size)-weight);
+        },[&](float,float,Rgb) {return colour;});
+    };
+    auto mark=[&](float gx,float gy,float reach,Rgb colour,auto distance) {
         canvas.paint(gx-reach,gy-reach,gx+reach,gy+reach,[&](float x,float y) {
             return canvas.edge(distance(x-gx,y-gy));
-        },[&](float,float,Rgb) {return ink;});
+        },[&](float,float,Rgb) {return colour;});
     };
     // A filled triangle pointing along (dx,dy).
     auto arrow=[&](float u,float v,float dx,float dy) {
         const float a=u*dx+v*dy,b=-u*dy+v*dx;
-        return std::max(-a-2.6f,a*0.6f+std::fabs(b)*0.8f-1.6f);
+        return std::max(-a-3.4f,a*0.62f+std::fabs(b)*0.8f-2.1f);
     };
     // Shift's outlined up arrow.
     auto shiftArrow=[&](float u,float v) {
-        const std::array<std::array<float,2>,7> a{{{0,-4.6f},{5,-0.2f},{2,-0.2f},{2,4},{-2,4},{-2,-0.2f},{-5,-0.2f}}};
-        return std::fabs(polygon(u,v,a))-0.5f;
+        const std::array<std::array<float,2>,7> a{{{0,-5.6f},{6.4f,0.2f},{2.6f,0.2f},{2.6f,5},{-2.6f,5},{-2.6f,0.2f},{-6.4f,0.2f}}};
+        return std::fabs(polygon(u,v,a))-0.6f;
     };
-    // A printed label on the deck, in the gap above or under a key.
     std::vector<std::pair<SDL_Rect,int>> keys;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         if(b.section!=DeviceControlSection::keyboard || i>=size_t(hp360lxKeyCount))continue;
         const int index=int(i);
-        keys.push_back({shifted(b.bounds),index});
+        const SDL_Rect r=shifted(b.bounds);
+        keys.push_back({r,index});
         const auto& legend=hp360lxLegends[index];
         const auto& look=legend.colour==LxKey::dark ? dark : legend.colour==LxKey::teal ? teal : light;
-        const SDL_Rect r=shifted(b.bounds);
         const bool held=down(b.key);
         const float kc=deviceButtonCorner(profile,b);
+        // A soft shadow below the key on the panel.
+        canvas.paint(r.x-2,r.y,r.x+r.w+2,r.y+r.h+4,[&](float x,float y) {
+            return clamp01(0.5f-deviceRoundedDistance(r,kc,x,y-1.8f)/2.2f)*0.5f;
+        },[](float,float,Rgb) {return Rgb{12,13,16};});
         paintSilverKey(canvas,r,kc,held,b.icon,1,look,false);
         const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink;
-        const Rgb ink=held ? look.ink*0.75f+look.faceBottom*0.25f : look.ink;
-        if(*legend.upper) {
-            text(legend.upper,kx-3,r.y+1.6f+sink,0.75f,0.45f,ink);
-            text(legend.face,kx-3,r.y+8.2f+sink,0.75f,0.45f,ink);
-        } else if(std::strlen(legend.face)>1) {
-            text(legend.face,kx,ky-2.6f,0.72f,0.42f,ink);
-        } else if(*legend.face) {
-            text(legend.face,*legend.blue ? kx-3 : kx,ky-3.5f,1.05f,0.55f,ink);
+        if(legend.colour!=LxKey::light) {
+            // The modifiers' pale moulded edge, widest along the bottom.
+            canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+2,[&](float x,float y) {
+                const float d=deviceRoundedDistance(r,kc,x,y-sink),t=clamp01((y-r.y)/r.h);
+                return canvas.edge(std::fabs(d+1.1f+0.5f*t)-0.7f-0.5f*t)*(held ? 0.35f : 0.6f);
+            },[](float,float,Rgb) {return Rgb{164,172,182};});
         }
-        if(*legend.blue) {
-            // The number pad digit: white on a small blue square at the upper right.
-            const SDL_Rect tag{int(r.x+r.w-10),int(r.y+2+sink),8,7};
+        Rgb face=legend.ink==LxInk::blue ? blue : legend.ink==LxInk::orange ? orange*0.85f : look.ink;
+        if(held)face=face*0.8f+look.faceBottom*0.2f;
+        const float dx=*legend.pad ? -5 : -1.5f;
+        if(*legend.upper) {
+            text(legend.upper,kx-5,r.y+3.6f+sink,1.15f,0.68f,face);
+            text(legend.face,kx-5,r.y+14.6f+sink,1.15f,0.72f,face);
+        } else if(std::strlen(legend.face)>1) {
+            text(legend.face,kx,ky-3.3f,1.1f,0.66f,face);
+        } else if(*legend.face) {
+            text(legend.face,kx+dx,ky-5.2f,1.75f,0.95f,face);
+        }
+        if(*legend.pad) {
+            // The number pad digit: light on a small dark box at the upper right.
+            const SDL_Rect tag{int(r.x+r.w-12),int(r.y+3+sink),9,8};
             canvas.paint(tag.x-1,tag.y-1,tag.x+tag.w+1,tag.y+tag.h+1,[&](float x,float y) {
                 return canvas.edge(deviceRoundedDistance(tag,1.5f,x,y));
-            },[&](float,float,Rgb) {return held ? blue*0.75f : blue;});
-            text(legend.blue,tag.x+tag.w*0.5f,tag.y+1.6f,0.6f,0.42f,white);
+            },[&](float,float,Rgb) {return held ? Rgb{80,86,96} : Rgb{96,102,112};});
+            text(legend.pad,tag.x+tag.w*0.5f,tag.y+1.6f,0.8f,0.4f,Rgb{230,232,234},0.15f);
         }
         switch(legend.mark) {
             case LxMark::backspace:
-                mark(kx,ky,9,ink,[&](float u,float v) {
-                    return std::min(segment(u,v,-6,0,5,0)-0.8f,arrow(u+5,v,-1,0)+0.4f);
+                mark(kx,ky,10,face,[&](float u,float v) {
+                    return std::min(box(u,v,-1,-1.6f,6.5f,1.6f)-0.2f,arrow(u+4,v,-1,0));
                 });
                 break;
-            case LxMark::shift: mark(kx,ky,8,ink,shiftArrow);break;
+            case LxMark::shift: mark(kx,ky+0.4f,12,face,[&](float u,float v) {return shiftArrow(u/1.35f,v/1.35f)*1.35f;});break;
             case LxMark::caps:
-                text("CAPS",kx,r.y+1.4f+sink,0.55f,0.38f,ink);
-                mark(kx,ky+2.6f,7,ink,[&](float u,float v) {return shiftArrow(u*1.35f,v*1.35f)/1.35f;});
+                text("CAPS",kx,r.y+3+sink,0.72f,0.38f,face,0.1f);
+                mark(kx,ky+4.4f,7,face,[&](float u,float v) {return shiftArrow(u*1.45f,v*1.45f)/1.45f;});
                 break;
-            case LxMark::up: mark(kx,ky,6,ink,[&](float u,float v) {return arrow(u,v,0,-1);});break;
-            case LxMark::down: mark(kx,ky,6,ink,[&](float u,float v) {return arrow(u,v,0,1);});break;
-            case LxMark::left: mark(kx,ky,6,ink,[&](float u,float v) {return arrow(u,v,-1,0);});break;
-            case LxMark::right: mark(kx,ky,6,ink,[&](float u,float v) {return arrow(u,v,1,0);});break;
+            case LxMark::up: mark(kx,ky,7,face,[&](float u,float v) {return arrow(u,v,0,-1);});break;
+            case LxMark::down: mark(kx,ky,7,face,[&](float u,float v) {return arrow(u,v,0,1);});break;
+            case LxMark::left: mark(kx,ky,7,face,[&](float u,float v) {return arrow(u,v,-1,0);});break;
+            case LxMark::right: mark(kx,ky,7,face,[&](float u,float v) {return arrow(u,v,1,0);});break;
             case LxMark::window:
                 // A plain window of four panes.
-                mark(kx,ky,7,ink,[&](float u,float v) {
-                    return std::min({std::fabs(box(u,v,-5,-4,5,4))-0.5f,std::fabs(u)-0.4f+std::max(0.f,std::fabs(v)-4),
-                                     std::fabs(v)-0.4f+std::max(0.f,std::fabs(u)-5)});
+                mark(kx,ky,8,face,[&](float u,float v) {
+                    return std::min({std::fabs(box(u,v,-5.5f,-4.5f,5.5f,4.5f))-0.55f,
+                                     std::fabs(u)-0.45f+std::max(0.f,std::fabs(v)-4.5f),
+                                     std::fabs(v)-0.45f+std::max(0.f,std::fabs(u)-5.5f)});
                 });
                 break;
             case LxMark::sun:
-                mark(kx,ky,7,ink,[&](float u,float v) {
-                    float d=std::hypot(u,v)-2;
+                mark(kx,ky,8,face,[&](float u,float v) {
+                    float d=std::hypot(u,v)-2.4f;
                     for(int n=0;n<8;++n) {
                         const float c=std::cos(degrees(45*n)),sn=std::sin(degrees(45*n));
-                        d=std::min(d,segment(u,v,3.2f*c,3.2f*sn,5.4f*c,5.4f*sn)-0.55f);
+                        d=std::min(d,segment(u,v,3.8f*c,3.8f*sn,6.2f*c,6.2f*sn)-0.65f);
                     }
                     return d;
                 });
                 break;
-            case LxMark::on: text("ON",r.x+r.w-14,ky-2.6f,0.72f,0.42f,ink);break;
+            case LxMark::on: text("ON",r.x+r.w-14,ky-3.6f,1.2f,0.5f,face);break;
+            case LxMark::homing:
+                // The small bar that finds F and J by touch.
+                mark(kx+dx+(index==32 ? 4.5f : 0),r.y+r.h-5+sink,5,face,[&](float u,float v) {
+                    return segment(u,v,-2,0,2,0)-0.6f;
+                });
+                break;
             default: break;
         }
     }
-    // Printed round the keys: the orange pound over 3, Num Lock under Ctrl and Off under the space
-    // bar, Contrast over < and >, and the blue PgUp, Home, PgDn and End by the arrows.
+
+    // Printed on the panel: the model number at the top right, the orange pound over 3, Num Lock
+    // under Ctrl and Off under the space bar, Contrast over < and >, and the blue PgUp, Home,
+    // PgDn and End over the arrows.
     auto keyRect=[&](int index) {
         for(const auto& k:keys)if(k.second==index)return k.first;
         return SDL_Rect{0,0,0,0};
     };
-    auto above=[&](int index,const char* t,Rgb ink) {
+    {
+        // Letter-spaced, upright and right-aligned to the keys.
+        const char* model="360LX";
+        const float size=1.0f,gap=1.6f;
+        float w=0;
+        for(const char* c=model;*c;++c) {
+            const char one[2]={*c,0};
+            w+=tg50TextWidth(one,size)+(c[1] ? gap+1.8f*size : 0);
+        }
+        float x=L+612-w;
+        for(const char* c=model;*c;++c) {
+            const char one[2]={*c,0};
+            const float cw=tg50TextWidth(one,size);
+            text(one,x+cw*0.5f,58,size,0.5f,Rgb{176,182,192},0);
+            x+=cw+gap+1.8f*size;
+        }
+    }
+    auto above=[&](int index,const char* t,Rgb colour) {
         const SDL_Rect r=keyRect(index);
-        if(r.w)text(t,r.x+r.w*0.5f,r.y-3.6f,0.45f,0.34f,ink);
+        if(r.w)text(t,r.x+r.w*0.5f,r.y-8.2f,0.72f,0.4f,colour,0.12f);
     };
     {
         const SDL_Rect r=keyRect(3);
-        if(r.w)mark(r.x+r.w*0.5f,r.y-3.4f,4,orange,[&](float u,float v) {
-            return std::min({segment(u,v,-0.6f,-1.4f,-0.6f,2.2f),segment(u,v,-0.6f,-1.4f,0.2f,-2.2f),
-                             segment(u,v,0.2f,-2.2f,1.2f,-1.8f),segment(u,v,-1.6f,0.4f,0.8f,0.4f),
-                             segment(u,v,-1.8f,2.2f,1.6f,2.2f)})-0.32f;
+        if(r.w)mark(r.x+r.w*0.5f-2,r.y-6,5,orange,[&](float u,float v) {
+            u*=0.8f;v*=0.8f;
+            return (std::min({segment(u,v,-0.6f,-1.4f,-0.6f,2.2f),segment(u,v,-0.6f,-1.4f,0.2f,-2.2f),
+                              segment(u,v,0.2f,-2.2f,1.2f,-1.8f),segment(u,v,-1.6f,0.4f,0.8f,0.4f),
+                              segment(u,v,-1.8f,2.2f,1.6f,2.2f)})-0.38f)/0.8f;
         });
     }
-    above(52,"PGUP",blue);above(61,"HOME",blue);above(62,"PGDN",blue);above(63,"END",blue);
+    above(52,"PGUP",printBlue);above(61,"HOME",printBlue);above(62,"PGDN",printBlue);above(63,"END",printBlue);
     {
         const SDL_Rect a=keyRect(49),b=keyRect(50);
         if(a.w && b.w) {
-            const float y=a.y-3.6f,x0=a.x+3,x1=b.x+b.w-3;
-            text("CONTRAST",(x0+x1)*0.5f,y-0.4f,0.42f,0.3f,blue);
-            mark((x0+x1)*0.5f,y,(x1-x0)*0.5f+1,blue,[&](float u,float v) {
-                const float half=(x1-x0)*0.5f,gap=tg50TextWidth("CONTRAST",0.42f)*0.5f+2;
-                return std::min({segment(u,v,-half,1.2f,-gap,1.2f),segment(u,v,gap,1.2f,half,1.2f),
-                                 segment(u,v,-half,1.2f,-half,3),segment(u,v,half,1.2f,half,3)})-0.3f;
+            const float y=a.y-4.2f,x0=a.x+3,x1=b.x+b.w-3,mid=(x0+x1)*0.5f;
+            const char* label="- Contrast +";
+            text(label,mid,y-4.4f,0.66f,0.36f,printBlue,0.15f);
+            const float half=(x1-x0)*0.5f,gap=tg50TextWidth(label,0.66f)*0.5f+2;
+            mark(mid,y,half+1,printBlue,[&](float u,float v) {
+                return std::min({segment(u,v,-half,-2,-gap,-2),segment(u,v,gap,-2,half,-2),
+                                 segment(u,v,-half,-2,-half,1),segment(u,v,half,-2,half,1)})-0.4f;
             });
         }
     }
     {
         const SDL_Rect ctrl=keyRect(54),space=keyRect(58);
-        if(ctrl.w)text("NUM LOCK",ctrl.x+ctrl.w*0.5f,ctrl.y+ctrl.h+1.6f,0.45f,0.34f,orange);
-        if(space.w)text("OFF",space.x+space.w-14,space.y+space.h+1.6f,0.45f,0.34f,orange);
+        if(ctrl.w)text("Num Lock",ctrl.x+ctrl.w*0.5f,ctrl.y+ctrl.h+3,0.78f,0.42f,orange);
+        if(space.w)text("OFF",space.x+space.w-14,space.y+space.h+3,0.9f,0.48f,orange);
     }
 }
 

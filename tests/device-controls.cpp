@@ -3548,16 +3548,16 @@ static void zaurusSwivelRepaint() {
 static void hp360lxKeyboard() {
     const auto& profile = deviceControls(deviceTypeHp360lx);
     DeviceControlView controls;
-    assert(deviceControlsUnits(profile, controls) == 172);
+    assert(deviceControlsUnits(profile, controls) == 302);
     DisplayChange change;
     std::string error;
     assert(parseDisplayChange("keyboard=off", true, false, change, error) && change.keyboard == false);
     controls.keyboard = *change.keyboard;
-    assert(deviceControlsUnits(profile, controls) == 48);
+    assert(deviceControlsUnits(profile, controls) == 44);
     assert(!parseDisplayChange("jog=hidden", true, false, change, error));
     assert(parseDisplayChange("keyboard=on", true, false, change, error) && change.keyboard == true);
     Guest guest(deviceTypeHp360lx);
-    DisplayConfiguration display{640, 240, 0, 172};
+    DisplayConfiguration display{640, 240, 0, 302};
     guest.setDisplay(display);
     SdlEventHandler input(&guest, 1, display, Rotation::portrait_0);
     std::vector<std::string> shortcuts;

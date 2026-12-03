@@ -102,7 +102,7 @@ void hp360lx(const std::string& out) {
     const Device d{"hp-360lx",DeviceArt::hp360lx,640,240};
     assert(deviceArt("hp-360lx")==d.art && !deviceSilkscreen(d.art).count);
     const auto& p=deviceControls(d.art);
-    assert(p.width==640 && p.height==172 && p.unit==1 && p.keyboardHeight==124 && p.style==DeviceControlStyle::hp360lx);
+    assert(p.width==640 && p.height==302 && p.unit==1 && p.keyboardHeight==258 && p.style==DeviceControlStyle::hp360lx);
     assert(p.count==size_t(hp360lxKeyCount) && p.navigator.w==0);
     // Every key is a keyboard key in id order, inside the strip, apart from the others, and hits
     // at its middle and just inside each side.
@@ -124,26 +124,30 @@ void hp360lx(const std::string& out) {
     size_t at=0;
     for(int r=0;r<5;++r) {
         for(int k=0;k<rows[r];++k,++at) {
-            assert(p.buttons[at].bounds.y==58+19*r && p.buttons[at].bounds.h==15);
+            assert(p.buttons[at].bounds.y==72+39*r && p.buttons[at].bounds.h==28);
             if(k)assert(p.buttons[at].bounds.x>p.buttons[at-1].bounds.x+p.buttons[at-1].bounds.w);
         }
     }
     assert(at==p.count);
+    // Keys are nearly square, as on the real keyboard: 33 by 28 on a 42.5 by 39 pitch.
+    assert(p.buttons[1].bounds.w==33 && p.buttons[2].bounds.x-p.buttons[1].bounds.x>=42 &&
+           p.buttons[16].bounds.y-p.buttons[2].bounds.y==39);
     // Gaps between keys across a row and between rows, the bezel and barrel, and the deck's edge.
-    assert(keyAt(d,60,top+65)==keyInvalid && keyAt(d,80,top+74)==keyInvalid && keyAt(d,320,top+10)==keyInvalid);
-    assert(keyAt(d,320,top+30)==keyInvalid && keyAt(d,3,top+100)==keyInvalid && keyAt(d,320,top+165)==keyInvalid);
+    assert(keyAt(d,65,top+86)==keyInvalid && keyAt(d,80,top+105)==keyInvalid && keyAt(d,320,top+8)==keyInvalid);
+    assert(keyAt(d,320,top+30)==keyInvalid && keyAt(d,3,top+150)==keyInvalid && keyAt(d,320,top+290)==keyInvalid);
     // The space bar is long, Enter and the left Shift wide.
     assert(p.buttons[58].bounds.w>5*p.buttons[1].bounds.w && p.buttons[40].bounds.w>p.buttons[1].bounds.w*3/2);
     assert(p.buttons[41].bounds.w>2*p.buttons[1].bounds.w);
     // Hidden, the keyboard's rows go and its keys don't hit.
     DeviceControlView hidden;hidden.keyboard=false;
-    assert(deviceControlsHeight(p,640)==172 && deviceControlsHeight(p,640,hidden)==48);
-    assert(keyAt(d,37,top+65)==hp360lxKey(0) && keyAt(d,37,top+65,hidden)==keyInvalid);
+    assert(deviceControlsHeight(p,640)==302 && deviceControlsHeight(p,640,hidden)==44);
+    assert(keyAt(d,44,top+86)==hp360lxKey(0) && keyAt(d,44,top+86,hidden)==keyInvalid);
 
     renders(d,out,hp360lxKey(48));
 
-    // Colours at 2x: the charcoal bezel, a light letter key with dark ink, a dark modifier, the
-    // teal backlight key, a blue number pad tag and the dark deck between keys.
+    // Colours at 2x: the slate bezel and its dark slot, a light key with dark ink, a dark modifier,
+    // the teal backlight key, a number pad digit light on a dark box, the panel between keys, the
+    // blue Alt legend and Contrast print, the orange Num Lock and the model number.
     Image image(1280,imageHeight(d,2));
     drawDevice(image,d,2,0);
     auto pixel=[&](float x,float y) {return image.at(int(x*2),int((top+y)*2));};
@@ -152,16 +156,22 @@ void hp360lx(const std::string& out) {
         for(int y=r.y*2;y<(r.y+r.h)*2;++y)for(int x=r.x*2;x<(r.x+r.w)*2;++x)if(test(image.at(x,top*2+y)))++n;
         return n;
     };
-    const auto bezel=pixel(320,8);
-    assert(brightness(bezel)>90 && brightness(bezel)<240);
-    assert(brightness(pixel(66,88))>540 && brightness(pixel(25,68))<360 && brightness(pixel(25,68))>150);
-    assert(brightness(pixel(59,66))<130);
-    const auto teal=pixel(175,146);
+    const auto bezel=pixel(60,8);
+    assert(brightness(bezel)>150 && brightness(bezel)<260 && bezel.b>bezel.r+8);
+    assert(brightness(pixel(320,8))<80);
+    assert(brightness(pixel(95,80))>540 && brightness(pixel(44,77))<380 && brightness(pixel(44,77))>280);
+    const auto panel=pixel(65,86);
+    assert(brightness(panel)>150 && brightness(panel)<260);
+    const auto teal=pixel(184,250);
     assert(teal.g>teal.r+60 && teal.b>teal.r+40);
-    assert(count({62,77,31,15},[](SDL_Color c) {return brightness(c)<200;})>15);
-    assert(count({376,77,17,10},[](SDL_Color c) {return c.b>c.r+60;})>10);
-    // The orange Num Lock and Off print under the bottom row.
-    assert(count({13,149,40,6},[](SDL_Color c) {return c.r>c.b+80;})>4);
+    assert(count({73,111,33,28},[](SDL_Color c) {return brightness(c)<200;})>100);
+    assert(count({390,115,7,6},[](SDL_Color c) {return brightness(c)<350;})>60);
+    assert(count({390,115,7,6},[](SDL_Color c) {return brightness(c)>600;})>10);
+    assert(count({390,115,7,6},[](SDL_Color c) {return c.b>c.r+40;})==0);
+    assert(count({124,228,45,28},[](SDL_Color c) {return c.b>c.r+60;})>60);
+    assert(count({406,176,76,10},[](SDL_Color c) {return c.b>c.r+60;})>60);
+    assert(count({28,258,45,8},[](SDL_Color c) {return c.r>c.b+80;})>40);
+    assert(count({560,55,52,10},[](SDL_Color c) {return brightness(c)>420;})>60);
 
     for(size_t i:{0u,1u,13u,28u,40u,41u,48u,53u,57u,58u,63u})checkHeld(d,p.buttons[i],1);
 }
