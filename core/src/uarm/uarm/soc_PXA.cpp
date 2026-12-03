@@ -636,11 +636,8 @@ void SocPXA::BootSpitzKernel(bool rtcReset, bool factoryReset) {
     }
     const auto bootK = std::to_string(info.bootBytes / 1024);
     const auto rootK = std::to_string(info.rootBytes / 1024);
-    // The sibling MTD parser puts word fields directly after the partition names.
-    // "flash", "root" and "home" occupy 16 bytes including their terminators.
-    const char* bootLabel = GetDeviceType() == deviceTypeSpitz ? "smf" : "flash";
     std::string cmdline = "console=ttyS0 root=/dev/mtdblock2 mtdparts=sharpsl-nand:" +
-                          bootK + "k@0k(" + bootLabel + ")," + rootK + "k@" + bootK +
+                          bootK + "k@0k(smf)," + rootK + "k@" + bootK +
                           "k(root),-(home) jffs2_orphaned_inodes=delete RTC_RESET=";
     cmdline += rtcReset ? '1' : '0';
     cmdline += " EQUIPMENT=4 LOGOLANG=1 DEFYEAR=2005 LOGO=1 LAUNCH=q";
