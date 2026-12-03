@@ -3608,6 +3608,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     zaurusRemoteRelease->stop();
     zaurusRemoteState.clear();
     zaurusUpdateState.clear();
+    zaurusResetCount.clear();
     zaurusRemoteKey.clear();
     const auto caps = frondFirmware::capabilities(startDevice);
     const bool m68k = frondFirmware::runs68k(startDevice);
@@ -5079,6 +5080,12 @@ void MainWindow::showZaurusHardware(const QString& state) {
     if (!frondFirmware::isZaurus(runningDevice)) return;
     const auto lid = zaurusLid->findData(state.section(' ', 0, 0));
     const bool locked = state.section(' ', 1, 1) == "locked";
+    // The reset count moves when the guest reboots itself: its update and USB drive state are asked for again.
+    for (const auto& word : state.split(' '))
+        if (word.startsWith("reset=")) {
+            if (zaurusResetCount != word && !zaurusResetCount.isEmpty()) { zaurusUsbDriveKnown = false; zaurusUpdateState.clear(); if (!stopping) send("zaurus-cf-network"); }
+            zaurusResetCount = word;
+        }
     if (lid == zaurusLid->currentIndex() && locked == zaurusBatteryDoor->isChecked()) return;
     zaurusLid->setCurrentIndex(lid);
     zaurusBatteryDoor->setChecked(locked);

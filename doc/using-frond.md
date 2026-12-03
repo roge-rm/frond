@@ -90,7 +90,7 @@ After setup, enter `save-session c3100/c3100.frond` at the core prompt. Reopen t
 
 #### Update mode
 
-Choose **Start in update mode…** beside Reset (the Machine menu on desktop, ⋮ on Android). Holding OK while you reset on desktop does the same. It shows Sharp's own Maintenance Menu. From there you can install Sharp's updaters or Cacko from an SD or CF card. The action is greyed out when the NAND has no update mode, as one made from Sharp's card updater doesn't. To add it, give Frond a DBK of the same model: `frond --zaurus-maintenance --nand c3100.nand --dbk SYSTC310.DBK --output c3100-update.nand`, or `--maintenance-dbk` with `tools/create-zaurus-nand.py`.
+Choose **Start in update mode…** beside Reset (the Machine menu on desktop, ⋮ on Android). It shows Sharp's own Maintenance Menu. From there you can install Sharp's updaters or Cacko from an SD or CF card. The action is greyed out when the NAND has no update mode. A NAND made from Sharp's card updater has none. To add it, give Frond a DBK of the same model: `out/frond --zaurus-maintenance --nand c3100.nand --dbk SYSTC310.DBK --output c3100-update.nand`, or `--maintenance-dbk` with `tools/create-zaurus-nand.py`.
 
 #### Controls
 
