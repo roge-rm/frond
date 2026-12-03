@@ -2477,6 +2477,10 @@ for line in s.makefile('rb'):
             QVERIFY(!directStick->isHidden() && directStick->isEnabled() && directStick->isChecked());
             pick("palm-m515");
             QVERIFY(!engine->currentData().toBool() && directStick->isHidden());
+            // A device left on its default follows a switch: every ARM device now defaults to Fast.
+            pick("palm-e2"); QVERIFY(engine->currentData().toBool());
+            pick("palm-m515"); QVERIFY(!engine->currentData().toBool());
+            pick("palm-z22"); QVERIFY(engine->currentData().toBool());
             pick("tapwave-zodiac-2");
             QVERIFY(engine->currentData().toBool() && !directStick->isHidden() && directStick->isEnabled());
             // Exact chosen by hand stays when the device changes.

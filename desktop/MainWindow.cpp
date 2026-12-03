@@ -3749,7 +3749,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         return failure(tr("The device that last ran this session is still saving it. Try again in a moment."));
     }
     if (!QFileInfo::exists(frondSessions::preferencesPath(target)) && !arguments.isEmpty() &&
-        frondSessions::readPreferences(arguments.first(), &runningPreferences)) {
+        frondSessions::readPreferences(arguments.first(), &runningPreferences, frondFirmware::fastByDefault(startDevice))) {
         if (const auto error = frondSessions::writePreferences(target, runningPreferences); !error.isEmpty()) {
             sessionLock.reset(); return failure(error);
         }
