@@ -483,7 +483,7 @@ class HomeModel(private val activity: HomeActivity) {
             val json = org.json.JSONObject(it)
             val id = json.optString("sessionId").takeIf(String::isNotEmpty)
             val device = Device.byId(json.optString("device"))?.takeIf { id != null || it in Device.shown } ?: return@let
-            machineDraft = MachineDraft(device, MachineSettings.from(json.optJSONObject("settings")),
+            machineDraft = MachineDraft(device, MachineSettings.from(json.optJSONObject("settings"), MachineSettings.defaults(device)),
                 id, zaurus = ZaurusImages.Picks.from(json, device.id), psionBoot = PsionProImages.Pick.from(json))
         }
         firmwareOpen = state.getBoolean("firmwareOpen")
