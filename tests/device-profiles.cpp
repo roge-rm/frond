@@ -1399,7 +1399,7 @@ static void t415() {
     assert(p->defaultDisplay == DisplayMode::mode_320x320 && p->displayModes == (1u << 5));
     assert(!deviceProfileColourLcd5(p->deviceType));
     assert(p->frontend.width == 320 && p->frontend.height == 320 && p->frontend.silkscreenHeight == 128 &&
-           p->frontend.stripHeight == 164 && p->frontend.sideTabWidth == 38);
+           p->frontend.stripHeight == 110 && p->frontend.sideTabWidth == 38);
     // The 4.1 setup and launcher at 160x160, pixel-doubled, as on the m520.
     assert(std::string(p->frontend.setup) == "iiix-hires" && std::string(p->frontend.launcher) == "iiix-hires");
     const auto& caps = p->capabilities;

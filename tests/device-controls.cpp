@@ -1246,12 +1246,12 @@ static void t415Art() {
            profile->frontend.stripHeight==p.height && profile->frontend.sideTabWidth==p.sideTabWidth);
     assert(profile->art==DeviceArt::t415 && profile->defaultDisplay==DisplayMode::mode_320x320);
     assert(deviceArt("sony-clie-t415")==DeviceArt::t415);
-    assert(p.width==320 && p.height==164 && p.unit==1 && p.style==DeviceControlStyle::t415 && p.navigator.w==0);
+    assert(p.width==320 && p.height==110 && p.unit==1 && p.style==DeviceControlStyle::t415 && p.navigator.w==0);
     assert(p.count==10 && p.keyboardHeight==0 && p.sideTabWidth==38);
     const DeviceControlView all{},noTab{true,false};
     // The tab widens the window; there is no keyboard, so the keyboard placement puts the tab
     // beside the silkscreen and buttons (checked at the end).
-    assert(deviceControlsHeight(p)==164 && deviceControlsHeight(p,noTab)==164);
+    assert(deviceControlsHeight(p)==110 && deviceControlsHeight(p,noTab)==110);
     assert(deviceControlsWidth(p,width)==358 && deviceControlsWidth(p,width,noTab)==320);
     assert(!deviceSideTabBelowScreen(p,deviceControlView(true,JogPlacement::keyboard)));
     assert(deviceScreenLeft(p,deviceControlView(true,JogPlacement::keyboard))==0);
@@ -1307,7 +1307,7 @@ static void t415Art() {
     // Every key has a visible pressed state at 1x and 2x, and holding one half of the rocker
     // leaves the other alone.
     for(float scale:{1.f,2.f}) {
-        const int sw=int(358*scale),sh=int((height+164)*scale);
+        const int sw=int(358*scale),sh=int((height+110)*scale);
         auto* surface=SDL_CreateRGBSurfaceWithFormat(0,sw,sh,32,SDL_PIXELFORMAT_RGBA32);
         auto* renderer=SDL_CreateSoftwareRenderer(surface);assert(surface && renderer);
         auto sum=[&](float x,float y) {return brightness(readPixel(surface,int((x+38)*scale),int((y+height)*scale)));};
@@ -1338,17 +1338,17 @@ static void t415Art() {
             assert(idle.r==held.r && idle.g==held.g && idle.b==held.b);
         }
         // The tab and the metal beside the surround are body metal, not the clear colour; the strip
-        // and the ledge under the slats are the black surround, and the chin's rounded corners show
+        // and the ledge under the slats are the black surround, and the thin edge's rounded corners show
         // the window background.
         SDL_SetRenderDrawColor(renderer,255,0,255,255);SDL_RenderClear(renderer);
         draw(0);
         for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{2,2},{2,height-2},{2,height+8},{2,height+95},{356,height+98},
-                                                                    {38+160,height+150}}) {
+                                                                    {38+160,height+105}}) {
             const auto c=readPixel(surface,int(x*scale),int(y*scale));
             assert(!(c.r==255 && c.g==0 && c.b==255) && c.r>90 && c.r<240);
         }
         for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{38+1,height+20},{38+318,height+20},{38+100,height+96},
-                                                                    {0,height+163},{357,height+163}}) {
+                                                                    {0,height+109},{357,height+109}}) {
             const auto c=readPixel(surface,int(x*scale),int(y*scale));
             assert(c.r<40 && c.g<40 && c.b<40);
         }
@@ -1424,7 +1424,7 @@ static void t415BesideButtons() {
     assert(deviceScreenLeft(p,beside)==0 && deviceControlsWidth(p,width,beside)==width);
     assert(transform.left==38 && std::fabs(transform.scale-282.f/320)<1e-6f && transform.top==113-128);
     const int bottom=height+deviceControlsHeight(p,width,beside);
-    assert(bottom==320+113+145);
+    assert(bottom==320+113+97);
     const SDL_Rect sr=deviceSilkscreenRect(p,silk,width,height,beside);
     assert(same(sr,{38,320,282,113}));
     assert(same(deviceSilkscreenRect(p,silk,width,height,screen),{38,320,320,128}));
@@ -1498,12 +1498,12 @@ static void t415BesideButtons() {
             assert(!(c.r==255 && c.g==0 && c.b==255));
         }
         // One black body: the tab is dark like the silkscreen and surround, with no divider at the
-        // tab's edge, and metal only below the surround's bottom edge, the chin's left end included.
-        // The chin's rounded corners show the window background.
+        // tab's edge, and metal only below the surround's bottom edge, the thin edge's left end included.
+        // Its rounded corners show the window background.
         assert(tabTop>326);
         for(int x:{1,2,37,38,39,40})for(int y:{326,330,380,sr.y+sr.h+20})
             if(x>=37 || y<tabTop)assert(sum(float(x),float(y))<120);
-        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{1,bottom-25},{36,bottom-2},{width-2,bottom-25}}) {
+        for(auto [x,y]:std::initializer_list<std::pair<int,int>>{{12,bottom-4},{36,bottom-2},{width-12,bottom-4}}) {
             const auto c=readPixel(surface,int(x*scale),int(y*scale));
             assert(c.r>90 && c.r<240);
         }

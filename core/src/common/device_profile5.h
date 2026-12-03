@@ -479,7 +479,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, false, true, false, false, false, 3, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix-hires", 320, 320, 128, 164, "Date Book|Address|To Do|Memo Pad",
+     {true, "iiix-hires", 320, 320, 128, 110, "Date Book|Address|To Do|Memo Pad",
       "up|down|app1|app2|app3|app4|jog-up|jog-down|jog-press|back", -1, -1, -1, -1, false, false, false, "", "iiix-hires",
       DeviceStorageSlot5::memoryStick, 0, false, false, 38, true},
      4 | 8 | 16 | 32 | 64 | 128, 0, 33161216},
