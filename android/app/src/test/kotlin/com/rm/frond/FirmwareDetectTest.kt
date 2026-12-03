@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -12,6 +13,43 @@ import java.io.File
 import java.io.RandomAccessFile
 
 class FirmwareDetectTest {
+
+    @Test fun treoStockUpdatersProduceUsablePairs() {
+        val directory = System.getenv("TREO650_UPDATERS")
+        assumeTrue("Set TREO650_UPDATERS for the two stock Treo updater fixtures.", !directory.isNullOrEmpty())
+        val root = File(checkNotNull(directory))
+        val gsm = File(root, "Treo_650_Updater_1_20_LAP.zip")
+        val sprint = File(root, "Treo_650_Updater_1_12.zip")
+        val target = tmp.newFolder("treo-firmware")
+        var selected: TreoFirmware.Variant? = null
+        fun install(source: File) = TreoFirmware.install(target, source) { variant ->
+            selected = variant
+            null
+        }
+        fun assertPair(variant: TreoFirmware.Variant) {
+            val folder = File(target, variant.key)
+            val ipl = File(folder, "nor.bin")
+            assertEquals(variant, TreoFirmware.variant(ipl))
+            assertTrue(TreoFirmware.valid(ipl, File(folder, "nand.bin")))
+        }
+        assertTrue(TreoFirmware.updater(gsm))
+        assertTrue(TreoFirmware.updater(sprint))
+        assertNull(install(gsm))
+        assertEquals(TreoFirmware.gsm, selected)
+        assertPair(TreoFirmware.gsm)
+        assertNull(install(sprint))
+        assertEquals(TreoFirmware.sprint, selected)
+        assertPair(TreoFirmware.sprint)
+
+        val keep = File(target, "sprint/kept").apply { writeText("sprint") }
+        assertTrue(File(target, "gsm/nand.bin").delete())
+        assertNull(install(gsm))
+        assertEquals(TreoFirmware.gsm, selected)
+        assertPair(TreoFirmware.gsm)
+        assertPair(TreoFirmware.sprint)
+        assertNull(install(sprint))
+        assertEquals("sprint", keep.readText())
+    }
 
     @Test fun palmZ22TakesOneRawNandImage() {
         val device = checkNotNull(Device.byId("palm-z22"))

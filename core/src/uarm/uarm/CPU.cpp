@@ -360,7 +360,7 @@ struct ArmCpu {
     // would give with that many cycles in progress, without changing anything. False when such a load
     // would reach a match. Host binding, never saved.
     uint32_t delayOscrPa;
-    bool delayZire31;
+    CpuDelayProfile delayProfile;
     bool (*delayPeek)(void *, uint32_t, uint32_t *);
     void *delayPeekContext;
     // The same for the GPIO level polls (poll_loops.h, cpuPrvPollSkip), and the level peek (cpuSetPollPeek).
@@ -638,6 +638,8 @@ void cpuCostHintClear(struct ArmCpu *cpu) {
 }
 
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu) { return cpu->jitHint.load; }
+
+bool cpuJitEveryBoundary(const ArmCpu *cpu) { return cpu->delayProfile == CpuDelayProfile::treo650; }
 
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
     cpu->jitHint.halted = 0;
@@ -4835,7 +4837,8 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind, bool xscale,
                        bool omap, int debugPort, uint32_t cpuid, uint32_t cacheId,
                        struct PatchDispatch *patchDispatch, struct PacePatch *pacePatch,
-                       struct SystemState *systemState, ArmCpuModel model, bool jitSingleStep) {
+                       struct SystemState *systemState, ArmCpuModel model, bool jitSingleStep,
+                       CpuDelayProfile delayProfile) {
     if (model == ArmCpuModel::arm920t && (xscale || omap || memorySystemKind != ARM_MEMORY_SYSTEM_MMU))
         ERR("ARM920T bootstrap requires the non-XScale MMU");
     if (cpuModelIsArm710(model) && (xscale || omap || memorySystemKind != ARM_MEMORY_SYSTEM_MMU))
@@ -4848,6 +4851,7 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 
     memset(cpu, 0, sizeof(*cpu));
     cpu->model = model;
+    cpu->delayProfile = delayProfile;
     cpu->paceCost = 20;  // cost model off: 20 per PACE op (cpuSetCostModel)
 
     cpu->debugStub = gdbStubInit(cpu, debugPort);
@@ -7114,9 +7118,9 @@ void cpuJitDelaySkips(uint64_t *skips, uint64_t *cycles) {
 }
 
 void cpuSetDelayTimer(ArmCpu *cpu, uint32_t oscrPa, bool (*peek)(void *, uint32_t, uint32_t *),
-                      void *context, bool zire31) {
+                      void *context, CpuDelayProfile profile) {
     cpu->delayOscrPa = oscrPa;
-    cpu->delayZire31 = zire31;
+    cpu->delayProfile = profile;
     cpu->delayPeek = peek;
     cpu->delayPeekContext = context;
     cpuPrvIdleForget(cpu);
@@ -7135,10 +7139,21 @@ static bool cpuPrvDelayCodeAt(ArmCpu *cpu, uint32_t va, const DelayLoop &l) {
 
 // Whether the instruction at pc (in word, as cpuJitPlain has it) is a delay loop's first.
 static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
-    if (thumb) return ((pc & 2) ? word >> 16 : word & 0xffff) == kDelayLoopE2[0];
+    const bool treo = cpu->delayProfile == CpuDelayProfile::treo650;
+    if (thumb) {
+        const uint32_t first = (pc & 2) ? word >> 16 : word & 0xffff;
+        return first == kDelayLoopE2[0] || (treo && first == kDelayLoopTreoDal[0]);
+    }
     return word == kDelayLoopTg50[0] || word == kDelayLoopZire72[0] ||
-           (word == kDelayLoopZire31[0] && cpu->delayZire31);
+           (word == kDelayLoopZire31[0] && cpu->delayProfile == CpuDelayProfile::zire31) ||
+           (treo && (word == kDelayLoopTreoIpl[0] || word == kDelayLoopTreoTpl[0]));
 }
+
+// FROND_POLL_SKIP=0 disables the GPIO and Treo OSCR poll skips.
+static bool cpuPrvPollSkipOn = [] {
+    const char *v = getenv("FROND_POLL_SKIP");
+    return !(v && *v && !strcmp(v, "0"));
+}();
 
 // The delay loop whose head is at pc, or null. PXA Fast with a timer hooked (cpuSetDelayTimer) only. Kept
 // per head (cpu->delayMatch) and dropped as the idle loop matches are (cpuPrvIdleLoopAt); *match is it, or
@@ -7157,8 +7172,12 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
             return m.delay;
         }
     for (const DelayLoop &l : kDelayLoops) {
-        if (l.thumb != thumb || (l.kind == DelayLoopKind::zire31 && !cpu->delayZire31) ||
-            !cpuPrvDelayCodeAt(cpu, pc, l)) continue;
+        if (l.thumb != thumb) continue;
+        if (l.kind == DelayLoopKind::zire31 && cpu->delayProfile != CpuDelayProfile::zire31) continue;
+        if (l.start != kNoLow &&
+            (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
+            continue;
+        if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;
         // Kept in the slot already at pc, else an empty one, else one not at a current head.
         ArmCpu::IdleMatch *slot = &cpu->delayMatch[0];
         for (auto &m : cpu->delayMatch)
@@ -7232,7 +7251,7 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     if (!stays(0, first)) return 0;
     // OSCR wrapping within the budget would make the passes that stay not a run from the first.
     cpu->delayPeek(cpu->delayPeekContext, now + (most - 1) * pass, &last);
-    if (last < first) return 0;
+    if (last < first || delayValue(*l, last, r) < delayValue(*l, first, r)) return 0;
     // Passes below lo stay; hi is the first that doesn't, or most.
     uint32_t lo = 1, hi = most;
     while (lo < hi) {
@@ -7243,18 +7262,15 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     }
     const uint32_t passes = lo;
     cpu->delayPeek(cpu->delayPeekContext, now + (passes - 1) * pass, &last);
-    cpu->flags = delayFlags(*l, last, r);
-    r[l->value] = last;
+    const uint32_t value = delayValue(*l, last, r);
+    cpu->flags = delayFlags(*l, value, r);
+    r[l->value] = value;
     cpuPrvDelaySkips++;
     cpuPrvDelaySkipCycles += uint64_t(passes) * pass;
     return passes * pass;
 }
 
-// Fast GPIO level poll skip (poll_loops.h). FROND_POLL_SKIP=0 turns it off, for measuring.
-static bool cpuPrvPollSkipOn = [] {
-    const char *v = getenv("FROND_POLL_SKIP");
-    return !(v && *v && !strcmp(v, "0"));
-}();
+// Fast GPIO level poll skip (poll_loops.h).
 static uint64_t cpuPrvPollSkips = 0, cpuPrvPollSkipCycles = 0;
 
 void cpuSetPollSkip(bool on) { cpuPrvPollSkipOn = on; }
@@ -7934,7 +7950,7 @@ void cpuSetIdleSkip(bool) {}
 void cpuJitIdleSkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
 void cpuSetDelaySkip(bool) {}
 void cpuJitDelaySkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
-void cpuSetDelayTimer(ArmCpu *, uint32_t, bool (*)(void *, uint32_t, uint32_t *), void *, bool) {}
+void cpuSetDelayTimer(ArmCpu *, uint32_t, bool (*)(void *, uint32_t, uint32_t *), void *, CpuDelayProfile) {}
 void cpuSetPollSkip(bool) {}
 void cpuJitPollSkips(uint64_t *skips, uint64_t *cycles) { *skips = *cycles = 0; }
 void cpuSetPollPeek(ArmCpu *, bool (*)(void *, uint32_t, uint32_t *), void *) {}

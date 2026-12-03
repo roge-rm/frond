@@ -75,6 +75,8 @@ uint8_t pxaUartGetModemOutputs(const PxaUart* uart);
 // Board-wired HWUART RTS/AFE receive permission, including clock and FIFO
 // threshold. Keeps the existing HWUART timing path; other ports use modem outputs.
 bool pxaUartHwReceiveReady(const PxaUart* uart);
+void pxaUartSetBufferedSerialReceive(PxaUart* uart);
+bool pxaUartHostReceiveReady(const PxaUart* uart);
 void pxaUartResync(PxaUart* uart);
 // Live host peers: the receiver is clocked (IER[UUE] and a divisor), how often the
 // guest has turned the UART off, and a way to wake the UART task when bytes wait. Emulator-thread calls only.

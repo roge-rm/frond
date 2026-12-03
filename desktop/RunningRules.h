@@ -41,6 +41,7 @@ struct Traits {
     bool builtInKeyboard{false}, cardNetwork{false};
     // The Zaurus's PC Link (not on Windows, where the host side isn't built).
     bool pcLink{false};
+    bool phone{false};
     // A Zaurus can start Sharp's update mode.
     bool updateMode{false};
 };
@@ -56,7 +57,8 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
     // The Psion's keyboard is built in; the Dana keeps the Palm infrared keyboard row, as on Android.
     t.keyboard = caps.keyboard && !frondFirmware::isPsion(device) && !frondFirmware::isHp360lx(device) && !frondFirmware::isZaurus(device);
-    t.builtInKeyboard = frondFirmware::isZaurus(device);
+    t.phone = profile.deviceType == deviceTypeTreo650;
+    t.builtInKeyboard = frondFirmware::isZaurus(device) || t.phone;
     t.cardNetwork = frondFirmware::isZaurus(device);
     t.microphone = caps.microphone;
     t.network = caps.network;
@@ -64,7 +66,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
     t.cardInstall = frondFirmware::installsToCard(device);
-    t.hardReset = t.guestServices || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device);
+    t.hardReset = t.palmOs || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device);
     t.saveCopy = !frondFirmware::isZaurus(device);
     t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick;
     t.powerKey = powerSupported && (frondFirmware::isZaurus(device) ||
@@ -77,12 +79,12 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.pcLink = frondFirmware::isZaurus(device);
 #endif
     t.updateMode = frondFirmware::isZaurus(device);
-    t.keyboardChoice = device == frondFirmware::deviceFromId("sony-clie-tg50") ||
+    t.keyboardChoice = t.phone || device == frondFirmware::deviceFromId("sony-clie-tg50") ||
                        frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device);
     return t;
 }
 
-enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, SyncManager, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
+enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
 
 struct Row {
@@ -99,6 +101,7 @@ struct State {
     bool ready{false};  // the core takes commands now
     bool running{true};
     std::optional<bool> hold;
+    std::optional<bool> phonePowered;
     bool keyboardAttached{false}, beamOff{true};
     // The game controller: unset until the core says; busy while serial, infrared or USB has the connector.
     std::optional<bool> gamepad;
@@ -123,7 +126,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     const bool ready = s.ready;
     std::vector<Row> out;
     auto has = [&](bool present) { return !t.listsPresentOnly || present; };
-    if (t.holdPresent) out.push_back({Id::Hold, QObject::tr("Hold"), s.hold.value_or(false), {},
+    if (t.holdPresent) out.push_back({Id::Hold, t.phone ? QObject::tr("Silent") : QObject::tr("Hold"), s.hold.value_or(false), {},
                                       ready && t.holdSupported && s.hold.has_value(), false, 0});
     // The keyboard and beaming share the Palm's infrared port.
     if (!t.builtInKeyboard && has(t.keyboard)) out.push_back({Id::Keyboard, QObject::tr("Infrared keyboard"), s.keyboardAttached, {},
@@ -138,6 +141,8 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
                                        ready && t.network && !s.network.isEmpty(), false, 0});
     if (t.syncManager) out.push_back({Id::SyncManager, QObject::tr("Sync Manager…"), std::nullopt, {}, true, false, 0});
     out.push_back({Id::Display, QObject::tr("Settings…"), std::nullopt, {}, true, false, 1});
+    if (t.phone) out.push_back({Id::Phone, QObject::tr("Phone…"), std::nullopt,
+        !s.phonePowered ? QString() : *s.phonePowered ? QObject::tr("On") : QObject::tr("Off"), ready, false, 1});
     out.push_back({Id::Connections, QObject::tr("Connections…"), std::nullopt, {}, true, false, 1});
     if (t.pcLink) out.push_back({Id::PcLink, QObject::tr("PC Link…"), std::nullopt, s.pcLinkUse, ready && s.pcLinkUse.isEmpty(), false, 1});
     out.push_back({Id::Screenshot, QObject::tr("Screenshot"), std::nullopt, {}, ready, false, 1});
@@ -293,11 +298,11 @@ struct Buttons {
 };
 inline Buttons buttons(const Traits& t, const State& s) {
     Buttons b;
-    // Storage: the slot where there is one, and Internal on every machine.
+    // Storage includes any available card slots and internal files.
     b.card = true;
     b.rotate = t.rotate;
     b.rotateEnabled = s.ready && t.rotate;
-    b.applications = true;
+    b.applications = !t.palmOs || t.guestServices;
     b.power = t.powerKey;
     b.record = t.voiceKey;
     b.recordEnabled = s.ready && t.voiceKey;

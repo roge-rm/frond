@@ -62,6 +62,7 @@ Dan
 |---|---|---|---|---|---|---|---|---|
 | **Palm OS 5, ARM** | | | | | | | | |
 | Palm T\|X | 5.4 | 320×480 colour | SD | yes | yes | yes | virtual Wi-Fi | USB, serial |
+| Palm Treo 650 | 5.4 | 320×320 colour | SD | yes | yes | yes | GSM GPRS or Sprint 1x | USB, serial |
 | Tungsten E2 | 5.4 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB, serial |
 | Tungsten E3 | 5.4 | 320×480 colour | SD | yes | yes | | | USB, serial |
 | Zire 31 | 5.2 | 160×160 colour | SD | yes | yes | | | USB |
@@ -156,6 +157,7 @@ These builds are made as is and I haven't tried them. Get them from [Releases](h
 | Device | NOR | NAND |
 |---|---|---|
 | Palm T\|X | 16 MiB | 132 MiB raw dump, with spare bytes |
+| Palm Treo 650 | [Palm updater EXE or ZIP](doc/using-frond.md#palm-treo-650) | built from the updater |
 | Tungsten E2 | 8 MiB | 34,603,008 bytes raw dump, optional |
 | Tungsten E3 | the modified 8 MiB E2 ROM | optional |
 | Zire 31 | 3,997,696 bytes | none |

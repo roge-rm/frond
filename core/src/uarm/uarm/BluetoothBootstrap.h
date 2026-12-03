@@ -18,6 +18,7 @@ class BluetoothBootstrap {
     bool InHci() const {return stage==hci || stage==hciBeforeUpload;}
     bool Ready() const {return stage==hci;}
     bool Respond(const uint8_t* bytes,size_t size){return Emit(bytes,size);}
+    unsigned QueuedBytes() const { return count; }
     bool Pending() const {return count || stage==replyDelay || stage==bootAckDelay || stage==bootReadyDelay;}
     Stage State() const {return Stage(stage);}
     void Tick(uint64_t now) {

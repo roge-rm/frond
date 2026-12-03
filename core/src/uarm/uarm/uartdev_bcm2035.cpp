@@ -11,7 +11,8 @@
 #include <vector>
 #include "scheduler.h"
 
-#define SAVESTATE_VERSION 2
+#define SAVESTATE_VERSION 5
+#define SAVESTATE_VERSION_PXA_UART 2
 
 namespace {
     constexpr uint8_t CMD_ENTER_UPLOAD[] = {0x01, 0x2e, 0xfc, 0x00};
@@ -50,6 +51,8 @@ struct Bcm2035 {
     uint64_t transitionTimestamp{};
     PxaGpio* gpio{};
     PxaUart* uart{};
+    bool (*asicPowered)(const void*){};
+    const void* asicContext{};
     bool txBoard{},enabled{},blocked{},lastPowered{},powerKnown{};
     unsigned checkpoints{};
     bool deferredPowerReset{};
@@ -59,8 +62,27 @@ struct Bcm2035 {
     BluetoothBackend backend;
     BluetoothBootstrap bootstrap;
     BluetoothUartMessaging uartMessaging;
+    std::array<uint8_t, 5> scoPcmInterface{}, scoPcmFormat{};
+    uint8_t scoTimeSlot{};
+    uint64_t asicWakeBytes{};
+    // Live controller work is discarded alongside the provider connection.
+    unsigned voiceSettingsPending{};
+    std::vector<uint8_t> deferredVendorReplies;
+
+    void ResetHostLogic() {
+        bootstrap.Reset();
+        uartMessaging.Reset();
+        scoPcmInterface = {};
+        scoPcmFormat = {};
+        scoTimeSlot = 0;
+        asicWakeBytes = 0;
+        voiceSettingsPending = 0;
+        deferredVendorReplies.clear();
+    }
+
     uint64_t Now(){return getTime.getTimeF(getTime.userdata);}
     bool Powered() const {
+        if (asicPowered) return asicPowered(asicContext);
         if(!gpio)return true;
         return pxaGpioGetState(gpio,txBoard?17:32)==PxaGpioStateHigh &&
             pxaGpioGetState(gpio,txBoard?83:80)==PxaGpioStateHigh;
@@ -73,21 +95,59 @@ struct Bcm2035 {
             return;
         }
         if(deferredPowerReset || (powerKnown && on!=lastPowered)){
-            backend.Close();bootstrap.Reset();uartMessaging.Reset();blocked=!on;lastPoll=0;if(on)lastError.clear();
+            backend.Close();ResetHostLogic();blocked=!on;lastPoll=0;if(on)lastError.clear();
         }
         deferredPowerReset=false;lastPowered=on;powerKnown=true;
     }
-    void Suspend(){backend.Close();bootstrap.Reset();uartMessaging.Reset();blocked=true;powerKnown=true;lastPowered=Powered();lastPoll=0;deferredPowerReset=false;}
+    void Suspend(){backend.Close();ResetHostLogic();blocked=true;powerKnown=true;lastPowered=Powered();lastPoll=0;deferredPowerReset=false;}
     bool EnsureBackend(){
         if(blocked || !Powered())return false;
         if(backend.Connected())return true;
         if(!backend.Open(path,lastError)){blocked=true;return false;}
         return true;
     }
+    bool WriteTreoPcm(const uint8_t* bytes, size_t size) {
+        uint8_t* setting;
+        size_t count;
+        switch (bytes[1]) {
+            case 0x1c: setting = scoPcmInterface.data(); count = scoPcmInterface.size(); break;
+            case 0x1e: setting = scoPcmFormat.data(); count = scoPcmFormat.size(); break;
+            case 0x22: setting = &scoTimeSlot; count = 1; break;
+            default: return false;
+        }
+        const bool valid = size == count + 4 && bytes[3] == count;
+        if (valid) std::copy_n(bytes + 4, count, setting);
+        const uint8_t completion[]{4, 14, 4, 1, bytes[1], 0xfc, uint8_t(valid ? 0 : 0x12)};
+        return SendUartMessage(completion, sizeof(completion));
+    }
+
+    static constexpr uint16_t writeVoiceSettings = 0x0c26;
+
+    bool SendUartMessage(const uint8_t* bytes, size_t size) {
+        if (asicPowered && size >= 7 && bytes[0] == 4 && bytes[1] == 14 &&
+            (voiceSettingsPending || !deferredVendorReplies.empty())) {
+            if (deferredVendorReplies.size() + size > 64) return false;
+            deferredVendorReplies.insert(deferredVendorReplies.end(), bytes, bytes + size);
+            return true;
+        }
+        if (!bootstrap.Respond(bytes, size)) return false;
+        if (asicPowered && size == 4 && bytes[0] == 4 && bytes[1] == 0xef &&
+            (bytes[3] == 3 || bytes[3] == 4)) asicWakeBytes |= uint64_t{1} << (bootstrap.QueuedBytes() - size);
+        return true;
+    }
+
     bool SendHci(const uint8_t* bytes,size_t size){
         if(!EnsureBackend())return false;
+        if (asicPowered && size >= 4 && bytes[0] == 1 && bytes[2] == 0xfc) {
+            // BtTransport configures SCO before enabling the virtual serial port's wake exchange.
+            if (bytes[1] == 0x1c || bytes[1] == 0x1e || bytes[1] == 0x22)
+                return WriteTreoPcm(bytes, size);
+            if (bytes[1] == 0x29 && size == 5 && bytes[3] == 1 && bytes[4] == 1)
+                uartMessaging.EnableWakeMode();
+        }
         if(txBoard){
-            const auto result=uartMessaging.Command(bytes,size,[this](const uint8_t* b,size_t n){return bootstrap.Respond(b,n);});
+            // The Treo's HCI Reset resets the controller, leaving its UART transport state intact.
+            const auto result=uartMessaging.Command(bytes,size,[this](const uint8_t* b,size_t n){return SendUartMessage(b,n);}, !asicPowered);
             if(result!=BluetoothUartMessaging::Result::unhandled)return result==BluetoothUartMessaging::Result::handled;
         }
         // The virtual controller does not implement other board-vendor extensions.
@@ -96,9 +156,21 @@ struct Bcm2035 {
         if(size>=4 && bytes[0]==1 && (bytes[2]&0xfc)==0xfc &&
            !(txBoard && bytes[1]==1 && bytes[2]==0xfc)){
             const uint8_t response[]={4,14,4,1,bytes[1],bytes[2],1};
-            return bootstrap.Respond(response,sizeof(response));
+            return SendUartMessage(response,sizeof(response));
         }
-        return backend.Write(bytes,size);
+        if (!backend.Write(bytes,size)) return false;
+        // Local vendor completions follow the earlier Write Voice Settings completion.
+        if (asicPowered && size == 6 && bytes[0] == 1 &&
+            (bytes[1] | (uint16_t(bytes[2]) << 8)) == writeVoiceSettings)
+            ++voiceSettingsPending;
+        return true;
+    }
+    uint_fast16_t ReadController() {
+        if (!asicPowered) return backend.Read();
+        uint16_t completed;
+        const auto byte = backend.Read(&completed);
+        if (completed == writeVoiceSettings && voiceSettingsPending) --voiceSettingsPending;
+        return byte;
     }
     void TickHost(){
         if(checkpoints || !enabled)return;
@@ -106,17 +178,25 @@ struct Bcm2035 {
         const auto now=Now();bootstrap.Tick(now);
         if(now-lastPoll>=1000000){lastPoll=now;const bool was=backend.Connected();backend.Poll();if(was && !backend.Connected()){lastError="Bluetooth controller disconnected; turn Bluetooth off and on in Palm OS.";Suspend();}}
     }
-    uint_fast16_t ReadHost(){
+    uint_fast16_t ReadHost(bool* wake = nullptr){
         TickHost();if(checkpoints || blocked || !Powered())return UART_CHAR_NONE;
         // The controller owns queued bytes while the guest closes RTS, including
         // hardware automatic RTS at the UART FIFO threshold.
         if(uart && (txBoard?!(pxaUartGetModemOutputs(uart)&PXA_UART_RTS):!pxaUartHwReceiveReady(uart)))return UART_CHAR_NONE;
         // The UART clocks individual bytes. A local completion must wait for
         // the current controller packet, even across callbacks/checkpoints.
-        if(backend.FrameInProgress())return backend.Read();
-        if(txBoard && !uartMessaging.PendingControllerInput(backend.Pending()!=0,[this](const uint8_t* b,size_t n){return bootstrap.Respond(b,n);})){lastError="Bluetooth UART wake queue overflow; turn Bluetooth off and on in Palm OS.";Suspend();return UART_CHAR_NONE;}
+        if(backend.FrameInProgress())return ReadController();
+        if(txBoard && !uartMessaging.PendingControllerInput(backend.Pending()!=0,[this](const uint8_t* b,size_t n){return SendUartMessage(b,n);})){lastError="Bluetooth UART wake queue overflow; turn Bluetooth off and on in Palm OS.";Suspend();return UART_CHAR_NONE;}
+        if (!voiceSettingsPending && !deferredVendorReplies.empty() && !bootstrap.QueuedBytes() &&
+            bootstrap.Respond(deferredVendorReplies.data(), deferredVendorReplies.size()))
+            deferredVendorReplies.clear();
         const auto c=bootstrap.Read(Now());
-        return c!=UART_CHAR_NONE?c:txBoard && !uartMessaging.CanReadController()?UART_CHAR_NONE:backend.Read();
+        if (c != UART_CHAR_NONE) {
+            if (wake) *wake = (asicWakeBytes & 1) != 0;
+            asicWakeBytes >>= 1;
+            return c;
+        }
+        return txBoard && !uartMessaging.CanReadController() ? UART_CHAR_NONE : ReadController();
     }
     void WriteHost(uint8_t c){
         if(checkpoints)return;
@@ -292,15 +372,37 @@ void bcm2035RegisterWithUart(struct Bcm2035* bcm2035, PxaUart* uart) {
                     bcm2035);
 }
 
+void bcm2035ConnectAsicUart(Bcm2035* controller, bool (*powered)(const void*), const void* context) {
+    controller->asicPowered = powered;
+    controller->asicContext = context;
+}
+
+uint_fast16_t bcm2035AsicRead(Bcm2035* controller, bool& wake) {
+    wake = false;
+    return controller && controller->enabled ? controller->ReadHost(&wake) : UART_CHAR_NONE;
+}
+
+void bcm2035AsicWrite(Bcm2035* controller, uint8_t value) {
+    if (controller && controller->enabled) controller->WriteHost(value);
+}
+
+bool bcm2035AsicActive(Bcm2035* controller) {
+    return controller && controller->enabled && controller->ActiveHost();
+}
+
 template <typename T>
 void bcm2035Save(struct Bcm2035* bcm2035, T& savestate) {
-    auto chunk = savestate.GetChunk(ChunkType::bcm2035, SAVESTATE_VERSION);
+    const bool treo = bcm2035->asicPowered;
+    auto chunk = savestate.GetChunk(ChunkType::bcm2035, treo ? SAVESTATE_VERSION : SAVESTATE_VERSION_PXA_UART);
     if (!chunk) abort();
 
     SaveChunkHelper helper(*chunk);
     bcm2035->DoSaveLoad(helper);
     bcm2035->bootstrap.Transfer(helper);
     bcm2035->uartMessaging.Transfer(helper);
+    if (treo) helper.DoBuffer(bcm2035->scoPcmInterface.data(), bcm2035->scoPcmInterface.size())
+        .DoBuffer(bcm2035->scoPcmFormat.data(), bcm2035->scoPcmFormat.size()).Do8(bcm2035->scoTimeSlot)
+        .Do64(bcm2035->asicWakeBytes);
 }
 
 template <typename T>
@@ -308,7 +410,8 @@ void bcm2035Load(struct Bcm2035* bcm2035, T& loader) {
     // TX sessions predating the radio model have no controller chunk.
     if(!loader.HasChunk(ChunkType::bcm2035))return;
     uint32_t version=0;
-    auto chunk = loader.GetChunkOrFail(ChunkType::bcm2035, SAVESTATE_VERSION, "bcm2035",version);
+    const auto maxVersion = bcm2035->asicPowered ? SAVESTATE_VERSION : SAVESTATE_VERSION_PXA_UART;
+    auto chunk = loader.GetChunkOrFail(ChunkType::bcm2035, maxVersion, "bcm2035",version);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
@@ -317,11 +420,27 @@ void bcm2035Load(struct Bcm2035* bcm2035, T& loader) {
     else bcm2035->bootstrap.Reset();
     if(version>=2)bcm2035->uartMessaging.Transfer(helper);
     else bcm2035->uartMessaging.Reset();
+    if (version >= 3) helper.DoBuffer(bcm2035->scoPcmInterface.data(), bcm2035->scoPcmInterface.size())
+        .DoBuffer(bcm2035->scoPcmFormat.data(), bcm2035->scoPcmFormat.size()).Do8(bcm2035->scoTimeSlot);
+    else {
+        bcm2035->scoPcmInterface = {};
+        bcm2035->scoPcmFormat = {};
+        bcm2035->scoTimeSlot = 0;
+    }
+    bcm2035->asicWakeBytes = 0;
+    if (version >= 5) helper.Do64(bcm2035->asicWakeBytes);
+    else if (version == 4) {
+        bool pending = false;
+        helper.DoBool(pending);
+        if (pending && bcm2035->bootstrap.QueuedBytes()) bcm2035->asicWakeBytes = 1;
+    }
     const auto state=static_cast<unsigned>(bcm2035->state),mode=static_cast<unsigned>(bcm2035->mode);
     const bool bufferState=state==0 || state==2 || state==4;
     const auto expectedMode=state==0?unsigned(Mode::receive):bufferState?unsigned(Mode::send):unsigned(Mode::wait);
     const uint32_t expectedSize=state==0?4:state==2?7:2;
-    if(state>5 || mode!=expectedMode || !bcm2035->bootstrap.Valid() || !bcm2035->uartMessaging.Valid() ||
+    const auto queued = bcm2035->bootstrap.QueuedBytes();
+    if(state>5 || mode!=expectedMode || (queued < 64 && (bcm2035->asicWakeBytes >> queued)) ||
+       !bcm2035->bootstrap.Valid() || !bcm2035->uartMessaging.Valid() ||
        (bufferState && (bcm2035->bufferSize!=expectedSize || bcm2035->bufferIndex>=expectedSize))){loader.NotifyError();return;}
 
     switch (bcm2035->state) {
@@ -353,7 +472,7 @@ bool bcm2035SetBackend(Bcm2035* b,const std::string& path,std::string& error){
     if(b->checkpoints){error="Bluetooth cannot change during temporary guest work.";return false;}
     if(path==b->path && b->enabled==!path.empty()){error.clear();return true;}
     if(!path.empty()){BluetoothBackend candidate;if(!candidate.Open(path,error))return false;}
-    b->backend.Close();b->deferredPowerReset=false;b->restoringPower.clear();b->path=path;b->enabled=!path.empty();b->bootstrap.Reset();b->uartMessaging.Reset();
+    b->backend.Close();b->deferredPowerReset=false;b->restoringPower.clear();b->path=path;b->enabled=!path.empty();b->ResetHostLogic();
     bcm2035SetState(b,State::receiveUploadCmd);b->blocked=b->Powered();
     b->lastPowered=b->Powered();b->powerKnown=true;b->lastPoll=0;b->lastError.clear();
     if(b->uart)pxaUartKick(b->uart);

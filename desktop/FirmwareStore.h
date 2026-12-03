@@ -4,16 +4,116 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QString>
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
+#include "treo650_import.h"
 #include "../zodiac-rom/ZodiacRom.h"
 
 // Firmware copies the desktop keeps under <root>/<device name>/.
 namespace frondFirmware {
 inline QString folder(const QString& root, Device device) { return root + '/' + deviceId(device); }
+inline QString treoSelected(const QString& root) {
+    QFile selection(folder(root, treoDevice) + "/variant");
+    const auto value = selection.open(QIODevice::ReadOnly) ? selection.read(16).trimmed() : QByteArray{};
+    return value == "gsm" || value == "sprint" ? QString::fromLatin1(value) : QString();
+}
+
+inline QString treoVariantFolder(const QString& root, const QString& variant) {
+    return folder(root, treoDevice) + '/' + variant;
+}
+
+inline QString treoVariantKey(const QString& ipl) {
+    switch (treoVariant(ipl)) {
+        case treo650Firmware::Variant::Gsm120: return QStringLiteral("gsm");
+        case treo650Firmware::Variant::Sprint112: return QStringLiteral("sprint");
+        default: return {};
+    }
+}
+
+inline bool treoVariantInstalled(const QString& root, const QString& variant) {
+    if (variant != "gsm" && variant != "sprint") return false;
+    const auto path = treoVariantFolder(root, variant);
+    return treoVariantKey(path + "/nor.bin") == variant && treoPair(path + "/nor.bin", path + "/nand.bin");
+}
+
+inline QStringList treoInstalled(const QString& root) {
+    QStringList variants;
+    for (const QString& variant : {QStringLiteral("gsm"), QStringLiteral("sprint")}) {
+        if (treoVariantInstalled(root, variant)) variants << variant;
+    }
+    return variants;
+}
+
+inline QString selectTreoLocked(const QString& root, const QString& variant) {
+    if (!treoVariantInstalled(root, variant))
+        return QStringLiteral("Import this firmware first.");
+    const auto path = folder(root, treoDevice) + "/variant";
+    const auto value = variant.toLatin1();
+    QSaveFile selection(path);
+    if (!selection.open(QIODevice::WriteOnly) || selection.write(value) != value.size() || !selection.commit())
+        return QStringLiteral("Couldn't save the firmware choice.");
+    return {};
+}
+
+inline QString selectTreo(const QString& root, const QString& variant) {
+    if (!QFileInfo(folder(root, treoDevice)).isDir()) return QStringLiteral("Import this firmware first.");
+    QLockFile lock(folder(root, treoDevice) + "/.firmware.lock");
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(5000)) return QStringLiteral("Couldn't lock the firmware folder.");
+    return selectTreoLocked(root, variant);
+}
+
+inline bool treoUpdater(const QString& path) {
+    QFile input(path);
+    if (!treo650Firmware::updaterSize(input.size()) || !input.open(QIODevice::ReadOnly)) return false;
+    QCryptographicHash sha(QCryptographicHash::Sha256);
+    return sha.addData(&input) &&
+        treo650Firmware::identifyUpdater(input.size(), sha.result().toHex().toStdString()) != treo650Firmware::Variant::Unknown;
+}
+
+inline QString importTreo(const QString& root, const QString& input) {
+    const auto directory = folder(root, treoDevice);
+    if (!QDir().mkpath(directory)) return QStringLiteral("Couldn't save the firmware.");
+    QTemporaryDir scratch(directory + "/.import-XXXXXX");
+    const auto staged = scratch.filePath("pair");
+    if (!scratch.isValid() || !QDir().mkdir(staged)) return QStringLiteral("Couldn't stage the firmware.");
+    const auto nor = staged + "/nor.bin";
+    const auto nand = staged + "/nand.bin";
+    const auto error = treo650Firmware::ImportUpdater(input.toStdString(), nor.toStdString(), nand.toStdString());
+    if (!error.empty()) return QString::fromStdString(error);
+    const auto variant = treoVariantKey(nor);
+    if (!treoPair(nor, nand) || variant.isEmpty()) return QStringLiteral("Couldn't read the Treo 650 firmware.");
+
+    QLockFile lock(directory + "/.firmware.lock");
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(5000)) return QStringLiteral("Couldn't lock the firmware folder.");
+    if (!treoVariantInstalled(root, variant)) {
+        const auto target = treoVariantFolder(root, variant);
+        const auto backup = scratch.filePath("previous");
+        const QFileInfo info(target);
+        const bool hasPrevious = info.exists() || info.isSymLink();
+        if (hasPrevious && !QDir().rename(target, backup)) return QStringLiteral("Couldn't save the firmware.");
+        if (!QDir().rename(staged, target)) {
+            if (hasPrevious && !QDir().rename(backup, target)) {
+                scratch.setAutoRemove(false);
+                return QStringLiteral("Couldn't restore the previous firmware. It is in %1.").arg(backup);
+            }
+            return QStringLiteral("Couldn't save the firmware.");
+        }
+    }
+    return selectTreoLocked(root, variant);
+}
+
+inline QPair<QString, QString> storedTreoPair(const QString& root) {
+    const auto base = treoVariantFolder(root, treoSelected(root));
+    return {base + "/nor.bin", base + "/nand.bin"};
+}
+
 inline QString storedPrimaryFirmware(const QString& root, Device device) {
+    if (isTreo(device)) return storedTreoPair(root).first;
     return folder(root, device) + (nandBootDevice(device) ? "/boot-nand.bin" : "/nor.bin");
 }
 // Present when the firmware was imported with "Allow other firmware" on; launches then pass --any-firmware.
@@ -21,7 +121,7 @@ inline QString anyFirmwareMarker(const QString& root, Device device) { return fo
 inline bool storedAnyFirmware(const QString& root, Device device) { return QFileInfo(anyFirmwareMarker(root, device)).isFile(); }
 inline QString storedNand(const QString& root, Device device) {
     if (nandBootDevice(device)) return {};
-    const auto path = folder(root, device) + "/nand.bin";
+    const auto path = isTreo(device) ? storedTreoPair(root).second : folder(root, device) + "/nand.bin";
     return QFileInfo(path).isFile() ? path : QString();
 }
 
@@ -52,6 +152,7 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
 
 // The device a picked NOR is for, also from a Zodiac update.
 inline Device detectPicked(const QString& path) {
+    if (treoUpdater(path)) return treoDevice;
     if (QFileInfo(path).isFile() && frondZodiacRom::looksLikeUpdateFile(path.toStdString()))
         for (auto device : devices)
             if (takesZodiacUpdate(device)) return device;
@@ -61,6 +162,7 @@ inline Device detectPicked(const QString& path) {
 // The stored images pass the same checks as an import.
 inline bool ready(const QString& root, Device device) {
     if (device == Device::automatic) return false;
+    if (isTreo(device)) return treoVariantInstalled(root, treoSelected(root));
     return validateFiles(device, storedPrimaryFirmware(root, device), storedNand(root, device), nullptr, storedAnyFirmware(root, device)).isEmpty();
 }
 
@@ -70,6 +172,11 @@ inline bool ready(const QString& root, Device device) {
 inline QString importImages(const QString& root, Device chosen, const QString& norPicked, const QString& nandPath,
                             Device* resolved = nullptr, bool anyFirmware = false) {
     Device device = chosen;
+    if (isTreo(chosen) || (chosen == Device::automatic && treoUpdater(norPicked))) {
+        const auto error = importTreo(root, norPicked);
+        if (error.isEmpty() && resolved) *resolved = treoDevice;
+        return error;
+    }
     QTemporaryDir scratch;
     QString updateError;
     const auto norPath = norPicked.isEmpty() ? norPicked : norFile(norPicked, chosen, scratch, &updateError);

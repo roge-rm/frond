@@ -70,9 +70,11 @@ double MainLoop::Cycle(uint64_t now, bool paused) {
     lastDeltaUsec = deltaUsec;
     realTimeUsec = now;
 
-    // With emulated time the lag handling above only paces the loop; the guest always gets the limit.
+    // The Treo's stock hard reset checks Power at a point in the boot. Keep the
+    // boot and the held key at the same guest rate even when the host falls behind.
     const uint64_t limit = CurrentLimit();
-    double cyclesPerSecond = emulatedTime ? double(limit) : CalculateCyclesPerSecond(
+    const bool fixedGuestRate = emulatedTime || soc->TreoHardResetPowerHeld();
+    double cyclesPerSecond = fixedGuestRate ? double(limit) : CalculateCyclesPerSecond(
         deltaUsec >= lagCatchup ? (maxLoad - MAX_LOAD_CATCHUP_MARGIN) : maxLoad, limit);
     const double runUsec = std::min(deltaUsec, double(timesliceUsec));
     const uint64_t cyclesEmulated =

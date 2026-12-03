@@ -42,6 +42,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".MessagingActivity" android:exported="false" />
+
         <!-- SDL runs the native core in its own process; SDLActivity comes from SDL2's Java glue.
              It takes every configuration change itself, since recreating it would stop the core. -->
         <activity

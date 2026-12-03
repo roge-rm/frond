@@ -45,6 +45,7 @@ open class FrondActivity : SDLActivity() {
     private var sessionPath: String? = null
     // The running machine's session id, for its controller map.
     private var machineId: String? = null
+    @Volatile private var messagingCapable = false
     @Volatile private var leaving = false
     @Volatile private var quitSent = false
     // Set when the final save on leaving succeeded: a linked card then goes back to Cards.
@@ -413,6 +414,7 @@ open class FrondActivity : SDLActivity() {
         val saved = session?.let { path ->
             File(path).takeIf { it.isFile || it.isDirectory } ?: Sessions.forPath(this, path)?.file?.takeIf { it.isFile }
         }
+        val treoPair = if (device.treo650 && saved == null) TreoFirmware.pair(this) else null
         if (saved != null) {
             arguments += saved.path
             arguments += launchCards
@@ -423,8 +425,8 @@ open class FrondActivity : SDLActivity() {
             val prom = File(machineFolder, ZaurusImages.PROM)
             if (prom.isFile) arguments += listOf("--spitz-prom", prom.path)
         } else {
-            val nor = extras?.getString(EXTRA_NOR) ?: Firmware.primaryFirmware(this, device).path
-            val nand = extras?.getString(EXTRA_NAND) ?: Firmware.nand(this, device).path
+            val nor = extras?.getString(EXTRA_NOR) ?: treoPair?.first?.path ?: Firmware.primaryFirmware(this, device).path
+            val nand = extras?.getString(EXTRA_NAND) ?: treoPair?.second?.path ?: Firmware.nand(this, device).path
             arguments += device.coreFlags
             arguments += nor
             if (device.psionSeries5) arguments += listOf("--ram-size", machineSettings.series5RamMib.toString())
@@ -456,6 +458,11 @@ open class FrondActivity : SDLActivity() {
         Sessions.forPath(this, session)?.takeIf { it.device?.let { device -> SyncProtocol.forDevice(device) } != null }?.let {
             arguments += listOf("--sync-folder", SyncNative.root(this).path, "--sync-machine", it.id)
         }
+        messagingCapable = device.treo650 && (if (saved != null) Sessions.treoVariant(saved)
+            else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm
+        if (messagingCapable) machineId?.let {
+            arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
+        }
         arguments += listOf("--battery", battery.launchSpec())
         arguments += machineSettings.psionModelArguments(launchDevice())
         if (device.geofox && machineSettings.geofoxKeyboard.isNotEmpty())
@@ -472,6 +479,10 @@ open class FrondActivity : SDLActivity() {
         arguments += listOf("--desktop-socket", link.path.path)
         return arguments.toTypedArray()
     }
+
+    internal fun messagingSession(): String? = machineId?.takeIf { messagingCapable }
+
+    internal fun showMessages() { messagingSession()?.let { MessagingCentre.launch(this, it) } }
 
     private fun launchDevice() = Device.byId(intent?.getStringExtra(EXTRA_DEVICE)) ?: Device.TX
 
@@ -1370,7 +1381,8 @@ open class FrondActivity : SDLActivity() {
         barResults = results
         val model = RunningModel(
             ModelHost(this, owner.lifecycleScope, { runOnUiThread(it) }, {}, ::syncState),
-            device, SdCard(this, link, sessionPath, device), PalmDatabases(this, link), link, session?.name ?: device.label,
+            device, SdCard(this, link, sessionPath, device),
+            if (device.treo650) null else PalmDatabases(this, link), link, session?.name ?: device.label,
         )
         menuModel = model
         // Once per launch: a recreated activity's intent no longer has them.
@@ -1417,6 +1429,7 @@ open class FrondActivity : SDLActivity() {
         val model = menuModel ?: return
         model.readKeyboard()
         model.readHold()
+        model.readPhone()
         model.readGamepad()
         model.readNetwork()
         model.readMicrophone()
@@ -1443,7 +1456,7 @@ open class FrondActivity : SDLActivity() {
             RunningMenu.Id.KEYBOARD -> model.attachKeyboard(model.keyboard != true)
             RunningMenu.Id.GAMEPAD -> model.changeGamepad(model.gamepad != "attached")
             RunningMenu.Id.MICROPHONE -> toggleMicrophone(model)
-            RunningMenu.Id.DISPLAY, RunningMenu.Id.CONNECTIONS -> openSheet(RunningSheets.menuSheet(id))
+            RunningMenu.Id.DISPLAY, RunningMenu.Id.CONNECTIONS, RunningMenu.Id.PHONE -> openSheet(RunningSheets.menuSheet(id))
             RunningMenu.Id.SYNC_MANAGER -> bar.syncManager = true
             RunningMenu.Id.PC_LINK -> model.openPcLink(machineSettings.engine == Engine.FAST, { sound }) {
                 if (!leaving) barView?.visibility =

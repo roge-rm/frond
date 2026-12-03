@@ -8,6 +8,7 @@
 #include "camera_input.h"
 #include "cputil.h"
 #include "i2cdev_OV9640.h"
+#include "i2cdev_MT9V111.h"
 #include "savestate/savestateAll.h"
 
 #define PXA_QCI_SIZE 0x1000UL
@@ -39,7 +40,8 @@ struct QciFifo {
 struct PxaQci {
     PxaDma *dma;
     PxaIc *ic;
-    Ov9640 *sensor;
+    Ov9640 *ov9640;
+    Mt9v111 *mt9v111;
     GetEmuTime getTime;
     Reschedule reschedule;
 
@@ -121,7 +123,13 @@ static uint32_t pxaQciPrvMclk(const PxaQci *q) {
 
 // The sensor drives pixels only while it runs and has its input clock.
 static bool pxaQciPrvSensorClocked(const PxaQci *q) {
-    return ov9640Running(q->sensor) && pxaQciPrvMclk(q);
+    if (!pxaQciPrvMclk(q)) return false;
+    return q->mt9v111 ? mt9v111Running(q->mt9v111) : ov9640Running(q->ov9640);
+}
+
+static CameraSensorOutput pxaQciPrvSensorOutput(const PxaQci *q) {
+    const uint32_t clock = pxaQciPrvMclk(q);
+    return q->mt9v111 ? mt9v111Output(q->mt9v111, clock) : ov9640Output(q->ov9640, clock);
 }
 
 // RGB24 to YCbCr, full range BT.601 as in JFIF, in 16.16 fixed point: the Zire 72 ROM leaves
@@ -149,13 +157,13 @@ static void pxaQciPrvRender(PxaQci *q) {
     for (auto &p : q->plane) p.clear();
     q->plane[0].reserve(size_t(w) * h * 2);
     if (planar) { q->plane[1].reserve(size_t(w) * h / 2); q->plane[2].reserve(size_t(w) * h / 2); }
-    const auto format = Ov9640Format(q->frameFormat);
+    const auto format = CameraBusFormat(q->frameFormat);
     for (uint32_t y = 0; y < h; ++y) {
         const uint8_t *row = q->rgb.data() + size_t(y) * w * 3;
         for (uint32_t x = 0; x < w; x += 2) {
             const uint8_t *a = row + x * 3, *b = x + 1 < w ? a + 3 : a;
             uint8_t bus[4];
-            if (format == Ov9640Format::yuv422) {
+            if (format == CameraBusFormat::yuv422) {
                 int y0, y1, cb0, cb1, cr0, cr1;
                 pxaQciPrvYcc(a, y0, cb0, cr0);
                 pxaQciPrvYcc(b, y1, cb1, cr1);
@@ -172,9 +180,9 @@ static void pxaQciPrvRender(PxaQci *q) {
                 for (unsigned i = 0; i < 2; ++i) {
                     const uint8_t *p = i ? b : a;
                     uint16_t v;
-                    if (format == Ov9640Format::rgb555)
+                    if (format == CameraBusFormat::rgb555)
                         v = uint16_t(((p[0] >> 3) << 10) | ((p[1] >> 3) << 5) | (p[2] >> 3));
-                    else if (format == Ov9640Format::rgb565)
+                    else if (format == CameraBusFormat::rgb565)
                         v = uint16_t(((p[0] >> 3) << 11) | ((p[1] >> 2) << 5) | (p[2] >> 3));
                     else
                         v = uint16_t(p[1] | (p[1] << 8));
@@ -197,7 +205,7 @@ static void pxaQciPrvRender(PxaQci *q) {
 }
 
 static void pxaQciPrvStartFrame(PxaQci *q) {
-    const Ov9640Output out = ov9640Output(q->sensor, pxaQciPrvMclk(q));
+    const CameraSensorOutput out = pxaQciPrvSensorOutput(q);
     q->frameWidth = ((q->cicr[1] >> 15) & 0x7ff) + 1;
     q->frameHeight = (q->cicr[3] & 0x7ff) + 1;
     q->frameCicr1 = q->cicr[1];
@@ -288,7 +296,7 @@ static void pxaQciPrvWriteCicr0(PxaQci *q, uint32_t value) {
         q->running = true;
         q->disablePending = false;
         q->inFrame = false;
-        const Ov9640Output out = ov9640Output(q->sensor, pxaQciPrvMclk(q));
+        const CameraSensorOutput out = pxaQciPrvSensorOutput(q);
         q->nextSof = pxaQciPrvNow(q) + out.frameNs / 8;
         q->reschedule.rescheduleCb(q->reschedule.ctx, RESCHEDULE_TASK_DEVICE_TIER0);
     } else if (!(value & CICR0_ENB) && (old & CICR0_ENB)) {
@@ -373,12 +381,13 @@ static uint_fast8_t pxaQciPrvValidBytes(void *ctx, unsigned c) {
     return uint_fast8_t(std::min<uint32_t>(static_cast<PxaQci *>(ctx)->fifo[c].count, 0xfc));
 }
 
-PxaQci *pxaQciInit(ArmMem *physMem, PxaIc *ic, PxaDma *dma, Ov9640 *sensor, GetEmuTime getTime,
-                   Reschedule reschedule) {
+static PxaQci *pxaQciPrvInit(ArmMem *physMem, PxaIc *ic, PxaDma *dma, Ov9640 *ov, Mt9v111 *mt,
+                             GetEmuTime getTime, Reschedule reschedule) {
     auto *q = new PxaQci{};
     q->dma = dma;
     q->ic = ic;
-    q->sensor = sensor;
+    q->ov9640 = ov;
+    q->mt9v111 = mt;
     q->getTime = getTime;
     q->reschedule = reschedule;
     pxaQciPrvReset(q);
@@ -397,6 +406,16 @@ PxaQci *pxaQciInit(ArmMem *physMem, PxaIc *ic, PxaDma *dma, Ov9640 *sensor, GetE
         pxaDmaSetPeripheral(dma, qciDmaLine[c], &fifo);
     }
     return q;
+}
+
+PxaQci *pxaQciInit(ArmMem *physMem, PxaIc *ic, PxaDma *dma, Ov9640 *sensor,
+                   GetEmuTime getTime, Reschedule reschedule) {
+    return pxaQciPrvInit(physMem, ic, dma, sensor, nullptr, getTime, reschedule);
+}
+
+PxaQci *pxaQciInit(ArmMem *physMem, PxaIc *ic, PxaDma *dma, Mt9v111 *sensor,
+                   GetEmuTime getTime, Reschedule reschedule) {
+    return pxaQciPrvInit(physMem, ic, dma, nullptr, sensor, getTime, reschedule);
 }
 
 void pxaQciDestroy(PxaQci *q) {
@@ -476,12 +495,13 @@ template <typename T> bool pxaQciLoad(PxaQci *q, T &loader) {
     auto *chunk = loader.GetChunkOrFail(ChunkType::pxa27xQci, QCI_STATE_VERSION, "PXA27x QCI");
     if (!chunk) return false;
     PxaQci next;
-    next.dma = q->dma; next.ic = q->ic; next.sensor = q->sensor; next.getTime = q->getTime;
+    next.dma = q->dma; next.ic = q->ic; next.ov9640 = q->ov9640; next.mt9v111 = q->mt9v111;
+    next.getTime = q->getTime;
     next.reschedule = q->reschedule;
     LoadChunkHelper h(*chunk);
     pxaQciPrvState(next, h);
     bool ok = !chunk->HasError() && next.frameWidth <= 2048 && next.frameHeight <= 2048 &&
-              next.frameFormat <= uint8_t(Ov9640Format::rawBayer) && next.frameOrder <= 3 &&
+              next.frameFormat <= uint8_t(CameraBusFormat::rawBayer) && next.frameOrder <= 3 &&
               (!next.inFrame || (next.activeNs && next.frameWidth && next.frameHeight));
     // Plane sizes follow from the window and mode as pxaQciPrvRender builds them: planar 4:2:2
     // is w*h Y bytes and h*ceil(w/2) for each of Cb and Cr, anything else is w*h*2 in FIFO 0.

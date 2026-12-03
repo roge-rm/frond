@@ -236,7 +236,7 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
     val device = state.device ?: return
     val model = state.model ?: return
     val rows = RunningMenu.rows(device, RunningMenu.State(
-        hold = model.hold, keyboard = model.keyboard, beamOff = !model.beam.active,
+        hold = model.hold, keyboard = model.keyboard, phonePowered = model.phone?.powered, beamOff = !model.beam.active,
         gamepad = model.gamepad, microphone = model.microphone, network = model.network, busy = model.busy != null,
         zaurusUsbCable = model.zaurusUsbCable, zaurusUsbDriveAttached = model.zaurusUsbDriveAttached,
         zaurusUpdateMode = model.zaurusUpdateMode,

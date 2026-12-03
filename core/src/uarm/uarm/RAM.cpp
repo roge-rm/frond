@@ -171,7 +171,9 @@ uint8_t* ramDirectWritePage(struct ArmRam* ram, uint32_t pa) {
             if (lines[i]) return nullptr;
     }
     memoryBufferMarkRangeDirty(&ram->buf, offset, 0x1000);
-    const uint32_t lo = ramFramebufferLow(ram);
+    // Only a page holding frame buffer bytes marks it dirty. The page before it is write-protected too, for the
+    // wide stores that cross into it, but a store there alone leaves the frame as Exact does.
+    const uint32_t lo = ram->framebufferStart;
     const uint64_t end = uint64_t(offset) + 0x1000;
     if (offset < ram->framebufferEnd && end > lo) {
         const uint32_t first = offset > lo ? offset : lo;

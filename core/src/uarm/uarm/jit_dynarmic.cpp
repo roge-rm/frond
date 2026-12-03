@@ -3003,10 +3003,11 @@ static unsigned jitPrvAhead(A32::Jit::CompileThread mode) {
     return mode == A32::Jit::CompileThread::On ? kAhead : 0;
 }
 
-static uint32_t jitPrvMaxUnchecked() {
+static uint32_t jitPrvMaxUnchecked(const ArmCpu* cpu) {
     const char *v = getenv("FROND_JIT_MAX_UNCHECKED");
     if (v && *v) return uint32_t(strtoul(v, nullptr, 10));
-    return kMaxUnchecked;
+    // The Treo uses instruction boundaries to deliver timer interrupts during cold boot.
+    return cpuJitEveryBoundary(cpu) ? 1 : kMaxUnchecked;
 }
 
 // Code cache per JIT, address space reserved up front and used as code is written. The user
@@ -3181,7 +3182,7 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep) {
     j->cpu = cpu;
     j->singleStep = singleStep;
     j->maxUnchecked = singleStep ? 1 : cpuGetModel(cpu) == ArmCpuModel::arm7100 ? arm7100JitMaxInstructions
-                                                                             : jitPrvMaxUnchecked();
+                                                                             : jitPrvMaxUnchecked(cpu);
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
     if (branches && (strcmp(branches, "2") == 0 || strcmp(branches, "4") == 0))
         j->queuedBranches = unsigned(branches[0] - '0');

@@ -30,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,6 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.rm.frond.BatteryInfo
 import com.rm.frond.Device
 import com.rm.frond.FrondActivity
@@ -331,7 +333,7 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
             }
             null -> SheetAction("Try again", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readZaurusUsbDrive() }
         }
-    } else if (!model.device.epoc && !model.device.hp360lx) {
+    } else if (!model.device.epoc && !model.device.hp360lx && !model.device.treo650) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
     }
@@ -619,6 +621,41 @@ private fun ControlsSheet(editor: ControlsEditor) {
 }
 
 @Composable
+private fun PhoneControls(model: RunningModel) {
+    LaunchedEffect(model) {
+        while (true) {
+            if (model.phonePowerTarget == null) model.refreshPhone()
+            delay(1000)
+        }
+    }
+    val phone = model.phone
+    val enabled = phone != null && model.busy == null && !model.waitingForGdb
+    val powerTarget = model.phonePowerTarget
+    Header("Phone", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+    MachineSwitchRow("Radio on", powerTarget ?: (phone?.powered == true), true,
+        enabled = enabled && powerTarget == null, onChange = model::changePhonePower)
+    phone?.simInserted?.let { inserted ->
+        MachineSwitchRow("SIM inserted", inserted, true,
+            enabled = enabled && !phone.powered && powerTarget == null, onChange = model::changePhoneSim)
+    }
+
+    var changingSignal by remember { mutableStateOf<Float?>(null) }
+    val liveSignal = changingSignal ?: phone?.signal?.toFloat()
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Row {
+            Text("Signal", Modifier.weight(1f))
+            if (liveSignal != null) Text(liveSignal.roundToInt().toString())
+        }
+        Slider(value = liveSignal ?: 0f, enabled = enabled, valueRange = 0f..31f, steps = 30,
+            onValueChange = { changingSignal = it },
+            onValueChangeFinished = {
+                changingSignal?.roundToInt()?.let(model::changePhoneSignal)
+                changingSignal = null
+            })
+    }
+}
+
+@Composable
 private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
     DisposableEffect(Unit) {
         model.startBluetoothRefresh()
@@ -631,7 +668,13 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     }
     var choosing by remember { mutableStateOf<LinkKind?>(null) }
     val device = model.device
+    if (device.phoneRadio) PhoneControls(model)
     if (state.syncProtocol != null) SheetAction("Sync settings") { actions.closeSheet(); state.syncSettings = true }
+    val messagingSession = remember(device.id) { com.rm.frond.FrondActivity.running?.messagingSession() }
+    if (messagingSession != null) SheetAction("Messages") {
+        actions.closeSheet()
+        com.rm.frond.FrondActivity.running?.showMessages()
+    }
     val debuggerShown = model.debugger.phase != NetRelay.Phase.OFF || model.debugger.error != null
     // Prints waiting for a choice come first, one row each, so the prints notice's Show lands on them.
     val ready = model.printSources.filter { it.held != null }

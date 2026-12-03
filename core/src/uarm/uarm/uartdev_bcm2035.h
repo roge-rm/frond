@@ -15,6 +15,10 @@ struct Bcm2035;
 struct Bcm2035* bcm2035Init(GetEmuTime getTime,PxaGpio* gpio=nullptr,bool tx=false);
 
 void bcm2035RegisterWithUart(struct Bcm2035* bcm2035, PxaUart* uart);
+void bcm2035ConnectAsicUart(Bcm2035*, bool (*powered)(const void*), const void* context);
+uint_fast16_t bcm2035AsicRead(Bcm2035*, bool& wake);
+void bcm2035AsicWrite(Bcm2035*, uint8_t);
+bool bcm2035AsicActive(Bcm2035*);
 
 template <typename T>
 void bcm2035Save(struct Bcm2035* bcm2035, T& savestate);

@@ -123,6 +123,7 @@ class FirmwareDialog : public QDialog {
     MachineSettings* machineSettings{nullptr};
     // Validates and copies; returns an error message, or empty once the images are stored.
     QString importImages();
+    QComboBox* treoChoice = nullptr;
     frondFirmware::Device imported() const { return stored; }
     // A card for each slot of a two-slot machine, from the drawer of the Cards library beside
     // `sessions`; chosenCards() has a card id or an empty string per slot.
