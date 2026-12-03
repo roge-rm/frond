@@ -434,7 +434,6 @@ def error_cases(work, rom):
         ('seed not gzip', hdd1_archive(seed_archive(compress=False)), (), 'gzip-compressed', True),
         ('empty file list', hdd1_archive(good_seed, drop={'hdd1/.sys/hdlist1.dat'},
                                          extra=[dict(name='./hdd1/.sys/hdlist1.dat')]), (), 'is empty', True),
-        ('no fonts', hdd1_archive(good_seed), ('--require-fonts',), 'Direct boot', True),
         ('missing font', hdd1_archive(good_seed, drop={'hdd1/' + next(iter(sorted(fonts)))}),
          ('--require-fonts', '--font-rom', rom), 'Direct boot', True),
         ('bad font ROM', hdd1_archive(good_seed), ('--font-rom', write(work / 'short.rom', b'\0' * 1000)),
@@ -632,6 +631,19 @@ def main():
           f'{len(ours["hdd3"][1])} hdd3 paths')
     img.unlink()
     ref.unlink()
+
+    # No CS0 dump: the empty LC Fonts get the placeholder QPFs, and --require-fonts passes.
+    builder(binary, '--hdd1', archive, '--size-gb', '4', '--require-fonts', '--output', img)
+    holders, _ = check_image(img, work, 'placeholder')
+    for height in FONT_HEIGHTS:
+        e = holders['hdd1'][f'/usr/QtPalmtop.rom/lib/fonts/lcfont_{height * 10}_50_t10.qpf']
+        if height == 10:
+            if e['sha256'] != hashlib.sha256(pattern(10, 3000)).hexdigest():
+                sys.exit('a filled LC Font was replaced by a placeholder')
+        elif not 40 < e['size'] < 1000:
+            sys.exit(f'placeholder LC Font {height} has size {e["size"]}')
+    print('without a CS0 dump the empty LC Fonts get placeholders')
+    img.unlink()
 
     # An uncompressed HDD1 and a bigger card with 16-sector clusters.
     plain = write(work / 'hdd1.tar', gzip.decompress(archive.read_bytes()))
