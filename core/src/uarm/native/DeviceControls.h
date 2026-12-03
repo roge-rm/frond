@@ -513,97 +513,101 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                     DeviceControlStyle::zodiac,0.5f,1,0,0,{0,0,0,0},0,150,320};
     // Windows Mobile iPAQs. Their strips are authored 480 units wide: 2 units per pixel under a
     // 240-wide screen, 1 under the iPAQ 210's 480-wide one.
-    // iPAQ 210: a thin black strip of four flat keys (Calendar, Start, OK, Messaging) split by a
-    // chrome shield five-way, wider than tall, level with the strip's top and hanging about
-    // 40% of its height below it, with a small recessed select key. The shield's art tapers to
-    // big rounded lower corners; its hit area is the navigator rect with a 24-unit corner.
+    // iPAQ 210: gloss black under the screen, a thin plain band, then a strip of four flat keys
+    // (Calendar, Start, OK, Messaging) split by a chrome shield five-way, wider than tall, level
+    // with the strip's top and hanging about 40% of its height below it, with a small recessed
+    // select key, over the measured chin. The shield's art tapers to big rounded lower corners;
+    // its hit area is the navigator rect with a 24-unit corner.
     static const DeviceButton ipaq210[] = {
-        {keyIdHard1, {2,11,80,70}, "Calendar", DeviceControlIcon::calendarGrid},
-        {keyIdHard2, {85,11,77,70}, "Start", DeviceControlIcon::start},
-        {keyIdHard3, {318,11,77,70}, "OK", DeviceControlIcon::ok},
-        {keyIdHard4, {398,11,80,70}, "Messaging", DeviceControlIcon::inbox},
-        {keyIdUp, {222,16,36,34}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {222,98,36,31}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {168,52,38,44}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {274,52,38,44}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {209,51,62,42}, "Select", DeviceControlIcon::select},
+        {keyIdHard1, {2,16,80,68}, "Calendar", DeviceControlIcon::calendarGrid},
+        {keyIdHard2, {85,16,77,68}, "Start", DeviceControlIcon::start},
+        {keyIdHard3, {318,16,77,68}, "OK", DeviceControlIcon::ok},
+        {keyIdHard4, {398,16,80,68}, "Messaging", DeviceControlIcon::inbox},
+        {keyIdUp, {222,20,36,34}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {222,102,36,31}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {168,56,38,44}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {274,56,38,44}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {209,55,62,42}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile ipaq210Profile{480,150,ipaq210,std::size(ipaq210),{166,14,148,117},24,{209,51,62,42},
+    static const DeviceControlProfile ipaq210Profile{480,176,ipaq210,std::size(ipaq210),{166,18,148,114},24,{209,55,62,42},
                                                      DeviceControlStyle::ipaq210,0.06f,1,6};
-    // iPAQ rx1950 on a 240-wide screen: four round dark keys in silver rings (Calendar, Contacts,
-    // Inbox, Wireless), the outer ones higher, close round a near-square mirror chrome five-way
-    // with a dark glossy centre key. Power is on the top edge.
+    // iPAQ rx1950 on a 240-wide screen: a thin band of the silver face, then four round dark keys
+    // in silver rings (Calendar, Contacts, Inbox, Wireless), the outer ones higher, close round a
+    // near-square mirror chrome five-way with a dark glossy centre key, over the big rounded U
+    // chin and the dark underside below it. Power is on the top edge.
     static const DeviceButton rx1950[] = {
-        {keyIdHard1, {9,27,66,66}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {80,49,66,66}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {334,49,66,66}, "Inbox", DeviceControlIcon::inbox},
-        {keyIdHard4, {405,27,66,66}, "Wireless", DeviceControlIcon::wireless},
+        {keyIdHard1, {6,21,64,64}, "Calendar", DeviceControlIcon::calendar},
+        {keyIdHard2, {78,43,64,64}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {338,43,64,64}, "Inbox", DeviceControlIcon::inbox},
+        {keyIdHard4, {410,21,64,64}, "Wireless", DeviceControlIcon::wireless},
         {keyIdUp, {222,20,36,30}, "Up", DeviceControlIcon::up},
         {keyIdDown, {222,104,36,30}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {174,60,36,34}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {270,60,36,34}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {214,54,52,46}, "Select", DeviceControlIcon::select},
+        {keyIdLeft, {176,59,36,34}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {268,59,36,34}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {215,55,50,42}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile rx1950Profile{480,150,rx1950,std::size(rx1950),{170,16,140,122},40,{214,54,52,46},
+    static const DeviceControlProfile rx1950Profile{480,212,rx1950,std::size(rx1950),{172,16,136,120},40,{215,55,50,42},
                                                     DeviceControlStyle::rx1950,0.5f,2,14};
-    // iPAQ h4350 on a 240-wide screen, the body scaled to the strip's width: four round keys
-    // (Calendar, Contacts, Inbox, Task switcher), the outer ones higher, round a chrome five-way
-    // in a chrome band, then the thumb keyboard on a slate panel: ten columns on a 46-unit
-    // pitch in four rows 44 units apart, each row sagging 24 units in the middle. Hiding the
-    // keyboard leaves the row. The keyboard keys take placeholder ids from the keyboard range
+    // iPAQ h4350 on a 240-wide screen. The real keyboard deck is about 1.37 times the screen's
+    // width; it keeps the strip's width here, the whole base scaled down with its proportions
+    // kept. A thin band of the silver face, four round keys (Calendar, Contacts, Inbox, Task
+    // switcher), the outer ones higher, round a chrome five-way in a chrome band, their lower
+    // halves on the navy deck, then the thumb keyboard: ten columns on a 45-unit pitch in four
+    // rows 44 units apart, each row sagging 24 units in the middle. Hiding the keyboard leaves
+    // the row and drops the deck. The keyboard keys take placeholder ids from the keyboard range
     // until a board maps them.
     static const DeviceButton h4350[] = {
-        {keyIdHard1, {48,42,44,44}, "Calendar", DeviceControlIcon::calendarGrid},
-        {keyIdHard2, {120,52,44,44}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {316,52,44,44}, "Inbox", DeviceControlIcon::inbox},
-        {keyIdHard4, {388,42,44,44}, "Task switcher", DeviceControlIcon::taskSwitch},
-        {keyIdUp, {228,34,24,18}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {228,90,24,16}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {192,58,22,24}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {266,58,22,24}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {222,54,36,32}, "Select", DeviceControlIcon::select},
-        {h4350Key(0), {17,117,32,30}, "Q", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(1), {63,126,32,30}, "W", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(2), {109,134,32,30}, "E", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(3), {155,138,32,30}, "R", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(4), {201,141,32,30}, "T", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(5), {247,141,32,30}, "Y", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(6), {293,138,32,30}, "U", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(7), {339,134,32,30}, "I", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(8), {385,126,32,30}, "O", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(9), {431,117,32,30}, "P", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(10), {17,161,32,30}, "A", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(11), {63,170,32,30}, "S", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(12), {109,178,32,30}, "D", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(13), {155,182,32,30}, "F", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(14), {201,185,32,30}, "G", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(15), {247,185,32,30}, "H", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(16), {293,182,32,30}, "J", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(17), {339,178,32,30}, "K", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(18), {385,170,32,30}, "L", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(19), {431,161,32,30}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(20), {17,205,32,30}, "Shift", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(21), {63,214,32,30}, "Z", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(22), {109,222,32,30}, "X", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(23), {155,226,32,30}, "C", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(24), {201,229,32,30}, "V", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(25), {247,229,32,30}, "B", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(26), {293,226,32,30}, "N", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(27), {339,222,32,30}, "M", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(28), {385,214,32,30}, "Exclamation mark", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(29), {431,205,32,30}, "OK", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(30), {17,249,32,30}, "Fn", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(31), {63,258,32,30}, "Tab", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(32), {109,266,32,30}, "Start", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(33), {155,270,32,30}, "Today", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(34), {200,273,80,30}, "Space", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(35), {293,270,32,30}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(36), {339,266,32,30}, "Comma", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(37), {385,258,32,30}, "Question mark", DeviceControlIcon::legend, 0, kb},
-        {h4350Key(38), {431,249,32,30}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {keyIdHard1, {54,26,40,40}, "Calendar", DeviceControlIcon::calendarGrid},
+        {keyIdHard2, {124,32,40,40}, "Contacts", DeviceControlIcon::contacts},
+        {keyIdHard3, {316,32,40,40}, "Inbox", DeviceControlIcon::inbox},
+        {keyIdHard4, {386,26,40,40}, "Task switcher", DeviceControlIcon::taskSwitch},
+        {keyIdUp, {228,19,24,15}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {228,67,24,14}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {196,38,22,24}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {262,38,22,24}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {220,36,40,28}, "Select", DeviceControlIcon::select},
+        {h4350Key(0), {19,88,34,32}, "Q", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(1), {64,97,34,32}, "W", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(2), {109,105,34,32}, "E", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(3), {154,109,34,32}, "R", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(4), {199,112,34,32}, "T", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(5), {244,112,34,32}, "Y", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(6), {289,109,34,32}, "U", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(7), {334,105,34,32}, "I", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(8), {379,97,34,32}, "O", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(9), {424,88,34,32}, "P", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(10), {19,132,34,32}, "A", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(11), {64,141,34,32}, "S", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(12), {109,149,34,32}, "D", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(13), {154,153,34,32}, "F", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(14), {199,156,34,32}, "G", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(15), {244,156,34,32}, "H", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(16), {289,153,34,32}, "J", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(17), {334,149,34,32}, "K", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(18), {379,141,34,32}, "L", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(19), {424,132,34,32}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(20), {19,176,34,32}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(21), {64,185,34,32}, "Z", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(22), {109,193,34,32}, "X", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(23), {154,197,34,32}, "C", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(24), {199,200,34,32}, "V", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(25), {244,200,34,32}, "B", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(26), {289,197,34,32}, "N", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(27), {334,193,34,32}, "M", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(28), {379,185,34,32}, "Exclamation mark", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(29), {424,176,34,32}, "OK", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(30), {19,220,34,32}, "Fn", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(31), {64,229,34,32}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(32), {109,237,34,32}, "Start", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(33), {154,241,34,32}, "Today", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(34), {199,244,82,32}, "Space", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(35), {289,241,34,32}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(36), {334,237,34,32}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(37), {379,229,34,32}, "Question mark", DeviceControlIcon::legend, 0, kb},
+        {h4350Key(38), {424,220,34,32}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
     };
-    static const DeviceControlProfile h4350Profile{480,324,h4350,std::size(h4350),{190,32,100,76},26,{222,54,36,32},
-                                                   DeviceControlStyle::h4350,0.5f,2,10,208};
+    static const DeviceControlProfile h4350Profile{480,286,h4350,std::size(h4350),{192,17,96,66},24,{220,36,40,28},
+                                                   DeviceControlStyle::h4350,0.5f,2,10,198};
     // Treo 650 under its 320x320 screen, 1 unit per pixel: a chrome band holding the round green
     // Phone and red End keys at the ends, Calendar and Mail inside them, the Home and Menu pills
     // above those and the oval five-way in the middle, then the thumb keyboard in four rows that
@@ -660,36 +664,36 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{99,36,112,70},35,{133,55,44,30},
                                                      DeviceControlStyle::treo650,0.42f,1,0,144,{0,0,0,0},0,0,0,0,0.1f};
-    // HP 360LX under its 640x240 screen, 1 unit per pixel: the lid's lower bezel with a small light
-    // at each corner and the hinge barrel with the pen's ends, then the base (hideable) with the
-    // keyboard well in five rows of nearly square light keys and dark modifiers, from a straight-on
-    // photo of Dan's US unit. The real base is about 1.25 times the screen's width; it keeps the
+    // HP 360LX under its 640x240 screen, 1 unit per pixel: a thin stylised hinge join, then the
+    // base with the keyboard well in five rows of nearly square light keys and dark modifiers, from
+    // a straight-on photo of Dan's US unit. The whole strip is the keyboard: hiding it leaves
+    // nothing under the screen, as the device has no soft buttons. The real base is about 1.25 times the screen's width; it keeps the
     // screen's width here, scaled down with its proportions kept, so keys are 33x28 on a 42.5 by 39
     // pitch. Legends are in hp360lxLegends, in this order.
     static const DeviceButton hp360lx[] = {
 #define LX(n,x,y,w,label) {hp360lxKey(n), {x,y,w,28}, label, DeviceControlIcon::legend, 0, kb}
-        LX(0,28,72,33,"Esc"), LX(1,70,72,33,"1"), LX(2,112,72,33,"2"), LX(3,155,72,33,"3"), LX(4,198,72,33,"4"),
-        LX(5,240,72,33,"5"), LX(6,282,72,33,"6"), LX(7,325,72,33,"7"), LX(8,368,72,33,"8"), LX(9,410,72,33,"9"),
-        LX(10,452,72,33,"0"), LX(11,495,72,33,"Minus"), LX(12,538,72,33,"Equals"), LX(13,579,72,33,"Backspace"),
-        LX(14,28,111,34,"Grave"), LX(15,73,111,33,"Q"), LX(16,115,111,33,"W"), LX(17,157,111,33,"E"),
-        LX(18,199,111,33,"R"), LX(19,241,111,33,"T"), LX(20,284,111,33,"Y"), LX(21,326,111,33,"U"),
-        LX(22,368,111,33,"I"), LX(23,410,111,33,"O"), LX(24,452,111,33,"P"), LX(25,494,111,33,"Left bracket"),
-        LX(26,536,111,33,"Right bracket"), LX(27,578,111,34,"Backslash"),
-        LX(28,28,150,51,"Tab"), LX(29,88,150,33,"A"), LX(30,130,150,33,"S"), LX(31,173,150,33,"D"),
-        LX(32,215,150,33,"F"), LX(33,258,150,33,"G"), LX(34,300,150,33,"H"), LX(35,342,150,33,"J"),
-        LX(36,385,150,33,"K"), LX(37,427,150,33,"L"), LX(38,470,150,33,"Semicolon"), LX(39,512,150,33,"Apostrophe"),
-        LX(40,554,150,58,"Enter"),
-        LX(41,28,189,70,"Shift"), LX(42,108,189,33,"Z"), LX(43,151,189,33,"X"), LX(44,193,189,33,"C"),
-        LX(45,236,189,33,"V"), LX(46,278,189,33,"B"), LX(47,321,189,33,"N"), LX(48,364,189,33,"M"),
-        LX(49,406,189,33,"Comma"), LX(50,449,189,33,"Full stop"), LX(51,491,189,33,"Slash"), LX(52,533,189,33,"Up"),
-        LX(53,576,189,36,"Caps"),
-        LX(54,28,228,45,"Ctrl"), LX(55,82,228,34,"Windows"), LX(56,124,228,45,"Alt"), LX(57,180,228,33,"Backlight"),
-        LX(58,222,228,174,"Space and on"), LX(59,407,228,33,"Fn"), LX(60,450,228,33,"Del"), LX(61,493,228,33,"Left"),
-        LX(62,536,228,33,"Down"), LX(63,579,228,33,"Right"),
+        LX(0,28,36,33,"Esc"), LX(1,70,36,33,"1"), LX(2,112,36,33,"2"), LX(3,155,36,33,"3"), LX(4,198,36,33,"4"),
+        LX(5,240,36,33,"5"), LX(6,282,36,33,"6"), LX(7,325,36,33,"7"), LX(8,368,36,33,"8"), LX(9,410,36,33,"9"),
+        LX(10,452,36,33,"0"), LX(11,495,36,33,"Minus"), LX(12,538,36,33,"Equals"), LX(13,579,36,33,"Backspace"),
+        LX(14,28,75,34,"Grave"), LX(15,73,75,33,"Q"), LX(16,115,75,33,"W"), LX(17,157,75,33,"E"),
+        LX(18,199,75,33,"R"), LX(19,241,75,33,"T"), LX(20,284,75,33,"Y"), LX(21,326,75,33,"U"),
+        LX(22,368,75,33,"I"), LX(23,410,75,33,"O"), LX(24,452,75,33,"P"), LX(25,494,75,33,"Left bracket"),
+        LX(26,536,75,33,"Right bracket"), LX(27,578,75,34,"Backslash"),
+        LX(28,28,114,51,"Tab"), LX(29,88,114,33,"A"), LX(30,130,114,33,"S"), LX(31,173,114,33,"D"),
+        LX(32,215,114,33,"F"), LX(33,258,114,33,"G"), LX(34,300,114,33,"H"), LX(35,342,114,33,"J"),
+        LX(36,385,114,33,"K"), LX(37,427,114,33,"L"), LX(38,470,114,33,"Semicolon"), LX(39,512,114,33,"Apostrophe"),
+        LX(40,554,114,58,"Enter"),
+        LX(41,28,153,70,"Shift"), LX(42,108,153,33,"Z"), LX(43,151,153,33,"X"), LX(44,193,153,33,"C"),
+        LX(45,236,153,33,"V"), LX(46,278,153,33,"B"), LX(47,321,153,33,"N"), LX(48,364,153,33,"M"),
+        LX(49,406,153,33,"Comma"), LX(50,449,153,33,"Full stop"), LX(51,491,153,33,"Slash"), LX(52,533,153,33,"Up"),
+        LX(53,576,153,36,"Caps"),
+        LX(54,28,192,45,"Ctrl"), LX(55,82,192,34,"Windows"), LX(56,124,192,45,"Alt"), LX(57,180,192,33,"Backlight"),
+        LX(58,222,192,174,"Space and on"), LX(59,407,192,33,"Fn"), LX(60,450,192,33,"Del"), LX(61,493,192,33,"Left"),
+        LX(62,536,192,33,"Down"), LX(63,579,192,33,"Right"),
 #undef LX
     };
-    static const DeviceControlProfile hp360lxProfile{640,302,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::hp360lx,0.22f,1,0,258};
+    static const DeviceControlProfile hp360lxProfile{640,266,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
+                                                     DeviceControlStyle::hp360lx,0.22f,1,0,266};
     // The Sprint (CDMA) Treo 650: the same keys in Sprint's darker finish.
     static const DeviceControlProfile treo650SprintProfile=[] {
         auto p=treo650Profile;
@@ -918,9 +922,14 @@ inline bool deviceControlShown(const DeviceButton& button, const DeviceControlVi
 inline bool deviceControlsAround(const DeviceControlProfile& profile, const DeviceControlView& view) {
     return profile.panelWidth>0 && view.arrangement==DeviceControlArrangement::around;
 }
+// The bar is left out: nothing of it is drawn, sized or hit. Callers pass the empty profile from
+// deviceControls(type, view) when bare. The TG50 keeps its keyboard.
+inline bool deviceControlsBare(const DeviceControlProfile& profile, const DeviceControlView& view) {
+    return view.bare && profile.style!=DeviceControlStyle::tg50;
+}
 // Visible lower controls keep their authored aspect ratio across the full TG50 body.
 inline int deviceControlsUnits(const DeviceControlProfile& profile, const DeviceControlView& view) {
-    if(deviceControlsAround(profile,view))return 0;
+    if(deviceControlsAround(profile,view) || deviceControlsBare(profile,view))return 0;
     return view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
 }
 // The TG50 profile with the game controller, which has grips for the around arrangement.
@@ -1182,6 +1191,7 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
                              int screenHeight, int x, int y, const DeviceControlView& view={},
                              KeyId* also=nullptr) {
     if(also)*also=keyInvalid;
+    if(deviceControlsBare(profile,view))return keyInvalid;
     // Integer window points hit-test at their pixel centre, in strip units.
     const DeviceControlTransform transform(profile,screenWidth,view);
     const float sx=(x+0.5f-transform.left)/transform.scale,sy=(y-screenHeight-transform.top+0.5f)/transform.scale;

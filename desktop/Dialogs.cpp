@@ -845,8 +845,8 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         width = 551;
         height = keyboard ? 246 + 188 : 246;
     } else if (frondFirmware::isHp360lx(device) && !keyboard) {
-        // The HP art uses 124 rows for the keyboard.
-        height = display.height + display.stripHeight - 124;
+        // The whole HP strip is its keyboard: hidden, only the screen is left.
+        height = display.height;
     } else if (frondSessions::jogBesideButtons(display)) {
         // Hidden takes the tab off; beside the buttons the LCD spans the width and the silkscreen
         // and strip shrink beside the tab, rounded as the core does: the silkscreen to whole rows,
