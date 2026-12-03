@@ -180,6 +180,7 @@ inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(
 // These devices start on the Fast engine, as they can fall behind Original speed on Exact.
 inline bool fastByDefault(Device device) {
     return coreDefaultsFast(device) || device == Device::tx || device == Device::zire72 ||
+           device == Device::e2 || int(device) == deviceTypeFrankenE2 || int(device) == deviceTypeTG50 ||
            (device != Device::automatic && (profile(device).board == DeviceBoard5::imx1Zodiac ||
                                             profile(device).board == DeviceBoard5::s3c2442Rx1950 ||
                                             profile(device).board == DeviceBoard5::windermereRevo));

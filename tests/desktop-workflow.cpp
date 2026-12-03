@@ -2462,7 +2462,7 @@ for line in s.makefile('rb'):
     // existing Zodiac keeps the engine it has, and Fast starts its core with --engine fast.
     void zodiacEngineDefault() {
         const auto zodiac = frondFirmware::deviceFromId("tapwave-zodiac-2");
-        QVERIFY(frondFirmware::fastByDefault(frondFirmware::Device::tx) && frondFirmware::fastByDefault(frondFirmware::Device::zire72) && frondFirmware::fastByDefault(zodiac) && !frondFirmware::fastByDefault(frondFirmware::Device::e2));
+        QVERIFY(frondFirmware::fastByDefault(frondFirmware::Device::tx) && frondFirmware::fastByDefault(frondFirmware::Device::zire72) && frondFirmware::fastByDefault(zodiac) && frondFirmware::fastByDefault(frondFirmware::Device::e2) && frondFirmware::fastByDefault(frondFirmware::deviceFromId("sony-clie-tg50")) && frondFirmware::fastByDefault(frondFirmware::deviceFromId("palm-e2-franken")));
         const frondSessions::Preferences fresh;
         QTemporaryDir root;
         {
@@ -2475,8 +2475,12 @@ for line in s.makefile('rb'):
             QVERIFY(engine->isEnabled() && engine->currentData().toBool() && dialog.machineSettings->values().fastEngine);
             // Direct stick: Zodiac only, on by default, greyed in Exact.
             QVERIFY(!directStick->isHidden() && directStick->isEnabled() && directStick->isChecked());
-            pick("palm-e2");
+            pick("palm-m515");
             QVERIFY(!engine->currentData().toBool() && directStick->isHidden());
+            // A device left on its default follows a switch: every ARM device now defaults to Fast.
+            pick("palm-e2"); QVERIFY(engine->currentData().toBool());
+            pick("palm-m515"); QVERIFY(!engine->currentData().toBool());
+            pick("palm-z22"); QVERIFY(engine->currentData().toBool());
             pick("tapwave-zodiac-2");
             QVERIFY(engine->currentData().toBool() && !directStick->isHidden() && directStick->isEnabled());
             // Exact chosen by hand stays when the device changes.
@@ -5148,7 +5152,7 @@ for line in s.makefile('rb'):
         QCOMPARE(menus, QStringList({"&File", "&Machine", "&Help"}));
         QVERIFY(!window.statusBar()->isVisible());
         QCOMPARE(bar->findChild<QLabel*>("barName")->text(), QString("Menu"));
-        QCOMPARE(bar->findChild<QLabel*>("barSubtitle")->text(), QString("Exact"));
+        QCOMPARE(bar->findChild<QLabel*>("barSubtitle")->text(), QString("Fast"));
         auto menuAction = [&](const char* name) { auto* a = window.findChild<QAction*>(name); if (!a) qWarning("no %s", name); return a; };
         // The T|X has no Hold or microphone; the rows it has are there and the others are not.
         QVERIFY(!menuAction("machineHold")->isVisible());

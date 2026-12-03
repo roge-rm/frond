@@ -216,7 +216,7 @@ data class Device internal constructor(
     val psion5mxPro: Boolean get() = id == PSION_5MX_PRO_ID
     val compactFlash: Boolean get() = zaurus || psionWithRecorder || osaris || geofox || hp360lx
     val defaultEngine: Engine get() =
-        if (coreDefaultsFast || zodiac || rx1950 || id == "palm-tx" || id == "palm-zire-72") Engine.FAST else Engine.EXACT
+        if (coreDefaultsFast || zodiac || rx1950 || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT
     // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx
     // These cores need an explicit Exact override.

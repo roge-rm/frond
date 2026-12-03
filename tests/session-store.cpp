@@ -1081,6 +1081,18 @@ class SessionStoreTest : public QObject {
         QVERIFY(readPreferences(path, &loaded));
         QCOMPARE(loaded.musicOutput, QString("fm"));
     }
+    void oldSettingsWithoutEngineTakeTheDefault() {
+        const auto path = filePath(folder(), "No Engine");
+        write(preferencesPath(path), R"({"version":1,"scale":4,"smooth":false,"audio":true,"fastAudio":false})");
+        Preferences prefs;
+        QVERIFY(readPreferences(path, &prefs, true));
+        QVERIFY(prefs.fastEngine);
+        QVERIFY(readPreferences(path, &prefs));
+        QVERIFY(!prefs.fastEngine);
+        write(preferencesPath(path), R"({"version":1,"scale":4,"smooth":false,"audio":true,"fastAudio":false,"engine":"exact"})");
+        QVERIFY(readPreferences(path, &prefs, true));
+        QVERIFY(!prefs.fastEngine);
+    }
     void directStickPreferences() {
         const auto path = filePath(folder(), "Zodiac Stick");
         write(path, header(6, "tapwave-zodiac-2"));

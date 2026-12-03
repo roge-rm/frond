@@ -21,4 +21,15 @@ class Hp360lxEngineTest {
         assertFalse(saved.forDevice(hp).arguments().contains("--engine"))
         assertEquals(Engine.FAST, saved.forDevice(Device.TX).engine)
     }
+
+    @Test fun armDevicesDefaultToFastAndAnOldSettingsFileFollowsThem() {
+        for (id in listOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50", "tapwave-zodiac-2", "hp-ipaq-rx1950")) {
+            val device = Device.byId(id)!!
+            assertEquals(id, Engine.FAST, device.defaultEngine)
+            val old = org.json.JSONObject("{\"smoothing\":true}")
+            assertEquals(id, Engine.FAST, MachineSettings.from(old, MachineSettings.defaults(device)).engine)
+            assertEquals(id, Engine.EXACT, MachineSettings.from(org.json.JSONObject("{\"engine\":\"exact\"}"), MachineSettings.defaults(device)).engine)
+        }
+        assertEquals(Engine.EXACT, MachineSettings.from(org.json.JSONObject("{}"), MachineSettings.defaults(hp)).engine)
+    }
 }

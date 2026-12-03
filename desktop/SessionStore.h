@@ -218,7 +218,8 @@ inline QString speedForCore(const Preferences& prefs, bool m68k) {
 }
 inline QString preferencesPath(const QString& path) { return path + ".settings.json"; }
 inline QString syncIdPath(const QString& path) { return path + ".sync-id"; }
-inline bool readPreferences(const QString& path, Preferences* result) {
+// A file with no engine key takes defaultFast, the device's own default.
+inline bool readPreferences(const QString& path, Preferences* result, bool defaultFast = false) {
     QFile file(preferencesPath(path));
     if (!file.open(QIODevice::ReadOnly)) return false;
     const auto object = QJsonDocument::fromJson(file.readAll()).object();
@@ -228,7 +229,7 @@ inline bool readPreferences(const QString& path, Preferences* result) {
     if (scale < 4 || scale > 8) return false;
     *result = {scale, object.value("smooth").toBool(), object.value("audio").toBool(), object.value("fastAudio").toBool(), object.value("microphone").toBool(false),
                object.value("showKeyboard").toBool(true), readJogControls(object),
-               object.value("engine").toString() == QLatin1String("fast"),
+               object.contains("engine") ? object.value("engine").toString() == QLatin1String("fast") : defaultFast,
                std::clamp(object.value("contrast").toInt(50), 0, 100),
                object.value("speed").toString() == QLatin1String("uncapped"), object.contains("contrast")};
     // "speed" stays original or uncapped so earlier versions read a multiplier as Original.
@@ -1972,7 +1973,7 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
         return error;
     }
     Preferences prefs;
-    if (readPreferences(from, &prefs)) {
+    if (readPreferences(from, &prefs, frondFirmware::fastByDefault(frondFirmware::deviceFromId(header.device)))) {
         if (const auto error = writePreferences(target, prefs); !error.isEmpty()) return fail();
     }
     if (newName) *newName = name;
@@ -2199,7 +2200,7 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     }
     if (QFileInfo::exists(preferencesPath(info.path))) {
         Preferences prefs;
-        if (readPreferences(info.path, &prefs)) {
+        if (readPreferences(info.path, &prefs, frondFirmware::fastByDefault(frondFirmware::deviceFromId(info.device)))) {
             if (const auto error = writePreferences(part + '/' + destName + ".frond", prefs); !error.isEmpty()) {
                 removeStaging(staging);
                 return error;
