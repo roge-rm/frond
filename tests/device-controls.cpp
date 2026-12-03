@@ -4023,8 +4023,9 @@ int main(int argc,char** argv) {
            profile.buttons[2].bounds.x>profile.navigator.x+profile.navigator.w);
     const auto& e2=deviceControls(deviceTypeE2);
     assert(e2.count==9 && e2.height==96 && e2.style==DeviceControlStyle::e2);
-    // E2: a 116x78 five-way in a 96-unit bar with a chin under it, and 40x36 app keys.
-    assert(e2.navigator.w==116 && e2.navigator.h==78 && e2.navigator.y+e2.navigator.h+12<=e2.height);
+    // E2: a 116x68 five-way in a 96-unit bar with body above it under the silkscreen and a chin
+    // under it, and 40x36 app keys.
+    assert(e2.navigator.w==116 && e2.navigator.h==68 && e2.navigator.y>=9 && e2.navigator.y+e2.navigator.h+12<=e2.height);
     assert(e2.select.w==56 && e2.select.h==34 && e2.selectCorner>0);
     for(int k=0;k<4;++k)assert(e2.buttons[k].bounds.w==40 && e2.buttons[k].bounds.h==36);
     // E2 app keys follow the ROM: hard1-4 are Calendar, Contacts, Tasks and Note Pad, left to right.

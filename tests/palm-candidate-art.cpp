@@ -183,7 +183,7 @@ void treo650(const std::string& out) {
     const auto rowTop=[&](KeyId key) {for(size_t i=0;i<p.count;++i)if(p.buttons[i].key==key)return p.buttons[i].bounds.y;return -1;};
     assert(rowTop(treoKey(0))==rowTop(treoKey(9)) && rowTop(treoKey(4))-rowTop(treoKey(0))==19);
     // Between keyboard keys, across a row and between rows.
-    assert(keyAt(d,33,top+115)==keyInvalid && keyAt(d,48,top+137)==keyInvalid);
+    assert(keyAt(d,38,top+115)==keyInvalid && keyAt(d,48,top+137)==keyInvalid);
     // Hidden, the keyboard's rows go and its keys don't hit.
     DeviceControlView hidden;hidden.keyboard=false;
     assert(deviceControlsHeight(p,320)==252 && deviceControlsHeight(p,320,hidden)==97);
@@ -210,12 +210,12 @@ void treo650(const std::string& out) {
     };
     assert(count({13,48,28,32},[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+40;})>20);
     assert(count({279,48,28,32},[](SDL_Color c) {return c.r>c.g+80 && c.r>c.b+80;})>20);
-    const auto q=pixel(8,110),e=pixel(72,126);
+    const auto q=pixel(14,110),e=pixel(76,126);
     assert(brightness(q)>600 && brightness(e)<300 && e.b>e.r+15);
     assert(brightness(pixel(8,30))>480 && brightness(pixel(300,100))>200);
     // Legends: dark ink on the pearl Q, light on the navy E.
-    assert(count({8,114,12,18},[](SDL_Color c) {return brightness(c)<200;})>10);
-    assert(count({70,118,12,18},[](SDL_Color c) {return brightness(c)>600;})>10);
+    assert(count({14,114,12,18},[](SDL_Color c) {return brightness(c)<200;})>10);
+    assert(count({74,118,12,18},[](SDL_Color c) {return brightness(c)>600;})>10);
 
     for(KeyId key:{keyIdHard1,keyIdPower,keyIdHome,treoKey(35),keyIdSelect,treoKey(0),treoKey(2),treoKey(32)})
         checkHeld(d,key,1);
@@ -231,9 +231,13 @@ void treo650(const std::string& out) {
     Image si(640,imageHeight(sprint,2));
     drawDevice(si,sprint,2,0);
     auto spx=[&](float x,float y) {return si.at(int(x*2),int((top+y)*2));};
-    const auto rail=spx(2,180),deck=spx(160,140),sq=spx(8,110),se=spx(72,126);
+    const auto rail=spx(2,180),deck=spx(160,140),sq=spx(14,110),se=spx(76,126);
     assert(brightness(rail)<130 && deck.b>deck.r+20 && brightness(deck)<480);
     assert(brightness(sq)>520 && se.b>se.r+40 && se.g>se.r+20 && brightness(se)<420);
+    // Every key sits on the deck clear of the rails: deck colour between the rail and the outer keys.
+    for(size_t i=0;i<sp.count;++i)if(sp.buttons[i].section==DeviceControlSection::keyboard)
+        assert(sp.buttons[i].bounds.x>=8 && sp.buttons[i].bounds.x+sp.buttons[i].bounds.w<=312);
+    for(auto edge:{spx(7,180),spx(313,180),spx(7,112),spx(313,112)})assert(edge.b>edge.r+20 && brightness(edge)>=130);
     for(KeyId key:{keyIdPower,keyIdSelect,treoKey(2),treoKey(32)})checkHeld(sprint,key,1);
 }
 

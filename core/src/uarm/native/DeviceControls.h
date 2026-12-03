@@ -227,25 +227,25 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                 DeviceControlStyle::tx,0.3f,1,10};
     // E2: app keys hard1-4 open Calendar, Contacts, Tasks and Note Pad, in pairs on one line either
     // side of a rounded five-way, with a rounded select key. The key row is 1.21 times the LCD's
-    // width, so the bar is drawn at 261 units per LCD width, with the step to the key band at 14
-    // and a curved chin.
+    // width, so the bar is drawn at 261 units per LCD width, with the step to the key band at 14,
+    // a gap of body between the silkscreen and the five-way, and a curved chin.
     static const DeviceButton e2[] = {
         {keyIdHard1, {4,25,40,36}, "Calendar", DeviceControlIcon::calendar},
         {keyIdHard2, {50,25,40,36}, "Contacts", DeviceControlIcon::contacts},
         {keyIdHard3, {230,25,40,36}, "Tasks", DeviceControlIcon::tasks},
         {keyIdHard4, {276,25,40,36}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {150,7,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,67,20,14}, "Down", DeviceControlIcon::down},
+        {keyIdUp, {150,10,20,14}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,63,20,14}, "Down", DeviceControlIcon::down},
         {keyIdLeft, {105,33,18,20}, "Left", DeviceControlIcon::left},
         {keyIdRight, {197,33,18,20}, "Right", DeviceControlIcon::right},
         {keyIdSelect, {132,26,56,34}, "Select", DeviceControlIcon::select},
     };
-    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{102,4,116,78},24,{132,26,56,34},
+    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{102,9,116,68},24,{132,26,56,34},
                                                 DeviceControlStyle::e2,0.27f,1,12};
     // Zire 72: pill-shaped app keys in stacked pairs, Calendar over Contacts on the left and
     // Camera over Music on the right, round a rounded-square five-way with a rounded-rectangle
     // select key. The ROM opens RealOne on hard3 and Camera on hard4. Measured at 320 units per
-    // LCD width, under a 12-unit chrome lip, with the face's lower edge and the body's rim below.
+    // LCD width, in one body colour from the silkscreen down to a gently curved lower edge.
     static const DeviceButton zire72[] = {
         {keyIdHard1, {8,20,84,31}, "Calendar", DeviceControlIcon::calendar},
         {keyIdHard2, {8,61,84,31}, "Contacts", DeviceControlIcon::contacts},
@@ -618,7 +618,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // drawn at 260 units per screen width (as the TX and E2), the body's sides just past the strip.
     // A thin lip under the screen, then a chrome band holding the round green Phone and red End
     // keys at the ends, Calendar and Mail inside them, the Home and Menu pills above those and the
-    // egg-shaped five-way in the middle. Below it the thumb keyboard: domed keys 27x31 on a 31.8 by
+    // egg-shaped five-way in the middle. Below it the thumb keyboard: domed keys 27x31 on a 30.6 by
     // 33 pitch in rows that curve up towards the ends, then a bottom row of pills, and a short chin.
     // End is also the power key.
     static const DeviceButton treo650[] = {
@@ -634,41 +634,41 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdRight, {189,55,18,20}, "Right", DeviceControlIcon::right},
         {keyIdSelect, {138,52,44,26}, "Select", DeviceControlIcon::select},
         // Legends are in treo650Legends, in this order.
-        {treoKey(0), {3,97,27,31}, "Q", DeviceControlIcon::legend, 0, kb},
-        {treoKey(1), {35,104,27,31}, "W", DeviceControlIcon::legend, 0, kb},
-        {treoKey(2), {67,110,27,31}, "E", DeviceControlIcon::legend, 0, kb},
-        {treoKey(3), {99,114,27,31}, "R", DeviceControlIcon::legend, 0, kb},
-        {treoKey(4), {131,116,27,31}, "T", DeviceControlIcon::legend, 0, kb},
-        {treoKey(5), {162,116,27,31}, "Y", DeviceControlIcon::legend, 0, kb},
-        {treoKey(6), {194,114,27,31}, "U", DeviceControlIcon::legend, 0, kb},
-        {treoKey(7), {226,110,27,31}, "I", DeviceControlIcon::legend, 0, kb},
-        {treoKey(8), {258,104,27,31}, "O", DeviceControlIcon::legend, 0, kb},
-        {treoKey(9), {290,97,27,31}, "P", DeviceControlIcon::legend, 0, kb},
-        {treoKey(10), {3,130,27,31}, "A", DeviceControlIcon::legend, 0, kb},
-        {treoKey(11), {35,139,27,31}, "S", DeviceControlIcon::legend, 0, kb},
-        {treoKey(12), {67,144,27,31}, "D", DeviceControlIcon::legend, 0, kb},
-        {treoKey(13), {99,150,27,31}, "F", DeviceControlIcon::legend, 0, kb},
-        {treoKey(14), {131,152,27,31}, "G", DeviceControlIcon::legend, 0, kb},
-        {treoKey(15), {162,152,27,31}, "H", DeviceControlIcon::legend, 0, kb},
-        {treoKey(16), {194,150,27,31}, "J", DeviceControlIcon::legend, 0, kb},
-        {treoKey(17), {226,144,27,31}, "K", DeviceControlIcon::legend, 0, kb},
-        {treoKey(18), {258,139,27,31}, "L", DeviceControlIcon::legend, 0, kb},
-        {treoKey(19), {290,130,27,31}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {treoKey(20), {3,164,27,31}, "Option", DeviceControlIcon::legend, 0, kb},
-        {treoKey(21), {35,173,27,31}, "Z", DeviceControlIcon::legend, 0, kb},
-        {treoKey(22), {67,178,27,31}, "X", DeviceControlIcon::legend, 0, kb},
-        {treoKey(23), {99,184,27,31}, "C", DeviceControlIcon::legend, 0, kb},
-        {treoKey(24), {131,186,27,31}, "V", DeviceControlIcon::legend, 0, kb},
-        {treoKey(25), {162,186,27,31}, "B", DeviceControlIcon::legend, 0, kb},
-        {treoKey(26), {194,184,27,31}, "N", DeviceControlIcon::legend, 0, kb},
-        {treoKey(27), {226,178,27,31}, "M", DeviceControlIcon::legend, 0, kb},
-        {treoKey(28), {258,173,27,31}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {treoKey(29), {290,164,27,31}, "Enter", DeviceControlIcon::legend, 0, kb},
-        {treoKey(30), {36,213,45,22}, "Shift and Find", DeviceControlIcon::legend, 0, kb},
-        {treoKey(31), {90,218,30,23}, "0", DeviceControlIcon::legend, 0, kb},
+        {treoKey(0), {9,97,27,31}, "Q", DeviceControlIcon::legend, 0, kb},
+        {treoKey(1), {40,104,27,31}, "W", DeviceControlIcon::legend, 0, kb},
+        {treoKey(2), {71,110,27,31}, "E", DeviceControlIcon::legend, 0, kb},
+        {treoKey(3), {101,114,27,31}, "R", DeviceControlIcon::legend, 0, kb},
+        {treoKey(4), {132,116,27,31}, "T", DeviceControlIcon::legend, 0, kb},
+        {treoKey(5), {161,116,27,31}, "Y", DeviceControlIcon::legend, 0, kb},
+        {treoKey(6), {192,114,27,31}, "U", DeviceControlIcon::legend, 0, kb},
+        {treoKey(7), {222,110,27,31}, "I", DeviceControlIcon::legend, 0, kb},
+        {treoKey(8), {253,104,27,31}, "O", DeviceControlIcon::legend, 0, kb},
+        {treoKey(9), {284,97,27,31}, "P", DeviceControlIcon::legend, 0, kb},
+        {treoKey(10), {9,130,27,31}, "A", DeviceControlIcon::legend, 0, kb},
+        {treoKey(11), {40,139,27,31}, "S", DeviceControlIcon::legend, 0, kb},
+        {treoKey(12), {71,144,27,31}, "D", DeviceControlIcon::legend, 0, kb},
+        {treoKey(13), {101,150,27,31}, "F", DeviceControlIcon::legend, 0, kb},
+        {treoKey(14), {132,152,27,31}, "G", DeviceControlIcon::legend, 0, kb},
+        {treoKey(15), {161,152,27,31}, "H", DeviceControlIcon::legend, 0, kb},
+        {treoKey(16), {192,150,27,31}, "J", DeviceControlIcon::legend, 0, kb},
+        {treoKey(17), {222,144,27,31}, "K", DeviceControlIcon::legend, 0, kb},
+        {treoKey(18), {253,139,27,31}, "L", DeviceControlIcon::legend, 0, kb},
+        {treoKey(19), {284,130,27,31}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {treoKey(20), {9,164,27,31}, "Option", DeviceControlIcon::legend, 0, kb},
+        {treoKey(21), {40,173,27,31}, "Z", DeviceControlIcon::legend, 0, kb},
+        {treoKey(22), {71,178,27,31}, "X", DeviceControlIcon::legend, 0, kb},
+        {treoKey(23), {101,184,27,31}, "C", DeviceControlIcon::legend, 0, kb},
+        {treoKey(24), {132,186,27,31}, "V", DeviceControlIcon::legend, 0, kb},
+        {treoKey(25), {161,186,27,31}, "B", DeviceControlIcon::legend, 0, kb},
+        {treoKey(26), {192,184,27,31}, "N", DeviceControlIcon::legend, 0, kb},
+        {treoKey(27), {222,178,27,31}, "M", DeviceControlIcon::legend, 0, kb},
+        {treoKey(28), {253,173,27,31}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {treoKey(29), {284,164,27,31}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {treoKey(30), {41,213,45,22}, "Shift and Find", DeviceControlIcon::legend, 0, kb},
+        {treoKey(31), {92,218,30,23}, "0", DeviceControlIcon::legend, 0, kb},
         {treoKey(32), {131,222,72,19}, "Space", DeviceControlIcon::legend, 0, kb},
-        {treoKey(33), {208,218,32,20}, "Alt", DeviceControlIcon::legend, 0, kb},
-        {treoKey(34), {249,211,35,22}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {treoKey(33), {205,218,32,20}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {treoKey(34), {244,211,35,22}, "Shift", DeviceControlIcon::legend, 0, kb},
     };
     static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{110,35,100,60},35,{138,52,44,26},
                                                      DeviceControlStyle::treo650,0.45f,1,0,155,{0,0,0,0},0,0,0,0,0.1f};
