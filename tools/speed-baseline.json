@@ -1182,6 +1182,691 @@
           "input": "a35afbe8f335c1c5"
         }
       }
+    },
+    "pilot-1000-boot": {
+      "rom": "Palm/Pilot-1000/palmos10-en.rom",
+      "device": "pilot-1000",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13007300000,
+          "cycles": 215669519,
+          "frame_sequence_hash": "ce0f9ece2ef63f4b",
+          "pcm_hash": "fb3f10cdf70d4bb9",
+          "input": "205e1710beb7efd6"
+        }
+      }
+    },
+    "pilot-5000-boot": {
+      "rom": "Palm/Pilot-1000/palmos10-en.rom",
+      "device": "pilot-5000",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13002600000,
+          "cycles": 215591053,
+          "frame_sequence_hash": "ce0f9ece2ef63f4b",
+          "pcm_hash": "72852de36d5e9e40",
+          "input": "205e1710beb7efd6"
+        }
+      }
+    },
+    "pilot-personal-boot": {
+      "rom": "Palm/Pilot-Personal/Palm-OS-2.0-Personal-en.rom",
+      "device": "pilot-personal",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13007800000,
+          "cycles": 215676420,
+          "frame_sequence_hash": "f8c4003bc2e2d9cb",
+          "pcm_hash": "63fc4c3e8a49d1a5",
+          "input": "3e7991f7003a7979"
+        }
+      }
+    },
+    "pilot-professional-boot": {
+      "rom": "Palm/Pilot-Professional/Palm-OS-2.0-Pro-en.rom",
+      "device": "pilot-professional",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13008900000,
+          "cycles": 215695158,
+          "frame_sequence_hash": "f8c4003bc2e2d9cb",
+          "pcm_hash": "4dc5d74412f86b95",
+          "input": "b8137ae4ed30b484"
+        }
+      }
+    },
+    "palm-iii-boot": {
+      "rom": "Palm/III/Palm-OS-3.0-en.rom",
+      "device": "palm-iii",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13007200000,
+          "cycles": 215666693,
+          "frame_sequence_hash": "f8c4003bc2e2d9cb",
+          "pcm_hash": "b4a8ea317ad072a8",
+          "input": "5de71eef687ef32e"
+        }
+      }
+    },
+    "palm-iiix-boot": {
+      "rom": "Palm/IIIx/Palm-IIIx-3.1-en.rom",
+      "device": "palm-iiix",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13008100000,
+          "cycles": 215682425,
+          "frame_sequence_hash": "e23dfc5d8b2e629f",
+          "pcm_hash": "560ac0030c9438db",
+          "input": "6c49768abc2aeeb1"
+        }
+      }
+    },
+    "palm-iiie-boot": {
+      "rom": "Palm/IIIx/Palm-IIIx-3.1-en.rom",
+      "device": "palm-iiie",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13005900000,
+          "cycles": 215645368,
+          "frame_sequence_hash": "4557236f3940cb9c",
+          "pcm_hash": "274c5773632257f6",
+          "input": "6c49768abc2aeeb1"
+        }
+      }
+    },
+    "palm-iiixe-boot": {
+      "rom": "Palm/IIIxe/PalmIIIxe.rom",
+      "device": "palm-iiixe",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13001000000,
+          "cycles": 215564297,
+          "frame_sequence_hash": "1da3458f224266cf",
+          "pcm_hash": "0a53b89e9c0a8795",
+          "input": "8a523b2e4ff03b12"
+        }
+      }
+    },
+    "palm-iiic-boot": {
+      "rom": "Palm/IIIc/Palm-IIIc-4.1-en.rom",
+      "device": "palm-iiic",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13003100000,
+          "cycles": 262856389,
+          "frame_sequence_hash": "cc2da54221b1ceec",
+          "pcm_hash": "98c0cf85d54a9802",
+          "input": "7868071640918296"
+        }
+      }
+    },
+    "palm-v-boot": {
+      "rom": "Palm/V/Palm-V-3.3-en.rom",
+      "device": "palm-v",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13008500000,
+          "cycles": 215689638,
+          "frame_sequence_hash": "151f737cb4d79e5a",
+          "pcm_hash": "dfc64fbc2ad59a94",
+          "input": "d398aee04a707bd2"
+        }
+      }
+    },
+    "palm-vx-boot": {
+      "rom": "Palm/Vx/Palm-Vx-4.1-en.rom",
+      "device": "palm-vx",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13009000000,
+          "cycles": 263086876,
+          "frame_sequence_hash": "32c24a2226f6bdc8",
+          "pcm_hash": "297697cc36b8cd4f",
+          "input": "d23928c00606dad0"
+        }
+      }
+    },
+    "palm-m100-boot": {
+      "rom": "Palm/m100/Palm-m100-3.51-en.rom",
+      "device": "palm-m100",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13007100000,
+          "cycles": 215666207,
+          "frame_sequence_hash": "9bec48bceb25e672",
+          "pcm_hash": "004788738265235c",
+          "input": "b70c4e8a082b4cce"
+        }
+      }
+    },
+    "palm-m105-boot": {
+      "rom": "Palm/m105/Palm-m105-3.5.1.rom",
+      "device": "palm-m105",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13003700000,
+          "cycles": 215609670,
+          "frame_sequence_hash": "74f066d2eb620b30",
+          "pcm_hash": "8daa4e79d06f3346",
+          "input": "9cf1205b8cf3561b"
+        }
+      }
+    },
+    "palm-m125-boot": {
+      "rom": "Palm/m125/Palm-m125-4.0.1.rom",
+      "device": "palm-m125",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13002900000,
+          "cycles": 431191971,
+          "frame_sequence_hash": "63bbfef6ff09b087",
+          "pcm_hash": "4c04f35125b0c0cf",
+          "input": "f899e9cb8c3347a0"
+        }
+      }
+    },
+    "palm-m130-boot": {
+      "rom": "Palm/m130/Palm-m130-4.0-en.rom",
+      "device": "palm-m130",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13002500000,
+          "cycles": 431178394,
+          "frame_sequence_hash": "adeff5bcb76897ce",
+          "pcm_hash": "cb370a6c567a47b5",
+          "input": "14e990a2db1f231a"
+        }
+      }
+    },
+    "palm-m500-boot": {
+      "rom": "Palm/m500/Palm-m500-4.1-en.rom",
+      "device": "palm-m500",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13004900000,
+          "cycles": 431257212,
+          "frame_sequence_hash": "a113a9e2dadb4a86",
+          "pcm_hash": "30c980a6f59e54c8",
+          "input": "7aac36a0d1188926"
+        }
+      }
+    },
+    "palm-m505-boot": {
+      "rom": "Palm/m505/Palm-m505-4.1-en.rom",
+      "device": "palm-m505",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13000700000,
+          "cycles": 431119891,
+          "frame_sequence_hash": "21e7b5400fc2f700",
+          "pcm_hash": "e41f524741bfa57c",
+          "input": "16f91e1f90d5170d"
+        }
+      }
+    },
+    "palm-m520-boot": {
+      "rom": "Palm/m520/Palm-m520-stock.bin",
+      "device": "palm-m520",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13001000000,
+          "cycles": 431129000,
+          "frame_sequence_hash": "eae40aa1fe385ffe",
+          "pcm_hash": "5cb9c3dc35a4e821",
+          "input": "d4cda85cca0dfd56"
+        }
+      }
+    },
+    "ibm-workpad-c500-boot": {
+      "rom": "IBM/WorkPad-C500/ibm_workpad_c500.rom",
+      "device": "ibm-workpad-c500",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13008200000,
+          "cycles": 431366974,
+          "frame_sequence_hash": "a113a9e2dadb4a86",
+          "pcm_hash": "501d521b3d1b6fe3",
+          "input": "c0a868eb7dab6700"
+        }
+      }
+    },
+    "sony-clie-t415-boot": {
+      "rom": "Sony/CLIE-T415/extracted/Sony_T415.rom",
+      "device": "sony-clie-t415",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13009500000,
+          "cycles": 417007584,
+          "frame_sequence_hash": "6340d4cded3a013b",
+          "pcm_hash": "0e24c1cc04fac126",
+          "input": "7a6aca33024e23a7"
+        }
+      }
+    },
+    "alphasmart-dana-boot": {
+      "rom": "AlphaSmart/Dana/AlphaSmart-Dana-1.5.rom",
+      "device": "alphasmart-dana",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13002600000,
+          "cycles": 424882236,
+          "frame_sequence_hash": "deb0b1e156b19397",
+          "pcm_hash": "72852de36d5e9e40",
+          "input": "329fe66741221093"
+        }
+      }
+    },
+    "alphasmart-dana-wireless-boot": {
+      "rom": "AlphaSmart/Dana/AlphaSmart-Dana-1.5.rom",
+      "device": "alphasmart-dana-wireless",
+      "runner": "frond-68k",
+      "engines": [
+        "exact"
+      ],
+      "ms": 13000,
+      "results": {
+        "exact": {
+          "guest_ns": 13009300000,
+          "cycles": 425104595,
+          "frame_sequence_hash": "795614402209a1c0",
+          "pcm_hash": "eab12ae902bb31f7",
+          "input": "329fe66741221093"
+        }
+      }
+    },
+    "tx-boot": {
+      "rom": "Palm/TX/Palm-TX-5.4-nor.bin",
+      "device": "palm-tx",
+      "nand": "Palm/TX/Palm-TX-5.4-nand.bin",
+      "ms": 13000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 13000790124,
+          "cycles": 3596355337,
+          "instructions": 3596228691,
+          "jit_instructions": 0,
+          "lcd_frames": 142,
+          "changed_frames": 83,
+          "pcm_frames": 575944,
+          "frame_sequence_hash": "977a79c2d03ff079",
+          "pcm_hash": "5f4a414d3e5281a5",
+          "input": "00bc8b0885e3c33a"
+        },
+        "fast": {
+          "guest_ns": 13000796301,
+          "cycles": 3603636563,
+          "instructions": 3603603031,
+          "jit_instructions": 2756324892,
+          "lcd_frames": 142,
+          "changed_frames": 83,
+          "pcm_frames": 575944,
+          "frame_sequence_hash": "977a79c2d03ff079",
+          "pcm_hash": "5f4a414d3e5281a5",
+          "input": "00bc8b0885e3c33a"
+        }
+      }
+    },
+    "e3-boot": {
+      "rom": "CloudpilotEmu/CloudPilot-Tungsten-E3v2.rom",
+      "device": "palm-e2-franken",
+      "ms": 13000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 13000037786,
+          "cycles": 2584077813,
+          "instructions": 469086361,
+          "jit_instructions": 0,
+          "lcd_frames": 8,
+          "changed_frames": 7,
+          "pcm_frames": 575911,
+          "frame_sequence_hash": "6463f38bad0496fb",
+          "pcm_hash": "9b12bda2558123d5",
+          "input": "e3b8f76070f9e589"
+        },
+        "fast": {
+          "guest_ns": 13000037786,
+          "cycles": 2584077813,
+          "instructions": 469086361,
+          "jit_instructions": 234553728,
+          "lcd_frames": 8,
+          "changed_frames": 7,
+          "pcm_frames": 575911,
+          "frame_sequence_hash": "6463f38bad0496fb",
+          "pcm_hash": "9b12bda2558123d5",
+          "input": "e3b8f76070f9e589"
+        }
+      }
+    },
+    "zodiac1-boot": {
+      "rom": "Tapwave/Zodiac-2/Tapwave-Zodiac-2-v1.1.rom",
+      "device": "tapwave-zodiac-1",
+      "ms": 1000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 1000000000,
+          "cycles": 100000000,
+          "instructions": 131483143,
+          "jit_instructions": 0,
+          "lcd_frames": 8,
+          "changed_frames": 4,
+          "pcm_frames": 26554,
+          "frame_sequence_hash": "8083f4ecd09d6043",
+          "pcm_hash": "4b32826f2cc5c345",
+          "input": "2207a735e812299b"
+        },
+        "fast": {
+          "guest_ns": 1000000000,
+          "cycles": 100000000,
+          "instructions": 107403631,
+          "jit_instructions": 105378351,
+          "lcd_frames": 8,
+          "changed_frames": 4,
+          "pcm_frames": 26554,
+          "frame_sequence_hash": "8083f4ecd09d6043",
+          "pcm_hash": "4b32826f2cc5c345",
+          "input": "2207a735e812299b"
+        }
+      }
+    },
+    "zaurus-c1000-boot": {
+      "rom": "../zaurus/Sharp/SL-C1000/recovery/extracted/C1000NAND240305/SYSTC100.DBK",
+      "device": "sharp-zaurus-sl-c1000",
+      "ms": 30000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 30000344310,
+          "cycles": 12450399120,
+          "instructions": 12441956027,
+          "jit_instructions": 0,
+          "lcd_frames": 78,
+          "changed_frames": 76,
+          "pcm_frames": 88136,
+          "frame_sequence_hash": "cc1f4a34385cd9a0",
+          "pcm_hash": "99eabf201eda09a5",
+          "input": "7980c297d985baf8"
+        },
+        "fast": {
+          "guest_ns": 30000344310,
+          "cycles": 12450399120,
+          "instructions": 12441956027,
+          "jit_instructions": 12387794784,
+          "lcd_frames": 78,
+          "changed_frames": 76,
+          "pcm_frames": 88136,
+          "frame_sequence_hash": "cc1f4a34385cd9a0",
+          "pcm_hash": "99eabf201eda09a5",
+          "input": "7980c297d985baf8"
+        }
+      }
+    },
+    "zaurus-c3000-boot": {
+      "rom": "../zaurus/Sharp/SL-C3000/recovery/SYSTC300.DBK",
+      "device": "sharp-zaurus-sl-c3000",
+      "ms": 30000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 30000123052,
+          "cycles": 11856882680,
+          "instructions": 11666561807,
+          "jit_instructions": 0,
+          "lcd_frames": 79,
+          "changed_frames": 77,
+          "pcm_frames": 88372,
+          "frame_sequence_hash": "7d069fc9b9e0f826",
+          "pcm_hash": "f310d8b452b8a365",
+          "input": "d409749ce5f4ea77"
+        },
+        "fast": {
+          "guest_ns": 30000123052,
+          "cycles": 11856882680,
+          "instructions": 11666561807,
+          "jit_instructions": 11421331084,
+          "lcd_frames": 79,
+          "changed_frames": 77,
+          "pcm_frames": 88372,
+          "frame_sequence_hash": "7d069fc9b9e0f826",
+          "pcm_hash": "f310d8b452b8a365",
+          "input": "d409749ce5f4ea77"
+        }
+      }
+    },
+    "zaurus-c3100-boot": {
+      "rom": "../zaurus/Sharp/SL-C3100/recovery/extracted/SYSTC310/SYSTC310.DBK",
+      "device": "sharp-zaurus-sl-c3100",
+      "ms": 30000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 30000837081,
+          "cycles": 11872571581,
+          "instructions": 11691771729,
+          "jit_instructions": 0,
+          "lcd_frames": 79,
+          "changed_frames": 76,
+          "pcm_frames": 88288,
+          "frame_sequence_hash": "63982d7a44df7e49",
+          "pcm_hash": "aebb213ee3d2925",
+          "input": "7c51548c34ab616e"
+        },
+        "fast": {
+          "guest_ns": 30000837081,
+          "cycles": 11872571581,
+          "instructions": 11691771729,
+          "jit_instructions": 11561187071,
+          "lcd_frames": 79,
+          "changed_frames": 76,
+          "pcm_frames": 88288,
+          "frame_sequence_hash": "63982d7a44df7e49",
+          "pcm_hash": "aebb213ee3d2925",
+          "input": "7c51548c34ab616e"
+        }
+      }
+    },
+    "zaurus-c3200-boot": {
+      "rom": "../zaurus/Sharp/SL-C3200/recovery/extracted/SYSTC320/SYSTC320.DBK",
+      "device": "sharp-zaurus-sl-c3200",
+      "ms": 30000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 30000247456,
+          "cycles": 11849654355,
+          "instructions": 11661242527,
+          "jit_instructions": 0,
+          "lcd_frames": 79,
+          "changed_frames": 76,
+          "pcm_frames": 88283,
+          "frame_sequence_hash": "eb973e2f39af93c6",
+          "pcm_hash": "7bba1fbdeabc4015",
+          "input": "d8ad6bb26f898929"
+        },
+        "fast": {
+          "guest_ns": 30000247456,
+          "cycles": 11849654355,
+          "instructions": 11661242527,
+          "jit_instructions": 11460042682,
+          "lcd_frames": 79,
+          "changed_frames": 76,
+          "pcm_frames": 88283,
+          "frame_sequence_hash": "eb973e2f39af93c6",
+          "pcm_hash": "7bba1fbdeabc4015",
+          "input": "d8ad6bb26f898929"
+        }
+      }
+    },
+    "revo-plus-boot": {
+      "rom": "../psion/Psion/Revo/Revo_v1.06(390)_eng.bin",
+      "device": "psion-revo-plus",
+      "ms": 28000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 28000770372,
+          "cycles": 1032219838,
+          "instructions": 512103708,
+          "jit_instructions": 0,
+          "lcd_frames": 44,
+          "changed_frames": 44,
+          "pcm_frames": 7851,
+          "frame_sequence_hash": "9f62cbca151f3270",
+          "pcm_hash": "39bff0bd6052710d",
+          "input": "f32d30f449d72f5d"
+        },
+        "fast": {
+          "guest_ns": 28000557996,
+          "cycles": 1032212294,
+          "instructions": 143675602,
+          "jit_instructions": 117675990,
+          "lcd_frames": 44,
+          "changed_frames": 44,
+          "pcm_frames": 7851,
+          "frame_sequence_hash": "17b9e1823e7bf828",
+          "pcm_hash": "ae2f59d67a3027e1",
+          "input": "f32d30f449d72f5d"
+        }
+      }
+    },
+    "revo-618c-boot": {
+      "rom": "../psion/Psion/Revo-618c/Revo_v1.08(14)_chitr.bin",
+      "device": "psion-revo-618c",
+      "ms": 28000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 28000096760,
+          "cycles": 1032195006,
+          "instructions": 607655487,
+          "jit_instructions": 0,
+          "lcd_frames": 39,
+          "changed_frames": 39,
+          "pcm_frames": 7851,
+          "frame_sequence_hash": "35c510ff48f6256f",
+          "pcm_hash": "564c208a2ff0af2d",
+          "input": "9c9fc74f237d7b74"
+        },
+        "fast": {
+          "guest_ns": 28000666286,
+          "cycles": 1032216286,
+          "instructions": 172631510,
+          "jit_instructions": 144498805,
+          "lcd_frames": 43,
+          "changed_frames": 43,
+          "pcm_frames": 7852,
+          "frame_sequence_hash": "970392467d38c6cc",
+          "pcm_hash": "b7692f1e653e3481",
+          "input": "9c9fc74f237d7b74"
+        }
+      }
     }
   }
 }

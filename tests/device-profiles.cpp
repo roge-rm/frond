@@ -1182,6 +1182,7 @@ static void ezProfiles() {
 static void danaInventory() {
     const auto* p = deviceProfileNamed5("alphasmart-dana");
     assert(p && p->deviceType == deviceTypeDana && p->support == DeviceSupport5::experimentalDesktop);
+    assert(p->cpuHz == 33161216 && deviceProfileNamed5("alphasmart-dana-wireless")->cpuHz == 33161216);
     assert(p->board == DeviceBoard5::vz328);
     assert(p->frontend.available && deviceProfileSupportsDesktop5(p->deviceType));
     assert(deviceProfileRuns68k5(p->deviceType) && !deviceProfileRunnerEligible5(p->deviceType));

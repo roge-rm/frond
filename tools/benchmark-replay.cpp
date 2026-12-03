@@ -250,7 +250,11 @@ Machine loadNor(std::vector<uint8_t> data, const std::string& deviceName, const 
         if (device!=deviceTypeInvalid && device!=profile->deviceType) throw std::runtime_error("device does not match the ROM");
         device=DeviceType5(profile->deviceType);
     }
-    if (!rom.IsValid() || device==deviceTypeInvalid) throw std::runtime_error("not a session or a NOR image Frond knows");
+    // A device told by NOR size alone (the TX) has no card header, so it is only started by name.
+    const auto* sized=deviceName.empty()?nullptr:deviceProfileNamed5(deviceName.c_str());
+    const bool bySize=!rom.IsValid() && sized && sized->detect==DeviceDetect5::norSize && sized->norSize==data.size();
+    if (bySize) device=DeviceType5(sized->deviceType);
+    if ((!rom.IsValid() && !bySize) || device==deviceTypeInvalid) throw std::runtime_error("not a session or a NOR image Frond knows");
     if (!deviceProfileRunnerEligible5(device) || !pxaBoard(deviceProfile5(device)->board))
         throw std::runtime_error("this ROM's device runs in frond-68k or has no board");
     if (!nandPath.empty()) m.nand=readFile(nandPath.c_str());
@@ -258,7 +262,7 @@ Machine loadNor(std::vector<uint8_t> data, const std::string& deviceName, const 
     if (deviceProfileValidateFirmware5(device,data.size(),m.nand.size(),false,!nandPath.empty(),rom.GetFirmwareVariant())!=DeviceFirmwareError5::none)
         throw std::runtime_error("invalid firmware geometry for the device (the TX needs --nand)");
     m.device=device;
-    m.ramSize=rom.GetRecommendedRamSize();
+    m.ramSize=bySize?deviceProfile5(device)->minRam:rom.GetRecommendedRamSize();
     if (!deviceConfigurationSupportsRamSize(device,m.ramSize)) throw std::runtime_error("unsupported RAM size");
     m.nor=std::move(data);
     return m;
