@@ -97,7 +97,7 @@ class Cpu {
     };
 
     using ShortOp = void (*)(Cpu&, uint16_t, uint32_t);
-    static constexpr unsigned shortPlanLimit = 6;
+    static constexpr unsigned shortPlanLimit = 10;
 
     struct FastPlan {
         FastCode::Words words;
