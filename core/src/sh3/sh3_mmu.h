@@ -150,6 +150,55 @@ class Mmu {
         physical = address;
         return true;
     }
+    // The translation of a cached access that can hit without a bus transfer: no fault, cacheable,
+    // outside area 1 and the on-chip areas, and for a store, write-back. The caller checks alignment.
+    template <Access access>
+    [[gnu::always_inline]] bool quietLine(uint32_t va, bool privileged, uint32_t& physical) {
+        if constexpr (access == Access::fetch) {
+            if (va & 1) return false;
+        }
+        if (!(ccr & cacheEnabled)) return false;
+        const unsigned region = va >> 29;
+        if ((va >= 0x80000000 && !privileged) || region == 5 || region == 7) return false;
+        if constexpr (access == Access::write) {
+            if (ccr & (region == 4 ? p1WriteThroughBit : writeThroughBit)) return false;
+        }
+        uint32_t address = va & physicalAddressMask;
+        if (region != 4) {
+            if (ramAddress(va)) return false;
+            if (mmucr & translateEnabled) {
+                const auto& memo = softTlb[unsigned(access)][(va >> 10) & 31];
+                if (memo.page != ((va & pageMask) | unsigned(privileged)))
+                    return hotLineSlow(va, access, privileged, physical, false);
+                if (!memo.cacheable) return false;
+                address = memo.physical | (va & ~pageMask);
+            }
+        }
+        if ((address & 0x1c000000) == 0x04000000 || address >= 0x1c000000) return false;
+        physical = address;
+        return true;
+    }
+    // accountBusAccess for a cache hit in any way: the line moves to the front and a store marks it
+    // updated. Returns 0 on a miss (nothing changes), 1 for an MRU hit and 2 when the order changed.
+    unsigned touchHit(uint32_t va, uint32_t physical, bool write) {
+        const auto index = cacheIndex(va);
+        const auto line = (physical & ~15u) | cacheValid;
+        auto& set = timingCache[index];
+        if (timingMruTags[index] == line) {
+            if (write) set.tags[set.order[0]] |= cacheUpdated;
+            return 1;
+        }
+        const auto ways = cacheWayCount();
+        unsigned rank = 1;
+        while (rank < ways && (set.tags[set.order[rank]] & ~cacheUpdated) != line) ++rank;
+        if (rank >= ways) return 0;
+        const auto way = set.order[rank];
+        for (; rank; --rank) set.order[rank] = set.order[rank - 1];
+        set.order[0] = way;
+        timingMruTags[index] = line;
+        if (write) set.tags[way] |= cacheUpdated;
+        return 2;
+    }
     // This is the P1 case of translate() and accountBusAccess() when no transfer is needed.
     // The caller checks alignment and clears the fetch pair.
     bool directFetchHit(uint32_t va, bool privileged, uint32_t& physical) const {
@@ -207,6 +256,8 @@ class Mmu {
         std::array<uint8_t, 4> order{0, 1, 2, 3};
     };
 
+    static constexpr uint32_t p1WriteThroughBit = 0x04;
+    static constexpr uint32_t writeThroughBit = 0x02;
     static constexpr uint32_t cacheValid = 0x01;
     static constexpr uint32_t cacheUpdated = 0x02;
     static unsigned cacheIndex(uint32_t address) { return (address >> 4) & 127; }
@@ -246,7 +297,7 @@ class Mmu {
         return true;
     }
     Translation translateSlow(uint32_t va, Access access, bool privileged);
-    bool hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical);
+    bool hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& physical, bool mru = true);
     unsigned cacheWayCount() const;
     uint32_t& ramWord(uint32_t address);
     const uint32_t& ramWord(uint32_t address) const;

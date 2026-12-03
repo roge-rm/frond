@@ -96,29 +96,45 @@ class Cpu {
         bool ignoreBlock{};
     };
 
-    using ShortOp = void (*)(Cpu&, uint16_t, uint32_t);
-    static constexpr unsigned shortPlanLimit = 10;
-
-    struct FastPlan {
-        FastCode::Words words;
+    // A decoded block runs ops until one would leave the quiet path, all on one clock boundary.
+    struct BlockOp {
+        bool (*run)(Cpu&, const BlockOp&);
+        uint32_t value;   // Branch: its address. PC-relative: the address or MOVA result.
+        uint16_t word;
+        uint16_t cycles;  // Cycles from the block start through this op, before any branch.
+    };
+    static constexpr unsigned blockLimit = 32;
+    static constexpr unsigned blockLines = (2 * blockLimit + 14) / 16 + 1;
+    // The fields runFast reads for a short block come first, so they share a few cache lines.
+    struct Block {
+        uint32_t pc{};
+        bool privileged{};
+        // The first word can't start a block in this mode.
+        bool rejected{};
+        uint8_t count{};
+        uint8_t lineCount{};
+        uint8_t branchIndex{};  // count when the block has no branch
+        bool alternateOnT{};
+        uint16_t cycles{};
+        uint16_t alternateCycles{};
+        uint8_t otherPages{};  // Bit per code line in another 1 KB page than the first
         Pipeline input;
+        std::array<uint32_t, blockLines> linePhysical{};
+        std::array<uint8_t, blockLines + 1> lineStart{};  // First op index in each code line
+        uint32_t target{};  // Static branch target, for the prefetch of the next block
+        std::array<const uint8_t*, blockLines> lineBytes{};
+        std::array<uint16_t, blockLimit> words{};
         Pipeline end;
         Pipeline alternate;
-        uint32_t pc;
-        unsigned count{};
-        unsigned literalMask;
-        unsigned readMask;
-        unsigned cycles;
-        unsigned alternateCycles;
-        bool alternateOnT;
-        std::array<ShortOp, shortPlanLimit> shortOps{};
-        unsigned branchIndex{shortPlanLimit};
-        // Code at pc whose first two words can't start a block, whatever the state.
-        bool rejected{};
+        std::array<BlockOp, blockLimit> ops{};
     };
 
-    static constexpr unsigned fastPlanCount = 1024;
-    std::unique_ptr<FastPlan[]> fastPlans;
+    // Two ways a set; blockRecent marks the way to keep when a new block replaces one.
+    static constexpr unsigned blockSets = 8192;
+    std::unique_ptr<Block[]> blocks;
+    std::unique_ptr<uint8_t[]> blockRecent;
+    // A block start whose first op just failed; the next runFast call there goes straight to step().
+    uint32_t blockMissPc = 1;
     Bus bus;
     const bool modelPipeline;
     Pipeline pipeline;
@@ -132,6 +148,8 @@ class Cpu {
     unsigned retired{};
     unsigned fastCycles{};
     unsigned shortRetired{};
+    bool blockBranchT{};
+    bool blockReordered{};
     unsigned interpretedRetired{};
     // The data access a quiet instruction checked, when it hits the MRU line of its set.
     struct QuietAccess {
@@ -172,17 +190,16 @@ class Cpu {
     template <Dynarmic::SH3::Op operation>
     void executeDecoded(Dynarmic::SH3::Op op, uint16_t instruction, uint32_t literal);
     template <Dynarmic::SH3::Op op>
-    static void executeShortOp(Cpu& cpu, uint16_t instruction, uint32_t literal);
+    static bool runBlockOp(Cpu& cpu, const BlockOp& block);
     template <std::size_t... index>
-    static constexpr auto shortOpTable(std::index_sequence<index...>);
-    static void prepareShortPlan(FastPlan& plan);
-    bool runShortPlan(const FastPlan& plan, const FastCode::Literals& literals);
-    bool runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_t& fetchedWord,
-                 bool allowDependentReads = true);
+    static constexpr auto blockOpTable(std::index_sequence<index...>);
+    bool blockEligible(Dynarmic::SH3::Op op, unsigned m, bool slot) const;
+    bool buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t* lineBytes);
+    bool runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord);
+    bool fetchLine(const Block& block, unsigned line);
+    void prefetchBlock(uint32_t pc) const;
     bool skipDelayLoop(RunBudget budget);
     bool skipFillLoop(RunBudget budget);
-    bool fastRead(uint16_t word, uint32_t pcBase, uint32_t& value);
-    bool peekFastData(uint32_t address, unsigned size, uint32_t& value);
 };
 
 }  // namespace Sh3
