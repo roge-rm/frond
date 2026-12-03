@@ -30,6 +30,7 @@
 #include <QSignalBlocker>
 #include "WindowScale.h"
 #include "PsionWindowFit.h"
+#include "Tg50WindowFit.h"
 #include <QSpinBox>
 #include "LinkCommon.h"
 #include "ControlsEditor.h"
@@ -834,10 +835,10 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         width = 480;
         height = 640;
     } else if (device == frondFirmware::deviceFromId("sony-clie-tg50")) {
-        // The TG50 sizes the core lays out: the jog tab adds 38 across unless it is hidden or beside the keyboard.
-        const bool hidden = jog == frondSessions::JogControls::hidden, beside = keyboard && jog == frondSessions::JogControls::keyboard;
-        width = hidden || beside ? 320 : 358;
-        height = keyboard ? (beside ? 518 : hidden ? 544 : 571) : (hidden ? 368 : 374);
+        // The TG50 sizes the core lays out.
+        const auto fit = tg50WindowFit(keyboard, jog == frondSessions::JogControls::hidden, jog == frondSessions::JogControls::keyboard);
+        width = fit.width;
+        height = fit.height;
     } else if (frondFirmware::isPsion(device)) {
         // The core's Psion bodies (RevoGeometry): the lid and keyboard, or with the keyboard
         // hidden only the touch panel and its printed names.
