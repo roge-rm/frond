@@ -1352,6 +1352,21 @@ class RunningModel(
     // Both go back to the Palm, where the reset or rotation shows.
     fun reset() = device("Resetting", "Couldn't reset", true) { send(it, "reset") }
 
+    // Whether the Zaurus NAND has Sharp's update mode; null until the core says.
+    var zaurusUpdateMode by mutableStateOf<Boolean?>(null)
+        private set
+
+    fun readZaurusUpdateMode() {
+        val l = link ?: return
+        if (!device.zaurus || waitingForGdb || busy != null) return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("zaurus-update-state", timeoutSeconds = 5) }
+            zaurusUpdateMode = if (reply.ok) reply.message == "available" else null
+        }
+    }
+
+    fun startUpdateMode() = device("Resetting", "Couldn't start update mode", true) { send(it, "zaurus-update-mode") }
+
     fun rotate() = device("Rotating", "Couldn't rotate", true) { send(it, "rotate") }
 
     var zaurusMmc by mutableStateOf<Boolean?>(null)

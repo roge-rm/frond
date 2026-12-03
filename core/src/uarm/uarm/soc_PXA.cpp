@@ -83,7 +83,7 @@
 
 SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, const uint32_t romSize,
                uint8_t *nandContent, size_t nandSize, int gdbPort, uint_fast8_t socRev,
-               bool deferSpitzBoot, bool spitzFactoryReset) {
+               bool deferSpitzBoot, bool spitzFactoryReset, bool spitzUpdateMode) {
     RomInfo5 romInfo(romData, romSize);
     const auto* variant = romInfo.GetFirmwareVariant();
     disableSleep = variant && variant->deviceType == deviceType && variant->disableSleep;
@@ -363,6 +363,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     struct SocPeriphs sp = {};
     sp.mem = mem;
+    sp.memCtrl = memCtrl;
     sp.soc = this;
     sp.gpio = gpio;
     sp.ic = ic;
@@ -440,6 +441,16 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 }
             }, this);
         }
+        // Sharp's reboot puts the loader's reboot mark in MSC0's upper half, 0x7ee0, then drives ON_RESET high.
+        // The PROM boots again on that mark. Without it (power off) the PROM waits for Power, which a direct
+        // boot doesn't model, so only the reboot resets here.
+        pxaGpioSetNotif(gpio, spitzOnReset, [](void* context, uint32_t, bool, bool high) {
+            auto& soc = *static_cast<SocPXA*>(context);
+            if (high && !soc.restoringPowerState && soc.spitzDirectBoot &&
+                pxaGpioGetState(soc.gpio, spitzOnReset) == PxaGpioStateHigh &&
+                (pxaMemCtrlrMsc(soc.memCtrl, 0) >> 16) == 0x7ee0)
+                soc.guestResetRequested = true;
+        }, this);
         pxaPwrClkSetClockObserver(pwrClk, this, [](void* context) {
             auto& soc = *static_cast<SocPXA*>(context);
             RefreshIrConfiguration(context);
@@ -494,7 +505,11 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     if (!powerOnState->Save(*this)) ERR("failed to capture power-on state");
     SdEject();
-    if (spitzDirectBoot && !deferSpitzBoot) BootSpitzKernel(true, spitzFactoryReset);
+    if (spitz && !deferSpitzBoot) {
+        spitzUpdateModePending = spitzUpdateMode && SpitzUpdateModeAvailable();
+        const bool updateMode = TakeSpitzUpdateMode();
+        if (spitzDirectBoot && !(updateMode && BootSpitzLoader())) BootSpitzKernel(true, spitzFactoryReset);
+    }
 }
 
 bool SocPXA::MountMicrodrive(const char* path, bool writable, const char* mediaId) {
@@ -631,11 +646,8 @@ void SocPXA::BootSpitzKernel(bool rtcReset, bool factoryReset) {
     }
     const auto bootK = std::to_string(info.bootBytes / 1024);
     const auto rootK = std::to_string(info.rootBytes / 1024);
-    // The sibling MTD parser puts word fields directly after the partition names.
-    // "flash", "root" and "home" occupy 16 bytes including their terminators.
-    const char* bootLabel = GetDeviceType() == deviceTypeSpitz ? "smf" : "flash";
     std::string cmdline = "console=ttyS0 root=/dev/mtdblock2 mtdparts=sharpsl-nand:" +
-                          bootK + "k@0k(" + bootLabel + ")," + rootK + "k@" + bootK +
+                          bootK + "k@0k(smf)," + rootK + "k@" + bootK +
                           "k(root),-(home) jffs2_orphaned_inodes=delete RTC_RESET=";
     cmdline += rtcReset ? '1' : '0';
     cmdline += " EQUIPMENT=4 LOGOLANG=1 DEFYEAR=2005 LOGO=1 LAUNCH=q";
@@ -671,6 +683,141 @@ void SocPXA::BootSpitzKernel(bool rtcReset, bool factoryReset) {
     cpuSetReg(cpu, 1, stockMachineId);
     cpuSetReg(cpu, 2, RAM_BASE + paramsOffset);
     cpuSetReg(cpu, 15, RAM_BASE + imageOffset);
+}
+
+bool SocPXA::SpitzUpdateModeAvailable() {
+    if (!deviceTypeIsZaurus5(GetDeviceType()) || !nand) return false;
+    const auto image = nandGetData(nand);
+    return spitzHasUpdateMode(static_cast<const uint8_t*>(image.data), image.size);
+}
+
+bool SocPXA::RequestSpitzUpdateMode() {
+    if (!SpitzUpdateModeAvailable()) return false;
+    spitzUpdateModePending = true;
+    return true;
+}
+
+bool SocPXA::TakeSpitzUpdateMode() {
+    const bool pending = std::exchange(spitzUpdateModePending, false);
+    if (!pending && !(selectHeld && (!spitzDirectBoot || SpitzUpdateModeAvailable()))) return false;
+    // Update mode is OK held while Power is pressed. The NAND loader waits for Power after a cold start
+    // with the charger in, then checks OK.
+    JamKey(keyIdSelect, spitzUpdateOkHoldMsec);
+    spitzUpdatePowerAt = GetTime() + spitzUpdatePowerDelayMsec * 1_msec;
+    keyEventQueue->Push(KeyEvent::KeyDown(keyIdPower));
+    keyEventQueue->Push(KeyEvent::KeyUp(keyIdPower));
+    return true;
+}
+
+bool SocPXA::BootSpitzLoader() {
+    // The state Sharp's PROM leaves when it jumps to the NAND loader at VA 0x210000, read from an
+    // SL-C3000 PROM: section table at PA 0xa1ff0000, vectors at VA 0, SVC mode with IRQs masked,
+    // MMU, caches and alignment checks on, domain 0 client, PSPR 0 (no PROM key combination).
+    constexpr uint32_t tableOffset = 0x1ff0000, loaderOffset = 0x210000;
+    constexpr uint32_t trampolineOffset = 0x100000, handlerOffset = 0x10c1f0;
+    const auto image = nandGetData(nand);
+    std::vector<uint8_t> loader;
+    if (!spitzReadLoader(static_cast<const uint8_t*>(image.data), image.size, loader)) return false;
+
+    ConfigureSpitzMemoryAndClocks();
+    // PSPR 0, and the FFUART on at 115200 8N1 with its FIFOs: the loader's console output waits
+    // on the transmitter without a timeout.
+    const std::pair<uint32_t, uint32_t> registers[] = {
+        {0x40f00008, 0},     // PSPR
+        {0x4010000c, 0x83},  // LCR with DLAB
+        {0x40100000, 8},     // DLL
+        {0x40100004, 0},     // DLH
+        {0x4010000c, 0x03},  // LCR 8N1
+        {0x40100008, 0x07},  // FCR
+        {0x40100010, 0x03},  // MCR DTR and RTS
+        {0x40100004, 0x40},  // IER unit enable
+    };
+    for (auto [address, value] : registers)
+        if (!memAccess(mem, address, sizeof(value), true, &value))
+            ERR("cannot set Spitz loader register 0x%08x", address);
+
+    auto* bytes = static_cast<uint8_t*>(bufferMemory.buffer);
+    auto store = [&](uint32_t offset, uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) bytes[offset + i] = value >> (8 * i);
+    };
+
+    // 1 MiB sections, AP 3, domain 0. 0xc0e is cacheable and bufferable, 0xc0a cacheable.
+    std::vector<uint32_t> table(4096, 0);
+    auto map = [&](uint32_t va, uint32_t pa, uint32_t megabytes, uint32_t flags) {
+        for (uint32_t i = 0; i < megabytes; ++i) table[(va >> 20) + i] = (pa + (i << 20)) | flags;
+    };
+    map(0x00000000, 0xa0000000, 64, 0xc0e);  // RAM at VA 0
+    map(0x04000000, 0x00000000, 8, 0xc0a);   // CS0
+    map(0x08000000, 0x08000000, 16, 0xc02);
+    map(0x40000000, 0x40000000, 0x81, 0xc02);  // peripherals, LCD and memory controller
+    map(0x4c000000, 0x4c000000, 1, 0xc02);
+    map(0x5c000000, 0x5c000000, 1, 0xc02);    // SRAM
+    map(0xa0000000, 0xa0000000, 64, 0xc0a);
+    map(0xb0000000, 0x20000000, 512, 0xc02);  // PCMCIA
+    map(0xd0000000, 0x00000000, 32, 0xc02);
+    map(0xd2000000, 0x10800000, 1, 0xc02);
+    map(0xd4000000, 0x0c000000, 1, 0xc02);
+    map(0xd6000000, 0x10000000, 1, 0xc02);
+    map(0xd8000000, 0x08800000, 1, 0xc02);
+    for (uint32_t i = 0; i < table.size(); ++i) store(tableOffset + 4 * i, table[i]);
+
+    // Vectors at VA 0 jump to the PROM's handlers in RAM: each loops on itself except SWI, which
+    // returns to the caller in SVC mode on the caller's stack.
+    constexpr uint32_t handlers[] = {
+        0xeafffffe,  // reset
+        0xeafffffe,  // undefined
+        0xe92d0003,  // SWI: push {r0, r1}
+        0xe8cd2000,  // stm sp, {sp}^
+        0xe8bd0003,  // pop {r0, r1}
+        0xe1a0d000,  // mov sp, r0
+        0xe14f0000,  // mrs r0, spsr
+        0xe1a0f00e,  // mov pc, lr
+        0xeafffffe,  // prefetch abort
+        0xeafffffe,  // data abort
+        0xeafffffe,  // IRQ
+        0xeafffffe,  // FIQ
+    };
+    constexpr uint8_t vectorHandler[] = {0, 1, 2, 8, 9, 0xff, 10, 11};
+    for (unsigned i = 0; i < 8; ++i) {
+        store(4 * i, 0xe59ff018);  // ldr pc, [pc, #0x18]
+        store(0x20 + 4 * i, vectorHandler[i] == 0xff ? 0 : handlerOffset + 4 * vectorHandler[i]);
+    }
+    for (unsigned i = 0; i < sizeof(handlers) / sizeof(handlers[0]); ++i)
+        store(handlerOffset + 4 * i, handlers[i]);
+
+    // The CP15 setup runs as guest code, so every engine sees the MMU switch the same way. It runs
+    // with the MMU off from the PA the PROM's own code uses, which the table maps to itself.
+    constexpr uint32_t trampoline[] = {
+        0xe3a00001,  // mov r0, #1
+        0xee030f10,  // mcr p15, 0, r0, c3, c0, 0   domain 0 client
+        0xe3a004a1,  // mov r0, #0xa1000000
+        0xe38008ff,  // orr r0, r0, #0xff0000
+        0xee020f10,  // mcr p15, 0, r0, c2, c0, 0   TTB
+        0xee080f17,  // mcr p15, 0, r0, c8, c7, 0   invalidate TLBs
+        0xee070f17,  // mcr p15, 0, r0, c7, c7, 0   invalidate caches
+        0xe3a00077,  // mov r0, #0x77
+        0xe3800c58,  // orr r0, r0, #0x5800
+        0xee010f10,  // mcr p15, 0, r0, c1, c0, 0   control 0x5877
+        0xee120f10,  // mrc p15, 0, r0, c2, c0, 0   CPWAIT
+        0xe1a00000,  // mov r0, r0
+        0xe24ff004,  // sub pc, pc, #4
+        0xe321f093,  // msr cpsr_c, #0x93           SVC, IRQ masked
+        0xe3a0d61f,  // mov sp, #0x01f00000
+        0xe24ddf95,  // sub sp, sp, #0x254          the PROM's SP, 0x01effdac
+        0xe3a0f821,  // mov pc, #0x210000
+    };
+    for (unsigned i = 0; i < sizeof(trampoline) / sizeof(trampoline[0]); ++i)
+        store(trampolineOffset + 4 * i, trampoline[i]);
+
+    memcpy(bytes + loaderOffset, loader.data(), loader.size());
+    memoryBufferMarkRangeDirty(&bufferMemory, 0, 0x40);
+    memoryBufferMarkRangeDirty(&bufferMemory, trampolineOffset, sizeof(trampoline));
+    memoryBufferMarkRangeDirty(&bufferMemory, handlerOffset, sizeof(handlers));
+    memoryBufferMarkRangeDirty(&bufferMemory, loaderOffset, loader.size());
+    memoryBufferMarkRangeDirty(&bufferMemory, tableOffset, 4 * table.size());
+    cpuInvalidateCodeCache(cpu);
+    cpuSetReg(cpu, 15, RAM_BASE + trampolineOffset);
+    return true;
 }
 
 uint32_t *SocPXA::GetPendingFrame(uint32_t &firstDirtyLine, uint32_t &lastDirtyLine) {
@@ -1271,8 +1418,15 @@ bool SocPXA::SpitzSwivelled() const {
 bool SocPXA::HoldKeyEvent(const KeyEvent& event) {
     const auto type = GetDeviceType();
     const bool zire = type == deviceTypeZire31 || type == deviceTypeZire72;
-    if ((!zire && type != deviceTypeTX) || event.key != keyIdPower) return false;
     const uint64_t now = GetTime();
+    if (spitzUpdatePowerAt && event.key == keyIdPower) {
+        // Update mode's Power press, held for 250 ms.
+        if (event.keyDown) return now < spitzUpdatePowerAt;
+        if (now < powerKeyDownAt + 250_msec) return true;
+        spitzUpdatePowerAt = 0;
+        return false;
+    }
+    if ((!zire && type != deviceTypeTX) || event.key != keyIdPower) return false;
     // The Zire's and TX's DAL stay awake only if power is still held after the wake (about
     // 130 ms on the Zire, 80 ms isn't enough on the TX), so a short press is held for 250 ms.
     if (!event.keyDown) return powerKeyDownAt && now < powerKeyDownAt + 250_msec;
@@ -1342,7 +1496,10 @@ void SocPXA::OnReset() {
         pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), romGetPeepholeBuffer(rom), romGetSize(rom));
         cpuInvalidateCodeCache(cpu);
     }
-    if (spitzDirectBoot) BootSpitzKernel(powerOnReset);
+    spitzUpdatePowerAt = 0;
+    resetCount++;
+    const bool updateMode = deviceTypeIsZaurus5(GetDeviceType()) && TakeSpitzUpdateMode();
+    if (spitzDirectBoot && !(updateMode && BootSpitzLoader())) BootSpitzKernel(powerOnReset);
     powerOnReset = false;
     powerKeyDownAt = powerPressHeldSince = 0;
 }
@@ -1367,7 +1524,12 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
         }
     } checkpointCpuGuard{cpu,RestoringCheckpoint()};
     // Emulated time starts again from the loaded state; a checkpoint restores these with the input.
-    if (!RestoringCheckpoint()) powerKeyDownAt = powerPressHeldSince = 0;
+    if (!RestoringCheckpoint()) {
+        powerKeyDownAt = powerPressHeldSince = 0;
+        // The update-mode Power deadline and its queued press are not saved.
+        if (spitzUpdatePowerAt) keyEventQueue->Clear();
+        spitzUpdatePowerAt = 0;
+    }
     restoringPowerState = true;
     pxaPwrClkRestoreInProgress(pwrClk, true);
     struct RestoreGuard {

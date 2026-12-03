@@ -1424,6 +1424,7 @@ open class FrondActivity : SDLActivity() {
         if (model.device.zaurus) {
             model.loadUsbCable()
             model.readZaurusUsbDrive()
+            model.readZaurusUpdateMode()
         }
     }
 
@@ -1453,7 +1454,7 @@ open class FrondActivity : SDLActivity() {
             RunningMenu.Id.HIDE_BAR -> setBarShown(false)
             RunningMenu.Id.SAVE_COPY -> saveCopy(model)
             RunningMenu.Id.LOG -> model.showLog()
-            RunningMenu.Id.RESET, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK -> Unit
+            RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK -> Unit
         }
     }
 

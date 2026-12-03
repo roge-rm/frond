@@ -199,7 +199,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -1099,6 +1099,18 @@ class DesktopControl {
             }
         }
         if (command == "device-state") return {true, "device", deviceProfile5(ctx.soc->GetDeviceType())->name};
+        if (command == "zaurus-update-state" || command == "zaurus-update-mode") {
+            if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "This device has no update mode."};
+            auto& spitz = *static_cast<SocPXA*>(ctx.soc);
+            if (command == "zaurus-update-state")
+                return {true, "zaurus-update", spitz.SpitzUpdateModeAvailable() ? "available" : "unavailable"};
+            // The next reset starts Sharp's Maintenance Menu, as with OK held at power-on.
+            if (!spitz.RequestSpitzUpdateMode())
+                return {false, "unsupported", "This NAND has no update mode."};
+            ctx.soc->Reset();
+            return {true, "done", "Done."};
+        }
         if (command == "zaurus-hardware" || command == "zaurus-lid" || command == "zaurus-battery-door") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
                 return {false, "unsupported", "This device has no Zaurus hardware controls."};
@@ -1117,7 +1129,8 @@ class DesktopControl {
             SpitzPowerState power{};
             spitz.GetSpitzPower(power);
             return {true, "hardware", std::string(lid) + (power.batteryDoorLocked ? " locked" : " unlocked") +
-                    (power.chargeLed ? " charging-led" : "") + (power.diskLed ? " disk-led" : "")};
+                    (power.chargeLed ? " charging-led" : "") + (power.diskLed ? " disk-led" : "") +
+                    " reset=" + std::to_string(spitz.ResetCount())};
         }
         if (command == "power-state") {
             return {true, "power", std::string(ctx.soc->PowerSleeping() ? "asleep" : "awake") +

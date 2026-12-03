@@ -82,6 +82,16 @@ fun ResetDialog(device: Device, onDismiss: () -> Unit, onReset: () -> Unit) {
 }
 
 @Composable
+fun UpdateModeDialog(device: Device, onDismiss: () -> Unit, onStart: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Restart the ${device.label} in update mode now?") },
+        confirmButton = { TextButton(onClick = onStart) { Text("Start") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
 fun HardResetDialog(device: Device, onDismiss: () -> Unit, onHardReset: (saveFirst: Boolean) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
