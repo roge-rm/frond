@@ -31,6 +31,7 @@
 #include "WindowScale.h"
 #include "PsionWindowFit.h"
 #include "Tg50WindowFit.h"
+#include "Treo650WindowFit.h"
 #include "ZaurusWindowFit.h"
 #include <QSpinBox>
 #include "LinkCommon.h"
@@ -864,6 +865,11 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         // The core's Psion bodies (RevoGeometry): the lid and keyboard, or with the keyboard
         // hidden only the touch panel and its printed names.
         const auto fit = psionWindowFit(int(device), keyboard);
+        width = fit.width;
+        height = fit.height;
+    } else if (frondFirmware::isTreo(device)) {
+        // The Treo's strip is 97 high with the keyboard hidden.
+        const auto fit = treo650WindowFit(keyboard);
         width = fit.width;
         height = fit.height;
     } else if (frondFirmware::isHp360lx(device) && !keyboard) {

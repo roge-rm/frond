@@ -613,62 +613,65 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile h4350Profile{480,286,h4350,std::size(h4350),{192,17,96,66},24,{220,36,40,28},
                                                    DeviceControlStyle::h4350,0.5f,2,10,198};
-    // Treo 650 under its 320x320 screen, 1 unit per pixel: a chrome band holding the round green
-    // Phone and red End keys at the ends, Calendar and Mail inside them, the Home and Menu pills
-    // above those and the oval five-way in the middle, then the thumb keyboard in four rows that
-    // curve up at the ends. End is also the power key. The real keyboard is wider than the screen,
-    // so it is pulled in to fit.
+    // Treo 650 under its 320x320 screen, from straight-on photos of the GSM and Sprint units. The
+    // real body is about 1.29 times the screen's width and its keyboard 1.2 times, so the bar is
+    // drawn at 260 units per screen width (as the TX and E2), the body's sides just past the strip.
+    // A thin lip under the screen, then a chrome band holding the round green Phone and red End
+    // keys at the ends, Calendar and Mail inside them, the Home and Menu pills above those and the
+    // egg-shaped five-way in the middle. Below it the thumb keyboard: domed keys 27x31 on a 31.8 by
+    // 33 pitch in rows that curve up towards the ends, then a bottom row of pills, and a short chin.
+    // End is also the power key.
     static const DeviceButton treo650[] = {
-        {keyIdHard1, {13,49,32,34}, "Phone", DeviceControlIcon::phone, 15},
-        {keyIdHard2, {55,63,28,32}, "Calendar", DeviceControlIcon::calendar, 13},
-        {keyIdHome, {46,36,50,20}, "Home", DeviceControlIcon::home, 10},
-        {treoKey(35), {218,36,50,20}, "Menu", DeviceControlIcon::menu, 10},
-        {keyIdHard3, {237,63,28,32}, "Mail", DeviceControlIcon::inbox, 13},
-        {keyIdPower, {275,49,32,34}, "End and power", DeviceControlIcon::phoneEnd, 15},
-        {keyIdUp, {145,38,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {145,90,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {104,61,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {188,61,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {135,58,40,26}, "Select", DeviceControlIcon::select},
-        // Keys 27x28 on a 31.6-unit pitch; legends are in treo650Legends, in this order.
-        {treoKey(0), {4,110,27,28}, "Q", DeviceControlIcon::legend, 0, kb},
-        {treoKey(1), {35,112,27,28}, "W", DeviceControlIcon::legend, 0, kb},
-        {treoKey(2), {67,114,27,28}, "E", DeviceControlIcon::legend, 0, kb},
-        {treoKey(3), {98,115,27,28}, "R", DeviceControlIcon::legend, 0, kb},
-        {treoKey(4), {130,116,27,28}, "T", DeviceControlIcon::legend, 0, kb},
-        {treoKey(5), {162,116,27,28}, "Y", DeviceControlIcon::legend, 0, kb},
-        {treoKey(6), {193,115,27,28}, "U", DeviceControlIcon::legend, 0, kb},
-        {treoKey(7), {225,114,27,28}, "I", DeviceControlIcon::legend, 0, kb},
-        {treoKey(8), {256,112,27,28}, "O", DeviceControlIcon::legend, 0, kb},
-        {treoKey(9), {288,110,27,28}, "P", DeviceControlIcon::legend, 0, kb},
-        {treoKey(10), {4,145,27,28}, "A", DeviceControlIcon::legend, 0, kb},
-        {treoKey(11), {35,147,27,28}, "S", DeviceControlIcon::legend, 0, kb},
-        {treoKey(12), {67,149,27,28}, "D", DeviceControlIcon::legend, 0, kb},
-        {treoKey(13), {98,150,27,28}, "F", DeviceControlIcon::legend, 0, kb},
-        {treoKey(14), {130,151,27,28}, "G", DeviceControlIcon::legend, 0, kb},
-        {treoKey(15), {162,151,27,28}, "H", DeviceControlIcon::legend, 0, kb},
-        {treoKey(16), {193,150,27,28}, "J", DeviceControlIcon::legend, 0, kb},
-        {treoKey(17), {225,149,27,28}, "K", DeviceControlIcon::legend, 0, kb},
-        {treoKey(18), {256,147,27,28}, "L", DeviceControlIcon::legend, 0, kb},
-        {treoKey(19), {288,145,27,28}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {treoKey(20), {4,180,27,28}, "Option", DeviceControlIcon::legend, 0, kb},
-        {treoKey(21), {35,182,27,28}, "Z", DeviceControlIcon::legend, 0, kb},
-        {treoKey(22), {67,184,27,28}, "X", DeviceControlIcon::legend, 0, kb},
-        {treoKey(23), {98,185,27,28}, "C", DeviceControlIcon::legend, 0, kb},
-        {treoKey(24), {130,186,27,28}, "V", DeviceControlIcon::legend, 0, kb},
-        {treoKey(25), {162,186,27,28}, "B", DeviceControlIcon::legend, 0, kb},
-        {treoKey(26), {193,185,27,28}, "N", DeviceControlIcon::legend, 0, kb},
-        {treoKey(27), {225,184,27,28}, "M", DeviceControlIcon::legend, 0, kb},
-        {treoKey(28), {256,182,27,28}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {treoKey(29), {288,180,27,28}, "Enter", DeviceControlIcon::legend, 0, kb},
-        {treoKey(30), {35,219,46,24}, "Shift and Find", DeviceControlIcon::legend, 0, kb},
-        {treoKey(31), {90,221,32,24}, "0", DeviceControlIcon::legend, 0, kb},
-        {treoKey(32), {130,222,69,24}, "Space", DeviceControlIcon::legend, 0, kb},
-        {treoKey(33), {207,221,32,24}, "Alt", DeviceControlIcon::legend, 0, kb},
-        {treoKey(34), {246,219,38,24}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {keyIdHard1, {13,48,28,32}, "Phone", DeviceControlIcon::phone, 14},
+        {keyIdHard2, {55,57,29,29}, "Calendar", DeviceControlIcon::calendar, 13},
+        {keyIdHome, {44,31,56,18}, "Home", DeviceControlIcon::home, 9},
+        {treoKey(35), {220,31,56,18}, "Menu", DeviceControlIcon::menu, 9},
+        {keyIdHard3, {236,57,29,29}, "Mail", DeviceControlIcon::inbox, 13},
+        {keyIdPower, {279,48,28,32}, "End and power", DeviceControlIcon::phoneEnd, 14},
+        {keyIdUp, {150,36,20,13}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {150,82,20,13}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {113,55,18,20}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {189,55,18,20}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {138,52,44,26}, "Select", DeviceControlIcon::select},
+        // Legends are in treo650Legends, in this order.
+        {treoKey(0), {3,97,27,31}, "Q", DeviceControlIcon::legend, 0, kb},
+        {treoKey(1), {35,104,27,31}, "W", DeviceControlIcon::legend, 0, kb},
+        {treoKey(2), {67,110,27,31}, "E", DeviceControlIcon::legend, 0, kb},
+        {treoKey(3), {99,114,27,31}, "R", DeviceControlIcon::legend, 0, kb},
+        {treoKey(4), {131,116,27,31}, "T", DeviceControlIcon::legend, 0, kb},
+        {treoKey(5), {162,116,27,31}, "Y", DeviceControlIcon::legend, 0, kb},
+        {treoKey(6), {194,114,27,31}, "U", DeviceControlIcon::legend, 0, kb},
+        {treoKey(7), {226,110,27,31}, "I", DeviceControlIcon::legend, 0, kb},
+        {treoKey(8), {258,104,27,31}, "O", DeviceControlIcon::legend, 0, kb},
+        {treoKey(9), {290,97,27,31}, "P", DeviceControlIcon::legend, 0, kb},
+        {treoKey(10), {3,130,27,31}, "A", DeviceControlIcon::legend, 0, kb},
+        {treoKey(11), {35,139,27,31}, "S", DeviceControlIcon::legend, 0, kb},
+        {treoKey(12), {67,144,27,31}, "D", DeviceControlIcon::legend, 0, kb},
+        {treoKey(13), {99,150,27,31}, "F", DeviceControlIcon::legend, 0, kb},
+        {treoKey(14), {131,152,27,31}, "G", DeviceControlIcon::legend, 0, kb},
+        {treoKey(15), {162,152,27,31}, "H", DeviceControlIcon::legend, 0, kb},
+        {treoKey(16), {194,150,27,31}, "J", DeviceControlIcon::legend, 0, kb},
+        {treoKey(17), {226,144,27,31}, "K", DeviceControlIcon::legend, 0, kb},
+        {treoKey(18), {258,139,27,31}, "L", DeviceControlIcon::legend, 0, kb},
+        {treoKey(19), {290,130,27,31}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {treoKey(20), {3,164,27,31}, "Option", DeviceControlIcon::legend, 0, kb},
+        {treoKey(21), {35,173,27,31}, "Z", DeviceControlIcon::legend, 0, kb},
+        {treoKey(22), {67,178,27,31}, "X", DeviceControlIcon::legend, 0, kb},
+        {treoKey(23), {99,184,27,31}, "C", DeviceControlIcon::legend, 0, kb},
+        {treoKey(24), {131,186,27,31}, "V", DeviceControlIcon::legend, 0, kb},
+        {treoKey(25), {162,186,27,31}, "B", DeviceControlIcon::legend, 0, kb},
+        {treoKey(26), {194,184,27,31}, "N", DeviceControlIcon::legend, 0, kb},
+        {treoKey(27), {226,178,27,31}, "M", DeviceControlIcon::legend, 0, kb},
+        {treoKey(28), {258,173,27,31}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {treoKey(29), {290,164,27,31}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {treoKey(30), {36,213,45,22}, "Shift and Find", DeviceControlIcon::legend, 0, kb},
+        {treoKey(31), {90,218,30,23}, "0", DeviceControlIcon::legend, 0, kb},
+        {treoKey(32), {131,222,72,19}, "Space", DeviceControlIcon::legend, 0, kb},
+        {treoKey(33), {208,218,32,20}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {treoKey(34), {249,211,35,22}, "Shift", DeviceControlIcon::legend, 0, kb},
     };
-    static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{99,36,112,70},35,{133,55,44,30},
-                                                     DeviceControlStyle::treo650,0.42f,1,0,144,{0,0,0,0},0,0,0,0,0.1f};
+    static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{110,35,100,60},35,{138,52,44,26},
+                                                     DeviceControlStyle::treo650,0.45f,1,0,155,{0,0,0,0},0,0,0,0,0.1f};
     // HP 360LX under its 640x240 screen, 1 unit per pixel: a thin stylised hinge join, then the
     // base with the keyboard well in five rows of nearly square light keys and dark modifiers, from
     // a straight-on photo of Dan's US unit. The whole strip is the keyboard: hiding it leaves
