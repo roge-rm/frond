@@ -12,6 +12,9 @@ class GeofoxPointer {
         target.y = std::clamp(y, 0, 319);
     }
 
+    // A touchpad stroke: the guest cursor moves by dx, dy screen pixels, kept on the screen as Exyin does.
+    void moveBy(int dx, int dy) { moveTo(target.x + dx, target.y + dy); }
+
     bool menuDown() const { return target.status & 2; }
     void setTouch(bool down) { setButton(1, down); }
     void setMenu(bool down) { setButton(2, down); }

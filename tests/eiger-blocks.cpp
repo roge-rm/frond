@@ -382,6 +382,21 @@ void testGeofoxInput() {
     assert(pointerWord() == 127 && pointerWord() == 0x3500);
     assert(pointerWord() == 85 && pointerWord() == 0);
     assert(!pointer.hasPacket());
+
+    // Touchpad strokes go as relative packets, kept on the screen; a tap is Touch down then up in place.
+    pointer.moveBy(-20, 30);
+    assert(pointer.hasPacket() && pointerWord() == 0x30ec && pointerWord() == 0xe200);
+    assert(!pointer.hasPacket());
+    pointer.moveBy(100, 0);
+    assert(pointerWord() == 0x0014 && pointerWord() == 0);
+    pointer.moveBy(0, -500);
+    assert(pointerWord() == 0 && pointerWord() == 0x1e00);
+    assert(!pointer.hasPacket());
+    pointer.setTouch(true);
+    pointer.setTouch(false);
+    assert(pointerWord() == 0x0100 && pointerWord() == 0);
+    assert(pointer.hasPacket() && pointerWord() == 0 && pointerWord() == 0);
+    assert(!pointer.hasPacket());
 }
 
 void testSeries5Eeprom() {
