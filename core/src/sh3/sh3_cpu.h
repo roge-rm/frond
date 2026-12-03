@@ -133,6 +133,14 @@ class Cpu {
     unsigned fastCycles{};
     unsigned shortRetired{};
     unsigned interpretedRetired{};
+    // The data access a quiet instruction checked, when it hits the MRU line of its set.
+    struct QuietAccess {
+        uint32_t address;
+        uint32_t physical;
+        unsigned size;
+        Access access;
+        bool valid;
+    } quietAccess{};
     bool fastExecuted{};
 
     bool privileged() const;

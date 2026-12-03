@@ -166,6 +166,14 @@ class Mmu {
     bool quietHit(uint32_t va, unsigned size, Access access, bool privileged, uint32_t& physical) const;
     // A fetch from the most recently used line only clears the fetch pair in accountBusAccess.
     bool mruLine(uint32_t va, uint32_t physical) const { return timingMruHit(va, physical); }
+    // accountBusAccess for a write-back store to the MRU line: the set order stays and the line is updated.
+    bool storeMru(uint32_t va, uint32_t physical) {
+        auto& set = timingCache[cacheIndex(va)];
+        auto& tag = set.tags[set.order[0]];
+        if ((tag & ~cacheUpdated) != ((physical & ~15u) | cacheValid)) return false;
+        tag |= cacheUpdated;
+        return true;
+    }
     void clearFetchPair() { pairedFetch = 0; }
     void loadTlb();
     void addressError(uint32_t va);
