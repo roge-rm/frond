@@ -147,6 +147,7 @@ class FirmwareDialog : public QDialog {
     QLineEdit *cfImage{nullptr}, *cfArchive{nullptr};
     QSpinBox* cfSize{nullptr};
     QLabel* cfWarning{nullptr};
+    bool norAfterCf{false};
     void showCfWarning();
     std::unique_ptr<QTemporaryDir> zaurusStage;
     QLabel* norLabel{nullptr};

@@ -335,11 +335,13 @@ object Firmware {
         }
     }
 
+    private fun aOrAn(name: String) = if (name.startsWith("HP") || name.first() in "AEIOUaeiou") "an" else "a"
+
     // Which device to choose for an EPOC ROM another device was picked for, as the desktop says it.
     private fun fiveMxChoice(id: String): String {
         val device = checkNotNull(Device.byId(id))
         if (device.psion5mxPro) return "This bootloader is for the ${device.label}. Choose ${device.label}."
-        return "This is a ${device.label} ROM image. Choose ${device.label}."
+        return "This is ${aOrAn(device.label)} ${device.label} ROM image. Choose ${device.label}."
     }
 
     private fun epocChoice(rom: EpocRom): String = when (rom) {
@@ -618,13 +620,13 @@ object Firmware {
         if (!nor.canRead()) return "Couldn't read the NOR image."
         if (device.rx1950) return checkRx1950(nor, nand, anyFirmware = anyFirmware)
         val rom = try { inspectRom68k(nor) } catch (e: IOException) { return "Couldn't read the NOR image." }
-        if (rom.device != null) return "This is a ${rom.device.label} ROM. Choose ${rom.device.label}."
+        if (rom.device != null) return "This is ${aOrAn(rom.device.label)} ${rom.device.label} ROM. Choose ${rom.device.label}."
         val header = try { header(nor) } catch (e: IOException) { return "Couldn't read the NOR image." }
         val info = try { inspect(nor, Device.entries + device) } catch (e: IOException) { return "Couldn't read the NOR image." }
         val detected = info.device
         val takesRom = detected == device || (device.zodiac && detected?.zodiac == true)
         if (detected != null && !takesRom && detected != Device.E2 && detected != Device.ZIRE72)
-            return "This is a ${detected.label} NOR image. Choose ${detected.label}."
+            return "This is ${aOrAn(detected.label)} ${detected.label} NOR image. Choose ${detected.label}."
         val norSize = nor.length()
         val nandSize = nand?.length()
         when (device) {
@@ -644,7 +646,7 @@ object Firmware {
                     Header.E2 -> {}
                     Header.E2_WRONG_PLACE -> return "This E2 NOR image doesn't have its header at 0x20000."
                     Header.ZIRE72, Header.ZIRE72_BAD_LAYOUT -> return "This is a Zire 72 NOR image. Choose Zire 72."
-                    Header.OTHER -> return if (info.device != null) "This is a ${info.device.label} NOR image. Choose ${info.device.label}."
+                    Header.OTHER -> return if (info.device != null) "This is ${aOrAn(info.device.label)} ${info.device.label} NOR image. Choose ${info.device.label}."
                         else "This NOR image isn't for a Tungsten E2."
                     Header.NONE -> return if (norSize == Device.TX.norSize) "This looks like a Palm TX NOR image. Choose a Tungsten E2 one."
                         else "This NOR image has no Tungsten E2 header."
@@ -691,7 +693,7 @@ object Firmware {
         val pilotRom = device.id == "pilot-5000" && info.device.id == "pilot-1000"
         val gordonRom = device.id == "pilot-original-2mb-upgrade" && info.device.id == "pilot-2mb-upgrade"
         if (info.device != device && !danaRom && !ezRom && !vzRom && !pilotRom && !gordonRom)
-            return "This is a ${info.device.label} ROM. Choose ${info.device.label}."
+            return "This is ${aOrAn(info.device.label)} ${info.device.label} ROM. Choose ${info.device.label}."
         if (nand != null) return "The ${device.label} has no NAND. Leave the NAND image empty."
         return null
     }

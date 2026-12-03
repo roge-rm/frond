@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QComboBox>
+#include <QLayout>
 #include <QCheckBox>
 #include <QLineEdit>
 #include <QListWidget>
@@ -661,6 +662,11 @@ static void screenshot(QWidget* w, const QString& name) {
     if (dir.isEmpty()) return;
     QDir().mkpath(dir);
     w->grab().save(dir + '/' + name);
+}
+// The Yes button of a question box, whether standard or added with a Yes role.
+static QAbstractButton* yesButton(QMessageBox* m) {
+    for (auto* b : m->buttons()) if (m->buttonRole(b) == QMessageBox::YesRole) return b;
+    return nullptr;
 }
 static void answerYes() {
     whenShown<QMessageBox>([](QMessageBox* m) {
@@ -1857,7 +1863,7 @@ for line in s.makefile('rb'):
         connect(&poll, &QTimer::timeout, &window, [&] {
             for (auto* box : window.findChildren<QMessageBox*>()) {
                 if (!box->isVisible()) continue;
-                if (box->windowTitle().contains("Open the card")) box->button(QMessageBox::Yes)->click();
+                if (box->windowTitle().contains("Open the card")) yesButton(box)->click();
                 else { errors << box->text(); box->done(QMessageBox::Ok); }
             }
             if (auto* w = window.findChild<CardFilesWindow*>("cardFilesWindow"); w && w->isVisible() && !sawWindow) {
@@ -2220,7 +2226,7 @@ for line in s.makefile('rb'):
         const auto answer = [&](MainWindow& window) {
             auto* box = window.findChild<QMessageBox*>();
             if (!box || !box->isVisible()) return;
-            if (confirm && box->button(QMessageBox::Yes)) { confirm = false; box->button(QMessageBox::Yes)->click(); }
+            if (confirm && yesButton(box)) { confirm = false; yesButton(box)->click(); }
             else { errors << box->text(); box->accept(); }
         };
         {
@@ -2948,6 +2954,24 @@ with output.open('wb') as image:
         QCOMPARE(QFileInfo(createdDir + '/' + frondSessions::zaurusCf).size(), qint64(32'000'000'000));
         QVERIFY(!QFileInfo::exists(createdDir + '/' + frondSessions::zaurusProm));
         QSettings().clear();
+    }
+
+    // The C: drive group sits before the CompactFlash slot for a Psion and after it for any other device.
+    void storageOrderFollowsDevice() {
+        MainWindow window("/bin/true");
+        auto* heading = window.findChild<QWidget*>("internalHeading");
+        auto* cf = window.findChild<QWidget*>("cfPanel");
+        QVERIFY(heading && cf);
+        auto* layout = heading->parentWidget()->layout();
+        const auto order = [&](bool psion) {
+            window.placeInternalGroup(psion);
+            return layout->indexOf(heading) < layout->indexOf(cf);
+        };
+        QVERIFY(order(true));
+        QVERIFY(!order(false));
+        QVERIFY(!order(false));
+        QVERIFY(order(true));
+        QVERIFY(!order(false));
     }
 
     void zaurusSiblingSetup() {
@@ -3997,7 +4021,7 @@ for line in s.makefile('rb'):
         connect(&poll, &QTimer::timeout, &window, [&] {
             for (auto* box : window.findChildren<QMessageBox*>()) {
                 if (!box->isVisible()) continue;
-                if (box->windowTitle().contains("Open the card")) box->button(QMessageBox::Yes)->click();
+                if (box->windowTitle().contains("Open the card")) yesButton(box)->click();
                 else { errors << box->text(); box->done(QMessageBox::Ok); }
             }
             if (auto* w = window.findChild<CardFilesWindow*>("cardFilesWindow"); w && w->isVisible()) sawWindow = true;
@@ -4047,7 +4071,7 @@ for line in s.makefile('rb'):
         connect(&poll, &QTimer::timeout, &window, [&] {
             for (auto* box : window.findChildren<QMessageBox*>()) {
                 if (!box->isVisible()) continue;
-                if (box->windowTitle().contains("Open the card")) box->button(QMessageBox::Yes)->click();
+                if (box->windowTitle().contains("Open the card")) yesButton(box)->click();
                 else { errors << box->text(); box->done(QMessageBox::Ok); }
             }
             if (!w)
@@ -4231,7 +4255,7 @@ for line in s.makefile('rb'):
         QTimer answer;
         answer.setInterval(30);
         connect(&answer, &QTimer::timeout, &window, [&] {
-            if (auto* box = window.findChild<QMessageBox*>(); box && box->isVisible()) box->button(QMessageBox::Yes)->click();
+            if (auto* box = window.findChild<QMessageBox*>(); box && box->isVisible()) yesButton(box)->click();
         });
         answer.start();
         panelHost->open(1);
@@ -5823,7 +5847,7 @@ for line in s.makefile('rb'):
         QTRY_VERIFY(protection->isVisible()); QVERIFY(!protection->isEnabled());
         QTimer answer; answer.setInterval(10);
         connect(&answer, &QTimer::timeout, &window, [&] {
-            if (auto* box = window.findChild<QMessageBox*>(); box && box->isVisible()) box->button(QMessageBox::Yes)->click();
+            if (auto* box = window.findChild<QMessageBox*>(); box && box->isVisible()) yesButton(box)->click();
         });
         answer.start();
         auto* eject = window.findChild<QPushButton*>("sdEject");
@@ -6131,7 +6155,7 @@ for line in s.makefile('rb'):
         const auto eight = rom(8), sixteen = rom(16);
         const auto mc218 = rom(12);
         QCOMPARE(frondFirmware::detectDevice(mc218), static_cast<frondFirmware::Device>(deviceTypePsionMc218));
-        QCOMPARE(frondFirmware::validateFiles(revo, mc218, {}), QString("This is a Ericsson MC218 ROM image. Choose Ericsson MC218."));
+        QCOMPARE(frondFirmware::validateFiles(revo, mc218, {}), QString("This is an Ericsson MC218 ROM image. Choose Ericsson MC218."));
         QByteArray boot(psion5mxProBootFlash5.bytes, '\0');
         const auto put = [&](int at, quint32 v) { for (int i = 0; i < 4; ++i) boot[at + i] = char(v >> (8 * i)); };
         put(0, 0xea000006); put(4, 0xea000006); put(0x18, 0xea00199b); put(0x278, 0xeb0033ed);
@@ -9537,7 +9561,7 @@ for line in s.makefile('rb'):
         QTimer poll; poll.setInterval(10);
         connect(&poll, &QTimer::timeout, &window, [&] {
             if (auto* box = window.findChild<QMessageBox*>(); box && box->isVisible() && box->windowTitle().contains("Open the card")) {
-                box->button(QMessageBox::Yes)->click();
+                yesButton(box)->click();
                 return;
             }
             if (auto* dialog = window.findChild<QDialog*>("cardFilesWindow"); dialog && dialog->isVisible()) {

@@ -180,6 +180,18 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         form->setRowVisible(nandLabel, !treo && !bootNand && !frondFirmware::isPsion(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
+        // A Zaurus lists its NAND backup, the CF rows, then the CS0 dump; other devices list the firmware image first.
+        if (cfWarning && zaurus != norAfterCf) {
+            norAfterCf = zaurus;
+            int row = 0;
+            QFormLayout::ItemRole role;
+            form->getWidgetPosition(norLabel, &row, &role);
+            auto taken = form->takeRow(row);
+            delete taken.labelItem;
+            int at = 0;
+            form->getWidgetPosition(zaurus ? static_cast<QWidget*>(cfWarning) : static_cast<QWidget*>(nandLabel), &at, &role);
+            form->insertRow(zaurus ? at + 1 : at, norLabel, taken.fieldItem->layout());
+        }
         const bool microdrive = frondFirmware::hasZaurusMicrodrive(selected);
         const bool create = microdrive && cfMode && cfMode->currentIndex() == 1;
         const bool c3000 = selected == Device::zaurus;

@@ -63,6 +63,8 @@ class MainWindow : public QMainWindow {
     // Installs the files on the running device one after the other, in order. A failure doesn't
     // stop the rest; the failures are listed together at the end.
     void installFiles(const QStringList& paths);
+    // Puts the Storage page's C: drive group before or after the CompactFlash slot.
+    void placeInternalGroup(bool psion);
     // Writes the bundled FrondBench.prc to path.
     bool saveFrondBench(const QString& path);
  protected:
