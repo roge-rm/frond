@@ -63,6 +63,8 @@ class MainWindow : public QMainWindow {
     // Installs the files on the running device one after the other, in order. A failure doesn't
     // stop the rest; the failures are listed together at the end.
     void installFiles(const QStringList& paths);
+    // Puts the Storage page's C: drive group before or after the CompactFlash slot.
+    void placeInternalGroup(bool psion);
     // Writes the bundled FrondBench.prc to path.
     bool saveFrondBench(const QString& path);
  protected:
@@ -291,6 +293,8 @@ class MainWindow : public QMainWindow {
     bool internalListWanted{false};
     QString psionListPath{QStringLiteral("/")};  // the C: folder the Files window wants listed
     QPushButton *psionBackupButton{nullptr}, *psionRestoreButton{nullptr};
+    class QBoxLayout* storageLayout{nullptr};
+    bool psionDriveFirst{false};
     bool keyboardDriverCheck{false};  // the next db-list answer says whether the keyboard driver is in the Palm
     struct InternalJob {
         bool active{false};
@@ -529,6 +533,7 @@ class MainWindow : public QMainWindow {
     QString runningCardName(int n = 0) const;
     void pickCard(int n = 0);
     void changeCard(const QString& in);
+    bool confirmEject(bool zaurus);
     void putInCard(const QString& in);
     bool continueCardMove(const QString& command, const QString& message);
     void cardMoveFailed(const QString& command, const QString& message);

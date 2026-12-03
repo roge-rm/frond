@@ -205,7 +205,7 @@ void ZaurusPcLinkDialog::showListing(const QString& listing) {
     }
     folder = requestedFolder;
     haveListing = true;
-    status->setText(files.isEmpty() ? (choosingCard ? tr("No cards are available.") : tr("This folder is empty."))
+    status->setText(files.isEmpty() ? (choosingCard ? tr("No cards are available.") : tr("No files"))
                                     : QString());
 }
 

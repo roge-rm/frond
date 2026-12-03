@@ -146,8 +146,6 @@ fun MachineSettingsScreen(model: HomeModel) {
                     } else {
                         SetupImagePicker("Existing CF image", picks.cf) { pickCf.launch(arrayOf("*/*")) }
                     }
-                } else {
-                    TextButton(onClick = {}, enabled = false) { Text("Internal CF") }
                 }
                 val fontOnly = c3000 && picks.create
                 val promLabel = when {

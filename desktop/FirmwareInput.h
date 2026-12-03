@@ -332,6 +332,12 @@ inline DeviceEpocRom5 epocRom(QFile& rom) {
                                         : DeviceEpocRom5::none;
 }
 
+// "a" or "an" for a device name in a sentence.
+inline QString aOrAn(const QString& name) {
+    return name.startsWith(QLatin1String("HP")) || (!name.isEmpty() && QStringLiteral("AEIOUaeiou").contains(name[0])) ? QStringLiteral("an")
+                                                                                                                         : QStringLiteral("a");
+}
+
 // Check a Psion ROM against the chosen machine.
 inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString& nandPath) {
     const auto name = deviceName(device);
@@ -343,7 +349,8 @@ inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString&
         if (rom == DeviceEpocRom5::osaris)
             return QStringLiteral("This is an Oregon Osaris ROM image. Choose Oregon Osaris.");
         const auto required = deviceName(static_cast<Device>(deviceProfileEpocDevice5(rom)));
-        return QStringLiteral("This is a %1 ROM image. Choose %1.").arg(required);
+        if (rom == DeviceEpocRom5::series5mxPro) return QStringLiteral("This bootloader is for the %1. Choose %1.").arg(required);
+        return QStringLiteral("This is %1 %2 ROM image. Choose %2.").arg(aOrAn(required), required);
     }
     if (!nandPath.isEmpty()) return QStringLiteral("The %1 has no NAND. Leave the NAND image empty.").arg(name);
     return {};
@@ -383,7 +390,7 @@ inline QString validateRom68k(Device device, QFile& rom, const QString& nandPath
     if (!info.profile) return QStringLiteral("This ROM isn't one the %1 can run.").arg(name);
     // The Dana Wireless runs the Dana's ROM, and the EZ devices share ROMs the header can't tell apart.
     if (!deviceProfileTakes68kRom5(profile(device), info))
-        return QStringLiteral("This is a %1 ROM. Choose %1.").arg(QString::fromUtf8(info.profile->displayName));
+        return QStringLiteral("This is %1 %2 ROM. Choose %2.").arg(aOrAn(QString::fromUtf8(info.profile->displayName)), QString::fromUtf8(info.profile->displayName));
     if (!nandPath.isEmpty()) return QStringLiteral("The %1 has no NAND. Leave the NAND image empty.").arg(name);
     return {};
 }
@@ -467,7 +474,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         return {};
     }
     if (const auto rom68k = inspectRom68k(nor); rom68k.profile && rom68k.profile->frontend.available)
-        return QStringLiteral("This is a %1 ROM. Choose %1.").arg(QString::fromUtf8(rom68k.profile->displayName));
+        return QStringLiteral("This is %1 %2 ROM. Choose %2.").arg(aOrAn(QString::fromUtf8(rom68k.profile->displayName)), QString::fromUtf8(rom68k.profile->displayName));
     if (device == Device::tx && (header == Header::e2 || header == Header::e2WrongPlace))
         return QStringLiteral("This is a Tungsten E2 NOR image. Choose Tungsten E2.");
     if (device != Device::zire72 && (header == Header::zire72 || header == Header::zire72BadLayout))
@@ -483,7 +490,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     if (device == Device::e2 && header != Header::e2) {
         const auto other = inspectNor(nor).profile;
         if (other && other != &profile(device) && other->deviceType != deviceTypeZire72)
-            return QStringLiteral("This is a %1 NOR image. Choose %1.").arg(QString::fromUtf8(other->displayName));
+            return QStringLiteral("This is %1 %2 NOR image. Choose %2.").arg(aOrAn(QString::fromUtf8(other->displayName)), QString::fromUtf8(other->displayName));
     }
     if (device == Device::e2 && header != Header::e2)
         return header == Header::e2WrongPlace ? QStringLiteral("This E2 NOR image doesn't have its header at 0x20000.")
@@ -494,10 +501,10 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     const bool takesRom = info.profile && deviceProfileTakesArmRom5(selected.deviceType, info.profile->deviceType);
     if (info.profile && !takesRom && info.profile->deviceType != deviceTypeE2 &&
         info.profile->deviceType != deviceTypeZire72)
-        return QStringLiteral("This is a %1 NOR image. Choose %1.").arg(QString::fromUtf8(info.profile->displayName));
+        return QStringLiteral("This is %1 %2 NOR image. Choose %2.").arg(aOrAn(QString::fromUtf8(info.profile->displayName)), QString::fromUtf8(info.profile->displayName));
     if (device != Device::tx && device != Device::e2 && device != Device::zire72) {
         if (info.profile && !takesRom)
-            return QStringLiteral("This is a %1 NOR image. Choose %1.").arg(QString::fromUtf8(info.profile->displayName));
+            return QStringLiteral("This is %1 %2 NOR image. Choose %2.").arg(aOrAn(QString::fromUtf8(info.profile->displayName)), QString::fromUtf8(info.profile->displayName));
         if (selected.detect == DeviceDetect5::cardHeader && !takesRom)
             return QStringLiteral("This NOR image has no %1 header.").arg(deviceName(device));
         if (!info.validLayout) return QStringLiteral("This %1 NOR image has an invalid card layout.").arg(deviceName(device));
