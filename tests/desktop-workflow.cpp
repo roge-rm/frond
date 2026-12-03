@@ -2004,8 +2004,10 @@ for line in s.makefile('rb'):
             if (QTest::currentTestFailed()) return;
             for (const char* name : {"machineReset", "machineSave", "machineSaveCopy", "machineHardReset"})
                 QVERIFY2(window.findChild<QAction*>(name)->isVisible(), name);
-            for (const char* name : {"machineNetwork", "machineKeyboard", "machineHold"})
+            for (const char* name : {"machineNetwork", "machineHold"})
                 QVERIFY2(!window.findChild<QAction*>(name)->isVisible(), name);
+            // It has infrared, so the infrared keyboard shows, greyed until Frond runs it there.
+            QVERIFY(window.findChild<QAction*>("machineKeyboard")->isVisible() && !window.findChild<QAction*>("machineKeyboard")->isEnabled());
             QTRY_VERIFY(window.findChild<QComboBox*>("serialMode")->isEnabled());
             QCOMPARE(window.findChild<QSlider*>("runningContrast")->value(), 30);
             hotSync->click();

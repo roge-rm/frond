@@ -113,7 +113,7 @@ class RunningRulesTest : public QObject {
         QVERIFY(!has(ids(traitsFor(named("palm-tx"))), Id::Microphone));
         QVERIFY(!has(ids(traitsFor(named("palm-zire-31"))), Id::Network));
         State s; s.ready = true; s.beamOff = true;
-        for (auto* id : {"tapwave-zodiac-2", "hp-ipaq-rx1950", "alphasmart-dana", "palm-treo650", "palm-v"}) {
+        for (auto* id : {"tapwave-zodiac-2", "hp-ipaq-rx1950", "palm-treo650", "palm-v"}) {
             const auto keyboard = row(traitsFor(named(id)), s, Id::Keyboard);
             QVERIFY2(!keyboard.enabled && keyboard.reason == frondFirmware::hardwareReason(), id);
         }
@@ -173,17 +173,18 @@ class RunningRulesTest : public QObject {
         QVERIFY(!*row(t, s, Id::Microphone).on);
         QCOMPARE(row(t, s, Id::Microphone).value, QString("Permission denied"));
     }
-    // The Revo and the Dana don't run an infrared keyboard: the row is greyed, as on Android.
+    // The Revo's and the Dana's keyboards are their own: no infrared keyboard row, as on Android.
     void revoHasNoInfraredKeyboard() {
         const auto t = traitsFor(Device(deviceTypePsionRevo));
         QVERIFY(!t.keyboard && t.listsPresentOnly);
         State s; s.ready = true; s.beamOff = true;
         const auto list = ids(t, s);
-        QVERIFY(has(list, Id::Keyboard) && !row(t, s, Id::Keyboard).enabled);
+        QVERIFY(!has(list, Id::Keyboard));
         QCOMPARE(has(list, Id::Microphone), t.microphone);
         QCOMPARE(has(list, Id::Network), t.network);
         const auto dana = traitsFor(named("alphasmart-dana"));
-        QVERIFY(!dana.keyboard && has(ids(dana, s), Id::Keyboard) && !row(dana, s, Id::Keyboard).enabled);
+        QVERIFY(!dana.keyboard && !has(ids(dana, s), Id::Keyboard));
+        QVERIFY(!has(ids(traitsFor(named("hp-360lx")), s), Id::Keyboard));
     }
     void onlyHardResetIsRedAndGroupsOnlyGrow() {
         for (auto* id : devices()) {

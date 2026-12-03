@@ -1460,8 +1460,7 @@ static void hardwareRows() {
         assert(!deviceProfileHas5(named(pilot), DeviceHardware5::infrared));
     for (auto* dana : {"alphasmart-dana", "alphasmart-dana-wireless"}) {
         assert(!deviceProfileHas5(named(dana), DeviceHardware5::serial));
-        assert(deviceProfileHas5(named(dana), DeviceHardware5::infraredKeyboard));
-        assert(!deviceProfileRuns5(named(dana), DeviceHardware5::infraredKeyboard));
+        assert(!deviceProfileHas5(named(dana), DeviceHardware5::infraredKeyboard));
     }
     for (auto* zaurus : {"sharp-zaurus-sl-c1000", "sharp-zaurus-sl-c3000", "sharp-zaurus-sl-c3100", "sharp-zaurus-sl-c3200"}) {
         const auto p = named(zaurus);
@@ -1471,11 +1470,14 @@ static void hardwareRows() {
     assert(!deviceProfileHas5(named("palm-tx"), DeviceHardware5::microphone));
     assert(deviceProfileRuns5(named("palm-e2"), DeviceHardware5::network));
     assert(!deviceProfileHas5(named("palm-zire-31"), DeviceHardware5::network));
-    // Every device with infrared but the Zaurus has an infrared keyboard row, greyed where Frond doesn't run it.
+    // Every device with infrared and no full keyboard of its own has an infrared keyboard row, greyed where Frond
+    // doesn't run it.
     for (const auto& p : deviceProfiles5)
         if (p.deviceType != deviceTypeInvalid)
             assert(deviceProfileHas5(p, DeviceHardware5::infraredKeyboard) ==
-                   (p.capabilities.infrared && !deviceTypeIsZaurus5(p.deviceType)));
+                   (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType)));
+    for (auto* id : {"psion-revo", "psion-5mx", "psion-series5", "psion-mc218", "oregon-osaris", "geofox-one", "hp-360lx"})
+        assert(!deviceProfileHas5(named(id), DeviceHardware5::infraredKeyboard));
     for (auto* id : {"palm-treo650", "tapwave-zodiac-2", "hp-ipaq-rx1950", "palm-v"})
         assert(deviceProfileHas5(named(id), DeviceHardware5::infraredKeyboard) &&
                !deviceProfileRuns5(named(id), DeviceHardware5::infraredKeyboard));
