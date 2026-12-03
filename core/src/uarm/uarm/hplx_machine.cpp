@@ -596,7 +596,7 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
                       fillLoop && pc == fillLoopAddress ? Sh3::RomLoop::fill : Sh3::RomLoop::none;
     constexpr uint64_t delayLoopLimit = 65536;
     const uint64_t limit = loop == Sh3::RomLoop::delay ? delayLoopLimit :
-                           (loop == Sh3::RomLoop::none && fastCode) ? 256 : 64;
+                           (loop == Sh3::RomLoop::none && fastCode) ? 1024 : 256;
     Context context{*this, rates, std::min(budgetTicks, limit)};
     const auto result = chip.step(fastCode.get(), {&context, [](void* opaque) {
         const auto& context = *static_cast<Context*>(opaque);
