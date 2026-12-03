@@ -1654,8 +1654,9 @@ enum class ZaurusMark { none, enter, backspace, up, down, left, right, ok, cance
 struct ZaurusKeyArt {
     const char* name;
     ZaurusPart part;
-    // In the part's units: the keyboard is 600x340, the icon strip 480x64 as in view style (turned
-    // a quarter anticlockwise beside the clamshell LCD), the side panel 52x704.
+    // In the part's units: the keyboard is 600x332 (the body's width, keys as measured on the
+    // SL-C3000), the icon strip 480x64 as in view style (turned a quarter anticlockwise beside the
+    // clamshell LCD), the side panel 52x704.
     SDL_Rect bounds;
     // Printed on the cap: the main legend, and the shifted one at its upper left.
     const char* legend;
@@ -1670,7 +1671,7 @@ struct ZaurusArt {
     size_t count;
 };
 const ZaurusArt& zaurusArt();
-constexpr int zaurusKeyboardWidth=600, zaurusKeyboardHeight=340;
+constexpr int zaurusKeyboardWidth=600, zaurusKeyboardHeight=332;
 constexpr int zaurusIconsLength=480, zaurusIconsDepth=64, zaurusSideWidth=52;
 inline KeyId zaurusArtKey(const ZaurusKeyArt& key) {
     if (key.mark == ZaurusMark::power) return keyIdPower;

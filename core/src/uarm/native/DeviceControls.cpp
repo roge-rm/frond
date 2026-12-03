@@ -4369,9 +4369,9 @@ void paintDanaKey(Canvas& canvas, const DanaKeyArt& key, bool held) {
     const SDL_Rect& b=key.bounds;
     const SDL_Rect cap{b.x+2,b.y+2,b.w-4,b.h-4};
     const float sink=held ? 1.2f : 0;
-    const Rgb skirt=key.topRow ? Rgb{86,90,100} : Rgb{58,60,67};
-    const Rgb faceTop=key.topRow ? Rgb{104,108,119} : Rgb{70,72,80};
-    const Rgb faceBottom=key.topRow ? Rgb{84,88,98} : Rgb{54,56,63};
+    const Rgb skirt=key.topRow ? Rgb{80,84,94} : Rgb{50,52,59};
+    const Rgb faceTop=key.topRow ? Rgb{98,102,113} : Rgb{62,64,72};
+    const Rgb faceBottom=key.topRow ? Rgb{78,82,92} : Rgb{46,48,55};
     // Cap outline and skirt: the top skirt catches the light, the bottom one is in shadow.
     auto outer=[&](float x,float y) {return deviceRoundedDistance(cap,3.5f,x,y);};
     const SDL_Rect face{cap.x+4,cap.y+int(held ? 2 : 1),cap.w-8,cap.h-int(held ? 4 : 6)};
@@ -4513,15 +4513,17 @@ void paintDanaKey(Canvas& canvas, const DanaKeyArt& key, bool held) {
 void paintDanaKeyboard(Canvas& canvas, const DanaKeysHeld& held) {
     const auto& art=danaKeyboardArt();
     const float W=art.width,H=art.height;
-    // Body: black moulded plastic with a faint blue cast, lit from above.
+    // Body: dark slate moulded plastic, lit from above.
     canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
         const float t=clamp01(y/H),side=std::fabs(x-W*0.5f)/(W*0.5f);
-        return mix(Rgb{62,66,80},Rgb{40,43,53},t)*(1-0.1f*side*side)+Rgb{4,4,5}*speckle(x*0.7f,y*0.7f);
+        return mix(Rgb{66,71,88},Rgb{42,46,58},t)*(1-0.1f*side*side)+Rgb{4,4,5}*speckle(x*0.7f,y*0.7f);
     });
     // The LCD bezel's lower edge, and the rounded foot.
     canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{20,21,26};});
     canvas.paint(0,0,W,5,[&](float,float y) {return canvas.edge(std::fabs(y-2.4f)-0.5f)*0.55f;},[](float,float,Rgb) {return Rgb{120,126,142};});
     canvas.paint(0,H-4,W,H,[&](float,float y) {return canvas.edge(std::fabs(y-H+1.2f)-1.f)*0.7f;},[](float,float,Rgb) {return Rgb{24,26,32};});
+    // The front corners rounded off into the window background.
+    paintRoundFoot(canvas,0,W,H,8,Rgb{26,26,28},true,true);
     // The well, with a pale lip where the body meets it below.
     const SDL_Rect a=art.well,b=art.arrowWell;
     auto well=[&](float x,float y) {return std::min(deviceRoundedDistance(a,3,x,y),deviceRoundedDistance(b,3,x,y));};
@@ -4529,6 +4531,15 @@ void paintDanaKeyboard(Canvas& canvas, const DanaKeysHeld& held) {
         return canvas.edge(std::fabs(well(x,y)-1.1f)-0.5f)*clamp01((y-a.y)/(b.y+b.h-a.y))*0.5f;
     },[](float,float,Rgb) {return Rgb{118,124,140};});
     canvas.paint(0,a.y-1,W,b.y+b.h+1,[&](float x,float y) {return canvas.edge(well(x,y));},[](float,float,Rgb) {return Rgb{14,15,19};});
+    // The recessed body-coloured panels either side of the up arrow.
+    for(const SDL_Rect panel : {SDL_Rect{462,208,39,36},SDL_Rect{549,208,39,36}}) {
+        canvas.paint(panel.x-1,panel.y-1,panel.x+panel.w+1,panel.y+panel.h+1,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(panel,3,x,y));
+        },[&](float,float y,Rgb) {
+            const float t=clamp01((y-panel.y)/panel.h);
+            return mix(Rgb{40,43,54},Rgb{58,62,76},clamp01(t*3));
+        });
+    }
     for(size_t i=0;i<art.count;++i)paintDanaKey(canvas,art.keys[i],held.Held(i));
 }
 
@@ -4565,8 +4576,9 @@ void paintZodiacControls(Canvas& canvas, const DeviceControlProfile& profile, De
     const float bezel=3;
     const float bl=around ? (right ? x0-40 : x0) : x0,br=around ? (right ? x1 : x1+40) : x1;
     const float bt=around ? 0 : -40,bb=h;
+    // The lower outer corners are the grips' round lobes.
     auto body=[&](float x,float y) {
-        const float r=y<(bt+bb)*0.5f ? 26.f : 44.f;
+        const float r=y<(bt+bb)*0.5f ? 26.f : 64.f;
         const SDL_Rect rect{int(bl),int(bt),int(br-bl),int(bb-bt)};
         return deviceRoundedDistance(rect,r,x,y);
     };
@@ -4787,9 +4799,11 @@ void paintZodiacControls(Canvas& canvas, const DeviceControlProfile& profile, De
     }
 }
 
-// Sharp Zaurus SL-C3000: white keys with navy legends on a brushed silver plate, blue second
-// legends printed above the keys, a white cursor ring with a blue OK in a chrome surround that
-// runs on round Cancel, and five round app keys along the bottom. The lid's bezel is black with
+// Sharp Zaurus SL-C3000: white keys with navy legends on a brushed silver plate set in from the
+// body's edge, blue second legends printed above the keys, a white cursor ring with a blue OK in a
+// chrome surround that runs on round Cancel, and five round app keys along the bottom. The hinge
+// is a slim chrome strip along the top. The C1000 has dark keys and a navy OK, the C3100 a black
+// body with grey keys and a dark ring. The lid's bezel is black with
 // grey hard icons; the hinge edge has a ridged roller and small silver OK and Cancel pills.
 const Rgb zaurusInk{36,42,62},zaurusBlue{40,84,176},zaurusGlow{226,146,44};
 
@@ -4982,26 +4996,46 @@ float zaurusBlueMark(const char* name, float x, float y) {
     return std::min(d,t);
 }
 
+// Brightness of polished metal across a pill, t 0 to 1: a mirror of the room.
+float zaurusChrome(float t) {
+    static const float stops[][2]={{0,70},{0.08f,120},{0.2f,236},{0.32f,200},{0.42f,96},{0.52f,82},
+                                   {0.64f,168},{0.78f,242},{0.88f,150},{1,56}};
+    t=clamp01(t);
+    for(size_t i=1;i<std::size(stops);++i)
+        if(t<=stops[i][0]) {
+            const float f=(t-stops[i-1][0])/(stops[i][0]-stops[i-1][0]);
+            return stops[i-1][1]+(stops[i][1]-stops[i-1][1])*(f*f*(3-2*f));
+        }
+    return stops[std::size(stops)-1][1];
+}
+
 struct ZaurusColours {
     Rgb bodyTop, bodyBottom, plateTop, plateBottom;
     Rgb keyTop, keyBottom, keysInk, plateInk, plateBlue;
-    const char* model;
+    // The OK key in the middle of the cursor ring; the ring, Cancel and the round app keys, and
+    // the marks printed on them.
+    Rgb okTop, okBottom;
+    Rgb ringTop{252,252,253}, ringBottom{220,223,228}, ringInk{36,42,62};
 };
 
+// The SL-C3000 and C1000 from photos; the C3100 is the black version, the C3200 (no photo) light
+// silver with dark keys.
 ZaurusColours zaurusColours(DeviceType5 device) {
+    const Rgb okTop{112,142,186},okBottom{64,92,140},navyTop{58,70,104},navyBottom{22,30,56};
     switch (device) {
         case deviceTypeAkita:
-            return {{198, 201, 206}, {169, 173, 179}, {218, 221, 225}, {189, 193, 199},
-                    {114, 118, 126}, {79, 84, 93}, {242, 244, 247}, zaurusInk, zaurusBlue, "SL-C1000"};
+            return {{186, 185, 181}, {158, 157, 153}, {206, 205, 200}, {182, 181, 176},
+                    {100, 103, 110}, {70, 73, 80}, {242, 244, 247}, zaurusInk, zaurusBlue, navyTop, navyBottom};
         case deviceTypeBorzoi:
             return {{49, 53, 58}, {27, 31, 35}, {61, 65, 72}, {36, 40, 46},
-                    {94, 98, 106}, {56, 60, 69}, {242, 244, 247}, {224, 226, 230}, {131, 176, 232}, "SL-C3100"};
+                    {146, 150, 158}, {108, 112, 122}, {248, 249, 251}, {224, 226, 230}, {131, 176, 232}, {44, 48, 58}, {22, 26, 34},
+                    {66, 69, 76}, {34, 37, 42}, {214, 216, 222}};
         case deviceTypeTerrier:
             return {{213, 215, 219}, {182, 185, 191}, {232, 234, 237}, {204, 207, 214},
-                    {78, 83, 90}, {48, 52, 59}, {242, 244, 247}, zaurusInk, zaurusBlue, "SL-C3200"};
+                    {78, 83, 90}, {48, 52, 59}, {242, 244, 247}, zaurusInk, zaurusBlue, okTop, okBottom};
         default:
-            return {{196, 199, 205}, {168, 171, 178}, {214, 217, 222}, {190, 193, 200},
-                    {252, 252, 253}, {230, 232, 236}, zaurusInk, zaurusInk, zaurusBlue, ""};
+            return {{178, 181, 187}, {150, 153, 160}, {204, 207, 212}, {180, 183, 190},
+                    {252, 252, 253}, {230, 232, 236}, {34, 50, 104}, zaurusInk, zaurusBlue, okTop, okBottom};
     }
 }
 
@@ -5017,7 +5051,7 @@ void paintZaurusCap(Canvas& canvas, const ZaurusKeyArt& key, bool held, const Za
     // Skirt, lighter at the top, then the outline.
     canvas.paint(cap.x-1,cap.y-1,cap.x+cap.w+1,cap.y+cap.h+1,[&](float x,float y) {return canvas.edge(outer(x,y));},
                  [&](float,float y,Rgb) {
-        const Rgb c=mix(Rgb{238,240,244},Rgb{168,172,182},clamp01((y-cap.y)/cap.h));
+        const Rgb c=mix(colours.keyTop*0.945f,colours.keyBottom*0.73f,clamp01((y-cap.y)/cap.h));
         return held ? c*0.82f : c;
     });
     canvas.paint(cap.x-1,cap.y-1,cap.x+cap.w+1,cap.y+cap.h+1,[&](float x,float y) {
@@ -5094,21 +5128,21 @@ void paintZaurusAppKey(Canvas& canvas, const ZaurusKeyArt& key, bool held, const
     canvas.paint(cx-r,cy-r,cx+r,cy+r,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy-(held ? 0.6f : 0))-face);},
                  [&](float x,float y,Rgb) {
         const float t=clamp01((y-cy+face)/(2*face)),hl=clamp01(1-std::hypot(x-cx+3,y-cy+4)/face);
-        const Rgb c=mix(Rgb{238,240,243},Rgb{198,201,207},t)+Rgb{14,14,14}*hl;
+        const Rgb c=mix(colours.ringTop*0.945f,colours.ringBottom*0.9f,t)+Rgb{14,14,14}*hl;
         return held ? c*0.78f : c;
     });
     // Label and glyph above; Home's are white on a black tab.
     const bool home=key.mark==ZaurusMark::home;
-    const float labelTop=b.y-31,glyphY=b.y-10;
+    const float labelTop=b.y-25,glyphY=b.y-9;
     if(home) {
-        const SDL_Rect tab{int(cx-14),int(labelTop-3),28,30};
+        const SDL_Rect tab{int(cx-14),int(labelTop-3),28,26};
         canvas.paint(tab.x-1,tab.y-1,tab.x+tab.w+1,tab.y+tab.h+1,[&](float x,float y) {
             return canvas.edge(deviceRoundedDistance(tab,2.5f,x,y));
         },[](float,float,Rgb) {return Rgb{24,26,32};});
     }
     const Rgb ink=held ? zaurusGlow : home ? Rgb{246,246,248} : colours.plateInk;
     paintZaurusText(canvas,key.legend,cx,labelTop,0.92f,ink);
-    const float k=0.5f;
+    const float k=0.45f;
     canvas.paint(cx-7,glyphY-7,cx+7,glyphY+7,[&](float x,float y) {
         return canvas.edge(zaurusGlyph(key.mark,(x-cx)/k,(y-glyphY)/k)*k);
     },[&](float,float,Rgb) {return ink;});
@@ -5118,12 +5152,13 @@ void paintZaurusAppKey(Canvas& canvas, const ZaurusKeyArt& key, bool held, const
 void paintZaurusKeyboard(Canvas& canvas, const ZaurusKeysHeld& held, const ZaurusColours& colours) {
     const float W=zaurusKeyboardWidth,H=zaurusKeyboardHeight;
     const auto& art=zaurusArt();
-    // Brushed silver body, a slightly lighter plate inset from its edge, and two screws.
+    // Brushed silver body, a slightly lighter plate inset from its edge, and two screws. The
+    // plate is set in 11 units from the sides, as on the SL-C3000, and ends 14 above the front.
     canvas.paint(-1e5f,-1e5f,1e5f,1e5f,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
         const float t=clamp01(y/H);
         return mix(colours.bodyTop,colours.bodyBottom,t)+Rgb{3,3,3}*std::sin(y*3.1f+std::sin(x*0.05f)*2.f);
     });
-    const SDL_Rect plate{5,6,int(W)-10,int(H)-12};
+    const SDL_Rect plate{11,13,int(W)-22,int(H)-27};
     canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(plate,12,x,y));},
                  [&](float x,float y,Rgb) {
         const float t=clamp01((y-plate.y)/plate.h);
@@ -5132,12 +5167,18 @@ void paintZaurusKeyboard(Canvas& canvas, const ZaurusKeysHeld& held, const Zauru
     canvas.paint(0,0,W,H,[&](float x,float y) {
         return canvas.edge(std::fabs(deviceRoundedDistance(plate,12,x,y)+0.6f)-0.5f)*0.6f;
     },[&](float,float y,Rgb) {return y<H*0.5f ? Rgb{150,154,162} : Rgb{246,247,250};});
-    for(float sx : {15.f,W-15}) {
-        canvas.paint(sx-4,H-23,sx+4,H-15,[&](float x,float y) {return canvas.edge(std::hypot(x-sx,y-H+19)-2.6f);},
+    for(float sx : {39.f,W-37}) {
+        canvas.paint(sx-4,H-50,sx+4,H-42,[&](float x,float y) {return canvas.edge(std::hypot(x-sx,y-H+46)-2.6f);},
                      [&](float x,float,Rgb) {return mix(Rgb{120,124,132},Rgb{220,222,226},clamp01((x-sx+2.6f)/5.2f));});
     }
-    // The shadow of the hinge along the top edge.
-    canvas.paint(0,0,W,4,[&](float,float y) {return clamp01(1-y/3.5f)*0.7f;},[](float,float,Rgb) {return Rgb{40,42,48};});
+    // The front edge rolling under, and the hinge as a slim chrome barrel along the top.
+    canvas.paint(0,H-5,W,H,[&](float,float y) {return clamp01((y-H+5)/5)*0.45f;},[](float,float,Rgb) {return Rgb{60,62,68};});
+    canvas.paint(0,0,W,9,[&](float x,float y) {return canvas.edge(std::max(y-8.f,std::fabs(x-W*0.5f)-W*0.5f+3));},
+                 [&](float,float y,Rgb) {
+        const float v=zaurusChrome(0.08f+y/8*0.84f);
+        return Rgb{v,v,v*1.02f}*(colours.plateInk.r>150 ? 0.55f : 0.9f);
+    });
+    canvas.paint(0,8,W,12,[&](float,float y) {return clamp01(1-(y-8)/3.5f)*0.6f;},[](float,float,Rgb) {return Rgb{40,42,48};});
 
     // Chrome surround of the cursor ring running on round Cancel.
     const ZaurusKeyArt* ok=nullptr;const ZaurusKeyArt* cancel=nullptr;
@@ -5150,9 +5191,9 @@ void paintZaurusKeyboard(Canvas& canvas, const ZaurusKeysHeld& held, const Zauru
     if(ok && cancel) {
         const float px=ok->bounds.x+ok->bounds.w*0.5f,py=ok->bounds.y+ok->bounds.h*0.5f;
         const float qx=cancel->bounds.x+cancel->bounds.w*0.5f,qy=cancel->bounds.y+cancel->bounds.h*0.5f;
-        const float R=56,rc=cancel->bounds.w*0.5f;
+        const float R=51,rc=cancel->bounds.w*0.5f;
         auto surround=[&](float x,float y) {
-            return gcSmoothMin(std::hypot(x-px,y-py)-R-4,std::hypot(x-qx,y-qy)-rc-5,9);
+            return gcSmoothMin(std::hypot(x-px,y-py)-R-4,std::hypot(x-qx,y-qy)-rc-7,9);
         };
         canvas.paint(qx-rc-12,py-R-12,px+R+12,py+R+12,[&](float x,float y) {return canvas.edge(surround(x,y));},
                      [&](float x,float y,Rgb) {
@@ -5179,38 +5220,38 @@ void paintZaurusKeyboard(Canvas& canvas, const ZaurusKeysHeld& held, const Zauru
         canvas.paint(px-R,py-R,px+R,py+R,[&](float x,float y) {return canvas.edge(std::hypot(x-px,y-py)-(R-1));},
                      [&](float x,float y,Rgb) {
             const float d=std::hypot(x-px,y-py)/R,t=clamp01((y-py+R)/(2*R));
-            Rgb c=mix(Rgb{252,252,253},Rgb{220,223,228},t)*(1-0.06f*d*d);
+            Rgb c=mix(colours.ringTop,colours.ringBottom,t)*(1-0.06f*d*d);
             if(quarter>=0 && inQuarter(x,y,quarter))c=c*0.8f;
             return c;
         });
         for(int q=0;q<4;++q) {
             const float dx=q==2 ? -1.f : q==3 ? 1.f : 0.f,dy=q==0 ? -1.f : q==1 ? 1.f : 0.f;
-            const float ax=px+dx*40,ay=py+dy*40;
-            const Rgb c=q==quarter ? zaurusGlow : zaurusInk;
+            const float ax=px+dx*37,ay=py+dy*37;
+            const Rgb c=q==quarter ? zaurusGlow : colours.ringInk;
             canvas.paint(ax-6,ay-6,ax+6,ay+6,[&](float x,float y) {
                 const float u=(x-ax)*dx+(y-ay)*dy,v=(x-ax)*dy-(y-ay)*dx;
                 return canvas.edge(polygon<3>(u,v,{{{3.5f,0},{-2.5f,-3.8f},{-2.5f,3.8f}}}));
             },[&](float,float,Rgb) {return c;});
         }
         // Blue OK in the middle.
-        const float r=21,s=held_(ok) ? 0.75f : 1.f;
+        const float r=18,s=held_(ok) ? 0.75f : 1.f;
         canvas.paint(px-r-2,py-r-2,px+r+2,py+r+2,[&](float x,float y) {return canvas.edge(std::hypot(x-px,y-py)-r);},
                      [&](float x,float y,Rgb) {
             const float t=clamp01((y-py+r)/(2*r)),hl=clamp01(1-std::hypot(x-px+6,y-py+8)/r);
-            return (mix(Rgb{112,142,186},Rgb{64,92,140},t)+Rgb{40,40,40}*hl)*s;
+            return (mix(colours.okTop,colours.okBottom,t)+Rgb{40,40,40}*hl)*s;
         });
-        paintZaurusText(canvas,"OK",px,py-4.2f,1.4f,held_(ok) ? zaurusGlow : Rgb{248,249,252});
+        paintZaurusText(canvas,"OK",px,py-3.9f,1.3f,held_(ok) ? zaurusGlow : Rgb{248,249,252});
         // Round Cancel with its cross, and its name printed over it.
-        const float cr=rc-2,cs=held_(cancel) ? 0.78f : 1.f;
+        const float cr=rc-1,cs=held_(cancel) ? 0.78f : 1.f;
         canvas.paint(qx-cr-1,qy-cr-1,qx+cr+1,qy+cr+1,[&](float x,float y) {return canvas.edge(std::hypot(x-qx,y-qy)-cr);},
                      [&](float,float y,Rgb) {
-            return mix(Rgb{252,252,253},Rgb{214,217,223},clamp01((y-qy+cr)/(2*cr)))*cs;
+            return mix(colours.ringTop,colours.ringBottom*0.97f,clamp01((y-qy+cr)/(2*cr)))*cs;
         });
         canvas.paint(qx-6,qy-6,qx+6,qy+6,[&](float x,float y) {
             return canvas.edge(std::min(segment(x,y,qx-3.6f,qy-3.6f,qx+3.6f,qy+3.6f),
                                         segment(x,y,qx+3.6f,qy-3.6f,qx-3.6f,qy+3.6f))-1.1f);
-        },[&](float,float,Rgb) {return held_(cancel) ? zaurusGlow : zaurusInk;});
-        paintZaurusText(canvas,cancel->legend,qx-4,qy-rc-14,0.88f,colours.plateInk);
+        },[&](float,float,Rgb) {return held_(cancel) ? zaurusGlow : colours.ringInk;});
+        paintZaurusText(canvas,cancel->legend,qx-4,qy-rc-17,0.88f,colours.plateInk);
     }
     for(size_t i=0;i<art.count;++i) {
         const auto& k=art.keys[i];
@@ -5232,7 +5273,6 @@ void paintZaurusKeyboard(Canvas& canvas, const ZaurusKeysHeld& held, const Zauru
             else paintZaurusText(canvas,k.blue,bx,by,std::strcmp(k.name,"0")==0 ? 0.6f : 0.8f,colours.plateBlue);
         }
     }
-    if (*colours.model) paintZaurusText(canvas, colours.model, W * 0.5f, H - 12, 0.85f, colours.plateInk);
 }
 
 // The bezel's hard icons: grey on black. Turned, the canvas is the strip beside the clamshell
@@ -5271,19 +5311,6 @@ void paintZaurusSideText(Canvas& canvas, const char* text, float x, float cy, fl
     // Turned, text units (u,v) land at panel (v,-u), so the text centre u is -cy.
     paintZaurusText(canvas,text,-cy,x,size,colour);
     canvas.turned=false;
-}
-
-// Brightness of polished metal across a pill, t 0 to 1: a mirror of the room.
-float zaurusChrome(float t) {
-    static const float stops[][2]={{0,70},{0.08f,120},{0.2f,236},{0.32f,200},{0.42f,96},{0.52f,82},
-                                   {0.64f,168},{0.78f,242},{0.88f,150},{1,56}};
-    t=clamp01(t);
-    for(size_t i=1;i<std::size(stops);++i)
-        if(t<=stops[i][0]) {
-            const float f=(t-stops[i-1][0])/(stops[i][0]-stops[i-1][0]);
-            return stops[i-1][1]+(stops[i][1]-stops[i-1][1])*(f*f*(3-2*f));
-        }
-    return stops[std::size(stops)-1][1];
 }
 
 void paintZaurusSide(Canvas& canvas, const ZaurusKeysHeld& held, bool dark) {
@@ -7242,51 +7269,51 @@ const ZaurusArt& zaurusArt() {
     using M=ZaurusMark;
     const auto K=ZaurusPart::keyboard,I=ZaurusPart::icons,S=ZaurusPart::side;
     static const ZaurusKeyArt keys[] = {
-        {"1",K,{25,20,34,26},"1","!","zoom-",M::none,0,1},{"2",K,{77,20,34,26},"2","\"","zoom+",M::none,1,1},
-        {"3",K,{129,20,34,26},"3","#","dim-",M::none,0,2},{"4",K,{180,20,34,26},"4","$","dim+",M::none,1,2},
-        {"5",K,{232,20,34,26},"5","%","",M::none,0,3},{"6",K,{284,20,34,26},"6","&","あ",M::none,0,4},
-        {"7",K,{336,20,34,26},"7","'","ア",M::none,0,5},{"8",K,{388,20,34,26},"8","(","ｱ",M::none,1,5},
-        {"9",K,{439,20,34,26},"9",")","A",M::none,0,6},{"0",K,{491,20,34,26},"0","~","A",M::none,0,7},
-        {"backspace",K,{540,20,40,26},"BS","","Del",M::backspace,0,8},
+        {"1",K,{47,29,34,26},"1","!","zoom-",M::none,0,1},{"2",K,{94,29,34,26},"2","\"","zoom+",M::none,1,1},
+        {"3",K,{140,29,34,26},"3","#","dim-",M::none,0,2},{"4",K,{187,29,34,26},"4","$","dim+",M::none,1,2},
+        {"5",K,{233,29,34,26},"5","%","",M::none,0,3},{"6",K,{280,29,34,26},"6","&","あ",M::none,0,4},
+        {"7",K,{326,29,34,26},"7","'","ア",M::none,0,5},{"8",K,{373,29,34,26},"8","(","ｱ",M::none,1,5},
+        {"9",K,{419,29,34,26},"9",")","A",M::none,0,6},{"0",K,{466,29,34,26},"0","~","A",M::none,0,7},
+        {"backspace",K,{517,29,40,26},"BS","","Del",M::backspace,0,8},
 
-        {"q",K,{17,60,44,32},"Q","","",M::none,2,1},{"w",K,{75,60,44,32},"W","","^",M::none,3,1},
-        {"e",K,{133,60,44,32},"E","","=",M::none,2,2},{"r",K,{192,60,44,32},"R","","+",M::none,1,3},
-        {"t",K,{250,60,44,32},"T","","[",M::none,2,3},{"y",K,{308,60,44,32},"Y","","]",M::none,1,4},
-        {"u",K,{366,60,44,32},"U","","「",M::none,2,5},{"i",K,{424,60,44,32},"I","","」",M::none,1,6},
-        {"o",K,{483,60,44,32},"O","","",M::none,1,7},{"p",K,{541,60,44,32},"P","","",M::none,1,8},
+        {"q",K,{45,70,40,28},"Q","","",M::none,2,1},{"w",K,{97,70,40,28},"W","","^",M::none,3,1},
+        {"e",K,{150,70,40,28},"E","","=",M::none,2,2},{"r",K,{202,70,40,28},"R","","+",M::none,1,3},
+        {"t",K,{255,70,40,28},"T","","[",M::none,2,3},{"y",K,{307,70,40,28},"Y","","]",M::none,1,4},
+        {"u",K,{360,70,40,28},"U","","「",M::none,2,5},{"i",K,{412,70,40,28},"I","","」",M::none,1,6},
+        {"o",K,{465,70,40,28},"O","","",M::none,1,7},{"p",K,{517,70,40,28},"P","","",M::none,1,8},
 
-        {"tab",K,{16,106,30,32},"Tab","","Caps",M::none,2,0},
-        {"a",K,{62,106,44,32},"A","","",M::none,4,1},{"s",K,{121,106,44,32},"S","","",M::none,3,2},
-        {"d",K,{179,106,44,32},"D","",".",M::none,4,2},{"f",K,{238,106,44,32},"F","","\\",M::none,3,3},
-        {"g",K,{296,106,44,32},"G","",";",M::none,2,4},{"h",K,{355,106,44,32},"H","",":",M::none,3,5},
-        {"j",K,{413,106,44,32},"J","","*",M::none,2,6},{"k",K,{472,106,44,32},"K","","¥",M::none,2,7},
-        {"l",K,{531,106,44,32},"L","","|",M::none,3,7},
+        {"tab",K,{44,111,30,29},"Tab","","Caps",M::none,2,0},
+        {"a",K,{86,111,39,29},"A","","",M::none,4,1},{"s",K,{139,111,39,29},"S","","",M::none,3,2},
+        {"d",K,{191,111,39,29},"D","",".",M::none,4,2},{"f",K,{244,111,39,29},"F","","\\",M::none,3,3},
+        {"g",K,{297,111,39,29},"G","",";",M::none,2,4},{"h",K,{349,111,39,29},"H","",":",M::none,3,5},
+        {"j",K,{402,111,39,29},"J","","*",M::none,2,6},{"k",K,{454,111,39,29},"K","","¥",M::none,2,7},
+        {"l",K,{507,111,39,29},"L","","|",M::none,3,7},
 
-        {"lshift",K,{14,152,36,32},"Shift","","",M::none,4,9},
-        {"z",K,{66,152,44,32},"Z","","",M::none,5,1},{"x",K,{124,152,44,32},"X","","Cut",M::none,5,2},
-        {"c",K,{183,152,44,32},"C","","Copy",M::none,4,3},{"v",K,{242,152,44,32},"V","","Paste",M::none,3,4},
-        {"b",K,{300,152,44,32},"B","","_",M::none,4,4},{"n",K,{359,152,44,32},"N","","",M::none,4,5},
-        {"m",K,{418,152,44,32},"M","","",M::none,3,6},
-        {"rshift",K,{485,152,36,32},"Shift","","",M::none,3,9},
-        {"enter",K,{531,152,56,34},"Enter","","",M::enter,4,8},
+        {"lshift",K,{44,154,36,29},"Shift","","",M::none,4,9},
+        {"z",K,{91,154,40,29},"Z","","",M::none,5,1},{"x",K,{144,154,40,29},"X","","Cut",M::none,5,2},
+        {"c",K,{197,154,40,29},"C","","Copy",M::none,4,3},{"v",K,{249,154,40,29},"V","","Paste",M::none,3,4},
+        {"b",K,{302,154,40,29},"B","","_",M::none,4,4},{"n",K,{354,154,40,29},"N","","",M::none,4,5},
+        {"m",K,{407,154,40,29},"M","","",M::none,3,6},
+        {"rshift",K,{460,154,36,29},"Shift","","",M::none,3,9},
+        {"enter",K,{507,154,52,34},"Enter","","",M::enter,4,8},
 
-        {"fn",K,{10,198,40,32},"Fn","","",M::none,5,10},{"ctrl",K,{60,198,34,32},"Ctrl","","",M::none,0,0},
-        {"kana",K,{104,198,36,32},"カナ\nひら","","記号",M::none,6,1},
-        {"zenhan",K,{148,198,36,32},"全/半","","漢字",M::none,6,2},
-        {"minus",K,{194,198,36,32},"-","","@",M::none,5,3},
-        {"space",K,{244,198,120,32},"前候補\nSpace/変換","","音訓",M::none,5,4},
-        {"comma",K,{380,198,34,32},"、,","/","<",M::none,5,5},{"dot",K,{424,198,34,32},"。.","?",">",M::none,4,6},
+        {"fn",K,{42,195,38,32},"Fn","","",M::none,5,10},{"ctrl",K,{87,195,32,32},"Ctrl","","",M::none,0,0},
+        {"kana",K,{127,195,32,32},"カナ\nひら","","記号",M::none,6,1},
+        {"zenhan",K,{166,195,32,32},"全/半","","漢字",M::none,6,2},
+        {"minus",K,{206,195,32,32},"-","","@",M::none,5,3},
+        {"space",K,{249,195,104,32},"前候補\nSpace/変換","","音訓",M::none,5,4},
+        {"comma",K,{365,195,32,32},"、,","/","<",M::none,5,5},{"dot",K,{405,195,32,32},"。.","?",">",M::none,4,6},
 
-        {"up",K,{510,206,40,32},"","","",M::up,5,7},{"down",K,{510,286,40,32},"","","",M::down,6,7},
-        {"left",K,{474,242,32,40},"","","",M::left,6,6},{"right",K,{554,242,32,40},"","","",M::right,6,8},
-        {"ok",K,{510,242,40,40},"OK","","",M::ok,6,4},{"cancel",K,{418,282,36,36},"Cancel","","",M::cancel,6,3},
+        // The cursor ring's quarters as a pinwheel round OK, so every part of the ring hits.
+        {"up",K,{449,193,68,32},"","","",M::up,5,7},{"down",K,{481,261,68,32},"","","",M::down,6,7},
+        {"left",K,{449,225,32,68},"","","",M::left,6,6},{"right",K,{517,193,32,68},"","","",M::right,6,8},
+        {"ok",K,{481,225,36,36},"OK","","",M::ok,6,4},{"cancel",K,{399,254,32,32},"Cancel","","",M::cancel,6,3},
 
-        {"calendar",K,{28,284,32,32},"Calendar","","Sync",M::calendar,4,0},
-        {"address",K,{90,284,32,32},"Address","","",M::address,3,0},
-        {"mail",K,{152,284,32,32},"Mail","","Check",M::mail,5,0},
-        {"home",K,{215,284,32,32},"Home","","",M::home,6,0},
-        {"menu",K,{278,284,32,32},"Menu","","",M::menu,6,5},
-        {"power",K,{340,284,48,32},"Power","","",M::power,-1,-1},
+        {"calendar",K,{60,261,30,30},"Calendar","","Sync",M::calendar,4,0},
+        {"address",K,{114,261,30,30},"Address","","",M::address,3,0},
+        {"mail",K,{169,261,30,30},"Mail","","Check",M::mail,5,0},
+        {"home",K,{223,261,30,30},"Home","","",M::home,6,0},
+        {"menu",K,{277,261,30,30},"Menu","","",M::menu,6,5},
 
         {"icon-dictionary",I,{8,6,80,52},"Dictionary","","",M::dictionary,-1,-1},
         {"icon-calendar",I,{104,6,80,52},"Calendar","","",M::calendar,-1,-1},

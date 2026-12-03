@@ -1951,6 +1951,38 @@ static void winceHidden() {
     }
 }
 
+// Zaurus, Zodiac and Dana left out or with the keyboard hidden: only the screen is left, with no
+// bezel, hinge or chin, and nothing hits where the controls were.
+static void r6Hidden() {
+    for(DeviceType5 type:{deviceTypeSpitz,deviceTypeAkita,deviceTypeBorzoi,deviceTypeTerrier})
+        for(auto style:{ZaurusStyle::clamshell,ZaurusStyle::view}) {
+            const bool clam=style==ZaurusStyle::clamshell;
+            const int w=clam ? 640 : 480,h=clam ? 480 : 640;
+            DeviceControlView view;view.zaurus=style;
+            const auto& p=deviceControls(type,view);
+            const auto shown=deviceControlSize(p,w,h,view);
+            assert(shown.x>w || shown.y>h);
+            view.bare=true;
+            const auto& bare=deviceControls(type,view);
+            const auto plain=deviceControlSize(bare,w,h,view);
+            assert(plain.x==w && plain.y==h && deviceControlsHeight(bare,w,view)==0);
+            for(int y=0;y<h;y+=4)
+                for(int x=0;x<w;x+=4)assert(deviceControlAt(bare,w,h,x,y,view)==keyInvalid);
+        }
+    for(DeviceType5 type:{deviceTypeZodiac1,deviceTypeZodiac2}) {
+        assert(deviceArt(type)==DeviceArt::zodiac);
+        DeviceControlView bare;bare.bare=true;
+        const auto& drawn=deviceControls(type,bare);
+        assert(drawn.count==0 && deviceControlSize(drawn,480,320,bare).x==480 && deviceControlSize(drawn,480,320,bare).y==320);
+    }
+    bareBar(DeviceArt::zodiac,480,320);
+    for(auto view:{SDL_Point{1120,572},SDL_Point{1080,2400}}) {
+        const auto l=danaLayout(view.x,view.y,false);
+        assert(l.keyboard.w==0 && l.keyboard.h==0 && std::abs(l.screen.h*560-l.screen.w*160)<=560);
+        assert(l.screen.w==view.x || l.screen.h>=view.y-1);
+    }
+}
+
 static void zireAndM515() {
     // Art comes from the device table, by internal type for built devices and by name for all.
     assert(deviceArt(deviceTypeTX)==DeviceArt::tx && deviceArt(deviceTypeE2)==DeviceArt::e2);
@@ -1980,6 +2012,7 @@ static void zireAndM515() {
     winceHidden();
     palmOs5Hidden();
     psionHidden();
+    r6Hidden();
     clieHidden();
 }
 
