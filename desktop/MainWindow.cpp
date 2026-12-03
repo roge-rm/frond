@@ -518,6 +518,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
 
     zaurusCfPanel = new QWidget(root);
+    zaurusCfPanel->setObjectName("cfPanel");
     auto* cfLayout = new QVBoxLayout(zaurusCfPanel);
     cfLayout->setContentsMargins(0, 0, 0, 0);
     cfHeading = new QLabel(tr("CompactFlash"), zaurusCfPanel);
@@ -2373,16 +2374,7 @@ void MainWindow::refresh() {
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
-    // A Psion lists its C: drive before the CompactFlash slot.
-    if (psion && !psionDriveFirst) {
-        psionDriveFirst = true;
-        int at = storageLayout->indexOf(zaurusCfPanel);
-        for (QWidget* w : {static_cast<QWidget*>(internalHeading), static_cast<QWidget*>(internalButton),
-                           static_cast<QWidget*>(psionBackupButton), static_cast<QWidget*>(psionRestoreButton)}) {
-            storageLayout->removeWidget(w);
-            storageLayout->insertWidget(at++, w);
-        }
-    }
+    placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());
     internalHeading->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
     internalButton->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && !zaurus && (!psion || sisInstall));
@@ -5548,14 +5540,28 @@ void MainWindow::pickCard(int n) {
     cardSlot = n;
     changeCard(chosen);
 }
+// A Psion lists its C: drive before the CompactFlash slot; other devices keep it last.
+void MainWindow::placeInternalGroup(bool psion) {
+    if (psion == psionDriveFirst) return;
+    psionDriveFirst = psion;
+    int at = psion ? storageLayout->indexOf(zaurusCfPanel) : storageLayout->count() - 1;
+    for (QWidget* w : {static_cast<QWidget*>(internalHeading), static_cast<QWidget*>(internalButton),
+                       static_cast<QWidget*>(psionBackupButton), static_cast<QWidget*>(psionRestoreButton)}) {
+        storageLayout->removeWidget(w);
+        if (!psion) --at;
+        storageLayout->insertWidget(at++, w);
+    }
+}
+
 bool MainWindow::confirmEject(bool zaurus) {
     QMessageBox box(QMessageBox::Question, tr("Eject the card?"),
                     zaurus ? tr("Unmount the card in Qtopia first.") : tr("Close any files open on the device first."),
-                    QMessageBox::Yes | QMessageBox::No, this);
-    box.setButtonText(QMessageBox::Yes, tr("Eject"));
-    box.setButtonText(QMessageBox::No, tr("Cancel"));
-    box.setDefaultButton(QMessageBox::No);
-    return box.exec() == QMessageBox::Yes;
+                    QMessageBox::NoButton, this);
+    auto* eject = box.addButton(tr("Eject"), QMessageBox::YesRole);
+    auto* cancel = box.addButton(tr("Cancel"), QMessageBox::NoRole);
+    box.setDefaultButton(cancel);
+    box.exec();
+    return box.clickedButton() == eject;
 }
 // Each step goes through the core so the card's writes reach its file before it moves: eject (with
 // the usual confirmation), take out, then put the new card in.

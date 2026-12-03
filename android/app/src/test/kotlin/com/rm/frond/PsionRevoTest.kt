@@ -309,7 +309,7 @@ class PsionRevoTest {
         assertEquals(Firmware.EpocRom.MC218, Firmware.epocRom(rom))
         assertEquals(mc218, Firmware.detect(rom))
         assertNull(Firmware.check(mc218, rom, null))
-        assertEquals("This is a Ericsson MC218 ROM image. Choose Ericsson MC218.", Firmware.check(revo, rom, null))
+        assertEquals("This is an Ericsson MC218 ROM image. Choose Ericsson MC218.", Firmware.check(revo, rom, null))
         assertEquals(Engine.FAST, mc218.defaultEngine)
         assertEquals(RevoKeys.Layout.MC218, RevoKeys.layout(mc218, PsionModel.REVO_PLUS))
         RandomAccessFile(rom, "rw").use {
