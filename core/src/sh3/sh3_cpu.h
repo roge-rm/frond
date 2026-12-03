@@ -69,7 +69,8 @@ class Cpu {
     void clearInterrupt();
     StepResult step(FastCode* fast = nullptr, RunBudget budget = {});
     unsigned retiredInstructions() const { return retired; }
-    unsigned compiledInstructions() const { return fastExecuted ? retired - shortRetired : 0; }
+    unsigned compiledInstructions() const { return fastExecuted ? retired - shortRetired - interpretedRetired : 0; }
+    unsigned interpretedInstructions() const { return interpretedRetired; }
     unsigned shortPlanInstructions() const { return shortRetired; }
     unsigned pipelineCycles() const { return fastCycles ? fastCycles : pipeline.cycles(); }
     uint16_t lastEvent() const { return lastEventCode; }
@@ -96,7 +97,7 @@ class Cpu {
     };
 
     using ShortOp = void (*)(Cpu&, uint16_t, uint32_t);
-    static constexpr unsigned shortPlanLimit = 6;
+    static constexpr unsigned shortPlanLimit = 10;
 
     struct FastPlan {
         FastCode::Words words;
@@ -112,6 +113,8 @@ class Cpu {
         bool alternateOnT;
         std::array<ShortOp, shortPlanLimit> shortOps{};
         unsigned branchIndex{shortPlanLimit};
+        // Code at pc whose first two words can't start a block, whatever the state.
+        bool rejected{};
     };
 
     static constexpr unsigned fastPlanCount = 1024;
@@ -129,6 +132,15 @@ class Cpu {
     unsigned retired{};
     unsigned fastCycles{};
     unsigned shortRetired{};
+    unsigned interpretedRetired{};
+    // The data access a quiet instruction checked, when it hits the MRU line of its set.
+    struct QuietAccess {
+        uint32_t address;
+        uint32_t physical;
+        unsigned size;
+        Access access;
+        bool valid;
+    } quietAccess{};
     bool fastExecuted{};
 
     bool privileged() const;
@@ -138,7 +150,11 @@ class Cpu {
     void enterException(uint32_t savedPc, uint32_t vector);
     void fault(uint16_t event, uint16_t vector);
     void illegal();
+    bool interruptReady() const;
     bool acceptInterrupt();
+    bool illegalInstruction(Dynarmic::SH3::Op op, unsigned m) const;
+    bool quietData(uint32_t address, unsigned size, Access access);
+    bool quietInstruction(uint16_t instruction, Pipeline& issued);
     void branchDelayed(uint32_t target);
     uint32_t literalBase() const;
 
@@ -152,7 +168,7 @@ class Cpu {
     uint32_t readControl(unsigned reg) const;
     void writeControl(unsigned reg, uint32_t value);
     uint32_t& systemRegister(unsigned reg);
-    void execute(uint16_t instruction);
+    void execute(uint16_t instruction, const Pipeline* issued = nullptr);
     template <Dynarmic::SH3::Op operation>
     void executeDecoded(Dynarmic::SH3::Op op, uint16_t instruction, uint32_t literal);
     template <Dynarmic::SH3::Op op>

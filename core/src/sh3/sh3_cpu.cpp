@@ -3,6 +3,7 @@
 #include "sh3_decode.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -46,6 +47,8 @@ constexpr uint32_t arithmeticRight(uint32_t value, unsigned distance) {
     return ((value ^ signBit) >> distance) - (signBit >> distance);
 }
 
+// Physical addresses outside area 1 and area 7, which hold the on-chip modules.
+constexpr bool offChip(uint32_t address) { return address < 0x1c000000 && (address < 0x04000000 || address >= 0x08000000); }
 constexpr bool bankOne(uint32_t sr) { return (sr & (srMD | srRB)) == (srMD | srRB); }
 
 using Dynarmic::SH3::decode;
@@ -313,11 +316,15 @@ void Cpu::fault(uint16_t event, uint16_t vector) {
 
 void Cpu::illegal() { fault(delay.active ? slotIllegalEvent : illegalEvent, generalVector); }
 
-bool Cpu::acceptInterrupt() {
+bool Cpu::interruptReady() const {
     if (!interrupt.event || delay.active) return false;
     const bool nmi = interrupt.event == nmiEvent;
     if ((state.sr & srBL) && !powerDown && !(nmi && interrupt.ignoreBlock)) return false;
-    if (!nmi && interrupt.priority <= ((state.sr >> 4) & 0xf)) return false;
+    return nmi || interrupt.priority > ((state.sr >> 4) & 0xf);
+}
+
+bool Cpu::acceptInterrupt() {
+    if (!interruptReady()) return false;
     lastEventCode = interrupt.event;
     memory.setInterruptEvent(interrupt.event, interrupt.event2);
     enterException(state.pc, interruptVector);
@@ -330,6 +337,14 @@ uint32_t Cpu::literalBase() const { return delay.active ? delay.target + 2 : ins
 
 template <Access access>
 bool Cpu::read(uint32_t address, unsigned size, uint32_t& value, bool inPrivilegedMode) {
+    if constexpr (access == Access::read) {
+        // translate() and accountBusAccess() have nothing to do for a quiet MRU read.
+        if (quietAccess.valid && quietAccess.address == address && quietAccess.size == size &&
+            quietAccess.access == Access::read) {
+            quietAccess.valid = false;
+            return bus.readMap->read(quietAccess.physical, size, value);
+        }
+    }
     if (!(address & (size - 1))) {
         if constexpr (access == Access::fetch) {
             uint32_t physical;
@@ -347,6 +362,9 @@ bool Cpu::read(uint32_t address, unsigned size, uint32_t& value, bool inPrivileg
         }
         if (result.internal && memory.readInternal(result.address, size, value)) return true;
         memory.accountBusAccess(bus, address, result, size, access);
+        if (bus.readMap && bus.fault && !*bus.fault && offChip(result.address) &&
+            bus.readMap->read(result.address, size, value))
+            return true;
         if (bus.read && bus.read(bus.context, result.address, size, value)) return true;
     }
     memory.addressError(address);
@@ -356,6 +374,13 @@ bool Cpu::read(uint32_t address, unsigned size, uint32_t& value, bool inPrivileg
 
 bool Cpu::write(uint32_t address, unsigned size, uint32_t value) {
     if (size < 4) value &= (1u << (size * 8)) - 1;
+    if (quietAccess.valid && quietAccess.address == address && quietAccess.size == size &&
+        quietAccess.access == Access::write) {
+        quietAccess.valid = false;
+        if (memory.storeMru(address, quietAccess.physical) &&
+            bus.readMap->write(quietAccess.physical, size, value))
+            return true;
+    }
     if (!(address & (size - 1))) {
         const auto result = memory.translate(address, Access::write, privileged());
         if (result.event) {
@@ -371,6 +396,9 @@ bool Cpu::write(uint32_t address, unsigned size, uint32_t value) {
             }
         }
         memory.accountBusAccess(bus, address, result, size, Access::write);
+        if (bus.readMap && bus.fault && !*bus.fault && offChip(result.address) &&
+            bus.readMap->write(result.address, size, value))
+            return true;
         if (bus.write && bus.write(bus.context, result.address, size, value)) return true;
     }
     memory.addressError(address);
@@ -386,7 +414,7 @@ void Cpu::load(uint32_t address, unsigned size, uint32_t& value) {
 
 StepResult Cpu::step(FastCode* fast, RunBudget budget) {
     lastEventCode = 0;
-    fastCycles = retired = shortRetired = 0;
+    fastCycles = retired = shortRetired = interpretedRetired = 0;
     fastExecuted = false;
     if (acceptInterrupt()) {
         if (modelPipeline) pipeline.exception();
@@ -396,48 +424,149 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
         if (modelPipeline) pipeline.idle();
         return StepResult::sleeping;
     }
-
-    uint32_t word = UINT32_MAX;
     if (!delay.active) {
         if (budget.loop == RomLoop::delay && skipDelayLoop(budget)) return StepResult::retired;
         if (budget.loop == RomLoop::fill && skipFillLoop(budget)) return StepResult::retired;
-        unsigned available = 0;
-        if (fast && runFast(*fast, budget, available, word)) {
-            // These blocks do not touch the bus or change interrupt masking.
-            // Keep the clocks at one boundary until the next device event.
-            while (budget.chain && available > 1) {
-                uint32_t nextWord;
-                if (!runFast(*fast, budget, available, nextWord)) break;
-            }
-            return StepResult::retired;
-        }
     }
 
-    instructionPc = state.pc;
-    const bool wasSlot = delay.active;
-    if (word != UINT32_MAX) {
-        // The Fast preflight already read this word from the MRU cache line.
-        memory.clearFetchPair();
-    } else if (!read<Access::fetch>(instructionPc, 2, word, wasSlot ? delay.fetchPrivileged : privileged())) {
-        if (modelPipeline) pipeline.exception();
-        return StepResult::exception;
-    }
-    state.pc = instructionPc + 2;
-    execute(uint16_t(word));
-    if (lastEventCode) {
-        if (modelPipeline) {
-            if (lastEventCode == trapEvent) pipeline.flush();
-            else pipeline.exception();
+    // Fast blocks and quiet instructions make no bus transfer, device access or
+    // interrupt change, so they share this step's clock boundary until the next
+    // device event. The device clocks advance once, after the step.
+    const bool chain = modelPipeline && budget.chain && budget.available && bus.readMap && bus.fault;
+    unsigned available = 0;
+    for (;;) {
+        uint32_t word = UINT32_MAX;
+        if (!delay.active) {
+            if (retired && interruptReady()) return StepResult::retired;
+            if (fast && runFast(*fast, budget, available, word)) {
+                do {
+                    word = UINT32_MAX;
+                } while (budget.chain && available > 1 && runFast(*fast, budget, available, word));
+                if (!chain || !available) return StepResult::retired;
+            }
         }
-        return StepResult::exception;
+
+        instructionPc = state.pc;
+        const bool wasSlot = delay.active;
+        const bool fetchPrivileged = wasSlot ? delay.fetchPrivileged : privileged();
+        bool quiet = false;
+        Pipeline issued;
+        quietAccess.valid = false;
+        if (chain && !*bus.fault) {
+            uint32_t physical, next = word;
+            // An MRU hit makes read<fetch> only clear the fetch pair, so the word is used as is.
+            const bool direct = next == UINT32_MAX && !(instructionPc & 1) &&
+                                memory.directFetchHit(instructionPc, fetchPrivileged, physical) &&
+                                bus.readMap->read(physical, 2, next);
+            bool mru = direct;
+            if (next != UINT32_MAX ||
+                (memory.quietHit(instructionPc, 2, Access::fetch, fetchPrivileged, physical) &&
+                 bus.readMap->read(physical, 2, next) && ((mru = memory.mruLine(instructionPc, physical)), true))) {
+                if (quietInstruction(uint16_t(next), issued)) {
+                    if (!available) available = budget.available(budget.context);
+                    quiet = issued.cycles() <= available;
+                    if (quiet && mru) word = next;
+                }
+            }
+        }
+        if (!quiet && retired) return StepResult::retired;
+
+        // A fetch through read() can reorder the data access's set.
+        if (word == UINT32_MAX) quietAccess.valid = false;
+        if (word != UINT32_MAX) {
+            // The Fast preflight already read this word from the MRU cache line.
+            memory.clearFetchPair();
+        } else if (!read<Access::fetch>(instructionPc, 2, word, fetchPrivileged)) {
+            if (modelPipeline) pipeline.exception();
+            return StepResult::exception;
+        }
+        state.pc = instructionPc + 2;
+        if (!quiet) quietAccess.valid = false;
+        execute(uint16_t(word), quiet ? &issued : nullptr);
+        quietAccess.valid = false;
+        if (lastEventCode) {
+            if (modelPipeline) {
+                if (lastEventCode == trapEvent) pipeline.flush();
+                else pipeline.exception();
+            }
+            return StepResult::exception;
+        }
+        if (wasSlot) {
+            state.pc = delay.target;
+            delay = {};
+            if (bus.transfer) memory.clearFetchPair();
+        }
+        if (!quiet) {
+            retired = 1;
+            return StepResult::retired;
+        }
+        ++retired;
+        ++interpretedRetired;
+        fastCycles += pipeline.cycles();
+        available -= pipeline.cycles();
+        if (!available) return StepResult::retired;
     }
-    if (wasSlot) {
-        state.pc = delay.target;
-        delay = {};
-        if (bus.transfer) memory.clearFetchPair();
+}
+
+bool Cpu::illegalInstruction(Op op, unsigned m) const {
+    const bool controlLoad = op == Op::loadControl || op == Op::loadControlMemory;
+    const bool control = controlLoad || op == Op::storeControl || op == Op::storeControlMemory;
+    return op == Op::illegal || (delay.active && (op >= Op::bt || (controlLoad && m == 0))) ||
+           (!privileged() && ((control && m != 1) || op == Op::rte || op == Op::sleep || op == Op::loadTlb));
+}
+
+bool Cpu::quietData(uint32_t address, unsigned size, Access access) {
+    uint32_t physical;
+    if (!memory.quietHit(address, size, access, privileged(), physical) ||
+        !bus.readMap->contains(physical, size, access == Access::write))
+        return false;
+    if (memory.mruLine(address, physical)) quietAccess = {address, physical, size, access, true};
+    return true;
+}
+
+// Leaves out exceptions, SR and TLB changes, sleep, device and uncached accesses and cache misses.
+bool Cpu::quietInstruction(uint16_t instruction, Pipeline& issued) {
+    const auto op = (*decodeTable[instruction >> 12])[instruction & 0xfff];
+    const unsigned n = (instruction >> 8) & 0xf;
+    const unsigned m = (instruction >> 4) & 0xf;
+    if (illegalInstruction(op, m)) return false;
+    const auto& rn = state.r[n];
+    const auto& rm = state.r[m];
+    const auto r0 = state.r[0];
+    const uint32_t immediate = instruction & 0xff, disp4 = instruction & 0xf;
+    bool quiet = true;
+    switch (op) {
+        case Op::sleep: case Op::rte: case Op::trapa: case Op::loadTlb: case Op::prefetch:
+        case Op::tas: case Op::testMemory: case Op::andMemory: case Op::xorMemory: case Op::orMemory:
+        case Op::macLong: case Op::macWord:
+            return false;
+        case Op::loadControl: quiet = m != 0; break;
+        case Op::loadControlMemory: quiet = m != 0 && quietData(rn, 4, Access::read); break;
+        case Op::storeIndexed: quiet = quietData(rn + r0, memSize(instruction), Access::write); break;
+        case Op::loadIndexed: quiet = quietData(rm + r0, memSize(instruction), Access::read); break;
+        case Op::storeDisplacement: quiet = quietData(rn + disp4 * 4, 4, Access::write); break;
+        case Op::loadDisplacement: quiet = quietData(rm + disp4 * 4, 4, Access::read); break;
+        case Op::storeIndirect: quiet = quietData(rn, memSize(instruction), Access::write); break;
+        case Op::storePredecrement:
+            quiet = quietData(rn - memSize(instruction), memSize(instruction), Access::write);
+            break;
+        case Op::loadIndirect: case Op::loadPostincrement:
+            quiet = quietData(rm, memSize(instruction), Access::read);
+            break;
+        case Op::storeR0Displacement: quiet = quietData(rm + disp4 * memSize(n), memSize(n), Access::write); break;
+        case Op::loadR0Displacement: quiet = quietData(rm + disp4 * memSize(n), memSize(n), Access::read); break;
+        case Op::storeGbr: quiet = quietData(state.gbr + immediate * memSize(n), memSize(n), Access::write); break;
+        case Op::loadGbr: quiet = quietData(state.gbr + immediate * memSize(n), memSize(n), Access::read); break;
+        case Op::loadPcWord: quiet = quietData(literalBase() + immediate * 2, 2, Access::read); break;
+        case Op::loadPcLong: quiet = quietData((literalBase() & ~3u) + immediate * 4, 4, Access::read); break;
+        case Op::storeControlMemory: case Op::storeSystemMemory: quiet = quietData(rn - 4, 4, Access::write); break;
+        case Op::loadSystemMemory: quiet = quietData(rn, 4, Access::read); break;
+        default: break;
     }
-    retired = 1;
-    return StepResult::retired;
+    if (!quiet) return false;
+    issued = pipeline;
+    issue(issued, op, m, n, t());
+    return true;
 }
 
 bool Cpu::skipDelayLoop(RunBudget budget) {
@@ -541,7 +670,8 @@ bool Cpu::fastRead(uint16_t word, uint32_t pcBase, uint32_t& value) {
 bool Cpu::peekFastData(uint32_t address, unsigned size, uint32_t& value) {
     uint32_t physical;
     return !(address & (size - 1)) && memory.hotLine<Access::read>(address, privileged(), physical) &&
-           bus.peekCode(bus.context, physical, size, value);
+           ((bus.readMap && bus.readMap->read(physical, size, value)) ||
+            bus.peekCode(bus.context, physical, size, value));
 }
 
 bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_t& fetchedWord,
@@ -557,7 +687,19 @@ bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_
     const unsigned firstWords = wordsPerLine - offset;
     std::array<Bus::CodeLine, 2> lines;
     uint32_t addresses[2]{physical & ~15u, 0};
-    bool hasLine[2]{bus.peekCodeLine && bus.peekCodeLine(bus.context, addresses[0], lines[0]), false};
+    // The guest is little-endian, so on a little-endian host a mapped line copies as is.
+    const auto peekLine = [&](uint32_t address, Bus::CodeLine& words) {
+        if constexpr (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) {
+            if (bus.readMap) {
+                if (const auto* bytes = bus.readMap->bytesAt(address, sizeof(words))) {
+                    std::memcpy(words.data(), bytes, sizeof(words));
+                    return true;
+                }
+            }
+        }
+        return bus.peekCodeLine && bus.peekCodeLine(bus.context, address, words);
+    };
+    bool hasLine[2]{peekLine(addresses[0], lines[0]), false};
     bool foundSecond = false;
     const auto secondLine = [&] {
         if (!foundSecond) {
@@ -565,7 +707,7 @@ bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_
             if (!memory.hotLine<Access::fetch>(nextPc, inPrivilegedMode, physical)) return false;
             foundSecond = true;
             addresses[1] = physical & ~15u;
-            hasLine[1] = bus.peekCodeLine && bus.peekCodeLine(bus.context, addresses[1], lines[1]);
+            hasLine[1] = peekLine(addresses[1], lines[1]);
         }
         return true;
     };
@@ -614,6 +756,9 @@ bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_
         if (!fastPlans) fastPlans = std::make_unique<FastPlan[]>(fastPlanCount);
         slot = &fastPlans[(startPc >> 1) % fastPlanCount];
         const auto& plan = *slot;
+        if (plan.rejected && plan.pc == startPc && firstWords >= 2 && plan.words[0] == lines[0][offset] &&
+            plan.words[1] == lines[0][offset + 1])
+            return false;
         // Recheck both translations and the actual code, including RAM modified through an alias or DMA.
         if (plan.count && plan.pc == startPc && plan.input.sameDependencies(pipeline) &&
             (allowDependentReads || !plan.readMask) &&
@@ -726,7 +871,17 @@ bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_
         next = issued;
         plan.words[count++] = uint16_t(word);
     }
-    if (count < 2) return false;
+    if (count < 2) {
+        // Only the first two words decided this, so the next visit can skip the decode.
+        if (slot && complete && firstWords >= 2) {
+            *slot = {};
+            slot->pc = startPc;
+            slot->rejected = true;
+            slot->words[0] = lines[0][offset];
+            slot->words[1] = lines[0][offset + 1];
+        }
+        return false;
+    }
     plan.pc = startPc;
     plan.input = pipeline;
     plan.end = next;
@@ -822,19 +977,17 @@ void Cpu::divideStep(unsigned m, unsigned n) {
     setT(q == mode);
 }
 
-void Cpu::execute(uint16_t instruction) {
+void Cpu::execute(uint16_t instruction, const Pipeline* issued) {
     const auto op = (*decodeTable[instruction >> 12])[instruction & 0xfff];
     const unsigned n = (instruction >> 8) & 0xf;
     const unsigned m = (instruction >> 4) & 0xf;
-    const bool controlLoad = op == Op::loadControl || op == Op::loadControlMemory;
-    const bool control = controlLoad || op == Op::storeControl || op == Op::storeControlMemory;
-    if (op == Op::illegal || (delay.active && (op >= Op::bt || (controlLoad && m == 0))) ||
-        (!privileged() && ((control && m != 1) || op == Op::rte || op == Op::sleep || op == Op::loadTlb))) {
+    if (illegalInstruction(op, m)) {
         illegal();
         return;
     }
 
-    if (modelPipeline) issue(pipeline, op, m, n, t());
+    if (issued) pipeline = *issued;
+    else if (modelPipeline) issue(pipeline, op, m, n, t());
 
     executeDecoded<Op::illegal>(op, instruction, 0);
 }
