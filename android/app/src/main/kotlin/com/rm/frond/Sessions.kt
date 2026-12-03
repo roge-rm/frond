@@ -199,14 +199,14 @@ object Sessions {
         if (!jsonFile.isFile) return null
         val json = SessionMetadata.read(jsonFile) {
             val device = Device.byId(JSONObject(meta(context, id).readText()).optString("device"))
-            Settings.legacyMachine(context, device)
+            Settings.legacyMachine(context, device).copy(engine = device?.defaultEngine ?: Engine.EXACT)
         }
         val folder = machine(context, id)
         val file = sessionPathIn(folder)
         val device = Device.byId(json.getString("device"))?.takeIf { file.isFile || it in Device.shown }
         val old = device == null || (file.isFile && (header(file)?.version ?: 0L) < FIRST_NAMED_VERSION)
         Session(id, json.getString("name"), device, json.getLong("created"), json.optLong("used"), folder, old,
-            MachineSettings.from(json.optJSONObject("settings")))
+            MachineSettings.from(json.optJSONObject("settings"), device?.let { MachineSettings.defaults(it) } ?: MachineSettings()))
     } catch (e: Exception) {
         null
     }
@@ -312,9 +312,9 @@ object Sessions {
     }
 
     fun updateSettings(context: Context, id: String, change: (MachineSettings) -> MachineSettings) {
-        read(context, id) ?: throw IOException("session no longer exists")
+        val device = (read(context, id) ?: throw IOException("session no longer exists")).device
         SessionMetadata.update(meta(context, id)) { json ->
-            json.put("settings", change(MachineSettings.from(json.optJSONObject("settings"))).json())
+            json.put("settings", change(MachineSettings.from(json.optJSONObject("settings"), device?.let { MachineSettings.defaults(it) } ?: MachineSettings())).json())
         }
     }
 
@@ -473,7 +473,7 @@ object Sessions {
             val device = Device.byId(header(file)?.device) ?: return null
             val recovery = try { JSONObject(meta.readText()) } catch (e: Exception) { JSONObject() }
             val from = recovery.optString("name", device.label)
-            val settings = MachineSettings.from(recovery.optJSONObject("settings"), Settings.legacyMachine(context, device))
+            val settings = MachineSettings.from(recovery.optJSONObject("settings"), Settings.legacyMachine(context, device).copy(engine = device.defaultEngine))
             val id = UUID.randomUUID().toString()
             activeImports.add(id)
             try {
@@ -593,7 +593,7 @@ object Sessions {
             val name = freeName(context, displayName(context, from)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: device.label)
             // The packed card becomes a new card in Cards.
             Cards.adoptImportedCard(folder(context), dest, "$name card", preserveLinkedKey = linked)?.let { return it }
-            write(context, Session(id, name, device, System.currentTimeMillis(), 0L, dest))
+            write(context, Session(id, name, device, System.currentTimeMillis(), 0L, dest, settings = MachineSettings.defaults(device)))
             return null
         } catch (e: Exception) {
             return "Couldn't save the session."

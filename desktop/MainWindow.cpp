@@ -3257,7 +3257,7 @@ frondSessions::Preferences MainWindow::defaultPreferences(frondFirmware::Device 
             settings.value("fastAudio", false).toBool()};
     // A new machine starts with its peripherals off.
     prefs.peripheralsSet = true;
-    prefs.fastEngine = frondFirmware::coreDefaultsFast(device);
+    prefs.fastEngine = frondFirmware::fastByDefault(device);
     return prefs;
 }
 void MainWindow::migratePeripherals(frondSessions::Preferences* prefs) {
@@ -3279,7 +3279,7 @@ void MainWindow::savePeripherals() {
     if (const auto error = frondSessions::writePreferences(sessionPath, runningPreferences); !error.isEmpty()) failure(error);
 }
 QString MainWindow::loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs) {
-    if (frondSessions::readPreferences(path, prefs)) {
+    if (frondSessions::readPreferences(path, prefs, frondFirmware::fastByDefault(device))) {
         // Peripherals the device hasn't got are dropped in memory only; the file keeps them until the next save.
         if (prefs->peripheralsSet) {
             frondSessions::dropAbsentPeripherals(device, prefs);
@@ -3749,7 +3749,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         return failure(tr("The device that last ran this session is still saving it. Try again in a moment."));
     }
     if (!QFileInfo::exists(frondSessions::preferencesPath(target)) && !arguments.isEmpty() &&
-        frondSessions::readPreferences(arguments.first(), &runningPreferences)) {
+        frondSessions::readPreferences(arguments.first(), &runningPreferences, frondFirmware::fastByDefault(startDevice))) {
         if (const auto error = frondSessions::writePreferences(target, runningPreferences); !error.isEmpty()) {
             sessionLock.reset(); return failure(error);
         }
