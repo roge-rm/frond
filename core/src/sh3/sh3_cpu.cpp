@@ -502,6 +502,9 @@ bool Cpu::illegalInstruction(Op op, unsigned m) const {
 }
 
 bool Cpu::quietData(uint32_t address, unsigned size, Access access) {
+    // An exception or MMU register goes through translate() and readInternal() or writeInternal()
+    // with no bus cycles, as it does in a step of its own.
+    if (address >= 0xe0000000) return privileged() && Mmu::stateRegister(address, size);
     uint32_t physical;
     if (!memory.quietHit(address, size, access, privileged(), physical) ||
         !bus.readMap->contains(physical, size, access == Access::write))
@@ -510,7 +513,9 @@ bool Cpu::quietData(uint32_t address, unsigned size, Access access) {
     return true;
 }
 
-// Leaves out exceptions, SR and TLB changes, sleep, device and uncached accesses and cache misses.
+// Leaves out exceptions, sleep, device and uncached accesses and cache misses. SR, TLB and MMU
+// register changes are quiet: they don't change device state, and the chain checks interrupts
+// against the new SR before the next instruction.
 bool Cpu::quietInstruction(uint16_t instruction, Pipeline& issued) {
     const auto op = (*decodeTable[instruction >> 12])[instruction & 0xfff];
     const unsigned n = (instruction >> 8) & 0xf;
@@ -522,12 +527,11 @@ bool Cpu::quietInstruction(uint16_t instruction, Pipeline& issued) {
     const uint32_t immediate = instruction & 0xff, disp4 = instruction & 0xf;
     bool quiet = true;
     switch (op) {
-        case Op::sleep: case Op::rte: case Op::trapa: case Op::loadTlb: case Op::prefetch:
+        case Op::sleep: case Op::trapa: case Op::prefetch:
         case Op::tas: case Op::testMemory: case Op::andMemory: case Op::xorMemory: case Op::orMemory:
         case Op::macLong: case Op::macWord:
             return false;
-        case Op::loadControl: quiet = m != 0; break;
-        case Op::loadControlMemory: quiet = m != 0 && quietData(rn, 4, Access::read); break;
+        case Op::loadControlMemory: quiet = quietData(rn, 4, Access::read); break;
         case Op::storeIndexed: quiet = quietData(rn + r0, memSize(instruction), Access::write); break;
         case Op::loadIndexed: quiet = quietData(rm + r0, memSize(instruction), Access::read); break;
         case Op::storeDisplacement: quiet = quietData(rn + disp4 * 4, 4, Access::write); break;

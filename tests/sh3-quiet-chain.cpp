@@ -1,6 +1,7 @@
 // Chained steps (Exact's quiet chain and Fast's block runner) against single Exact steps.
 #include "sh3-test-memory.h"
 
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -38,6 +39,7 @@ struct Pair {
     bool fast;
     Budget budget;
     unsigned blockInstructions{};
+    unsigned longestStep{};
 
     explicit Pair(bool useFast) : fast(useFast) { budget.cpu = &cpu; }
 
@@ -63,6 +65,7 @@ struct Pair {
         const auto result = cpu.step(fast, chainBudget(budget));
         if (result == Sh3::StepResult::retired) {
             blockInstructions += cpu.compiledInstructions();
+            longestStep = std::max(longestStep, cpu.retiredInstructions());
             unsigned cycles = 0;
             for (unsigned i = 0; i < cpu.retiredInstructions(); ++i) {
                 assert(reference.step() == Sh3::StepResult::retired);
@@ -84,6 +87,13 @@ struct Pair {
         assert(memory.transfers == referenceMemory.transfers);
         assert(memory.words == referenceMemory.words);
         assert(cpu.mmu().sameTimingCache(reference.mmu()));
+        // Exception and MMU registers, and TLB entry 0 of each set's ways.
+        for (uint32_t address : {0xffffffd0u, 0xffffffd4u, 0xffffffd8u, 0xffffffe0u, 0xfffffff0u, 0xfffffff4u,
+                                 0xfffffff8u, 0xfffffffcu, 0xf2000000u, 0xf3000000u, 0xf2000100u, 0xf3000100u}) {
+            uint32_t mine, theirs;
+            assert(cpu.mmu().readInternal(address, 4, mine) && reference.mmu().readInternal(address, 4, theirs));
+            assert(mine == theirs);
+        }
     }
 };
 
@@ -183,16 +193,17 @@ void interruptAfterDelaySlot(bool useFast) {
 // A first word that can't start a block, replaced by one that can.
 void rejectedStartChanges(bool useFast) {
     Pair pair(useFast);
-    pair.code(p1, {0x0038, 0x7101, 0x7101, 0xaffb, 0x0009});  // LDTLB, two adds, BRA back
+    pair.code(p1, {0x0483, 0x7101, 0x7101, 0xaffb, 0x0009});  // PREF @R4, two adds, BRA back
     Sh3::Registers regs{};
     regs.pc = p1;
     regs.sr = 0x40000000;
+    regs.r[4] = p1 + 0x2040;
     pair.start(regs);
     for (unsigned i = 0; i < 6; ++i) assert(pair.step() == Sh3::StepResult::retired);
     const auto before = pair.blockInstructions;
     pair.setRegisters(regs);
     assert(pair.step() == Sh3::StepResult::retired);
-    assert(pair.cpu.retiredInstructions() == 1);  // LDTLB alone
+    assert(pair.cpu.retiredInstructions() == 1);  // PREF alone
 
     pair.word(p1, 0x7201);  // ADD #1,R2
     pair.setRegisters(regs);
@@ -319,6 +330,67 @@ void blockEnteredAfterLoad(bool useFast) {
     assert(!useFast || pair.blockInstructions > 0);
 }
 
+// A TRAPA handler in the style of the HP 360LX's: it reads TRA and EXPEVT, loads a TLB entry
+// through PTEH and PTEL, updates TTB, masks and unmasks interrupts with LDC SR, and returns with
+// RTE to user code in the page the entry maps. The register accesses, LDTLB, LDC SR and RTE run
+// inside chains; an interrupt raised while it's masked is taken after the LDC that unmasks it.
+void exceptionHandler(bool useFast) {
+    Pair pair(useFast);
+    constexpr uint32_t userVa = 0x00400000, userPhysical = 0x1000;
+    pair.code(p1 + 0x100, {
+        0x5071,  // MOV.L @(4,R7),R0: EXPEVT
+        0x5170,  // MOV.L @(0,R7),R1: TRA
+        0x1738,  // MOV.L R3,@(0x20,R7): PTEH
+        0x1749,  // MOV.L R4,@(0x24,R7): PTEL
+        0x0038,  // LDTLB
+        0x517a,  // MOV.L @(0x28,R7),R1: TTB
+        0x7101,  // ADD #1,R1
+        0x171a,  // MOV.L R1,@(0x28,R7)
+        0x450e,  // LDC R5,SR: interrupts masked
+        0x7b01,  // ADD #1,R11
+        0x460e,  // LDC R6,SR: unmasked, BL clear
+        0x484e,  // LDC R8,SPC
+        0x493e,  // LDC R9,SSR
+        0x002b,  // RTE
+        0x7c01,  // ADD #1,R12 in the slot
+    });
+    pair.code(p1 + userPhysical, {0x7a01, 0x7a01, 0x7a01, 0xc301});  // ADD #1,R10 three times, TRAPA #1
+    pair.code(p1 + 0x600, {0xaffe, 0x0009});                         // Interrupt handler: BRA to itself
+    Sh3::Registers regs{};
+    regs.pc = p1 + 0x100;
+    regs.sr = 0x700000f0;  // MD, RB, BL as on exception entry
+    regs.vbr = p1;
+    regs.r[3] = userVa;
+    regs.r[4] = userPhysical | 0x17c;  // V, user read/write, 4 KB, cacheable, dirty
+    regs.r[5] = 0x600000f0;
+    regs.r[6] = 0x60000000;
+    regs.r[7] = 0xffffffd0;
+    regs.r[8] = userVa;
+    regs.r[9] = 0;  // User mode, bank 0
+    pair.start(regs);
+    for (auto* each : {&pair.cpu, &pair.reference}) {
+        Sh3::Translation fault;
+        assert(each->mmu().writeInternal(0xffffffe0, 4, 5, {}, fault) && !fault.event);  // MMU on, TLB flushed
+    }
+    unsigned exceptions = 0;
+    for (unsigned budget : {64u, 7u, 13u, 1024u}) {
+        pair.budget.cycles = budget;
+        for (unsigned i = 0; i < 120; ++i) exceptions += pair.step() == Sh3::StepResult::exception;
+    }
+    assert(exceptions > 20 && pair.cpu.registers().r[10] > 0 && pair.cpu.registers().r[12] > 0);
+    assert(pair.longestStep >= 15);  // The whole handler in one step
+    assert(!useFast || pair.blockInstructions > 0);
+
+    // Raised in the handler while it's masked: held until LDC R6,SR, then taken by both.
+    pair.budget.cycles = 64;
+    while (pair.cpu.registers().pc != p1 + 0x100) pair.step();
+    pair.budget.raiseInterrupt = true;
+    assert(pair.step() == Sh3::StepResult::retired);
+    pair.reference.setInterrupt(0x400, 15);
+    for (unsigned i = 0; i < 20 && pair.cpu.registers().pc != p1 + 0x600; ++i) pair.step();
+    assert(pair.cpu.registers().pc == p1 + 0x600 && pair.cpu.registers().spc == p1 + 0x116);
+}
+
 }  // namespace
 
 int main() {
@@ -331,6 +403,7 @@ int main() {
         storeIntoOwnBlock(useFast);
         failedOpAfterFetch(useFast);
         blockEnteredAfterLoad(useFast);
+        exceptionHandler(useFast);
     }
     std::cout << "SH-3 quiet chain passed\n";
 }
