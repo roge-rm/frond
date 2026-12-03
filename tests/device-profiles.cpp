@@ -1346,7 +1346,7 @@ static void rx1950() {
     assert(p->requiresExplicitNand && p->minRam == 32u << 20 && p->maxRam == p->minRam && p->cpuHz == 296352000);
     assert(p->defaultDisplay == DisplayMode::mode_240x320 && p->displayModes == (1u << 4));
     assert(p->frontend.width == 240 && p->frontend.height == 320 && !p->frontend.silkscreenHeight &&
-           p->frontend.stripHeight == 89 && p->frontend.sdSlot && p->frontend.available);
+           p->frontend.stripHeight == 106 && p->frontend.sdSlot && p->frontend.available);
     // SD cards from 32 MB to 2 GB (no SDHC in WM5).
     assert(p->sdMin == 32u << 20 && p->sdMax == 2048ull << 20 && deviceProfileSdSizeValid5(p->deviceType, 1024ull << 20) &&
            !deviceProfileSdSizeValid5(p->deviceType, 4096ull << 20));
