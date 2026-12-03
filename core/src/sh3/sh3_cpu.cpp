@@ -47,6 +47,8 @@ constexpr uint32_t arithmeticRight(uint32_t value, unsigned distance) {
     return ((value ^ signBit) >> distance) - (signBit >> distance);
 }
 
+// Physical addresses outside area 1 and area 7, which hold the on-chip modules.
+constexpr bool offChip(uint32_t address) { return address < 0x1c000000 && (address < 0x04000000 || address >= 0x08000000); }
 constexpr bool bankOne(uint32_t sr) { return (sr & (srMD | srRB)) == (srMD | srRB); }
 
 using Dynarmic::SH3::decode;
@@ -352,6 +354,9 @@ bool Cpu::read(uint32_t address, unsigned size, uint32_t& value, bool inPrivileg
         }
         if (result.internal && memory.readInternal(result.address, size, value)) return true;
         memory.accountBusAccess(bus, address, result, size, access);
+        if (bus.readMap && bus.fault && !*bus.fault && offChip(result.address) &&
+            bus.readMap->read(result.address, size, value))
+            return true;
         if (bus.read && bus.read(bus.context, result.address, size, value)) return true;
     }
     memory.addressError(address);
@@ -376,6 +381,9 @@ bool Cpu::write(uint32_t address, unsigned size, uint32_t value) {
             }
         }
         memory.accountBusAccess(bus, address, result, size, Access::write);
+        if (bus.readMap && bus.fault && !*bus.fault && offChip(result.address) &&
+            bus.readMap->write(result.address, size, value))
+            return true;
         if (bus.write && bus.write(bus.context, result.address, size, value)) return true;
     }
     memory.addressError(address);
@@ -430,17 +438,18 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
         Pipeline issued;
         if (chain && !*bus.fault) {
             uint32_t physical, next = word;
-            // An MRU hit in P1 is read<fetch>'s direct path, which only clears the fetch pair.
+            // An MRU hit makes read<fetch> only clear the fetch pair, so the word is used as is.
             const bool direct = next == UINT32_MAX && !(instructionPc & 1) &&
                                 memory.directFetchHit(instructionPc, fetchPrivileged, physical) &&
                                 bus.readMap->read(physical, 2, next);
+            bool mru = direct;
             if (next != UINT32_MAX ||
                 (memory.quietHit(instructionPc, 2, Access::fetch, fetchPrivileged, physical) &&
-                 bus.readMap->read(physical, 2, next))) {
+                 bus.readMap->read(physical, 2, next) && ((mru = memory.mruLine(instructionPc, physical)), true))) {
                 if (quietInstruction(uint16_t(next), issued)) {
                     if (!available) available = budget.available(budget.context);
                     quiet = issued.cycles() <= available;
-                    if (quiet && direct) word = next;
+                    if (quiet && mru) word = next;
                 }
             }
         }

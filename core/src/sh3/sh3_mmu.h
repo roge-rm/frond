@@ -57,6 +57,16 @@ struct ReadMap {
         }
         return nullptr;
     }
+    bool write(uint32_t address, unsigned width, uint32_t value) const {
+        for (const auto& region : regions) {
+            if (region.writable && region.contains(address, width)) {
+                auto* data = const_cast<uint8_t*>(region.bytes) + ((address - region.base) & region.mirrorMask);
+                for (unsigned i = 0; i < width; ++i) data[i] = uint8_t(value >> (i * 8));
+                return true;
+            }
+        }
+        return false;
+    }
     bool contains(uint32_t address, unsigned width, bool write) const {
         for (const auto& region : regions) {
             if ((region.writable || !write) && region.contains(address, width)) return true;
@@ -77,6 +87,7 @@ struct Bus {
     bool (*fillWords)(void*, uint32_t address, unsigned words, uint32_t value){};
     bool (*peekCodeLine)(void*, uint32_t alignedAddress, CodeLine& words){};
     // A direct CPU fetch requires both the backing map and the current bus fault.
+    // CPU reads and writes outside the on-chip areas use it directly too.
     const ReadMap* readMap{};
     const std::optional<BusFault>* fault{};
 };
@@ -153,6 +164,8 @@ class Mmu {
     bool isDirectWriteBackHit(uint32_t va, uint32_t codePc) const;
     // A cached translation and timing cache hit, so the access makes no bus transfer.
     bool quietHit(uint32_t va, unsigned size, Access access, bool privileged, uint32_t& physical) const;
+    // A fetch from the most recently used line only clears the fetch pair in accountBusAccess.
+    bool mruLine(uint32_t va, uint32_t physical) const { return timingMruHit(va, physical); }
     void clearFetchPair() { pairedFetch = 0; }
     void loadTlb();
     void addressError(uint32_t va);
