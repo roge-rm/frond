@@ -2563,18 +2563,20 @@ void paintTg50Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
 
 // CLIE PEG-T415: light silver metal lit from above. Under the LCD a black surround holds a dark
 // brushed metal strip with the key icons stamped on it, then four wide, flat chrome slats edge to
-// edge round a narrow rocker split across its middle, and below it a plain chin with rounded
+// edge round a narrow rocker split across its middle, and below it a thin edge with rounded
 // corners. The side tab canvas (sidebar) is the same metal beside the LCD, with the Jog Dial and
 // Back. The T615C has the same keys in a paler body: the black surround stops at the silkscreen,
 // and a grey housing lip holds a light brushed strip with dark icons over flatter slats.
 const Rgb t415Body{186,188,191};
 const Rgb t615cBody{202,203,206};
-// Window background beside the rounded chin.
+// Window background beside the rounded lower corners.
 const Rgb clieBackground{26,26,28};
 // Strip row where the black surround below the silkscreen ends, on each style.
 inline float clieSurroundBottom(DeviceControlStyle style) {
     return style==DeviceControlStyle::n710c ? 106.f : style==DeviceControlStyle::t615c ? 2.f : 100.f;
 }
+// The strip's lower corners, as round as the surround's so the thin edge under it keeps its width.
+constexpr float clieFootRadius=12;
 
 // Brightness down a T415 chrome slat, t 0 at its top to 1 at its bottom: a shaded top edge, a
 // bright upper ridge, a darker step, a bright lower ridge and a dark foot.
@@ -2610,8 +2612,8 @@ void paintT415Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
         }
         return;
     }
-    // The chin's rounded lower corners; beside the side tab its left one is on the tab's canvas.
-    paintRoundFoot(canvas,left,right,H,20,clieBackground,!besideTab,true);
+    // The rounded lower corners; beside the side tab the left one is on the tab's canvas.
+    paintRoundFoot(canvas,left,right,H,clieFootRadius,clieBackground,!besideTab,true);
     // The black surround carries on from round the LCD and ends in rounded corners, with a
     // bright chamfer on the metal below it. Beside the side tab it runs on into the tab, which
     // rounds the left corner. On the T615C it ends at the silkscreen, and the housing lip below
@@ -2780,18 +2782,18 @@ void paintT415BesideTab(Canvas& canvas, const DeviceControlProfile& profile, Dev
         for(size_t i=0;hold && i<profile.count;++i) {
             const SDL_Rect r=profile.buttons[i].bounds;
             if(profile.buttons[i].key!=keyIdBack)continue;
-            // Just under Back, if a knob fits above the chin's foot.
+            // Just under Back, if a knob fits above the strip's foot.
             const float y0=float(r.y+r.h),y1=stripTop+(H-12)*k;
             if(y1-y0>=14)paintN710cHold(canvas,r.x+r.w*0.5f,y0+7,true);
         }
     }
-    // The chin's rounded lower left corner.
-    paintRoundFoot(canvas,left,right,stripTop+H*k,20*k,clieBackground,true,false);
+    // The strip's rounded lower left corner.
+    paintRoundFoot(canvas,left,right,stripTop+H*k,clieFootRadius*k,clieBackground,true,false);
 }
 
 // CLIE PEG-N710C: satin silver lit from above. Under the silkscreen the black surround (as on the
 // T415, ending at strip row 106) holds a chrome band, then a light chrome face with four oval
-// silver keys in dark rings round an hourglass rocker, and below it a plain chin with rounded
+// silver keys in dark rings round an hourglass rocker, and below it a thin edge with rounded
 // corners. The side tab canvas (sidebar) is the same metal
 // beside the LCD, with the headphone and remote jack above the Jog Dial and the Hold slide below
 // Back.
@@ -2826,7 +2828,7 @@ void paintN710cControls(Canvas& canvas, const DeviceControlProfile& profile, int
         paintClieJog(canvas,profile,ox,pressed);
         return;
     }
-    paintRoundFoot(canvas,left,right,H,20,clieBackground,!besideTab,true);
+    paintRoundFoot(canvas,left,right,H,clieFootRadius,clieBackground,!besideTab,true);
     // The black surround from round the silkscreen, rounded at its foot, with a bright chamfer.
     const int sb0=int(clieSurroundBottom(profile.style));
     const SDL_Rect surround=besideTab ? SDL_Rect{ox-40,-20,profile.width+40,sb0+20} : SDL_Rect{ox,-20,profile.width,sb0+20};

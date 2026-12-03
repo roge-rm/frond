@@ -202,7 +202,7 @@ void t615c(const std::string& out) {
     const Device d{"t615c",DeviceArt::t615c,320,320};
     const auto& p=profileOf(d);
     const auto& silk=deviceSilkscreen(d.art);
-    assert(p.width==320 && p.height==164 && p.unit==1 && p.style==DeviceControlStyle::t615c && p.count==10);
+    assert(p.width==320 && p.height==102 && p.unit==1 && p.style==DeviceControlStyle::t615c && p.count==10);
     assert(p.silkscreenHeight==120 && p.sideTabWidth==clieJogWidth);
     assert(silk.count==7 && silk.width==320 && silk.height==120 && silk.unit==1 && silk.style==SilkscreenStyle::t415);
     for(size_t i=0;i<silk.count;++i) {
@@ -218,11 +218,11 @@ void t615c(const std::string& out) {
     const int top=440,l=clieJogWidth;
     assert(keyAt(d,l+37,top+59,besideLcd)==keyIdHard1 && keyAt(d,l+160,top+52,besideLcd)==keyIdUp);
     assert(keyAt(d,l+160,top+67,besideLcd)==keyIdDown && keyAt(d,l+283,top+59,besideLcd)==keyIdHard4);
-    assert(keyAt(d,l+160,top+80,besideLcd)==keyInvalid && keyAt(d,l+160,top+130,besideLcd)==keyInvalid);
+    assert(keyAt(d,l+160,top+80,besideLcd)==keyInvalid && keyAt(d,l+160,top+98,besideLcd)==keyInvalid);
     assert(keyAt(d,l+140,top+59,besideLcd)==keyInvalid && keyAt(d,l+160,top+20,besideLcd)==keyInvalid);
 
     // Colours at 2x: the black silkscreen with pale tiles and the smoky grey Graffiti pane, the
-    // light brightness mark, the light brushed strip, the chrome slats and the pale chin.
+    // light brightness mark, the light brushed strip, the chrome slats and the pale edge under them.
     assert(silk.filledGraffiti);
     Image image(imageWidth(d,2,besideLcd),imageHeight(d,2,besideLcd));
     drawDevice(image,d,2,0,besideLcd);
@@ -231,7 +231,7 @@ void t615c(const std::string& out) {
     assert(pane>70 && pane<170 && panel<70 && pane>panel+40);
     assert(brightness(pixel(5,338))>400 && brightness(pixel(285,339))>400);
     assert(count(image,{l+2,320+98,8,10},2,[](SDL_Color c) {return brightness(c)>450;})>4);
-    assert(brightness(pixel(100,top+30))>400 && brightness(pixel(37,top+54))>400 && brightness(pixel(160,top+130))>450);
+    assert(brightness(pixel(100,top+30))>400 && brightness(pixel(37,top+54))>400 && brightness(pixel(160,top+97))>450);
     assert(brightness(image.at(10,40))>400);
 
     for(KeyId key:{keyIdHard1,keyIdHard4,keyIdUp,keyIdDown,keyIdJogUp,keyIdJogPress,keyIdBack})
@@ -242,7 +242,7 @@ void n710c(const std::string& out) {
     const Device d{"n710c",DeviceArt::n710c,320,320};
     const auto& p=profileOf(d);
     const auto& silk=deviceSilkscreen(d.art);
-    assert(p.width==320 && p.height==180 && p.unit==1 && p.style==DeviceControlStyle::n710c && p.count==10);
+    assert(p.width==320 && p.height==116 && p.unit==1 && p.style==DeviceControlStyle::n710c && p.count==10);
     assert(p.silkscreenHeight==144 && p.sideTabWidth==clieJogWidth);
     assert(silk.count==7 && silk.width==320 && silk.height==144 && silk.unit==1 && silk.style==SilkscreenStyle::t415);
     for(size_t i=0;i<silk.count;++i) {
@@ -262,7 +262,7 @@ void n710c(const std::string& out) {
 
     // Colours at 2x: the black silkscreen with pale tiles and the light brightness mark, the
     // chrome band, the light face with dark rings round the keys, blue icons on the keys and the
-    // silver chin and side.
+    // silver edge and side.
     Image image(imageWidth(d,2,besideLcd),imageHeight(d,2,besideLcd));
     drawDevice(image,d,2,0,besideLcd);
     auto pixel=[&](float x,float y) {return image.at(int((x+l)*2),int(y*2));};
@@ -270,7 +270,7 @@ void n710c(const std::string& out) {
     assert(count(image,{l+11,431,10,10},2,[](SDL_Color c) {return brightness(c)>450;})>4);
     assert(brightness(pixel(160,top+12))>450 && brightness(pixel(68,top+50))>400 && brightness(pixel(12.5f,top+72))<brightness(pixel(68,top+50))-150);
     assert(count(image,{l+14,top+57,46,30},2,[](SDL_Color c) {return c.b>c.r+40;})>10);
-    assert(brightness(pixel(160,top+150))>450 && brightness(image.at(8,600))>400);
+    assert(brightness(pixel(160,top+111))>450 && brightness(image.at(8,600))>400);
     // The jack's dark hole by the top of the side.
     assert(brightness(image.at(38,32))<100);
 
@@ -289,7 +289,7 @@ void n710c(const std::string& out) {
 void nx70v(const std::string& out) {
     const Device d{"nx70v",DeviceArt::nx70v,320,480};
     const auto& p=profileOf(d);
-    assert(p.width==320 && p.height==384 && p.unit==1 && p.keyboardHeight==268 && p.style==DeviceControlStyle::nx70v);
+    assert(p.width==320 && p.height==330 && p.unit==1 && p.keyboardHeight==214 && p.style==DeviceControlStyle::nx70v);
     assert(!deviceSilkscreen(d.art).count && p.sideTabWidth==clieJogWidth && p.silkscreenHeight==0 && p.sideTabOnBase);
     // Six app keys and rocker halves, 42 keyboard keys and the jog's four.
     assert(p.count==52);
@@ -324,10 +324,10 @@ void nx70v(const std::string& out) {
     };
     for(const DeviceControlView* view:{&besideLcd,&besideButtons}) {
         assert(deviceSideTabBelowScreen(p,*view) && deviceScreenLeft(p,*view)==0);
-        assert(deviceControlsWidth(p,320,*view)==320 && deviceControlsHeight(p,320,*view)==int(std::ceil(384*k)));
+        assert(deviceControlsWidth(p,320,*view)==320 && deviceControlsHeight(p,320,*view)==int(std::ceil(330*k)));
         const SDL_Rect up=jogAt(keyIdJogUp,*view),back=jogAt(keyIdBack,*view);
-        assert(up.x==4 && up.y==top+84 && back.y+back.h==top+254);
-        assert(keyAt(d,19,top+97,*view)==keyIdJogUp && keyAt(d,19,top+241,*view)==keyIdBack);
+        assert(up.x==4 && up.y==top+60 && back.y+back.h==top+230);
+        assert(keyAt(d,19,top+73,*view)==keyIdJogUp && keyAt(d,19,top+217,*view)==keyIdBack);
         // App keys and keyboard keys hit where drawn, scaled to the strip.
         auto at=[&](float sx,float sy) {return keyAt(d,int(l+sx*k),int(top+sy*k),*view);};
         assert(at(81,43)==keyIdHard1 && at(239,43)==keyIdHard4 && at(118,85)==keyIdHard2 && at(202,85)==keyIdHard3);
@@ -349,12 +349,12 @@ void nx70v(const std::string& out) {
         assert(keyAt(d,19,top+40,*view)==keyInvalid && keyAt(d,19,100,*view)==keyInvalid);
         assert(keyAt(d,l+81,top+43,*view)==keyIdHard1 && keyAt(d,l+33,top+110,*view)==keyInvalid);
     }
-    assert(deviceControlsHeight(p,320,jogHidden)==384 && keyAt(d,33,top+137,jogHidden)==nx70vKey(0));
-    // The foot under the keyboard: plain body, its lower corners the window background.
+    assert(deviceControlsHeight(p,320,jogHidden)==330 && keyAt(d,33,top+137,jogHidden)==nx70vKey(0));
+    // The thin edge under the keyboard: plain body, its lower corners the window background.
     {
-        Image foot(320*2,(top+384)*2);
+        Image foot(320*2,(top+330)*2);
         drawDevice(foot,d,2,0,jogHidden);
-        assert(brightness(foot.at(320,(top+360)*2))>420 && brightness(foot.at(0,(top+384)*2-1))<120);
+        assert(brightness(foot.at(320,(top+326)*2))>420 && brightness(foot.at(0,(top+330)*2-1))<120);
     }
 
     // Colours at 2x: the base runs straight from the LCD with no barrel, pale app keys and keycaps,
