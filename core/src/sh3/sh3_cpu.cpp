@@ -754,7 +754,7 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
     };
     const auto decodeWord = [](uint16_t word) { return (*decodeTable[word >> 12])[word & 4095]; };
 
-    unsigned count = 0;
+    unsigned count = 0, sides = 0;
     block.branchIndex = blockLimit;
     while (count < blockLimit) {
         uint16_t word;
@@ -769,6 +769,14 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
 
         const bool delayed = Dynarmic::SH3::hasJitDelaySlot(op);
         const bool conditional = Dynarmic::SH3::isJitConditional(op);
+        if (conditional && !delayed && sides < blockSideExits && count + 1 < blockLimit) {
+            // Decoding goes on past it; timeBlock() makes it a side exit unless it ends the block.
+            ++sides;
+            block.words[count] = word;
+            block.ops[count] = {address, 0, uint8_t(op)};
+            ++count;
+            continue;
+        }
         if (delayed || conditional) {
             uint16_t slotWord = 0;
             auto slotOp = Op::illegal;
@@ -802,7 +810,12 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
         block.words[0] = word;
         return false;
     }
-    if (block.branchIndex == blockLimit) block.branchIndex = uint8_t(count);
+    if (block.branchIndex == blockLimit) {
+        // A BT or BF that ends up last is the block's own branch.
+        const auto last = decodeWord(block.words[count - 1]);
+        const bool lastBranch = Dynarmic::SH3::isJitConditional(last) && !Dynarmic::SH3::hasJitDelaySlot(last);
+        block.branchIndex = uint8_t(lastBranch ? count - 1 : count);
+    }
     block.count = uint8_t(count);
     timeBlock(block);
     // Leave out code lines the block doesn't reach.
@@ -820,15 +833,29 @@ bool Cpu::buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t
 void Cpu::timeBlock(Block& block) {
     const auto decodeWord = [](uint16_t word) { return (*decodeTable[word >> 12])[word & 4095]; };
     Pipeline next = pipeline;
-    unsigned cycles = 0;
+    unsigned cycles = 0, worst = 0, sides = 0;
     block.alternateCycles = 0;
     block.alternateOnT = false;
+    block.sideMask = 0;
     for (unsigned index = 0; index < block.count; ++index) {
         const uint16_t word = block.words[index];
         const auto op = decodeWord(word);
         const unsigned m = (word >> 4) & 15, n = (word >> 8) & 15;
         const bool delayed = Dynarmic::SH3::hasJitDelaySlot(op);
         const bool conditional = Dynarmic::SH3::isJitConditional(op);
+        if (conditional && !delayed && index != block.branchIndex) {
+            auto& side = block.sides[sides++];
+            side.taken = next;
+            issue(side.taken, op, m, n, Dynarmic::SH3::branchesOnT(op));
+            side.cycles = uint16_t(cycles + side.taken.cycles());
+            side.index = uint8_t(index);
+            worst = std::max(worst, unsigned(side.cycles));
+            block.sideMask |= 1u << index;
+            issue(next, op, m, n, !Dynarmic::SH3::branchesOnT(op));
+            cycles += next.cycles();
+            block.ops[index].cycles = uint16_t(std::max(cycles, worst));
+            continue;
+        }
         if (delayed || conditional) {
             const uint16_t slotWord = delayed ? block.words[index + 1] : 0;
             const auto branchCycles = [&](Pipeline& path, bool t) {
@@ -854,9 +881,10 @@ void Cpu::timeBlock(Block& block) {
         }
         issue(next, op, m, n, false);
         cycles += next.cycles();
-        block.ops[index].cycles = uint16_t(cycles);
+        block.ops[index].cycles = uint16_t(std::max(cycles, worst));
     }
     block.cycles = uint16_t(cycles);
+    block.worstCycles = uint16_t(std::max({cycles, unsigned(block.alternateCycles), worst}));
     block.input = pipeline;
     block.end = next;
 }
@@ -963,7 +991,7 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
     if (available < 2) return false;
     const unsigned count = block->count;
     unsigned limit = count;
-    if (available < std::max(block->cycles, block->alternateCycles)) {
+    if (available < block->worstCycles) {
         // Run the straight-line part that fits, up to the branch.
         limit = block->branchIndex;
         while (limit && block->ops[limit - 1].cycles > available) --limit;
@@ -987,6 +1015,7 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
     Mmu::TouchUndo undo;
     const unsigned firstHit = memory.touchHit(pc, physical, false, &undo);
     bool opFailed = false;  // The op at index can't run quietly now
+    unsigned sideTaken = blockLimit;
     if (firstHit) {
         unsigned touched = firstHit > 1 ? 0 : ~0u;
         for (; index < limit; ++index) {
@@ -1007,12 +1036,24 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
                 opFailed = true;
                 break;
             }
+            if ((block->sideMask >> index) & 1) {
+                // A taken side exit has set the PC to its target.
+                if (blockBranchT == Dynarmic::SH3::branchesOnT(Op(op.run))) {
+                    sideTaken = index++;
+                    break;
+                }
+            }
         }
     }
     quietAccess.valid = false;
 
     unsigned cycles;
-    if (index == count) {
+    if (sideTaken != blockLimit) {
+        const auto* side = &block->sides[0];
+        while (side->index != sideTaken) ++side;
+        cycles = side->cycles;
+        pipeline = side->taken;
+    } else if (index == count) {
         if (delay.active) {
             state.pc = delay.target;
             delay = {};
@@ -1036,7 +1077,10 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
         cycles = 0;
         for (unsigned i = 0; i < index; ++i) {
             const uint16_t word = block->words[i];
-            issue(pipeline, (*decodeTable[word >> 12])[word & 4095], (word >> 4) & 15, (word >> 8) & 15, t());
+            const auto op = (*decodeTable[word >> 12])[word & 4095];
+            // Side exits before index weren't taken; T may have changed since.
+            const bool branchT = (block->sideMask >> i) & 1 ? !Dynarmic::SH3::branchesOnT(op) : t();
+            issue(pipeline, op, (word >> 4) & 15, (word >> 8) & 15, branchT);
             cycles += pipeline.cycles();
         }
     }

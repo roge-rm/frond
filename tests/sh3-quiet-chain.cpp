@@ -330,6 +330,41 @@ void blockEnteredAfterLoad(bool useFast) {
     assert(!useFast || pair.blockInstructions > 0);
 }
 
+// Fast blocks go on past a BT or BF that isn't taken. Two side exits, taken on different
+// passes, one right after a load and one with T changed after it, so a block stopped by a
+// deadline after them works its cycles out with both not taken.
+void sideExits(bool useFast) {
+    Pair pair(useFast);
+    pair.code(p1, {
+        0x7001,  // ADD #1,R0
+        0xc803,  // TST #3,R0
+        0x6762,  // MOV.L @R6,R7
+        0x8903,  // BT to the first ADD #1,R4 (side exit)
+        0x387c,  // ADD R7,R8
+        0xc801,  // TST #1,R0
+        0x8b02,  // BF to the third ADD #1,R4 (side exit)
+        0x0018,  // SETT
+        0x7401,  // ADD #1,R4
+        0x7401,
+        0x7401,
+        0x7901,  // ADD #1,R9
+        0x6543,  // MOV R4,R5
+        0xaff1,  // BRA to the start
+        0x0009,
+    });
+    Sh3::Registers regs{};
+    regs.pc = p1;
+    regs.sr = 0x40000000;
+    regs.r[6] = p1 + 0x2040;
+    pair.start(regs);
+    for (unsigned budget : {64u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 11u, 1024u}) {
+        pair.budget.cycles = budget;
+        for (unsigned i = 0; i < 80; ++i) assert(pair.step() == Sh3::StepResult::retired);
+    }
+    assert(pair.cpu.registers().r[4] > 0 && pair.cpu.registers().r[9] > 0);
+    assert(!useFast || pair.blockInstructions > 0);
+}
+
 // A TRAPA handler in the style of the HP 360LX's: it reads TRA and EXPEVT, loads a TLB entry
 // through PTEH and PTEL, updates TTB, masks and unmasks interrupts with LDC SR, and returns with
 // RTE to user code in the page the entry maps. The register accesses, LDTLB, LDC SR and RTE run
@@ -404,6 +439,7 @@ int main() {
         failedOpAfterFetch(useFast);
         blockEnteredAfterLoad(useFast);
         exceptionHandler(useFast);
+        sideExits(useFast);
     }
     std::cout << "SH-3 quiet chain passed\n";
 }
