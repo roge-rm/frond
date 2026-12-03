@@ -451,8 +451,17 @@ void SocRevo::PumpInput() {
     }
     while (penEventQueue->GetSize()) {
         const PenEvent event = penEventQueue->Peek();
+        if (event.pointer == PenEvent::Pointer::touch) {
+            // Touch holds like the pen: an up waits until it has been down minHoldNs.
+            if (!event.penDown && machine->penDown() && now < penDownAt + minHoldNs) break;
+            if (event.penDown && !machine->penDown()) penDownAt = now;
+            machine->setPointerTouch(event.penDown);
+            penEventQueue->Pop();
+            continue;
+        }
         if (event.pointer != PenEvent::Pointer::none) {
             if (event.pointer == PenEvent::Pointer::move) machine->setPointerPosition(event.x, event.y);
+            else if (event.pointer == PenEvent::Pointer::moveBy) machine->movePointerBy(event.x, event.y);
             else machine->setPointerMenu(event.penDown);
             penEventQueue->Pop();
             continue;

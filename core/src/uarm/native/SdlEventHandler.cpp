@@ -268,7 +268,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (event.button.which == SDL_TOUCH_MOUSEID) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     MapPointer(event.button.x, event.button.y);
-                    if (!pointerMenu && MovePen(event.button.x, event.button.y, true)) {
+                    if (!pointerMenu && (OnTouchpad(event.button.x, event.button.y) ||
+                                         MovePen(event.button.x, event.button.y, true))) {
                         pointerMenu = true;
                         soc->PointerMenu(true);
                         Capture(true);
@@ -277,6 +278,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 }
                 if (event.button.button != SDL_BUTTON_LEFT) break;
                 if (std::any_of(fingers.begin(), fingers.end(), [](const Finger& f) { return f.active && f.pen; })) break;
+                // A finger's tap then drag on the touchpad holds Touch; the screen waits for it.
+                if (padHeld) break;
                 MapPointer(event.button.x, event.button.y);
                 ReleasePointer();
                 if (MovePen(event.button.x, event.button.y)) {
@@ -289,13 +292,20 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     pointerPosition = pointerPressPending ? DeviceStick{0, 0, true}
                                                           : TouchStick(event.button.x, event.button.y);
                     UpdateStick();
+                } else if (OnTouchpad(event.button.x, event.button.y) &&
+                           std::none_of(fingers.begin(), fingers.end(), [](const Finger& f) { return f.active && f.pad; })) {
+                    padPointer = padTap = true;
+                    padDownAt = event.button.timestamp;
+                    padDownX = event.button.x;
+                    padDownY = event.button.y;
+                    StartTouchpad(event.button.x, event.button.y, event.button.timestamp);
                 } else if (event.button.x>=0 && event.button.y>=0) {
                     const KeyId key = ControlAt(event.button.x, event.button.y);
                     pointerKey = TapZaurusPower(key) ? keyInvalid : key;
                     if (pointerKey && !hardKeys[pointerKey] && !builtInHolds[pointerKey]) soc->KeyDown(pointerKey);
                     redrawRequested=true;
                 }
-                if (penDown || pointerKey || pointerStick) Capture(true);
+                if (penDown || pointerKey || pointerStick || padPointer) Capture(true);
 
                 break;
 
@@ -305,11 +315,18 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     if (pointerMenu) {
                         pointerMenu = false;
                         soc->PointerMenu(false);
-                        if (!penDown && !pointerKey) Capture(false);
+                        if (!penDown && !pointerKey && !pointerStick && !padPointer) Capture(false);
                     }
                     break;
                 }
                 if (event.button.button != SDL_BUTTON_LEFT) break;
+                if (padPointer) {
+                    int x = event.button.x, y = event.button.y;
+                    MapPointer(x, y);
+                    EndTouchpad(x, y, event.button.timestamp,
+                                padTap && std::hypot(x - padDownX, y - padDownY) <= 5 * scale &&
+                                    event.button.timestamp - padDownAt <= touchpadTapMs);
+                }
                 if (pointerStick && pointerPressPending) {
                     int x = event.button.x, y = event.button.y;
                     MapPointer(x, y);
@@ -322,6 +339,11 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
             case SDL_MOUSEMOTION:
                 if (event.motion.which == SDL_TOUCH_MOUSEID) break;
                 MapPointer(event.motion.x, event.motion.y);
+                if (padPointer) {
+                    if (std::hypot(event.motion.x - padDownX, event.motion.y - padDownY) > 5 * scale) padTap = false;
+                    StrokeTouchpad(event.motion.x, event.motion.y);
+                    break;
+                }
                 if (pointerStick) {
                     if (HoldStill(pointerPressPending, pointerDownX, pointerDownY, event.motion.x, event.motion.y)) break;
                     pointerPosition = TouchStick(event.motion.x, event.motion.y);
@@ -635,6 +657,55 @@ int SdlEventHandler::TabletKeyAt(int x, int y) const {
     return index - zaurusKeyIndex("icon-dictionary");
 }
 bool SdlEventHandler::Geofox() const { return soc->GetDeviceType() == deviceTypeGeofoxOne; }
+bool SdlEventHandler::OnTouchpad(int x, int y) const {
+    if (!Geofox() || !controlView.revo || controlView.bare) return false;
+    const auto layout = revoDeviceLayout(controlView.keyboard, scale, *controlView.revo);
+    const auto pad = revoScaledRect(layout, RevoPart::keyboard, revoGeofoxTouchpadFrame);
+    const SDL_Point point{x, y};
+    return pad.w > 0 && SDL_PointInRect(&point, &pad);
+}
+void SdlEventHandler::StartTouchpad(int x, int y, Uint32 at) {
+    padX = x;
+    padY = y;
+    padRestX = padRestY = 0;
+    // The mouse holding Touch on the screen keeps it; the pad only strokes.
+    if (padTapped && !penDown && at - padTapUpAt <= touchpadTapMs) {
+        padHeld = true;
+        soc->PointerTouch(true);
+    }
+    padTapped = false;
+}
+void SdlEventHandler::EndTouchpad(int x, int y, Uint32 at, bool tap) {
+    StrokeTouchpad(x, y);
+    if (padHeld) {
+        // The second press of a tap then drag; lifted in place it is the double click's second click.
+        DropTouchpad();
+    } else if (tap && !penDown) {
+        soc->PointerTouch(true);
+        soc->PointerTouch(false);
+        padTapped = true;
+        padTapUpAt = at;
+    }
+}
+void SdlEventHandler::DropTouchpad() {
+    if (padHeld) soc->PointerTouch(false);
+    padHeld = false;
+}
+void SdlEventHandler::StrokeTouchpad(int x, int y) {
+    if (!controlView.revo) return;
+    const auto layout = revoDeviceLayout(controlView.keyboard, scale, *controlView.revo);
+    if (layout.keyboard.w <= 0) return;
+    const float k = touchpadGain * revoGeometry(layout.variant).bodyWidth / layout.keyboard.w;
+    padRestX += (x - padX) * k;
+    padRestY += (y - padY) * k;
+    padX = x;
+    padY = y;
+    // Whole guest pixels go now; the fraction waits for the next move.
+    const int dx = int(padRestX), dy = int(padRestY);
+    padRestX -= dx;
+    padRestY -= dy;
+    soc->PointerMoveBy(dx, dy);
+}
 
 bool SdlEventHandler::MovePen(int x, int y, bool hover) {
     auto move = [&](int px, int py) {
@@ -657,6 +728,8 @@ bool SdlEventHandler::MovePen(int x, int y, bool hover) {
     return tabletKey >= 0 && soc->SpitzTabletKeyDown(unsigned(tabletKey));
 }
 void SdlEventHandler::ReleasePointer() {
+    if (padPointer) DropTouchpad();
+    padPointer = padTap = false;
     if (pointerMenu) {
         soc->PointerMenu(false);
         pointerMenu = false;
@@ -718,9 +791,13 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
     };
     if (event.type == SDL_FINGERUP) {
         if (!finger) return;
-        if (Geofox() && finger->pen && geofoxTap() && MovePen(x, y))
+        if (Geofox() && finger->pen && geofoxTap() && !padHeld && MovePen(x, y))
             soc->PenUp();
         if (finger->stick && HoldStill(finger->pressPending, finger->downX, finger->downY, x, y)) TapStickPress();
+        if (finger->pad)
+            EndTouchpad(x, y, event.timestamp,
+                        finger->pressPending && std::hypot(x - finger->downX, y - finger->downY) <= 5 * scale &&
+                            event.timestamp - finger->downAt <= touchpadTapMs);
         release();
         return;
     }
@@ -729,6 +806,21 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         for (auto& item : fingers) if (!item.active) { finger = &item; break; }
         if (!finger) return;
         const bool pen = OnScreen(x, y) || TabletKeyAt(x, y) >= 0;
+        if (pen && padHeld) return;
+        // One finger at a time strokes the Geofox touchpad, and never the screen as well.
+        if (!pen && OnTouchpad(x, y)) {
+            if (padPointer) return;
+            for (const auto& item : fingers) if (item.active && item.pad) return;
+            *finger = {};
+            finger->active = finger->pad = finger->pressPending = true;
+            finger->touch = event.touchId;
+            finger->id = event.fingerId;
+            finger->downX = x;
+            finger->downY = y;
+            finger->downAt = event.timestamp;
+            StartTouchpad(x, y, event.timestamp);
+            return;
+        }
         // One finger at a time holds the stick; it keeps it until it lifts, even off the well.
         if (!pen && deviceStickGrab(StickWell(), (x + 0.5f)/scale, (y + 0.5f)/scale)) {
             for (const auto& item : fingers) if (item.active && item.stick) return;
@@ -760,6 +852,11 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         redrawRequested = true;
     }
     if (!finger || !finger->active) return;
+    if (finger->pad) {
+        if (std::hypot(x - finger->downX, y - finger->downY) > 5 * scale) finger->pressPending = false;
+        StrokeTouchpad(x, y);
+        return;
+    }
     if (finger->stick) {
         if (HoldStill(finger->pressPending, finger->downX, finger->downY, x, y)) return;
         finger->position = TouchStick(x, y);
@@ -802,6 +899,7 @@ void SdlEventHandler::ReleaseFingers() {
             if (!Geofox()) soc->PenUp();
             revoIcon = -1;
         }
+        if (finger.pad) DropTouchpad();
         finger = {};
     }
     UpdateStick();

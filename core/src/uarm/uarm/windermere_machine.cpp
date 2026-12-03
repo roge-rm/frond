@@ -894,6 +894,21 @@ void WindermereMachine::setPointerPosition(int x, int y) {
     updateLines();
 }
 
+void WindermereMachine::movePointerBy(int dx, int dy) {
+    if (!geofox()) return;
+    geofoxPointer.moveBy(dx, dy);
+    updateGeofoxPointerLine();
+    updateLines();
+}
+
+void WindermereMachine::setPointerTouch(bool down) {
+    if (!geofox()) return;
+    pen = down;
+    geofoxPointer.setTouch(down);
+    updateGeofoxPointerLine();
+    updateLines();
+}
+
 void WindermereMachine::setPointerMenu(bool down) {
     if (!geofox()) return;
     geofoxPointer.setMenu(down);
