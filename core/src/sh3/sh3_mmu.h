@@ -50,6 +50,13 @@ struct ReadMap {
         }
         return false;
     }
+    // The backing bytes of a range inside one region, or null.
+    const uint8_t* bytesAt(uint32_t address, unsigned width) const {
+        for (const auto& region : regions) {
+            if (region.contains(address, width)) return region.bytes + ((address - region.base) & region.mirrorMask);
+        }
+        return nullptr;
+    }
     bool contains(uint32_t address, unsigned width, bool write) const {
         for (const auto& region : regions) {
             if ((region.writable || !write) && region.contains(address, width)) return true;

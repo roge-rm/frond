@@ -3,6 +3,7 @@
 #include "sh3_decode.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -426,15 +427,20 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
         const bool wasSlot = delay.active;
         const bool fetchPrivileged = wasSlot ? delay.fetchPrivileged : privileged();
         bool quiet = false;
+        Pipeline issued;
         if (chain && !*bus.fault) {
             uint32_t physical, next = word;
+            // An MRU hit in P1 is read<fetch>'s direct path, which only clears the fetch pair.
+            const bool direct = next == UINT32_MAX && !(instructionPc & 1) &&
+                                memory.directFetchHit(instructionPc, fetchPrivileged, physical) &&
+                                bus.readMap->read(physical, 2, next);
             if (next != UINT32_MAX ||
                 (memory.quietHit(instructionPc, 2, Access::fetch, fetchPrivileged, physical) &&
                  bus.readMap->read(physical, 2, next))) {
-                unsigned cycles;
-                if (quietInstruction(uint16_t(next), cycles)) {
+                if (quietInstruction(uint16_t(next), issued)) {
                     if (!available) available = budget.available(budget.context);
-                    quiet = cycles <= available;
+                    quiet = issued.cycles() <= available;
+                    if (quiet && direct) word = next;
                 }
             }
         }
@@ -448,7 +454,7 @@ StepResult Cpu::step(FastCode* fast, RunBudget budget) {
             return StepResult::exception;
         }
         state.pc = instructionPc + 2;
-        execute(uint16_t(word));
+        execute(uint16_t(word), quiet ? &issued : nullptr);
         if (lastEventCode) {
             if (modelPipeline) {
                 if (lastEventCode == trapEvent) pipeline.flush();
@@ -487,7 +493,7 @@ bool Cpu::quietData(uint32_t address, unsigned size, Access access) {
 }
 
 // Leaves out exceptions, SR and TLB changes, sleep, device and uncached accesses and cache misses.
-bool Cpu::quietInstruction(uint16_t instruction, unsigned& cycles) {
+bool Cpu::quietInstruction(uint16_t instruction, Pipeline& issued) {
     const auto op = (*decodeTable[instruction >> 12])[instruction & 0xfff];
     const unsigned n = (instruction >> 8) & 0xf;
     const unsigned m = (instruction >> 4) & 0xf;
@@ -526,9 +532,8 @@ bool Cpu::quietInstruction(uint16_t instruction, unsigned& cycles) {
         default: break;
     }
     if (!quiet) return false;
-    Pipeline next = pipeline;
-    issue(next, op, m, n, t());
-    cycles = next.cycles();
+    issued = pipeline;
+    issue(issued, op, m, n, t());
     return true;
 }
 
@@ -633,7 +638,8 @@ bool Cpu::fastRead(uint16_t word, uint32_t pcBase, uint32_t& value) {
 bool Cpu::peekFastData(uint32_t address, unsigned size, uint32_t& value) {
     uint32_t physical;
     return !(address & (size - 1)) && memory.hotLine<Access::read>(address, privileged(), physical) &&
-           bus.peekCode(bus.context, physical, size, value);
+           ((bus.readMap && bus.readMap->read(physical, size, value)) ||
+            bus.peekCode(bus.context, physical, size, value));
 }
 
 bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_t& fetchedWord,
@@ -649,7 +655,19 @@ bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_
     const unsigned firstWords = wordsPerLine - offset;
     std::array<Bus::CodeLine, 2> lines;
     uint32_t addresses[2]{physical & ~15u, 0};
-    bool hasLine[2]{bus.peekCodeLine && bus.peekCodeLine(bus.context, addresses[0], lines[0]), false};
+    // The guest is little-endian, so on a little-endian host a mapped line copies as is.
+    const auto peekLine = [&](uint32_t address, Bus::CodeLine& words) {
+        if constexpr (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) {
+            if (bus.readMap) {
+                if (const auto* bytes = bus.readMap->bytesAt(address, sizeof(words))) {
+                    std::memcpy(words.data(), bytes, sizeof(words));
+                    return true;
+                }
+            }
+        }
+        return bus.peekCodeLine && bus.peekCodeLine(bus.context, address, words);
+    };
+    bool hasLine[2]{peekLine(addresses[0], lines[0]), false};
     bool foundSecond = false;
     const auto secondLine = [&] {
         if (!foundSecond) {
@@ -657,7 +675,7 @@ bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_
             if (!memory.hotLine<Access::fetch>(nextPc, inPrivilegedMode, physical)) return false;
             foundSecond = true;
             addresses[1] = physical & ~15u;
-            hasLine[1] = bus.peekCodeLine && bus.peekCodeLine(bus.context, addresses[1], lines[1]);
+            hasLine[1] = peekLine(addresses[1], lines[1]);
         }
         return true;
     };
@@ -706,6 +724,9 @@ bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_
         if (!fastPlans) fastPlans = std::make_unique<FastPlan[]>(fastPlanCount);
         slot = &fastPlans[(startPc >> 1) % fastPlanCount];
         const auto& plan = *slot;
+        if (plan.rejected && plan.pc == startPc && firstWords >= 2 && plan.words[0] == lines[0][offset] &&
+            plan.words[1] == lines[0][offset + 1])
+            return false;
         // Recheck both translations and the actual code, including RAM modified through an alias or DMA.
         if (plan.count && plan.pc == startPc && plan.input.sameDependencies(pipeline) &&
             (allowDependentReads || !plan.readMask) &&
@@ -818,7 +839,17 @@ bool Cpu::runFast(FastCode& fast, RunBudget budget, unsigned& available, uint32_
         next = issued;
         plan.words[count++] = uint16_t(word);
     }
-    if (count < 2) return false;
+    if (count < 2) {
+        // Only the first two words decided this, so the next visit can skip the decode.
+        if (slot && complete && firstWords >= 2) {
+            *slot = {};
+            slot->pc = startPc;
+            slot->rejected = true;
+            slot->words[0] = lines[0][offset];
+            slot->words[1] = lines[0][offset + 1];
+        }
+        return false;
+    }
     plan.pc = startPc;
     plan.input = pipeline;
     plan.end = next;
@@ -914,7 +945,7 @@ void Cpu::divideStep(unsigned m, unsigned n) {
     setT(q == mode);
 }
 
-void Cpu::execute(uint16_t instruction) {
+void Cpu::execute(uint16_t instruction, const Pipeline* issued) {
     const auto op = (*decodeTable[instruction >> 12])[instruction & 0xfff];
     const unsigned n = (instruction >> 8) & 0xf;
     const unsigned m = (instruction >> 4) & 0xf;
@@ -923,7 +954,8 @@ void Cpu::execute(uint16_t instruction) {
         return;
     }
 
-    if (modelPipeline) issue(pipeline, op, m, n, t());
+    if (issued) pipeline = *issued;
+    else if (modelPipeline) issue(pipeline, op, m, n, t());
 
     executeDecoded<Op::illegal>(op, instruction, 0);
 }
