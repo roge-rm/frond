@@ -922,8 +922,8 @@ inline bool deviceControlShown(const DeviceButton& button, const DeviceControlVi
 inline bool deviceControlsAround(const DeviceControlProfile& profile, const DeviceControlView& view) {
     return profile.panelWidth>0 && view.arrangement==DeviceControlArrangement::around;
 }
-// The bar is left out: nothing of it is drawn, sized or hit, whichever profile is passed. The
-// TG50 keeps its keyboard.
+// The bar is left out: nothing of it is drawn, sized or hit. Callers pass the empty profile from
+// deviceControls(type, view) when bare. The TG50 keeps its keyboard.
 inline bool deviceControlsBare(const DeviceControlProfile& profile, const DeviceControlView& view) {
     return view.bare && profile.style!=DeviceControlStyle::tg50;
 }
