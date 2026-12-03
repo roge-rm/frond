@@ -603,7 +603,7 @@
       "width": 320,
       "height": 320,
       "silkscreen_height": 0,
-      "strip_height": 150,
+      "strip_height": 252,
       "app_names": "Phone|Calendar|Messaging|",
       "buttons": "up|down|left|right|centre|app1|app2|app3|home|menu|power",
       "memory_stick_supported": false,

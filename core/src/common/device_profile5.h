@@ -207,7 +207,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      treo650IplBytes5, treo650DiskOnChipBytes5, 32u << 20, 32u << 20,
      DisplayMode::mode_320x320, 1u << 5, true,
      DeviceNorLayout5::any, 0, 0, false, 512, 2048u << 20,
-     {true, "treo650", 320, 320, 0, 150, "Phone|Calendar|Messaging|",
+     {true, "treo650", 320, 320, 0, 252, "Phone|Calendar|Messaging|",
       "up|down|left|right|centre|app1|app2|app3|home|menu|power",
       -1, -1, -1, -1, false, true, true, "", "treo650", DeviceStorageSlot5::sd,
       0, true, true},
