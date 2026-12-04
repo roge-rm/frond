@@ -92,6 +92,13 @@ def outputs(profiles):
         name = json.dumps(file['name']).replace('$', r'\$')
         kotlin += (f'internal val {symbol} = Firmware.KnownFile({name}, '
                    f'{file["bytes"]}L, {json.dumps(file["sha256"])})\n')
+    sibo = profiles.get('sibo_firmware', {})
+    if sibo:
+        kotlin += '\ninternal val siboFirmware = mapOf(\n'
+        for device, file in sibo.items():
+            kotlin += (f'    {json.dumps(device)} to Firmware.KnownFile({json.dumps(file["name"])}, '
+                       f'{file["bytes"]}L, {json.dumps(file["sha256"])}),\n')
+        kotlin += ')\n'
     return {
         ROOT / 'tools/device-profiles.json': json.dumps(profiles, ensure_ascii=False, indent=2) + '\n',
         ROOT / 'android/app/src/main/kotlin/com/rm/frond/DeviceInventory.kt': kotlin,

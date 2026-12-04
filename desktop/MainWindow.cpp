@@ -247,8 +247,61 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     storageHeading = new QLabel(tr("SD card"), root);
     storageHeading->setObjectName("storageHeading");
     cardLayout->addWidget(storageHeading);
+    siboStorage = new QWidget(root);
+    auto* ssdLayout = new QVBoxLayout(siboStorage);
+    ssdLayout->setContentsMargins(0, 0, 0, 0);
+    siboDoor = new QPushButton(siboStorage);
+    siboSlotA = new QPushButton(siboStorage);
+    siboSlotB = new QPushButton(siboStorage);
+    ssdLayout->addWidget(siboDoor);
+    ssdLayout->addWidget(siboSlotA);
+    ssdLayout->addWidget(siboSlotB);
+    auto* newSsd = new QPushButton(tr("New SSD…"), siboStorage);
+    ssdLayout->addWidget(newSsd);
+    cardLayout->addWidget(siboStorage);
+    connect(siboDoor, &QPushButton::clicked, this, [this] {
+        if (siboSsd.isEmpty()) send("sibo-ssd-state");
+        else send("sibo-ssd-door", siboSsd.first() == "open" ? "closed" : "open");
+    });
+    auto slotClicked = [this](int slot) {
+        const auto letter = slot ? QStringLiteral("B") : QStringLiteral("A");
+        if (!siboSsd.value(slot + 1).isEmpty()) {
+            send("sibo-ssd-eject", letter);
+            return;
+        }
+        QStringList names = siboSsd.mid(3);
+        names.removeAll(siboSsd.value(1));
+        names.removeAll(siboSsd.value(2));
+        names.sort(Qt::CaseInsensitive);
+        if (names.isEmpty()) return;
+        bool accepted = false;
+        const auto name = QInputDialog::getItem(this, tr("Insert SSD"), tr("SSD"), names, 0, false, &accepted);
+        if (accepted) send("sibo-ssd-insert", letter + ' ' + name);
+    };
+    connect(siboSlotA, &QPushButton::clicked, this, [slotClicked] { slotClicked(0); });
+    connect(siboSlotB, &QPushButton::clicked, this, [slotClicked] { slotClicked(1); });
+    connect(newSsd, &QPushButton::clicked, this, [this] {
+        bool accepted = false;
+        const QStringList types{tr("RAM"), tr("Flash I"), tr("Flash II")};
+        const auto type = QInputDialog::getItem(this, tr("New SSD"), tr("Type"), types, 0, false, &accepted);
+        if (!accepted) return;
+        const int index = types.indexOf(type);
+        const QStringList capacities[] = {{"128", "512", "1024", "2048"}, {"128", "256", "512", "1024", "2048"},
+                                          {"1024", "2048", "4096", "8192"}};
+        auto sizes = capacities[index];
+        for (auto& size : sizes) size += tr(" KiB");
+        const auto size = QInputDialog::getItem(this, tr("New SSD"), tr("Size"), sizes, 0, false, &accepted);
+        if (!accepted) return;
+        const auto name = QInputDialog::getText(this, tr("New SSD"), tr("Name"), QLineEdit::Normal, {}, &accepted).trimmed();
+        const QStringList ids{"ram", "flash1", "flash2"};
+        if (accepted && !name.isEmpty()) send("sibo-ssd-create", ids[index] + ':' + size.section(' ', 0, 0) + ' ' + name);
+    });
     printerPanel = new PrinterPanel(root);
     connectionsLayout->addWidget(printerPanel);
+    auto* faxButton = new QPushButton(tr("3Fax pages"), root);
+    siboFax = faxButton;
+    connectionsLayout->addWidget(faxButton);
+    connect(faxButton, &QPushButton::clicked, this, [this] { showMessages({}, true); });
     connect(printerPanel, &PrinterPanel::portChosen, this, [this](const QString& port) {
         const bool printer = port == "printer";
         usbPrint.stage = printer ? PrinterStage::Attach : PrinterStage::None;
@@ -935,6 +988,31 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         connect(control, &QPushButton::clicked, this, [this, key] { send("hp-panel-key", key.second); });
     }
     displayGrid->addWidget(hpPanelKeys, 9, 0, 1, 3);
+    siboKeys = new QWidget(root);
+    auto* siboKeyLayout = new QVBoxLayout(siboKeys);
+    siboKeyLayout->setContentsMargins(0, 0, 0, 0);
+    const QPair<QString, QString> siboControls[] = {
+        {tr("Decrease contrast"), "contrast-down"}, {tr("Increase contrast"), "contrast-up"},
+        {tr("On/Esc"), "on"}, {tr("Off"), "off"}, {tr("Backlight"), "backlight"}, {tr("Contrast"), "contrast"},
+    };
+    for (const auto& key : siboControls) {
+        auto* control = new QPushButton(key.first, siboKeys);
+        control->setObjectName("sibo-" + key.second);
+        siboKeyLayout->addWidget(control);
+        connect(control, &QPushButton::clicked, this, [this, key] { send("sibo-key", key.second); });
+    }
+    for (const auto& entry : {QPair<QString, QString>{tr("Type barcode…"), "sibo-barcode"},
+                              QPair<QString, QString>{tr("Scan barcode…"), "sibo-barcode-scan"}}) {
+        auto* button = new QPushButton(entry.first, siboKeys);
+        button->setObjectName(entry.second);
+        siboKeyLayout->addWidget(button);
+        connect(button, &QPushButton::clicked, this, [this, entry] {
+            bool accepted = false;
+            const auto value = QInputDialog::getText(this, tr("Enter barcode"), tr("Barcode"), QLineEdit::Normal, {}, &accepted);
+            if (accepted && !value.isEmpty()) send(entry.second, value);
+        });
+    }
+    displayGrid->addWidget(siboKeys, 10, 0, 1, 3);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
     sizeSlider = new QSlider(Qt::Horizontal, root);
@@ -1326,6 +1404,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         zaurusSdFamilyState.clear();
         zaurusCfNetwork.clear();
         zaurusCfNetworkStatus.clear();
+        siboSsd.clear();
+        siboFactorySpell = false;
         hpCfSocketState.clear();
         hpPcCardState.clear();
         geofoxModemState.clear();
@@ -1469,6 +1549,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             refresh();
             if (stopping) save();
             else if (command == "geofox-modem-state") send("cf-state");
+            return;
+        }
+        if (command.startsWith("sibo-ssd-")) {
+            if (ok) {
+                siboFactorySpell = code == "ssd-factory-spell";
+                siboSsd = message.split('\n');
+                for (qsizetype i = 1; i < siboSsd.size(); ++i)
+                    siboSsd[i] = QString::fromUtf8(QByteArray::fromHex(siboSsd[i].toLatin1()));
+            } else if (!stopping) failure(message);
+            refresh();
+            if (stopping) save();
+            else if (command == "sibo-ssd-state") send("network-state");
             return;
         }
         if (command == "hp-cf-socket" || command == "hp-pc-card") {
@@ -2322,8 +2414,10 @@ void MainWindow::refresh() {
     const bool usbSyncAvailable = syncAvailable && frondDesktopSync::usbHotSync(currentDevice());
     offerMode(serial, "sync", hotSyncAvailable);
     if (!hotSyncAvailable && serial->currentData() == "sync") serial->setCurrentIndex(serial->findData("off"));
-    serial->setEnabled(editable && caps.serial);
-    serialPort->setEnabled(caps.serial && serial->currentData() == "tcp"); serialPort->setReadOnly(!editable);
+    const bool faxFitted = sibo::supportsThreeFax(int(currentDevice())) && !sessionPath.isEmpty() &&
+                           QFileInfo(runningMachineDir() + "/cards/" + sibo::threeFaxRomFile).isFile();
+    serial->setEnabled(editable && caps.serial && !faxFitted);
+    serialPort->setEnabled(caps.serial && !faxFitted && serial->currentData() == "tcp"); serialPort->setReadOnly(!editable);
     if (!frondFirmware::serialAbsent(currentDevice())) serialPort->setVisible(!serial->currentData().toString().startsWith("link:"));
     // Windows CE's USB is a network link (RNDIS): on or off, no endpoint.
     const bool usbNetwork = frondFirmware::usbNetwork(currentDevice());
@@ -2401,6 +2495,38 @@ void MainWindow::refresh() {
     zaurusCfPanel->setEnabled(enabled);
     hpCfSocketRow->setVisible(hp);
     hpPcCardRow->setVisible(hp);
+    const bool sibo = frondFirmware::isSibo(currentDevice());
+    const bool siena = int(currentDevice()) == deviceTypePsionSiena;
+    siboKeys->setVisible(sibo);
+    siboKeys->findChild<QPushButton*>("sibo-on")->setText(siena ? tr("On/Clear") : tr("On/Esc"));
+    const bool workabout = deviceTypeIsWorkabout5(int(currentDevice()));
+    siboKeys->findChild<QPushButton*>("sibo-backlight")->setVisible(workabout || deviceTypeSiboHasBacklight5(int(currentDevice())));
+    for (const auto* name : {"sibo-contrast-down", "sibo-contrast-up"})
+        siboKeys->findChild<QPushButton*>(name)->setVisible(!workabout);
+    for (const auto* name : {"sibo-contrast", "sibo-barcode", "sibo-barcode-scan"})
+        siboKeys->findChild<QPushButton*>(name)->setVisible(workabout);
+    siboSlotB->setVisible(!siena);
+    const bool faxSupported = sibo::supportsThreeFax(int(currentDevice()));
+    siboFax->setVisible(faxSupported);
+    siboFax->setEnabled(enabled && faxFitted);
+    siboFax->setToolTip(faxFitted ? tr("Open fax pages in Messaging Centre") : tr("Choose a 3Fax ROM when adding the device."));
+    siboKeys->setEnabled(enabled);
+    siboStorage->setVisible(sibo);
+    siboStorage->setEnabled(enabled);
+    const bool doorOpen = siboSsd.value(0) == "open";
+    siboDoor->setText(siboSsd.isEmpty() ? (siena ? tr("Read external SSD drive") : tr("Read SSD slots")) : doorOpen ? tr("Close SSD door") : tr("Open SSD door"));
+    auto free = siboSsd.mid(3);
+    free.removeAll(siboSsd.value(1));
+    free.removeAll(siboSsd.value(2));
+    for (auto* button : {siboSlotA, siboSlotB}) {
+        const bool slotB = button == siboSlotB;
+        const auto slot = siena ? tr("External SSD drive") : slotB ? tr("Slot B") : tr("Slot A");
+        const auto name = siboSsd.value(slotB ? 2 : 1);
+        const bool factory = !slotB && siboFactorySpell;
+        button->setText(factory ? tr("%1 · Acorn Spell (protected)").arg(slot)
+                               : name.isEmpty() ? tr("%1 · Insert SSD…").arg(slot) : tr("%1 · Eject %2").arg(slot, name));
+        button->setEnabled(!factory && doorOpen && (!name.isEmpty() || !free.isEmpty()));
+    }
     hpPanelKeys->setVisible(hp);
     hpPanelKeys->setEnabled(enabled);
     if (hp) {
@@ -2872,7 +2998,7 @@ void MainWindow::showBattery() {
     batteryCharging->setChecked(runningPreferences.batteryCharging);
     const int device = int(runningDevice);
     const bool externalPower = deviceTypeIsPsion5mxFamily5(device) || device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris ||
-                               device == deviceTypeGeofoxOne || device == deviceTypeHp360lx;
+                               device == deviceTypeGeofoxOne || device == deviceTypeHp360lx || deviceTypeIsSibo5(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
@@ -2965,6 +3091,7 @@ void MainWindow::afterIrSync() {
     afterCradle();
 }
 void MainWindow::afterCradle() {
+    if (frondFirmware::isSibo(runningDevice) && send("sibo-ssd-state")) return;
     if (frondFirmware::isHp360lx(runningDevice) && send("hp-cf-socket")) return;
     if (frondFirmware::isGeofox(runningDevice) && send("geofox-modem-state")) return;
     send(frondFirmware::profile(runningDevice).frontend.holdPresent ? "hold-state" :
@@ -3315,6 +3442,11 @@ void MainWindow::editSession(const QString& path) {
     const auto device = frondFirmware::deviceFromId(info.device);
     if (const auto error = loadPreferences(path, device, &prefs); !error.isEmpty()) return failure(error);
     MachineSettingsDialog dialog(device, prefs, this);
+    if (sibo::supportsThreeFax(int(device)) &&
+        QFileInfo(frondSessions::machineDirOf(path) + "/cards/" + sibo::threeFaxRomFile).isFile()) {
+        dialog.controls->serial->setEnabled(false);
+        dialog.controls->serialPort->setEnabled(false);
+    }
     {
         const auto protocol = frondDesktopSync::protocol(device);
         const bool hotSync = frondDesktopSync::available(protocol) && protocol == frondDesktopSync::Protocol::hotSync;
@@ -3577,6 +3709,11 @@ void MainWindow::addDevice() {
             return;
         }
     }
+    if (const auto error = dialog.storeSiboAccessories(frondSessions::machineDirOf(path)); !error.isEmpty()) {
+        lock.unlock();
+        frondSessions::removeMachineFolder(frondSessions::machineDirOf(path));
+        return failure(error);
+    }
     if (const auto error = frondSessions::writePreferences(path, dialog.machineSettings->values()); !error.isEmpty()) {
         lock.unlock();
         frondSessions::removeMachineFolder(frondSessions::machineDirOf(path));
@@ -3609,7 +3746,7 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
     const auto load = QFileInfo(source).isDir() ? frondSessions::sessionFrondIn(source) : source;
     const auto header = frondSessions::readHeader(load);
     auto device = frondFirmware::deviceFromId(header.device);
-    if (frondFirmware::isZaurus(device)) {
+    if (frondFirmware::isZaurus(device) || frondFirmware::isSibo(device)) {
         if (!source.startsWith(managedRoot + '/')) {
             QString name;
             const auto error = runCardJob(this, tr("Importing the session…"), [&](const frondSessions::CopyProgress& progress) {
@@ -3683,6 +3820,11 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         arguments << "--device" << frondFirmware::deviceId(device) << primary;
         if (!nand.isEmpty()) arguments << "--nand" << nand;
         if (frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
+        if (frondFirmware::isSibo(device)) {
+            frondSessions::Preferences prefs;
+            frondSessions::readPreferences(info.path, &prefs);
+            if (prefs.siboRamKib) arguments << "--ram-kib" << QString::number(prefs.siboRamKib);
+        }
         if (int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris || frondFirmware::isGeofox(device)) {
             frondSessions::Preferences prefs;
             frondSessions::readPreferences(info.path, &prefs);
@@ -3764,6 +3906,12 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         sessionLock.reset(); return failure(error);
     }
     runningDevice = startDevice == frondFirmware::Device::automatic ? frondFirmware::Device::tx : startDevice;
+    if (deviceTypeIsWorkabout5(int(runningDevice))) {
+        const auto& connector = runningPreferences.workaboutSerial;
+        if (!connector.isEmpty() && (connector != "laser" || int(runningDevice) == deviceTypePsionWorkabout))
+            arguments << "--workabout-serial" << connector;
+        if (runningPreferences.workaboutNicd) arguments << "--workabout-nicd";
+    }
     const bool dana = frondFirmware::isDana(startDevice);
     danaControls->setValues(runningPreferences.danaView);
     danaView.configure(dana, runningPreferences.danaView, devicePixelRatioF());
@@ -3779,7 +3927,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         if (usb->currentData() == "sync") usb->setCurrentIndex(usb->findData("off"));
         if (irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     }
-    if (caps.serial && serialArgument() != "off" &&
+    const bool faxFitted = sibo::supportsThreeFax(int(startDevice)) &&
+                           QFileInfo(frondSessions::machineDirOf(target) + "/cards/" + sibo::threeFaxRomFile).isFile();
+    if (caps.serial && !faxFitted && serialArgument() != "off" &&
         (serialArgument() != "keyboard" || frondFirmware::runs(startDevice, DeviceHardware5::serialKeyboard)))
         arguments << "--serial" << serialArgument();
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
@@ -4162,7 +4312,7 @@ QString MainWindow::messagingRoot() const {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/messaging";
 }
 
-void MainWindow::showMessages(const QString& selected) {
+void MainWindow::showMessages(const QString& selected, bool showFaxes) {
     auto store = frondRadio::MessagingStore::Open(messagingRoot().toStdString());
     if (!store) return failure(tr("Couldn't open Messaging Centre."));
     std::vector<MessagingWindow::Recipient> recipients;
@@ -4187,7 +4337,14 @@ void MainWindow::showMessages(const QString& selected) {
         if (!number.empty() && (caps.sms || caps.mms || !store->Messages(number).empty()))
             recipients.push_back({id, info.name, QString::fromStdString(number), caps});
     }
-    auto* window = new MessagingWindow(std::move(store), std::move(recipients), selected, this);
+    auto faxMachines = [this] {
+        std::vector<MessagingWindow::FaxMachine> machines;
+        for (const auto& info : frondSessions::list(sessionFolder()))
+            machines.push_back({info.name, frondSessions::machineDirOf(info.path)});
+        return machines;
+    };
+    auto* window = new MessagingWindow(std::move(store), std::move(recipients), selected,
+                                       std::move(faxMachines), showFaxes, this);
     window->show();
     window->raise();
     window->activateWindow();

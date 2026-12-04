@@ -184,6 +184,82 @@ class SessionStoreTest : public QObject {
     QTemporaryDir directory{QDir::currentPath() + "/build/session-store-XXXXXX"};
     QString folder() const { return directory.filePath("sessions"); }
  private slots:
+    void siboSsdFolder() {
+        const auto source = folder() + "/Series 3a";
+        const auto target = folder() + "/Copy";
+        write(source + "/session.frond", header(7, "psion-workabout-mx"));
+        write(source + "/cards/eeprom", QByteArray(128, char(0x17)));
+        write(source + "/cards/Work pack.frondssd", "pack");
+        write(source + "/cards/Work pack.frondssd.bak", "backup");
+        write(source + "/cards/slot-b", "Work pack.frondssd\n");
+        write(source + "/cards/Work pack.frondssd.lock", "");
+        QVERIFY(isMachineFolder(source));
+        QCOMPARE(copyPackable(source, target, "Copy"), QString());
+        QVERIFY(isMachineFolder(target));
+        for (const auto* leaf : {"Work pack.frondssd", "Work pack.frondssd.bak", "slot-b", "eeprom"}) {
+            const auto relative = QStringLiteral("/cards/") + QLatin1String(leaf);
+            QFile original(source + relative), copied(target + relative);
+            QVERIFY(original.open(QIODevice::ReadOnly) && copied.open(QIODevice::ReadOnly));
+            QCOMPARE(copied.readAll(), original.readAll());
+        }
+        QVERIFY(!QFileInfo::exists(target + "/cards/Work pack.frondssd.lock"));
+        QVERIFY(removeMachineFolder(target));
+    }
+
+    void siboAccessoryFolder() {
+        const auto source = folder() + "/Pocket Book";
+        const auto target = folder() + "/Copy";
+        write(source + "/session.frond", header(7, "acorn-pocket-book"));
+        const auto link = directory.filePath("3-Link.rom");
+        const auto spell = directory.filePath("Spell.bin");
+        write(link, QByteArray(sibo::threeLinkRomBytes - 1, 'L'));
+        QVERIFY(!installSiboAccessories(source, link, {}).isEmpty());
+        QVERIFY(!QFileInfo::exists(source + "/cards"));
+
+        const QByteArray rom(sibo::threeLinkRomBytes, 'L');
+        write(link, rom);
+        write(spell, QByteArray(sibo::acornSpellBytes, 'S'));
+        QVERIFY(!installSiboAccessories(source, link, spell).isEmpty());
+        QVERIFY(!QFileInfo::exists(source + "/cards"));
+
+        QCOMPARE(installSiboAccessories(source, link, {}), QString());
+        QCOMPARE(copyPackable(source, target, "Copy"), QString());
+        QFile copy(target + "/cards/" + sibo::threeLinkRomFile);
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), rom);
+        QVERIFY(!installSiboAccessories(source, link, {}).isEmpty());
+        QVERIFY(removeMachineFolder(target));
+
+        const auto pending = reserve(folder(), "New Pocket Book", "acorn-pocket-book");
+        QVERIFY(!pending.isEmpty());
+        const auto path = filePath(folder(), pending);
+        QCOMPARE(installSiboAccessories(machineDirOf(path), link, {}), QString());
+        const auto info = describe(path);
+        QVERIFY(!info.saved);
+        QString duplicateName;
+        QCOMPARE(duplicate(folder(), info, &duplicateName), QString());
+        QFile duplicateRom(machineDir(folder(), duplicateName) + "/cards/" + sibo::threeLinkRomFile);
+        QVERIFY(duplicateRom.open(QIODevice::ReadOnly));
+        QCOMPARE(duplicateRom.readAll(), rom);
+    }
+
+    void siboFaxFolder() {
+        const auto source = folder() + "/Series 3a";
+        const auto copy = folder() + "/Fax Copy";
+        const auto raw = directory.filePath("3Fax.rom");
+        write(source + "/session.frond", header(7, "psion-3a"));
+        write(raw, QByteArray(sibo::threeFaxRomBytes, '#'));
+        QVERIFY(!installSiboAccessories(source, raw, {}, raw).isEmpty());
+        QCOMPARE(installSiboAccessories(source, {}, {}, raw), QString());
+        write(source + "/cards/fax-AbCd42.tif", "test page");
+        QVERIFY(isMachineFolder(source));
+        QCOMPARE(copyPackable(source, copy, "Fax Copy"), QString());
+        QFile page(copy + "/cards/fax-AbCd42.tif");
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        QCOMPARE(page.readAll(), "test page");
+        QCOMPARE(QFileInfo(copy + "/cards/" + sibo::threeFaxRomFile).size(), qint64(sibo::threeFaxRomBytes));
+    }
+
     void androidCardArchive() {
         QTemporaryDir root;
         const auto folder = root.filePath("sessions");

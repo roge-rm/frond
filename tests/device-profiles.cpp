@@ -37,7 +37,36 @@ static bool vzPalm(const DeviceProfile5& p) { return p.board == DeviceBoard5::vz
 static void originalHz();
 static void pickerGroups();
 
+static void siboProfiles() {
+    for (const auto* name : {"psion-3", "acorn-pocket-book", "psion-3a", "acorn-pocket-book-2", "psion-3c",
+                             "psion-3mx", "psion-siena", "psion-workabout", "psion-workabout-mx"}) {
+        const auto* profile = deviceProfileNamed5(name);
+        assert(profile && deviceTypeIsSibo5(profile->deviceType));
+        assert(profile->group == DeviceGroup5::psion && profile->board == DeviceBoard5::siboAsic9);
+        const bool asic1 = deviceTypeIsAsic1Sibo5(profile->deviceType);
+        const bool siena = profile->deviceType == deviceTypePsionSiena;
+        const bool workabout = deviceTypeIsWorkabout5(profile->deviceType);
+        const bool workaboutMx = profile->deviceType == deviceTypePsionWorkaboutMx;
+        const bool infrared = siena || workaboutMx || deviceTypeSiboHasBacklight5(profile->deviceType);
+        const auto romBytes = asic1 ? siboRomBytes5 / 4 : siena ? siboRomBytes5 / 2 : siboRomBytes5;
+        assert(profile->detect == DeviceDetect5::siboRom && profile->norSize == romBytes);
+        assert(profile->capabilities.infrared == infrared);
+        assert(profile->capabilities.microphone == (!asic1 && !siena && !workabout));
+        assert(profile->frontend.available && !deviceProfileRunnerEligible5(profile->deviceType));
+        assert(profile->frontend.width == (asic1 || siena || workabout ? 240 : 480));
+        assert(profile->frontend.height == (asic1 ? 80 : workabout ? 100 : 160));
+        assert(deviceProfileOs5(*profile) == DeviceOs5::epoc);
+        assert(deviceProfileSupportsRam5(profile->deviceType, 128u << 10) == (profile->deviceType == deviceTypePsion3));
+        assert(deviceProfileSupportsRam5(profile->deviceType, 256u << 10) == !infrared);
+        assert(deviceProfileSupportsRam5(profile->deviceType, 512u << 10) == (!asic1 && (siena || !infrared)));
+        assert(deviceProfileSupportsRam5(profile->deviceType, 1024u << 10) == (!asic1 && !workaboutMx));
+        assert(deviceProfileSupportsRam5(profile->deviceType, 2048u << 10) == (!asic1 && !siena && (!workabout || workaboutMx)));
+        assert(!deviceProfileSupportsRam5(profile->deviceType, 4096u << 10));
+    }
+}
+
 int main() {
+    siboProfiles();
     static_assert(int(DisplayMode::mode_320x320) == 5 && int(DisplayMode::mode_320x480) == 6);
     static_assert(int(DisplayMode::mode_480x720) == 8 && int(DisplayMode::mode_480x320) == 10);
     const auto* treo = deviceProfileNamed5("palm-treo650");
@@ -84,7 +113,8 @@ int main() {
                 p.deviceType == deviceTypeTG50 || deviceTypeIsZodiac5(p.deviceType) ||
                 p.board == DeviceBoard5::ez328 ||
                 p.deviceType == deviceTypeFrankenE2 || p.board == DeviceBoard5::vz328 || p.deviceType == deviceTypeRx1950 ||
-                deviceTypeIsPsionEpoc5(p.deviceType) || p.deviceType == deviceTypeHp360lx || deviceTypeIsZaurus5(p.deviceType)));
+                deviceTypeIsPsionEpoc5(p.deviceType) || deviceTypeIsSibo5(p.deviceType) ||
+                p.deviceType == deviceTypeHp360lx || deviceTypeIsZaurus5(p.deviceType)));
         assert((p.deviceType == deviceTypeZire72) == (p.board == DeviceBoard5::pxa270Zire72));
         assert((p.deviceType == deviceTypeZire31) == (p.board == DeviceBoard5::pxa255Zire31));
         assert((p.deviceType == deviceTypePalmZ22) == (p.board == DeviceBoard5::s3c2410Z22));
@@ -111,12 +141,13 @@ int main() {
                 : p.deviceType == deviceTypeGeofoxOne ? ram == (4u << 20) || ram == (16u << 20)
                 : p.deviceType == deviceTypeOregonOsaris ? ram == (4u << 20) || ram == (8u << 20) || ram == (16u << 20)
                 : p.deviceType == deviceTypePsion5mxPro ? ram == (32u << 20)
+                : deviceTypeIsSibo5(p.deviceType) ? ram >= p.minRam && ram <= p.maxRam
                 : deviceTypeIsWindermere5(p.deviceType) ? ram == (16u << 20)
                 : ram == (32u << 20) || (p.deviceType != deviceTypeTX && p.deviceType != deviceTypeZire72 && ram == (16u << 20));
             assert(deviceConfigurationSupportsRamSize(p.deviceType, ram) == expected);
         }
-        for (int mode : {INT_MIN, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, INT_MAX}) {
-            const bool expected = mode >= 1 && mode <= 15 &&
+        for (int mode : {INT_MIN, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, INT_MAX}) {
+            const bool expected = mode >= 1 && mode <= int(DisplayMode::mode_240x80) &&
                 ((p.deviceType == deviceTypePV && mode <= 8) || mode == int(p.defaultDisplay));
             assert(deviceConfigurationDeviceSupportsDisplayMode(p.deviceType, DisplayMode(mode)) == expected);
         }
@@ -161,7 +192,7 @@ int main() {
         nor.resize(at + 12);
         assert(!inspect().profile && !inspect().hasHeader);
     }
-    assert(desktopCount == 50 && names.size() == 53 && types.size() == 51);
+    assert(desktopCount == 59 && names.size() == 62 && types.size() == 60);
     assert(std::string(deviceName5(deviceTypeTX)) == "palm-tx" && std::string(deviceName5(deviceTypeE2)) == "palm-e2");
     assert(deviceProfileNamed5("palm-tx")->capabilities.serial && deviceProfileNamed5("palm-e2")->capabilities.serial);
     // Unknown names are refused, including numbers, old ids, case and prefixes.
@@ -169,7 +200,8 @@ int main() {
         assert(!deviceProfileNamed5(name) && deviceTypeNamed5(name) == deviceTypeInvalid);
     }
     assert(!deviceProfileNamed5(nullptr) && !deviceName5(deviceTypeInvalid) && !deviceName5(99));
-    for (int id : {INT_MIN, -1, int(deviceTypeTreo650) + 1, 99, INT_MAX}) {
+    const int lastDevice = std::max(int(deviceTypeAcornPocketBook), int(deviceTypeTreo650));
+    for (int id : {INT_MIN, -1, lastDevice + 1, 99, INT_MAX}) {
         assert(!deviceProfile5(id) && !deviceProfileSupportsDesktop5(id));
         assert(!deviceProfileSupportsRam5(id, 32u << 20));
         assert(!deviceProfileSupportsDisplay5(id, 6));
@@ -426,19 +458,21 @@ int main() {
         assert(!caps.serial && !caps.network && caps.fastAudio);
     }
 
-    for (const auto& p : deviceProfiles5)
+    for (const auto& p : deviceProfiles5) {
+        if (deviceTypeIsSibo5(p.deviceType)) continue;
         assert(p.capabilities.microphone == (p.deviceType == deviceTypeTG50 || p.deviceType == deviceTypeZire72 ||
                                              p.deviceType == deviceTypeRx1950 || p.deviceType == deviceTypeTreo650 ||
                                              deviceTypeIsZaurus5(p.deviceType) ||
                                              deviceTypeIsPsion5mxFamily5(p.deviceType) || p.deviceType == deviceTypePsionSeries5 ||
                                              p.deviceType == deviceTypeGeofoxOne));
+    }
     for (const auto& p : deviceProfiles5) assert(p.capabilities.backgroundPanel == (p.deviceType == deviceTypeTG50));
     // The snap-on modem: the III series and the V series connectors; the m100 series and the T415 (USB cradle) have none.
     // The Psions and HP use a modem on the serial port.
     for (const auto& p : deviceProfiles5)
         assert(p.capabilities.modem == ((p.board == DeviceBoard5::ez328 && p.art != DeviceArt::m100 && p.art != DeviceArt::m105) ||
                                         (vzPalm(p) && p.deviceType != deviceTypeT415) || deviceTypeIsPsionEpoc5(p.deviceType) ||
-                                        p.deviceType == deviceTypeHp360lx));
+                                        p.deviceType == deviceTypeHp360lx || deviceTypeIsSibo5(p.deviceType)));
     for (const auto& p : deviceProfiles5)
         assert(p.capabilities.irPhone == ((p.board == DeviceBoard5::ez328 && !deviceTypeIsPilot5(p.deviceType)) || vzPalm(p) || p.deviceType == deviceTypeTX ||
                                           p.deviceType == deviceTypeTG50 || p.deviceType == deviceTypeE2 ||
@@ -703,7 +737,9 @@ static void originalHz() {
         assert(deviceProfileOriginalHz5(p.deviceType) ==
                (pxa270 ? 312000000u : clock200 ? 200000000u : p.deviceType == deviceTypeRx1950 ? 296352000u :
                 deviceTypeIsZaurus5(p.deviceType) ? 416000000u : deviceTypeIsWindermere5(p.deviceType) ? 36864000u :
-                (p.deviceType == deviceTypePsionSeries5 || p.deviceType == deviceTypeOregonOsaris || p.deviceType == deviceTypeGeofoxOne) ? 18432000u : p.deviceType == deviceTypeHp360lx ? 60000000u : 100000000u));
+                (p.deviceType == deviceTypePsionSeries5 || p.deviceType == deviceTypeOregonOsaris || p.deviceType == deviceTypeGeofoxOne) ? 18432000u :
+                p.deviceType == deviceTypeHp360lx ? 60000000u : deviceTypeIsAsic1Sibo5(p.deviceType) ? 3840000u :
+                deviceTypeIsAsic9Mx5(p.deviceType) ? 27648000u : deviceTypeIsSibo5(p.deviceType) ? 7680000u : 100000000u));
     }
     assert(deviceProfileOriginalHz5(deviceTypeInvalid) == 100000000 && deviceProfileOriginalHz5(deviceTypeIIIx) == 100000000);
 }
@@ -1504,7 +1540,10 @@ static void pickerGroups() {
             assert(false);
         }
         const unsigned year = p.released / 100, month = p.released % 100;
-        if (year < 1996 || year > 2010 || month < 1 || month > 12) {
+        const bool sibo = deviceTypeIsSibo5(p.deviceType);
+        const unsigned firstYear = sibo ? 1991 : 1996;
+        // A zero month represents a SIBO release documented to the year.
+        if (year < firstYear || year > 2010 || month > 12 || (month == 0 && !sibo)) {
             std::cerr << p.name << " has no release date\n";
             assert(false);
         }

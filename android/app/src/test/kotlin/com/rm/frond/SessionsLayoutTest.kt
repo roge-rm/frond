@@ -15,6 +15,142 @@ import java.util.zip.CRC32
 class SessionsLayoutTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun siboPortableSessionRetainsSsdImagesAndSlots() {
+        val source = tmp.newFolder("sibo-source")
+        val cards = File(source, "cards").apply { mkdir() }
+        File(source, "session.frond").writeText("session")
+        File(cards, "Work pack.frondssd").writeText("pack")
+        File(cards, "Work pack.frondssd.bak").writeText("backup")
+        File(cards, "slot-b").writeText("Work pack.frondssd\n")
+        val eeprom = ByteArray(128) { 0x17 }
+        File(cards, "eeprom").writeBytes(eeprom)
+        File(cards, "Work pack.frondssd.lock").writeText("lock")
+        val zip = ByteArrayOutputStream().also { zipPackable(source, it) }.toByteArray()
+        val restored = tmp.newFolder("sibo-restored")
+        assertTrue(unzipPackable(ByteArrayInputStream(zip), restored))
+        assertEquals("pack", File(restored, "cards/Work pack.frondssd").readText())
+        assertEquals("backup", File(restored, "cards/Work pack.frondssd.bak").readText())
+        assertEquals("Work pack.frondssd\n", File(restored, "cards/slot-b").readText())
+        assertFalse(File(restored, "cards/Work pack.frondssd.lock").exists())
+        assertArrayEquals(eeprom, File(restored, "cards/eeprom").readBytes())
+        assertTrue(Device.byId("psion-3a")!!.sibo)
+        val pocketBook = Device.byId("acorn-pocket-book-2")!!
+        assertEquals(Engine.EXACT, pocketBook.defaultEngine)
+        assertTrue(pocketBook.hardResetWorks && pocketBook.screenOnlyChoice && pocketBook.serialPrinter)
+        assertEquals(listOf(RunningSheets.Sheet.CARD), RunningSheets.barSheets(pocketBook))
+    }
+
+    @Test fun siboAccessoriesUseExactImageSizesAndSupportedDevices() {
+        val size = SiboAccessories.LINK_BYTES.toInt()
+        val rom = ByteArray(size) { it.toByte() }
+        val source = tmp.newFolder("sibo-link-source")
+        File(source, "session.frond").writeText("session")
+        val cards = File(source, "cards").apply { mkdir() }
+        val file = File(cards, SiboAccessories.LINK_FILE)
+        file.writeBytes(SiboAccessories.readImage(ByteArrayInputStream(rom), size, "invalid ROM"))
+        val zip = ByteArrayOutputStream().also { zipPackable(source, it) }.toByteArray()
+        val restored = tmp.newFolder("sibo-link-restored")
+        assertTrue(unzipPackable(ByteArrayInputStream(zip), restored))
+        assertArrayEquals(rom, File(restored, "cards/${SiboAccessories.LINK_FILE}").readBytes())
+        for (wrong in listOf(size - 1, size + 1)) {
+            val failure = runCatching {
+                SiboAccessories.readImage(ByteArrayInputStream(ByteArray(wrong)), size, "invalid ROM")
+            }.exceptionOrNull()
+            assertEquals("invalid ROM", failure?.message)
+        }
+
+        val picks = SiboAccessories.Picks(link = "link", spell = "spell")
+        assertEquals(picks, picks.forDevice(Device.byId("acorn-pocket-book")!!))
+        assertEquals(picks.copy(spell = null), picks.forDevice(Device.byId("psion-3")!!))
+        assertTrue(picks.forDevice(Device.byId("psion-siena")!!).empty)
+    }
+
+    @Test fun threeFaxRomAndCompletedPagesSurvivePortableCopy() {
+        val source = tmp.newFolder("fax-source")
+        File(source, "session.frond").writeText("session")
+        val cards = File(source, "cards").apply { mkdir() }
+        val rom = ByteArray(SiboAccessories.FAX_BYTES.toInt()) { it.toByte() }
+        File(cards, SiboAccessories.FAX_FILE).writeBytes(rom)
+        File(cards, "fax-AbCd42.tif").writeText("page")
+        File(cards, ".frond-fax-AbCd42").writeText("unfinished")
+        val zip = ByteArrayOutputStream().also { zipPackable(source, it) }.toByteArray()
+        val restored = tmp.newFolder("fax-restored")
+        assertTrue(unzipPackable(ByteArrayInputStream(zip), restored))
+        assertArrayEquals(rom, File(restored, "cards/${SiboAccessories.FAX_FILE}").readBytes())
+        assertEquals("page", File(restored, "cards/fax-AbCd42.tif").readText())
+        assertFalse(File(restored, "cards/.frond-fax-AbCd42").exists())
+
+        val picks = SiboAccessories.Picks(fax = "fax")
+        assertEquals(picks, picks.forDevice(Device.byId("psion-3a")!!))
+        assertTrue(picks.forDevice(Device.byId("psion-3")!!).empty)
+    }
+
+    @Test fun originalSiboModelsUseMonoScreensAndTheirOwnRamAndKeys() {
+        val series3 = Device.byId("psion-3")!!
+        val pocketBook = Device.byId("acorn-pocket-book")!!
+        for (device in listOf(series3, pocketBook)) {
+            assertTrue(device.asic1Sibo && device.sibo && device.serialPort)
+            assertFalse(device.infrared || device.microphone)
+            assertEquals(240, device.width)
+            assertEquals(80, device.height)
+            assertEquals(512L shl 10, siboFirmware.getValue(device.id).bytes)
+        }
+        assertEquals(listOf(0, 128, 256), series3.siboRamSizes)
+        assertEquals(listOf(0, 256), pocketBook.siboRamSizes)
+        assertEquals(128, MachineSettings.from(MachineSettings(siboRamKib = 128).json()).siboRamKib)
+        assertEquals(listOf(
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_SLASH, shift = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_9, shift = true),
+        ), SiboKeys.forText("?(", asic1 = true))
+    }
+
+    @Test fun infraredSiboModelsHaveTheirOriginalRomAndRamSizes() {
+        val siena = Device.byId("psion-siena")!!
+        assertEquals(1L shl 20, siboFirmware.getValue(siena.id).bytes)
+        assertEquals(listOf(0, 512, 1024), siena.siboRamSizes)
+        assertTrue(siena.infrared)
+        for (id in listOf("psion-3c", "psion-3mx")) {
+            val device = Device.byId(id)!!
+            assertEquals(2L shl 20, siboFirmware.getValue(id).bytes)
+            assertEquals(listOf(0, 1024, 2048), device.siboRamSizes)
+            assertTrue(device.infrared)
+        }
+    }
+
+    @Test fun workaboutsHaveTheirOwnRomRamAndInput() {
+        val original = Device.byId("psion-workabout")!!
+        val mx = Device.byId("psion-workabout-mx")!!
+        assertTrue(original.workabout && original.sibo && mx.workabout && mx.sibo)
+        assertTrue(!original.infrared && mx.infrared)
+        assertEquals(listOf(0, 256, 512, 1024), original.siboRamSizes)
+        assertEquals(listOf(0, 2048), mx.siboRamSizes)
+        for (device in listOf(original, mx)) assertEquals(2L shl 20, siboFirmware.getValue(device.id).bytes)
+        assertEquals(listOf(
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_0, shift = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_NUMPAD_ADD, shift = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_NUMPAD_MULTIPLY, shift = true),
+        ), SiboKeys.forWorkaboutText(";=:"))
+        assertEquals(listOf(
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_MINUS, shift = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_SLASH, shift = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_PERIOD, shift = true),
+        ), SiboKeys.forWorkaboutText("+*,", laser = true))
+        val laser = MachineSettings.from(MachineSettings(workaboutSerial = "laser").json())
+        assertEquals("laser", laser.workaboutSerialFor(original))
+        assertEquals("", laser.workaboutSerialFor(mx))
+        assertEquals("", laser.forDevice(original, mx).workaboutSerial)
+    }
+
+    @Test fun siboSoftKeyboardUsesItsOwnShiftAndPsionLayers() {
+        assertEquals(listOf(
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_8, shift = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_EQUALS, shift = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_SEMICOLON),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_9, fn = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_5, fn = true),
+        ), SiboKeys.forText("?=*[’"))
+    }
+
     @Test fun saveCopyGivesThe68kCoreAFile() {
         val copy = tmp.newFolder("copy")
         assertEquals(copy.path, copySavePath(copy, runs68k = false))

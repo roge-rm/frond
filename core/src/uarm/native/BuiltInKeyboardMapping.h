@@ -1,6 +1,234 @@
 #ifndef FROND_BUILT_IN_KEYBOARD_MAPPING_H
 #define FROND_BUILT_IN_KEYBOARD_MAPPING_H
 #include "DeviceControls.h"
+#include "WorkaboutKeys.h"
+
+inline KeyId sienaHostKey(SDL_Scancode scan) {
+    switch (scan) {
+        case SDL_SCANCODE_7: case SDL_SCANCODE_KP_7: return siboKey(0, 0, deviceTypePsionSiena);
+        case SDL_SCANCODE_6: case SDL_SCANCODE_KP_6: return siboKey(0, 1, deviceTypePsionSiena);
+        case SDL_SCANCODE_5: case SDL_SCANCODE_KP_5: return siboKey(0, 2, deviceTypePsionSiena);
+        case SDL_SCANCODE_4: case SDL_SCANCODE_KP_4: return siboKey(0, 3, deviceTypePsionSiena);
+        case SDL_SCANCODE_3: case SDL_SCANCODE_KP_3: return siboKey(0, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_2: case SDL_SCANCODE_KP_2: return siboKey(0, 5, deviceTypePsionSiena);
+        case SDL_SCANCODE_1: case SDL_SCANCODE_KP_1: return siboKey(0, 6, deviceTypePsionSiena);
+        case SDL_SCANCODE_0: case SDL_SCANCODE_KP_0: return siboKey(0, 7, deviceTypePsionSiena);
+        case SDL_SCANCODE_HOME: return siboKey(0, 8, deviceTypePsionSiena);
+        case SDL_SCANCODE_W: return siboKey(1, 0, deviceTypePsionSiena);
+        case SDL_SCANCODE_D: return siboKey(1, 1, deviceTypePsionSiena);
+        case SDL_SCANCODE_C: return siboKey(1, 2, deviceTypePsionSiena);
+        case SDL_SCANCODE_SPACE: return siboKey(1, 3, deviceTypePsionSiena);
+        case SDL_SCANCODE_SEMICOLON: return siboKey(1, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_O: return siboKey(1, 5, deviceTypePsionSiena);
+        case SDL_SCANCODE_8: case SDL_SCANCODE_KP_8: return siboKey(1, 6, deviceTypePsionSiena);
+        case SDL_SCANCODE_RCTRL: return siboKey(1, 7, deviceTypePsionSiena);
+        case SDL_SCANCODE_PAGEUP: return siboKey(1, 8, deviceTypePsionSiena);
+        case SDL_SCANCODE_F3: return siboKey(1, 9, deviceTypePsionSiena);
+        case SDL_SCANCODE_E: return siboKey(2, 0, deviceTypePsionSiena);
+        case SDL_SCANCODE_F: return siboKey(2, 1, deviceTypePsionSiena);
+        case SDL_SCANCODE_V: return siboKey(2, 2, deviceTypePsionSiena);
+        case SDL_SCANCODE_F10: case SDL_SCANCODE_INSERT: return siboKey(2, 3, deviceTypePsionSiena);
+        case SDL_SCANCODE_COMMA: return siboKey(2, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_P: return siboKey(2, 5, deviceTypePsionSiena);
+        case SDL_SCANCODE_9: case SDL_SCANCODE_KP_9: return siboKey(2, 6, deviceTypePsionSiena);
+        case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return siboKey(2, 7, deviceTypePsionSiena);
+        case SDL_SCANCODE_PAGEDOWN: return siboKey(2, 8, deviceTypePsionSiena);
+        case SDL_SCANCODE_F4: return siboKey(2, 9, deviceTypePsionSiena);
+        case SDL_SCANCODE_R: return siboKey(3, 0, deviceTypePsionSiena);
+        case SDL_SCANCODE_G: return siboKey(3, 1, deviceTypePsionSiena);
+        case SDL_SCANCODE_B: return siboKey(3, 2, deviceTypePsionSiena);
+        case SDL_SCANCODE_LEFT: return siboKey(3, 3, deviceTypePsionSiena);
+        case SDL_SCANCODE_PERIOD: return siboKey(3, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_MINUS: return siboKey(3, 5, deviceTypePsionSiena);
+        case SDL_SCANCODE_EQUALS: case SDL_SCANCODE_KP_EQUALS: return siboKey(3, 6, deviceTypePsionSiena);
+        case SDL_SCANCODE_LSHIFT: return siboKey(3, 7, deviceTypePsionSiena);
+        case SDL_SCANCODE_F5: return siboKey(3, 9, deviceTypePsionSiena);
+        case SDL_SCANCODE_T: return siboKey(4, 0, deviceTypePsionSiena);
+        case SDL_SCANCODE_H: return siboKey(4, 1, deviceTypePsionSiena);
+        case SDL_SCANCODE_N: return siboKey(4, 2, deviceTypePsionSiena);
+        case SDL_SCANCODE_DOWN: return siboKey(4, 3, deviceTypePsionSiena);
+        case SDL_SCANCODE_UP: return siboKey(4, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return siboKey(4, 5, deviceTypePsionSiena);
+        case SDL_SCANCODE_KP_PLUS: return siboKey(4, 6, deviceTypePsionSiena);
+        case SDL_SCANCODE_RSHIFT: return siboKey(4, 7, deviceTypePsionSiena);
+        case SDL_SCANCODE_F6: return siboKey(4, 9, deviceTypePsionSiena);
+        case SDL_SCANCODE_Y: return siboKey(5, 0, deviceTypePsionSiena);
+        case SDL_SCANCODE_J: return siboKey(5, 1, deviceTypePsionSiena);
+        case SDL_SCANCODE_M: return siboKey(5, 2, deviceTypePsionSiena);
+        case SDL_SCANCODE_RIGHT: return siboKey(5, 3, deviceTypePsionSiena);
+        case SDL_SCANCODE_SLASH: return siboKey(5, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_BACKSPACE: return siboKey(5, 5, deviceTypePsionSiena);
+        case SDL_SCANCODE_KP_MULTIPLY: return siboKey(5, 6, deviceTypePsionSiena);
+        case SDL_SCANCODE_END: return siboKey(5, 7, deviceTypePsionSiena);
+        case SDL_SCANCODE_F8: return siboKey(5, 8, deviceTypePsionSiena);
+        case SDL_SCANCODE_F7: return siboKey(5, 9, deviceTypePsionSiena);
+        case SDL_SCANCODE_Q: return siboKey(6, 0, deviceTypePsionSiena);
+        case SDL_SCANCODE_S: return siboKey(6, 1, deviceTypePsionSiena);
+        case SDL_SCANCODE_X: return siboKey(6, 2, deviceTypePsionSiena);
+        case SDL_SCANCODE_CAPSLOCK: return siboKey(6, 3, deviceTypePsionSiena);
+        case SDL_SCANCODE_L: return siboKey(6, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_I: return siboKey(6, 5, deviceTypePsionSiena);
+        case SDL_SCANCODE_KP_DIVIDE: return siboKey(6, 6, deviceTypePsionSiena);
+        case SDL_SCANCODE_KP_MINUS: return siboKey(6, 7, deviceTypePsionSiena);
+        case SDL_SCANCODE_ESCAPE: return siboKey(6, 8, deviceTypePsionSiena);
+        case SDL_SCANCODE_F2: return siboKey(6, 9, deviceTypePsionSiena);
+        case SDL_SCANCODE_TAB: return siboKey(7, 0, deviceTypePsionSiena);
+        case SDL_SCANCODE_A: return siboKey(7, 1, deviceTypePsionSiena);
+        case SDL_SCANCODE_Z: return siboKey(7, 2, deviceTypePsionSiena);
+        case SDL_SCANCODE_F11: return siboKey(7, 3, deviceTypePsionSiena);
+        case SDL_SCANCODE_K: return siboKey(7, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_U: return siboKey(7, 5, deviceTypePsionSiena);
+        case SDL_SCANCODE_KP_PERIOD: return siboKey(7, 6, deviceTypePsionSiena);
+        case SDL_SCANCODE_LCTRL: return siboKey(7, 7, deviceTypePsionSiena);
+        case SDL_SCANCODE_F1: return siboKey(7, 9, deviceTypePsionSiena);
+        default: return keyInvalid;
+    }
+}
+
+inline KeyId siboHostKey(SDL_Scancode scan, DeviceType5 type = deviceTypePsion3a, bool laser = false) {
+    if (type == deviceTypePsionSiena) return sienaHostKey(scan);
+    if (deviceTypeIsWorkabout5(type)) {
+        const auto key = [type](unsigned col, unsigned row) { return siboKey(col, row, type); };
+        if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z)
+            return workaboutCharacter(char('a' + scan - SDL_SCANCODE_A), type, laser).key;
+        if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0)
+            return workaboutCharacter("1234567890"[scan - SDL_SCANCODE_1], type, laser).key;
+        if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_0)
+            return workaboutCharacter("1234567890"[scan - SDL_SCANCODE_KP_1], type, laser).key;
+        switch (scan) {
+            case SDL_SCANCODE_ESCAPE: return key(0, type == deviceTypePsionWorkaboutMx ? 7 : 8);
+            case SDL_SCANCODE_UP: return key(4, 6);
+            case SDL_SCANCODE_DOWN: return key(0, 6);
+            case SDL_SCANCODE_LEFT: return key(7, 5);
+            case SDL_SCANCODE_RIGHT: return key(1, 6);
+            case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return key(1, 4);
+            case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: return key(2, 6);
+            case SDL_SCANCODE_TAB: return key(3, 6);
+            case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_F11: return key(5, 6);
+            case SDL_SCANCODE_RALT: case SDL_SCANCODE_LALT: return key(3, 0);
+            case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return key(6, 0);
+            case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return key(2, 0);
+            case SDL_SCANCODE_SPACE: return key(7, 0);
+            case SDL_SCANCODE_F8: return key(6, 5);
+            case SDL_SCANCODE_F9: return key(7, 6);
+            case SDL_SCANCODE_F10: return key(6, 6);
+            case SDL_SCANCODE_MINUS: case SDL_SCANCODE_KP_MINUS: return workaboutCharacter('-', type, laser).key;
+            case SDL_SCANCODE_EQUALS: return laser ? key(2, 5) : key(5, 4);
+            case SDL_SCANCODE_KP_PLUS: return laser ? keyInvalid : key(5, 4);
+            case SDL_SCANCODE_KP_MULTIPLY: case SDL_SCANCODE_SEMICOLON: return laser ? keyInvalid : key(5, 5);
+            case SDL_SCANCODE_KP_PERIOD: case SDL_SCANCODE_PERIOD: case SDL_SCANCODE_COMMA:
+                return workaboutCharacter('.', type, laser).key;
+            case SDL_SCANCODE_KP_DIVIDE: case SDL_SCANCODE_SLASH: return workaboutCharacter('/', type, laser).key;
+            case SDL_SCANCODE_F7: return laser ? key(3, 5) : keyInvalid;
+            default: return keyInvalid;
+        }
+    }
+    if (deviceTypeIsAsic1Sibo5(type)) {
+        constexpr SDL_Scancode matrix[][8] = {
+            {SDL_SCANCODE_1, SDL_SCANCODE_Q, SDL_SCANCODE_F, SDL_SCANCODE_R, SDL_SCANCODE_COMMA, SDL_SCANCODE_K, SDL_SCANCODE_SLASH, SDL_SCANCODE_RIGHT},
+            {SDL_SCANCODE_2, SDL_SCANCODE_A, SDL_SCANCODE_V, SDL_SCANCODE_4, SDL_SCANCODE_F10, SDL_SCANCODE_I, SDL_SCANCODE_MINUS, SDL_SCANCODE_RSHIFT},
+            {SDL_SCANCODE_6, SDL_SCANCODE_Z, SDL_SCANCODE_C, SDL_SCANCODE_5, SDL_SCANCODE_M, SDL_SCANCODE_8, SDL_SCANCODE_EQUALS, SDL_SCANCODE_Y},
+            {SDL_SCANCODE_PERIOD, SDL_SCANCODE_F11, SDL_SCANCODE_D, SDL_SCANCODE_T, SDL_SCANCODE_J, SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_LEFT},
+            {SDL_SCANCODE_UP, SDL_SCANCODE_CAPSLOCK, SDL_SCANCODE_E, SDL_SCANCODE_G, SDL_SCANCODE_U, SDL_SCANCODE_O, SDL_SCANCODE_P, SDL_SCANCODE_DOWN},
+            {SDL_SCANCODE_H, SDL_SCANCODE_X, SDL_SCANCODE_3, SDL_SCANCODE_B, SDL_SCANCODE_7, SDL_SCANCODE_L, SDL_SCANCODE_SEMICOLON, SDL_SCANCODE_N},
+            {SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_LCTRL, SDL_SCANCODE_LSHIFT, SDL_SCANCODE_LALT, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_RETURN, SDL_SCANCODE_SPACE},
+            {SDL_SCANCODE_F2, SDL_SCANCODE_F5, SDL_SCANCODE_F8, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_TAB},
+            {SDL_SCANCODE_F3, SDL_SCANCODE_F6},
+            {SDL_SCANCODE_F1, SDL_SCANCODE_F4, SDL_SCANCODE_F7},
+            {SDL_SCANCODE_ESCAPE},
+        };
+        switch (scan) {
+        case SDL_SCANCODE_KP_ENTER: scan = SDL_SCANCODE_RETURN; break;
+        case SDL_SCANCODE_RALT: scan = SDL_SCANCODE_LALT; break;
+        case SDL_SCANCODE_RCTRL: scan = SDL_SCANCODE_LCTRL; break;
+        default: break;
+        }
+        if (scan == SDL_SCANCODE_UNKNOWN) return keyInvalid;
+        for (unsigned col = 0; col < 11; ++col) {
+            for (unsigned row = 0; row < 8; ++row) {
+                if (matrix[col][row] == scan) return siboKey(col, row, type);
+            }
+        }
+        return keyInvalid;
+    }
+    if (scan == SDL_SCANCODE_F9) return siboKey(2, 8, type);
+    switch (scan) {
+        case SDL_SCANCODE_KP_ENTER:
+        case SDL_SCANCODE_RETURN: return siboKey(0, 0);
+        case SDL_SCANCODE_RIGHT: return siboKey(0, 1);
+        case SDL_SCANCODE_TAB: return siboKey(0, 2);
+        case SDL_SCANCODE_Y: return siboKey(0, 3);
+        case SDL_SCANCODE_LEFT: return siboKey(0, 4);
+        case SDL_SCANCODE_DOWN: return siboKey(0, 5);
+        case SDL_SCANCODE_N: return siboKey(0, 6);
+        case SDL_SCANCODE_RALT:
+        case SDL_SCANCODE_LALT: return siboKey(0, 7);
+        case SDL_SCANCODE_F8: return siboKey(0, 8);
+        case SDL_SCANCODE_F5: return siboKey(0, 9);
+        case SDL_SCANCODE_F2: return siboKey(0, 10);
+        case SDL_SCANCODE_SLASH: return siboKey(1, 1);
+        case SDL_SCANCODE_MINUS: return siboKey(1, 2);
+        case SDL_SCANCODE_EQUALS: return siboKey(1, 3);
+        case SDL_SCANCODE_0: return siboKey(1, 4);
+        case SDL_SCANCODE_P: return siboKey(1, 5);
+        case SDL_SCANCODE_SEMICOLON: return siboKey(1, 6);
+        case SDL_SCANCODE_LSHIFT: return siboKey(1, 7);
+        case SDL_SCANCODE_F7: return siboKey(1, 8);
+        case SDL_SCANCODE_F4: return siboKey(1, 9);
+        case SDL_SCANCODE_F1: return siboKey(1, 10);
+        case SDL_SCANCODE_DELETE:
+        case SDL_SCANCODE_BACKSPACE: return siboKey(2, 0);
+        case SDL_SCANCODE_K: return siboKey(2, 1);
+        case SDL_SCANCODE_I: return siboKey(2, 2);
+        case SDL_SCANCODE_8: return siboKey(2, 3);
+        case SDL_SCANCODE_9: return siboKey(2, 4);
+        case SDL_SCANCODE_O: return siboKey(2, 5);
+        case SDL_SCANCODE_L: return siboKey(2, 6);
+        case SDL_SCANCODE_RCTRL:
+        case SDL_SCANCODE_LCTRL: return siboKey(2, 7);
+        case SDL_SCANCODE_F6: return siboKey(2, 9);
+        case SDL_SCANCODE_F3: return siboKey(2, 10);
+        case SDL_SCANCODE_COMMA: return siboKey(3, 1);
+        case SDL_SCANCODE_INSERT:
+        case SDL_SCANCODE_F10: return siboKey(3, 2);
+        case SDL_SCANCODE_M: return siboKey(3, 3);
+        case SDL_SCANCODE_J: return siboKey(3, 4);
+        case SDL_SCANCODE_U: return siboKey(3, 5);
+        case SDL_SCANCODE_7: return siboKey(3, 6);
+        case SDL_SCANCODE_RSHIFT: return siboKey(3, 7);
+        case SDL_SCANCODE_SPACE: return siboKey(4, 0);
+        case SDL_SCANCODE_R: return siboKey(4, 1);
+        case SDL_SCANCODE_4: return siboKey(4, 2);
+        case SDL_SCANCODE_5: return siboKey(4, 3);
+        case SDL_SCANCODE_T: return siboKey(4, 4);
+        case SDL_SCANCODE_G: return siboKey(4, 5);
+        case SDL_SCANCODE_B: return siboKey(4, 6);
+        case SDL_SCANCODE_CAPSLOCK: return siboKey(4, 7);
+        case SDL_SCANCODE_F: return siboKey(5, 1);
+        case SDL_SCANCODE_V: return siboKey(5, 2);
+        case SDL_SCANCODE_C: return siboKey(5, 3);
+        case SDL_SCANCODE_D: return siboKey(5, 4);
+        case SDL_SCANCODE_E: return siboKey(5, 5);
+        case SDL_SCANCODE_3: return siboKey(5, 6);
+        case SDL_SCANCODE_APPLICATION:
+        case SDL_SCANCODE_F11: return siboKey(5, 7);
+        case SDL_SCANCODE_Q: return siboKey(6, 1);
+        case SDL_SCANCODE_A: return siboKey(6, 2);
+        case SDL_SCANCODE_Z: return siboKey(6, 3);
+        case SDL_SCANCODE_S: return siboKey(6, 4);
+        case SDL_SCANCODE_W: return siboKey(6, 5);
+        case SDL_SCANCODE_X: return siboKey(6, 6);
+        case SDL_SCANCODE_1: return siboKey(7, 1);
+        case SDL_SCANCODE_2: return siboKey(7, 2);
+        case SDL_SCANCODE_6: return siboKey(7, 3);
+        case SDL_SCANCODE_PERIOD: return siboKey(7, 4);
+        case SDL_SCANCODE_UP: return siboKey(7, 5);
+        case SDL_SCANCODE_H: return siboKey(7, 6);
+        case SDL_SCANCODE_POWER:
+        case SDL_SCANCODE_ESCAPE: return siboKey(7, 8);
+        default: return keyInvalid;
+    }
+}
 
 // The game controller covers the TG50's keyboard while attached, so host keys go to the pad:
 // arrows, Z/X for A/B, A/S for X/Y, Q Home, W Menu, H the Hold slide.

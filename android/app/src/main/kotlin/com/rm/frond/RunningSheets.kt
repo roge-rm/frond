@@ -7,7 +7,7 @@ object RunningSheets {
 
     // The sheets with a button on the bar, in order.
     fun barSheets(device: Device): List<Sheet> =
-        if (device.treo650 || device.epoc && !device.serialPort) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
+        if (device.sibo || device.treo650 || device.epoc && !device.serialPort) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
 
     // The sheet a menu row opens, if any.
     fun menuSheet(id: RunningMenu.Id): Sheet? = when (id) {

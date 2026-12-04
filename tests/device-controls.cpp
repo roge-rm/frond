@@ -4161,6 +4161,95 @@ static void geofoxControls() {
     guest.expect({{geofoxKey(4, 10), true}, {geofoxKey(4, 10), false}});
 }
 
+static void siboControls() {
+    for (const auto [device, variant] : {std::pair{deviceTypePsion3a, SiboVariant::series3a},
+                                         std::pair{deviceTypeAcornPocketBook2, SiboVariant::pocketBook2},
+                                         std::pair{deviceTypePsion3c, SiboVariant::series3c},
+                                         std::pair{deviceTypePsion3mx, SiboVariant::series3mx},
+                                         std::pair{deviceTypePsionSiena, SiboVariant::siena},
+                                         std::pair{deviceTypePsionWorkabout, SiboVariant::workabout},
+                                         std::pair{deviceTypePsionWorkaboutMx, SiboVariant::workaboutMx}}) {
+        Guest guest(device);
+        const bool workabout = deviceTypeIsWorkabout5(device);
+        const uint16_t width = device == deviceTypePsionSiena || workabout ? 240 : 480;
+        DisplayConfiguration display{width, uint16_t(workabout ? 100 : 160), 0, 0};
+        guest.setDisplay(display);
+        guest.frame.resize(display.width * display.height, 0xff604020);
+        for (bool keyboard : {true, false}) {
+            DeviceControlView view;
+            view.sibo = variant;
+            view.keyboard = keyboard;
+            const auto size = siboDeviceSize(keyboard, variant);
+            auto* window = SDL_CreateWindow("SIBO", 0, 0, size.x, size.y, 0);
+            assert(window);
+            {
+                SdlRenderer renderer(window, &guest, 1, display, Rotation::portrait_0, false, WindowFit::none, 0, view);
+                assert(renderer.Valid());
+                renderer.Draw(true);
+                auto* output = SDL_GetRenderer(window);
+                auto* shot = SDL_CreateRGBSurfaceWithFormat(0, size.x, size.y, 32, SDL_PIXELFORMAT_RGBA32);
+                assert(shot);
+                assert(SDL_RenderReadPixels(output, nullptr, shot->format->format, shot->pixels, shot->pitch) == 0);
+                const auto layout = siboDeviceLayout(keyboard, 1, variant);
+                const auto pixel = readPixel(shot, layout.screen.x + layout.screen.w / 2,
+                                                   layout.screen.y + layout.screen.h / 2);
+                assert(pixel.r == 0x20 && pixel.g == 0x40 && pixel.b == 0x60);
+
+                SdlEventHandler input(&guest, 1, display, Rotation::portrait_0, view);
+                input.SetDirectCapture(false);
+                input.SetLayout(renderer.Layout(), false);
+                auto click = [&](int x, int y, KeyId key) {
+                    for (bool down : {true, false}) {
+                        SDL_Event event{};
+                        event.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+                        event.button.button = SDL_BUTTON_LEFT;
+                        event.button.x = x;
+                        event.button.y = y;
+                        input.HandleEvent(event);
+                        if (key) {
+                            guest.expect({{key, down}});
+                            assert(bool(input.PressedButtons() & deviceKeyBit(key)) == down);
+                        } else {
+                            guest.expect({});
+                        }
+                        guest.noPen();
+                    }
+                };
+                const auto& art = siboArt(variant);
+                const auto& app = art.keys[0];
+                const auto bounds = siboKeyRect(layout, app);
+                if (bounds.w && bounds.h) {
+                    assert(bounds.w > 0 && bounds.h > 0);
+                    renderer.Draw(true, deviceKeyBit(siboKey(app.column, app.row, device)));
+                    auto* held = SDL_CreateRGBSurfaceWithFormat(0, bounds.w, bounds.h, 32, SDL_PIXELFORMAT_RGBA32);
+                    assert(held);
+                    assert(SDL_RenderReadPixels(output, &bounds, held->format->format, held->pixels, held->pitch) == 0);
+                    bool changed = false;
+                    for (int y = 0; y < bounds.h && !changed; ++y) {
+                        const auto* idleRow = static_cast<const Uint8*>(shot->pixels) + (bounds.y + y) * shot->pitch;
+                        const auto* heldRow = static_cast<const Uint8*>(held->pixels) + y * held->pitch;
+                        changed = std::memcmp(idleRow + bounds.x * 4, heldRow, bounds.w * 4) != 0;
+                    }
+                    assert(changed);
+                    SDL_FreeSurface(held);
+                }
+                SDL_FreeSurface(shot);
+
+                for (size_t i = 0; i < art.count; ++i) {
+                    const auto& key = art.keys[i];
+                    const auto rect = siboKeyRect(layout, key);
+                    if (!rect.w) continue;
+                    const auto matrix = siboKey(key.column, key.row, device);
+                    assert(matrix);
+                    click(rect.x + rect.w / 2, rect.y + rect.h / 2, matrix);
+                }
+                click(layout.screen.x + layout.screen.w / 2, layout.screen.y + layout.screen.h / 2, keyInvalid);
+            }
+            SDL_DestroyWindow(window);
+        }
+    }
+}
+
 int main(int argc,char** argv) {
     SDL_setenv("SDL_VIDEODRIVER","dummy",1);assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS)==0);
     if (argc == 2 && std::strcmp(argv[1], "--treo-keyboard") == 0) {
@@ -4192,6 +4281,12 @@ int main(int argc,char** argv) {
     }
     if(argc==2 && std::strcmp(argv[1],"--clie-gamepad")==0) {
         clieGamepad();SDL_Quit();puts("PASS: TG50 game controller below and around, keys, hit areas, jog tab placements and pressed art");return 0;
+    }
+    if (argc == 2 && std::strcmp(argv[1], "--sibo") == 0) {
+        siboControls();
+        SDL_Quit();
+        puts("PASS: SIBO LCD, keyboard and application keys");
+        return 0;
     }
     if(argc==2 && std::strcmp(argv[1],"--revo")==0) {
         revoControls();SDL_Quit();puts("PASS: Revo keys, icons, pen and host keys");return 0;
@@ -4246,6 +4341,7 @@ int main(int argc,char** argv) {
     clieGamepad();
     zodiacRightStick();
     revoControls();
+    siboControls();
     hp360lxKeyboard();
     treoKeyboard();
     geofoxControls();

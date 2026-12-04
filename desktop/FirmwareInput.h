@@ -13,6 +13,7 @@
 #include "device_profile5.h"
 #include "treo650_firmware.h"
 #include "hplx_firmware.h"
+#include "sibo_firmware.h"
 #include "storage/Container.h"
 
 namespace frondFirmware {
@@ -49,6 +50,7 @@ inline bool treoPair(const QString& ipl, const QString& flash) {
 }
 
 inline bool isGeofox(Device device) { return int(device) == deviceTypeGeofoxOne; }
+inline bool isSibo(Device device) { return deviceTypeIsSibo5(int(device)); }
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
@@ -112,7 +114,7 @@ inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
-           board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device);
+           board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) && !isSibo(device);
 }
 
 // Which settings a device supports, from the device table.
@@ -156,13 +158,13 @@ inline bool installsToCard(Device device) {
 }
 // A Psion (EPOC): installs .sis files and reaches its C: drive over the PLP link.
 inline bool isPsion(Device device) {
-    return deviceTypeIsPsionEpoc5(int(device));
+    return deviceTypeIsPsionEpoc5(int(device)) || isSibo(device);
 }
-inline bool psionCaseSwitch(Device device) { return isPsion(device) && !isGeofox(device); }
-inline bool screenOnlyChoice(Device device) { return isPsion(device) && hasCompactFlash(device); }
-inline bool psionLink(Device device) { return isPsion(device) && capabilities(device).serial; }
+inline bool psionCaseSwitch(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && !isGeofox(device); }
+inline bool screenOnlyChoice(Device device) { return isSibo(device) || (isPsion(device) && hasCompactFlash(device)); }
+inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && capabilities(device).serial; }
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
-inline bool serialPrinter(Device device) { return psionLink(device) || (isHp360lx(device) && capabilities(device).serial); }
+inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 // Windows CE hard reset: a clean boot with the user store wiped (rx1950) or the RAM cleared (HP 360LX).
 inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device); }
 // The infrared phone links on the HP 360LX but its infrared dial-up isn't checked, so the choice is greyed.
@@ -171,7 +173,7 @@ inline bool irPhoneUnchecked(Device device) { return isHp360lx(device); }
 inline bool usbNetwork(Device device) { return device != Device::automatic && !palmOs(device); }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || isPsion(device) ||
+    return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
            deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650;
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
@@ -364,10 +366,19 @@ inline bool hp360lxRom(QFile& rom) {
            HpLx::firmwareSize(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
 }
 
+inline DeviceType5 siboRom(QFile& rom) {
+    if ((rom.size() != qint64(siboRomBytes5) && rom.size() != qint64(siboRomBytes5 / 2) &&
+         rom.size() != qint64(siboRomBytes5 / 4)) || !rom.seek(0)) return deviceTypeInvalid;
+    const auto data = rom.readAll();
+    const auto* image = sibo::detectFirmware(reinterpret_cast<const uint8_t*>(data.constData()), size_t(data.size()));
+    return image ? image->type : deviceTypeInvalid;
+}
+
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
     if (deviceProfile5(deviceTypePalmZ22)->frontend.available && z22Nand(nor)) return Device::z22;
+    if (const auto sibo = siboRom(nor); sibo != deviceTypeInvalid && pickerOffers(sibo)) return static_cast<Device>(sibo);
     if (pickerOffers(deviceTypeHp360lx) && hp360lxRom(nor)) return static_cast<Device>(deviceTypeHp360lx);
     if (const auto epoc = deviceProfileEpocDevice5(epocRom(nor)); epoc != deviceTypeInvalid)
         return pickerOffers(epoc) ? static_cast<Device>(epoc) : Device::automatic;
@@ -423,6 +434,16 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         if (!bootNand) return QStringLiteral("Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes.");
         if (!nandPath.isEmpty()) return QStringLiteral("The Palm Z22 takes one NAND image.");
         if (resolved) *resolved = Device::z22;
+        return {};
+    }
+    const auto sibo = siboRom(nor);
+    if (sibo != deviceTypeInvalid || isSibo(chosen)) {
+        if (sibo == deviceTypeInvalid) return QStringLiteral("Choose a supported stock Psion SIBO ROM.");
+        const auto device = static_cast<Device>(sibo);
+        if (chosen != Device::automatic && chosen != device)
+            return QStringLiteral("This is a %1 ROM. Choose %1.").arg(deviceName(device));
+        if (!nandPath.isEmpty()) return QStringLiteral("This machine takes one ROM image.");
+        if (resolved) *resolved = device;
         return {};
     }
     const bool hpRom = hp360lxRom(nor);

@@ -34,6 +34,7 @@ the guest showed (Speedy's three times, FrondBench's four, ZQuake's timedemo lin
   FROND_TREO650_IMAGES  private CVT2 IPLs and provisioned DiskOnChip images
   TREO650_GSM_SESSION, TREO650_SPRINT_SESSION  stock All launcher sessions with radio off
   FROND_PSION_IMAGES    private Series 5 and 5mx family firmware and Pro raw CF images
+  FROND_SIBO_IMAGES     private SIBO firmware (rom/, mame/pocketbk/ and mame/pocketbk2/)
   FROND_HPLX_IMAGES     private Windows CE firmware folder (deviceimages/winmobile)
   HPLX_SESSION         a calibrated HP 360LX stock desktop session, without a card inserted
   BIKE_SESSION, ...     session files for the session recipes, named by each recipe's "session"

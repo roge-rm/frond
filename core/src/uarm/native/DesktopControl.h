@@ -32,6 +32,8 @@
 #include "RawPrintFile.h"
 #include "SerialPrinter.h"
 #include "PsionJobs.h"
+#include "soc_Sibo.h"
+#include <charconv>
 #include "HostInfrared.h"
 #include "UsbHostBridge.h"
 #include "../../common/sync/ActiveSync.h"
@@ -853,7 +855,115 @@ class DesktopControl {
         if (!r.ok) return r;
         return {true, "changed", "Psion C: updated."};
     }
+    Reply dispatchSibo(commands::Context& ctx, const std::string& command, const std::string& arg) {
+        auto* soc = dynamic_cast<SocSibo*>(ctx.soc);
+        if (!soc) return {false, "unsupported", "This machine has no SIBO controls."};
+        if (command == "sibo-barcode-scan") {
+            std::string error;
+            if (!soc->ScanBarcode(arg, error)) return {false, "scanner", error};
+            return {true, "done", {}};
+        }
+        if (command == "sibo-barcode") {
+            if (!deviceTypeIsWorkabout5(soc->GetDeviceType()))
+                return {false, "unsupported", "This machine has no Workabout barcode input."};
+            if (!ctx.replay.Finished()) return {false, "busy", "Wait for the current key presses to finish."};
+            if (!ctx.replay.LoadWorkaboutText(arg, soc->GetDeviceType(), soc->IntegratedLaser()))
+                return {false, "argument", "Use 1–256 characters available on the Workabout keypad."};
+            ctx.replayStartedAt = commands::replayClockUsec(ctx);
+            return {true, "done", {}};
+        }
+        if (command == "sibo-key") {
+            if (!ctx.replay.Finished()) return {false, "busy", "Wait for the current key press to finish."};
+            const auto type = soc->GetDeviceType();
+            if (deviceTypeIsWorkabout5(type)) {
+                KeyId key = keyInvalid;
+                if (arg == "on") key = siboKey(0, type == deviceTypePsionWorkaboutMx ? 7 : 8, type);
+                else if (arg == "off") key = siboKey(6, 5, type);
+                else if (arg == "contrast") key = siboKey(6, 6, type);
+                else if (arg == "backlight") key = siboKey(7, 6, type);
+                else return {false, "argument", "Unknown Workabout key."};
+                ctx.replay.LoadKeyPress(key);
+            } else if (deviceTypeIsAsic1Sibo5(type)) {
+                const auto modifier = siboKey(6, 4, type);
+                if (arg == "on") ctx.replay.LoadKeyPress(siboKey(10, 0, type));
+                else if (arg == "off") ctx.replay.LoadKeyPress(siboKey(0, 0, type), modifier);
+                else if (arg == "contrast-down") ctx.replay.LoadKeyPress(siboKey(0, 4, type), modifier);
+                else if (arg == "contrast-up") ctx.replay.LoadKeyPress(siboKey(3, 0, type), modifier);
+                else return {false, "argument", "Unknown Series 3 key."};
+            } else if (type == deviceTypePsionSiena) {
+                const auto psion = siboKey(2, 7, type);
+                if (arg == "on") ctx.replay.LoadKeyPress(siboKey(0, 8, type));
+                else if (arg == "off") ctx.replay.LoadKeyPress(siboKey(5, 7, type));
+                else if (arg == "contrast-down") ctx.replay.LoadKeyPress(siboKey(2, 4, type), psion);
+                else if (arg == "contrast-up") ctx.replay.LoadKeyPress(siboKey(3, 4, type), psion);
+                else if (arg == "ir-send") ctx.replay.LoadKeyPress(siboKey(1, 8, type));
+                else if (arg == "ir-receive") ctx.replay.LoadKeyPress(siboKey(2, 8, type));
+                else return {false, "argument", "Unknown Siena key."};
+            } else if (arg == "backlight" && deviceTypeSiboHasBacklight5(type))
+                ctx.replay.LoadKeyPress(siboKey(4, 0), siboKey(0, 7));
+            else if (arg == "contrast-down") ctx.replay.LoadKeyPress(siboKey(3, 1), siboKey(0, 7));
+            else if (arg == "contrast-up") ctx.replay.LoadKeyPress(siboKey(7, 4), siboKey(0, 7));
+            else if (arg == "off") ctx.replay.LoadKeyPress(siboKey(7, 1), siboKey(0, 7));
+            else if (arg == "on") ctx.replay.LoadKeyPress(siboKey(7, 8));
+            else return {false, "argument", "Unknown SIBO key."};
+            ctx.replayStartedAt = commands::replayClockUsec(ctx);
+            return {true, "done", {}};
+        }
+        if (ctx.sessionFolder.empty()) return {false, "ssd", "Open a machine folder first."};
+        const auto folder = std::filesystem::path(ctx.sessionFolder) / "cards";
+        std::string error;
+        if (command == "sibo-ssd-door") {
+            if (arg != "open" && arg != "closed") return {false, "argument", "Use open or closed."};
+            soc->SetSsdDoor(arg == "open");
+        } else if (command == "sibo-ssd-eject") {
+            if (arg != "A" && arg != "B") return {false, "argument", "Choose slot A or B."};
+            if (!soc->EjectSsd(arg == "B", error)) return {false, "ssd", error};
+        } else if (command == "sibo-ssd-insert" || command == "sibo-ssd-create") {
+            const auto space = arg.find(' ');
+            const auto spec = arg.substr(0, space);
+            const auto name = space == std::string::npos ? std::string{} : arg.substr(space + 1);
+            if (name.empty() || name == "." || name == ".." || name.size() > 200 ||
+                name.find_first_of("/\\\r\n") != std::string::npos || name.find(char(0)) != std::string::npos)
+                return {false, "argument", "Enter an SSD name without slashes or line breaks."};
+            const auto file = folder / (name + ".frondssd");
+            if (command == "sibo-ssd-insert") {
+                if (spec != "A" && spec != "B") return {false, "argument", "Choose slot A or B."};
+                std::error_code ec;
+                if (std::filesystem::is_symlink(file, ec) || !std::filesystem::is_regular_file(file, ec))
+                    return {false, "ssd", "The SSD image is missing."};
+                if (!soc->InsertSsd(spec == "B", file, error)) return {false, "ssd", error};
+            } else {
+                const auto colon = spec.find(':');
+                const auto type = spec.substr(0, colon);
+                unsigned kib = 0;
+                const std::string size = colon == std::string::npos ? std::string{} : spec.substr(colon + 1);
+                const auto result = std::from_chars(size.data(), size.data() + size.size(), kib);
+                if (result.ec != std::errc{} || result.ptr != size.data() + size.size() ||
+                    (type != "ram" && type != "flash1" && type != "flash2"))
+                    return {false, "argument", "Choose an SSD type and size."};
+                const auto kind = type == "ram" ? sibo::SsdType::ram : type == "flash1" ? sibo::SsdType::flash1 : sibo::SsdType::flash2;
+                if (!sibo::Ssd::create(file, kind, kib, error)) return {false, "ssd", error};
+            }
+        } else if (command != "sibo-ssd-state" || !arg.empty()) {
+            return {false, "argument", "Unknown SIBO SSD command."};
+        }
+        std::string state = soc->SsdDoorOpen() ? "open" : "closed";
+        for (unsigned slot = 0; slot < 2; ++slot) {
+            state += '\n';
+            if (const auto* card = soc->GetSsd(slot)) state += encode(card->name());
+        }
+        std::error_code ec;
+        if (std::filesystem::is_directory(folder, ec)) {
+            for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->path().extension() == ".frondssd" && !it->is_symlink(ec) && it->is_regular_file(ec))
+                    state += '\n' + encode(it->path().stem().string());
+            }
+        }
+        return {true, soc->HasFactorySpell() ? "ssd-factory-spell" : "ssd", state};
+    }
+
     Reply dispatch(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (command.rfind("sibo-", 0) == 0) return dispatchSibo(ctx, command, path);
         if (command.rfind("zaurus-pc-link-", 0) == 0) {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()) || !ctx.usb)
                 return {false, "unsupported", "This command requires a Zaurus SL-C3000."};
@@ -1541,6 +1651,8 @@ class DesktopControl {
             HostSerial::Config config;
             if (!ctx.serial || !HostSerial::Parse(path, config))
                 return {false, "argument", ctx.serialPrinter && ctx.serialPort && caps.modem ? "Use off, pty, tcp:PORT, unix:PATH, sync, modem or printer." : caps.modem ? "Use off, pty, tcp:PORT, unix:PATH, sync or modem." : "Use off, pty, tcp:PORT, unix:PATH or sync."};
+            if (deviceTypeIsSibo5(ctx.soc->GetDeviceType()) && config.kind == HostSerial::Kind::syncManager)
+                return {false, "unsupported", "Use a serial endpoint with plptools for Remote Link."};
             if (dynamic_cast<SocS3C2442*>(ctx.soc) && config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use activesync-start serial."};
             if (ctx.modem) ctx.modem->Stop();
@@ -1998,7 +2110,7 @@ class DesktopControl {
             std::string error;
             const auto device = ctx.soc->GetDeviceType();
             const bool jogControls = device == deviceTypeTG50 || deviceTypeIsPsionEpoc5(device);
-            if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx || device == deviceTypeTreo650, jogControls,
+            if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx || device == deviceTypeTreo650 || deviceTypeIsSibo5(device), jogControls,
                                     change, error))
                 return {false, "argument", error};
             ctx.changeDisplay(change);

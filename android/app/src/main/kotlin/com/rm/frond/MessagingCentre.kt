@@ -14,17 +14,19 @@ internal object MessagingCentre {
     const val centreNumber = "+15550100000"
     const val maxAttachment = 306_900
     private const val EXTRA_SESSION = "message-session"
+    private const val EXTRA_FAXES = "message-faxes"
     data class Recipient(val id: String, val name: String, val number: String, val sms: Boolean, val mms: Boolean)
     data class Message(val id: Long, val sender: String, val recipient: String, val text: String,
                        val kind: Int, val state: Int, val attachment: Boolean, val attachmentExpired: Boolean)
 
     fun root(context: Context) = File(context.filesDir, "messaging")
 
-    fun launch(context: Context, session: String? = null) = context.startActivity(
-        Intent(context, MessagingActivity::class.java).putExtra(EXTRA_SESSION, session)
+    fun launch(context: Context, session: String? = null, faxes: Boolean = false) = context.startActivity(
+        Intent(context, MessagingActivity::class.java).putExtra(EXTRA_SESSION, session).putExtra(EXTRA_FAXES, faxes)
     )
 
     fun selected(intent: Intent) = intent.getStringExtra(EXTRA_SESSION)
+    fun showFaxes(intent: Intent) = intent.getBooleanExtra(EXTRA_FAXES, false)
 
     private fun query(context: Context, op: String, arg: String = "", text: String = "", flags: Int = 0,
                       bytes: ByteArray? = null): ByteArray? =
@@ -46,6 +48,12 @@ internal object MessagingCentre {
         if (number.isEmpty() || (!sms && !mms && messages(context, number).isEmpty())) return@mapNotNull null
         Recipient(session.id, session.name, number, sms, mms)
     }.sortedBy { it.name.lowercase() }
+
+    fun faxes(context: Context): List<MessagingFaxes.Page> =
+        Sessions.list(context).flatMap(MessagingFaxes::pages).sortedByDescending { it.modified }
+
+    fun faxPage(context: Context, machineId: String, name: String): ByteArray? =
+        Sessions.read(context, machineId)?.let { MessagingFaxes.read(it, name) }
 
     fun messages(context: Context, number: String): List<Message> {
         val rows = document(context, "messages", number).optJSONArray("messages") ?: return emptyList()

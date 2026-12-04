@@ -210,10 +210,14 @@ void SdlEventHandler::ServiceHolds() {
 
 bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
     if (key != keyIdPower) {
-        if (soc->GetDeviceType() != deviceTypeHp360lx) return false;
-        const int index = hp360lxKeyIndex(key);
-        if (index < 0) return false;
-        key = hp360lxKey(index);
+        if (deviceTypeIsSibo5(soc->GetDeviceType())) {
+            if (siboKeyIndex(key, soc->GetDeviceType()) < 0) return false;
+        } else {
+            if (soc->GetDeviceType() != deviceTypeHp360lx) return false;
+            const int index = hp360lxKeyIndex(key);
+            if (index < 0) return false;
+            key = hp360lxKey(index);
+        }
     }
     if (down && !replayKeys[key]) {
         replayKeys.set(key);
@@ -364,6 +368,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_KEYDOWN: {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
+                const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
                 if (!shortcutSink && revo && !Geofox() &&
                     event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
@@ -372,9 +377,9 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     }
                     break;
                 }
-                if (shortcutSink) {
+                if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
-                                                       controlView.zaurus.has_value() || revo || hp360lx)) {
+                                                       controlView.zaurus.has_value() || revo || hp360lx || sibo)) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -410,6 +415,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                         const bool osaris = controlView.revo && revoFamily(*controlView.revo) == RevoFamily::osaris;
                         builtIn = revoHostKey(scan, recorder, osaris, Geofox());
                     }
+                    else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
+                                                        controlView.sibo == SiboVariant::workaboutLaser);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
                     else if (treo.key) builtIn = treo.key;
                     else builtIn = builtInKeyboardKey(*inputControls, scan);
@@ -618,6 +625,7 @@ KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     return revo && key != keyIdPower ? keyInvalid : key;
 }
 bool SdlEventHandler::OnScreen(int x,int y) const {
+    if (deviceTypeIsSibo5(soc->GetDeviceType())) return false;
     // The Revo's touch panel runs past the LCD for the icon bar.
     if (controlView.revo && !controlView.bare) {
         int penX, penY;
@@ -628,6 +636,8 @@ bool SdlEventHandler::OnScreen(int x,int y) const {
     return SDL_PointInRect(&point, &screen);
 }
 SDL_Rect SdlEventHandler::ScreenRect() const {
+    if (controlView.sibo && !controlView.bare)
+        return siboDeviceLayout(controlView.keyboard, scale, *controlView.sibo).screen;
     if (controlView.zaurus && !controlView.bare)
         return zaurusDeviceLayout(ScreenWidth(), ScreenHeight(), *controlView.zaurus, scale).screen;
     if (controlView.revo && !controlView.bare) return revoDeviceLayout(controlView.keyboard, scale, *controlView.revo).screen;
@@ -638,6 +648,13 @@ SDL_Rect SdlEventHandler::ScreenRect() const {
 KeyId SdlEventHandler::ControlAt(int x, int y, KeyId* also) const {
     if (also) *also = keyInvalid;
     if (x < 0 || y < 0) return keyInvalid;
+    if (controlView.sibo && !controlView.bare) {
+        const auto variant = *controlView.sibo;
+        const int index = siboKeyAt(siboDeviceLayout(controlView.keyboard, scale, variant), x, y);
+        if (index < 0) return keyInvalid;
+        const auto& key = siboArt(variant).keys[index];
+        return siboKey(key.column, key.row, soc->GetDeviceType());
+    }
     if (controlView.zaurus && !controlView.bare) {
         const int index = zaurusKeyAt(zaurusDeviceLayout(ScreenWidth(), ScreenHeight(), *controlView.zaurus, scale), x, y);
         return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index]);

@@ -529,6 +529,41 @@ struct Wire {
     }
 };
 
+static void TestDelayedIpcp() {
+    FakeNet net;
+    PppServer server(net, {false, false, 1500 * ms});
+    Client client;
+    Wire wire{server, client};
+    Frame frame;
+    server.Answer(wire.now);
+    wire.Pump();
+    CHECK(client.Next(0xc021, frame));
+    const Bytes lcp = frame.packet;
+    wire.Send(0xc021, Client::Control(1, 1, {}));
+    CHECK(client.Next(0xc021, frame) && frame.packet[0] == 2);
+    wire.Send(0xc021, Client::Control(2, lcp[1], Options(lcp)));
+    CHECK(server.LcpOpen() && !client.Next(0x8021, frame));
+
+    wire.Send(0x8021, Client::Control(1, 2, Option32(3, 0)));
+    CHECK(client.Next(0x8021, frame) && frame.packet[0] == 3);
+    CHECK(Options(frame.packet) == Option32(3, frondNet::guestAddress));
+    wire.Run(1499 * ms);
+    CHECK(!client.Next(0x8021, frame));
+    wire.Run(ms);
+    CHECK(client.Next(0x8021, frame) && frame.packet[0] == 1);
+    wire.Send(0x8021, Client::Control(2, frame.packet[1], Options(frame.packet)));
+    wire.Send(0x8021, Client::Control(1, 3, Option32(3, frondNet::guestAddress)));
+    CHECK(client.Next(0x8021, frame) && frame.packet[0] == 2 && server.IpcpOpen());
+
+    wire.Send(0x8021, Client::Control(1, 4, Option32(3, 0)));
+    CHECK(client.Next(0x8021, frame) && frame.packet[0] == 3 && !server.IpcpOpen());
+    wire.Send(0x8021, Client::Control(2, 0, Option32(3, frondNet::hostAddress)));
+    wire.Run(1499 * ms);
+    CHECK(!client.Next(0x8021, frame));
+    wire.Run(ms);
+    CHECK(client.Next(0x8021, frame) && frame.packet[0] == 1);
+}
+
 static void TestPpp() {
     FakeNet net;
     PppServer server(net);
@@ -1338,6 +1373,7 @@ int main() {
     TestSavedCall();
     const unsigned commands = checks;
     TestPpp();
+    TestDelayedIpcp();
     TestLoginPrompt();
     const unsigned ppp = checks - commands;
     TestSlirp();

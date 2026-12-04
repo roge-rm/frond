@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +60,7 @@ import com.rm.frond.Device
 import com.rm.frond.RunningMenu
 import com.rm.frond.FrondActivity
 import com.rm.frond.InfraredChoice
+import com.rm.frond.MessagingCentre
 import com.rm.frond.NetRelay
 import com.rm.frond.PsionFiles
 import com.rm.frond.RunningModel
@@ -293,6 +295,10 @@ private fun OtherDatabaseDialog(model: RunningModel, onLaunch: (String) -> Unit,
 
 @Composable
 private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
+    if (model.device.sibo) {
+        SiboStorage(model)
+        return
+    }
     LaunchedEffect(Unit) {
         model.readCard()
         model.readGeofoxModem()
@@ -335,6 +341,71 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     } else if (!model.device.epoc && !model.device.hp360lx && !model.device.treo650) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
+    }
+}
+
+private enum class SiboSsdType(val label: String, val id: String, val capacities: List<Int>) {
+    RAM("RAM", "ram", listOf(128, 512, 1024, 2048)),
+    FLASH_I("Flash I", "flash1", listOf(128, 256, 512, 1024, 2048)),
+    FLASH_II("Flash II", "flash2", listOf(1024, 2048, 4096, 8192)),
+}
+
+@Composable
+private fun SiboStorage(model: RunningModel) {
+    LaunchedEffect(Unit) { model.siboStorage() }
+    val siena = model.device.siena
+    val state = model.siboSsd
+    val ready = model.busy == null && !model.waitingForGdb
+    var slot by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    if (state == null) {
+        SheetAction(if (siena) "Read external SSD drive" else "Read SSD slots", enabled = ready) { model.siboStorage() }
+    } else {
+        SheetAction(if (state.open) "Close SSD door" else "Open SSD door", enabled = ready) {
+            model.siboStorage("door", if (state.open) "closed" else "open")
+        }
+        val free = state.cards.filter { it != state.a && it != state.b }
+        val slots = if (siena) listOf("A" to state.a) else listOf("A" to state.a, "B" to state.b)
+        for ((letter, name) in slots) {
+            val factory = letter == "A" && state.factorySpell
+            val label = if (factory) "Acorn Spell (protected)" else name.ifEmpty { "Empty" }
+            ConnItem(if (siena) "External SSD drive" else "Slot $letter", false, label) { }
+            if (name.isEmpty()) {
+                SheetAction("Insert SSD…", enabled = ready && state.open && free.isNotEmpty()) { slot = letter }
+            } else if (!factory) {
+                SheetAction("Eject $name", enabled = ready && state.open) { model.siboStorage("eject", letter) }
+            }
+        }
+        slot?.let { letter ->
+            AlertDialog(onDismissRequest = { slot = null }, title = { Text(if (siena) "Insert SSD in external drive" else "Insert SSD in slot $letter") },
+                text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (name in free) SheetAction(name) {
+                        slot = null
+                        model.siboStorage("insert", "$letter $name")
+                    }
+                } },
+                confirmButton = { TextButton(onClick = { slot = null }) { Text("Cancel") } })
+        }
+    }
+    SheetAction("New SSD…", enabled = ready) { creating = true }
+    if (creating) {
+        var name by remember { mutableStateOf("") }
+        var type by remember { mutableStateOf(SiboSsdType.RAM) }
+        var capacity by remember { mutableStateOf(type.capacities.first()) }
+        AlertDialog(onDismissRequest = { creating = false }, title = { Text("New SSD") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                Choice("Type", type, SiboSsdType.entries, { it.label }) {
+                    type = it
+                    capacity = it.capacities.first()
+                }
+                Choice("Size", capacity, type.capacities, { "$it KiB" }) { capacity = it }
+            } },
+            confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = {
+                creating = false
+                model.siboStorage("create", "${type.id}:$capacity ${name.trim()}")
+            }) { Text("Create") } },
+            dismissButton = { TextButton(onClick = { creating = false }) { Text("Cancel") } })
     }
 }
 
@@ -547,6 +618,43 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
     when (groups[index]) {
         RunningSheets.Group.DISPLAY -> {
             MachineDisplayRows(device, model.settings, true) { model.changeSettings(it) }
+            if (device.sibo) {
+                val ready = model.busy == null && !model.waitingForGdb
+                SheetAction(if (device.siena) "On/Clear" else "On/Esc", enabled = ready) { model.siboKey("on") }
+                SheetAction("Off", enabled = ready) { model.siboKey("off") }
+                if (device.workabout) {
+                    SheetAction("Contrast", enabled = ready) { model.siboKey("contrast") }
+                    var barcode by remember { mutableStateOf<String?>(null) }
+                    var scanner by remember { mutableStateOf(false) }
+                    SheetAction("Type barcode…", enabled = ready) {
+                        scanner = false
+                        barcode = ""
+                    }
+                    SheetAction("Scan barcode…", enabled = ready) {
+                        scanner = true
+                        barcode = ""
+                    }
+                    barcode?.let { value ->
+                        AlertDialog(
+                            onDismissRequest = { barcode = null },
+                            title = { Text("Enter barcode") },
+                            text = { OutlinedTextField(value, { barcode = it }, singleLine = true, label = { Text("Barcode") }) },
+                            confirmButton = {
+                                TextButton(enabled = value.isNotEmpty(), onClick = {
+                                    barcode = null
+                                    model.siboBarcode(value, scanner)
+                                }) { Text("Enter") }
+                            },
+                            dismissButton = { TextButton(onClick = { barcode = null }) { Text("Cancel") } },
+                        )
+                    }
+                } else {
+                    SheetAction("Decrease contrast", enabled = ready) { model.siboKey("contrast-down") }
+                    SheetAction("Increase contrast", enabled = ready) { model.siboKey("contrast-up") }
+                }
+                if (device.workabout || device.id == "psion-3c" || device.id == "psion-3mx")
+                    SheetAction("Backlight", enabled = ready) { model.siboKey("backlight") }
+            }
             if (device.hp360lx) {
                 val ready = model.busy == null && !model.waitingForGdb
                 SheetAction("Backlight", enabled = ready) { model.pressHpPanelKey("backlight") }
@@ -577,7 +685,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
             AudioRow.RECORD_KEY -> MachineRecordKeyRow(model.settings, true) { model.changeSettings(it) }
         }
         RunningSheets.Group.GAME_CONTROLLER -> {
-            val context = androidx.compose.ui.platform.LocalContext.current
+            val context = LocalContext.current
             SheetAction("Set controls") {
                 state.controls = ControlsEditor(context, model.sessionId, model.name, device)
                 actions.openSheet(Sheet.CONTROLS)
@@ -710,7 +818,8 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                         RunningSheets.serialPrinterText(model.serialPrinterJobs.state)
                     else -> portText(model.serial, model.serialRelay)
                 }
-                ConnItem("Serial port", device.serialPort, text) { choosing = LinkKind.SERIAL }
+                ConnItem("Serial port", device.serialPort && !model.faxFitted,
+                    if (model.faxFitted) "3Fax is fitted" else text) { choosing = LinkKind.SERIAL }
             }
             ConnRow.USB -> if (device.usbNetwork) ConnItem("USB", device.usb, if (device.usb) (if (model.usbCable) "On" else "Off") else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
                 else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
@@ -746,6 +855,15 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         MachineSwitchRow("PC Card Ethernet", model.hpPcCard == "ethernet", true,
             enabled = ready && !adapter && model.hpPcCard in listOf("off", "ethernet"),
             onChange = model::changeHpEthernet)
+    }
+    if (device.threeFax) {
+        if (model.faxFitted) {
+            val context = LocalContext.current
+            SheetAction("3Fax pages") {
+                actions.closeSheet()
+                MessagingCentre.launch(context, faxes = true)
+            }
+        } else ConnItem("3Fax", false, "Choose a 3Fax ROM when adding the device.") { }
     }
     if (model.device.pendingUsb.isNotEmpty()) ConnItem(model.device.pendingUsb, false, Device.HARDWARE_REASON) { }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }

@@ -5,7 +5,7 @@ CFLAGS_COMMON := \
 	-Wno-visibility -Wno-constant-conversion -Wno-constant-logical-operand \
 	-D_FILE_OFFSET_BITS=64
 
-INCLUDE = -I./uarm -I../sh3 -I. -I../common -I../common/zip -I../argparse
+INCLUDE = -I./uarm -I../sh3 -I../v30 -I. -I../common -I../common/zip -I../argparse
 
 STD_C ?= -std=gnu11
 
@@ -179,6 +179,7 @@ SOURCE_CXX =		 					\
 SOURCE_C_NATIVE = $(SOURCE_C)
 SOURCE_CXX_NATIVE =						\
 	$(SOURCE_CXX)						\
+	uarm/soc_Sibo.cpp uarm/sibo_machine.cpp uarm/sibo_asic9.cpp uarm/sibo_ssd.cpp uarm/sibo_3fax.cpp uarm/sibo_asic5.cpp uarm/sibo_condor.cpp \
 	native/Silkscreen.cpp				\
 	native/DeviceControls.cpp			\
 	native/SdlRenderer.cpp				\
@@ -195,7 +196,9 @@ SOURCE_CXX_NATIVE =						\
 # The infrared phone's and Wi-Fi's slirp side (common/net), ahead of libcommon.a.
 SOURCE_CXX_SH3 = ../sh3/sh3_cpu.cpp ../sh3/sh3_mmu.cpp
 SH3_OBJECTS = $(SOURCE_CXX_SH3:../sh3/%.cpp=$(BUILDDIR_NATIVE)/sh3/%.o)
-OBJECTS_EXTRA_NATIVE = $(SH3_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
+SOURCE_CXX_V30 = ../v30/v30_blocks.cpp ../v30/v30_cpu.cpp ../v30/v30_execute.cpp ../v30/v30_extended.cpp
+V30_OBJECTS = $(SOURCE_CXX_V30:../v30/%.cpp=$(BUILDDIR_NATIVE)/v30/%.o)
+OBJECTS_EXTRA_NATIVE = $(SH3_OBJECTS) $(V30_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
 
 # Fast engine: FROND_DYNARMIC_SRC is a patched Dynarmic source tree and FROND_DYNARMIC_LIBS its
 # built static libraries, in link order. Without them the core builds with the interpreter only.
@@ -211,6 +214,11 @@ include ../Makefile.common
 $(BUILDDIR_NATIVE)/sh3/%.o: ../sh3/%.cpp
 	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/sh3
 	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/sh3/$*.o' -MMD -MP -MF $(DEPDIR_NATIVE)/sh3/$*.d \
+		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+$(BUILDDIR_NATIVE)/v30/%.o: ../v30/%.cpp
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/v30
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/v30/$*.o' -MMD -MP -MF $(DEPDIR_NATIVE)/v30/$*.d \
 		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
 
 bin: $(BINARY_NATIVE)

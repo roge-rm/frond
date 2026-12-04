@@ -245,6 +245,10 @@ object Firmware {
     }
 
     fun detect(nor: File): Device? {
+        if (siboFirmware.values.any { it.bytes == nor.length() }) {
+            val hash = sha256(nor)
+            siboFirmware.entries.firstOrNull { it.value.bytes == nor.length() && it.value.sha256 == hash }?.let { return Device.byId(it.key) }
+        }
         if (TreoFirmware.updater(nor)) return Device.byId("palm-treo650")
         if (hp360lxRom(nor)) return Device.shown.firstOrNull { it.hp360lx }
         if (z22Nand(nor)) return Device.byId("palm-z22")
@@ -606,6 +610,16 @@ object Firmware {
             else -> null
         }
         if (nand != null && z22Nand(nand)) return "This NAND image is for the Palm Z22."
+        val sibo = if (siboFirmware.values.any { it.bytes == nor.length() }) {
+            val hash = sha256(nor)
+            siboFirmware.entries.firstOrNull { it.value.bytes == nor.length() && it.value.sha256 == hash }?.key
+        } else null
+        if (device.sibo || sibo != null) return when {
+            sibo == null -> "Choose a supported stock Psion SIBO ROM."
+            sibo != device.id -> "This is a ${Device.byId(sibo)?.label} ROM."
+            nand != null -> "This machine takes one ROM image."
+            else -> null
+        }
         val hpRom = hp360lxRom(nor)
         if (hpRom || device.hp360lx) return when {
             !device.hp360lx -> "This is an HP 360LX ROM. Choose HP 360LX."

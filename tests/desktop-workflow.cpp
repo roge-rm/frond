@@ -11,6 +11,7 @@
 #include <QCheckBox>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QTabWidget>
 #include <QStandardPaths>
 #include <QToolButton>
 #include <QMenu>
@@ -5388,6 +5389,65 @@ for line in s.makefile('rb'):
         const auto* to = centre->findChild<QComboBox*>("messageRecipient");
         const auto* send = centre->findChild<QPushButton*>("messageSend");
         QVERIFY(to && send && to->count() == 0 && !send->isEnabled());
+    }
+
+    void messagingCentreListsFaxPagesFromStoppedMachines() {
+        QSettings().clear(); QSettings().setValue("resume", false);
+        QDir(managedFolder()).removeRecursively();
+        putSession("Series 3a", 7, "psion-3a", 0);
+        const auto cards = QFileInfo(managedSession("Series 3a")).absolutePath() + "/cards";
+        QVERIFY(QDir().mkpath(cards));
+
+        MainWindow window(QStringLiteral("/no-core-started"));
+        window.show();
+        auto* entry = window.findChild<QAction*>("messagingCentreAction");
+        QVERIFY(entry);
+        entry->trigger();
+        auto* centre = window.findChild<QDialog*>("messagingCentre");
+        QVERIFY(centre);
+        auto* tabs = centre->findChild<QTabWidget*>("messagingTabs");
+        auto* faxes = centre->findChild<QListWidget*>("faxHistory");
+        auto* open = centre->findChild<QPushButton*>("faxOpen");
+        auto* save = centre->findChild<QPushButton*>("faxSave");
+        QVERIFY(tabs && faxes && open && save);
+        tabs->setCurrentIndex(1);
+        QCOMPARE(faxes->count(), 0);
+        QVERIFY(!open->isEnabled() && !save->isEnabled());
+
+        const auto writeFixture = [&](const QString& name) {
+            QFile page(cards + '/' + name);
+            return page.open(QIODevice::WriteOnly) && page.write("II*\0\x08\0\0\0", 8) == 8;
+        };
+        QVERIFY(writeFixture(".frond-fax-123456"));
+        QVERIFY(writeFixture("fax-short.tif"));
+        QFile malformed(cards + "/fax-000001.tif");
+        QVERIFY(malformed.open(QIODevice::WriteOnly));
+        QCOMPARE(malformed.write("not TIFF", 8), 8);
+        malformed.close();
+        QVERIFY(writeFixture("fax-AbCd12.tif"));
+        QTRY_COMPARE(faxes->count(), 1);
+        const auto* first = faxes->item(0);
+        QVERIFY(first->text().contains("Series 3a"));
+        const auto firstPage = cards + "/fax-AbCd12.tif";
+        QCOMPARE(first->data(Qt::UserRole).toString(), firstPage);
+        faxes->setCurrentRow(0);
+        QVERIFY(open->isEnabled() && save->isEnabled());
+
+        QVERIFY(writeFixture("fax-EfGh34.tif"));
+        QTRY_COMPARE(faxes->count(), 2);
+        QVERIFY(faxes->currentItem());
+        QCOMPARE(faxes->currentItem()->data(Qt::UserRole).toString(), firstPage);
+        QVERIFY(QFile::remove(firstPage));
+        QTRY_COMPARE(faxes->count(), 1);
+        QVERIFY(!open->isEnabled() && !save->isEnabled());
+
+        putSession("New Series 3a", 7, "psion-3a", 0);
+        const auto newCards = QFileInfo(managedSession("New Series 3a")).absolutePath() + "/cards";
+        QVERIFY(QDir().mkpath(newCards));
+        QVERIFY(QFile::copy(cards + "/fax-EfGh34.tif", newCards + "/fax-ZyXw12.tif"));
+        QTRY_COMPARE(faxes->count(), 2);
+        QVERIFY(faxes->item(0)->text().contains("New Series 3a") ||
+                faxes->item(1)->text().contains("New Series 3a"));
     }
 
     void clieGamepadSwitch() {

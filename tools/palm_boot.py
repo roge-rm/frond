@@ -1029,6 +1029,43 @@ def five_mx_setup(core, root):
     core.wait_frame(root / 'boot-frame.png', five_mx_desktop, 240)
 
 
+def sibo_system(rows, *, settled=True):
+    if not rows:
+        return False
+    width, height = len(rows[0]) // 4, len(rows)
+    if (width, height) not in ((240, 80), (240, 100), (240, 160), (480, 160)):
+        return False
+    if any(len(row) != width * 4 for row in rows):
+        return False
+
+    def dark(top, bottom, left=1, right=width - 1):
+        return sum(value < 128 for row in rows[top:bottom] for value in row[4 * left:4 * right:4])
+
+    if height == 100:
+        # Workabout waits on the startup SSD prompt, below the dotted background.
+        return (900 < dark(40, 50) < 1200 and 280 < dark(71, 80) < 380 and
+                200 < dark(81, 90) < 420 and 200 < dark(70, 73, 5, width - 5) < 260)
+    if height == 80:
+        # The early System desktop has six icons, a white gap and a logo at the foot.
+        footer_clear = not settled or dark(70, 77, 2, 56) < 40
+        return dark(3, 36) > 1300 and dark(40, 47) < 24 and dark(50, 75) > 350 and footer_clear
+    # The larger desktop keeps the area below the app icons empty.
+    # The footer can briefly say Updating lists. Leave it out when checking the selected app.
+    bottom = 148 if settled else 138
+    border = all(row[0] < 128 and row[(width - 1) * 4] < 128 for row in rows[85:bottom])
+    return dark(15, 70) > width * 6 and dark(85, bottom) == 0 and border
+
+
+def sibo_setup(core, root):
+    core.wait_frame(root / 'boot-frame.png', sibo_system, 90)
+
+
+def sibo_reset(core, root, hard):
+    core.send('reset-hard' if hard else 'reset')
+    core.wait_frame(root / 'reset-splash.png', lambda rows: not sibo_system(rows), 20)
+    sibo_setup(core, root)
+
+
 def series5_desktop(rows):
     # The original Series 5 has the same System tabs and toolbar as the 5mx.
     # The otherwise empty file pane also distinguishes System from the Control Panel.
@@ -1490,7 +1527,7 @@ SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, '
                  'zire': zire_setup, 'zire31': zire31_setup, 'z22': z22_setup, 'tg50': tg50_setup, 'iiix': iiix_setup, 'iiix-hires': iiix_hires_setup,
                  'iii': iii_setup, 'pilot': pilot_setup, 'palmpilot': palmpilot_setup,
                  'dana': dana_setup, 'revo': revo_setup, 'zodiac': zodiac_setup, 'rx1950': rx1950_setup, 'zaurus': zaurus_setup, '5mx': five_mx_setup,
-                 'series5': series5_setup, 'osaris': osaris_setup, 'geofox': geofox_setup, 'hp-360lx': hp360lx_setup,
+                 'sibo': sibo_setup, 'series5': series5_setup, 'osaris': osaris_setup, 'geofox': geofox_setup, 'hp-360lx': hp360lx_setup,
                  'treo650': treo650_setup}
 
 
@@ -1508,7 +1545,7 @@ LAUNCHER_CHECKS = {'wallpaper': launcher_wallpaper,
                    'iiix': iiix_launcher, 'iii': iii_launcher, 'iiix-hires': iiix_hires_launcher, 'dana': dana_launcher,
                    'pilot': pilot_launcher, 'palmpilot': palmpilot_launcher,
                    'e3-stock': e3_launcher, 'zire31': zire31_launcher, 'z22': z22_launcher, 'revo': revo_desktop, '5mx': five_mx_desktop,
-                   'zodiac': zodiac_launcher, 'rx1950': rx1950_today, 'zaurus': zaurus_launcher, 'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock,
+                   'zodiac': zodiac_launcher, 'rx1950': rx1950_today, 'zaurus': zaurus_launcher, 'sibo': sibo_system, 'series5': series5_desktop, 'osaris': osaris_desktop, 'geofox': geofox_desktop, 'hp-360lx': hp360lx_world_clock,
                    'treo650': treo650_launcher}
 
 
@@ -1854,7 +1891,7 @@ def treo650_reset(core, root, hard):
 
 RESET_RECIPES = {'dana': dana_reset, 'tg50': tg50_reset, 'iiix': iiix_reset, 'iii': iii_reset, 'iiix-hires': iiix_hires_reset,
                  'pilot': pilot_reset, 'palmpilot': palmpilot_reset,
-                 'e3': e3_reset, 'z22': z22_reset, 'e2-denvfs': e2_denvfs_reset, 'revo': revo_reset, 'series5': series5_reset, 'osaris': osaris_reset, 'geofox': geofox_reset,
+                 'e3': e3_reset, 'z22': z22_reset, 'e2-denvfs': e2_denvfs_reset, 'revo': revo_reset, 'sibo': sibo_reset, 'series5': series5_reset, 'osaris': osaris_reset, 'geofox': geofox_reset,
                  'treo650': treo650_reset}
 
 

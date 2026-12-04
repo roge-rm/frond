@@ -138,7 +138,10 @@ class DeviceInputTest(unittest.TestCase):
                           'alphasmart-dana', 'alphasmart-dana-wireless', 'tapwave-zodiac-2', 'tapwave-zodiac-1', 'sony-clie-t415',
                           'hp-ipaq-210', 'hp-ipaq-rx1950', 'sharp-zaurus-sl-c3000', 'sharp-zaurus-sl-c1000',
                           'sharp-zaurus-sl-c3100', 'sharp-zaurus-sl-c3200', 'psion-revo', 'psion-revo-plus', 'psion-revo-618c',
-                          'psion-series5', 'oregon-osaris', 'geofox-one', 'psion-5mx', 'psion-mc218', 'psion-5mx-pro',
+                          'psion-3', 'acorn-pocket-book', 'psion-3a', 'acorn-pocket-book-2',
+                          'psion-3c', 'psion-3mx', 'psion-siena', 'psion-workabout', 'psion-workabout-mx',
+                          'psion-series5', 'oregon-osaris', 'geofox-one',
+                          'psion-5mx', 'psion-mc218', 'psion-5mx-pro',
                           'hp-ipaq-h4350', 'hp-360lx'])
         by_name = {p['name']: p for p in data['profiles']}
         zire = by_name['palm-zire-72']
@@ -148,7 +151,7 @@ class DeviceInputTest(unittest.TestCase):
                           zire['display_mode_mask']), (32 << 20, 32 << 20, 5, 1 << 5))
         self.assertEqual({p['cohort'] for p in data['profiles']},
                          {'tx-nor-nand', 'e2-nor-nand', 'patched-e2', 'paravirtual', 'zire31-nor', 'z22-nand', 'zire72-nor', 'tg50-nor', 'reserved',
-                          'ez68k-rom', 'vz68k-rom', 'zodiac-nor', 'rx1950-nand', 'spitz-nand', 'epoc-rom', 'hplx-rom', 'treo-diskonchip'})
+                          'ez68k-rom', 'vz68k-rom', 'zodiac-nor', 'rx1950-nand', 'spitz-nand', 'epoc-rom', 'hplx-rom', 'sibo-rom', 'treo-diskonchip'})
         z22 = by_name['palm-z22']
         self.assertEqual((z22['cohort'], z22['status'], z22['nor_bytes'], z22['raw_nand_bytes'],
                           z22['available'], z22['explicit_raw_nand']),
@@ -165,6 +168,11 @@ class DeviceInputTest(unittest.TestCase):
         hp360lx = by_name['hp-360lx']
         self.assertEqual((hp360lx['status'], hp360lx['available'], hp360lx['runner_eligible']),
                          ('experimental-desktop', True, False))
+        for name in ('psion-3', 'acorn-pocket-book', 'psion-3a', 'acorn-pocket-book-2',
+                     'psion-3c', 'psion-3mx', 'psion-siena', 'psion-workabout', 'psion-workabout-mx'):
+            sibo = by_name[name]
+            self.assertEqual((sibo['status'], sibo['cohort'], sibo['available'], sibo['runner_eligible']),
+                             ('experimental-desktop', 'sibo-rom', True, False))
         zaurus = by_name['sharp-zaurus-sl-c3000']
         for model in ('c1000', 'c3100', 'c3200', 'c3000'):
             sibling = by_name['sharp-zaurus-sl-' + model]
