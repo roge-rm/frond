@@ -37,8 +37,11 @@ jbyteArray Array(JNIEnv* env, const uint8_t* data, size_t size) {
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_TreoFirmwareNative_importUpdater(
-    JNIEnv* env, jclass, jstring input, jstring ipl, jstring flash) {
-    const auto result = treo650Firmware::ImportUpdater(Text(env, input), Text(env, ipl), Text(env, flash));
+    JNIEnv* env, jclass, jstring input, jstring ipl, jstring flash, jboolean anyUpdater, jbooleanArray stock) {
+    bool known = false;
+    const auto result = treo650Firmware::ImportUpdater(Text(env, input), Text(env, ipl), Text(env, flash), anyUpdater, &known);
+    const jboolean value = known;
+    if (stock && env->GetArrayLength(stock) > 0) env->SetBooleanArrayRegion(stock, 0, 1, &value);
     return env->NewStringUTF(result.c_str());
 }
 

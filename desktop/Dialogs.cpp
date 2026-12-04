@@ -171,7 +171,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const auto variants = treo && nor->text().isEmpty() ? frondFirmware::treoInstalled(this->root) : QStringList();
         treoChoice->clear();
         for (const auto& variant : variants)
-            treoChoice->addItem(variant == "sprint" ? tr("Sprint 1.12") : tr("GSM 1.20"), variant);
+            treoChoice->addItem(variant == "sprint" ? tr("Sprint 1.12") : variant == "other" ? tr("Other") : tr("GSM 1.20"), variant);
         const auto value = selectedVariant.isEmpty() ? frondFirmware::treoSelected(this->root) : selectedVariant;
         treoChoice->setCurrentIndex(std::max(0, treoChoice->findData(value)));
         form->setRowVisible(treoChoice, !variants.isEmpty());

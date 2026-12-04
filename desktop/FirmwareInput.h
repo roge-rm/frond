@@ -42,9 +42,11 @@ inline treo650Firmware::Variant treoVariant(const QString& path) {
         return treo650Firmware::Variant::Unknown;
     return treoIpl(file.readAll());
 }
-inline bool treoPair(const QString& ipl, const QString& flash) {
+// anyIpl (an unsupported updater) takes an IPL of the right size; the flash image is checked either way.
+inline bool treoPair(const QString& ipl, const QString& flash, bool anyIpl = false) {
     QFile file(flash);
-    return treoVariant(ipl) != treo650Firmware::Variant::Unknown && file.size() == treo650DiskOnChipBytes5 &&
+    return (anyIpl ? treo650Firmware::iplLayout(size_t(QFileInfo(ipl).size())) : treoVariant(ipl) != treo650Firmware::Variant::Unknown) &&
+        file.size() == treo650DiskOnChipBytes5 &&
         file.open(QIODevice::ReadOnly) && file.seek(13 * 128 * 528) && file.read(6) == QByteArray("CNAND", 6) &&
         file.seek(5 * 128 * 528 + 512) && file.read(4) == "BIPO";
 }
@@ -390,6 +392,13 @@ inline DeviceType5 siboRom(QFile& rom) {
     return image ? image->type : deviceTypeInvalid;
 }
 
+// A ROM of the chosen SIBO model's size with a V30 reset jump, for "Allow unsupported ROMs".
+inline bool siboLayout(Device device, QFile& rom) {
+    if (!isSibo(device) || rom.size() != qint64(profile(device).norSize) || !rom.seek(0)) return false;
+    const auto data = rom.readAll();
+    return sibo::romLayout(DeviceType5(int(device)), reinterpret_cast<const uint8_t*>(data.constData()), size_t(data.size()));
+}
+
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
@@ -429,7 +438,8 @@ inline QString validateRom68k(Device device, QFile& rom, const QString& nandPath
 inline QString validateFiles(Device chosen, const QString& norPicked, const QString& nandPath, Device* resolved = nullptr,
                              bool anyFirmware = false, const QString& storedNorPath = {}, Unsupported* unsupported = nullptr) {
     if (isTreo(chosen)) {
-        if (!treoPair(norPicked, nandPath)) return QStringLiteral("Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater.");
+        if (!treoPair(norPicked, nandPath) && !(treoPair(norPicked, nandPath, true) && unsupported && unsupported->tolerate()))
+            return QStringLiteral("Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater.");
         if (resolved) *resolved = chosen;
         return {};
     }
@@ -448,15 +458,20 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
             return QStringLiteral("The Palm Z22 isn't available yet.");
         if (chosen != Device::automatic && chosen != Device::z22)
             return QStringLiteral("This is a Palm Z22 NAND image. Choose Palm Z22.");
-        if (!bootNand) return QStringLiteral("Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes.");
+        // An unsupported Z22 NAND still needs the raw size with spare bytes.
+        if (!bootNand && !(chosen == Device::z22 && nor.size() == qint64(palmZ22NandBytes5) && unsupported && unsupported->tolerate()))
+            return QStringLiteral("Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes.");
         if (!nandPath.isEmpty()) return QStringLiteral("The Palm Z22 takes one NAND image.");
         if (resolved) *resolved = Device::z22;
         return {};
     }
     const auto sibo = siboRom(nor);
     if (sibo != deviceTypeInvalid || isSibo(chosen)) {
-        if (sibo == deviceTypeInvalid) return QStringLiteral("Choose a supported stock Psion SIBO ROM.");
-        const auto device = static_cast<Device>(sibo);
+        // An unsupported ROM still needs the chosen model's size and reset jump.
+        const bool known = sibo != deviceTypeInvalid && (chosen == Device::automatic || chosen == static_cast<Device>(sibo));
+        const bool other = !known && siboLayout(chosen, nor) && unsupported && unsupported->tolerate();
+        if (sibo == deviceTypeInvalid && !other) return QStringLiteral("Choose a supported stock Psion SIBO ROM.");
+        const auto device = other ? chosen : static_cast<Device>(sibo);
         if (chosen != Device::automatic && chosen != device)
             return QStringLiteral("This is a %1 ROM. Choose %1.").arg(deviceName(device));
         if (!nandPath.isEmpty()) return QStringLiteral("This machine takes one ROM image.");
@@ -466,7 +481,9 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     const bool hpRom = hp360lxRom(nor);
     if (hpRom || isHp360lx(chosen)) {
         const auto hp = static_cast<Device>(deviceTypeHp360lx);
-        if (!hpRom) return QStringLiteral("Choose a stock Windows CE 2.0 ROM or a full HP 360LX flash dump.");
+        // An unsupported image still needs the ROM's or the flash dump's size.
+        if (!hpRom && !(isHp360lx(chosen) && HpLx::layoutSize(size_t(nor.size())) && unsupported && unsupported->tolerate()))
+            return QStringLiteral("Choose a stock Windows CE 2.0 ROM or a full HP 360LX flash dump.");
         if (!pickerOffers(deviceTypeHp360lx)) return QStringLiteral("The HP 360LX isn't available yet.");
         if (chosen != Device::automatic && chosen != hp)
             return QStringLiteral("This is an HP 360LX ROM. Choose HP 360LX.");

@@ -493,4 +493,93 @@ class FirmwareDetectTest {
         assertTrue(odd.used)
         assertEquals("The AlphaSmart Dana has no NAND. Leave the NAND image empty.", Firmware.check(danaDevice, noSecond, tmp.newFile(), false, Firmware.Unsupported(true)))
     }
+
+    // The same setting for the Z22, every SIBO model, the HP 360LX and the Treo 650: identity is let through, size
+    // and layout aren't.
+    @Test fun unsupportedRomsForZ22SiboHpAndTreo() {
+        fun blank(size: Long, edit: (RandomAccessFile) -> Unit = {}) =
+            tmp.newFile().apply { RandomAccessFile(this, "rw").use { it.setLength(size); edit(it) } }
+        fun on(device: Device, nor: File, nand: File? = null): Pair<String?, Boolean> {
+            val unsupported = Firmware.Unsupported(true)
+            return Firmware.check(device, nor, nand, false, unsupported) to unsupported.used
+        }
+        val z22 = checkNotNull(Device.byId("palm-z22"))
+        val nand = blank(34_603_008)
+        val rawMessage = "Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."
+        assertEquals(rawMessage, Firmware.check(z22, nand, null, false, Firmware.Unsupported(false)))
+        assertEquals(null to true, on(z22, nand))
+        assertNotNull(on(z22, blank(34_603_008 - 528)).first)
+        // A machine with the marker stays ready with the setting off.
+        assertFalse(Firmware.ready(z22, nand, File(tmp.root, "none")))
+        assertTrue(Firmware.ready(z22, nand, File(tmp.root, "none"), anyFirmware = true))
+
+        val sibo = Device.entries.filter { it.sibo }
+        assertEquals(9, sibo.size)
+        for (device in sibo) {
+            val size = checkNotNull(siboFirmware[device.id]).bytes
+            val noJump = blank(size)
+            assertEquals("Choose a supported stock Psion SIBO ROM.", Firmware.check(device, noJump, null, false, Firmware.Unsupported(false)))
+            assertNotNull(device.id, on(device, noJump).first)
+            val rom = blank(size) { it.seek(size - 16); it.write(byteArrayOf(0xea.toByte(), 0, 0, 0, 0xa0.toByte())) }
+            assertEquals("Choose a supported stock Psion SIBO ROM.", Firmware.check(device, rom, null, false, Firmware.Unsupported(false)))
+            assertEquals(device.id, null to true, on(device, rom))
+            assertEquals("This machine takes one ROM image.", on(device, rom, tmp.newFile()).first)
+        }
+        val siena = blank(1L shl 20) { it.seek((1L shl 20) - 16); it.write(0xea) }
+        assertNull(on(checkNotNull(Device.byId("psion-siena")), siena).first)
+        assertNotNull(on(checkNotNull(Device.byId("psion-3a")), siena).first)
+
+        val hp = Device.entries.first { it.hp360lx }
+        val hpRom = blank(0x9086a8)
+        assertEquals("Choose a stock Windows CE 2.0 ROM or a full HP 360LX flash dump.", Firmware.check(hp, hpRom, null, false, Firmware.Unsupported(false)))
+        assertEquals(null to true, on(hp, hpRom))
+        assertNotNull(on(hp, blank(0x9086a8 - 1)).first)
+        assertNotNull(on(hp, hpRom, tmp.newFile()).first)
+
+        val treo = checkNotNull(Device.byId("palm-treo650"))
+        val ipl = blank(2048)
+        val flash = blank(69_206_016) {
+            it.seek(13L * 128 * 528); it.write("CNAND\u0000".toByteArray())
+            it.seek(5L * 128 * 528 + 512); it.write("BIPO".toByteArray())
+        }
+        assertEquals("Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater.", Firmware.check(treo, ipl, flash, false, Firmware.Unsupported(false)))
+        assertEquals(null to true, on(treo, ipl, flash))
+        assertNotNull(on(treo, blank(2047), flash).first)
+        assertNotNull(on(treo, ipl, blank(69_206_016)).first)
+        assertTrue(Firmware.ready(treo, ipl, flash, anyFirmware = true))
+        assertFalse(Firmware.ready(treo, ipl, flash))
+    }
+
+    // An updater Frond doesn't know (a changed byte in the EXE's DOS stub) is refused, then taken with the setting.
+    @Test fun treoUnsupportedUpdaterNeedsTheSetting() {
+        val directory = System.getenv("TREO650_UPDATERS")
+        assumeTrue("Set TREO650_UPDATERS for the two stock Treo updater fixtures.", !directory.isNullOrEmpty())
+        val zip = File(checkNotNull(directory), "Treo_650_Updater_1_20_LAP.zip")
+        val exe = java.util.zip.ZipFile(zip).use { z ->
+            val entry = z.entries().asSequence().first { it.name.endsWith(".exe", ignoreCase = true) }
+            z.getInputStream(entry).readBytes()
+        }
+        exe[0x50] = (exe[0x50].toInt() xor 0x20).toByte()
+        val changed = tmp.newFile("changed.exe").apply { writeBytes(exe) }
+        assertFalse(TreoFirmware.updater(changed))
+        val target = tmp.newFolder("treo-other")
+        var selected: TreoFirmware.Variant? = null
+        assertNotNull(TreoFirmware.install(target, changed) { selected = it; null })
+        assertNull(selected)
+        assertNull(TreoFirmware.install(target, changed, anyUpdater = true) { selected = it; null })
+        // Its IPL is still the stock GSM one, but only the stock updater fills the gsm slot.
+        assertEquals(TreoFirmware.other, selected)
+        assertFalse(File(target, "gsm").exists())
+        assertTrue(TreoFirmware.valid(File(target, "other/nor.bin"), File(target, "other/nand.bin"), true))
+        // The stock updater still goes into gsm afterwards.
+        assertNull(TreoFirmware.install(target, zip) { selected = it; null })
+        assertEquals(TreoFirmware.gsm, selected)
+        assertTrue(TreoFirmware.valid(File(target, "gsm/nor.bin"), File(target, "gsm/nand.bin")))
+        // Another unsupported import replaces "other".
+        val kept = File(target, "other/kept").apply { writeText("old") }
+        assertNull(TreoFirmware.install(target, changed, anyUpdater = true) { selected = it; null })
+        assertEquals(TreoFirmware.other, selected)
+        assertFalse(kept.exists())
+        assertTrue(File(target, "other/nand.bin").isFile)
+    }
 }

@@ -15,7 +15,9 @@ object Firmware {
     // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever
     // the setting is on); launches then pass --any-firmware, and it keeps opening with the setting off.
     fun anyFirmwareMarker(context: Context, device: Device) = File(folder(context, device), "any-firmware")
-    fun storedAnyFirmware(context: Context, device: Device) = anyFirmwareMarker(context, device).isFile
+    // The Treo's mark is its "other" firmware variant.
+    fun storedAnyFirmware(context: Context, device: Device) =
+        if (device.treo650) TreoFirmware.current(context) == TreoFirmware.other else anyFirmwareMarker(context, device).isFile
 
     // With allowed on, a ROM that fails the identity checks is taken once a device is chosen; used says one was.
     class Unsupported(val allowed: Boolean) {
@@ -31,14 +33,15 @@ object Firmware {
     // here by size, and the core checks their CRC-32 at start.
     fun ready(context: Context, device: Device): Boolean =
         if (device.treo650) TreoFirmware.ready(context)
-        else ready(device, primaryFirmware(context, device), nand(context, device))
+        else ready(device, primaryFirmware(context, device), nand(context, device), storedAnyFirmware(context, device))
 
-    internal fun ready(device: Device, primary: File, secondary: File): Boolean {
-        if (device.treo650) return TreoFirmware.valid(primary, secondary)
+    // anyFirmware: the machine has the any-firmware marker, so the identity checks are let through.
+    internal fun ready(device: Device, primary: File, secondary: File, anyFirmware: Boolean = false): Boolean {
+        if (device.treo650) return TreoFirmware.valid(primary, secondary, anyFirmware)
         if (device.rx1950) return primary.length() == RX1950_CEBL.bytes && rx1950SizeFits(secondary.length())
         val nand = secondary.takeIf { !device.nandBoot && it.isFile }
         return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
-            check(device, primary, nand) == null
+            check(device, primary, nand, unsupported = Unsupported(anyFirmware)) == null
     }
 
     // A firmware file Frond takes only as it is, by size and SHA-256 (core/src/common/device_profile5.h).
@@ -214,9 +217,20 @@ object Firmware {
         } catch (e: IOException) { false }
     }
 
+    private const val HP360LX_ROM_BYTES = 0x9086a8L
+
+    // The chosen SIBO model's ROM size and a V30 far jump in the reset vector, 16 bytes from the end (sibo_firmware.h).
+    private fun siboLayout(device: Device, rom: File): Boolean {
+        val size = siboFirmware[device.id]?.bytes ?: return false
+        if (rom.length() != size) return false
+        return try {
+            RandomAccessFile(rom, "r").use { it.seek(size - 16); it.read() == 0xea }
+        } catch (_: IOException) { false }
+    }
+
     // The Windows CE reset stub and ROMHDR match the native HP flash check.
     private fun hp360lxRom(image: File): Boolean {
-        val romBytes = 0x9086a8L
+        val romBytes = HP360LX_ROM_BYTES
         val header = 0x9066acL
         val base = 0x80000000L
         if (image.length() != romBytes && image.length() != (32L shl 20)) return false
@@ -619,11 +633,13 @@ object Firmware {
     // The same checks as desktop/FirmwareInput.h: the header names this device and the sizes fit.
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false, unsupported: Unsupported? = null): String? {
-        if (device.treo650) return if (TreoFirmware.valid(nor, nand)) null else "Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater."
+        if (device.treo650) return if (TreoFirmware.valid(nor, nand) || (TreoFirmware.valid(nor, nand, true) && unsupported?.tolerate() == true)) null
+            else "Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater."
         val bootNand = z22Nand(nor)
+        // An unsupported ROM still needs the size (and for SIBO the reset jump) of the chosen device's own.
         if (device.nandBoot || bootNand) return when {
             !device.nandBoot -> "This is a Palm Z22 NAND image. Choose Palm Z22."
-            !bootNand -> "Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."
+            !bootNand && !(nor.length() == Z22_NAND_BYTES && unsupported?.tolerate() == true) -> "Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."
             nand != null -> "The Palm Z22 takes one NAND image."
             else -> null
         }
@@ -633,6 +649,8 @@ object Firmware {
             siboFirmware.entries.firstOrNull { it.value.bytes == nor.length() && it.value.sha256 == hash }?.key
         } else null
         if (device.sibo || sibo != null) return when {
+            sibo != device.id && device.sibo && siboLayout(device, nor) && unsupported?.tolerate() == true ->
+                if (nand != null) "This machine takes one ROM image." else null
             sibo == null -> "Choose a supported stock Psion SIBO ROM."
             sibo != device.id -> "This is a ${Device.byId(sibo)?.label} ROM."
             nand != null -> "This machine takes one ROM image."
@@ -641,7 +659,8 @@ object Firmware {
         val hpRom = hp360lxRom(nor)
         if (hpRom || device.hp360lx) return when {
             !device.hp360lx -> "This is an HP 360LX ROM. Choose HP 360LX."
-            !hpRom -> "Choose a stock Windows CE 2.0 ROM or a full HP 360LX flash dump."
+            !hpRom && !(nor.length() in setOf(HP360LX_ROM_BYTES, 32L shl 20) && unsupported?.tolerate() == true) ->
+                "Choose a stock Windows CE 2.0 ROM or a full HP 360LX flash dump."
             nand != null -> "The HP 360LX takes one ROM image."
             else -> null
         }
@@ -765,7 +784,12 @@ object Firmware {
     // anyFirmware is the "Allow unsupported ROMs" setting; unsupported.used says the ROM got in only because of it.
     fun import(context: Context, device: Device, nandUri: Uri?, anyFirmware: Boolean = false, norChosen: Boolean? = null,
                unsupported: Unsupported = Unsupported(anyFirmware)): String? = synchronized(lock) {
-        if (device.treo650) return TreoFirmware.install(context, picked(context))
+        if (device.treo650) {
+            // Only an updater that isn't a stock one lands in "other", decided from the import's own read.
+            val error = TreoFirmware.install(context, picked(context), unsupported.allowed)
+            if (error == null && TreoFirmware.current(context) == TreoFirmware.other) unsupported.tolerate()
+            return error
+        }
         return importLocked(context, device, picked(context), nandUri, anyFirmware, norChosen, unsupported)
     }
 

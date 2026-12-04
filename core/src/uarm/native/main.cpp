@@ -395,9 +395,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--psion-os creates a boot card for a new Series 5mx Pro machine" << endl;
             return false;
         }
+        const auto records = frondNative::parseSessionMetadata(contents.metadata);
+        // A session made with --any-firmware, or opened with it, keeps only the size and layout checks.
+        const bool anySession = options.anyFirmware || records.anyFirmware;
         const bool hplx = profile->detect == DeviceDetect5::hplxRom;
         if (hplx && (contents.nor.size() != HpLx::romBytes ||
-                     !HpLx::firmwareSize(contents.nor.data(), contents.nor.size()) ||
+                     (!anySession && !HpLx::firmwareSize(contents.nor.data(), contents.nor.size())) ||
                      !contents.nand.empty() || !contents.media.empty() ||
                      !contents.memory.empty() || contents.savestate.empty())) {
             cerr << "HP 360LX session requires its ROM and saved machine state" << endl;
@@ -406,15 +409,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool siboSession = deviceTypeIsSibo5(sessionDevice);
         if (siboSession) {
             const auto* firmware = sibo::detectFirmware(contents.nor.data(), contents.nor.size());
-            if (!firmware || firmware->type != sessionDevice ||
-                !deviceProfileSupportsRam5(sessionDevice, contents.ramSize) ||
+            const bool romOk = (firmware && firmware->type == sessionDevice) ||
+                (anySession && sibo::romLayout(sessionDevice, contents.nor.data(), contents.nor.size()));
+            if (!romOk || !deviceProfileSupportsRam5(sessionDevice, contents.ramSize) ||
                 contents.memory.size() != contents.ramSize || !contents.savestate.empty() ||
                 !contents.nand.empty() || !contents.media.empty()) {
                 cerr << "SIBO session requires matching firmware and a complete RAM image" << endl;
                 return false;
             }
         }
-        const auto records = frondNative::parseSessionMetadata(contents.metadata);
         sessionAnyFirmware = records.anyFirmware;
         sessionSavedAt = records.savedAt;
         if (!records.microdrive.empty() && deviceTypeIsZaurus5(sessionDevice)) {
@@ -526,7 +529,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         msSwapped = contents.msSwapped;
         if (hplx || siboSession) return true;
         if (profile->detect == DeviceDetect5::treoUpdater) {
-            if (!treo650Firmware::isIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
+            if (!(treo650Firmware::isIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
+                  (anySession && treo650Firmware::iplLayout(nor.size))) ||
                 nand.size != treo650DiskOnChipBytes5 || !ram.size || !savestate.size) {
                 cerr << "Palm Treo 650 session requires its IPL, DiskOnChip and saved machine state" << endl;
                 return false;
@@ -620,7 +624,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* siboFirmware = sibo::detectFirmware(norOrSessionData.get(), norOrSessionLen);
         if (siboFirmware || deviceTypeIsSibo5(requestedDevice)) {
-            if (!siboFirmware || (requestedDevice != deviceTypeInvalid && requestedDevice != siboFirmware->type)) {
+            const bool matches = siboFirmware && (requestedDevice == deviceTypeInvalid || requestedDevice == siboFirmware->type);
+            // --any-firmware takes another or an unknown ROM for the named model when its size and reset vector fit.
+            const bool anySibo = !matches && options.anyFirmware && deviceTypeIsSibo5(requestedDevice) &&
+                                 sibo::romLayout(requestedDevice, norOrSessionData.get(), norOrSessionLen);
+            if (!matches && !anySibo) {
                 cerr << "SIBO firmware does not match the selected device profile" << endl;
                 return false;
             }
@@ -628,12 +636,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "SIBO uses a single ROM image" << endl;
                 return false;
             }
+            if (!anySibo) requestedDevice = siboFirmware->type;
+            cerr << "SIBO ROM SHA-256 " << frondSync::Sha256Hex(norOrSessionData.get(), norOrSessionLen) << endl;
             nor = {norOrSessionLen, norOrSessionData.release()};
-            requestedDevice = siboFirmware->type;
-            cerr << "SIBO ROM SHA-256 " << siboFirmware->sha256 << endl;
             return true;
         }
-        const bool treo = treo650Firmware::isIpl(norOrSessionData.get(), norOrSessionLen);
+        // --any-firmware takes an IPL of the right size for a named Treo; the DiskOnChip image is still checked.
+        const bool treo = treo650Firmware::isIpl(norOrSessionData.get(), norOrSessionLen) ||
+                          (options.anyFirmware && requestedDevice == deviceTypeTreo650 && treo650Firmware::iplLayout(norOrSessionLen));
         if (treo || requestedDevice == deviceTypeTreo650) {
             if (!treo || (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeTreo650) ||
                 !options.nand) {
@@ -651,7 +661,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             requestedDevice = deviceTypeTreo650;
             return true;
         }
-        const auto hpSize = HpLx::firmwareSize(norOrSessionData.get(), norOrSessionLen);
+        // --any-firmware takes a named HP 360LX image of the ROM's or the flash dump's size.
+        auto hpSize = HpLx::firmwareSize(norOrSessionData.get(), norOrSessionLen);
+        if (!hpSize && options.anyFirmware && requestedDevice == deviceTypeHp360lx) hpSize = HpLx::layoutSize(norOrSessionLen);
         if (hpSize || requestedDevice == deviceTypeHp360lx) {
             if (!hpSize || (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeHp360lx)) {
                 cerr << "firmware does not match the selected device profile" << endl;
@@ -672,7 +684,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         SpitzNandInfo zaurusInfo;
         const auto zaurusDevice = spitzReadNandInfo(norOrSessionData.get(), norOrSessionLen, zaurusInfo)
             ? spitzNandDevice(zaurusInfo.model) : deviceTypeInvalid;
-        const bool z22 = z22Image(norOrSessionData.get(), norOrSessionLen);
+        // --any-firmware takes a named Z22 NAND of the right size without its boot headers.
+        const bool z22 = z22Image(norOrSessionData.get(), norOrSessionLen) ||
+                         (options.anyFirmware && requestedDevice == deviceTypePalmZ22 && norOrSessionLen == palmZ22NandBytes5);
         if (z22 || requestedDevice == deviceTypePalmZ22) {
             if (z22 && requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypePalmZ22) {
                 cerr << "selected device profile does not match Palm Z22 NAND" << endl;
@@ -1050,7 +1064,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
-            (revo && !deviceProfileTakesEpocRom5(deviceType, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))));
+            (revo && !deviceProfileTakesEpocRom5(deviceType, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))) ||
+            (treo && treoVariant == treo650Firmware::Variant::Unknown) ||
+            (hplx && !HpLx::firmwareSize(static_cast<const uint8_t*>(nor.data), nor.size)) ||
+            (z22 && sessionDevice == deviceTypeInvalid && !z22Image(static_cast<const uint8_t*>(nand.data), nand.size)) ||
+            (siboDevice && [&] {
+                const auto* firmware = sibo::detectFirmware(static_cast<const uint8_t*>(nor.data), nor.size);
+                return !firmware || firmware->type != deviceType;
+            }()));
         if (!anyRom && !spitz && romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) &&
             !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) {
             cerr << "selected device profile does not match ROM" << endl;
@@ -1496,7 +1517,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (treo && !(options.emulatedTime || options.runFor || options.script))
             static_cast<SocPXA*>(soc)->SetRtcHostTimed(true);
 
-        if (treoVariant == treo650Firmware::Variant::Gsm120 && options.messagingFolder && options.messagingMachine) {
+        // A Treo made with --any-firmware (the apps' "Other" firmware) records the flag even with a stock IPL, and has
+        // no messaging; the apps read the same record from the session.
+        const bool anyFirmwareRecorded = anyRom && (identityFailed || sessionAnyFirmware || (treo && sessionDevice == deviceTypeInvalid));
+        if (treo && anyFirmwareRecorded && options.messagingFolder)
+            cerr << "Palm Treo 650: messaging is off on other firmware" << endl;
+        if (treoVariant == treo650Firmware::Variant::Gsm120 && !(treo && anyFirmwareRecorded) &&
+            options.messagingFolder && options.messagingMachine) {
             auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
             constexpr frondRadio::MessagingCapabilities capabilities{true, true};
             const auto number = store ? store->Register(*options.messagingMachine, capabilities) : std::string{};
@@ -1509,7 +1536,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
-        if (anyRom && (identityFailed || sessionAnyFirmware)) soc->SetAnyFirmware(true);
+        if (anyFirmwareRecorded) soc->SetAnyFirmware(true);
         // Before the load, which applies it again over the session's saved inputs.
         if (soc->BatterySupported()) soc->SetBattery(options.battery);
         else if (options.battery != BatteryPower{}) cerr << "this device's battery can't be set yet, it stays full" << endl;
@@ -1527,7 +1554,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             if (sessionDevice != deviceTypeInvalid && nandRawBytes(chip) == palmZ22NandBytes5 &&
-                z22Image(chip) != z22) {
+                z22Image(chip) != z22 && !(z22 && anyRom)) {
                 cerr << "session NAND does not match its device profile" << endl;
                 return false;
             }

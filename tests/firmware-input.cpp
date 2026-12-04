@@ -114,6 +114,38 @@ class FirmwareInputTest : public QObject {
         QCOMPARE(frondFirmware::importTreo(root, sprint), QString());
         QVERIFY(sentinel.open(QIODevice::ReadOnly));
         QCOMPARE(sentinel.readAll(), QByteArray("sprint"));
+        sentinel.close();
+
+        // An updater that isn't a stock one (a changed byte in the EXE's DOS stub, stock IPL inside): refused without
+        // the setting, and with it goes to "other", never into gsm. A second one replaces "other".
+        QFile exe(fixtures.filePath("Treo_650_Updater_1_20_LAP.exe"));
+        if (!exe.open(QIODevice::ReadOnly)) QSKIP("Put the extracted GSM 1.20 EXE next to the zips for the unsupported updater case.");
+        auto bytes = exe.readAll();
+        bytes[0x50] = char(bytes[0x50] ^ 0x20);
+        const auto changed = target.filePath("changed.exe");
+        QFile out(changed);
+        QVERIFY(out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size());
+        out.close();
+        QVERIFY(!frondFirmware::treoUpdater(changed));
+        QVERIFY(!frondFirmware::importTreo(root, changed).isEmpty());
+        const auto gsmIpl = frondFirmware::treoVariantFolder(root, "gsm") + "/nor.bin";
+        const auto gsmBefore = QFileInfo(gsmIpl).lastModified();
+        bool used = false;
+        QCOMPARE(frondFirmware::importTreo(root, changed, true, &used), QString());
+        QVERIFY(used);
+        QCOMPARE(frondFirmware::treoSelected(root), QString("other"));
+        QVERIFY(frondFirmware::storedAnyFirmware(root, frondFirmware::treoDevice));
+        QCOMPARE(frondFirmware::treoInstalled(root), QStringList({"gsm", "sprint", "other"}));
+        QCOMPARE(QFileInfo(gsmIpl).lastModified(), gsmBefore);
+        QFile kept(frondFirmware::treoVariantFolder(root, "other") + "/kept");
+        QVERIFY(kept.open(QIODevice::WriteOnly));
+        kept.close();
+        QCOMPARE(frondFirmware::importTreo(root, changed, true, &used), QString());
+        QVERIFY(!kept.exists());
+        QVERIFY(frondFirmware::ready(root, frondFirmware::treoDevice));
+        QCOMPARE(frondFirmware::importTreo(root, gsm), QString());
+        QCOMPARE(frondFirmware::treoSelected(root), QString("gsm"));
+        QVERIFY(!frondFirmware::storedAnyFirmware(root, frondFirmware::treoDevice));
     }
     // The last 3 devices, newest first; a repeat moves to the front.
     void recentDevices() {
@@ -488,6 +520,91 @@ class FirmwareInputTest : public QObject {
         QVERIFY(!frondFirmware::importImages(root, zire, norPath, {}).isEmpty());
         QCOMPARE(frondFirmware::importImages(root, zire, norPath, {}, nullptr, true, &used), QString());
         QVERIFY(used && frondFirmware::storedAnyFirmware(root, zire) && frondFirmware::ready(root, zire));
+    }
+    // The same setting for the Z22, the SIBO models, the HP 360LX and the Treo 650: identity is let through, size and
+    // layout aren't.
+    void unsupportedRomsMoreDevices() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto blank = [&](const QString& name, qint64 size) {
+            QFile file(dir.filePath(name));
+            if (!file.open(QIODevice::WriteOnly) || !file.resize(0) || !file.resize(size)) return QString();
+            return file.fileName();
+        };
+        auto put = [](const QString& path, qint64 at, const QByteArray& bytes) {
+            QFile file(path);
+            return file.open(QIODevice::ReadWrite) && file.seek(at) && file.write(bytes) == bytes.size();
+        };
+        auto check = [](Device device, const QString& nor, const QString& nand, bool allowed, Device* resolved = nullptr) {
+            frondFirmware::Unsupported unsupported{allowed};
+            const auto error = frondFirmware::validateFiles(device, nor, nand, resolved, allowed, {}, &unsupported);
+            return qMakePair(error, unsupported.used);
+        };
+
+        const auto z22 = frondFirmware::deviceFromId("palm-z22");
+        const auto z22Path = blank("z22.bin", qint64(palmZ22NandBytes5));
+        QVERIFY(!z22Path.isEmpty());
+        QCOMPARE(check(z22, z22Path, {}, false).first, QStringLiteral("Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."));
+        Device resolved = Device::automatic;
+        QCOMPARE(check(z22, z22Path, {}, true, &resolved), qMakePair(QString(), true));
+        QCOMPARE(resolved, z22);
+        QVERIFY(!check(Device::automatic, z22Path, {}, true).first.isEmpty());
+        QVERIFY(!check(z22, blank("z22-short.bin", qint64(palmZ22NandBytes5) - 528), {}, true).first.isEmpty());
+        const auto root = dir.filePath("firmware");
+        bool used = false;
+        QVERIFY(!frondFirmware::importImages(root, z22, z22Path, {}).isEmpty());
+        QCOMPARE(frondFirmware::importImages(root, z22, z22Path, {}, nullptr, true, &used), QString());
+        QVERIFY(used && frondFirmware::storedAnyFirmware(root, z22) && frondFirmware::ready(root, z22));
+
+        int sibo = 0;
+        for (auto device : frondFirmware::devices) {
+            if (!frondFirmware::isSibo(device)) continue;
+            ++sibo;
+            const auto size = qint64(frondFirmware::profile(device).norSize);
+            const auto path = blank(frondFirmware::deviceId(device) + ".bin", size);
+            QVERIFY(!path.isEmpty());
+            // No V30 reset jump: refused both ways.
+            QCOMPARE(check(device, path, {}, false).first, QStringLiteral("Choose a supported stock Psion SIBO ROM."));
+            QVERIFY(!check(device, path, {}, true).first.isEmpty());
+            QVERIFY(put(path, size - 16, QByteArray("\xea\0\0\0\xa0", 5)));
+            QCOMPARE(check(device, path, {}, false).first, QStringLiteral("Choose a supported stock Psion SIBO ROM."));
+            resolved = Device::automatic;
+            QCOMPARE(check(device, path, {}, true, &resolved), qMakePair(QString(), true));
+            QCOMPARE(resolved, device);
+            QVERIFY(!check(device, path, dir.filePath("nand"), true).first.isEmpty());
+            QVERIFY(!check(Device::automatic, path, {}, true).first.isEmpty());
+        }
+        QCOMPARE(sibo, 9);
+        // Another model's size is refused.
+        const auto s3a = frondFirmware::deviceFromId("psion-3a"), siena = frondFirmware::deviceFromId("psion-siena");
+        const auto small = blank("siena.bin", qint64(frondFirmware::profile(siena).norSize));
+        QVERIFY(put(small, frondFirmware::profile(siena).norSize - 16, QByteArray("\xea", 1)));
+        QCOMPARE(check(siena, small, {}, true).first, QString());
+        QVERIFY(!check(s3a, small, {}, true).first.isEmpty());
+
+        const auto hp = static_cast<Device>(deviceTypeHp360lx);
+        const auto hpPath = blank("hp.bin", qint64(HpLx::romBytes));
+        QCOMPARE(check(hp, hpPath, {}, false).first, QStringLiteral("Choose a stock Windows CE 2.0 ROM or a full HP 360LX flash dump."));
+        QCOMPARE(check(hp, hpPath, {}, true), qMakePair(QString(), true));
+        QVERIFY(!check(hp, hpPath, dir.filePath("nand"), true).first.isEmpty());
+        QVERIFY(!check(hp, blank("hp-short.bin", qint64(HpLx::romBytes) - 1), {}, true).first.isEmpty());
+
+        const auto treo = frondFirmware::treoDevice;
+        const auto ipl = blank("ipl", qint64(treo650IplBytes5));
+        const auto flash = blank("flash", qint64(treo650DiskOnChipBytes5));
+        QVERIFY(!check(treo, ipl, flash, true).first.isEmpty());
+        QVERIFY(put(flash, 13 * 128 * 528, QByteArray("CNAND", 6)) && put(flash, 5 * 128 * 528 + 512, "BIPO"));
+        QCOMPARE(check(treo, ipl, flash, false).first, QStringLiteral("Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater."));
+        QCOMPARE(check(treo, ipl, flash, true), qMakePair(QString(), true));
+        QVERIFY(!check(treo, blank("ipl-short", qint64(treo650IplBytes5) - 1), flash, true).first.isEmpty());
+        // An "other" Treo pair is installed and selectable, and it is the Treo's any-firmware mark.
+        const auto other = frondFirmware::treoVariantFolder(root, "other");
+        QVERIFY(QDir().mkpath(other) && QFile::copy(ipl, other + "/nor.bin") && QFile::copy(flash, other + "/nand.bin"));
+        QCOMPARE(frondFirmware::treoInstalled(root), QStringList({"other"}));
+        QVERIFY(!frondFirmware::storedAnyFirmware(root, treo));
+        QCOMPARE(frondFirmware::selectTreo(root, "other"), QString());
+        QVERIFY(frondFirmware::storedAnyFirmware(root, treo) && frondFirmware::ready(root, treo));
+        QCOMPARE(frondFirmware::storedTreoPair(root).first, other + "/nor.bin");
     }
     void txFiles() {
         QTemporaryDir dir;
