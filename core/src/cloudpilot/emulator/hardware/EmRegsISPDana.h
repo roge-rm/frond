@@ -6,6 +6,12 @@
 
 // ISP1161A nonisochronous device FIFOs and bounded host root ports.
 class EmRegsISPDana : public EmRegs {
+    // The consumer's per-instruction fields, kept together at the front (see CycleThunk).
+    // lastSeen is the last consumer cycle; lastCycle may lag it until Sync. Never saved.
+    uint64 nextEvent=0, lastSeen=0, wakeTarget=0;
+    void (*pinSink)(void*, bool)=nullptr;
+    void* pinContext=nullptr;
+    bool wakeArmed=false, pinLevel=false, dirty=true;
  public:
     enum class PacketResult { ack, nak, stall, noAnswer };
     void SetDeviceIrq(std::function<void(bool)> sink) { irqSink=std::move(sink); RefreshIrq(); }
@@ -38,7 +44,16 @@ class EmRegsISPDana : public EmRegs {
     static bool ValidateHostList(const uint8*, unsigned, unsigned allocation=0);
     // HC logical request and level-mode pin output.
     bool HostInterruptPending();
-    void SetHostIrq(std::function<void(bool)> sink) { hostIrqSink=std::move(sink); RefreshHostInterrupt(); }
+    void SetHostIrq(std::function<void(bool)> sink) {
+        Touch(); hostIrqSink=std::move(sink);
+        pinSink=nullptr; pinContext=this;
+        if(hostIrqSink) pinSink=[](void* isp, bool high) { static_cast<EmRegsISPDana*>(isp)->hostIrqSink(high); };
+        RefreshHostInterrupt();
+    }
+    // The same without std::function, for the board's pin, which the ISP sets after every instruction.
+    void SetHostIrq(void (*sink)(void*, bool), void* context) {
+        Touch(); hostIrqSink={}; pinSink=sink; pinContext=context; RefreshHostInterrupt();
+    }
     void SetHostConnection(unsigned port, bool attached, bool lowSpeed=false);
     struct HostPacket {
         uint8 address, endpoint, direction;
@@ -82,6 +97,7 @@ class EmRegsISPDana : public EmRegs {
     void Save(Savestate<ChunkType>&) override;
     void Save(SavestateProbe<ChunkType>&) override;
     void Load(SavestateLoader<ChunkType>&) override;
+    void LoadState(SavestateLoader<ChunkType>&);
     template <typename T> void SaveState(T&);
     template <typename T> void StateFields(T&);
 
@@ -116,6 +132,33 @@ class EmRegsISPDana : public EmRegs {
     static void CycleThunk(void*, uint64, bool);
     void Tick();
     uint64 lastCycle=0, fractional=0, resetCycles=0;
+    // The cycle consumer runs the full Tick only at the next event: the end of a controller or
+    // port reset, or the next SOF frame boundary. Between events it repeats the last pin level and
+    // wake, which are all the old per-instruction Tick changed outside its own counters, and the
+    // counters catch up in Sync. Any outside call syncs first and marks the state dirty.
+    // Defining FROND_ISP_TICK_VERIFY at the top of this header checks each step against the old
+    // per-instruction Tick and aborts on a difference (slow, for testing only).
+    uint64 cachedHz=0;
+    int clockHandle=0;
+    void Sync() { if(lastSeen>lastCycle) Advance(lastSeen,true); }
+    void Advance(uint64 now, bool quiet);
+    void Count(uint64 now, bool quiet);
+    void Touch() {
+        Sync(); dirty=true; nextEvent=0;
+#ifdef FROND_ISP_TICK_VERIFY
+        shadow.valid=false;
+#endif
+    }
+    void CycleFull();
+    void PlanNextEvent();
+#ifdef FROND_ISP_TICK_VERIFY
+    // The counters as the old per-instruction Tick left them, checked against every catch-up.
+    struct Shadow { uint64 lastCycle=0, fractional=0, resetCycles=0; std::array<uint64,2> ports{}; uint32 frame=0; bool valid=false; };
+    mutable Shadow shadow;
+    void VerifyQuiet(uint64 now) const;
+    void ShadowCheck() const;
+    void ShadowTake() { shadow={lastCycle,fractional,resetCycles,portResetCycles,regs[0x0e],true}; }
+#endif
     uint32 Read(emuptr, int);
     uint32 DeviceRead();
     void DeviceWrite(uint16);
