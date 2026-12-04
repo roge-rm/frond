@@ -131,7 +131,13 @@ class EmRegsVZDana : public EmRegsVZ, public EmSPISlave {
     // Called from ScaleCycles so the ISP's cycle stamps follow the session's.
     std::function<void(uint32 factor)> cycleScaleSink;
     void SyncUsbSupply();
-    void SetHcIrqPin(bool high) { auto old=hcIrqHigh; hcIrqHigh=high; UpdateIRQ3(old ? 0x40 : 0); }
+    // The ISP refreshes its pin after every instruction. A steady pin skips UpdateIRQ3 when that
+    // would change nothing and its port D read can't reach InputReady, which has side effects.
+    void SetHcIrqPin(bool high) {
+        auto old=hcIrqHigh; hcIrqHigh=high;
+        if(old==high && (resetAsserted || packetIndex || stAsleep || !keysDirty) && IRQ3Settled(high ? 0x40 : 0)) return;
+        UpdateIRQ3(old ? 0x40 : 0);
+    }
     void SetDcIrqPin(bool high) { auto old=dcIrqHigh; dcIrqHigh=high; UpdateIRQ2(old ? 0x20 : 0); }
     bool SetVirtualAnalogueInputs(uint16 mainBattery, uint16 supply, bool packDetectHigh) {
         if(mainBattery>4095 || supply>4095) return false;

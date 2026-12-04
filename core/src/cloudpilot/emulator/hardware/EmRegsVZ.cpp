@@ -2695,6 +2695,29 @@ void EmRegsVZ::UpdateIRQ3(uint8 oldBit) {
     UpdateInterrupts();
 }
 
+// True when UpdateIRQ3 with the IRQ3 pin held at pin (0 or 0x40) would change nothing: the
+// pending bit already matches, the status registers are current, and a set status already has
+// SPCFLAG_INT. The caller makes sure reading port D would have no side effects.
+bool EmRegsVZ::IRQ3Settled(uint8 pin) {
+    uint8 pdsel = READ_REGISTER(portDSelect);
+    uint16 icr = READ_REGISTER(intControl);
+
+    uint8 polarity = ((icr & 0x2000) >> 7);
+    uint8 edge = ((icr & 0x0200) >> 3);
+
+    // UpdateIRQ3's edge terms are zero when the pin hasn't moved.
+    uint8 value = (~edge & polarity & pin) | (~edge & ~polarity & ~pin);
+    value &= ~pdsel;
+    value &= 0x40;
+
+    if ((READ_REGISTER(intPendingHi) & 0x04) != (value >> 4)) return false;
+
+    const uint16 statusHi = f68VZ328Regs.intPendingHi & ~f68VZ328Regs.intMaskHi;
+    const uint16 statusLo = f68VZ328Regs.intPendingLo & ~f68VZ328Regs.intMaskLo;
+    if (f68VZ328Regs.intStatusHi != statusHi || f68VZ328Regs.intStatusLo != statusLo) return false;
+    return !(statusHi || statusLo) || (regs.spcflags & SPCFLAG_INT);
+}
+
 // ---------------------------------------------------------------------------
 //		� EmRegsVZ::UARTStateChanged
 // ---------------------------------------------------------------------------
