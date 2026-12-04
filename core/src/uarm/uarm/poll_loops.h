@@ -12,7 +12,7 @@
 // A pass changes only the loaded register, the counter and the flags. Matched by these instructions, from
 // the head (the load) to the branch back, wherever they sit.
 
-enum class PollLoopKind : uint8_t { e2NandReady, e2NandBusy, spitzVsyncLow, spitzVsyncHigh };
+enum class PollLoopKind : uint8_t { e2NandReady, e2NandBusy, txNandReady, spitzVsyncLow, spitzVsyncHigh };
 
 struct PollLoop {
     PollLoopKind kind;
@@ -37,9 +37,14 @@ constexpr uint32_t kPollLoopE2NandReady[] = {0xe5910000, 0xe3100c80, 0x0afffffc}
 constexpr uint32_t kPollLoopE2NandBusy[] = {0xe5921000, 0xe2011c80, 0xe3510000,
                                             0x12800001, 0x13500f7d, 0x3afffff9};
 
+// Tungsten T|X NAND driver at 208b1bc4 (loaded from NAND), wait for R/B (GPIO 18, GPLR0 bit 18) to go high:
+// ldr r0, [r1]; tst r0, #0x40000; beq head.
+constexpr uint32_t kPollLoopTxNandReady[] = {0xe5910000, 0xe3100a40, 0x0afffffc};
+
 constexpr PollLoop kPollLoops[] = {
     {PollLoopKind::e2NandReady, kPollLoopE2NandReady, 3, 0, 1, 0x8000, false, kNoCounter, 0, 0, CpuDelayProfile::e2},
     {PollLoopKind::e2NandBusy, kPollLoopE2NandBusy, 6, 1, 2, 0x8000, true, 0, 500, 0, CpuDelayProfile::e2},
+    {PollLoopKind::txNandReady, kPollLoopTxNandReady, 3, 0, 1, 0x40000, false, kNoCounter, 0, 0, CpuDelayProfile::tx},
 };
 
 // Sharp Zaurus kernel idle at c0030bcc and c0030c30 on the SL-C3000 and SL-C3100 (c0030e84 on the SL-C1000,
@@ -88,6 +93,7 @@ inline uint32_t pollStaying(const PollLoop &l, uint32_t v, const uint32_t *r) {
 inline uint32_t pollAfter(const PollLoop &l, uint32_t v, uint32_t passes, uint32_t *r, uint32_t flags) {
     switch (l.kind) {
         case PollLoopKind::e2NandReady:
+        case PollLoopKind::txNandReady:
             // tst with a rotated immediate: Z from the clear bit, C from the immediate's bit 31 (0), V kept.
             r[l.value] = v;
             return 0x40000000u | (flags & 0x10000000u);
