@@ -21,6 +21,11 @@ class SonyMa2Sound {
     void Write(uint64_t now, uint64_t clock, uint8_t data);
     uint8_t Read(uint64_t now, uint64_t clock);
     void Advance(uint64_t cycles, uint64_t clock);
+    // True when Advance has work at this cycle: a set ADPCM, FM or sequence deadline is reached.
+    // A zero deadline (none) wraps to the largest value and never matches.
+    bool Due(uint64_t cycles) const {
+        return cycles > adpcmDeadline - 1 || cycles > fmDeadline - 1 || cycles > sequenceDeadline - 1;
+    }
     void Save(Chunk& chunk);
     void Save(ChunkProbe& chunk);
     bool Load(Chunk& chunk, uint64_t now);
