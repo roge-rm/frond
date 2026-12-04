@@ -2441,7 +2441,9 @@ for line in s.makefile('rb'):
             QStringList psion;
             for (auto* a : menu->actions())
                 if (a->text() == "Psion") for (auto* b : a->menu()->actions()) psion << b->text();
-            const QStringList expectedPsion{"Psion Series 5", "Geofox One", "Psion Series 5mx", "Ericsson MC218", "Psion Revo", "Oregon Osaris", "Psion Series 5mx Pro",
+            const QStringList expectedPsion{"Psion Series 3", "Acorn Pocket Book", "Psion Series 3a", "Acorn Pocket Book II", "Psion Workabout",
+                                            "Psion Series 3c", "Psion Siena", "Psion Series 5", "Geofox One", "Psion Workabout MX", "Psion Series 3mx",
+                                            "Psion Series 5mx", "Ericsson MC218", "Psion Revo", "Oregon Osaris", "Psion Series 5mx Pro",
                                             "Psion Revo Plus", "Psion Revo 618c"};
             QCOMPARE(psion, expectedPsion);
             zodiac1->trigger();

@@ -107,11 +107,14 @@ class ZaurusCfTest {
     }
 
     @Test fun showsTheCoresMessage() = withDir { dir ->
-        val archive = File(dir, "hdd1.tar.gz").apply { writeBytes(hdd1Archive(fonts = false)) }
+        val archive = File(dir, "hdd1.tar.gz").apply { writeBytes(hdd1Archive(fonts = false, fontFiles = false)) }
         val error = assertThrows(IOException::class.java) { build(archive, File(dir, "cf.img")) }
         assertEquals("Direct boot needs the stock LC Fonts. Choose a CS0 dump or a complete HDD1 with LC Fonts.", error.message)
         // Without the font check the same archive builds.
         build(archive, File(dir, "cf2.img"), requireFonts = false)
+        // Empty LC Font files on the SL-C3000 get placeholders, so the font check passes.
+        val empty = File(dir, "empty.tar.gz").apply { writeBytes(hdd1Archive(fonts = false)) }
+        build(empty, File(dir, "cf4.img"))
 
         val junk = File(dir, "junk.bin").apply { writeBytes(ByteArray(4096) { 7 }) }
         assertTrue(assertThrows(IOException::class.java) { build(junk, File(dir, "cf3.img")) }.message!!.isNotEmpty())
@@ -143,7 +146,8 @@ class ZaurusCfTest {
     }
 
     // A small HDD1-shaped archive: hdd1 with its file list and a factory seed holding hdd2 and hdd3.
-    private fun hdd1Archive(fonts: Boolean): ByteArray {
+    // `fonts` fills the LC Font files, `fontFiles` false leaves them out.
+    private fun hdd1Archive(fonts: Boolean, fontFiles: Boolean = true): ByteArray {
         val seed = gzip(tar {
             dir("hdd2"); dir("hdd2/etc"); file("hdd2/etc/passwd", "root:x:0:0::/home/root:/bin/sh\n".toByteArray())
             dir("hdd3"); dir("hdd3/Documents"); file("hdd3/Documents/readme.txt", "hello\r\n".toByteArray())
@@ -153,7 +157,7 @@ class ZaurusCfTest {
             file("hdd1/.sys/hdlist1.dat", "./usr\n".toByteArray())
             file("hdd1/.sys/hdimage2.tgz", seed)
             for (d in listOf("usr", "usr/QtPalmtop.rom", "usr/QtPalmtop.rom/lib", "usr/QtPalmtop.rom/lib/fonts")) dir("hdd1/$d")
-            for (height in listOf(10, 12, 16, 18, 20, 24, 36))
+            if (fontFiles) for (height in listOf(10, 12, 16, 18, 20, 24, 36))
                 file("hdd1/usr/QtPalmtop.rom/lib/fonts/lcfont_${height * 10}_50_t10.qpf",
                     if (fonts) ByteArray(3000) { (it * height).toByte() } else ByteArray(0))
         })

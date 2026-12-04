@@ -14,13 +14,15 @@ class DevicePickerTest {
     @Test fun everyDeviceHasAGroupAndADate() {
         for (d in Device.shown) {
             assertTrue("${d.id} has no group", d.group in deviceGroups)
-            assertTrue("${d.id} has no release date", d.released / 100 in 1996..2010 && d.released % 100 in 1..12)
+            // Month 00 when only the year is known.
+            assertTrue("${d.id} has no release date", d.released / 100 in 1991..2010 && d.released % 100 in 0..12)
         }
         assertEquals(Device.shown.size, DevicePicker.groups().sumOf { it.second.size })
     }
 
     @Test fun psionsUseThePsionGroupAndSavedMachinesResolve() {
-        val expected = listOf(Device.PSION_SERIES_5_ID, Device.GEOFOX_ID, "psion-5mx", "psion-mc218", "psion-revo", Device.OSARIS_ID, "psion-5mx-pro", "psion-revo-plus", "psion-revo-618c")
+        val expected = listOf("psion-3", "acorn-pocket-book", "psion-3a", "acorn-pocket-book-2", "psion-workabout", "psion-3c", "psion-siena",
+            Device.PSION_SERIES_5_ID, Device.GEOFOX_ID, "psion-workabout-mx", "psion-3mx", "psion-5mx", "psion-mc218", "psion-revo", Device.OSARIS_ID, "psion-5mx-pro", "psion-revo-plus", "psion-revo-618c")
         assertEquals(expected, ids("Psion"))
         for (id in expected) assertEquals(id, Device.byId(id)?.id)
     }
