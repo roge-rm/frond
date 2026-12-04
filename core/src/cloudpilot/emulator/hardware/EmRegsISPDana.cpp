@@ -1,5 +1,6 @@
 #include "EmRegsISPDana.h"
 #include <cstdio>
+#include <cstdlib>
 #include "EmCPU68K.h"
 #include "EmHAL.h"
 #include <algorithm>
@@ -602,6 +603,9 @@ template <typename T> void EmRegsISPDana::SaveState(T& s) {
 }
 void EmRegsISPDana::Load(SavestateLoader<ChunkType>& l) {
     Touch();
+    // Nothing to catch up while loading: a callback that reaches Sync must not count from the
+    // loaded lastCycle to the old lastSeen.
+    lastSeen=0;
     LoadState(l);
     lastSeen=lastCycle;
 }
