@@ -173,7 +173,10 @@ class SoC {
     virtual bool HardResetSupported() const { return true; }
     bool TreoHardResetPowerHeld() { return jammedKey == keyIdPower && GetDeviceType() == deviceTypeTreo650; }
     // The rx1950 was made with a CEBL of any firmware; its session records that (MachineSession.h).
-    virtual bool AnyFirmware() const { return false; }
+    // --any-firmware with a named device: the ROM's identity wasn't checked; the session records it.
+    virtual bool AnyFirmware() const { return anyFirmwareRun; }
+    void SetAnyFirmware(bool on) { anyFirmwareRun = on; }
+    bool anyFirmwareRun = false;
     // A saved session opened again after `seconds` closed: a board whose RTC is kept in the state and runs on guest
     // time moves it on by that much, as if the device had slept. Boards that read the host's clock live (PXA, PV)
     // have nothing to do, but the Treo's state keeps its time at the save.
