@@ -4325,7 +4325,10 @@ int main(int argc, char** argv) {
             cerr << error << endl;
             return 1;
         }
-        metadata.anyRom = gAnyFirmware && !options.device.empty();
+        // The session records the flag only when the ROM fails the identity checks without it.
+        const DeviceProfile5* strictProfile = nullptr;
+        metadata.anyRom = gAnyFirmware && !options.device.empty() &&
+                          !checkRom(image.data(), image.size(), options.device, strictProfile, nullptr, false).empty();
         cout << details.str() << "network redirect " << (Feature::GetNetworkRedirection() ? "on" : "off") << endl;
         if (options.checkOnly) return 0;
         runtimeCards.SetDevice(profile->deviceType);

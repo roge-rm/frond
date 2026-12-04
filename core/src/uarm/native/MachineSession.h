@@ -110,7 +110,7 @@ inline std::filesystem::path machineFolderForSave(const std::filesystem::path& p
     return folder;
 }
 
-// The session metadata, one record a line: "any-firmware" for an rx1950 made with --any-firmware,
+// The session metadata, one record a line: "any-firmware" for a machine made with --any-firmware that needed it (an rx1950 or a ROM the identity checks refused),
 // "saved-at N", the host's time at the save in Unix seconds, and "zaurus-microdrive-v1 TOKEN", the Zaurus
 // Microdrive generation a save published. Older sessions hold "any-firmware" alone or nothing.
 inline constexpr char anyFirmwareRecord[] = "any-firmware";
