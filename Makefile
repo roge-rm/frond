@@ -129,7 +129,7 @@ test-card-swap: out/frond
 	$(CC) -std=gnu99 -O1 -g -Icore/src/common -c core/src/common/zip/miniz.c \
 		-o $(OBJ_ROOT)/miniz-card-swap.o
 	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter \
-		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common \
+		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common -Icore/src/v30 \
 		tests/card-swap.cpp core/src/common/session/session_file5.cpp core/src/common/md5.cpp \
 		core/src/uarm/uarm/sdcard.cpp core/src/uarm/uarm/mmiodev_MemoryStickController.cpp \
 		$(OBJ_ROOT)/miniz-card-swap.o $(COMMON_LIB) -lz -o $(OBJ_ROOT)/test-card-swap
@@ -150,7 +150,7 @@ test-card-tool: out/frond
 	$(CC) -std=gnu99 -O1 -g -Icore/src/common -c core/src/common/zip/miniz.c \
 		-o $(OBJ_ROOT)/miniz-card-tool.o
 	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter \
-		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common \
+		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common -Icore/src/v30 \
 		tests/card-tool.cpp core/src/common/session/session_file5.cpp core/src/common/md5.cpp \
 		core/src/uarm/uarm/sdcard.cpp core/src/uarm/uarm/mmiodev_MemoryStickController.cpp \
 		$(OBJ_ROOT)/miniz-card-tool.o $(COMMON_LIB) -lz -o $(OBJ_ROOT)/test-card-tool
@@ -163,7 +163,7 @@ test-session-v7: prepare
 	$(CC) -std=gnu99 -O1 -g -Icore/src/common -c core/src/common/zip/miniz.c \
 		-o $(OBJ_ROOT)/miniz-session-v7.o
 	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -Werror \
-		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common \
+		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common -Icore/src/v30 \
 		tests/session-v7.cpp core/src/common/session/session_file5.cpp \
 		core/src/common/md5.cpp core/src/uarm/uarm/sdcard.cpp $(OBJ_ROOT)/miniz-session-v7.o \
 		-o $(OBJ_ROOT)/test-session-v7
@@ -1743,7 +1743,7 @@ test-zodiac-session-cards: $(OBJ_ROOT)/test-zodiac-session-cards
 $(OBJ_ROOT)/test-zodiac-session-cards: out/frond tests/zodiac-session-cards.cpp
 	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' > $(OBJ_ROOT)/zodiac-session-cards-core.rsp
 	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter \
-		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common \
+		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common -Icore/src/v30 \
 		tests/zodiac-session-cards.cpp @$(OBJ_ROOT)/zodiac-session-cards-core.rsp $(COMMON_LIB) \
 		$(CPU_TEST_LDLIBS) -lz -o $(OBJ_ROOT)/test-zodiac-session-cards
 
