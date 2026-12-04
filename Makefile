@@ -1258,10 +1258,13 @@ test-compatibility: $(OBJ_ROOT)/test-compatibility-core
 
 test: test-treo650-native-import test-treo650-import
 .PHONY: test-treo650-native-import
-test-treo650-native-import: $(COMMON_LIB)
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Icore/src/common tests/treo650-native-import.cpp \
-		$(COMMON_LIB) -lz -o $(OBJ_ROOT)/test-treo650-native-import
+test-treo650-native-import: $(OBJ_ROOT)/test-treo650-native-import
 	$(OBJ_ROOT)/test-treo650-native-import $(TREO650_NATIVE_IMPORT_TEST_ARGS)
+
+# Also makes the Treo pair for tests/device-rom.py (--extract).
+$(OBJ_ROOT)/test-treo650-native-import: tests/treo650-native-import.cpp $(COMMON_LIB)
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Icore/src/common tests/treo650-native-import.cpp \
+		$(COMMON_LIB) -lz -o $@
 
 .PHONY: test-treo650-import
 test-treo650-import:
@@ -1562,7 +1565,7 @@ device-profiles: prepare
 	mkdir -p out
 	$(CXX) -std=c++17 -O2 -Icore/src/common tools/device-profiles.cpp -o out/frond-device-profiles
 
-test-device-profiles: out/frond out/frond-68k device-profiles
+test-device-profiles: out/frond out/frond-68k device-profiles $(OBJ_ROOT)/test-treo650-native-import
 	$(CXX) -std=c++17 -O1 -g -Icore/src/common -Icore/src/uarm/uarm \
 		tests/device-profiles.cpp core/src/uarm/uarm/device_configuration.cpp \
 		$(COMMON_LIB) -o $(OBJ_ROOT)/test-device-profiles

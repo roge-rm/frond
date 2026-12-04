@@ -18,7 +18,7 @@ inline QString folder(const QString& root, Device device) { return root + '/' + 
 inline QString treoSelected(const QString& root) {
     QFile selection(folder(root, treoDevice) + "/variant");
     const auto value = selection.open(QIODevice::ReadOnly) ? selection.read(16).trimmed() : QByteArray{};
-    return value == "gsm" || value == "sprint" ? QString::fromLatin1(value) : QString();
+    return value == "gsm" || value == "sprint" || value == "other" ? QString::fromLatin1(value) : QString();
 }
 
 inline QString treoVariantFolder(const QString& root, const QString& variant) {
@@ -33,15 +33,17 @@ inline QString treoVariantKey(const QString& ipl) {
     }
 }
 
+// "other" holds an updater imported with "Allow unsupported ROMs" whose IPL isn't a stock one; it runs with --any-firmware.
 inline bool treoVariantInstalled(const QString& root, const QString& variant) {
-    if (variant != "gsm" && variant != "sprint") return false;
+    if (variant != "gsm" && variant != "sprint" && variant != "other") return false;
     const auto path = treoVariantFolder(root, variant);
-    return treoVariantKey(path + "/nor.bin") == variant && treoPair(path + "/nor.bin", path + "/nand.bin");
+    const bool other = variant == "other";
+    return treoVariantKey(path + "/nor.bin") == (other ? QString() : variant) && treoPair(path + "/nor.bin", path + "/nand.bin", other);
 }
 
 inline QStringList treoInstalled(const QString& root) {
     QStringList variants;
-    for (const QString& variant : {QStringLiteral("gsm"), QStringLiteral("sprint")}) {
+    for (const QString& variant : {QStringLiteral("gsm"), QStringLiteral("sprint"), QStringLiteral("other")}) {
         if (treoVariantInstalled(root, variant)) variants << variant;
     }
     return variants;
@@ -74,7 +76,8 @@ inline bool treoUpdater(const QString& path) {
         treo650Firmware::identifyUpdater(input.size(), sha.result().toHex().toStdString()) != treo650Firmware::Variant::Unknown;
 }
 
-inline QString importTreo(const QString& root, const QString& input) {
+// anyFirmware is the "Allow unsupported ROMs" setting; unsupportedUsed says the updater got in only because of it.
+inline QString importTreo(const QString& root, const QString& input, bool anyFirmware = false, bool* unsupportedUsed = nullptr) {
     const auto directory = folder(root, treoDevice);
     if (!QDir().mkpath(directory)) return QStringLiteral("Couldn't save the firmware.");
     QTemporaryDir scratch(directory + "/.import-XXXXXX");
@@ -82,10 +85,13 @@ inline QString importTreo(const QString& root, const QString& input) {
     if (!scratch.isValid() || !QDir().mkdir(staged)) return QStringLiteral("Couldn't stage the firmware.");
     const auto nor = staged + "/nor.bin";
     const auto nand = staged + "/nand.bin";
-    const auto error = treo650Firmware::ImportUpdater(input.toStdString(), nor.toStdString(), nand.toStdString());
+    const bool known = treoUpdater(input);
+    const auto error = treo650Firmware::ImportUpdater(input.toStdString(), nor.toStdString(), nand.toStdString(), anyFirmware);
     if (!error.empty()) return QString::fromStdString(error);
-    const auto variant = treoVariantKey(nor);
-    if (!treoPair(nor, nand) || variant.isEmpty()) return QStringLiteral("Couldn't read the Treo 650 firmware.");
+    auto variant = treoVariantKey(nor);
+    if (variant.isEmpty() && anyFirmware) variant = QStringLiteral("other");
+    if (!treoPair(nor, nand, variant == "other") || variant.isEmpty()) return QStringLiteral("Couldn't read the Treo 650 firmware.");
+    if (unsupportedUsed) *unsupportedUsed = !known;
 
     QLockFile lock(directory + "/.firmware.lock");
     lock.setStaleLockTime(0);
@@ -119,7 +125,10 @@ inline QString storedPrimaryFirmware(const QString& root, Device device) {
 // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever the setting is on);
 // launches then pass --any-firmware, and it keeps opening with the setting off.
 inline QString anyFirmwareMarker(const QString& root, Device device) { return folder(root, device) + "/any-firmware"; }
-inline bool storedAnyFirmware(const QString& root, Device device) { return QFileInfo(anyFirmwareMarker(root, device)).isFile(); }
+inline bool storedAnyFirmware(const QString& root, Device device) {
+    if (isTreo(device)) return treoSelected(root) == "other";
+    return QFileInfo(anyFirmwareMarker(root, device)).isFile();
+}
 inline QString storedNand(const QString& root, Device device) {
     if (nandBootDevice(device)) return {};
     const auto path = isTreo(device) ? storedTreoPair(root).second : folder(root, device) + "/nand.bin";
@@ -177,7 +186,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
                             Device* resolved = nullptr, bool anyFirmware = false, bool* unsupportedUsed = nullptr) {
     Device device = chosen;
     if (isTreo(chosen) || (chosen == Device::automatic && treoUpdater(norPicked))) {
-        const auto error = importTreo(root, norPicked);
+        const auto error = importTreo(root, norPicked, anyFirmware, unsupportedUsed);
         if (error.isEmpty() && resolved) *resolved = treoDevice;
         return error;
     }
@@ -196,22 +205,6 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
     const bool keepNor = norPath.isEmpty();
     if (!QDir().mkpath(directory)) return QStringLiteral("Couldn't save the firmware.");
     const auto nor = storedPrimaryFirmware(root, device), nand = directory + "/nand.bin";
-    if (nandBootDevice(device)) {
-        QFile input(norPath);
-        QSaveFile output(nor);
-        if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly))
-            return QStringLiteral("Couldn't save the firmware.");
-        char buffer[64 * 1024];
-        qint64 count;
-        while ((count = input.read(buffer, sizeof(buffer))) > 0)
-            if (output.write(buffer, count) != count) return QStringLiteral("Couldn't save the firmware.");
-        if (count < 0 || output.size() != qint64(profile(device).nandSize) || !output.commit())
-            return QStringLiteral("Couldn't save the firmware.");
-        if (resolved) *resolved = device;
-        return {};
-    }
-    auto cleanup = [&] { QFile::remove(nor + ".part"); QFile::remove(nand + ".part"); };
-    cleanup();
     // The marker is set first, so a failed write stops the import before any file changes.
     const auto marker = anyFirmwareMarker(root, device);
     const bool hadMarker = QFile::exists(marker);
@@ -221,6 +214,27 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         QFile file(marker);
         return file.open(QIODevice::WriteOnly);
     };
+    if (nandBootDevice(device)) {
+        if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
+        QFile input(norPath);
+        QSaveFile output(nor);
+        if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
+            setMarker(hadMarker);
+            return QStringLiteral("Couldn't save the firmware.");
+        }
+        char buffer[64 * 1024];
+        qint64 count;
+        while ((count = input.read(buffer, sizeof(buffer))) > 0)
+            if (output.write(buffer, count) != count) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
+        if (count < 0 || output.size() != qint64(profile(device).nandSize) || !output.commit()) {
+            setMarker(hadMarker);
+            return QStringLiteral("Couldn't save the firmware.");
+        }
+        if (resolved) *resolved = device;
+        return {};
+    }
+    auto cleanup = [&] { QFile::remove(nor + ".part"); QFile::remove(nand + ".part"); };
+    cleanup();
     if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
     if ((!keepNor && !QFile::copy(norPath, nor + ".part")) || (!nandPath.isEmpty() && !QFile::copy(nandPath, nand + ".part"))) {
         cleanup();

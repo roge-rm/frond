@@ -210,15 +210,23 @@ Bytes ReadDatabase(View volume, View descriptor) {
     return result;
 }
 
-Pieces Extract(const fs::path& path) {
+// Where the cabinet appended to an installer starts: the first "MSCF" whose declared size runs to the end.
+size_t FindCabinet(View exe) {
+    for (size_t at = exe.find("MSCF"); at != View::npos; at = exe.find("MSCF", at + 1))
+        if (exe.size() - at >= 12 && Little(exe, at + 8, 4) == exe.size() - at) return at;
+    throw InvalidUpdater{};
+}
+
+Pieces Extract(const fs::path& path, bool anyUpdater) {
     const auto exe = ReadUpdater(path);
     const auto hash = frondSync::Sha256Hex(exe.data(), exe.size());
     const auto variant = identifyUpdater(exe.size(), hash);
-    if (variant == Variant::Unknown)
+    if (variant == Variant::Unknown && !anyUpdater)
         throw std::runtime_error("Choose the Treo 650 GSM 1.20 LAP or Sprint 1.12 updater.");
 
-    // The two stock installers have a Microsoft cabinet appended to their executable.
-    const size_t cabinetOffset = variant == Variant::Gsm120 ? 168608 : 168609;
+    // The two stock installers have a Microsoft cabinet appended to their executable; another one is searched for.
+    const size_t cabinetOffset = variant == Variant::Gsm120 ? 168608 : variant == Variant::Sprint112 ? 168609
+                                                                                                    : FindCabinet(AsView(exe));
     const auto cab = ReadCabinet(AsView(exe).substr(cabinetOffset));
     const auto header = cab.Read(cab.header);
     const auto volume = cab.Read(cab.volume);
@@ -246,7 +254,7 @@ Pieces Extract(const fs::path& path) {
         }
     }
     Require(std::none_of(found.begin(), found.end(), [](const Bytes& bytes) { return bytes.empty(); }));
-    Require(identifyIpl(found[0].data(), found[0].size()) == variant);
+    Require(variant == Variant::Unknown ? iplLayout(found[0].size()) : identifyIpl(found[0].data(), found[0].size()) == variant);
     Pieces result{std::move(found[0]), std::move(found[1]), std::move(found[2]), std::move(found[3]), {}};
     const auto first = AsView(found[4]);
     Require(Slice(first, 0, 13) == "HACKSPLIT:04:" && Slice(first, 21, 1).front() == 0);
@@ -417,9 +425,9 @@ bool WriteNew(const fs::path& path, const Bytes& bytes) {
 }
 
 std::string ImportUpdater(const std::string& inputPath, const std::string& iplPath,
-                          const std::string& flashPath) {
+                          const std::string& flashPath, bool anyUpdater) {
     try {
-        const auto pieces = Extract(fs::u8path(inputPath));
+        const auto pieces = Extract(fs::u8path(inputPath), anyUpdater);
         const auto flash = BuildFlash(pieces);
         const auto iplFile = fs::u8path(iplPath);
         const auto flashFile = fs::u8path(flashPath);

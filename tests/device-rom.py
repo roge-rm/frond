@@ -42,6 +42,17 @@ def sha(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+# The firmware folder above deviceimages/palm, for the other families' private images.
+IMAGES = Path(os.environ.get('FROND_DEVICE_IMAGES') or '/srv/downloads/backup/deviceimages/palm').parent
+SIBO_MODELS = ('psion-3', 'acorn-pocket-book', 'psion-3a', 'acorn-pocket-book-2', 'psion-3c', 'psion-3mx',
+               'psion-siena', 'psion-workabout', 'psion-workabout-mx')
+
+
+def bytes_file(path, data):
+    path.write_bytes(bytes(data))
+    return path
+
+
 def synthetic_suite(args):
     """Malformed TG50 inputs reject before creating a guest machine."""
     profile = next(p for p in PROFILES if p['name'] == args.device)
@@ -204,6 +215,109 @@ def synthetic_suite(args):
             status, output = run('--rom', str(plain), '--device', 'palm-iiix', '--run-for', '1')
             self.assertEqual(status, 0, output)
             self.assertIn('guest seconds', output)
+
+        def any_firmware_case(self, name, device, image, *extra, timeout=120):
+            # An image the identity checks refuse: refused without the flag, starts and saves with --any-firmware
+            # --device, and the saved machine reopens with no flags.
+            env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'}
+
+            def run(*command):
+                result = subprocess.run([str(CORE), *command, '--no-sound'], capture_output=True, text=True,
+                                        timeout=timeout, env=env)
+                return result.returncode, result.stdout + result.stderr
+
+            saved = self.root / f'{name}.frond'
+            script = self.root / f'{name}.txt'
+            script.write_text(f'save-session {saved}\nquit\n')
+            status, output = run(str(image), *extra, '--device', device, '--run-for', '1')
+            self.assertNotEqual(status, 0, output)
+            status, output = run(str(image), *extra, '--device', device, '--any-firmware', '--script', str(script))
+            self.assertEqual(status, 0, output)
+            self.assertIn('wrote session to', output)
+            status, output = run(str(saved.with_suffix('')), '--run-for', '1')
+            self.assertEqual(status, 0, output)
+            self.assertIn('bounded run complete', output)
+
+        def refused_with_flag(self, device, image, message, *extra):
+            result = subprocess.run([str(CORE), str(image), *extra, '--device', device, '--any-firmware', '--no-sound',
+                                     '--run-for', '1'], capture_output=True, text=True, timeout=60,
+                                    env={**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'})
+            output = result.stdout + result.stderr
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertIn(message, output)
+
+        def test_any_firmware_sibo(self):
+            # Every SIBO model: a ROM of its size with a V30 reset jump runs under the flag; a file without the jump
+            # or of another size doesn't. Siena 4.08 is a real ROM Frond doesn't list.
+            sizes = {p['name']: p['nor_bytes'] for p in PROFILES if p['name'] in SIBO_MODELS}
+            self.assertEqual(set(sizes), set(SIBO_MODELS))
+            for device, size in sizes.items():
+                with self.subTest(device=device):
+                    image = self.root / f'{device}.bin'
+                    rom = bytearray(size)
+                    rom[size - 16:size - 11] = b'\xea\0\0\0\xf0'
+                    image.write_bytes(rom)
+                    self.any_firmware_case(device, device, image)
+                    image.write_bytes(bytes(size))
+                    self.refused_with_flag(device, image, 'SIBO firmware does not match')
+                    image.write_bytes(bytes(rom[:size // 2]))
+                    self.refused_with_flag(device, image, 'SIBO firmware does not match')
+            siena = IMAGES / 'psion/Psion/Siena/vine_v4.08f_eng.bin'
+            if siena.is_file():
+                self.any_firmware_case('siena-408', 'psion-siena', siena)
+
+        def test_any_firmware_hp360lx(self):
+            nk = IMAGES / 'winmobile/HP/320LX/hp_320lx_ce2/nk.bin'
+            if not nk.is_file():
+                self.skipTest('needs the HP CE 2.0 nk.bin')
+            rom = bytearray(nk.read_bytes())
+            # One file fewer in the ROM header's file count: the stock check fails, the kernel still boots.
+            struct.pack_into('<I', rom, 0x9066ac + 48, struct.unpack_from('<I', rom, 0x9066ac + 48)[0] - 1)
+            image = self.root / 'hp-other.bin'
+            image.write_bytes(rom)
+            self.any_firmware_case('hp-360lx', 'hp-360lx', image, timeout=180)
+            image.write_bytes(rom[:-1])
+            self.refused_with_flag('hp-360lx', image, 'firmware does not match')
+
+        def test_any_firmware_z22(self):
+            nand = IMAGES / 'palm/Palm/Z22/Palm-Z22-nand.bin'
+            if not nand.is_file():
+                self.skipTest('needs the Palm Z22 NAND')
+            data = bytearray(nand.read_bytes())
+            data[0x58] ^= 0x20  # the IPL's TIGA tag
+            image = self.root / 'z22-other.bin'
+            image.write_bytes(data)
+            self.any_firmware_case('palm-z22', 'palm-z22', image)
+            image.write_bytes(data[:-528])
+            self.refused_with_flag('palm-z22', image, 'expected a raw Palm Z22 NAND image')
+
+        def test_any_firmware_treo650(self):
+            importer = OBJ / 'test-treo650-native-import'
+            folder = IMAGES / 'palm/Palm/Treo-650'
+            if not importer.is_file():
+                self.skipTest('needs build/out/test-treo650-native-import')
+            ran = False
+            for updater in ('Treo_650_Updater_1_20_LAP.zip', 'Treo_650_Updater_1_12.zip'):
+                if not (folder / updater).is_file():
+                    continue
+                ran = True
+                with self.subTest(updater=updater):
+                    ipl, flash = self.root / 'ace-ipl', self.root / 'flash.bin'
+                    ipl.unlink(missing_ok=True)
+                    flash.unlink(missing_ok=True)
+                    subprocess.run([str(importer), '--extract', str(folder / updater), str(ipl), str(flash)], check=True,
+                                   timeout=120)
+                    data = bytearray(ipl.read_bytes())
+                    data[-1] ^= 0xff  # padding at the end of the IPL
+                    other = self.root / 'ace-ipl-other'
+                    other.write_bytes(data)
+                    self.any_firmware_case('treo-' + updater[19:23], 'palm-treo650', other, '--nand', str(flash))
+                    # The DiskOnChip image is still checked.
+                    self.refused_with_flag('palm-treo650', other, 'invalid DiskOnChip boot image', '--nand', str(other))
+                    self.refused_with_flag('palm-treo650', bytes_file(self.root / 'short-ipl', data[:-1]),
+                                           'requires the IPL and DiskOnChip image', '--nand', str(flash))
+            if not ran:
+                self.skipTest('needs a Treo 650 updater')
 
         def test_sessions(self):
             self.reject(self.session(name='palm-e2'), 'session device profile does not match ROM', selected=False)
