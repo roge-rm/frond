@@ -67,4 +67,11 @@ inline const Firmware* detectFirmware(const uint8_t* data, size_t size) {
     return nullptr;
 }
 
+// What --any-firmware still asks of a ROM for a named SIBO model: the model's ROM size and a V30 far jump
+// in the reset vector, 16 bytes from the end.
+inline bool romLayout(DeviceType5 type, const uint8_t* data, size_t size) {
+    const auto* profile = deviceProfile5(type);
+    return data && profile && deviceTypeIsSibo5(type) && size == profile->norSize && size >= 16 && data[size - 16] == 0xea;
+}
+
 }

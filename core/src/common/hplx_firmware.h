@@ -48,4 +48,8 @@ inline size_t firmwareSize(const uint8_t* data, size_t size) {
     return 0;
 }
 
+// What --any-firmware still asks of an image for the HP 360LX: a raw ROM or full flash dump size. Returns the
+// ROM's length inside it, or 0.
+inline size_t layoutSize(size_t size) { return size == romBytes || size == dumpBytes ? romBytes : 0; }
+
 }  // namespace HpLx

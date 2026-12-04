@@ -437,7 +437,9 @@ open class FrondActivity : SDLActivity() {
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
             if (!device.nandBoot && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psion5mxPro && machineFolder != null) arguments += PsionProImages.arguments(machineFolder)
-            if (extras?.getString(EXTRA_NOR) == null && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
+            // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
+            if (File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
+                arguments += "--any-firmware"
             // A new machine runs in its own folder, where cards above 128 MB live until the first save.
             if (!device.runs68k) session?.let { File(it).parentFile }?.takeIf { (it.isDirectory || it.mkdirs()) && it.canonicalFile != Sessions.folder(this).canonicalFile }?.let {
                 arguments += listOf("--work-folder", it.path)

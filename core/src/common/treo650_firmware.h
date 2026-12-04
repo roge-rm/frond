@@ -38,6 +38,9 @@ inline bool isIpl(const uint8_t* bytes, size_t size) {
     return identifyIpl(bytes, size) != Variant::Unknown;
 }
 
+// What --any-firmware still asks of an IPL: its size. The DiskOnChip image must still pass isBootImage.
+inline bool iplLayout(size_t size) { return size == treo650IplBytes5; }
+
 inline bool isBootImage(const uint8_t* bytes, size_t size) {
     return bytes && size == treo650DiskOnChipBytes5 &&
            std::memcmp(bytes + 13 * 128 * 528, "CNAND", 6) == 0 &&

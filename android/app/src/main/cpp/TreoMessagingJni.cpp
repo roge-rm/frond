@@ -37,8 +37,8 @@ jbyteArray Array(JNIEnv* env, const uint8_t* data, size_t size) {
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_TreoFirmwareNative_importUpdater(
-    JNIEnv* env, jclass, jstring input, jstring ipl, jstring flash) {
-    const auto result = treo650Firmware::ImportUpdater(Text(env, input), Text(env, ipl), Text(env, flash));
+    JNIEnv* env, jclass, jstring input, jstring ipl, jstring flash, jboolean anyUpdater) {
+    const auto result = treo650Firmware::ImportUpdater(Text(env, input), Text(env, ipl), Text(env, flash), anyUpdater);
     return env->NewStringUTF(result.c_str());
 }
 
