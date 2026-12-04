@@ -434,6 +434,61 @@ class FirmwareInputTest : public QObject {
         QVERIFY(rom.flush());
         QVERIFY(!frondFirmware::validateFiles(hp, rom.fileName(), {}).isEmpty());
     }
+    // "Allow unsupported ROMs": off refuses with the same message, on takes it once a device is chosen and says so.
+    void unsupportedRoms() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto zire = frondFirmware::deviceFromId("palm-zire-72");
+        QVERIFY(zire != Device::automatic);
+        // A NOR of the right size with no card header.
+        const auto norPath = dir.filePath("blank-nor");
+        QFile nor(norPath);
+        QVERIFY(nor.open(QIODevice::ReadWrite) && nor.resize(14942208));
+        const auto refused = frondFirmware::validateFiles(zire, norPath, {});
+        QVERIFY(!refused.isEmpty());
+        frondFirmware::Unsupported off;
+        QCOMPARE(frondFirmware::validateFiles(zire, norPath, {}, nullptr, false, {}, &off), refused);
+        QVERIFY(!off.used);
+        frondFirmware::Unsupported on{true};
+        Device resolved = Device::automatic;
+        QCOMPARE(frondFirmware::validateFiles(zire, norPath, {}, &resolved, true, {}, &on), QString());
+        QVERIFY(on.used);
+        QCOMPARE(resolved, zire);
+        QVERIFY(frondFirmware::unsupportedWarning().contains("doesn't recognize this ROM"));
+        // The automatic picker can't guess, and a wrong size is still refused.
+        frondFirmware::Unsupported automatic{true};
+        QVERIFY(!frondFirmware::validateFiles(Device::automatic, norPath, {}, nullptr, true, {}, &automatic).isEmpty());
+        QVERIFY(nor.resize(14942208 - 1));
+        frondFirmware::Unsupported wrongSize{true};
+        QVERIFY(!frondFirmware::validateFiles(zire, norPath, {}, nullptr, true, {}, &wrongSize).isEmpty());
+        // A 68k ROM for another device, and one no profile knows: refused, then taken.
+        const auto pilot = frondFirmware::deviceFromId("pilot-1000");
+        const auto romPath = dir.filePath("odd.rom");
+        QFile rom(romPath);
+        QVERIFY(rom.open(QIODevice::ReadWrite));
+        rom68k(rom, 512 << 10, 4, 0x0020);
+        QVERIFY(frondFirmware::validateFiles(pilot, romPath, {}).contains("Choose Palm IIIx"));
+        frondFirmware::Unsupported other{true};
+        QCOMPARE(frondFirmware::validateFiles(pilot, romPath, {}, nullptr, true, {}, &other), QString());
+        QVERIFY(other.used);
+        rom68k(rom, 512 << 10, 3, 0x0001);
+        QCOMPARE(frondFirmware::validateFiles(pilot, romPath, {}),
+                 QStringLiteral("This ROM isn't one the %1 can run.").arg(frondFirmware::deviceName(pilot)));
+        frondFirmware::Unsupported odd{true};
+        QCOMPARE(frondFirmware::validateFiles(pilot, romPath, {}, nullptr, true, {}, &odd), QString());
+        QVERIFY(odd.used);
+        // No header at all is refused both ways.
+        QVERIFY(rom.resize(0) && rom.resize(512 << 10));
+        frondFirmware::Unsupported none{true};
+        QVERIFY(!frondFirmware::validateFiles(pilot, romPath, {}, nullptr, true, {}, &none).isEmpty());
+        // Stored with the marker, a machine still counts as ready with the setting off.
+        const auto root = dir.filePath("firmware");
+        QVERIFY(nor.resize(14942208));
+        bool used = false;
+        QVERIFY(!frondFirmware::importImages(root, zire, norPath, {}).isEmpty());
+        QCOMPARE(frondFirmware::importImages(root, zire, norPath, {}, nullptr, true, &used), QString());
+        QVERIFY(used && frondFirmware::storedAnyFirmware(root, zire) && frondFirmware::ready(root, zire));
+    }
     void txFiles() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

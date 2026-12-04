@@ -202,6 +202,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     settingsDialog = new SettingsDialog(this);
     settingsDialog->resume->setChecked(settings.value("resume", true).toBool());
     connect(settingsDialog->resume, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("resume", enabled); });
+    settingsDialog->allowUnsupportedRoms->setChecked(settings.value("allowUnsupportedRoms", false).toBool());
+    connect(settingsDialog->allowUnsupportedRoms, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("allowUnsupportedRoms", enabled); });
     settingsDialog->gdbServer->setChecked(settings.value("gdbServer", false).toBool());
     settingsDialog->gdbPort->setValue(settings.value("gdbPort", 2159).toInt());
     connect(settingsDialog->gdbServer, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("gdbServer", enabled); });
@@ -3813,6 +3815,8 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         const auto source = QFileInfo(info.path).canonicalFilePath();
         if (source.isEmpty()) return failure(tr("Choose an existing session file."));
         arguments << source;
+        // A machine added with an unsupported ROM keeps opening it.
+        if (frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
     } else if (!frondFirmware::isZaurus(device)) {
         if (!ensureFirmware(device)) return;
         const auto [primary, nand] = frondFirmware::isTreo(device) ? frondFirmware::storedTreoPair(firmwareRoot()) :

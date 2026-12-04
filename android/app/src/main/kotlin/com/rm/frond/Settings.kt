@@ -48,6 +48,8 @@ data class Settings(
     val linkNetwork: Boolean = false,
     // Opening the app starts the machine used last.
     val resume: Boolean = false,
+    // A ROM the detection doesn't recognize can be added once a device is chosen (Firmware.Unsupported).
+    val allowUnsupportedRoms: Boolean = false,
 ) {
     // HomeActivity passes these to FrondActivity, which runs in its own process.
     fun putInto(intent: Intent): Intent = intent
@@ -77,6 +79,7 @@ data class Settings(
         private const val EXTRA_DEBUGGER_NETWORK = "debuggerNetwork"
         private const val LINK_NETWORK = "linkNetwork"
         private const val RESUME = "resume"
+        private const val ALLOW_UNSUPPORTED_ROMS = "allowUnsupportedRoms"
 
         // Reads the file again when the other process wrote it: Home and the emulator run in their own
         // processes and both change Sound.
@@ -95,6 +98,7 @@ data class Settings(
                 debuggerNetwork = p.getBoolean(EXTRA_DEBUGGER_NETWORK, false),
                 linkNetwork = linkNetwork(p, context.filesDir),
                 resume = p.getBoolean(RESUME, false),
+                allowUnsupportedRoms = p.getBoolean(ALLOW_UNSUPPORTED_ROMS, false),
             )
         }
 
@@ -142,6 +146,7 @@ data class Settings(
                 .putBoolean(EXTRA_DEBUGGER_NETWORK, settings.debuggerNetwork)
                 .putBoolean(LINK_NETWORK, settings.linkNetwork)
                 .putBoolean(RESUME, settings.resume)
+                .putBoolean(ALLOW_UNSUPPORTED_ROMS, settings.allowUnsupportedRoms)
                 .apply()
         }
 
@@ -161,6 +166,7 @@ data class Settings(
                 debuggerNetwork = extras.getBoolean(EXTRA_DEBUGGER_NETWORK, saved.debuggerNetwork),
                 linkNetwork = saved.linkNetwork,
                 resume = saved.resume,
+                allowUnsupportedRoms = saved.allowUnsupportedRoms,
             )
         }
 

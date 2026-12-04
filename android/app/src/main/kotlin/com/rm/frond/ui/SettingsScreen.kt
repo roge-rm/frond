@@ -82,6 +82,7 @@ private fun SettingsList(model: HomeModel) {
             SwitchRow("Immersive mode", s.immersive) { v -> model.update(s.copy(immersive = v)) }
             Header("Startup", Modifier.padding(top = 16.dp))
             SwitchRow("Resume last session on startup", s.resume) { v -> model.update(s.copy(resume = v)) }
+            SwitchRow("Allow unsupported ROMs", s.allowUnsupportedRoms) { v -> model.update(s.copy(allowUnsupportedRoms = v)) }
             Header("Debugger", Modifier.padding(top = 16.dp))
             SwitchRow("gdb server", s.debugger) { v -> model.update(s.copy(debugger = v)) }
             if (s.debugger) {

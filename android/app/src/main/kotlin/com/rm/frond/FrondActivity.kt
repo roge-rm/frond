@@ -419,6 +419,7 @@ open class FrondActivity : SDLActivity() {
         if (saved != null) {
             arguments += saved.path
             arguments += launchCards
+            if (Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
         } else if (device.zaurus && machineFolder != null) {
             arguments += device.coreFlags
             arguments += File(machineFolder, ZaurusImages.NAND).path
