@@ -208,7 +208,9 @@ void EmRegsFMSound::SetTrace(FILE* output) { sound.SetTrace(output, gCPU68K->Cyc
 void EmRegsFMSound::RestoreOutput(uint64 cycles) { sound.RestoreOutput(cycles); }
 
 void EmRegsFMSound::Cycle(void* context, uint64 cycles, Bool) {
-    static_cast<EmRegsFMSound*>(context)->sound.Advance(cycles, EmHAL::GetSystemClockFrequency());
+    // Advance does nothing before a deadline, so skip it and the clock lookup until one is due.
+    auto& sound = static_cast<EmRegsFMSound*>(context)->sound;
+    if (sound.Due(cycles)) sound.Advance(cycles, EmHAL::GetSystemClockFrequency());
 }
 
 // ---------------------------------------------------------------------------
