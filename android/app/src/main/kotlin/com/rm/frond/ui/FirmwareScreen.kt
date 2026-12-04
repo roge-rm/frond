@@ -59,8 +59,9 @@ fun FirmwareScreen(model: HomeModel) {
     var choosing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    // Only the rx1950 has it: any NOR of HP's size, and the stored NOR may stay.
-    var anyFirmware by remember { mutableStateOf(false) }
+    // "Allow unsupported ROMs": a ROM the detection doesn't recognize is taken once a device is chosen, and the rx1950 takes
+    // any NOR of HP's size and keeps the stored one.
+    val anyFirmware = model.settings.allowUnsupportedRoms
     val device = chosen ?: detected
     var variant by remember { mutableStateOf(TreoFirmware.current(context)) }
     var choosingVariant by remember { mutableStateOf(false) }
@@ -162,11 +163,6 @@ fun FirmwareScreen(model: HomeModel) {
                     }
                 },
             )
-            if (device?.rx1950 == true) MachineSwitchRow("Allow other firmware", anyFirmware, listStyle = true, enabled = !busy) {
-                anyFirmware = it
-                error = null
-                norUri?.let { uri -> loadNor(uri, chosen, it) }
-            }
             if (device?.hasSecondaryNand != false) ListItem(
                 headlineContent = { Text(if (device?.rx1950 == true) "OS image (CEOS.nbf)" else if (device?.nandRequired == false) "NAND image (optional)" else "NAND image") },
                 supportingContent = { Text(name(nand) ?: "Not chosen", maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -185,10 +181,11 @@ fun FirmwareScreen(model: HomeModel) {
                     scope.launch {
                         val (result, warning) = withContext(Dispatchers.IO) {
                             val any = anyFirmware && d.rx1950
+                            val unsupported = Firmware.Unsupported(anyFirmware)
                             val r = if (d.treo650 && norUri == null) {
                                 variant?.let { TreoFirmware.select(context, it) } ?: "Import firmware first."
-                            } else Firmware.import(context, d, nand.takeIf { d.hasSecondaryNand }, any, norUri != null)
-                            r to if (r == null) Firmware.importWarning(context, d, any) else null
+                            } else Firmware.import(context, d, nand.takeIf { d.hasSecondaryNand }, anyFirmware, norUri != null, unsupported)
+                            r to if (r == null) (if (unsupported.used && !d.rx1950) Firmware.UNSUPPORTED_WARNING else Firmware.importWarning(context, d, any)) else null
                         }
                         busy = false
                         model.reload()

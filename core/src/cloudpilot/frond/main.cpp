@@ -321,6 +321,9 @@ const char* cloudpilotDevice(const DeviceProfile5& profile) {
     }
 }
 
+// --any-firmware: with --device, a ROM that fails the identity checks is taken as that device's.
+static bool gAnyFirmware = false;
+
 // A ROM the machine can run: the frontends' header check, then Cloudpilot's full check. Returns
 // an error, or "" with profile set. deviceName, if given, must name a 68k profile.
 string checkRom(const uint8_t* rom, size_t size, const string& deviceName, const DeviceProfile5*& profile,
@@ -331,15 +334,19 @@ string checkRom(const uint8_t* rom, size_t size, const string& deviceName, const
         return true;
     });
     if (!header.hasHeader) return "not a 68k Palm ROM";
-    if (!header.profile)
+    // --any-firmware with --device takes the named profile for a ROM the identity checks don't know.
+    const bool any = gAnyFirmware && !deviceName.empty();
+    if (!header.profile && !any)
         return "unsupported 68k ROM (card header version " + to_string(header.headerVersion) + ")";
-    profile = header.profile;
-    if (!deviceProfileRuns68k5(profile->deviceType))
-        return string(profile->name) + ": 68k board is not qualified";
+    if (header.profile) {
+        profile = header.profile;
+        if (!deviceProfileRuns68k5(profile->deviceType) && !any)
+            return string(profile->name) + ": 68k board is not qualified";
+    }
     if (!deviceName.empty()) {
         profile = deviceProfileNamed5(deviceName.c_str());
         if (!profile || !deviceProfileRuns68k5(profile->deviceType)) return "unknown 68k device " + deviceName;
-        if (!deviceProfileTakes68kRom5(*profile, header))
+        if (!any && !deviceProfileTakes68kRom5(*profile, header))
             return string(profile->name) + ": this is a " + header.profile->displayName + " ROM";
     }
     if (profile->capabilities.builtInWifi && !danaSerialToken5(rom, size))
@@ -347,7 +354,7 @@ string checkRom(const uint8_t* rom, size_t size, const string& deviceName, const
     EmROMReader reader(const_cast<uint8_t*>(rom), size);
     if (!reader.Read()) return "unreadable ROM";
     EmDevice device(cloudpilotDevice(*profile));
-    if (!device.Supported() || !device.SupportsROM(reader))
+    if (!device.Supported() || (!any && !device.SupportsROM(reader)))
         return string(profile->name) + ": this ROM doesn't run on a " + profile->displayName;
     if (details)
         *details << "device " << profile->name << endl
@@ -4104,6 +4111,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             const char* v=value();DanaViewState state;string error;
             if(!v||!state.Parse(v,error))return false;
             options.danaView=v;
+        } else if (arg == "--any-firmware") {
+            gAnyFirmware = true;
         } else if (arg == "--check-rom") {
             options.checkOnly = true;
         } else if (arg == "--run-for") {

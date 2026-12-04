@@ -116,7 +116,8 @@ inline QString storedPrimaryFirmware(const QString& root, Device device) {
     if (isTreo(device)) return storedTreoPair(root).first;
     return folder(root, device) + (nandBootDevice(device) ? "/boot-nand.bin" : "/nor.bin");
 }
-// Present when the firmware was imported with "Allow other firmware" on; launches then pass --any-firmware.
+// Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever the setting is on);
+// launches then pass --any-firmware, and it keeps opening with the setting off.
 inline QString anyFirmwareMarker(const QString& root, Device device) { return folder(root, device) + "/any-firmware"; }
 inline bool storedAnyFirmware(const QString& root, Device device) { return QFileInfo(anyFirmwareMarker(root, device)).isFile(); }
 inline QString storedNand(const QString& root, Device device) {
@@ -163,14 +164,17 @@ inline Device detectPicked(const QString& path) {
 inline bool ready(const QString& root, Device device) {
     if (device == Device::automatic) return false;
     if (isTreo(device)) return treoVariantInstalled(root, treoSelected(root));
-    return validateFiles(device, storedPrimaryFirmware(root, device), storedNand(root, device), nullptr, storedAnyFirmware(root, device)).isEmpty();
+    const bool any = storedAnyFirmware(root, device);
+    Unsupported unsupported{any};
+    return validateFiles(device, storedPrimaryFirmware(root, device), storedNand(root, device), nullptr, any, storedPrimaryFirmware(root, device), &unsupported).isEmpty();
 }
 
 // Validates, then copies the images in (to .part files first, so a failure leaves the old ones).
 // A device whose NAND is optional loses its old NAND when the new import has none.
-// 'resolved' gets the device the images were stored for. Returns an error message or empty.
+// 'resolved' gets the device the images were stored for. anyFirmware is the "Allow unsupported ROMs" setting;
+// unsupportedUsed says the ROM got in only because of it. Returns an error message or empty.
 inline QString importImages(const QString& root, Device chosen, const QString& norPicked, const QString& nandPath,
-                            Device* resolved = nullptr, bool anyFirmware = false) {
+                            Device* resolved = nullptr, bool anyFirmware = false, bool* unsupportedUsed = nullptr) {
     Device device = chosen;
     if (isTreo(chosen) || (chosen == Device::automatic && treoUpdater(norPicked))) {
         const auto error = importTreo(root, norPicked);
@@ -181,9 +185,13 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
     QString updateError;
     const auto norPath = norPicked.isEmpty() ? norPicked : norFile(norPicked, chosen, scratch, &updateError);
     if (!updateError.isEmpty()) return updateError;
-    if (const auto error = validateFiles(chosen, norPath, nandPath, &device, anyFirmware, storedPrimaryFirmware(root, chosen));
+    Unsupported unsupported{anyFirmware};
+    if (const auto error = validateFiles(chosen, norPath, nandPath, &device, anyFirmware, storedPrimaryFirmware(root, chosen), &unsupported);
         !error.isEmpty())
         return error;
+    const bool rx1950 = profile(device).board == DeviceBoard5::s3c2442Rx1950;
+    if (unsupportedUsed) *unsupportedUsed = unsupported.used && !rx1950;
+    const bool markerOn = rx1950 ? anyFirmware : unsupported.used;
     const auto directory = folder(root, device);
     const bool keepNor = norPath.isEmpty();
     if (!QDir().mkpath(directory)) return QStringLiteral("Couldn't save the firmware.");
@@ -213,7 +221,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         QFile file(marker);
         return file.open(QIODevice::WriteOnly);
     };
-    if (!setMarker(anyFirmware)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
+    if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
     if ((!keepNor && !QFile::copy(norPath, nor + ".part")) || (!nandPath.isEmpty() && !QFile::copy(nandPath, nand + ".part"))) {
         cleanup();
         setMarker(hadMarker);

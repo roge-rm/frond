@@ -464,4 +464,33 @@ class FirmwareDetectTest {
         assertEquals(m500, Firmware.detect(palm))
         assertNotNull(Firmware.check(t415, palm, null))
     }
+
+    // Allow unsupported ROMs: off refuses with the same message, on takes the ROM once a device is chosen.
+    @Test fun unsupportedRomsAreTakenOnlyWhenAllowed() {
+        val blank = tmp.newFile().apply { RandomAccessFile(this, "rw").use { it.setLength(Device.ZIRE72.norSize) } }
+        val refused = Firmware.check(Device.ZIRE72, blank, null)
+        assertEquals("This NOR image has no Zire 72 header. Check the device choice.", refused)
+        val off = Firmware.Unsupported(false)
+        assertEquals(refused, Firmware.check(Device.ZIRE72, blank, null, false, off))
+        assertFalse(off.used)
+        val on = Firmware.Unsupported(true)
+        assertNull(Firmware.check(Device.ZIRE72, blank, null, false, on))
+        assertTrue(on.used)
+        // A wrong size and a NAND the device doesn't have are still refused.
+        val short = tmp.newFile().apply { RandomAccessFile(this, "rw").use { it.setLength(Device.ZIRE72.norSize - 1) } }
+        assertNotNull(Firmware.check(Device.ZIRE72, short, null, false, Firmware.Unsupported(true)))
+        assertNotNull(Firmware.check(Device.ZIRE72, blank, tmp.newFile(), false, Firmware.Unsupported(true)))
+        // A ROM the device takes doesn't use the setting.
+        val fine = Firmware.Unsupported(true)
+        assertNull(Firmware.check(Device.ZIRE72, zire(), null, false, fine))
+        assertFalse(fine.used)
+        // A 68k ROM no profile knows.
+        val danaDevice = Device.byId("alphasmart-dana")!!
+        val noSecond = dana { it.seek(0x8000 + 8); it.write(ByteArray(4)) }
+        assertEquals("This ROM isn't one the AlphaSmart Dana can run.", Firmware.check(danaDevice, noSecond, null, false, Firmware.Unsupported(false)))
+        val odd = Firmware.Unsupported(true)
+        assertNull(Firmware.check(danaDevice, noSecond, null, false, odd))
+        assertTrue(odd.used)
+        assertEquals("The AlphaSmart Dana has no NAND. Leave the NAND image empty.", Firmware.check(danaDevice, noSecond, tmp.newFile(), false, Firmware.Unsupported(true)))
+    }
 }
