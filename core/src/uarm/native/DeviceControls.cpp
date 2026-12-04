@@ -6413,8 +6413,8 @@ void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art
 }
 
 // Microsoft Device Emulator, after the SDK skins: one silver body colour (their brushed metal
-// and reflections left out), a dark band under the screen holding the light soft key bars, and a
-// pod of silver keys round a chrome five-way. The Smartphone's pod is grey, with the keypad below.
+// and reflections left out), a thin dark band under the screen, and a pod of silver keys round a
+// chrome five-way with plain soft keys either side. The Smartphone's pod is grey, with the keypad below.
 const Rgb deSilver{210,211,213},deBand{92,93,97},deInk{40,41,44};
 const SilverKeyLook deKeyLook{Rgb{104,105,108},Rgb{238,238,240},Rgb{196,197,200},Rgb{8,8,8},Rgb{236,236,238},
                               deInk,Rgb{92,93,96},1.4f,0.72f};
@@ -6436,7 +6436,7 @@ void paintDeviceEmulatorControls(Canvas& canvas, const DeviceControlProfile& pro
                                  const DeviceControlView& view) {
     const bool smartphone=profile.style==DeviceControlStyle::deviceEmulatorSmartphone;
     const float W=profile.width,H=float(deviceControlsUnits(profile,view)),c=W*0.5f;
-    const float band=smartphone ? 52 : 42,corner=smartphone ? 40 : 28;
+    const float band=8,corner=smartphone ? 40 : 28;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto all=[](float,float) {return 1.f;};
     // The body runs on from the screen's frame and rounds off at its lower corners.
@@ -6445,7 +6445,7 @@ void paintDeviceEmulatorControls(Canvas& canvas, const DeviceControlProfile& pro
     auto db=[&](float x,float y) {return deviceRoundedDistance(body,corner,x,y);};
     canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(db(x,y));},[&](float x,float y,Rgb) {
         Rgb c=y<band ? deBand : deSilver+Rgb{2,2,2}*speckle(x,y*0.25f);
-        if(y<5)c=mix(Rgb{66,67,70},deBand,y/5);
+        if(y<band)c=mix(Rgb{66,67,70},deBand,y/band);
         // The body rolls away at its outline.
         return c*(1-0.25f*clamp01(1+db(x,y)/6));
     });
@@ -6454,7 +6454,7 @@ void paintDeviceEmulatorControls(Canvas& canvas, const DeviceControlProfile& pro
                  [](float,float,Rgb) {return Rgb{238,238,240};});
 
     // The pod behind the keys: a rim of light metal in a dark outline.
-    const SDL_Rect pod=smartphone ? SDL_Rect{int(c)-140,48,280,188} : SDL_Rect{int(c)-130,30,260,120};
+    const SDL_Rect pod=smartphone ? SDL_Rect{int(c)-140,18,280,188} : SDL_Rect{int(c)-130,20,260,120};
     const float podCorner=smartphone ? 26 : 18;
     auto dp=[&](float x,float y) {return deviceRoundedDistance(pod,podCorner,x,y);};
     const float px0=pod.x-4,py0=pod.y-4,px1=pod.x+pod.w+4,py1=pod.y+pod.h+6;
@@ -6467,23 +6467,6 @@ void paintDeviceEmulatorControls(Canvas& canvas, const DeviceControlProfile& pro
         // A bright line just inside the outline, then the face.
         return mix(podFace,Rgb{246,246,248},canvas.edge(std::fabs(dp(x,y)+1.5f)-0.7f)*0.8f);
     });
-
-    // The soft key bars: light, with a dark groove round them.
-    for(size_t i=0;i<profile.count;++i) {
-        const auto& b=profile.buttons[i];
-        if(b.key!=deviceEmulatorKey(0) && b.key!=deviceEmulatorKey(1))continue;
-        const SDL_Rect r=b.bounds;
-        const bool held=down(b.key);
-        auto d=[&](float x,float y) {return deviceRoundedDistance(r,b.corner,x,y);};
-        canvas.paint(r.x-3,r.y-3,r.x+r.w+3,r.y+r.h+3,[&](float x,float y) {return canvas.edge(d(x,y)-1.4f);},
-                     [](float,float,Rgb) {return Rgb{40,41,44};});
-        canvas.paint(r.x-3,r.y-3,r.x+r.w+3,r.y+r.h+3,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
-            const float t=clamp01((y-r.y)/r.h);
-            Rgb c=mix(Rgb{248,248,250},Rgb{184,185,188},t*t);
-            c=c*(1-0.2f*clamp01(1+d(x,y)/1.5f));
-            return held ? c*0.62f : c;
-        });
-    }
 
     // Plain silver keys; Talk and End have green and red handsets, keypad keys their legends.
     auto key=[&](const SDL_Rect& r,float corner,KeyId id,DeviceControlIcon icon,const char* label) {
@@ -6510,16 +6493,17 @@ void paintDeviceEmulatorControls(Canvas& canvas, const DeviceControlProfile& pro
     };
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
-        if(deviceNavigatorButton(profile,b) || b.key==deviceEmulatorKey(0) || b.key==deviceEmulatorKey(1) ||
-           !deviceControlShown(b,view))continue;
-        key(b.bounds,b.corner,b.key,b.icon,b.label);
+        if(deviceNavigatorButton(profile,b) || !deviceControlShown(b,view))continue;
+        // The soft keys are plain.
+        const bool soft=b.key==deviceEmulatorKey(0) || b.key==deviceEmulatorKey(1);
+        key(b.bounds,b.corner,b.key,b.icon,soft ? nullptr : b.label);
     }
     // Classic has blank plates where the phone keys go.
     const bool phone=std::any_of(profile.buttons,profile.buttons+profile.count,
                                  [](const DeviceButton& b) {return b.key==deviceEmulatorKey(2);});
     if(!smartphone && !phone) {
-        key({int(c)-124,92,64,52},6,keyInvalid,DeviceControlIcon::legend,nullptr);
-        key({int(c)+60,92,64,52},6,keyInvalid,DeviceControlIcon::legend,nullptr);
+        key({int(c)-124,82,64,52},6,keyInvalid,DeviceControlIcon::legend,nullptr);
+        key({int(c)+60,82,64,52},6,keyInvalid,DeviceControlIcon::legend,nullptr);
     }
 
     // The chrome five-way with its Enter key and small printed arrows.
