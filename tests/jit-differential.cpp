@@ -3086,7 +3086,9 @@ struct PollSetup {
     Assembled a;
 };
 
-const char* pollName(PollLoopKind kind) { return kind == PollLoopKind::e2NandReady ? "e2 nand ready" : "e2 nand busy"; }
+const char* pollName(PollLoopKind kind) {
+    return kind == PollLoopKind::e2NandReady ? "e2 nand ready" : kind == PollLoopKind::txNandReady ? "tx nand ready" : "e2 nand busy";
+}
 
 PollSetup pollSetup(const char* name, PollLoopKind kind, uint32_t counter) {
     PollSetup s;
@@ -3103,7 +3105,10 @@ PollSetup pollSetup(const char* name, PollLoopKind kind, uint32_t counter) {
 }
 
 // GPLR2 with the tested bit as a pass that stays (or leaves) sees it, other bits set too.
-uint32_t pollLevel(const PollLoop& l, bool stays) { return stays == l.staysSet ? 0x12340000u | l.mask : 0x12340000u; }
+uint32_t pollLevel(const PollLoop& l, bool stays) {
+    const uint32_t others = 0x12340000u & ~l.mask;
+    return stays == l.staysSet ? others | l.mask : others;
+}
 
 uint64_t pollSkipCount() {
     uint64_t skips, cycles;
@@ -3253,8 +3258,8 @@ bool pollMatchDropped(Engines& e) {
             m.levels->level[2] = pollLevel(l, true);
             for (int run = 0; run < 2; ++run) {
                 if (run) {
-                    // tst r0, r3 (ready) or and r1, r1, r3 (busy).
-                    const uint32_t word = l.kind == PollLoopKind::e2NandReady ? 0xe1100003u : 0xe0011003u;
+                    // tst r0, r3 (the ready waits) or and r1, r1, r3 (busy).
+                    const uint32_t word = l.kind != PollLoopKind::e2NandBusy ? 0xe1100003u : 0xe0011003u;
                     memAccess(m.mem, kCode + 4, 4, true, (void*)&word);
                 }
                 const uint64_t s0 = pollSkipCount();

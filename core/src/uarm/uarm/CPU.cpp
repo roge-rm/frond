@@ -7310,8 +7310,9 @@ static bool cpuPrvPollCodeAt(ArmCpu *cpu, uint32_t va, const PollLoop &l) {
 
 // Whether word (at a word aligned pc, ARM) is a poll loop's first instruction.
 static FORCE_INLINE bool cpuPrvPollFirst(const ArmCpu *cpu, uint32_t word, bool thumb) {
-    return !thumb && cpu->delayProfile == CpuDelayProfile::e2 &&
-           (word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0]);
+    if (thumb) return false;
+    if (cpu->delayProfile == CpuDelayProfile::e2) return word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0];
+    return cpu->delayProfile == CpuDelayProfile::tx && word == kPollLoopTxNandReady[0];
 }
 
 // The poll loop whose head is at pc, or null. PXA Fast with a level peek hooked (cpuSetPollPeek) only.
