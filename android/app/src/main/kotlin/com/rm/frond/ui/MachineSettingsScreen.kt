@@ -4,12 +4,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,7 +67,16 @@ fun MachineSettingsScreen(model: HomeModel) {
     val pickPsionBoot = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.choosePsionBoot { it.copy(uri = uri.toString()) }
     }
-    if (zSetup || proSetup) CopyingDialog(model)
+    val pickThreeLink = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.chooseSiboAccessories { it.copy(link = uri.toString(), fax = null) }
+    }
+    val pickThreeFax = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.chooseSiboAccessories { it.copy(fax = uri.toString(), link = null) }
+    }
+    val pickAcornSpell = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.chooseSiboAccessories { it.copy(spell = uri.toString()) }
+    }
+    if (zSetup || proSetup || !editing && draft.device.threeLinkRom) CopyingDialog(model)
     model.alert?.let { (title, text) ->
         AlertDialog(onDismissRequest = { model.alert = null }, title = { Text(title) }, text = { Text(text) },
             confirmButton = { TextButton(onClick = { model.alert = null }) { Text("OK") } })
@@ -89,6 +100,54 @@ fun MachineSettingsScreen(model: HomeModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             if (!editing) DeviceChoice("Device", draft.device) { model.chooseMachine(it) }
+            if (!editing && draft.device.sibo) {
+                Choice("RAM", draft.settings.siboRamKib, draft.device.siboRamSizes, {
+                    if (it == 0) "Default" else "$it KiB"
+                }) { model.changeMachineSettings(draft.settings.copy(siboRamKib = it)) }
+            }
+            if (!editing && draft.device.threeLinkRom) {
+                val picks = draft.siboAccessories
+                SetupImagePicker("3-Link ROM (optional)", picks.link) { pickThreeLink.launch(arrayOf("*/*")) }
+                if (picks.link != null)
+                    TextButton(onClick = { model.chooseSiboAccessories { it.copy(link = null) } }) { Text("Clear 3-Link ROM") }
+                if (draft.device.threeFax) {
+                    SetupImagePicker("3Fax ROM (optional)", picks.fax) { pickThreeFax.launch(arrayOf("*/*")) }
+                    if (picks.fax != null)
+                        TextButton(onClick = { model.chooseSiboAccessories { it.copy(fax = null) } }) { Text("Clear 3Fax ROM") }
+                }
+                if (draft.device.acornSpell) {
+                    SetupImagePicker("Acorn Spell SSD (optional)", picks.spell) { pickAcornSpell.launch(arrayOf("*/*")) }
+                    if (picks.spell != null)
+                        TextButton(onClick = { model.chooseSiboAccessories { it.copy(spell = null) } }) { Text("Clear Acorn Spell SSD") }
+                }
+            }
+            if (draft.device.workabout) {
+                val connector = draft.settings.workaboutSerialFor(draft.device)
+                val laserLabel = "LIF dock and integrated laser"
+                if (editing && connector == "laser") {
+                    OutlinedTextField(
+                        value = laserLabel,
+                        onValueChange = {},
+                        label = { Text("Serial connector") },
+                        enabled = false,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    )
+                } else {
+                    val connectors = buildMap {
+                        put("", "Default")
+                        put("dock", "LIF dock (C)")
+                        put("a", "RS-232 (A)")
+                        put("b", "Second expansion port")
+                        if (!editing && draft.device.workaboutLaserOption) put("laser", laserLabel)
+                    }
+                    Choice("Serial connector", connector, connectors.keys.toList(), connectors::getValue) {
+                        model.changeMachineSettings(draft.settings.copy(workaboutSerial = it))
+                    }
+                }
+                Choice("Main battery", draft.settings.workaboutNicd, listOf(false, true), {
+                    if (it) "NiCd pack" else "AA alkaline cells"
+                }) { model.changeMachineSettings(draft.settings.copy(workaboutNicd = it)) }
+            }
             if (!editing && draft.device.psionSeries5) {
                 Choice("RAM", draft.settings.series5RamMib, listOf(4, 8), { "$it MiB" }) {
                     model.changeMachineSettings(draft.settings.copy(series5RamMib = it))
@@ -207,7 +266,9 @@ fun MachineSettingsScreen(model: HomeModel) {
                 }
                 MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(infrared = it)) }
             }
-            if (draft.device.serialPort) {
+            val faxFitted = draft.device.threeFax && (draft.siboAccessories.fax != null ||
+                draft.sessionId?.let { com.rm.frond.SiboAccessories.faxFitted(com.rm.frond.Sessions.machine(context, it)) } == true)
+            if (draft.device.serialPort && !faxFitted) {
                 val choices = remember(draft.device, draft.settings.serial) {
                     InfraredChoice.serialChoices(draft.settings.serial, LinkStore.choices(InfraredChoice.folder(context)),
                         draft.device.modem, SyncProtocol.cradleHotSync(draft.device), ppp = draft.device.directPpp,

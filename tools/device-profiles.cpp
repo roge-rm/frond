@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <string>
 #include "device_profile5.h"
+#include "sibo_firmware.h"
 
 static const char* cohortName(DeviceCohort5 cohort) {
     switch (cohort) {
@@ -23,6 +24,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::epoc: return "epoc-rom";
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
         case DeviceCohort5::hplxRom: return "hplx-rom";
+        case DeviceCohort5::siboRom: return "sibo-rom";
     }
     return "unknown";
 }
@@ -55,6 +57,14 @@ int main() {
         if (!firstFirmware) std::cout << ',';
         firstFirmware = false;
         firmware(image.name, image);
+    }
+    std::cout << "},\"sibo_firmware\":{";
+    firstFirmware = true;
+    for (const auto& image : sibo::supported) {
+        if (!firstFirmware) std::cout << ',';
+        firstFirmware = false;
+        const auto* profile = deviceProfile5(image.type);
+        firmware(profile->name, {profile->displayName, profile->norSize, image.sha256});
     }
     std::cout << "},\"profiles\":[";
     bool first = true;

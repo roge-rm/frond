@@ -24,6 +24,7 @@ class PppServer : public ModemLine {
         bool loginPrompt = true;
         // Ask the guest to log in with PAP during LCP.
         bool askPap = false;
+        uint64_t ipcpStartDelayNs = 0;
     };
     enum class Phase { Idle, Login, Establish, Authenticate, Network, Terminating, Down };
 
@@ -69,6 +70,7 @@ class PppServer : public ModemLine {
     void LcpRequest(uint64_t now);
     void IpcpRequest(uint64_t now);
     void LcpOpened(uint64_t now);
+    void OpenNetwork(uint64_t now);
     void Network(uint64_t now);
     void Send(uint16_t protocol, const std::vector<uint8_t>& packet);
     void Control(uint16_t protocol, uint8_t code, uint8_t id, const std::vector<uint8_t>& data);

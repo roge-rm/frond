@@ -227,7 +227,7 @@ class SoC {
     bool IsNandDirty();
     void SetNandDirty(bool isDirty);
 
-    Buffer GetMemoryData();
+    virtual Buffer GetMemoryData();
     Buffer GetMemoryDirtyPages();
 
     virtual bool Save() = 0;

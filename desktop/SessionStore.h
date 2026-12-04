@@ -39,6 +39,8 @@
 #endif
 #include <unistd.h>
 #include "FirmwareInput.h"
+#include "sibo_accessories.h"
+#include <QCryptographicHash>
 #include "storage/Packed.h"
 #include "zip/miniz.h"
 #include "DanaView.h"
@@ -129,6 +131,9 @@ struct Preferences {
     // Psion Revo Plus: the Diamond Mako model (US locale) instead of the Revo Plus (UK).
     bool mako{false};
     int series5RamMib{8};
+    int siboRamKib{0};
+    QString workaboutSerial;
+    bool workaboutNicd{false};
     int osarisRamMib{8};
     int geofoxRamMib{16};
     QString geofoxKeyboard;
@@ -255,6 +260,11 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     const auto port = object.value("usbPort").toString();
     result->usbPort = port == "printer" || port == "wifi" ? port : object.value("usbPrinter").toBool(false) ? "printer" : "off";
     result->wifiModule = object.value("wifiModule").toBool(true);
+    const auto connector = object.value("workaboutSerial").toString();
+    if (connector == "dock" || connector == "a" || connector == "b" || connector == "laser") result->workaboutSerial = connector;
+    result->workaboutNicd = object.value("workaboutNicd").toBool();
+    const int siboRam = object.value("siboRamKib").toInt();
+    result->siboRamKib = siboRam == 128 || siboRam == 256 || siboRam == 512 || siboRam == 1024 || siboRam == 2048 ? siboRam : 0;
     result->series5RamMib = object.value("series5RamMib").toInt() == 4 ? 4 : 8;
     const int osarisRam = object.value("osarisRamMib").toInt();
     result->osarisRamMib = osarisRam == 4 || osarisRam == 16 ? osarisRam : 8;
@@ -302,6 +312,9 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (prefs.mako) object.insert("psionModel", "mako");
     if (prefs.geofoxRamMib == 4) object.insert("geofoxRamMib", 4);
     if (!prefs.geofoxKeyboard.isEmpty()) object.insert("geofoxKeyboard", prefs.geofoxKeyboard);
+    if (prefs.siboRamKib) object.insert("siboRamKib", prefs.siboRamKib);
+    if (!prefs.workaboutSerial.isEmpty()) object.insert("workaboutSerial", prefs.workaboutSerial);
+    if (prefs.workaboutNicd) object.insert("workaboutNicd", true);
     if (prefs.series5RamMib == 4) object.insert("series5RamMib", 4);
     if (prefs.osarisRamMib != 8) object.insert("osarisRamMib", prefs.osarisRamMib);
     if (prefs.contrastSet) object.insert("contrast", std::clamp(prefs.contrast, 0, 100));
@@ -486,6 +499,104 @@ inline bool classicV2(const QByteArray& hdr) { return hdr.left(8) == QByteArray(
 // NAND file header must match; v7 descriptors are 92 bytes and go with a v1 .frondsd. With `swap` (slot.json
 // says the slot changed since the save) each card file only has to be a good card on its own;
 // nand.frondnand (v9, kind 4) is checked against its descriptor either way.
+inline QString installSiboAccessories(const QString& folder, const QString& link, const QString& spell,
+                                      const QString& fax = {}) {
+    if (link.isEmpty() && spell.isEmpty() && fax.isEmpty()) return {};
+    if (!link.isEmpty() && !fax.isEmpty()) return QStringLiteral("Choose either 3-Link or 3Fax.");
+    QTemporaryDir stage(folder + "/.sibo-accessories-XXXXXX");
+    const auto error = QStringLiteral("Couldn't save the SIBO accessory images.");
+    if (!stage.isValid()) return error;
+
+    const auto readImage = [](const QString& path, qint64 size) -> QByteArray {
+        QFile file(path);
+        if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly)) return {};
+        const auto bytes = file.read(size + 1);
+        return bytes.size() == size && file.atEnd() ? bytes : QByteArray{};
+    };
+    const auto writeImage = [&](const char* name, const QByteArray& image) {
+        QFile file(stage.filePath(QString::fromLatin1(name)));
+        return file.open(QIODevice::WriteOnly) && file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) &&
+               file.write(image) == image.size() && file.flush();
+    };
+    if (!link.isEmpty()) {
+        const auto bytes = readImage(link, sibo::threeLinkRomBytes);
+        if (bytes.isEmpty()) return QStringLiteral("Choose a 128 KiB 3-Link ROM image.");
+        if (!writeImage(sibo::threeLinkRomFile, bytes)) return error;
+    }
+    if (!fax.isEmpty()) {
+        const auto bytes = readImage(fax, sibo::threeFaxRomBytes);
+        if (bytes.isEmpty()) return QStringLiteral("Choose a 1 MiB 3Fax ROM image.");
+        if (!writeImage(sibo::threeFaxRomFile, bytes)) return error;
+    }
+    if (!spell.isEmpty()) {
+        const auto bytes = readImage(spell, sibo::acornSpellBytes);
+        if (bytes.isEmpty() || QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != sibo::acornSpellSha256)
+            return QStringLiteral("Choose the stock 512 KiB Acorn Spell SSD image.");
+        const QByteArray romHeader("FRSSD\x01\x00\x03", 8);
+        if (!writeImage(sibo::acornSpellPack, romHeader + bytes) ||
+            !writeImage("slot-a", QByteArray(sibo::acornSpellPack) + '\n')) return error;
+    }
+    if (!QDir().rename(stage.path(), folder + "/cards")) return error;
+    return {};
+}
+
+inline bool siboSsdName(const QString& name) {
+    return !name.isEmpty() && !name.contains('/') && !name.contains('\\') && !name.contains('\r') && !name.contains('\n') &&
+           (name == sibo::threeLinkRomFile || name == sibo::threeFaxRomFile || name == "eeprom" || name == "slot-a" || name == "slot-b" || (name.endsWith(".frondssd") && name.size() > 9) ||
+            (name.endsWith(".frondssd.bak") && name.size() > 13) || sibo::faxPageFile(name.toStdString()));
+}
+
+inline qint64 siboSsdLimit(const QString& name) {
+    if (name == sibo::threeLinkRomFile) return sibo::threeLinkRomBytes;
+    if (name == sibo::threeFaxRomFile) return sibo::threeFaxRomBytes;
+    if (sibo::faxPageFile(name.toStdString())) return sibo::faxPageBytes;
+    if (name == "eeprom") return 128;
+    return name.startsWith("slot-") && !name.contains('.') ? 256 : (8 << 20) + 9;
+}
+
+inline bool siboSlotsValid(const QString& path) {
+    const QFileInfo folder(path);
+    if (folder.isSymLink() || (folder.exists() && !folder.isDir())) return false;
+    const QFileInfo link(path + '/' + sibo::threeLinkRomFile), fax(path + '/' + sibo::threeFaxRomFile);
+    if (link.exists() && fax.exists()) return false;
+    for (const auto* image : {&link, &fax})
+        if (image->isSymLink() || (image->exists() && (!image->isFile() || image->size() != siboSsdLimit(image->fileName()))))
+            return false;
+    const QFileInfo eeprom(path + "/eeprom");
+    if (eeprom.isSymLink() || (eeprom.exists() && (!eeprom.isFile() || eeprom.size() != 128))) return false;
+    QString used;
+    for (const auto* slot : {"slot-a", "slot-b"}) {
+        const auto marker = path + '/' + QLatin1String(slot);
+        const QFileInfo info(marker);
+        if (info.isSymLink()) return false;
+        if (!info.exists()) continue;
+        QFile file(marker);
+        if (!info.isFile() || info.size() > 256 || !file.open(QIODevice::ReadOnly)) return false;
+        auto bytes = file.readAll();
+        if (bytes.endsWith('\n')) bytes.chop(1);
+        const auto name = QString::fromUtf8(bytes);
+        if (!siboSsdName(name) || !name.endsWith(".frondssd") || name == used) return false;
+        const QFileInfo card(path + '/' + name);
+        if (card.isSymLink() || !card.isFile() || card.size() > siboSsdLimit(name)) return false;
+        used = name;
+    }
+    return true;
+}
+
+inline bool siboCardJobs(const QString& from, const QString& to, QList<QPair<QString, QString>>& jobs, qint64& bytes) {
+    const QFileInfo folder(from + "/cards");
+    if (folder.isSymLink()) return false;
+    if (!folder.exists()) return true;
+    if (!siboSlotsValid(folder.absoluteFilePath()) || !QDir().mkpath(to + "/cards")) return false;
+    for (const auto& entry : QDir(folder.absoluteFilePath()).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
+        if (!siboSsdName(entry.fileName())) continue;
+        if (entry.isSymLink() || !entry.isFile() || entry.size() > siboSsdLimit(entry.fileName())) return false;
+        jobs.append({entry.absoluteFilePath(), to + "/cards/" + entry.fileName()});
+        bytes += entry.size();
+    }
+    return true;
+}
+
 inline QString checkImportedSiblings(const QString& dir, const QString& frond, bool swap = false, bool cfSwap = false, bool packedNand = false) {
     const auto mismatch = QStringLiteral("That session's card files don't match.");
     QFile file(frond);
@@ -493,6 +604,12 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
     const auto head = file.read(8 + 32);
     if (head.size() < 8) return QStringLiteral("Couldn't read that file.");
     const auto device = head.size() == 40 ? QString::fromLatin1(head.mid(8).constData()) : QString{};
+    const auto type = frondFirmware::deviceFromId(device);
+    if (QFileInfo::exists(dir + "/cards") && !frondFirmware::isSibo(type)) return mismatch;
+    if (!sibo::supportsThreeLinkRom(int(type)) &&
+        QFileInfo::exists(dir + "/cards/" + sibo::threeLinkRomFile)) return mismatch;
+    if (!sibo::supportsThreeFax(int(type)) &&
+        QFileInfo::exists(dir + "/cards/" + sibo::threeFaxRomFile)) return mismatch;
     const bool hasCf = frondFirmware::hasCompactFlash(device);
     if (!hasCf && (QFileInfo::exists(dir + '/' + zaurusExternalCf) || QFileInfo::exists(dir + '/' + zaurusExternalCfSlot)))
         return mismatch;
@@ -1254,6 +1371,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         jobs.append({entry.absoluteFilePath(), toDir + '/' + packableDestName(entry.fileName(), newName)});
         total += entry.size();
     }
+    if (frondFirmware::isSibo(frondFirmware::deviceFromId(id)) && !siboCardJobs(fromDir, toDir, jobs, total)) return failed;
     if (jobs.isEmpty() && packFrom.isEmpty()) return failed;
     if (!settle.full.isEmpty()) {
         jobs.append({settle.full, toDir + '/' + settle.sibling});
@@ -1574,6 +1692,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
             total += input.size();
         }
     }
+    if (frondFirmware::isSibo(device) && !siboCardJobs(fromDir, dest, jobs, total)) return fail(failed);
     qint64 sparseBytes = 0, allocatedBytes = 0;
     if (hasCf) {
         if (info.saved) cfSettle = sdSettleOf(fromDir, info.path, false, false, true);
@@ -1779,7 +1898,8 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
     const bool zaurus = frondFirmware::isZaurus(device), hasCf = frondFirmware::hasCompactFlash(header.device);
     QLockFile sourceLock(frond + ".lock");
     sourceLock.setStaleLockTime(0);
-    if (hasCf && !tryLockSession(sourceLock, frond) && (sourceLock.error() != QLockFile::PermissionError || coreRunning(frond)))
+    const bool privateMedia = hasCf || frondFirmware::isSibo(device);
+    if (privateMedia && !tryLockSession(sourceLock, frond) && (sourceLock.error() != QLockFile::PermissionError || coreRunning(frond)))
         return QStringLiteral("That session is open in another Frond.");
     if (zaurus)
         if (const auto error = checkZaurusCompanions(from, true, device); !error.isEmpty()) return error;
@@ -1795,7 +1915,7 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
     const auto target = filePath(folder, name);
     QLockFile targetLock(target + ".lock");
     targetLock.setStaleLockTime(0);
-    if (hasCf && !tryLockSession(targetLock, target)) return QStringLiteral("That session is open in another Frond.");
+    if (privateMedia && !tryLockSession(targetLock, target)) return QStringLiteral("That session is open in another Frond.");
     QFile::remove(markerPath(target));
     // One count for the copy, then the NAND unpack.
     const qint64 packedBytes = QFileInfo::exists(from + "/nand.frondnand") ? 0 : QFileInfo(from + "/nand.frondnand.gz").size();
@@ -1839,16 +1959,25 @@ inline QString importArchive(const QString& folder, const QString& from, QString
     struct Archive { mz_zip_archive& zip; ~Archive() { mz_zip_reader_end(&zip); } } close{zip};
     int sessions = 0;
     const auto count = mz_zip_reader_get_num_files(&zip);
+    quint64 ssdBytes = 0;
+    unsigned ssdFiles = 0;
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat entry{};
         if (!mz_zip_reader_file_stat(&zip, i, &entry)) return invalid;
         if (mz_zip_reader_is_file_a_directory(&zip, i)) continue;
         const auto name = QString::fromUtf8(entry.m_filename);
+        const bool siboCard = name.startsWith("cards/") && siboSsdName(name.mid(6));
+        if (siboCard) {
+            if (++ssdFiles > 4096 || entry.m_uncomp_size > (2ull << 30) - ssdBytes ||
+                !QDir().mkpath(staged.filePath("cards"))) return invalid;
+            ssdBytes += entry.m_uncomp_size;
+        }
         if (name != "session.frond" && name != "sd.frondsd" && name != "sd2.frondsd" &&
             name != "ms.frondms" && name != "ms.frondmsp" && name != "nand.frondnand" &&
-            name != "slot.json" && name != "slot2.json" && name != "session.frond.settings.json" && !zaurusFileName(name)) return invalid;
+            name != "slot.json" && name != "slot2.json" && name != "session.frond.settings.json" && !zaurusFileName(name) && !siboCard) return invalid;
         if (name == "session.frond" && ++sessions > 1) return invalid;
-        const quint64 limit = name == zaurusCf ? (1ull << 37)
+        const quint64 limit = siboCard ? siboSsdLimit(name.mid(6))
+                            : name == zaurusCf ? (1ull << 37)
                             : name == zaurusCfId || name == zaurusCfCommit ? 32
                             : name == zaurusNand ? spitzLargeNandDbkSize
                             : name == zaurusProm ? 8ull << 20
@@ -1885,6 +2014,7 @@ inline QString importArchive(const QString& folder, const QString& from, QString
     if (sessions != 1) return invalid;
     const auto id = readHeader(staged.filePath("session.frond")).device;
     const auto device = frondFirmware::deviceFromId(id);
+    if (QFileInfo::exists(staged.filePath("cards")) && !frondFirmware::isSibo(device)) return invalid;
     for (const auto& name : QDir(staged.path()).entryList(QDir::Files)) {
         if (zaurusFileName(name) && !frondFirmware::isZaurus(device) &&
             !(compactFlashFileName(name) && frondFirmware::hasCompactFlash(id))) return invalid;
@@ -1902,7 +2032,7 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
         return QStringLiteral("Importing an independent-card session isn't available yet. Keep its complete portable folder.");
     const auto header = readHeader(from);
     if (const auto error = importError(header); !error.isEmpty()) return error;
-    if (frondFirmware::hasCompactFlash(header.device)) {
+    if (frondFirmware::hasCompactFlash(header.device) || frondFirmware::isSibo(frondFirmware::deviceFromId(header.device))) {
         const auto dir = machineDirOf(from);
         if (QFileInfo(sessionFrondIn(dir)).canonicalFilePath() != QFileInfo(from).canonicalFilePath())
             return QStringLiteral("Choose the session from its complete machine folder.");
@@ -1939,6 +2069,7 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
         siblings.append({src, destDir + '/' + sibling});
         copyTotal += QFileInfo(src).size();
     }
+    if (frondFirmware::isSibo(frondFirmware::deviceFromId(header.device)) && !siboCardJobs(sourceDir, destDir, siblings, copyTotal)) return fail();
     const qint64 packedBytes =
         QFileInfo::exists(sourceDir + "/nand.frondnand") ? 0 : QFileInfo(sourceDir + "/nand.frondnand.gz").size();
     bool stopped = false;
@@ -1987,7 +2118,7 @@ inline bool isMachineFolder(const QString& dir) {
     if (!info.isDir() || info.isSymLink()) return false;
     const auto entries = QDir(dir).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
     QString stem;
-    bool zaurus = false, hasCf = false, psionPro = false;
+    bool zaurus = false, hasCf = false, psionPro = false, sibo = false;
     for (const auto& candidate : {info.fileName(), QStringLiteral("session")}) {
         const auto file = dir + '/' + candidate + ".frond";
         const QFileInfo session(file);
@@ -1998,12 +2129,19 @@ inline bool isMachineFolder(const QString& dir) {
         zaurus = frondFirmware::isZaurus(device);
         hasCf = frondFirmware::hasCompactFlash(header.device);
         psionPro = frondFirmware::isPsionPro(device);
+        sibo = frondFirmware::isSibo(device);
         stem = candidate;
         break;
     }
     if (stem.isEmpty()) return false;
     for (const auto& entry : entries) {
         const auto name = entry.fileName();
+        if (sibo && name == "cards" && entry.isDir() && !entry.isSymLink()) {
+            for (const auto& card : QDir(entry.absoluteFilePath()).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot))
+                if (!card.isFile() || card.isSymLink() || (!siboSsdName(card.fileName()) && !card.fileName().endsWith(".frondssd.lock")))
+                    return false;
+            continue;
+        }
         if (!entry.isFile() || entry.isSymLink() || !machineFileName(name)) return false;
         if (psionProBootInput(name)) {
             if (!psionPro) return false;
@@ -2028,6 +2166,13 @@ inline bool removeMachineFolder(const QString& dir) {
     QDir folder(dir);
     for (const auto& entry : folder.entryInfoList(QDir::Files | QDir::Hidden | QDir::System))
         if (machineFileName(entry.fileName())) QFile::remove(entry.absoluteFilePath());
+    const QFileInfo cards(folder.filePath("cards"));
+    if (cards.isDir() && !cards.isSymLink()) {
+        QDir ssd(cards.absoluteFilePath());
+        for (const auto& card : ssd.entryList(QDir::Files | QDir::Hidden | QDir::System))
+            if (siboSsdName(card) || card.endsWith(".frondssd.lock")) ssd.remove(card);
+        QDir().rmdir(ssd.absolutePath());
+    }
     return QDir().rmdir(dir);
 }
 
@@ -2178,7 +2323,7 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     QLockFile sourceLock(info.path + ".lock");
     sourceLock.setStaleLockTime(0);
     const bool hasCf = frondFirmware::hasCompactFlash(info.device);
-    if (!tryLockSession(sourceLock, info.path) && hasCf)
+    if (!tryLockSession(sourceLock, info.path) && (hasCf || frondFirmware::isSibo(frondFirmware::deviceFromId(info.device))))
         return frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device))
             ? QStringLiteral("Stop the Zaurus before exporting its session.")
             : QStringLiteral("Stop the machine before exporting its session.");

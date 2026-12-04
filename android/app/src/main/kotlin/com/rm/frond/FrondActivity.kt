@@ -383,7 +383,8 @@ open class FrondActivity : SDLActivity() {
                     if (infraredSync && launchDevice().runs68k && !checkIrSync()) Log.w(TAG, "infrared: IR HotSync needs Palm OS 3.3 or later")
                     else if (infraredLink) IrLink.apply(applicationContext, link, machineSettings.infrared, name, launchDevice().label)
                         ?.let { Log.w(TAG, "infrared: $it") }
-                    if (serialLink) SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice().label,
+                    if (serialLink && (!launchDevice().threeFax || !SiboAccessories.faxFitted(sessionPath?.let { File(it).parentFile })))
+                        SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice().label,
                         modemSync = session != null && launchDevice().runs68k)
                         ?.let { Log.w(TAG, "serial: $it") }
                     if (serialKeyboard) runOnUiThread { if (!leaving) readKeyboard() }
@@ -429,6 +430,7 @@ open class FrondActivity : SDLActivity() {
             val nand = extras?.getString(EXTRA_NAND) ?: treoPair?.second?.path ?: Firmware.nand(this, device).path
             arguments += device.coreFlags
             arguments += nor
+            if (device.sibo && machineSettings.siboRamKib != 0 && machineSettings.siboRamKib in device.siboRamSizes) arguments += listOf("--ram-kib", machineSettings.siboRamKib.toString())
             if (device.psionSeries5) arguments += listOf("--ram-size", machineSettings.series5RamMib.toString())
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
@@ -441,6 +443,11 @@ open class FrondActivity : SDLActivity() {
             }
             // frond-68k links its cards by path from the machine's folder, which Add device's cards go into.
             if (device.linkedCards) session?.let { File(it).parentFile }?.takeIf { it.canonicalFile != Sessions.folder(this).canonicalFile }?.mkdirs()
+        }
+        if (device.workabout) {
+            val connector = machineSettings.workaboutSerialFor(device)
+            if (connector.isNotEmpty()) arguments += listOf("--workabout-serial", connector)
+            if (machineSettings.workaboutNicd) arguments += "--workabout-nicd"
         }
         if (device.zaurusHasInternalCf && machineFolder != null) {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
@@ -1111,9 +1118,18 @@ open class FrondActivity : SDLActivity() {
         val layout = SDLActivity.getContentView() as? RelativeLayout ?: return
         if (!launchDevice().isDana()) {
             val device = launchDevice()
-            val input = if (device.epoc) {
-                PalmKeyboard(this) { RevoKeys.forText(it, RevoKeys.layout(device, machineSettings.psionModel, psionKeyboardLayout ?: machineSettings.geofoxKeyboard.takeIf { launchDevice().geofox })) }
-            } else PalmKeyboard(this)
+            val input = when {
+                device.siena -> PalmKeyboard(this, SiboKeys::forSienaText)
+                device.workabout -> PalmKeyboard(this) {
+                    SiboKeys.forWorkaboutText(it, machineSettings.workaboutSerialFor(device) == "laser")
+                }
+                device.sibo -> PalmKeyboard(this) { SiboKeys.forText(it, device.asic1Sibo) }
+                device.epoc -> PalmKeyboard(this) {
+                    RevoKeys.forText(it, RevoKeys.layout(device, machineSettings.psionModel,
+                        psionKeyboardLayout ?: machineSettings.geofoxKeyboard.takeIf { device.geofox }))
+                }
+                else -> PalmKeyboard(this)
+            }
             layout.addView(input, RelativeLayout.LayoutParams(1, 1))
             keyboard = input
         }
@@ -1303,7 +1319,7 @@ open class FrondActivity : SDLActivity() {
             return
         }
         // The soft keyboard types on the Psion or HP 360LX's built-in keyboard.
-        if (launchDevice().epoc || launchDevice().hp360lx) {
+        if (launchDevice().epoc || launchDevice().sibo || launchDevice().hp360lx) {
             keyboardAttached = true
             bar.keyboardKey = true
             syncCorner()

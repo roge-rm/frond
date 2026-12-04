@@ -206,7 +206,7 @@ For the HP 360LX, `HpLx::firmwareSize` in `core/src/common/hplx_firmware.h` chec
 
 ## Board bring-up
 
-New devices are ARM boards on the `SocPXA` base (`soc_PXA.cpp`) with a device file for the board's chips, like `devicePalmTungstenE2.cpp` and `deviceSonyTG50.cpp`. Port the smallest change that gives an ordinary cold boot, then check display, touch, setup and launcher on real firmware, then soft and hard reset. Measure screen predicates and tap coordinates, don't rely on fixed delays.
+For an ARM board on the `SocPXA` base (`soc_PXA.cpp`) use a device file for the board's chips, like `devicePalmTungstenE2.cpp` and `deviceSonyTG50.cpp`. Port the smallest change that gives an ordinary cold boot, then check display, touch, setup and launcher on real firmware, then soft and hard reset. Measure screen predicates and tap coordinates, don't rely on fixed delays.
 
 Then check save and reload in a fresh process (identity, display, guest state), and that a bad load into a running machine leaves the old machine working. Keep old sessions loading.
 
@@ -216,7 +216,7 @@ Each board also has things to settle:
 - USB cable detect: the GPIO and its polarity differ per device.
 - Devices on chip selects the ROM touches but the real board doesn't answer on need a bus that takes writes and reads zero.
 
-On the ARM boards 68k code runs inside PACE, through the interpreter in `uarm/uae`. A device with a real 68k CPU has its own runner instead, see [68k devices](#68k-devices).
+The V30 SIBO machines use their own board under the same runner. See [V30 and V30MX](#v30-and-v30mx-psion-sibo). On the ARM boards 68k code runs inside PACE, through the interpreter in `uarm/uae`. A device with a real 68k CPU has its own runner instead, see [68k devices](#68k-devices).
 
 ### PACE and the API bridge
 
@@ -260,7 +260,7 @@ physical voltages and electrical pen fidelity are unqualified.
 
 ## Fast engine requirements
 
-The Fast engine is a JIT (Dynarmic). A new board runs in it when these hold:
+On ARM, the Fast engine uses the Dynarmic JIT. A new ARM board runs in it when these hold:
 
 - The JIT keeps copies of code. Anything that changes guest code from the host (PACE patching, peephole patches, reset, session load) has to clear it through `jitClear`. Guest writes to translated RAM pages drop the code by themselves.
 - Instructions the JIT can't run, the PCs of hooks and watched sites go to the interpreter (`cpuJitPlain`). A new hook that changes instructions needs the same rule.
@@ -462,6 +462,16 @@ make count-check COUNT_ARGS=--only=treo650-boot,treo650-sprint-boot,treo650-gsm-
 - The Series 5 uses ETNA on CS2 and CS4. Osaris uses the CL-PS6700 at CS4. Geofox uses CS3 for socket status and CS7 for card access, with card IREQ on EINT1. All three share the ATA card store. The Geofox PC Card modem shares the socket with ATA and uses the 16550 at I/O port `0x3f8`.
 - Series 5 and Osaris pen input goes through the SYNCIO ADC. Geofox uses a two-word relative pointer packet and EINT2. Series 5 and Geofox have a codec and microphone. Osaris drives a buzzer from TC1 or the fixed clock.
 - Set `FROND_PSION_IMAGES` to the private directory holding the stock English ROMs as `s5.bin`, `osaris.bin` and `geofox.bin`. Run `make count-check COUNT_ARGS=--only=series5-boot-word,osaris-boot-word,geofox-boot-word`. Each recipe boots and opens Word at Original speed. Use the matching entries in `tests/smoke.py` for setup, saved sessions and the card round trip.
+
+### V30 and V30MX (Psion SIBO)
+
+- `core/src/v30/` has the interpreter, instruction costs and Fast ROM block runner. Both engines advance the same board clock and deliver the same peripheral events. Fast checks its cached instructions against the live prefetch bytes. It goes back to single-step at a clock or device boundary it cannot cover.
+- `core/src/uarm/uarm/sibo_machine.cpp` joins the CPU and the board clocks. `sibo_asic9.cpp` implements ASIC1 and ASIC2 for the Series 3 and Pocket Book, ASIC9 for the later machines and the ASIC9MX additions. The original boards run at 3.84 MHz, ASIC9 at 7.68 MHz and ASIC9MX at 27.648 MHz. The 3mx also has a guest-selected slow clock. Keep the IRQ, serial and timer effects at their board clock boundaries, including during idle.
+- `soc_Sibo.cpp` connects the display, keys, battery, audio and host ports to the app. `sibo_asic5.cpp` supplies the plug-in 3-Link, `sibo_condor.cpp` supplies the 3c and Siena UART, and ASIC9MX supplies the two MX UARTs. SSD packs are in `sibo_ssd.cpp`. The Siena has one slot on an external drive and the other profiles have two internal slots.
+- The stock ROM fingerprints are in `core/src/common/sibo_firmware.h`. The loader checks the board's ROM size, header, reset bytes and SHA-256. Add or update the board profile in `device_profile5.h` and regenerate device data for both apps. Keep private ROMs out of the tree.
+- Case geometry and matrix keys are in `core/src/uarm/native/SiboControls.h` and `DeviceControls.cpp`. Use the right matrix for the case variant, and check the app keys with the keyboard both shown and hidden. `make test-sibo-art` covers the variants.
+- The session stores the ROM and RAM. The `cards/` directory carries the SSD images, mounted names, any board EEPROM, accessory ROMs and TIFF pages sent through 3Fax. Carry that directory into duplicates and portable copies. Check a new launch, a saved reopen and both reset types across the two engines.
+- For CPU or timing changes use `make test-v30-controls test-v30-cost test-v30-fast-differential`. For a board change use its focused test, for example `make test-sibo-asic1`, `make test-sibo-asic9`, `make test-sibo-asic5`, `make test-sibo-condor` or `make test-sibo-ssd`. Build `sibo-boot-probe` for the stock ROM bring-up and check the System screen with the real RAM size and clock.
 
 ### DragonBall EZ (Palm IIIx)
 

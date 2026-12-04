@@ -1182,6 +1182,312 @@
           "input": "a35afbe8f335c1c5"
         }
       }
+    },
+    "psion-3-sibo-boot": {
+      "device": "psion-3",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "rom/s3_v1.91f_eng.bin",
+      "replay": "sibo-asic1-word.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000779687,
+          "cycles": 268805988,
+          "instructions": 10973888,
+          "jit_instructions": 0,
+          "lcd_frames": 98,
+          "changed_frames": 98,
+          "pcm_frames": 14349,
+          "frame_sequence_hash": "738a47979af962d0",
+          "pcm_hash": "3b87721eeadb5b0d",
+          "input": "6f0860a1186c56f5"
+        },
+        "fast": {
+          "guest_ns": 35000779687,
+          "cycles": 268805988,
+          "instructions": 10973888,
+          "jit_instructions": 0,
+          "lcd_frames": 98,
+          "changed_frames": 98,
+          "pcm_frames": 14349,
+          "frame_sequence_hash": "738a47979af962d0",
+          "pcm_hash": "3b87721eeadb5b0d",
+          "input": "6f0860a1186c56f5"
+        }
+      }
+    },
+    "acorn-pocket-book-sibo-boot": {
+      "device": "acorn-pocket-book",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "mame/pocketbk/pb_v1.91f_acn.bin",
+      "replay": "sibo-asic1-word.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000783593,
+          "cycles": 268806018,
+          "instructions": 6218798,
+          "jit_instructions": 0,
+          "lcd_frames": 67,
+          "changed_frames": 67,
+          "pcm_frames": 14348,
+          "frame_sequence_hash": "68962b44604ac63d",
+          "pcm_hash": "28a0ae0dd8ebb9f1",
+          "input": "4cbfe2a3f149fe8c"
+        },
+        "fast": {
+          "guest_ns": 35000783593,
+          "cycles": 268806018,
+          "instructions": 6218798,
+          "jit_instructions": 0,
+          "lcd_frames": 67,
+          "changed_frames": 67,
+          "pcm_frames": 14348,
+          "frame_sequence_hash": "68962b44604ac63d",
+          "pcm_hash": "28a0ae0dd8ebb9f1",
+          "input": "4cbfe2a3f149fe8c"
+        }
+      }
+    },
+    "psion-3a-sibo-boot": {
+      "device": "psion-3a",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "rom/s3a_v3.40f_eng.bin",
+      "replay": "sibo-word.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000701041,
+          "cycles": 268805384,
+          "instructions": 16577360,
+          "jit_instructions": 0,
+          "lcd_frames": 89,
+          "changed_frames": 89,
+          "pcm_frames": 21843,
+          "frame_sequence_hash": "fa65487886594fea",
+          "pcm_hash": "fbc088fc0c78342d",
+          "input": "d53b1dfe2a96c8c5"
+        },
+        "fast": {
+          "guest_ns": 35000701041,
+          "cycles": 268805384,
+          "instructions": 16577360,
+          "jit_instructions": 0,
+          "lcd_frames": 89,
+          "changed_frames": 89,
+          "pcm_frames": 21843,
+          "frame_sequence_hash": "fa65487886594fea",
+          "pcm_hash": "fbc088fc0c78342d",
+          "input": "d53b1dfe2a96c8c5"
+        }
+      }
+    },
+    "acorn-pocket-book-2-sibo-boot": {
+      "device": "acorn-pocket-book-2",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "mame/pocketbk2/pb2_v1.30f_acn.bin",
+      "replay": "sibo-word.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000117838,
+          "cycles": 268800905,
+          "instructions": 16452109,
+          "jit_instructions": 0,
+          "lcd_frames": 88,
+          "changed_frames": 88,
+          "pcm_frames": 21844,
+          "frame_sequence_hash": "27a1390434cafc8",
+          "pcm_hash": "54406a6572070b51",
+          "input": "0bf61f7d4786b916"
+        },
+        "fast": {
+          "guest_ns": 35000117838,
+          "cycles": 268800905,
+          "instructions": 16452109,
+          "jit_instructions": 0,
+          "lcd_frames": 88,
+          "changed_frames": 88,
+          "pcm_frames": 21844,
+          "frame_sequence_hash": "27a1390434cafc8",
+          "pcm_hash": "54406a6572070b51",
+          "input": "0bf61f7d4786b916"
+        }
+      }
+    },
+    "psion-3c-sibo-boot": {
+      "device": "psion-3c",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "rom/oak_v5.20f_eng.bin",
+      "replay": "sibo-word.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000575260,
+          "cycles": 268804418,
+          "instructions": 21832003,
+          "jit_instructions": 0,
+          "lcd_frames": 105,
+          "changed_frames": 105,
+          "pcm_frames": 21844,
+          "frame_sequence_hash": "302437696a5ce02f",
+          "pcm_hash": "d7fb60ef86c62111",
+          "input": "48c81498dcebb705"
+        },
+        "fast": {
+          "guest_ns": 35000575260,
+          "cycles": 268804418,
+          "instructions": 21832003,
+          "jit_instructions": 0,
+          "lcd_frames": 105,
+          "changed_frames": 105,
+          "pcm_frames": 21844,
+          "frame_sequence_hash": "302437696a5ce02f",
+          "pcm_hash": "d7fb60ef86c62111",
+          "input": "48c81498dcebb705"
+        }
+      }
+    },
+    "psion-3mx-sibo-boot": {
+      "device": "psion-3mx",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "rom/maple_v6.16f_eng.bin",
+      "replay": "sibo-word.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000302264,
+          "cycles": 967688357,
+          "instructions": 19947600,
+          "jit_instructions": 0,
+          "lcd_frames": 44,
+          "changed_frames": 44,
+          "pcm_frames": 20739,
+          "frame_sequence_hash": "2be0f590f29fbbf4",
+          "pcm_hash": "46137154a1238755",
+          "input": "2cf489ae5908ebf2"
+        },
+        "fast": {
+          "guest_ns": 35000302264,
+          "cycles": 967688357,
+          "instructions": 19947600,
+          "jit_instructions": 0,
+          "lcd_frames": 44,
+          "changed_frames": 44,
+          "pcm_frames": 20739,
+          "frame_sequence_hash": "2be0f590f29fbbf4",
+          "pcm_hash": "46137154a1238755",
+          "input": "2cf489ae5908ebf2"
+        }
+      }
+    },
+    "psion-siena-sibo-boot": {
+      "device": "psion-siena",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "rom/vine_v4.20f_eng.bin",
+      "replay": "sibo-siena-word.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000476562,
+          "cycles": 268803660,
+          "instructions": 17646087,
+          "jit_instructions": 0,
+          "lcd_frames": 60,
+          "changed_frames": 60,
+          "pcm_frames": 21847,
+          "frame_sequence_hash": "daf908698558b919",
+          "pcm_hash": "1ee86d3c7e172259",
+          "input": "43e2456754d78333"
+        },
+        "fast": {
+          "guest_ns": 35000476562,
+          "cycles": 268803660,
+          "instructions": 17646087,
+          "jit_instructions": 0,
+          "lcd_frames": 60,
+          "changed_frames": 60,
+          "pcm_frames": 21847,
+          "frame_sequence_hash": "daf908698558b919",
+          "pcm_hash": "1ee86d3c7e172259",
+          "input": "43e2456754d78333"
+        }
+      }
+    },
+    "psion-workabout-sibo-boot": {
+      "device": "psion-workabout",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "rom/w1_v2.40f_eng.bin",
+      "replay": "sibo-workabout-shell.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000449609,
+          "cycles": 268803453,
+          "instructions": 9044055,
+          "jit_instructions": 0,
+          "lcd_frames": 31,
+          "changed_frames": 31,
+          "pcm_frames": 21849,
+          "frame_sequence_hash": "5b3a63a879d03d3f",
+          "pcm_hash": "4fe23117d9593ca9",
+          "input": "ba733b5a07234593"
+        },
+        "fast": {
+          "guest_ns": 35000449609,
+          "cycles": 268803453,
+          "instructions": 9044055,
+          "jit_instructions": 0,
+          "lcd_frames": 31,
+          "changed_frames": 31,
+          "pcm_frames": 21849,
+          "frame_sequence_hash": "5b3a63a879d03d3f",
+          "pcm_hash": "4fe23117d9593ca9",
+          "input": "ba733b5a07234593"
+        }
+      }
+    },
+    "psion-workabout-mx-sibo-boot": {
+      "device": "psion-workabout-mx",
+      "images": "FROND_SIBO_IMAGES",
+      "rom": "rom/w2mx_v7.20f_eng.bin",
+      "replay": "sibo-workabout-shell.replay",
+      "ms": 35000,
+      "mips": "original",
+      "results": {
+        "exact": {
+          "guest_ns": 35000287217,
+          "cycles": 967687941,
+          "instructions": 9896976,
+          "jit_instructions": 0,
+          "lcd_frames": 24,
+          "changed_frames": 24,
+          "pcm_frames": 20744,
+          "frame_sequence_hash": "5734d77439690651",
+          "pcm_hash": "fce28257875c6475",
+          "input": "94548da67e2bd742"
+        },
+        "fast": {
+          "guest_ns": 35000287217,
+          "cycles": 967687941,
+          "instructions": 9896976,
+          "jit_instructions": 0,
+          "lcd_frames": 24,
+          "changed_frames": 24,
+          "pcm_frames": 20744,
+          "frame_sequence_hash": "5734d77439690651",
+          "pcm_hash": "fce28257875c6475",
+          "input": "94548da67e2bd742"
+        }
+      }
     }
   }
 }

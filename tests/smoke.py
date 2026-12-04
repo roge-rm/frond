@@ -10,6 +10,7 @@ FROND_CORE picks another core binary, like build/out/frond-jit (make frond-jit) 
 FROND_DEVICE_IMAGES is the firmware folder (the deviceimages/palm layout, with Palm/TX/ and so on below it); the
 firmware steps are skipped without it. FROND_PSION_IMAGES supplies the private 5mx.bin, mc218.bin,
 pro.bin (v1.09 flash), pro-de.bin (German OS) and pro-en.img (raw CF with the patched English OS).
+FROND_SIBO_IMAGES supplies the private SIBO ROMs (rom/, mame/pocketbk/ and mame/pocketbk2/).
 Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
 """
 import argparse
@@ -42,6 +43,7 @@ OUT = ROOT / 'build/smoke'
 # FROND_DEVICE_IMAGES points at another copy of the firmware folder (deviceimages/palm).
 PALM = palm_boot.palm_images() / 'Palm'
 PSION = Path(os.environ.get('FROND_PSION_IMAGES', '/nonexistent/set-FROND_PSION_IMAGES')).absolute()
+SIBO = Path(os.environ.get('FROND_SIBO_IMAGES', '/nonexistent/set-FROND_SIBO_IMAGES')).absolute()
 SDK = Path.home() / 'Projects/palm/palm-os-sdk/sdk-5r3'
 
 # nor or boot_nand, and optional nand: read-only firmware under PALM. setup takes a cold boot to
@@ -83,6 +85,24 @@ SMOKE = {
                        'media': 'memory-stick-focused-qualification', 'audio': 'sony-general'},
     'psion-revo': {'nor': PALM.absolute().parents[1] / 'psion/Psion/Revo/Revo_v1.06(390)_eng.bin',
                    'nand': None, 'setup': 'revo_setup', 'area': (0, 0, 480, 160)},
+    'psion-3': {'nor': SIBO / 'rom/s3_v1.91f_eng.bin', 'sibo': True,
+                   'keys': (342,), 'app': 'Word'},
+    'acorn-pocket-book': {'nor': SIBO / 'mame/pocketbk/pb_v1.91f_acn.bin', 'sibo': True,
+                   'keys': (342,), 'app': 'Write'},
+    'psion-3a': {'nor': SIBO / 'rom/s3a_v3.40f_eng.bin', 'sibo': True,
+                   'keys': (222,), 'app': 'Word'},
+    'acorn-pocket-book-2': {'nor': SIBO / 'mame/pocketbk2/pb2_v1.30f_acn.bin', 'sibo': True,
+                   'keys': (222,), 'app': 'Write'},
+    'psion-3c': {'nor': SIBO / 'rom/oak_v5.20f_eng.bin', 'sibo': True,
+                   'keys': (222,), 'app': 'Word'},
+    'psion-3mx': {'nor': SIBO / 'rom/maple_v6.16f_eng.bin', 'sibo': True,
+                   'keys': (222,), 'app': 'Word'},
+    'psion-siena': {'nor': SIBO / 'rom/vine_v4.20f_eng.bin', 'sibo': True,
+                   'keys': (210,), 'app': 'Word'},
+    'psion-workabout': {'nor': SIBO / 'rom/w1_v2.40f_eng.bin', 'sibo': True,
+                   'keys': (251, 205), 'app': 'Command processor'},
+    'psion-workabout-mx': {'nor': SIBO / 'rom/w2mx_v7.20f_eng.bin', 'sibo': True,
+                   'keys': (251, 205), 'app': 'Command processor'},
     'psion-series5': {'nor': PSION / 's5.bin', 'psion': True, 'word': (62, 260)},
     'oregon-osaris': {'nor': PSION / 'osaris.bin', 'psion': True, 'word': (-30, 20),
                        'area': (0, 0, 267, 200)},
@@ -178,6 +198,7 @@ SMOKE.update({
 })
 PROBES = {'sd': 'FrondSDProbe.prc', 'audio': 'FrondAudioProbe.prc'}
 SD_MIB = 32
+SIBO_ENTER_KEYS = {'psion-3': 332, 'acorn-pocket-book': 332, 'psion-siena': 239}
 
 
 class Fail(Exception):
@@ -417,7 +438,9 @@ def missing(device, action):
         return 'set FROND_TEST_E2_DENVFS_NOR to the 6 MiB E2 de-NVFS NOR'
     if cfg.get('psion') and not os.environ.get('FROND_PSION_IMAGES'):
         return 'set FROND_PSION_IMAGES to the private Psion fixtures'
-    if not cfg.get('psion') and not os.environ.get('FROND_DEVICE_IMAGES') and not cfg.get('optional'):
+    if cfg.get('sibo') and not os.environ.get('FROND_SIBO_IMAGES'):
+        return 'set FROND_SIBO_IMAGES to the private SIBO fixtures'
+    if not (cfg.get('psion') or cfg.get('sibo')) and not os.environ.get('FROND_DEVICE_IMAGES') and not cfg.get('optional'):
         return 'set FROND_DEVICE_IMAGES to the firmware folder (deviceimages/palm)'
     for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand'), cfg.get('os'), cfg.get('cf'), cfg.get('hdd1'),
                  cfg.get('font_rom')):
@@ -444,7 +467,7 @@ def make_session(device):
                         '--output', str(work / 'microdrive.img')], check=True, capture_output=True)
     run = Run(device, work)
     try:
-        if cfg.get('psion'):
+        if cfg.get('psion') or cfg.get('sibo'):
             palm_boot.setup_device(cfg.get('device', device), run.boot, work)
         else:
             getattr(palm_boot, cfg['setup'])(run.boot, work)
@@ -511,6 +534,89 @@ def smoke_revo(device):
     finally:
         run.close()
     return ['Calc', 'save+reload']
+
+
+def sibo_word(rows):
+    if not rows:
+        return False
+    width, height = len(rows[0]) // 4, len(rows)
+    pane = {(240, 80): 240, (240, 160): 204, (480, 160): 416}.get((width, height))
+    if pane is None or any(len(row) != width * 4 for row in rows):
+        return False
+
+    def dark(top, bottom, left, right):
+        return sum(pixel < 128 for row in rows[top:bottom] for pixel in row[4 * left:4 * right:4])
+
+    # Word starts with an empty editor and its paragraph mark at the top left.
+    # The new-file notification can briefly cover the bottom-right corner.
+    return (dark(4, 12, 3, 16) >= 10 and dark(18, height - 20, 5, pane - 8) < 16 and
+            dark(4, height - 20, pane - 1, pane) > height - 32)
+
+
+def sibo_workabout_shell(rows):
+    if not rows or len(rows) != 100 or len(rows[0]) != 240 * 4:
+        return False
+    prefix = sum(pixel < 128 for row in rows[2:14] for pixel in row[4:104:4])
+    body = sum(pixel < 128 for row in rows[15:90] for pixel in row[4:-4:4])
+    return prefix > 15 and body == 0
+
+
+def sibo_app_frame(before, area, minimum):
+    width, height = area[2:]
+    previous = None
+
+    def settled(rows):
+        nonlocal previous
+        drawn = (rows and len(rows) == height and len(rows[0]) == width * 4 and
+                 sum(value < 128 for row in rows for value in row[::4]) > (width + height) // 2)
+        if not drawn or palm_boot.sibo_system(rows, settled=False) or differing(before, rows, area) <= minimum:
+            previous = None
+            return False
+        stable = previous is not None and differing(previous, rows, area) < .01
+        previous = rows
+        return stable
+
+    return settled
+
+
+def copy_sibo_session(device, work):
+    source = session_path(device)
+    target = work / 'source'
+    if source.is_dir():
+        shutil.copytree(source, target)
+    else:
+        target = target.with_suffix('.frond')
+        shutil.copy2(source, target)
+    return target
+
+
+def smoke_sibo(device):
+    work = workdir(device)
+    cfg = SMOKE[device]
+    profile = ROM_DEVICES[device]
+    height = profile['height']
+    session = copy_sibo_session(device, work)
+    for engine in ('exact', 'fast'):
+        target = work / f'saved-{engine}'
+        run = Run(device, work, session, extra=('--engine', engine, '--speed', 'uncapped', '--emulated-time'))
+        try:
+            run.wait_frame(work / f'startup-{engine}.png', palm_boot.sibo_system, 60)
+            run.boot.replay([event for i, key in enumerate(cfg['keys'])
+                             for event in (f'{i * 500} key-down {key}', f'{i * 500 + 180} key-up {key}')])
+            selection = work / f'selected-{engine}.png'
+            selected = run.frame(selection)
+            if palm_boot.sibo_system(selected, settled=False):
+                # Some saved machines select the app's list first.
+                if not palm_boot.sibo_system(selected):
+                    run.wait_frame(selection, palm_boot.sibo_system, 10)
+                run.boot.key(work, SIBO_ENTER_KEYS.get(device, 190))
+            check = sibo_workabout_shell if height == 100 else sibo_word
+            run.wait_frame(work / f'app-{engine}.png', check, 30)
+            run.require('save', target)
+        finally:
+            run.close()
+        session = target
+    return [cfg['app'], 'Exact → Fast', 'save+reload']
 
 
 def smoke_reload(device):
@@ -724,6 +830,8 @@ def main():
             cfg = SMOKE[device]
             if cfg.get('setup') == 'revo_setup':
                 steps = smoke_revo(device)
+            elif cfg.get('sibo'):
+                steps = smoke_sibo(device)
             elif cfg.get('reload_only'):
                 steps = smoke_reload(device)
             elif cfg.get('psion'):

@@ -38,7 +38,7 @@ class PcUart final : public HostUartPort {
         Detach();
         lcr = ier = mcr = fcr = scratch = msr = 0;
         divisor = 1;
-        txIrq = true;
+        txIrq = txReady = true;
         rx.clear();
         nextByte = 0;
         ++disables;
@@ -83,6 +83,10 @@ class PcUart final : public HostUartPort {
     }
 
     bool Irq() const { return Interrupt() != 1; }
+    void SetTransmitReady(bool ready) {
+        if (ready && !txReady) txIrq = true;
+        txReady = ready;
+    }
 
     template <class A> void SaveLoad(A& a) {
         a.Do16(divisor).Do8(lcr).Do8(ier).Do8(mcr).Do8(fcr).Do8(scratch).DoBool(txIrq);
@@ -114,7 +118,7 @@ class PcUart final : public HostUartPort {
             }
             case 3: return lcr;
             case 4: return mcr;
-            case 5: return 0x60 | (rx.empty() ? 0 : 1);
+            case 5: return (txReady ? 0x60 : 0) | (rx.empty() ? 0 : 1);
             case 6: {
                 const auto value = msr;
                 msr &= 0xf0;
@@ -172,12 +176,12 @@ class PcUart final : public HostUartPort {
     uint32_t disables{};
     uint16_t divisor{1};
     uint8_t msr{}, hostPins{}, lcr{}, ier{}, mcr{}, fcr{}, scratch{};
-    bool txIrq{true};
+    bool txIrq{true}, txReady{true};
 
     unsigned Capacity() const { return fcr & 1 ? 16 : 1; }
     uint8_t Interrupt() const {
         if ((ier & 1) && !rx.empty()) return 4;
-        if ((ier & 2) && txIrq) return 2;
+        if ((ier & 2) && txIrq && txReady) return 2;
         if ((ier & 8) && (msr & 0x0f)) return 0;
         return 1;
     }

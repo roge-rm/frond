@@ -31,6 +31,8 @@
 #include "timeutil.h"
 #include "soc_PXA.h"
 #include "soc_Revo.h"
+#include "soc_Sibo.h"
+#include "sibo_firmware.h"
 #include "device.h"
 #include "deviceSonyTG50.h"
 #include "device_configuration.h"
@@ -185,6 +187,8 @@ Machine loadSession(const char* path, const std::vector<uint8_t>& data, const st
     if (!frondSession::loadPath(std::filesystem::absolute(path),contents,folder,frondSession::msPhysicalBytes,work))
         throw std::runtime_error("session did not load");
     const auto* profile=deviceProfileNamed5(contents.deviceName.c_str());
+    if (profile && deviceTypeIsSibo5(profile->deviceType))
+        throw std::runtime_error("SIBO benchmark recipes start from a stock ROM");
     const bool psion=profile && deviceTypeIsPsionEpoc5(profile->deviceType);
     const bool hp = profile && profile->deviceType == deviceTypeHp360lx;
     if (!profile || (!psion && !hp && (!deviceProfileRunnerEligible5(profile->deviceType) || !pxaBoard(profile->board))))
@@ -648,22 +652,34 @@ std::vector<Event> psionReplay(DeviceType5 device, const char* path, uint64_t du
     return replay(path,duration,right+1,bottom+1,false,left,top);
 }
 
+std::vector<Event> siboReplay(DeviceType5 device, const char* path, uint64_t duration) {
+    const auto display=deviceConfigurationDisplayConfigForDevice(device,deviceConfigurationDefaultDisplayMode(device));
+    auto events=replay(path,duration,display.width,display.height);
+    for (const auto& event : events)
+        if (event.kind!="key-down" && event.kind!="key-up" && event.kind!="snapshot")
+            throw std::runtime_error("SIBO replay accepts key-down, key-up and snapshot");
+    return events;
+}
+
 void runHandheld(Machine& m, bool coldBoot, const char* replayArg, uint64_t duration, const char* mipsArg, bool sound,
                  const std::filesystem::path& output, const std::string& cfPath = {}) {
     const DeviceType5 device=m.device;
     const bool hp=device==deviceTypeHp360lx;
+    const bool isSibo=deviceTypeIsSibo5(device);
     const auto board=deviceProfile5(device)->board;
     const bool eiger=board==DeviceBoard5::eigerSeries5 || board==DeviceBoard5::eigerOsaris || board==DeviceBoard5::eigerGeofox;
     const auto display=deviceConfigurationDisplayConfigForDevice(device,deviceConfigurationDefaultDisplayMode(device));
     const bool original=std::string(mipsArg)=="original";
     const uint64_t mips=original?0:number(mipsArg,3000);
     if (!original && !mips) throw std::runtime_error("MHz must be positive");
-    const auto events=hp?replay(replayArg,duration,display.width,display.height):psionReplay(device,replayArg,duration);
+    if (isSibo && !original) throw std::runtime_error("SIBO replay uses Original speed");
+    const auto events=isSibo?siboReplay(device,replayArg,duration):
+                      hp?replay(replayArg,duration,display.width,display.height):psionReplay(device,replayArg,duration);
     for (const auto& e : events)
         if (e.kind.rfind("keyboard-",0)==0) throw std::runtime_error("handheld keys use key-down and key-up with their key ids");
     uint64_t saveAt=UINT64_MAX;
     std::filesystem::path savePath;
-    if (const char* save=hp?nullptr:std::getenv("BENCH_REVO_SAVE")) {
+    if (const char* save=hp || isSibo?nullptr:std::getenv("BENCH_REVO_SAVE")) {
         const std::string text=save;
         const auto colon=text.find(':');
         if (colon==std::string::npos || colon+1==text.size()) throw std::runtime_error("BENCH_REVO_SAVE needs MS:FOLDER");
@@ -674,7 +690,12 @@ void runHandheld(Machine& m, bool coldBoot, const char* replayArg, uint64_t dura
     std::string why;
     std::unique_ptr<SocHpLx> hplx;
     std::unique_ptr<SocRevo> psion;
-    if (hp) {
+    std::unique_ptr<SocSibo> siboMachine;
+    if (isSibo) {
+        const auto* firmware=sibo::detectFirmware(m.nor.data(),m.nor.size());
+        if (!firmware || firmware->type!=device) throw std::runtime_error("expected the selected stock SIBO ROM");
+        siboMachine=std::make_unique<SocSibo>(device,std::move(m.nor),deviceProfile5(device)->maxRam,false,fast);
+    } else if (hp) {
         const auto size=HpLx::firmwareSize(m.nor.data(),m.nor.size());
         if (!size) throw std::runtime_error("expected the HP 360LX Windows CE 2.0 ROM");
         m.nor.resize(size);
@@ -684,10 +705,10 @@ void runHandheld(Machine& m, bool coldBoot, const char* replayArg, uint64_t dura
         if (!psion) throw std::runtime_error(std::string(deviceProfile5(device)->displayName)+": "+why);
         psion->SetHostTimeLimit(false);
     }
-    SoC* soc=hp?static_cast<SoC*>(hplx.get()):psion.get();
-    const auto halted=[&] { return hp?hplx->Halted():psion->Halted(); };
+    SoC* soc=isSibo?static_cast<SoC*>(siboMachine.get()):hp?static_cast<SoC*>(hplx.get()):psion.get();
+    const auto halted=[&] { return hp?hplx->Halted():psion && psion->Halted(); };
     const auto stopText=[&] { return hp?hplx->StopText():psion->StopText(); };
-    if (fast && !(hp?hplx->FastEngine():psion->FastEngine()))
+    if (fast && !isSibo && !(hp?hplx->FastEngine():psion->FastEngine()))
         throw std::runtime_error("the Fast engine isn't built in for this device");
     soc->SetFollowCoreClock(original);
     if (!cfPath.empty()) {
@@ -707,12 +728,16 @@ void runHandheld(Machine& m, bool coldBoot, const char* replayArg, uint64_t dura
     if (!coldBoot && !soc->Load(m.savestate.size(),m.savestate.data())) throw std::runtime_error("restore failed");
     m.savestate={};
     const auto* machine=psion?&psion->Machine():nullptr;
-    const auto cyclesNow=[&] { return hp?hplx->BoardTicks():machine->cycles(); };
-    const auto jitNow=[&] { return hp?hplx->JitInstructions():machine->jitRetired(); };
+    const auto cyclesNow=[&] {
+        if (isSibo) return siboMachine->Machine().clocks();
+        return hp?hplx->BoardTicks():machine->cycles();
+    };
+    const auto jitNow=[&] { return isSibo?0:hp?hplx->JitInstructions():machine->jitRetired(); };
     const auto retiredNow=[&] {
+        if (isSibo) return siboMachine->Machine().processor().instructions();
         return hp?hplx->RetiredInstructions():machine->jitRetired()+machine->leanRetired()+machine->stepRetired();
     };
-    const uint64_t cyclesStart=cyclesNow(), idleStart=hp?0:machine->idleCycles();
+    const uint64_t cyclesStart=cyclesNow(), idleStart=machine?machine->idleCycles():0;
     const uint64_t retiredStart=retiredNow(), jitStart=jitNow();
     clockStart=soc->GetTime(); clockSoc=soc;
     auto queue=audioQueueCreate(8192);
@@ -773,17 +798,17 @@ void runHandheld(Machine& m, bool coldBoot, const char* replayArg, uint64_t dura
     if (hp && halted()) throw std::runtime_error(stopText());
     if (halted()) std::fprintf(stderr,"stopped: %s\n",stopText().c_str());
     const uint64_t guestNs=soc->GetTime()-clockStart, cycles=cyclesNow()-cyclesStart;
-    const uint64_t busy=hp?0:cycles-(machine->idleCycles()-idleStart);
-    const bool countRetired=hp || (fast && !eiger);
+    const uint64_t busy=machine?cycles-(machine->idleCycles()-idleStart):0;
+    const bool countRetired=isSibo || hp || (fast && !eiger);
     const uint64_t instructions=countRetired?retiredNow()-retiredStart:busy;
     const char* instructionUnit=countRetired?"instructions":"busy clocks";
     const uint64_t jitInstructions=fast?jitNow()-jitStart:0;
-    const uint64_t shownMips=original?soc->CoreHz()/1000000:mips;
+    const double shownMips=isSibo?deviceProfileOriginalHz5(device)/1e6:original?soc->CoreHz()/1000000:mips;
     std::ofstream result(output/"summary.json");
     result << std::setprecision(12) << "{\"version\":1,\"device\":\"" << deviceName5(device) << "\",\"cold_boot\":" << (coldBoot?"true":"false")
            << ",\"engine\":\"" << (fast?"fast":"exact") << "\",\"jit_async\":false,\"mips\":" << shownMips << ",\"sound\":" << (sound?"true":"false")
            << ",\"guest_ns\":" << guestNs << ",\"cycles\":" << cycles;
-    if (!hp) result << ",\"busy_cycles\":" << busy;
+    if (machine) result << ",\"busy_cycles\":" << busy;
     result << ",\"instructions\":" << instructions << ",\"instruction_unit\":\"" << instructionUnit << "\""
            << ",\"jit_instructions\":" << jitInstructions << ",\"halted\":" << (halted()?"true":"false") << ",\"wall_seconds\":" << wall
            << ",\"lcd_frames\":" << frameCount << ",\"changed_frames\":" << changed << ",\"pcm_frames\":" << pcmFrames
@@ -791,10 +816,10 @@ void runHandheld(Machine& m, bool coldBoot, const char* replayArg, uint64_t dura
     result.flush(); if (!result) throw std::runtime_error("summary write failed");
     std::printf("%s %s: guest %.3f s, %llu cycles",deviceName5(device),coldBoot?"cold boot":"session",guestNs/1e9,
                 (unsigned long long)cycles);
-    if (!hp) std::printf(" (%llu busy)",(unsigned long long)busy);
+    if (machine) std::printf(" (%llu busy)",(unsigned long long)busy);
     std::printf(", wall %.3f s",wall);
     if (countRetired) std::printf(", %llu instructions",(unsigned long long)instructions);
-    if (fast) std::printf(", %llu instructions in the JIT",(unsigned long long)jitInstructions);
+    if (fast && !isSibo) std::printf(", %llu instructions in the JIT",(unsigned long long)jitInstructions);
     std::printf("%s, %llu frames, frame hash %llx, %llu PCM frames, PCM hash %llx\n",
                 halted()?", stopped":"",(unsigned long long)frameCount,(unsigned long long)frameSequence,
                 (unsigned long long)pcmFrames,(unsigned long long)pcmHash);
@@ -825,6 +850,10 @@ int main(int argc, char** argv) {
             if (argc==5 && (!profile || profile->deviceType==deviceTypeInvalid)) throw std::runtime_error(std::string("unknown device ")+argv[4]);
             if (!profile) { replay(argv[2],number(argv[3],600000)); return 0; }
             const auto device=DeviceType5(profile->deviceType);
+            if (deviceTypeIsSibo5(device)) {
+                siboReplay(device,argv[2],number(argv[3],600000));
+                return 0;
+            }
             if (deviceTypeIsPsionEpoc5(device)) {
                 psionReplay(device,argv[2],number(argv[3],600000));
                 return 0;
@@ -879,7 +908,8 @@ int main(int argc, char** argv) {
         }
         if (coldBoot && !deviceName.empty()) {
             const auto* profile=deviceProfileNamed5(deviceName.c_str());
-            if (profile && (deviceTypeIsPsionEpoc5(profile->deviceType) || profile->deviceType==deviceTypeHp360lx)) {
+            if (profile && (deviceTypeIsPsionEpoc5(profile->deviceType) || deviceTypeIsSibo5(profile->deviceType) ||
+                            profile->deviceType==deviceTypeHp360lx)) {
                 if (!nandPath.empty() || !sdPath.empty() || !microdrivePath.empty())
                     throw std::runtime_error("this handheld has no NAND, SD or Microdrive");
                 if (mkdir(output.c_str(),0700)) throw std::runtime_error("output must be a new directory in an existing parent");

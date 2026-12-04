@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include "Dialogs.h"
+#include "../core/src/uarm/native/SiboWindowFit.h"
 #include "FirmwareStore.h"
 #include "CardStore.h"
 #include "AudioQualification.h"
@@ -126,6 +127,10 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     treoChoice->setObjectName("treoFirmwareChoice");
     form->addRow(tr("Firmware variant"), treoChoice);
     if (initialSettings) {
+        const auto rawImages = tr("Raw images (*.bin *.rom *.img);;All files (*)");
+        threeLinkRom = field(tr("3-Link ROM (optional)"), "threeLinkRom", &threeLinkRomLabel, rawImages);
+        threeFaxRom = field(tr("3Fax ROM (optional)"), "threeFaxRom", &threeFaxRomLabel, rawImages);
+        acornSpell = field(tr("Acorn Spell SSD (optional)"), "acornSpell", &acornSpellLabel, rawImages);
         psionBootMode = new QComboBox(this);
         psionBootMode->setObjectName("psionBootMode");
         psionBootMode->addItem(tr("OS image"));
@@ -207,6 +212,11 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         if (anyFirmware) anyFirmware->setVisible(rx1950);
         nandLabel->setText(zaurus ? tr("NAND backup") :
                            rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional)"));
+        if (threeLinkRom) {
+            form->setRowVisible(threeLinkRomLabel, sibo::supportsThreeLinkRom(int(selected)));
+            form->setRowVisible(threeFaxRomLabel, sibo::supportsThreeFax(int(selected)));
+            form->setRowVisible(acornSpellLabel, int(selected) == deviceTypeAcornPocketBook);
+        }
         if (psionBootMode) {
             form->setRowVisible(psionBootMode, psionPro);
             form->setRowVisible(psionBootLabel, psionPro);
@@ -257,9 +267,13 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             auto selected = frondFirmware::deviceFromId(device->currentData().toString());
             if (selected == Device::automatic) selected = frondFirmware::detectPicked(nor->text());
             machineSettings->setDevice(selected);
+            const bool serialFree = !sibo::supportsThreeFax(int(selected)) || threeFaxRom->text().isEmpty();
+            machineSettings->serial->setEnabled(serialFree);
+            machineSettings->serialPort->setEnabled(serialFree);
         };
         connect(device, &QComboBox::currentIndexChanged, this, update);
         connect(nor, &QLineEdit::textChanged, this, update);
+        connect(threeFaxRom, &QLineEdit::textChanged, this, update);
         update();
         layout->addWidget(machineSettings);
     }
@@ -335,8 +349,9 @@ QString FirmwareDialog::importImages() {
     const auto error = frondFirmware::isZaurus(chosen) ? prepareZaurus() :
         frondFirmware::importImages(root, chosen, nor->text(), nand->isEnabled() ? nand->text() : QString(), &chosen,
                                     anyFirmware->isVisibleTo(this) && anyFirmware->isChecked());
-    if (error.isEmpty()) stored = chosen;
-    return error;
+    if (!error.isEmpty()) return error;
+    stored = chosen;
+    return prepareSiboAccessories();
 }
 
 // Under the size row when the card can't fill up on this storage.
@@ -457,6 +472,26 @@ QString FirmwareDialog::prepareZaurus() {
     return {};
 }
 
+QString FirmwareDialog::prepareSiboAccessories() {
+    const auto link = threeLinkRom && sibo::supportsThreeLinkRom(int(stored)) ? threeLinkRom->text() : QString();
+    const auto spell = acornSpell && int(stored) == deviceTypeAcornPocketBook ? acornSpell->text() : QString();
+    const auto fax = threeFaxRom && sibo::supportsThreeFax(int(stored)) ? threeFaxRom->text() : QString();
+    if (link.isEmpty() && spell.isEmpty() && fax.isEmpty()) return {};
+    if (!fax.isEmpty() && machineSettings->values().siboRamKib == 256)
+        return tr("3Fax requires at least 512 KiB of RAM.");
+    if (!QDir().mkpath(sessions)) return tr("Could not create the session storage directory.");
+    auto stage = std::make_unique<QTemporaryDir>(sessions + "/.sibo-setup-XXXXXX");
+    if (!stage->isValid()) return tr("Could not stage the SIBO accessory images.");
+    if (const auto error = frondSessions::installSiboAccessories(stage->path(), link, spell, fax); !error.isEmpty()) return error;
+    siboStage = std::move(stage);
+    return {};
+}
+
+QString FirmwareDialog::storeSiboAccessories(const QString& folder) const {
+    if (!siboStage || QDir().rename(siboStage->filePath("cards"), folder + "/cards")) return {};
+    return tr("Could not save the SIBO accessory images.");
+}
+
 QString FirmwareDialog::storeZaurus(QString& path) {
     const auto name = frondSessions::freeName(sessions, frondFirmware::deviceName(stored));
     const auto prepared = zaurusStage->filePath(name + ".frond");
@@ -539,6 +574,15 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     auto* ramRow = new QHBoxLayout;
     ramRow->addWidget(osarisRamLabel);
     ramRow->addWidget(osarisRam, 1);
+    siboRamLabel = new QLabel(tr("RAM"), this);
+    siboRam = new QComboBox(this);
+    siboRam->setObjectName("siboRam");
+    siboRam->addItem(tr("Default"), 0);
+    for (int size : {128, 256, 512, 1024, 2048}) siboRam->addItem(tr("%1 KiB").arg(size), size);
+    siboRam->setCurrentIndex(std::max(0, siboRam->findData(prefs.siboRamKib)));
+    siboRamLabel->setBuddy(siboRam);
+    ramRow->addWidget(siboRamLabel);
+    ramRow->addWidget(siboRam, 1);
     series5RamLabel = new QLabel(tr("RAM"), this);
     series5Ram = new QComboBox(this);
     series5Ram->setObjectName("series5Ram");
@@ -567,6 +611,23 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     modelRow->addWidget(geofoxKeyboardLabel);
     modelRow->addWidget(geofoxKeyboard, 1);
     layout->addLayout(ramRow);
+    workaboutSettings = new QWidget(this);
+    auto* workaboutForm = new QFormLayout(workaboutSettings);
+    workaboutForm->setContentsMargins(0, 0, 0, 0);
+    workaboutSerial = new QComboBox(workaboutSettings);
+    workaboutSerial->addItem(tr("Default"), QString());
+    workaboutSerial->addItem(tr("LIF dock (C)"), "dock");
+    workaboutSerial->addItem(tr("RS-232 (A)"), "a");
+    workaboutSerial->addItem(tr("Second expansion port"), "b");
+    if (prefs.workaboutSerial == "laser") workaboutSerial->addItem(tr("LIF dock and integrated laser"), "laser");
+    workaboutSerial->setCurrentIndex(std::max(0, workaboutSerial->findData(prefs.workaboutSerial)));
+    workaboutBattery = new QComboBox(workaboutSettings);
+    workaboutBattery->addItem(tr("AA alkaline cells"), false);
+    workaboutBattery->addItem(tr("NiCd pack"), true);
+    workaboutBattery->setCurrentIndex(prefs.workaboutNicd ? 1 : 0);
+    workaboutForm->addRow(tr("Serial connector"), workaboutSerial);
+    workaboutForm->addRow(tr("Main battery"), workaboutBattery);
+    layout->addWidget(workaboutSettings);
     auto* display = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QVBoxLayout(display);
     displayLayout->addLayout(modelRow);
@@ -901,6 +962,11 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         const auto fit = tg50WindowFit(keyboard, jog == frondSessions::JogControls::hidden, jog == frondSessions::JogControls::keyboard);
         width = fit.width;
         height = fit.height;
+    } else if (frondFirmware::isSibo(device)) {
+        const auto variant = siboVariant(DeviceType5(device));
+        const auto size = siboWindowFit(variant, keyboard);
+        width = size.width;
+        height = size.height;
     } else if (frondFirmware::isPsion(device)) {
         // The core's Psion bodies (RevoGeometry): the lid and keyboard, or with the keyboard
         // hidden only the touch panel and its printed names.
@@ -956,6 +1022,11 @@ frondSessions::Preferences MachineSettings::values() const {
     prefs.showKeyboard = showKeyboard->isChecked();
     prefs.screenOnly = screenOnly->isChecked();
     if (device == frondFirmware::deviceFromId("psion-revo-plus")) prefs.mako = psionModel->currentData() == "mako";
+    if (newMachine && frondFirmware::isSibo(device)) prefs.siboRamKib = siboRam->currentData().toInt();
+    if (deviceTypeIsWorkabout5(int(device))) {
+        prefs.workaboutSerial = workaboutSerial->currentData().toString();
+        prefs.workaboutNicd = workaboutBattery->currentData().toBool();
+    }
     if (newMachine && int(device) == deviceTypePsionSeries5) prefs.series5RamMib = series5Ram->currentData().toInt();
     if (newMachine && int(device) == deviceTypeOregonOsaris) prefs.osarisRamMib = osarisRam->currentData().toInt();
     if (frondFirmware::isGeofox(device)) {
@@ -1067,12 +1138,35 @@ void MachineSettings::setDevice(Device device) {
     const auto& frontend = frondFirmware::profile(device).frontend;
     showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device));
     const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris ||
-                               frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx;
+                               frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx || frondFirmware::isSibo(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     screenOnly->setVisible(frondFirmware::screenOnlyChoice(device));
     showKeyboard->setDisabled(frondFirmware::screenOnlyChoice(device) && screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
     const bool osarisSetup = newMachine && int(device) == deviceTypeOregonOsaris;
+    workaboutSettings->setVisible(deviceTypeIsWorkabout5(int(device)));
+    const int laser = workaboutSerial->findData("laser");
+    const bool originalWorkabout = int(device) == deviceTypePsionWorkabout;
+    const bool lockedLaser = originalWorkabout && !newMachine && originalPreferences.workaboutSerial == "laser";
+    if (originalWorkabout && (newMachine || lockedLaser)) {
+        if (laser < 0) workaboutSerial->addItem(tr("LIF dock and integrated laser"), "laser");
+        if (lockedLaser) workaboutSerial->setCurrentIndex(workaboutSerial->findData("laser"));
+    } else if (laser >= 0) {
+        if (workaboutSerial->currentIndex() == laser) workaboutSerial->setCurrentIndex(0);
+        workaboutSerial->removeItem(laser);
+    }
+    workaboutSerial->setEnabled(!lockedLaser);
+    siboRamLabel->setVisible(newMachine && frondFirmware::isSibo(device));
+    siboRam->setVisible(newMachine && frondFirmware::isSibo(device));
+    if (newMachine && frondFirmware::isSibo(device)) {
+        const int saved = siboRam->currentData().toInt();
+        siboRam->clear();
+        siboRam->addItem(tr("Default"), 0);
+        for (int size : {128, 256, 512, 1024, 2048})
+            if (deviceProfileSupportsRam5(int(device), unsigned(size) << 10))
+                siboRam->addItem(tr("%1 KiB").arg(size), size);
+        siboRam->setCurrentIndex(std::max(0, siboRam->findData(saved)));
+    }
     const bool series5Setup = newMachine && int(device) == deviceTypePsionSeries5;
     series5RamLabel->setVisible(series5Setup);
     series5Ram->setVisible(series5Setup);

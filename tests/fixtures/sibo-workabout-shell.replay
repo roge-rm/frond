@@ -1,0 +1,8 @@
+# Open the startup menu and choose Command processor.
+26000 snapshot "startup.png"
+27000 key-down 251
+27200 key-up 251
+28000 snapshot "menu.png"
+29000 key-down 205
+29200 key-up 205
+34000 snapshot "command.png"

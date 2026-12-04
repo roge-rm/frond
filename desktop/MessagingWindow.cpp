@@ -1,24 +1,51 @@
 #include "MessagingWindow.h"
 
+#include <algorithm>
+#include <QBuffer>
 #include <QComboBox>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QImageReader>
-#include <QBuffer>
 #include <QLabel>
 #include <QListWidget>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
+#include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "radio/MmsService.h"
+#include "sibo_accessories.h"
 
 namespace {
+constexpr qint64 maxFaxBytes = sibo::faxPageBytes;
+
+bool hasTiffSignature(const QByteArray& bytes) {
+    return bytes.startsWith(QByteArrayLiteral("II*\0")) || bytes.startsWith(QByteArrayLiteral("MM\0*"));
+}
+
+bool isFaxPage(const QFileInfo& page) {
+    if (!sibo::faxPageFile(page.fileName().toStdString()) || !page.isFile() || page.isSymLink() ||
+        page.size() < 8 || page.size() > maxFaxBytes) return false;
+    QFile file(page.absoluteFilePath());
+    return file.open(QIODevice::ReadOnly) && hasTiffSignature(file.read(4));
+}
+
+bool isFaxFolder(const QFileInfo& folder) {
+    return folder.isDir() && !folder.isSymLink() && !QFileInfo(folder.absolutePath()).isSymLink();
+}
+
 QString from(std::string_view value) { return QString::fromUtf8(value.data(), value.size()); }
 QString status(frondRadio::MessagingStore::State value) {
     using State = frondRadio::MessagingStore::State;
@@ -34,19 +61,25 @@ QString status(frondRadio::MessagingStore::State value) {
 }
 
 MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> store,
-    std::vector<Recipient> recipients, const QString& selected, QWidget* parent)
-    : QDialog(parent), store(std::move(store)), recipients(std::move(recipients)) {
+    std::vector<Recipient> recipients, const QString& selected,
+    std::function<std::vector<FaxMachine>()> faxMachines, bool showFaxes, QWidget* parent)
+    : QDialog(parent), store(std::move(store)), recipients(std::move(recipients)), faxMachines(std::move(faxMachines)) {
     setObjectName("messagingCentre");
     setWindowTitle(tr("Messaging Centre"));
     setAttribute(Qt::WA_DeleteOnClose);
     resize(560, 520);
 
-    auto* layout = new QVBoxLayout(this);
-    auto* address = new QLabel(from(frondRadio::MessagingStore::centreNumber), this);
+    auto* tabs = new QTabWidget(this);
+    tabs->setObjectName("messagingTabs");
+    (new QVBoxLayout(this))->addWidget(tabs);
+    auto* messages = new QWidget(tabs);
+    tabs->addTab(messages, tr("Messages"));
+    auto* layout = new QVBoxLayout(messages);
+    auto* address = new QLabel(from(frondRadio::MessagingStore::centreNumber), messages);
     address->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(address);
     auto* form = new QFormLayout;
-    to = new QComboBox(this);
+    to = new QComboBox(messages);
     to->setObjectName("messageRecipient");
     for (const auto& item : this->recipients)
         to->addItem(tr("%1 · %2").arg(item.name, item.number), item.id);
@@ -55,19 +88,19 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> sto
     form->addRow(tr("To"), to);
     layout->addLayout(form);
 
-    list = new QListWidget(this);
+    list = new QListWidget(messages);
     list->setObjectName("messageHistory");
     list->setWordWrap(true);
     layout->addWidget(list, 1);
     auto* messageButtons = new QHBoxLayout;
-    open = new QPushButton(tr("Open attachment"), this);
-    retry = new QPushButton(tr("Retry"), this);
-    discard = new QPushButton(tr("Discard"), this);
+    open = new QPushButton(tr("Open attachment"), messages);
+    retry = new QPushButton(tr("Retry"), messages);
+    discard = new QPushButton(tr("Discard"), messages);
     for (auto* button : {open, retry, discard}) messageButtons->addWidget(button);
     messageButtons->addStretch();
     layout->addLayout(messageButtons);
 
-    text = new QTextEdit(this);
+    text = new QTextEdit(messages);
     text->setObjectName("messageText");
     text->setAcceptRichText(false);
     text->setPlaceholderText(tr("Message"));
@@ -75,16 +108,16 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> sto
     text->setMaximumHeight(96);
     layout->addWidget(text);
     auto* buttons = new QHBoxLayout;
-    attach = new QPushButton(tr("Attach"), this);
-    remove = new QPushButton(tr("Remove attachment"), this);
-    sendButton = new QPushButton(tr("Send"), this);
+    attach = new QPushButton(tr("Attach"), messages);
+    remove = new QPushButton(tr("Remove attachment"), messages);
+    sendButton = new QPushButton(tr("Send"), messages);
     sendButton->setObjectName("messageSend");
     buttons->addWidget(attach);
     buttons->addWidget(remove);
     buttons->addStretch();
     buttons->addWidget(sendButton);
     layout->addLayout(buttons);
-    error = new QLabel(this);
+    error = new QLabel(messages);
     error->setWordWrap(true);
     layout->addWidget(error);
     connect(to, &QComboBox::currentIndexChanged, this, [this] {
@@ -102,10 +135,124 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> sto
     connect(open, &QPushButton::clicked, this, &MessagingWindow::openAttachment);
     connect(retry, &QPushButton::clicked, this, [this] { editMessage(false); });
     connect(discard, &QPushButton::clicked, this, [this] { editMessage(true); });
+    auto* faxes = new QWidget(tabs);
+    tabs->addTab(faxes, tr("Faxes"));
+    auto* faxLayout = new QVBoxLayout(faxes);
+    faxEmpty = new QLabel(tr("No fax pages yet."), faxes);
+    faxLayout->addWidget(faxEmpty);
+    faxList = new QListWidget(faxes);
+    faxList->setObjectName("faxHistory");
+    faxLayout->addWidget(faxList, 1);
+
+    auto* faxButtons = new QHBoxLayout;
+    faxOpen = new QPushButton(tr("Open page"), faxes);
+    faxOpen->setObjectName("faxOpen");
+    faxSave = new QPushButton(tr("Save page…"), faxes);
+    faxSave->setObjectName("faxSave");
+    faxOpen->setEnabled(false);
+    faxSave->setEnabled(false);
+    faxButtons->addWidget(faxOpen);
+    faxButtons->addWidget(faxSave);
+    faxButtons->addStretch();
+    faxLayout->addLayout(faxButtons);
+    faxError = new QLabel(faxes);
+    faxError->setWordWrap(true);
+    faxLayout->addWidget(faxError);
+
+    connect(faxList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
+        faxOpen->setEnabled(item != nullptr);
+        faxSave->setEnabled(item != nullptr);
+        faxError->clear();
+    });
+    connect(faxOpen, &QPushButton::clicked, this, &MessagingWindow::openFax);
+    connect(faxSave, &QPushButton::clicked, this, &MessagingWindow::saveFax);
+    connect(faxList, &QListWidget::itemActivated, this, &MessagingWindow::openFax);
+    connect(tabs, &QTabWidget::currentChanged, this, [this, tabs, faxes] {
+        if (tabs->currentWidget() == faxes) refreshFaxes();
+    });
+
     auto* poll = new QTimer(this);
-    connect(poll, &QTimer::timeout, this, &MessagingWindow::refresh);
+    connect(poll, &QTimer::timeout, this, [this, tabs, faxes] {
+        refresh();
+        if (tabs->currentWidget() == faxes) refreshFaxes();
+    });
     poll->start(1000);
     refresh();
+    refreshFaxes();
+    if (showFaxes || (this->recipients.empty() && faxList->count() > 0)) tabs->setCurrentWidget(faxes);
+}
+
+void MessagingWindow::refreshFaxes() {
+    struct Page {
+        QString label, path;
+        QDateTime modified;
+    };
+    std::vector<Page> pages;
+    for (const auto& machine : faxMachines()) {
+        const QDir folder(QDir(machine.folder).filePath("cards"));
+        if (!isFaxFolder(QFileInfo(folder.path()))) continue;
+        for (const auto& page : folder.entryInfoList({"fax-*.tif"}, QDir::Files | QDir::NoSymLinks)) {
+            if (!isFaxPage(page)) continue;
+            const auto modified = page.lastModified();
+            pages.push_back({tr("%1 · %2\n%3").arg(machine.name, page.fileName(),
+                QLocale().toString(modified, QLocale::ShortFormat)), page.absoluteFilePath(), modified});
+        }
+    }
+    std::sort(pages.begin(), pages.end(), [](const Page& a, const Page& b) {
+        return a.modified != b.modified ? a.modified > b.modified : a.path < b.path;
+    });
+    faxEmpty->setVisible(pages.empty());
+    bool same = size_t(faxList->count()) == pages.size();
+    for (int i = 0; same && i < faxList->count(); ++i) {
+        const auto* item = faxList->item(i);
+        same = item->data(Qt::UserRole).toString() == pages[i].path && item->text() == pages[i].label;
+    }
+    if (same) return;
+
+    const auto* current = faxList->currentItem();
+    const auto selected = current ? current->data(Qt::UserRole).toString() : QString();
+    faxList->clear();
+    for (const auto& page : pages) {
+        auto* item = new QListWidgetItem(page.label, faxList);
+        item->setData(Qt::UserRole, page.path);
+        if (page.path == selected) faxList->setCurrentItem(item);
+    }
+}
+
+QString MessagingWindow::selectedFax() {
+    const auto* item = faxList->currentItem();
+    if (!item) return {};
+    const QFileInfo file(item->data(Qt::UserRole).toString());
+    if (isFaxFolder(QFileInfo(file.absolutePath())) && isFaxPage(file)) return file.absoluteFilePath();
+    refreshFaxes();
+    faxError->setText(tr("This fax page is no longer available."));
+    return {};
+}
+
+void MessagingWindow::openFax() {
+    const auto source = selectedFax();
+    if (source.isEmpty()) return;
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(source)))
+        faxError->setText(tr("Couldn't open the fax page."));
+}
+
+void MessagingWindow::saveFax() {
+    const auto source = selectedFax();
+    if (source.isEmpty()) return;
+    const auto destination = QFileDialog::getSaveFileName(this, tr("Save fax page"), QFileInfo(source).fileName(),
+                                                          tr("TIFF images (*.tif)"));
+    if (destination.isEmpty() || QFileInfo(source).canonicalFilePath() == QFileInfo(destination).canonicalFilePath())
+        return;
+    if (selectedFax() != source) return;
+    QFile input(source);
+    const auto bytes = input.open(QIODevice::ReadOnly) ? input.read(maxFaxBytes + 1) : QByteArray{};
+    QSaveFile output(destination);
+    if (bytes.size() < 8 || !hasTiffSignature(bytes) || bytes.size() > maxFaxBytes || input.error() != QFile::NoError ||
+        !output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit()) {
+        faxError->setText(tr("Couldn't save the fax page."));
+        return;
+    }
+    faxError->clear();
 }
 
 QString MessagingWindow::nameFor(std::string_view value) const {

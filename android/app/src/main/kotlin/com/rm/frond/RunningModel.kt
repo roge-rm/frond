@@ -877,6 +877,11 @@ class RunningModel(
 
     // The running machine's session id, null when it has none.
     internal val sessionId = Sessions.forPath(activity.applicationContext, FrondActivity.running?.session)?.id
+    private val faxMachine: File? get() = sessionId?.takeIf { device.threeFax }?.let {
+        Sessions.machine(activity.applicationContext, it)
+    }
+    val faxFitted: Boolean get() = SiboAccessories.faxFitted(faxMachine)
+
     private fun machineSettings() = sessionId?.let { Sessions.read(activity.applicationContext, it)?.settings } ?: MachineSettings()
 
     // The physical switch is part of the guest session, independent of machine preferences.
@@ -1416,6 +1421,40 @@ class RunningModel(
 
     // Both go back to the Palm, where the reset or rotation shows.
     fun reset() = device("Resetting", "Couldn't reset", true) { send(it, "reset") }
+
+    data class SiboSsdState(val open: Boolean, val a: String, val b: String, val cards: List<String>, val factorySpell: Boolean)
+    var siboSsd by mutableStateOf<SiboSsdState?>(null)
+        private set
+
+    fun siboStorage(command: String = "state", argument: String = "") {
+        if (!device.sibo) return
+        device("Reading SSD slots", "Couldn't use the SSD", false) { l ->
+            val reply = l.request("sibo-ssd-$command", argument, timeoutSeconds = 15)
+            if (!reply.ok) return@device reply.message
+            val fields = reply.message.split('\n')
+            if (fields.size < 3 || fields[0] !in listOf("open", "closed")) return@device "Invalid SSD state."
+            val state = SiboSsdState(fields[0] == "open", ControlLink.decode(fields[1]), ControlLink.decode(fields[2]),
+                fields.drop(3).map { ControlLink.decode(it) }.sorted(), reply.code == "ssd-factory-spell")
+            activity.runOnUiThread { siboSsd = state }
+            null
+        }
+    }
+
+    fun siboKey(key: String) {
+        if (!device.sibo) return
+        device("Pressing key", "Couldn't press the key", false) { l ->
+            val reply = l.request("sibo-key", key, timeoutSeconds = 10)
+            if (reply.ok) null else reply.message
+        }
+    }
+
+    fun siboBarcode(value: String, scanner: Boolean) {
+        if (!device.workabout) return
+        device("Entering barcode", "Couldn't enter the barcode", false) { l ->
+            val reply = l.request(if (scanner) "sibo-barcode-scan" else "sibo-barcode", value, timeoutSeconds = 10)
+            if (reply.ok) null else reply.message
+        }
+    }
 
     // Whether the Zaurus NAND has Sharp's update mode; null until the core says.
     var zaurusUpdateMode by mutableStateOf<Boolean?>(null)

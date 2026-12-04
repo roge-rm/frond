@@ -20,6 +20,8 @@
 
 class SerialModem {
    public:
+    explicit SerialModem(frondModem::PppServer::Options pppOptions = {}) : pppOptions(pppOptions) {}
+
     // False with the reason in error for a port without ModemSide or when slirp won't start.
     bool Start(HostUartPort* port, std::string& error) {
         Stop();
@@ -29,7 +31,7 @@ class SerialModem {
             error = "This serial port has no modem.";
             return false;
         }
-        auto made = std::make_unique<Engine>();
+        auto made = std::make_unique<Engine>(pppOptions);
         if (!made->network.Valid()) {
             error = "slirp did not start";
             return false;
@@ -83,8 +85,9 @@ class SerialModem {
    private:
     struct Engine {
         frondNet::SlirpIp network;
-        frondModem::PppServer ppp{network};
+        frondModem::PppServer ppp;
         frondModem::HayesModem modem{ppp};
+        explicit Engine(frondModem::PppServer::Options options) : ppp(network, options) {}
     };
     bool Carrier() const {
         const auto s = engine->modem.GetState();
@@ -135,6 +138,7 @@ class SerialModem {
     }
 
     HostUartPort* port{nullptr};
+    const frondModem::PppServer::Options pppOptions;
     std::unique_ptr<Engine> engine;
     bool attached{false};
     int lastInputs{-1};

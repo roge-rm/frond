@@ -45,6 +45,11 @@ class MachineSettings : public QWidget {
     // Psion Revo Plus: Revo Plus or Diamond Mako.
     QComboBox* psionModel;
     QLabel* psionModelLabel;
+    QComboBox* siboRam;
+    QLabel* siboRamLabel;
+    QWidget* workaboutSettings;
+    QComboBox* workaboutSerial;
+    QComboBox* workaboutBattery;
     QComboBox* series5Ram;
     QLabel* series5RamLabel;
     QComboBox* osarisRam;
@@ -132,14 +137,18 @@ class FirmwareDialog : public QDialog {
     QString psionBootSource() const;
     bool psionBootUsesCard() const;
     QString storeZaurus(QString& path);
+    QString storeSiboAccessories(const QString& folder) const;
  private:
     QString prepareZaurus();
+    QString prepareSiboAccessories();
     void fillCards();
     QString root, sessions;
     QFormLayout* form{nullptr};
     QComboBox* cards[2]{};
     QComboBox* device;
     QLineEdit *nor, *nand;
+    QLineEdit *threeLinkRom{nullptr}, *threeFaxRom{nullptr}, *acornSpell{nullptr};
+    QLabel *threeLinkRomLabel{nullptr}, *threeFaxRomLabel{nullptr}, *acornSpellLabel{nullptr};
     QComboBox* cfMode{nullptr};
     QComboBox* psionBootMode{nullptr};
     QLineEdit* psionBoot{nullptr};
@@ -149,7 +158,7 @@ class FirmwareDialog : public QDialog {
     QLabel* cfWarning{nullptr};
     bool norAfterCf{false};
     void showCfWarning();
-    std::unique_ptr<QTemporaryDir> zaurusStage;
+    std::unique_ptr<QTemporaryDir> zaurusStage, siboStage;
     QLabel* norLabel{nullptr};
     QLabel* nandLabel{nullptr};
     QLabel *cfImageLabel{nullptr}, *cfArchiveLabel{nullptr};

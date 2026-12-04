@@ -166,6 +166,9 @@ data class MachineSettings(
     // until it has run. The home settings can't ask the core, so they hide Infrared Sync Manager on false.
     val irSync: Boolean? = null,
     val series5RamMib: Int = 8,
+    val siboRamKib: Int = 0,
+    val workaboutSerial: String = "",
+    val workaboutNicd: Boolean = false,
     val osarisRamMib: Int = 8,
     val geofoxRamMib: Int = 16,
     val geofoxKeyboard: String = "",
@@ -189,6 +192,9 @@ data class MachineSettings(
         if (psionModel != PsionModel.REVO_PLUS) it.put("psionModel", psionModel.arg)
         if (geofoxRamMib == 4) it.put("geofoxRamMib", 4)
         if (geofoxKeyboard.isNotEmpty()) it.put("geofoxKeyboard", geofoxKeyboard)
+        if (siboRamKib != 0) it.put("siboRamKib", siboRamKib)
+        if (workaboutSerial.isNotEmpty()) it.put("workaboutSerial", workaboutSerial)
+        if (workaboutNicd) it.put("workaboutNicd", true)
         if (series5RamMib == 4) it.put("series5RamMib", 4)
         if (osarisRamMib != 8) it.put("osarisRamMib", osarisRamMib)
         irSync?.let { on -> it.put("irSync", on) } }
@@ -273,10 +279,14 @@ data class MachineSettings(
         return if (gamepad == attached) null else copy(gamepad = attached)
     }
 
+    fun workaboutSerialFor(device: Device): String =
+        workaboutSerial.takeUnless { it == "laser" && !device.workaboutLaserOption }.orEmpty()
+
     fun forDevice(from: Device, to: Device): MachineSettings =
         copy(
             engine = if (engine == from.defaultEngine) to.defaultEngine else engine,
             screenOnly = screenOnly && to.screenOnlyChoice,
+            workaboutSerial = workaboutSerialFor(to),
             serial = when {
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
                 serial == InfraredChoice.SYNC_MANAGER && !(to.serialPort && SyncProtocol.cradleHotSync(to)) -> InfraredChoice.OFF
@@ -343,6 +353,10 @@ data class MachineSettings(
                 irSync = if (json.has("irSync")) json.optBoolean("irSync") else fallback.irSync,
                 geofoxRamMib = if (json.optInt("geofoxRamMib", fallback.geofoxRamMib) == 4) 4 else 16,
                 geofoxKeyboard = json.optString("geofoxKeyboard", fallback.geofoxKeyboard).takeIf { it in listOf("uk", "us") } ?: "",
+                siboRamKib = json.optInt("siboRamKib", fallback.siboRamKib).takeIf { it in listOf(128, 256, 512, 1024, 2048) } ?: 0,
+                workaboutSerial = json.optString("workaboutSerial", fallback.workaboutSerial)
+                    .takeIf { it in listOf("dock", "a", "b", "laser") }.orEmpty(),
+                workaboutNicd = json.optBoolean("workaboutNicd", fallback.workaboutNicd),
                 series5RamMib = if (json.optInt("series5RamMib", fallback.series5RamMib) == 4) 4 else 8,
                 osarisRamMib = json.optInt("osarisRamMib", fallback.osarisRamMib).takeIf { it in listOf(4, 8, 16) } ?: 8,
                 psionModel = PsionModel.entries.firstOrNull { it.arg == json.optString("psionModel") } ?: fallback.psionModel,

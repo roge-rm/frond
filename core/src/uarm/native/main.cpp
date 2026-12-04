@@ -1,3 +1,4 @@
+#include "sibo_accessories.h"
 #include <stdexcept>
 #pragma GCC diagnostic ignored "-Wmultichar"
 
@@ -96,6 +97,8 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "soc_Revo.h"
 #include "soc_HpLx.h"
 #include "hplx_firmware.h"
+#include "sibo_firmware.h"
+#include "soc_Sibo.h"
 #include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
 #include "spitz_nand.h"
@@ -120,6 +123,7 @@ struct Options {
     unsigned int audioPeriod;
     optional<string> script;
     optional<unsigned int> ramSize;
+    optional<unsigned int> ramKib;
     bool smallWindow;
     optional<float> windowScale;
     bool smoothLcd;
@@ -149,6 +153,9 @@ struct Options {
     optional<string> saveOnDisconnect;
     optional<string> workFolder;
     optional<string> serial;
+    optional<string> acornSpell, threeLinkRom, threeFaxRom;
+    optional<string> workaboutSerial;
+    bool workaboutNicd;
     optional<string> infrared;
     optional<string> usb;
     bool zaurusUsbProbe, zaurusUsbStorageProbe, zaurusUsbNetworkProbe;
@@ -391,6 +398,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "HP 360LX session requires its ROM and saved machine state" << endl;
             return false;
         }
+        const bool siboSession = deviceTypeIsSibo5(sessionDevice);
+        if (siboSession) {
+            const auto* firmware = sibo::detectFirmware(contents.nor.data(), contents.nor.size());
+            if (!firmware || firmware->type != sessionDevice ||
+                !deviceProfileSupportsRam5(sessionDevice, contents.ramSize) ||
+                contents.memory.size() != contents.ramSize || !contents.savestate.empty() ||
+                !contents.nand.empty() || !contents.media.empty()) {
+                cerr << "SIBO session requires matching firmware and a complete RAM image" << endl;
+                return false;
+            }
+        }
         const auto records = frondNative::parseSessionMetadata(contents.metadata);
         sessionAnyFirmware = records.anyFirmware;
         sessionSavedAt = records.savedAt;
@@ -501,7 +519,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (hplx) return true;
+        if (hplx || siboSession) return true;
         if (profile->detect == DeviceDetect5::treoUpdater) {
             if (!treo650Firmware::isIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
                 nand.size != treo650DiskOnChipBytes5 || !ram.size || !savestate.size) {
@@ -592,6 +610,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cerr << "invalid session image" << endl;
             return false;
+        }
+        const auto* siboFirmware = sibo::detectFirmware(norOrSessionData.get(), norOrSessionLen);
+        if (siboFirmware || deviceTypeIsSibo5(requestedDevice)) {
+            if (!siboFirmware || (requestedDevice != deviceTypeInvalid && requestedDevice != siboFirmware->type)) {
+                cerr << "SIBO firmware does not match the selected device profile" << endl;
+                return false;
+            }
+            if (options.nand) {
+                cerr << "SIBO uses a single ROM image" << endl;
+                return false;
+            }
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            requestedDevice = siboFirmware->type;
+            cerr << "SIBO ROM SHA-256 " << siboFirmware->sha256 << endl;
+            return true;
         }
         const bool treo = treo650Firmware::isIpl(norOrSessionData.get(), norOrSessionLen);
         if (treo || requestedDevice == deviceTypeTreo650) {
@@ -938,6 +971,27 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
         const bool hplx = deviceType == deviceTypeHp360lx;
+        const bool siboDevice = deviceTypeIsSibo5(deviceType);
+        if (options.threeLinkRom && !sibo::supportsThreeLinkRom(deviceType)) {
+            cerr << "--3link-rom requires a Series 3, Series 3a or Pocket Book" << endl;
+            return false;
+        }
+        if (options.threeFaxRom && !sibo::supportsThreeFax(deviceType)) {
+            cerr << "--3fax-rom requires a Psion Series 3a" << endl;
+            return false;
+        }
+        if (options.acornSpell && deviceType != deviceTypeAcornPocketBook) {
+            cerr << "--acorn-spell requires an original Acorn Pocket Book" << endl;
+            return false;
+        }
+        if ((options.workaboutSerial || options.workaboutNicd) && !deviceTypeIsWorkabout5(deviceType)) {
+            cerr << "--workabout-serial and --workabout-nicd require a Workabout" << endl;
+            return false;
+        }
+        if (siboDevice && serialConfig.kind == HostSerial::Kind::syncManager) {
+            cerr << "--serial sync is for HotSync. Use --serial pty with frond-plp for SIBO Remote Link." << endl;
+            return false;
+        }
         const bool psionPro = deviceType == deviceTypePsion5mxPro;
         const bool startWithCf = options.compactFlash || options.psionOs;
         if (psionPro && crc::CRC32(static_cast<const uint8_t*>(nor.data), nor.size) != psion5mxProBootFlash5.crc32) {
@@ -1008,6 +1062,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                  << nor.size << " bytes)" << endl;
         } else if (z22) {
             cerr << "device: palm-z22 (raw NAND, " << nand.size << " bytes)" << endl;
+        } else if (siboDevice) {
+            cerr << "device: " << deviceName5(deviceType) << " (SIBO ROM, " << nor.size << " bytes)" << endl;
         } else if (treo) {
             cerr << "device: palm-treo650 (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (hplx) {
@@ -1016,7 +1072,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!spitz && !revo && !z22 && !treo && !hplx && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!spitz && !revo && !z22 && !treo && !hplx && !siboDevice && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1049,6 +1105,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             memcpy(nand.data, flash.data(), flash.size());
         }
 
+        if (options.ramKib) {
+            if (!siboDevice || options.ramSize || sessionDevice != deviceTypeInvalid ||
+                *options.ramKib > UINT32_MAX >> 10) {
+                cerr << "--ram-kib requires a new SIBO machine and replaces --ram-size" << endl;
+                return false;
+            }
+            ramSize = *options.ramKib << 10;
+        }
         if (options.ramSize) {
             if (ramSize == 0) {
                 if (*options.ramSize == 0) {
@@ -1066,7 +1130,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
 
-        if (ramSize == 0) ramSize = isTx ? (32ul << 20) : romInfo.GetRecommendedRamSize();
+        if (siboDevice && sessionDevice == deviceTypeInvalid && !options.ramSize && !options.ramKib)
+            ramSize = deviceProfile5(deviceType)->maxRam;
+        if (!siboDevice && ramSize == 0) ramSize = isTx ? (32ul << 20) : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
             (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || treo || hplx))
@@ -1114,7 +1180,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !hplx) {
+        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !hplx && !siboDevice) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -1180,6 +1246,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         SoC* soc = nullptr;
+        unique_ptr<SocSibo> sibo;
         if (board == DeviceBoard5::imx1Zodiac) {
             // The Zodiac's machine has its own options and no GDB stub, fast audio or replay yet.
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
@@ -1251,6 +1318,90 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             palm->UseGuestInputTime(options.emulatedTime);
             if (fastEngine && !palm->SetFastEngine(true))
                 cerr << "Palm Z22: the Fast engine is not available here, running Exact" << endl;
+        } else if (board == DeviceBoard5::siboAsic9) {
+            if (options.gdbPort || options.lowLatencyQueue) {
+                cerr << "--gdb and --low-latency-queue are unavailable on SIBO" << endl;
+                return false;
+            }
+            cpuSetFastEngine(false);
+            const auto* image = static_cast<const uint8_t*>(nor.data);
+            const bool fromSession = sessionDevice != deviceTypeInvalid;
+            auto connector = SocSibo::SerialConnector::automatic;
+            if (options.workaboutSerial) {
+                const auto& selected = *options.workaboutSerial;
+                if (selected == "dock") connector = SocSibo::SerialConnector::dock;
+                else if (selected == "a") connector = SocSibo::SerialConnector::expansionA;
+                else if (selected == "b") connector = SocSibo::SerialConnector::expansionB;
+                else if (selected == "laser") {
+                    if (deviceType != deviceTypePsionWorkabout) {
+                        cerr << "--workabout-serial laser requires the original Workabout" << endl;
+                        return false;
+                    }
+                    connector = SocSibo::SerialConnector::laser;
+                } else {
+                    cerr << "--workabout-serial must be dock, a, b or laser" << endl;
+                    return false;
+                }
+            }
+            sibo = make_unique<SocSibo>(deviceType, vector<uint8_t>(image, image + nor.size), ramSize, fromSession, fastEngine, connector, options.workaboutNicd);
+            const auto accessory = [&](const optional<string>& input, bool supported, const char* name) {
+                if (input) return std::filesystem::path(*input);
+                if (sessionFolder.empty() || !supported) return std::filesystem::path{};
+                const auto candidate = std::filesystem::path(sessionFolder) / "cards" / name;
+                std::error_code ec;
+                return std::filesystem::exists(std::filesystem::symlink_status(candidate, ec))
+                    ? candidate : std::filesystem::path{};
+            };
+            const auto linkRom = accessory(options.threeLinkRom, sibo::supportsThreeLinkRom(deviceType), sibo::threeLinkRomFile);
+            const auto faxRom = accessory(options.threeFaxRom, sibo::supportsThreeFax(deviceType), sibo::threeFaxRomFile);
+            if (!linkRom.empty() && !faxRom.empty()) {
+                cerr << "3-Link and 3Fax use the same connector" << endl;
+                return false;
+            }
+            const auto readRaw = [](const std::filesystem::path& path, vector<uint8_t>& bytes, bool picked) {
+                std::error_code ec;
+                const auto status = picked ? std::filesystem::status(path, ec) : std::filesystem::symlink_status(path, ec);
+                if (!std::filesystem::is_regular_file(status)) return false;
+                ifstream file(path, ios::binary);
+                return file.read(reinterpret_cast<char*>(bytes.data()), bytes.size()) && file.peek() == EOF;
+            };
+            if (!linkRom.empty()) {
+                static_assert(sibo::ThreeLink::romBytes == sibo::threeLinkRomBytes);
+                vector<uint8_t> bytes(sibo::threeLinkRomBytes);
+                if (!readRaw(linkRom, bytes, options.threeLinkRom.has_value())) {
+                    cerr << "The 3-Link ROM must be a 128 KiB image" << endl;
+                    return false;
+                }
+                sibo->SetThreeLinkRom(std::move(bytes));
+            }
+            if (!faxRom.empty()) {
+                if (ramSize < 512 * 1024) {
+                    cerr << "The 3Fax requires at least 512 KiB of RAM" << endl;
+                    return false;
+                }
+                static_assert(sibo::ThreeFax::romBytes == sibo::threeFaxRomBytes);
+                vector<uint8_t> bytes(sibo::ThreeFax::romBytes);
+                if (!readRaw(faxRom, bytes, options.threeFaxRom.has_value())) {
+                    cerr << "The 3Fax ROM must be a 1 MiB image" << endl;
+                    return false;
+                }
+                const auto folder = sessionFolder.empty() ? std::filesystem::current_path() / "faxes" :
+                                    std::filesystem::path(sessionFolder) / "cards";
+                sibo->SetThreeFaxRom(std::move(bytes), folder);
+            }
+            soc = sibo.get();
+            if (fromSession) free(nor.data);
+            else delete[] image;
+            nor = {};
+            string error;
+            if (!sibo->RestoreSsdSlots(sessionFolder, error)) {
+                cerr << "SSD mount failed: " << error << endl;
+                return false;
+            }
+            if (options.acornSpell && !sibo->MountAcornSpell(*options.acornSpell, error)) {
+                cerr << "Acorn Spell mount failed: " << error << endl;
+                return false;
+            }
         } else if (board == DeviceBoard5::sh7707HpLx) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "--gdb and --low-latency-queue are unavailable on the HP 360LX" << endl;
@@ -1605,7 +1756,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         controlView.treoSprint = treoVariant == treo650Firmware::Variant::Sprint112;
         if (spitz) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
         if (revo) controlView.revo = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
-        if (revo || treo || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (deviceArt(deviceType) == DeviceArt::sibo)
+            controlView.sibo = options.workaboutSerial == "laser" ?
+                SiboVariant::workaboutLaser : siboVariant(deviceType);
+        if (revo || treo || siboDevice || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
         controlView.bare = !display.buttons;
@@ -1625,6 +1779,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // The TG50 can't turn its screen, and it's square: with the game controller, landscape puts
         // the grips either side of the upright LCD instead of turning the frame.
         auto frameRotation = [&](Rotation shown) {
+            if (controlView.sibo && !controlView.bare) return Rotation::portrait_0;
             if (spitz && !spitzPortrait && !options.viewFollowsWindow)
                 return Rotation((int(shown) + 1) % 4);
             const bool landscape = shown == Rotation::landscape_90 || shown == Rotation::landscape_270;
@@ -1821,7 +1976,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         HostSerial serial;
         commandContext.serial = &serial;
-        SerialModem modem;
+        // The MX resends its IPCP request when the peer asks for an address.
+        // Let the guest process the address offer before prompting that resend.
+        frondModem::PppServer::Options modemPpp;
+        if (deviceType == deviceTypePsionWorkaboutMx) modemPpp.ipcpStartDelayNs = 1500000000;
+        SerialModem modem(modemPpp);
         commandContext.modem = &modem;
         SerialPrinter printer;
         auto* psion = psionLink ? static_cast<SocRevo*>(soc) : nullptr;
@@ -1837,7 +1996,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
         }
         commandContext.serialPort = soc->SerialHostPort();
-        if (serialConfig.kind != HostSerial::Kind::off) {
+        const bool serialFree = !sibo || !sibo->HasThreeFax();
+        if (serialFree && serialConfig.kind != HostSerial::Kind::off) {
             if (!capabilities.serial) {
                 cerr << "--serial is not available on this device" << endl;
                 return false;
@@ -1848,7 +2008,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "serial: " << commandContext.serialError << endl;
             cout << "serial: " << serial.Describe() << endl;
         }
-        if (serialModem) {
+        if (serialFree && serialModem) {
             if (!capabilities.modem) {
                 cerr << "--serial modem: this device has no modem" << endl;
                 return false;
@@ -1859,7 +2019,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cout << "serial: " << modem.Describe() << endl;
         }
-        if (serialPrinter) {
+        if (serialFree && serialPrinter) {
             auto& selected = wprtPrinter ? pcPrinter : printer;
             if (!selected.Start(commandContext.serialPort, commandContext.serialError)) {
                 cerr << "--serial printer: " << commandContext.serialError << endl;
@@ -2641,7 +2801,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo || treo || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+                    if (revo || treo || siboDevice || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
@@ -2685,6 +2845,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         link.Stop();
         guest.join();
+        const bool ssdSaved = !sibo || sibo->Save();
         SDL_SetEventFilter(nullptr, nullptr);
         microphone.SetDeviceThread({});
         microphone.CloseOnDeviceThread();
@@ -2714,6 +2875,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         if (renderError) rethrow_exception(renderError);
         if (guestError) rethrow_exception(guestError);
+        if (!ssdSaved) return false;
         // The last frame the guest thread published, as the one-thread loop drew it.
         if (options.framebufferOutput) drawPending();
 
@@ -3001,6 +3163,11 @@ int main(int argc, char** argv) {
         .scan<'u', unsigned int>();
     ;
 
+    program.add_argument("--ram-kib")
+        .help("RAM for a new SIBO machine in KiB (256, 512, 1024 or 2048)")
+        .metavar("<size>")
+        .scan<'u', unsigned int>();
+
     program.add_argument("--audio-period")
         .help("host audio period in frames (64..8192); default 512")
         .metavar("<frames>")
@@ -3174,6 +3341,25 @@ int main(int argc, char** argv) {
               "(printer for raw serial, plp-printer for Printer via PC). Default off")
         .metavar("<off|pty|tcp:PORT|unix:PATH|sync|modem|printer|plp-printer>");
 
+    program.add_argument("--3link-rom")
+        .help("mount a 128 KiB accessory ROM in the SIBO 3-Link for this run")
+        .metavar("<image>");
+
+    program.add_argument("--3fax-rom")
+        .help("Attach a Psion 3Fax firmware image to the SIBO port.");
+    program.add_argument("--acorn-spell")
+        .help("install the original Pocket Book's Acorn Spell image in SSD slot A")
+        .metavar("<image>");
+
+    program.add_argument("--workabout-serial")
+        .help("Workabout serial device: dock (guest C), a (guest A), b (second expansion UART, guest D on MX), "
+              "or laser (original Workabout integrated scanner with dock serial). Default dock on Workabout and a on MX")
+        .metavar("<dock|a|b|laser>");
+
+    program.add_argument("--workabout-nicd")
+        .help("fit a rechargeable NiCd pack in the Workabout")
+        .default_value(false).implicit_value(true);
+
     program.add_argument("--bluetooth")
         .help("connect the virtual Bluetooth radio to a local H4 controller Unix socket; default off")
         .metavar("<off|/controller/socket>");
@@ -3281,6 +3467,7 @@ int main(int argc, char** argv) {
                        .audioPeriod = program.get<unsigned int>("--audio-period"),
                        .script = program.present("--script"),
                        .ramSize = program.present<unsigned int>("--ram-size"),
+                       .ramKib = program.present<unsigned int>("--ram-kib"),
                        .smallWindow = program.get<bool>("--small-window"),
                        .windowScale = program.present<float>("--window-scale"),
                        .smoothLcd = program.get<bool>("--smooth-lcd"),
@@ -3306,6 +3493,11 @@ int main(int argc, char** argv) {
                        .saveOnDisconnect = program.present("--save-on-disconnect"),
                        .workFolder = program.present("--work-folder"),
                        .serial = program.present("--serial"),
+                       .acornSpell = program.present("--acorn-spell"),
+                       .threeLinkRom = program.present("--3link-rom"),
+                       .threeFaxRom = program.present("--3fax-rom"),
+                       .workaboutSerial = program.present("--workabout-serial"),
+                       .workaboutNicd = program.get<bool>("--workabout-nicd"),
                        .infrared = program.present("--irda"),
                        .usb = program.present("--usb"),
                        .zaurusUsbProbe = program.get<bool>("--zaurus-usb-probe"),

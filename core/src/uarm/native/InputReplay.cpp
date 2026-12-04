@@ -1,5 +1,6 @@
 #include "InputReplay.h"
 #include "IrKeyboardMapping.h"
+#include "WorkaboutKeys.h"
 
 #include <algorithm>
 #include <cctype>
@@ -36,6 +37,35 @@ void InputReplay::LoadKeyPress(KeyId key, KeyId modifier) {
     events.push_back({press, Kind::keyDown, 0, 0, key, {}});
     events.push_back({press + 300, Kind::keyUp, 0, 0, key, {}});
     if (modifier != keyInvalid) events.push_back({press + 370, Kind::keyUp, 0, 0, modifier, {}});
+}
+
+bool InputReplay::LoadWorkaboutText(const std::string& text, DeviceType5 type, bool laser) {
+    if (text.empty() || text.size() > 256) return false;
+    std::vector<WorkaboutKey> keys;
+    for (size_t i = 0; i < text.size(); ++i) {
+        char ch = text[i];
+        if (uint8_t(ch) == 0xc2 && i + 1 < text.size() && uint8_t(text[i + 1]) == 0xa3)
+            ch = text[++i];
+        const auto key = workaboutCharacter(ch, type, laser);
+        if (key.key == keyInvalid) return false;
+        keys.push_back(key);
+    }
+    Reset();
+    const KeyId shift = siboKey(2, 0, type);
+    uint64_t at = 0;
+    bool shifted = false;
+    for (const auto [key, needsShift] : keys) {
+        if (needsShift != shifted) {
+            events.push_back({at, needsShift ? Kind::keyDown : Kind::keyUp, 0, 0, shift, {}});
+            at += 100;
+            shifted = needsShift;
+        }
+        events.push_back({at, Kind::keyDown, 0, 0, key, {}});
+        events.push_back({at + 100, Kind::keyUp, 0, 0, key, {}});
+        at += 200;
+    }
+    if (shifted) events.push_back({at, Kind::keyUp, 0, 0, shift, {}});
+    return true;
 }
 
 bool InputReplay::Load(const std::string& path, int width, int height, std::string& error, int left, int top,

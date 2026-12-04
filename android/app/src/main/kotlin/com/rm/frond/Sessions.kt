@@ -247,6 +247,13 @@ object Sessions {
             PsionProImages.stage(context.contentResolver, pick, it, cancelled, progress)
         }
 
+    internal fun createSibo(context: Context, device: Device, settings: MachineSettings,
+                            picks: SiboAccessories.Picks, cancelled: () -> Boolean): Session =
+        createWithImages(context, device, settings, listOf("cards"), cancelled) {
+            if (picks.fax != null && settings.siboRamKib == 256) throw IOException("3Fax requires at least 512 KiB of RAM.")
+            SiboAccessories.stage(context.contentResolver, picks.forDevice(device), File(it, "cards"))
+        }
+
     private fun createWithImages(context: Context, device: Device, settings: MachineSettings, images: List<String>,
                                  cancelled: () -> Boolean, stage: (File) -> Unit): Session {
         val id = UUID.randomUUID().toString()
@@ -259,7 +266,7 @@ object Sessions {
             if (cancelled()) throw kotlinx.coroutines.CancellationException()
             for (name in images) {
                 val file = File(staged, name)
-                if (file.isFile && !file.renameTo(File(dest, name))) throw IOException("Couldn't move $name into the machine folder.")
+                if (file.exists() && !file.renameTo(File(dest, name))) throw IOException("Couldn't move $name into the machine folder.")
             }
             val session = Session(id, freeName(context, device.label), device, System.currentTimeMillis(), 0L, dest, settings = settings)
             if (cancelled()) throw kotlinx.coroutines.CancellationException()
@@ -370,6 +377,10 @@ object Sessions {
         val open = { context.contentResolver.openOutputStream(to, "wt") }
         val delete = { refuseOutput(context, to, "Couldn't export the session."); Unit }
         val lock = Cards.tryRunLock(s.folder)
+        if (s.device?.sibo == true) {
+            if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
+            lock.use { return exportPackable(s.folder, open, delete) }
+        }
         if (s.device?.compactFlash == true) {
             if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use {
@@ -576,6 +587,12 @@ object Sessions {
                 }) {
                 return "That session contains storage images for another device."
             }
+            val ssds = File(files, "cards")
+            if (ssds.exists() && (!device.sibo || !siboSlotsValid(ssds) ||
+                    !device.threeLinkRom && File(ssds, SiboAccessories.LINK_FILE).exists() ||
+                    !device.threeFax && File(ssds, SiboAccessories.FAX_FILE).exists() ||
+                    !ssds.renameTo(File(dest, "cards"))))
+                return "Couldn't import the SSD files."
             if (device.compactFlash && File(files, ZaurusImages.CF_SLOT).exists() && ZaurusCfSlot.read(files) == null)
                 return "The removable CF card state is invalid."
             if (!linked && header.version >= 7L) {
@@ -849,8 +866,59 @@ internal fun packableName(name: String): Boolean {
         (name.endsWith(".frond") && !name.endsWith(".frond.new"))
 }
 
+private fun siboSsdName(name: String): Boolean =
+    name.none { it == '/' || it == '\\' || it == '\r' || it == '\n' || it == '\u0000' } &&
+        (name == SiboAccessories.LINK_FILE || name == SiboAccessories.FAX_FILE || name == "eeprom" || name == "slot-a" || name == "slot-b" || name.length > 9 && name.endsWith(".frondssd") ||
+            name.length > 13 && name.endsWith(".frondssd.bak") || SiboAccessories.faxPageFile(name))
+
+private fun siboSsdLimit(name: String): Long = when (name) {
+    SiboAccessories.LINK_FILE -> SiboAccessories.LINK_BYTES
+    SiboAccessories.FAX_FILE -> SiboAccessories.FAX_BYTES
+    "eeprom" -> 128
+    "slot-a", "slot-b" -> 256
+    else -> if (SiboAccessories.faxPageFile(name)) SiboAccessories.FAX_PAGE_BYTES else (8L shl 20) + 9
+}
+
+private fun siboSlotsValid(cards: File): Boolean {
+    val link = File(cards, SiboAccessories.LINK_FILE)
+    val fax = File(cards, SiboAccessories.FAX_FILE)
+    if (link.exists() && fax.exists()) return false
+    for (image in listOf(link, fax))
+        if (java.nio.file.Files.isSymbolicLink(image.toPath()) ||
+            image.exists() && (!image.isFile || image.length() != siboSsdLimit(image.name))) return false
+    val eeprom = File(cards, "eeprom")
+    if (java.nio.file.Files.isSymbolicLink(eeprom.toPath()) || eeprom.exists() && (!eeprom.isFile || eeprom.length() != 128L))
+        return false
+    val used = mutableSetOf<String>()
+    for (slot in listOf("slot-a", "slot-b")) {
+        val marker = File(cards, slot)
+        if (java.nio.file.Files.isSymbolicLink(marker.toPath())) return false
+        if (!marker.exists()) continue
+        if (!marker.isFile || marker.length() > 256) return false
+        val name = marker.readText().removeSuffix("\n")
+        if (!siboSsdName(name) || !name.endsWith(".frondssd") || !used.add(name)) return false
+        val card = File(cards, name)
+        if (java.nio.file.Files.isSymbolicLink(card.toPath()) || !card.isFile || card.length() > siboSsdLimit(name)) return false
+    }
+    return true
+}
+
+private fun siboSsdFiles(dir: File): List<File> {
+    val cards = File(dir, "cards")
+    if (!cards.exists()) return emptyList()
+    if (!cards.isDirectory || java.nio.file.Files.isSymbolicLink(cards.toPath())) throw IOException("Invalid SSD directory.")
+    return cards.listFiles()?.filter { siboSsdName(it.name) }?.onEach {
+        if (!it.isFile || java.nio.file.Files.isSymbolicLink(it.toPath()) || it.length() > siboSsdLimit(it.name) ||
+            it.name == "eeprom" && it.length() != 128L ||
+            it.name == SiboAccessories.LINK_FILE && it.length() != SiboAccessories.LINK_BYTES ||
+            it.name == SiboAccessories.FAX_FILE && it.length() != SiboAccessories.FAX_BYTES)
+            throw IOException("Invalid SSD file.")
+    } ?: throw IOException("Couldn't read SSD directory.")
+}
+
 internal fun packableSize(dir: File): Long =
-    dir.listFiles()?.filter { it.isFile && packableName(it.name) }?.sumOf { it.length() } ?: 0L
+    (dir.listFiles()?.filter { it.isFile && packableName(it.name) }?.sumOf { it.length() } ?: 0L) +
+        (runCatching { siboSsdFiles(dir).sumOf { it.length() } }.getOrNull() ?: 0L)
 
 // The machine folder's session file, as frondMachine::sessionFile in the core finds it:
 // <folder name>.frond, then session.frond, then the only other .frond. Save temps and card
@@ -950,7 +1018,8 @@ internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolea
     ZipOutputStream(output).use { zip ->
         val files = dir.listFiles()?.filter { it.isFile && packableName(it.name) }.orEmpty()
             .filterNot { f -> settles.any { it.full != null && f.name == it.sibling } }
-        val entries = (files.map { it.name to it } + settles.mapNotNull { s -> s.full?.let { s.sibling to it } })
+        val entries = (files.map { it.name to it } + settles.mapNotNull { s -> s.full?.let { s.sibling to it } } +
+            siboSsdFiles(dir).map { "cards/${it.name}" to it })
             .sortedBy { it.first }
         for ((name, file) in entries) {
             zip.putNextEntry(ZipEntry(name))
@@ -970,9 +1039,25 @@ internal const val NAND_FILE_MAX_BYTES = 64L + (257L shl 20) + 4L * 257
 internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long = NAND_FILE_MAX_BYTES): Boolean = try {
     dest.mkdirs()
     ZipInputStream(input).use { zip ->
+        var ssdBytes = 0L
+        var ssdFiles = 0
         while (true) {
             val entry = zip.nextEntry ?: break
             val name = File(entry.name).name
+            if (entry.name.startsWith("cards/")) {
+                if (entry.isDirectory && entry.name == "cards/") continue
+                val leaf = entry.name.removePrefix("cards/")
+                if (entry.isDirectory || !siboSsdName(leaf)) throw IOException("Invalid SSD path.")
+                val cards = File(dest, "cards")
+                if (!cards.isDirectory && !cards.mkdir()) throw IOException("Couldn't create SSD directory.")
+                val target = File(cards, leaf)
+                if (target.exists()) throw IOException("Duplicate SSD file.")
+                val remaining = (2L shl 30) - ssdBytes
+                if (++ssdFiles > 4096 || remaining <= 0) throw IOException("Too many SSD files.")
+                ZaurusImages.copyImage(zip, target, minOf(remaining, siboSsdLimit(leaf)), sparse = false)
+                ssdBytes += target.length()
+                continue
+            }
             if (!entry.isDirectory && name == "$NAND_FILE.gz") {
                 // A desktop export carries the NAND packed; the gzip stream checks its CRC and size.
                 if (File(dest, NAND_FILE).exists()) continue
@@ -1055,11 +1140,20 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
         }
         name to source
     } + settles.mapNotNull { s -> s.full?.takeIf { files.none { f -> f.name == s.sibling } }?.let { s.sibling to it } })
-    val needed = entries.filter { it.first != ZaurusImages.CF }.sumOf { it.second.length() }
+    val ssds = try { siboSsdFiles(from) } catch (_: IOException) { return "Couldn't read SSD files." }
+    val needed = entries.filter { it.first != ZaurusImages.CF }.sumOf { it.second.length() } + ssds.sumOf { it.length() }
     if (free < needed + (16L shl 20)) return "Not enough free space to duplicate this machine. It needs ${needed / 1_000_000 + 1} MB."
     return try {
         if (!dest.mkdirs() || !File(dest, COPY_PART).createNewFile()) throw IOException("no folder")
         val buffer = ByteArray(1 shl 20)
+        if (ssds.isNotEmpty()) {
+            val folder = File(dest, "cards")
+            if (!folder.mkdir()) throw IOException("Couldn't create SSD directory.")
+            for (source in ssds) {
+                if (cancelled()) throw CancellationException()
+                source.copyTo(File(folder, source.name))
+            }
+        }
         for ((name, source) in entries) {
             if (cancelled()) throw CancellationException()
             val target = File(dest, name)

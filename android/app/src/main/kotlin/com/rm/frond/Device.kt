@@ -127,23 +127,40 @@ data class Device internal constructor(
     // Windows CE installs through the SD card.
     val installsToCard: Boolean get() = rx1950
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
-    val rotates: Boolean get() = !runs68k && !epoc
-    val hardResetWorks: Boolean get() = palmOs || rx1950 || epoc || hp360lx
+    val rotates: Boolean get() = !runs68k && !epoc && !sibo
+    val hardResetWorks: Boolean get() = palmOs || rx1950 || epoc || sibo || hp360lx
     // The HP 360LX links to the infrared phone but its infrared dial-up isn't checked: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && hp360lx) "Infrared dial-up isn't checked on this device" else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
     // The USB link is a network (RNDIS): on or off, with no endpoint.
-    val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc
+    val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc && !sibo
     // EPOC Release 5: its own keyboard and C: over the PLP link.
-    val epoc: Boolean get() = os == "epoc"
+    val sibo: Boolean get() = cohort == "sibo-rom"
+    val threeLinkRom: Boolean get() = asic1Sibo || id == "psion-3a" || id == "acorn-pocket-book-2"
+    val threeFax: Boolean get() = id == "psion-3a"
+    val acornSpell: Boolean get() = id == "acorn-pocket-book"
+    val asic1Sibo: Boolean get() = id == "psion-3" || id == "acorn-pocket-book"
+    val siena: Boolean get() = id == "psion-siena"
+    val workaboutLaserOption: Boolean get() = id == "psion-workabout"
+    val workabout: Boolean get() = workaboutLaserOption || id == "psion-workabout-mx"
+    val siboRamSizes: List<Int> get() = when (id) {
+        "psion-3" -> listOf(0, 128, 256)
+        "acorn-pocket-book" -> listOf(0, 256)
+        "psion-siena" -> listOf(0, 512, 1024)
+        "psion-3c", "psion-3mx" -> listOf(0, 1024, 2048)
+        "psion-workabout" -> listOf(0, 256, 512, 1024)
+        "psion-workabout-mx" -> listOf(0, 2048)
+        else -> listOf(0, 256, 512, 1024, 2048)
+    }
+    val epoc: Boolean get() = os == "epoc" && !sibo
     // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
-    val serialPrinter: Boolean get() = serialPort && (epoc || hp360lx)
+    val serialPrinter: Boolean get() = serialPort && (epoc || sibo || hp360lx)
     // Lists only the hardware it has; the others grey out what isn't done yet.
-    val listsPresentOnly: Boolean get() = runs68k || epoc
+    val listsPresentOnly: Boolean get() = runs68k || epoc || sibo
     // A drawn keyboard the Show keyboard setting hides.
-    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc || hp360lx || phoneRadio
+    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc || sibo || hp360lx || phoneRadio
     val phoneRadio: Boolean get() = treo650
-    val screenOnlyChoice: Boolean get() = epoc && compactFlash
+    val screenOnlyChoice: Boolean get() = sibo || epoc && compactFlash
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
 
@@ -182,13 +199,13 @@ data class Device internal constructor(
         treo650 -> "Firmware updater (ZIP or EXE)"
         nandBoot -> "NAND image"
         psion5mxPro -> "Bootloader image (v1.09)"
-        runs68k || epoc || hp360lx -> "ROM image"
+        runs68k || epoc || sibo || hp360lx -> "ROM image"
         else -> "NOR image"
     }
     val fastAudio: Boolean get() = fastAudioNorMd5 != null || firmwareVariants.any { it.fastAudioNorMd5 != null }
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The Zodiac's
     // sound has neither.
-    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !nandBoot && !hp360lx
+    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !sibo && !nandBoot && !hp360lx
     val coreFlags: List<String> get() = listOf("--device", id)
     // New SD card sizes in MiB, 32 MB to the device's largest card. "2 GB" is 1886 MiB like a real 2 GB card.
     val sdSizes: List<Int> get() = if (!sdSlot) emptyList() else
@@ -199,7 +216,7 @@ data class Device internal constructor(
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = !zodiac && !rx1950 && !nandBoot && !epoc && !hp360lx
+    val gdbServer: Boolean get() = !zodiac && !rx1950 && !nandBoot && !epoc && !sibo && !hp360lx
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val rx1950: Boolean get() = id == RX1950_ID
     val hp360lx: Boolean get() = id == HP360LX_ID
@@ -207,7 +224,7 @@ data class Device internal constructor(
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)
-    val externalPower: Boolean get() = psionWithRecorder || osaris || geofox || hp360lx
+    val externalPower: Boolean get() = psionWithRecorder || osaris || geofox || hp360lx || sibo
     val compactFlashLabel: String get() = if (geofox) "PC Card" else "CompactFlash"
     val osaris: Boolean get() = id == OSARIS_ID
     val psionSeries5: Boolean get() = id == PSION_SERIES_5_ID

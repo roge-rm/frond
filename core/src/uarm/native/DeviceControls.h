@@ -14,6 +14,7 @@
 #include <vector>
 #include "device_profile5.h"
 #include "keys.h"
+#include "SiboControls.h"
 
 enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, right, select, power, tasks, notes,
                                media, music, phone, memo, graffiti, back, legend, stick, action, function,
@@ -126,6 +127,7 @@ struct DeviceControlView {
     // The Revo's lid and keyboard art around the LCD; keyboard shows or hides the keyboard half.
     std::optional<RevoVariant> revo;
     bool treoSprint{false};
+    std::optional<SiboVariant> sibo;
 };
 // Where the CLIE jog controls go: hidden, left of the LCD, or left of the keyboard. keyboard is
 // the saved name; on a CLIE without a keyboard it puts them beside the silkscreen and buttons.
@@ -1756,6 +1758,7 @@ inline SDL_Point deviceControlSize(const DeviceControlProfile& controls, int scr
             : SDL_Point{layout.screen.x + layout.screen.w, layout.side.h};
     }
     if (view.revo && !view.bare) return revoDeviceSize(view.keyboard, *view.revo);
+    if (view.sibo && !view.bare) return siboDeviceSize(view.keyboard, *view.sibo);
     return {deviceControlsWidth(controls, screenWidth, view),
             screenHeight + deviceControlsHeight(controls, screenWidth, view)};
 }

@@ -1,0 +1,8 @@
+# Word or Write, then System or Desktop. Allow the ROM to finish booting.
+26000 snapshot "startup.png"
+27000 key-down 342
+27200 key-up 342
+31000 snapshot "word.png"
+32000 key-down 350
+32200 key-up 350
+34000 snapshot "desktop.png"

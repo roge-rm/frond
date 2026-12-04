@@ -236,9 +236,8 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
 
     ClearWindow();
     DrawSilkscreen();
-    // The Revo's lid paints its LCD area too, so it goes under the frame.
-    if (controlView.revo && !controlView.bare)
-        DrawRevo(buttons, controlsChanged, stick.lamp, stick.revoIcon);
+    if ((controlView.revo || controlView.sibo) && !controlView.bare)
+        DrawClamshell(buttons, controlsChanged, stick.lamp, stick.revoIcon);
 
     if (frameTextureValid && lcdEnabled) {
         // The jog tab turned over the screen moves it down; that only comes with the upright frame.
@@ -247,7 +246,7 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
                          .y = screen.y,
                          .w = int(scale * displayConfiguration.width),
                          .h = int(scale * displayConfiguration.height)};
-        if (controlView.revo && !controlView.bare) dest = screen;
+        if ((controlView.revo || controlView.sibo) && !controlView.bare) dest = screen;
 
         if (controlView.zaurus && rotation != Rotation::portrait_0) {
             // The SDL software renderer scales the viewport offset again on a rotated copy.
@@ -358,6 +357,8 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
 }
 
 SDL_Rect SdlRenderer::ScreenRect() const {
+    if (controlView.sibo && !controlView.bare)
+        return siboDeviceLayout(controlView.keyboard, scale, *controlView.sibo).screen;
     const bool landscape = rotation == Rotation::landscape_90 || rotation == Rotation::landscape_270;
     const int height = displayConfiguration.height + displayConfiguration.graffitiHeight;
     const int width = displayConfiguration.width;
@@ -410,14 +411,27 @@ void SdlRenderer::DrawZaurus(DeviceKeyMask buttons, bool changed) {
     }
 }
 
-void SdlRenderer::DrawRevo(DeviceKeyMask buttons, bool changed, uint8_t light, int icon) {
-    const auto size = revoDeviceSize(controlView.keyboard, *controlView.revo);
+void SdlRenderer::DrawClamshell(DeviceKeyMask buttons, bool changed, uint8_t light, int icon) {
+    const auto size = controlView.sibo ? siboDeviceSize(controlView.keyboard, *controlView.sibo)
+                                       : revoDeviceSize(controlView.keyboard, *controlView.revo);
     if (!controlsTexture) {
         controlsTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET,
                                             int(std::lround(size.x * artworkScale)), int(std::lround(size.y * artworkScale)));
         if (controlsTexture) SDL_SetTextureScaleMode(controlsTexture, SDL_ScaleModeLinear);
     }
     const auto paint = [&](float at) {
+        if (controlView.sibo) {
+            const auto variant = *controlView.sibo;
+            SiboKeysHeld held(variant);
+            const auto& art = siboArt(variant);
+            for (size_t i = 0; i < art.count; ++i) {
+                const auto& key = art.keys[i];
+                const KeyId id = siboKey(key.column, key.row, deviceType);
+                held.Set(key.name, id && (buttons & deviceKeyBit(id)));
+            }
+            drawSiboControls(renderer, siboDeviceLayout(controlView.keyboard, at, variant), held);
+            return;
+        }
         const RevoLegends legends = revoDefaultLegends(*controlView.revo);
         RevoKeysHeld held(legends);
         const auto& art = revoArt(legends);
@@ -507,7 +521,7 @@ void SdlRenderer::DrawSidebar(const DeviceControlProfile& controls, int screenWi
 
 // Clear the visible panel on every draw, including power transitions.
 void SdlRenderer::ClearWindow() {
-    if (fit == WindowFit::none && !controlView.zaurus && !controlView.revo) {
+    if (fit == WindowFit::none && !controlView.zaurus && !controlView.revo && !controlView.sibo) {
         const uint8_t panel = lcdEnabled ? 0xff : 0;
         SDL_SetRenderDrawColor(renderer, panel, panel, panel, 0xff);
         SDL_RenderClear(renderer);
