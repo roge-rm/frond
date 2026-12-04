@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "delay_profile.h"
 #include "xscale_cost.h"
 
 // The ROM busy-wait delays the Fast engine skips (cpuPrvDelaySkip in CPU.cpp). Each pass loads OSCR
@@ -23,9 +24,10 @@ struct DelayLoop {
     uint8_t failing;                   // the instruction whose condition fails on every pass, kNoLow: none
     uint8_t start = kNoLow;            // subtract this register from OSCR if present
     bool leavesAtEqual = false;
+    CpuDelayProfile only = CpuDelayProfile::common;  // matches only with this profile, common: any
 };
 
-// Tungsten E2 at 2009ed2c (Thumb): ldr r1, [r2, #16]; cmp r1, r0; bls head.
+// Tungsten E2 at 2009ed2c (Thumb), the E3 at 2002c638 (the same DAL routine): ldr r1, [r2, #16]; cmp r1, r0; bls head.
 constexpr uint32_t kDelayLoopE2[] = {0x6911, 0x4281, 0xd9fc};
 // CLIÉ TG50 at 200348fc: ldr r1, [r6, #16]; cmp r1, r0; bhi out; cmp r1, r4; bcs head.
 constexpr uint32_t kDelayLoopTg50[] = {0xe5961010, 0xe1510000, 0x8a000001, 0xe1510004, 0x2afffffa};
@@ -43,10 +45,10 @@ constexpr uint32_t kDelayLoopTreoTpl[] = {0xe5931010, 0xe0411000, 0xe1510002, 0x
 constexpr uint32_t kDelayLoopTreoDal[] = {0x6929, 0x1b09, 0x4281, 0xd9fb};
 
 constexpr DelayLoop kDelayLoops[] = {
-    {DelayLoopKind::e2, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow},
+    {DelayLoopKind::e2, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow, kNoLow, false, CpuDelayProfile::e2},
     {DelayLoopKind::tg50, false, kDelayLoopTg50, 5, 1, 6, 0, 4, 2},
     {DelayLoopKind::zire72, false, kDelayLoopZire72, 3, 0, 1, 2, kNoLow, kNoLow},
-    {DelayLoopKind::zire31, false, kDelayLoopZire31, 3, 1, 2, 0, kNoLow, kNoLow},
+    {DelayLoopKind::zire31, false, kDelayLoopZire31, 3, 1, 2, 0, kNoLow, kNoLow, kNoLow, false, CpuDelayProfile::zire31},
     {DelayLoopKind::treoIpl, false, kDelayLoopTreoIpl, 4, 3, 14, 12, kNoLow, kNoLow, 1, true},
     {DelayLoopKind::treoTpl, false, kDelayLoopTreoTpl, 4, 1, 3, 2, kNoLow, kNoLow, 0, true},
     {DelayLoopKind::treoDal, true, kDelayLoopTreoDal, 4, 1, 5, 0, kNoLow, kNoLow, 4},

@@ -26,6 +26,9 @@ void pxaI2sAdvance(PxaI2s *, uint64_t elapsedNs);
 void pxaI2sRefresh(PxaI2s *);
 bool pxaI2sHasCodec(const PxaI2s *);
 void pxaI2sPeriodic(struct PxaI2s *i2s);
+// SASR0 as a read gives it, for the Fast poll skip: false for any other pa. It changes only at the I2S
+// scheduler task and register writes.
+bool pxaI2sPeekStatus(const PxaI2s *i2s, uint32_t pa, uint32_t *value);
 
 template <typename T>
 void pxaI2sSave(struct PxaI2s *i2s, T &savestate);

@@ -158,13 +158,14 @@ struct TestTimer {
     ArmCpu* cpu = nullptr;
     uint64_t base = 0;
     uint32_t start = 0, period = 1, match = 0;
+    uint32_t osmr0 = 0;  // what OSMR0 (+0) reads
     uint32_t at(uint32_t cycles) const { return start + uint32_t((base + cycles) / period); }
 };
 
 bool timerAccess(void* userData, uint32_t pa, uint_fast8_t size, bool write, void* buf) {
     const TestTimer& t = *static_cast<TestTimer*>(userData);
     if (!write) {
-        const uint32_t v = pa - kTimer == 0x10 ? t.at(cpuCyclesInProgress(t.cpu)) : 0;
+        const uint32_t v = pa - kTimer == 0x10 ? t.at(cpuCyclesInProgress(t.cpu)) : pa == kTimer ? t.osmr0 : 0;
         memcpy(buf, &v, size < 4 ? size : 4);
     }
     return true;
@@ -199,6 +200,42 @@ bool levelsPeek(void* context, uint32_t pa, uint32_t* value) {
     return true;
 }
 
+// Stand-in LCD controller and interrupt controller pages for the Zaurus VSYNC wait (kSpitzLoops): LCCR0 at
+// kLcd (virtual 0x31000) and ICPR at kIc + 0x10 (virtual 0x32000). The test changes them only between calls.
+constexpr uint32_t kLcd = 0x44000000, kLcdVa = 0x31000, kIc = 0x40d00000, kIcVa = 0x32000;
+struct TestSpitz {
+    uint32_t lccr0 = 1, icpr = 0;
+    TestTimer* timer = nullptr;
+    TestLevels* levels = nullptr;
+};
+
+bool spitzAccess(void* userData, uint32_t pa, uint_fast8_t size, bool write, void* buf) {
+    const TestSpitz& t = *static_cast<TestSpitz*>(userData);
+    if (!write) {
+        const uint32_t v = pa == kLcd ? t.lccr0 : pa == kIc + 0x10 ? t.icpr : 0;
+        memcpy(buf, &v, size < 4 ? size : 4);
+    }
+    return true;
+}
+
+// The span for cpuSetVsyncWait, as SocPXA::SpitzVsyncWaitCB gives it: 0 when the LCD is off, an ICPR bit of
+// mask is set or GPLR2's VSYNC bit doesn't stay; else the first cycle count from cycles at which OSCR reaches
+// OSMR0, or limit.
+uint32_t spitzSpan(void* context, uint32_t cycles, bool high, uint32_t mask, uint32_t limit) {
+    const TestSpitz& t = *static_cast<TestSpitz*>(context);
+    if (!(t.lccr0 & 1) || (t.icpr & mask) || !(t.levels->level[2] & 0x400) != !high) return 0;
+    const auto stays = [&](uint32_t c) { return t.timer->at(cycles + c) < t.timer->osmr0; };
+    if (!stays(0)) return 0;
+    if (stays(limit)) return limit;
+    uint32_t lo = 1, hi = limit;
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        if (stays(mid)) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
 struct Machine {
     bool fast = false;
     ArmCpu* cpu = nullptr;
@@ -209,6 +246,7 @@ struct Machine {
     PatchDispatch* patches = nullptr;
     TestTimer* timer = nullptr;
     TestLevels* levels = nullptr;
+    TestSpitz* spitz = nullptr;
 };
 
 Machine makeMachine(bool fast) {
@@ -245,6 +283,9 @@ Machine makeMachine(bool fast) {
     m.levels = new TestLevels;
     if (!memRegionAdd(mem, kLevels, 0x1000, levelsAccess, m.levels)) abort();
     cpuSetPollPeek(m.cpu, levelsPeek, m.levels);
+    m.spitz = new TestSpitz{1, 0, m.timer, m.levels};
+    if (!memRegionAdd(mem, kLcd, 0x1000, spitzAccess, m.spitz)) abort();
+    if (!memRegionAdd(mem, kIc, 0x1000, spitzAccess, m.spitz)) abort();
     return m;
 }
 
@@ -500,6 +541,7 @@ struct Case {
     bool interruptLines = false;  // the device page's IRQ and FIQ registers
     bool timerPage = false;       // the test timer at 0x2e000
     bool levelsPage = false;      // the test GPIO levels at 0x2a000
+    bool spitzPages = false;      // the test LCCR0 and ICPR at 0x31000 and 0x32000
 };
 
 struct Assembled {
@@ -594,6 +636,10 @@ Assembled assemble(const Case& c) {
     if (c.devicePage) put32(kL2a + 0x2f * 4, ptePage(kDevice, 3, false));  // 0x30000 stays unmapped
     if (c.timerPage) put32(kL2a + (kTimerVa >> 12) * 4, ptePage(kTimer, 3, false));
     if (c.levelsPage) put32(kL2a + (kLevelsVa >> 12) * 4, ptePage(kLevels, 3, false));
+    if (c.spitzPages) {
+        put32(kL2a + (kLcdVa >> 12) * 4, ptePage(kLcd, 3, false));
+        put32(kL2a + (kIcVa >> 12) * 4, ptePage(kIc, 3, false));
+    }
     if (c.tablesPage) page(kL2a, 1, false);
     for (uint32_t i = 0; i < 16; ++i) put32(kL2b + i * 4, ptePage(0x20000 + i * 0x1000, 3, true));
     memcpy(&a.image[0x20000], c.data.data(), c.data.size());
@@ -1806,6 +1852,7 @@ struct Directed {
     bool interruptLines = false;
     bool timerPage = false;
     bool levelsPage = false;
+    bool spitzPages = false;
 };
 
 // Where the setup table holds r8-r14 of a mode: FIQ r8-r14, then r13 and r14 (and an SPSR)
@@ -1862,6 +1909,7 @@ Case directedCase(const Directed& d, uint64_t seed) {
     c.interruptLines = d.interruptLines;
     c.timerPage = d.timerPage;
     c.levelsPage = d.levelsPage;
+    c.spitzPages = d.spitzPages;
     c.table[2] = d.dacr;
     c.alignCheck = false;
     c.devicePage = true;
@@ -2905,7 +2953,9 @@ void delayPrepare(Machine& m, const DelaySetup& s, uint32_t start, uint32_t peri
         regs[s.loop->target] -= reference;
         regs[7] = regs[s.loop->target];
     }
-    const auto profile = s.loop->start != kNoLow ? CpuDelayProfile::treo650 : CpuDelayProfile::zire31;
+    // The loop's own profile; Treo waits need theirs, the common loops take the Zire 31's.
+    const auto profile = s.loop->start != kNoLow ? CpuDelayProfile::treo650
+                         : s.loop->only != CpuDelayProfile::common ? s.loop->only : CpuDelayProfile::zire31;
     cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer, profile);
     *m.timer = TestTimer{m.cpu, 0, start, period, match};
 }
@@ -3084,14 +3134,19 @@ struct PollSetup {
     Assembled a;
 };
 
-const char* pollName(PollLoopKind kind) { return kind == PollLoopKind::e2NandReady ? "e2 nand ready" : "e2 nand busy"; }
+const char* pollName(PollLoopKind kind) {
+    return kind == PollLoopKind::e2NandReady   ? "e2 nand ready"
+           : kind == PollLoopKind::txNandReady ? "tx nand ready"
+           : kind == PollLoopKind::zaurusI2sTx ? "zaurus i2s tx"
+                                               : "e2 nand busy";
+}
 
 PollSetup pollSetup(const char* name, PollLoopKind kind, uint32_t counter) {
     PollSetup s;
     for (const PollLoop& x : kPollLoops)
         if (x.kind == kind) s.loop = &x;
     const PollLoop& l = *s.loop;
-    std::vector<std::pair<int, uint32_t>> regs = {{l.base, kLevelsVa + 8}, {3, l.mask}};
+    std::vector<std::pair<int, uint32_t>> regs = {{l.base, kLevelsVa + 8 - l.offset}, {3, l.mask}, {4, l.mask}};
     if (l.counter != kNoCounter) regs.push_back({l.counter, counter});
     Directed d{name, std::vector<uint32_t>(l.code, l.code + l.count), false, SVC, regs, {}};
     d.levelsPage = true;
@@ -3101,12 +3156,21 @@ PollSetup pollSetup(const char* name, PollLoopKind kind, uint32_t counter) {
 }
 
 // GPLR2 with the tested bit as a pass that stays (or leaves) sees it, other bits set too.
-uint32_t pollLevel(const PollLoop& l, bool stays) { return stays == l.staysSet ? 0x12340000u | l.mask : 0x12340000u; }
+uint32_t pollLevel(const PollLoop& l, bool stays) {
+    const uint32_t others = 0x12340000u & ~l.mask;
+    return stays == l.staysSet ? others | l.mask : others;
+}
 
 uint64_t pollSkipCount() {
     uint64_t skips, cycles;
     cpuJitPollSkips(&skips, &cycles);
     return skips;
+}
+
+// Sets the profile a poll loop is made for (the Zire 31's for a common one), or restores the default.
+void pollProfile(Machine& m, CpuDelayProfile profile) {
+    cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer,
+                     profile == CpuDelayProfile::common ? CpuDelayProfile::zire31 : profile);
 }
 
 // Exact steps the loop one instruction at a time, Fast with and without the skip in as few calls as it
@@ -3170,6 +3234,7 @@ bool pollSkip(Engines& e) {
                 cpuSetPollSkip(k != 2);
                 if (w.memory) memory(m, true);
                 prepare(m, s.c, s.a);
+                pollProfile(m, l.only);
                 *m.levels = TestLevels{};
                 m.levels->level[2] = pollLevel(l, w.stays);
                 const uint64_t s0 = pollSkipCount();
@@ -3218,6 +3283,8 @@ bool pollSkip(Engines& e) {
             ok = false;
         }
     }
+    pollProfile(e.exact, CpuDelayProfile::common);
+    pollProfile(e.fast, CpuDelayProfile::common);
     return ok;
 }
 
@@ -3237,12 +3304,16 @@ bool pollMatchDropped(Engines& e) {
             Machine& m = e.fast;
             cpuSetPollSkip(k == 0);
             prepare(m, s.c, s.a);
+            pollProfile(m, l.only);
             *m.levels = TestLevels{};
             m.levels->level[2] = pollLevel(l, true);
             for (int run = 0; run < 2; ++run) {
                 if (run) {
-                    // tst r0, r3 (ready) or and r1, r1, r3 (busy).
-                    const uint32_t word = l.kind == PollLoopKind::e2NandReady ? 0xe1100003u : 0xe0011003u;
+                    // tst r0, r3 (the NAND ready waits), and r1, r1, r3 (busy) or tst r3, r4 (the I2S wait,
+                    // which loads r3; r4 holds the bit too).
+                    const uint32_t word = l.kind == PollLoopKind::e2NandBusy    ? 0xe0011003u
+                                          : l.kind == PollLoopKind::zaurusI2sTx ? 0xe1130004u
+                                                                                : 0xe1100003u;
                     memAccess(m.mem, kCode + 4, 4, true, (void*)&word);
                 }
                 const uint64_t s0 = pollSkipCount();
@@ -3260,6 +3331,224 @@ bool pollMatchDropped(Engines& e) {
         printf("FAIL poll match dropped, %s: skips %" PRIu64 " then %" PRIu64 " (want 1 then 0), without %" PRIu64
                " %" PRIu64 "\n",
                name, skipped[0][0], skipped[0][1], skipped[1][0], skipped[1][1]);
+        for (const std::string& d : diffs) printf("  %s\n", d.c_str());
+        ok = false;
+    }
+    pollProfile(e.fast, CpuDelayProfile::common);
+    return ok;
+}
+
+// A delay or poll loop made for one ROM (its profile) must not match on another device: 40 passes of it
+// under another profile make no skip.
+bool skipLoopsGated(Engines& e) {
+    bool ok = true;
+    Machine& m = e.fast;
+    for (const DelayLoop& l : kDelayLoops) {
+        if (l.only == CpuDelayProfile::common) continue;
+        const char* name = delayName(l.kind);
+        const uint32_t start = 1000;
+        const DelaySetup s = delaySetup(name, l.kind, start + 1000000, 0);
+        uint32_t load;
+        const uint64_t want = 40ull * delayPassCost(l, true, cost::Core::pxa27x, &load);
+        delayPrepare(m, s, start, 1u << 30, 0);
+        const CpuDelayProfile other =
+            l.only == CpuDelayProfile::zire31 ? CpuDelayProfile::e2 : CpuDelayProfile::zire31;
+        cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer, other);
+        const uint64_t s0 = delaySkipCount();
+        delayRun(m, false, want);
+        const uint64_t skipped = delaySkipCount() - s0;
+        printf("%sdelay loop gated, %s: %" PRIu64 " skips under another profile\n", skipped ? "FAIL " : "", name,
+               skipped);
+        ok = ok && !skipped;
+    }
+    for (const PollLoop& l : kPollLoops) {
+        if (l.only == CpuDelayProfile::common) continue;
+        const char* name = pollName(l.kind);
+        const PollSetup s = pollSetup(name, l.kind, 0);
+        uint32_t load;
+        const uint64_t want = 40ull * pollPassCost(l, true, cost::Core::pxa27x, &load);
+        prepare(m, s.c, s.a);
+        pollProfile(m, l.only == CpuDelayProfile::zire31 ? CpuDelayProfile::e2 : CpuDelayProfile::zire31);
+        *m.levels = TestLevels{};
+        m.levels->level[2] = pollLevel(l, true);
+        const uint64_t s0 = pollSkipCount();
+        delayRun(m, false, want);
+        const uint64_t skipped = pollSkipCount() - s0;
+        printf("%spoll loop gated, %s: %" PRIu64 " skips under another profile\n", skipped ? "FAIL " : "", name,
+               skipped);
+        ok = ok && !skipped;
+    }
+    pollProfile(m, CpuDelayProfile::common);
+    return ok;
+}
+
+// The Zaurus VSYNC waits (kSpitzLoops) at kCode with a B . after them: LCCR0 through r4, GPLR2 through lr + 8,
+// ICPR through ip + 16 (r0 the bits it tests), OSCR and OSMR0 through r1 + 16 and r1.
+Case spitzCase(const PollLoop& l, const char* name) {
+    Directed d{name, std::vector<uint32_t>(l.code, l.code + l.count), false, SVC,
+               {{0, 0x04000000}, {1, kTimerVa}, {4, kLcdVa}, {12, kIcVa}, {14, kLevelsVa}}, {}};
+    d.timerPage = d.levelsPage = d.spitzPages = true;
+    return directedCase(d, 13);
+}
+
+const char* spitzName(PollLoopKind kind) {
+    return kind == PollLoopKind::spitzVsyncLow ? "zaurus vsync low" : "zaurus vsync high";
+}
+
+// Puts a Zaurus wait's devices as a case starts: LCD on, no ICPR bit, VSYNC as a pass that stays (or
+// leaves) sees it, OSCR from 1000 a tick every 3 cycles, OSMR0 at osmr0. hooked: the span is hooked, as the
+// SL-C3000 SoC does.
+void spitzPrepare(Machine& m, const PollLoop& l, bool stays, uint32_t osmr0, bool hooked) {
+    *m.levels = TestLevels{};
+    m.levels->level[2] = (stays == l.staysSet ? 0x400u : 0) | 0x12340000u;
+    *m.timer = TestTimer{m.cpu, 0, 1000, 3, 0};
+    m.timer->osmr0 = osmr0;
+    *m.spitz = TestSpitz{1, 0, m.timer, m.levels};
+    cpuSetVsyncWait(m.cpu, hooked ? spitzSpan : nullptr, hooked ? m.spitz : nullptr);
+}
+
+// Exact steps the wait one instruction at a time, Fast with and without the skip in as few calls as it
+// takes, OSCR moving with every cycle and VSYNC, ICPR and LCCR0 changing only between calls. All three must
+// land in the same state after the same cycles: at the end of the first budget still in the loop, then (on
+// the event, or when OSCR reaches OSMR0) leaving on the same pass. Then the hooked span's gate: without it
+// no skip, and a store to the loop's code drops its match.
+bool vsyncSkip(Engines& e) {
+    enum Event { none, level, icpr, lcdOff, timer };
+    struct Want {
+        const char* what;
+        uint32_t passes;  // the first budget, in passes
+        Event event;
+        bool memory = false;
+        uint32_t sweep = 1;
+    };
+    const Want wants[] = {
+        {"steady", 40, none},
+        {"steady, budget mid-pass", 40, none, false, 8},
+        {"leaves on VSYNC", 40, level},
+        {"leaves on an interrupt", 40, icpr},
+        {"leaves with the LCD off", 40, lcdOff},
+        {"leaves at OSMR0", 0, timer},
+        {"steady, memory charges", 40, none, true},
+        {"leaves at OSMR0, memory charges", 0, timer, true},
+    };
+    auto memory = [&](Machine& m, bool on) {
+        cpuSetCostModel(m.cpu, true, uint8_t(cost::Core::pxa27x), on);
+        cpuSetCostClocks(m.cpu, cost::kClocksTx.core, cost::kClocksTx.bus, cost::kClocksTx.memory);
+        if (m.fast) cpuSetJitMemoryCost(m.cpu, on);
+    };
+    bool ok = true;
+    for (const PollLoop& l : kSpitzLoops) {
+        for (const auto& w : wants) for (uint32_t i = 0; i < w.sweep; ++i) {
+            char name[96];
+            if (w.sweep > 1) snprintf(name, sizeof(name), "%s %s, +%u", spitzName(l.kind), w.what, i);
+            else snprintf(name, sizeof(name), "%s %s", spitzName(l.kind), w.what);
+            const Case c = spitzCase(l, name);
+            const Assembled a = assemble(c);
+            uint32_t load;
+            uint32_t pass = pollPassCost(l, true, cost::Core::pxa27x, &load);
+            if (w.memory) pass += 5 * cost::regionCost(cost::Core::pxa27x, cost::device, false, cost::kClocksTx);
+            const uint32_t spin = cost::armCost(kSpinArm, cost::Core::pxa27x);
+            // OSCR reaches OSMR0 about 25 passes in for the timer case, else far later.
+            const uint32_t osmr0 = w.event == timer ? 1000 + 25 * pass / 3 : 1u << 30;
+            const uint64_t first = uint64_t(w.passes) * pass + i;
+            Snapshot states[3];
+            uint64_t skipped[3] = {}, ran[3] = {}, want = first;
+            bool stopped[3] = {};
+            const bool leaves = w.event != none, without = !w.memory;
+            for (int k = 0; k < (without ? 3 : 2); ++k) {
+                Machine& m = k ? e.fast : e.exact;
+                cpuSetPollSkip(k != 2);
+                if (w.memory) memory(m, true);
+                prepare(m, c, a);
+                spitzPrepare(m, l, true, osmr0, true);
+                const uint64_t s0 = pollSkipCount();
+                ran[k] = first ? delayRun(m, !k, first) : 0;
+                if (leaves) {
+                    if (w.event == level) m.levels->level[2] ^= 0x400;
+                    if (w.event == icpr) m.spitz->icpr = 0x04000000;
+                    if (w.event == lcdOff) m.spitz->lccr0 = 0;
+                    if (!k) {
+                        // Exact to the B ., then four of its passes.
+                        uint64_t at = 0;
+                        for (int j = 0; j < 100000 && !atSpin(m); ++j) at += delayRun(m, true, 1);
+                        want = ran[0] + at + 4 * spin;
+                        ran[k] += at + delayRun(m, true, 4 * spin);
+                    } else {
+                        ran[k] += delayRun(m, false, want - ran[k]);
+                    }
+                }
+                const uint32_t pc = cpuGetRegisters(m.cpu)[15] & ~1u;
+                stopped[k] = leaves ? atSpin(m) : i ? pc >= kCode && pc < kCode + 4 * l.count : pc == kCode;
+                skipped[k] = pollSkipCount() - s0;
+                states[k] = snapshot(m, stopped[k]);
+                cpuSetVsyncWait(m.cpu, nullptr, nullptr);
+                if (w.memory) memory(m, false);
+            }
+            cpuSetPollSkip(true);
+            std::vector<std::string> diffs = differences(states[0], states[1]);
+            bool cyclesOk = ran[0] == want && ran[1] == want && (!without || ran[2] == want);
+            if (i) {
+                const std::vector<std::string> other = differences(states[2], states[1]);
+                cyclesOk = (diffs.empty() && ran[1] == ran[0]) || (other.empty() && ran[1] == ran[2]);
+                if (cyclesOk) diffs.clear();
+                else for (const std::string& d : other) diffs.push_back("against without the skip, " + d);
+            } else if (without) {
+                for (const std::string& d : differences(states[0], states[2])) diffs.push_back("without the skip, " + d);
+            }
+            if (diffs.empty() && stopped[0] && cyclesOk && skipped[1] >= 1 && !skipped[2]) {
+                printf("vsync skip, %s: same in %s, %" PRIu64 " skips, %" PRIu64 " cycles\n", name,
+                       without ? "all three" : "both", skipped[1], ran[1]);
+                continue;
+            }
+            printf("FAIL vsync skip, %s: %" PRIu64 " skips (want at least 1), cycles exact %" PRIu64 " fast %" PRIu64
+                   " without %" PRIu64 " (want %" PRIu64 ")%s\n",
+                   name, skipped[1], ran[0], ran[1], ran[2], want, stopped[0] ? "" : ", exact did not stop where expected");
+            for (const std::string& d : diffs) printf("  %s\n", d.c_str());
+            ok = false;
+        }
+        // Not hooked (any other device): 40 passes make no skip.
+        const Case c = spitzCase(l, spitzName(l.kind));
+        const Assembled a = assemble(c);
+        uint32_t load;
+        const uint64_t want = 40ull * pollPassCost(l, true, cost::Core::pxa27x, &load);
+        Machine& m = e.fast;
+        prepare(m, c, a);
+        spitzPrepare(m, l, true, 1u << 30, false);
+        uint64_t s0 = pollSkipCount();
+        delayRun(m, false, want);
+        const uint64_t unhooked = pollSkipCount() - s0;
+        printf("%svsync skip gated, %s: %" PRIu64 " skips without the hook\n", unhooked ? "FAIL " : "",
+               spitzName(l.kind), unhooked);
+        ok = ok && !unhooked;
+        // A store over tst r3, #1 (ands r2, r3, #1: r2 is reloaded before its next use) drops the match: the
+        // next run makes no skip, and lands where Fast without the skip does.
+        Snapshot states[2];
+        uint64_t skipped[2][2] = {};
+        for (int k = 0; k < 2; ++k) {
+            cpuSetPollSkip(k == 0);
+            prepare(m, c, a);
+            spitzPrepare(m, l, true, 1u << 30, true);
+            for (int run = 0; run < 2; ++run) {
+                if (run) {
+                    const uint32_t word = 0xe2132001u;
+                    memAccess(m.mem, kCode + 4, 4, true, (void*)&word);
+                }
+                s0 = pollSkipCount();
+                delayRun(m, false, want);
+                skipped[k][run] = pollSkipCount() - s0;
+            }
+            states[k] = snapshot(m, (cpuGetRegisters(m.cpu)[15] & ~1u) == kCode);
+            cpuSetVsyncWait(m.cpu, nullptr, nullptr);
+        }
+        cpuSetPollSkip(true);
+        const std::vector<std::string> diffs = differences(states[0], states[1]);
+        if (diffs.empty() && skipped[0][0] >= 1 && skipped[0][1] == 0 && !skipped[1][0] && !skipped[1][1]) {
+            printf("vsync match dropped, %s: no skip after the store, same as without the skip\n", spitzName(l.kind));
+            continue;
+        }
+        printf("FAIL vsync match dropped, %s: skips %" PRIu64 " then %" PRIu64 " (want some then 0), without %" PRIu64
+               " %" PRIu64 "\n",
+               spitzName(l.kind), skipped[0][0], skipped[0][1], skipped[1][0], skipped[1][1]);
         for (const std::string& d : diffs) printf("  %s\n", d.c_str());
         ok = false;
     }
@@ -4137,6 +4426,8 @@ int main(int argc, char** argv) {
         ok = delayMatchDropped(e) && ok;
         ok = pollSkip(e) && ok;
         ok = pollMatchDropped(e) && ok;
+        ok = skipLoopsGated(e) && ok;
+        ok = vsyncSkip(e) && ok;
         ok = wmmxCompiles(e) && ok;
         ok = fetchBuffer(e, true) == 0 && ok;
         ok = fetchBuffer(e, false) == 0 && ok;

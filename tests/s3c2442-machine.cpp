@@ -1129,6 +1129,32 @@ static void z22SkipTests() {
         assert(cpuGetRegExternal(fast->cpu(), 7) > 50);
         assert(z22 && known ? fast->delaySkips() > 50 : fast->delaySkips() == 0);
     }
+    // The same timer wait, and after the 20th leaves the program writes subs r1, r1, #0 over its cmp (streq r8, [r9]):
+    // the loop runs the same, but the skips stop, in both engines' agreement.
+    {
+        const std::vector<uint32_t> program{0xe3a04451, 0xe3a00b01, 0xe5840030, 0xe3a00802, 0xe5840008, 0xe3a00801,
+                                            0xe5840008, 0xe5941038, 0xe3510000, 0x1afffffc, 0xe2877001, 0xe3570014,
+                                            0x05898000, 0xeafffff2};
+        auto exact = make(program, options), fast = make(program, options);
+        if (!fast->setFastEngine(true)) return;
+        for (auto* m : {exact.get(), fast.get()}) {
+            cpuSetReg(m->cpu(), 8, 0xe2511000);
+            cpuSetReg(m->cpu(), 9, code + 4 * 8);
+        }
+        uint64_t before = 0, after = 0;
+        for (int i = 0; i < 20000 && cpuGetRegExternal(fast->cpu(), 7) < 60; ++i) {
+            exact->run(3000);
+            fast->run(3000);
+            for (unsigned r = 0; r < 17; ++r) assert(cpuGetRegExternal(exact->cpu(), r) == cpuGetRegExternal(fast->cpu(), r));
+            const uint32_t leaves = cpuGetRegExternal(fast->cpu(), 7);
+            if (leaves < 20) before = fast->delaySkips();
+            if (leaves > 20 && leaves < 30) after = fast->delaySkips();
+        }
+        assert(cpuGetRegExternal(fast->cpu(), 7) >= 60 && before > 10 && after);
+        assert(fast->delaySkips() == after);
+        std::printf("z22 skip: the timer wait's skips stop after a code write (%" PRIu64 " before it, none from 30 to %u leaves)\n",
+                    before, cpuGetRegExternal(fast->cpu(), 7));
+    }
     // mov r4, #0x4e000000; back: mov r0, #0; str r0, [r4, #4] (NFCMD 00h); str r0, [r4, #8] (NFADDR)
     // mov r2, #0; add r2, r2, #1; subs ip, r2, #0x2000; subcss ip, ip, #0x710; bcc back 1
     // add r7, r7, #1; b back
