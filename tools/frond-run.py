@@ -289,10 +289,11 @@ class SocketBoot:
         while self.control.require('replay-state')['code'] != 'finished':
             pause(.1, self.control.deadline)
 
-    def tap(self, root, x, y, hold_ms=150):
+    # timeout matches palm_boot.Core's; here the replay waits under the control deadline instead.
+    def tap(self, root, x, y, hold_ms=150, timeout=None):
         self.replay([f'0 pen-down {x} {y}', f'{hold_ms} pen-up'])
 
-    def key(self, root, name, hold_ms=200):
+    def key(self, root, name, hold_ms=200, timeout=None):
         self.replay([f'0 key-down {name}', f'{hold_ms} key-up {name}'])
 
     def frame(self, path):

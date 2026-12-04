@@ -998,13 +998,15 @@ def revo_desktop(rows):
     toolbar = sum(dark(x, y) for x in range(424, 480) for y in range(160))
     tab = sum(dark(x, y) for x in range(0, 20) for y in range(160))
     title = sum(dark(x, y) for x in range(430, 480) for y in range(0, 18))
-    return REVO_DESKTOP['tab'][0] <= tab <= REVO_DESKTOP['tab'][1] and \
-        REVO_DESKTOP['toolbar'][0] <= toolbar <= REVO_DESKTOP['toolbar'][1] and \
-        REVO_DESKTOP['title'][0] <= title <= REVO_DESKTOP['title'][1]
+    return any(ranges['tab'][0] <= tab <= ranges['tab'][1] and
+               ranges['toolbar'][0] <= toolbar <= ranges['toolbar'][1] and
+               ranges['title'][0] <= title <= ranges['title'][1] for ranges in REVO_DESKTOPS)
 
 
 # Dark pixel counts of the System screen's regions, measured from the 1.06 (390) English ROM's cold start.
 REVO_DESKTOP = {'tab': (400, 550), 'toolbar': (1750, 2250), 'title': (220, 265)}
+# The 618c's 1.08 (14) Chinese ROM: tab 353, toolbar 1666, title 157 at its cold start.
+REVO_DESKTOPS = (REVO_DESKTOP, {'tab': (300, 400), 'toolbar': (1450, 1749), 'title': (130, 185)})
 
 
 def revo_setup(core, root):
