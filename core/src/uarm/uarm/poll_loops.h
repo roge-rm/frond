@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "delay_profile.h"
 #include "xscale_cost.h"
 
 // The ROM busy-polls of a GPIO level the Fast engine skips (cpuPrvPollSkip in CPU.cpp). Each pass loads a
@@ -11,7 +12,7 @@
 // A pass changes only the loaded register, the counter and the flags. Matched by these instructions, from
 // the head (the load) to the branch back, wherever they sit.
 
-enum class PollLoopKind : uint8_t { e2NandReady, e2NandBusy, spitzVsyncLow, spitzVsyncHigh };
+enum class PollLoopKind : uint8_t { e2NandReady, e2NandBusy, txNandReady, zaurusI2sTx, spitzVsyncLow, spitzVsyncHigh };
 
 struct PollLoop {
     PollLoopKind kind;
@@ -23,6 +24,8 @@ struct PollLoop {
     uint8_t counter;       // register counting passes, kNoCounter: none
     uint32_t limit;        // the pass that makes counter reach limit leaves
     uint32_t failing = 0;  // bit i: instruction i's condition fails in a pass that stays
+    CpuDelayProfile only = CpuDelayProfile::common;  // matches only with this profile, common: any
+    uint32_t offset = 0;   // the load's immediate offset from base
 };
 
 constexpr uint8_t kNoCounter = 0xff;
@@ -35,16 +38,27 @@ constexpr uint32_t kPollLoopE2NandReady[] = {0xe5910000, 0xe3100c80, 0x0afffffc}
 constexpr uint32_t kPollLoopE2NandBusy[] = {0xe5921000, 0xe2011c80, 0xe3510000,
                                             0x12800001, 0x13500f7d, 0x3afffff9};
 
+// Tungsten T|X NAND driver at 208b1bc4 (loaded from NAND), wait for R/B (GPIO 18, GPLR0 bit 18) to go high:
+// ldr r0, [r1]; tst r0, #0x40000; beq head.
+constexpr uint32_t kPollLoopTxNandReady[] = {0xe5910000, 0xe3100a40, 0x0afffffc};
+
+// Zaurus kernel I2S driver (c014df9c on the SL-C3100, c014e23c on the SL-C1000), wait for room in the
+// transmit FIFO (SASR0 TNF, bit 0) before each sample: ldr r3, [r2, #12]; tst r3, #1; beq head.
+// About a tenth of the boot's guest cycles. SASR0 changes only at the I2S scheduler task.
+constexpr uint32_t kPollLoopZaurusI2sTx[] = {0xe592300c, 0xe3130001, 0x0afffffc};
+
 constexpr PollLoop kPollLoops[] = {
-    {PollLoopKind::e2NandReady, kPollLoopE2NandReady, 3, 0, 1, 0x8000, false, kNoCounter, 0},
-    {PollLoopKind::e2NandBusy, kPollLoopE2NandBusy, 6, 1, 2, 0x8000, true, 0, 500},
+    {PollLoopKind::e2NandReady, kPollLoopE2NandReady, 3, 0, 1, 0x8000, false, kNoCounter, 0, 0, CpuDelayProfile::e2},
+    {PollLoopKind::e2NandBusy, kPollLoopE2NandBusy, 6, 1, 2, 0x8000, true, 0, 500, 0, CpuDelayProfile::e2},
+    {PollLoopKind::txNandReady, kPollLoopTxNandReady, 3, 0, 1, 0x40000, false, kNoCounter, 0, 0, CpuDelayProfile::tx},
+    {PollLoopKind::zaurusI2sTx, kPollLoopZaurusI2sTx, 3, 3, 2, 1, false, kNoCounter, 0, 0, CpuDelayProfile::zaurus, 12},
 };
 
 // Sharp Zaurus kernel idle at c0030bcc and c0030c30 on the SL-C3000 and SL-C3100 (c0030e84 on the SL-C1000,
 // c0030bdc on the SL-C3200, the same code): wait for VSYNC (GPIO 74, GPLR2 bit 10) to go high, then
 // low, leaving early if the LCD is off (LCCR0 bit 0 through r4), an ICPR bit of r0 is set (through ip) or
 // OSCR reaches OSMR0 (through r1). Each pass reloads everything it tests, so a skip leaves the registers as
-// they are. Skipped through cpuSetVsyncWait only.
+// they are and a whole pass runs after it. Skipped through cpuSetVsyncWait only, which only the Zaurus SoC hooks.
 // ldr r3, [r4]; tst r3, #1; beq out; ldr r3, [lr, #8]; tst r3, #0x400; bne (low) / beq (high) out;
 // ldr r3, [ip, #16]; tst r3, r0; bne out; ldr r2, [r1, #16]; ldr r3, [r1]; cmp r2, r3; bcc head.
 constexpr uint32_t kPollLoopSpitzVsyncLow[] = {0xe5943000, 0xe3130001, 0x0a000009, 0xe59e3008, 0xe3130b01,
@@ -86,9 +100,14 @@ inline uint32_t pollStaying(const PollLoop &l, uint32_t v, const uint32_t *r) {
 inline uint32_t pollAfter(const PollLoop &l, uint32_t v, uint32_t passes, uint32_t *r, uint32_t flags) {
     switch (l.kind) {
         case PollLoopKind::e2NandReady:
+        case PollLoopKind::txNandReady:
             // tst with a rotated immediate: Z from the clear bit, C from the immediate's bit 31 (0), V kept.
             r[l.value] = v;
             return 0x40000000u | (flags & 0x10000000u);
+        case PollLoopKind::zaurusI2sTx:
+            // tst with an unrotated immediate: Z from the clear bit, C and V kept.
+            r[l.value] = v;
+            return 0x40000000u | (flags & 0x30000000u);
         case PollLoopKind::e2NandBusy: {
             // The last compare: cmpne counter, #limit.
             r[l.value] = v & l.mask;

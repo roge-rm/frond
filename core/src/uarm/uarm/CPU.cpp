@@ -7142,7 +7142,8 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
     const bool treo = cpu->delayProfile == CpuDelayProfile::treo650;
     if (thumb) {
         const uint32_t first = (pc & 2) ? word >> 16 : word & 0xffff;
-        return first == kDelayLoopE2[0] || (treo && first == kDelayLoopTreoDal[0]);
+        return (first == kDelayLoopE2[0] && cpu->delayProfile == CpuDelayProfile::e2) ||
+               (treo && first == kDelayLoopTreoDal[0]);
     }
     return word == kDelayLoopTg50[0] || word == kDelayLoopZire72[0] ||
            (word == kDelayLoopZire31[0] && cpu->delayProfile == CpuDelayProfile::zire31) ||
@@ -7173,7 +7174,7 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
         }
     for (const DelayLoop &l : kDelayLoops) {
         if (l.thumb != thumb) continue;
-        if (l.kind == DelayLoopKind::zire31 && cpu->delayProfile != CpuDelayProfile::zire31) continue;
+        if (l.only != CpuDelayProfile::common && l.only != cpu->delayProfile) continue;
         if (l.start != kNoLow &&
             (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
             continue;
@@ -7308,8 +7309,11 @@ static bool cpuPrvPollCodeAt(ArmCpu *cpu, uint32_t va, const PollLoop &l) {
 }
 
 // Whether word (at a word aligned pc, ARM) is a poll loop's first instruction.
-static FORCE_INLINE bool cpuPrvPollFirst(uint32_t word, bool thumb) {
-    return !thumb && (word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0]);
+static FORCE_INLINE bool cpuPrvPollFirst(const ArmCpu *cpu, uint32_t word, bool thumb) {
+    if (thumb) return false;
+    if (cpu->delayProfile == CpuDelayProfile::e2) return word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0];
+    if (cpu->delayProfile == CpuDelayProfile::zaurus) return word == kPollLoopZaurusI2sTx[0];
+    return cpu->delayProfile == CpuDelayProfile::tx && word == kPollLoopTxNandReady[0];
 }
 
 // The poll loop whose head is at pc, or null. PXA Fast with a level peek hooked (cpuSetPollPeek) only.
@@ -7327,7 +7331,8 @@ static const PollLoop *cpuPrvPollLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, Ar
         }
     const auto find = [&]() -> const PollLoop * {
         for (const PollLoop &l : kPollLoops)
-            if (cpuPrvPollCodeAt(cpu, pc, l)) return &l;
+            if ((l.only == CpuDelayProfile::common || l.only == cpu->delayProfile) && cpuPrvPollCodeAt(cpu, pc, l))
+                return &l;
         if (cpu->vsyncWait)
             for (const PollLoop &l : kSpitzLoops)
                 if (cpuPrvPollCodeAt(cpu, pc, l)) return &l;
@@ -7359,9 +7364,10 @@ static const PollLoop *cpuPrvPollLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, Ar
 }
 
 // The SL-C3000 VSYNC wait (kSpitzLoops) at its head: the passes whose every read the span callback says
-// stays go at once, each charged its instructions and the region charges of its five loads, up to all but
-// the last pass that fits in left. Each pass reloads what it tests, so the registers stay as they are and
-// the pass after the skip runs as usual. Returns the cycles passed, 0 if none.
+// stays go at once, each charged its instructions and the region charges of its five loads, leaving room
+// in left for one whole pass after them. Each pass reloads what it tests, so the registers stay as they
+// are, and the whole pass after the skip runs as usual and leaves r2, r3 and the flags as Exact has them
+// wherever the run stops. Returns the cycles passed, 0 if none.
 static uint32_t cpuPrvVsyncWaitSkip(ArmCpu *cpu, const PollLoop &l, ArmCpu::IdleMatch *match, uint32_t left) {
     uint32_t *r = cpu->regs;
     if (!cpu->vsyncWait || !cpu->cyclesInProgress) return 0;
@@ -7388,8 +7394,8 @@ static uint32_t cpuPrvVsyncWaitSkip(ArmCpu *cpu, const PollLoop &l, ArmCpu::Idle
         pass = pollPassCost(l, on, core, &load);
     }
     pass += charges;
-    const uint32_t most = (left - 1) / pass;
-    if (!most) return 0;
+    if (left / pass < 2) return 0;
+    const uint32_t most = left / pass - 1;
     const uint32_t now = *cpu->cyclesInProgress + cpu->jitHint.pending;
     const uint32_t passes = cpu->vsyncWait(cpu->vsyncWaitContext, now, l.staysSet, r[0], most * pass) / pass;
     if (!passes) return 0;
@@ -7415,7 +7421,7 @@ static uint32_t cpuPrvPollSkip(ArmCpu *cpu, uint32_t left) {
     if (!l) return 0;
     if (l->kind == PollLoopKind::spitzVsyncLow || l->kind == PollLoopKind::spitzVsyncHigh)
         return cpuPrvVsyncWaitSkip(cpu, *l, match, left);
-    const uint32_t va = r[l->base];
+    const uint32_t va = r[l->base] + l->offset;
     if (va & 3) return 0;
     const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, va, cpu->privileged);
     if (!MMU_TRANSLATE_RESULT_OK(t)) return 0;
@@ -7472,7 +7478,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         return false;
     }
     // A poll loop's head ends a run, for cpuPrvPollSkip.
-    if ((cpuPrvPollFirst(word, thumb) || (cpu->vsyncWait && !thumb && word == kPollLoopSpitzVsyncLow[0])) &&
+    if ((cpuPrvPollFirst(cpu, word, thumb) || (cpu->vsyncWait && !thumb && word == kPollLoopSpitzVsyncLow[0])) &&
         cpuPrvPollLoopAt(cpu, pc, thumb)) {
         if (pc != cpu->pollHeads[0] && pc != cpu->pollHeads[1]) {
             cpu->pollHeads[1] = cpu->pollHeads[0];
