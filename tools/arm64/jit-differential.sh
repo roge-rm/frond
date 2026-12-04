@@ -36,8 +36,8 @@ link_core_test() {
 link_core_test tests/jit-differential.cpp /work/test-jit-differential
 if [ "${FROND_ARM64_FASTMEM_CHECKS:-0}" = 1 ]; then
     core_uarm=core/src/uarm/uarm
-    $TRIPLE-g++ -std=c++17 -O2 -DFROND_DYNARMIC -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror \
-        -I"$core_uarm" -Ivendor/dynarmic/src -Ivendor/dynarmic/externals/mcl/include \
+    $TRIPLE-g++ -std=c++20 -O2 -DFROND_DYNARMIC -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror \
+        -iquote "$core_uarm" -Ivendor/dynarmic/src -Ivendor/dynarmic/externals/mcl/include \
         tests/jit-fastmem-arm64.cpp "$core_uarm/jit_fastmem_arena.cpp" "$core_uarm/guest_memory.cpp" \
         $DYN_LIBS -lpthread -o /work/test-jit-fastmem-arm64
     link_core_test tests/arm920-fcse.cpp /work/test-arm920-fcse
