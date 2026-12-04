@@ -34,7 +34,7 @@ ROM choices for the 68k devices, Zodiac and Psion models
 - Zodiac 1 (32 MiB) and Zodiac 2 (128 MiB) use the same 1.1 ROM. Choose **Tapwave Zodiac 1** when adding that model. Automatic detection picks the Zodiac 2. For either model, pick Tapwave's `Zodiac_1.1_ROM_Update.zip` (or the `.prc` in it) as the NOR image and Frond takes the ROM out of it. `tools/zodiac-rom.py UPDATE OUT.rom` does the same on its own.
 - The Psion Revo and Revo Plus take an 8 MiB EPOC ROM file and the 618c a 16 MiB one. Frond picks the Revo for an 8 MiB ROM, so choose Psion Revo Plus yourself for that one. A ROM for another Psion is refused with the name of the right device.
 
-- The Series 5mx takes the UK build 260 ROM and the MC218 takes the English build 259 ROM. The Series 5mx Pro takes a bootloader and an OS or boot card. See [Psion Series 5mx family](#psion-series-5mx-family).
+- The Series 5mx takes the UK build 260 ROM or the OEM build 254 ROM, and the MC218 takes the English build 259 ROM. The Series 5mx Pro takes a bootloader and an OS or boot card. See [Psion Series 5mx family](#psion-series-5mx-family).
 
 - The Series 5, Osaris and Geofox One each take a single EPOC ROM. Choose the RAM size when adding the machine. See [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
 
@@ -894,7 +894,7 @@ Install, files and backup run over the PLP link on the dock port. Leave Frond's 
 
 ### Psion Series 5mx family
 
-Choose a model under **Add device → Psion**. The Series 5mx takes the 16 MiB UK EPOC 1.05 (260) ROM. The Ericsson MC218 takes the 12 MiB English 1.05 (259) ROM. Both start at their stock System or Desktop screen.
+Choose a model under **Add device → Psion**. The Series 5mx takes the 16 MiB UK EPOC 1.05 (260) ROM or the 9.6 MiB OEM English 1.05 (254) ROM. The Ericsson MC218 takes the 12 MiB English 1.05 (259) ROM. Both start at their stock System or Desktop screen.
 
 For the 32 MiB Series 5mx Pro, choose the 128 KiB v1.09 bootloader. Choose **OS image** and pick `SYS$ROM.BIN` to make a 32 MiB FAT16 boot card, or choose **CompactFlash boot card** and pick a raw card image with that file in its root. The qualified OS images are stock German 1.05 (319) and the community-patched English 319. German uses QWERTZ and English uses UK QWERTY. The v1.08 bootloader and other Series 5mx and MC218 ROM builds are outside the qualified set.
 

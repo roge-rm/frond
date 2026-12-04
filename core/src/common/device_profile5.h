@@ -1133,6 +1133,10 @@ inline constexpr DeviceFirmwareFile5 osarisFirmware5[] = {
 };
 inline constexpr size_t osarisHeaderBytes5 = 0xd0;
 
+// The Series 5mx OEM build 254 (no Psion branding) comes as its 9.55 MiB of used ROM; the logical ROM in its
+// header is the full 16 MiB. The core pads it to 16 MiB of erased flash, so both sizes are taken.
+inline constexpr size_t psion5mxBuild254RomBytes5 = 0x98e000;
+
 inline DeviceEpocRom5 deviceProfileEpocRom5(const uint8_t* data, size_t size) {
     constexpr size_t revoSize = 8u << 20, mc218Size = 12u << 20, fullSize = 16u << 20;
     if (!data) return DeviceEpocRom5::none;
@@ -1150,7 +1154,8 @@ inline DeviceEpocRom5 deviceProfileEpocRom5(const uint8_t* data, size_t size) {
     if (size == psion5mxProBootFlash5.bytes)
         return word(0) == 0xea000006 && word(4) == 0xea000006 && word(0x18) == 0xea00199b && word(0x278) == 0xeb0033ed
             ? DeviceEpocRom5::series5mxPro : DeviceEpocRom5::none;
-    if (size != revoSize && size != mc218Size && size != fullSize) return DeviceEpocRom5::none;
+    if (size != revoSize && size != mc218Size && size != fullSize && size != psion5mxBuild254RomBytes5)
+        return DeviceEpocRom5::none;
     if (size == revoSize && word(0) == 0xea00003e && word(4) == 0 && word(0x80) == 0x00d10201 &&
         word(0x84) == 0xfe692c00 && word(0x8c) == 0x50000000 && word(0x90) == size &&
         word(0x94) == 0x50000ca0 && word(0x98) == 0x80000000 && word(0xcc) == 0x50001710)
@@ -1161,12 +1166,15 @@ inline DeviceEpocRom5 deviceProfileEpocRom5(const uint8_t* data, size_t size) {
         return DeviceEpocRom5::geofox;
     // The MC218 has 12 MiB of physical ROM in a 16 MiB logical ROM image.
     if (word(0) != 0xea00003e || word(4) != 0xea0003cc || word(0x8c) != 0x50000000 ||
-        word(0x90) != (size == mc218Size ? fullSize : size))
+        word(0x90) != (size == mc218Size || size == psion5mxBuild254RomBytes5 ? fullSize : size))
         return DeviceEpocRom5::none;
     if (size == revoSize) return DeviceEpocRom5::revo;
+    if (size == psion5mxBuild254RomBytes5)
+        return word(0x80) == 0x00fe0501 && word(0x84) == 0x5f691000 ? DeviceEpocRom5::series5mx : DeviceEpocRom5::none;
     if (size == mc218Size)
         return word(0x80) == 0x01030501 && word(0x84) == 0xba96d000 ? DeviceEpocRom5::mc218 : DeviceEpocRom5::none;
     if (word(0x80) == 0x01040501 && word(0x84) == 0xbde61000) return DeviceEpocRom5::series5mx;
+    if (word(0x80) == 0x00fe0501 && word(0x84) == 0x5f691000) return DeviceEpocRom5::series5mx;
     if (word(0x80) == 0x000e0801) return DeviceEpocRom5::revo618c;
     return DeviceEpocRom5::none;
 }

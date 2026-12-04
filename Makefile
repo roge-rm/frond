@@ -1188,6 +1188,14 @@ test-scheduler: prepare $(COMMON_LIB)
 	$(CXX) -std=c++17 -O2 -Icore/src/uarm -Icore/src/uarm/uarm -Icore/src/common tests/scheduler-order.cpp $(COMMON_LIB) -o $(OBJ_ROOT)/test-scheduler-order
 	$(OBJ_ROOT)/test-scheduler-order
 
+.PHONY: test-cli-console
+test: test-cli-console
+# The core's console with stdin from /dev/null and Stop during a waiting command (tests/cli-console.cpp).
+test-cli-console: prepare $(COMMON_LIB)
+	$(CXX) -std=c++17 -O1 -g -Icore/src/common $(READLINE_CFLAGS) tests/cli-console.cpp core/src/common/Cli.cpp \
+		$(COMMON_LIB) $(READLINE_LIBS) -pthread -o $(OBJ_ROOT)/test-cli-console
+	$(OBJ_ROOT)/test-cli-console
+
 .PHONY: test-window-layout
 test-window-layout: prepare
 	g++ -std=c++17 -O1 -Wall -Wextra -Icore/src/uarm/native tests/window-layout.cpp -o $(OBJ_ROOT)/test-window-layout

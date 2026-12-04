@@ -191,6 +191,36 @@ class FirmwareInputTest : public QObject {
         QCOMPARE(frondFirmware::detectDevice(path), Device::automatic);
     }
 
+    // The Series 5mx 1.05 builds: 260 as a full 16 MiB dump, the OEM build 254 as only its used ROM.
+    void series5mxImport() {
+        QTemporaryDir dir;
+        const auto device = frondFirmware::deviceFromId("psion-5mx");
+        QVERIFY(device != Device::automatic);
+        for (const auto& [size, build] : {std::pair{qint64(16) << 20, "01050401" "0010e6bd"},
+                                         std::pair{qint64(psion5mxBuild254RomBytes5), "0105fe00" "0010695f"}}) {
+            const auto path = dir.filePath(QStringLiteral("5mx-%1.bin").arg(size));
+            QFile rom(path);
+            QVERIFY(rom.open(QIODevice::ReadWrite));
+            QVERIFY(rom.resize(size));
+            auto put = [&](qint64 offset, const char* hex) {
+                const auto bytes = QByteArray::fromHex(hex);
+                QVERIFY(rom.seek(offset));
+                QCOMPARE(rom.write(bytes), qint64(bytes.size()));
+            };
+            put(0, "3e0000eacc0300ea");
+            put(0x80, build);
+            put(0x8c, "0000005000000001");
+            QVERIFY(rom.flush());
+            QCOMPARE(frondFirmware::detectDevice(path), device);
+            QCOMPARE(frondFirmware::validateFiles(device, path, {}), QString());
+            QCOMPARE(frondFirmware::validateFiles(frondFirmware::deviceFromId("psion-revo"), path, {}),
+                     QString("This is a Psion Series 5mx ROM image. Choose Psion Series 5mx."));
+            put(0x90, "00e09800");
+            QVERIFY(rom.flush());
+            QVERIFY(frondFirmware::detectDevice(path) != device);
+        }
+    }
+
     void geofoxImport() {
         QTemporaryDir dir;
         const auto path = dir.filePath("geofox.bin");
