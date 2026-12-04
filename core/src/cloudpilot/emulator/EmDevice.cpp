@@ -1160,7 +1160,7 @@ void EmDevice::CreateRegs(void) const {
         case kDeviceDanaWireless: {
             auto* board=new EmRegsVZDana;
             auto* isp=new EmRegsISPDana;
-            isp->SetHostIrq([board](bool high) { board->SetHcIrqPin(high); });
+            isp->SetHostIrq(&EmRegsVZDana::HcIrqPinThunk,board);
             isp->SetDeviceIrq([board](bool high) { board->SetDcIrqPin(high); });
             board->usbSupplySink=[isp](unsigned port, bool on) { isp->SetPortSupply(port,on); };
             board->cycleScaleSink=[isp](uint32 factor) { isp->ScaleCycles(factor); };

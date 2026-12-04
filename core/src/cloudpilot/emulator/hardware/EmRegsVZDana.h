@@ -138,6 +138,7 @@ class EmRegsVZDana : public EmRegsVZ, public EmSPISlave {
         if(old==high && (resetAsserted || packetIndex || stAsleep || !keysDirty) && IRQ3Settled(high ? 0x40 : 0)) return;
         UpdateIRQ3(old ? 0x40 : 0);
     }
+    static void HcIrqPinThunk(void* board, bool high) { static_cast<EmRegsVZDana*>(board)->SetHcIrqPin(high); }
     void SetDcIrqPin(bool high) { auto old=dcIrqHigh; dcIrqHigh=high; UpdateIRQ2(old ? 0x20 : 0); }
     bool SetVirtualAnalogueInputs(uint16 mainBattery, uint16 supply, bool packDetectHigh) {
         if(mainBattery>4095 || supply>4095) return false;
