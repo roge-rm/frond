@@ -326,7 +326,9 @@ inline DeviceEpocRom5 epocRom(QFile& rom) {
         return kind;
     }
     const bool bootFlash = size == qint64(psion5mxProBootFlash5.bytes);
-    if (!bootFlash && size != (8 << 20) && size != (12 << 20) && size != (16 << 20)) return DeviceEpocRom5::none;
+    if (!bootFlash && size != (8 << 20) && size != (12 << 20) && size != (16 << 20) &&
+        size != qint64(psion5mxBuild254RomBytes5))
+        return DeviceEpocRom5::none;
     if (!rom.seek(0)) return DeviceEpocRom5::none;
     const qint64 headerBytes = bootFlash ? psion5mxProBootHeaderBytes5 : size == (8 << 20) ? osarisHeaderBytes5 : 0x94;
     const QByteArray header = rom.read(headerBytes);

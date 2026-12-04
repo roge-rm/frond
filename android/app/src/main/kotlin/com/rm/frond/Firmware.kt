@@ -300,6 +300,9 @@ object Firmware {
         val revoSize = 8L shl 20
         val mc218Size = 12L shl 20
         val fullSize = 16L shl 20
+        // The Series 5mx OEM build 254 holds only its used ROM; its header gives the 16 MiB logical ROM. Padded to
+        // 16 MiB it's taken too.
+        val build254Size = 0x98e000L
         fun word(at: Long) = read(at, 4).let { b -> b.indices.fold(0L) { v, i -> v or ((b[i].toLong() and 0xff) shl (8 * i)) } }
         if (size == 128L shl 10) {
             return if (word(0) == 0xea000006L && word(4) == 0xea000006L && word(0x18) == 0xea00199bL && word(0x278) == 0xeb0033edL)
@@ -317,7 +320,7 @@ object Firmware {
                 else -> EpocRom.NONE
             }
         }
-        if (size != revoSize && size != mc218Size && size != fullSize) return EpocRom.NONE
+        if (size != revoSize && size != mc218Size && size != fullSize && size != build254Size) return EpocRom.NONE
         if (size == revoSize && word(0) == 0xea00003eL && word(4) == 0L && word(0x80) == 0x00d10201L &&
             word(0x84) == 0xfe692c00L && word(0x8c) == 0x50000000L && word(0x90) == size &&
             word(0x94) == 0x50000ca0L && word(0x98) == 0x80000000L && word(0xcc) == 0x50001710L)
@@ -326,15 +329,18 @@ object Firmware {
             word(0x84) == 0x2fc43000L && word(0x8c) == 0x50000000L && word(0x90) == size &&
             word(0x94) == 0x50001010L && word(0x98) == 0x80100000L && word(0x9c) == 0x80000000L && word(0xcc) == 0L)
             return EpocRom.GEOFOX
-        val logicalSize = if (size == mc218Size) fullSize else size
+        val logicalSize = if (size == mc218Size || size == build254Size) fullSize else size
         if (word(0) != 0xea00003eL || word(4) != 0xea0003ccL || word(0x8c) != 0x50000000L ||
             word(0x90) != logicalSize) return EpocRom.NONE
         if (size == revoSize) return EpocRom.REVO
+        if (size == build254Size)
+            return if (word(0x80) == 0x00fe0501L && word(0x84) == 0x5f691000L) EpocRom.SERIES_5MX else EpocRom.NONE
         if (size == mc218Size)
             return if (word(0x80) == 0x01030501L && word(0x84) == 0xba96d000L) EpocRom.MC218 else EpocRom.NONE
         return when (word(0x80)) {
             0x000e0801L -> EpocRom.SIXTEEN
             0x01040501L -> if (word(0x84) == 0xbde61000L) EpocRom.SERIES_5MX else EpocRom.NONE
+            0x00fe0501L -> if (word(0x84) == 0x5f691000L) EpocRom.SERIES_5MX else EpocRom.NONE
             else -> EpocRom.NONE
         }
     }

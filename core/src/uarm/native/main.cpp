@@ -756,6 +756,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             ramSize = 0;
+            if (epoc == DeviceEpocRom5::series5mx && norOrSessionLen == psion5mxBuild254RomBytes5) {
+                // Build 254 comes without its erased tail: pad it to the 16 MiB ROM its header gives.
+                auto padded = make_unique<uint8_t[]>(16u << 20);
+                memcpy(padded.get(), norOrSessionData.get(), norOrSessionLen);
+                memset(padded.get() + norOrSessionLen, 0xff, (16u << 20) - norOrSessionLen);
+                norOrSessionData = std::move(padded);
+                norOrSessionLen = 16u << 20;
+            }
             nor = {norOrSessionLen, norOrSessionData.release()};
             nand = {0, nullptr};
             ram.size = savestate.size = 0;
