@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "pxa_GPIO.h"
+#include "device_type5.h"
 
 struct Keypad;
 
@@ -61,7 +62,9 @@ enum KeyId {
     keyIdVolumeUp = keyIdPadHold + 1,
     keyIdVolumeDown = keyIdVolumeUp + 1,
     keyIdGeofoxKeyboard = keyIdKeyboard + 7 * 11,
-    keyIdCount = keyIdGeofoxKeyboard + 8 * 12
+    keyIdSiboKeyboard = keyIdGeofoxKeyboard + 8 * 12,
+    keyIdAsic2Keyboard = keyIdSiboKeyboard + 8 * 11,
+    keyIdCount = keyIdAsic2Keyboard + 10 * 8 + 1
 };
 
 // Treo 650 keys in art order, beginning with Q and ending with Menu.
@@ -123,6 +126,30 @@ constexpr int hp360lxKeyIndex(KeyId key) {
 static_assert(hp360lxKey(49) < keyIdPadUp && hp360lxKey(hp360lxKeyCount - 1) < keyIdGeofoxKeyboard);
 
 constexpr int spitzTabletKeyY = 665;
+
+// ASIC9 keyboard columns and Port AB bits.
+constexpr KeyId siboKey(unsigned column, unsigned row, DeviceType5 type = deviceTypePsion3a) {
+    if (deviceTypeIsAsic1Sibo5(type)) {
+        constexpr uint8_t switches[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x87, 3, 7, 1};
+        return column <= 10 && row < 8 && (switches[column] & (1u << row))
+            ? KeyId(keyIdAsic2Keyboard + column * 8 + row) : keyInvalid;
+    }
+    constexpr uint16_t clamshell[] = {0x7ff, 0x7fe, 0x6ff, 0x0fe, 0x0ff, 0x0fe, 0x07e, 0x17e};
+    constexpr uint16_t siena[] = {0x1ff, 0x3ff, 0x3ff, 0x2ff, 0x2ff, 0x3ff, 0x3ff, 0x2ff};
+    if (column >= 8 || row >= 11) return keyInvalid;
+    const unsigned workabout = 0x7f | (column == 0 ? (type == deviceTypePsionWorkaboutMx ? 0x80 : 0x100) : 0);
+    const unsigned mask = deviceTypeIsWorkabout5(type) ? workabout :
+                          type == deviceTypePsionSiena ? siena[column] :
+                          deviceTypeSiboHasBacklight5(type) && column == 2 ? 0x7ff : clamshell[column];
+    return mask & (1u << row) ? KeyId(keyIdSiboKeyboard + column * 11 + row) : keyInvalid;
+}
+
+constexpr int siboKeyIndex(KeyId key, DeviceType5 type) {
+    const bool asic2 = deviceTypeIsAsic1Sibo5(type);
+    const int index = key - (asic2 ? keyIdAsic2Keyboard : keyIdSiboKeyboard);
+    const int rows = asic2 ? 8 : 11;
+    return index >= 0 && siboKey(index / rows, index % rows, type) == key && key != keyInvalid ? index : -1;
+}
 
 struct Keypad *keypadInit(struct PxaGpio *gpio, bool matrixHasPullUps);
 bool keypadDefineRow(struct Keypad *kp, unsigned rowIdx, int8_t gpio);

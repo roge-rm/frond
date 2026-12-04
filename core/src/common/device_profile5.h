@@ -14,26 +14,27 @@
 enum class DisplayMode {
     mode_160x160 = 1, mode_160x220 = 2, mode_240x240 = 3, mode_240x320 = 4,
     mode_320x320 = 5, mode_320x480 = 6, mode_480x480 = 7, mode_480x720 = 8, mode_560x160 = 9,
-    mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13, mode_320x200 = 14, mode_640x320 = 15
+    mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13, mode_320x200 = 14, mode_640x320 = 15,
+    mode_240x160 = 16, mode_240x100 = 17, mode_240x80 = 18
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom };
 // Which board model runs it. ez328 and vz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
-                          pxa270Treo650 };
+                          pxa270Treo650, siboAsic9 };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
                        treo650, zire31, pilotProfessional,
                        t615c, n710c, nx70v,
-                       revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx };
+                       revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx, sibo };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -119,7 +120,7 @@ struct DeviceProfile5 {
     size_t nandSize; // Raw NAND includes spare bytes; zero means no NAND.
     uint32_t minRam, maxRam; // Powers of two, in bytes.
     DisplayMode defaultDisplay;
-    uint16_t displayModes; // Bit n represents persisted DisplayMode n.
+    uint32_t displayModes; // Bit n represents persisted DisplayMode n.
     bool requiresExplicitNand;
     DeviceNorLayout5 norLayout{DeviceNorLayout5::any};
     size_t headerOffset{0}, bigCardOffset{0};
@@ -154,6 +155,29 @@ inline constexpr size_t treo650DiskOnChipBytes5 = 528u * 131072;
 inline constexpr size_t palmZ22NandBytes5 = 34603008;
 inline constexpr size_t psionSeries5RomBytes5 = 6u << 20;
 inline constexpr size_t hp360lxNorBytes5 = 0x9086a8;
+
+inline constexpr size_t siboRomBytes5 = 2u << 20;
+
+constexpr DeviceProfile5 siboProfile5(DeviceType5 type, const char* name, const char* label, uint32_t released) {
+    const bool asic1 = deviceTypeIsAsic1Sibo5(type);
+    const bool siena = type == deviceTypePsionSiena;
+    const bool clamshellWithIr = deviceTypeSiboHasBacklight5(type);
+    const bool workabout = deviceTypeIsWorkabout5(type);
+    const bool mx = deviceTypeIsAsic9Mx5(type);
+    const bool infrared = siena || clamshellWithIr || mx;
+    const auto display = asic1 ? DisplayMode::mode_240x80 : workabout ? DisplayMode::mode_240x100 :
+                         siena ? DisplayMode::mode_240x160 : DisplayMode::mode_480x160;
+    const unsigned minRamKib = type == deviceTypePsion3 ? 128 : asic1 ? 256 : siena ? 512 : clamshellWithIr ? 1024 : workabout && mx ? 2048 : 256;
+    const unsigned maxRamKib = asic1 ? 256 : siena || type == deviceTypePsionWorkabout ? 1024 : 2048;
+    return {type, name, label, DeviceGroup5::psion, released, DeviceCohort5::siboRom, DeviceSupport5::experimentalDesktop,
+            DeviceDetect5::siboRom, 0, 0, DeviceBoard5::siboAsic9, DeviceArt::sibo,
+            {false, false, true, false, false, infrared, false, true, !asic1 && !siena && !workabout, false, true},
+            asic1 ? siboRomBytes5 / 4 : siena ? siboRomBytes5 / 2 : siboRomBytes5, 0,
+            minRamKib << 10, maxRamKib << 10, display, 1u << int(display), false,
+            DeviceNorLayout5::any, 0, 0, false, 0, 0,
+            {true, "sibo", asic1 || siena || workabout ? 240 : 480, asic1 ? 80 : workabout ? 100 : 160, 0, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "sibo"},
+            0, 0, asic1 ? 3840000u : mx ? 27648000u : 7680000u};
+}
 
 inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeTX, "palm-tx", "Palm TX", DeviceGroup5::palmOs5, 200510, DeviceCohort5::txNand, DeviceSupport5::txDesktop,
@@ -573,6 +597,15 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "revo", 480, 160, 50, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "revo"},
      0, 0, 36864000},
+    siboProfile5(deviceTypePsion3, "psion-3", "Psion Series 3", 199109),
+    siboProfile5(deviceTypeAcornPocketBook, "acorn-pocket-book", "Acorn Pocket Book", 199200),
+    siboProfile5(deviceTypePsion3a, "psion-3a", "Psion Series 3a", 199309),
+    siboProfile5(deviceTypeAcornPocketBook2, "acorn-pocket-book-2", "Acorn Pocket Book II", 199409),
+    siboProfile5(deviceTypePsion3c, "psion-3c", "Psion Series 3c", 199609),
+    siboProfile5(deviceTypePsion3mx, "psion-3mx", "Psion Series 3mx", 199807),
+    siboProfile5(deviceTypePsionSiena, "psion-siena", "Psion Siena", 199609),
+    siboProfile5(deviceTypePsionWorkabout, "psion-workabout", "Psion Workabout", 199500),
+    siboProfile5(deviceTypePsionWorkaboutMx, "psion-workabout-mx", "Psion Workabout MX", 199800),
     {deviceTypePsionSeries5, "psion-series5", "Psion Series 5", DeviceGroup5::psion, 199706,
      DeviceCohort5::epoc, DeviceSupport5::experimentalDesktop, DeviceDetect5::epocRom, 0, 0,
      DeviceBoard5::eigerSeries5, DeviceArt::revo,
@@ -783,7 +816,7 @@ inline bool deviceTypeIsPilotUpgrade5(int32_t deviceType) {
 inline bool deviceProfileNetworkHotSync5(const DeviceProfile5& profile) {
     // The early Pilots offer Local and Modem HotSync. The Revo's IR phone is for EPOC's own internet.
     if (deviceTypeIsPilot5(profile.deviceType) || deviceTypeIsZaurus5(profile.deviceType) ||
-        profile.cohort == DeviceCohort5::epoc) return false;
+        profile.cohort == DeviceCohort5::epoc || profile.cohort == DeviceCohort5::siboRom) return false;
     const auto& caps = profile.capabilities;
     return profile.deviceType == deviceTypeTX || caps.modem || caps.irPhone || caps.usbWifi || caps.builtInWifi;
 }
@@ -1204,7 +1237,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
     return profile && profile->board != DeviceBoard5::none && profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::s3c2442Rx1950 &&
            profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
-           profile->board != DeviceBoard5::sh7707HpLx;
+           profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -1212,7 +1245,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
 enum class DeviceOs5 { palmOs, windowsCe, linuxOs, epoc };
 inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (profile.board == DeviceBoard5::pxa270Spitz) return DeviceOs5::linuxOs;
-    if (deviceTypeIsPsionEpoc5(profile.deviceType)) return DeviceOs5::epoc;
+    if (deviceTypeIsPsionEpoc5(profile.deviceType) || deviceTypeIsSibo5(profile.deviceType)) return DeviceOs5::epoc;
     if (profile.board == DeviceBoard5::s3c2442Rx1950 || profile.board == DeviceBoard5::sh7707HpLx)
         return DeviceOs5::windowsCe;
     return DeviceOs5::palmOs;
@@ -1286,8 +1319,8 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
 // It never fit the Pilot 1000 and 5000. Every device with infrared can take an infrared keyboard, except
 // those with a full keyboard of their own: the Zaurus, the Psions, Osaris and Geofox, the HP 360LX and the Dana.
 inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
-    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) || deviceType == deviceTypeHp360lx ||
-           deviceTypeIsDana5(deviceType);
+    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType) ||
+           deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType);
 }
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint32_t pending = 0;
@@ -1434,7 +1467,7 @@ inline bool deviceProfileSupportsRam5(int32_t deviceType, uint32_t bytes) {
 
 inline bool deviceProfileSupportsDisplay5(int32_t deviceType, int32_t mode) {
     const auto* profile = deviceProfile5(deviceType);
-    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_640x320) && (profile->displayModes & (1u << mode));
+    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_240x80) && (profile->displayModes & (1u << mode));
 }
 
 enum class DeviceFirmwareError5 { none, unknownDevice, norSize, explicitNand, nandSize, norLayout };

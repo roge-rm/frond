@@ -21,6 +21,7 @@ class InputReplay {
     // With the SoC's pen reach: its panel where it has one (SoC::PenPanel), else width x height.
     bool Load(const std::string& path, const SoC* soc, int width, int height, std::string& error);
     void LoadKeyPress(KeyId key, KeyId modifier = keyInvalid);
+    bool LoadWorkaboutText(const std::string& text, DeviceType5 type, bool laser);
     // Different for each Load, so the main loop can tell when a replay replaced another.
     uint64_t Id() const { return id; }
     // Delivers due events. Snapshot failures are recorded in SnapshotResults, not returned.

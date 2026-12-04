@@ -1,6 +1,7 @@
 #include "DeviceControls.h"
 #include "CjkGlyphs.h"
 #include "AttentionState.h"
+#include "SiboControls.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -7375,4 +7376,727 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
     const bool turned=layout.style==ZaurusStyle::clamshell;
     draw(layout.icons,turned ? zaurusIconsDepth : zaurusIconsLength,[&](Canvas& c) {paintZaurusIcons(c,turned,held);});
     draw(layout.side,zaurusSideWidth,[&](Canvas& c) {paintZaurusSide(c,held,device==deviceTypeBorzoi);});
+}
+
+// Psion SIBO art (SiboControls.h). Keys reuse the Revo's caps; bodies, the application strip and
+// the brand, diamond and infrared glyphs are the SIBO machines' own.
+namespace {
+
+// Keyboard matrix places by key name, from MAME's psion3a, psion3, siena and workabout input maps.
+struct SiboSwitch { const char* name; int column, row; };
+const SiboSwitch siboAsic9Switches[] = {
+    {"enter",0,0},{"right",0,1},{"tab",0,2},{"y",0,3},{"left",0,4},{"down",0,5},{"n",0,6},{"psion",0,7},
+    {"sheet",0,8},{"time",0,9},{"data",0,10},
+    {"slash",1,1},{"minus",1,2},{"plus",1,3},{"0",1,4},{"p",1,5},{"colon",1,6},{"shiftLeft",1,7},
+    {"calc",1,8},{"agenda",1,9},{"system",1,10},
+    {"delete",2,0},{"k",2,1},{"i",2,2},{"8",2,3},{"9",2,4},{"o",2,5},{"l",2,6},{"control",2,7},
+    {"jotter",2,8},{"world",2,9},{"word",2,10},
+    {"comma",3,1},{"help",3,2},{"m",3,3},{"j",3,4},{"u",3,5},{"7",3,6},{"shiftRight",3,7},
+    {"space",4,0},{"r",4,1},{"4",4,2},{"5",4,3},{"t",4,4},{"g",4,5},{"b",4,6},{"diamond",4,7},
+    {"f",5,1},{"v",5,2},{"c",5,3},{"d",5,4},{"e",5,5},{"3",5,6},{"menu",5,7},
+    {"q",6,1},{"a",6,2},{"z",6,3},{"s",6,4},{"w",6,5},{"x",6,6},
+    {"1",7,1},{"2",7,2},{"6",7,3},{"period",7,4},{"up",7,5},{"h",7,6},{"esc",7,8},
+};
+const SiboSwitch siboPocketBook2Switches[] = {
+    {"acorn",0,7},{"abacus",0,8},{"cards",0,10},{"schedule",1,9},{"desktop",1,10},{"write",2,10},
+};
+// The Series 3's ASIC2 columns and rows; Esc has its own input, column 10 here.
+const SiboSwitch siboAsic2Switches[] = {
+    {"1",0,0},{"q",0,1},{"f",0,2},{"r",0,3},{"comma",0,4},{"k",0,5},{"slash",0,6},{"right",0,7},
+    {"2",1,0},{"a",1,1},{"v",1,2},{"4",1,3},{"help",1,4},{"i",1,5},{"minus",1,6},{"shiftRight",1,7},
+    {"6",2,0},{"z",2,1},{"c",2,2},{"5",2,3},{"m",2,4},{"8",2,5},{"plus",2,6},{"y",2,7},
+    {"period",3,0},{"menu",3,1},{"d",3,2},{"t",3,3},{"j",3,4},{"9",3,5},{"0",3,6},{"left",3,7},
+    {"up",4,0},{"capsLock",4,1},{"e",4,2},{"g",4,3},{"u",4,4},{"o",4,5},{"p",4,6},{"down",4,7},
+    {"h",5,0},{"x",5,1},{"3",5,2},{"b",5,3},{"7",5,4},{"l",5,5},{"colon",5,6},{"n",5,7},
+    {"w",6,0},{"s",6,1},{"control",6,2},{"shiftLeft",6,3},{"psion",6,4},{"delete",6,5},{"enter",6,6},{"space",6,7},
+    {"data",7,0},{"time",7,1},{"sheet",7,2},{"tab",7,7},
+    {"word",8,0},{"world",8,1},
+    {"system",9,0},{"agenda",9,1},{"calc",9,2},
+    {"esc",10,0},
+};
+// The Pocket Book's application keys on the same lines; its Calc is where the Series 3's World is.
+const SiboSwitch siboPocketBook1Switches[] = {
+    {"acorn",6,4},{"cards",7,0},{"key2",7,2},{"write",8,0},{"calc",8,1},{"desktop",9,0},{"abacus",9,1},{"key1",9,2},
+};
+const SiboSwitch siboSienaSwitches[] = {
+    {"pad7",0,0},{"pad6",0,1},{"pad5",0,2},{"pad4",0,3},{"pad3",0,4},{"pad2",0,5},{"pad1",0,6},{"pad0",0,7},{"onClear",0,8},
+    {"w",1,0},{"d",1,1},{"c",1,2},{"space",1,3},{"semicolon",1,4},{"o",1,5},{"pad8",1,6},{"fn",1,7},{"irSend",1,8},{"word",1,9},
+    {"e",2,0},{"f",2,1},{"v",2,2},{"help",2,3},{"comma",2,4},{"p",2,5},{"pad9",2,6},{"psion",2,7},{"irReceive",2,8},{"agenda",2,9},
+    {"r",3,0},{"g",3,1},{"b",3,2},{"left",3,3},{"period",3,4},{"minus",3,5},{"padEquals",3,6},{"shiftLeft",3,7},{"time",3,9},
+    {"t",4,0},{"h",4,1},{"n",4,2},{"down",4,3},{"up",4,4},{"enter",4,5},{"padPlus",4,6},{"shiftRight",4,7},{"world",4,9},
+    {"y",5,0},{"j",5,1},{"m",5,2},{"right",5,3},{"slash",5,4},{"delete",5,5},{"padTimes",5,6},{"off",5,7},{"sheet",5,8},{"calc",5,9},
+    {"q",6,0},{"s",6,1},{"x",6,2},{"diamond",6,3},{"l",6,4},{"i",6,5},{"padDivide",6,6},{"padMinus",6,7},{"esc",6,8},{"data",6,9},
+    {"tab",7,0},{"a",7,1},{"z",7,2},{"menu",7,3},{"k",7,4},{"u",7,5},{"padPoint",7,6},{"control",7,7},{"system",7,9},
+};
+const SiboSwitch siboWorkaboutSwitches[] = {
+    {"s",0,0},{"u",0,1},{"q",0,2},{"a",0,3},{"slash",0,4},{"6",0,5},{"down",0,6},{"onEsc",0,8},
+    {"t",1,0},{"v",1,1},{"r",1,2},{"b",1,3},{"enter",1,4},{"minus",1,5},{"right",1,6},
+    {"shift",2,0},{"w",2,1},{"g",2,2},{"c",2,3},{"1",2,4},{"7",2,5},{"delete",2,6},
+    {"psion",3,0},{"x",3,1},{"h",3,2},{"d",3,3},{"2",3,4},{"8",3,5},{"tab",3,6},
+    {"y",4,0},{"m",4,1},{"i",4,2},{"e",4,3},{"3",4,4},{"9",4,5},{"up",4,6},
+    {"z",5,0},{"n",5,1},{"j",5,2},{"f",5,3},{"plus",5,4},{"colon",5,5},{"menu",5,6},
+    {"control",6,0},{"o",6,1},{"k",6,2},{"0",6,3},{"4",6,4},{"off",6,5},{"contrast",6,6},
+    {"space",7,0},{"p",7,1},{"l",7,2},{"period",7,3},{"5",7,4},{"left",7,5},{"backlight",7,6},
+};
+// The Workabout MX moves On/Esc to bit 7.
+const SiboSwitch siboWorkaboutLaserSwitches[] = {
+    {"0",1,5},{"1",6,3},{"2",7,3},{"3",0,4},{"4",2,4},{"5",3,4},
+    {"6",4,4},{"7",6,4},{"8",7,4},{"9",0,5},{"minus",2,5},{"slash",5,5},
+    {"period",5,4},{"scanLeft",3,5},{"scanRight",4,5},
+};
+const SiboSwitch siboWorkaboutMxSwitches[] = {{"onEsc",0,7}};
+
+template <size_t N>
+bool siboFind(const SiboSwitch (&table)[N], const char* name, int& column, int& row) {
+    for(const auto& s:table)
+        if(std::strcmp(s.name,name)==0) {column=s.column;row=s.row;return true;}
+    return false;
+}
+void siboMatrix(SiboVariant variant, const char* name, int& column, int& row) {
+    column=row=-1;
+    switch(variant) {
+        case SiboVariant::pocketBook2: if(siboFind(siboPocketBook2Switches,name,column,row))return; [[fallthrough]];
+        case SiboVariant::series3a: case SiboVariant::series3c: case SiboVariant::series3mx:
+            // The Series 3a has no Jotter key.
+            if(variant==SiboVariant::series3a && std::strcmp(name,"jotter")==0)return;
+            siboFind(siboAsic9Switches,name,column,row);
+            return;
+        case SiboVariant::pocketBook1: if(siboFind(siboPocketBook1Switches,name,column,row))return; [[fallthrough]];
+        case SiboVariant::series3: siboFind(siboAsic2Switches,name,column,row);return;
+        case SiboVariant::siena: siboFind(siboSienaSwitches,name,column,row);return;
+        case SiboVariant::workaboutLaser: if(siboFind(siboWorkaboutLaserSwitches,name,column,row))return; [[fallthrough]];
+        case SiboVariant::workaboutMx: if(variant==SiboVariant::workaboutMx && siboFind(siboWorkaboutMxSwitches,name,column,row))return; [[fallthrough]];
+        case SiboVariant::workabout: siboFind(siboWorkaboutSwitches,name,column,row);return;
+    }
+}
+
+// Printed on the body: text centred on x with its cap height from y. light picks the name colour,
+// otherwise the accent.
+struct SiboPrint { const char* text; float x, y, size; bool light; };
+struct SiboArtData {
+    std::vector<SiboKeyArt> keys;
+    std::vector<SiboPrint> prints;
+    SiboArt art{};
+};
+SDL_Rect siboCentred(float cx, float cy, float w, float h) {
+    return {int(std::lround(cx-w*0.5f)),int(std::lround(cy-h*0.5f)),int(std::lround(w)),int(std::lround(h))};
+}
+
+struct SiboApps { SiboApp app; const char* name; const char* legend; const char* tooltip; };
+std::vector<SiboApps> siboApps(SiboVariant variant) {
+    using A=SiboApp;
+    switch(variant) {
+        case SiboVariant::pocketBook2:
+            return {{A::desktop,"desktop","Desktop",""},{A::cards,"cards","Cards",""},{A::write,"write","Write",""},
+                    {A::schedule,"schedule","Schedule",""},{A::time,"time","Time",""},{A::world,"world","World",""},
+                    {A::calc,"calc","Calc",""},{A::abacus,"abacus","Abacus",""}};
+        case SiboVariant::pocketBook1:
+            return {{A::desktop,"desktop","Desktop",""},{A::cards,"cards","Cards",""},{A::write,"write","Write",""},
+                    {A::abacus,"abacus","Abacus",""},{A::time,"time","Time",""},{A::calc,"calc","Calc",""},
+                    {A::key1,"key1","Key1","Key 1"},{A::key2,"key2","Key2","Key 2"}};
+        case SiboVariant::workabout: case SiboVariant::workaboutMx: case SiboVariant::workaboutLaser: return {};
+        default: break;
+    }
+    std::vector<SiboApps> apps{{A::system,"system","System",""},{A::data,"data","Data",""},{A::word,"word","Word",""},
+                               {A::agenda,"agenda","Agenda",""},{A::time,"time","Time",""},{A::world,"world","World",""},
+                               {A::calc,"calc","Calc",""},{A::sheet,"sheet","Sheet",""}};
+    if(variant==SiboVariant::series3c || variant==SiboVariant::series3mx)apps.push_back({A::jotter,"jotter","Jotter",""});
+    return apps;
+}
+
+class SiboBuilder {
+  public:
+    explicit SiboBuilder(SiboVariant variant) : variant(variant) {}
+    void key(const char* name, SDL_Rect b, const char* legend, const char* upper="", const char* above="",
+             SiboMark mark=SiboMark::none, SiboCap cap=SiboCap::pale, const char* tooltip="", SDL_Rect lower={0,0,0,0}) {
+        int column,row;
+        siboMatrix(variant,name,column,row);
+        data.keys.push_back({name,b,lower,legend,upper,above,mark,SiboApp::none,cap,column,row,tooltip});
+    }
+    void app(const SiboApps& a, SDL_Rect b) {
+        int column,row;
+        siboMatrix(variant,a.name,column,row);
+        data.keys.push_back({a.name,b,{0,0,0,0},a.legend,"","",SiboMark::app,a.app,SiboCap::pale,column,row,a.tooltip});
+    }
+    void print(const char* text, float x, float y, float size, bool light=false) {data.prints.push_back({text,x,y,size,light});}
+    const char* brand() const {return siboAcorn(variant) ? "acorn" : "psion";}
+    const char* brandTip() const {return siboAcorn(variant) ? "Acorn key" : "Psion key";}
+    SiboVariant variant;
+    SiboArtData data;
+};
+
+// The Series 3a and Series 3 keyboard half: the application strip along the hinge and five rows
+// 44 units apart, keys 33x35 with gaps as in the photos. Legends are the English 3a's (the Series
+// 3 and the Pocket Books print the same), with Caps Lock in place of the 3a's diamond on the
+// Series 3 and Pocket Book.
+void siboClamshellKeys(SiboBuilder& k) {
+    const auto& g=siboGeometry(k.variant);
+    const auto apps=siboApps(k.variant);
+    for(size_t i=0;i<apps.size();++i)k.app(apps[i],{88+57*int(i),g.hinge+6,55,34});
+    const float row[]={355,399,443,487,531};
+    const float h=35;
+    auto at=[&](float cx,int r,float width=33) {return siboCentred(cx,row[r],width,h);};
+    k.key("esc",at(37,0),"Esc","","ON");
+    const char* digits[][3]={{"1","!","OFF"},{"2","\"","#"},{"3","\xc2\xa3","\\"},{"4","$","~"},{"5","%","'"},
+                             {"6","^","@"},{"7","&","{"},{"8","?","}"},{"9","(","["},{"0",")","]"}};
+    for(int i=0;i<10;++i)k.key(digits[i][0],at(80+44*i,0),digits[i][0],digits[i][1],digits[i][2]);
+    k.key("plus",at(520,0),"+","=");
+    k.key("delete",{544,338,72,35},"Delete","","",SiboMark::del);
+    k.key("tab",{22,382,56,35},"Tab");
+    const char* top="qwertyuiop";
+    for(int i=0;i<10;++i) {
+        static const char* upper[]={"Q","W","E","R","T","Y","U","I","O","P"};
+        k.key(std::array<const char*,10>{"q","w","e","r","t","y","u","i","o","p"}[i],at(104+44*i,1),upper[i]);
+    }
+    (void)top;
+    k.key("minus",at(544,1),"-","_");
+    k.key("enter",{574,382,44,40},"Enter","","",SiboMark::enter,SiboCap::pale,"",{574,422,44,38});
+    k.key("control",{20,426,68,35},"Control");
+    {
+        static const char* names[]={"a","s","d","f","g","h","j","k","l"};
+        static const char* caps[]={"A","S","D","F","G","H","J","K","L"};
+        for(int i=0;i<9;++i)k.key(names[i],at(116+44*i,2),caps[i]);
+    }
+    k.key("colon",at(512,2),"*",":");
+    k.key("slash",at(556,2),"/",";");
+    k.key("shiftLeft",{20,470,90,35},"Shift");
+    {
+        static const char* names[]={"z","x","c","v","b","n","m"};
+        static const char* caps[]={"Z","X","C","V","B","N","M"};
+        for(int i=0;i<7;++i)k.key(names[i],at(140+44*i,3),caps[i]);
+    }
+    k.key("comma",at(448,3),",","<");
+    k.key("period",at(492,3),".",">");
+    k.print("- Contrast +",470,row[3]-h*0.5f-6.6f,0.66f);
+    k.key("up",at(536,3),"","","Pg Up",SiboMark::up,SiboCap::pale,"Up");
+    k.key("shiftRight",{562,470,56,35},"Shift");
+    k.key(k.brand(),{42,514,67,35},"","","",SiboMark::brand,SiboCap::pale,k.brandTip());
+    k.key("menu",at(140,4,34),"Menu");
+    if(siboFamily(k.variant)==SiboFamily::series3)k.key("capsLock",at(184,4),"Lock","Caps");
+    else k.key("diamond",at(184,4),"","","Caps",SiboMark::diamond,SiboCap::pale,"Diamond");
+    k.key("space",{212,514,216,35},"","","",SiboMark::none,SiboCap::pale,"Space");
+    // The 3mx prints Backlight under the space bar.
+    if(k.variant==SiboVariant::series3mx)k.print("Backlight",320,553,0.6f);
+    k.key("help",at(452,4),"Help","",siboAcorn(k.variant) ? "" : "Dial");
+    k.key("left",at(496,4),"","","Home",SiboMark::left,SiboCap::pale,"Left");
+    k.key("down",at(540,4),"","","Pg Dn",SiboMark::down,SiboCap::pale,"Down");
+    k.key("right",at(584,4),"","","End",SiboMark::right,SiboCap::pale,"Right");
+    // The command keys are a shade darker than the letters.
+    static const char* grey[]={"esc","delete","tab","enter","control","shiftLeft","shiftRight","psion","acorn",
+                               "menu","diamond","capsLock","space","help","up","down","left","right"};
+    for(auto& key:k.data.keys)
+        for(const char* g:grey)
+            // The Pocket Book II's space bar is as light as the letters.
+            if(std::strcmp(key.name,g)==0 && !(k.variant==SiboVariant::pocketBook2 && std::strcmp(g,"space")==0))key.cap=SiboCap::grey;
+}
+
+// The Siena: the keypad right of the LCD on the lid; on the keyboard half the application keys
+// between Esc and Del, then four rows with the Fn symbols printed over the letters.
+void siboSienaKeys(SiboBuilder& k) {
+    const auto& g=siboGeometry(k.variant);
+    const auto apps=siboApps(k.variant);
+    for(size_t i=0;i<apps.size();++i)k.app(apps[i],{124+58*int(i),g.hinge+6,56,44});
+    // Keypad: four columns and the On/CE, Off and infrared column, rows 37 units apart.
+    const float px[]={446,492,539,587,641},py[]={127,164,201,238};
+    auto pad=[&](int c,int r) {return siboCentred(px[c],py[r],42,27);};
+    k.key("pad7",pad(0,0),"7","","",SiboMark::none,SiboCap::mid);k.key("pad8",pad(1,0),"8","","",SiboMark::none,SiboCap::mid);k.key("pad9",pad(2,0),"9","","",SiboMark::none,SiboCap::mid);
+    k.key("padDivide",pad(3,0),"\xc3\xb7","","",SiboMark::none,SiboCap::pale,"Divide");
+    k.key("onClear",pad(4,0),"On/CE","","",SiboMark::none,SiboCap::red);
+    k.key("pad4",pad(0,1),"4","","",SiboMark::none,SiboCap::mid);k.key("pad5",pad(1,1),"5","","",SiboMark::none,SiboCap::mid);k.key("pad6",pad(2,1),"6","","",SiboMark::none,SiboCap::mid);
+    k.key("padTimes",pad(3,1),"\xc3\x97","","",SiboMark::none,SiboCap::pale,"Times");
+    k.key("off",pad(4,1),"Off","","",SiboMark::none,SiboCap::red);
+    k.key("pad1",pad(0,2),"1","","M in",SiboMark::none,SiboCap::mid);k.key("pad2",pad(1,2),"2","","MR",SiboMark::none,SiboCap::mid);k.key("pad3",pad(2,2),"3","","MC",SiboMark::none,SiboCap::mid);
+    k.key("padMinus",pad(3,2),"-","","M-",SiboMark::none,SiboCap::pale,"Minus");
+    k.key("irSend",pad(4,2),"","","",SiboMark::infrared,SiboCap::pale,"Infrared send");
+    k.key("pad0",pad(0,3),"0","","",SiboMark::none,SiboCap::mid);k.key("padPoint",pad(1,3),".","","+/-",SiboMark::none,SiboCap::pale,"Point");
+    k.key("padEquals",pad(2,3),"=","","%",SiboMark::none,SiboCap::pale,"Equals");
+    k.key("padPlus",pad(3,3),"+","","M+",SiboMark::none,SiboCap::pale,"Plus");
+    k.key("irReceive",pad(4,3),"","","",SiboMark::infrared,SiboCap::pale,"Infrared receive");
+    k.print("IR",px[4],py[2]+15.5f,0.6f,true);
+    // Keyboard rows 46 units apart from the hinge.
+    const float y0=float(g.hinge);
+    const float row[]={y0+32,y0+78,y0+124,y0+170,y0+216};
+    const float h=35,pitch=45.5f;
+    auto at=[&](float cx,int r,float width=33) {return siboCentred(cx+9,row[r],width,h);};
+    const SiboCap M=SiboCap::mid;
+    k.key("esc",at(51,0,36),"Esc","","",SiboMark::none,M);
+    k.key("delete",at(605,0,38),"Del","","",SiboMark::del,M);
+    k.key("tab",at(57,1,42),"Tab","","",SiboMark::none,M);
+    {
+        static const char* names[]={"q","w","e","r","t","y","u","i","o","p"};
+        static const char* caps[]={"Q","W","E","R","T","Y","U","I","O","P"};
+        static const char* fn[]={"!","\"","\xc2\xa3","$","%","^","&","*","(",")"};
+        for(int i=0;i<10;++i)k.key(names[i],at(110+pitch*i,1),caps[i],"",fn[i]);
+    }
+    k.key("minus",at(110+pitch*10,1),"-","_","",SiboMark::none,M);
+    {
+        const SDL_Rect top=at(608,1,52);
+        k.key("enter",{top.x,top.y,top.w,40},"Enter","","",SiboMark::enter,M,"",{top.x,top.y+40,top.w,int(row[2]+h*0.5f)-(top.y+40)});
+    }
+    k.key("control",at(58,2,56),"Control","","",SiboMark::none,M);
+    {
+        static const char* names[]={"a","s","d","f","g","h","j","k","l"};
+        static const char* caps[]={"A","S","D","F","G","H","J","K","L"};
+        static const char* fn[]={"#","\\","/","~","@","{","}","[","]"};
+        for(int i=0;i<9;++i)k.key(names[i],at(118+pitch*i,2),caps[i],"",fn[i]);
+    }
+    k.key("semicolon",at(118+pitch*9,2),";",":","",SiboMark::none,M);
+    k.key("slash",at(118+pitch*10,2),"/","?","",SiboMark::none,M);
+    k.key("shiftLeft",at(63,3,66),"Shift","","",SiboMark::none,M);
+    {
+        static const char* names[]={"z","x","c","v","b","n","m"};
+        static const char* caps[]={"Z","X","C","V","B","N","M"};
+        for(int i=0;i<7;++i)k.key(names[i],at(128+pitch*i,3),caps[i]);
+    }
+    k.key("comma",at(128+pitch*7,3),",","<","",SiboMark::none,M);
+    k.key("period",at(128+pitch*8,3),".",">","",SiboMark::none,M);
+    k.print("- Contrast +",128+pitch*7.5f+9,row[3]-h*0.5f-6.6f,0.66f);
+    k.key("up",at(128+pitch*9,3),"","","Pg Up",SiboMark::up,M,"Up");
+    k.key("shiftRight",at(603,3,80),"Shift","","",SiboMark::none,M);
+    k.key("psion",at(56,4,56),"","","",SiboMark::brand,M,"Psion key");
+    k.key("fn",at(112,4,34),"Fn","","",SiboMark::none,M);
+    k.key("menu",at(160,4,34),"Menu","","Info",SiboMark::none,M);
+    k.key("diamond",at(206,4,34),"","","Caps",SiboMark::diamond,M,"Diamond");
+    k.key("space",at(320,4,180),"","","",SiboMark::none,SiboCap::pale,"Space");
+    k.key("help",at(437,4,36),"Help","","",SiboMark::none,M);
+    k.key("left",at(483,4),"","","Home",SiboMark::left,M,"Left");
+    k.key("down",at(128+pitch*9,4),"","","Pg Dn",SiboMark::down,M,"Down");
+    k.key("right",at(574,4),"","","End",SiboMark::right,M,"Right");
+}
+
+// The Workabout: two rows of control keys on the dark bezel under the LCD, the number pad, then
+// the letters in alphabetical order on black caps with Shift, Psion, Ctrl and Space.
+void siboWorkaboutKeys(SiboBuilder& k) {
+    const SiboCap B=SiboCap::bright,P=SiboCap::pale,D=SiboCap::dark;
+    k.key("onEsc",{61,197,62,30},"On/Esc","","",SiboMark::none,B);
+    k.key("tab",{139,197,42,30},"Tab","","",SiboMark::none,P);
+    k.key("up",{197,197,42,30},"","","",SiboMark::up,B,"Up");
+    k.key("menu",{253,197,44,30},"Menu","","",SiboMark::none,P);
+    k.key("contrast",{311,197,30,30},"","","",SiboMark::contrast,P,"Contrast");
+    k.key("backlight",{347,197,30,30},"","","",SiboMark::backlight,P,"Backlight");
+    k.key("off",{81,235,46,30},"Off","","",SiboMark::none,P);
+    k.key("left",{139,235,46,30},"","","",SiboMark::left,B,"Left");
+    k.key("down",{197,235,46,30},"","","",SiboMark::down,B,"Down");
+    k.key("right",{257,235,46,30},"","","",SiboMark::right,B,"Right");
+    k.key("delete",{313,235,46,30},"Del","","",SiboMark::del,P);
+    const float nx[]={121,181,240,299},ny[]={302,347,392,437};
+    struct Pad { const char* name; const char* legend; const char* upper; };
+    const Pad pad[4][4]={{{"7","7","&"},{"8","8","("},{"9","9",")"},{"colon","*",":"}},
+                         {{"4","4","$"},{"5","5","%"},{"6","6","^"},{"minus","-","_"}},
+                         {{"1","1","!"},{"2","2","\""},{"3","3","\xc2\xa3"},{"plus","+","="}},
+                         {{"0","0",";"},{"period",".",","},{"slash","/","?"},{"enter","Enter",""}}};
+    const Pad laserPad[4][4]={{{"7","7","&"},{"8","8","("},{"9","9",")"},{"slash","/","*"}},
+                              {{"4","4","$"},{"5","5","%"},{"6","6","^"},{"minus","-","+"}},
+                              {{"1","1","!"},{"2","2","\""},{"3","3","\xc2\xa3"},{"period",".",","}},
+                              {{"0","0",";"},{"scanLeft","Scan",""},{"scanRight","Scan",""},{"enter","Enter",""}}};
+    const bool laser=k.variant==SiboVariant::workaboutLaser;
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c) {
+        const auto& p=laser ? laserPad[r][c] : pad[r][c];
+        const bool enter=r==3 && c==3;
+        k.key(p.name,siboCentred(nx[c],ny[r],52,40),p.legend,p.upper,"",SiboMark::none,enter || (laser && r==3 && (c==1 || c==2)) ? B : P);
+    }
+    const float ax[]={77,130,184,237,290,343},ay[]={480,525,570,615,660,706};
+    const char* letters="abcdefghijklmnopqrstuvwxyz";
+    static const char* names[]={"a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v","w","x","y","z"};
+    static const char* caps[]={"A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"};
+    for(int i=0;i<26;++i) {
+        const int r=i/6,c=i<24 ? i%6 : 2+(i-24);
+        k.key(names[i],siboCentred(ax[c],ay[r],46,38),caps[i],"","",SiboMark::none,D);
+    }
+    (void)letters;
+    k.key("shift",siboCentred((ax[0]+ax[1])*0.5f,ay[4],98,38),"Shift","","",SiboMark::none,P);
+    k.key("psion",siboCentred((ax[0]+ax[1])*0.5f,ay[5],98,38),"","","",SiboMark::brand,P,"Psion key");
+    k.key("control",siboCentred(ax[2],ay[5],40,38),"Ctrl","","",SiboMark::none,P);
+    k.key("space",siboCentred(ax[3],ay[5],46,38),"Space","","",SiboMark::none,D);
+}
+
+const SiboArtData& siboArtData(SiboVariant variant) {
+    static const auto all=[] {
+        std::array<SiboArtData,std::size(siboVariants)> data;
+        for(size_t i=0;i<data.size();++i) {
+            SiboBuilder k(siboVariants[i]);
+            switch(siboFamily(k.variant)) {
+                case SiboFamily::siena: siboSienaKeys(k);break;
+                case SiboFamily::workabout: siboWorkaboutKeys(k);break;
+                default: siboClamshellKeys(k);break;
+            }
+            data[i]=std::move(k.data);
+            data[i].art={data[i].keys.data(),data[i].keys.size()};
+        }
+        return data;
+    }();
+    for(size_t i=0;i<all.size();++i)if(siboVariants[i]==variant)return all[i];
+    return all[0];
+}
+
+// Bodies and print colours. 3a dark charcoal, 3c matte dark grey, 3mx a dark face inside a silver
+// shell, the Series 3 a lighter slate, the Pocket Books dark grey with Acorn's green legends, the
+// Siena charcoal with red legends, the Workabout blue-grey and the Workabout MX light grey.
+struct SiboLook {
+    Rgb lidTop, lidBottom, baseTop, baseBottom, accent, names;
+    bool silverRim;
+};
+SiboLook siboLook(SiboVariant variant) {
+    const Rgb orange{236,150,46},green{102,190,112},white{224,226,230};
+    switch(variant) {
+        case SiboVariant::series3a: return {{68,70,78},{52,54,62},{66,68,76},{46,48,56},orange,white,false};
+        case SiboVariant::pocketBook2: return {{62,66,76},{50,54,63},{58,64,74},{44,49,58},{92,188,128},white,false};
+        case SiboVariant::series3c: return {{56,57,60},{43,44,47},{54,55,58},{37,38,41},orange,white,false};
+        case SiboVariant::series3mx: return {{62,64,70},{48,50,56},{60,62,68},{44,46,52},orange,white,true};
+        case SiboVariant::series3: return {{78,80,88},{60,62,70},{76,78,86},{56,58,66},orange,white,false};
+        case SiboVariant::pocketBook1: return {{70,72,76},{52,54,58},{68,70,74},{48,50,54},green,white,false};
+        case SiboVariant::siena: return {{58,59,62},{44,45,48},{56,57,60},{40,41,44},{226,92,62},{238,238,240},false};
+        case SiboVariant::workaboutLaser: case SiboVariant::workabout: return {{150,160,176},{126,136,152},{150,160,176},{120,130,146},orange,white,false};
+        case SiboVariant::workaboutMx: return {{182,185,190},{156,159,164},{182,185,190},{150,153,158},orange,white,false};
+    }
+    return {};
+}
+RevoKeyLook siboKeyLook(SiboVariant variant, SiboCap cap) {
+    const bool siena=variant==SiboVariant::siena;
+    switch(cap) {
+        case SiboCap::pale:
+            if(siena)return {1,{196,198,204},{108,110,116},{200,202,207},{180,182,188},{36,38,44},{64,66,72}};
+            return {1,{216,218,224},{124,126,134},{228,229,232},{210,211,215},{38,40,46},{70,72,80}};
+        case SiboCap::grey:
+            // The Pocket Book II's command keys are a clearly darker slate than its letters.
+            if(variant==SiboVariant::pocketBook2)return {1,{156,164,176},{72,78,90},{140,148,160},{120,128,140},{26,28,34},{48,52,60}};
+            return {1,{184,186,192},{104,106,114},{194,196,201},{172,174,180},{40,42,48},{66,68,76}};
+        case SiboCap::mid: return {1,{150,152,158},{66,68,74},{138,140,146},{118,120,126},{246,246,248},{226,226,230}};
+        case SiboCap::dark: return {1,{78,78,82},{12,12,14},{46,46,50},{30,30,33},{246,246,248},{210,210,214}};
+        case SiboCap::bright:
+            if(variant==SiboVariant::workaboutMx)return {1,{252,186,88},{158,90,16},{246,164,54},{230,142,36},{44,32,20},{44,32,20}};
+            return {1,{252,216,92},{166,126,18},{248,202,58},{234,182,38},{44,36,20},{44,36,20}};
+        case SiboCap::red: return {1,{228,98,86},{118,26,20},{210,64,52},{188,46,38},{252,244,240},{252,244,240}};
+    }
+    return {};
+}
+
+// The glyphs drawn on caps, about 12 units across, centred. The brand keys get original marks:
+// an open ring round a dot for Psion, a leaf for Acorn.
+float siboGlyph(const SiboKeyArt& key, bool acorn, float x, float y) {
+    switch(key.mark) {
+        case SiboMark::brand: {
+            if(acorn) {
+                const float leaf=std::max(std::hypot(x-2.5f,y-2.5f),std::hypot(x+2.5f,y+2.5f))-6;
+                float d=std::fabs(leaf)-0.6f;
+                d=std::min(d,segment(x,y,-3.4f,3.4f,-5.6f,5.6f)-0.6f);
+                return std::min(d,segment(x,y,-3,3,2.6f,-2.6f)-0.4f);
+            }
+            return std::min(arc(x,y,0,0,5,degrees(-30),degrees(250))-0.7f,std::hypot(x,y)-1.5f);
+        }
+        case SiboMark::diamond: return polygon<4>(x,y,{{{0,-4.6f},{4.6f,0},{0,4.6f},{-4.6f,0}}});
+        case SiboMark::infrared: {
+            // A dot and three arcs: beaming up for send, arriving down for receive.
+            const float v=std::strcmp(key.name,"irReceive")==0 ? -y : y;
+            float d=std::hypot(x,v-4)-1.3f;
+            for(float r:{3.4f,5.8f,8.2f})d=std::min(d,arc(x,v,0,4,r,degrees(-135),degrees(-45))-0.55f);
+            return d;
+        }
+        case SiboMark::contrast: {
+            const float r=std::hypot(x,y);
+            return std::min(std::fabs(r-5)-0.6f,std::max(r-5,x));
+        }
+        case SiboMark::backlight: return revoIcon(RevoMark::backlight,x/0.6f,y/0.6f)*0.6f;
+        default: return 1e9f;
+    }
+}
+
+void paintSiboKey(Canvas& canvas, const SiboKeyArt& key, bool held, RevoKeyLook look, bool acorn) {
+    // The Siena's keypad keys are smaller.
+    if(key.bounds.h<30)look.scale=0.8f;
+    RevoKeyArt r{key.name,RevoPart::keyboard,key.bounds,key.lower,"","","",RevoMark::none,key.row,key.column};
+    switch(key.mark) {
+        case SiboMark::enter: r.mark=RevoMark::enter;r.legend=key.legend;break;
+        case SiboMark::del: r.mark=RevoMark::del;r.legend=key.legend;break;
+        case SiboMark::up: r.mark=RevoMark::up;break;
+        case SiboMark::down: r.mark=RevoMark::down;break;
+        case SiboMark::left: r.mark=RevoMark::left;break;
+        case SiboMark::right: r.mark=RevoMark::right;break;
+        case SiboMark::none: r.legend=key.legend;r.upper=key.upper;break;
+        default: break;
+    }
+    paintRevoKey(canvas,r,held,look);
+    if(key.mark==SiboMark::brand || key.mark==SiboMark::diamond || key.mark==SiboMark::infrared ||
+       key.mark==SiboMark::contrast || key.mark==SiboMark::backlight) {
+        const float s=look.scale,sink=held ? s : 0;
+        const SDL_Rect& b=key.bounds;
+        const float cx=b.x+b.w*0.5f,cy=b.y+b.h*0.5f+sink-0.5f;
+        const Rgb ink=held ? revoGlow : look.ink;
+        canvas.paint(cx-13*s,cy-11*s,cx+13*s,cy+11*s,[&](float x,float y) {
+            return canvas.edge(siboGlyph(key,acorn,(x-cx)/s,(y-cy)/s)*s);
+        },[&](float,float,Rgb) {return ink;});
+    }
+}
+
+// Application icons, about 22 units across, centred. Most share the Revo's line icons.
+float siboAppIcon(SiboApp app, float x, float y) {
+    const float line=0.85f;
+    switch(app) {
+        case SiboApp::system: case SiboApp::desktop: return revoIcon(RevoMark::desktop,x,y);
+        case SiboApp::data: return revoIcon(RevoMark::data,x,y);
+        case SiboApp::cards: return revoIcon(RevoMark::contacts,x,y);
+        case SiboApp::word: case SiboApp::write: return revoIcon(RevoMark::word,x,y);
+        case SiboApp::agenda: case SiboApp::schedule: return revoIcon(RevoMark::agenda,x,y);
+        case SiboApp::world: return revoIcon(RevoMark::internet,x,y);
+        case SiboApp::calc: return revoIcon(RevoMark::calc,x,y);
+        case SiboApp::sheet: return revoIcon(RevoMark::sheet,x,y);
+        case SiboApp::jotter: return revoIcon(RevoMark::jotter,x,y);
+        case SiboApp::time: {
+            // A clock face with four marks and its hands at ten past ten.
+            float d=std::fabs(std::hypot(x,y)-8.5f)-line;
+            for(int i=0;i<4;++i) {
+                const float a=degrees(90.f*i);
+                d=std::min(d,segment(x,y,std::cos(a)*5.8f,std::sin(a)*5.8f,std::cos(a)*7.2f,std::sin(a)*7.2f)-0.55f);
+            }
+            return std::min({d,segment(x,y,0,0,-3.6f,-2.4f)-0.9f,segment(x,y,0,0,3.4f,-5)-0.7f});
+        }
+        case SiboApp::abacus: {
+            // A frame with three rods of beads.
+            float d=std::fabs(box(x,y,-10,-8,10,8))-line;
+            for(float r:{-4.f,0.f,4.f})d=std::min(d,segment(x,y,-10,r,10,r)-0.4f);
+            const float beads[][2]={{-6.6f,-4},{-3.6f,-4},{5.6f,-4},{-6.6f,0},{2.6f,0},{5.6f,0},{-6.6f,4},{-3.6f,4},{-0.6f,4},{5.6f,4}};
+            for(const auto& b:beads)d=std::min(d,std::hypot((x-b[0])*0.8f,y-b[1])-1.5f);
+            return d;
+        }
+        case SiboApp::key1: case SiboApp::key2: {
+            // A rounded tile with its number.
+            const float tile=std::fabs(deviceRoundedDistance(SDL_Rect{-8,-9,16,18},3,x,y))-line;
+            return std::min(tile,revoTextDistance(app==SiboApp::key1 ? "1" : "2",x,y+5,1.6f)-0.75f);
+        }
+        default: return 1e9f;
+    }
+}
+
+// A body part as a rounded panel shaded top to bottom; corners top above mid height, bottom below.
+void paintSiboPanel(Canvas& canvas, const SDL_Rect& r, float top, float bottom, Rgb from, Rgb to) {
+    const float mid=r.y+r.h*0.5f;
+    canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(r,y<mid ? top : bottom,x,y));
+    },[&](float x,float y,Rgb) {
+        const float t=clamp01((y-r.y)/r.h),side=std::fabs(x-r.x-r.w*0.5f)/(r.w*0.5f);
+        return mix(from,to,t)*(1-0.10f*side*side)+Rgb{3,3,3}*speckle(x*0.6f,y*0.6f);
+    });
+}
+
+// The LCD window: a dark rim, the glass round the pixels and the blank LCD the guest covers.
+void paintSiboWindow(Canvas& canvas, const SiboGeometry& g) {
+    const SDL_Rect& o=g.opening;
+    const SDL_Rect rim{o.x-3,o.y-3,o.w+6,o.h+6};
+    canvas.paint(rim.x-1,rim.y-1,rim.x+rim.w+1,rim.y+rim.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(rim,4,x,y));
+    },[](float,float,Rgb) {return Rgb{16,17,20};});
+    canvas.paint(o.x,o.y,o.x+o.w,o.y+o.h,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(o,2,x,y));},
+                 [&](float,float y,Rgb) {return mix(Rgb{156,166,152},Rgb{140,150,138},clamp01((y-o.y)/o.h));});
+    const SDL_Rect& l=g.lcd;
+    canvas.paint(l.x,l.y,l.x+l.w,l.y+l.h,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{178,186,170};});
+}
+
+void paintSiboText(Canvas& canvas, const char* text, float cx, float top, float size, Rgb colour) {
+    paintRevoText(canvas,text,cx,top,size,colour);
+}
+
+// The application keys: the clamshells' strip along the hinge with the names printed on the lid
+// above it; the Siena's printed band with each name over its icon. A held key lights up.
+void paintSiboApps(Canvas& canvas, SiboVariant variant, const SiboArt& art, const SiboKeysHeld& held, const SiboLook& look) {
+    const SDL_Rect strip=siboAppStrip(variant);
+    if(strip.w<=0)return;
+    const bool siena=siboFamily(variant)==SiboFamily::siena;
+    canvas.paint(strip.x-1,strip.y-1,strip.x+strip.w+1,strip.y+strip.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(strip,siena ? 8 : 4,x,y));
+    },[&](float,float y,Rgb) {
+        return siena ? mix(Rgb{36,37,40},Rgb{30,31,34},clamp01((y-strip.y)/strip.h))
+                     : mix(Rgb{18,19,22},Rgb{28,29,33},clamp01((y-strip.y)/strip.h));
+    });
+    // A light lip along the strip's lower edge.
+    canvas.paint(strip.x,strip.y+strip.h-2,strip.x+strip.w,strip.y+strip.h+1,[&](float x,float y) {
+        return canvas.edge(std::fabs(y-(strip.y+strip.h-0.5f))-0.5f)*clamp01(std::min(x-strip.x,strip.x+strip.w-x)/6)*0.5f;
+    },[](float,float,Rgb) {return Rgb{120,124,132};});
+    const auto& g=siboGeometry(variant);
+    for(size_t i=0;i<art.count;++i) {
+        const auto& k=art.keys[i];
+        if(k.app==SiboApp::none)continue;
+        const bool down=held.Held(i);
+        const SDL_Rect& b=k.bounds;
+        const float cx=b.x+b.w*0.5f;
+        if(down)
+            canvas.paint(b.x,b.y,b.x+b.w,b.y+b.h,[&](float x,float y) {
+                return canvas.edge(deviceRoundedDistance(SDL_Rect{b.x+2,b.y+1,b.w-4,b.h-2},4,x,y))*0.9f;
+            },[](float,float,Rgb) {return Rgb{70,72,78};});
+        else if(!siena && i>0 && art.keys[i-1].app!=SiboApp::none)
+            // Thin separators between the strip's keys.
+            canvas.paint(b.x-1,b.y+4,b.x+1,b.y+b.h-4,[&](float x,float) {return canvas.edge(std::fabs(x-b.x)-0.35f)*0.8f;},
+                         [](float,float,Rgb) {return Rgb{52,54,60};});
+        const Rgb ink=down ? revoGlow : Rgb{206,210,212};
+        const float iy=siena ? b.y+30.f : b.y+b.h*0.5f,s=siena ? 0.82f : 1.15f;
+        canvas.paint(cx-16,iy-15,cx+16,iy+15,[&](float x,float y) {
+            return canvas.edge(siboAppIcon(k.app,(x-cx)/s,(y-iy)/s)*s);
+        },[&](float,float,Rgb) {return ink;});
+        if(siena)paintSiboText(canvas,k.legend,cx,b.y+4,0.95f,down ? revoGlow : look.names);
+        else paintSiboText(canvas,k.legend,cx,float(g.hinge)-21,1.15f,look.names);
+    }
+}
+
+void paintSiboHinge(Canvas& canvas, const SiboGeometry& g, Rgb body) {
+    const float W=g.width,y=g.hinge;
+    canvas.paint(0,y-4,W,y+4,[&](float,float yy) {return clamp01(1-std::fabs(yy-y)/2.5f)*0.8f;},
+                 [](float,float,Rgb) {return Rgb{8,8,10};});
+    // The hinge knuckles at each end, with fine ridges.
+    for(const float x0:{14.f,W-66}) {
+        const SDL_Rect k{int(x0),int(y)-7,52,14};
+        canvas.paint(k.x-1,k.y-1,k.x+k.w+1,k.y+k.h+1,[&](float x,float yy) {return canvas.edge(deviceRoundedDistance(k,6,x,yy));},
+                     [&](float x,float yy,Rgb) {
+            const float t=clamp01((yy-k.y)/k.h);
+            const float ridge=0.5f+0.5f*std::cos((x-k.x)*1.6f);
+            return mix(body*1.25f,body*0.55f,t)*(0.9f+0.1f*ridge);
+        });
+    }
+}
+
+void paintSiboPrints(Canvas& canvas, SiboVariant variant, const SiboArtData& data, const SiboLook& look, bool keyboard) {
+    if(!keyboard)return;
+    for(const auto& k:data.keys) {
+        if(!*k.above)continue;
+        const bool small=k.bounds.h<30;
+        const float size=small ? 0.56f : 0.68f;
+        paintSiboText(canvas,k.above,k.bounds.x+k.bounds.w*0.5f,k.bounds.y-(small ? 4.6f : 6.4f),size,look.accent);
+    }
+    for(const auto& p:data.prints)paintSiboText(canvas,p.text,p.x,p.y,p.size,p.light ? look.names : look.accent);
+    // An accent arc over the brand key on the clamshells and over Fn on the Siena.
+    const char* arcKey=siboFamily(variant)==SiboFamily::siena ? "fn" : siboFamily(variant)==SiboFamily::workabout ? "" : siboAcorn(variant) ? "acorn" : "psion";
+    for(const auto& k:data.keys) {
+        if(std::strcmp(k.name,arcKey)!=0)continue;
+        const float cx=k.bounds.x+k.bounds.w*0.5f,r=k.bounds.w*1.4f,cy=k.bounds.y-3.5f+r;
+        const float half=std::asin(std::min(1.f,k.bounds.w*0.42f/r));
+        canvas.paint(k.bounds.x-2,k.bounds.y-7,k.bounds.x+k.bounds.w+2,k.bounds.y,[&](float x,float y) {
+            return canvas.edge(arc(x,y,cx,cy,r,degrees(-90)-half,degrees(-90)+half)-0.6f);
+        },[&](float,float,Rgb) {return look.accent;});
+    }
+}
+
+void paintSiboClamshell(Canvas& canvas, SiboVariant variant, const SiboArtData& data, const SiboKeysHeld& held, bool keyboard) {
+    const auto& g=siboGeometry(variant);
+    const SiboLook look=siboLook(variant);
+    const SDL_Rect lid{0,0,g.width,g.hinge},base{0,g.hinge,g.width,g.height-g.hinge};
+    if(look.silverRim) {
+        // The 3mx's silver shell shows round the dark faces.
+        paintSiboPanel(canvas,lid,18,5,Rgb{196,198,204},Rgb{164,166,172});
+        paintSiboPanel(canvas,base,5,20,Rgb{188,190,196},Rgb{150,152,158});
+        paintSiboPanel(canvas,{5,5,lid.w-10,lid.h-8},14,3,look.lidTop,look.lidBottom);
+        paintSiboPanel(canvas,{5,base.y+3,base.w-10,base.h-8},3,16,look.baseTop,look.baseBottom);
+    } else {
+        paintSiboPanel(canvas,lid,18,5,look.lidTop,look.lidBottom);
+        paintSiboPanel(canvas,base,5,20,look.baseTop,look.baseBottom);
+    }
+    // A plain badge plate where the Psion models carry their name; none on the Acorns.
+    if(!siboAcorn(variant)) {
+        const SDL_Rect plate=siboFamily(variant)==SiboFamily::series3 ? SDL_Rect{26,46,76,22} : SDL_Rect{48,14,66,26};
+        canvas.paint(plate.x-1,plate.y-1,plate.x+plate.w+1,plate.y+plate.h+1,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(plate,2,x,y));
+        },[&](float,float y,Rgb) {return mix(look.lidTop*1.5f,look.lidTop*1.15f,clamp01((y-plate.y)/plate.h));});
+    }
+    paintSiboWindow(canvas,g);
+    paintSiboHinge(canvas,g,look.baseTop);
+    paintSiboApps(canvas,variant,data.art,held,look);
+    if(!keyboard)return;
+    const bool acorn=siboAcorn(variant);
+    for(size_t i=0;i<data.keys.size();++i) {
+        const auto& k=data.keys[i];
+        if(k.app!=SiboApp::none)continue;
+        paintSiboKey(canvas,k,held.Held(i),siboKeyLook(variant,k.cap),acorn);
+    }
+    paintSiboPrints(canvas,variant,data,look,keyboard);
+}
+
+void paintSiboSiena(Canvas& canvas, const SiboArtData& data, const SiboKeysHeld& held, bool keyboard) {
+    const SiboVariant variant=SiboVariant::siena;
+    const auto& g=siboGeometry(variant);
+    const SiboLook look=siboLook(variant);
+    paintSiboPanel(canvas,{0,0,g.width,g.hinge},18,5,look.lidTop,look.lidBottom);
+    paintSiboPanel(canvas,{0,g.hinge,g.width,g.height-g.hinge},5,26,look.baseTop,look.baseBottom);
+    paintSiboWindow(canvas,g);
+    paintSiboHinge(canvas,g,look.baseTop);
+    paintSiboApps(canvas,variant,data.art,held,look);
+    if(!keyboard)return;
+    // The keypad's recess and the three grooves left of the LCD.
+    const SDL_Rect pad{416,100,252,166};
+    canvas.paint(pad.x-1,pad.y-1,pad.x+pad.w+1,pad.y+pad.h+1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(pad,10,x,y));},
+                 [&](float,float y,Rgb) {return mix(Rgb{34,35,38},Rgb{42,43,46},clamp01((y-pad.y)/pad.h));});
+    for(const float y:{104.f,148.f,192.f})
+        canvas.paint(38,y-3,90,y+3,[&](float x,float yy) {return canvas.edge(segment(x,yy,42,y,86,y)-0.9f);},
+                     [](float,float,Rgb) {return Rgb{24,24,27};});
+    for(size_t i=0;i<data.keys.size();++i) {
+        const auto& k=data.keys[i];
+        if(k.app!=SiboApp::none)continue;
+        paintSiboKey(canvas,k,held.Held(i),siboKeyLook(variant,k.cap),false);
+    }
+    paintSiboPrints(canvas,variant,data,look,keyboard);
+}
+
+// The Workabout's slab: wide at the top round the LCD, a waist for the hand round the keys and the
+// connector end at the bottom.
+void paintSiboWorkabout(Canvas& canvas, SiboVariant variant, const SiboArtData& data, const SiboKeysHeld& held, bool keyboard) {
+    const auto& g=siboGeometry(variant);
+    const SiboLook look=siboLook(variant);
+    const float W=g.width,H=g.height,cx=W*0.5f;
+    auto half=[&](float y) {
+        auto step=[](float a,float b,float v) {const float t=clamp01((v-a)/(b-a));return t*t*(3-2*t);};
+        return W*0.5f-24*step(300,430,y)+10*step(660,760,y);
+    };
+    auto body=[&](float x,float y) {
+        return std::max(deviceRoundedDistance(SDL_Rect{0,0,int(W),int(H)},34,x,y),std::fabs(x-cx)-half(y));
+    };
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+        const float t=clamp01(y/H),side=std::fabs(x-cx)/half(y);
+        return mix(look.lidTop,look.baseBottom,t)*(1-0.16f*side*side*side*side)+Rgb{3,3,3}*speckle(x*0.6f,y*0.6f);
+    });
+    // The dark bezel round the LCD and the control keys.
+    const SDL_Rect bezel{14,14,int(W)-28,272};
+    canvas.paint(bezel.x-1,bezel.y-1,bezel.x+bezel.w+1,bezel.y+bezel.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(bezel,26,x,y));
+    },[&](float,float y,Rgb) {return mix(Rgb{34,35,39},Rgb{24,25,28},clamp01((y-bezel.y)/bezel.h));});
+    paintSiboWindow(canvas,g);
+    if(!keyboard)return;
+    // The keys sit on a recessed panel between the raised grips.
+    const SDL_Rect panel{34,292,int(W)-68,462};
+    canvas.paint(panel.x-1,panel.y-1,panel.x+panel.w+1,panel.y+panel.h+1,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(panel,22,x,y));
+    },[&](float,float y,Rgb) {return mix(look.baseTop*0.9f,look.baseBottom*0.9f,clamp01((y-panel.y)/panel.h));});
+    // The connector end: a darker band with the two sockets.
+    canvas.paint(30,778,W-30,H,[&](float x,float y) {return canvas.edge(std::max(body(x,y),778-y))*0.5f;},
+                 [](float,float,Rgb) {return Rgb{60,64,72};});
+    for(const SDL_Rect s:{SDL_Rect{74,806,96,30},SDL_Rect{250,806,96,30}})
+        canvas.paint(s.x-1,s.y-1,s.x+s.w+1,s.y+s.h+1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(s,6,x,y));},
+                     [](float,float,Rgb) {return Rgb{22,22,25};});
+    for(size_t i=0;i<data.keys.size();++i)paintSiboKey(canvas,data.keys[i],held.Held(i),siboKeyLook(variant,data.keys[i].cap),false);
+}
+
+}  // namespace
+
+const SiboArt& siboArt(SiboVariant variant) {return siboArtData(variant).art;}
+
+SDL_Rect siboAppStrip(SiboVariant variant) {
+    const size_t n=siboApps(variant).size();
+    if(n==0)return {0,0,0,0};
+    const auto& g=siboGeometry(variant);
+    if(siboFamily(variant)==SiboFamily::siena)return {120,g.hinge+4,int(n)*58+8,48};
+    return {84,g.hinge+3,int(n)*57+8,40};
+}
+
+void drawSiboControls(SDL_Renderer* renderer, const SiboLayout& layout, const SiboKeysHeld& held) {
+    if(layout.body.w<=0 || layout.body.h<=0)return;
+    const auto& data=siboArtData(layout.variant);
+    // One canvas at window pixels in body units, showing only the shown part.
+    Canvas canvas(1,1,float(layout.body.w)/layout.shown.w);
+    canvas.w=layout.body.w;canvas.h=layout.body.h;
+    canvas.originX=-float(layout.shown.x);canvas.originY=-float(layout.shown.y);
+    canvas.pixels.assign(size_t(canvas.w)*canvas.h,Rgb{0,0,0});
+    switch(siboFamily(layout.variant)) {
+        case SiboFamily::siena: paintSiboSiena(canvas,data,held,layout.keyboard);break;
+        case SiboFamily::workabout: paintSiboWorkabout(canvas,layout.variant,data,held,layout.keyboard);break;
+        default: paintSiboClamshell(canvas,layout.variant,data,held,layout.keyboard);break;
+    }
+    if(auto* texture=canvasTexture(renderer,canvas)) {
+        SDL_RenderCopy(renderer,texture,nullptr,&layout.body);
+        SDL_DestroyTexture(texture);
+    }
 }

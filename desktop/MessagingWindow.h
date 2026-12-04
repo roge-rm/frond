@@ -2,6 +2,7 @@
 
 #include <QDialog>
 #include <QString>
+#include <functional>
 #include <vector>
 
 #include "radio/MessagingStore.h"
@@ -18,8 +19,12 @@ public:
         QString id, name, number;
         frondRadio::MessagingCapabilities capabilities;
     };
+    struct FaxMachine {
+        QString name, folder;
+    };
     MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> store, std::vector<Recipient> recipients,
-                    const QString& selected, QWidget* parent);
+                    const QString& selected, std::function<std::vector<FaxMachine>()> faxMachines,
+                    bool showFaxes, QWidget* parent);
 
 private:
     void pick();
@@ -28,15 +33,23 @@ private:
     void selectionChanged();
     void openAttachment();
     void editMessage(bool discard);
+    void refreshFaxes();
+    QString selectedFax();
+    void openFax();
+    void saveFax();
     QString nameFor(std::string_view number) const;
 
     std::shared_ptr<frondRadio::MessagingStore> store;
     std::vector<Recipient> recipients;
+    std::function<std::vector<FaxMachine>()> faxMachines;
     std::vector<frondRadio::MessagingStore::Message> shown;
     QByteArray picture;
     QComboBox* to = nullptr;
     QLabel* error = nullptr;
     QListWidget* list = nullptr;
+    QListWidget* faxList = nullptr;
+    QLabel *faxEmpty = nullptr, *faxError = nullptr;
+    QPushButton *faxOpen = nullptr, *faxSave = nullptr;
     QTextEdit* text = nullptr;
     QPushButton *attach = nullptr, *remove = nullptr, *sendButton = nullptr,
                 *open = nullptr, *retry = nullptr, *discard = nullptr;

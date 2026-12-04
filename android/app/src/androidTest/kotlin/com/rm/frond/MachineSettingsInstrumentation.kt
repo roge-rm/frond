@@ -55,15 +55,17 @@ class MachineSettingsInstrumentation : Instrumentation() {
             test("legacy SharedPreferences migrate once into durable session metadata") {
                 preferences.edit().clear().putString("size", "WHOLE").putBoolean("smoothing", true)
                     .putBoolean("sound", false).putBoolean("fastAudio", true).commit()
+                val legacy = MachineSettings.from(Settings.legacyMachine(targetContext, Device.TX).json())
+                check(legacy.size == ScreenSize.WHOLE && legacy.smoothing && !legacy.sound)
                 val session = create()
-                val sidecar = File(Sessions.folder(targetContext), "${session.id}.json")
+                val sidecar = File(session.folder, "${session.id}.json")
                 val json = JSONObject(sidecar.readText()).apply { remove("settings") }
                 sidecar.writeText(json.toString())
-                check(read(session).settings == expected)
+                check(read(session).settings == legacy)
                 check(preferences.getBoolean("fastAudio.palm-tx", false))
                 preferences.edit().putString("size", "FIT").putBoolean("sound", true)
                     .putBoolean("fastAudio.palm-tx", false).commit()
-                check(read(session).settings == expected)
+                check(read(session).settings == legacy)
                 check(JSONObject(sidecar.readText()).has("settings"))
             }
             test("HomeModel edit save and same-model isolation") {
@@ -79,7 +81,7 @@ class MachineSettingsInstrumentation : Instrumentation() {
             }
             test("HomeModel cancel discards edits without writing") {
                 val session = create(expected)
-                val sidecar = File(Sessions.folder(targetContext), "${session.id}.json")
+                val sidecar = File(session.folder, "${session.id}.json")
                 val before = sidecar.readText()
                 val model = newModel()
                 ui {
@@ -119,13 +121,42 @@ class MachineSettingsInstrumentation : Instrumentation() {
                 check(model.machineDraft?.settings == expected)
                 ui { model.openFirmware(Device.E2); model.firmwareImported(Device.TX) }
                 check(model.machineDraft?.device == Device.TX)
-                check(model.machineDraft?.settings == expected)
+                check(model.machineDraft?.settings == expected.forDevice(Device.E2, Device.TX))
                 val saved = Bundle()
                 ui { model.saveState(saved) }
                 val restored = ui { HomeModel(home).also { it.restore(saved) } }
                 check(restored.machineDraft == model.machineDraft)
                 ui { restored.cancelMachine(); model.cancelMachine() }
                 check(Sessions.list(targetContext).map { it.id }.toSet() == before)
+            }
+            test("all nine SIBO profiles can be selected and saved") {
+                val models = Device.shown.filter { it.sibo }
+                check(models.size == 9)
+                val model = newModel()
+                for (device in models) {
+                    ui { model.addMachine(); model.chooseMachine(device) }
+                    check(model.machineDraft?.device == device)
+                    val ram = device.siboRamSizes.last()
+                    val session = create(MachineSettings.defaults(device).copy(siboRamKib = ram), device)
+                    check(read(session).settings.siboRamKib == ram)
+                    ui { model.cancelMachine() }
+                }
+            }
+            test("3Fax copies a picked file into private machine storage") {
+                val device = checkNotNull(Device.byId("psion-3a"))
+                val input = File.createTempFile("fax-test-", ".rom", targetContext.cacheDir)
+                try {
+                    val bytes = ByteArray(SiboAccessories.FAX_BYTES.toInt()) { it.toByte() }
+                    input.writeBytes(bytes)
+                    val picks = SiboAccessories.Picks(fax = android.net.Uri.fromFile(input).toString())
+                    val session = Sessions.createSibo(targetContext, device, MachineSettings.defaults(device), picks) { false }
+                    created += session
+                    check(SiboAccessories.faxFitted(session.folder))
+                    check(File(session.folder, "cards/${SiboAccessories.FAX_FILE}").readBytes().contentEquals(bytes))
+                    check(!File(session.folder, ".import.part").exists())
+                } finally {
+                    input.delete()
+                }
             }
             test("busy and deleted machines reject stale edits") {
                 val session = create(expected)

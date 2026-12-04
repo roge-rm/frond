@@ -302,8 +302,15 @@ void PppServer::LcpOpened(uint64_t now) {
         phase = Phase::Authenticate;
         return;
     }
+    OpenNetwork(now);
+}
+
+void PppServer::OpenNetwork(uint64_t now) {
     phase = Phase::Network;
-    IpcpRequest(now);
+    if (options.ipcpStartDelayNs)
+        ipcp.retryAt = now + options.ipcpStartDelayNs;
+    else
+        IpcpRequest(now);
 }
 
 void PppServer::Lcp(const std::vector<uint8_t>& packet, uint64_t now) {
@@ -417,10 +424,7 @@ void PppServer::Pap(const std::vector<uint8_t>& packet, uint64_t now) {
     // Authenticate-Ack with an empty message: any peer ID and password will do.
     Control(protocolPap, 2, packet[1], {0});
     authenticated = true;
-    if (phase == Phase::Authenticate) {
-        phase = Phase::Network;
-        IpcpRequest(now);
-    }
+    if (phase == Phase::Authenticate) OpenNetwork(now);
 }
 
 void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
@@ -433,7 +437,7 @@ void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
         case ConfigureRequest: {
             if (IpcpOpen()) {
                 ipcp.Reset();
-                IpcpRequest(now);
+                OpenNetwork(now);
             }
             std::vector<uint8_t> nak, reject;
             const bool valid = EachOption(data, [&](uint8_t type, const uint8_t* option) {
@@ -459,11 +463,11 @@ void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
             break;
         }
         case ConfigureAck:
-            if (id == ipcp.id) ipcp.ackedOurs = true;
+            if (ipcp.tries && id == ipcp.id) ipcp.ackedOurs = true;
             break;
         case ConfigureNak:
         case ConfigureReject:
-            if (id != ipcp.id) break;
+            if (!ipcp.tries || id != ipcp.id) break;
             // The server keeps 10.0.2.2 unless the guest rejects the option outright.
             EachOption(data, [&](uint8_t type, const uint8_t*) {
                 if (code == ConfigureReject && type == 3) askAddress = false;

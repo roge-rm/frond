@@ -2,8 +2,10 @@
 
 #include "Commands.h"
 #include "GuestExport.h"
+#include "SerialPrinter.h"
 #include "GuestDatabaseOps.h"
 
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -17,6 +19,8 @@
 #include "Cli.h"
 #include "FileUtil.h"
 #include "SoC.h"
+#include "RawPrintFile.h"
+#include "soc_Sibo.h"
 #include "app_launcher.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -227,6 +231,124 @@ namespace {
     void CmdMsTakeOut(vector<string> args, cli::CommandEnvironment& env, void* context) { CmdTakeOut(args, env, context, true); }
     void CmdSdPutIn(vector<string> args, cli::CommandEnvironment& env, void* context) { CmdPutIn(args, env, context, false); }
     void CmdMsPutIn(vector<string> args, cli::CommandEnvironment& env, void* context) { CmdPutIn(args, env, context, true); }
+
+    void CmdBatteryState(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (!args.empty()) return env.PrintUsage();
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        cout << "battery: " << (soc->BatterySupported() ? soc->Battery().Describe() : "unavailable") << endl;
+    }
+
+    void CmdBattery(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        string spec;
+        for (const auto& word : args) spec += word + ' ';
+        BatteryPower battery;
+        if (!BatteryPower::Parse(spec, battery)) return env.PrintUsage();
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        cout << "battery: " << (soc->SetBattery(battery) ? soc->Battery().Describe() : "unavailable") << endl;
+    }
+
+    void CmdPowerState(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (!args.empty()) return env.PrintUsage();
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        cout << "power: " << (soc->PowerSleeping() ? "asleep" : "awake") << " wakes=" << soc->PowerWakes() << endl;
+    }
+
+    void CmdSerialPrinter(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto* printer = static_cast<commands::Context*>(context)->serialPrinter;
+        if (!printer) {
+            cout << "serialprinter: unavailable" << endl;
+            return;
+        }
+        if (args.size() == 2 && args[0] == "save") {
+            if (!printer->HeldBytes()) {
+                cout << "serialprinter: nothing to save" << endl;
+                return;
+            }
+            RawPrintFile output(args[1]);
+            const bool saved = printer->Save(RawPrintFile::Output, &output) == RawPrintJob::State::published;
+            cout << "serialprinter: " << (saved ? "saved" : output.error) << endl;
+            return;
+        }
+        if (args.size() == 1 && args[0] == "clear") printer->Clear();
+        else if (!args.empty() && (args.size() != 1 || args[0] != "status")) return env.PrintUsage();
+        cout << "serialprinter: " << printer->Status() << endl;
+    }
+
+    void CmdSiboSsdDoor(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (args.size() != 1 || (args[0] != "open" && args[0] != "closed")) return env.PrintUsage();
+        auto* soc = dynamic_cast<SocSibo*>(static_cast<commands::Context*>(context)->soc);
+        if (!soc) cout << "sibo-ssd-door: unavailable" << endl;
+        else {
+            soc->SetSsdDoor(args[0] == "open");
+            cout << "sibo-ssd-door: " << args[0] << endl;
+        }
+    }
+
+    void CmdSiboSsd(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto* ctx = static_cast<commands::Context*>(context);
+        auto* soc = dynamic_cast<SocSibo*>(ctx->soc);
+        if (!soc) {
+            cout << "sibo-ssd: unavailable" << endl;
+            return;
+        }
+        if (args.empty()) {
+            cout << "sibo-ssd-door: " << (soc->SsdDoorOpen() ? "open" : "closed") << endl;
+            for (unsigned slot = 0; slot < 2; ++slot) {
+                cout << char('A' + slot) << ": ";
+                if (const auto* card = soc->GetSsd(slot))
+                    cout << card->name() << " (" << sibo::ssdTypeName(card->type()) << ' ' << card->kib() << " KiB)";
+                else
+                    cout << "empty";
+                cout << endl;
+            }
+            return;
+        }
+        if (args.size() < 2) return env.PrintUsage();
+        if (ctx->sessionFolder.empty()) {
+            cout << "sibo-ssd: open a machine folder or use --work-folder" << endl;
+            return;
+        }
+        const auto folder = std::filesystem::path(ctx->sessionFolder) / "cards";
+        const auto cardFile = [&](const string& name) -> std::filesystem::path {
+            if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\\r\n") != string::npos)
+                return {};
+            if (name == "A" || name == "a") return folder / "sibo-a.frondssd";
+            if (name == "B" || name == "b") return folder / "sibo-b.frondssd";
+            return folder / (name + ".frondssd");
+        };
+        string error;
+        bool ok = false;
+        if (args[0] == "insert" || args[0] == "eject") {
+            const bool insert = args[0] == "insert";
+            const bool slotB = args[1] == "B" || args[1] == "b";
+            if ((!slotB && args[1] != "A" && args[1] != "a") || args.size() > (insert ? 3u : 2u))
+                return env.PrintUsage();
+            const auto file = cardFile(args.size() == 3 ? args[2] : args[1]);
+            if (file.empty()) return env.PrintUsage();
+            ok = insert ? soc->InsertSsd(slotB, file, error) : soc->EjectSsd(slotB, error);
+        } else if (args.size() == 4 && (args[0] == "create" || args[0] == "import")) {
+            const auto file = cardFile(args[1]);
+            if (file.empty()) return env.PrintUsage();
+            auto type = sibo::SsdType::ram;
+            if (args[2] == "flash1") type = sibo::SsdType::flash1;
+            else if (args[2] == "flash2") type = sibo::SsdType::flash2;
+            else if (args[2] == "rom" && args[0] == "import") type = sibo::SsdType::rom;
+            else if (args[2] != "ram") return env.PrintUsage();
+
+            if (args[0] == "create") {
+                unsigned kib{};
+                const auto& size = args[3];
+                const auto result = std::from_chars(size.data(), size.data() + size.size(), kib);
+                if (result.ec != std::errc{} || result.ptr != size.data() + size.size()) return env.PrintUsage();
+                ok = sibo::Ssd::create(file, type, kib, error);
+            } else {
+                ok = sibo::Ssd::import(file, args[3], type, error);
+            }
+        } else {
+            return env.PrintUsage();
+        }
+        cout << "sibo-ssd: " << (ok ? "ok" : error) << endl;
+    }
 
     void CmdHoldState(vector<string> args, cli::CommandEnvironment& env, void* context) {
         if (!args.empty()) return env.PrintUsage();
@@ -687,6 +809,14 @@ namespace {
           .usage = "save-nand <new NAND image>",
           .description = "Export the current raw NAND, including spare bytes.",
           .cmd = CmdSaveNand},
+         {.name = "battery-state", .description = "Show the machine's battery setting.", .cmd = CmdBatteryState},
+         {.name = "battery", .usage = "battery <max|level N|host N> [charging|battery]", .description = "Set the machine's battery and external power.", .cmd = CmdBattery},
+         {.name = "power-state", .description = "Show standby and the wake count.", .cmd = CmdPowerState},
+         {.name = "serialprinter", .usage = "serialprinter [status|clear|save <absolute path>]",
+          .description = "Show, clear or save the raw serial printer output.", .cmd = CmdSerialPrinter},
+         {.name = "sibo-ssd", .usage = "sibo-ssd [insert <A|B> [name] | eject <A|B> | create <name> <ram|flash1|flash2> <KiB> | import <name> <ram|flash1|flash2|rom> <image>]",
+          .description = "Manage SIBO SSDs in the machine's cards folder.", .cmd = CmdSiboSsd},
+         {.name = "sibo-ssd-door", .usage = "sibo-ssd-door <open|closed>", .description = "Open or close the SIBO SSD door.", .cmd = CmdSiboSsdDoor},
          {.name = "hold-state", .description = "Show the Hold switch.", .cmd = CmdHoldState},
          {.name = "hold", .usage = "hold <on|off>", .description = "Set the Hold switch.", .cmd = CmdHold},
          {.name = "headphones", .usage = "headphones [in|out]", .description = "Show or set the headphones in the jack.", .cmd = CmdHeadphones},

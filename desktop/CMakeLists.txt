@@ -178,7 +178,8 @@ if(BUILD_TESTING)
     target_link_libraries(test-desktop-workflow PRIVATE PkgConfig::XCB)
     target_compile_definitions(test-desktop-workflow PRIVATE FROND_XCB)
   endif()
-  add_test(NAME desktop-messaging COMMAND test-desktop-workflow messagingCentreWithNoRunningSession)
+  add_test(NAME desktop-messaging COMMAND test-desktop-workflow
+    messagingCentreWithNoRunningSession messagingCentreListsFaxPagesFromStoppedMachines)
   set_tests_properties(desktop-messaging PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   add_test(NAME desktop-zaurus-cf-setup COMMAND test-desktop-workflow zaurusCfSetup zaurusStorageSessions
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/..)

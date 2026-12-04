@@ -13,7 +13,7 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Hard reset** erases everything on the device. **Save first** in its prompt saves the machine before erasing. The T|X, E2, E3, Palm Z22, TG50, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 erases at once and starts at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen.
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
-On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it.
+On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
 
 The 6 MiB E2 de-NVFS image is imported as Tungsten E2, with 32 MiB RAM by default and no NAND file needed. Its databases live in RAM, so save the session to keep them. The NOR must have the rePalm/Dmitry.GR card header at 0x20000, with the card running to the end of the image. Power and automatic sleep are disabled for this firmware; it stays awake while running.
 
@@ -21,7 +21,7 @@ The Tungsten E3 uses the modified 8 MiB ROM on the E2 board, with 32 MiB RAM by 
 
 The Palm Z22 takes one raw NAND dump with spare bytes. Choose it in Import firmware. Follow Palm OS setup if it opens. If you land in Date & Time, tap Done and then Home. The Display icon beside Graffiti has Low and High brightness and a contrast slider. For USB or infrared HotSync with Sync Manager, choose Sync Manager on that connection, then start the sync in the Palm HotSync app. The speaker plays alarms, system sounds and game tones. Stock Palm OS on this model leaves sampled audio playback unavailable.
 
-Which ROM each 68k device and the Zodiac take:
+ROM choices for the 68k devices, Zodiac and Psion models
 
 - The Palm III takes its OS 3.0, 3.3 or 4.1 ROM (2, 1.3 and 1.7 MB, retail or debug). Pick 3.0 for the OS it shipped with, 3.3 for the last 3.x one and 4.1 for the newest, which boots like the IIIx 4.1. 3.3 and 4.1 have the setup pages, 3.0 goes straight to Preferences. The IIIx and the rest take no Palm III ROM.
 - The IIIx takes the OS 3.1 ROM (retail or debug), a generic OS 3.5 EZ ROM (retail or debug), or the IIIx/V OS 4.1 ROM. For a IIIe, select Palm IIIe when importing the IIIx retail OS 3.1 ROM (1,212,416 bytes).
@@ -37,6 +37,8 @@ Which ROM each 68k device and the Zodiac take:
 - The Series 5mx takes the UK build 260 ROM and the MC218 takes the English build 259 ROM. The Series 5mx Pro takes a bootloader and an OS or boot card. See [Psion Series 5mx family](#psion-series-5mx-family).
 
 - The Series 5, Osaris and Geofox One each take a single EPOC ROM. Choose the RAM size when adding the machine. See [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
+
+- The SIBO models each take a stock ROM. Choose the RAM size in Add device. Older clamshells can also take a 3-Link ROM. See [Psion SIBO](#psion-sibo).
 
 Which file each device takes is in the [Firmware table](../README.md#firmware) in the README, and the sections below cover the ones that need more. A session has your firmware, installed apps and personal data in it. Keep it to yourself.
 
@@ -204,7 +206,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Top bar (Android) | Auto-hide or Own space. See above. |
 | Smooth pixels | Softens the LCD. Pixels are sharp by default. |
 | Show speed | Not on the 68k Palms and Dana. Shows the clock in MHz the emulated device is running at (the Zodiac shows million instructions a second), in a small box at the bottom right of the screen, updated every second. Where the device can't be embedded in the window (Wayland, Windows, macOS) it follows the engine under the machine name instead, like "Fast · 312 MHz". Off by default. It is in the Display panel too and is saved with the machine. |
-| Screen only | Series 5 and 5mx families, Osaris and Geofox One. Hides the frame and its controls and scales the LCD into the available space. |
+| Screen only | SIBO models, Series 5 and 5mx families, Osaris and Geofox One. Hides the frame and its controls and scales the LCD into the available space. |
 | Show keyboard | Treo 650, TG50, HP 360LX and the Psions. It draws the keyboard under the screen on the Treo 650, the HP 360LX and the Psions. |
 | Jog controls, Jog in landscape | TG50 only. Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
@@ -420,7 +422,7 @@ A classic Memory Stick opens in Files only when its last write is finished; if n
 
 Internal lists the databases in the device's RAM by file name, with their type and creator, while the machine runs. Add files installs PRC and PDB files (on Linux a dropped folder installs the files in it), Export… writes the selected databases to a folder as PRC and PDB files, and Delete removes them. There are no folders, so Add folder, Cut, Copy, Paste, Rename and New folder aren't there. As in Applications, the Palm refuses a database that is open or in ROM.
 
-On a Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
+On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
 
 ## Connections
 
@@ -431,6 +433,8 @@ Each device only gets the connections it really has. A control it doesn't have y
 Open **Messaging Centre…** from the Linux File menu or the Android Home menu. It works with all machines stopped. In a supported running machine, **Connections → Messages** opens its conversation.
 
 Choose a machine under **To**, type your message and tap **Send**. **Attach** adds a JPEG under 300 KB on machines with picture messaging. Messages stay queued while the machine is stopped or its radio is off. Replies to the Centre's number, **+15550100000**, appear in the same conversation. To send between machines in the same Frond installation, use the destination number shown in the Centre. A renamed machine keeps its number and a copy gets its own. Frond uses virtual numbers for this feature.
+
+The **Faxes** tab shows completed Series 3a 3Fax pages by machine. Select a page to save the TIFF. These pages are stored with the machine and travel with its portable copies.
 
 For pictures on a Treo 650 with GSM 1.20, set up the [GPRS service](#palm-treo-650) first. In stock Messaging, open **Options → Preferences → Network**, select **Manual** and tap **Edit**. Enter `10.0.2.5` as **Gateway Address** and `http://10.0.2.5:8080/mms` as **MMS URL**, then select the GPRS service with APN `frond`. The gateway is inside the emulated connection.
 
@@ -685,7 +689,7 @@ endpoint direction, depending on packet size, across all common-host devices.
 
 ### Psion sync
 
-On a Psion the top bar has a **Sync** button. Click it to sync the Psion’s Contacts and Agenda with a Sync Manager profile, the same one a Palm or Windows Mobile device can use, so they share records. Frond asks for a profile the first time. Open **Sync settings**, in **Edit settings** or **Connections**, to change the profile or pick a direction for **Contacts**, **Calendar** and **Tasks**. The Agenda gives the Calendar and Tasks, and there are no Memos. A Psion has no connection choice and Sync Manager hides its Backups and Install queue.
+On an ARM Psion the top bar has a **Sync** button. Click it to sync the Psion’s Contacts and Agenda with a Sync Manager profile, the same one a Palm or Windows Mobile device can use, so they share records. Frond asks for a profile the first time. Open **Sync settings**, in **Edit settings** or **Connections**, to change the profile or pick a direction for **Contacts**, **Calendar** and **Tasks**. The Agenda gives the Calendar and Tasks, and there are no Memos. A Psion has no connection choice and Sync Manager hides its Backups and Install queue.
 
 - Open Contacts on the Revo once first, so its file exists. Frond reads the document selected by Agenda on C: and uses C:\Documents\Agenda when there are no Agenda settings. A byte-for-byte move keeps its sync links. If you switch to a different document, only Contacts syncs.
 - Frond closes Contacts, Agenda and the other programs during sync and starts them again afterwards. If an alarm changes, Frond briefly opens and closes the updated Agenda so EPOC registers it.
@@ -748,7 +752,7 @@ Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted De
 
 ## Availability and limits
 
-What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. Blank means the device doesn't have it, or Frond doesn't offer it yet.
+What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
 | | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -782,6 +786,15 @@ What each device has, beyond the Devices table in the [README](../README.md#devi
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 
+| SIBO model | Storage | Sound | Infrared | Serial |
+|---|---|---|---|---|
+| Series 3 and Pocket Book | two SSD slots | buzzer and dial tones | | 3-Link |
+| Series 3a and Pocket Book II | two SSD slots | speaker and microphone | | 3-Link |
+| Series 3c and Series 3mx | two SSD slots | speaker and microphone | beaming and printing | Honda cable |
+| Siena | one slot in the external SSD drive | buzzer | beaming and printing | Honda cable |
+| Workabout | two SSD slots | buzzer | | LIF dock and expansion connectors |
+| Workabout MX | two SSD slots | buzzer | beaming and printing | LIF dock and expansion connectors, modem with PPP |
+
 ### Device notes
 
 Choose **Pilot 1000** for 128 KiB of RAM or **Pilot 5000** for 512 KiB. Both use the same Palm OS 1.0 ROM. The PalmPilot Personal has 512 KiB and the Professional has 1 MiB. Each uses its own Palm OS 2.0 ROM.
@@ -809,6 +822,49 @@ The AlphaSmart Dana has the wide screen, the built-in keyboard, sound, infrared 
 The HP iPAQ rx1950 runs Windows Mobile 5, with sound, the microphone and an SD card. Its Wi-Fi joins Frond's access point in the Virtual Wi-Fi network mode, and infrared beams files to another rx1950 or a Palm OS device. It connects to Sync Manager over USB or the serial cable. On Linux, it can also use SynCE. See [ActiveSync](#activesync). It has no Bluetooth, same as the real one. The installed program list isn't done yet.
 
 Microphone (Zire 72, TG50 and rx1950) is off each time it starts. Turn it on under Microphone in the ⋮ menu (Android) or the Machine menu (Linux) while the machine runs. Android asks for permission the first time and arms it when you return to the device. Saving, file work, stopping, reset, sleep and leaving the app turn it off again. On Linux, hiding the device window does too.
+
+### Psion SIBO
+
+In **Add device → Psion**, choose a model and its stock ROM. The importer also identifies the model from the image. It checks the exact ROM contents.
+
+| Model | Stock ROM | RAM choices |
+|---|---|---|
+| Psion Series 3 | 512 KiB English 1.91F (14 June 1994) | 128 or 256 KiB |
+| Acorn Pocket Book | 512 KiB Acorn 1.91F | 256 KiB |
+| Psion Series 3a | 2 MiB English 3.40F | 256 or 512 KiB, 1 or 2 MiB |
+| Acorn Pocket Book II | 2 MiB Acorn 1.30F | 256 or 512 KiB, 1 or 2 MiB |
+| Psion Series 3c | 2 MiB English 5.20F | 1 or 2 MiB |
+| Psion Series 3mx | 2 MiB English 6.16F | 1 or 2 MiB |
+| Psion Siena | 1 MiB English 4.20F | 512 KiB or 1 MiB |
+| Psion Workabout | 2 MiB English 2.40F | 256 or 512 KiB, or 1 MiB |
+| Psion Workabout MX | 2 MiB English 7.20F | 2 MiB |
+
+- Pick **3-Link ROM (optional)** when adding a Series 3, Series 3a or either Pocket Book. Supply the raw 128 KiB pod ROM for the original Series 3's stock Remote Link. The original Pocket Book also accepts the stock 512 KiB **Acorn Spell SSD**. It stays protected in slot A.
+- Use **Display → Show keyboard** to show the case keys or **Screen only** for the LCD by itself. On the clamshells Alt is Psion or Acorn, and Esc is On/Esc. The Siena has On/Clear. The Workabouts have their own keypad and controls for typing or scanning a barcode. To use the original Workabout's laser keypad, choose **LIF dock and integrated laser** when adding it.
+- **Original** runs at the board's clock rate. **Exact** uses the V30 interpreter. **Fast** reuses decoded ROM blocks and uses the same peripheral clock. A saved session keeps the ROM and the RAM that holds guest files and settings. Reopening it boots with that RAM. A soft reset keeps it and a hard reset clears it. Saved SSD packs are separate from RAM.
+- In **Storage**, use **New SSD…** to make a named RAM, Flash I or Flash II pack. Open the SSD door, insert or eject a pack in its slot, then close the door so the guest sees the change. Format a blank pack in the guest before using it. The Siena has one slot in the external drive. Export keeps the packs and their slot assignments with the machine.
+
+#### SIBO PC link
+
+To install Comms and Script on a Series 3a or Pocket Book II, add the machine with a 3-Link ROM. From the guest's System screen, press Psion+I (Acorn+I on the Pocket Book), select disk C and choose `Comms.app` or `Script.als`.
+
+Open Remote Link from the guest's System screen if it has that option. On the Series 3 and later clamshells, Psion+L opens its settings. Set Remote Link to On, set the baud rate and press Enter. On a Workabout, set the connector in Frond to match the port the guest uses. The original Workabout's LIF dock is port C.
+
+On Linux, install plptools, then run `make frond-plp` once in the checkout. In Frond set **Connections → Serial port → Terminal (PTY)** and pass the path it shows to the helper. Set the same baud rate as in the guest. For example, for a Series 3a at 19200:
+
+```sh
+python3 tools/frond-plp.py /dev/pts/N --baud 19200
+```
+
+In another terminal run `plpftp dir M:/` to list the RAM drive. The original Series 3 uses 9600 baud and the RFSV16 file service. The 3c works at 57600, the Siena and original Workabout at 19200, and the 3mx at 115200. Some plptools clients report an owner-info error even when directory listing works. The original Series 3 uses an older protocol, so use a client with RFSV16 support.
+
+For your own serial peer, choose a connection in **Serial port**. On Linux, the native runner also takes `--serial tcp:PORT` for a loopback listener or `--serial unix:PATH` for a local socket. The Serial port can also be used for a modem or a raw printer. Turn Remote Link off first to free the port. Frond's built-in C: Files, SIS installation and Sync Manager use the ARM Psion protocol.
+
+#### 3Fax on the Series 3a
+
+Add a Series 3a with at least 512 KiB of RAM and choose the raw 1 MiB **3Fax ROM** in Add device. Leave the 3-Link ROM field empty. In the guest's System screen press Psion+I, choose disk C and install `Fax3.app`. Open Fax, make a message and queue it for sending.
+
+Frond answers the call locally and saves each transmitted page as a TIFF. Open **Messaging Centre → Faxes** on desktop or Android to find and export the pages, including when the machine is stopped. On desktop, you can also open a page in your image viewer. The pages and ROM stay with a portable session. With the native runner, `--3fax-rom` attaches an image for that launch.
 
 ### Psion Revo
 
