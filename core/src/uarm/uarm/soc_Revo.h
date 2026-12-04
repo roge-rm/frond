@@ -28,7 +28,7 @@ class SocRevo : public SoC {
     // engine (FastEngine says whether it is on). nullptr with the reason in error for a ROM image the device
     // doesn't take.
     static SocRevo* Create(const uint8_t* rom, size_t size, DeviceType5 device, uint32_t rtcStart, bool fast,
-                           std::string& error, uint32_t ram = 0);
+                           std::string& error, uint32_t ram = 0, bool anyRom = false);
     bool HasCompactFlashSlot() const override { return deviceTypeHasCompactFlash5(device); }
     bool InsertCompactFlash(bool writeProtected) override { return machine->insertCompactFlash(writeProtected); }
     void EjectCompactFlash() override { machine->ejectCompactFlash(); }

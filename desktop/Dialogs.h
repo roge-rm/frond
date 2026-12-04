@@ -1,6 +1,7 @@
 #pragma once
 #include <functional>
 #include <QDialog>
+#include <QSettings>
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "SessionStore.h"
@@ -162,7 +163,9 @@ class FirmwareDialog : public QDialog {
     QLabel* norLabel{nullptr};
     QLabel* nandLabel{nullptr};
     QLabel *cfImageLabel{nullptr}, *cfArchiveLabel{nullptr};
-    QCheckBox* anyFirmware{nullptr};
+    // The "Allow unsupported ROMs" setting; importedUnsupported says the last import needed it.
+    static bool allowUnsupportedRoms() { return QSettings().value("allowUnsupportedRoms", false).toBool(); }
+    bool importedUnsupported{false};
     frondFirmware::Device stored{frondFirmware::Device::automatic};
 };
 
@@ -172,6 +175,7 @@ class SettingsDialog : public QDialog {
  public:
     explicit SettingsDialog(QWidget* parent = nullptr);
     QCheckBox* resume;
+    QCheckBox* allowUnsupportedRoms;
     QCheckBox* gdbServer;
     QSpinBox* gdbPort;
     QCheckBox* gdbNetwork;

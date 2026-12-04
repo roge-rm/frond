@@ -12,9 +12,20 @@ object Firmware {
     fun primaryFirmware(context: Context, device: Device) =
         if (device.treo650) TreoFirmware.pair(context).first else File(folder(context, device), if (device.nandBoot) "boot-nand.bin" else "nor.bin")
     fun nand(context: Context, device: Device) = if (device.treo650) TreoFirmware.pair(context).second else File(folder(context, device), "nand.bin")
-    // Present when the firmware was imported with "Allow other firmware" on; launches then pass --any-firmware.
+    // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever
+    // the setting is on); launches then pass --any-firmware, and it keeps opening with the setting off.
     fun anyFirmwareMarker(context: Context, device: Device) = File(folder(context, device), "any-firmware")
-    fun storedAnyFirmware(context: Context, device: Device) = device.rx1950 && anyFirmwareMarker(context, device).isFile
+    fun storedAnyFirmware(context: Context, device: Device) = anyFirmwareMarker(context, device).isFile
+
+    // With allowed on, a ROM that fails the identity checks is taken once a device is chosen; used says one was.
+    class Unsupported(val allowed: Boolean) {
+        var used = false
+        fun tolerate(): Boolean {
+            if (allowed) used = true
+            return allowed
+        }
+    }
+    const val UNSUPPORTED_WARNING = "Frond doesn't recognize this ROM. It may not start."
 
     // The rx1950's files are checked by SHA-256 at import only (HP's size alone with other firmware allowed);
     // here by size, and the core checks their CRC-32 at start.
@@ -366,7 +377,7 @@ object Firmware {
         else -> "This is a Psion Revo ROM image. Choose Psion Revo or Psion Revo Plus."
     }
 
-    private fun checkEpoc(device: Device, rom: File, nand: File?): String? {
+    private fun checkEpoc(device: Device, rom: File, nand: File?, unsupported: Unsupported? = null): String? {
         if (!rom.canRead()) return "Couldn't read the ROM image."
         val kind = try { epocRom(rom) } catch (e: IOException) { return "Couldn't read the ROM image." }
         return when {
@@ -374,6 +385,7 @@ object Firmware {
                 "Choose the Series 5mx Pro v1.09 bootloader."
             kind == EpocRom.NONE && device.psionSeries5 -> "This file isn't a Psion Series 5 ROM image."
             kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM image."
+            kind != EpocRom.NONE && kind != EpocRom.SERIES_5_EARLY && kind != EpocRom.SERIES_5MX_PRO && !takesEpocRom(device, kind) && unsupported?.tolerate() == true && nand == null -> null
             !takesEpocRom(device, kind) -> epocChoice(kind)
             nand != null -> "The ${device.label} has no NAND. Leave the NAND image empty."
             else -> null
@@ -606,7 +618,7 @@ object Firmware {
 
     // The same checks as desktop/FirmwareInput.h: the header names this device and the sizes fit.
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
-    fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false): String? {
+    fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false, unsupported: Unsupported? = null): String? {
         if (device.treo650) return if (TreoFirmware.valid(nor, nand)) null else "Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater."
         val bootNand = z22Nand(nor)
         if (device.nandBoot || bootNand) return when {
@@ -633,10 +645,10 @@ object Firmware {
             nand != null -> "The HP 360LX takes one ROM image."
             else -> null
         }
-        if (device.epoc) return checkEpoc(device, nor, nand)
+        if (device.epoc) return checkEpoc(device, nor, nand, unsupported.takeUnless { device.psion5mxPro })
         val epoc = try { epocRom(nor) } catch (e: IOException) { EpocRom.NONE }
         if (epoc != EpocRom.NONE) return epocChoice(epoc)
-        if (device.runs68k) return checkRom68k(device, nor, nand)
+        if (device.runs68k) return checkRom68k(device, nor, nand, unsupported)
         if (!nor.canRead()) return "Couldn't read the NOR image."
         if (device.rx1950) return checkRx1950(nor, nand, anyFirmware = anyFirmware)
         val rom = try { inspectRom68k(nor) } catch (e: IOException) { return "Couldn't read the NOR image." }
@@ -645,15 +657,17 @@ object Firmware {
         val info = try { inspect(nor, Device.entries + device) } catch (e: IOException) { return "Couldn't read the NOR image." }
         val detected = info.device
         val takesRom = detected == device || (device.zodiac && detected?.zodiac == true)
-        if (detected != null && !takesRom && detected != Device.E2 && detected != Device.ZIRE72)
+        // The identity checks below stop at an unsupported ROM when the setting allows it; sizes and layout still apply.
+        fun tolerated() = unsupported?.tolerate() == true
+        if (detected != null && !takesRom && detected != Device.E2 && detected != Device.ZIRE72 && !tolerated())
             return "This is ${aOrAn(detected.label)} ${detected.label} NOR image. Choose ${detected.label}."
         val norSize = nor.length()
         val nandSize = nand?.length()
         when (device) {
             Device.TX -> {
-                if (header == Header.E2 || header == Header.E2_WRONG_PLACE)
+                if ((header == Header.E2 || header == Header.E2_WRONG_PLACE) && !tolerated())
                     return "This is a Tungsten E2 NOR image. Choose Tungsten E2."
-                if (header == Header.ZIRE72 || header == Header.ZIRE72_BAD_LAYOUT)
+                if ((header == Header.ZIRE72 || header == Header.ZIRE72_BAD_LAYOUT) && !tolerated())
                     return "This is a Zire 72 NOR image. Choose Zire 72."
                 if (nand == null) return "Choose a NAND image for the Palm TX."
                 if (norSize == device.nandSize && nandSize == device.norSize)
@@ -662,7 +676,7 @@ object Firmware {
                 if (nandSize != device.nandSize) return "The Palm TX NAND image must be a raw ${mib(device.nandSize)} file. This one is ${mib(nandSize!!)}."
             }
             Device.E2 -> {
-                when (header) {
+                if (header != Header.E2 && !tolerated()) when (header) {
                     Header.E2 -> {}
                     Header.E2_WRONG_PLACE -> return "This E2 NOR image doesn't have its header at 0x20000."
                     Header.ZIRE72, Header.ZIRE72_BAD_LAYOUT -> return "This is a Zire 72 NOR image. Choose Zire 72."
@@ -677,7 +691,7 @@ object Firmware {
             }
             Device.ZIRE72 -> {
                 if (norSize != device.norSize) return "Choose a 14,942,208-byte NOR image for the Zire 72."
-                when (header) {
+                if (header != Header.ZIRE72 && !tolerated()) when (header) {
                     Header.ZIRE72 -> {}
                     Header.ZIRE72_BAD_LAYOUT -> return "This Zire 72 NOR image doesn't have a small card at 0x0 and a big card at 0x20000."
                     Header.NONE -> return "This NOR image has no Zire 72 header. Check the device choice."
@@ -686,9 +700,9 @@ object Firmware {
                 if (nand != null) return "The Zire 72 has no NAND. Leave the NAND image empty."
             }
             else -> {
-                if (info.device == Device.E2) return "This is a Tungsten E2 NOR image. Choose Tungsten E2."
+                if (info.device == Device.E2 && !tolerated()) return "This is a Tungsten E2 NOR image. Choose Tungsten E2."
                 if (norSize != device.norSize) return "The ${device.label} NOR image must be ${mib(device.norSize)}."
-                if (device.detectKind == 0 && !takesRom) return "This NOR image has no ${device.label} header."
+                if (device.detectKind == 0 && !takesRom && !tolerated()) return "This NOR image has no ${device.label} header."
                 if (!info.validLayout) return "This ${device.label} NOR image has an invalid card layout."
                 if (!device.hasNand && nand != null) return "This device has no NAND. Leave the NAND image empty."
                 if (device.nandRequired && nand == null) return "Choose a NAND image for the ${device.label}."
@@ -699,11 +713,14 @@ object Firmware {
     }
 
     // A 68k device takes one ROM file and no NAND, as in desktop/FirmwareInput.h.
-    private fun checkRom68k(device: Device, rom: File, nand: File?): String? {
+    private fun checkRom68k(device: Device, rom: File, nand: File?, unsupported: Unsupported? = null): String? {
         if (!rom.canRead()) return "Couldn't read the ROM image."
         val info = try { inspectRom68k(rom, Device.entries + device) } catch (e: IOException) { return "Couldn't read the ROM image." }
         if (!info.hasHeader) return "This file isn't a ${device.label} ROM."
-        if (info.device == null) return "This ROM isn't one the ${device.label} can run."
+        if (info.device == null) {
+            if (unsupported?.tolerate() != true) return "This ROM isn't one the ${device.label} can run."
+            return if (nand != null) "The ${device.label} has no NAND. Leave the NAND image empty." else null
+        }
         // The Dana Wireless runs the Dana's ROM, whose header still says Dana.
         val danaRom = device.id == "alphasmart-dana-wireless" && info.device.id == "alphasmart-dana"
         val ezRom = isEz(device) && isEz(info.device) && device.id != IIIC && info.device.id != IIIC &&
@@ -712,7 +729,7 @@ object Firmware {
             device.companyId == info.device.companyId && device.halId == info.device.halId
         val pilotRom = device.id == "pilot-5000" && info.device.id == "pilot-1000"
         val gordonRom = device.id == "pilot-original-2mb-upgrade" && info.device.id == "pilot-2mb-upgrade"
-        if (info.device != device && !danaRom && !ezRom && !vzRom && !pilotRom && !gordonRom)
+        if (info.device != device && !danaRom && !ezRom && !vzRom && !pilotRom && !gordonRom && unsupported?.tolerate() != true)
             return "This is ${aOrAn(info.device.label)} ${info.device.label} ROM. Choose ${info.device.label}."
         if (nand != null) return "The ${device.label} has no NAND. Leave the NAND image empty."
         return null
@@ -745,12 +762,16 @@ object Firmware {
     // the main thread.
     // With anyFirmware on for the rx1950 and no NOR chosen (norChosen false), the stored one stays.
     // A NOR that was chosen but failed to load blocks the import.
-    fun import(context: Context, device: Device, nandUri: Uri?, anyFirmware: Boolean = false, norChosen: Boolean? = null): String? = synchronized(lock) {
+    // anyFirmware is the "Allow unsupported ROMs" setting; unsupported.used says the ROM got in only because of it.
+    fun import(context: Context, device: Device, nandUri: Uri?, anyFirmware: Boolean = false, norChosen: Boolean? = null,
+               unsupported: Unsupported = Unsupported(anyFirmware)): String? = synchronized(lock) {
         if (device.treo650) return TreoFirmware.install(context, picked(context))
-        return importLocked(context, device, picked(context), nandUri, anyFirmware && device.rx1950, norChosen)
+        return importLocked(context, device, picked(context), nandUri, anyFirmware, norChosen, unsupported)
     }
 
-    private fun importLocked(context: Context, device: Device, pickedNor: File, nandUri: Uri?, anyFirmware: Boolean = false, norChosen: Boolean? = null): String? {
+    private fun importLocked(context: Context, device: Device, pickedNor: File, nandUri: Uri?, setting: Boolean = false, norChosen: Boolean? = null,
+                             unsupported: Unsupported = Unsupported(setting)): String? {
+        val anyFirmware = setting && device.rx1950
         val folder = folder(context, device)
         folder.mkdirs()
         recover(listOf(primaryFirmware(context, device), nand(context, device)))
@@ -763,7 +784,7 @@ object Firmware {
             // A copy, so the pick stays for another try after an error.
             if (!keepNor && !copyFile(pickedNor, newNor)) return "Couldn't read the ${device.firmwareLabel}."
             if (nandUri != null && !copy(context, nandUri, newNand)) return "Couldn't read the NAND image."
-            check(device, if (keepNor) primaryFirmware(context, device) else newNor, if (nandUri != null) newNand else null, anyFirmware)?.let { return it }
+            check(device, if (keepNor) primaryFirmware(context, device) else newNor, if (nandUri != null) newNand else null, anyFirmware, unsupported)?.let { return it }
             // The old pair moves to *.old first, so a failed rename puts it back and never leaves
             // a NOR from one pair with the NAND from the other.
             val pairs = listOfNotNull(if (keepNor) null else newNor to primaryFirmware(context, device), if (nandUri != null) newNand to nand(context, device) else null)
@@ -773,7 +794,7 @@ object Firmware {
             val marker = anyFirmwareMarker(context, device)
             val hadMarker = marker.exists()
             fun setMarker(on: Boolean) = if (on) (marker.exists() || runCatching { marker.createNewFile() }.getOrDefault(false)) else (marker.delete() || !marker.exists())
-            if (!setMarker(anyFirmware)) { setMarker(hadMarker); return "Couldn't save the firmware." }
+            if (!setMarker(if (device.rx1950) anyFirmware else unsupported.used)) { setMarker(hadMarker); return "Couldn't save the firmware." }
             val moved = mutableListOf<File>()
             val placed = mutableListOf<File>()
             fun undo(): String {

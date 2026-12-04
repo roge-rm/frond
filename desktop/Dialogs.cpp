@@ -160,9 +160,6 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         form->addRow(QString(), cfWarning);
         connect(cfSize, &QSpinBox::valueChanged, this, [this] { showCfWarning(); });
     }
-    anyFirmware = new QCheckBox(tr("Allow other firmware"), this);
-    anyFirmware->setObjectName("anyFirmware");
-    form->addRow(QString(), anyFirmware);
     auto nandShown = [this] {
         auto selected = frondFirmware::deviceFromId(device->currentData().toString());
         if (selected == Device::automatic) {
@@ -209,7 +206,6 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                    frondFirmware::isHp360lx(selected) ? tr("ROM image")
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
-        if (anyFirmware) anyFirmware->setVisible(rx1950);
         nandLabel->setText(zaurus ? tr("NAND backup") :
                            rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional)"));
         if (threeLinkRom) {
@@ -253,7 +249,10 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             return void(QMessageBox::critical(this, tr("Frond"), tr("Pick a different card for each slot.")));
         const auto error = importImages();
         if (error.isEmpty()) {
-            if (const auto warning = frondFirmware::importWarning(stored, nand->text(), anyFirmware->isChecked()); !warning.isEmpty())
+            const bool any = allowUnsupportedRoms();
+            if (importedUnsupported)
+                QMessageBox::warning(this, tr("Frond"), frondFirmware::unsupportedWarning());
+            else if (const auto warning = frondFirmware::importWarning(stored, nand->text(), any); !warning.isEmpty())
                 QMessageBox::warning(this, tr("Frond"), warning);
             accept();
         } else if (error != frondSessions::cancelledText()) QMessageBox::critical(this, tr("Frond"), error);
@@ -348,7 +347,7 @@ QString FirmwareDialog::importImages() {
     }
     const auto error = frondFirmware::isZaurus(chosen) ? prepareZaurus() :
         frondFirmware::importImages(root, chosen, nor->text(), nand->isEnabled() ? nand->text() : QString(), &chosen,
-                                    anyFirmware->isVisibleTo(this) && anyFirmware->isChecked());
+                                    allowUnsupportedRoms(), &importedUnsupported);
     if (!error.isEmpty()) return error;
     stored = chosen;
     return prepareSiboAccessories();
@@ -1250,6 +1249,9 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     resume = new QCheckBox(tr("Resume last session on startup"), this);
     resume->setObjectName("resume");
     layout->addWidget(resume);
+    allowUnsupportedRoms = new QCheckBox(tr("Allow unsupported ROMs"), this);
+    allowUnsupportedRoms->setObjectName("allowUnsupportedRoms");
+    layout->addWidget(allowUnsupportedRoms);
     auto* debugger = new QGroupBox(tr("Debugger"), this);
     auto* debuggerLayout = new QVBoxLayout(debugger);
     gdbServer = new QCheckBox(tr("gdb server"), debugger);

@@ -27,9 +27,9 @@ uint32_t litLcd(uint8_t grey) {
 }  // namespace
 
 SocRevo* SocRevo::Create(const uint8_t* data, size_t size, DeviceType5 device, uint32_t rtcStart, bool fast,
-                         std::string& error, uint32_t ram) {
+                         std::string& error, uint32_t ram, bool anyRom) {
     const auto epoc = deviceProfileEpocRom5(data, size);
-    if (!deviceProfileTakesEpocRom5(device, epoc)) {
+    if (!anyRom && !deviceProfileTakesEpocRom5(device, epoc)) {
         error = "firmware does not match the selected Psion";
         return nullptr;
     }

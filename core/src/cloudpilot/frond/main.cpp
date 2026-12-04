@@ -321,25 +321,32 @@ const char* cloudpilotDevice(const DeviceProfile5& profile) {
     }
 }
 
+// --any-firmware: with --device, a ROM that fails the identity checks is taken as that device's.
+static bool gAnyFirmware = false;
+
 // A ROM the machine can run: the frontends' header check, then Cloudpilot's full check. Returns
 // an error, or "" with profile set. deviceName, if given, must name a 68k profile.
 string checkRom(const uint8_t* rom, size_t size, const string& deviceName, const DeviceProfile5*& profile,
-                ostream* details) {
+                ostream* details, bool anyFirmware) {
     const auto header = deviceProfileInspect68kRom5(size, [&](uint64_t at, uint8_t* out, size_t count) {
         if (at > size || count > size - at) return false;
         memcpy(out, rom + at, count);
         return true;
     });
     if (!header.hasHeader) return "not a 68k Palm ROM";
-    if (!header.profile)
+    // --any-firmware with --device takes the named profile for a ROM the identity checks don't know.
+    const bool any = anyFirmware && !deviceName.empty();
+    if (!header.profile && !any)
         return "unsupported 68k ROM (card header version " + to_string(header.headerVersion) + ")";
-    profile = header.profile;
-    if (!deviceProfileRuns68k5(profile->deviceType))
-        return string(profile->name) + ": 68k board is not qualified";
+    if (header.profile) {
+        profile = header.profile;
+        if (!deviceProfileRuns68k5(profile->deviceType) && !any)
+            return string(profile->name) + ": 68k board is not qualified";
+    }
     if (!deviceName.empty()) {
         profile = deviceProfileNamed5(deviceName.c_str());
         if (!profile || !deviceProfileRuns68k5(profile->deviceType)) return "unknown 68k device " + deviceName;
-        if (!deviceProfileTakes68kRom5(*profile, header))
+        if (!any && !deviceProfileTakes68kRom5(*profile, header))
             return string(profile->name) + ": this is a " + header.profile->displayName + " ROM";
     }
     if (profile->capabilities.builtInWifi && !danaSerialToken5(rom, size))
@@ -347,7 +354,7 @@ string checkRom(const uint8_t* rom, size_t size, const string& deviceName, const
     EmROMReader reader(const_cast<uint8_t*>(rom), size);
     if (!reader.Read()) return "unreadable ROM";
     EmDevice device(cloudpilotDevice(*profile));
-    if (!device.Supported() || !device.SupportsROM(reader))
+    if (!device.Supported() || (!any && !device.SupportsROM(reader)))
         return string(profile->name) + ": this ROM doesn't run on a " + profile->displayName;
     if (details)
         *details << "device " << profile->name << endl
@@ -391,6 +398,7 @@ struct SessionMetadata {
     optional<UsbPrism2Adapter::Mac> moduleMac;
     vector<uint8_t> moduleAdapter;
     optional<UsbPrism2Adapter::Bus> moduleBus;
+    bool anyRom{false};  // made with --any-firmware: the ROM's identity wasn't checked
 };
 
 string metadataText(const SessionMetadata& metadata) {
@@ -404,6 +412,7 @@ string metadataText(const SessionMetadata& metadata) {
     if (metadata.moduleMac) text += "module-mac " + UsbWifiRuntime::macText(*metadata.moduleMac) + "\n";
     if (!metadata.moduleAdapter.empty()) text += "module-adapter " + UsbWifiRuntime::hexText(metadata.moduleAdapter) + "\n";
     if (metadata.moduleBus) text += "module-bus " + UsbWifiRuntime::busText(*metadata.moduleBus) + "\n";
+    if (metadata.anyRom) text += "any-firmware\n";
     if (metadata.printerBus) {
         const auto& b = *metadata.printerBus;
         text += "usb-printer " + to_string(b.address) + " " + to_string(b.configuration) + " " + to_string(int(b.halted)) +
@@ -469,6 +478,8 @@ string parseMetadata(const void* data, size_t size, SessionMetadata& metadata) {
             UsbRawPrinter check{0};
             if (!check.setBus(bus)) return "invalid session USB printer state";
             metadata.printerBus = bus;
+        } else if (line == "any-firmware") {
+            metadata.anyRom = true;
         } else if (!line.empty()) {
             return "unknown session metadata";
         }
@@ -612,7 +623,7 @@ string checkSession(const vector<uint8_t>& data, const string& deviceName, Check
         !error.empty())
         return error;
     if (const auto error = checkRom(static_cast<const uint8_t*>(session.file.GetNor()), session.file.GetNorSize(),
-                                    named->name, session.profile, nullptr);
+                                    named->name, session.profile, nullptr, gAnyFirmware || session.metadata.anyRom);
         !error.empty())
         return "session ROM: " + error;
     return "";
@@ -4104,6 +4115,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             const char* v=value();DanaViewState state;string error;
             if(!v||!state.Parse(v,error))return false;
             options.danaView=v;
+        } else if (arg == "--any-firmware") {
+            gAnyFirmware = true;
         } else if (arg == "--check-rom") {
             options.checkOnly = true;
         } else if (arg == "--run-for") {
@@ -4308,10 +4321,14 @@ int main(int argc, char** argv) {
         metadata = session.metadata;
     } else {
         ostringstream details;
-        if (const auto error = checkRom(image.data(), image.size(), options.device, profile, &details); !error.empty()) {
+        if (const auto error = checkRom(image.data(), image.size(), options.device, profile, &details, gAnyFirmware); !error.empty()) {
             cerr << error << endl;
             return 1;
         }
+        // The session records the flag only when the ROM fails the identity checks without it.
+        const DeviceProfile5* strictProfile = nullptr;
+        metadata.anyRom = gAnyFirmware && !options.device.empty() &&
+                          !checkRom(image.data(), image.size(), options.device, strictProfile, nullptr, false).empty();
         cout << details.str() << "network redirect " << (Feature::GetNetworkRedirection() ? "on" : "off") << endl;
         if (options.checkOnly) return 0;
         runtimeCards.SetDevice(profile->deviceType);
