@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "arm920_dcache.h"
+#include "delay_profile.h"
 #include <functional>
 
 #include "mem.h"
@@ -109,7 +110,6 @@ struct ArmCoprocessor {
     void *userData;
 };
 
-enum class CpuDelayProfile : uint8_t { common, zire31, treo650 };
 
 class SoC;
 bool cpuInspectRead(ArmCpu*,uint32_t,void*,uint32_t);

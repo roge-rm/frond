@@ -2905,7 +2905,9 @@ void delayPrepare(Machine& m, const DelaySetup& s, uint32_t start, uint32_t peri
         regs[s.loop->target] -= reference;
         regs[7] = regs[s.loop->target];
     }
-    const auto profile = s.loop->start != kNoLow ? CpuDelayProfile::treo650 : CpuDelayProfile::zire31;
+    // The loop's own profile; Treo waits need theirs, the common loops take the Zire 31's.
+    const auto profile = s.loop->start != kNoLow ? CpuDelayProfile::treo650
+                         : s.loop->only != CpuDelayProfile::common ? s.loop->only : CpuDelayProfile::zire31;
     cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer, profile);
     *m.timer = TestTimer{m.cpu, 0, start, period, match};
 }
@@ -3109,6 +3111,12 @@ uint64_t pollSkipCount() {
     return skips;
 }
 
+// Sets the profile a poll loop is made for (the Zire 31's for a common one), or restores the default.
+void pollProfile(Machine& m, CpuDelayProfile profile) {
+    cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer,
+                     profile == CpuDelayProfile::common ? CpuDelayProfile::zire31 : profile);
+}
+
 // Exact steps the loop one instruction at a time, Fast with and without the skip in as few calls as it
 // takes; the level changes only between calls, as at a scheduler event. All three must land in the same
 // state after the same cycles: at the end of the first budget still in the loop, then (when the level
@@ -3170,6 +3178,7 @@ bool pollSkip(Engines& e) {
                 cpuSetPollSkip(k != 2);
                 if (w.memory) memory(m, true);
                 prepare(m, s.c, s.a);
+                pollProfile(m, l.only);
                 *m.levels = TestLevels{};
                 m.levels->level[2] = pollLevel(l, w.stays);
                 const uint64_t s0 = pollSkipCount();
@@ -3218,6 +3227,8 @@ bool pollSkip(Engines& e) {
             ok = false;
         }
     }
+    pollProfile(e.exact, CpuDelayProfile::common);
+    pollProfile(e.fast, CpuDelayProfile::common);
     return ok;
 }
 
@@ -3237,6 +3248,7 @@ bool pollMatchDropped(Engines& e) {
             Machine& m = e.fast;
             cpuSetPollSkip(k == 0);
             prepare(m, s.c, s.a);
+            pollProfile(m, l.only);
             *m.levels = TestLevels{};
             m.levels->level[2] = pollLevel(l, true);
             for (int run = 0; run < 2; ++run) {
@@ -3263,6 +3275,51 @@ bool pollMatchDropped(Engines& e) {
         for (const std::string& d : diffs) printf("  %s\n", d.c_str());
         ok = false;
     }
+    pollProfile(e.fast, CpuDelayProfile::common);
+    return ok;
+}
+
+// A delay or poll loop made for one ROM (its profile) must not match on another device: 40 passes of it
+// under another profile make no skip.
+bool skipLoopsGated(Engines& e) {
+    bool ok = true;
+    Machine& m = e.fast;
+    for (const DelayLoop& l : kDelayLoops) {
+        if (l.only == CpuDelayProfile::common) continue;
+        const char* name = delayName(l.kind);
+        const uint32_t start = 1000;
+        const DelaySetup s = delaySetup(name, l.kind, start + 1000000, 0);
+        uint32_t load;
+        const uint64_t want = 40ull * delayPassCost(l, true, cost::Core::pxa27x, &load);
+        delayPrepare(m, s, start, 1u << 30, 0);
+        const CpuDelayProfile other =
+            l.only == CpuDelayProfile::zire31 ? CpuDelayProfile::e2 : CpuDelayProfile::zire31;
+        cpuSetDelayTimer(m.cpu, kTimer + 0x10, timerPeek, m.timer, other);
+        const uint64_t s0 = delaySkipCount();
+        delayRun(m, false, want);
+        const uint64_t skipped = delaySkipCount() - s0;
+        printf("%sdelay loop gated, %s: %" PRIu64 " skips under another profile\n", skipped ? "FAIL " : "", name,
+               skipped);
+        ok = ok && !skipped;
+    }
+    for (const PollLoop& l : kPollLoops) {
+        if (l.only == CpuDelayProfile::common) continue;
+        const char* name = pollName(l.kind);
+        const PollSetup s = pollSetup(name, l.kind, 0);
+        uint32_t load;
+        const uint64_t want = 40ull * pollPassCost(l, true, cost::Core::pxa27x, &load);
+        prepare(m, s.c, s.a);
+        pollProfile(m, l.only == CpuDelayProfile::zire31 ? CpuDelayProfile::e2 : CpuDelayProfile::zire31);
+        *m.levels = TestLevels{};
+        m.levels->level[2] = pollLevel(l, true);
+        const uint64_t s0 = pollSkipCount();
+        delayRun(m, false, want);
+        const uint64_t skipped = pollSkipCount() - s0;
+        printf("%spoll loop gated, %s: %" PRIu64 " skips under another profile\n", skipped ? "FAIL " : "", name,
+               skipped);
+        ok = ok && !skipped;
+    }
+    pollProfile(m, CpuDelayProfile::common);
     return ok;
 }
 
@@ -4137,6 +4194,7 @@ int main(int argc, char** argv) {
         ok = delayMatchDropped(e) && ok;
         ok = pollSkip(e) && ok;
         ok = pollMatchDropped(e) && ok;
+        ok = skipLoopsGated(e) && ok;
         ok = wmmxCompiles(e) && ok;
         ok = fetchBuffer(e, true) == 0 && ok;
         ok = fetchBuffer(e, false) == 0 && ok;

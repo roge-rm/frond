@@ -7142,7 +7142,8 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
     const bool treo = cpu->delayProfile == CpuDelayProfile::treo650;
     if (thumb) {
         const uint32_t first = (pc & 2) ? word >> 16 : word & 0xffff;
-        return first == kDelayLoopE2[0] || (treo && first == kDelayLoopTreoDal[0]);
+        return (first == kDelayLoopE2[0] && cpu->delayProfile == CpuDelayProfile::e2) ||
+               (treo && first == kDelayLoopTreoDal[0]);
     }
     return word == kDelayLoopTg50[0] || word == kDelayLoopZire72[0] ||
            (word == kDelayLoopZire31[0] && cpu->delayProfile == CpuDelayProfile::zire31) ||
@@ -7173,7 +7174,7 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
         }
     for (const DelayLoop &l : kDelayLoops) {
         if (l.thumb != thumb) continue;
-        if (l.kind == DelayLoopKind::zire31 && cpu->delayProfile != CpuDelayProfile::zire31) continue;
+        if (l.only != CpuDelayProfile::common && l.only != cpu->delayProfile) continue;
         if (l.start != kNoLow &&
             (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
             continue;
@@ -7308,8 +7309,9 @@ static bool cpuPrvPollCodeAt(ArmCpu *cpu, uint32_t va, const PollLoop &l) {
 }
 
 // Whether word (at a word aligned pc, ARM) is a poll loop's first instruction.
-static FORCE_INLINE bool cpuPrvPollFirst(uint32_t word, bool thumb) {
-    return !thumb && (word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0]);
+static FORCE_INLINE bool cpuPrvPollFirst(const ArmCpu *cpu, uint32_t word, bool thumb) {
+    return !thumb && cpu->delayProfile == CpuDelayProfile::e2 &&
+           (word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0]);
 }
 
 // The poll loop whose head is at pc, or null. PXA Fast with a level peek hooked (cpuSetPollPeek) only.
@@ -7327,7 +7329,8 @@ static const PollLoop *cpuPrvPollLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, Ar
         }
     const auto find = [&]() -> const PollLoop * {
         for (const PollLoop &l : kPollLoops)
-            if (cpuPrvPollCodeAt(cpu, pc, l)) return &l;
+            if ((l.only == CpuDelayProfile::common || l.only == cpu->delayProfile) && cpuPrvPollCodeAt(cpu, pc, l))
+                return &l;
         if (cpu->vsyncWait)
             for (const PollLoop &l : kSpitzLoops)
                 if (cpuPrvPollCodeAt(cpu, pc, l)) return &l;
@@ -7472,7 +7475,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         return false;
     }
     // A poll loop's head ends a run, for cpuPrvPollSkip.
-    if ((cpuPrvPollFirst(word, thumb) || (cpu->vsyncWait && !thumb && word == kPollLoopSpitzVsyncLow[0])) &&
+    if ((cpuPrvPollFirst(cpu, word, thumb) || (cpu->vsyncWait && !thumb && word == kPollLoopSpitzVsyncLow[0])) &&
         cpuPrvPollLoopAt(cpu, pc, thumb)) {
         if (pc != cpu->pollHeads[0] && pc != cpu->pollHeads[1]) {
             cpu->pollHeads[1] = cpu->pollHeads[0];
