@@ -787,7 +787,7 @@ def list_devices(devices):
         files = [cfg.get(k) for k in ('boot_nand', 'nor', 'nand', 'os', 'cf', 'hdd1', 'font_rom') if cfg.get(k)]
         recipe = cfg.get('setup') or 'psion'
         found = [(PALM / f).is_file() for f in files]
-        ok = hasattr(palm_boot, recipe) or cfg.get('psion')
+        ok = hasattr(palm_boot, recipe) or cfg.get('psion') or cfg.get('sibo')
         bad += not ok
         print(f'{device:28} {core:10} {recipe:16} firmware {"found" if found and all(found) else "missing"}'
               f'{"" if ok else "  NO RECIPE"}')
