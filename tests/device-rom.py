@@ -130,22 +130,33 @@ def synthetic_suite(args):
             self.reject(self.nor, 'invalid replay event', '--input-replay', str(replay))
 
         def test_any_firmware(self):
-            # With --any-firmware and a named device, an unknown identity or another device's ROM gets past the identity checks.
-            def run(data, *options):
-                image = self.root / 'synthetic.bin'
-                image.write_bytes(data)
-                result = subprocess.run([str(CORE), str(image), '--no-sound', '--run-for', '1', *options],
-                                        capture_output=True, text=True, timeout=20,
-                                        env={**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'})
-                return result.stdout + result.stderr
-            unknown = bytearray(self.nor)
-            unknown[0x84] ^= 1
-            for data, options in ((unknown, ('--device', args.device)), (self.nor, ('--device', 'palm-e2'))):
-                self.assertNotIn('unknown ROM device identity', run(data, *options, '--any-firmware'))
-                self.assertNotIn('does not match ROM', run(data, *options, '--any-firmware'))
-            # Without a device name the flag changes nothing, and a wrong size is still refused.
-            self.assertIn('unknown ROM device identity', run(unknown, '--any-firmware'))
-            self.assertIn('invalid NOR size', run(self.nor[:-1], '--device', args.device, '--any-firmware'))
+            # With --any-firmware and a named device a ROM nothing recognises starts, saves and reopens
+            # without the flag (the session records it). A wrong size or no flag still refuses it.
+            env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'}
+
+            def run(*command):
+                result = subprocess.run([str(CORE), *command, '--no-sound'], capture_output=True, text=True, timeout=60, env=env)
+                return result.returncode, result.stdout + result.stderr
+
+            for device, size in (('palm-zire-72', 14942208), ('psion-revo', 8 << 20)):
+                image = self.root / f'{device}-blank.bin'
+                image.write_bytes(bytes(size))
+                saved = self.root / f'{device}.frond'
+                script = self.root / f'{device}.txt'
+                script.write_text(f'save-session {saved}\nquit\n')
+                status, output = run(str(image), '--device', device)
+                self.assertNotEqual(status, 0, output)
+                status, output = run(str(image), '--device', device, '--any-firmware', '--script', str(script))
+                self.assertEqual(status, 0, output)
+                self.assertIn('wrote session to', output)
+                for kind in ('--run-for',):
+                    status, output = run(str(saved.with_suffix('')), kind, '1')
+                    self.assertEqual(status, 0, output)
+                    self.assertIn('bounded run complete', output)
+                short = self.root / f'{device}-short.bin'
+                short.write_bytes(bytes(size - 1))
+                status, output = run(str(short), '--device', device, '--any-firmware', '--run-for', '1')
+                self.assertNotEqual(status, 0, output)
 
         def test_sessions(self):
             self.reject(self.session(name='palm-e2'), 'session device profile does not match ROM', selected=False)

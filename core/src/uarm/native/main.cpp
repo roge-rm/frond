@@ -529,7 +529,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return true;
         }
         if (profile->detect == DeviceDetect5::epocRom) {
-            if (!deviceProfileTakesEpocRom5(sessionDevice, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))) {
+            const auto epocKind = deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size);
+            if (!deviceProfileTakesEpocRom5(sessionDevice, epocKind) &&
+                !((options.anyFirmware || sessionAnyFirmware) && epocKind != DeviceEpocRom5::series5Early)) {
                 cerr << "session device profile does not match ROM" << endl;
                 return false;
             }
@@ -543,7 +545,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return true;
         }
         romInfo = RomInfo5(nor.data, nor.size);
-        if (!options.anyFirmware && !deviceTypeIsZaurus5(sessionDevice) && profile->detect != DeviceDetect5::norSize &&
+        if (!options.anyFirmware && !sessionAnyFirmware && !deviceTypeIsZaurus5(sessionDevice) && profile->detect != DeviceDetect5::norSize &&
             !deviceProfileTakesArmRom5(sessionDevice, romInfo.GetDeviceType())) {
             cerr << "session device profile does not match ROM" << endl;
             return false;
@@ -738,7 +740,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                    deviceTypeIsPsionEpoc5(requestedDevice) ||
                    (requestedDevice == deviceTypeInvalid && epoc != DeviceEpocRom5::none)) {
             if (requestedDevice == deviceTypeInvalid) requestedDevice = deviceProfileEpocDevice5(epoc);
-            if (!deviceProfileTakesEpocRom5(requestedDevice, epoc)) {
+            // --any-firmware takes another or an unknown EPOC ROM for the named Psion; not the bootloader or the early dump.
+            const bool anyEpoc = options.anyFirmware && requestedDevice != deviceTypePsion5mxPro && epoc != DeviceEpocRom5::series5Early;
+            if (!anyEpoc && !deviceProfileTakesEpocRom5(requestedDevice, epoc)) {
                 if (epoc == DeviceEpocRom5::none && requestedDevice == deviceTypePsion5mxPro)
                     cerr << "Expected the Series 5mx Pro v1.09 bootloader image" << endl;
                 else if (epoc == DeviceEpocRom5::series5Early)
@@ -1032,7 +1036,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         // --any-firmware with --device skips the ROM identity checks and uses the named profile.
-        const bool anyRom = options.anyFirmware && requestedDevice != deviceTypeInvalid;
+        const bool anyRom = (options.anyFirmware || sessionAnyFirmware) && (requestedDevice != deviceTypeInvalid || sessionDevice != deviceTypeInvalid);
         if (!anyRom && !spitz && romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) &&
             !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) {
             cerr << "selected device profile does not match ROM" << endl;
@@ -1143,7 +1147,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         if (siboDevice && sessionDevice == deviceTypeInvalid && !options.ramSize && !options.ramKib)
             ramSize = deviceProfile5(deviceType)->maxRam;
-        if (!siboDevice && ramSize == 0) ramSize = isTx ? (32ul << 20) : romInfo.GetRecommendedRamSize();
+        if (!siboDevice && ramSize == 0)
+            ramSize = isTx ? (32ul << 20) : anyRom && romInfo.GetDeviceType() != deviceType ? deviceProfile5(deviceType)->minRam
+                                                                                           : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
             (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || treo || hplx))
@@ -1447,7 +1453,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             string why;
             soc = SocRevo::Create(static_cast<const uint8_t*>(nor.data), nor.size, deviceType,
-                                  now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why, ramSize);
+                                  now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why, ramSize, anyRom);
             if (!soc) {
                 cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
                 return false;
@@ -1489,6 +1495,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
+        if (anyRom) soc->SetAnyFirmware(true);
         // Before the load, which applies it again over the session's saved inputs.
         if (soc->BatterySupported()) soc->SetBattery(options.battery);
         else if (options.battery != BatteryPower{}) cerr << "this device's battery can't be set yet, it stays full" << endl;
