@@ -4024,7 +4024,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     const auto machine = frondSessions::machineDirOf(target);
     runningMessagingId.clear();
     if (frondFirmware::isTreo(startDevice)) {
-        const auto variant = !sourceSession.isEmpty() ? frondFirmware::treoIpl(frondAudio::sessionNor(sourceSession)) :
+        const auto variant = !sourceSession.isEmpty() ? frondAudio::sessionTreoVariant(sourceSession) :
             frondFirmware::treoVariant(arguments.value(2));
         // A new machine on the "Other" firmware has no messaging, even with a stock IPL.
         const bool otherFirmware = sourceSession.isEmpty() && frondFirmware::storedAnyFirmware(firmwareRoot(), startDevice);
@@ -4335,7 +4335,8 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             id = frondDesktopSync::machineId(info.path, problem);
         }
         if (id.isEmpty()) continue;
-        const auto variant = info.saved ? frondFirmware::treoIpl(frondAudio::sessionNor(info.path)) :
+        const auto variant = info.saved ? frondAudio::sessionTreoVariant(info.path) :
+            frondFirmware::storedAnyFirmware(firmwareRoot(), device) ? treo650Firmware::Variant::Unknown :
             frondFirmware::treoVariant(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
         if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) continue;
         const bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;

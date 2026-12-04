@@ -291,6 +291,30 @@ def synthetic_suite(args):
             image.write_bytes(data[:-528])
             self.refused_with_flag('palm-z22', image, 'expected a raw Palm Z22 NAND image')
 
+        def treo_other_messaging(self, ipl, flash):
+            # A Treo made with --any-firmware and a stock GSM IPL (the apps' "Other" firmware) records the flag and has
+            # no messaging, also after a save and a reopen with no flags; a stock machine keeps it.
+            env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'}
+            off = 'messaging is off on other firmware'
+            messaging = ['--messaging-folder', str(self.root / 'messaging'), '--messaging-machine', 'treo-test']
+
+            def run(*command):
+                result = subprocess.run([str(CORE), *command, *messaging, '--no-sound'], capture_output=True, text=True,
+                                        timeout=120, env=env)
+                return result.returncode, result.stdout + result.stderr
+
+            for name, extra, expect_off in (('treo-other-stock', ['--any-firmware'], True), ('treo-stock', [], False)):
+                saved = self.root / f'{name}.frond'
+                script = self.root / f'{name}.txt'
+                script.write_text(f'save-session {saved}\nquit\n')
+                status, output = run(str(ipl), '--nand', str(flash), '--device', 'palm-treo650', *extra, '--script', str(script))
+                self.assertEqual(status, 0, output)
+                self.assertIn('wrote session to', output)
+                self.assertEqual(off in output, expect_off, output)
+                status, output = run(str(saved.with_suffix('')), '--run-for', '1')
+                self.assertEqual(status, 0, output)
+                self.assertEqual(off in output, expect_off, output)
+
         def test_any_firmware_treo650(self):
             importer = OBJ / 'test-treo650-native-import'
             folder = IMAGES / 'palm/Palm/Treo-650'
@@ -316,6 +340,8 @@ def synthetic_suite(args):
                     self.refused_with_flag('palm-treo650', other, 'invalid DiskOnChip boot image', '--nand', str(other))
                     self.refused_with_flag('palm-treo650', bytes_file(self.root / 'short-ipl', data[:-1]),
                                            'requires the IPL and DiskOnChip image', '--nand', str(flash))
+                    if 'LAP' in updater:
+                        self.treo_other_messaging(ipl, flash)
             if not ran:
                 self.skipTest('needs a Treo 650 updater')
 

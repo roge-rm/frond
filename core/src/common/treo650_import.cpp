@@ -217,10 +217,11 @@ size_t FindCabinet(View exe) {
     throw InvalidUpdater{};
 }
 
-Pieces Extract(const fs::path& path, bool anyUpdater) {
+Pieces Extract(const fs::path& path, bool anyUpdater, bool* stock) {
     const auto exe = ReadUpdater(path);
     const auto hash = frondSync::Sha256Hex(exe.data(), exe.size());
     const auto variant = identifyUpdater(exe.size(), hash);
+    if (stock) *stock = variant != Variant::Unknown;
     if (variant == Variant::Unknown && !anyUpdater)
         throw std::runtime_error("Choose the Treo 650 GSM 1.20 LAP or Sprint 1.12 updater.");
 
@@ -425,9 +426,9 @@ bool WriteNew(const fs::path& path, const Bytes& bytes) {
 }
 
 std::string ImportUpdater(const std::string& inputPath, const std::string& iplPath,
-                          const std::string& flashPath, bool anyUpdater) {
+                          const std::string& flashPath, bool anyUpdater, bool* stock) {
     try {
-        const auto pieces = Extract(fs::u8path(inputPath), anyUpdater);
+        const auto pieces = Extract(fs::u8path(inputPath), anyUpdater, stock);
         const auto flash = BuildFlash(pieces);
         const auto iplFile = fs::u8path(iplPath);
         const auto flashFile = fs::u8path(flashPath);

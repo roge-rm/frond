@@ -6,8 +6,9 @@
 
 namespace frondAudio {
 // Read only the compressed metadata and NOR prefix, with fixed-size buffers and bounded input.
-// Calls take(bytes, count) with the session's NOR in order; false when the session has none.
-template <class Take> inline bool sessionNorStream(const QString& path, Take take) {
+// Calls take(bytes, count) with the session's NOR in order; false when the session has none. metadata, if given,
+// gets the session's metadata records.
+template <class Take> inline bool sessionNorStream(const QString& path, Take take, QByteArray* metadata = nullptr) {
     const auto frond = QFileInfo(path).isDir() ? frondSessions::sessionFrondIn(path) : path;
     const auto header = frondSessions::readHeader(frond);
     if (!frondSessions::openable(header)) return false;
@@ -59,6 +60,7 @@ template <class Take> inline bool sessionNorStream(const QString& path, Take tak
         const auto status = inflate(&stream, Z_NO_FLUSH);
         const quint64 count = capacity - stream.avail_out;
         const auto skipped = std::min(skip, count); skip -= skipped;
+        if (metadata && skipped) metadata->append(output, qsizetype(skipped));
         const auto used = std::min(left, count - skipped);
         if (used) take(output + skipped, qsizetype(used));
         left -= used;
@@ -77,6 +79,15 @@ inline QByteArray sessionNor(const QString& path) {
     QByteArray nor;
     if (!sessionNorStream(path, [&](const char* data, qsizetype n) { nor.append(data, n); })) return {};
     return nor;
+}
+
+// The Treo firmware a saved session runs: Unknown for a machine made on other firmware (its "any-firmware" record,
+// core MachineSession.h), even with a stock IPL; old sessions without the record go by the IPL.
+inline treo650Firmware::Variant sessionTreoVariant(const QString& path) {
+    QByteArray nor, metadata;
+    if (!sessionNorStream(path, [&](const char* data, qsizetype n) { nor.append(data, n); }, &metadata)) return {};
+    if (metadata.split('\n').contains("any-firmware")) return treo650Firmware::Variant::Unknown;
+    return frondFirmware::treoIpl(nor);
 }
 
 inline QByteArray norMd5(frondFirmware::Device device, const QString& session, const QString& nor) {
