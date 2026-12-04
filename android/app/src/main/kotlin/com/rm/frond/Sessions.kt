@@ -80,7 +80,9 @@ object Sessions {
     private fun removeStaleSaves(context: Context) = removeStaleTemps(folder(context), System.currentTimeMillis())
 
     // Reads a named SessionFile5 and inflates as far as its embedded NOR.
+    // metadata, if given, gets the session's metadata records before read runs.
     private fun <T> withNor(file: File, device: Device? = null, supportedSizes: Set<Long>? = null,
+                            metadata: java.io.ByteArrayOutputStream? = null,
                             read: (java.io.InputStream, Long) -> T?): T? = try {
         val frond = if (file.isDirectory) sessionFile(file) ?: return null else file
         val offset = if (DanaSession.wrapped(frond)) DanaSession.inspect(frond)?.offset ?: return null else 0L
@@ -151,6 +153,7 @@ object Sessions {
                 while (skip > 0) {
                     val n = inflated.read(buffer, 0, minOf(skip, buffer.size.toLong()).toInt())
                     if (n < 0) return null
+                    metadata?.write(buffer, 0, n)
                     skip -= n
                 }
                 read(inflated, norSize)
@@ -162,10 +165,16 @@ object Sessions {
         null
     }
 
-    internal fun treoVariant(file: File): TreoFirmware.Variant? = withNor(file, supportedSizes = setOf(2048L)) { input, _ ->
-        val ipl = ByteArray(2048)
-        java.io.DataInputStream(input).readFully(ipl)
-        TreoFirmware.identify(ipl)
+    // A machine made on other firmware has the session's "any-firmware" record (core MachineSession.h) and is
+    // TreoFirmware.other, even with a stock IPL; old sessions without the record go by the IPL.
+    internal fun treoVariant(file: File): TreoFirmware.Variant? {
+        val metadata = java.io.ByteArrayOutputStream()
+        return withNor(file, supportedSizes = setOf(2048L), metadata = metadata) { input, _ ->
+            val ipl = ByteArray(2048)
+            java.io.DataInputStream(input).readFully(ipl)
+            if ("any-firmware" in metadata.toString(Charsets.US_ASCII.name()).split('\n')) TreoFirmware.other
+            else TreoFirmware.identify(ipl)
+        }
     }
 
     fun norMd5(file: File, supportedSizes: Set<Long>? = null): String? = withNor(file, supportedSizes = supportedSizes) { input, size ->

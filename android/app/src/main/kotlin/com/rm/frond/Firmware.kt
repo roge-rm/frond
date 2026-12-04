@@ -785,9 +785,9 @@ object Firmware {
     fun import(context: Context, device: Device, nandUri: Uri?, anyFirmware: Boolean = false, norChosen: Boolean? = null,
                unsupported: Unsupported = Unsupported(anyFirmware)): String? = synchronized(lock) {
         if (device.treo650) {
-            val known = TreoFirmware.updater(picked(context))
+            // Only an updater that isn't a stock one lands in "other", decided from the import's own read.
             val error = TreoFirmware.install(context, picked(context), unsupported.allowed)
-            if (error == null && !known) unsupported.tolerate()
+            if (error == null && TreoFirmware.current(context) == TreoFirmware.other) unsupported.tolerate()
             return error
         }
         return importLocked(context, device, picked(context), nandUri, anyFirmware, norChosen, unsupported)

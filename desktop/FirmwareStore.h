@@ -86,8 +86,8 @@ inline QString importTreo(const QString& root, const QString& input, bool anyFir
     if (!scratch.isValid() || !QDir().mkdir(staged)) return QStringLiteral("Couldn't stage the firmware.");
     const auto nor = staged + "/nor.bin";
     const auto nand = staged + "/nand.bin";
-    const bool known = treoUpdater(input);
-    const auto error = treo650Firmware::ImportUpdater(input.toStdString(), nor.toStdString(), nand.toStdString(), anyFirmware);
+    bool known = false;
+    const auto error = treo650Firmware::ImportUpdater(input.toStdString(), nor.toStdString(), nand.toStdString(), anyFirmware, &known);
     if (!error.empty()) return QString::fromStdString(error);
     const auto variant = known ? treoVariantKey(nor) : anyFirmware ? QStringLiteral("other") : QString();
     if (!treoPair(nor, nand, variant == "other") || variant.isEmpty()) return QStringLiteral("Couldn't read the Treo 650 firmware.");

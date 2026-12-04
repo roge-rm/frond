@@ -10,7 +10,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 internal object TreoFirmwareNative {
     init { System.loadLibrary("frondcard") }
-    @JvmStatic external fun importUpdater(input: String, ipl: String, flash: String, anyUpdater: Boolean): String
+    // stock[0] says whether the updater read was a stock one.
+    @JvmStatic external fun importUpdater(input: String, ipl: String, flash: String, anyUpdater: Boolean, stock: BooleanArray): String
     @JvmStatic external fun iplVariant(bytes: ByteArray): Int
     @JvmStatic external fun knownUpdater(size: Long, sha: String): Boolean
 }
@@ -129,8 +130,9 @@ internal object TreoFirmware {
             if (!staged.mkdir()) return "Couldn't stage the firmware."
             val ipl = File(staged, "nor.bin")
             val flash = File(staged, "nand.bin")
-            val known = TreoFirmware.updater(updater)
-            val error = TreoFirmwareNative.importUpdater(updater.path, ipl.path, flash.path, anyUpdater)
+            val stock = BooleanArray(1)
+            val error = TreoFirmwareNative.importUpdater(updater.path, ipl.path, flash.path, anyUpdater, stock)
+            val known = stock[0]
             if (error.isNotEmpty()) return error
             val variant = (if (known) variant(ipl) else other.takeIf { anyUpdater }) ?: return "Couldn't read the Treo 650 firmware."
             if (!valid(ipl, flash, variant == other)) return "Couldn't read the Treo 650 firmware."

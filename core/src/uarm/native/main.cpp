@@ -1517,7 +1517,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (treo && !(options.emulatedTime || options.runFor || options.script))
             static_cast<SocPXA*>(soc)->SetRtcHostTimed(true);
 
-        if (treoVariant == treo650Firmware::Variant::Gsm120 && options.messagingFolder && options.messagingMachine) {
+        // A Treo made with --any-firmware (the apps' "Other" firmware) records the flag even with a stock IPL, and has
+        // no messaging; the apps read the same record from the session.
+        const bool anyFirmwareRecorded = anyRom && (identityFailed || sessionAnyFirmware || (treo && sessionDevice == deviceTypeInvalid));
+        if (treo && anyFirmwareRecorded && options.messagingFolder)
+            cerr << "Palm Treo 650: messaging is off on other firmware" << endl;
+        if (treoVariant == treo650Firmware::Variant::Gsm120 && !(treo && anyFirmwareRecorded) &&
+            options.messagingFolder && options.messagingMachine) {
             auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
             constexpr frondRadio::MessagingCapabilities capabilities{true, true};
             const auto number = store ? store->Register(*options.messagingMachine, capabilities) : std::string{};
@@ -1530,7 +1536,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
-        if (anyRom && (identityFailed || sessionAnyFirmware)) soc->SetAnyFirmware(true);
+        if (anyFirmwareRecorded) soc->SetAnyFirmware(true);
         // Before the load, which applies it again over the session's saved inputs.
         if (soc->BatterySupported()) soc->SetBattery(options.battery);
         else if (options.battery != BatteryPower{}) cerr << "this device's battery can't be set yet, it stays full" << endl;
