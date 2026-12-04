@@ -7363,9 +7363,10 @@ static const PollLoop *cpuPrvPollLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, Ar
 }
 
 // The SL-C3000 VSYNC wait (kSpitzLoops) at its head: the passes whose every read the span callback says
-// stays go at once, each charged its instructions and the region charges of its five loads, up to all but
-// the last pass that fits in left. Each pass reloads what it tests, so the registers stay as they are and
-// the pass after the skip runs as usual. Returns the cycles passed, 0 if none.
+// stays go at once, each charged its instructions and the region charges of its five loads, leaving room
+// in left for one whole pass after them. Each pass reloads what it tests, so the registers stay as they
+// are, and the whole pass after the skip runs as usual and leaves r2, r3 and the flags as Exact has them
+// wherever the run stops. Returns the cycles passed, 0 if none.
 static uint32_t cpuPrvVsyncWaitSkip(ArmCpu *cpu, const PollLoop &l, ArmCpu::IdleMatch *match, uint32_t left) {
     uint32_t *r = cpu->regs;
     if (!cpu->vsyncWait || !cpu->cyclesInProgress) return 0;
@@ -7392,8 +7393,8 @@ static uint32_t cpuPrvVsyncWaitSkip(ArmCpu *cpu, const PollLoop &l, ArmCpu::Idle
         pass = pollPassCost(l, on, core, &load);
     }
     pass += charges;
-    const uint32_t most = (left - 1) / pass;
-    if (!most) return 0;
+    if (left / pass < 2) return 0;
+    const uint32_t most = left / pass - 1;
     const uint32_t now = *cpu->cyclesInProgress + cpu->jitHint.pending;
     const uint32_t passes = cpu->vsyncWait(cpu->vsyncWaitContext, now, l.staysSet, r[0], most * pass) / pass;
     if (!passes) return 0;

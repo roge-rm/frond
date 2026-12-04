@@ -51,7 +51,7 @@ constexpr PollLoop kPollLoops[] = {
 // c0030bdc on the SL-C3200, the same code): wait for VSYNC (GPIO 74, GPLR2 bit 10) to go high, then
 // low, leaving early if the LCD is off (LCCR0 bit 0 through r4), an ICPR bit of r0 is set (through ip) or
 // OSCR reaches OSMR0 (through r1). Each pass reloads everything it tests, so a skip leaves the registers as
-// they are. Skipped through cpuSetVsyncWait only.
+// they are and a whole pass runs after it. Skipped through cpuSetVsyncWait only, which only the Zaurus SoC hooks.
 // ldr r3, [r4]; tst r3, #1; beq out; ldr r3, [lr, #8]; tst r3, #0x400; bne (low) / beq (high) out;
 // ldr r3, [ip, #16]; tst r3, r0; bne out; ldr r2, [r1, #16]; ldr r3, [r1]; cmp r2, r3; bcc head.
 constexpr uint32_t kPollLoopSpitzVsyncLow[] = {0xe5943000, 0xe3130001, 0x0a000009, 0xe59e3008, 0xe3130b01,
