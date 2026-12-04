@@ -419,7 +419,8 @@ open class FrondActivity : SDLActivity() {
         if (saved != null) {
             arguments += saved.path
             arguments += launchCards
-            if (Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
+            // A Treo session records the flag itself; the selected firmware variant may not be the session's.
+            if (!device.treo650 && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
         } else if (device.zaurus && machineFolder != null) {
             arguments += device.coreFlags
             arguments += File(machineFolder, ZaurusImages.NAND).path
@@ -468,7 +469,9 @@ open class FrondActivity : SDLActivity() {
         Sessions.forPath(this, session)?.takeIf { it.device?.let { device -> SyncProtocol.forDevice(device) } != null }?.let {
             arguments += listOf("--sync-folder", SyncNative.root(this).path, "--sync-machine", it.id)
         }
-        messagingCapable = device.treo650 && (if (saved != null) Sessions.treoVariant(saved)
+        // A new machine on the "Other" Treo firmware has no messaging, even with a stock IPL.
+        messagingCapable = device.treo650 && (saved != null || treoPair == null || TreoFirmware.current(this) != TreoFirmware.other) &&
+            (if (saved != null) Sessions.treoVariant(saved)
             else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)

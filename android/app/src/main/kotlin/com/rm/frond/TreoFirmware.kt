@@ -19,7 +19,8 @@ internal object TreoFirmware {
     data class Variant(val key: String, val label: String)
     val gsm = Variant("gsm", "GSM 1.20")
     val sprint = Variant("sprint", "Sprint 1.12")
-    // An updater imported with "Allow unsupported ROMs" whose IPL isn't a stock one; it runs with --any-firmware.
+    // An updater imported with "Allow unsupported ROMs" that isn't a stock one (its IPL may still be); it runs with
+    // --any-firmware. Only the stock GSM 1.20 and Sprint 1.12 updaters fill gsm and sprint.
     val other = Variant("other", "Other")
     private val variants = listOf(gsm, sprint, other)
     fun identify(bytes: ByteArray) = when (TreoFirmwareNative.iplVariant(bytes)) {
@@ -72,7 +73,7 @@ internal object TreoFirmware {
         val directory = File(root, expected.key)
         val ipl = File(directory, "nor.bin")
         val other = expected == this.other
-        return variant(ipl) == expected.takeUnless { other } && valid(ipl, File(directory, "nand.bin"), other)
+        return (other || variant(ipl) == expected) && valid(ipl, File(directory, "nand.bin"), other)
     }
 
     fun ready(context: Context): Boolean =
@@ -128,13 +129,15 @@ internal object TreoFirmware {
             if (!staged.mkdir()) return "Couldn't stage the firmware."
             val ipl = File(staged, "nor.bin")
             val flash = File(staged, "nand.bin")
+            val known = TreoFirmware.updater(updater)
             val error = TreoFirmwareNative.importUpdater(updater.path, ipl.path, flash.path, anyUpdater)
             if (error.isNotEmpty()) return error
-            val variant = variant(ipl) ?: other.takeIf { anyUpdater } ?: return "Couldn't read the Treo 650 firmware."
+            val variant = (if (known) variant(ipl) else other.takeIf { anyUpdater }) ?: return "Couldn't read the Treo 650 firmware."
             if (!valid(ipl, flash, variant == other)) return "Couldn't read the Treo 650 firmware."
 
             return withLock(root) {
-                if (!installed(root, variant)) {
+                // A new "other" import always replaces the old one.
+                if (variant == other || !installed(root, variant)) {
                     val target = File(root, variant.key)
                     val hasPrevious = Files.exists(target.toPath(), NOFOLLOW_LINKS)
                     if (hasPrevious && !target.renameTo(backup))

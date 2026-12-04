@@ -567,7 +567,19 @@ class FirmwareDetectTest {
         assertNotNull(TreoFirmware.install(target, changed) { selected = it; null })
         assertNull(selected)
         assertNull(TreoFirmware.install(target, changed, anyUpdater = true) { selected = it; null })
-        // The IPL inside is still the stock GSM one.
+        // Its IPL is still the stock GSM one, but only the stock updater fills the gsm slot.
+        assertEquals(TreoFirmware.other, selected)
+        assertFalse(File(target, "gsm").exists())
+        assertTrue(TreoFirmware.valid(File(target, "other/nor.bin"), File(target, "other/nand.bin"), true))
+        // The stock updater still goes into gsm afterwards.
+        assertNull(TreoFirmware.install(target, zip) { selected = it; null })
         assertEquals(TreoFirmware.gsm, selected)
+        assertTrue(TreoFirmware.valid(File(target, "gsm/nor.bin"), File(target, "gsm/nand.bin")))
+        // Another unsupported import replaces "other".
+        val kept = File(target, "other/kept").apply { writeText("old") }
+        assertNull(TreoFirmware.install(target, changed, anyUpdater = true) { selected = it; null })
+        assertEquals(TreoFirmware.other, selected)
+        assertFalse(kept.exists())
+        assertTrue(File(target, "other/nand.bin").isFile)
     }
 }
