@@ -104,6 +104,7 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     void UpdateRTCInterrupts(void);
     void UpdateIRQ2(uint8 oldBit);
     void UpdateIRQ3(uint8 oldBit);
+    bool IRQ3Settled(uint8 pin);
 
     void UARTStateChanged(Bool sendTxData, int uartNum);
     void UpdateUARTState(Bool refreshRxData, int uartNum);
