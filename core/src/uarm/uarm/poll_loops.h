@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "delay_profile.h"
 #include "xscale_cost.h"
 
 // The ROM busy-polls of a GPIO level the Fast engine skips (cpuPrvPollSkip in CPU.cpp). Each pass loads a
@@ -23,6 +24,7 @@ struct PollLoop {
     uint8_t counter;       // register counting passes, kNoCounter: none
     uint32_t limit;        // the pass that makes counter reach limit leaves
     uint32_t failing = 0;  // bit i: instruction i's condition fails in a pass that stays
+    CpuDelayProfile only = CpuDelayProfile::common;  // matches only with this profile, common: any
 };
 
 constexpr uint8_t kNoCounter = 0xff;
@@ -36,8 +38,8 @@ constexpr uint32_t kPollLoopE2NandBusy[] = {0xe5921000, 0xe2011c80, 0xe3510000,
                                             0x12800001, 0x13500f7d, 0x3afffff9};
 
 constexpr PollLoop kPollLoops[] = {
-    {PollLoopKind::e2NandReady, kPollLoopE2NandReady, 3, 0, 1, 0x8000, false, kNoCounter, 0},
-    {PollLoopKind::e2NandBusy, kPollLoopE2NandBusy, 6, 1, 2, 0x8000, true, 0, 500},
+    {PollLoopKind::e2NandReady, kPollLoopE2NandReady, 3, 0, 1, 0x8000, false, kNoCounter, 0, 0, CpuDelayProfile::e2},
+    {PollLoopKind::e2NandBusy, kPollLoopE2NandBusy, 6, 1, 2, 0x8000, true, 0, 500, 0, CpuDelayProfile::e2},
 };
 
 // Sharp Zaurus kernel idle at c0030bcc and c0030c30 on the SL-C3000 and SL-C3100 (c0030e84 on the SL-C1000,

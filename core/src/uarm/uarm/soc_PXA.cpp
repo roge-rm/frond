@@ -132,8 +132,10 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     AllocateBuffers();
     SetupScheduler();
 
+    const bool e2Dal = deviceType == deviceTypeE2 || deviceType == deviceTypeFrankenE2;
     const auto delayProfile = treo ? CpuDelayProfile::treo650
-                                   : zire31 ? CpuDelayProfile::zire31 : CpuDelayProfile::common;
+                              : zire31 ? CpuDelayProfile::zire31
+                              : e2Dal  ? CpuDelayProfile::e2 : CpuDelayProfile::common;
     cpu = cpuInit(ROM_BASE, mem, ARM_MEMORY_SYSTEM_MMU, true /* xscale */, false /* omap */,
                   gdbPort, deviceType == deviceTypeTG50 ? CPUID_PXA250
                       : socRev ? ((socRev == 1) ? CPUID_PXA260 : CPUID_PXA270) : CPUID_PXA255,
