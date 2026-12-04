@@ -532,6 +532,18 @@ test-series5-art: prepare
 		$(shell pkg-config --libs sdl2 SDL2_image) -o $(OBJ_ROOT)/test-series5-art
 	$(OBJ_ROOT)/test-series5-art $(SERIES5_ART_OUT)
 
+.PHONY: test-sibo-art
+test: test-sibo-art
+# SIBO_ART_OUT=folder also writes preview PNGs there.
+test-sibo-art: prepare
+	mkdir -p $(OBJ_ROOT)
+	$(CXX) -std=c++17 -O1 -g -Wall -Wextra $(shell pkg-config --cflags sdl2 SDL2_image) \
+		-Icore/src/uarm/native -Icore/src/uarm/uarm -Icore/src/common \
+		tests/sibo-art.cpp core/src/uarm/native/DeviceControls.cpp \
+		$(shell pkg-config --libs sdl2 SDL2_image) -o $(OBJ_ROOT)/test-sibo-art
+	$(OBJ_ROOT)/test-sibo-art $(SIBO_ART_OUT)
+
+
 .PHONY: test-dana-view
 test: test-dana-view
 DANA_VIEW_SOURCE ?= core
@@ -593,6 +605,94 @@ test-instruction-cache: out/frond
 		tests/instruction-cache.cpp @$(OBJ_ROOT)/cache-core-objects.rsp $(COMMON_LIB) \
 		$(CPU_TEST_LDLIBS) -o $(OBJ_ROOT)/test-instruction-cache
 	$(OBJ_ROOT)/test-instruction-cache
+
+V30_DIR := core/src/v30
+V30_SOURCES := $(wildcard $(V30_DIR)/*.cpp)
+V30_HEADERS := $(wildcard $(V30_DIR)/*.h)
+V30_CORPUS ?= /var/tmp/frond/sibo-tests/v20/v1_native
+
+.PHONY: test-v30-cpu test-v30-controls
+test: test-v30-controls
+
+test-v30-controls: $(OBJ_ROOT)/test-v30-cpu
+	$<
+	python3 tests/v30-oracle.py $<
+
+test-v30-cpu: test-v30-controls
+	python3 tools/v30-singlestep.py --runner $(OBJ_ROOT)/test-v30-cpu --corpus $(V30_CORPUS) $(V30_TEST_ARGS)
+
+$(OBJ_ROOT)/test-v30-cpu: tests/v30-cpu.cpp $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(V30_DIR) $(filter %.cpp,$^) -o $@
+
+ASIC9_DIR := core/src/uarm/uarm
+
+.PHONY: test-sibo-asic1
+test: test-sibo-asic1
+
+test-sibo-asic1: $(OBJ_ROOT)/test-sibo-asic1
+	$(OBJ_ROOT)/test-sibo-asic1
+
+$(OBJ_ROOT)/test-sibo-asic1: tests/sibo-asic1.cpp $(ASIC9_DIR)/sibo_asic9.cpp $(ASIC9_DIR)/sibo_asic9.h $(ASIC9_DIR)/sibo_machine.cpp $(ASIC9_DIR)/sibo_machine.h $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(V30_DIR) -I$(ASIC9_DIR) $(filter %.cpp,$^) -o $@
+
+.PHONY: test-sibo-asic9
+test: test-sibo-asic9
+
+test-sibo-asic9: $(OBJ_ROOT)/test-sibo-asic9
+	$<
+
+$(OBJ_ROOT)/test-sibo-asic9: tests/sibo-asic9.cpp $(ASIC9_DIR)/sibo_asic9.cpp $(ASIC9_DIR)/sibo_asic9.h $(ASIC9_DIR)/sibo_machine.cpp $(ASIC9_DIR)/sibo_machine.h $(ASIC9_DIR)/sibo_charger.h core/src/common/BatteryPower.h $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(V30_DIR) -I$(ASIC9_DIR) -Icore/src/common $(filter %.cpp,$^) -o $@
+
+.PHONY: test-sibo-asic5
+test: test-sibo-asic5
+test-sibo-asic5: $(OBJ_ROOT)/test-sibo-asic5
+	$<
+
+$(OBJ_ROOT)/test-sibo-asic5: tests/sibo-asic5.cpp $(ASIC9_DIR)/sibo_scanner.h $(ASIC9_DIR)/sibo_asic5.cpp $(ASIC9_DIR)/sibo_asic5.h $(ASIC9_DIR)/HostUartPort.h $(ASIC9_DIR)/sibo_asic9.cpp $(ASIC9_DIR)/sibo_asic9.h $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(V30_DIR) -I$(ASIC9_DIR) $(filter %.cpp,$^) -o $@
+
+.PHONY: test-sibo-fax-image
+test: test-sibo-fax-image
+test-sibo-fax-image: $(OBJ_ROOT)/test-sibo-fax-image
+	cd $(OBJ_ROOT) && ./test-sibo-fax-image
+
+$(OBJ_ROOT)/test-sibo-fax-image: tests/sibo-fax-image.cpp $(ASIC9_DIR)/sibo_fax_image.h $(ASIC9_DIR)/sibo_3fax.cpp $(ASIC9_DIR)/sibo_3fax.h $(ASIC9_DIR)/hplx_pc_uart.h $(ASIC9_DIR)/sibo_asic9.cpp $(ASIC9_DIR)/sibo_asic9.h core/src/common/storage/Io.h core/src/common/RawPrintFile.h $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(V30_DIR) -I$(ASIC9_DIR) -Icore/src/common $(filter %.cpp,$^) -o $@
+
+.PHONY: test-sibo-ssd
+test: test-sibo-ssd
+test-sibo-ssd: $(OBJ_ROOT)/test-sibo-ssd
+	cd $(OBJ_ROOT) && ./test-sibo-ssd
+
+$(OBJ_ROOT)/test-sibo-ssd: tests/sibo-ssd.cpp $(ASIC9_DIR)/sibo_ssd.cpp $(ASIC9_DIR)/sibo_ssd.h $(ASIC9_DIR)/sibo_asic9.cpp $(ASIC9_DIR)/sibo_asic9.h core/src/common/storage/Io.h $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(V30_DIR) -I$(ASIC9_DIR) -Icore/src/common $(filter %.cpp,$^) -o $@
+
+.PHONY: test-v30-cost test-v30-fast-differential
+test: test-v30-cost test-v30-fast-differential
+
+test-v30-cost: $(OBJ_ROOT)/test-v30-cost
+	$<
+
+test-v30-fast-differential: $(OBJ_ROOT)/test-v30-cost
+	$< --blocks
+
+$(OBJ_ROOT)/test-v30-cost: tests/v30-cost.cpp $(ASIC9_DIR)/sibo_asic9.cpp $(ASIC9_DIR)/sibo_asic9.h $(ASIC9_DIR)/sibo_machine.cpp $(ASIC9_DIR)/sibo_machine.h $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(V30_DIR) -I$(ASIC9_DIR) $(filter %.cpp,$^) -o $@
+
+.PHONY: test-sibo-condor
+test: test-sibo-condor
+test-sibo-condor: $(OBJ_ROOT)/test-sibo-condor
+	$<
+
+$(OBJ_ROOT)/test-sibo-condor: tests/sibo-condor.cpp $(ASIC9_DIR)/sibo_condor.cpp $(ASIC9_DIR)/sibo_condor.h $(ASIC9_DIR)/sibo_asic9.cpp $(ASIC9_DIR)/sibo_asic9.h $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -I$(V30_DIR) -I$(ASIC9_DIR) $(filter %.cpp,$^) -o $@
+
+.PHONY: sibo-boot-probe
+sibo-boot-probe: $(OBJ_ROOT)/sibo-boot-probe
+
+$(OBJ_ROOT)/sibo-boot-probe: tools/sibo-boot-probe.cpp $(ASIC9_DIR)/sibo_ssd.cpp $(ASIC9_DIR)/sibo_ssd.h core/src/common/storage/Io.h $(ASIC9_DIR)/sibo_condor.cpp $(ASIC9_DIR)/sibo_condor.h $(ASIC9_DIR)/sibo_asic9.cpp $(ASIC9_DIR)/sibo_asic9.h $(ASIC9_DIR)/sibo_machine.cpp $(ASIC9_DIR)/sibo_machine.h $(V30_SOURCES) $(V30_HEADERS)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Icore/src/common -I$(V30_DIR) -I$(ASIC9_DIR) $(filter %.cpp,$^) -o $@
 
 SH3_DIR := core/src/sh3
 SH3_SOURCES := $(addprefix $(SH3_DIR)/,sh3_cpu.cpp sh3_mmu.cpp sh3_disasm.cpp)
@@ -1272,7 +1372,7 @@ test-pace-debug: $(OBJ_ROOT)/test-gdbstub-target
 benchmark-replay: out/frond
 	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' ! -name timeutil.o > $(OBJ_ROOT)/replay-core.rsp
 	$(CXX) -std=c++17 -O2 -g $(shell sdl2-config --cflags) \
-		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common -Icore/src/sh3 \
+		-Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/uarm/native -Icore/src/common -Icore/src/sh3 -Icore/src/v30 \
 		tools/benchmark-replay.cpp @$(OBJ_ROOT)/replay-core.rsp $(COMMON_LIB) \
 		$(CPU_TEST_LDLIBS) $(shell pkg-config --libs sdl2 SDL2_image) -o $(OBJ_ROOT)/benchmark-replay
 

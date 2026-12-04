@@ -36,7 +36,8 @@ import java.io.File
 // `cards`: Add device's card per slot of a two-slot machine, a drawer card's id or "" for none.
 data class MachineDraft(val device: Device, val settings: MachineSettings = MachineSettings(), val sessionId: String? = null,
                         val cards: List<String> = listOf("", ""), val zaurus: ZaurusImages.Picks = ZaurusImages.Picks(),
-                        val psionBoot: PsionProImages.Pick = PsionProImages.Pick())
+                        val psionBoot: PsionProImages.Pick = PsionProImages.Pick(),
+                        val siboAccessories: SiboAccessories.Picks = SiboAccessories.Picks())
 
 // Import, export and duplicate run here, so a recreated activity doesn't cancel them or leave the
 // Copying dialog up. The state is shared with whichever HomeModel is current.
@@ -341,7 +342,8 @@ class HomeModel(private val activity: HomeActivity) {
         machineDraft?.takeIf { it.sessionId == null }?.let {
             val picks = if (it.device == device) it.zaurus
                 else ZaurusImages.Picks(sizeGb = ZaurusCf.defaultSizeGb(device.id))
-            machineDraft = it.copy(device = device, settings = it.settings.forDevice(it.device, device), zaurus = picks)
+            machineDraft = it.copy(device = device, settings = it.settings.forDevice(it.device, device),
+                zaurus = picks, siboAccessories = it.siboAccessories.forDevice(device))
         }
     }
 
@@ -355,6 +357,25 @@ class HomeModel(private val activity: HomeActivity) {
         val draft = machineDraft ?: return
         if (!copying && draft.device.psion5mxPro && draft.sessionId == null)
             machineDraft = draft.copy(psionBoot = change(draft.psionBoot))
+    }
+
+    fun chooseSiboAccessories(change: (SiboAccessories.Picks) -> SiboAccessories.Picks) {
+        val draft = machineDraft ?: return
+        if (!copying && draft.sessionId == null)
+            machineDraft = draft.copy(siboAccessories = change(draft.siboAccessories).forDevice(draft.device))
+    }
+
+    private fun addSibo(draft: MachineDraft) {
+        val app = activity.applicationContext
+        lateinit var session: Session
+        runJob("Copying accessory images", "Couldn't add the machine", null, cancellable = true, onSuccess = { current ->
+            DevicePicker.remember(app, draft.device)
+            current.machineDraft = null
+            current.start(session)
+        }) { cancelled, _ ->
+            session = Sessions.createSibo(app, draft.device, draft.settings, draft.siboAccessories, cancelled)
+            null
+        }
     }
 
     private fun addPsionPro(draft: MachineDraft) {
@@ -452,6 +473,8 @@ class HomeModel(private val activity: HomeActivity) {
                 openFirmware(draft.device)
             } else if (draft.device.psion5mxPro) {
                 addPsionPro(draft)
+            } else if (!draft.siboAccessories.empty) {
+                addSibo(draft)
             } else {
                 val cards = if (Cards.hasSlot(draft.device, 1)) draft.cards else emptyList()
                 if (cards.size == 2 && cards[0].isNotEmpty() && cards[0] == cards[1]) {
@@ -474,7 +497,10 @@ class HomeModel(private val activity: HomeActivity) {
     fun firmwareImported(device: Device) {
         val adding = startAfterImport != null
         closeFirmware()
-        if (adding) machineDraft = machineDraft?.let { it.copy(device = device, settings = it.settings.forDevice(it.device, device)) }
+        if (adding) machineDraft = machineDraft?.let {
+            it.copy(device = device, settings = it.settings.forDevice(it.device, device),
+                siboAccessories = it.siboAccessories.forDevice(device))
+        }
     }
 
     fun restore(state: Bundle?) {
@@ -484,7 +510,8 @@ class HomeModel(private val activity: HomeActivity) {
             val id = json.optString("sessionId").takeIf(String::isNotEmpty)
             val device = Device.byId(json.optString("device"))?.takeIf { id != null || it in Device.shown } ?: return@let
             machineDraft = MachineDraft(device, MachineSettings.from(json.optJSONObject("settings"), MachineSettings.defaults(device)),
-                id, zaurus = ZaurusImages.Picks.from(json, device.id), psionBoot = PsionProImages.Pick.from(json))
+                id, zaurus = ZaurusImages.Picks.from(json, device.id), psionBoot = PsionProImages.Pick.from(json),
+                siboAccessories = SiboAccessories.Picks.from(json).forDevice(device))
         }
         firmwareOpen = state.getBoolean("firmwareOpen")
         startAfterImport = Device.byId(state.getString("startAfterImport"))?.takeIf { it in Device.shown }
@@ -496,6 +523,7 @@ class HomeModel(private val activity: HomeActivity) {
             val json = org.json.JSONObject().put("device", it.device.id).put("settings", it.settings.json()).put("sessionId", it.sessionId)
             it.zaurus.putInto(json)
             it.psionBoot.putInto(json)
+            it.siboAccessories.putInto(json)
             state.putString("machineDraft", json.toString())
         }
         state.putBoolean("firmwareOpen", firmwareOpen)

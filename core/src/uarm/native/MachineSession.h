@@ -12,6 +12,7 @@
 #include "mmiodev_MemoryStickController.h"
 #include "sdcard.h"
 #include "soc_PXA.h"
+#include "soc_Sibo.h"
 #include "ZaurusMicrodriveJournal.h"
 
 #include <algorithm>
@@ -225,6 +226,7 @@ inline bool beginMsSave(const std::filesystem::path& folder, MemoryStickControll
 // another thread while the guest goes on. finishMachineSave, back on the emulation thread, finishes
 // the card and NAND files (step 3).
 struct MachineSave {
+    std::filesystem::path copiedSsds;
     std::filesystem::path folder;
     frondSession::Contents contents;
     std::vector<std::filesystem::path> temps;
@@ -351,6 +353,8 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
     if (saveTimingWanted())
         std::cerr << "save timing: machine state " << stateMs << " ms, card and NAND step 1 "
                   << saveTimingMs(started) - stateMs << " ms" << std::endl;
+    if (auto* sibo = dynamic_cast<SocSibo*>(&soc); sibo && !sibo->CopySsdCards(folder, out.copiedSsds, why))
+        return fail(why.c_str());
     out.keep = slotCards().takenOut;
     // From here the guest's card and NAND writes are noted, for step 3 to carry onto the saved files.
     sdCardTrackWrites(true);
@@ -403,6 +407,10 @@ inline bool finishMachineSave(MachineSave& save, SoC& soc) {
     save.nand.fullPin.reset();
     save.sd2.fullPin.reset();
     if (!save.published) {
+        if (!save.copiedSsds.empty()) {
+            std::error_code ec;
+            std::filesystem::remove_all(save.copiedSsds, ec);
+        }
         abandonSdSave(save.sd);
         abandonSdSave(save.nand);
         abandonSdSave(save.sd2);
@@ -440,6 +448,8 @@ inline bool finishMachineSave(MachineSave& save, SoC& soc) {
     if (!save.saved)
         std::cerr << "save: the session file is written, but a card file could not be renamed or an unused one removed in "
                   << folder << std::endl;
+    if (finished && save.saved)
+        if (auto* sibo = dynamic_cast<SocSibo*>(&soc)) sibo->AdoptEepromFolder(folder);
     return finished && save.saved;
 }
 

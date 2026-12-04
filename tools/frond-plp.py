@@ -12,6 +12,8 @@ import sys
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('pty', type=Path, help='Frond Serial PTY path')
+    parser.add_argument('--baud', type=int, choices=(9600, 19200, 38400, 57600, 115200), default=115200,
+                        help='match the guest Remote Link baud rate (default 115200)')
     parser.add_argument('--port', type=int, default=7501, help='loopback port for plpftp (default 7501)')
     args = parser.parse_args()
     if sys.platform != 'linux':
@@ -37,7 +39,7 @@ def main():
         slave = os.open(tty, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
             os.set_inheritable(slave, True)
-            command = [ncpd, '-d', '-s', f'/proc/self/fd/{slave}', '-b', '115200', '-p', f'127.0.0.1:{args.port}']
+            command = [ncpd, '-d', '-s', f'/proc/self/fd/{slave}', '-b', str(args.baud), '-p', f'127.0.0.1:{args.port}']
             os.execve(ncpd, command, env)
         finally:
             os.close(slave)

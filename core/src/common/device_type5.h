@@ -53,6 +53,15 @@ enum DeviceType5 {
     deviceTypeOregonOsaris = 48,
     deviceTypeGeofoxOne = 49,
     deviceTypeTreo650 = 50,
+    deviceTypePsion3a = 51,
+    deviceTypeAcornPocketBook2 = 52,
+    deviceTypePsion3c = 53,
+    deviceTypePsionSiena = 54,
+    deviceTypePsion3mx = 55,
+    deviceTypePsionWorkabout = 56,
+    deviceTypePsionWorkaboutMx = 57,
+    deviceTypePsion3 = 58,
+    deviceTypeAcornPocketBook = 59,
     deviceTypeInvalid = -1
 };
 
@@ -67,6 +76,28 @@ inline constexpr bool deviceTypeHasZaurusMicrodrive5(int deviceType) {
 
 constexpr bool deviceTypeIsPsion5mxFamily5(int deviceType) {
     return deviceType == deviceTypePsion5mx || deviceType == deviceTypePsionMc218 || deviceType == deviceTypePsion5mxPro;
+}
+
+constexpr bool deviceTypeSiboHasBacklight5(int deviceType) {
+    return deviceType == deviceTypePsion3c || deviceType == deviceTypePsion3mx;
+}
+
+constexpr bool deviceTypeIsWorkabout5(int type) {
+    return type == deviceTypePsionWorkabout || type == deviceTypePsionWorkaboutMx;
+}
+
+constexpr bool deviceTypeIsAsic9Mx5(int type) {
+    return type == deviceTypePsion3mx || type == deviceTypePsionWorkaboutMx;
+}
+
+constexpr bool deviceTypeIsAsic1Sibo5(int type) {
+    return type == deviceTypePsion3 || type == deviceTypeAcornPocketBook;
+}
+
+constexpr bool deviceTypeIsSibo5(int deviceType) {
+    return deviceType == deviceTypePsion3a || deviceType == deviceTypeAcornPocketBook2 ||
+           deviceTypeIsAsic1Sibo5(deviceType) || deviceTypeSiboHasBacklight5(deviceType) ||
+           deviceType == deviceTypePsionSiena || deviceTypeIsWorkabout5(deviceType);
 }
 
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {

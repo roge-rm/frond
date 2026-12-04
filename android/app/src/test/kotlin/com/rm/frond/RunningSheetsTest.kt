@@ -31,7 +31,8 @@ class RunningSheetsTest {
 
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
-            val expected = if (device.treo650) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
+            val expected = if (device.sibo || device.treo650 || device.epoc && !device.serialPort)
+                listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
             assertEquals(device.id, expected, RunningSheets.barSheets(device))
             assertEquals("Storage", RunningSheets.title(Sheet.CARD, device))
         }

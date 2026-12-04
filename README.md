@@ -2,7 +2,7 @@
 
 Frond is a PDA emulator for Linux and Android, for running apps and games and writing your own. There are builds for Windows and macOS too, untested.
 
-It runs Palm OS, Windows CE, Windows Mobile, Psion EPOC and Sharp Zaurus Linux devices so far, with sound, cards, infrared, Bluetooth, sync, networking and saved sessions. The table below shows each one and what it has.
+It runs Palm OS, Windows CE, Windows Mobile, Psion SIBO and EPOC, and Sharp Zaurus Linux devices. Depending on the model, Frond supports sound, cards, infrared, Bluetooth, sync and networking, and it saves sessions. The table below shows each one and what it has.
 
 Frond started as a fork of [CloudpilotEmu](https://github.com/cloudpilot-emu/cloudpilot-emu) (and [uARM](https://github.com/uARM-Palm/uARM)) but has since grown much larger in scope. Frond now emulates many devices beyond Palm OS, sports a customized version of the Dynarmic JIT, simulates a wide variety of peripherals and attached devices, provides a unified syncronization manager for PIM/application management, and more.
 
@@ -58,7 +58,7 @@ Dan
 
 ## Devices
 
-| Device | OS | Screen | Card | [Sound](doc/using-frond.md#settings) | [IR](doc/using-frond.md#infrared) | [Bluetooth](doc/using-frond.md#bluetooth) | [Net](doc/using-frond.md#network) | [HotSync](doc/using-frond.md#serial-port) |
+| Device | OS | Screen | Card | [Sound](doc/using-frond.md#settings) | [IR](doc/using-frond.md#infrared) | [Bluetooth](doc/using-frond.md#bluetooth) | [Net](doc/using-frond.md#network) | [Host link](doc/using-frond.md#serial-port) |
 |---|---|---|---|---|---|---|---|---|
 | **Palm OS 5, ARM** | | | | | | | | |
 | Palm T\|X | 5.4 | 320×480 colour | SD | yes | yes | yes | virtual Wi-Fi | USB, serial |
@@ -97,6 +97,13 @@ Dan
 | HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
+| **Psion SIBO, V30** | | | | | | | | |
+| Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
+| Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
+| Psion Series 3c, Series 3mx | SIBO | 480×160 grey | two SSD slots | yes | yes | | | Remote Link |
+| Psion Siena | SIBO | 240×160 grey | external SSD drive | buzzer | yes | | | Remote Link |
+| Psion Workabout | SIBO | 240×100 grey | two SSD slots | buzzer | | | | LIF dock and expansion serial |
+| Psion Workabout MX | SIBO | 240×100 grey | two SSD slots | buzzer | yes | | PPP | LIF dock and expansion serial |
 | **Psion EPOC, ARM** | | | | | | | | |
 | Psion Revo | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
 | Psion Revo Plus (also sold as Diamond Mako) | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
@@ -115,7 +122,8 @@ Dan
 - The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](doc/using-frond.md#68k-palm-serial-and-ppp).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](doc/using-frond.md#activesync).
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](doc/using-frond.md#hp-360lx).
-- The Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](doc/using-frond.md#psion-revo), [Series 5mx family](doc/using-frond.md#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](doc/using-frond.md#psion-series-5-oregon-osaris-and-geofox-one).
+- The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](doc/using-frond.md#psion-sibo).
+- The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](doc/using-frond.md#psion-revo), [Series 5mx family](doc/using-frond.md#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](doc/using-frond.md#psion-series-5-oregon-osaris-and-geofox-one).
 - The Zaurus clamshells run Sharp's Qtopia on Linux. Each takes its own NAND backup. The SL-C3000, SL-C3100 and SL-C3200 also need an internal CF image, which Frond can build. See [Sharp Zaurus setup](doc/using-frond.md#sharp-zaurus-sl-c3000).
 
 What each device has, and what isn't done yet, is in [Availability and limits](doc/using-frond.md#availability-and-limits) and its [Device notes](doc/using-frond.md#device-notes).
@@ -173,6 +181,9 @@ These builds are made as is and I haven't tried them. Get them from [Releases](h
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
+| Psion Series 3, Acorn Pocket Book | 512 KiB stock SIBO ROM for the chosen model | none |
+| Psion Siena | 1 MiB stock SIBO ROM | none |
+| Psion Series 3a, Pocket Book II, Series 3c, Series 3mx, Workabout and Workabout MX | 2 MiB stock SIBO ROM for the chosen model | none |
 | Psion Revo and Revo Plus | one 8 MiB EPOC ROM file | none |
 | Psion Revo 618c | one 16 MiB EPOC ROM file | none |
 | Psion Series 5mx | 16 MiB UK EPOC 1.05 (260) ROM | none |
@@ -185,7 +196,7 @@ These builds are made as is and I haven't tried them. Get them from [Releases](h
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
 
-Frond works out the device from the NOR and never changes your files. Which ROM each 68k device and the Zodiac take is in [Firmware and machines](doc/using-frond.md#firmware-and-machines).
+Frond works out the device from the NOR and never changes your files. The exact SIBO ROM versions are in [Psion SIBO](doc/using-frond.md#psion-sibo). Which ROM each 68k device and the Zodiac take is in [Firmware and machines](doc/using-frond.md#firmware-and-machines).
 
 ### Your first machine
 

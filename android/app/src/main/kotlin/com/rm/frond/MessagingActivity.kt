@@ -28,6 +28,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -46,6 +49,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.rm.frond.ui.FrondTheme
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -54,13 +59,16 @@ import kotlinx.coroutines.withContext
 class MessagingActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { FrondTheme { Centre(MessagingCentre.selected(intent), ::finish) } }
+        setContent {
+            FrondTheme { Centre(MessagingCentre.selected(intent), MessagingCentre.showFaxes(intent), ::finish) }
+        }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun Centre(initial: String?, back: () -> Unit) {
+    private fun Centre(initial: String?, initialFaxes: Boolean, back: () -> Unit) {
         val scope = rememberCoroutineScope()
+        var showFaxes by rememberSaveable { mutableStateOf(initialFaxes) }
         var recipients by remember { mutableStateOf(emptyList<MessagingCentre.Recipient>()) }
         var selected by rememberSaveable { mutableStateOf(initial.orEmpty()) }
         var messages by remember { mutableStateOf(emptyList<MessagingCentre.Message>()) }
@@ -80,7 +88,8 @@ class MessagingActivity : ComponentActivity() {
         suspend fun refresh(number: String) {
             messages = withContext(Dispatchers.IO) { MessagingCentre.messages(applicationContext, number) }
         }
-        LaunchedEffect(recipient?.number) {
+        LaunchedEffect(recipient?.number, showFaxes) {
+            if (showFaxes) return@LaunchedEffect
             val number = recipient?.number ?: return@LaunchedEffect
             messages = emptyList()
             while (true) {
@@ -119,6 +128,14 @@ class MessagingActivity : ComponentActivity() {
                 } })
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+                PrimaryTabRow(selectedTabIndex = if (showFaxes) 1 else 0) {
+                    Tab(selected = !showFaxes, onClick = { showFaxes = false }, text = { Text("Messages") })
+                    Tab(selected = showFaxes, onClick = { showFaxes = true }, text = { Text("Faxes") })
+                }
+                if (showFaxes) {
+                    Faxes()
+                    return@Column
+                }
                 SelectionContainer {
                     Text(MessagingCentre.centreNumber, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -222,4 +239,63 @@ class MessagingActivity : ComponentActivity() {
                 }) { Text("Discard") } })
         }
     }
+
+    @Composable
+    private fun Faxes() {
+        val scope = rememberCoroutineScope()
+        var pages by remember { mutableStateOf<List<MessagingFaxes.Page>?>(null) }
+        var machine by rememberSaveable { mutableStateOf<String?>(null) }
+        var filename by rememberSaveable { mutableStateOf<String?>(null) }
+        var saving by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                pages = withContext(Dispatchers.IO) { MessagingCentre.faxes(applicationContext) }
+                delay(2000)
+            }
+        }
+        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/tiff")) { uri ->
+            val id = machine
+            val name = filename
+            machine = null
+            filename = null
+            if (uri != null && id != null && name != null) scope.launch {
+                saving = true
+                error = false
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bytes = MessagingCentre.faxPage(applicationContext, id, name)
+                            ?: return@runCatching false
+                        contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+                    }.getOrDefault(false)
+                }
+                error = !saved
+                saving = false
+            }
+        }
+
+        if (error) Text("Couldn't save the fax.", color = MaterialTheme.colorScheme.error)
+        val rows = pages.orEmpty()
+        if (pages?.isEmpty() == true) Text("No fax pages yet.", Modifier.padding(top = 16.dp))
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(rows, key = { "${it.machineId}/${it.name}" }) { page ->
+                val date = remember(page.modified) {
+                    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(page.modified))
+                }
+                ListItem(
+                    headlineContent = { Text(page.machineName) },
+                    supportingContent = { Text("${page.name} · $date") },
+                    trailingContent = {
+                        TextButton(enabled = !saving && filename == null, onClick = {
+                            error = false
+                            machine = page.machineId
+                            filename = page.name
+                            save.launch(page.name)
+                        }) { Text("Save TIFF…") }
+                    }
+                )
+            }
+        }
+    }
+
 }

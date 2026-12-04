@@ -177,7 +177,7 @@ class MainWindow : public QMainWindow {
     void showSerialLink(const QJsonObject& status);
     void showConnections();
     QString messagingRoot() const;
-    void showMessages(const QString& selected = {});
+    void showMessages(const QString& selected = {}, bool showFaxes = false);
     void failure(const QString& message, const QString& details = {});
     // A status message: beside the name in the bar while a machine runs, else in the status bar.
     void notify(const QString& text, int ms = 5000);
@@ -403,6 +403,10 @@ class MainWindow : public QMainWindow {
     QWidget* zaurusRemoteKeys{};
     QTimer* zaurusRemoteRelease{};
     QString zaurusRemoteState, zaurusRemoteKey, zaurusUpdateState, zaurusResetCount;
+    QWidget *siboKeys{}, *siboStorage{}, *siboFax{};
+    QPushButton *siboDoor{}, *siboSlotA{}, *siboSlotB{};
+    QStringList siboSsd;
+    bool siboFactorySpell{false};
     QWidget *hpPanelKeys{}, *hpCfSocketRow{}, *hpPcCardRow{};
     QCheckBox *hpCfAdapter{}, *hpPcModem{}, *hpPcEthernet{};
     QString hpCfSocketState, hpPcCardState;
