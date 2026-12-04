@@ -24,6 +24,12 @@
 
 #include "FileUtil.h"
 
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 using namespace std;
 
 namespace {
@@ -325,7 +331,8 @@ namespace {
         command = _command;
         arguments = _arguments;
 
-        while (command) cvExecuteTask.wait(lock);
+        // Stop ends the wait too: the guest loop may already be gone and never run the command.
+        while (command && !stop) cvExecuteTask.wait(lock);
     }
 
     void CmdQuit(vector<string> args, cli::CommandEnvironment& env, void* context) {
@@ -377,6 +384,14 @@ namespace {
         cout << endl << flush;
     }
 
+    bool StdinIsTerminal() {
+#ifdef _WIN32
+        return _isatty(_fileno(stdin));
+#else
+        return isatty(STDIN_FILENO);
+#endif
+    }
+
     void ThreadMain() {
         char* breakCharacters = strdup(" \t");
 
@@ -407,7 +422,12 @@ namespace {
 #endif
             }
 
-            if (!lineBuffer) lineBuffer = strdup("quit");
+            // End of input quits from a terminal (Ctrl+D). Run with stdin from /dev/null, a file or a
+            // closed pipe (a launcher, a tool), the machine keeps running without the console.
+            if (!lineBuffer) {
+                if (!StdinIsTerminal()) break;
+                lineBuffer = strdup("quit");
+            }
 
 #ifndef FROND_NO_READLINE
             add_history(lineBuffer);
@@ -458,7 +478,7 @@ namespace cli {
             stop = true;
         }
 
-        cvExecuteTask.notify_one();
+        cvExecuteTask.notify_all();
 
         cliThread.join();
 
