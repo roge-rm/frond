@@ -33,12 +33,13 @@ inline QString treoVariantKey(const QString& ipl) {
     }
 }
 
-// "other" holds an updater imported with "Allow unsupported ROMs" whose IPL isn't a stock one; it runs with --any-firmware.
+// "other" holds an updater imported with "Allow unsupported ROMs" that isn't a stock one (its IPL may still be); it runs
+// with --any-firmware. Only the stock GSM 1.20 and Sprint 1.12 updaters fill "gsm" and "sprint".
 inline bool treoVariantInstalled(const QString& root, const QString& variant) {
     if (variant != "gsm" && variant != "sprint" && variant != "other") return false;
     const auto path = treoVariantFolder(root, variant);
     const bool other = variant == "other";
-    return treoVariantKey(path + "/nor.bin") == (other ? QString() : variant) && treoPair(path + "/nor.bin", path + "/nand.bin", other);
+    return (other || treoVariantKey(path + "/nor.bin") == variant) && treoPair(path + "/nor.bin", path + "/nand.bin", other);
 }
 
 inline QStringList treoInstalled(const QString& root) {
@@ -88,15 +89,15 @@ inline QString importTreo(const QString& root, const QString& input, bool anyFir
     const bool known = treoUpdater(input);
     const auto error = treo650Firmware::ImportUpdater(input.toStdString(), nor.toStdString(), nand.toStdString(), anyFirmware);
     if (!error.empty()) return QString::fromStdString(error);
-    auto variant = treoVariantKey(nor);
-    if (variant.isEmpty() && anyFirmware) variant = QStringLiteral("other");
+    const auto variant = known ? treoVariantKey(nor) : anyFirmware ? QStringLiteral("other") : QString();
     if (!treoPair(nor, nand, variant == "other") || variant.isEmpty()) return QStringLiteral("Couldn't read the Treo 650 firmware.");
     if (unsupportedUsed) *unsupportedUsed = !known;
 
     QLockFile lock(directory + "/.firmware.lock");
     lock.setStaleLockTime(0);
     if (!lock.tryLock(5000)) return QStringLiteral("Couldn't lock the firmware folder.");
-    if (!treoVariantInstalled(root, variant)) {
+    // A new "other" import always replaces the old one.
+    if (variant == "other" || !treoVariantInstalled(root, variant)) {
         const auto target = treoVariantFolder(root, variant);
         const auto backup = scratch.filePath("previous");
         const QFileInfo info(target);

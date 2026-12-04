@@ -114,6 +114,38 @@ class FirmwareInputTest : public QObject {
         QCOMPARE(frondFirmware::importTreo(root, sprint), QString());
         QVERIFY(sentinel.open(QIODevice::ReadOnly));
         QCOMPARE(sentinel.readAll(), QByteArray("sprint"));
+        sentinel.close();
+
+        // An updater that isn't a stock one (a changed byte in the EXE's DOS stub, stock IPL inside): refused without
+        // the setting, and with it goes to "other", never into gsm. A second one replaces "other".
+        QFile exe(fixtures.filePath("Treo_650_Updater_1_20_LAP.exe"));
+        if (!exe.open(QIODevice::ReadOnly)) QSKIP("Put the extracted GSM 1.20 EXE next to the zips for the unsupported updater case.");
+        auto bytes = exe.readAll();
+        bytes[0x50] = char(bytes[0x50] ^ 0x20);
+        const auto changed = target.filePath("changed.exe");
+        QFile out(changed);
+        QVERIFY(out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size());
+        out.close();
+        QVERIFY(!frondFirmware::treoUpdater(changed));
+        QVERIFY(!frondFirmware::importTreo(root, changed).isEmpty());
+        const auto gsmIpl = frondFirmware::treoVariantFolder(root, "gsm") + "/nor.bin";
+        const auto gsmBefore = QFileInfo(gsmIpl).lastModified();
+        bool used = false;
+        QCOMPARE(frondFirmware::importTreo(root, changed, true, &used), QString());
+        QVERIFY(used);
+        QCOMPARE(frondFirmware::treoSelected(root), QString("other"));
+        QVERIFY(frondFirmware::storedAnyFirmware(root, frondFirmware::treoDevice));
+        QCOMPARE(frondFirmware::treoInstalled(root), QStringList({"gsm", "sprint", "other"}));
+        QCOMPARE(QFileInfo(gsmIpl).lastModified(), gsmBefore);
+        QFile kept(frondFirmware::treoVariantFolder(root, "other") + "/kept");
+        QVERIFY(kept.open(QIODevice::WriteOnly));
+        kept.close();
+        QCOMPARE(frondFirmware::importTreo(root, changed, true, &used), QString());
+        QVERIFY(!kept.exists());
+        QVERIFY(frondFirmware::ready(root, frondFirmware::treoDevice));
+        QCOMPARE(frondFirmware::importTreo(root, gsm), QString());
+        QCOMPARE(frondFirmware::treoSelected(root), QString("gsm"));
+        QVERIFY(!frondFirmware::storedAnyFirmware(root, frondFirmware::treoDevice));
     }
     // The last 3 devices, newest first; a repeat moves to the front.
     void recentDevices() {
