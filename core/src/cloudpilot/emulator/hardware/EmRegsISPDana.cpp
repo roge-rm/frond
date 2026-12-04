@@ -1,5 +1,6 @@
 #include "EmRegsISPDana.h"
 #include <cstdio>
+#include <cstdlib>
 #include "EmCPU68K.h"
 #include "EmHAL.h"
 #include <algorithm>
@@ -10,15 +11,118 @@
 // Floating bus value for a refused read of this width.
 static uint32 Floating(int size) { return size==1 ? 0xff : size==2 ? 0xffff : 0xffffffff; }
 
-void EmRegsISPDana::CycleThunk(void* context, uint64, bool) {
-    static_cast<EmRegsISPDana*>(context)->SettleLoadedPorts();
-    static_cast<EmRegsISPDana*>(context)->Tick();
+// Runs after every guest instruction. Before the next event only the pin and the wake are
+// repeated, as the full Tick would; the counters it would advance catch up in Sync.
+void EmRegsISPDana::CycleThunk(void* context, uint64 now, bool) {
+    auto& isp=*static_cast<EmRegsISPDana*>(context);
+    if(now<isp.nextEvent && now>=isp.lastSeen) {
+#ifdef FROND_ISP_TICK_VERIFY
+        isp.VerifyQuiet(now);
+#endif
+        isp.lastSeen=now;
+        if(isp.pinSink) isp.pinSink(isp.pinContext,isp.pinLevel);
+        if(isp.wakeArmed) EmHAL::WakeAt(isp.wakeTarget,now);
+        return;
+    }
+    isp.CycleFull();
 }
+void EmRegsISPDana::CycleFull() {
+    dirty=false;
+    Sync();
+    SettleLoadedPorts();
+    Tick();
+    PlanNextEvent();
+    if(dirty) nextEvent=0;
+}
+// The first consumer cycle at which Tick would do more than count: a reset ends (delta reaches
+// its count) or the frame counter passes zero (bits reach remaining+1). The wake and pin are
+// the ones Tick just gave; both stay the same until then. The wake cycle is fixed because
+// (remaining+1)*hz-fractional falls by exactly 12 MHz per cycle.
+void EmRegsISPDana::PlanNextEvent() {
+    uint64 next=~uint64(0);
+    if(resetCycles) next=std::min(next,lastCycle+resetCycles);
+    for(auto cycles:portResetCycles) if(cycles) next=std::min(next,lastCycle+cycles);
+    wakeArmed=false;
+    if((regs[1]&0xc0)==0x80) {
+        const uint64 phase=((regs[0x0e]&0x3fff)+1)*cachedHz;
+        const uint64 needed=phase>fractional ? phase-fractional : 1;
+        const uint64 frame=lastCycle+(needed+11999999)/12000000;
+        next=std::min(next,frame);
+        if((regs[0x20]&1) && ((hostArmed && (regs[0x2c]&4) && (regs[0x25]&2)) || (regs[0x25]&1))) {
+            wakeArmed=true; wakeTarget=frame;
+        }
+    }
+    const bool active=(regs[0x20]&1) && (regs[0x24]&regs[0x25]&0x77);
+    pinLevel=active ? bool(regs[0x20]&4) : !bool(regs[0x20]&4);
+    nextEvent=next;
+}
+#ifdef FROND_ISP_TICK_VERIFY
+// Checks that the full path at this cycle would only count, and give the cached pin and wake.
+void EmRegsISPDana::VerifyQuiet(uint64 now) const {
+    auto fail=[&](const char* what) {
+        std::fprintf(stderr,"ISP tick verify: %s at cycle %llu\n",what,(unsigned long long)now); std::abort();
+    };
+    if(dirty) fail("dirty");
+    for(unsigned i=0;i<2;++i) if(loadedPorts[i] && !hostTargets[i]) fail("loaded port");
+    if(now!=CurrentCycle()) fail("cycle argument");
+    const uint64 delta=now-lastCycle;
+    if(resetCycles && delta>=resetCycles) fail("reset end");
+    for(auto cycles:portResetCycles) if(cycles && delta>=cycles) fail("port reset end");
+    if((regs[4]&0x80000000) && (regs[3]&regs[4]&0x7f) && !(regs[0x24]&0x10)) fail("interrupt status");
+    const bool active=(regs[0x20]&1) && (regs[0x24]&regs[0x25]&0x77);
+    if(pinLevel!=(active ? bool(regs[0x20]&4) : !bool(regs[0x20]&4))) fail("pin");
+    bool wake=false; uint64 target=0;
+    if((regs[1]&0xc0)==0x80) {
+        const uint64 hz=ClockHz();
+        if(hz!=cachedHz) fail("clock");
+        uint64 bits=(delta/hz)*12000000;
+        uint64 phase=(delta%hz)*12000000+fractional;
+        bits+=phase/hz; const uint64 frac=phase%hz;
+        const uint64 remaining=regs[0x0e]&0x3fff;
+        if(bits>remaining) fail("frame");
+        const uint64 left=remaining-bits;
+        if((regs[0x20]&1) && ((hostArmed && (regs[0x2c]&4) && (regs[0x25]&2)) || (regs[0x25]&1))) {
+            const uint64 p=(left+1)*hz;
+            const uint64 needed=p>frac ? p-frac : 1;
+            wake=true; target=now+(needed+11999999)/12000000;
+        }
+    }
+    if(wake!=wakeArmed || (wake && target!=wakeTarget)) fail("wake");
+    // Step the shadow as the old Tick would have, events excluded by the checks above.
+    if(!shadow.valid) return;
+    if(now<shadow.lastCycle) fail("shadow rewind");
+    const uint64 step=now-shadow.lastCycle; shadow.lastCycle=now;
+    if(shadow.resetCycles) shadow.resetCycles-=step;
+    for(auto& cycles:shadow.ports) if(cycles) cycles-=step;
+    if((regs[1]&0xc0)!=0x80) { shadow.fractional=0; return; }
+    const uint64 hz=ClockHz();
+    uint64 bits=(step/hz)*12000000;
+    uint64 phase=(step%hz)*12000000+shadow.fractional;
+    bits+=phase/hz; shadow.fractional=phase%hz;
+    uint64 remaining=shadow.frame&0x3fff;
+    if(remaining && bits>=remaining) shadow.frame=(shadow.frame&0x3fff)|(regs[0x0d]&0x80000000);
+    if(bits>remaining) fail("shadow frame");
+    remaining-=bits;
+    shadow.frame=(shadow.frame&0x80000000)|remaining;
+}
+void EmRegsISPDana::ShadowCheck() const {
+    if(!shadow.valid || shadow.lastCycle!=lastCycle) return;
+    if(shadow.fractional!=fractional || shadow.resetCycles!=resetCycles || shadow.ports!=portResetCycles ||
+       shadow.frame!=regs[0x0e]) {
+        std::fprintf(stderr,"ISP tick verify: catch-up differs from the per-instruction counters at cycle %llu\n",
+                     (unsigned long long)lastCycle);
+        std::abort();
+    }
+}
+#endif
 void EmRegsISPDana::Initialize() {
     EmRegs::Initialize();
     EmHAL::AddCycleConsumer(CycleThunk,this);
+    // Sync converts the cycles since the last full Tick at the clock then, so a new clock stops it.
+    clockHandle=EmHAL::onSystemClockChange.AddHandler([this]() { Touch(); });
 }
 void EmRegsISPDana::Dispose() {
+    EmHAL::onSystemClockChange.RemoveHandler(clockHandle);
     EmHAL::RemoveCycleConsumer(CycleThunk,this);
     EmRegs::Dispose();
 }
@@ -31,10 +135,11 @@ static bool KnownDeviceCommand(uint16 c) {
 }
 
 void EmRegsISPDana::Reset(Bool hardware) {
+    Touch();
     HostCancelled();
     EmRegs::Reset(hardware);
     if (!hardware) return;
-    lastCycle = CurrentCycle(); fractional=0; resetCycles=0;
+    lastCycle = CurrentCycle(); lastSeen=lastCycle; fractional=0; resetCycles=0;
     regs.fill(0);
     regs[0] = 0x10; // OHCI revision, not chip revision.
     regs[0x0d] = 0x2edf;
@@ -52,14 +157,15 @@ void EmRegsISPDana::Reset(Bool hardware) {
 void EmRegsISPDana::RefreshHostInterrupt() {
     if ((regs[4]&0x80000000) && (regs[3]&regs[4]&0x7f)) regs[0x24]|=0x10;
     bool active=(regs[0x20]&1) && (regs[0x24]&regs[0x25]&0x77);
-    if(hostIrqSink) hostIrqSink(active ? bool(regs[0x20]&4) : !bool(regs[0x20]&4));
+    if(pinSink) pinSink(pinContext,active ? bool(regs[0x20]&4) : !bool(regs[0x20]&4));
 }
 bool EmRegsISPDana::HostInterruptPending() {
-    Tick(); RefreshHostInterrupt();
+    Touch(); Tick(); RefreshHostInterrupt();
     return (regs[0x20]&1) && (regs[0x24]&regs[0x25]&0x77);
 }
 void EmRegsISPDana::SetHostConnection(unsigned index, bool attached, bool lowSpeed) {
     if(index>=2) throw std::runtime_error("ISP invalid root port");
+    Touch();
     if(!attached) CancelHostWork(int(index));
     Tick(); hostAttached[index]=attached; hostLowSpeed[index]=attached && lowSpeed;
     auto& p=regs[0x15+index];
@@ -92,9 +198,25 @@ void EmRegsISPDana::SetSubBankHandlers() {
 uint64 EmRegsISPDana::CurrentCycle() const { return gCPU68K ? gCPU68K->CycleNow() : 0; }
 uint64 EmRegsISPDana::ClockHz() const { return EmHAL::GetSystemClockFrequency(); }
 void EmRegsISPDana::Tick() {
-    uint64 now = CurrentCycle();
+    Sync();
+    Advance(CurrentCycle(),false);
+}
+#ifdef FROND_ISP_TICK_VERIFY
+void EmRegsISPDana::Advance(uint64 now, bool quiet) {
+    if(quiet && (now<lastCycle || now>=nextEvent)) {
+        std::fprintf(stderr,"ISP tick verify: catch-up past an event\n"); std::abort();
+    }
+    Count(now,quiet);
+    if(quiet) ShadowCheck(); else ShadowTake();
+}
+#else
+void EmRegsISPDana::Advance(uint64 now, bool quiet) { Count(now,quiet); }
+#endif
+// quiet: Sync's catch-up to a cycle before the next event. It only counts, so it skips the pin and
+// wake (the consumer gave them already) and uses the clock the last full Tick saw.
+void EmRegsISPDana::Count(uint64 now, bool quiet) {
     if (now < lastCycle) { lastCycle=now; fractional=0; }
-    uint64 delta=now-lastCycle; lastCycle=now;
+    uint64 delta=now-lastCycle; lastCycle=now; lastSeen=now;
     if (resetCycles) {
         if (delta>=resetCycles) { resetCycles=0; regs[2]&=~1u; }
         else resetCycles-=delta;
@@ -106,10 +228,11 @@ void EmRegsISPDana::Tick() {
             regs[0x15+i]=(regs[0x15+i]&~0x40014u)|0x100002;
         } else portResetCycles[i]-=delta;
     }
-    RefreshHostInterrupt();
+    if(!quiet) RefreshHostInterrupt();
     if ((regs[1] & 0xc0)!=0x80) { fractional=0; return; }
-    uint64 hz=ClockHz();
+    uint64 hz=quiet ? cachedHz : ClockHz();
     if (!hz) throw std::runtime_error("ISP missing system clock");
+    cachedHz=hz;
     // 12 MHz USB bit times, with sub-bit phase in system-clock units.
     // Divide before multiplying so a long idle cannot overflow the conversion.
     uint64 bits=(delta/hz)*12000000;
@@ -138,13 +261,14 @@ void EmRegsISPDana::Tick() {
     // A frame that can raise an interrupt (an armed ATL list, or SOF) wakes a sleeping CPU at its
     // boundary, so the interrupt isn't late. A late one leaves the guest's handler running into the
     // next frame, which completes the list it just armed, and its clear then loses that interrupt.
-    if((regs[0x20]&1) && ((hostArmed && (regs[0x2c]&4) && (regs[0x25]&2)) || (regs[0x25]&1))) {
+    if(!quiet && (regs[0x20]&1) && ((hostArmed && (regs[0x2c]&4) && (regs[0x25]&2)) || (regs[0x25]&1))) {
         const uint64 phase=(remaining+1)*hz;
         const uint64 needed=phase>fractional ? phase-fractional : 1;
         EmHAL::WakeAt(now+(needed+11999999)/12000000,now);
     }
 }
 uint32 EmRegsISPDana::Read(emuptr address, int size) {
+    Touch();
     SettleLoadedPorts();
     Tick();
     if (size==2 && address==GetAddressStart()+4) return DeviceRead();
@@ -175,6 +299,7 @@ uint32 EmRegsISPDana::Read(emuptr address, int size) {
     return result;
 }
 void EmRegsISPDana::Write(emuptr address, int size, uint32 value) {
+    Touch();
     SettleLoadedPorts();
     if (size==2 && address==GetAddressStart()+6) {
         DeviceCommand(value & 0xff);
@@ -463,8 +588,9 @@ template <typename T> void EmRegsISPDana::StateFields(T& h) { h.Do64(lastCycle).
         .DoBool(dcUnlocked).DoBool(dcSuspended).Do32(dcInterrupt)
         .Do32(dcInterruptEnable).Do32(dcLatch).Do32(dcWord).Do64(resetCycles);
     for (auto& value : regs) h.Do32(value); }
-void EmRegsISPDana::Save(Savestate<ChunkType>& s) { SaveState(s); }
-void EmRegsISPDana::Save(SavestateProbe<ChunkType>& s) { SaveState(s); }
+// Sync first, so the saved counters are the ones the last consumer cycle left.
+void EmRegsISPDana::Save(Savestate<ChunkType>& s) { Sync(); SaveState(s); }
+void EmRegsISPDana::Save(SavestateProbe<ChunkType>& s) { Sync(); SaveState(s); }
 template <typename T> void EmRegsISPDana::SaveState(T& s) {
 
     auto* c=s.GetChunk(ChunkType::regsISPDana); if(!c) return;
@@ -476,6 +602,14 @@ template <typename T> void EmRegsISPDana::SaveState(T& s) {
     h.Do32(hostWritten);
 }
 void EmRegsISPDana::Load(SavestateLoader<ChunkType>& l) {
+    Touch();
+    // Nothing to catch up while loading: a callback that reaches Sync must not count from the
+    // loaded lastCycle to the old lastSeen.
+    lastSeen=0;
+    LoadState(l);
+    lastSeen=lastCycle;
+}
+void EmRegsISPDana::LoadState(SavestateLoader<ChunkType>& l) {
 
     auto* c=l.GetChunk(ChunkType::regsISPDana);
     if(!c) { l.NotifyError(); return; }
@@ -870,6 +1004,7 @@ void EmRegsISPDana::SettleLoadedPorts() {
 }
 void EmRegsISPDana::DropLoadedPort(unsigned port) {
     if(port>=2) throw std::runtime_error("ISP invalid target port");
+    Touch();
     if(!loadedPorts[port]) return;
     loadedPorts[port]=false; hostTargets[port]={};
     auto& p=regs[0x15+port];
@@ -889,6 +1024,7 @@ void EmRegsISPDana::SetPortSupply(unsigned port, bool on) {
 }
 void EmRegsISPDana::SetHostTarget(unsigned port, HostTarget target) {
     if(port>=2) throw std::runtime_error("ISP invalid target port");
+    Touch();
     if(loadedPorts[port]) {
         // The saved connection: the device comes back without a connect change.
         hostTargets[port]=std::move(target);
@@ -990,7 +1126,8 @@ void EmRegsISPDana::FailHostList(std::array<uint8,4096>& data, unsigned written,
 // Cycle stamps follow the session's new cycle unit. The remaining reset times grow with it, but never
 // past a fresh reset's length, so a later load still accepts them.
 void EmRegsISPDana::ScaleCycles(uint32 factor) {
-    lastCycle*=factor;
+    Touch();
+    lastCycle*=factor; lastSeen=lastCycle;
     uint64 hz=ClockHz();
     resetCycles*=factor;
     for(auto& cycles:portResetCycles) cycles*=factor;
