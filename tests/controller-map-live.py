@@ -26,7 +26,9 @@ import palm_boot  # noqa: E402
 
 CORE = Path(os.environ.get('FROND_CORE', ROOT / 'out/frond'))
 BUTTON_B = 1  # SDL_CONTROLLER_BUTTON_B
-STATUS_ROWS = 40  # the clock in the status bar changes on its own
+# The clocks in the top status bar and the bottom bar change on their own (rows of the 320x480 T|X screen).
+STATUS_ROWS = 40
+BOTTOM_ROWS = 32
 
 
 def session_path():
@@ -102,7 +104,7 @@ class Core:
             assert time.monotonic() < end, 'no frame'
             time.sleep(0.1)
         time.sleep(0.3)
-        return palm_boot.png_rows(path)[STATUS_ROWS:]
+        return palm_boot.png_rows(path)[STATUS_ROWS:-BOTTOM_ROWS]
 
     def press(self, button):
         for down in (1, 0):
