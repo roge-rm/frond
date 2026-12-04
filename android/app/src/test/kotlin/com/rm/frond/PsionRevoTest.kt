@@ -207,6 +207,25 @@ class PsionRevoTest {
         assertEquals(series5mx, Firmware.detect(mx))
         assertNull(Firmware.check(series5mx, mx, null))
         assertEquals("This is a Psion Series 5mx ROM image. Choose Psion Series 5mx.", Firmware.check(r618c, mx, null))
+        // The OEM build 254 holds only its used ROM, with the 16 MiB logical ROM in its header.
+        val oem = epocRom(0x98e000L, 16L shl 20)
+        assertEquals(Firmware.EpocRom.NONE, Firmware.epocRom(oem))
+        RandomAccessFile(oem, "rw").use {
+            le32(it, 0x80, 0x00fe0501L)
+            le32(it, 0x84, 0x5f691000L)
+        }
+        assertEquals(Firmware.EpocRom.SERIES_5MX, Firmware.epocRom(oem))
+        assertEquals(series5mx, Firmware.detect(oem))
+        assertNull(Firmware.check(series5mx, oem, null))
+        assertEquals("This is a Psion Series 5mx ROM image. Choose Psion Series 5mx.", Firmware.check(revo, oem, null))
+        RandomAccessFile(oem, "rw").use { le32(it, 0x90, 0x98e000L) }
+        assertEquals(Firmware.EpocRom.NONE, Firmware.epocRom(oem))
+        val padded = epocRom(16L shl 20)
+        RandomAccessFile(padded, "rw").use {
+            le32(it, 0x80, 0x00fe0501L)
+            le32(it, 0x84, 0x5f691000L)
+        }
+        assertEquals(Firmware.EpocRom.SERIES_5MX, Firmware.epocRom(padded))
         val sixteen = "This is a Psion Revo 618c ROM image. Choose Psion Revo 618c."
         for (d in listOf(revo, plus, Device.TX)) assertEquals(sixteen, Firmware.check(d, big, null))
         for (bad in listOf(epocRom(8L shl 20, 16L shl 20), epocRom(4L shl 20), tmp.newFile().apply { writeBytes(ByteArray(8 shl 20)) })) {

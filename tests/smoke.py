@@ -8,7 +8,7 @@ Sessions, firmware copies and everything made here stay private under build/smok
 ready session or firmware is skipped with the command that makes it. A new device is an entry in SMOKE.
 FROND_CORE picks another core binary, like build/out/frond-jit (make frond-jit) for the Fast engine.
 FROND_DEVICE_IMAGES is the firmware folder (the deviceimages/palm layout, with Palm/TX/ and so on below it); the
-firmware steps are skipped without it. FROND_PSION_IMAGES supplies the private 5mx.bin, mc218.bin,
+firmware steps are skipped without it. FROND_PSION_IMAGES supplies the private 5mx.bin, 5mx-254.bin (OEM build 254), mc218.bin,
 pro.bin (v1.09 flash), pro-de.bin (German OS) and pro-en.img (raw CF with the patched English OS).
 FROND_SIBO_IMAGES supplies the private SIBO ROMs (rom/, mame/pocketbk/ and mame/pocketbk2/).
 Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
@@ -109,6 +109,7 @@ SMOKE = {
     'geofox-one': {'nor': PSION / 'geofox.bin',
                    'psion': True, 'word_key': 94 + 5 * 12 + 2, 'area': (0, 0, 570, 320)},
     'psion-5mx': {'nor': PSION / '5mx.bin', 'psion': True, 'word': (72, 258)},
+    'psion-5mx-254': {'device': 'psion-5mx', 'nor': PSION / '5mx-254.bin', 'psion': True, 'word': (72, 258)},
     'psion-mc218': {'nor': PSION / 'mc218.bin', 'psion': True, 'word': (457, 258)},
     'psion-5mx-pro': {'nor': PSION / 'pro.bin', 'os': PSION / 'pro-de.bin', 'psion': True, 'word': (72, 258)},
     'psion-5mx-pro-en': {'device': 'psion-5mx-pro', 'nor': PSION / 'pro.bin',

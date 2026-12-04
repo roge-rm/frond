@@ -835,6 +835,24 @@ static void psionRevo() {
     assert(deviceProfileEpocRom5(rom.data(), rom.size()) == DeviceEpocRom5::none);
     put32(rom, 0x84, 0xbde61000);
     assert(deviceProfileEpocRom5(rom.data(), rom.size()) == DeviceEpocRom5::series5mx);
+    // The OEM build 254 holds only its used ROM, with the 16 MiB logical ROM in its header.
+    std::vector<uint8_t> build254(rom.begin(), rom.begin() + psion5mxBuild254RomBytes5);
+    assert(deviceProfileEpocRom5(build254.data(), build254.size()) == DeviceEpocRom5::none);
+    put32(build254, 0x80, 0x00fe0501);
+    put32(build254, 0x84, 0x5f691000);
+    assert(deviceProfileEpocRom5(build254.data(), build254.size()) == DeviceEpocRom5::series5mx);
+    assert(deviceProfileEpocRom5(build254.data(), build254.size() - 4) == DeviceEpocRom5::none);
+    for (size_t at : {0, 4, 0x80, 0x84, 0x8c, 0x90}) {
+        auto bad = build254;
+        bad[at] ^= 1;
+        assert(deviceProfileEpocRom5(bad.data(), bad.size()) == DeviceEpocRom5::none);
+    }
+    // Padded to its 16 MiB logical ROM, as the core loads it.
+    put32(rom, 0x80, 0x00fe0501);
+    put32(rom, 0x84, 0x5f691000);
+    assert(deviceProfileEpocRom5(rom.data(), rom.size()) == DeviceEpocRom5::series5mx);
+    put32(rom, 0x80, 0x01040501);
+    put32(rom, 0x84, 0xbde61000);
     const auto* series5mx = deviceProfileNamed5("psion-5mx");
     assert(series5mx && series5mx->deviceType == deviceTypePsion5mx && series5mx->frontend.available);
     const auto& mx = series5mx->capabilities;
