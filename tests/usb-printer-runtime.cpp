@@ -6,6 +6,7 @@
 #include "EmBankRegs.h"
 #include <fstream>
 #include <cstring>
+#include <cstdlib>
 #include <sys/stat.h>
 #include "savestate/Savestate.h"
 #include "savestate/SavestateLoader.h"
@@ -29,7 +30,8 @@ using R=EmRegsISPDana::PacketResult;
 using P=EmRegsISPDana::HostPacket;
 using Reply=EmRegsISPDana::HostReply;
 int main(int argc,char** argv) {
- assert(argc==2);std::string root=argv[1];
+ // RawPrintFile refuses a path through a symlink, and build/out can be one, so the folder is resolved first.
+ assert(argc==2);char* resolved=realpath(argv[1],nullptr);assert(resolved);std::string root=resolved;free(resolved);
  Isp i;UsbPrinterRuntime owner;owner.attach(i);
  auto bind=[&] {owner.attach(i);i.reg(0x94,0x10000);i.reg(0x95,2);i.reg(0x81,0x80);i.reg(0xab,4096);
  i.transfer(0,0,false,0,{0,5,1,0,0,0,0,0});i.transfer(2,0,true,0,{},0);

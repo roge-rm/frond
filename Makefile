@@ -3759,7 +3759,8 @@ USB_RUNTIME_AREA ?= $(OBJ_ROOT)/usb-printer-runtime
 test-usb-printer-runtime:
 	python3 tools/copy-core.py $(USB_RUNTIME_AREA)/source
 	$(MAKE) -C $(USB_RUNTIME_AREA)/source/src/common libcommon.a net
-	mkdir -p $(USB_RUNTIME_AREA)/output
+	@# The test refuses to overwrite its own files, so each run starts with an empty folder.
+	rm -rf $(USB_RUNTIME_AREA)/output && mkdir -p $(USB_RUNTIME_AREA)/output
 	$(MAKE) -C $(USB_RUNTIME_AREA)/source/src/cloudpilot -f Makefile -f $(CURDIR)/tests/usb-printer-runtime.mk FROND_68K=1 FROND_TEST_ROOT=$(CURDIR) FROND_TEST_OBJ=$(abspath $(OBJ_ROOT)) USB_RUNTIME_TEST=$(abspath $(USB_RUNTIME_AREA))/test-usb-printer-runtime USB_RUNTIME_OUTPUT=$(abspath $(USB_RUNTIME_AREA))/output usb-runtime-test
 
 .PHONY: test-usb-wifi-runtime
