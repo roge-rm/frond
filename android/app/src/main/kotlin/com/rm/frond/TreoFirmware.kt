@@ -10,7 +10,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 internal object TreoFirmwareNative {
     init { System.loadLibrary("frondcard") }
-    @JvmStatic external fun importUpdater(input: String, ipl: String, flash: String): String
+    // stock[0] says whether the updater read was a stock one.
+    @JvmStatic external fun importUpdater(input: String, ipl: String, flash: String, anyUpdater: Boolean, stock: BooleanArray): String
     @JvmStatic external fun iplVariant(bytes: ByteArray): Int
     @JvmStatic external fun knownUpdater(size: Long, sha: String): Boolean
 }
@@ -19,6 +20,10 @@ internal object TreoFirmware {
     data class Variant(val key: String, val label: String)
     val gsm = Variant("gsm", "GSM 1.20")
     val sprint = Variant("sprint", "Sprint 1.12")
+    // An updater imported with "Allow unsupported ROMs" that isn't a stock one (its IPL may still be); it runs with
+    // --any-firmware. Only the stock GSM 1.20 and Sprint 1.12 updaters fill gsm and sprint.
+    val other = Variant("other", "Other")
+    private val variants = listOf(gsm, sprint, other)
     fun identify(bytes: ByteArray) = when (TreoFirmwareNative.iplVariant(bytes)) {
         1 -> gsm
         2 -> sprint
@@ -42,7 +47,7 @@ internal object TreoFirmware {
         return runCatching {
             withLock(root) {
                 val value = marker(context).openRead().bufferedReader().use { it.readLine() }
-                listOf(gsm, sprint).firstOrNull { it.key == value }
+                variants.firstOrNull { it.key == value }
             }
         }.getOrNull()
     }
@@ -50,7 +55,9 @@ internal object TreoFirmware {
         val directory = variant?.let { File(root(context), it.key) } ?: root(context)
         return File(directory, "nor.bin") to File(directory, "nand.bin")
     }
-    fun valid(ipl: File, flash: File?): Boolean = flash != null && variant(ipl) != null &&
+    // anyIpl takes an IPL of the right size; the flash image is checked either way.
+    fun valid(ipl: File, flash: File?, anyIpl: Boolean = false): Boolean = flash != null &&
+        (if (anyIpl) ipl.length() == 2048L else variant(ipl) != null) &&
         flash.length() == 69_206_016L && runCatching {
             RandomAccessFile(flash, "r").use {
                 val header = ByteArray(6)
@@ -66,14 +73,15 @@ internal object TreoFirmware {
     private fun installed(root: File, expected: Variant): Boolean {
         val directory = File(root, expected.key)
         val ipl = File(directory, "nor.bin")
-        return variant(ipl) == expected && valid(ipl, File(directory, "nand.bin"))
+        val other = expected == this.other
+        return (other || variant(ipl) == expected) && valid(ipl, File(directory, "nand.bin"), other)
     }
 
     fun ready(context: Context): Boolean =
         current(context)?.let { installed(root(context), it) } == true
 
     fun installed(context: Context): List<Variant> =
-        listOf(gsm, sprint).filter { installed(root(context), it) }
+        variants.filter { installed(root(context), it) }
 
     @Synchronized
     private fun <T> withLock(root: File, work: () -> T): T =
@@ -107,10 +115,11 @@ internal object TreoFirmware {
         } catch (_: Exception) { "Couldn't save the firmware choice." }
     }
 
-    fun install(context: Context, updater: File): String? =
-        install(root(context), updater) { selectLocked(context, it) }
+    // anyUpdater is the "Allow unsupported ROMs" setting: an updater that isn't a stock one is taken when it holds the same pieces.
+    fun install(context: Context, updater: File, anyUpdater: Boolean = false): String? =
+        install(root(context), updater, anyUpdater) { selectLocked(context, it) }
 
-    internal fun install(root: File, updater: File, selectVariant: (Variant) -> String?): String? {
+    internal fun install(root: File, updater: File, anyUpdater: Boolean = false, selectVariant: (Variant) -> String?): String? {
         if (!root.mkdirs() && !root.isDirectory) return "Couldn't save the firmware."
         val stage = runCatching { Files.createTempDirectory(root.toPath(), ".import-") }.getOrNull()
             ?: return "Couldn't stage the firmware."
@@ -121,13 +130,16 @@ internal object TreoFirmware {
             if (!staged.mkdir()) return "Couldn't stage the firmware."
             val ipl = File(staged, "nor.bin")
             val flash = File(staged, "nand.bin")
-            val error = TreoFirmwareNative.importUpdater(updater.path, ipl.path, flash.path)
+            val stock = BooleanArray(1)
+            val error = TreoFirmwareNative.importUpdater(updater.path, ipl.path, flash.path, anyUpdater, stock)
+            val known = stock[0]
             if (error.isNotEmpty()) return error
-            val variant = variant(ipl) ?: return "Couldn't read the Treo 650 firmware."
-            if (!valid(ipl, flash)) return "Couldn't read the Treo 650 firmware."
+            val variant = (if (known) variant(ipl) else other.takeIf { anyUpdater }) ?: return "Couldn't read the Treo 650 firmware."
+            if (!valid(ipl, flash, variant == other)) return "Couldn't read the Treo 650 firmware."
 
             return withLock(root) {
-                if (!installed(root, variant)) {
+                // A new "other" import always replaces the old one.
+                if (variant == other || !installed(root, variant)) {
                     val target = File(root, variant.key)
                     val hasPrevious = Files.exists(target.toPath(), NOFOLLOW_LINKS)
                     if (hasPrevious && !target.renameTo(backup))

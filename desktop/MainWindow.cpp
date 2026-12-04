@@ -3815,8 +3815,9 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         const auto source = QFileInfo(info.path).canonicalFilePath();
         if (source.isEmpty()) return failure(tr("Choose an existing session file."));
         arguments << source;
-        // A machine added with an unsupported ROM keeps opening it.
-        if (frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
+        // A machine added with an unsupported ROM keeps opening it. A Treo session records the flag itself, and the
+        // selected firmware variant may not be the session's.
+        if (!frondFirmware::isTreo(device) && frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
     } else if (!frondFirmware::isZaurus(device)) {
         if (!ensureFirmware(device)) return;
         const auto [primary, nand] = frondFirmware::isTreo(device) ? frondFirmware::storedTreoPair(firmwareRoot()) :
@@ -4023,9 +4024,11 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     const auto machine = frondSessions::machineDirOf(target);
     runningMessagingId.clear();
     if (frondFirmware::isTreo(startDevice)) {
-        const auto variant = !sourceSession.isEmpty() ? frondFirmware::treoIpl(frondAudio::sessionNor(sourceSession)) :
+        const auto variant = !sourceSession.isEmpty() ? frondAudio::sessionTreoVariant(sourceSession) :
             frondFirmware::treoVariant(arguments.value(2));
-        if (variant == treo650Firmware::Variant::Gsm120 && !syncMachineId.isEmpty()) {
+        // A new machine on the "Other" firmware has no messaging, even with a stock IPL.
+        const bool otherFirmware = sourceSession.isEmpty() && frondFirmware::storedAnyFirmware(firmwareRoot(), startDevice);
+        if (variant == treo650Firmware::Variant::Gsm120 && !otherFirmware && !syncMachineId.isEmpty()) {
             runningMessagingId = syncMachineId;
             arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
         }
@@ -4332,7 +4335,8 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             id = frondDesktopSync::machineId(info.path, problem);
         }
         if (id.isEmpty()) continue;
-        const auto variant = info.saved ? frondFirmware::treoIpl(frondAudio::sessionNor(info.path)) :
+        const auto variant = info.saved ? frondAudio::sessionTreoVariant(info.path) :
+            frondFirmware::storedAnyFirmware(firmwareRoot(), device) ? treo650Firmware::Variant::Unknown :
             frondFirmware::treoVariant(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
         if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) continue;
         const bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
