@@ -40,7 +40,7 @@ A device is finished, and can be offered in both apps, when all of these hold. P
 - A new CPU family needs both engines too. Fast can be a faster interpreter in place of a JIT only if a measured run clears the Tab floor above.
 
 **Speed skips**
-- Every device is checked for an idle loop, timer delay loops, flash, NAND and card waits, and any hot loop the profile ranks high (see Speed skips below).
+- Every device gets a skip survey: profile the boot and a busy scene, skip each wait over 1% of host time, and write up what was skipped and what wasn't (see Speed skips below).
 - Each skip is Fast-only or gives identical results in Exact, has a focused test, and is written up in the device's plan along with what was looked at and not skipped.
 
 **Peripherals**
@@ -78,7 +78,7 @@ First check the existing profiles, board dispatch and ROM detection. A device ma
 2. Survey the ROM for hardware (ROM hardware survey, below) and list every peripheral in the profile.
 3. Add detection and rejection, and check wrong files are refused before a machine is made.
 4. Add the board and get the first boot running.
-5. For an ARM device, bring in the Fast engine straight away, before the screen, power or peripherals, and make it the device's default (Fast engine requirements). Check Exact and Fast give the same counts on the boot so far, and that count-check moves nothing for the other devices. Then go through the speed skips below.
+5. For an ARM device, bring in the Fast engine straight away, before the screen, power or peripherals, and make it the device's default (Fast engine requirements). Check Exact and Fast give the same counts on the boot so far, and that count-check moves nothing for the other devices. Then do the skip survey below. A non-ARM device does the survey once it reaches its launcher.
 6. Finish the cold boot, setup and launcher, then soft and hard reset.
 7. Add the PACE and API bridge, so install, launch and export work.
 8. Add each peripheral and set its capability flag when it works.
@@ -268,15 +268,21 @@ On ARM, the Fast engine uses the Dynarmic JIT. A new ARM board runs in it when t
 - Run `make test-jit-differential` after any CPU change. It compares the JIT with the interpreter on random machine states and blocks. `make test-jit-overshoot` checks how far a run can pass its cycle budget.
 - Smoke the device in Fast (`FROND_CORE=build/out/frond-jit tests/smoke.py run DEVICE`, see Smoke and setup).
 
-### Speed skips (every ARM device)
+### Speed skips (every device)
 
-Check each new ARM device's firmware for the loops Frond skips instead of running, and add the ones it has:
-- The idle loop, through the idle skip and its match cache.
-- Timer delay loops that poll OSCR until a count passes.
-- Flash and NAND ready waits.
-- Any other hot loop the cost model's profile ranks high.
+Every new device gets a skip survey once it boots, and again when it's finished, on ARM, SH-3 and 68k alike.
 
-Find their addresses with a profiled run or REA, and add each with the focused test showing a code write drops it. Exact counts move only in an Exact batch. See [performance.md](performance.md).
+1. Record the device's counts on main first (count-check `--rounds 0`, saved to a file), so changes are judged against main's own counts and not against stale baselines.
+2. Profile the boot and one busy scene in Exact with PC samples (or the cost model's profile in Fast). List the top spots by share of guest cycles.
+3. Sort them into waits and real work. Waits are the idle loop, timer delay loops (OSCR or the device's timer), flash, NAND, card and ADC ready waits, and peripheral FIFO or status polls (VSYNC, I2S, UART). Decompression, checksums, memcpy and cache cleans are real work and stay.
+4. Skip a wait when it's over 1% of host time on a recipe. Under that, write it down and leave it.
+5. Each skip is Fast-only or gives identical results in Exact. A skip that moves Exact counts gets its own commit and waits for the Exact batch.
+6. Gate each skip to the device it was made for through its `CpuDelayProfile` (or its SoC hook), and only where the ROM holds the known code.
+7. Each skip gets three focused tests in `make test-jit-differential`: it skips and lands where Exact would (including a run stopped mid-loop), a code write over the loop drops the match, and another device's profile doesn't match it.
+8. Check with count-check on the device's recipes and a few unrelated ones: Exact the same everywhere, Fast moving only in `jit_instructions`. Time the affected recipes before and after (a few rounds on devbox; the Tab timing goes on the before-release list).
+9. Write it up in the device's plan: what's skipped, addresses, engines, test names, the speed gain, and what was looked at and not skipped, with the share it had.
+
+Find addresses with the profiled run, REA or objdump. See [performance.md](performance.md).
 
 ## Peripherals and capability flags
 
