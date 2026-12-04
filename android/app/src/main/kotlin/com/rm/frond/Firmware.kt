@@ -383,10 +383,9 @@ object Firmware {
         return when {
             device.psion5mxPro && kind in listOf(EpocRom.NONE, EpocRom.SERIES_5MX_PRO) && !matches(rom, psionProBootFlash) ->
                 "Choose the Series 5mx Pro v1.09 bootloader."
-            kind == EpocRom.NONE && unsupported?.tolerate() == true && nand == null -> null
             kind == EpocRom.NONE && device.psionSeries5 -> "This file isn't a Psion Series 5 ROM image."
             kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM image."
-            kind != EpocRom.SERIES_5_EARLY && !takesEpocRom(device, kind) && unsupported?.tolerate() == true && nand == null -> null
+            kind != EpocRom.NONE && kind != EpocRom.SERIES_5_EARLY && kind != EpocRom.SERIES_5MX_PRO && !takesEpocRom(device, kind) && unsupported?.tolerate() == true && nand == null -> null
             !takesEpocRom(device, kind) -> epocChoice(kind)
             nand != null -> "The ${device.label} has no NAND. Leave the NAND image empty."
             else -> null

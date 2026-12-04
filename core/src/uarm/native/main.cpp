@@ -195,6 +195,11 @@ struct Options {
 };
 
 namespace {
+// --any-firmware takes another device's EPOC ROM for a named Psion; not the bootloader, the early dump or a non-EPOC file.
+bool deviceProfileAnyEpocRom(DeviceEpocRom5 kind) {
+    return kind != DeviceEpocRom5::none && kind != DeviceEpocRom5::series5Early && kind != DeviceEpocRom5::series5mxPro;
+}
+
 // The art for a Revo: the Revo Plus shows the Mako's legends while EPOC runs with the US locale.
 RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     if (device == deviceTypeGeofoxOne)
@@ -531,7 +536,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (profile->detect == DeviceDetect5::epocRom) {
             const auto epocKind = deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size);
             if (!deviceProfileTakesEpocRom5(sessionDevice, epocKind) &&
-                !((options.anyFirmware || sessionAnyFirmware) && epocKind != DeviceEpocRom5::series5Early)) {
+                !((options.anyFirmware || sessionAnyFirmware) && deviceProfileAnyEpocRom(epocKind))) {
                 cerr << "session device profile does not match ROM" << endl;
                 return false;
             }
@@ -741,7 +746,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                    (requestedDevice == deviceTypeInvalid && epoc != DeviceEpocRom5::none)) {
             if (requestedDevice == deviceTypeInvalid) requestedDevice = deviceProfileEpocDevice5(epoc);
             // --any-firmware takes another or an unknown EPOC ROM for the named Psion; not the bootloader or the early dump.
-            const bool anyEpoc = options.anyFirmware && requestedDevice != deviceTypePsion5mxPro && epoc != DeviceEpocRom5::series5Early;
+            const bool anyEpoc = options.anyFirmware && requestedDevice != deviceTypePsion5mxPro && deviceProfileAnyEpocRom(epoc);
             if (!anyEpoc && !deviceProfileTakesEpocRom5(requestedDevice, epoc)) {
                 if (epoc == DeviceEpocRom5::none && requestedDevice == deviceTypePsion5mxPro)
                     cerr << "Expected the Series 5mx Pro v1.09 bootloader image" << endl;
@@ -1037,6 +1042,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         // --any-firmware with --device skips the ROM identity checks and uses the named profile.
         const bool anyRom = (options.anyFirmware || sessionAnyFirmware) && (requestedDevice != deviceTypeInvalid || sessionDevice != deviceTypeInvalid);
+        // Whether the identity checks below would have refused this ROM; only then does the session record --any-firmware.
+        const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
+            (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
+             deviceProfile5(deviceType)->detect != DeviceDetect5::norSize);
+        const bool identityFailed = !spitz && (
+            (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
+            unknownIdentity ||
+            (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
+            (revo && !deviceProfileTakesEpocRom5(deviceType, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))));
         if (!anyRom && !spitz && romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) &&
             !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) {
             cerr << "selected device profile does not match ROM" << endl;
@@ -1495,7 +1509,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
-        if (anyRom) soc->SetAnyFirmware(true);
+        if (anyRom && (identityFailed || sessionAnyFirmware)) soc->SetAnyFirmware(true);
         // Before the load, which applies it again over the session's saved inputs.
         if (soc->BatterySupported()) soc->SetBattery(options.battery);
         else if (options.battery != BatteryPower{}) cerr << "this device's battery can't be set yet, it stays full" << endl;
