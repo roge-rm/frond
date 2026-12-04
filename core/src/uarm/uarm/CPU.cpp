@@ -7312,6 +7312,7 @@ static bool cpuPrvPollCodeAt(ArmCpu *cpu, uint32_t va, const PollLoop &l) {
 static FORCE_INLINE bool cpuPrvPollFirst(const ArmCpu *cpu, uint32_t word, bool thumb) {
     if (thumb) return false;
     if (cpu->delayProfile == CpuDelayProfile::e2) return word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0];
+    if (cpu->delayProfile == CpuDelayProfile::zaurus) return word == kPollLoopZaurusI2sTx[0];
     return cpu->delayProfile == CpuDelayProfile::tx && word == kPollLoopTxNandReady[0];
 }
 
@@ -7420,7 +7421,7 @@ static uint32_t cpuPrvPollSkip(ArmCpu *cpu, uint32_t left) {
     if (!l) return 0;
     if (l->kind == PollLoopKind::spitzVsyncLow || l->kind == PollLoopKind::spitzVsyncHigh)
         return cpuPrvVsyncWaitSkip(cpu, *l, match, left);
-    const uint32_t va = r[l->base];
+    const uint32_t va = r[l->base] + l->offset;
     if (va & 3) return 0;
     const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, va, cpu->privileged);
     if (!MMU_TRANSLATE_RESULT_OK(t)) return 0;
