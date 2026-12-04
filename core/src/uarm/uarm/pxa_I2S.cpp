@@ -296,6 +296,12 @@ void pxaI2sAdvance(PxaI2s *i2s, uint64_t elapsedNs) {
 
 bool pxaI2sHasCodec(const PxaI2s *i2s) { return i2s && i2s->frame; }
 
+bool pxaI2sPeekStatus(const PxaI2s *i2s, uint32_t pa, uint32_t *value) {
+    if (!i2s || pa != PXA_I2S_BASE + 0x0c) return false;
+    *value = i2s->sasr0;
+    return true;
+}
+
 template <typename T>
 void pxaI2sSave(struct PxaI2s *i2s, T &savestate) {
     auto chunk = savestate.GetChunk(ChunkType::pxaI2s, SAVESTATE_VERSION);

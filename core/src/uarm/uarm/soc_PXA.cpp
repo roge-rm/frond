@@ -136,7 +136,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     const auto delayProfile = treo ? CpuDelayProfile::treo650
                               : zire31 ? CpuDelayProfile::zire31
                               : e2Dal  ? CpuDelayProfile::e2
-                              : deviceType == deviceTypeTX ? CpuDelayProfile::tx : CpuDelayProfile::common;
+                              : deviceType == deviceTypeTX ? CpuDelayProfile::tx
+                              : spitz  ? CpuDelayProfile::zaurus : CpuDelayProfile::common;
     cpu = cpuInit(ROM_BASE, mem, ARM_MEMORY_SYSTEM_MMU, true /* xscale */, false /* omap */,
                   gdbPort, deviceType == deviceTypeTG50 ? CPUID_PXA250
                       : socRev ? ((socRev == 1) ? CPUID_PXA260 : CPUID_PXA270) : CPUID_PXA255,
@@ -2165,9 +2166,10 @@ bool SocPXA::OscrPeekCB(void* ctx, uint32_t cycles, uint32_t* oscr) {
     auto* self = static_cast<SocPXA*>(ctx);
     return pxaTimrPeek(self->tmr, self->TimerElapsedAt(cycles), oscr);
 }
-// The Fast poll skip's look at a GPIO level register (cpuSetPollPeek).
+// The Fast poll skip's look at a GPIO level register or SASR0 (cpuSetPollPeek).
 bool SocPXA::GpioPeekCB(void* ctx, uint32_t pa, uint32_t* value) {
-    return pxaGpioPeekLevel(static_cast<SocPXA*>(ctx)->gpio, pa, value);
+    auto* self = static_cast<SocPXA*>(ctx);
+    return pxaGpioPeekLevel(self->gpio, pa, value) || pxaI2sPeekStatus(self->i2s, pa, value);
 }
 // The Fast skip's look at the SL-C3000 VSYNC wait (cpuSetVsyncWait). ICPR changes only at scheduler
 // events; VSYNC, OSCR and the timer matches go by the time a read happens, each later read no likelier to

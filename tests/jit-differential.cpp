@@ -3135,7 +3135,10 @@ struct PollSetup {
 };
 
 const char* pollName(PollLoopKind kind) {
-    return kind == PollLoopKind::e2NandReady ? "e2 nand ready" : kind == PollLoopKind::txNandReady ? "tx nand ready" : "e2 nand busy";
+    return kind == PollLoopKind::e2NandReady   ? "e2 nand ready"
+           : kind == PollLoopKind::txNandReady ? "tx nand ready"
+           : kind == PollLoopKind::zaurusI2sTx ? "zaurus i2s tx"
+                                               : "e2 nand busy";
 }
 
 PollSetup pollSetup(const char* name, PollLoopKind kind, uint32_t counter) {
@@ -3143,7 +3146,7 @@ PollSetup pollSetup(const char* name, PollLoopKind kind, uint32_t counter) {
     for (const PollLoop& x : kPollLoops)
         if (x.kind == kind) s.loop = &x;
     const PollLoop& l = *s.loop;
-    std::vector<std::pair<int, uint32_t>> regs = {{l.base, kLevelsVa + 8}, {3, l.mask}};
+    std::vector<std::pair<int, uint32_t>> regs = {{l.base, kLevelsVa + 8 - l.offset}, {3, l.mask}, {4, l.mask}};
     if (l.counter != kNoCounter) regs.push_back({l.counter, counter});
     Directed d{name, std::vector<uint32_t>(l.code, l.code + l.count), false, SVC, regs, {}};
     d.levelsPage = true;
@@ -3306,8 +3309,11 @@ bool pollMatchDropped(Engines& e) {
             m.levels->level[2] = pollLevel(l, true);
             for (int run = 0; run < 2; ++run) {
                 if (run) {
-                    // tst r0, r3 (the ready waits) or and r1, r1, r3 (busy).
-                    const uint32_t word = l.kind != PollLoopKind::e2NandBusy ? 0xe1100003u : 0xe0011003u;
+                    // tst r0, r3 (the NAND ready waits), and r1, r1, r3 (busy) or tst r3, r4 (the I2S wait,
+                    // which loads r3; r4 holds the bit too).
+                    const uint32_t word = l.kind == PollLoopKind::e2NandBusy    ? 0xe0011003u
+                                          : l.kind == PollLoopKind::zaurusI2sTx ? 0xe1130004u
+                                                                                : 0xe1100003u;
                     memAccess(m.mem, kCode + 4, 4, true, (void*)&word);
                 }
                 const uint64_t s0 = pollSkipCount();
