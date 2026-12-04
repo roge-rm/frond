@@ -221,7 +221,7 @@ constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdP
 // Microsoft Device Emulator keys with no Palm key id, in the keyboard id range until its board
 // maps them: 0 and 1 the soft keys, 2 Talk, 3 End, 4 to 15 the Smartphone keypad (1 to 9, *, 0, #).
 constexpr KeyId deviceEmulatorKey(int n) { return KeyId(keyIdKeyboard + n); }
-constexpr int deviceEmulatorKeypadTop=250;
+constexpr int deviceEmulatorKeypadTop=220;
 // A fixed list of buttons built at compile time.
 template <size_t N>
 struct DeviceButtonList {
@@ -229,52 +229,52 @@ struct DeviceButtonList {
     size_t count{0};
     constexpr void add(const DeviceButton& b) {buttons[count++]=b;}
 };
-// The Device Emulator's Pocket PC bar, after the SDK skins: a thin dark band under the screen
-// with the two soft keys, then a silver chin with a pod in its middle: App Launch 1 and 2 over
-// Talk and End (blank plates on Classic) either side of a chrome five-way. Authored 2 units per
-// pixel of a 240-wide screen and scaled to the screen's width, as the skins are; width is the
-// strip's width in units, 480 for portrait and square screens, wider for landscape ones, with the
-// pod kept the same size.
+// The Device Emulator's Pocket PC bar, after the SDK skins: a thin dark band under the screen,
+// then a silver chin with a pod in its middle: App Launch 1 and 2 over Talk and End (blank plates
+// on Classic) either side of a chrome five-way. The soft keys are plain low keys at the far left
+// and right, level with the pod's top row. Authored 2 units per pixel of a 240-wide screen and
+// scaled to the screen's width, as the skins are; width is the strip's width in units, 480 for
+// portrait and square screens, wider for landscape ones, with the pod kept the same size.
 constexpr DeviceButtonList<11> deviceEmulatorPocketPcKeys(int width, bool phone) {
     DeviceButtonList<11> l;
     const int c=width/2;
-    l.add({deviceEmulatorKey(0),{2,8,c-4,20},"Soft key 1",DeviceControlIcon::legend,5});
-    l.add({deviceEmulatorKey(1),{c+2,8,c-4,20},"Soft key 2",DeviceControlIcon::legend,5});
-    l.add({keyIdHard1,{c-124,36,64,50},"App Launch 1",DeviceControlIcon::contacts,6});
-    l.add({keyIdHard2,{c+60,36,64,50},"App Launch 2",DeviceControlIcon::calendarGrid,6});
-    l.add({keyIdUp,{c-18,40,36,28},"Up",DeviceControlIcon::up});
-    l.add({keyIdDown,{c-18,112,36,28},"Down",DeviceControlIcon::down});
-    l.add({keyIdLeft,{c-54,70,36,38},"Left",DeviceControlIcon::left});
-    l.add({keyIdRight,{c+18,70,36,38},"Right",DeviceControlIcon::right});
-    l.add({keyIdSelect,{c-28,70,56,38},"Enter",DeviceControlIcon::select});
+    l.add({deviceEmulatorKey(0),{12,32,84,38},"Soft key 1",DeviceControlIcon::legend,6});
+    l.add({deviceEmulatorKey(1),{width-96,32,84,38},"Soft key 2",DeviceControlIcon::legend,6});
+    l.add({keyIdHard1,{c-124,26,64,50},"App Launch 1",DeviceControlIcon::contacts,6});
+    l.add({keyIdHard2,{c+60,26,64,50},"App Launch 2",DeviceControlIcon::calendarGrid,6});
+    l.add({keyIdUp,{c-18,30,36,28},"Up",DeviceControlIcon::up});
+    l.add({keyIdDown,{c-18,102,36,28},"Down",DeviceControlIcon::down});
+    l.add({keyIdLeft,{c-54,60,36,38},"Left",DeviceControlIcon::left});
+    l.add({keyIdRight,{c+18,60,36,38},"Right",DeviceControlIcon::right});
+    l.add({keyIdSelect,{c-28,60,56,38},"Enter",DeviceControlIcon::select});
     if(phone) {
-        l.add({deviceEmulatorKey(2),{c-124,92,64,52},"Talk",DeviceControlIcon::phone,6});
-        l.add({deviceEmulatorKey(3),{c+60,92,64,52},"End",DeviceControlIcon::phoneEnd,6});
+        l.add({deviceEmulatorKey(2),{c-124,82,64,52},"Talk",DeviceControlIcon::phone,6});
+        l.add({deviceEmulatorKey(3),{c+60,82,64,52},"End",DeviceControlIcon::phoneEnd,6});
     }
     return l;
 }
-// The Smartphone bar: the soft keys in the band, a grey pod with the five-way, Home over Talk on
-// its left and Back over End on its right, then the 12-key pad in four rows, the middle column
-// widest. The pad is the keyboard section and can be hidden. Same units as the Pocket PC bar;
-// the keys stay 480 units wide on a wider landscape strip.
+// The Smartphone bar: a grey pod with the five-way, the soft keys, Home and Talk down its left
+// and the other soft key, Back and End down its right, then the 12-key pad in four rows, the
+// middle column widest. The pad is the keyboard section and can be hidden. Same units as the
+// Pocket PC bar; the keys stay 480 units wide on a wider landscape strip.
 constexpr DeviceButtonList<23> deviceEmulatorSmartphoneKeys(int width) {
     DeviceButtonList<23> l;
     const int c=width/2,x=c-240;
-    l.add({deviceEmulatorKey(0),{2,16,c-4,24},"Soft key 1",DeviceControlIcon::legend,6});
-    l.add({deviceEmulatorKey(1),{c+2,16,c-4,24},"Soft key 2",DeviceControlIcon::legend,6});
-    l.add({keyIdHome,{x+4,92,92,50},"Home",DeviceControlIcon::home,6});
-    l.add({deviceEmulatorKey(2),{x+4,148,92,82},"Talk",DeviceControlIcon::phone,8});
-    l.add({keyIdBack,{x+384,92,92,50},"Back",DeviceControlIcon::back,6});
-    l.add({deviceEmulatorKey(3),{x+384,148,92,82},"End",DeviceControlIcon::phoneEnd,8});
-    l.add({keyIdUp,{x+220,66,40,34},"Up",DeviceControlIcon::up});
-    l.add({keyIdDown,{x+220,186,40,34},"Down",DeviceControlIcon::down});
-    l.add({keyIdLeft,{x+162,122,36,40},"Left",DeviceControlIcon::left});
-    l.add({keyIdRight,{x+282,122,36,40},"Right",DeviceControlIcon::right});
-    l.add({keyIdSelect,{x+202,104,76,76},"Enter",DeviceControlIcon::select});
+    l.add({deviceEmulatorKey(0),{x+4,20,92,34},"Soft key 1",DeviceControlIcon::legend,6});
+    l.add({deviceEmulatorKey(1),{x+384,20,92,34},"Soft key 2",DeviceControlIcon::legend,6});
+    l.add({keyIdHome,{x+4,60,92,44},"Home",DeviceControlIcon::home,6});
+    l.add({deviceEmulatorKey(2),{x+4,110,92,94},"Talk",DeviceControlIcon::phone,8});
+    l.add({keyIdBack,{x+384,60,92,44},"Back",DeviceControlIcon::back,6});
+    l.add({deviceEmulatorKey(3),{x+384,110,92,94},"End",DeviceControlIcon::phoneEnd,8});
+    l.add({keyIdUp,{x+220,35,40,34},"Up",DeviceControlIcon::up});
+    l.add({keyIdDown,{x+220,155,40,34},"Down",DeviceControlIcon::down});
+    l.add({keyIdLeft,{x+162,92,36,40},"Left",DeviceControlIcon::left});
+    l.add({keyIdRight,{x+282,92,36,40},"Right",DeviceControlIcon::right});
+    l.add({keyIdSelect,{x+202,74,76,76},"Enter",DeviceControlIcon::select});
     const char* const labels[]={"1","2 abc","3 def","4 ghi","5 jkl","6 mno","7 pqrs","8 tuv","9 wxyz","*","0 +","#"};
     const int cx[]={4,154,330},cw[]={144,170,146};
     for(int i=0;i<12;++i)
-        l.add({deviceEmulatorKey(4+i),{x+cx[i%3],262+76*(i/3),cw[i%3],70},labels[i],DeviceControlIcon::legend,10,
+        l.add({deviceEmulatorKey(4+i),{x+cx[i%3],232+76*(i/3),cw[i%3],70},labels[i],DeviceControlIcon::legend,10,
                DeviceControlSection::keyboard});
     return l;
 }
@@ -289,13 +289,13 @@ inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kin
     static constexpr auto sp480=deviceEmulatorSmartphoneKeys(480),sp640=deviceEmulatorSmartphoneKeys(640),
                           sp800=deviceEmulatorSmartphoneKeys(800);
     auto ppc=[](const DeviceButtonList<11>& l,int w) {
-        return DeviceControlProfile{w,176,l.buttons,l.count,{w/2-58,36,116,108},22,{w/2-28,70,56,38},
+        return DeviceControlProfile{w,164,l.buttons,l.count,{w/2-58,26,116,108},22,{w/2-28,60,56,38},
                                     DeviceControlStyle::deviceEmulator,0.12f,2,6};
     };
     auto sp=[](const DeviceButtonList<23>& l,int w) {
-        DeviceControlProfile p{w,580,l.buttons,l.count,{w/2-82,62,164,162},32,{w/2-38,104,76,76},
+        DeviceControlProfile p{w,550,l.buttons,l.count,{w/2-82,31,164,162},32,{w/2-38,74,76,76},
                                DeviceControlStyle::deviceEmulatorSmartphone,0.12f,2,10};
-        p.keyboardHeight=580-deviceEmulatorKeypadTop;
+        p.keyboardHeight=550-deviceEmulatorKeypadTop;
         return p;
     };
     static const DeviceControlProfile profiles[]={ppc(ppc480,480),ppc(ppc640,640),ppc(ppc800,800),

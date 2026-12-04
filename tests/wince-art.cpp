@@ -245,33 +245,35 @@ void deviceEmulatorKeys(const DeviceControlProfile& p, int w, int h, bool smartp
     if(s>=0.9f)assert(unit(c,18)==keyInvalid);
     if(!smartphone) {
         assert(p.count==(phone ? 11u : 9u));
-        assert(deviceControlsHeight(p,w)==int(std::ceil(176*s)));
-        // The soft keys run under each half of the screen.
-        assert(unit(6,18)==deviceEmulatorKey(0) && unit(p.width-6,18)==deviceEmulatorKey(1));
+        assert(deviceControlsHeight(p,w)==int(std::ceil(164*s)));
+        // The soft keys sit at the far left and right, level with the pod's top row, clear of it.
+        assert(unit(54,50)==deviceEmulatorKey(0) && unit(p.width-54,50)==deviceEmulatorKey(1));
+        assert(unit(103,50)==keyInvalid && unit(p.width-103,50)==keyInvalid && unit(54,85)==keyInvalid);
         // App Launch over Talk and End, with a seam between them; Classic's lower plates are blank.
-        assert(unit(c-92,60)==keyIdHard1 && unit(c+92,60)==keyIdHard2);
-        assert(unit(c-92,118)==(phone ? deviceEmulatorKey(2) : keyInvalid));
-        assert(unit(c+92,118)==(phone ? deviceEmulatorKey(3) : keyInvalid));
-        if(s>=0.9f)assert(unit(c-92,89)==keyInvalid && unit(c-59.5f,60)==keyInvalid);
+        assert(unit(c-92,50)==keyIdHard1 && unit(c+92,50)==keyIdHard2);
+        assert(unit(c-92,108)==(phone ? deviceEmulatorKey(2) : keyInvalid));
+        assert(unit(c+92,108)==(phone ? deviceEmulatorKey(3) : keyInvalid));
+        if(s>=0.9f)assert(unit(c-92,79)==keyInvalid && unit(c-59.5f,50)==keyInvalid);
         // Outside the pod.
-        assert(unit(c-150,90)==keyInvalid && unit(c+150,90)==keyInvalid && unit(c,165)==keyInvalid);
+        assert(unit(c-150,90)==keyInvalid && unit(c+150,90)==keyInvalid && unit(c,152)==keyInvalid);
     } else {
-        assert(p.count==23u && deviceControlsHeight(p,w)==int(std::ceil(580*s)));
-        assert(unit(6,28)==deviceEmulatorKey(0) && unit(p.width-6,28)==deviceEmulatorKey(1));
-        assert(unit(c-190,116)==keyIdHome && unit(c+190,116)==keyIdBack);
-        assert(unit(c-190,190)==deviceEmulatorKey(2) && unit(c+190,190)==deviceEmulatorKey(3));
+        assert(p.count==23u && deviceControlsHeight(p,w)==int(std::ceil(550*s)));
+        assert(unit(c-190,37)==deviceEmulatorKey(0) && unit(c+190,37)==deviceEmulatorKey(1));
+        if(s>=0.9f)assert(unit(c-190,57)==keyInvalid && unit(c-142,37)==keyInvalid);
+        assert(unit(c-190,82)==keyIdHome && unit(c+190,82)==keyIdBack);
+        assert(unit(c-190,160)==deviceEmulatorKey(2) && unit(c+190,160)==deviceEmulatorKey(3));
         // The keypad: three columns in four rows, gaps between them.
         for(int i=0;i<12;++i) {
             const auto& r=p.buttons[11+i].bounds;
             assert(p.buttons[11+i].key==deviceEmulatorKey(4+i) && p.buttons[11+i].section==DeviceControlSection::keyboard);
-            assert(r.y==262+76*(i/3) && r.y>=deviceEmulatorKeypadTop);
+            assert(r.y==232+76*(i/3) && r.y>=deviceEmulatorKeypadTop);
             if(i%3)assert(r.x>p.buttons[10+i].bounds.x+p.buttons[10+i].bounds.w);
         }
-        if(s>=0.9f)assert(unit(c,335)==keyInvalid && unit(c-89,300)==keyInvalid);
+        if(s>=0.9f)assert(unit(c,305)==keyInvalid && unit(c-89,270)==keyInvalid);
         // Hiding the keypad takes its rows off and nothing there hits.
         DeviceControlView hidden;hidden.keyboard=false;
         assert(deviceControlsHeight(p,w,hidden)==int(std::ceil(deviceEmulatorKeypadTop*s)));
-        assert(at(int(c*s),h+int(300*s))==deviceEmulatorKey(5) && at(int(c*s),h+int(300*s),hidden)==keyInvalid);
+        assert(at(int(c*s),h+int(270*s))==deviceEmulatorKey(5) && at(int(c*s),h+int(270*s),hidden)==keyInvalid);
     }
     // The five-way: each arrow near its edge and Enter in the middle.
     const auto& n=p.navigator;
@@ -280,7 +282,7 @@ void deviceEmulatorKeys(const DeviceControlProfile& p, int w, int h, bool smartp
     assert(unit(n.x+n.w*0.5f,n.y+n.h*0.5f)==keyIdSelect);
     // The bar left out takes nothing.
     DeviceControlView bare;bare.bare=true;
-    assert(deviceControlAt(p,w,h,int(c*s),h+int(60*s),bare)==keyInvalid);
+    assert(deviceControlAt(p,w,h,int(c*s),h+int(50*s),bare)==keyInvalid);
 }
 
 void deviceEmulatorHeld(const DeviceControlProfile& p, int w, int h, const DeviceButton& button) {
@@ -312,23 +314,26 @@ void deviceEmulatorColours() {
         for(int y=r.y;y<r.y+r.h;++y)for(int x=r.x;x<r.x+r.w;++x)if(test(image.at(x,640+y)))++n;
         return n;
     };
-    // Dark band, light soft key, silver body, light pod and keys, the backdrop past the lower corners.
-    assert(brightness(pixel(100,36))<330 && brightness(pixel(100,18))>600);
+    // Thin dark band, nothing over it, light soft key, silver body, light pod and keys, the backdrop
+    // past the lower corners.
+    for(int x=0;x<480;x+=4)assert(brightness(pixel(x,3))<330);
+    assert(brightness(pixel(54,45))>560);
     const auto body=pixel(40,120);
     assert(brightness(body)>590 && brightness(body)<680 && std::abs(body.r-body.b)<8);
-    assert(brightness(pixel(150,60))>540 && brightness(pixel(1,175))<120);
+    assert(brightness(pixel(150,50))>540 && brightness(pixel(1,163))<120);
     // The handsets: green on Talk, red on End, dark ink on App Launch.
-    assert(count({116,92,64,52},[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+50;})>40);
-    assert(count({300,92,64,52},[](SDL_Color c) {return c.r>c.g+70 && c.r>c.b+70;})>40);
-    assert(count({116,36,64,50},[](SDL_Color c) {return brightness(c)<250;})>40);
+    assert(count({116,82,64,52},[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+50;})>40);
+    assert(count({300,82,64,52},[](SDL_Color c) {return c.r>c.g+70 && c.r>c.b+70;})>40);
+    assert(count({116,26,64,50},[](SDL_Color c) {return brightness(c)<250;})>40);
     // Smartphone keypad legends: dark ink on a light key.
     const auto& sp=deviceEmulatorControls(DeviceEmulatorKind::smartphone,240,320);
     Image phone(480,profileHeight(sp,240,320,2));
     drawProfile(phone,sp,240,320,2,0);
     int ink=0;
-    for(int y=(320+131)*2;y<(320+166)*2;++y)for(int x=80*2;x<160*2;++x)if(brightness(phone.at(x,y))<250)++ink;
+    for(int y=(320+116)*2;y<(320+151)*2;++y)for(int x=80*2;x<160*2;++x)if(brightness(phone.at(x,y))<250)++ink;
     assert(ink>60);
-    assert(brightness(phone.at(120*2,(320+140)*2))>360);
+    assert(brightness(phone.at(120*2,(320+125)*2))>360);
+    for(int x=0;x<480;x+=4)assert(brightness(phone.at(x,320*2+6))<330);
 }
 
 void deviceEmulator(const std::string& out) {
