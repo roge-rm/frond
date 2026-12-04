@@ -191,10 +191,15 @@ struct Options {
     optional<string> controllerMap;  // --controller-map
     bool headphonesIn;       // --headphones-in
     BatteryPower battery{};  // --battery
-    bool anyFirmware;        // --any-firmware: any rx1950 CEBL; recorded in the session
+    bool anyFirmware;        // --any-firmware: with --device, skip the ROM identity checks; an rx1950 takes any CEBL (recorded in the session)
 };
 
 namespace {
+// --any-firmware takes another device's EPOC ROM for a named Psion; not the bootloader, the early dump or a non-EPOC file.
+bool deviceProfileAnyEpocRom(DeviceEpocRom5 kind) {
+    return kind != DeviceEpocRom5::none && kind != DeviceEpocRom5::series5Early && kind != DeviceEpocRom5::series5mxPro;
+}
+
 // The art for a Revo: the Revo Plus shows the Mako's legends while EPOC runs with the US locale.
 RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     if (device == deviceTypeGeofoxOne)
@@ -529,7 +534,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return true;
         }
         if (profile->detect == DeviceDetect5::epocRom) {
-            if (!deviceProfileTakesEpocRom5(sessionDevice, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))) {
+            const auto epocKind = deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size);
+            if (!deviceProfileTakesEpocRom5(sessionDevice, epocKind) &&
+                !((options.anyFirmware || sessionAnyFirmware) && deviceProfileAnyEpocRom(epocKind))) {
                 cerr << "session device profile does not match ROM" << endl;
                 return false;
             }
@@ -543,7 +550,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return true;
         }
         romInfo = RomInfo5(nor.data, nor.size);
-        if (!deviceTypeIsZaurus5(sessionDevice) && profile->detect != DeviceDetect5::norSize &&
+        if (!options.anyFirmware && !sessionAnyFirmware && !deviceTypeIsZaurus5(sessionDevice) && profile->detect != DeviceDetect5::norSize &&
             !deviceProfileTakesArmRom5(sessionDevice, romInfo.GetDeviceType())) {
             cerr << "session device profile does not match ROM" << endl;
             return false;
@@ -738,7 +745,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                    deviceTypeIsPsionEpoc5(requestedDevice) ||
                    (requestedDevice == deviceTypeInvalid && epoc != DeviceEpocRom5::none)) {
             if (requestedDevice == deviceTypeInvalid) requestedDevice = deviceProfileEpocDevice5(epoc);
-            if (!deviceProfileTakesEpocRom5(requestedDevice, epoc)) {
+            // --any-firmware takes another or an unknown EPOC ROM for the named Psion; not the bootloader or the early dump.
+            const bool anyEpoc = options.anyFirmware && requestedDevice != deviceTypePsion5mxPro && deviceProfileAnyEpocRom(epoc);
+            if (!anyEpoc && !deviceProfileTakesEpocRom5(requestedDevice, epoc)) {
                 if (epoc == DeviceEpocRom5::none && requestedDevice == deviceTypePsion5mxPro)
                     cerr << "Expected the Series 5mx Pro v1.09 bootloader image" << endl;
                 else if (epoc == DeviceEpocRom5::series5Early)
@@ -772,8 +781,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         } else {
             romInfo = RomInfo5(norOrSessionData.get(), norOrSessionLen);
             // Devices without a card header are only started by name.
-            if (!romInfo.IsValid() && (requestedDevice == deviceTypeInvalid ||
-                                       deviceProfile5(requestedDevice)->detect != DeviceDetect5::norSize)) {
+            const bool named = options.anyFirmware && requestedDevice != deviceTypeInvalid && deviceProfile5(requestedDevice);
+            if (!romInfo.IsValid() && !named && (requestedDevice == deviceTypeInvalid ||
+                                                 deviceProfile5(requestedDevice)->detect != DeviceDetect5::norSize)) {
                 cerr << "provided file is neither a supported ROM nor a session image" << endl;
                 return false;
             }
@@ -788,7 +798,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     return false;
                 }
             } else {
-                nandLen = deviceConfigurationGetNandSize(romInfo.GetDeviceType());
+                nandLen = deviceConfigurationGetNandSize(options.anyFirmware && requestedDevice != deviceTypeInvalid ? requestedDevice : romInfo.GetDeviceType());
                 nandData = nandLen > 0 ? make_unique<uint8_t[]>(nandLen) : nullptr;
                 memset(nandData.get(), 0xff, nandLen);
             }
@@ -1030,12 +1040,23 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Boot and storage options require the matching device and input files" << endl;
             return false;
         }
-        if (!spitz && romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) &&
+        // --any-firmware with --device skips the ROM identity checks and uses the named profile.
+        const bool anyRom = (options.anyFirmware || sessionAnyFirmware) && (requestedDevice != deviceTypeInvalid || sessionDevice != deviceTypeInvalid);
+        // Whether the identity checks below would have refused this ROM; only then does the session record --any-firmware.
+        const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
+            (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
+             deviceProfile5(deviceType)->detect != DeviceDetect5::norSize);
+        const bool identityFailed = !spitz && (
+            (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
+            unknownIdentity ||
+            (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
+            (revo && !deviceProfileTakesEpocRom5(deviceType, deviceProfileEpocRom5(static_cast<const uint8_t*>(nor.data), nor.size))));
+        if (!anyRom && !spitz && romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) &&
             !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) {
             cerr << "selected device profile does not match ROM" << endl;
             return false;
         }
-        if (!spitz && romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
+        if (!anyRom && !spitz && romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              deviceProfile5(deviceType)->detect != DeviceDetect5::norSize)) {
             cerr << romInfo << "unknown ROM device identity" << endl;
@@ -1080,7 +1101,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!spitz && !revo && !z22 && !treo && !hplx && !siboDevice && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!anyRom && !spitz && !revo && !z22 && !treo && !hplx && !siboDevice && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1140,7 +1161,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         if (siboDevice && sessionDevice == deviceTypeInvalid && !options.ramSize && !options.ramKib)
             ramSize = deviceProfile5(deviceType)->maxRam;
-        if (!siboDevice && ramSize == 0) ramSize = isTx ? (32ul << 20) : romInfo.GetRecommendedRamSize();
+        if (!siboDevice && ramSize == 0)
+            ramSize = isTx ? (32ul << 20) : anyRom && romInfo.GetDeviceType() != deviceType ? deviceProfile5(deviceType)->minRam
+                                                                                           : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
             (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || treo || hplx))
@@ -1444,7 +1467,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             string why;
             soc = SocRevo::Create(static_cast<const uint8_t*>(nor.data), nor.size, deviceType,
-                                  now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why, ramSize);
+                                  now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why, ramSize, anyRom);
             if (!soc) {
                 cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
                 return false;
@@ -1486,6 +1509,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
+        if (anyRom && (identityFailed || sessionAnyFirmware)) soc->SetAnyFirmware(true);
         // Before the load, which applies it again over the session's saved inputs.
         if (soc->BatterySupported()) soc->SetBattery(options.battery);
         else if (options.battery != BatteryPower{}) cerr << "this device's battery can't be set yet, it stays full" << endl;
@@ -3103,7 +3127,7 @@ int main(int argc, char** argv) {
         .default_value(false).implicit_value(true);
 
     program.add_argument("--any-firmware")
-        .help("rx1950: take any CEBL.nbf and don't warn about another CEOS.nbf; a new machine's session records it")
+        .help("with --device, run a ROM the identity checks don't recognise as that device; an rx1950 takes any CEBL.nbf and a new machine's session records it")
         .default_value(false).implicit_value(true);
 
     program.add_argument("--battery")

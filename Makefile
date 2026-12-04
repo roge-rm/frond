@@ -1562,7 +1562,7 @@ device-profiles: prepare
 	mkdir -p out
 	$(CXX) -std=c++17 -O2 -Icore/src/common tools/device-profiles.cpp -o out/frond-device-profiles
 
-test-device-profiles: out/frond device-profiles
+test-device-profiles: out/frond out/frond-68k device-profiles
 	$(CXX) -std=c++17 -O1 -g -Icore/src/common -Icore/src/uarm/uarm \
 		tests/device-profiles.cpp core/src/uarm/uarm/device_configuration.cpp \
 		$(COMMON_LIB) -o $(OBJ_ROOT)/test-device-profiles

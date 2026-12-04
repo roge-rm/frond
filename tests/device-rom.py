@@ -129,6 +129,82 @@ def synthetic_suite(args):
             replay.write_text('0 pen-down 160 320\n')
             self.reject(self.nor, 'invalid replay event', '--input-replay', str(replay))
 
+        def test_any_firmware(self):
+            # With --any-firmware and a named device a ROM nothing recognises starts, saves and reopens
+            # without the flag (the session records it). A wrong size or no flag still refuses it.
+            env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'}
+
+            def run(*command):
+                result = subprocess.run([str(CORE), *command, '--no-sound'], capture_output=True, text=True, timeout=60, env=env)
+                return result.returncode, result.stdout + result.stderr
+
+            image = self.root / 'palm-zire-72-blank.bin'
+            image.write_bytes(bytes(14942208))
+            saved = self.root / 'zire.frond'
+            script = self.root / 'zire.txt'
+            script.write_text(f'save-session {saved}\nquit\n')
+            status, output = run(str(image), '--device', 'palm-zire-72')
+            self.assertNotEqual(status, 0, output)
+            # The flag without a device name changes nothing.
+            status, output = run(str(image), '--any-firmware')
+            self.assertNotEqual(status, 0, output)
+            status, output = run(str(image), '--device', 'palm-zire-72', '--any-firmware', '--script', str(script))
+            self.assertEqual(status, 0, output)
+            self.assertIn('wrote session to', output)
+            status, output = run(str(saved.with_suffix('')), '--run-for', '1')
+            self.assertEqual(status, 0, output)
+            self.assertIn('bounded run complete', output)
+            short = self.root / 'short.bin'
+            short.write_bytes(bytes(14942207))
+            status, output = run(str(short), '--device', 'palm-zire-72', '--any-firmware', '--run-for', '1')
+            self.assertNotEqual(status, 0, output)
+            # Another device's ROM: refused for palm-e2, past the identity check with the flag (the size still fails).
+            (self.root / 'synthetic.bin').write_bytes(bytes(self.nor))
+            status, output = run(str(self.root / 'synthetic.bin'), '--device', 'palm-e2')
+            self.assertIn('does not match ROM', output)
+            status, output = run(str(self.root / 'synthetic.bin'), '--device', 'palm-e2', '--any-firmware')
+            self.assertNotIn('does not match ROM', output)
+            self.assertNotEqual(status, 0, output)
+            # A Psion takes another Psion's ROM but never a non-EPOC file.
+            blank = self.root / 'revo-blank.bin'
+            blank.write_bytes(bytes(8 << 20))
+            status, output = run(str(blank), '--device', 'psion-revo', '--any-firmware')
+            self.assertNotEqual(status, 0, output)
+            self.assertIn('Expected a supported EPOC ROM image', output)
+            mc218 = Path('/srv/downloads/backup/deviceimages/psion/Ericsson/MC218/MC218_v1.05(259)_eng.bin')
+            if mc218.is_file():
+                status, output = run(str(mc218), '--device', 'psion-5mx')
+                self.assertIn('This ROM requires', output)
+                status, output = run(str(mc218), '--device', 'psion-5mx', '--any-firmware')
+                self.assertNotIn('This ROM requires', output)
+
+        def test_any_firmware_68k(self):
+            # frond-68k: a ROM that isn't the named device's is refused, runs with --any-firmware --device, and its
+            # saved session reopens with no flags. A session made without the flag loads as before.
+            rom = Path('/srv/downloads/backup/deviceimages/palm/Palm/IIIx/Palm-IIIx-V-4.1-en.rom')
+            if not rom.is_file() or not CORE_68K.is_file():
+                self.skipTest('needs the Palm IIIx ROM and out/frond-68k')
+            env = {**os.environ, 'SDL_VIDEODRIVER': 'dummy', 'SDL_AUDIODRIVER': 'dummy'}
+
+            def run(*command, save=None):
+                result = subprocess.run([str(CORE_68K), *command, '--no-sound'], capture_output=True, text=True, timeout=90,
+                                        env=env, input=f'save-session {save}\nquit\n' if save else '')
+                return result.returncode, result.stdout + result.stderr
+
+            status, output = run('--rom', str(rom), '--device', 'palm-m100', '--check-rom')
+            self.assertNotEqual(status, 0, output)
+            odd, plain = self.root / 'odd.session', self.root / 'plain.session'
+            status, output = run('--rom', str(rom), '--device', 'palm-m100', '--any-firmware', save=odd)
+            self.assertIn('wrote session to', output)
+            status, output = run('--rom', str(odd), '--run-for', '1')
+            self.assertEqual(status, 0, output)
+            self.assertIn('guest seconds', output)
+            status, output = run('--rom', str(rom), '--device', 'palm-iiix', save=plain)
+            self.assertIn('wrote session to', output)
+            status, output = run('--rom', str(plain), '--device', 'palm-iiix', '--run-for', '1')
+            self.assertEqual(status, 0, output)
+            self.assertIn('guest seconds', output)
+
         def test_sessions(self):
             self.reject(self.session(name='palm-e2'), 'session device profile does not match ROM', selected=False)
             self.reject(self.session(), "doesn't match the session", '--device', 'palm-e2', selected=False)
