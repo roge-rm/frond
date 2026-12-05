@@ -85,6 +85,7 @@ First check the existing profiles, board dispatch and ROM detection. A device ma
 9. Add the button bar and silkscreen art.
 10. Fill in the frontend fields, run `make generate-device-data` and set `available`.
 11. Add a smoke entry and a setup recipe.
+12. Copy the files the device boots from into `/srv/downloads/games/ROMs/frond/`, under the same path as in `/srv/downloads/backup/deviceimages/` (only the boot files, with `cp -p`). Add their hashes to `SHA256SUMS` there and a line for the device in its `README.txt`.
 
 Hardware that exists on the real device but isn't done yet stays in the profile and is greyed out in the frontends. Whether a peripheral is present and whether Frond supports it are separate fields, so don't work out one from the other.
 
