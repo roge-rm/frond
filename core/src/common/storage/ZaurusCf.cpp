@@ -7,7 +7,7 @@
 #include "storage/Io.h"
 #include "storage/TarStream.h"
 #include "zip/miniz.h"
-#include "../../uarm/uarm/spitz_font_rom.h"
+#include "storage/ZaurusLcFonts.h"
 
 #include <algorithm>
 #include <array>
@@ -427,14 +427,13 @@ void build(const Request& request, const WriteFn& rawWrite) {
         poll();
     };
     poll();
-    // A CS0 dump supplies the stock LC Fonts; without one the empty files get the placeholder QPFs.
+    // A CS0 dump supplies the stock LC Fonts; without one the empty files get the look-alike QPFs.
     auto fonts = request.fontRomFd >= 0 ? lcFonts(request.fontRomFd) : std::map<std::string, std::vector<uint8_t>>{};
-    if (c3000 && request.fontRomFd < 0)
-        for (int height : fontHeights) {
-            std::vector<uint8_t> qpf(256);
-            qpf.resize(frondZaurusFontRom::writePlaceholderQpf(qpf.data(), uint8_t(height)));
-            fonts[fontPath(height)] = std::move(qpf);
-        }
+    if (c3000 && request.fontRomFd < 0) {
+        auto lookAlike = frondZaurusLcFonts::qpfs();
+        for (size_t i = 0; i < lookAlike.size(); ++i)
+            fonts[fontPath(frondZaurusLcFonts::heights[i])] = std::move(lookAlike[i]);
+    }
 
     const WriteFn write = sparse(rawWrite);
     const auto now = uint32_t(std::time(nullptr));
