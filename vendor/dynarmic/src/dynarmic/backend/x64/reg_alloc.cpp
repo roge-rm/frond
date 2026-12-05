@@ -523,6 +523,10 @@ void RegAlloc::EndOfAllocScope() {
     }
 }
 
+bool RegAlloc::NoMoreUses() const {
+    return std::all_of(hostloc_info.begin(), hostloc_info.end(), [](const auto& i) { return i.IsEmpty(); });
+}
+
 void RegAlloc::AssertNoMoreUses() {
     ASSERT(std::all_of(hostloc_info.begin(), hostloc_info.end(), [](const auto& i) { return i.IsEmpty(); }));
 }

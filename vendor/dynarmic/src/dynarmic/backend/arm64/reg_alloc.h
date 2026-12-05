@@ -297,6 +297,8 @@ public:
     void UpdateAllUses();
     void AssertAllUnlocked() const;
     void AssertNoMoreUses() const;
+    // Frond: no location holds a value with uses still to come.
+    bool NoMoreUses() const;
 
     void EmitVerboseDebuggingOutput();
 

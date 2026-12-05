@@ -110,6 +110,9 @@ struct EmittedBlockInfo {
     std::vector<Relocation> relocations;
     tsl::robin_map<IR::LocationDescriptor, std::vector<BlockRelocation>> block_relocations;
     tsl::robin_map<std::ptrdiff_t, FastmemPatchInfo> fastmem_patch_info;
+    // Frond: a checked block's entries before its later instructions, by each one's location with the checked
+    // bit (A32::LocationDescriptor::FrondChecked), as offsets from entry_point (EmitIR<A32FrondCheckCycles>).
+    std::vector<std::pair<IR::LocationDescriptor, std::ptrdiff_t>> frond_resumes;
 };
 
 struct EmitConfig {

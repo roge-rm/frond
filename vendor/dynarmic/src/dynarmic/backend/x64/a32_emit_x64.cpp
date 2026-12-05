@@ -114,7 +114,10 @@ A32EmitX64::BlockDescriptor A32EmitX64::Install(const EmittedBlock& emitted) {
     const auto range = boost::icl::discrete_interval<u32>::closed(emitted.first_pc, emitted.last_pc);
     block_ranges.AddRange(range, emitted.descriptor);
 
-    return RegisterBlock(emitted.descriptor, emitted.entrypoint, emitted.size);
+    DropFrondResume(emitted.descriptor);
+    const BlockDescriptor block = RegisterBlock(emitted.descriptor, emitted.entrypoint, emitted.size);
+    AddFrondResumes(emitted.descriptor, emitted.frond_resumes);
+    return block;
 }
 
 A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
@@ -263,7 +266,7 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
     const A32::LocationDescriptor descriptor{block.Location()};
     const A32::LocationDescriptor end_location{block.EndLocation()};
 
-    return EmittedBlock{descriptor, entrypoint, size, descriptor.PC(), end_location.PC() - 1};
+    return EmittedBlock{descriptor, entrypoint, size, descriptor.PC(), end_location.PC() - 1, std::move(ctx.frond_resumes)};
 }
 
 void A32EmitX64::ClearCache() {
@@ -881,7 +884,8 @@ void A32EmitX64::EmitA32FrondCheckDeadline(A32EmitContext& ctx, IR::Inst* inst) 
     const auto exit = GenSharedLabel();
     code.test(dword[r15 + offsetof(A32JitState, halt_reason)], conf.frond_deadline_check);
     code.jnz(*exit, code.T_NEAR);
-    ctx.deferred_emits.emplace_back([this, &ctx, exit, current_location] {
+    const bool tails = conf.frond_compiled_tails && !ctx.frond_checked && conf.enable_cycle_counting;
+    ctx.deferred_emits.emplace_back([this, &ctx, exit, current_location, tails] {
         code.L(*exit);
         EmitSetUpperLocationDescriptor(current_location, ctx.Location());
         code.mov(MJitStateReg(A32::Reg::PC), current_location.PC());
@@ -890,6 +894,20 @@ void A32EmitX64::EmitA32FrondCheckDeadline(A32EmitContext& ctx, IR::Inst* inst) 
             if (const size_t before = ctx.block.FrondCyclesBefore(current_location.PC())) {
                 EmitAddCycles(before);
             }
+        }
+        if (tails) {
+            // The deadline bit alone (a callback's charges passed the block's guard) comes off. With cycles left the
+            // dispatcher goes on in the checked version from this instruction (its frond_resumes), else the run ends.
+            Xbyak::Label out;
+            code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], conf.frond_deadline_check);
+            code.jne(out);
+            code.lock();
+            code.and_(dword[r15 + offsetof(A32JitState, halt_reason)], ~conf.frond_deadline_check);
+            code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], 0);
+            code.jle(out);
+            code.or_(dword[r15 + offsetof(A32JitState, upper_location_descriptor)], u32(8));
+            code.ReturnFromRunCode();
+            code.L(out);
         }
         code.ForceReturnFromRunCode();
     });
@@ -903,6 +921,40 @@ void A32EmitX64::EmitA32FrondCheckCycles(A32EmitContext& ctx, IR::Inst* inst) {
     const size_t before = ctx.block.FrondCyclesBefore(current_location.PC());
     ASSERT(before <= 0x7fffffff);
     const auto exit = GenSharedLabel();
+    // A run can also start here, from an entry out of line (frond_resumes), when nothing the instructions before
+    // left in host registers is used later (the get/set pass keeps no values across this check), and only where an
+    // instruction of the block follows: an entry at its end location would send a block that doesn't fit back to
+    // itself.
+    const bool inside = current_location.PC() < A32::LocationDescriptor{ctx.block.EndLocation()}.PC();
+    if (ctx.frond_checked && inside && ctx.block.GetCondition() == IR::Cond::AL && ctx.reg_alloc.NoMoreUses()) {
+        const auto here = GenSharedLabel();
+        code.L(*here);
+        ctx.deferred_emits.emplace_back([this, &ctx, here, current_location, before] {
+            ctx.frond_resumes.emplace_back(current_location.SetFrondChecked(true), code.getCurr<CodePtr>());
+            // The dispatcher enters with the checked bit set; it comes off here, as at the block's start.
+            code.and_(dword[r15 + offsetof(A32JitState, upper_location_descriptor)], ~u32(8));
+            // The page guard for the pages from here on, as at the block's start.
+            const u32 pc = current_location.PC();
+            const u32 last = A32::LocationDescriptor{ctx.block.EndLocation()}.PC() - 1;
+            if (const auto* guard = conf.FrondPageGuard(A32::LocationDescriptor{ctx.block.Location()}.FPSCR().Value())) {
+                for (u32 page = pc >> 12; page <= last >> 12 && page < (conf.frond_page_guard_end >> 12); page++) {
+                    Xbyak::Label open;
+                    code.mov(rax, mcl::bit_cast<u64>(guard + page));
+                    code.cmp(byte[rax], 0);
+                    code.je(open);
+                    code.mov(MJitStateReg(A32::Reg::PC), pc);
+                    code.mov(code.ABI_PARAM2.cvt32(), page << 12);
+                    code.SwitchMxcsrOnExit();
+                    Devirtualize<&A32::UserCallbacks::FrondPageGuardExit>(conf.callbacks).EmitCall(code);
+                    code.ReturnFromRunCode(true);
+                    code.L(open);
+                }
+            }
+            // The block's code counts the cycles left from its start.
+            if (before) code.add(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(before));
+            code.jmp(*here, code.T_NEAR);
+        });
+    }
     code.cmp(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)], static_cast<u32>(before));
     code.jle(*exit, code.T_NEAR);
     ctx.deferred_emits.emplace_back([this, &ctx, exit, current_location, before] {

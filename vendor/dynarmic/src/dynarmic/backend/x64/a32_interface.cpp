@@ -90,6 +90,16 @@ struct Jit::Impl {
                 return reinterpret_cast<CodePtr>(jit_state.rsb_codeptrs[new_rsb_ptr]);
             }
 
+            // Frond: a run starting inside a checked block (after it or a deadline tail ended the last run) goes on
+            // in it from there when that location has no block of its own.
+            if (conf.frond_compiled_tails) {
+                const IR::LocationDescriptor location = GetCurrentLocation();
+                if (!emitter.GetBasicBlock(location)) {
+                    if (const auto resume = emitter.GetBasicBlock(A32::LocationDescriptor{location}.SetFrondChecked(true))) {
+                        return resume->entrypoint;
+                    }
+                }
+            }
             return GetCurrentBlock();
         }();
 

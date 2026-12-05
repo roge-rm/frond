@@ -150,6 +150,8 @@ public:
     void EndOfAllocScope();
 
     void AssertNoMoreUses();
+    // Frond: no value is held for a later instruction.
+    bool NoMoreUses() const;
 
     void EmitVerboseDebuggingOutput();
 

@@ -299,6 +299,13 @@ CodePtr A32AddressSpace::GetForRun(IR::LocationDescriptor descriptor) {
             return slot.code_ptr;
         }
     }
+    // A run starting inside a checked block (after it or a deadline tail ended the last run) goes on in it from
+    // there when that location has no block of its own. Not kept in the table: a block for it may come later.
+    if (conf.frond_compiled_tails && !Get(descriptor)) {
+        if (CodePtr resume = Get(A32::LocationDescriptor{descriptor}.SetFrondChecked(true))) {
+            return resume;
+        }
+    }
     const CodePtr entry = GetOrEmitIfWanted(descriptor);
     FillFastDispatch(descriptor, entry);
     return entry;

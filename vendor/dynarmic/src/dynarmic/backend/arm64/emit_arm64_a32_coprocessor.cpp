@@ -36,7 +36,7 @@ static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, u3
     ctx.reg_alloc.PrepareForCall({}, arg0, arg1);
 
     if (through) {
-        code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
+        code.LDR(Xscratch1, Xstate, offsetof(A32JitState, frond_cost_hint));
         code.MOV(Wscratch0, through);
         code.STR(Wscratch0, Xscratch1, 12300);
         if (ctx.conf.frond_page_guard_config && ctx.conf.frond_page_guard_config->FrondDeadlineChecks()) {
@@ -56,7 +56,7 @@ static void CallCoprocCallback(oaknut::CodeGenerator& code, EmitContext& ctx, u3
     code.BLR(Xscratch0);
 
     if (through) {
-        code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
+        code.LDR(Xscratch1, Xstate, offsetof(A32JitState, frond_cost_hint));
         code.STR(WZR, Xscratch1, 12300);
         // Less the charges the callback took (Jit::FrondChargeTicks).
         code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_ticks_now));
