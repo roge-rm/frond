@@ -134,3 +134,5 @@ uint64_t S3cRtc::ticksToEvent(bool tick, bool alarmCheck) const {
     if (alarmCheck && rtcalm & 0x40 && rtcalm & 0x3f && second - secondPhase < best) best = second - secondPhase;
     return best;
 }
+
+uint64_t S3cRtc::ticksToSecond() const { return second - secondPhase; }

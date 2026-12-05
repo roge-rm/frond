@@ -490,6 +490,8 @@ class S3cRtc {
     void advance(uint64_t ticks32k, S3cIntc& intc);
     // 32 kHz ticks until the next tick interrupt (tick) or alarm check (alarmCheck), UINT64_MAX with none due.
     uint64_t ticksToEvent(bool tick = true, bool alarmCheck = true) const;
+    // 32 kHz ticks until the BCD time registers next change.
+    uint64_t ticksToSecond() const;
 
     // Board setting, not state: the year byte is a binary count of years from baseYear (rx1950's WM5) and not the
     // manual's two BCD digits.
