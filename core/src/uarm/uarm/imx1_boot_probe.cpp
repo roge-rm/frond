@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <exception>
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <memory>
@@ -3169,7 +3170,11 @@ void configureBoard(Imx1Bootstrap& board, const Imx1ProbeOptions& options) {
 
 // startups: times the guest has run the ROM's first register write (LCDC.RMCR from 3b8, whichever alias it
 // runs at), which any restart goes through and sleep and wake don't. Outside the saved state.
-struct Imx1Machine { Probe* probe; uint32_t startups; };
+// patches, pace and system: the core's helpers, kept to be freed with it.
+struct Imx1Machine {
+    Probe* probe; uint32_t startups;
+    PatchDispatch* patches = nullptr; PacePatch* pace = nullptr; SystemState* system = nullptr;
+};
 namespace { Imx1Machine* activeMachine = nullptr; }
 void imx1NoteStartup(const void* probe) {
     if (activeMachine && activeMachine->probe == probe) ++activeMachine->startups;
@@ -3228,7 +3233,7 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     jitChargedWrites = 0;
     deferredHclk = 0;
     preCycles = preHclk = 0;
-    // The core has process lifetime, as in the existing standalone CPU diagnostics.
+    // The core lives until imx1MachineDestroy, or for the process if nothing calls it.
     auto* p = new Probe(options ? *options : Imx1ProbeOptions{});
     if (p->options.diagnosticSnapshot) p->recent.resize(4096);
     if (p->options.rtcInitialTimeKnown && !p->peripherals.setRtcInitialTime(p->options.rtcInitialTime)) {
@@ -3266,8 +3271,9 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     memRegionAdd(mem, 0, 0xffffffff, Probe::access, p);
     auto* patches = initPatchDispatch();
     auto* pace = new PacePatch{};
+    auto* system = createSystemState();
     p->cpu = cpuInit(p->alias, mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1, 0, 0,
-                     patches, pace, createSystemState(), ArmCpuModel::arm920t, true);
+                     patches, pace, system, ArmCpuModel::arm920t, true);
     patchDispatchSetCpu(patches, p->cpu);
     p->dataGuard = cpuArm920DataGuardAt(p->cpu);
     // ARM920T cost table only: the board's own bus, CS5 and cache models time its memory.
@@ -3285,7 +3291,7 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
             p->observer = twGlueLogObserve;
             p->observerContext = log;
         }
-    activeMachine = new Imx1Machine{p, 0};
+    activeMachine = new Imx1Machine{p, 0, patches, pace, system};
     return activeMachine;
 }
 
@@ -4560,6 +4566,21 @@ void imx1MachineStop(Imx1Machine* machine) {
     if (p->graphicsGpu.gpu) p->graphicsGpu.gpu->detach();
     p->graphicsGpu.gpu.reset();
     if (activeMachine == machine) activeMachine = nullptr;
+}
+
+void imx1MachineDestroy(Imx1Machine* machine) {
+    if (!machine) return;
+    auto* p = machine->probe;
+    const bool ownLog = p->observer == twGlueLogObserve && p->observerContext == twGlueLogInstance().get();
+    imx1MachineStop(machine);
+    if (ownLog) twGlueLogInstance().reset();
+    cpuArm920Destroy(p->cpu);
+    destroyPatchDispatch(machine->patches);
+    delete machine->pace;
+    std::free(machine->system);
+    std::free(p->mem);
+    delete p;
+    delete machine;
 }
 
 Imx1ProbeResult imx1BootProbe(const uint8_t* rom, uint32_t size, Imx1ProbeEntry entry,
