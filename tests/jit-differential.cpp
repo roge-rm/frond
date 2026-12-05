@@ -4571,6 +4571,59 @@ static bool deviceEmulatorAdcSkip() {
            deviceEmulatorAdcSkipAt(0x01991a18, 0, 3) && deviceEmulatorAdcSkipAt(0x7b415224, 3, 3, true);
 }
 
+// Fast answers the Device Emulator's BCD time reads in translated code, with its spans ending where the second
+// changes. A loop summing BCDSEC across a second boundary ends as Exact does, stopped mid-loop and at the end, and
+// another board profile, whose reads still end the run, reads the same.
+static bool deviceEmulatorRtcReadsFor(const S3c2442Options& options, bool inJit) {
+    constexpr uint32_t ram = 0x30000000, code = ram + 0x10000, rtcVa = 0xb1700000, passes = 5000;
+    const uint32_t loop[] = {
+        0xe5940070, 0xe0855000, 0xe2566001, 0x1afffffb,  // r5 += BCDSEC, r6 times.
+        0xe3a07055, 0xeafffffe,                          // Mark the exit.
+    };
+    auto configure = [&](S3c2442Machine& m) {
+        if (!configureS3cTestMmu(m, {{rtcVa, 0x57000000}}) ||
+            !m.loadRam(code, reinterpret_cast<const uint8_t*>(loop), sizeof loop))
+            return false;
+        m.rtc.bcd[0] = 0x58;
+        m.rtc.secondPhase = 32768 - 3;
+        auto* cpu = m.cpu();
+        cpuSetReg(cpu, 4, rtcVa);
+        cpuSetReg(cpu, 5, 0);
+        cpuSetReg(cpu, 6, passes);
+        cpuSetReg(cpu, 7, 0);
+        cpuSetReg(cpu, 15, code);
+        return true;
+    };
+    std::string error;
+    auto exact = S3c2442Machine::create(options, error);
+    auto fast = S3c2442Machine::create(options, error);
+    if (!exact || !fast || !fast->setFastEngine(true) || !configure(*exact) || !configure(*fast)) return false;
+    auto compare = [&](uint64_t budget) {
+        auto& a = *exact;
+        auto& b = *fast;
+        return a.run(budget) == S3c2442Stop::budget && b.run(budget) == S3c2442Stop::budget &&
+               a.retired() == b.retired() && a.cycles() == b.cycles() && a.pc() == b.pc() &&
+               a.rtc.bcd[0] == b.rtc.bcd[0] && a.rtc.secondPhase == b.rtc.secondPhase &&
+               cpuGetRegExternal(a.cpu(), ARM_REG_NUM_CPSR) == cpuGetRegExternal(b.cpu(), ARM_REG_NUM_CPSR) &&
+               std::memcmp(cpuGetRegisters(a.cpu()), cpuGetRegisters(b.cpu()), 16 * sizeof(uint32_t)) == 0;
+    };
+    const uint32_t* r = cpuGetRegisters(fast->cpu());
+    const uint64_t start = fast->retired();
+    bool ok = compare(7001) && r[7] == 0 && r[6] != 0 && compare(4 * passes) && r[7] == 0x55;
+    // The second changes mid-loop, and translated code takes the reads: all but a few passes run there.
+    if (inJit)
+        ok = ok && fast->rtc.bcd[0] == 0x59 && r[5] > 0x58 * passes && r[5] < 0x59 * passes &&
+             fast->jitRetired() * 10 > (fast->retired() - start) * 9;
+    std::printf("%s RTC reads, mid-loop and at the end: %s\n",
+                options.deviceEmulator ? "Device Emulator" : "Other profile", ok ? "ok" : "FAIL");
+    return ok;
+}
+
+static bool deviceEmulatorRtcReads() {
+    return deviceEmulatorRtcReadsFor(S3c2442Options::forDeviceEmulator(), true) &&
+           deviceEmulatorRtcReadsFor({}, false);
+}
+
 int main(int argc, char** argv) {
     uint64_t first = 1, last = 30001, one = 0;
     bool single = false, show = false, runDirected = true, open = false;
@@ -4624,7 +4677,8 @@ int main(int argc, char** argv) {
     if (testDeviceEmulator) {
         const bool idle = deviceEmulatorIdleSkip();
         const bool adc = deviceEmulatorAdcSkip();
-        return idle && adc ? 0 : 1;
+        const bool rtcReads = deviceEmulatorRtcReads();
+        return idle && adc && rtcReads ? 0 : 1;
     }
     if (testArm7100) {
         if (!arm7100Timing()) return 1;
@@ -4660,6 +4714,7 @@ int main(int argc, char** argv) {
     if (runDirected && !single) {
         ok = deviceEmulatorIdleSkip() && ok;
         ok = deviceEmulatorAdcSkip() && ok;
+        ok = deviceEmulatorRtcReads() && ok;
         ok = arm7100Timing() && ok;
         arm7100RomRefill();
         ok = directed(e) && ok;

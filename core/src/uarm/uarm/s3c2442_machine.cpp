@@ -935,6 +935,8 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
         consider(std::min({pwm.ticksToEvent(timers), watchdog.ticksToEvent(), adc.ticksToEvent()}), peripheralHz(), pclkRest);
         consider(lcd.ticksToEvent(), clock.hclk(), hclkRest);
         consider(rtc.ticksToEvent(), 32768, rtcRest);
+        // Fast answers the Device Emulator's BCD time reads in its spans (leanRead), so they end where the time changes.
+        if (fast && options.deviceEmulator) consider(rtc.ticksToSecond(), 32768, rtcRest);
         return std::min(best, audioCyclesToEvent(false, fast));
     }
     auto open = [&](unsigned source) { return !(intc.intmsk & (1u << source)); };
@@ -1928,6 +1930,12 @@ bool S3c2442Machine::leanRead(void* context, uint32_t pa, uint32_t size, uint32_
         }
         if ((pa == 0x53000008 ? m.watchdog.read(8, *value) : m.pwm.read(pa & 0x7f, *value)) != S3cAccess::ok)
             return false;
+    } else if (m.options.deviceEmulator && pa >= 0x57000070 && pa <= 0x5700008b) {
+        // The Device Emulator's BCD time registers. A Fast span ends where the second changes (cyclesToEvent), so
+        // every read in it sees what the interpreter would. Pocket PC 2003 SE's OEMGetRealTime reads them in a loop.
+        uint32_t got = 0;
+        if (m.rtc.read(pa & 0xfc, got) != S3cAccess::ok) return false;
+        *value = size == 4 ? got : (got >> ((pa & 3) * 8)) & ((1u << (8 * size)) - 1);
     } else {
         return false;
     }
