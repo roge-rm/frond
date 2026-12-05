@@ -75,7 +75,7 @@ class Rx1950FirmwareTest {
     }
 
     // Picking CEOS.nbf as the NOR with the rx1950 chosen copies it (check() then names it); past that, and for
-    // the other devices past 32 MiB, the message says what's wrong.
+    // the other devices past their limit, the message says what's wrong.
     @Test fun pickLimitTakesCeosForTheRx1950() {
         assertTrue(Firmware.pickLimit(rx1950) >= Firmware.RX1950_NBF_MAX)
         assertEquals(DeviceEmulator.MAX_IMAGE_BYTES, Firmware.pickLimit(null))
