@@ -364,7 +364,7 @@ Outcome finish(Imx1Machine* m) {
                 imx1MachineLeanCodeDrops(m), imx1MachineLeanTimerReads(m), imx1MachinePcmLastTransmitted(m),
                 imx1MachineLeanCs5Writes(m), imx1MachineLeanCs5Reads(m), imx1MachineJitRetired(m),
                 imx1MachineLeanCs5MemoryReads(m), imx1MachineLeanBoardReads(m), imx1MachineMemoryHash(m)};
-    imx1MachineStop(m);
+    imx1MachineDestroy(m);
     return out;
 }
 
@@ -1792,7 +1792,7 @@ void delayLoop(bool stores = false, bool thumb = false) {
     std::printf("%s bounded: %llu waits skipped, work past the bound at most %llu\n", name, (unsigned long long)bounded,
                 (unsigned long long)most);
     assert(imx1MachineInspect(m).result.stop == e.stop && bounded >= 20 && most < 100);
-    imx1MachineStop(m);
+    imx1MachineDestroy(m);
 }
 
 // The ROM's Thumb delay loop at 2008492c, called 50 times from ARM with a wait of 40 counts at prescaler 16. Its timer
@@ -1865,7 +1865,7 @@ void romDelayLoop() {
     std::fflush(stdout);
     const auto& r = imx1MachineInspect(m).result;
     assert(r.stop == e.stop && r.registers[7] == 0 && bounded >= 25 && most == 0);
-    imx1MachineStop(m);
+    imx1MachineDestroy(m);
 }
 
 // The ROM's vertical wait (200adb08 to 200adb20) called 12 times, timer 1 read after each return. 200adb08 polls
@@ -2282,7 +2282,7 @@ void uartPollStates() {
             assert(imx1MachineSaveState(m, state) == Imx1StateStatus::ok);
             hashes[skip].push_back(stateHash(state));
         }
-        imx1MachineStop(m);
+        imx1MachineDestroy(m);
     }
     imx1SetUartPollSkip(true);
     size_t differ = 0;
@@ -2957,7 +2957,7 @@ int ZODIAC_FAST_LEAN_MAIN() {
         // Saved under Fast mid-run, loaded into another Fast machine that ran ahead first.
         Imx1Machine* a = make(words, true);
         const auto state = saveAt(a, savePc);
-        imx1MachineStop(a);
+        imx1MachineDestroy(a);
         Imx1Machine* b = make(words, true);
         runAhead(b);
         loadInto(b, state);
@@ -2969,7 +2969,7 @@ int ZODIAC_FAST_LEAN_MAIN() {
         // Saved under Exact with the line dirty, loaded into a Fast machine that ran ahead first.
         Imx1Machine* c = make(words, false);
         const auto exactState = saveAt(c, savePc);
-        imx1MachineStop(c);
+        imx1MachineDestroy(c);
         Imx1Machine* d = make(words, true);
         runAhead(d);
         loadInto(d, exactState);

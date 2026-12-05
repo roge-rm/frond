@@ -4901,6 +4901,17 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
     return cpu;
 }
 
+void cpuArm920Destroy(ArmCpu* cpu) {
+    if (!cpu) return;
+    cpuDropJit(cpu);
+    delete cpu->leanCode;
+    delete cpu->m68kTrap0Handlers;
+    free(cpu->cp15.cp15mmu);
+    free(cpu->ic);
+    free(cpu->memorySystem.mmu);
+    free(cpu);
+}
+
 ArmCpuModel cpuGetModel(const ArmCpu* cpu) { return cpu->model; }
 uint64_t cpuExceptionSequence(const ArmCpu* cpu) { return cpu->exceptionSequence; }
 
