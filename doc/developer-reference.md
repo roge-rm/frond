@@ -490,7 +490,7 @@ The PC Link browser uses a private Unix socket on supported hosts. Set stock PC 
 | `sibo-ssd-eject` | `A` or `B` | Take the SSD out. |
 | `sibo-ssd-create` | `ram:KIB`, `flash1:KIB` or `flash2:KIB`, a space and an SSD name | Make a blank SSD in the `cards` folder. |
 
-The SSD commands and `sibo-ssd-state` need a machine folder. They reply with the door (`open` or `closed`), a line per slot with the SSD's name in hex (empty for none), then a line per SSD file in the `cards` folder, also in hex.
+The SSD commands and `sibo-ssd-state` need a machine folder. They reply `ssd`, or `ssd-factory-spell` when the Pocket Book's factory Acorn Spell pack is in slot A, with the door (`open` or `closed`), a line per slot with the SSD's name in hex (empty for none), then a line per SSD file in the `cards` folder, also in hex.
 
 ### HP 360LX and Geofox One
 
@@ -499,7 +499,7 @@ The SSD commands and `sibo-ssd-state` need a machine folder. They reply with the
 | `hp-panel-key` | `backlight`, `contrast-down` or `contrast-up` | HP 360LX: press the key and reply `hp-panel-key` with it. |
 | `hp-cf-socket` | None to read, `cf` or `pc-card` to set | HP 360LX: whether the CompactFlash card goes in the CF slot or in the PC Card slot. Eject the card first. Replies `hp-cf-socket`. |
 | `hp-pc-card` | None to read, `modem`, `ethernet` or `off` to set | HP 360LX: the PC Card. Eject the card first. Replies `hp-pc-card`: `off`, `storage`, the modem's state, or `ethernet` with its packet counts, lease and address. |
-| `geofox-modem-state`, `geofox-modem` | None to read, `modem` or `off` to set | Geofox One: the PC Card modem. Replies `geofox-modem`: `off` or the modem's state. |
+| `geofox-modem-state`, `geofox-modem` | None for `geofox-modem-state`, `modem` or `off` for `geofox-modem` | Geofox One: the PC Card modem. Replies `geofox-modem`: `off` or the modem's state. |
 
 ### Card commands
 
