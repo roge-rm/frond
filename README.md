@@ -199,7 +199,7 @@ These builds are made as is and I haven't tried them. Get them from [Releases](h
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
 
-Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on Allow unsupported ROMs in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](doc/using-frond.md#psion-sibo). Which ROM each 68k device and the Zodiac take is in [Firmware and machines](doc/using-frond.md#firmware-and-machines).
+Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on [Allow unsupported ROMs](doc/using-frond.md#allow-unsupported-roms) in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](doc/using-frond.md#psion-sibo). Which ROM each 68k device and the Zodiac take is in [Firmware and machines](doc/using-frond.md#firmware-and-machines).
 
 ### Your first machine
 
