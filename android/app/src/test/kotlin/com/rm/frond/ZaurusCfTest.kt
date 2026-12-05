@@ -112,7 +112,7 @@ class ZaurusCfTest {
         assertEquals("Direct boot needs the stock LC Fonts. Choose a CS0 dump or a complete HDD1 with LC Fonts.", error.message)
         // Without the font check the same archive builds.
         build(archive, File(dir, "cf2.img"), requireFonts = false)
-        // Empty LC Font files on the SL-C3000 get placeholders, so the font check passes.
+        // Empty LC Font files on the SL-C3000 get the look-alike fonts, so the font check passes.
         val empty = File(dir, "empty.tar.gz").apply { writeBytes(hdd1Archive(fonts = false)) }
         build(empty, File(dir, "cf4.img"))
 

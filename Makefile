@@ -212,7 +212,8 @@ test: test-zaurus-cf-builder
 # HDD1 archive: e2fsck and fsck.fat clean, the same tree, owners, times and contents; bad archives,
 # cancel and overflow refused (tests/zaurus-cf-builder.py). Needs e2fsprogs, dosfstools and mtools.
 ZAURUS_CF_SOURCES = core/src/common/storage/TarStream.cpp core/src/common/storage/Ext3Writer.cpp \
-	core/src/common/storage/Fat32Writer.cpp core/src/common/storage/ZaurusCf.cpp
+	core/src/common/storage/Fat32Writer.cpp core/src/common/storage/ZaurusCf.cpp \
+	core/src/common/storage/ZaurusLcFonts.cpp
 test-zaurus-cf-builder: prepare
 	$(CC) -std=gnu99 -O1 -g -Icore/src/common -c core/src/common/zip/miniz.c \
 		-o $(OBJ_ROOT)/miniz-zaurus-cf-builder.o

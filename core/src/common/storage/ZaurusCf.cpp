@@ -7,7 +7,7 @@
 #include "storage/Io.h"
 #include "storage/TarStream.h"
 #include "zip/miniz.h"
-#include "../../uarm/uarm/spitz_font_rom.h"
+#include "storage/ZaurusLcFonts.h"
 
 #include <algorithm>
 #include <array>
@@ -427,14 +427,22 @@ void build(const Request& request, const WriteFn& rawWrite) {
         poll();
     };
     poll();
-    // A CS0 dump supplies the stock LC Fonts; without one the empty files get the placeholder QPFs.
+    // A CS0 dump supplies the stock LC Fonts; without one the empty files get the look-alike QPFs,
+    // decoded the first time an empty font file turns up.
     auto fonts = request.fontRomFd >= 0 ? lcFonts(request.fontRomFd) : std::map<std::string, std::vector<uint8_t>>{};
-    if (c3000 && request.fontRomFd < 0)
-        for (int height : fontHeights) {
-            std::vector<uint8_t> qpf(256);
-            qpf.resize(frondZaurusFontRom::writePlaceholderQpf(qpf.data(), uint8_t(height)));
-            fonts[fontPath(height)] = std::move(qpf);
+    const bool lookAlike = c3000 && request.fontRomFd < 0;
+    auto isFontPath = [](const std::string& path) {
+        return std::any_of(std::begin(fontHeights), std::end(fontHeights),
+                           [&](int height) { return path == fontPath(height); });
+    };
+    auto findFont = [&](const std::string& path) -> const std::vector<uint8_t>* {
+        if (lookAlike && fonts.empty() && isFontPath(path)) {
+            auto qpfs = frondZaurusLcFonts::qpfs();
+            for (size_t i = 0; i < qpfs.size(); ++i) fonts[fontPath(frondZaurusLcFonts::heights[i])] = std::move(qpfs[i]);
         }
+        const auto font = fonts.find(path);
+        return font == fonts.end() ? nullptr : &font->second;
+    };
 
     const WriteFn write = sparse(rawWrite);
     const auto now = uint32_t(std::time(nullptr));
@@ -553,11 +561,11 @@ void build(const Request& request, const WriteFn& rawWrite) {
         while (outer.next(m)) {
             auto& e = addMember(outerParts, m);
             if (!m.isReg()) continue;
-            const auto font = fonts.find(e.path);
-            if (font != fonts.end() && m.size == 0) {
-                replaced += font->second.size();
-                e.content = hdd1.beginFile(font->second.size());
-                hdd1.fileData(font->second.data(), font->second.size());
+            const auto* font = m.size == 0 ? findFont(e.path) : nullptr;
+            if (font) {
+                replaced += font->size();
+                e.content = hdd1.beginFile(font->size());
+                hdd1.fileData(font->data(), font->size());
             } else if (e.path == factorySeed) {
                 e.content = hdd1.beginFile(uint64_t(m.size));
                 Tee tee(outer, hdd1);
@@ -588,7 +596,7 @@ void build(const Request& request, const WriteFn& rawWrite) {
     if (request.requireFonts)
         for (int height : fontHeights) {
             const auto* f = p1.find(fontPath(height));
-            if (!f || !f->member.isReg() || (!f->member.size && !fonts.count(fontPath(height))))
+            if (!f || !f->member.isReg() || (!f->member.size && !lookAlike && !fonts.count(fontPath(height))))
                 throw Error("Direct boot needs the stock LC Fonts. Choose a CS0 dump or a complete HDD1 with LC Fonts.");
         }
     if (p1.payload + replaced > p1.capacity)

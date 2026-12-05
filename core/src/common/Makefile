@@ -80,7 +80,8 @@ SOURCE_CXX = 						\
 	storage/TarStream.cpp \
 	storage/Ext3Writer.cpp \
 	storage/Fat32Writer.cpp \
-	storage/ZaurusCf.cpp
+	storage/ZaurusCf.cpp \
+	storage/ZaurusLcFonts.cpp
 
 SOURCE_C_NATIVE = $(SOURCE_C)
 SOURCE_CXX_NATIVE = 				\

@@ -4,7 +4,9 @@ Copyright 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google
 Frond draws the Japanese legends of the Zaurus SL-C3000 keyboard from bitmaps of 25
 characters of Noto Sans CJK JP Medium, and the Traditional Chinese icon names of the
 Psion Revo 618c from bitmaps of 24 characters of Noto Sans CJK TC Medium
-(core/src/uarm/native/CjkGlyphs.h).
+(core/src/uarm/native/CjkGlyphs.h). The look-alike Zaurus LC Fonts from 16 to 36 px are
+bitmaps of Noto Sans CJK JP Light, Regular and Medium and Noto Sans Mono CJK JP Regular
+(core/src/common/storage/ZaurusLcFontsData.inc).
 
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.

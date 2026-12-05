@@ -314,7 +314,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val common = File(coreSource, "src/common")
     val uarm = File(coreSource, "src/uarm/uarm")
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
-    val zaurusSources = listOf("TarStream", "Ext3Writer", "Fat32Writer", "ZaurusCf")
+    val zaurusSources = listOf("TarStream", "Ext3Writer", "Fat32Writer", "ZaurusCf", "ZaurusLcFonts")
         .joinToString(" ") { "\"$common/storage/$it.cpp\"" }
     val messagingSources = listOf("treo650_import", "ZipfileWalker", "radio/MessagingStore",
         "radio/MessagingRouter", "radio/MmsService", "radio/SmsPdu").map { File(common, "$it.cpp") }
