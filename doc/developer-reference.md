@@ -18,6 +18,13 @@ The 68k Palms (the Palm IIIx and the rest of the 68k group in the README's Devic
 | `--device NAME` | Device for raw firmware, such as `palm-tx`, `palm-e2`, `palm-zire-72`, `sony-clie-tg50`, `sharp-zaurus-sl-c3000`, `psion-revo`, `psion-revo-plus` or `psion-revo-618c`. The E2 is also found from its NOR header. |
 | `--engine exact\|fast` | CPU engine: `exact` is the interpreter, `fast` is the JIT where it's built in. Default `exact`, or `fast` on the Zaurus and the Psions. `FROND_JIT` overrides it. |
 | `--psion-model revo-plus\|mako` | For the Psion Revo Plus, the model: the UK Revo Plus or the Diamond Mako (US locale). A saved machine takes it at its next reset. |
+| `--ram-kib SIZE` | RAM for a new SIBO machine in KiB: 256, 512, 1024 or 2048. |
+| `--3link-rom FILE` | Put a 128 KiB accessory ROM in the SIBO 3-Link for this run. |
+| `--3fax-rom FILE` | Attach a Psion 3Fax firmware image to the SIBO port. |
+| `--acorn-spell FILE` | Put the original Pocket Book's Acorn Spell image in SSD slot A. |
+| `--workabout-serial dock\|a\|b\|laser` | The Workabout's serial device: `dock` (guest C), `a` (guest A), `b` (the second expansion UART, guest D on the MX) or `laser` (the original Workabout's built-in scanner, with dock serial). Default `dock` on the Workabout and `a` on the MX. |
+| `--workabout-nicd` | Fit a rechargeable NiCd pack in the Workabout. |
+| `--geofox-keyboard uk\|us` | The Geofox One's keyboard, taken at the next reset. |
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
 | `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72 or Zaurus. |
 | `--run-for SECONDS` | Exit after this many wall-clock seconds and print execution diagnostics. Not with `--script` or `--desktop-socket`. |
@@ -29,10 +36,18 @@ The 68k Palms (the Palm IIIx and the rest of the 68k group in the README's Devic
 | `--microdrive-writable` | Keep the Zaurus's writes to the internal disk. Use a working copy. |
 | `--spitz-prom FILE` | Use an 8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources. Direct boot reads the kernel from NAND. |
 | `--zaurus-factory-reset` | Initialise the guest home partition and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200. Use working copies. |
+| `--zaurus-update-mode` | Start a Zaurus with OK held, into Sharp's Maintenance Menu. |
 | `--boot-nand FILE` | Cold boot from a Palm Z22 NAND dump with `frond-run.py`. |
 | `--cf FILE` | A raw 512-byte-sector card image for the external CompactFlash slot on the Zaurus and Series 5mx family. For Pro startup, it needs `SYS$ROM.BIN` in its FAT root. |
 | `--psion-os FILE` | With the Series 5mx Pro v1.09 bootloader and a work folder, create a 32 MiB FAT16 boot card from the German or patched English 319 OS image. Supply one boot source. |
 | `--cf-protected` | Write-protect the external CF card. |
+| `--mde-network off\|ne2000\|cs8900` | Device Emulator: the network adapter. |
+| `--mde-folder FOLDER` | Device Emulator: a host folder shared as the Storage Card. |
+| `--mde-com1 ENDPOINT`, `--mde-com2 ENDPOINT`, `--mde-com3 ENDPOINT` | Device Emulator: the serial ports, each `off`, `pty`, `tcp:PORT` or `unix:PATH`. |
+| `--mde-infrared ENDPOINT` | Device Emulator: the infrared port, with the same choices. |
+| `--mde-sync off\|dma\|serial` | Device Emulator: ActiveSync over DMA or COM1. |
+| `--mde-cellular off\|local\|PORT:PEER` | Device Emulator: the cellular radio on COM1, on its own (`local`) or linked to another machine through two free loopback UDP ports. Needs an image with the radio driver. |
+| `--mde-audio-route N` | Device Emulator: the audio route bits, 0 to 7: 1 Car Kit, 2 Headset, 4 Speaker. |
 | `--zaurus-usb-probe` | Attach a virtual USB host and log enumeration. |
 | `--zaurus-usb-storage-probe` | In stock Zaurus Drive mode, read capacity and the first sector of the selected device. |
 | `--zaurus-usb-storage-write-check LBA OLD NEW` | In stock Zaurus Drive mode on disposable media, compare the selected nonzero sector to OLD, replace it with NEW if it matches and read it back. Both files must contain one 512-byte sector. |
@@ -110,6 +125,8 @@ frond --zaurus-cf --hdd1 ARCHIVE [--size-gb 4-32] [--font-rom CS0] [--require-fo
 ```
 
 The layout matches `tools/create-zaurus-cf.py`. Pass `--device sharp-zaurus-sl-c3100` or `--device sharp-zaurus-sl-c3200` to build the later layout from an HDD1 archive or TRIsoft SYSPART ZIP. Omitting `--size-gb` uses the model's stock capacity, 4 GB or 6 GB. For SL-C3000, `--font-rom` fills the empty LC Fonts from an 8 MiB CS0 dump. Without it they get placeholder fonts (a box glyph and a space). `--require-fonts` refuses an archive that still has no LC Font files. With `--progress`, standard output has `progress PERCENT` lines. Errors go to standard error and the exit status is 1. An existing output is refused, and a failed run leaves nothing.
+
+`frond --zaurus-maintenance --nand FILE` checks whether a Zaurus NAND, raw or a Sharp DBK backup, has Sharp's update mode. It prints `update mode: yes` or `update mode: no` and exits 0 or 1. With `--dbk BACKUP --output FILE` it copies the update mode from a DBK of the same model into a new NAND image; it won't replace an existing file.
 
 The desktop launcher `frond-desktop [session]` takes `--core PATH` (the emulator to run, found beside it or in `/usr/lib/frond` by default), `--core-68k PATH` (the same for 68k devices like the Palm IIIx or m515, default `frond-68k` beside the ARM core), `-h` and `-v`.
 
@@ -248,6 +265,8 @@ The core reads these from the terminal and from `--script`. A command with no ar
 | `cradle [attached\|detached]` | Show whether the guest is docked or change the manual cradle setting. A virtual USB cable also docks the guest. |
 | `cradle-button [down\|up]` | Read, hold or release the cradle's HotSync button. |
 | `headphones [in\|out]` | Read or change whether headphones are plugged in. |
+| `sibo-ssd [insert A\|B [NAME] \| eject A\|B \| create NAME ram\|flash1\|flash2 KIB \| import NAME ram\|flash1\|flash2\|rom IMAGE]` | SIBO SSDs in the machine's `cards` folder. With no argument, show the door and both slots. `insert` without a name takes `sibo-a` or `sibo-b`. Needs a machine folder or `--work-folder`. |
+| `sibo-ssd-door open\|closed` | Open or close the SIBO SSD door. |
 | `mic-tone HZ\|off` | Feed a test sine wave to the microphone or remove the test source. |
 | `pcm-capture PATH\|off` | Write raw 44.1 kHz stereo PCM from the board, or stop and print a summary. |
 | `mount IMAGE` | Insert an SD card image. The built-in help says "Unmount SD card." |
@@ -436,6 +455,8 @@ The positional firmware argument accepts a Sharp NAND backup. Use the matching d
 | `zaurus-remote-key` | `volume-down`, `mute`, `previous`, `volume-up`, `next`, `play` or `stop`, followed by `down` or `up` | Press or release a button on the attached CE-RH2. |
 | `zaurus-sd-family` | None to read, `sd` or `mmc` to set | `card-family`. Eject the card before changing the type. |
 | `zaurus-cf-network` | None to read, `ethernet`, `wifi` or `off` to set | `zaurus-cf-network`. The network card needs the external slot free. |
+| `zaurus-update-state` | | `zaurus-update`: `available` or `unavailable`, whether the NAND has Sharp's update mode. |
+| `zaurus-update-mode` | | Reset into Sharp's Maintenance Menu, as with OK held at power-on, and reply `done`. Fails when the NAND has no update mode. |
 | `zaurus-install` | `sd` or `cf` followed by an absolute IPK path | Stage to `Documents/Install_Files` on an ejected writable card and save the machine. The guest installs the package after reinsertion. |
 | `cf-state` | | `card`: `none`, `inserted` or `ejected`. |
 | `cf-create` | Card size in MiB | Create and insert a FAT CompactFlash card in the Series 5mx family. |
@@ -456,6 +477,29 @@ The PC Link browser uses a private Unix socket on supported hosts. Set stock PC 
 | `zaurus-pc-link-send`, `zaurus-pc-link-receive` | JSON with `remote` and an absolute `local` path | `started`: queue a transfer. |
 | `zaurus-pc-link-result` | | `busy` while a job runs, `done` when it finishes, or an error. For a list, the result contains a JSON array with each entry's `name` and `directory` flag. |
 | `zaurus-pc-link-close` | | Cancel work and remove the cable. Allows time for the guest to clear a partial upload. |
+
+### Psion SIBO
+
+| Command | Argument | Reply or effect |
+| --- | --- | --- |
+| `sibo-key` | `on`, `off`, `contrast-up`, `contrast-down` or `backlight` (where there is one). The Siena also takes `ir-send` and `ir-receive`; the Workabout takes `on`, `off`, `contrast` and `backlight` | Press the key or key combination and reply `done`. `busy` while a key press is still going. |
+| `sibo-barcode` | 1 to 256 characters | Workabout: type the text on the keypad as barcode input. |
+| `sibo-barcode-scan` | 1 to 256 printable ASCII characters | Send a scan through the scanner port. A `scanner` error when there's no port, a scan is still going or the guest isn't waiting for one. |
+| `sibo-ssd-door` | `open` or `closed` | Set the SSD door. |
+| `sibo-ssd-insert` | `A` or `B`, a space and an SSD name | Put `NAME.frondssd` from the machine's `cards` folder in the slot. |
+| `sibo-ssd-eject` | `A` or `B` | Take the SSD out. |
+| `sibo-ssd-create` | `ram:KIB`, `flash1:KIB` or `flash2:KIB`, a space and an SSD name | Make a blank SSD in the `cards` folder. |
+
+The SSD commands and `sibo-ssd-state` need a machine folder. They reply with the door (`open` or `closed`), a line per slot with the SSD's name in hex (empty for none), then a line per SSD file in the `cards` folder, also in hex.
+
+### HP 360LX and Geofox One
+
+| Command | Argument | Reply or effect |
+| --- | --- | --- |
+| `hp-panel-key` | `backlight`, `contrast-down` or `contrast-up` | HP 360LX: press the key and reply `hp-panel-key` with it. |
+| `hp-cf-socket` | None to read, `cf` or `pc-card` to set | HP 360LX: whether the CompactFlash card goes in the CF slot or in the PC Card slot. Eject the card first. Replies `hp-cf-socket`. |
+| `hp-pc-card` | None to read, `modem`, `ethernet` or `off` to set | HP 360LX: the PC Card. Eject the card first. Replies `hp-pc-card`: `off`, `storage`, the modem's state, or `ethernet` with its packet counts, lease and address. |
+| `geofox-modem-state`, `geofox-modem` | None to read, `modem` or `off` to set | Geofox One: the PC Card modem. Replies `geofox-modem`: `off` or the modem's state. |
 
 ### Card commands
 
@@ -999,6 +1043,9 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_PXA270_TTB_HEAT` | Android arm64 builds, set to `1`: the user level JIT of a PXA270 counts block heat per translation table base and compiles a block at 16 visits. |
 | `FROND_QUEUED_BRANCHES` | `2` or `4` lets a PXA270 Fast run queue that many branches in generated code. Default 1. |
 | `FROND_DELAY_SKIP`, `FROND_POLL_SKIP` | Set to `0` to disable Fast delay-loop or GPIO polling-loop skips, respectively. |
+| `FROND_COPY_SKIP` | Set to `0` when a Series 5mx Pro machine is made to turn off only the skip of the bootloader's sector copy from the CF card. `FROND_POLL_SKIP=0` turns it off too. |
+| `FROND_JIT_COMPILED_TAILS` | Set to `0` so a Fast block that doesn't fit the cycles left runs in the interpreter instead of its checked compiled version. Not for the ARM920T. |
+| `FROND_SH3_SINGLE_STEP` | `1` runs the HP 360LX's Exact engine one instruction at a time, without the block runner or quiet chains. For tests; `test-sh3-jit-differential` uses it as the reference. |
 | `FROND_ASP_POLL_SKIP` | Set to `0` to disable the Zodiac Fast skip for the pen FIFO poll. |
 | `FROND_CARD_POLL_SKIP`, `FROND_CARD_LOOKAHEAD` | Set to `0` to turn off the Zodiac's Fast skip of the ROM card driver's STATUS waits, or its Fast card lookahead (the MMC/SD status reads worked out ahead of the board's time). |
 | `FROND_SLOT2_LEAN`, `FROND_SLOT2_POLL_SKIP` | Set to `0` to turn off the Zodiac's Fast lean path for the second SD slot's block reads, or its Fast skip of that slot's status waits. |
@@ -1073,6 +1120,18 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `FROND_TREO_GSM_LINK` | Pair a GSM core with a local test peer using local and remote UDP port numbers separated by a colon. |
 | `TREO650_UPDATERS`, `TREO650_NATIVE_IMPORT_TEST_ARGS` | Private stock updater folder for the Python import test, and optional ZIP or EXE paths for the native test. |
 | `FROND_CORE` | Core binary for `tests/smoke.py` and similar, such as `build/out/frond-jit`. |
+| `FROND_CORE_68K` | `frond-68k` binary for the 68k devices in `tests/smoke.py`. Default `out/frond-68k`. |
+| `FROND_SIMCITY_INSTALLER` | The SimCity 2000 installer for the desktop workflow test's InstallShield extraction check. Default `build/installer-fixtures/simcity2000/SimCity2000.exe`; skips without it. |
+| `FROND_TEST_SERIES5_BUILD113` | A Series 5 build 113 ROM for the firmware input test, which then also checks a real dump is found and taken. |
+| `WINEPREFIX` | Set by the desktop workflow test to a scratch prefix for its Windows installer checks, and put back after. The installer runner and Palm conduits always set their own. |
+| `DEVICE_CONTROLS_TEST_ARGS` | Arguments for `test-device-controls`, such as `--geofox`, `--hp-keyboard` or `--zodiac` to run one part only. |
+| `IRDA_ENDPOINT_TEST_ARGS` | Arguments for `test-irda-endpoint`. |
+| `WINDERMERE_MACHINE_TEST_ARGS` | Arguments for `test-windermere-machine`, `--geofox` or `--osaris` to run only that machine's part. |
+| `V30_CORPUS` | The SingleStepTests v20 `v1_native` folder for `test-v30-cpu`. Default `/mnt/scratch/frond/sibo-tests/v20/v1_native`. |
+| `V30_TEST_ARGS` | Arguments for `tools/v30-singlestep.py` in `test-v30-cpu`, such as `--limit N` or opcode groups. |
+| `HPLX_SESSION` | A calibrated HP 360LX stock desktop session without a card inserted, for `test-hplx-print`, `test-hplx-ethernet` and the HP 360LX speed recipes. |
+| `HPLX_TIMEOUT_SCALE` | Multiplies every wait in `tests/hplx-print.py`. Default 1 in Fast and 3 in Exact. |
+| `FROND_HPLX_ETHERNET` | Folder with Microsoft's five CE 2.0 Ethernet files (`arp.dll`, `dhcp.dll`, `ndis.dll`, `ne2000.dll`, `network.cpl`) for `test-hplx-ethernet`. |
 | `DEVICE_EMULATOR_FIRMWARE`, `DEVICE_EMULATOR_M0` | Optional stock firmware and private survey fixture folders for the Device Emulator import test. Set both for stock checks. The firmware folder also supplies the stock SDK ROMs for smoke and count-check. |
 | `FROND_DEVICE_IMAGES` | Firmware folder (laid out as `Palm/` with the device images) for `tests/smoke.py` and `tests/zire72-rom.py`. No default; those tests skip without it. |
 | `FROND_EMULATOR_CMD` | Command that launches the core in `tools/qualify-peripherals.py`, such as `heavy emulator`. Default `emulator`. |
@@ -1149,6 +1208,9 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `BENCH_ZODIAC_MUSIC_HOOKS` | `1` turns the Zodiac music hooks on in `benchmark-replay` with the events counted, `log` also prints them. |
 | `BENCH_ZODIAC_TRACE` | Makes `benchmark-replay` print the Zodiac's state every N guest ms (250 when empty) with the YMF768 ready register reads so far, screen on and off times, and at the end the chip registers, the memory and PCM hashes, the guest time of the last ready register read and the ready register reads. |
 | `BENCH_JIT_ASYNC` | Any value but empty or `0` makes `benchmark-replay` compile Fast code on the compile thread, as the app does. |
+| `BENCH_COUNT_TRACE` | `MS` makes `benchmark-replay` write the cycles and instructions so far every MS guest ms to `counts.csv`, to find where two runs part. |
+| `BENCH_STOP_AT` | `CYCLES` makes `benchmark-replay` run that many cycles in one request, print the registers and exit. |
+| `BENCH_STOP_DUMP` | `VA,WORDS` with `BENCH_STOP_AT` also prints that many guest words from VA (hex). Default 8 words. |
 | `BIKE_SESSION`, `FRONDBENCH_SESSION` | Session files for `make speed-check`. No default; a workload without one is skipped. |
 | `BIKE_REPLAY`, `FRONDBENCH_REPLAY` | Another replay for a `make speed-check` workload, such as `tests/fixtures/frondbench-run.replay` for a core before the T\|X touch calibration change (0414). |
 | `SPEED_BENCH` | `benchmark-replay` binary for `tools/speed-check.py`. |
@@ -1163,6 +1225,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `FROND_REVO_WPRT_SPOOL` | Raw two-page Word spool for the desktop Printer via PC test. |
 | `FROND_PSION_SMOKE` | Private firmware and reference LCD images for the Qt `fiveMxPickerSmoke` test. |
 | `FROND_PSION_IMAGES` | Private Series 5mx firmware folder for `tests/smoke.py` and the four Series 5mx count recipes. Name the files `5mx.bin`, `5mx-254.bin` (OEM build 254), `mc218.bin`, `pro.bin` (v1.09), `pro-de.bin` (German 319 OS for setup), `pro-de.img` and `pro-en.img` (raw cards containing German and patched English 319). Use `COUNT_ARGS="--only 5mx-boot-word,mc218-boot-word,5mx-pro-de-boot-word,5mx-pro-en-boot-word --timing"` to time both engines at Original. |
+| `FROND_SIBO_IMAGES` | Private SIBO firmware folder (`rom/`, `mame/pocketbk/` and `mame/pocketbk2/`) for `tests/smoke.py` and the SIBO count recipes. |
 | `FROND_ZAURUS_CS0` | Optional 8 MiB CS0 dump of a real SL-C3000 for the `sharp-zaurus-sl-c3000` entry of `tests/smoke.py`, which fills the empty LC Fonts in the HDD1 archive with it. Without it the entry uses the placeholder fonts. |
 | `REVO_SESSION`, `REVO_PLUS_SESSION`, `REVO_618C_SESSION` | Psion Revo, Revo Plus and 618c sessions at the desktop (from `BENCH_REVO_SAVE` 30 s after a cold boot) for the `revo-busy`, `revo-plus-busy` and `revo-618c-busy` recipes of `make count-check`. No default; a recipe without one is skipped. |
 | `count-check` on devbox | Counts repeat on any host, so they run on devbox and only timings need tinydeck. `. /mnt/scratch/frond/count-sessions/env.sh` sets every input below (sessions, machine folders and Zodiac cards copied from tinydeck, firmware from `/srv/downloads/backup/deviceimages/palm`); the originals are in `/var/lib/lab/frond-work/` on tinydeck and the env file says how to fetch them again. Then `heavy build make count-check COUNT_ARGS="--rounds 0"` (no timing rounds on a busy host). All private, never copy elsewhere. |
@@ -1190,6 +1253,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | Variable | Meaning |
 | --- | --- |
 | `FROND_FAST` | `0` leaves the Fast engine (Dynarmic) out. Default on for x86-64 and arm64. |
+| `HPLX_PROBE_OPT` | Compiler optimisation flags for `hplx-boot-probe`. Default `-O3 -flto`. |
 | `BUILD_JOBS` | Parallel jobs for the desktop and Dynarmic builds. Default 4. |
 | `OBJ_ROOT` | Where the core's objects, Dynarmic, the desktop build and the test binaries go. Default `build/out`; it and `out/` can each be a link to a faster disk. `make clean` empties both and leaves the rest of `build/`. |
 | `ARM64_JOBS` | Jobs for the arm64 Docker build. |
@@ -1216,6 +1280,11 @@ All in `tools/`. Most take `--help`.
 | `frond-run.py` | Developer runner, see above. |
 | `pace-report.py` | PACE report with program identity and symbols. |
 | `revo-boot-probe.cpp` | Psion Revo boot probe, see [Psion Revo boot probe](#psion-revo-boot-probe). |
+| `eiger-boot-probe.cpp` | Boots a Series 5mx family ROM on the Eiger board without the frontend (`--osaris` for the Osaris, `--geofox` for the Geofox One), with timed screenshots, taps and keys, and prints where the CPU ended. Built by `make eiger-boot-probe`. |
+| `hplx-boot-probe.cpp` | Boots an HP 360LX ROM on the SH-3 machine without the frontend and prints the registers, timing and an optional digest or PGM screenshot. Built by `make hplx-boot-probe`. |
+| `sibo-boot-probe.cpp` | Boots a SIBO ROM on the ASIC9 board for a number of steps and writes a PGM screenshot, with `--acorn-spell IMAGE` for the Pocket Book. Built by `make sibo-boot-probe`. |
+| `sh3-lockstep.py` | Runs `sh3-oracle-probe` against a private headless reference build on a private HP CE 2.0 ROM and stops at the first register or I/O difference. `--gdb-steps N` compares stock GDB single steps instead. |
+| `v30-singlestep.py` | Runs the SingleStepTests v20 `v1_native` captures through `test-v30-cpu`'s runner after checking the corpus hash. `--limit N` and opcode groups narrow it. Used by `make test-v30-cpu`. |
 | `copy-core.py DEST` | Copies `core/` (without build output) to another folder for builds that need their own objects. Running it again only updates what changed. |
 | `check-docs.py` | Checks this file against the sources (`make check-docs`). |
 | `check-usb-printer-capture.py` | Compares a private USB packet trace with one finished raw print job (`doc/usb-printer-runtime.md`). |
@@ -1418,6 +1487,28 @@ The embedded desktop SL-C3000 creation check uses X11 and takes private inputs a
 | `revo-boot-probe` | Build the Psion Revo boot probe. |
 | `test-revo-session` | A Jotter note kept through a save and a load in a fresh process on a Revo ROM, same digest as the run that went on. Needs `REVO_ROM`, skips without it. Outside `make test`. |
 | `test-revo-control` | The Revo's control socket commands (files, install, launch, backup, restore, a failed job rolling back, the Model switch) on a Revo ROM. Needs `REVO_ROM`, skips without it. Outside `make test`. |
+| `eiger-boot-probe`, `hplx-boot-probe`, `sibo-boot-probe` | Build the Eiger (Series 5mx family), HP 360LX and SIBO boot probes. `HPLX_PROBE_OPT` sets the HP one's optimisation. |
+| `sh3-oracle-probe` | Build the SH-3 probe that `tools/sh3-lockstep.py` compares with a reference trace. |
+| `test-cli-console` | The core's console with stdin from `/dev/null`, and Stop during a waiting command. |
+| `test-device-emulator-folder` | The Device Emulator's shared Storage Card folder: making, opening, writing, finding and renaming files and folders in a scratch folder. |
+| `test-eiger-blocks` | The Eiger board: blocks, LCD, input, the Osaris CF card and second bank, Geofox input and the Series 5 EEPROM. |
+| `test-geofox-pccard` | The Geofox One PC Card socket: attach, power, ready and card access. |
+| `test-hplx-machine` | The HP 360LX machine with a made-up ROM: memory, timers and clocks, resets and sessions, keys, battery, serial, LCD, speaker DMA and PC Cards. |
+| `test-hplx-firmware` | HP 360LX firmware detection on a made-up ROM, and rejection of changed or short ones. |
+| `test-hplx-print` | Pocket Word printing to Frond Printer over infrared and COM1 on the stock OS. Needs `HPLX_SESSION`. Outside `make test`. |
+| `test-hplx-ethernet` | PC Card Ethernet with Microsoft's CE 2.0 Ethernet files installed through stock Explorer, checked by a DHCP lease. Needs `HPLX_SESSION` and `FROND_HPLX_ETHERNET` and mtools. Outside `make test`. |
+| `test-sh3-cpu` | The SH-3 CPU: arithmetic, memory, branches, exceptions and interrupts, the MMU, translated runs, cache arrays and the disassembler. |
+| `test-sh3-cost` | SH-3 instruction and bus cycle costs: loads, status, multiplies, branches and exceptions. |
+| `test-sh3-jit-differential` | The SH-3 Fast blocks from random registers against single Exact steps. |
+| `test-sh3-quiet-chain` | Chained SH-3 steps against one-instruction steps: interrupts, deadlines, faults and self-changing code. |
+| `test-sh7707-blocks` | The SH7707 on-chip blocks: interrupts, bus, timers, DMA, clocks, RTC, watchdog, sleep and standby. |
+| `test-series5-art`, `test-sibo-art` | The Series 5 and SIBO art and key layouts. Optional `SERIES5_ART_OUT` and `SIBO_ART_OUT` write preview PNGs. |
+| `test-sibo-asic1`, `test-sibo-asic5`, `test-sibo-asic9`, `test-sibo-condor` | The SIBO chips: ASIC1 memory, display, interrupts, keyboard, serial and tones; ASIC5 accessory ROM and scanner; ASIC9 memory, LCD, timers, power, audio and Workabout charging; the Condor serial and infrared chip and the Workabout MX UARTs. |
+| `test-sibo-fax-image` | 3Fax pages saved as TIFF, and the fax transmit clock. |
+| `test-sibo-ssd` | SIBO SSD files: making RAM and Flash SSDs, loading, and reads and writes through the ASIC9. |
+| `test-v30-controls` | The V30 CPU runner on its own programs, and `tests/v30-oracle.py` on the capture adapter and byte-write comparison. |
+| `test-v30-cpu` | `test-v30-controls`, then the SingleStepTests v20 captures from `V30_CORPUS` through `tools/v30-singlestep.py`. Outside `make test`. |
+| `test-v30-cost`, `test-v30-fast-differential` | V30 instruction and prefetch costs and the board's costs, and Fast ROM blocks against Exact. |
 | `test-zaurus-package` | Stage an IPK on a card and check rollback on interrupted replacement. Outside `make test`. |
 | `test-zaurus-cf-ethernet`, `test-zaurus-cf-wifi` | Directed Billionton Ethernet and D-Link Wi-Fi CF card checks. Outside `make test`. |
 | `test-pxa270-ohci` | Directed Zaurus USB host controller and read-only flash drive checks. |
