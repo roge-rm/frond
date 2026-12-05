@@ -381,11 +381,17 @@ void RegisterPass(IR::Block& block, bool memory_barriers) {
             break;
         }
         default: {
+            // Frond: a deadline, cycle or Thumb pair check only reads the halt word and the cycles left, and
+            // its exit leaves the guest state as it is, so it's treated as an access: forgetting the values
+            // there reloads every register after each access.
+            const bool frond_check = inst->GetOpcode() == IR::Opcode::A32FrondCheckDeadline
+                                  || inst->GetOpcode() == IR::Opcode::A32FrondCheckCycles
+                                  || inst->GetOpcode() == IR::Opcode::A32FrondCheckPair;
             if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister() ||
-                (memory_barriers && HostSeesState(*inst))) {
+                (memory_barriers && !frond_check && HostSeesState(*inst))) {
                 reg_info = {};
                 ext_reg_info = {};
-            } else if (memory_barriers && inst->IsMemoryReadOrWrite()) {
+            } else if (memory_barriers && (inst->IsMemoryReadOrWrite() || frond_check)) {
                 // The values stay known; the sets so far are kept for a run that ends here.
                 for (auto& info : reg_info) info.last_set_instruction.reset();
                 for (auto& info : ext_reg_info) info.last_set_instruction.reset();
