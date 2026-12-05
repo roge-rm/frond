@@ -2459,7 +2459,7 @@ for line in s.makefile('rb'):
             emit menu->aboutToShow();
             QStringList top;
             for (auto* a : menu->actions()) top << a->text();
-            QCOMPARE(top, QStringList({"Detect from the firmware", "Palm OS 5", "Palm classic", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Psion"}));
+            QCOMPARE(top, QStringList({"Detect from the firmware", "Palm OS 5", "Palm classic", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Psion", "Microsoft"}));
             QStringList tapwave;
             QAction* zodiac1 = nullptr;
             for (auto* a : menu->actions())
