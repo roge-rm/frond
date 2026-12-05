@@ -306,7 +306,7 @@ namespace frondDesktopSync {
 
 Protocol protocol(frondFirmware::Device device) {
     if (device == frondFirmware::Device::automatic) return Protocol::none;
-    if (int(device) == deviceTypeRx1950) return Protocol::activeSync;
+    if (int(device) == deviceTypeRx1950 || frondFirmware::isMde(device)) return Protocol::activeSync;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
     const auto caps = frondFirmware::capabilities(device);
     // The Dana's ROM has no IR connection for HotSync.
@@ -365,7 +365,7 @@ bool openLibrary(SyncLibrary& library, QString& error) {
     return false;
 }
 
-bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool networkHotSync, bool hasContacts) {
+bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool networkHotSync, bool hasContacts, bool machineTransport) {
     if (id.isEmpty()) return false;
     SyncLibrary library;
     QString error;
@@ -399,7 +399,8 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
         transport->setObjectName("syncConnection");
         if (palm) transport->addItems({QObject::tr("USB or serial"), QObject::tr("Network")});
         else transport->addItems({QObject::tr("USB"), QObject::tr("Serial")});
-        layout->addRow(QObject::tr("Connection"), transport);
+        if (!machineTransport) layout->addRow(QObject::tr("Connection"), transport);
+        else transport->hide();
     }
     std::array<QComboBox*, 4> actions{};
     for (int i = 0; i < (psion ? 3 : int(actions.size())); ++i) {
@@ -541,7 +542,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
                     }
                 }
                 if (!profile.BeginPimChange(problem)) { showError(&dialog, text(problem)); return; }
-                if (!profile.SetActiveSyncSerial(device, transport->currentIndex() == 1, problem) ||
+                if ((!machineTransport && !profile.SetActiveSyncSerial(device, transport->currentIndex() == 1, problem)) ||
                     (pairing != originalPairing && !profile.RequestActiveSyncPairing(device, pairing == "requested", problem)) ||
                     !profile.CommitPimChange(problem)) {
                     profile.RollBackPimChange();

@@ -12,6 +12,7 @@ class QLineEdit;
 class QSlider;
 class QSpinBox;
 class QGroupBox;
+class QScrollArea;
 class DanaViewControls;
 
 // Window scale in quarters that fits the screen, from the layout the core draws for the device.
@@ -59,6 +60,14 @@ class MachineSettings : public QWidget {
     QComboBox* geofoxKeyboard;
     QLabel* geofoxKeyboardLabel;
     bool newMachine{false};
+    void setMdeImage(const QString& id);
+    QGroupBox* mdeSettings;
+    QScrollArea* mdeScroll;
+    QLabel* mdeImageLabel;
+    QComboBox *mdeRam, *mdeNetwork, *mdeSync;
+    QLineEdit *mdeFolder, *mdeCom1, *mdeCom2, *mdeCom3, *mdeInfrared, *mdeCellular;
+    QCheckBox* mdeSpeakerphone;
+    QString mdeImage;
     // Zodiac: Music output (the game's own FM, a SoundFont or a MIDI device), the SoundFont file and the port.
     QComboBox* musicOutput;
     QLineEdit* soundFont;
@@ -128,6 +137,7 @@ class FirmwareDialog : public QDialog {
     MachineSettings* machineSettings{nullptr};
     // Validates and copies; returns an error message, or empty once the images are stored.
     QString importImages();
+    QComboBox* mdeChoice;
     QComboBox* treoChoice = nullptr;
     frondFirmware::Device imported() const { return stored; }
     // A card for each slot of a two-slot machine, from the drawer of the Cards library beside

@@ -1073,6 +1073,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `FROND_TREO_GSM_LINK` | Pair a GSM core with a local test peer using local and remote UDP port numbers separated by a colon. |
 | `TREO650_UPDATERS`, `TREO650_NATIVE_IMPORT_TEST_ARGS` | Private stock updater folder for the Python import test, and optional ZIP or EXE paths for the native test. |
 | `FROND_CORE` | Core binary for `tests/smoke.py` and similar, such as `build/out/frond-jit`. |
+| `DEVICE_EMULATOR_FIRMWARE`, `DEVICE_EMULATOR_M0` | Optional stock firmware and private survey fixture folders for the Device Emulator import test. Set both for stock checks. The firmware folder also supplies the stock SDK ROMs for smoke and count-check. |
 | `FROND_DEVICE_IMAGES` | Firmware folder (laid out as `Palm/` with the device images) for `tests/smoke.py` and `tests/zire72-rom.py`. No default; those tests skip without it. |
 | `FROND_EMULATOR_CMD` | Command that launches the core in `tools/qualify-peripherals.py`, such as `heavy emulator`. Default `emulator`. |
 | `FROND_OBJ` | Set by the Makefile to the absolute `OBJ_ROOT` (default `build/out`, where the rebuildable output goes) for the test scripts. |
@@ -1201,7 +1202,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `FROND_DYNARMIC_SRC`, `FROND_DYNARMIC_LIBS` | Where the core's makefile finds the Dynarmic source and libraries. `make` sets them from `DYNARMIC_SRC`. |
 | `DYNARMIC_SRC` | The Dynarmic source. Default `vendor/dynarmic`. |
 | `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `/var/tmp/frond/pkg` when that folder exists, else `build`. |
-| `JIT_DIFF_ARGS` | Arguments for `make test-jit-differential`, such as `--seeds 1: --duration 3600` or `--seed N`. Replaces the default runs. |
+| `JIT_DIFF_ARGS` | Arguments for `make test-jit-differential`, such as `--seeds 1: --duration 3600` or `--seed N`. Use `--device-emulator` for the Device Emulator idle skip checks alone. Replaces the default runs. |
 | `PALM_SDK` | Palm OS SDK for `make frondbench` and the Palm probes. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
@@ -1226,6 +1227,9 @@ All in `tools/`. Most take `--help`.
 | `firmware_variants.py` | Helper module: finds the firmware variant (such as the E2 de-NVFS image) of a NOR file for `frond-run.py`. |
 | `device-profiles.cpp`, `device-profiles.json` | Dumps and holds the device profiles. |
 | `zodiac-boot-probe.cpp` | Experimental SmallROM trace: `build/out/zodiac-boot-probe ROM [physical\|reset\|linked] [instruction-budget] [exact\|fast]`. Optional `--arm920-icache-index-compatibility` selects a conservative response to the ROM's undocumented CP15 form. Optional `--bootstrap-peripherals`, independent `--gpio-a-input=VALUE`, `--gpio-b-input=VALUE`, `--gpio-d-input=VALUE` and `--ram-mib=32\|128` follow the engine. Optional `--rtc-initial-time=DAY:HH:MM:SS` supplies an opaque retained chip day/time and zero subsecond phase, requiring bootstrap. Optional `--cs4-port0-input=BYTE` enables the private CS4 diagnostic recorder, requiring bootstrap. Optional `--cs5-reset-status-input=BYTE` enables the bounded private W4200 reset echo with an opaque initial byte and immediate bit-3 latch, requiring bootstrap. Reads a private ROM, stops on unsupported CPU or bus behaviour. See Zodiac bring-up and input scenarios. |
+| `device-emulator-boot.cpp` | Run a Microsoft Device Emulator image with `build/out/device-emulator-boot IMAGE OUTPUT`. Fast is the default where Dynarmic is built. Use `--engine exact` for the interpreter. `--checkpoint PC` stops before a guest instruction and can be repeated. `--digest` prints final CPU register, SDRAM and interrupt controller, timer and RTC hashes. `--trace-mmio` saves the last 256 register accesses. `--history N` keeps recent PCs in Exact. `--screen` saves the final LCD image as PPM. `--interactive` opens the SDL window with the image's controls. Use `--network cs8900` or `--network ne2000` for the built-in Ethernet adapter or the Ethernet PC Card. Both use the Frond router, with DHCP starting at `10.0.2.15`. Sessions keep the choice. Use `--network off` to disconnect. Use `--uart0`, `--uart1` or `--uart2` with `pty`, `tcp:PORT` or `unix:PATH` for serial. `--serial-port` also selects UART0, which ActiveSync can use. Use `--irda tcp:PORT` to connect UART2 in SIR mode to the infrared link. Join two TCP endpoints with `tools/link-irda.py`. UART logs go in the new output directory. |
+| `device-emulator-window.cpp` | SDL window for the boot probe. It chooses the controls from the detected image and supports touch, keyboard and F12 display rotation. |
+| `device-emulator-import.cpp` | List the image profiles in a Microsoft Device Emulator ROM or SDK MSI with `build/out/frond-device-emulator-import IMAGE`. Add a profile ID and a new output path to extract that image. |
 | `rx1950-boot.cpp` | HP iPAQ rx1950 bring-up on the S3C2442 machine: `build/out/rx1950-boot --cebl CEBL.nbf [--ceos CEOS.nbf] [--out DIR] [--instructions N]` runs eboot from SDRAM and the OS from a NAND made from the NBF, and writes `uart0.log` to `uart2.log` and `nk.log` (the kernel's debug text, with `--debug-messages`). `--nand FILE` keeps the NAND in a store file, made from the NBF the first time, with changed blocks written back at the end. CEBL.nbf and CEOS.nbf have to match the known SHA-256 hashes unless `--any-firmware` is given. `--mmio-trace N` keeps the last N register accesses, `--history N` the last pcs, `--peek VA` prints words and `--walk MVA` the page table walk at the stop, and `--watch PA` (with `--history`) prints each change to an SDRAM word with the pc. The screen at the stop goes to `screen.ppm`. Stops at the first thing the machine doesn't model. |
 | `package-deb.py`, `package_policy.py`, `check-package.py` | Build a Debian package from a fixed file list, and check one. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
@@ -1259,6 +1263,140 @@ All in `tools/`. Most take `--help`.
 | `palm_boot.py`, `guest_process.py`, `guest_faults.py` | Helpers the tests and tools import. |
 | `arm64/` | Dockerfile and build script for the arm64 package. |
 | `debug/` | Optional trace patches for the core. |
+
+### Microsoft Device Emulator
+
+The Device Emulator boot probe accepts `--script FILE` to replay input and take screenshots. Each line starts with an absolute instruction budget, including idle cycles. Follow it with `screen`, `pen down X Y`, `pen up`, `key down SCAN`, `key up SCAN`, `power down` or `power up`. Pen positions use screen pixels and keys use the keyboard microcontroller's scan bytes. A `#` starts a comment. Screenshots appear in order as `screen-1.ppm`, `screen-2.ppm` and so on.
+
+The boot probe takes the screen size and default RAM from the exact ROM profile. The Professional
+and Classic SDK images use 128 MiB through Windows Mobile 6.5 and 256 MiB for 6.5.3.
+The 6.5.3 FWVGA ROM uses 480×854, the size of its Today and Start layouts. Use
+`frond-device-emulator-import IMAGE` to list the profiles in an SDK package.
+
+#### Cellular radio
+
+Start a Windows Mobile 6 through 6.5 phone image with `--cellular local` to attach
+the virtual SIM and packet network. The radio uses COM1. Point external serial
+devices at UART1 or UART2, or use DMA for ActiveSync.
+
+For calls and SMS with a Treo 650 GSM guest, pass `--cellular PORT:PEER` to the
+Device Emulator probe and set `FROND_TREO_GSM_LINK=PEER:PORT` on the Treo core.
+Use two free loopback UDP ports. The guest with the lower local port has
++12025550101 and the other has +12025550102. In the Device Emulator window,
+F11 turns host microphone capture on or off. The other handset's audio plays
+through the host speaker while the call is active.
+
+Pass `--messaging-folder DIR --messaging-machine ID` to use the same local
+Messaging Centre store as the Treo. Each machine ID gets its own SMS number.
+The SDK images lack a cellular MMS client. The Windows Mobile 6.5.3 SDK images
+and Pocket PC 2003 SE lack the SDK radio driver used here.
+
+Reopening a session restores the virtual radio and disconnects any active call
+or packet data connection. Pass the port pair again to reconnect to a local
+peer, or pass `--cellular off` to remove the radio.
+
+#### First setup in Windows Mobile Professional and Classic
+
+Start the boot probe with `--interactive --save-state` and wait for Today. The SDK images skip
+the automatic Welcome wizard. After setup, close the window to write `state.bin` in the output
+directory.
+
+| Release | Open Clock & Alarms | Open screen alignment |
+| --- | --- | --- |
+| 6, 6.1 and 6.1.4 | Tap the date on Today. | Start → Settings → System → Screen → Align Screen. |
+| 6.5 | Select the clock on Today and tap Set. Open the Time tab. | Start → Settings → System → Screen → Align Screen. |
+| 6.5.3 | Select the clock on Today and tap Set. Open Time on the tab strip at the top. | Tap the Windows button at the bottom, then open Settings → System → Screen → Align Screen. |
+
+Set the home time zone, date and time in Clock & Alarms. On 6.5.3, use the OK button at the
+bottom. On the earlier releases, use OK at the top. Accept the clock change if prompted.
+In screen alignment, follow the crosshair through the centre and four corners. Scroll to see
+more settings on a smaller display.
+
+There is also a fixed-input setup replay for the 6.1 Professional 240×320 phone ROM.
+
+```sh
+build/out/device-emulator-boot "$ROM" "$RUN" --engine fast --instructions 12600000000 \
+  --script tests/fixtures/device-emulator-wm61-setup.replay --screen
+```
+
+#### Smoke setup and count checks
+
+Point `DEVICE_EMULATOR_FIRMWARE` at a private directory containing the ROMs below.
+Extract the QVGA phone image from each Professional SDK, the QVGA portrait image from the
+Windows Mobile 6 Standard SDK and the English emulator image for Pocket PC 2003 SE.
+Use `frond-device-emulator-import MSI` to list the image IDs. To extract one, add the ID
+and a new output path. This extracts Windows Mobile 6.1.4 Professional QVGA.
+
+```sh
+make device-emulator-import
+build/out/frond-device-emulator-import "$WM614_MSI" wm614pro-qvga \
+  "$DEVICE_EMULATOR_FIRMWARE/Windows Mobile 6.1.4 Professional (Device Emulator).bin"
+```
+
+| Recipe suffix | ROM filename |
+| --- | --- |
+| ppc2003se | `Pocket PC 2003 SE (ARM, Device Emulator).bin` |
+| wm6 | `Windows Mobile 6 Professional (Device Emulator).bin` |
+| wm6std | `Windows Mobile 6 Standard QVGA (Device Emulator).bin` |
+| wm61 | `Windows Mobile 6.1 Professional (Device Emulator).bin` |
+| wm614 | `Windows Mobile 6.1.4 Professional (Device Emulator).bin` |
+| wm65 | `Windows Mobile 6.5 Professional (Device Emulator).bin` |
+| wm653 | `Windows Mobile 6.5.3 Professional (Device Emulator).bin` |
+
+Export `DEVICE_EMULATOR_FIRMWARE` in the shell running the checks. On the timing host,
+run these in the Debian container with the build host's Fast build of
+`out/frond` and the shared speed lock. The setup recipes boot to Today or Home
+and save the machine. The smoke runs open Calendar or Contacts, save the machine and reopen it in Exact.
+
+```sh
+set -- device-emulator-ppc2003se device-emulator-wm6 device-emulator-wm6std \
+       device-emulator-wm61 device-emulator-wm614 device-emulator-wm65 device-emulator-wm653
+flock -s /var/lib/lab/frond-speed/.speed-lock python3 tests/smoke.py sessions "$@"
+flock -s /var/lib/lab/frond-speed/.speed-lock python3 tests/smoke.py run "$@"
+```
+
+For count-check on the build host, use the same private ROM directory. Each boot recipe
+has Exact and Fast baselines at Original speed. These recipes record guest counts
+and LCD hashes. The busy replay uses the stock
+6.1 QVGA image. The VGA, WVGA and FWVGA recipes also need the matching stock image
+files listed in `tools/speed-baseline.json`.
+
+```sh
+heavy build make count-check COUNT_ARGS="--rounds 0 --only device-emulator-ppc2003se-boot,device-emulator-wm6-boot,device-emulator-wm6std-boot,device-emulator-wm61-boot,device-emulator-wm614-boot,device-emulator-wm65-boot,device-emulator-wm653-boot"
+```
+
+#### Infrared on Windows Mobile 6.1
+
+Windows Mobile 6.1 Professional needs a guest registry change before File Explorer can beam
+over UART2. Its ROM contains the SMDK2410 serial driver and the IrSIR stack. Apply these values
+in each guest, then soft reset. COM7 leaves COM3 available to the guest's IrCOMM driver.
+
+```ini
+[HKEY_LOCAL_MACHINE\Drivers\BuiltIn\IRDA2410]
+"Dll"="serial_smdk2410.dll"
+"MemBase"=dword:50008000
+"MemLen"=dword:0000002c
+"Irq"=dword:0000000f
+"InterruptBitsShift"=dword:00000006
+"DeviceArrayIndex"=dword:00000001
+"ISTTimeouts"=dword:00000200
+"Index"=dword:00000007
+"Port"="COM7:"
+
+[HKEY_LOCAL_MACHINE\Comm\Irsir1\Parms]
+"Port"=dword:00000007
+"IntIR"=dword:00000001
+```
+
+Start each probe with a different infrared TCP port and link them with `tools/link-irda.py`.
+On the receiving guest, open Settings → Connections → Beam and enable Receive all incoming
+beams. On the sender, hold the file in File Explorer, choose Beam File, then tap the receiving
+device. Accept the incoming file on the other guest.
+
+
+For ActiveSync, create a profile called Default in a sync folder with `out/frond-sync --folder SYNC create Default`. Run the probe with `--activesync dma --sync-root SYNC` for the emulator cradle. Use `--activesync serial --sync-root SYNC` for COM1 and select the 115200 Default connection in the guest's ActiveSync connections. Ctrl+F12 reconnects the selected transport in the SDL window. To enable file copies, run `out/frond-sync --folder SYNC files Default` and put files in the folder it prints.
+
+For an external serial host, run the probe with `--serial-port pty` or `--serial-port tcp:0`. Use the printed COM1 endpoint with `tools/palm-pppd.sh --activesync /dev/pts/N 115200` or `tools/palm-pppd.sh --activesync tcp:PORT 115200`. This gives the guest a PPP link to the external sync host.
 
 ## Make targets
 
@@ -1299,7 +1437,7 @@ The embedded desktop SL-C3000 creation check uses X11 and takes private inputs a
 | `test-diskonchip`, `test-treo650-machine` | DiskOnChip commands, Treo board wiring and saved state. |
 | `test-treo650-import`, `test-treo650-native-import` | Updater validation and extraction, with optional private stock fixtures. |
 | `test-treo650-gsm`, `test-treo650-cdma`, `test-messaging-centre` | Treo radio protocol tests and local Messaging Centre routing and storage. |
-| `count-check` | Guest counts and hashes against `tools/speed-baseline.json`, wall-clock rounds only where they moved. |
+| `count-check` | Guest counts and hashes against `tools/speed-baseline.json`, wall-clock rounds only where they moved. The Device Emulator recipes use `device-emulator-boot` beside `benchmark-replay` and hash the frames saved by the replay. |
 | `benchmark-replay`, `benchmark-replay-jit`, `benchmark-session`, `benchmark-menu` | Build and run the benchmark programs. |
 | `frondbench` | Build FrondBench with m68k-palmos-gcc. |
 | `check-frondbench` | Rebuild FrondBench and compare it with the committed `tools/frondbench/FrondBench.prc`. Skipped when the Palm tools are missing. |
@@ -1308,6 +1446,10 @@ The embedded desktop SL-C3000 creation check uses X11 and takes private inputs a
 | `device-session-probe` | Build the device session probe. |
 | `test-zodiac-jit` | ARM920T Exact/Fast instruction checks. Optional `build/out/test-zodiac-jit ROM` compares private SmallROM traces. |
 | `zodiac-boot-probe`, `test-zodiac-boot-probe` | Build the experimental i.MX1 boot probe or run its firmware-free CPU and memory checks. |
+| `device-emulator-boot`, `device-emulator-import` | Build the Microsoft Device Emulator boot probe and image import tool. |
+| `test-device-emulator-board`, `test-device-emulator-loader`, `test-device-emulator-nor` | Check both boot layouts, LCD, touch, keys, power and NOR with synthetic firmware. |
+| `test-wince-art` | Check the Windows CE controls, including the Device Emulator skins. Set `WINCE_ART_OUT` to write preview PNGs. |
+| `test-device-emulator-import`, `test-device-emulator-files` | Check image import and the Windows CE image file readers. |
 | `rx1950-boot`, `test-rx1950-boot` | Build the HP iPAQ rx1950 boot tool, or run it until the file system writes to NAND (skips without the firmware). Outside `make test`. |
 | `test-zodiac-code-hooks` | Stop at ARM and Thumb code hooks, then continue after clearing the hooks. Outside `make test`. |
 | `test-zodiac-guest-exceptions` | Synthetic guest data and prefetch aborts, undefined instructions and alignment faults in Exact and Fast. |

@@ -84,7 +84,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
 #endif
     t.updateMode = frondFirmware::isZaurus(device);
     t.keyboardChoice = t.phone || device == frondFirmware::deviceFromId("sony-clie-tg50") ||
-                       frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device);
+                       frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device) || frondFirmware::isMde(device);
     return t;
 }
 

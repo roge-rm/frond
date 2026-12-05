@@ -162,6 +162,21 @@ object Sessions {
         null
     }
 
+    internal fun deviceEmulatorImage(file: File): DeviceEmulator.Image? =
+        withNor(file, device = Device.byId(DeviceEmulator.ID)) { input, size ->
+            if (size > DeviceEmulator.MAX_IMAGE_BYTES) return@withNor null
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(65536)
+            var left = size
+            while (left > 0) {
+                val count = input.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                if (count <= 0) return@withNor null
+                digest.update(buffer, 0, count)
+                left -= count
+            }
+            DeviceEmulator.lookupHash(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+        }
+
     internal fun treoVariant(file: File): TreoFirmware.Variant? = withNor(file, supportedSizes = setOf(2048L)) { input, _ ->
         val ipl = ByteArray(2048)
         java.io.DataInputStream(input).readFully(ipl)

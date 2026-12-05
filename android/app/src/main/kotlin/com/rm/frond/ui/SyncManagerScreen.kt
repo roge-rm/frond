@@ -125,6 +125,7 @@ internal fun SyncDeviceDialog(
     protocol: SyncProtocol? = SyncProtocol.HOT_SYNC,
     networkHotSync: Boolean = false,
     hasContacts: Boolean = true,
+    machineTransport: Boolean = false,
 ) {
     val context = LocalContext.current.applicationContext
     val key = SyncNative.deviceKey(machine)
@@ -212,7 +213,7 @@ internal fun SyncDeviceDialog(
                 } else {
                     TextButton(enabled = !work.busy, onClick = { creating = true }) { Text("New profile") }
                 }
-                if ((winmo || networkHotSync) && assigned != 0L && start == null) {
+                if (!machineTransport && (winmo || networkHotSync) && assigned != 0L && start == null) {
                     val choices = if (winmo) mapOf("usb" to "USB", "serial" to "Serial")
                         else mapOf("local" to "USB or serial", "network" to "Network")
                     val connection = actions.optString("connection").takeIf(choices::containsKey) ?: choices.keys.first()
@@ -576,6 +577,7 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
             protocol = syncMachines.firstOrNull { it.id == key }?.device?.let { SyncProtocol.forDevice(it) },
             networkHotSync = syncMachines.firstOrNull { it.id == key }?.device?.supportsNetworkHotSync() == true,
             hasContacts = syncMachines.firstOrNull { it.id == key }?.device?.psionContacts != false,
+            machineTransport = syncMachines.firstOrNull { it.id == key }?.device?.deviceEmulator == true,
             onClose = {
                 assignment = null
                 work.reload()

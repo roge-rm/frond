@@ -102,13 +102,17 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
             PalmButton.PSION_RECORD -> scancodeKey(73) // Insert
             PalmButton.PSION_PLAY -> scancodeKey(74) // Home
             PalmButton.PSION_STOP -> scancodeKey(75) // Page Up
-            PalmButton.HOME -> if (device?.zaurus == true) scancodeKey(63) else device?.homeKey ?: 0
+            PalmButton.HOME -> when {
+                device?.deviceEmulator == true -> scancodeKey(74)
+                device?.zaurus == true -> scancodeKey(63)
+                else -> device?.homeKey ?: 0
+            }
             PalmButton.MENU -> 0
             // Page Up, Page Down, End and Home, which frond-68k turns into the Jog Dial and Back.
             PalmButton.JOG_UP -> scancodeKey(75)
             PalmButton.JOG_DOWN -> scancodeKey(78)
             PalmButton.JOG_PRESS -> scancodeKey(77)
-            PalmButton.BACK -> scancodeKey(74)
+            PalmButton.BACK -> if (device?.deviceEmulator == true) 8 else scancodeKey(74)
             // The Zodiac's inputs go through ZodiacPad.
             PalmButton.FUNCTION, PalmButton.TRIGGER_LEFT, PalmButton.TRIGGER_RIGHT, PalmButton.STICK_PRESS -> 0
             PalmButton.PAD_A, PalmButton.PAD_B, PalmButton.PAD_X, PalmButton.PAD_Y, PalmButton.PAD_HOLD -> 0

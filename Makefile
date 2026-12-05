@@ -789,6 +789,70 @@ test-hplx-firmware: $(OBJ_ROOT)/test-hplx-firmware
 $(OBJ_ROOT)/test-hplx-firmware: tests/hplx-firmware.cpp core/src/common/hplx_firmware.h
 	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Icore/src/common $< -o $@
 
+.PHONY: device-emulator-import test-device-emulator-import
+DEVICE_EMULATOR_IMPORT := $(OBJ_ROOT)/frond-device-emulator-import
+DEVICE_EMULATOR_FIRMWARE_SOURCE := core/src/common/device_emulator_firmware.cpp
+device-emulator-import: $(DEVICE_EMULATOR_IMPORT)
+
+$(DEVICE_EMULATOR_IMPORT): tools/device-emulator-import.cpp $(DEVICE_EMULATOR_FIRMWARE_SOURCE) \
+    core/src/common/device_emulator_firmware.h core/src/common/sync/Sha256.h
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Icore/src/common $(filter %.cpp,$^) -lz -o $@
+
+test-device-emulator-import: $(DEVICE_EMULATOR_IMPORT)
+	python3 tests/device-emulator-import.py $(DEVICE_EMULATOR_IMPORT)
+
+.PHONY: test-device-emulator-files
+test-device-emulator-files: $(OBJ_ROOT)/test-device-emulator-files
+	$(OBJ_ROOT)/test-device-emulator-files
+
+$(OBJ_ROOT)/test-device-emulator-files: tests/device-emulator-files.cpp core/src/common/device_emulator_files.h
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Icore/src/common $< -o $@
+
+DEVICE_EMULATOR_NOR := core/src/uarm/uarm/device_emulator_nor.cpp
+.PHONY: device-emulator-boot test-device-emulator-loader test-device-emulator-nor test-device-emulator-board
+
+DEVICE_EMULATOR_CORE := $(OBJ_ROOT)/device-emulator-core.rsp
+$(DEVICE_EMULATOR_CORE): out/frond
+	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' $(if $(filter 1,$(FROND_FAST)),,! -name 'jit_dynarmic.o') > $@
+
+device-emulator-boot: $(OBJ_ROOT)/device-emulator-boot
+DEVICE_EMULATOR_WINDOW := tools/device-emulator-window.cpp core/src/uarm/native/DeviceControls.cpp
+$(OBJ_ROOT)/device-emulator-boot: tools/device-emulator-boot.cpp $(DEVICE_EMULATOR_WINDOW) \
+		tools/device-emulator-window.h tools/device-emulator-audio.h core/src/uarm/native/DeviceControls.h \
+		core/src/uarm/native/SdlMicrophone.h core/src/uarm/native/DeviceEmulatorInstall.h $(DEVICE_EMULATOR_CORE)
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
+		-Icore/src/uarm/native $(shell sdl2-config --cflags) $(filter %.cpp,$^) \
+		@$(DEVICE_EMULATOR_CORE) $(COMMON_LIB) $(CPU_TEST_LDLIBS) $(shell sdl2-config --libs) -lz -o $@
+
+test-device-emulator-board: $(OBJ_ROOT)/test-device-emulator-board
+	$(OBJ_ROOT)/test-device-emulator-board
+
+$(OBJ_ROOT)/test-device-emulator-board: tests/device-emulator-board.cpp $(DEVICE_EMULATOR_CORE)
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Werror -UNDEBUG -DFROND_TEST_FAST=$(FROND_FAST) -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
+		$< @$(DEVICE_EMULATOR_CORE) $(COMMON_LIB) $(CPU_TEST_LDLIBS) -lz -o $@
+
+.PHONY: test-device-emulator-folder
+test-device-emulator-folder: $(OBJ_ROOT)/test-device-emulator-folder
+	$(OBJ_ROOT)/test-device-emulator-folder
+
+$(OBJ_ROOT)/test-device-emulator-folder: tests/device-emulator-folder.cpp $(DEVICE_EMULATOR_CORE)
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Werror -UNDEBUG -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
+		$< @$(DEVICE_EMULATOR_CORE) $(COMMON_LIB) $(CPU_TEST_LDLIBS) -lz -o $@
+
+test-device-emulator-loader: $(OBJ_ROOT)/test-device-emulator-loader
+	$(OBJ_ROOT)/test-device-emulator-loader
+
+$(OBJ_ROOT)/test-device-emulator-loader: tests/device-emulator-loader.cpp $(DEVICE_EMULATOR_FIRMWARE_SOURCE) \
+		core/src/common/device_emulator_firmware.h core/src/common/sync/Sha256.h
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Werror -UNDEBUG -Icore/src/common $(filter %.cpp,$^) -lz -o $@
+
+test-device-emulator-nor: $(OBJ_ROOT)/test-device-emulator-nor
+	$(OBJ_ROOT)/test-device-emulator-nor
+
+$(OBJ_ROOT)/test-device-emulator-nor: tests/device-emulator-nor.cpp $(DEVICE_EMULATOR_NOR) \
+		core/src/uarm/uarm/device_emulator_nor.h
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Werror -UNDEBUG -Icore/src/uarm/uarm $(filter %.cpp,$^) -o $@
+
 .PHONY: test-gdbstub
 $(OBJ_ROOT)/test-gdbstub-target: out/frond tests/gdbstub-target.cpp
 	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' > $(OBJ_ROOT)/gdbstub-core.rsp
@@ -2392,7 +2456,7 @@ speed-check: benchmark-replay
 # Wall-clock rounds only for recipes whose counts moved. COUNT_ARGS adds options (--only, --update, --against).
 COUNT_ARGS ?=
 .PHONY: count-check
-count-check: benchmark-replay
+count-check: benchmark-replay $(if $(DEVICE_EMULATOR_FIRMWARE),device-emulator-boot)
 	python3 tools/speed-check.py --counts $(COUNT_ARGS)
 
 # Dynarmic for the Fast engine. FROND_JIT=1 or 0 picks the engine at run time over --engine.
@@ -3793,7 +3857,7 @@ test-print-text:
 # bootloader and keeps the UART output. The core builds them too; the tools here take their own copies.
 S3C2442_SOURCES = core/src/uarm/uarm/s3c2442_intc.cpp core/src/uarm/uarm/s3c2442_clock.cpp \
 	core/src/uarm/uarm/s3c2442_timer.cpp core/src/uarm/uarm/s3c2442_rtc.cpp core/src/uarm/uarm/s3c2442_gpio.cpp \
-	core/src/uarm/uarm/s3c2442_uart.cpp core/src/uarm/uarm/s3c2442_lcd.cpp core/src/uarm/uarm/s3c2442_nand.cpp \
+	core/src/uarm/uarm/s3c2442_uart.cpp core/src/uarm/uarm/s3c2410_spi.cpp core/src/uarm/uarm/s3c2442_lcd.cpp core/src/uarm/uarm/s3c2442_nand.cpp \
 	core/src/uarm/uarm/s3c2442_sdi.cpp core/src/uarm/uarm/s3c2442_usbd.cpp \
 	core/src/uarm/uarm/s3c2442_adc.cpp core/src/uarm/uarm/s3c2442_audio_bus.cpp \
 	core/src/uarm/uarm/acx100.cpp core/src/uarm/uarm/wifi_access_point.cpp
@@ -3805,7 +3869,7 @@ S3C2442_HEADERS = core/src/uarm/uarm/s3c2442_blocks.h core/src/uarm/uarm/s3c2442
 rx1950-boot: $(OBJ_ROOT)/rx1950-boot
 $(OBJ_ROOT)/rx1950-boot: out/frond tools/rx1950-boot.cpp $(S3C2442_SOURCES) $(S3C2442_HEADERS) \
 		core/src/uarm/uarm/s3c2442_machine.cpp core/src/uarm/uarm/rx1950_nand_image.cpp zodiac-rom/ZodiacRom.cpp
-	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' ! -name 's3c2442_*' ! -name 'acx100*' ! -name 'wifi_access_point*' ! -name 'rx1950_*' ! -name 'soc_S3C2442*' ! -name 'UsbHostBridge*' > $(OBJ_ROOT)/rx1950-core.rsp
+	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' ! -name 's3c2442_*' ! -name 's3c2410_*' ! -name 'acx100*' ! -name 'wifi_access_point*' ! -name 'rx1950_*' ! -name 'soc_S3C2442*' ! -name 'UsbHostBridge*' > $(OBJ_ROOT)/rx1950-core.rsp
 	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Werror -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common -Izodiac-rom \
 		tools/rx1950-boot.cpp core/src/uarm/uarm/s3c2442_machine.cpp core/src/uarm/uarm/rx1950_nand_image.cpp zodiac-rom/ZodiacRom.cpp \
 		$(S3C2442_SOURCES) @$(OBJ_ROOT)/rx1950-core.rsp $(COMMON_LIB) $(CPU_TEST_LDLIBS) -lz -o $@
@@ -3819,7 +3883,7 @@ test-s3c2442: prepare
 
 test: test-s3c2442-machine
 test-s3c2442-machine: out/frond tests/s3c2442-machine.cpp $(S3C2442_SOURCES) $(S3C2442_HEADERS) core/src/uarm/uarm/s3c2442_machine.cpp
-	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' ! -name 's3c2442_*' ! -name 'acx100*' ! -name 'wifi_access_point*' ! -name 'rx1950_*' ! -name 'soc_S3C2442*' ! -name 'UsbHostBridge*' > $(OBJ_ROOT)/rx1950-core.rsp
+	find $(UARM_OBJ) -name '*.o' ! -path '*/native/*' ! -name 's3c2442_*' ! -name 's3c2410_*' ! -name 'acx100*' ! -name 'wifi_access_point*' ! -name 'rx1950_*' ! -name 'soc_S3C2442*' ! -name 'UsbHostBridge*' > $(OBJ_ROOT)/rx1950-core.rsp
 	$(CXX) -std=c++17 -O1 -g -Wall -Wextra -Werror -UNDEBUG -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
 		tests/s3c2442-machine.cpp core/src/uarm/uarm/s3c2442_machine.cpp \
 		$(S3C2442_SOURCES) @$(OBJ_ROOT)/rx1950-core.rsp $(COMMON_LIB) $(CPU_TEST_LDLIBS) -lz -o $(OBJ_ROOT)/test-s3c2442-machine

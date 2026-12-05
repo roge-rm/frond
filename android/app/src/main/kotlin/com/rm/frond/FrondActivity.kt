@@ -415,6 +415,15 @@ open class FrondActivity : SDLActivity() {
         val saved = session?.let { path ->
             File(path).takeIf { it.isFile || it.isDirectory } ?: Sessions.forPath(this, path)?.file?.takeIf { it.isFile }
         }
+        val mde = machineSettings.deviceEmulatorSettings
+        val deviceEmulatorFolder = if (device.deviceEmulator) Firmware.folder(this, device) else null
+        val mdeRom = deviceEmulatorFolder?.let { DeviceEmulator.imageFile(it, mde.image) }
+        val mdeImage = if (device.deviceEmulator) {
+            DeviceEmulator.lookup(mde.image)
+                ?: if (saved != null) Sessions.deviceEmulatorImage(saved)
+                else extras?.getString(EXTRA_NOR)?.let { DeviceEmulator.identify(File(it)) }
+                    ?: DeviceEmulator.installed(deviceEmulatorFolder!!).firstOrNull()
+        } else null
         val treoPair = if (device.treo650 && saved == null) TreoFirmware.pair(this) else null
         if (saved != null) {
             arguments += saved.path
@@ -426,7 +435,7 @@ open class FrondActivity : SDLActivity() {
             val prom = File(machineFolder, ZaurusImages.PROM)
             if (prom.isFile) arguments += listOf("--spitz-prom", prom.path)
         } else {
-            val nor = extras?.getString(EXTRA_NOR) ?: treoPair?.first?.path ?: Firmware.primaryFirmware(this, device).path
+            val nor = mdeRom?.path ?: extras?.getString(EXTRA_NOR) ?: treoPair?.first?.path ?: Firmware.primaryFirmware(this, device).path
             val nand = extras?.getString(EXTRA_NAND) ?: treoPair?.second?.path ?: Firmware.nand(this, device).path
             arguments += device.coreFlags
             arguments += nor
@@ -443,6 +452,9 @@ open class FrondActivity : SDLActivity() {
             }
             // frond-68k links its cards by path from the machine's folder, which Add device's cards go into.
             if (device.linkedCards) session?.let { File(it).parentFile }?.takeIf { it.canonicalFile != Sessions.folder(this).canonicalFile }?.mkdirs()
+        }
+        if (device.deviceEmulator) {
+            arguments += mde.arguments(saved == null, mdeImage?.cellular == true)
         }
         if (device.workabout) {
             val connector = machineSettings.workaboutSerialFor(device)
@@ -466,7 +478,8 @@ open class FrondActivity : SDLActivity() {
             arguments += listOf("--sync-folder", SyncNative.root(this).path, "--sync-machine", it.id)
         }
         messagingCapable = device.treo650 && (if (saved != null) Sessions.treoVariant(saved)
-            else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm
+            else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm ||
+            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true)
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
         }

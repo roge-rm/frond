@@ -225,6 +225,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             installFiles(QFileDialog::getOpenFileNames(this, tr("Install application"), {}, tr("EPOC installers (*.sis);;All files (*)")));
             return;
         }
+        if (frondFirmware::isMde(currentDevice())) {
+            const auto path = QFileDialog::getOpenFileName(this, tr("Install application"), {}, tr("Windows CE programs (*.cab)"));
+            if (!path.isEmpty()) installFiles({path});
+            return;
+        }
         const auto paths = frondFirmware::installsToCard(currentDevice())
             ? QFileDialog::getOpenFileNames(this, tr("Copy to the SD card"), {}, tr("Windows CE programs (*.cab);;All files (*)"))
             : QFileDialog::getOpenFileNames(this, tr("Install application"), {}, tr("Palm databases (*.prc *.pdb);;All files (*)"));
@@ -2460,10 +2465,12 @@ void MainWindow::refresh() {
     traits.syncManager = protocol != frondDesktopSync::Protocol::none;
     const bool guest = traits.guestServices;
     const bool sisInstall = frondFirmware::psionLink(currentDevice());
-    appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall));
+    const bool folderInstall = frondFirmware::isMde(currentDevice());
+    appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall || folderInstall));
     appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall);
     appsPanel->setPackageQueue(zaurus);
-    appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall ? QString() : runningRules::notOnDeviceReason());
+    appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall
+                             ? QString() : runningRules::notOnDeviceReason());
     zaurusSdFamilyRow->setVisible(zaurus && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
@@ -3441,6 +3448,9 @@ void MainWindow::editSession(const QString& path) {
     frondSessions::Preferences prefs;
     const auto device = frondFirmware::deviceFromId(info.device);
     if (const auto error = loadPreferences(path, device, &prefs); !error.isEmpty()) return failure(error);
+    if (frondFirmware::isMde(device) && info.saved && prefs.mdeImage.isEmpty()) {
+        if (const auto* image = frondAudio::sessionMdeImage(info.path)) prefs.mdeImage = QString::fromLatin1(image->id);
+    }
     MachineSettingsDialog dialog(device, prefs, this);
     if (sibo::supportsThreeFax(int(device)) &&
         QFileInfo(frondSessions::machineDirOf(path) + "/cards/" + sibo::threeFaxRomFile).isFile()) {
@@ -3825,6 +3835,13 @@ void MainWindow::startSession(const frondSessions::Info& info) {
             frondSessions::readPreferences(info.path, &prefs);
             if (prefs.siboRamKib) arguments << "--ram-kib" << QString::number(prefs.siboRamKib);
         }
+        if (frondFirmware::isMde(device)) {
+            frondSessions::Preferences prefs;
+            frondSessions::readPreferences(info.path, &prefs);
+            if (!prefs.mdeImage.isEmpty()) arguments[2] = frondFirmware::mdeImagePath(firmwareRoot(), prefs.mdeImage);
+            if (!QFileInfo(arguments.value(2)).isFile()) return failure(tr("Import the selected Device Emulator image."));
+            if (prefs.mdeRamMib) arguments << "--ram-size" << QString::number(prefs.mdeRamMib);
+        }
         if (int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris || frondFirmware::isGeofox(device)) {
             frondSessions::Preferences prefs;
             frondSessions::readPreferences(info.path, &prefs);
@@ -4018,6 +4035,23 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     firstStartPending = frondFirmware::linkedCards(startDevice);
     const auto machine = frondSessions::machineDirOf(target);
     runningMessagingId.clear();
+    if (frondFirmware::isMde(startDevice)) {
+        const auto port = [](const QString& text) {
+            const auto value = text.trimmed();
+            return value.isEmpty() ? QString("off") : value;
+        };
+        const auto& mde = runningPreferences;
+        arguments << "--mde-network" << mde.mdeNetwork << "--mde-sync" << mde.mdeSync
+                  << "--mde-audio-route" << QString::number(mde.mdeAudioRoute)
+                  << "--mde-cellular" << port(mde.mdeCellular)
+                  << "--mde-com1" << port(mde.mdeCom1) << "--mde-com2" << port(mde.mdeCom2)
+                  << "--mde-com3" << port(mde.mdeCom3) << "--mde-infrared" << port(mde.mdeInfrared);
+        if (!mde.mdeFolder.isEmpty()) arguments << "--mde-folder" << mde.mdeFolder;
+        if (!syncMachineId.isEmpty() && port(mde.mdeCellular) != "off") {
+            runningMessagingId = syncMachineId;
+            arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
+        }
+    }
     if (frondFirmware::isTreo(startDevice)) {
         const auto variant = !sourceSession.isEmpty() ? frondFirmware::treoIpl(frondAudio::sessionNor(sourceSession)) :
             frondFirmware::treoVariant(arguments.value(2));
@@ -4318,7 +4352,8 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
     std::vector<MessagingWindow::Recipient> recipients;
     for (const auto& info : frondSessions::list(sessionFolder())) {
         const auto device = frondFirmware::deviceFromId(info.device);
-        if (info.old || !frondFirmware::isTreo(device)) continue;
+        const bool mde = frondFirmware::isMde(device);
+        if (info.old || (!mde && !frondFirmware::isTreo(device))) continue;
         QString id = frondDesktopSync::readMachineId(info.path);
         if (id.isEmpty()) {
             QLockFile lock(info.path + ".lock");
@@ -4330,9 +4365,18 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
         if (id.isEmpty()) continue;
         const auto variant = info.saved ? frondFirmware::treoIpl(frondAudio::sessionNor(info.path)) :
             frondFirmware::treoVariant(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
-        if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) continue;
-        const bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
-        const frondRadio::MessagingCapabilities caps{gsm, gsm};
+        bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
+        if (mde) {
+            frondSessions::Preferences preferences;
+            frondSessions::readPreferences(info.path, &preferences);
+            const auto* image = deviceEmulator::FindImage(preferences.mdeImage.toStdString());
+            if (!image && info.saved) image = frondAudio::sessionMdeImage(info.path);
+            gsm = id == runningMessagingId || (image && deviceEmulator::HasCellular(*image) &&
+                  !preferences.mdeCellular.trimmed().isEmpty() && preferences.mdeCellular.trimmed() != "off");
+        } else if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
+            continue;
+        }
+        const frondRadio::MessagingCapabilities caps{gsm, gsm && !mde};
         const auto number = store->Register(id.toStdString(), caps);
         if (!number.empty() && (caps.sms || caps.mms || !store->Messages(number).empty()))
             recipients.push_back({id, info.name, QString::fromStdString(number), caps});
@@ -4418,7 +4462,8 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
     if (!frondDesktopSync::editMachine(parent, id, frondDesktopSync::protocol(device),
                                        frondDesktopSync::cradleHotSync(device) &&
                                            deviceProfileNetworkHotSync5(frondFirmware::profile(device)),
-                                       int(device) != deviceTypePsionSeries5 && int(device) != deviceTypeOregonOsaris && !frondFirmware::isGeofox(device))) return false;
+                                       int(device) != deviceTypePsionSeries5 && int(device) != deviceTypeOregonOsaris && !frondFirmware::isGeofox(device),
+                                       frondFirmware::isMde(device))) return false;
     if (syncWindow) syncWindow->refresh();
     if (client.available() && frondFirmware::capabilities(runningDevice).modem && frondFirmware::runs68k(runningDevice)) send("modem-sync", modemSyncArgument());
     if (client.running()) attachBluetooth();
@@ -5209,12 +5254,12 @@ void MainWindow::dropEvent(QDropEvent* event) {
     event->acceptProposedAction();
     installFiles(paths);
 }
-// Drops install on the same devices Ctrl+I does: Palm OS with guest services, Windows CE onto the SD card, or a Psion (.sis).
+// Drops install on the same devices as Ctrl+I.
 bool MainWindow::installDropAllowed() const {
     const auto device = currentDevice();
     return client.running() && ((frondFirmware::palmOs(device) && frondFirmware::guestServices(device)) ||
                                 frondFirmware::installsToCard(device) || frondFirmware::isZaurus(device) ||
-                                frondFirmware::psionLink(device));
+                                frondFirmware::psionLink(device) || frondFirmware::isMde(device));
 }
 // Palm databases, or any file for a device that installs onto its SD card.
 QStringList MainWindow::installPaths(const QMimeData* data) const {
@@ -5222,13 +5267,16 @@ QStringList MainWindow::installPaths(const QMimeData* data) const {
     const bool anyFile = frondFirmware::installsToCard(device);
     const bool psion = frondFirmware::psionLink(device);
     const bool zaurus = frondFirmware::isZaurus(device);
+    const bool mde = frondFirmware::isMde(device);
     QStringList out;
     for (const auto& url : data->urls()) {
         const auto path = url.toLocalFile();
         const auto suffix = QFileInfo(path).suffix().toLower();
         if (path.isEmpty() || !QFileInfo(path).isFile()) continue;
-        if (anyFile || (psion ? suffix == "sis" : zaurus ? suffix == "ipk" : suffix == "prc" || suffix == "pdb" || suffix == "pqa")) out << path;
+        if (anyFile || (psion ? suffix == "sis" : zaurus ? suffix == "ipk" :
+                        mde ? suffix == "cab" : suffix == "prc" || suffix == "pdb" || suffix == "pqa")) out << path;
     }
+    if (mde && out.size() != 1) return {};
     return out;
 }
 void MainWindow::installFrondBench() {

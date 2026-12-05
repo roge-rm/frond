@@ -112,8 +112,24 @@ inline QPair<QString, QString> storedTreoPair(const QString& root) {
     return {base + "/nor.bin", base + "/nand.bin"};
 }
 
+inline QString mdeImagePath(const QString& root, const QString& id) {
+    if (!deviceEmulator::FindImage(id.toStdString())) return {};
+    return folder(root, mdeDevice) + '/' + id + ".bin";
+}
+
+inline QStringList mdeImages(const QString& root) {
+    QStringList ids;
+    const QDir directory(folder(root, mdeDevice));
+    for (const auto& file : directory.entryList({"*.bin"}, QDir::Files | QDir::NoSymLinks)) {
+        const auto id = file.chopped(4);
+        if (deviceEmulator::FindImage(id.toStdString())) ids << id;
+    }
+    return ids;
+}
+
 inline QString storedPrimaryFirmware(const QString& root, Device device) {
     if (isTreo(device)) return storedTreoPair(root).first;
+    if (isMde(device)) return mdeImagePath(root, mdeImages(root).value(0));
     return folder(root, device) + (nandBootDevice(device) ? "/boot-nand.bin" : "/nor.bin");
 }
 // Present when the firmware was imported with "Allow other firmware" on; launches then pass --any-firmware.
@@ -163,6 +179,7 @@ inline Device detectPicked(const QString& path) {
 inline bool ready(const QString& root, Device device) {
     if (device == Device::automatic) return false;
     if (isTreo(device)) return treoVariantInstalled(root, treoSelected(root));
+    if (isMde(device)) return !mdeImages(root).isEmpty();
     return validateFiles(device, storedPrimaryFirmware(root, device), storedNand(root, device), nullptr, storedAnyFirmware(root, device)).isEmpty();
 }
 
@@ -184,6 +201,22 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
     if (const auto error = validateFiles(chosen, norPath, nandPath, &device, anyFirmware, storedPrimaryFirmware(root, chosen));
         !error.isEmpty())
         return error;
+    if (isMde(device)) {
+        QFile input(norPath);
+        if (!input.open(QIODevice::ReadOnly)) return QStringLiteral("Couldn't read the image.");
+        const auto* image = mdeImage(input);
+        if (!image) return QStringLiteral("Choose a supported Microsoft Device Emulator image.");
+        if (!QDir().mkpath(folder(root, device))) return QStringLiteral("Couldn't save the firmware.");
+        QSaveFile output(mdeImagePath(root, QString::fromLatin1(image->id)));
+        if (!input.seek(0) || !output.open(QIODevice::WriteOnly)) return QStringLiteral("Couldn't save the firmware.");
+        while (!input.atEnd()) {
+            const auto block = input.read(65536);
+            if (block.isEmpty() || output.write(block) != block.size()) return QStringLiteral("Couldn't save the firmware.");
+        }
+        if (!output.commit()) return QStringLiteral("Couldn't save the firmware.");
+        if (resolved) *resolved = device;
+        return {};
+    }
     const auto directory = folder(root, device);
     const bool keepNor = norPath.isEmpty();
     if (!QDir().mkpath(directory)) return QStringLiteral("Couldn't save the firmware.");

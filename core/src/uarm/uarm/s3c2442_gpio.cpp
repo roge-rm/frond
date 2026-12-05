@@ -5,7 +5,9 @@ namespace {
     constexpr uint32_t portBase[S3cGpio::ports] = {0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0xd0};
 }
 
-uint32_t S3cGpio::pinMask(Port port) {
+uint32_t S3cGpio::pinMask(Port port) const {
+    if (s3c2410 && port == a) return 0x7fffff;
+    if (s3c2410 && port == j) return 0;
     static const uint32_t masks[ports] = {0x1ffffff, 0x7ff, 0xffff, 0xffff, 0xffff, 0xff, 0xffff, 0x7ff, 0x1fff};
     return masks[port];
 }
@@ -17,7 +19,7 @@ void S3cGpio::reset(uint32_t chipId, uint32_t resetCause) {
         up[p] = 0;
         input[p] = pinMask(Port(p));
     }
-    con[a] = 0x1ffffff;
+    con[a] = pinMask(a);
     up[d] = 0xf000;
     up[g] = 0xf800;
     misccr = 0x10330;
@@ -33,6 +35,7 @@ void S3cGpio::reset(uint32_t chipId, uint32_t resetCause) {
     gstatus[3] = gstatus[4] = 0;
     dsc[0] = dsc[1] = 0;
     mslcon = 0;
+    powerButtonReads = 2;
     lastEintLevels = 0;
     for (unsigned n = 0; n < 24; ++n) {
         bool level;
@@ -60,10 +63,12 @@ bool S3cGpio::eintPin(unsigned eint, bool& level) const {
     const unsigned bit = eint < 8 ? eint : eint - 8;
     level = input[port] & (1u << bit);
     const uint32_t mode = (con[port] >> (2 * bit)) & 3;
-    return mode == 2 || (mode == 0 && ((eint >= 4 && eint < 8) || eint == 16));
+    return !(boardEints & (1u << eint)) &&
+           (mode == 2 || (!s3c2410 && mode == 0 && ((eint >= 4 && eint < 8) || eint == 16)));
 }
 
 S3cAccess S3cGpio::read(uint32_t offset, uint32_t& value) {
+    if (s3c2410 && offset > 0xbc) return S3cAccess::unknown;
     for (unsigned p = 0; p < ports; ++p) {
         if (offset < portBase[p] || offset >= portBase[p] + 0x0c) continue;
         const uint32_t reg = offset - portBase[p];
@@ -75,6 +80,11 @@ S3cAccess S3cGpio::read(uint32_t offset, uint32_t& value) {
             value = 0;
             for (unsigned bit = 0; bit < 32; ++bit)
                 if (pinMask(Port(p)) & (1u << bit) && pin(Port(p), bit)) value |= 1u << bit;
+            if (p == f && (boardEints & 1)) {
+                // The second consecutive GPFDAT read releases the Device Emulator's power button.
+                if (powerButtonReads < 2) ++powerButtonReads;
+                value = (value & ~1u) | (powerButtonReads == 2);
+            }
         }
         return S3cAccess::ok;
     }
@@ -94,6 +104,7 @@ S3cAccess S3cGpio::read(uint32_t offset, uint32_t& value) {
 }
 
 S3cAccess S3cGpio::write(uint32_t offset, uint32_t value, S3cIntc& intc) {
+    if (s3c2410 && offset > 0xbc) return S3cAccess::unknown;
     for (unsigned p = 0; p < ports; ++p) {
         if (offset < portBase[p] || offset >= portBase[p] + 0x0c) continue;
         const uint32_t reg = offset - portBase[p];
@@ -101,8 +112,10 @@ S3cAccess S3cGpio::write(uint32_t offset, uint32_t value, S3cIntc& intc) {
         if (reg == 0) {
             con[p] = p == a ? value & mask : value & (mask == 0xffff ? 0xffffffff : (1u << (2 * __builtin_popcount(mask))) - 1);
             scanEints(intc);
-        } else if (reg == 4) dat[p] = value & mask;
-        else {
+        } else if (reg == 4) {
+            if (p == f && (boardEints & 1) && powerButtonReads < 2) powerButtonReads = 0;
+            dat[p] = value & mask;
+        } else {
             if (p == a) return S3cAccess::unknown;
             up[p] = value & mask;
         }
@@ -129,6 +142,11 @@ void S3cGpio::setInputs(Port port, uint32_t mask, uint32_t levels, S3cIntc& intc
     mask &= pinMask(port);
     input[port] = (input[port] & ~mask) | (levels & mask);
     scanEints(intc);
+}
+
+void S3cGpio::pressPowerButton(S3cIntc& intc) {
+    powerButtonReads = 0;
+    if ((con[f] & 3) == 2) intc.pulse(s3cIrq::eint0);
 }
 
 // EXTINTn mode per EINT: 000 low level, 001 high level, 01x falling edge, 10x rising edge, 11x both

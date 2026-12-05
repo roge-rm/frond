@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "CaifFrame.h"
 #include "CellularLink.h"
 #include "Cmux.h"
 #include "MessagingRouter.h"
@@ -18,8 +19,10 @@ namespace frondRadio {
 // A local baseband. UART and radio time are provided by the board.
 class GsmModem {
 public:
+    enum class Protocol { broadcom, deviceEmulator };
     explicit GsmModem(std::unique_ptr<frondNet::IpNetwork> network,
-                      std::unique_ptr<CellularLink> link = {});
+                      std::unique_ptr<CellularLink> link = {},
+                      Protocol protocol = Protocol::broadcom);
     ~GsmModem();
 
     void SetPower(bool enabled, uint64_t now);
@@ -66,6 +69,10 @@ public:
             dataChannel >= channelCount || operatorFormat > 2 ||
             startupValue > static_cast<uint8_t>(Startup::Registered) ||
             callValue > static_cast<uint8_t>(Call::Active) || !mux.State(helper)) return false;
+        if (protocol == Protocol::deviceEmulator) {
+            helper.Do8(caifChannel);
+            if (caifChannel > 4 || !caif.State(helper)) return false;
+        }
         startup = static_cast<Startup>(startupValue);
         call = static_cast<Call>(callValue);
         if (savedPhoneBook == "SM") phoneBook = "SM";
@@ -104,6 +111,8 @@ private:
     }
 
     void Frame(const CmuxFrame& frame, uint64_t now);
+    void CaifPacket(const CaifFrame::Bytes& frame, uint64_t now);
+    void SendCaif(uint8_t channel, const uint8_t* data, size_t size);
     void Control(const CmuxFrame& frame);
     void AtByte(unsigned channel, uint8_t byte, uint64_t now);
     void AtCommand(unsigned channel, std::string_view command, uint64_t now);
@@ -132,7 +141,10 @@ private:
     std::string messagingNumber;
     MessagingCapabilities messagingCapabilities;
     std::unique_ptr<frondModem::PppServer> ppp;
+    const Protocol protocol;
     Cmux mux{maxPayload};
+    CaifFrame caif;
+    uint8_t caifChannel = 0;
     std::array<std::string, channelCount> lines;
     std::array<unsigned, channelCount> smsLength{};
     std::array<std::vector<uint8_t>, 20> inbox;

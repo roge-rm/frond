@@ -67,6 +67,11 @@ enum KeyId {
     keyIdCount = keyIdAsic2Keyboard + 10 * 8 + 1
 };
 
+// Microsoft Device Emulator keys: soft keys 0 and 1, Talk and End 2 and 3,
+// then the phone keypad (1 to 9, *, 0, #).
+constexpr KeyId deviceEmulatorKey(int n) { return KeyId(keyIdKeyboard + n); }
+constexpr KeyId deviceEmulatorScanKey(unsigned scan) { return KeyId(keyIdKeyboard + 128 + scan); }
+
 // Treo 650 keys in art order, beginning with Q and ending with Menu.
 constexpr KeyId treoKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int treoKeyCount = 36;

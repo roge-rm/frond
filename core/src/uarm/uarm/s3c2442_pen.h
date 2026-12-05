@@ -26,7 +26,7 @@ class S3cPenPacer {
    public:
     static constexpr uint64_t holdNs = 120000000, gapNs = 20000000, hostHoldLimitNs = 1000000000;
 
-    // Raw ADC units, as S3c2442Machine::setStylus takes them. atNs is when the host made the event, on any
+    // Coordinates in the units expected by the pump's stylus handler. atNs is when the host made the event, on any
     // clock that runs at real time (or the guest's own, for replays in guest time).
     void push(bool down, uint16_t x, uint16_t y, uint64_t atNs = 0) { queue.push_back({down, x, y, atNs}); }
     bool empty() const { return queue.empty(); }
@@ -41,12 +41,16 @@ class S3cPenPacer {
 
     // Applies what's due at the machine's time now: moves while down, then at most one down or up.
     void pump(S3c2442Machine& m) {
-        const uint64_t now = m.nanoseconds();
+        pump(m.nanoseconds(), [&](bool pressed, uint16_t x, uint16_t y) { m.setStylus(pressed, x, y); });
+    }
+
+    template <typename SetStylus>
+    void pump(uint64_t now, SetStylus setStylus) {
         while (!queue.empty()) {
             const Event e = queue.front();
             if (e.down == down) {
                 queue.pop_front();
-                if (down) m.setStylus(true, e.x, e.y);
+                if (down) setStylus(true, e.x, e.y);
                 continue;
             }
             const uint64_t held = now - changedNs;
@@ -56,7 +60,7 @@ class S3cPenPacer {
             down = e.down;
             changedNs = now;
             if (e.down) downAtNs = e.atNs;
-            m.setStylus(e.down, e.x, e.y);
+            setStylus(e.down, e.x, e.y);
             return;
         }
     }

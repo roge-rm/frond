@@ -650,7 +650,7 @@ class RunningModel(
                 InstallBatch.run(uris, { displayName(it) ?: "A file" }, { n, total ->
                     if (total > 1) activity.runOnUiThread { busy = "Installing $n of $total" }
                 }) {
-                    last = d.install(it, if (device.installsToCard) displayName(it) ?: "file" else null,
+                    last = d.install(it, if (device.installsToCard || device.deviceEmulator) displayName(it) ?: "file" else null,
                         copyOnly = device.installsToCard && uris.size > 1)
                 }
             }

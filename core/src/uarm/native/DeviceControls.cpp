@@ -6411,6 +6411,117 @@ void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art
         }
     }
 }
+
+// Microsoft Device Emulator, after the SDK skins: one silver body colour (their brushed metal
+// and reflections left out), a thin dark band under the screen, and a pod of silver keys round a
+// chrome five-way with plain soft keys either side. The Smartphone's pod is grey, with the keypad below.
+const Rgb deSilver{210,211,213},deBand{92,93,97},deInk{40,41,44};
+const SilverKeyLook deKeyLook{Rgb{104,105,108},Rgb{238,238,240},Rgb{196,197,200},Rgb{8,8,8},Rgb{236,236,238},
+                              deInk,Rgb{92,93,96},1.4f,0.72f};
+
+// Text on a keypad key: the digit large and its letters smaller after it, sharing a baseline.
+float deKeypadTextDistance(const char* label, float cx, float baseline, float x, float y) {
+    const std::string text(label);
+    const auto space=text.find(' ');
+    const std::string big=text.substr(0,space),small=space==std::string::npos ? "" : text.substr(space+1);
+    const float s1=2.4f,s2=1.8f,gap=small.empty() ? 0 : 8;
+    const float w1=tg50TextWidth(big.c_str(),s1),w2=small.empty() ? 0 : tg50TextWidth(small.c_str(),s2);
+    const float left=cx-(w1+gap+w2)*0.5f;
+    float d=tg50TextDistance(big.c_str(),x-left-w1*0.5f,y-baseline+6*s1,s1)-0.6f*s1;
+    if(!small.empty())d=std::min(d,tg50TextDistance(small.c_str(),x-left-w1-gap-w2*0.5f,y-baseline+6*s2,s2)-0.6f*s2);
+    return d;
+}
+
+void paintDeviceEmulatorControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
+                                 const DeviceControlView& view) {
+    const bool smartphone=profile.style==DeviceControlStyle::deviceEmulatorSmartphone;
+    const float W=profile.width,H=float(deviceControlsUnits(profile,view)),c=W*0.5f;
+    const float band=8,corner=smartphone ? 40 : 28;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto all=[](float,float) {return 1.f;};
+    // The body runs on from the screen's frame and rounds off at its lower corners.
+    canvas.paint(0,0,W,H,all,[](float,float,Rgb) {return ipaqBackground;});
+    const SDL_Rect body{0,-int(corner)-2,int(W),int(H+corner)};
+    auto db=[&](float x,float y) {return deviceRoundedDistance(body,corner,x,y);};
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(db(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=y<band ? deBand : deSilver+Rgb{2,2,2}*speckle(x,y*0.25f);
+        if(y<band)c=mix(Rgb{66,67,70},deBand,y/band);
+        // The body rolls away at its outline.
+        return c*(1-0.25f*clamp01(1+db(x,y)/6));
+    });
+    // A lit edge where the band meets the body.
+    canvas.paint(0,band-2,W,band+3,[&](float x,float y) {return canvas.edge(std::fabs(y-band-0.6f)-0.6f)*canvas.edge(db(x,y)+2);},
+                 [](float,float,Rgb) {return Rgb{238,238,240};});
+
+    // The pod behind the keys: a rim of light metal in a dark outline.
+    const SDL_Rect pod=smartphone ? SDL_Rect{int(c)-140,18,280,188} : SDL_Rect{int(c)-130,20,260,120};
+    const float podCorner=smartphone ? 26 : 18;
+    auto dp=[&](float x,float y) {return deviceRoundedDistance(pod,podCorner,x,y);};
+    const float px0=pod.x-4,py0=pod.y-4,px1=pod.x+pod.w+4,py1=pod.y+pod.h+6;
+    canvas.paint(px0,py0,px1,py1,[&](float x,float y) {return clamp01((2-dp(x,y-2))/4)*0.3f;},
+                 [](float,float,Rgb) {return Rgb{0,0,0};});
+    canvas.paint(px0,py0,px1,py1,[&](float x,float y) {return canvas.edge(dp(x,y)-1.4f);},
+                 [](float,float,Rgb) {return Rgb{70,71,75};});
+    const Rgb podFace=smartphone ? Rgb{172,173,176} : Rgb{226,227,229};
+    canvas.paint(px0,py0,px1,py1,[&](float x,float y) {return canvas.edge(dp(x,y));},[&](float x,float y,Rgb) {
+        // A bright line just inside the outline, then the face.
+        return mix(podFace,Rgb{246,246,248},canvas.edge(std::fabs(dp(x,y)+1.5f)-0.7f)*0.8f);
+    });
+
+    // Plain silver keys; Talk and End have green and red handsets, keypad keys their legends.
+    auto key=[&](const SDL_Rect& r,float corner,KeyId id,DeviceControlIcon icon,const char* label) {
+        const bool held=id!=keyInvalid && down(id);
+        const bool coloured=icon==DeviceControlIcon::phone || icon==DeviceControlIcon::phoneEnd;
+        const bool text=icon==DeviceControlIcon::legend;
+        paintSilverKey(canvas,r,corner,held,icon,smartphone ? 1.5f : 1.2f,deKeyLook,id!=keyInvalid && !coloured && !text);
+        const float sink=held ? 0.7f : 0,kcx=r.x+r.w*0.5f,kcy=r.y+r.h*0.5f+sink;
+        if(coloured) {
+            // End's handset is Talk's turned over, hung up.
+            const bool end=icon==DeviceControlIcon::phoneEnd;
+            const Rgb ink=end ? Rgb{184,48,48} : Rgb{58,132,22};
+            const float k=smartphone ? 1.5f : 1.25f,reach=12*k,ca=end ? -0.7071f : 1,sa=end ? 0.7071f : 0;
+            canvas.paint(kcx-reach,kcy-reach,kcx+reach,kcy+reach,[&](float x,float y) {
+                const float u=(x-kcx)/k,v=(y-kcy)/k;
+                return canvas.edge(iconDistance(DeviceControlIcon::phone,u*ca+v*sa,v*ca-u*sa)*k-0.7f*k);
+            },[&](float,float,Rgb) {return held ? ink*0.6f : ink;});
+        } else if(text && label) {
+            const float baseline=kcy+7.5f;
+            canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
+                return canvas.edge(deKeypadTextDistance(label,kcx,baseline,x,y));
+            },[&](float,float,Rgb) {return held ? deKeyLook.inkHeld : deKeyLook.ink;});
+        }
+    };
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(deviceNavigatorButton(profile,b) || !deviceControlShown(b,view))continue;
+        // The soft keys are plain.
+        const bool soft=b.key==deviceEmulatorKey(0) || b.key==deviceEmulatorKey(1);
+        key(b.bounds,b.corner,b.key,b.icon,soft ? nullptr : b.label);
+    }
+    // Classic has blank plates where the phone keys go.
+    const bool phone=std::any_of(profile.buttons,profile.buttons+profile.count,
+                                 [](const DeviceButton& b) {return b.key==deviceEmulatorKey(2);});
+    if(!smartphone && !phone) {
+        key({int(c)-124,82,64,52},6,keyInvalid,DeviceControlIcon::legend,nullptr);
+        key({int(c)+60,82,64,52},6,keyInvalid,DeviceControlIcon::legend,nullptr);
+    }
+
+    // The chrome five-way with its Enter key and small printed arrows.
+    paintNavigator(canvas,profile,0,pressed,{Rgb{66,68,72},Rgb{252,252,253},Rgb{150,152,156},Rgb{226,227,230},
+                                             Rgb{192,193,197},Rgb{255,255,255},smartphone ? 9.f : 7.f,0.35f,0.12f,0.72f,
+                                             Rgb{92,94,98},Rgb{240,240,242},Rgb{184,185,189},Rgb{255,255,255}});
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(!deviceNavigatorButton(profile,b) || b.key==keyIdSelect)continue;
+        const float tx=b.bounds.x+b.bounds.w*0.5f,ty=b.bounds.y+b.bounds.h*0.5f,s=smartphone ? 5 : 4;
+        const float dx=b.key==keyIdLeft ? -1 : b.key==keyIdRight ? 1 : 0,dy=b.key==keyIdUp ? -1 : b.key==keyIdDown ? 1 : 0;
+        const std::array<std::array<float,2>,3> tri{{{tx+dx*s,ty+dy*s},{tx-dx*s*0.6f-dy*s,ty-dy*s*0.6f+dx*s},
+                                                     {tx-dx*s*0.6f+dy*s,ty-dy*s*0.6f-dx*s}}};
+        const bool held=down(b.key);
+        canvas.paint(tx-2*s,ty-2*s,tx+2*s,ty+2*s,[&](float x,float y) {return canvas.edge(polygon(x,y,tri));},
+                     [&](float,float,Rgb) {return held ? Rgb{96,98,102} : Rgb{150,152,156};});
+    }
+}
 }  // namespace
 
 void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
@@ -6437,7 +6548,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     const bool tg50=profile.style==DeviceControlStyle::tg50;
     // The TG50 and Zodiac strips, and any strip with its side tab left of the keyboard, scale to the
     // window; the canvas stays in strip units.
-    const bool scaled=tg50 || profile.style==DeviceControlStyle::zodiac || deviceSideTabBelowScreen(profile,view);
+    const bool scaled=tg50 || deviceControlsFitWidth(profile) || deviceSideTabBelowScreen(profile,view);
     // Beside the buttons the strip is drawn at its scale right of the side tab, from screenHeight+top.
     const bool beside=deviceSideTabBesideButtons(profile,view);
     Canvas canvas(scaled || beside ? profile.width : deviceControlsWidth(profile,width,view)*u,
@@ -6479,6 +6590,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             paintZodiacControls(canvas,profile,pressed,stick,DeviceControlSection::below,0,float(profile.width),profile.height);
             break;
         case DeviceControlStyle::ipaq210: paintIpaq210Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::deviceEmulator:
+        case DeviceControlStyle::deviceEmulatorSmartphone: paintDeviceEmulatorControls(canvas,profile,pressed,view);break;
         case DeviceControlStyle::rx1950: paintRx1950Controls(canvas,profile,width*u,pressed,stick);break;
         case DeviceControlStyle::h4350: paintH4350Controls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::treo650: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650Look,stick.keyboardLit);break;

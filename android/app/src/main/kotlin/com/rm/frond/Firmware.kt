@@ -10,7 +10,15 @@ import java.io.RandomAccessFile
 object Firmware {
     fun folder(context: Context, device: Device) = File(File(context.filesDir, "firmware"), device.id)
     fun primaryFirmware(context: Context, device: Device) =
-        if (device.treo650) TreoFirmware.pair(context).first else File(folder(context, device), if (device.nandBoot) "boot-nand.bin" else "nor.bin")
+        when {
+            device.treo650 -> TreoFirmware.pair(context).first
+            device.deviceEmulator -> {
+                val directory = folder(context, device)
+                DeviceEmulator.installed(directory).firstOrNull()?.let { File(directory, "${it.id}.bin") }
+                    ?: File(directory, "nor.bin")
+            }
+            else -> File(folder(context, device), if (device.nandBoot) "boot-nand.bin" else "nor.bin")
+        }
     fun nand(context: Context, device: Device) = if (device.treo650) TreoFirmware.pair(context).second else File(folder(context, device), "nand.bin")
     // Present when the firmware was imported with "Allow other firmware" on; launches then pass --any-firmware.
     fun anyFirmwareMarker(context: Context, device: Device) = File(folder(context, device), "any-firmware")
@@ -20,6 +28,7 @@ object Firmware {
     // here by size, and the core checks their CRC-32 at start.
     fun ready(context: Context, device: Device): Boolean =
         if (device.treo650) TreoFirmware.ready(context)
+        else if (device.deviceEmulator) DeviceEmulator.installed(folder(context, device)).isNotEmpty()
         else ready(device, primaryFirmware(context, device), nand(context, device))
 
     internal fun ready(device: Device, primary: File, secondary: File): Boolean {
@@ -245,6 +254,7 @@ object Firmware {
     }
 
     fun detect(nor: File): Device? {
+        if (DeviceEmulator.identify(nor) != null) return Device.byId(DeviceEmulator.ID)
         if (siboFirmware.values.any { it.bytes == nor.length() }) {
             val hash = sha256(nor)
             siboFirmware.entries.firstOrNull { it.value.bytes == nor.length() && it.value.sha256 == hash }?.let { return Device.byId(it.key) }
@@ -543,7 +553,11 @@ object Firmware {
     // Bigger than any NOR the app takes; anything past it is refused while copying. With the rx1950 chosen the
     // limit is the biggest OS .nbf, so one picked as the NOR gets its own message from check().
     internal fun pickLimit(device: Device?) =
-        if (device?.rx1950 == true) RX1950_NBF_MAX else Z22_NAND_BYTES
+        when {
+            device?.rx1950 == true -> RX1950_NBF_MAX
+            device == null || device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
+            else -> Z22_NAND_BYTES
+        }
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
         if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
@@ -608,6 +622,11 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false): String? {
         if (device.treo650) return if (TreoFirmware.valid(nor, nand)) null else "Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater."
+        if (device.deviceEmulator) return when {
+            nand != null -> "Microsoft Device Emulator takes one image."
+            DeviceEmulator.identify(nor) == null -> "Choose a supported Microsoft Device Emulator image."
+            else -> null
+        }
         val bootNand = z22Nand(nor)
         if (device.nandBoot || bootNand) return when {
             !device.nandBoot -> "This is a Palm Z22 NAND image. Choose Palm Z22."
@@ -747,6 +766,7 @@ object Firmware {
     // A NOR that was chosen but failed to load blocks the import.
     fun import(context: Context, device: Device, nandUri: Uri?, anyFirmware: Boolean = false, norChosen: Boolean? = null): String? = synchronized(lock) {
         if (device.treo650) return TreoFirmware.install(context, picked(context))
+        if (device.deviceEmulator) return DeviceEmulator.install(folder(context, device), picked(context))
         return importLocked(context, device, picked(context), nandUri, anyFirmware && device.rx1950, norChosen)
     }
 

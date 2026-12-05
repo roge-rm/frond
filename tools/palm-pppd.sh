@@ -1,6 +1,5 @@
 #!/bin/sh
-# Connects a frond-68k serial port to a host PPP endpoint so the guest's Network panel can dial
-# out over it.
+# Connects a Frond serial port to a host PPP endpoint for dial-up or ActiveSync.
 # Usage: tools/palm-pppd.sh [--pppd] [--activesync] [--log DIR] /dev/pts/N|tcp:PORT [speed]
 # By default it runs slirp (Debian's slirp package): no root, the guest gets 10.0.2.15, slirp's
 # DNS is 10.0.2.3 and slirp makes the guest's connections from the host. --log DIR keeps slirp's
@@ -48,9 +47,11 @@ esac
 
 # Windows CE's direct connection: the device sends CLIENT until the host answers CLIENTSERVER.
 if [ -n "$activesync" ]; then
-    python3 -I - "$tty" <<'EOF'
-import os, sys, tty
-fd = os.open(sys.argv[1], os.O_RDWR | os.O_NOCTTY)
+    # Keep the serial endpoint open until PPP takes over.
+    exec 3<>"$tty"
+    python3 -I - <<'EOF'
+import os, tty
+fd = 3
 tty.setraw(fd)
 seen = b''
 while b'CLIENT' not in seen:

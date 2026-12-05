@@ -39,7 +39,7 @@ target_include_directories(frond-client PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Card files edited in place (the storage library through CardStorage.h, the file manager's operations).
 add_library(frond-zaurus-nand STATIC ${FROND_PREPARED_SOURCE}/src/uarm/uarm/spitz_nand_image.cpp)
 target_include_directories(frond-zaurus-nand PUBLIC ${FROND_PREPARED_SOURCE}/src/uarm/uarm)
-add_library(frond-card-files STATIC CardFiles.cpp
+add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/device_emulator_firmware.cpp CardFiles.cpp
   ${FROND_PREPARED_SOURCE}/src/common/zip/miniz.c ${FROND_PREPARED_SOURCE}/src/common/zip/zip.c
   ${FROND_PREPARED_SOURCE}/src/common/ZipfileWalker.cpp ${FROND_PREPARED_SOURCE}/src/common/treo650_import.cpp)
 # The Zodiac ROM from Tapwave's update (../zodiac-rom), used by the firmware import.
