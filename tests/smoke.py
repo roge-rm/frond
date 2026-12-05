@@ -597,6 +597,19 @@ def sibo_app_frame(before, area, minimum):
     return settled
 
 
+def sibo_booted(run, path, seconds=60):
+    """The System screen once it has held for two seconds. Reopening a SIBO session is a warm boot, and the first
+    frames can still show the saved screen before the boot clears it, so keys sent then are lost."""
+    end, streak = time.monotonic() + seconds, 0
+    while True:
+        rows = run.frame(path)
+        streak = streak + 1 if palm_boot.sibo_system(rows) else 0
+        if streak >= 3:
+            return rows
+        need(time.monotonic() < end, 'the System screen did not settle after the warm boot')
+        time.sleep(1)
+
+
 def copy_sibo_session(device, work):
     source = session_path(device)
     target = work / 'source'
@@ -618,7 +631,7 @@ def smoke_sibo(device):
         target = work / f'saved-{engine}'
         run = Run(device, work, session, extra=('--engine', engine, '--speed', 'uncapped', '--emulated-time'))
         try:
-            run.wait_frame(work / f'startup-{engine}.png', palm_boot.sibo_system, 60)
+            sibo_booted(run, work / f'startup-{engine}.png')
             run.boot.replay([event for i, key in enumerate(cfg['keys'])
                              for event in (f'{i * 500} key-down {key}', f'{i * 500 + 180} key-up {key}')])
             selection = work / f'selected-{engine}.png'
