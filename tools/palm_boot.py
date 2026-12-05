@@ -1,5 +1,6 @@
 """Frame checks and setup taps shared by ROM tests and the private app runner."""
 import os
+import functools
 import hashlib
 import shutil
 import subprocess
@@ -1004,8 +1005,9 @@ def revo_geometry(rows):
     return rows is not None and len(rows) == 160 and all(len(row) == 480 * 4 for row in rows)
 
 
-def revo_desktop(rows):
-    """The Revo's System screen: the Documents tab down the left, the toolbar on the right with its title."""
+def revo_desktop(rows, device):
+    """The Revo's System screen: the Documents tab down the left, the toolbar on the right with its title.
+    The ranges are the model's own ROM's (REVO_DESKTOPS)."""
     if not revo_geometry(rows):
         return False
     # Red of each pixel; the LCD shows greys.
@@ -1013,20 +1015,22 @@ def revo_desktop(rows):
     toolbar = sum(dark(x, y) for x in range(424, 480) for y in range(160))
     tab = sum(dark(x, y) for x in range(0, 20) for y in range(160))
     title = sum(dark(x, y) for x in range(430, 480) for y in range(0, 18))
-    return any(ranges['tab'][0] <= tab <= ranges['tab'][1] and
-               ranges['toolbar'][0] <= toolbar <= ranges['toolbar'][1] and
-               ranges['title'][0] <= title <= ranges['title'][1] for ranges in REVO_DESKTOPS)
+    ranges = REVO_DESKTOPS[device]
+    return (ranges['tab'][0] <= tab <= ranges['tab'][1] and
+            ranges['toolbar'][0] <= toolbar <= ranges['toolbar'][1] and
+            ranges['title'][0] <= title <= ranges['title'][1])
 
 
 # Dark pixel counts of the System screen's regions, measured from the 1.06 (390) English ROM's cold start.
 REVO_DESKTOP = {'tab': (400, 550), 'toolbar': (1750, 2250), 'title': (220, 265)}
 # The 618c's 1.08 (14) Chinese ROM: tab 353, toolbar 1666, title 157 at its cold start.
-REVO_DESKTOPS = (REVO_DESKTOP, {'tab': (300, 400), 'toolbar': (1450, 1749), 'title': (130, 185)})
+REVO_DESKTOPS = {'psion-revo': REVO_DESKTOP, 'psion-revo-plus': REVO_DESKTOP,
+                 'psion-revo-618c': {'tab': (300, 400), 'toolbar': (1450, 1749), 'title': (130, 185)}}
 
 
-def revo_setup(core, root):
+def revo_setup(core, root, device):
     # A cold start shows the splash for about 28 s of guest time, then the System screen; no setup to tap through.
-    core.wait_frame(root / 'boot-frame.png', revo_desktop, 240)
+    core.wait_frame(root / 'boot-frame.png', functools.partial(revo_desktop, device=device), 240)
 
 
 def five_mx_desktop(rows):
@@ -1415,12 +1419,13 @@ def zaurus_setup(core, root):
     return core.wait_frame(root / 'zaurus-launcher.png', zaurus_launcher, 60)
 
 
-def revo_reset(core, root, hard):
+def revo_reset(core, root, hard, device):
     # Soft: the reset button, a warm boot with C: kept. Hard: a cold start with DRAM cleared.
     # frond prints nothing for either; both go through the splash screen before the desktop.
+    desktop = functools.partial(revo_desktop, device=device)
     core.send('reset-hard' if hard else 'reset')
-    core.wait_frame(root / 'reset-splash.png', lambda rows: not revo_desktop(rows), 60)
-    core.wait_frame(root / 'reset-desktop.png', revo_desktop, 240)
+    core.wait_frame(root / 'reset-splash.png', lambda rows: not desktop(rows), 60)
+    core.wait_frame(root / 'reset-desktop.png', desktop, 240)
 
 
 def variant_recipe(device, variant=None):
@@ -1538,7 +1543,11 @@ def setup_device(device, core, root, variant=None):
         run = SETUP_RECIPES[recipe]
     except KeyError:
         raise ValueError(f'No qualified setup recipe for {device}: {recipe}') from None
-    return run(core, root)
+    return run(core, root, device) if recipe in MODEL_RECIPES else run(core, root)
+
+
+# Recipes whose frame checks differ by model take the device as well.
+MODEL_RECIPES = {'revo'}
 
 
 SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, 'e3': e3_setup,
@@ -1552,9 +1561,10 @@ SETUP_RECIPES = {'tx': tx_setup, 'e2': e2_setup, 'e2-denvfs': e2_denvfs_setup, '
 def launcher_check(device, variant=None):
     recipe = variant_recipe(device, variant) if variant is not None else rom_device(device)['launcher']
     try:
-        return LAUNCHER_CHECKS[recipe]
+        check = LAUNCHER_CHECKS[recipe]
     except KeyError:
         raise ValueError(f'No qualified launcher check for {device}: {recipe}') from None
+    return functools.partial(check, device=device) if recipe in MODEL_RECIPES else check
 
 
 LAUNCHER_CHECKS = {'wallpaper': launcher_wallpaper,
@@ -1916,6 +1926,7 @@ RESET_RECIPES = {'dana': dana_reset, 'tg50': tg50_reset, 'iiix': iiix_reset, 'ii
 def reset_recipe(device, variant=None):
     recipe = variant_recipe(device, variant)
     try:
-        return RESET_RECIPES[recipe]
+        reset = RESET_RECIPES[recipe]
     except KeyError:
         raise ValueError(f'No measured reset recipe for {device}: {recipe}') from None
+    return functools.partial(reset, device=device) if recipe in MODEL_RECIPES else reset

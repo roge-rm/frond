@@ -16,6 +16,7 @@ Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
 """
 import argparse
 import array
+import functools
 import importlib.util
 import os
 import shutil
@@ -509,7 +510,7 @@ def make_session(device):
     try:
         if mde:
             device_emulator_setup(run, work, cfg['boot_ms'])
-        elif cfg.get('psion') or cfg.get('sibo'):
+        elif cfg.get('psion') or cfg.get('sibo') or cfg.get('setup') == 'revo_setup':
             palm_boot.setup_device(cfg.get('device', device), run.boot, work)
         else:
             getattr(palm_boot, cfg['setup'])(run.boot, work)
@@ -554,7 +555,7 @@ def smoke_revo(device):
     area = SMOKE[device]['area']
     run = Run(device, work, session_path(device), extra=('--emulated-time',))
     try:
-        desktop = run.boot.wait_frame(work / 'system.png', palm_boot.revo_desktop, 60)
+        desktop = run.boot.wait_frame(work / 'system.png', functools.partial(palm_boot.revo_desktop, device=device), 60)
         # Calc is on the icon strip below the LCD, in guest pen coordinates.
         run.boot.tap(work, 340, 195)
         # Wait for the operator buttons to finish painting before comparing saved frames.
@@ -621,17 +622,26 @@ def sibo_app_frame(before, area, minimum):
     return settled
 
 
-def sibo_booted(run, path, seconds=60):
-    """The System screen once it has held for two seconds. Reopening a SIBO session is a warm boot, and the first
-    frames can still show the saved screen before the boot clears it, so keys sent then are lost."""
-    end, streak = time.monotonic() + seconds, 0
+def sibo_booted(run, path, seconds=90):
+    """The System screen once the warm boot has shown and System has then held for eight seconds. Reopening a
+    SIBO session is a warm boot, and the first frames can still show the saved screen before the boot clears
+    it, so keys sent then are lost. The boot shows a blank screen and the splash for a few seconds. If no such
+    frame shows in the first 10 s, the boot was too quick to catch and the hold alone decides.
+    After the splash, System starts each app in the background to check its default file and says Updating
+    lists after each one, every 2 to 5 s for up to 30 s on the Series 3. An app key pressed then switches to
+    that short-lived instance, which closes again, so the hold has to outlast the gaps between them."""
+    start = time.monotonic()
+    end = start + seconds
+    while time.monotonic() < start + 10 and palm_boot.sibo_system(run.frame(path), settled=False):
+        time.sleep(.2)
+    streak = 0
     while True:
         rows = run.frame(path)
         streak = streak + 1 if palm_boot.sibo_system(rows) else 0
-        if streak >= 3:
+        if streak >= 17:
             return rows
         need(time.monotonic() < end, 'the System screen did not settle after the warm boot')
-        time.sleep(1)
+        time.sleep(.5)
 
 
 def copy_sibo_session(device, work):
