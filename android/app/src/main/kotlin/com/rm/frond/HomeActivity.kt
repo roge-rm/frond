@@ -307,7 +307,7 @@ class HomeModel(private val activity: HomeActivity) {
                         val (ipl, flash) = TreoFirmware.pair(activity)
                         putExtra(FrondActivity.EXTRA_NOR, ipl.path)
                         putExtra(FrondActivity.EXTRA_NAND, flash.path)
-                    } else if (!device.zaurus) {
+                    } else if (!device.zaurus && !device.deviceEmulator) {
                         putExtra(FrondActivity.EXTRA_NOR, Firmware.primaryFirmware(activity, device).path)
                         putExtra(FrondActivity.EXTRA_NAND, Firmware.nand(activity, device).path)
                     }
@@ -481,7 +481,17 @@ class HomeModel(private val activity: HomeActivity) {
                     alert = "Cards" to "Pick a different card for each slot."
                     return
                 }
-                val session = Sessions.create(activity, draft.device, settings = draft.settings)
+                val machine = if (draft.device.deviceEmulator) {
+                    val directory = Firmware.folder(activity, draft.device)
+                    val options = draft.settings.deviceEmulatorSettings
+                    val id = options.image.ifEmpty { DeviceEmulator.installed(directory).firstOrNull()?.id.orEmpty() }
+                    if (DeviceEmulator.imageFile(directory, id)?.isFile != true) {
+                        alert = "Image (OS, edition, screen)" to "Import the selected Device Emulator image."
+                        return
+                    }
+                    draft.settings.copy(deviceEmulatorSettings = options.copy(image = id))
+                } else draft.settings
+                val session = Sessions.create(activity, draft.device, settings = machine)
                 DevicePicker.remember(activity, draft.device)
                 if (cards.any { it.isNotEmpty() }) HomeWork.startCards[session.id] = cards
                 machineDraft = null

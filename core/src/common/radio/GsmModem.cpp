@@ -27,8 +27,9 @@ static bool MatchesNumber(std::string_view dial, std::string_view number) {
     return dial == number || dial == number.substr(1) || dial == number.substr(2);
 }
 
-GsmModem::GsmModem(std::unique_ptr<frondNet::IpNetwork> network, std::unique_ptr<CellularLink> link)
-    : network(std::move(network)), link(std::move(link)) {
+GsmModem::GsmModem(std::unique_ptr<frondNet::IpNetwork> network, std::unique_ptr<CellularLink> link,
+                   Protocol protocol)
+    : network(std::move(network)), link(std::move(link)), protocol(protocol) {
     if (this->network)
         ppp = std::make_unique<frondModem::PppServer>(*this->network,
             frondModem::PppServer::Options{.loginPrompt = false});
@@ -42,12 +43,15 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     if (powered == enabled) return;
     powered = enabled;
     // The guest enables its serial callback after releasing the baseband reset.
-    readyAt = enabled ? now + 1'000'000'000 : 0;
+    readyAt = enabled && protocol == Protocol::broadcom ? now + 1'000'000'000 : 0;
     startup = Startup::None;
-    if (trace) std::fprintf(stderr, "Treo GSM power %u\n", enabled);
+    if (trace) std::fprintf(stderr, "%s GSM power %u\n",
+                            protocol == Protocol::deviceEmulator ? "Device Emulator" : "Treo", enabled);
     HangUp();
     EndCall(true);
     mux.Reset();
+    caif.Reset();
+    caifChannel = 0;
     smsLength.fill(0);
     nextPeerPoll = nextMessagePoll = 0;
     open.fill(false);
@@ -72,8 +76,12 @@ void GsmModem::RestoreLinks() {
     DisconnectPeer();
     if (ppp) ppp->HangUp();
     if (dataChannel) {
-        open[dataChannel] = false;
-        Send(dataChannel, Cmux::disc | 0x10, nullptr, 0, false);
+        if (protocol == Protocol::deviceEmulator) {
+            Text(dataChannel, "\r\nNO CARRIER\r\n");
+        } else {
+            open[dataChannel] = false;
+            Send(dataChannel, Cmux::disc | 0x10, nullptr, 0, false);
+        }
         if (statusChannel != dataChannel) Text(statusChannel, "\r\nNO CARRIER\r\n");
         dataChannel = 0;
     }
@@ -92,7 +100,9 @@ void GsmModem::BeforeReset() {
 
 void GsmModem::Receive(uint8_t byte, uint64_t now) {
     if (!powered || IoPaused()) return;
-    if (multiplexed) {
+    if (protocol == Protocol::deviceEmulator) {
+        if (auto frame = caif.Receive(byte)) CaifPacket(*frame, now);
+    } else if (multiplexed) {
         if (auto frame = mux.Receive(byte)) Frame(*frame, now);
     } else {
         AtByte(0, byte, now);
@@ -134,8 +144,13 @@ void GsmModem::Service(uint64_t now) {
             case Startup::Registered:
                 registered = simInserted;
                 if (!registered) { startup = Startup::None; break; }
-                Text(statusChannel, "\r\n+CREG: 1,\"0001\",\"0001\"\r\n");
-                Text(statusChannel, "\r\n+CGREG: 1,\"0001\",\"0001\"\r\n");
+                if (protocol == Protocol::deviceEmulator) {
+                    Text(statusChannel, "\r\n*EREG: 1,\"0001\",\"0001\"\r\n");
+                    Text(statusChannel, "\r\n+CGREG: 1\r\n");
+                } else {
+                    Text(statusChannel, "\r\n+CREG: 1,\"0001\",\"0001\"\r\n");
+                    Text(statusChannel, "\r\n+CGREG: 1,\"0001\",\"0001\"\r\n");
+                }
                 startup = Startup::None;
                 break;
         }
@@ -160,7 +175,49 @@ int GsmModem::Read() {
     return byte;
 }
 
+void GsmModem::SendCaif(uint8_t channel, const uint8_t* data, size_t size) {
+    const auto wire = CaifFrame::Encode(channel, data, size);
+    out.insert(out.end(), wire.begin(), wire.end());
+}
+
+void GsmModem::CaifPacket(const CaifFrame::Bytes& frame, uint64_t now) {
+    const unsigned channel = frame[0] & 0x7f;
+    if (channel == 0) {
+        if (frame.size() == 3 && frame[1] == 3 && frame[2] == 1) {
+            const uint8_t response[]{0x23, 1};
+            SendCaif(0, response, sizeof response);
+            open[0] = true;
+            multiplexed = true;
+        } else if (open[0] && frame.size() == 3 && frame[1] == 1 &&
+                   frame[2] >= 1 && frame[2] <= 4) {
+            caifChannel = frame[2];
+        } else if (open[0] && frame.size() == 5 && frame[1] == 0 &&
+                   frame[2] == 0x31 && frame[3] == 9 && frame[4] == 0 && caifChannel) {
+            const uint8_t response[]{0x20, 0x31, 9, 0, caifChannel};
+            SendCaif(0, response, sizeof response);
+            open[caifChannel] = true;
+            if (caifChannel == 1) statusChannel = caifChannel;
+            caifChannel = 0;
+        }
+        return;
+    }
+    if (channel > 4 || !open[channel] || frame[1] != 0) return;
+    if (channel == dataChannel) {
+        ppp->FromModem(frame.data() + 2, frame.size() - 2, now);
+    } else {
+        for (size_t i = 2; i < frame.size(); ++i) AtByte(channel, frame[i], now);
+    }
+}
+
 void GsmModem::Send(unsigned channel, uint8_t control, const uint8_t* payload, size_t size, bool response) {
+    if (protocol == Protocol::deviceEmulator) {
+        if (control == Cmux::uih && open[channel]) {
+            std::vector<uint8_t> data(1, 0);
+            data.insert(data.end(), payload, payload + size);
+            SendCaif(uint8_t(channel | 0x80), data.data(), data.size());
+        }
+        return;
+    }
     const auto address = static_cast<uint8_t>((channel << 2) | (response ? 3 : 1));
     const auto encoded = Cmux::Encode(address, control, payload, size);
     out.insert(out.end(), encoded.begin(), encoded.end());
@@ -298,6 +355,23 @@ bool GsmModem::ApplySetting(std::string_view command) {
         else phoneBook = "FD";
         return true;
     }
+    if (protocol == Protocol::deviceEmulator) {
+        if (command == "+CNMI=2,2,0,1,0") {
+            smsDirect = true;
+            return true;
+        }
+        if (command == "*ECAM=1" || command == "*ECAM=0") {
+            callMonitoring = command.back() == '1';
+            return true;
+        }
+        if (command == "V0" || command == "S0=0" || command == "X3" || command == "&C1" ||
+            command == "&D1" || command == "+CRC=1" || command == "+CR=1" ||
+            command == "+CMUT=0" || command == "+CMER=3,,,1" || command == "*EREG=2" ||
+            command == "+CSSN=0,1" || command == "+COLP=0" || command == "+CSCS=\"UTF-8\"" ||
+            command == "+CGEREP=1,0" || command == "+CLIR=0" ||
+            command == "*STKC=1,\"0901FF7F00000010\"" || command == "+CNMA=1")
+            return true;
+    }
     // The stock initialization supplies these default audio and supplementary-service settings.
     return command == "+VGR=6" || command == "+VGT=4" || command == "*MVMIND=1" ||
            command == "*MVCHN=0" || command == "+CUSD=1" || command == "+CCWA=1" ||
@@ -306,13 +380,51 @@ bool GsmModem::ApplySetting(std::string_view command) {
 }
 
 void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t now) {
-    if (trace) std::fprintf(stderr, "Treo GSM AT dlci %u: %.*s\n",
-                           channel, static_cast<int>(command.size()), command.data());
+    if (trace) std::fprintf(stderr, protocol == Protocol::deviceEmulator ?
+                            "Device Emulator GSM AT channel %u: %.*s\n" : "Treo GSM AT dlci %u: %.*s\n",
+                            channel, static_cast<int>(command.size()), command.data());
     const auto first = command.find_first_not_of(' ');
     if (first == command.npos) return;
     command = command.substr(first, command.find_last_not_of(' ') - first + 1);
     if (!StartsWith(command, "AT")) return;
     command.remove_prefix(2);
+    if (protocol == Protocol::deviceEmulator) {
+        if (command == "+CGATT=0;+CFUN=0") {
+            attached = false;
+            command = "+CFUN=0";
+        } else if (StartsWith(command, "+CMMS=1;+CMGS=")) {
+            command.remove_prefix(8);
+        } else if (command == "+CPMS=\"SM\",\"SM\",") {
+            command = "+CPMS=\"SM\",\"SM\",\"SM\"";
+        } else if (command == "+CIND?") {
+            Result(channel, "+CIND: 5," + std::to_string(registered ? signal * 5 / 31 : 0) +
+                ",0,0," + std::to_string(registered) + ",0,1,0,0,0,0,0");
+            return;
+        } else if (command == "+COPS=0" || command == "+CNMA" || command == "+CMMS=1" ||
+                   (StartsWith(command, "+CLVL=") && command.size() == 7 &&
+                    command.back() >= '0' && command.back() <= '7')) {
+            Result(channel);
+            return;
+        } else if (command == "+CMUT?") {
+            Result(channel, "+CMUT: 0");
+            return;
+        } else if (command == "+CNUM") {
+            Result(channel, "+CNUM: ,\"" + std::string(LocalNumber()) + "\",145");
+            return;
+        } else if (command == "+CSMS?;+CPMS?") {
+            const auto used = std::count_if(inbox.begin(), inbox.end(), [](const auto& pdu) { return !pdu.empty(); });
+            const auto storage = "\"SM\"," + std::to_string(used) + ",20";
+            Result(channel, "+CSMS: 0,1,1,1\r\n+CPMS: " + storage + "," + storage + "," + storage);
+            return;
+        } else if (StartsWith(command, "+CRSM=")) {
+            Result(channel, "+CRSM: 148,4");
+            return;
+        } else if (StartsWith(command, "+COPS=3,") && command.size() == 16 &&
+                   command.substr(9) == ";+COPS?" && command[8] >= '0' && command[8] <= '2') {
+            operatorFormat = command[8] - '0';
+            command = "+COPS?";
+        }
+    }
     if (!command.empty() && command.front() == '+' && command.find(';') != command.npos) {
         // One final result for a semicolon-separated sequence of AT state changes.
         while (!command.empty()) {
@@ -347,7 +459,7 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         if (functionality == 1) {
             // BCM reports emergency mode, AT readiness and SIM insertion separately.
             statusChannel = channel;
-            startup = Startup::ModuleReady;
+            startup = protocol == Protocol::deviceEmulator ? Startup::Registered : Startup::ModuleReady;
             nextStatusAt = now + 250'000'000;
         } else {
             startup = Startup::None;
@@ -568,7 +680,8 @@ bool GsmModem::CanAcceptSms(const std::vector<uint8_t>& pdu) const {
 
 bool GsmModem::PollMessage(const CellularPacket& packet, uint64_t now) {
     if (trace && packet.signal != CellularSignal::Voice)
-        std::fprintf(stderr, "Treo GSM peer event %u\n", static_cast<unsigned>(packet.signal));
+        std::fprintf(stderr, "%s GSM peer event %u\n", protocol == Protocol::deviceEmulator ? "Device Emulator" : "Treo",
+                     static_cast<unsigned>(packet.signal));
     switch (packet.signal) {
         case CellularSignal::Sms: {
             if (!CanAcceptSms(packet.data)) return false;
@@ -619,21 +732,34 @@ bool GsmModem::PollMessage(const CellularPacket& packet, uint64_t now) {
 }
 
 std::string GsmModem::DescribeCall() const {
-    const int state = call == Call::Active ? 0 : call == Call::Outgoing ? 2 : 4;
+    const bool deviceEmulator = protocol == Protocol::deviceEmulator;
+    const int state = call == Call::Active ? 0 : call == Call::Outgoing ? (deviceEmulator ? 3 : 2) : 4;
     return "+CLCC: 1," + std::to_string(incomingCall) + "," + std::to_string(state) +
-           ",0,0,\"" + std::string(link->PeerLine()) + "\",145";
+           ",0,0,\"" + std::string(link->PeerLine()) + "\",145" + (deviceEmulator ? ",\"\",0" : "");
 }
 
 void GsmModem::Ring(uint64_t now) {
-    Text(statusChannel, "\r\nRING\r\n");
-    if (callerIdEnabled)
-        Text(statusChannel, "\r\n+CLIP: \"" + std::string(link->PeerLine()) + "\",145\r\n");
+    Text(statusChannel, protocol == Protocol::deviceEmulator ? "\r\n+CRING: VOICE\r\n" : "\r\nRING\r\n");
+    if (callerIdEnabled) {
+        const auto clip = "\r\n+CLIP: \"" + std::string(link->PeerLine()) + "\",145";
+        Text(statusChannel, clip + (protocol == Protocol::deviceEmulator ? ",,,,0\r\n" : "\r\n"));
+    }
     nextRing = now + 3'000'000'000;
 }
 
 void GsmModem::CallStatus(unsigned state, std::string_view number) {
     if (!callMonitoring || !registered) return;
     // The modem includes the dialled number on setup and the cause on release.
+    if (protocol == Protocol::deviceEmulator) {
+        if (state == 8) return;
+        if (state == 6 && link) number = link->PeerLine();
+        auto status = "\r\n*ECAV: 1," + std::to_string(state) + ",1";
+        if (state == 0) status += ",08,016";
+        if (!number.empty())
+            status += ",,,\"" + std::string(number) + (number.front() == '+' ? "\",145" : "\",129");
+        Text(statusChannel, status + "\r\n");
+        return;
+    }
     auto status = "\r\n*MCAM: 1," + std::to_string(state) + ",1,,";
     if (!number.empty()) {
         const bool international = number.front() == '+';
@@ -696,11 +822,12 @@ bool GsmModem::CallCommand(unsigned channel, std::string_view command, uint64_t 
     } else if (command == "+CPAS") {
         Result(channel, call == Call::Idle ? "+CPAS: 0" :
                         call == Call::Incoming ? "+CPAS: 3" : "+CPAS: 4");
-    } else if (command == "H" || command == "H0" || command == "+CHUP") {
-        if (call == Call::Idle && command != "+CHUP") return false;
+    } else if (command == "H" || command == "H0" || command == "+CHUP" ||
+               (protocol == Protocol::deviceEmulator && command == "*EVH")) {
+        if (call == Call::Idle && (command == "H" || command == "H0")) return false;
         EndCall(true);
         Result(channel);
-    } else if (command == "A") {
+    } else if (command == "A" || (protocol == Protocol::deviceEmulator && command == "*EVA")) {
         if (call == Call::Incoming && link->Send(CellularSignal::Answer)) {
             call = Call::Active;
             Result(channel);
@@ -718,8 +845,14 @@ bool GsmModem::CallCommand(unsigned channel, std::string_view command, uint64_t 
             peerCall = true;
             callDeadline = now + 30'000'000'000;
             if (trace) std::fprintf(stderr, "Treo GSM dialling the local peer\n");
-            CallStatus(1, command);
-            Result(channel);
+            if (protocol == Protocol::deviceEmulator) {
+                Result(channel);
+                CallStatus(1, command);
+                CallStatus(2);
+            } else {
+                CallStatus(1, command);
+                Result(channel);
+            }
         } else {
             Text(channel, "\r\nNO CARRIER\r\n");
         }

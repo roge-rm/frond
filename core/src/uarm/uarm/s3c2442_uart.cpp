@@ -1,9 +1,5 @@
 #include "s3c2442_blocks.h"
 
-namespace {
-    constexpr size_t fifoSize = 64;
-}
-
 void S3cUart::reset() {
     ulcon = ucon = ufcon = umcon = ubrdiv = 0;
     deltaCts = false;
@@ -31,7 +27,7 @@ S3cAccess S3cUart::read(uint32_t offset, uint32_t& value, S3cIntc& intc) {
         case 0x10: value = 6u | (rx.empty() ? 0u : 1u); break;
         case 0x14: value = 0; break;
         case 0x18:
-            value = ufcon & 1 ? uint32_t(rx.size() >= fifoSize ? 0x40 : rx.size()) : 0;
+            value = ufcon & 1 ? uint32_t(rx.size() >= fifoSize() ? (s3c2410 ? 0x100 : 0x40) : rx.size()) : 0;
             break;
         case 0x1c:  // UMSTAT: CTS, delta CTS (cleared by the read)
             value = (cts ? 1u : 0u) | (deltaCts ? 4u : 0u);
@@ -72,7 +68,7 @@ S3cAccess S3cUart::write(uint32_t offset, uint32_t value, S3cIntc& intc) {
 }
 
 void S3cUart::receive(uint8_t byte, S3cIntc& intc) {
-    if (rx.size() < fifoSize) rx.push_back(byte);
+    if (s3c2410 ? rxRoom() : rx.size() < fifoSize()) rx.push_back(byte);
     const bool rxOn = (ucon & 3) == 1;
     if (rxOn && !(ucon & 0x100)) intc.subPulse(channel * 3);
     interrupts(intc, false);

@@ -16,7 +16,9 @@ uint64_t S3cPwm::divisor(unsigned timer) const {
     const uint32_t mux = (tcfg1 >> (4 * timer)) & 0xf;
     // ASSUMPTION "no TCLK": the board has nothing on TCLK0 or TCLK1, so a timer on it never counts.
     if (mux >= 4) return 0;
-    return uint64_t(prescaler + 1) << (mux + 1);
+    // Device Emulator uses the programmed prescaler directly, with zero treated as one.
+    const uint32_t scale = deviceEmulator ? (prescaler ? prescaler : 1) : prescaler + 1;
+    return uint64_t(scale) << (mux + 1);
 }
 
 bool S3cPwm::autoReload(unsigned timer) const { return tcon & (1u << reloadBit(timer)); }
@@ -67,16 +69,18 @@ S3cAccess S3cPwm::write(uint32_t offset, uint32_t value) {
 // Manual update copies the buffers into the count while its bit is set. A timer counts while its start
 // bit is set and manual update is clear.
 void S3cPwm::writeTcon(uint32_t value) {
+    const uint32_t previous = tcon;
     tcon = value;
     for (unsigned i = 0; i < 5; ++i) {
         auto& t = timers[i];
         const bool start = value & (1u << startBit[i]), update = value & (2u << startBit[i]);
-        if (update) {
+        const bool starting = start && !(previous & (1u << startBit[i]));
+        if (update || (deviceEmulator && starting)) {
             t.count = t.buffer;
             t.compareLatch = t.compare;
             t.phase = 0;
         }
-        const bool run = start && !update;
+        const bool run = start && (deviceEmulator ? t.count != 0 : !update);
         if (run && !t.running) t.phase = 0;
         t.running = run;
     }
@@ -112,6 +116,14 @@ void S3cPwm::advance(uint64_t pclkTicks, S3cIntc& intc) {
             n -= t.count;
             t.count = 0;
             fired = true;
+            if (deviceEmulator) {
+                // The host timer period is TCNTB, so reload at the expiry itself.
+                t.running = autoReload(i) && t.buffer != 0;
+                if (!t.running) break;
+                t.count = t.buffer;
+                t.compareLatch = t.compare;
+                n %= t.buffer;
+            }
         }
         if (fired) intc.pulse(s3cIrq::timer0 + i);
     }
@@ -122,7 +134,7 @@ bool S3cPwm::countAfter(unsigned timer, uint64_t pclkTicks, uint32_t& value) con
     const uint64_t d = divisor(timer);
     if (!t.running || !d) return false;
     const uint64_t n = (t.phase + pclkTicks) / d;
-    if (n > t.count) return false;
+    if (n > t.count || (deviceEmulator && n == t.count)) return false;
     value = t.count - uint32_t(n);
     return true;
 }

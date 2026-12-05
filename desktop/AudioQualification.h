@@ -70,6 +70,14 @@ template <class Take> inline bool sessionNorStream(const QString& path, Take tak
     inflateEnd(&stream);
     return valid && !left;
 }
+inline const deviceEmulator::ImageProfile* sessionMdeImage(const QString& path) {
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    if (!sessionNorStream(path, [&](const char* data, qsizetype n) {
+        digest.addData(QByteArrayView(data, n));
+    })) return nullptr;
+    return deviceEmulator::FindImageByHash(digest.result().toHex().toStdString());
+}
+
 inline QByteArray sessionNorMd5(const QString& path) {
     QCryptographicHash digest(QCryptographicHash::Md5);
     if (!sessionNorStream(path, [&](const char* data, qsizetype n) { digest.addData(QByteArrayView(data, n)); })) return {};

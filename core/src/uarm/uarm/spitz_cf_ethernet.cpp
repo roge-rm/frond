@@ -41,7 +41,16 @@ uint8_t SpitzCfEthernet::Attribute(uint32_t offset) {
     return !(offset & 1) && index < sizeof cis ? cis[index] : 0xff;
 }
 
-void SpitzCfEthernet::Reset() { *this = {}; }
+void SpitzCfEthernet::Reset() { *this = SpitzCfEthernet(deviceEmulator); }
+
+bool SpitzCfEthernet::MemoryAccess(uint32_t address, bool write, uint8_t* data, unsigned size) {
+    if (address < ramBase || address >= ramBase + ramSize || size > ramBase + ramSize - address)
+        return false;
+    auto* bytes = ram.data() + address - ramBase;
+    if (write) std::copy_n(data, size, bytes);
+    else std::copy_n(bytes, size, data);
+    return true;
+}
 
 void SpitzCfEthernet::ResetRegisters() {
     command = 0x21;
@@ -151,15 +160,22 @@ void SpitzCfEthernet::WriteRegister(unsigned reg, uint8_t value, Transmit transm
 void SpitzCfEthernet::RemoteAccess(bool write, uint8_t* data, unsigned size) {
     if (!write) std::fill_n(data, size, 0xff);
     if ((command & remoteMask) != (write ? remoteWrite : remoteRead) || !remoteBytes) return;
-    const bool swapWords = (dataConfig & 3) == 3;
-    for (unsigned i = 0; i < size && remoteBytes; ++i) {
+    const bool wordAccess = dataConfig & 1;
+    const bool swapWords = !deviceEmulator && (dataConfig & 3) == 3;
+    // A byte access advances the Device Emulator's data port by the configured word width.
+    const unsigned transfer = deviceEmulator && wordAccess ? std::max(2u, size) : size;
+    for (unsigned i = 0; i < transfer && remoteBytes; ++i) {
         const unsigned lane = swapWords && (i | 1u) < size ? i ^ 1u : i;
         const unsigned address = remoteAddress;
-        if (address >= ramBase && address < ramBase + ramSize) {
-            if (write) ram[address - ramBase] = data[lane];
-            else data[lane] = ram[address - ramBase];
-        } else if (!write && address < 32) {
-            data[lane] = stationProm(address);
+        if (lane < size) {
+            if (address >= ramBase && address < ramBase + ramSize) {
+                if (write) ram[address - ramBase] = data[lane];
+                else data[lane] = ram[address - ramBase];
+            } else if (!write && address < 32) {
+                if (!deviceEmulator) data[lane] = stationProm(address);
+                else if (!(address & 1) && address / 2 < mac.size()) data[lane] = mac[address / 2];
+                else data[lane] = address == 14 || address == 15 ? 0x57 : 0;
+            }
         }
         ++remoteAddress;
         if (ValidRing() && remoteAddress == unsigned(pageStop) * pageBytes)

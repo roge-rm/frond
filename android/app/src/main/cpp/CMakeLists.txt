@@ -272,7 +272,7 @@ target_link_libraries(main68k PRIVATE frond68kcore frondcommon SDL2 SDL2main SDL
 # ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
 set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
-add_library(frondcard SHARED CardToolJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TreoMessagingJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
+add_library(frondcard SHARED CardToolJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
 target_include_directories(frondcard PRIVATE "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)
@@ -309,6 +309,6 @@ set_source_files_properties("${UARM}/native/main.cpp" PROPERTIES
 target_compile_options(main PRIVATE -O2 -g
     -Wno-unused-parameter -Wno-unknown-pragmas -Wno-visibility
     -Wno-constant-conversion -Wno-constant-logical-operand)
-target_link_libraries(main PRIVATE frondcore SDL2 SDL2main SDL2_image log)
+target_link_libraries(main PRIVATE frondcore SDL2 SDL2main SDL2_image log z)
 # Calls inside libmain.so bind to its own functions at link time, with no PLT stub on each call into the core.
 target_link_options(main PRIVATE "-Wl,-Bsymbolic-functions")

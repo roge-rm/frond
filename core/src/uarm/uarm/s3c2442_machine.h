@@ -27,8 +27,20 @@ struct ArmMem;
 struct ArmRam;
 struct VSD;
 
+class S3c2410BoardBus {
+   public:
+    virtual ~S3c2410BoardBus() = default;
+    virtual bool flashAccess(uint32_t address, unsigned size, bool write, void* data) = 0;
+    virtual uint8_t* flashReadPage(uint32_t address) = 0;
+    virtual S3cAccess ioAccess(uint32_t address, unsigned size, bool write, uint32_t& value) = 0;
+};
+
 struct S3c2442Options {
+    // The Z22's S3C2410 and Palm boot stages.
     bool s3c2410 = false;
+    bool deviceEmulator = false;
+    bool deviceEmulatorRecord = false;
+    static S3c2442Options forDeviceEmulator();
     uint32_t crystal = 16934400;
     uint32_t ramBytes = 32u << 20;
     // ASSUMPTION "rx1950 chip ID": GSTATUS1 reads the S3C2442's 0x32440aaa.
@@ -103,9 +115,7 @@ class S3c2442Machine {
     uint64_t jitRetired() const { return jitRetiredCount; }
     uint64_t leanRetired() const { return leanRetiredCount; }
     uint64_t stepRetired() const { return stepRetiredCount; }
-    // Fast: the WTCNT and PWM delay loops, ADC waits and the Z22's NAND count loops passed at once (skipDelay,
-    // skipCountLoop) and the instructions they would have run. delaySkip
-    // turns it off for measuring (FROND_DELAY_SKIP=0 at create does too).
+    // Fast: busy-wait skips and the instructions they would have run. FROND_DELAY_SKIP=0 at create turns them off.
     uint64_t delaySkips() const { return delaySkipCount; }
     uint64_t delaySkipRetired() const { return delaySkipRetiredCount; }
     bool delaySkip = true;
@@ -144,8 +154,10 @@ class S3c2442Machine {
     // The board's stand-in for the steppingstone loader at a wake from sleep: puts the boot code in SDRAM
     // and calls start(). Unset, the CPU starts at 0 (the steppingstone).
     std::function<void()> resetLoader;
+    S3c2410BoardBus* boardBus = nullptr;
     // The backlight, PWM timer 0 on TOUT0 (GPB0): its duty, 0 to 1000, from TCMPB0 against TCNTB0 and the
     // inverter bit; with GPB0 a plain output, 0 or 1000 from its level. -1 while asleep.
+    // The Device Emulator has an on/off backlight in LCDCON3 and reports 0 while asleep.
     int backlightLevel() const;
     // The Palm Z22's LCD contrast uses TOUT2 (GPB2), on the same scale as the backlight.
     int contrastLevel() const { return pwmPinLevel(2); }
@@ -179,15 +191,24 @@ class S3c2442Machine {
     // Host input between runs: a board pin's level (keys, card detect, AC), and the stylus on the touch
     // panel in raw ADC units. Either can raise an interrupt for the next run.
     void setPin(S3cGpio::Port port, unsigned bit, bool level);
+    void pressPowerButton();
+    void setDeviceEmulatorDmaInterrupt(bool active, bool sfrWrite = false);
+    void deviceEmulatorCardChanged();
+    void setDeviceEmulatorNetworkInterrupts(uint32_t active, uint32_t previous, bool sfrWrite);
+    void setEmulServInterrupt(bool active, bool sfrWrite = false);
+    bool queueSpiKey(uint8_t scanByte) { return queueSpiKeys(&scanByte, 1); }
+    bool queueSpiKeys(const uint8_t* bytes, size_t size);
     void setStylus(bool down, uint16_t x, uint16_t y);
     // The screen as the LCD controller scans it out of SDRAM (S3cLcd::frame).
     bool screen(std::vector<uint32_t>& pixels, unsigned& width, unsigned& height, std::string& why) const;
     // n bytes of SDRAM at physical address pa, null where they aren't all in SDRAM.
     const uint8_t* sdramSpan(uint32_t pa, size_t n) const;
+    bool writeDmaSdram(uint32_t pa, const uint8_t* data, size_t size);
 
     // Sound. The IIS runs at the sample rate audioRate() gives (frames a second, numerator / denominator, 0 / 1
     // while it's off), moving its FIFOs through DMA and the UDA1380. Each frame it sends goes to pcmSink after
     // the codec's volume, with the board's gain on it as 16.16 (audioGain()), in guest time order.
+    static constexpr uint32_t deviceEmulatorAudioRate = 44100;
     std::function<void(int16_t left, int16_t right, uint32_t gain16)> pcmSink;
     // On boards with a speaker on TOUT1, mono samples at 44100 Hz while the timer makes a tone.
     std::function<void(int16_t)> pwmToneSink;
@@ -198,6 +219,7 @@ class S3c2442Machine {
     uint32_t audioGain() const;
     // The host's microphone for the codec's ADC, pulled one sample a received frame; silence without one.
     const AudioInputSource* microphone = nullptr;
+    bool boardVoiceAudio = false;
     // Fences nest; while any is held the microphone isn't pulled and the demand reads fenced.
     void fenceMicrophone(bool on);
     // Closes the host source and lets go of it; a load or reset, a sleep or a new source starts disarmed.
@@ -287,6 +309,8 @@ class S3c2442Machine {
 
     // Bytes each UART sends: channel, byte.
     std::function<void(unsigned, uint8_t)> uartSink;
+    std::function<void(unsigned, uint8_t)> boardUartSink;
+    std::function<void(unsigned)> boardUartConfigured;
     // Every SFR access, for traces: pc, physical address, size, write, value.
     std::function<void(uint32_t, uint32_t, unsigned, bool, uint32_t)> mmioTrace;
 
@@ -306,7 +330,8 @@ class S3c2442Machine {
     // False after loading a state saved before the machine kept its sound (no "AUDI" section).
     bool stateHadSound = true;
     S3cGpio gpio;
-    S3cUart uarts[3] = {S3cUart(0), S3cUart(1), S3cUart(2)};
+    S3cUart uarts[3];
+    S3cSpiKeyboard spiKeyboard;
     S3cLcd lcd;
     S3cNand nand;
     uint8_t steppingstone[4096];
@@ -320,7 +345,10 @@ class S3c2442Machine {
     bool refuse(uint32_t address, unsigned size, bool write, uint32_t value, const std::string& text);
     void advance(uint64_t cpuCycles);
     // The CPU's clock times the Faster multiplier: CPU cycles a second of guest time.
-    uint64_t cpuHz() const { return clock.cpuClock() * multiplierNum / multiplierDen; }
+    uint64_t cpuHz() const {
+        return (options.deviceEmulator ? 203000000 : clock.cpuClock()) * multiplierNum / multiplierDen;
+    }
+    uint64_t peripheralHz() const { return options.deviceEmulator ? 50750000 : clock.pclk(); }
     uint32_t multiplierNum = 1, multiplierDen = 1;
     // Applies the time of the instructions the running interpreter call has finished (batchAdvanced of them
     // already), so an SFR access sees the time at its instruction.
@@ -329,6 +357,12 @@ class S3c2442Machine {
     void runFast(uint64_t n);
     uint64_t skipDelay(uint64_t left);
     uint64_t skipCountLoop(uint64_t left);
+    void findDeviceEmulatorIdleLoops();
+    uint64_t skipDeviceEmulatorIdle(uint64_t left);
+    std::array<uint32_t, 2> idleLoopHeads{};
+    std::array<uint8_t, 2> idleLoopLayouts{};
+    unsigned idleLoopCount = 0;
+    bool idleLoopsFound = false;
     static uint8_t* leanPage(void* context, uint32_t pa, bool write, bool* counted);
     static bool leanRead(void* context, uint32_t pa, uint32_t size, uint32_t pc, uint32_t ran, uint32_t left, bool single,
                          uint32_t* value, uint32_t* cost);

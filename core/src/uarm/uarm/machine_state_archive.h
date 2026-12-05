@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "CPCrc.h"
@@ -28,6 +29,11 @@ class StateWriter {
     StateWriter& DoBool(bool& v) { out.push_back(v ? 1 : 0); return *this; }
     template <class E> StateWriter& DoEnum(E& v, uint32_t) { uint32_t n = uint32_t(v); return raw(&n, 4); }
     StateWriter& DoBuffer(void* data, size_t bytes) { return raw(data, bytes); }
+    StateWriter& DoString(const std::string& text, size_t) {
+        uint32_t bytes = text.size();
+        Do32(bytes);
+        return raw(text.data(), bytes);
+    }
     StateWriter& DoBuffer16(uint16_t* data, size_t count) { return raw(data, count * 2); }
     StateWriter& DoBuffer32(uint32_t* data, size_t count) { return raw(data, count * 4); }
     // Elements are 1, 2, 4 or 8 byte integers.
@@ -75,6 +81,14 @@ class StateReader {
         return *this;
     }
     StateReader& DoBuffer(void* target, size_t bytes) { return raw(target, bytes); }
+    StateReader& DoString(std::string& text, size_t maxBytes) {
+        uint32_t bytes = 0;
+        Do32(bytes);
+        if (failure) return *this;
+        if (bytes > maxBytes || bytes > size - position) return fail("string length");
+        text.resize(bytes);
+        return raw(text.data(), bytes);
+    }
     StateReader& DoBuffer16(uint16_t* target, size_t count) { return raw(target, count * 2); }
     StateReader& DoBuffer32(uint32_t* target, size_t count) { return raw(target, count * 4); }
     template <class T, class Allocator> StateReader& DoVector(std::vector<T, Allocator>& v, uint64_t maxCount) {

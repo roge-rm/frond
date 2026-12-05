@@ -284,7 +284,7 @@ void ActiveSyncSession::Start() {
         status = {};
         status.syncs = count;
         status.state = SyncStatus::State::syncing;
-        status.transport = serial ? "serial" : "usb";
+        status.transport = transport == Transport::dma ? "dma" : transport == Transport::serial ? "serial" : "usb";
         status.stage = "connecting";
     });
     running = true;

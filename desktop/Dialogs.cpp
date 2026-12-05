@@ -1,3 +1,5 @@
+#include <QStandardItemModel>
+#include <QScrollArea>
 #include "DanaViewControls.h"
 #include <algorithm>
 #include <cmath>
@@ -126,6 +128,9 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     treoChoice = new QComboBox(this);
     treoChoice->setObjectName("treoFirmwareChoice");
     form->addRow(tr("Firmware variant"), treoChoice);
+    mdeChoice = new QComboBox(this);
+    mdeChoice->setObjectName("mdeImage");
+    form->addRow(tr("Image (OS, edition, screen)"), mdeChoice);
     if (initialSettings) {
         const auto rawImages = tr("Raw images (*.bin *.rom *.img);;All files (*)");
         threeLinkRom = field(tr("3-Link ROM (optional)"), "threeLinkRom", &threeLinkRomLabel, rawImages);
@@ -164,9 +169,28 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         auto selected = frondFirmware::deviceFromId(device->currentData().toString());
         if (selected == Device::automatic) {
             const auto detected = frondFirmware::detectPicked(nor->text());
-            if (frondFirmware::isPsion(detected) || detected == Device::z22 || frondFirmware::isTreo(detected)) selected = detected;
+            if (frondFirmware::isPsion(detected) || detected == Device::z22 || frondFirmware::isTreo(detected) || frondFirmware::isMde(detected)) selected = detected;
         }
         const bool treo = frondFirmware::isTreo(selected);
+        const bool mde = frondFirmware::isMde(selected);
+        const auto id = mdeChoice->currentData().toString();
+        mdeChoice->clear();
+        if (mde) {
+            if (nor->text().isEmpty()) {
+                for (const auto& installed : frondFirmware::mdeImages(this->root)) {
+                    const auto* image = deviceEmulator::FindImage(installed.toStdString());
+                    mdeChoice->addItem(QString::fromStdString(deviceEmulator::ImageLabel(*image)), installed);
+                }
+            } else {
+                QFile file(nor->text());
+                if (file.open(QIODevice::ReadOnly)) {
+                    if (const auto* image = frondFirmware::mdeImage(file))
+                        mdeChoice->addItem(QString::fromStdString(deviceEmulator::ImageLabel(*image)), QString::fromLatin1(image->id));
+                }
+            }
+            mdeChoice->setCurrentIndex(std::max(0, mdeChoice->findData(id)));
+        }
+        form->setRowVisible(mdeChoice, mde);
         const QString selectedVariant = treoChoice->currentData().toString();
         const auto variants = treo && nor->text().isEmpty() ? frondFirmware::treoInstalled(this->root) : QStringList();
         treoChoice->clear();
@@ -179,7 +203,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool psionPro = frondFirmware::isPsionPro(selected);
         const bool bootNand = frondFirmware::nandBootDevice(selected);
         const bool none = treo || bootNand || frondFirmware::profile(selected).nandSize == 0;
-        form->setRowVisible(nandLabel, !treo && !bootNand && !frondFirmware::isPsion(selected));
+        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !frondFirmware::isPsion(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
         // A Zaurus lists its NAND backup, the CF rows, then the CS0 dump; other devices list the firmware image first.
@@ -199,6 +223,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool c3000 = selected == Device::zaurus;
         norLabel->setText(zaurus ? (c3000 && create ? tr("CS0 font source (optional)")
                                     : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
+                                 : mde ? tr("Image file")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
@@ -266,6 +291,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             auto selected = frondFirmware::deviceFromId(device->currentData().toString());
             if (selected == Device::automatic) selected = frondFirmware::detectPicked(nor->text());
             machineSettings->setDevice(selected);
+            machineSettings->setMdeImage(mdeChoice->currentData().toString());
             const bool serialFree = !sibo::supportsThreeFax(int(selected)) || threeFaxRom->text().isEmpty();
             machineSettings->serial->setEnabled(serialFree);
             machineSettings->serialPort->setEnabled(serialFree);
@@ -273,6 +299,9 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         connect(device, &QComboBox::currentIndexChanged, this, update);
         connect(nor, &QLineEdit::textChanged, this, update);
         connect(threeFaxRom, &QLineEdit::textChanged, this, update);
+        connect(mdeChoice, &QComboBox::currentIndexChanged, this, [this] {
+            machineSettings->setMdeImage(mdeChoice->currentData().toString());
+        });
         update();
         layout->addWidget(machineSettings);
     }
@@ -332,6 +361,10 @@ QString FirmwareDialog::importImages() {
         return error;
     }
     const auto detected = chosen == Device::automatic ? frondFirmware::detectDevice(nor->text()) : chosen;
+    if (frondFirmware::isMde(detected) && nor->text().isEmpty() && mdeChoice->currentIndex() >= 0) {
+        stored = detected;
+        return {};
+    }
     if (frondFirmware::isPsionPro(detected) && psionBootMode) {
         const bool reuse = nor->text().isEmpty() && frondFirmware::ready(root, detected);
         if (!reuse) {
@@ -793,6 +826,67 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     connect(batteryLevel, &QSlider::valueChanged, this, batteryShow);
     batteryShow();
     layout->addWidget(batteryGroup);
+    mdeSettings = new QGroupBox(tr("Device Emulator"), this);
+    auto* mdeForm = new QFormLayout(mdeSettings);
+    mdeImageLabel = new QLabel(mdeSettings);
+    mdeForm->addRow(mdeImageLabel);
+    const auto choice = [&](const QString& label, const QList<QPair<QString, QString>>& choices,
+                            const QString& selected) {
+        auto* box = new QComboBox(mdeSettings);
+        for (const auto& [text, value] : choices) box->addItem(text, value);
+        box->setCurrentIndex(std::max(0, box->findData(selected)));
+        mdeForm->addRow(label, box);
+        return box;
+    };
+    const auto line = [&](const QString& label, const QString& value) {
+        auto* field = new QLineEdit(value, mdeSettings);
+        mdeForm->addRow(label, field);
+        return field;
+    };
+    mdeRam = choice(tr("RAM"), {{tr("Image default"), "0"}, {"64 MiB", "64"},
+                                {"128 MiB", "128"}, {"256 MiB", "256"}}, QString::number(prefs.mdeRamMib));
+    mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
+                                                {"NE2000", "ne2000"}}, prefs.mdeNetwork);
+    mdeFolder = new QLineEdit(prefs.mdeFolder, mdeSettings);
+    auto* folderRow = new QHBoxLayout;
+    folderRow->addWidget(mdeFolder);
+    auto* chooseFolder = new QPushButton(tr("Choose folder"), mdeSettings);
+    folderRow->addWidget(chooseFolder);
+    mdeForm->addRow(tr("Folder share"), folderRow);
+    connect(chooseFolder, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getExistingDirectory(this, tr("Folder share"), mdeFolder->text());
+        if (!path.isEmpty()) mdeFolder->setText(path);
+    });
+    mdeSync = choice(tr("ActiveSync"), {{tr("Off"), "off"}, {"DMA", "dma"}, {"COM1", "serial"}}, prefs.mdeSync);
+    mdeCom1 = line("COM1", prefs.mdeCom1);
+    mdeCom2 = line("COM2", prefs.mdeCom2);
+    mdeCom3 = line("COM3", prefs.mdeCom3);
+    mdeInfrared = line(tr("Infrared"), prefs.mdeInfrared);
+    for (auto* port : {mdeCom1, mdeCom2, mdeCom3, mdeInfrared})
+        port->setToolTip(tr("off, pty, tcp:PORT or unix:PATH"));
+    mdeCellular = line(tr("Cellular radio"), prefs.mdeCellular);
+    mdeSpeakerphone = new QCheckBox(tr("Speakerphone"), mdeSettings);
+    mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & 4);
+    mdeForm->addRow(mdeSpeakerphone);
+    for (const auto& item : {qMakePair(tr("Bluetooth"), tr("No Bluetooth controller in the SDK images")),
+                             qMakePair(tr("MMS"), tr("No MMS client in the SDK images"))}) {
+        auto* label = new QLabel(item.first, mdeSettings);
+        label->setToolTip(item.second);
+        label->setEnabled(false);
+        mdeForm->addRow(label, new QLabel(item.second, mdeSettings));
+    }
+    connect(mdeCellular, &QLineEdit::textChanged, this, [this] { setMdeImage(mdeImage); });
+    connect(mdeSync, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
+    connect(mdeInfrared, &QLineEdit::textChanged, this, [this] { setMdeImage(mdeImage); });
+    setMdeImage(prefs.mdeImage);
+    mdeScroll = new QScrollArea(this);
+    mdeScroll->setWidget(mdeSettings);
+    mdeScroll->setWidgetResizable(true);
+    mdeScroll->setFrameShape(QFrame::NoFrame);
+    mdeScroll->setMinimumHeight(265);
+    mdeScroll->setMaximumHeight(360);
+    mdeScroll->hide();
+    layout->addWidget(mdeScroll);
     auto* speedBox = new QGroupBox(tr("Speed"), this);
     speedGroup = speedBox;
     auto* speedLayout = new QVBoxLayout(speedBox);
@@ -1004,6 +1098,19 @@ frondSessions::Preferences MachineSettings::values() const {
     prefs.scale = windowScale->value();
     prefs.smooth = smoothLcd->isChecked();
     prefs.showMips = showMips->isChecked();
+    if (frondFirmware::isMde(device)) {
+        prefs.mdeImage = mdeImage;
+        if (newMachine) prefs.mdeRamMib = mdeRam->currentData().toInt();
+        prefs.mdeNetwork = mdeNetwork->currentData().toString();
+        prefs.mdeFolder = mdeFolder->text();
+        prefs.mdeSync = mdeSync->currentData().toString();
+        prefs.mdeCom1 = mdeCom1->isEnabled() ? mdeCom1->text() : "off";
+        prefs.mdeCom2 = mdeCom2->text();
+        prefs.mdeCom3 = mdeCom3->isEnabled() ? mdeCom3->text() : "off";
+        prefs.mdeInfrared = mdeInfrared->text();
+        prefs.mdeCellular = mdeCellular->isEnabled() ? mdeCellular->text() : "off";
+        prefs.mdeAudioRoute = mdeSpeakerphone->isChecked() ? 4 : 0;
+    }
     prefs.batteryMode = batteryMode->currentData().toString();
     prefs.batteryLevel = batteryLevel->value();
     prefs.batteryCharging = batteryCharging->isChecked();
@@ -1088,6 +1195,27 @@ void MachineSettings::showPeripherals(bool shown) {
     peripheralsShown = shown;
     setDevice(device);
 }
+void MachineSettings::setMdeImage(const QString& id) {
+    mdeImage = id;
+    const auto* image = deviceEmulator::FindImage(id.toStdString());
+    mdeImageLabel->setVisible(image && !newMachine);
+    if (image) mdeImageLabel->setText(QString::fromStdString(deviceEmulator::ImageLabel(*image)));
+    const bool cellular = image && deviceEmulator::HasCellular(*image);
+    mdeCellular->setEnabled(cellular);
+    mdeCellular->setToolTip(cellular ? tr("off, local or PORT:PEER") : tr("This image has no cellular radio driver"));
+    const auto active = [](const QString& text) { return !text.isEmpty() && text != "off"; };
+    const bool radio = cellular && active(mdeCellular->text());
+    auto* model = qobject_cast<QStandardItemModel*>(mdeSync->model());
+    if (model) model->item(2)->setEnabled(!radio);
+    if (radio && mdeSync->currentData() == "serial") mdeSync->setCurrentIndex(0);
+    mdeCom1->setEnabled(!radio && mdeSync->currentData() != "serial");
+    mdeCom1->setToolTip(radio ? tr("COM1 is used by the cellular radio") :
+                        mdeSync->currentData() == "serial" ? tr("COM1 is used by ActiveSync") :
+                        tr("off, pty, tcp:PORT or unix:PATH"));
+    mdeCom3->setEnabled(!active(mdeInfrared->text()));
+    mdeCom3->setToolTip(mdeCom3->isEnabled() ? tr("off, pty, tcp:PORT or unix:PATH") : tr("COM3 is used by infrared"));
+}
+
 void MachineSettings::setDevice(Device device) {
     // A map made for another device starts again from the new one's defaults.
     if (device != this->device && this->device != Device::automatic) {
@@ -1135,13 +1263,15 @@ void MachineSettings::setDevice(Device device) {
     windowScale->setVisible(!dana); scaleLabel->setVisible(!dana);
     const bool tg50 = device == frondFirmware::deviceFromId("sony-clie-tg50");
     const auto& frontend = frondFirmware::profile(device).frontend;
-    showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device));
+    showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device) || frondFirmware::isMde(device));
     const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris ||
                                frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx || frondFirmware::isSibo(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     screenOnly->setVisible(frondFirmware::screenOnlyChoice(device));
     showKeyboard->setDisabled(frondFirmware::screenOnlyChoice(device) && screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
+    mdeScroll->setVisible(frondFirmware::isMde(device));
+    mdeRam->setEnabled(newMachine);
     const bool osarisSetup = newMachine && int(device) == deviceTypeOregonOsaris;
     workaboutSettings->setVisible(deviceTypeIsWorkabout5(int(device)));
     const int laser = workaboutSerial->findData("laser");

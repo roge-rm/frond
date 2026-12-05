@@ -3,6 +3,7 @@ package com.rm.frond.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -11,7 +12,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +27,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.rm.frond.Device
+import com.rm.frond.DeviceEmulator
+import com.rm.frond.DocumentHost
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
+import com.rm.frond.Firmware
+import androidx.compose.material3.OutlinedTextField
 import com.rm.frond.HomeModel
 import com.rm.frond.HostFiles
 import com.rm.frond.BluetoothChoice
@@ -48,7 +56,7 @@ fun MachineSettingsScreen(model: HomeModel) {
     val syncId = draft.sessionId?.takeIf { SyncProtocol.forDevice(draft.device) != null }
     if (syncOpen && syncId != null) SyncDeviceDialog(syncId, onClose = { syncOpen = false },
         protocol = SyncProtocol.forDevice(draft.device), networkHotSync = draft.device.supportsNetworkHotSync(),
-        hasContacts = draft.device.psionContacts)
+        hasContacts = draft.device.psionContacts, machineTransport = draft.device.deviceEmulator)
     val zSetup = !editing && draft.device.zaurus
     val proSetup = !editing && draft.device.psion5mxPro
     val ready = if (zSetup) draft.zaurus.ready(draft.device) else model.firmwareReady[draft.device] == true
@@ -100,6 +108,98 @@ fun MachineSettingsScreen(model: HomeModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             if (!editing) DeviceChoice("Device", draft.device) { model.chooseMachine(it) }
+            if (draft.device.deviceEmulator) {
+                val settings = draft.settings.deviceEmulatorSettings
+                val images = remember(ready, draft, model.firmwareOpen) {
+                    DeviceEmulator.installed(Firmware.folder(context, draft.device))
+                }
+                val savedImage = remember(draft.sessionId, settings.image) {
+                    if (editing && settings.image.isEmpty())
+                        draft.sessionId?.let { com.rm.frond.Sessions.read(context, it) }?.file
+                            ?.takeIf { it.isFile }?.let(com.rm.frond.Sessions::deviceEmulatorImage)
+                    else null
+                }
+                val image = DeviceEmulator.lookup(settings.image) ?: savedImage ?: images.firstOrNull().takeUnless { editing }
+                fun change(next: com.rm.frond.DeviceEmulatorSettings) {
+                    model.changeMachineSettings(draft.settings.copy(deviceEmulatorSettings = next.copy(
+                        image = next.image.ifEmpty { image?.id.orEmpty() })))
+                }
+                Header("Device Emulator")
+                if (!editing) {
+                    if (image != null && images.isNotEmpty())
+                        Choice("Image (OS, edition, screen)", image, images, { it.label }) {
+                            change(settings.copy(image = it.id, cellular = if (it.cellular) settings.cellular else "off"))
+                        }
+                    TextButton(onClick = { model.openFirmware(draft.device) }) { Text("Import image") }
+                    Choice("RAM", settings.ram, listOf(0, 64, 128, 256), { if (it == 0) "Image default" else "$it MiB" }) {
+                        change(settings.copy(ram = it))
+                    }
+                } else if (image != null) Text(image.label)
+                val adapters = mapOf("off" to "Off", "cs8900" to "CS8900", "ne2000" to "NE2000")
+                Choice("Network adapter", settings.network, adapters.keys.toList(), { adapters.getValue(it) }) {
+                    change(settings.copy(network = it))
+                }
+                OutlinedTextField(value = settings.folder, onValueChange = { change(settings.copy(folder = it)) },
+                    label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                val shared = settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
+                val filesScope = rememberCoroutineScope()
+                var transferring by remember { mutableStateOf(false) }
+                val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+                    if (shared != null && uris.isNotEmpty()) filesScope.launch {
+                        transferring = true
+                        val error = withContext(Dispatchers.IO) {
+                            runCatching { DeviceEmulator.importFiles(context.contentResolver, shared, uris) }.exceptionOrNull()
+                        }
+                        transferring = false
+                        if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
+                    }
+                }
+                val exportFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+                    if (shared != null && tree != null) filesScope.launch {
+                        transferring = true
+                        val error = withContext(Dispatchers.IO) {
+                            runCatching { DeviceEmulator.exportFiles(shared, DocumentHost.root(context.contentResolver, tree)) }.exceptionOrNull()
+                        }
+                        transferring = false
+                        if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
+                    }
+                }
+                Row {
+                    TextButton(onClick = {
+                        val folder = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "Device Emulator")
+                        if (folder.isDirectory || folder.mkdirs()) change(settings.copy(folder = folder.path))
+                    }, enabled = !transferring) { Text("Use app folder") }
+                    TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring && shared != null) {
+                        Text("Import files")
+                    }
+                    TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring && shared != null) {
+                        Text("Export files")
+                    }
+                }
+                val cellular = image?.cellular == true
+                val radio = settings.radioEnabled(cellular)
+                val sync = mapOf("off" to "Off", "dma" to "DMA", "serial" to "COM1")
+                Choice("ActiveSync", settings.sync, sync.keys.toList(), { sync.getValue(it) },
+                    greyed = { if (it == "serial" && radio) "COM1 is used by the cellular radio" else null }) {
+                    change(settings.copy(sync = it))
+                }
+                DeviceEmulatorPort("COM1", settings.com1,
+                    if (radio) "COM1 is used by the cellular radio"
+                    else if (settings.sync == "serial") "COM1 is used by ActiveSync" else null) { change(settings.copy(com1 = it)) }
+                DeviceEmulatorPort("COM2", settings.com2) { change(settings.copy(com2 = it)) }
+                DeviceEmulatorPort("COM3", settings.com3,
+                    if (settings.infrared.trim() !in listOf("", "off")) "COM3 is used by infrared" else null) { change(settings.copy(com3 = it)) }
+                DeviceEmulatorPort("Infrared", settings.infrared) { change(settings.copy(infrared = it)) }
+                DeviceEmulatorPort("Cellular radio", settings.cellular, if (cellular) null else DeviceEmulator.NO_RADIO) {
+                    change(settings.copy(cellular = it, sync = if (it.trim() !in listOf("", "off") &&
+                        settings.sync == "serial") "off" else settings.sync))
+                }
+                MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
+                    change(settings.copy(audioRoute = if (it) 4 else 0))
+                }
+                DeviceEmulatorPort("Bluetooth", "", DeviceEmulator.NO_BLUETOOTH) {}
+                DeviceEmulatorPort("MMS", "", DeviceEmulator.NO_MMS) {}
+            }
             if (!editing && draft.device.sibo) {
                 Choice("RAM", draft.settings.siboRamKib, draft.device.siboRamSizes, {
                     if (it == 0) "Default" else "$it KiB"
@@ -315,4 +415,12 @@ private fun MachineListenFields(current: String, onChange: (String) -> Unit) {
         portText = text
         com.rm.frond.NetRelay.port(text)?.let { onChange(com.rm.frond.BeamMode.Listen(it, listen.allowNetwork).encode()) }
     }, com.rm.frond.NetRelay.port(portText) == null, listen.allowNetwork, { onChange(com.rm.frond.BeamMode.Listen(listen.port, it).encode()) })
+}
+
+@Composable
+private fun DeviceEmulatorPort(label: String, value: String, reason: String? = null, onChange: (String) -> Unit) {
+    OutlinedTextField(value = value, onValueChange = onChange, label = { Text(label) },
+        enabled = reason == null, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text(if (label == "Cellular radio") "off, local or PORT:PEER" else "off, pty, tcp:PORT or unix:PATH") },
+        supportingText = if (reason != null) { { Text(reason) } } else null)
 }

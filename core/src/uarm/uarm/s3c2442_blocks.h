@@ -6,6 +6,7 @@
 // names the address and pc. No block touches the CPU: interrupts go through S3cIntc and time comes in as
 // clock ticks from the machine.
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -32,6 +33,8 @@ namespace s3cSubIrq {
 // Interrupt controller at 0x4A000000 (manual chapter 14).
 class S3cIntc {
    public:
+    explicit S3cIntc(bool s3c2410 = false) : s3c2410(s3c2410) { reset(); }
+    bool hasWatchdogSubSource() const { return !s3c2410; }
     void reset();
     S3cAccess read(uint32_t offset, uint32_t& value);
     S3cAccess write(uint32_t offset, uint32_t value);
@@ -55,6 +58,8 @@ class S3cIntc {
    private:
     void update();
     int arbitrate(uint32_t requests);
+    uint32_t subMask() const { return s3c2410 ? 0x7ff : 0x7fff; }
+    bool s3c2410;
     uint32_t levels = 0, subLevels = 0;
     bool fiqLine = false;
 };
@@ -62,8 +67,9 @@ class S3cIntc {
 // Clock and power management at 0x4C000000 (manual chapter 7). Crystal in Hz.
 class S3cClock {
    public:
-    explicit S3cClock(uint32_t crystal = 16934400, bool s3c2410 = false)
-        : crystal(crystal), s3c2410(s3c2410) { reset(); }
+    enum class Model { s3c2442, z22, s3c2410 };
+    explicit S3cClock(uint32_t crystal = 16934400, Model model = Model::s3c2442)
+        : crystal(crystal), model(model) { reset(); }
     void reset();
     S3cAccess read(uint32_t offset, uint32_t& value);
     S3cAccess write(uint32_t offset, uint32_t value);
@@ -92,7 +98,7 @@ class S3cClock {
     }
    private:
     void refreshRates();
-    const bool s3c2410;
+    const Model model;
     uint32_t locktime, mpllcon, upllcon, clkslow, clkdivn, camdivn;
     uint64_t fastHz, busHz, peripheralHz;
 };
@@ -111,6 +117,7 @@ class S3cMemoryController {
 // The five PWM timers at 0x51000000 (manual chapter 10), counted in PCLK ticks.
 class S3cPwm {
    public:
+    explicit S3cPwm(bool deviceEmulator = false) : deviceEmulator(deviceEmulator) { reset(); }
     void reset();
     S3cAccess read(uint32_t offset, uint32_t& value);
     S3cAccess write(uint32_t offset, uint32_t value);
@@ -141,6 +148,7 @@ class S3cPwm {
 
    private:
     void writeTcon(uint32_t value);
+    bool deviceEmulator;
 };
 
 // Watchdog at 0x53000000 (manual chapter 18), in PCLK ticks.
@@ -348,6 +356,7 @@ private:
 enum class S3cDmaRequest : uint8_t { iisOut, iisIn, sdi };
 class S3cDma {
 public:
+    explicit S3cDma(bool deviceEmulator = false) : deviceEmulator(deviceEmulator) { reset(); }
     void reset();
     S3cAccess read(uint32_t offset, uint32_t& value);
     S3cAccess write(uint32_t offset, uint32_t value);
@@ -387,6 +396,7 @@ private:
     struct Channel { uint32_t disrc, disrcc, didst, didstc, dcon, dmasktrig; } channel[4];
     struct Current { uint32_t src, dst, count; } current[4];
     void load(unsigned ch);
+    bool deviceEmulator;
 };
 
 // IIS at 0x55000000 (manual chapter 21) with its two 32-entry 16-bit FIFOs. The machine calls frame() at the
@@ -398,6 +408,7 @@ private:
 class S3cIis {
 public:
     static constexpr unsigned depth = 32;
+    explicit S3cIis(bool s3c2410 = false) : s3c2410(s3c2410) { reset(); }
     void reset();
     S3cAccess read(uint32_t offset, uint32_t& value);
     S3cAccess write(uint32_t offset, uint32_t value);
@@ -414,13 +425,18 @@ public:
     // IISMOD MPLLin (true) or PCLK as the master clock.
     bool mpllIn() const { return iismod & 0x200; }
     // Master clocks a frame: 384 or 256 (IISMOD bit 2).
-    uint32_t frameDivider() const { return (iismod & 4) ? 384 : 256; }
+    uint32_t frameDivider() const {
+        const uint32_t prescale = s3c2410 && (iiscon & 2) ? ((iispsr >> 5) & 31) + 1 : 1;
+        return ((iismod & 4) ? 384 : 256) * prescale;
+    }
+    bool clocked() const { return enabled() && (!s3c2410 || !(iismod & 0x100)); }
     // One frame: out gets the transmitted samples when transmitting (false otherwise), in the received ones.
     bool frame(int16_t out[2], const int16_t in[2]);
     uint64_t framesSent = 0, framesReceived = 0, underruns = 0, overruns = 0;
     template <class A> void state(A& a) { a.Do32(iiscon).Do32(iismod).Do32(iispsr).Do32(iisfcon); }
     template <class A> void runState(A& a) {
         a.DoBuffer16(tx, depth).DoBuffer16(rx, depth).Do32(txHead).Do32(txCount).Do32(rxHead).Do32(rxCount);
+        a.Require(txHead < depth && rxHead < depth && txCount <= depth && rxCount <= depth, "IIS FIFO");
         a.Do64(framesSent).Do64(framesReceived).Do64(underruns).Do64(overruns);
     }
     void clearRun() {
@@ -432,6 +448,7 @@ private:
     uint32_t iiscon, iismod, iispsr, iisfcon;
     uint16_t tx[depth], rx[depth];
     uint32_t txHead, txCount, rxHead, rxCount;
+    bool s3c2410;
 };
 
 // IIC at 0x54000000 (manual chapter 20) as master. A start or a byte finishes at once with the interrupt
@@ -494,6 +511,7 @@ class S3cRtc {
 // Input levels come from the board; every pin reads high unless set.
 class S3cGpio {
    public:
+    explicit S3cGpio(bool s3c2410 = false, uint32_t boardEints = 0) : s3c2410(s3c2410), boardEints(boardEints) {}
     enum Port : unsigned { a, b, c, d, e, f, g, h, j, ports };
     // gstatus1 is the chip ID, gstatus2 the reset cause.
     void reset(uint32_t chipId, uint32_t resetCause);
@@ -501,9 +519,10 @@ class S3cGpio {
     S3cAccess write(uint32_t offset, uint32_t value, S3cIntc& intc);
     // Sets the board's level on the pins in mask, then takes any EINT edge or level it makes.
     void setInputs(Port port, uint32_t mask, uint32_t levels, S3cIntc& intc);
+    void pressPowerButton(S3cIntc& intc);
     // A pin's level as the port reads it.
     bool pin(Port port, unsigned bit) const;
-    static uint32_t pinMask(Port port);
+    uint32_t pinMask(Port port) const;
 
     uint32_t con[ports], dat[ports], up[ports], input[ports];
     uint32_t misccr, dclkcon, extint[3], eintflt[4], eintmask, eintpend, gstatus[5], dsc[2], mslcon;
@@ -518,13 +537,16 @@ class S3cGpio {
     void scanEints(S3cIntc& intc);
     bool eintPin(unsigned eint, bool& level) const;
     uint32_t lastEintLevels = 0;
+    bool s3c2410;
+    uint32_t boardEints;
+    uint8_t powerButtonReads = 2;
 };
 
 // One UART at 0x50000000 + 0x4000 * channel (manual chapter 11). Sent bytes go straight to the sink,
 // so the transmitter always reads empty.
 class S3cUart {
    public:
-    explicit S3cUart(unsigned channel = 0) : channel(channel) { reset(); }
+    explicit S3cUart(unsigned channel = 0, bool s3c2410 = false) : channel(channel), s3c2410(s3c2410) { reset(); }
     void reset();
     S3cAccess read(uint32_t offset, uint32_t& value, S3cIntc& intc);
     S3cAccess write(uint32_t offset, uint32_t value, S3cIntc& intc);
@@ -545,8 +567,7 @@ class S3cUart {
     bool infrared() const { return ulcon & 0x40; }
     bool receiverOn() const { return ucon & 3; }
     bool transmitterOn() const { return ucon & 0xc; }
-    // The FIFO's 64 bytes with UFCON bit 0 set, else the one holding register.
-    bool rxRoom() const { return rx.size() < (ufcon & 1 ? 64u : 1u); }
+    bool rxRoom() const { return rx.size() < (ufcon & 1 ? fifoSize() : 1u); }
 
     uint32_t ulcon, ucon, ufcon, umcon, ubrdiv;
     std::deque<uint8_t> rx;
@@ -560,6 +581,30 @@ class S3cUart {
 
    private:
     void interrupts(S3cIntc& intc, bool sent);
+    unsigned fifoSize() const { return s3c2410 ? 16 : 64; }
+    bool s3c2410;
+};
+
+// Device Emulator SPI1 and the keyboard microcontroller on its serial bus.
+class S3cSpiKeyboard {
+   public:
+    void reset();
+    S3cAccess read(uint32_t offset, uint32_t& value, S3cIntc& intc);
+    S3cAccess write(uint32_t offset, uint32_t value);
+    // The board supplies guest scan bytes.
+    bool enqueue(const uint8_t* bytes, size_t size, S3cIntc& intc);
+    bool pending() const { return count != 0; }
+    template <class A> void state(A& a) {
+        a.Do32(control).Do32(pin).Do32(prescaler).Do8(transmit);
+        a.DoBuffer(queue.data(), queue.size()).Do32(head).Do32(count);
+        a.Require(head < queue.size() && count <= queue.size(), "SPI1 keyboard queue");
+    }
+
+   private:
+    std::array<uint8_t, 16> queue{};
+    uint32_t control = 0, pin = 2, prescaler = 0;
+    uint8_t transmit = 0;
+    uint32_t head = 0, count = 0;
 };
 
 // The LCD controller at 0x4D000000, including the line counter, frame interrupt and scanout.

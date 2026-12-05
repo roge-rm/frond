@@ -39,10 +39,15 @@ internal object MessagingCentre {
 
     fun recipients(context: Context, running: String? = null): List<Recipient> = Sessions.list(context).mapNotNull { session ->
         // The transport advertises these separately. Sprint currently offers data only.
-        if (session.device?.treo650 != true) return@mapNotNull null
-        val variant = if (session.id == running) TreoFirmware.gsm else TreoFirmware.forSession(context, session)
-        val sms = variant == TreoFirmware.gsm
-        val mms = variant == TreoFirmware.gsm
+        val device = session.device ?: return@mapNotNull null
+        val mde = device.deviceEmulator
+        if (!device.treo650 && !mde) return@mapNotNull null
+        val settings = session.settings.deviceEmulatorSettings
+        val image = if (mde) DeviceEmulator.lookup(settings.image)
+            ?: session.file.takeIf { session.saved }?.let(Sessions::deviceEmulatorImage) else null
+        val sms = if (mde) session.id == running || settings.radioEnabled(image?.cellular == true)
+            else session.id == running || TreoFirmware.forSession(context, session) == TreoFirmware.gsm
+        val mms = !mde && sms
         val number = document(context, "register", session.id,
             flags = (if (sms) 1 else 0) or (if (mms) 2 else 0)).optString("number")
         if (number.isEmpty() || (!sms && !mms && messages(context, number).isEmpty())) return@mapNotNull null

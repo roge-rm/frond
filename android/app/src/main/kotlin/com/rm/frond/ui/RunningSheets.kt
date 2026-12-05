@@ -234,12 +234,17 @@ private fun PsionStorage(model: RunningModel, files: PsionFiles) {
     }
 }
 
-// Windows CE installs from the SD card and reads the installed-program list over ActiveSync.
+// Windows CE installs from the guest card. The rx1950 can read its program list over ActiveSync.
 @Composable
 private fun WindowsCeApplications(model: RunningModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> model.install(uris) }
+    val pickCab = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.install(listOf(uri))
+    }
     Row(Modifier.padding(horizontal = 8.dp)) {
-        TextButton(enabled = model.device.installsToCard, onClick = { pick.launch(arrayOf("*/*")) }) { Text("Install…") }
+        TextButton(enabled = (model.device.installsToCard || model.device.deviceEmulator) && model.busy == null, onClick = {
+            if (model.device.deviceEmulator) pickCab.launch(arrayOf("*/*")) else pick.launch(arrayOf("*/*"))
+        }) { Text("Install…") }
         if (model.device.rx1950) TextButton(
             enabled = !model.readingInstalledPrograms && model.busy == null,
             onClick = model::refreshInstalledPrograms,
@@ -252,7 +257,7 @@ private fun WindowsCeApplications(model: RunningModel) {
             headlineContent = { Text(name) },
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
-    } else EmptyNote(RunningMenu.NOT_ON_DEVICE)
+    } else if (!model.device.deviceEmulator) EmptyNote(RunningMenu.NOT_ON_DEVICE)
 }
 
 // Launch or export any RAM database by name, picked from the list or typed.

@@ -27,6 +27,7 @@ SOURCE_CXX = 						\
 	md5.cpp							\
 	rom_info5.cpp					\
 	treo650_import.cpp \
+	device_emulator_firmware.cpp \
 	session/rle.cpp					\
 	session/session_file5.cpp		\
 	savestate/Chunk.cpp				\

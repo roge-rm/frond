@@ -8,13 +8,14 @@ class DevicePickerTest {
     private fun ids(group: String) = DevicePicker.groups().first { it.first == group }.second.map { it.id }
 
     @Test fun groupsInOrder() {
-        assertEquals(listOf("Palm OS 5", "Palm classic", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Sharp", "Psion"), DevicePicker.groups().map { it.first })
+        assertEquals(listOf("Palm OS 5", "Palm classic", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft"), DevicePicker.groups().map { it.first })
     }
 
     @Test fun everyDeviceHasAGroupAndADate() {
         for (d in Device.shown) {
             assertTrue("${d.id} has no group", d.group in deviceGroups)
-            assertTrue("${d.id} has no release date", d.released / 100 in 1996..2010 && d.released % 100 in 1..12)
+            if (!d.deviceEmulator && !d.sibo)
+                assertTrue("${d.id} has no release date", d.released / 100 in 1996..2010 && d.released % 100 in 1..12)
         }
         assertEquals(Device.shown.size, DevicePicker.groups().sumOf { it.second.size })
     }

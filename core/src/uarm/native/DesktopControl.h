@@ -62,6 +62,7 @@
 #include "CardReinsert.h"
 #include "CardTool.h"
 #include "CardInstall.h"
+#include "DeviceEmulatorSoc.h"
 #include "ZaurusPackage.h"
 #include "ZaurusPcLink.h"
 
@@ -1148,6 +1149,14 @@ class DesktopControl {
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
         if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (command == "install") {
+            if (auto* device = dynamic_cast<deviceEmulator::Soc*>(ctx.soc)) {
+                if (device->PowerSleeping()) return {false, "asleep", "Windows Mobile is asleep."};
+                std::string error;
+                if (!device->InstallCab(std::filesystem::u8path(path), error)) return {false, "install", error};
+                return {true, "installed", "CAB queued on Storage Card."};
+            }
+        }
         if (command == "install-copy" && !ctx.soc->InstallsToCard())
             return {false, "unsupported", "Install to SD is unavailable for this device."};
         if ((command == "install" || command == "install-copy") && ctx.soc->InstallsToCard()) {
@@ -1369,8 +1378,10 @@ class DesktopControl {
         }
         if (command == "activesync-start") {
             auto* device = dynamic_cast<SocS3C2442*>(ctx.soc);
-            if (!device || !ctx.usb) return {false, "unsupported", "ActiveSync is unavailable for this device."};
-            if (device->ActiveSyncRunning() ||
+            auto* mde = dynamic_cast<deviceEmulator::Soc*>(ctx.soc);
+            if (!mde && (!device || !ctx.usb))
+                return {false, "unsupported", "ActiveSync is unavailable for this device."};
+            if ((device && device->ActiveSyncRunning()) ||
                 frondSync::SyncManager::Get().Status().state == frondSync::SyncStatus::State::syncing)
                 return {false, "busy", "An ActiveSync is already running."};
             // A trailing "ask": the frontend answers the partnership question; without it the device pairs.
@@ -1381,6 +1392,13 @@ class DesktopControl {
                 auto options = manager.Options();
                 options.askPartnership = ask;
                 manager.Configure(options);
+            }
+            if (mde) {
+                if (!transport.empty()) return {false, "argument", "Choose the connection in machine settings."};
+                if (mde->PowerSleeping()) return {false, "asleep", "Windows Mobile is asleep."};
+                std::string error;
+                if (!mde->Hardware().reconnectActiveSync(error)) return {false, "sync", error};
+                return {true, "sync", "Starting ActiveSync."};
             }
             if (transport == "serial" || (transport.empty() && frondSync::ConfiguredActiveSyncUsesSerial())) {
                 if (!ctx.serial || !ctx.serialPort) return {false, "unsupported", "Serial ActiveSync is unavailable."};
@@ -2110,7 +2128,8 @@ class DesktopControl {
             std::string error;
             const auto device = ctx.soc->GetDeviceType();
             const bool jogControls = device == deviceTypeTG50 || deviceTypeIsPsionEpoc5(device);
-            if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx || device == deviceTypeTreo650 || deviceTypeIsSibo5(device), jogControls,
+            if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx || device == deviceTypeTreo650 ||
+                                    device == deviceTypeMicrosoftDeviceEmulator || deviceTypeIsSibo5(device), jogControls,
                                     change, error))
                 return {false, "argument", error};
             ctx.changeDisplay(change);

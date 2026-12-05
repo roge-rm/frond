@@ -172,6 +172,7 @@ data class MachineSettings(
     val osarisRamMib: Int = 8,
     val geofoxRamMib: Int = 16,
     val geofoxKeyboard: String = "",
+    val deviceEmulatorSettings: DeviceEmulatorSettings = DeviceEmulatorSettings(),
 ) {
     fun json(): JSONObject = JSONObject().put("size", size.name).put("smoothing", smoothing).put("showMips", showMips)
         .put("sound", sound).put("fastAudio", fastAudio).put("microphone", microphone)
@@ -197,6 +198,7 @@ data class MachineSettings(
         if (workaboutNicd) it.put("workaboutNicd", true)
         if (series5RamMib == 4) it.put("series5RamMib", 4)
         if (osarisRamMib != 8) it.put("osarisRamMib", osarisRamMib)
+        if (deviceEmulatorSettings != DeviceEmulatorSettings()) it.put("deviceEmulator", deviceEmulatorSettings.json())
         irSync?.let { on -> it.put("irSync", on) } }
 
     fun applyTo(settings: Settings) = settings.copy(size = size, smoothing = smoothing, sound = sound)
@@ -352,6 +354,7 @@ data class MachineSettings(
                 recordKey = RecordKey.byArg(json.optString("recordKey")),
                 irSync = if (json.has("irSync")) json.optBoolean("irSync") else fallback.irSync,
                 geofoxRamMib = if (json.optInt("geofoxRamMib", fallback.geofoxRamMib) == 4) 4 else 16,
+                deviceEmulatorSettings = DeviceEmulatorSettings.from(json.optJSONObject("deviceEmulator")),
                 geofoxKeyboard = json.optString("geofoxKeyboard", fallback.geofoxKeyboard).takeIf { it in listOf("uk", "us") } ?: "",
                 siboRamKib = json.optInt("siboRamKib", fallback.siboRamKib).takeIf { it in listOf(128, 256, 512, 1024, 2048) } ?: 0,
                 workaboutSerial = json.optString("workaboutSerial", fallback.workaboutSerial)
