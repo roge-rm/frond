@@ -123,8 +123,8 @@ data class Settings(
         fun legacyMachine(context: Context, device: Device?): MachineSettings {
             migrateFastAudio(context)
             val saved = load(context)
-            return MachineSettings(saved.size, saved.smoothing, saved.sound,
-                device?.let { fastAudio(context, it) } ?: false, jogControls = JogControls.SCREEN)
+            return MachineSettings(size = saved.size, smoothing = saved.smoothing, sound = saved.sound,
+                fastAudio = device?.let { fastAudio(context, it) } ?: false, jogControls = JogControls.SCREEN)
         }
 
         // Once: a global switch left on turns on every device that can use it, and the old key goes.
