@@ -623,17 +623,26 @@ def sibo_app_frame(before, area, minimum):
     return settled
 
 
-def sibo_booted(run, path, seconds=60):
-    """The System screen once it has held for two seconds. Reopening a SIBO session is a warm boot, and the first
-    frames can still show the saved screen before the boot clears it, so keys sent then are lost."""
-    end, streak = time.monotonic() + seconds, 0
+def sibo_booted(run, path, seconds=90):
+    """The System screen once the warm boot has shown and System has then held for eight seconds. Reopening a
+    SIBO session is a warm boot, and the first frames can still show the saved screen before the boot clears
+    it, so keys sent then are lost. The boot shows a blank screen and the splash for a few seconds. If no such
+    frame shows in the first 10 s, the boot was too quick to catch and the hold alone decides.
+    After the splash, System starts each app in the background to check its default file and says Updating
+    lists after each one, every 2 to 5 s for up to 30 s on the Series 3. An app key pressed then switches to
+    that short-lived instance, which closes again, so the hold has to outlast the gaps between them."""
+    start = time.monotonic()
+    end = start + seconds
+    while time.monotonic() < start + 10 and palm_boot.sibo_system(run.frame(path), settled=False):
+        time.sleep(.2)
+    streak = 0
     while True:
         rows = run.frame(path)
         streak = streak + 1 if palm_boot.sibo_system(rows) else 0
-        if streak >= 3:
+        if streak >= 17:
             return rows
         need(time.monotonic() < end, 'the System screen did not settle after the warm boot')
-        time.sleep(1)
+        time.sleep(.5)
 
 
 def copy_sibo_session(device, work):
