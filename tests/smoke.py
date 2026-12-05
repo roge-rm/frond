@@ -16,7 +16,6 @@ Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
 """
 import argparse
 import array
-import hashlib
 import importlib.util
 import os
 import shutil
