@@ -144,6 +144,11 @@ protected:
     ExceptionHandler exception_handler;
     tsl::robin_map<IR::LocationDescriptor, BlockDescriptor, IR::BlockKeyHash> block_descriptors;
     tsl::robin_map<IR::LocationDescriptor, PatchInformation> patch_information;
+    // Frond: a checked block's resume entries, by the block's location. They sit in block_descriptors with size 0
+    // where their location has no block of its own, and leave with the block.
+    tsl::robin_map<IR::LocationDescriptor, std::vector<std::pair<IR::LocationDescriptor, CodePtr>>> frond_resumes;
+    void AddFrondResumes(const IR::LocationDescriptor& block, const std::vector<std::pair<IR::LocationDescriptor, CodePtr>>& resumes);
+    void DropFrondResume(const IR::LocationDescriptor& descriptor);
 
 private:
     // One byte per 16-byte code slot. A32 blocks begin at a 16-byte boundary.

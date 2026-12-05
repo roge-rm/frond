@@ -430,6 +430,7 @@ void EmitX64::ClearCache() {
     std::fill(retired_patch_origins.begin(), retired_patch_origins.end(), u8{0});
     block_descriptors.clear();
     patch_information.clear();
+    frond_resumes.clear();
 
     PerfMapClear();
 }
@@ -449,6 +450,34 @@ void EmitX64::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>
         RetirePatchOrigin(it->second);
         Unpatch(descriptor);
 
+        block_descriptors.erase(it);
+
+        if (const auto resumes = frond_resumes.find(descriptor); resumes != frond_resumes.end()) {
+            for (const auto& [resume, ptr] : resumes->second) {
+                if (const auto r = block_descriptors.find(resume); r != block_descriptors.end() && r->second.entrypoint == ptr) {
+                    Unpatch(resume);
+                    block_descriptors.erase(r);
+                }
+            }
+            frond_resumes.erase(resumes);
+        }
+    }
+}
+
+void EmitX64::AddFrondResumes(const IR::LocationDescriptor& block, const std::vector<std::pair<IR::LocationDescriptor, CodePtr>>& resumes) {
+    if (resumes.empty()) return;
+    for (const auto& [resume, ptr] : resumes) {
+        if (block_descriptors.insert({resume, BlockDescriptor{ptr, 0}}).second) {
+            Patch(resume, ptr);
+        }
+    }
+    frond_resumes[block] = resumes;
+}
+
+// A block of its own for a location replaces the resume entry there.
+void EmitX64::DropFrondResume(const IR::LocationDescriptor& descriptor) {
+    if (const auto it = block_descriptors.find(descriptor); it != block_descriptors.end() && it->second.size == 0) {
+        Unpatch(descriptor);
         block_descriptors.erase(it);
     }
 }

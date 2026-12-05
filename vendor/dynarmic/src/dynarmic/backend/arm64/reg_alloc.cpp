@@ -238,6 +238,12 @@ void RegAlloc::AssertAllUnlocked() const {
     ASSERT(std::all_of(spills.begin(), spills.end(), is_unlocked));
 }
 
+bool RegAlloc::NoMoreUses() const {
+    const auto is_empty = [](const auto& i) { return i.IsCompletelyEmpty(); };
+    return std::all_of(gprs.begin(), gprs.end(), is_empty) && std::all_of(fprs.begin(), fprs.end(), is_empty)
+        && is_empty(flags) && std::all_of(spills.begin(), spills.end(), is_empty);
+}
+
 void RegAlloc::AssertNoMoreUses() const {
     const auto is_empty = [](const auto& i) { return i.IsCompletelyEmpty(); };
     ASSERT(std::all_of(gprs.begin(), gprs.end(), is_empty));
