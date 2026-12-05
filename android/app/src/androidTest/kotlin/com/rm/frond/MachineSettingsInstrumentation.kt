@@ -213,6 +213,8 @@ class MachineSettingsInstrumentation : Instrumentation() {
             putString("stream", "$passed boundary tests passed, ${failures.size} failed\n" + failures.joinToString("\n"))
             putInt("passed", passed)
             putInt("failed", failures.size)
+            // A failure before any test ran still shows up as a run failure.
+            if (failures.isNotEmpty()) putString("shortMsg", failures.first().lineSequence().first())
         })
     }
 }

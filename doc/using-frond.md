@@ -44,7 +44,7 @@ Which file each device takes is in the [Firmware table](../README.md#firmware) i
 
 ### Allow unsupported ROMs
 
-Turn on **Allow unsupported ROMs** in Settings (in both apps) to import a ROM Frond doesn't recognise. Choose the device yourself: the ROM is taken if it has the size and layout of that device's own, and Frond warns that it may not start. The Series 5mx Pro doesn't take one. A machine made this way still opens after you turn the setting off. On the rx1950 the setting takes any NOR of HP's size, and keeps the stored one if you only pick a new NAND. On the Treo 650 it takes an updater that isn't GSM 1.20 or Sprint 1.12 as the **Other** firmware, and machines on Other firmware have no messaging.
+Turn on **Allow unsupported ROMs** in Settings (in both apps) to import a ROM Frond doesn't recognise. Choose the device yourself, and Frond warns that it may not start. The Series 5mx Pro and the Microsoft Device Emulator don't take one. A machine made this way still opens after you turn the setting off. On the rx1950 the setting takes any NOR of HP's size, and keeps the stored one if you only pick a new NAND. On the Treo 650 it takes an updater that isn't GSM 1.20 or Sprint 1.12 as the **Other** firmware, and machines on Other firmware have no messaging.
 
 ### Palm Treo 650
 
