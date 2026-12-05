@@ -16,6 +16,7 @@ Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
 """
 import argparse
 import array
+import functools
 import importlib.util
 import os
 import shutil
@@ -555,7 +556,7 @@ def smoke_revo(device):
     area = SMOKE[device]['area']
     run = Run(device, work, session_path(device), extra=('--emulated-time',))
     try:
-        desktop = run.boot.wait_frame(work / 'system.png', palm_boot.revo_desktop, 60)
+        desktop = run.boot.wait_frame(work / 'system.png', functools.partial(palm_boot.revo_desktop, device=device), 60)
         # Calc is on the icon strip below the LCD, in guest pen coordinates.
         run.boot.tap(work, 340, 195)
         # Wait for the operator buttons to finish painting before comparing saved frames.
