@@ -34,7 +34,7 @@ void S3cIntc::reset() {
     intpnd = 0;
     intoffset = 0;
     subsrcpnd = 0;
-    intsubmsk = 0x7fff;
+    intsubmsk = subMask();
     levels = subLevels = 0;
     fiqLine = false;
 }
@@ -66,7 +66,7 @@ S3cAccess S3cIntc::write(uint32_t offset, uint32_t value) {
             break;
         case 0x14: break;  // read only
         case 0x18: subsrcpnd &= ~value; break;
-        case 0x1c: intsubmsk = value & 0x7fff; break;
+        case 0x1c: intsubmsk = value & subMask(); break;
         default: return S3cAccess::unknown;
     }
     update();
@@ -80,10 +80,10 @@ void S3cIntc::level(unsigned source, bool on) {
     update();
 }
 
-void S3cIntc::subPulse(unsigned sub) { subsrcpnd |= 1u << sub; update(); }
+void S3cIntc::subPulse(unsigned sub) { subsrcpnd |= (1u << sub) & subMask(); update(); }
 
 void S3cIntc::subLevel(unsigned sub, bool on) {
-    if (on) subLevels |= 1u << sub; else subLevels &= ~(1u << sub);
+    if (on) subLevels |= (1u << sub) & subMask(); else subLevels &= ~(1u << sub);
     update();
 }
 

@@ -1,6 +1,7 @@
 // Art for Windows CE devices: the HP 360LX's key geometry, hit testing, hidden keyboard, held keys
-// and colours. With an output folder it also writes preview PNGs of the 360LX and the iPAQs: each
-// whole at 1x, 2x and 3x, with a key held, and with the keyboard hidden and the bar left out.
+// and colours, and the Device Emulator's bars. With an output folder it also writes preview PNGs of the
+// 360LX and the iPAQs (each whole at 1x, 2x and 3x, with a key held, and with the keyboard hidden and
+// the bar left out) and of every Device Emulator bar at each screen size.
 #include "DeviceControls.h"
 #include <SDL_image.h>
 #include <cassert>
@@ -194,11 +195,211 @@ void ipaqRenders(const std::string& out) {
     renders({"hp-ipaq-h4350",DeviceArt::hpIpaqH4350,240,320},out,h4350Key(0));
     renders({"hp-ipaq-rx1950",DeviceArt::hpIpaqRx1950,240,320},out,keyIdHard1);
 }
+
+// The Microsoft Device Emulator's bars, picked by the image's kind and screen and scaled to the
+// screen's width: every key, the five-way, gaps, held keys, colours and the hidden keypad, then
+// renders of every variant at each screen size the SDK images use.
+struct Screen {int w,h;};
+const Screen deScreens[]={{240,320},{240,240},{240,400},{320,320},{480,640},{480,480},{480,800},{480,854},
+                          {320,240},{400,240},{640,480},{800,480}};
+const Screen spScreens[]={{176,220},{240,320},{320,240}};
+
+void drawProfile(Image& image, const DeviceControlProfile& p, int w, int h, float scale, DeviceKeyMask pressed,
+                 const DeviceControlView& view={}) {
+    const SDL_Rect lcd{0,0,int(w*scale),int(h*scale)};
+    image.fill(lcd,178,186,170);
+    for(int i=1;i<8;++i) {
+        image.fill({lcd.w*i/8,0,1,lcd.h},160,168,152);
+        image.fill({0,lcd.h*i/8,lcd.w,1},160,168,152);
+    }
+    drawDeviceControls(image.renderer,p,w,h,scale,pressed,view,{});
+}
+int profileHeight(const DeviceControlProfile& p, int w, int h, float scale, const DeviceControlView& view={}) {
+    return int(std::lround((h+deviceControlsHeight(p,w,view))*scale));
+}
+
+void deviceEmulatorKeys(const DeviceControlProfile& p, int w, int h, bool smartphone, bool phone) {
+    const DeviceControlView view;
+    auto at=[&](int x,int y,const DeviceControlView& v={}) {return deviceControlAt(p,w,h,x,y,v);};
+    std::set<int> keys;
+    for(size_t i=0;i<p.count;++i) {
+        const auto& b=p.buttons[i];
+        assert(keys.insert(b.key).second);
+        assert(b.bounds.x>=0 && b.bounds.x+b.bounds.w<=p.width && b.bounds.y>=0 && b.bounds.y+b.bounds.h<=p.height);
+        const auto r=deviceButtonRect(p,b,w,h,view);
+        assert(r.x>=0 && r.x+r.w<=w && r.y>=h);
+        // Every key, the five-way's parts included, hits at its middle.
+        if(at(r.x+r.w/2,r.y+r.h/2)!=b.key)std::fprintf(stderr,"%dx%d key %d at %d,%d: %d\n",w,h,b.key,r.x+r.w/2,r.y+r.h/2,at(r.x+r.w/2,r.y+r.h/2));
+        assert(at(r.x+r.w/2,r.y+r.h/2)==b.key);
+        for(size_t j=i+1;j<p.count;++j) {
+            SDL_Rect overlap;
+            if(!deviceNavigatorButton(p,b) && !deviceNavigatorButton(p,p.buttons[j]))
+                assert(!SDL_IntersectRect(&b.bounds,&p.buttons[j].bounds,&overlap));
+        }
+    }
+    const float s=float(w)/p.width;
+    auto unit=[&](float ux,float uy) {return at(int(ux*s),h+int(uy*s));};
+    const float c=p.width*0.5f;
+    // The bar spans the screen; nothing hits at its far corners, below the keys or between the soft keys.
+    assert(deviceControlsWidth(p,w)==w && unit(1,p.height-3)==keyInvalid && unit(p.width-2,p.height-3)==keyInvalid);
+    if(s>=0.9f)assert(unit(c,18)==keyInvalid);
+    if(!smartphone) {
+        assert(p.count==(phone ? 11u : 9u));
+        assert(deviceControlsHeight(p,w)==int(std::ceil(164*s)));
+        // The soft keys sit at the far left and right, level with the pod's top row, clear of it.
+        assert(unit(54,50)==deviceEmulatorKey(0) && unit(p.width-54,50)==deviceEmulatorKey(1));
+        assert(unit(103,50)==keyInvalid && unit(p.width-103,50)==keyInvalid && unit(54,85)==keyInvalid);
+        // App Launch over Talk and End, with a seam between them; Classic's lower plates are blank.
+        assert(unit(c-92,50)==keyIdHard1 && unit(c+92,50)==keyIdHard2);
+        assert(unit(c-92,108)==(phone ? deviceEmulatorKey(2) : keyInvalid));
+        assert(unit(c+92,108)==(phone ? deviceEmulatorKey(3) : keyInvalid));
+        if(s>=0.9f)assert(unit(c-92,79)==keyInvalid && unit(c-59.5f,50)==keyInvalid);
+        // Outside the pod.
+        assert(unit(c-150,90)==keyInvalid && unit(c+150,90)==keyInvalid && unit(c,152)==keyInvalid);
+    } else {
+        assert(p.count==23u && deviceControlsHeight(p,w)==int(std::ceil(550*s)));
+        assert(unit(c-190,37)==deviceEmulatorKey(0) && unit(c+190,37)==deviceEmulatorKey(1));
+        if(s>=0.9f)assert(unit(c-190,57)==keyInvalid && unit(c-142,37)==keyInvalid);
+        assert(unit(c-190,82)==keyIdHome && unit(c+190,82)==keyIdBack);
+        assert(unit(c-190,160)==deviceEmulatorKey(2) && unit(c+190,160)==deviceEmulatorKey(3));
+        // The keypad: three columns in four rows, gaps between them.
+        for(int i=0;i<12;++i) {
+            const auto& r=p.buttons[11+i].bounds;
+            assert(p.buttons[11+i].key==deviceEmulatorKey(4+i) && p.buttons[11+i].section==DeviceControlSection::keyboard);
+            assert(r.y==232+76*(i/3) && r.y>=deviceEmulatorKeypadTop);
+            if(i%3)assert(r.x>p.buttons[10+i].bounds.x+p.buttons[10+i].bounds.w);
+        }
+        if(s>=0.9f)assert(unit(c,305)==keyInvalid && unit(c-89,270)==keyInvalid);
+        // Hiding the keypad takes its rows off and nothing there hits.
+        DeviceControlView hidden;hidden.keyboard=false;
+        assert(deviceControlsHeight(p,w,hidden)==int(std::ceil(deviceEmulatorKeypadTop*s)));
+        assert(at(int(c*s),h+int(270*s))==deviceEmulatorKey(5) && at(int(c*s),h+int(270*s),hidden)==keyInvalid);
+    }
+    // The five-way: each arrow near its edge and Enter in the middle.
+    const auto& n=p.navigator;
+    assert(unit(n.x+n.w*0.5f,n.y+6)==keyIdUp && unit(n.x+n.w*0.5f,n.y+n.h-6)==keyIdDown);
+    assert(unit(n.x+6,n.y+n.h*0.5f)==keyIdLeft && unit(n.x+n.w-6,n.y+n.h*0.5f)==keyIdRight);
+    assert(unit(n.x+n.w*0.5f,n.y+n.h*0.5f)==keyIdSelect);
+    // The bar left out takes nothing.
+    DeviceControlView bare;bare.bare=true;
+    assert(deviceControlAt(p,w,h,int(c*s),h+int(50*s),bare)==keyInvalid);
+}
+
+void deviceEmulatorHeld(const DeviceControlProfile& p, int w, int h, const DeviceButton& button) {
+    const int iw=w,ih=profileHeight(p,w,h,1);
+    Image a(iw,ih),b(iw,ih);
+    drawProfile(a,p,w,h,1,0);
+    drawProfile(b,p,w,h,1,deviceKeyBit(button.key));
+    // The five-way's parts shade across their own part of the ring.
+    const SDL_Rect r=deviceNavigatorButton(p,button) && button.key!=keyIdSelect
+        ? deviceButtonRect(p,{keyIdSelect,p.navigator,"",DeviceControlIcon::select},w,h) : deviceButtonRect(p,button,w,h);
+    int changed=0,stray=0;
+    for(int y=0;y<ih;++y)for(int x=0;x<iw;++x) {
+        const auto pa=a.at(x,y),pb=b.at(x,y);
+        if(pa.r==pb.r && pa.g==pb.g && pa.b==pb.b)continue;
+        if(x>=r.x-3 && x<r.x+r.w+3 && y>=r.y-3 && y<r.y+r.h+3)++changed;
+        else ++stray;
+    }
+    if(changed<=20 || stray)std::fprintf(stderr,"%dx%d key %d: changed %d stray %d\n",w,h,button.key,changed,stray);
+    assert(changed>20 && stray==0);
+}
+
+void deviceEmulatorColours() {
+    const auto& p=deviceEmulatorControls(DeviceEmulatorKind::pocketPcPhone,480,640);
+    Image image(480,profileHeight(p,480,640,1));
+    drawProfile(image,p,480,640,1,0);
+    auto pixel=[&](int x,int y) {return image.at(x,640+y);};
+    auto count=[&](SDL_Rect r,auto test) {
+        int n=0;
+        for(int y=r.y;y<r.y+r.h;++y)for(int x=r.x;x<r.x+r.w;++x)if(test(image.at(x,640+y)))++n;
+        return n;
+    };
+    // Thin dark band, nothing over it, light soft key, silver body, light pod and keys, the backdrop
+    // past the lower corners.
+    for(int x=0;x<480;x+=4)assert(brightness(pixel(x,3))<330);
+    assert(brightness(pixel(54,45))>560);
+    const auto body=pixel(40,120);
+    assert(brightness(body)>590 && brightness(body)<680 && std::abs(body.r-body.b)<8);
+    assert(brightness(pixel(150,50))>540 && brightness(pixel(1,163))<120);
+    // The handsets: green on Talk, red on End, dark ink on App Launch.
+    assert(count({116,82,64,52},[](SDL_Color c) {return c.g>c.r+50 && c.g>c.b+50;})>40);
+    assert(count({300,82,64,52},[](SDL_Color c) {return c.r>c.g+70 && c.r>c.b+70;})>40);
+    assert(count({116,26,64,50},[](SDL_Color c) {return brightness(c)<250;})>40);
+    // Smartphone keypad legends: dark ink on a light key.
+    const auto& sp=deviceEmulatorControls(DeviceEmulatorKind::smartphone,240,320);
+    Image phone(480,profileHeight(sp,240,320,2));
+    drawProfile(phone,sp,240,320,2,0);
+    int ink=0;
+    for(int y=(320+116)*2;y<(320+151)*2;++y)for(int x=80*2;x<160*2;++x)if(brightness(phone.at(x,y))<250)++ink;
+    assert(ink>60);
+    assert(brightness(phone.at(120*2,(320+125)*2))>360);
+    for(int x=0;x<480;x+=4)assert(brightness(phone.at(x,320*2+6))<330);
+}
+
+void deviceEmulator(const std::string& out) {
+    assert(deviceArt("microsoft-device-emulator")==DeviceArt::deviceEmulator);
+    using K=DeviceEmulatorKind;
+    // Portrait and square screens take the 480-unit bar, 4:3 landscape the 640 one, wider the 800 one.
+    for(auto kind:{K::pocketPc,K::pocketPcPhone,K::smartphone}) {
+        const auto style=kind==K::smartphone ? DeviceControlStyle::deviceEmulatorSmartphone : DeviceControlStyle::deviceEmulator;
+        for(auto s:deScreens) {
+            const auto& p=deviceEmulatorControls(kind,s.w,s.h);
+            assert(p.style==style && p.unit==2);
+            assert(p.width==(s.w<=s.h ? 480 : s.w*3<s.h*5 ? 640 : 800));
+        }
+    }
+    assert(&deviceControls(DeviceArt::deviceEmulator)==&deviceEmulatorControls(K::pocketPcPhone,240,320));
+    // The view's skin overrides the device's own art.
+    DeviceControlView view;view.deviceEmulator=DeviceEmulatorSkin{K::smartphone,176,220};
+    assert(&deviceControls(deviceTypeTreo650,view)==&deviceEmulatorControls(K::smartphone,176,220));
+    view.bare=true;
+    assert(deviceControls(deviceTypeTreo650,view).count==0);
+
+    for(auto kind:{K::pocketPc,K::pocketPcPhone})
+        for(auto s:deScreens)deviceEmulatorKeys(deviceEmulatorControls(kind,s.w,s.h),s.w,s.h,false,kind==K::pocketPcPhone);
+    for(auto s:spScreens)deviceEmulatorKeys(deviceEmulatorControls(K::smartphone,s.w,s.h),s.w,s.h,true,true);
+    for(auto s:{Screen{480,640},Screen{800,480}}) {
+        const auto& p=deviceEmulatorControls(K::pocketPcPhone,s.w,s.h);
+        for(size_t i=0;i<p.count;++i)deviceEmulatorHeld(p,s.w,s.h,p.buttons[i]);
+    }
+    {
+        const auto& p=deviceEmulatorControls(K::smartphone,480,640);
+        for(size_t i=0;i<p.count;++i)deviceEmulatorHeld(p,480,640,p.buttons[i]);
+    }
+    deviceEmulatorColours();
+
+    if(out.empty())return;
+    auto render=[&](const char* name,K kind,Screen s) {
+        const auto& p=deviceEmulatorControls(kind,s.w,s.h);
+        const std::string base=out+"/device-emulator-"+name+"-"+std::to_string(s.w)+"x"+std::to_string(s.h);
+        for(float scale:{1.f,2.f}) {
+            Image image(int(s.w*scale),profileHeight(p,s.w,s.h,scale));
+            drawProfile(image,p,s.w,s.h,scale,0);
+            image.save(base+"-"+std::to_string(int(scale))+"x.png");
+        }
+        Image image(s.w*2,profileHeight(p,s.w,s.h,2));
+        drawProfile(image,p,s.w,s.h,2,deviceKeyBit(keyIdHard1)|deviceKeyBit(keyIdLeft)|deviceKeyBit(deviceEmulatorKey(2))|
+                                      deviceKeyBit(deviceEmulatorKey(8)));
+        image.save(base+"-held-2x.png");
+        if(p.keyboardHeight) {
+            DeviceControlView hidden;hidden.keyboard=false;
+            Image image(s.w*2,profileHeight(p,s.w,s.h,2,hidden));
+            drawProfile(image,p,s.w,s.h,2,0,hidden);
+            image.save(base+"-no-keypad-2x.png");
+        }
+    };
+    for(auto s:deScreens) {
+        render("pocket-pc",K::pocketPc,s);
+        render("pocket-pc-phone",K::pocketPcPhone,s);
+    }
+    for(auto s:spScreens)render("smartphone",K::smartphone,s);
+}
 }
 
 int main(int argc, char** argv) {
     const std::string out=argc>1 ? argv[1] : "";
     hp360lx(out);
     ipaqRenders(out);
+    deviceEmulator(out);
     std::puts("wince art ok");
 }

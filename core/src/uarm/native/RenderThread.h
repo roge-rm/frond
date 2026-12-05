@@ -86,6 +86,7 @@ struct RenderDrawState {
     DeviceKeyMask buttons{0};
     DeviceStick stick{};
     std::optional<ZaurusViewState> zaurus;
+    std::optional<DeviceEmulatorSkin> deviceEmulator;
     std::optional<RevoVariant> revo;  // the Revo's art changed
     bool redraw{false};  // the guest asked for a redraw, e.g. after an expose or a new layout
 };
@@ -211,14 +212,22 @@ class RenderLink {
     // Guest thread: one draw. frame is the SoC's whole LCD frame or null.
     void Publish(const uint32_t* frame, uint32_t firstDirtyLine, uint32_t lastDirtyLine, bool lcdEnabled,
                  DeviceKeyMask buttons, bool redraw, DeviceStick stick = {}, std::optional<ZaurusViewState> zaurus = {},
-                 std::optional<RevoVariant> revo = {}) {
+                 std::optional<RevoVariant> revo = {}, std::optional<DeviceEmulatorSkin> deviceEmulator = {}) {
+        if (frame && deviceEmulator) {
+            width = deviceEmulator->screenWidth;
+            height = deviceEmulator->screenHeight;
+            buffers[back].resize(size_t(width) * height);
+            firstDirtyLine = 0;
+            lastDirtyLine = height - 1;
+            staleLines[back] = {UINT32_MAX, 0};
+        }
         if (frame) {
             lastDirtyLine = std::min<uint32_t>(lastDirtyLine, height - 1);
             // The back buffer last held the frame from a few draws ago: bring the rows
             // changed since then up to date as well.
             auto& stale = staleLines[back];
             const uint32_t first = std::min(firstDirtyLine, stale.first);
-            const uint32_t last = stale.first <= stale.last ? std::max(lastDirtyLine, stale.last) : lastDirtyLine;
+            const uint32_t last = stale.first <= stale.last ? std::min<uint32_t>(height - 1, std::max(lastDirtyLine, stale.last)) : lastDirtyLine;
             if (first <= last)
                 memcpy(buffers[back].data() + size_t(first) * width, frame + size_t(first) * width,
                        size_t(last - first + 1) * width * 4);
@@ -233,7 +242,7 @@ class RenderLink {
             std::lock_guard<std::mutex> lock(mutex);
             if (frame) {
                 std::swap(back, middle);
-                if (!pendingFrame) {
+                if (!pendingFrame || deviceEmulator) {
                     pending.firstDirtyLine = firstDirtyLine;
                     pending.lastDirtyLine = lastDirtyLine;
                 } else {
@@ -247,6 +256,7 @@ class RenderLink {
             pending.stick = stick;
             if (zaurus) pending.zaurus = zaurus;
             if (revo) pending.revo = revo;
+            if (deviceEmulator) pending.deviceEmulator = deviceEmulator;
             pending.redraw = pending.redraw || redraw;
             pendingDraw = true;
             woken = true;
@@ -264,6 +274,7 @@ class RenderLink {
         pending.redraw = false;
         pending.zaurus.reset();
         pending.revo.reset();
+        pending.deviceEmulator.reset();
         if (pendingFrame) {
             std::swap(front, middle);
             out.pixels = buffers[front].data();
@@ -462,7 +473,7 @@ class RenderLink {
         wake.notify_one();
     }
 
-    const int width, height;
+    int width, height;
     const std::thread::id renderThread;
 
     std::mutex mutex;

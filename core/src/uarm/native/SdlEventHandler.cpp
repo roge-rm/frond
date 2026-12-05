@@ -1,4 +1,5 @@
 #include "SdlEventHandler.h"
+#include "DeviceEmulatorKeys.h"
 
 #include <SDL.h>
 
@@ -379,7 +380,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 }
                 if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
-                                                       controlView.zaurus.has_value() || revo || hp360lx || sibo)) {
+                                                       controlView.zaurus.has_value() || controlView.deviceEmulator.has_value() || revo || hp360lx || sibo)) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -418,6 +419,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
                                                         controlView.sibo == SiboVariant::workaboutLaser);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
+                    else if (controlView.deviceEmulator) builtIn = FallbackKey(event.key.keysym);
                     else if (treo.key) builtIn = treo.key;
                     else builtIn = builtInKeyboardKey(*inputControls, scan);
                 }
@@ -590,6 +592,10 @@ void SdlEventHandler::SetRotation(Rotation rotation) {
 }
 void SdlEventHandler::SetView(DeviceControlView controlView, float scale) {
     ReleaseFingers(); ReleasePointer(); this->controlView = controlView; this->scale = scale; redrawRequested=true;
+    if (controlView.deviceEmulator) {
+        width = controlView.deviceEmulator->screenWidth;
+        height = controlView.deviceEmulator->screenHeight;
+    }
     if (followsDevice) {
         shownControls = &deviceControls(soc->GetDeviceType(), controlView);
         inputControls = &deviceControls(deviceArt(soc->GetDeviceType()), controlView.gamepad);
@@ -616,6 +622,12 @@ int SdlEventHandler::ScreenHeight() const {
 }
 KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     if (controlView.zaurus) return zaurusControllerKey(event);
+    if (controlView.deviceEmulator) {
+        const bool smartphone = controlView.deviceEmulator->kind == DeviceEmulatorKind::smartphone;
+        if (const auto key = deviceEmulator::windowKey(event.sym, smartphone)) return key;
+        if (const auto scan = deviceEmulator::typingScan(event.sym)) return deviceEmulatorScanKey(scan);
+        return keyInvalid;
+    }
     // Android's controller events have no physical scancode and are held separately.
     const bool osaris = controlView.revo && revoFamily(*controlView.revo) == RevoFamily::osaris;
     if (event.scancode == SDL_SCANCODE_UNKNOWN && controlView.revo && (osaris || Geofox() || revoHasRecorder(*controlView.revo)))
@@ -625,7 +637,8 @@ KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     return revo && key != keyIdPower ? keyInvalid : key;
 }
 bool SdlEventHandler::OnScreen(int x,int y) const {
-    if (deviceTypeIsSibo5(soc->GetDeviceType())) return false;
+    if (deviceTypeIsSibo5(soc->GetDeviceType()) ||
+        (controlView.deviceEmulator && controlView.deviceEmulator->kind == DeviceEmulatorKind::smartphone)) return false;
     // The Revo's touch panel runs past the LCD for the icon bar.
     if (controlView.revo && !controlView.bare) {
         int penX, penY;

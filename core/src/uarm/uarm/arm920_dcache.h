@@ -32,9 +32,9 @@ struct Arm920DataCache {
     Arm920MemoryCheck check;
     void* context;
     Arm920DataGuard guard;
-    // Fast engine: no lines are kept, cacheable accesses go straight to memory after the same support check
-    // a miss makes. Not saved.
-    bool lean;
+    // Fast and boards with coherent data memory both keep cacheable data in backing memory.
+    bool lean, coherent;
+    bool usesLines() const { return !(lean || coherent); }
     void reset();
     bool supported(uint32_t pa, uint32_t size, bool write);
     bool reject(uint32_t pa, uint32_t size, bool write);
@@ -45,7 +45,7 @@ struct Arm920DataCache {
     template <unsigned size>
     bool readRecent(uint32_t va, uint64_t translation, void* data) const {
         static_assert(size == 1 || size == 2 || size == 4);
-        if (guard.active || lean || !MMU_TRANSLATE_RESULT_CACHEABLE(translation)) return false;
+        if (guard.active || !usesLines() || !MMU_TRANSLATE_RESULT_CACHEABLE(translation)) return false;
         const unsigned segment = (va >> 5) & 7;
         const auto& line = lines[segment][recent[segment][0] & 63];
         if (!line.valid || line.va != (va & ~31u) || line.bufferable != bool(MMU_TRANSLATE_RESULT_BUFFERABLE(translation)))

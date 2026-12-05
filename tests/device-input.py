@@ -142,8 +142,10 @@ class DeviceInputTest(unittest.TestCase):
                           'psion-3c', 'psion-3mx', 'psion-siena', 'psion-workabout', 'psion-workabout-mx',
                           'psion-series5', 'oregon-osaris', 'geofox-one',
                           'psion-5mx', 'psion-mc218', 'psion-5mx-pro',
-                          'hp-ipaq-h4350', 'hp-360lx'])
+                          'hp-ipaq-h4350', 'hp-360lx', 'microsoft-device-emulator'])
         by_name = {p['name']: p for p in data['profiles']}
+        mde = by_name['microsoft-device-emulator']
+        self.assertEqual((mde['available'], mde['group'], mde['cpu_hz']), (True, 'Microsoft', 203000000))
         zire = by_name['palm-zire-72']
         self.assertEqual((zire['cohort'], zire['status'], zire['nor_bytes'], zire['raw_nand_bytes']),
                          ('zire72-nor', 'zire72-desktop', ZIRE_SIZE, 0))
@@ -151,7 +153,7 @@ class DeviceInputTest(unittest.TestCase):
                           zire['display_mode_mask']), (32 << 20, 32 << 20, 5, 1 << 5))
         self.assertEqual({p['cohort'] for p in data['profiles']},
                          {'tx-nor-nand', 'e2-nor-nand', 'patched-e2', 'paravirtual', 'zire31-nor', 'z22-nand', 'zire72-nor', 'tg50-nor', 'reserved',
-                          'ez68k-rom', 'vz68k-rom', 'zodiac-nor', 'rx1950-nand', 'spitz-nand', 'epoc-rom', 'hplx-rom', 'sibo-rom', 'treo-diskonchip'})
+                          'ez68k-rom', 'vz68k-rom', 'zodiac-nor', 'rx1950-nand', 'spitz-nand', 'epoc-rom', 'hplx-rom', 'sibo-rom', 'treo-diskonchip', 'device-emulator'})
         z22 = by_name['palm-z22']
         self.assertEqual((z22['cohort'], z22['status'], z22['nor_bytes'], z22['raw_nand_bytes'],
                           z22['available'], z22['explicit_raw_nand']),

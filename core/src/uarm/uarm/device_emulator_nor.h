@@ -1,0 +1,46 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+class DeviceEmulatorNor {
+   public:
+    explicit DeviceEmulatorNor(uint32_t size);
+
+    uint32_t size() const { return bytes.size(); }
+    uint8_t* arrayData() { return bytes.data(); }
+    bool load(uint32_t offset, const uint8_t* data, size_t size);
+    bool read(uint32_t offset, unsigned size, void* data) const;
+    bool write(uint32_t offset, unsigned size, const void* data);
+    bool arrayMode() const;
+    void reset();
+
+    template <class A> void stateFields(A& a) {
+        uint32_t capacity = size(), uniformSector = largeSector;
+        a.Fixed32(capacity).Fixed32(uniformSector);
+        for (uint32_t end : bootSectorEnds) a.Fixed32(end);
+        a.DoEnum(state, uint32_t(State::programFailed) + 1).Do32(failedOffset).Do8(failedStatus);
+        a.Require(state != State::programFailed ||
+                      (failedOffset < capacity && (failedStatus == 0x20 || failedStatus == 0xa0)),
+                  "NOR program status");
+        a.DoBuffer(bytes.data(), bytes.size());
+    }
+
+   private:
+    static constexpr uint32_t largeSector = 0x10000;
+    static constexpr uint32_t bootSectorEnds[] = {0x4000, 0x6000, 0x8000, largeSector};
+    enum class State {
+        array, firstUnlock, secondUnlock, program, eraseFirstUnlock, eraseSecondUnlock, eraseConfirm,
+        identify, queryByte, queryWord, programFailed,
+    };
+
+    bool contains(uint32_t offset, size_t length) const;
+    uint8_t cfiByte(uint32_t address) const;
+    void eraseSector(uint32_t offset);
+
+    std::vector<uint8_t> bytes;
+    State state = State::array;
+    uint32_t failedOffset = 0;
+    uint8_t failedStatus = 0;
+};

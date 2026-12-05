@@ -137,6 +137,10 @@ struct Preferences {
     int osarisRamMib{8};
     int geofoxRamMib{16};
     QString geofoxKeyboard;
+    QString mdeImage, mdeFolder;
+    int mdeRamMib{0}, mdeAudioRoute{0};
+    QString mdeNetwork{"off"}, mdeCellular{"off"}, mdeSync{"off"};
+    QString mdeCom1{"off"}, mdeCom2{"off"}, mdeCom3{"off"}, mdeInfrared{"off"};
     frondDana::Preferences danaView;
     // ARM devices: a MIPS readout in the corner of the Palm.
     bool showMips{false};
@@ -271,6 +275,18 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->geofoxRamMib = object.value("geofoxRamMib").toInt() == 4 ? 4 : 16;
     const auto keyboard = object.value("geofoxKeyboard").toString();
     result->geofoxKeyboard = keyboard == "uk" || keyboard == "us" ? keyboard : QString();
+    const auto mde = object.value("deviceEmulator").toObject();
+    result->mdeImage = mde.value("image").toString();
+    result->mdeFolder = mde.value("folder").toString();
+    result->mdeRamMib = mde.value("ram").toInt();
+    result->mdeAudioRoute = mde.value("audioRoute").toInt();
+    result->mdeNetwork = mde.value("network").toString("off");
+    result->mdeCellular = mde.value("cellular").toString("off");
+    result->mdeSync = mde.value("sync").toString("off");
+    result->mdeCom1 = mde.value("com1").toString("off");
+    result->mdeCom2 = mde.value("com2").toString("off");
+    result->mdeCom3 = mde.value("com3").toString("off");
+    result->mdeInfrared = mde.value("infrared").toString("off");
     result->mako = object.value("psionModel").toString() == QLatin1String("mako");
     if (object.value("infrared").isString()) {
         result->infrared = object.value("infrared").toString();
@@ -309,6 +325,14 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (prefs.usbPort != "off") object.insert("usbPort", prefs.usbPort);
     if (prefs.usbPort == "printer") object.insert("usbPrinter", true);
     if (!prefs.wifiModule) object.insert("wifiModule", false);
+    if (!prefs.mdeImage.isEmpty() || !prefs.mdeFolder.isEmpty() || prefs.mdeRamMib || prefs.mdeAudioRoute ||
+        prefs.mdeNetwork != "off" || prefs.mdeCellular != "off" || prefs.mdeSync != "off" ||
+        prefs.mdeCom1 != "off" || prefs.mdeCom2 != "off" || prefs.mdeCom3 != "off" || prefs.mdeInfrared != "off")
+        object.insert("deviceEmulator", QJsonObject{
+            {"image", prefs.mdeImage}, {"folder", prefs.mdeFolder}, {"ram", prefs.mdeRamMib},
+            {"audioRoute", prefs.mdeAudioRoute}, {"network", prefs.mdeNetwork}, {"cellular", prefs.mdeCellular},
+            {"sync", prefs.mdeSync}, {"com1", prefs.mdeCom1}, {"com2", prefs.mdeCom2},
+            {"com3", prefs.mdeCom3}, {"infrared", prefs.mdeInfrared}});
     if (prefs.mako) object.insert("psionModel", "mako");
     if (prefs.geofoxRamMib == 4) object.insert("geofoxRamMib", 4);
     if (!prefs.geofoxKeyboard.isEmpty()) object.insert("geofoxKeyboard", prefs.geofoxKeyboard);

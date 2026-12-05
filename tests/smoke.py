@@ -11,6 +11,7 @@ FROND_DEVICE_IMAGES is the firmware folder (the deviceimages/palm layout, with P
 firmware steps are skipped without it. FROND_PSION_IMAGES supplies the private 5mx.bin, 5mx-254.bin (OEM build 254), mc218.bin,
 pro.bin (v1.09 flash), pro-de.bin (German OS) and pro-en.img (raw CF with the patched English OS).
 FROND_SIBO_IMAGES supplies the private SIBO ROMs (rom/, mame/pocketbk/ and mame/pocketbk2/).
+DEVICE_EMULATOR_FIRMWARE supplies the private stock SDK ROMs used by count-check.
 Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
 """
 import argparse
@@ -44,6 +45,7 @@ OUT = ROOT / 'build/smoke'
 PALM = palm_boot.palm_images() / 'Palm'
 PSION = Path(os.environ.get('FROND_PSION_IMAGES', '/nonexistent/set-FROND_PSION_IMAGES')).absolute()
 SIBO = Path(os.environ.get('FROND_SIBO_IMAGES', '/nonexistent/set-FROND_SIBO_IMAGES')).absolute()
+DEVICE_EMULATOR = Path(os.environ.get('DEVICE_EMULATOR_FIRMWARE', '/nonexistent/set-DEVICE_EMULATOR_FIRMWARE')).absolute()
 SDK = Path.home() / 'Projects/palm/palm-os-sdk/sdk-5r3'
 
 # nor or boot_nand, and optional nand: read-only firmware under PALM. setup takes a cold boot to
@@ -200,6 +202,23 @@ SMOKE.update({
 PROBES = {'sd': 'FrondSDProbe.prc', 'audio': 'FrondAudioProbe.prc'}
 SD_MIB = 32
 SIBO_ENTER_KEYS = {'psion-3': 332, 'acorn-pocket-book': 332, 'psion-siena': 239}
+
+
+# These releases boot straight to Today or Home. The delay is in guest milliseconds.
+# The Standard right soft key is deviceEmulatorKey(1) in keys.h.
+for release, rom, boot_ms, app, launch in (
+    ('ppc2003se', 'Pocket PC 2003 SE (ARM, Device Emulator).bin', 35000, 'Calendar', (78, 120)),
+    ('wm6', 'Windows Mobile 6 Professional (Device Emulator).bin', 35000, 'Contacts', (204, 307)),
+    ('wm6std', 'Windows Mobile 6 Standard QVGA (Device Emulator).bin', 60000, 'Contacts', '18'),
+    ('wm61', 'Windows Mobile 6.1 Professional (Device Emulator).bin', 35000, 'Contacts', (204, 307)),
+    ('wm614', 'Windows Mobile 6.1.4 Professional (Device Emulator).bin', 35000, 'Contacts', (204, 307)),
+    ('wm65', 'Windows Mobile 6.5 Professional (Device Emulator).bin', 75000, 'Contacts', (41, 307)),
+    ('wm653', 'Windows Mobile 6.5.3 Professional (Device Emulator).bin', 75000, 'Contacts', (71, 303)),
+):
+    SMOKE['device-emulator-' + release] = {
+        'device': 'microsoft-device-emulator', 'nor': DEVICE_EMULATOR / rom,
+        'setup': 'device_emulator_setup', 'boot_ms': boot_ms, 'app': app, 'launch': launch,
+    }
 
 
 class Fail(Exception):
@@ -441,7 +460,9 @@ def missing(device, action):
         return 'set FROND_PSION_IMAGES to the private Psion fixtures'
     if cfg.get('sibo') and not os.environ.get('FROND_SIBO_IMAGES'):
         return 'set FROND_SIBO_IMAGES to the private SIBO fixtures'
-    if not (cfg.get('psion') or cfg.get('sibo')) and not os.environ.get('FROND_DEVICE_IMAGES') and not cfg.get('optional'):
+    if cfg.get('setup') == 'device_emulator_setup' and not os.environ.get('DEVICE_EMULATOR_FIRMWARE'):
+        return 'set DEVICE_EMULATOR_FIRMWARE to the private SDK ROM directory'
+    if not (cfg.get('psion') or cfg.get('sibo') or cfg.get('setup') == 'device_emulator_setup' or cfg.get('optional')) and not os.environ.get('FROND_DEVICE_IMAGES'):
         return 'set FROND_DEVICE_IMAGES to the firmware folder (deviceimages/palm)'
     for name in (cfg.get('boot_nand') or cfg.get('nor'), cfg.get('nand'), cfg.get('os'), cfg.get('cf'), cfg.get('hdd1'),
                  cfg.get('font_rom')):
@@ -466,9 +487,13 @@ def make_session(device):
             ['--require-fonts'] if 'font_rom' in cfg else [])
         subprocess.run([str(CORE), '--zaurus-cf', '--device', device, '--hdd1', str(cfg['hdd1']), *fonts,
                         '--output', str(work / 'microdrive.img')], check=True, capture_output=True)
-    run = Run(device, work)
+    mde = cfg.get('setup') == 'device_emulator_setup'
+    extra = ('--engine', 'fast', '--emulated-time') if mde else ()
+    run = Run(device, work, extra=extra)
     try:
-        if cfg.get('psion') or cfg.get('sibo'):
+        if mde:
+            device_emulator_setup(run, work, cfg['boot_ms'])
+        elif cfg.get('psion') or cfg.get('sibo'):
             palm_boot.setup_device(cfg.get('device', device), run.boot, work)
         else:
             getattr(palm_boot, cfg['setup'])(run.boot, work)
@@ -618,6 +643,51 @@ def smoke_sibo(device):
             run.close()
         session = target
     return [cfg['app'], 'Exact → Fast', 'save+reload']
+
+
+def device_emulator_frame(rows):
+    return rows and len(rows) == 320 and len(rows[0]) == 240 * 4 and any(len(set(row)) > 8 for row in rows)
+
+
+def device_emulator_setup(run, work, boot_ms):
+    path = work / 'today.png'
+    run.boot.replay([f'{boot_ms} snapshot {frond_run.quote_replay_path(path)}'])
+    run.wait_frame(path, device_emulator_frame)
+
+
+def smoke_device_emulator(device):
+    cfg = SMOKE[device]
+    work = workdir(device)
+    area = (0, 0, 240, 320)
+    run = Run(device, work, session_path(device), extra=('--engine', 'fast', '--emulated-time'))
+    try:
+        before = run.wait_frame(work / 'before.png', device_emulator_frame)
+        launch = cfg['launch']
+        if isinstance(launch, str):
+            run.boot.key(work, launch)
+        else:
+            run.tap(work, *launch)
+        previous = before
+
+        def app_settled(rows):
+            nonlocal previous
+            if not device_emulator_frame(rows):
+                return False
+            settled = differing(rows, before, area) > .08 and differing(rows, previous, area) < .02
+            previous = rows
+            return settled
+
+        app = run.wait_frame(work / 'app.png', app_settled)
+        run.require('save', work / 'app')
+    finally:
+        run.close()
+    run = Run(device, work, work / 'app', extra=('--engine', 'exact'))
+    try:
+        run.wait_frame(work / 'reopened.png',
+                       lambda rows: device_emulator_frame(rows) and differing(rows, app, area) < .02)
+    finally:
+        run.close()
+    return [cfg['app'], 'Fast → Exact', 'save+reload']
 
 
 def smoke_reload(device):
@@ -787,7 +857,7 @@ def list_devices(devices):
         files = [cfg.get(k) for k in ('boot_nand', 'nor', 'nand', 'os', 'cf', 'hdd1', 'font_rom') if cfg.get(k)]
         recipe = cfg.get('setup') or 'psion'
         found = [(PALM / f).is_file() for f in files]
-        ok = hasattr(palm_boot, recipe) or cfg.get('psion')
+        ok = hasattr(palm_boot, recipe) or cfg.get('psion') or recipe == 'device_emulator_setup'
         bad += not ok
         print(f'{device:28} {core:10} {recipe:16} firmware {"found" if found and all(found) else "missing"}'
               f'{"" if ok else "  NO RECIPE"}')
@@ -833,6 +903,8 @@ def main():
                 steps = smoke_revo(device)
             elif cfg.get('sibo'):
                 steps = smoke_sibo(device)
+            elif cfg.get('setup') == 'device_emulator_setup':
+                steps = smoke_device_emulator(device)
             elif cfg.get('reload_only'):
                 steps = smoke_reload(device)
             elif cfg.get('psion'):

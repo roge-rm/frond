@@ -94,6 +94,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "timeutil.h"
 #include "soc_PalmZ22.h"
 #include "soc_S3C2442.h"
+#include "DeviceEmulatorSoc.h"
 #include "soc_Revo.h"
 #include "soc_HpLx.h"
 #include "hplx_firmware.h"
@@ -165,6 +166,8 @@ struct Options {
     optional<string> syncFolder, syncProfile, syncMachine, syncUser;  // --sync-*
     optional<string> bluetooth;
     optional<string> messagingFolder, messagingMachine;
+    optional<string> mdeNetwork, mdeFolder, mdeCom1, mdeCom2, mdeCom3, mdeInfrared, mdeSync, mdeCellular;
+    optional<unsigned> mdeAudioRoute;
     bool musicHooks{false};  // --music-hooks
     std::optional<std::string> musicSoundFont;  // --music-soundfont
     std::optional<std::string> musicMidiOut;    // --music-midi-out
@@ -406,6 +409,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "HP 360LX session requires its ROM and saved machine state" << endl;
             return false;
         }
+        if (sessionDevice == deviceTypeMicrosoftDeviceEmulator &&
+            (!contents.nand.empty() || !contents.media.empty() || !contents.memory.empty() ||
+             contents.savestate.empty() || !deviceProfileSupportsRam5(sessionDevice, contents.ramSize))) {
+            cerr << "Device Emulator session requires its image and saved board state" << endl;
+            return false;
+        }
         const bool siboSession = deviceTypeIsSibo5(sessionDevice);
         if (siboSession) {
             const auto* firmware = sibo::detectFirmware(contents.nor.data(), contents.nor.size());
@@ -527,7 +536,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (hplx || siboSession) return true;
+        if (hplx || siboSession || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
         if (profile->detect == DeviceDetect5::treoUpdater) {
             if (!(treo650Firmware::isIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
                   (anySession && treo650Firmware::iplLayout(nor.size))) ||
@@ -621,6 +630,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cerr << "invalid session image" << endl;
             return false;
+        }
+        const bool mdeCandidate = deviceEmulator::IsImageCandidate(norOrSessionData.get(), norOrSessionLen, norOrSessionLen);
+        if (requestedDevice == deviceTypeMicrosoftDeviceEmulator ||
+            (requestedDevice == deviceTypeInvalid && mdeCandidate)) {
+            string why;
+            if (deviceEmulator::Identify(norOrSessionData.get(), norOrSessionLen, why)) {
+                if (options.nand) {
+                    cerr << "Microsoft Device Emulator uses a single image" << endl;
+                    return false;
+                }
+                nor = {norOrSessionLen, norOrSessionData.release()};
+                requestedDevice = deviceTypeMicrosoftDeviceEmulator;
+                return true;
+            }
+            if (requestedDevice == deviceTypeMicrosoftDeviceEmulator) {
+                cerr << why << endl;
+                return false;
+            }
         }
         const auto* siboFirmware = sibo::detectFirmware(norOrSessionData.get(), norOrSessionLen);
         if (siboFirmware || deviceTypeIsSibo5(requestedDevice)) {
@@ -1004,6 +1031,19 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
         const bool hplx = deviceType == deviceTypeHp360lx;
         const bool siboDevice = deviceTypeIsSibo5(deviceType);
+        const bool mde = deviceType == deviceTypeMicrosoftDeviceEmulator;
+        const deviceEmulator::ImageProfile* mdeImage = nullptr;
+        if (mde) {
+            string why;
+            mdeImage = deviceEmulator::Identify(static_cast<const uint8_t*>(nor.data), nor.size, why);
+            if (!mdeImage) {
+                cerr << why << endl;
+                return false;
+            }
+            cerr << deviceEmulator::ImageLabel(*mdeImage) << endl;
+            if (!ramSize && !options.ramSize) ramSize = mdeImage->ramMib << 20;
+            displayMode = deviceEmulator::ImageDisplayMode(*mdeImage);
+        }
         if (options.threeLinkRom && !sibo::supportsThreeLinkRom(deviceType)) {
             cerr << "--3link-rom requires a Series 3, Series 3a or Pocket Book" << endl;
             return false;
@@ -1039,7 +1079,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
-        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo;
+        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if ((!spitz && (options.spitzProm || options.microdrive)) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
@@ -1118,11 +1158,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: palm-treo650 (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
-        } else if (!rx1950 && !spitz) {
+        } else if (!rx1950 && !spitz && !mde) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!anyRom && !spitz && !revo && !z22 && !treo && !hplx && !siboDevice && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!anyRom && !spitz && !revo && !z22 && !treo && !hplx && !siboDevice && !mde && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1232,7 +1272,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !hplx && !siboDevice) {
+        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !hplx && !siboDevice && !mde) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -1271,6 +1311,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         DisplayConfiguration displayConfiguration =
             deviceConfigurationDisplayConfigForDevice(deviceType, *displayMode);
+        if (mde) {
+            displayConfiguration.density = mdeImage->dpi;
+            displayConfiguration.graffitiHeight = 0;
+        }
 
         InputReplay replay;
         string replayError;
@@ -1299,7 +1343,39 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         SoC* soc = nullptr;
         unique_ptr<SocSibo> sibo;
-        if (board == DeviceBoard5::imx1Zodiac) {
+        unique_ptr<deviceEmulator::Soc> mdeSoc;
+        if (mde) {
+            if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
+                cerr << "GDB and low-latency audio are unavailable on Microsoft Device Emulator" << endl;
+                return false;
+            }
+            deviceEmulator::BootImage boot;
+            string why;
+            if (!deviceEmulator::PlanBoot(static_cast<const uint8_t*>(nor.data), nor.size, boot, why)) {
+                cerr << why << endl;
+                return false;
+            }
+            using Board = deviceEmulator::Board;
+            const auto engine = fastEngine ? Board::Engine::automatic : Board::Engine::exact;
+            auto hardware = Board::create(boot, {ramSize >> 20, uint16_t(mdeImage->width),
+                uint16_t(mdeImage->height), engine, mdeImage->edition}, why);
+            if (!hardware) {
+                cerr << why << endl;
+                return false;
+            }
+            if (options.mdeCellular && *options.mdeCellular != "off" &&
+                (!deviceEmulator::HasCellular(*mdeImage) ||
+                 !hardware->setCellularRadio(*options.mdeCellular, false, why))) {
+                cerr << (why.empty() ? "This image has no cellular radio driver" : why) << endl;
+                return false;
+            }
+            mdeSoc = make_unique<deviceEmulator::Soc>(move(hardware), *mdeImage, nor, ramSize);
+            if (options.mdeFolder && !mdeSoc->SetFolderShare(*options.mdeFolder, why)) {
+                cerr << why << endl;
+                return false;
+            }
+            soc = mdeSoc.get();
+        } else if (board == DeviceBoard5::imx1Zodiac) {
             // The Zodiac's machine has its own options and no GDB stub, fast audio or replay yet.
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
                 cerr << "--gdb and the low-latency audio options are not available on the Zodiac" << endl;
@@ -1669,6 +1745,62 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "failed to restore savestate" << endl;
             return false;
         }
+        if (mde) {
+            using Board = deviceEmulator::Board;
+            auto& hardware = mdeSoc->Hardware();
+            string why;
+            const auto settings = [&]() {
+                if (options.mdeCellular == "off" && !hardware.setCellularRadio("off", false, why)) return false;
+                if (options.mdeNetwork) {
+                    const auto& network = *options.mdeNetwork;
+                    if (network != "off" && network != "ne2000" && network != "cs8900") {
+                        why = "Choose Off, NE2000 or CS8900";
+                        return false;
+                    }
+                    if (!hardware.setNetworkAdapter(network == "ne2000" ? Board::NetworkAdapter::ne2000 :
+                        network == "cs8900" ? Board::NetworkAdapter::cs8900 : Board::NetworkAdapter::off, why)) return false;
+                }
+                if (options.mdeAudioRoute) {
+                    if (*options.mdeAudioRoute > 7) {
+                        why = "Invalid audio route";
+                        return false;
+                    }
+                    hardware.setAudioRoute(uint8_t(*options.mdeAudioRoute));
+                }
+                if (options.mdeSync) {
+                    const auto& sync = *options.mdeSync;
+                    if (sync != "off" && sync != "dma" && sync != "serial") {
+                        why = "Choose Off, DMA or COM1 for ActiveSync";
+                        return false;
+                    }
+                    if (!hardware.setActiveSync(sync == "dma" ? Board::SyncPort::dma :
+                        sync == "serial" ? Board::SyncPort::serial : Board::SyncPort::off, why)) return false;
+                }
+                const optional<string>* endpoints[] = {&options.mdeCom1, &options.mdeCom2, &options.mdeCom3, &options.mdeInfrared};
+                for (unsigned i = 0; i < std::size(endpoints); ++i) {
+                    if (!*endpoints[i]) continue;
+                    HostSerial::Config config;
+                    if (!HostSerial::Parse(**endpoints[i], config)) {
+                        why = "Choose off, pty, tcp:PORT or unix:PATH for a port";
+                        return false;
+                    }
+                    if (!(i == 3 ? hardware.setInfraredLink(config, why) : hardware.setSerialLink(i, config, why)))
+                        return false;
+                }
+                if (options.mdeCellular && *options.mdeCellular != "off" &&
+                    options.messagingFolder && options.messagingMachine) {
+                    auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
+                    const auto number = store ? store->Register(*options.messagingMachine, {true, false}) : string{};
+                    if (number.empty() || !store->Acquire(number) || !hardware.setCellularMessaging(store, number))
+                        cerr << "Messaging Centre is unavailable for this session" << endl;
+                }
+                return true;
+            };
+            if (!settings()) {
+                cerr << "Microsoft Device Emulator: " << why << endl;
+                return false;
+            }
+        }
         // The Revo Plus's model setting: the Diamond Mako is a Revo Plus with the US locale in its EEPROM.
         if (options.psionModel) {
             if (deviceType != deviceTypePsionRevoPlus) {
@@ -1818,7 +1950,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (deviceArt(deviceType) == DeviceArt::sibo)
             controlView.sibo = options.workaboutSerial == "laser" ?
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
-        if (revo || treo || siboDevice || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (mde) controlView.deviceEmulator = mdeSoc->Skin();
+        if (revo || treo || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
         controlView.bare = !display.buttons;
@@ -2203,7 +2336,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         RenderLink link(soc->FrameQuarterTurn() ? displayConfiguration.height : displayConfiguration.width,
                         soc->FrameQuarterTurn() ? displayConfiguration.width : displayConfiguration.height);
         // Rows in a handed-over frame, for uploading a whole one again: the Zodiac's panel has 480.
-        const uint32_t frameRows = soc->FrameQuarterTurn() ? displayConfiguration.width : displayConfiguration.height;
+        uint32_t frameRows = soc->FrameQuarterTurn() ? displayConfiguration.width : displayConfiguration.height;
         // Game controllers are opened, closed and rumbled on this thread; the guest thread asks for it.
         HostControllers hostControllers;
         sdlEventHandler.SetHostControllers(&hostControllers);
@@ -2334,6 +2467,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 #endif
                 }
             }
+            if (draw.deviceEmulator && controlView.deviceEmulator &&
+                (draw.deviceEmulator->screenWidth != controlView.deviceEmulator->screenWidth ||
+                 draw.deviceEmulator->screenHeight != controlView.deviceEmulator->screenHeight)) {
+                controlView.deviceEmulator = draw.deviceEmulator;
+                displayConfiguration.width = draw.deviceEmulator->screenWidth;
+                displayConfiguration.height = draw.deviceEmulator->screenHeight;
+                frameRows = displayConfiguration.height;
+                if (!fitted)
+                    sdlResizeWindow(window, displayConfiguration, scale, frameRotation(shownRotation),
+                                    deviceControls(deviceType, controlView), controlView);
+                rebuild = !newRenderer(shownRotation);
+            }
             if (draw.revo && controlView.revo != *draw.revo) {
                 controlView.revo = *draw.revo;
                 rebuild = !newRenderer(shownRotation);
@@ -2432,7 +2577,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 }
                 const bool redrawRequested = sdlEventHandler.RedrawRequested() || zaurus.has_value() || revoArt.has_value();
                 if (gate.Pass(frame != nullptr, redrawRequested, buttons, lcdEnabled, stick)) {
-                    link.Publish(frame, firstDirtyLine, lastDirtyLine, lcdEnabled, buttons, redrawRequested, stick, zaurus, revoArt);
+                    link.Publish(frame, firstDirtyLine, lastDirtyLine, lcdEnabled, buttons, redrawRequested, stick, zaurus, revoArt,
+                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt);
                     if (revoArt) revoShown = revoArt;
                     if (frame) inputTrace::published();
                     if (frame && frameTrace)
@@ -2860,7 +3006,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo || treo || siboDevice || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+                    if (revo || treo || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
@@ -3120,6 +3266,15 @@ int main(int argc, char** argv) {
 
     program.add_argument("nor_or_session").help("Firmware image or saved session").required();
 
+    program.add_argument("--mde-network").help("Device Emulator: Off, CS8900 or NE2000 network adapter");
+    program.add_argument("--mde-folder").help("Device Emulator: Host folder shared as a Storage Card");
+    program.add_argument("--mde-com1").help("Device Emulator: COM1 endpoint");
+    program.add_argument("--mde-com2").help("Device Emulator: COM2 endpoint");
+    program.add_argument("--mde-com3").help("Device Emulator: COM3 endpoint");
+    program.add_argument("--mde-infrared").help("Device Emulator: Infrared endpoint");
+    program.add_argument("--mde-sync").help("Device Emulator: ActiveSync on DMA or COM1");
+    program.add_argument("--mde-cellular").help("Device Emulator: Cellular radio off, local or PORT:PEER");
+    program.add_argument("--mde-audio-route").scan<'u', unsigned>().help("Device Emulator: audio route bits (0–7)");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
     program.add_argument("--zaurus-factory-reset")
@@ -3572,6 +3727,15 @@ int main(int argc, char** argv) {
                        .bluetooth = program.present("--bluetooth"),
                        .messagingFolder = program.present("--messaging-folder"),
                        .messagingMachine = program.present("--messaging-machine"),
+                       .mdeNetwork = program.present("--mde-network"),
+                       .mdeFolder = program.present("--mde-folder"),
+                       .mdeCom1 = program.present("--mde-com1"),
+                       .mdeCom2 = program.present("--mde-com2"),
+                       .mdeCom3 = program.present("--mde-com3"),
+                       .mdeInfrared = program.present("--mde-infrared"),
+                       .mdeSync = program.present("--mde-sync"),
+                       .mdeCellular = program.present("--mde-cellular"),
+                       .mdeAudioRoute = program.present<unsigned>("--mde-audio-route"),
                        .musicHooks = program.get<bool>("--music-hooks"),
                        .musicSoundFont = program.present("--music-soundfont"),
                        .musicMidiOut = program.present("--music-midi-out"),

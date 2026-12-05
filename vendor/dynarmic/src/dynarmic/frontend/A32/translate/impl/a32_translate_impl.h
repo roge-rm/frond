@@ -31,6 +31,7 @@ struct TranslatorVisitor final {
     TranslationOptions options;
 
     size_t current_instruction_size;
+    bool branch_ticks_match = false;
 
     bool ArmConditionPassed(Cond cond);
     bool ThumbConditionPassed();

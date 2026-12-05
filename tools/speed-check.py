@@ -297,6 +297,8 @@ def recipe_key(r, path):
         key = hashlib.sha256((key + digest(images_path(r['psion_cf'], 'FROND_PSION_IMAGES'))).encode()).hexdigest()[:16]
     if 'card' in r:
         key = hashlib.sha256((key + digest(card_path(r['card']))).encode()).hexdigest()[:16]
+    if r.get('runner') == 'device-emulator' and 'replay' in r:
+        key = hashlib.sha256((key + digest(FIXTURES / r['replay'])).encode()).hexdigest()[:16]
     return key
 
 
@@ -312,6 +314,8 @@ def recipe_input(r):
         if not value:
             return None, f"set {r['session']}"
         path = Path(value)
+    if r.get('runner') == 'device-emulator' and not (BENCH.parent / 'device-emulator-boot').exists():
+        return None, 'make device-emulator-boot alongside benchmark-replay'
     if r.get('runner') == 'frond-68k' and not CORE_68K.exists():
         return None, f'{CORE_68K} is missing (set SPEED_68K or use a tools/commit-build.sh folder)'
     if 'nand' in r and not nand_path(r).exists():
@@ -367,10 +371,43 @@ def run_68k(r, path, out, exclusive):
     return s
 
 
+def run_device_emulator(bench, r, path, engine, out, exclusive, asynchronous):
+    """Run a stock Device Emulator ROM and hash the frames selected by its replay."""
+    probe = bench.with_name('device-emulator-boot')
+    cmd = [str(probe), str(path), str(out), '--engine', engine, '--instructions', str(r['instructions']),
+           '--digest']
+    if 'replay' in r:
+        cmd += ['--script', str(FIXTURES / r['replay'])]
+    else:
+        cmd += ['--screen']
+    env = dict(os.environ, FROND_JIT_SYNC='0' if asynchronous else '1')
+    with Lock(exclusive):
+        start = time.monotonic()
+        res = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        wall = time.monotonic() - start
+    (out.parent / (out.name + '.log')).write_text(res.stdout + res.stderr)
+    end = re.search(r'^instruction budget reached at pc [0-9a-f]+, (\d+) instructions, (\d+) ns, 0 watchdog resets$', res.stdout, re.M)
+    counts = re.search(r'^digest: retired \d+ cycles (\d+) idle \d+$', res.stdout, re.M)
+    jit = re.search(r'^Dynarmic retired (\d+), lean retired \d+$', res.stdout, re.M)
+    frames = sorted(out.glob('screen-*.ppm'), key=lambda frame: int(frame.stem.split('-')[1]))
+    if (out / 'screen.ppm').is_file():
+        frames.append(out / 'screen.ppm')
+    if res.returncode or not (end and counts and jit and frames):
+        raise RuntimeError((res.stderr.strip().splitlines() or ['missing Device Emulator counts or frames'])[-1])
+    frame_hashes = [digest(frame) for frame in frames]
+    return {'engine': engine, 'cycles': int(counts[1]), 'guest_ns': int(end[2]), 'wall_seconds': wall,
+            'instructions': int(end[1]), 'jit_instructions': int(jit[1]), 'lcd_frames': len(frames),
+            'changed_frames': sum(current != previous for current, previous in zip(frame_hashes, [''] + frame_hashes)),
+            'frame_sequence_hash': hashlib.sha256(''.join(frame_hashes).encode()).hexdigest()[:16],
+            'pcm_hash': 'none', 'pcm_frames': 0}
+
+
 def replay_run(bench, r, path, engine, out, exclusive, asynchronous=False):
     """One benchmark-replay run, or a frond-68k one for a 68k recipe; returns its summary."""
     if r.get('runner') == 'frond-68k':
         return run_68k(r, path, out, exclusive)
+    if r.get('runner') == 'device-emulator':
+        return run_device_emulator(bench, r, path, engine, out, exclusive, asynchronous)
     env = dict(os.environ, FROND_JIT='1' if engine == 'fast' else '0')
     env.pop('BENCH_JIT_ASYNC', None)
     if r.get('read'):

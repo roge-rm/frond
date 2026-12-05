@@ -18,7 +18,8 @@ void S3cDma::load(unsigned ch) {
 }
 
 S3cAccess S3cDma::read(uint32_t offset, uint32_t& value) {
-    if (offset >= 0x100 || offset & 3 || (offset & 0x3f) > 0x20) return S3cAccess::unknown;
+    if (offset >= 0x100 || offset & 3 || (offset & 0x3f) > 0x20 ||
+        (deviceEmulator && (offset < 0x40 || offset >= 0xc0))) return S3cAccess::unknown;
     const unsigned ch = offset / 0x40;
     const auto& c = channel[ch];
     switch (offset & 0x3f) {
@@ -38,7 +39,8 @@ S3cAccess S3cDma::read(uint32_t offset, uint32_t& value) {
 }
 
 S3cAccess S3cDma::write(uint32_t offset, uint32_t value) {
-    if (offset >= 0x100 || offset & 3 || (offset & 0x3f) > 0x20) return S3cAccess::unknown;
+    if (offset >= 0x100 || offset & 3 || (offset & 0x3f) > 0x20 ||
+        (deviceEmulator && (offset < 0x40 || offset >= 0xc0))) return S3cAccess::unknown;
     const unsigned ch = offset / 0x40;
     auto& c = channel[ch];
     switch (offset & 0x3f) {
@@ -62,14 +64,24 @@ S3cAccess S3cDma::write(uint32_t offset, uint32_t value) {
 }
 
 int S3cDma::channelFor(S3cDmaRequest request) const {
-    for (unsigned ch = 0; ch < 4; ++ch) {
-        const uint32_t dcon = channel[ch].dcon;
-        if (!on(ch) || !(dcon & (1u << 23))) continue;
-        const uint32_t source = (dcon >> 24) & 7;
-        if (request == S3cDmaRequest::iisOut && ch == 2 && source == 0) return int(ch);
-        if (request == S3cDmaRequest::iisIn && ((ch == 1 && source == 2) || (ch == 2 && source == 1))) return int(ch);
-        if (request == S3cDmaRequest::sdi && (((ch == 0 || ch == 2) && source == 2) || (ch == 3 && source == 1)))
-            return int(ch);
+    const auto matches = [&](unsigned ch, uint32_t source) {
+        const uint32_t requestBits = (source << 24) | (1u << 23);
+        return on(ch) && (channel[ch].dcon & (0xfu << 23)) == requestBits;
+    };
+    switch (request) {
+        case S3cDmaRequest::iisOut:
+            if (matches(2, 0)) return 2;
+            break;
+        case S3cDmaRequest::iisIn:
+            if (matches(1, 2)) return 1;
+            if (matches(2, 1)) return 2;
+            break;
+        case S3cDmaRequest::sdi:
+            if (deviceEmulator) break;
+            if (matches(0, 2)) return 0;
+            if (matches(2, 2)) return 2;
+            if (matches(3, 1)) return 3;
+            break;
     }
     return -1;
 }
@@ -114,7 +126,12 @@ void S3cIis::reset() {
 S3cAccess S3cIis::read(uint32_t offset, uint32_t& value) {
     switch (offset) {
         // IISCON: left/right index, transmit FIFO ready (room in it), receive FIFO ready (data in it).
-        case 0x00: value = iiscon | (txCount < depth ? 0x80 : 0) | (rxCount ? 0x40 : 0); return S3cAccess::ok;
+        case 0x00: {
+            const bool txReady = s3c2410 ? txCount != 0 : txCount < depth;
+            const bool rxReady = s3c2410 ? (iisfcon & 0x1000) && rxCount < depth : rxCount != 0;
+            value = iiscon | (txReady ? 0x80 : 0) | (rxReady ? 0x40 : 0);
+            return S3cAccess::ok;
+        }
         case 0x04: value = iismod; return S3cAccess::ok;
         case 0x08: value = iispsr; return S3cAccess::ok;
         case 0x0c: value = (iisfcon & 0xf000) | (txCount << 6) | rxCount; return S3cAccess::ok;
@@ -126,7 +143,7 @@ S3cAccess S3cIis::read(uint32_t offset, uint32_t& value) {
 S3cAccess S3cIis::write(uint32_t offset, uint32_t value) {
     switch (offset) {
         case 0x00: iiscon = (iiscon & 0x100) | (value & 0x3f); return S3cAccess::ok;
-        case 0x04: iismod = value & 0x3ff; return S3cAccess::ok;
+        case 0x04: iismod = value & (s3c2410 ? 0x1ff : 0x3ff); return S3cAccess::ok;
         case 0x08: iispsr = value & 0x3ff; return S3cAccess::ok;
         case 0x0c:
             iisfcon = value & 0xf000;

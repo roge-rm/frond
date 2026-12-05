@@ -20,8 +20,11 @@ bool ConfiguredActiveSyncUsesSerial();
 // The emulation thread owns the guest network; all file and profile work runs here.
 class ActiveSyncSession {
    public:
+    enum class Transport { usb, serial, dma };
     explicit ActiveSyncSession(bool serial = false, bool listApplications = false)
-        : serial(serial), listApplications(listApplications) {}
+        : ActiveSyncSession(serial ? Transport::serial : Transport::usb, listApplications) {}
+    explicit ActiveSyncSession(Transport transport, bool listApplications = false)
+        : transport(transport), listApplications(listApplications) {}
     ~ActiveSyncSession();
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
@@ -48,7 +51,8 @@ class ActiveSyncSession {
     std::vector<std::thread> airThreads;
     std::vector<std::shared_ptr<SyncPipe>> airPipes;
     std::array<std::shared_ptr<SyncPipe>, 2> pipes{std::make_shared<SyncPipe>(), std::make_shared<SyncPipe>()};
-    const bool serial, listApplications;
+    const Transport transport;
+    const bool listApplications;
     std::string applications, applicationError;
     std::thread worker;
     std::atomic<bool> running{false};

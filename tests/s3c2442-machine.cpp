@@ -1188,7 +1188,142 @@ static void z22SkipTests() {
     }
 }
 
+static void deviceEmulatorSocTests() {
+    const auto options = S3c2442Options::forDeviceEmulator();
+    constexpr uint32_t framebuffer = 0x33f00000;
+    auto program = stores({
+        {0x48000004, 0x700}, {0x59000020, 0x20}, {0x59000030, 0xff},
+        {0x4d000004, 0}, {0x4d000008, 1 << 8}, {0x4d000010, 0x801},
+        {0x4d000014, framebuffer >> 1}, {0x4d00001c, 2}, {0x4d000000, 0x79},
+        {0x5100003c, 25375}, {0x51000008, 2 << 20}, {0x51000008, 5 << 20},
+    }, {loop});
+    auto m = make(program, options);
+    const uint8_t pixels565[] = {0x00, 0xf8, 0xe0, 0x07};
+    assert(m->loadRam(framebuffer, pixels565, sizeof pixels565));
+    assert(m->run(100) == S3c2442Stop::budget);
+    assert(m->memory.regs[1] == 0x700 && m->queueSpiKey(0x5a));
+    std::vector<uint32_t> pixels;
+    unsigned width, height;
+    std::string why;
+    assert(m->screen(pixels, width, height, why) && width == 2 && height == 1);
+    assert((pixels == std::vector<uint32_t>{0xff0000, 0x00ff00}));
+    assert(m->run(203000) == S3c2442Stop::budget);
+    assert(m->nanoseconds() >= 1000000 && m->nanoseconds() < 1001000);
+    assert(m->intc.pending() & (1u << s3cIrq::timer4));
+
+    std::vector<uint8_t> state;
+    assert(m->saveState(state, why));
+    auto restored = make({loop}, options);
+    assert(restored->loadState(state.data(), state.size(), why));
+    // Run an actual CPU read of SPRDAT after reloading the pending scan byte.
+    constexpr uint32_t readSpi[] = {0xe59f0004, 0xe5901000, loop, 0x59000034};
+    assert(restored->loadRam(code, reinterpret_cast<const uint8_t*>(readSpi), sizeof readSpi));
+    restored->start(code);
+    assert(restored->run(10) == S3c2442Stop::budget);
+    assert(cpuGetRegExternal(restored->cpu(), 1) == 0x5a);
+
+    // Display IOCTLs toggle the Device Emulator's LCDCON3 backlight bit. Timing bits, framebuffer
+    // geometry and the rest of the reserved bits keep their usual behaviour.
+    constexpr uint32_t lcdcon3 = 0x4d000008, off = 1u << 28;
+    uint32_t value = (1u << 8) | off | (1u << 27);
+    assert(m->backlightLevel() == 1000);
+    assert(cpuMemOpExternal(m->cpu(), &value, lcdcon3, 4, true));
+    value = 0;
+    assert(cpuMemOpExternal(m->cpu(), &value, lcdcon3, 4, false));
+    assert(value == ((1u << 8) | off) && m->backlightLevel() == 0);
+    assert(m->screen(pixels, width, height, why) && width == 2 && height == 1);
+    value &= ~off;
+    assert(cpuMemOpExternal(m->cpu(), &value, lcdcon3, 4, true) && m->backlightLevel() == 1000);
+
+    // EINT11 stays pending under EINTMASK. Unmasking it brings up the group IRQ.
+    constexpr uint32_t eint11 = 1u << 11, group = 1u << s3cIrq::eint8to23;
+    m->setEmulServInterrupt(true);
+    assert(!(m->gpio.eintpend & eint11));
+    value = 1u << 12;
+    assert(cpuMemOpExternal(m->cpu(), &value, 0x5600008c, 4, true));  // EXTINT1 high level.
+    m->setEmulServInterrupt(true);
+    assert((m->gpio.eintpend & eint11) && !(m->intc.pending() & group));
+    value = m->gpio.eintmask & ~eint11;
+    assert(cpuMemOpExternal(m->cpu(), &value, 0x560000a4, 4, true));
+    assert(m->intc.pending() & group);
+    m->setEmulServInterrupt(false);
+    value = group;
+    assert(cpuMemOpExternal(m->cpu(), &value, 0x4a000000, 4, true));
+    assert(!(m->gpio.eintpend & eint11) && !(m->intc.pending() & group));
+
+    for (bool fast : {false, true}) {
+        auto power = make(stores({{0x56000050, 2}, {0x4d000000, 0x79}, {0x4c00000c, 8}}, {loop}), options);
+        if (fast && !power->setFastEngine(true)) continue;
+        power->resetLoader = [&] {
+            power->watchdog.wtcon = 0;
+            power->start(code + 9 * sizeof(uint32_t));
+        };
+        assert(power->run(100) == S3c2442Stop::budget && power->asleep() && power->sleepCount() == 1);
+        assert(power->backlightLevel() == 0);
+        const auto retired = power->retired(), before = power->nanoseconds();
+        assert(power->run(10000) == S3c2442Stop::budget && power->asleep());
+        assert(power->retired() == retired && power->nanoseconds() > before);
+        power->pressPowerButton();
+        assert(power->run(100) == S3c2442Stop::budget && !power->asleep());
+        assert(power->wakeCount() == 1 && power->lastWakeSources() == 1 && power->gpio.gstatus[2] == 2);
+    }
+
+    // SDI isn't on this board.
+    auto absent = make(stores({{0x5a000000, 1}}, {loop}), options);
+    assert(absent->run(100) == S3c2442Stop::refused && absent->stopInfo().address == 0x5a000000);
+}
+
+static void deviceEmulatorAudioTests() {
+    constexpr uint32_t tx = 0x30010000, rx = 0x30012000, fifo = 0x55000010;
+    constexpr unsigned frames = 32;
+    constexpr int16_t tone[] = {0, 8485, 12000, 8485, 0, -8485, -12000, -8485};
+    const auto program = stores({
+        {0x4b000080, tx}, {0x4b000084, 0}, {0x4b000088, fifo}, {0x4b00008c, 3},
+        {0x4b000090, 0xa0900000 | frames * 2}, {0x4b0000a0, 2},  // Reload after playback.
+        {0x4b000040, fifo}, {0x4b000044, 3}, {0x4b000048, rx}, {0x4b00004c, 0},
+        {0x4b000050, 0xa2d00000 | frames * 2}, {0x4b000060, 2},  // Stop after recording.
+        {0x55000004, 0xed}, {0x55000008, 0x42}, {0x5500000c, 0xf000}, {0x55000000, 0x33}
+    }, {loop});
+    const auto options = S3c2442Options::forDeviceEmulator();
+    for (bool fast : {false, true}) {
+        auto m = make(program, options);
+        if (fast && !m->setFastEngine(true)) continue;
+        m->clock.clkcon |= 1u << 17;
+        for (unsigned i = 0; i < frames; ++i) {
+            const int16_t left = tone[i % std::size(tone)];
+            const int16_t stereo[] = {left, int16_t(-left)};
+            assert(m->loadRam(tx + i * sizeof(stereo), reinterpret_cast<const uint8_t*>(stereo), sizeof(stereo)));
+        }
+        unsigned supplied = 0;
+        AudioInputSource input;
+        input.context = &supplied;
+        input.pull = [](void* context, AudioInputRoute route, uint32_t n, uint32_t d) {
+            assert(route == AudioInputRoute::internalMic && n == S3c2442Machine::deviceEmulatorAudioRate && d == 1);
+            return int16_t(++*static_cast<unsigned*>(context) * 256);
+        };
+        m->microphone = &input;
+        unsigned heard = 0;
+        m->pcmSink = [&](int16_t left, int16_t right, uint32_t gain) {
+            assert(left == tone[heard++ % std::size(tone)] && right == -left && gain == 65536);
+        };
+        assert(m->run(203000) == S3c2442Stop::budget);
+        assert(heard >= 43 && heard <= 44 && heard == supplied);
+        assert(!m->iis.underruns && !m->dma.busErrors && m->dma.on(2) && !m->dma.on(1));
+        constexpr uint32_t irq = 6u << s3cIrq::dma0;
+        assert((m->intc.srcpnd & irq) == irq);
+        const auto* bytes = m->sdramSpan(rx, frames * 4);
+        assert(bytes);
+        for (unsigned i = 0; i < frames; ++i) {
+            const uint8_t high = uint8_t(i + 1);
+            assert(bytes[i * 4] == 0 && bytes[i * 4 + 1] == high);
+            assert(bytes[i * 4 + 2] == 0 && bytes[i * 4 + 3] == high);
+        }
+    }
+}
+
 int main() {
+    deviceEmulatorSocTests();
+    deviceEmulatorAudioTests();
     tickReadTests();
     pollSkipTests();
     delaySkipTests();

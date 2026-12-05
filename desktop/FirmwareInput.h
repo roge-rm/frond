@@ -1,6 +1,8 @@
 #ifndef FROND_FIRMWARE_INPUT_H
 #define FROND_FIRMWARE_INPUT_H
 
+#include "../core/src/common/device_emulator_firmware.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
@@ -53,6 +55,19 @@ inline bool treoPair(const QString& ipl, const QString& flash, bool anyIpl = fal
 
 inline bool isGeofox(Device device) { return int(device) == deviceTypeGeofoxOne; }
 inline bool isSibo(Device device) { return deviceTypeIsSibo5(int(device)); }
+inline constexpr Device mdeDevice = static_cast<Device>(deviceTypeMicrosoftDeviceEmulator);
+inline bool isMde(Device device) { return device == mdeDevice; }
+
+inline const deviceEmulator::ImageProfile* mdeImage(QFile& file) {
+    if (!file.seek(0)) return nullptr;
+    const auto prefix = file.peek(7);
+    if (!deviceEmulator::IsImageCandidate(reinterpret_cast<const uint8_t*>(prefix.constData()), prefix.size(), file.size()))
+        return nullptr;
+    const auto data = file.read(deviceEmulator::maxImageSize);
+    std::string why;
+    return deviceEmulator::Identify(reinterpret_cast<const uint8_t*>(data.constData()), data.size(), why);
+}
+
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
@@ -116,7 +131,7 @@ inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
-           board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) && !isSibo(device);
+           board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) && !isSibo(device) && !isMde(device);
 }
 
 // Which settings a device supports, from the device table.
@@ -168,7 +183,7 @@ inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 // Windows CE hard reset: a clean boot with the user store wiped (rx1950) or the RAM cleared (HP 360LX).
-inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device); }
+inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device) || isMde(device); }
 // The infrared phone links on the HP 360LX but its infrared dial-up isn't checked, so the choice is greyed.
 inline bool irPhoneUnchecked(Device device) { return isHp360lx(device); }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
@@ -176,7 +191,7 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650;
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
 inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
@@ -402,6 +417,7 @@ inline bool siboLayout(Device device, QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (mdeImage(nor)) return mdeDevice;
     if (deviceProfile5(deviceTypePalmZ22)->frontend.available && z22Nand(nor)) return Device::z22;
     if (const auto sibo = siboRom(nor); sibo != deviceTypeInvalid && pickerOffers(sibo)) return static_cast<Device>(sibo);
     if (pickerOffers(deviceTypeHp360lx) && hp360lxRom(nor)) return static_cast<Device>(deviceTypeHp360lx);
@@ -452,6 +468,15 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         return isPsionPro(chosen) ? QStringLiteral("Choose the Series 5mx Pro v1.09 bootloader image.")
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    const auto* mde = mdeImage(nor);
+    if (mde || isMde(chosen)) {
+        if (!mde) return QStringLiteral("Choose a supported Microsoft Device Emulator image.");
+        if (chosen != Device::automatic && !isMde(chosen))
+            return QStringLiteral("This is a Microsoft Device Emulator image.");
+        if (!nandPath.isEmpty()) return QStringLiteral("Microsoft Device Emulator takes one image.");
+        if (resolved) *resolved = mdeDevice;
+        return {};
+    }
     const bool bootNand = z22Nand(nor);
     if (bootNand || nandBootDevice(chosen)) {
         if (bootNand && !deviceProfile5(deviceTypePalmZ22)->frontend.available)

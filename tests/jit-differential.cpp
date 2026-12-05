@@ -33,11 +33,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "CPU.h"
+#include "device_emulator_board.h"
 #include "psion5_board.h"
 #include "windermere_machine.h"
 #include "MMU.h"
@@ -4329,10 +4331,250 @@ static void arm7100RomRefill() {
     std::puts("ARM710A guest writes to translated DRAM: ok");
 }
 
+static bool configureS3cTestMmu(S3c2442Machine& machine,
+                               std::initializer_list<std::pair<uint32_t, uint32_t>> sections) {
+    constexpr uint32_t ram = 0x30000000, table = ram + 0x4000;
+    constexpr uint32_t setup[] = {
+        0xee020f10, 0xee031f10, 0xee012f10, 0xe1a00000,  // TTBR, DACR and MMU enable.
+    };
+    auto map = [&](uint32_t va, uint32_t pa) {
+        const uint32_t section = pa | 0xc02;
+        return machine.loadRam(table + (va >> 20) * 4, reinterpret_cast<const uint8_t*>(&section), 4);
+    };
+    if (!map(ram, ram) || !machine.loadRam(ram, reinterpret_cast<const uint8_t*>(setup), sizeof setup))
+        return false;
+    for (const auto& section : sections)
+        if (!map(section.first, section.second)) return false;
+    machine.watchdog.wtcon = 0;
+    machine.start(ram);
+    auto* cpu = machine.cpu();
+    cpuSetReg(cpu, 0, table);
+    cpuSetReg(cpu, 1, 1);
+    cpuSetReg(cpu, 2, 1);
+    return machine.run(4) == S3c2442Stop::budget && machine.pc() == ram + sizeof setup;
+}
+
+static bool deviceEmulatorIdleSkipAt(uint32_t loop, uint32_t rom, uint32_t flag, uint32_t ramFlag,
+                                    unsigned result, bool record) {
+    const uint32_t kernel = loop & 0xfff00000u;
+    constexpr uint32_t prefix = 97;
+    const uint32_t code[] = {
+        0xe3a00000, 0xe2800001, 0xe3500020, 0x1afffffc,  // r0 from zero to 32.
+        0xe5940000u | result << 12, 0xe3500000u | result << 16, 0x0afffffc,  // Poll the flag while zero.
+        0xe3a07055, 0xeafffffe,                          // Mark the exit.
+    };
+    using deviceEmulator::Board;
+    const deviceEmulator::BootImage image{rom - 16, record, {
+        {rom - 16, reinterpret_cast<const uint8_t*>(code), sizeof code},
+    }};
+    std::string error;
+    auto exact = Board::create(image, {64, 240, 320, Board::Engine::exact}, error);
+    auto fast = Board::create(image, {64, 240, 320, Board::Engine::fast}, error);
+    if (!exact || !fast) {
+        std::fprintf(stderr, "Device Emulator idle test setup: %s\n", error.c_str());
+        return false;
+    }
+
+    auto configure = [&](S3c2442Machine& m) {
+        m.delaySkip = true;
+        if (!configureS3cTestMmu(m, {{flag, ramFlag & 0xfff00000u}, {kernel, rom & 0xfff00000u}})) return false;
+        auto* cpu = m.cpu();
+        cpuSetReg(cpu, 2, 1);
+        cpuSetReg(cpu, 3, 2);
+        cpuSetReg(cpu, 4, flag);
+        cpuSetReg(cpu, 15, loop);
+        return true;
+    };
+    auto& a = exact->machine();
+    auto& b = fast->machine();
+    if (!configure(a) || !configure(b)) return false;
+    auto compare = [&](uint64_t budget) {
+        return a.run(budget) == S3c2442Stop::budget && b.run(budget) == S3c2442Stop::budget &&
+               a.retired() == b.retired() && a.cycles() == b.cycles() && a.idleCycles() == b.idleCycles() &&
+               a.nanoseconds() == b.nanoseconds() && a.pc() == b.pc() &&
+               cpuGetRegExternal(a.cpu(), ARM_REG_NUM_CPSR) == cpuGetRegExternal(b.cpu(), ARM_REG_NUM_CPSR) &&
+               std::memcmp(cpuGetRegisters(a.cpu()), cpuGetRegisters(b.cpu()), 16 * sizeof(uint32_t)) == 0;
+    };
+
+    // Arrive from a translated block. A short tail after the JIT consumes its budget is not enough.
+    for (auto* m : {&a, &b}) cpuSetReg(m->cpu(), 15, loop - 16);
+    const auto translated = b.jitRetired();
+    bool ok = compare(prefix + 4096) && a.pc() == loop + 4 && b.delaySkipRetired() > 3000 &&
+              (gThread || b.jitRetired() - translated > 0) &&
+              compare(4096) && a.pc() == loop + 8;
+
+    // A checkpoint at the compare or branch stops before that instruction.
+    for (auto* m : {&a, &b}) {
+        for (const uint32_t checkpoint : {loop + 8, loop + 4}) {
+            cpuSetReg(m->cpu(), 15, loop);
+            const auto before = m->retired();
+            ok = ok && m->setPcStops(&checkpoint, 1) && m->run(4096) == S3c2442Stop::pcStop &&
+                 m->pc() == checkpoint && m->retired() == before + (checkpoint - loop) / 4 &&
+                 m->setPcStops(nullptr, 0);
+        }
+        m->hostNextNs = m->nanoseconds() + 50001;
+        m->hostService = [m, ramFlag] {
+            const uint32_t ready = 1;
+            m->loadRam(ramFlag, reinterpret_cast<const uint8_t*>(&ready), sizeof ready);
+        };
+    }
+    ok = ok && compare(18000) && cpuGetRegisters(a.cpu())[7] == 0x55 && a.delaySkips() == 0;
+    std::printf("Device Emulator idle skip, mid-loop and timed flag change: %s\n", ok ? "ok" : "FAIL");
+    if (!ok) return false;
+
+    // Program the middle instruction over the original NOR contents, changing CMP r3 to CMP r2.
+    auto patchCompare = [&](S3c2442Machine& m) {
+        auto write = [&](uint32_t pa, unsigned size, uint16_t value) {
+            return cpuMemOpExternal(m.cpu(), &value, kernel + pa, size, true);
+        };
+        const uint32_t zero = 0;
+        if (record) {
+            uint32_t compare = 0xe3520000;
+            if (!cpuMemOpExternal(m.cpu(), &compare, loop + 4, 4, true)) return false;
+        } else if (!write(0xaaa, 1, 0xaa) || !write(0x554, 1, 0x55) || !write(0xaaa, 1, 0xa0) ||
+                   !write(rom + 6, 2, 0xe352)) {
+            return false;
+        }
+        if (!m.loadRam(ramFlag, reinterpret_cast<const uint8_t*>(&zero), sizeof zero)) return false;
+        cpuSetReg(m.cpu(), 7, 0);
+        cpuSetReg(m.cpu(), 15, loop);
+        return true;
+    };
+    const auto skips = b.delaySkips();
+    ok = patchCompare(a) && patchCompare(b) && compare(4096) && b.delaySkips() == skips &&
+         cpuGetRegisters(a.cpu())[7] == 0x55;
+    std::printf("Device Emulator idle skip, changed ROM code drops the match: %s\n", ok ? "ok" : "FAIL");
+    if (!ok) return false;
+
+    // Present the same NOR bytes and mappings to the overlapping S3C2442 machine. The hook belongs to
+    // the Device Emulator profile even if another machine uses this identical code.
+    if (record) return true;
+    const auto board = Board::create(image, {64, 240, 320, Board::Engine::exact}, error);
+    auto other = S3c2442Machine::create({}, error);
+    if (!board || !other) return false;
+    other->boardBus = board->machine().boardBus;
+    ok = other->setFastEngine(true) && configure(*other) && other->run(4096) == S3c2442Stop::budget &&
+         other->pc() == loop + 4 && other->jitRetired() > 0 && other->delaySkips() == 0;
+    std::printf("Device Emulator idle skip, other device excluded: %s\n", ok ? "ok" : "FAIL");
+    return ok;
+}
+
+static bool deviceEmulatorIdleSkip() {
+    return deviceEmulatorIdleSkipAt(0x88071290, 0x00071290, 0x80098908, 0x30098908, 3, false) &&
+           deviceEmulatorIdleSkipAt(0x8806fa5c, 0x0006fa5c, 0x800a09c8, 0x300a09c8, 3, false) &&
+           deviceEmulatorIdleSkipAt(0x8007a714, 0x3207a714, 0x8c248d44, 0x30248d44, 0, true) &&
+           deviceEmulatorIdleSkipAt(0x8007a724, 0x3207a724, 0x8c248d44, 0x30248d44, 0, true);
+}
+
+static bool deviceEmulatorAdcSkipAt(uint32_t loop, unsigned result, unsigned base, bool indirect = false) {
+    constexpr uint32_t original = 0x022d07f4, rxLoop = 0x01711890, ram = 0x30000000;
+    constexpr uint32_t adcBase = 0x91800000, ecflg = 0x8000;
+    const uint32_t code[] = {
+        0xe5900000u | base << 16 | result << 12, 0xe3100902u | result << 16, 0x0afffffc,
+        // Mark the exit.
+        0xe3a07055, 0xeafffffe,
+    };
+    const uint32_t indirectCode[] = {
+        0xe59f3018, 0xe5933000,  // Reload the ADC pointer through a literal and SDRAM.
+        0xe5933000, 0xe3130902, 0x1a000000, 0xeafffff9,
+        0xe3a07055, 0xeafffffe,  // Mark the exit.
+        loop + 28, adcBase,
+    };
+    const uint32_t entry = indirect ? loop - 8 : loop;
+    auto convert = [&](S3c2442Machine& machine, uint32_t pc) {
+        auto* cpu = machine.cpu();
+        cpuSetReg(cpu, 2, ecflg);
+        cpuSetReg(cpu, result, ecflg);
+        cpuSetReg(cpu, base, adcBase);
+        cpuSetReg(cpu, 7, 0);
+        cpuSetReg(cpu, 15, pc);
+        return machine.adc.write(0, 0x7201, machine.intc) == S3cAccess::ok;
+    };
+
+    const auto configure = [&](S3c2442Machine& machine, uint32_t pc) {
+        machine.delaySkip = true;
+        if (!configureS3cTestMmu(machine, {{pc, ram}, {adcBase, 0x58000000}}) ||
+            !machine.loadRam(ram + ((pc - (loop - entry)) & 0xfffff),
+                             reinterpret_cast<const uint8_t*>(indirect ? indirectCode : code),
+                             indirect ? sizeof indirectCode : sizeof code))
+            return false;
+        const auto cpsr = cpuGetRegExternal(machine.cpu(), ARM_REG_NUM_CPSR);
+        cpuSetReg(machine.cpu(), ARM_REG_NUM_CPSR, cpsr | ARM_SR_V | ARM_SR_C);
+        return machine.adc.write(4, 0x004, machine.intc) == S3cAccess::ok &&
+               machine.adc.write(8, 0xc350, machine.intc) == S3cAccess::ok &&
+               convert(machine, pc);
+    };
+    std::string error;
+    auto exact = S3c2442Machine::create(S3c2442Options::forDeviceEmulator(), error);
+    auto fast = S3c2442Machine::create(S3c2442Options::forDeviceEmulator(), error);
+    if (!exact || !fast || !fast->setFastEngine(true) || !configure(*exact, loop) || !configure(*fast, loop))
+        return false;
+    auto compare = [&](uint64_t budget) {
+        auto& a = *exact;
+        auto& b = *fast;
+        return a.run(budget) == S3c2442Stop::budget && b.run(budget) == S3c2442Stop::budget &&
+               a.retired() == b.retired() && a.cycles() == b.cycles() && a.nanoseconds() == b.nanoseconds() &&
+               a.pc() == b.pc() && a.adc.conversions == b.adc.conversions &&
+               a.adc.adccon == b.adc.adccon && a.adc.ticksToEvent() == b.adc.ticksToEvent() &&
+               a.intc.pending() == b.intc.pending() &&
+               cpuGetRegExternal(a.cpu(), ARM_REG_NUM_CPSR) == cpuGetRegExternal(b.cpu(), ARM_REG_NUM_CPSR) &&
+               std::memcmp(cpuGetRegisters(a.cpu()), cpuGetRegisters(b.cpu()), 16 * sizeof(uint32_t)) == 0;
+    };
+    const uint32_t inside = indirect ? loop - 4 : loop + 8;
+    bool ok = !indirect || (compare(4098) && fast->pc() == loop &&
+                            cpuGetCurInstrPC(fast->cpu()) == loop - 4);
+    ok = ok && compare(4097) && fast->pc() == inside && fast->delaySkipRetired() > 3000 &&
+              !(fast->adc.adccon & ecflg) && compare(250000) &&
+              (fast->adc.adccon & ecflg) && cpuGetRegisters(fast->cpu())[7] == 0x55 && exact->delaySkips() == 0;
+    std::printf("Device Emulator ADC skip, mid-loop and conversion completion: %s\n", ok ? "ok" : "FAIL");
+    if (!ok) return false;
+
+    // Rewrite the test to use r2, which already has ECFLG set even before conversion completes.
+    const auto skips = fast->delaySkips();
+    for (auto* machine : {exact.get(), fast.get()}) {
+        uint32_t tstR2 = 0xe3120902;
+        ok = ok && cpuMemOpExternal(machine->cpu(), &tstR2, loop + 4, 4, true) && convert(*machine, loop);
+    }
+    ok = ok && compare(4096) && fast->delaySkips() == skips && !(fast->adc.adccon & ecflg) &&
+         cpuGetRegisters(fast->cpu())[7] == 0x55;
+    std::printf("Device Emulator ADC skip, changed code drops the match: %s\n", ok ? "ok" : "FAIL");
+    if (!ok) return false;
+
+    if (indirect) {
+        for (auto* machine : {exact.get(), fast.get()}) {
+            uint32_t testComplete = 0xe3130902, otherRegister = adcBase + 4;
+            ok = ok && cpuMemOpExternal(machine->cpu(), &testComplete, loop + 4, 4, true) &&
+                 cpuMemOpExternal(machine->cpu(), &otherRegister, loop + 28, 4, true) && convert(*machine, loop);
+        }
+        ok = ok && compare(4097) && fast->delaySkips() == skips && cpuGetRegisters(fast->cpu())[7] == 0;
+        std::printf("Device Emulator indirect ADC skip, changed pointer drops the match: %s\n", ok ? "ok" : "FAIL");
+        if (!ok) return false;
+        auto other = S3c2442Machine::create({}, error);
+        ok = other && other->setFastEngine(true) && configure(*other, loop) &&
+             other->run(4097) == S3c2442Stop::budget && other->pc() == inside && other->delaySkips() == 0;
+        std::printf("Device Emulator indirect ADC skip, other profile excluded: %s\n", ok ? "ok" : "FAIL");
+        return ok;
+    }
+    if (loop != original) return true;
+    auto other = S3c2442Machine::create({}, error);
+    auto legacy = S3c2442Machine::create({}, error);
+    ok = other && legacy && other->setFastEngine(true) && configure(*other, loop) &&
+         other->run(4097) == S3c2442Stop::budget && other->pc() == loop + 8 && other->delaySkips() == 0 &&
+         legacy->setFastEngine(true) && configure(*legacy, rxLoop) &&
+         legacy->run(4097) == S3c2442Stop::budget && legacy->pc() == rxLoop + 8 && legacy->delaySkips() > 0;
+    std::printf("Device Emulator ADC skip, other profile excluded and rx1950 wait still skips: %s\n", ok ? "ok" : "FAIL");
+    return ok;
+}
+
+static bool deviceEmulatorAdcSkip() {
+    return deviceEmulatorAdcSkipAt(0x022d07f4, 3, 4) && deviceEmulatorAdcSkipAt(0x019b17f4, 3, 4) &&
+           deviceEmulatorAdcSkipAt(0x01991a18, 0, 3) && deviceEmulatorAdcSkipAt(0x7b415224, 3, 3, true);
+}
+
 int main(int argc, char** argv) {
     uint64_t first = 1, last = 30001, one = 0;
     bool single = false, show = false, runDirected = true, open = false;
-    bool testPxaMasks = false, testArm7100 = false;
+    bool testPxaMasks = false, testArm7100 = false, testDeviceEmulator = false;
     double duration = 0;
     setenv("FROND_JIT_HOT", "1", 1);
     cpuSetJitSync(true);
@@ -4364,6 +4606,8 @@ int main(int argc, char** argv) {
             show = true;
         } else if (a == "--arm7100") {
             testArm7100 = true;
+        } else if (a == "--device-emulator") {
+            testDeviceEmulator = true;
         } else if (a == "--pxa270-irq") {
             testPxaMasks = true;
         } else if (a == "--no-directed") {
@@ -4371,12 +4615,17 @@ int main(int argc, char** argv) {
         } else {
             fprintf(stderr,
                     "usage: %s [--seed N [--show] [--trace]] [--seeds A:B] [--duration S] [--no-directed]\n"
-                    "       [--max-unchecked L] [--hot N] [--thread] [--verbose] [--pxa270-irq] [--arm7100]\n",
+                    "       [--max-unchecked L] [--hot N] [--thread] [--verbose] [--pxa270-irq] [--arm7100] [--device-emulator]\n",
                     argv[0]);
             return 2;
         }
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
+    if (testDeviceEmulator) {
+        const bool idle = deviceEmulatorIdleSkip();
+        const bool adc = deviceEmulatorAdcSkip();
+        return idle && adc ? 0 : 1;
+    }
     if (testArm7100) {
         if (!arm7100Timing()) return 1;
         arm7100RomRefill();
@@ -4409,6 +4658,8 @@ int main(int argc, char** argv) {
     }
     bool ok = true;
     if (runDirected && !single) {
+        ok = deviceEmulatorIdleSkip() && ok;
+        ok = deviceEmulatorAdcSkip() && ok;
         ok = arm7100Timing() && ok;
         arm7100RomRefill();
         ok = directed(e) && ok;

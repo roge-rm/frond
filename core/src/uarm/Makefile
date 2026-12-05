@@ -43,12 +43,17 @@ SOURCE_CXX =		 					\
 	uarm/imx1_pwm.cpp					\
 	uarm/soc_S3C2442.cpp				\
 	uarm/soc_PalmZ22.cpp				\
+	uarm/device_emulator_board.cpp		\
+	uarm/device_emulator_folder.cpp		\
+	uarm/device_emulator_folder_fs.cpp	\
+	uarm/device_emulator_nor.cpp		\
 	uarm/s3c2442_machine.cpp			\
 	uarm/s3c2442_intc.cpp				\
 	uarm/s3c2442_clock.cpp				\
 	uarm/s3c2442_timer.cpp				\
 	uarm/s3c2442_rtc.cpp				\
 	uarm/s3c2442_gpio.cpp				\
+	uarm/s3c2410_spi.cpp			\
 	uarm/s3c2442_uart.cpp				\
 	uarm/s3c2442_lcd.cpp				\
 	uarm/s3c2442_nand.cpp				\
@@ -246,7 +251,7 @@ endif
 
 # Native virtual wireless router
 CXXFLAGS_NATIVE_EXTRA += $(shell pkg-config --cflags slirp)
-LDFLAGS_NATIVE_EXTRA += $(shell pkg-config --libs slirp)
+LDFLAGS_NATIVE_EXTRA += $(shell pkg-config --libs slirp) -lz
 
 
 ifneq ($(FROND_DYNARMIC_SRC),)

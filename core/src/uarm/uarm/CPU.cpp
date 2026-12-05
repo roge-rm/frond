@@ -8457,12 +8457,13 @@ void cpuArm920SetIcacheIndexCompatibility(ArmCpu* cpu, bool enabled) {
         cp15MMUArm920SetIcacheIndexCompatibility(cpu->cp15.cp15mmu, enabled);
 }
 
-void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context) {
+void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context, bool coherent) {
     if (cpu->model != ArmCpuModel::arm920t) return;
     auto* dc = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
     dc->mem = cpu->mem;
     dc->check = check;
     dc->context = context;
+    dc->coherent = coherent;
 }
 const Arm920DataGuard* cpuArm920DataGuardAt(ArmCpu* cpu) {
     return cpu->model == ArmCpuModel::arm920t ? &cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard : nullptr;

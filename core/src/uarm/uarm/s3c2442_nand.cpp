@@ -24,6 +24,7 @@ void S3cNand::reset() {
     eccColumn = 0;
     eccLine[0] = eccLine[1] = 0;
     uidPending = uidMode = false;
+    std::memset(pageBuffer, 0xff, sizeof pageBuffer);
 }
 
 bool S3cNand::loadSteppingstone(uint8_t (&sram)[4096]) {
@@ -109,7 +110,7 @@ const uint8_t* S3cNand::page(uint32_t page) {
 
 void S3cNand::touch(uint32_t page) {
     // With no store and no image the chip starts erased.
-    if (!store && flash.empty()) flash.assign(size_t(pageCount()) * pageSize, 0xff);
+    if (!store && flash.empty()) flash.assign(imageSize(), 0xff);
     if (dirty.size() != blockCount()) dirty.assign(blockCount(), false);
     dirty[page / pagesPerBlock] = true;
 }
@@ -134,7 +135,8 @@ void S3cNand::program() {
     }
     ++programs;
     if (area == 0x01) area = 0x00;
-    mode = Mode::idle;
+    // The Pocket PC 2003 SE driver reads status straight after the confirm command.
+    mode = autoStatus ? Mode::status : Mode::idle;
     nfstat |= 0x4;
 }
 
@@ -148,7 +150,7 @@ void S3cNand::erase() {
         std::memset(&flash[size_t(block) * pagesPerBlock * pageSize], 0xff, size_t(pagesPerBlock) * pageSize);
     }
     ++erases;
-    mode = Mode::idle;
+    mode = autoStatus ? Mode::status : Mode::idle;
     nfstat |= 0x4;
 }
 
@@ -169,7 +171,7 @@ bool S3cNand::eraseBlocks(uint32_t first, uint32_t count) {
 uint8_t S3cNand::dataByte() {
     switch (mode) {
         case Mode::id:
-            if (s3c2410) return idIndex < sizeof chipId32 ? chipId32[idIndex++] : 0;
+            if (!chip64MiB) return idIndex < sizeof chipId32 ? chipId32[idIndex++] : 0;
             return idIndex < sizeof chipId64 ? chipId64[idIndex++] : 0;
         case Mode::status: return 0xc0;  // ready, not write protected
         case Mode::read: {

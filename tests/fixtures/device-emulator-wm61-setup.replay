@@ -1,0 +1,68 @@
+# Cold setup for stock WM 6.1 Professional QVGA (SHA-256 prefix 5ba40f9fc76c0ef8).
+# The ROM disables the automatic Welcome wizard. Open Getting Started and use the date and time link.
+# Use --instructions 12600000000 --script FILE --screen.
+7000000000 screen
+7100000000 pen down 33 12
+7160000000 pen up
+7300000000 pen down 53 190
+7360000000 pen up
+7550000000 pen down 112 111
+7610000000 pen up
+8000000000 screen
+8050000000 pen down 112 99
+8110000000 pen up
+8500000000 screen
+8550000000 pen down 108 130
+8610000000 pen up
+9000000000 screen
+
+# Change the home time zone from Pacific US to Mountain US and confirm the change.
+9050000000 pen down 222 65
+9110000000 pen up
+9200000000 pen down 154 111
+9260000000 pen up
+9400000000 screen
+9450000000 pen down 226 12
+9510000000 pen up
+9600000000 screen
+9650000000 pen down 48 140
+9710000000 pen up
+
+# Open Start, Settings, System and Screen.
+9900000000 pen down 33 12
+9960000000 pen up
+10100000000 pen down 51 208
+10160000000 pen up
+10300000000 pen down 72 282
+10360000000 pen up
+10500000000 screen
+10550000000 pen down 233 246
+10610000000 pen up
+10700000000 screen
+10750000000 pen down 185 155
+10810000000 pen up
+10950000000 screen
+
+# Align the screen at the centre, top left, bottom left, bottom right and top right.
+11000000000 pen down 190 176
+11060000000 pen up
+11200000000 screen
+11250000000 pen down 120 160
+11310000000 pen up
+11400000000 screen
+11450000000 pen down 24 32
+11510000000 pen up
+11600000000 screen
+11650000000 pen down 24 288
+11710000000 pen up
+11800000000 screen
+11850000000 pen down 216 288
+11910000000 pen up
+12000000000 screen
+12050000000 pen down 216 32
+12110000000 pen up
+12200000000 screen
+12250000000 pen down 33 12
+12310000000 pen up
+12400000000 pen down 42 36
+12460000000 pen up

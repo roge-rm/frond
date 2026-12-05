@@ -11,6 +11,7 @@
 #include "arm920_state.h"
 #include "machine_state_archive.h"
 #include "mem.h"
+#include "mem_open_bus.h"
 #include "memory_buffer.h"
 #include "pace_patch.h"
 #include "patch_dispatch.h"
@@ -31,6 +32,30 @@ namespace {
     constexpr uint64_t irqWriteLatency = 2;
     // CLKCON's IIS clock enable.
     constexpr uint32_t iisClock = 1u << 17;
+    // The Device Emulator drives the power button, PC Card, Ethernet, DMA transport and EmulServ in software.
+    constexpr uint32_t deviceEmulatorBoardEints = 0xf00 | (1u << s3cIrq::eint0);
+    constexpr uint32_t deviceEmulatorBacklightOff = 1u << 28;  // LCDCON3
+    struct DeviceEmulatorIdle {
+        uint32_t pc, physical, flag, physicalFlag;
+        unsigned result;
+    };
+
+    // OEMIdle in the stock SDK kernels. Pocket PC 2003 SE loads its two loops into SDRAM.
+    constexpr DeviceEmulatorIdle deviceEmulatorIdle[] = {
+        {0x88070068, 0x00070068, 0x80098728, 0x30098728, 3},  // WM 6 Standard
+        {0x88070078, 0x00070078, 0x80098728, 0x30098728, 3},  // WM 6 Professional
+        {0x88071290, 0x00071290, 0x80098908, 0x30098908, 3},  // WM 6.1
+        {0x88071ddc, 0x00071ddc, 0x800989c8, 0x300989c8, 3},  // WM 6.1.4
+        {0x88071e60, 0x00071e60, 0x800989c8, 0x300989c8, 3},  // WM 6.5
+        {0x8806fa5c, 0x0006fa5c, 0x800a09c8, 0x300a09c8, 3},  // WM 6.5.3
+        {0x8007a714, 0x3207a714, 0x8c248d44, 0x30248d44, 0},
+        {0x8007a724, 0x3207a724, 0x8c248d44, 0x30248d44, 0},
+    };
+
+    constexpr std::array<uint32_t, 3> deviceEmulatorIdleWords(unsigned result) {
+        return {0xe5940000u | result << 12, 0xe3500000u | result << 16, 0x0afffffc};
+    }
+    constexpr uint32_t deviceEmulatorAdcHead = 0x022d07f4;
 
     // SFR blocks the machine doesn't model yet, by base, for the refusal text.
     struct Unmodelled { uint32_t base; const char* name; };
@@ -38,6 +63,10 @@ namespace {
         {0x49000000, "USB host"}, {0x4f000000, "camera interface"},
         {0x59000000, "SPI"}, {0x5b000000, "AC97"},
     };
+
+    uint32_t ramCopies(const S3c2442Options& options) {
+        return options.deviceEmulator ? 1 : std::min<uint32_t>(4, bank6Size / options.ramBytes);
+    }
 
     uint64_t mulDiv(uint64_t a, uint64_t b, uint64_t c, uint64_t& rest) {
         const __uint128_t total = __uint128_t(a) * b + rest;
@@ -51,9 +80,30 @@ namespace {
     }
 }
 
+S3c2442Options S3c2442Options::forDeviceEmulator() {
+    S3c2442Options options;
+    options.deviceEmulator = true;
+    options.crystal = 12000000;
+    options.ramBytes = 64u << 20;
+    options.chipId = 0x32410002;
+    options.debugBoardEmpty = false;
+    options.wifiBusEmpty = false;
+    return options;
+}
+
 std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& options, std::string& error) {
-    if (options.ramBytes == 0 || bank6Size % options.ramBytes || options.ramBytes % MEMORY_BUFFER_GRANULARITY) {
+    if (options.deviceEmulator) {
+        constexpr uint32_t mib = 1u << 20;
+        if (options.ramBytes < 64 * mib || options.ramBytes > 256 * mib || options.ramBytes % mib) {
+            error = "Device Emulator SDRAM must be 64 to 256 MiB";
+            return nullptr;
+        }
+    } else if (options.ramBytes == 0 || bank6Size % options.ramBytes || options.ramBytes % MEMORY_BUFFER_GRANULARITY) {
         error = "SDRAM size must divide bank 6 (128 MB)";
+        return nullptr;
+    }
+    if (options.deviceEmulator && options.s3c2410) {
+        error = "the Device Emulator and Z22 use different board settings";
         return nullptr;
     }
     if (!cpuSetFastEngine(false)) {
@@ -70,14 +120,18 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
         return nullptr;
     }
     m->ramBuffer = buffer.buffer;
-    // The SDRAM repeats through bank 6, as its upper address lines aren't wired.
-    for (uint32_t i = 0; i < bank6Size / options.ramBytes && i < 4; ++i) {
+    // The rx1950 and Z22 mirror their SDRAM within bank 6.
+    const uint32_t copies = ramCopies(options);
+    for (uint32_t i = 0; i < copies; ++i) {
         m->ram[i] = ramInit(m->mem, nullptr, sdramBase + i * options.ramBytes, options.ramBytes, &buffer, i == 0);
         ramSetNoFramebuffer(m->ram[i]);
     }
-    const uint32_t ramEnd = sdramBase + std::min<uint32_t>(4, bank6Size / options.ramBytes) * options.ramBytes;
+    const uint32_t ramEnd = sdramBase + copies * options.ramBytes;
+    const uint32_t ioStart = options.deviceEmulator ? 0x40000000 : ramEnd;
+    // Windows CE sizes the SDRAM extension by checking whether its writes stick.
     if (!memRegionAdd(m->mem, 0, sdramBase, access, m.get()) ||
-        !memRegionAdd(m->mem, ramEnd, 0xffffffff - ramEnd, access, m.get())) {
+        (ramEnd < ioStart && !memRegionAddOpenBus(m->mem, ramEnd, ioStart - ramEnd)) ||
+        !memRegionAdd(m->mem, ioStart, 0xffffffff - ioStart, access, m.get())) {
         error = "the SFR space could not be mapped";
         return nullptr;
     }
@@ -91,9 +145,11 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
     patchDispatchSetCpu(patches, m->cpuCore);
     if (options.s3c2410) mmuSetArm920Z22BootCompatibility(cpuGetMMU(m->cpuCore), true);
     // Fast keys code and table watches by the first copy of the SDRAM (leanPage folds the copies onto one buffer).
-    cpuArm920SetRamMirror(m->cpuCore, sdramBase, options.ramBytes, sdramBase + bank6Size);
+    if (!options.deviceEmulator)
+        cpuArm920SetRamMirror(m->cpuCore, sdramBase, options.ramBytes, sdramBase + bank6Size);
     cpuArm920EnableWait(m->cpuCore);
-    cpuArm920SetMemoryCheck(m->cpuCore, cacheCheck, m.get());
+    // Microsoft's Device Emulator keeps data in memory across guest cache invalidation.
+    cpuArm920SetMemoryCheck(m->cpuCore, cacheCheck, m.get(), options.deviceEmulator);
     cpuSetUndefinedHook(m->cpuCore, undefinedTaken, m.get());
     // Windows CE's demand paging takes data aborts all the time.
     cpuSetAbortLogLimit(m->cpuCore, true);
@@ -101,7 +157,14 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
 }
 
 S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
-    : clock(options.crystal, options.s3c2410), usbDevice(options.s3c2410), nand(options.s3c2410), options(options) {
+    : intc(options.deviceEmulator),
+      clock(options.crystal, options.deviceEmulator ? S3cClock::Model::s3c2410 :
+                             options.s3c2410 ? S3cClock::Model::z22 : S3cClock::Model::s3c2442),
+      pwm(options.deviceEmulator), usbDevice(options.s3c2410), dma(options.deviceEmulator), iis(options.deviceEmulator),
+      gpio(options.deviceEmulator, options.deviceEmulator ? deviceEmulatorBoardEints : 0),
+      uarts{S3cUart(0, options.deviceEmulator), S3cUart(1, options.deviceEmulator),
+                                        S3cUart(2, options.deviceEmulator)},
+      nand(options.s3c2410 || options.deviceEmulator, options.deviceEmulatorRecord), options(options) {
     intc.reset();
     clock.reset();
     memory.reset();
@@ -116,10 +179,13 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     iis.reset();
     iic.reset();
     gpio.reset(options.chipId, options.resetCause);
-    for (unsigned p = 0; p < S3cGpio::ports; ++p) gpio.input[p] = options.pinLevels[p] & S3cGpio::pinMask(S3cGpio::Port(p));
+    for (unsigned p = 0; p < S3cGpio::ports; ++p) gpio.input[p] = options.pinLevels[p] & gpio.pinMask(S3cGpio::Port(p));
     for (auto& u : uarts) {
         u.reset();
-        u.sink = [this](unsigned channel, uint8_t byte) { if (uartSink) uartSink(channel, byte); };
+        u.sink = [this](unsigned channel, uint8_t byte) {
+            if (boardUartSink) boardUartSink(channel, byte);
+            if (uartSink) uartSink(channel, byte);
+        };
     }
     lcd.reset();
     nand.reset();
@@ -144,20 +210,19 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     // DMA units: SDRAM (repeating through bank 6) and the IIS FIFO. ASSUMPTION "IIS word DMA": a word to or
     // from IISFIFO is two halfwords, the low one first.
     dma.bus = [this](uint32_t pa, unsigned size, bool write, uint32_t& value) {
-        if (pa >= sdramBase && uint64_t(pa) + size <= uint64_t(sdramBase) + bank6Size) {
+        const uint32_t ramWindow = this->options.deviceEmulator ? this->options.ramBytes : bank6Size;
+        if (pa >= sdramBase && uint64_t(pa) + size <= uint64_t(sdramBase) + ramWindow) {
             const uint32_t at = (pa - sdramBase) % this->options.ramBytes;
             if (at + size > this->options.ramBytes) return false;
             if (write) {
-                std::memcpy(ramBuffer + at, &value, size);
-                // Fast: drops translated and decoded code the write lands on, as a CPU store does.
-                if (fastOn) cpuArm920LeanStoredBytes(cpuCore, sdramBase + at, size);
+                return writeDmaSdram(sdramBase + at, reinterpret_cast<const uint8_t*>(&value), size);
             } else {
                 value = 0;
                 std::memcpy(&value, ramBuffer + at, size);
             }
             return true;
         }
-        if ((pa & ~3u) == 0x5a000040) {
+        if (!this->options.deviceEmulator && (pa & ~3u) == 0x5a000040) {
             if (write) sdi.fifoWrite(size, value);
             else value = sdi.fifoRead(size);
             return true;
@@ -249,11 +314,19 @@ std::string S3c2442Machine::stopText() const {
     return "?";
 }
 
-// What the ARM920T's data cache may fill from or write back to: SDRAM and the steppingstone (an SRAM),
-// never an SFR.
+// Addresses supported through cacheable mappings. Device Emulator accesses still go through the bus.
 bool S3c2442Machine::cacheCheck(void* context, uint32_t address, uint32_t size, bool write) {
     auto& m = *static_cast<S3c2442Machine*>(context);
-    if (address < 0x08000000) return (address & (sizeof m.steppingstone - 1)) + size <= sizeof m.steppingstone;
+    if (address < 0x08000000) {
+        // The Device Emulator keeps data accesses coherent. Even cached mappings use
+        // the NOR bus for writes and for reads in flash command modes.
+        if (m.boardBus) return size <= 0x08000000 - address;
+        return (address & (sizeof m.steppingstone - 1)) + size <= sizeof m.steppingstone;
+    }
+    // The Pocket PC 2003 SE display driver maps the LCD registers cacheable.
+    constexpr uint32_t lcdBase = 0x4d000000, lcdCacheSpan = 0x80;
+    if (m.options.deviceEmulator && address >= lcdBase && address - lcdBase < lcdCacheSpan)
+        return size <= lcdCacheSpan - (address - lcdBase);
     if (m.options.s3c2410 && address >= z22BootSram && address - z22BootSram < m.bootSram.size())
         return size <= m.bootSram.size() - (address - z22BootSram);
     return memIsBufferRange(m.mem, address, size, write);
@@ -265,6 +338,10 @@ bool S3c2442Machine::access(void* context, uint32_t address, uint_fast8_t size, 
     // bank 0": it repeats through nGCS0's 128 MB, as the bank decodes only its low 12 address bits. A
     // driver in device.exe reads a pointer at 0x001ffffc.
     if (address < 0x08000000) {
+        if (m.boardBus) {
+            if (m.boardBus->flashAccess(address, size, write, data)) return true;
+            return m.refuse(address, size, write, 0, "NOR flash access outside the mapped chip");
+        }
         const uint32_t at = address & (sizeof m.steppingstone - 1);
         if (at + size > sizeof m.steppingstone) return m.refuse(address, size, write, 0, "steppingstone overrun");
         if (write) std::memcpy(m.steppingstone + at, data, size);
@@ -314,7 +391,16 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
     cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
     sfrAccessed = true;
 
-    if ((address & 0xf8000000) == 0x28000000) {
+    if (boardBus) {
+        const auto access = boardBus->ioAccess(address, size, write, value);
+        if (access == S3cAccess::ok) {
+            updateLines(write);
+            return true;
+        }
+        if (access == S3cAccess::unsupported)
+            return refuse(address, size, write, value, "Device Emulator board register access");
+    }
+    if (!options.deviceEmulator && (address & 0xf8000000) == 0x28000000) {
         // nGCS5, the debug board on a development unit (LEDs at 0x28000000, a chip eboot probes at
         // 0x2a000e60). Nothing is there on a retail one. ASSUMPTION "nGCS5 empty bus": reads give 0xff,
         // which eboot's probe takes as no board.
@@ -324,7 +410,7 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
         else value = size == 4 ? ~0u : (1u << (8 * size)) - 1;
         return true;
     }
-    if ((address & 0xf8000000) == 0x20000000) {
+    if (!options.deviceEmulator && (address & 0xf8000000) == 0x20000000) {
         // nGCS4, the TI ACX100 Wi-Fi MAC. ASSUMPTION "Wi-Fi empty bus": unpowered or in reset, reads give all
         // ones and writes are dropped (a powered chip sees byte accesses as byte lanes of its 16-bit bus), so tiacxwln finds no chip.
         ++wifiAccesses;
@@ -353,8 +439,12 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
             break;
         case 0x4a000000:
             name = "interrupt controller";
-            if (write) result = size == 4 ? intc.write(offset, value) : S3cAccess::unsupported;
-            else readWord([&](uint32_t o, uint32_t& v) { return intc.read(o, v); });
+            if (write) {
+                result = size == 4 ? intc.write(offset, value) : S3cAccess::unsupported;
+                // Acknowledging SRCPND can't drop a keyboard interrupt with scan bytes waiting.
+                if (options.deviceEmulator && offset == 0 && result == S3cAccess::ok && spiKeyboard.pending())
+                    intc.pulse(s3cIrq::eint1);
+            } else readWord([&](uint32_t o, uint32_t& v) { return intc.read(o, v); });
             break;
         case 0x4c000000:
             name = "clock and power";
@@ -369,8 +459,11 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
             break;
         case 0x4d000000:
             name = "LCD controller";
-            if (write) result = size == 4 ? lcd.write(offset, value, intc) : S3cAccess::unsupported;
-            else if (options.s3c2410 && word == 0x68) {
+            if (write) {
+                result = size == 4 ? lcd.write(offset, value, intc) : S3cAccess::unsupported;
+                if (options.deviceEmulator && offset == 0x08 && result == S3cAccess::ok)
+                    lcd.lcdcon[2] |= value & deviceEmulatorBacklightOff;
+            } else if (options.s3c2410 && word == 0x68) {
                 // The Z22 TPL tests this reserved LCD address before enabling the panel.
                 value = 0;
                 result = S3cAccess::ok;
@@ -395,6 +488,8 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
             if (write) {
                 if (size == 4 || w == 0x20) result = uart.write(w, value, intc);
                 else result = S3cAccess::unsupported;
+                if (result == S3cAccess::ok && boardUartConfigured && (w == 0 || w == 4 || w == 0x28))
+                    boardUartConfigured(offset >> 14);
             } else if (w == 0x24) {
                 result = uart.read(w, got, intc);
                 value = got & 0xff;
@@ -426,6 +521,7 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
             }
             break;
         case 0x52000000:
+            if (options.deviceEmulator) break;
             name = "USB device";
             // The S3C2410 USB register byte is on the low lane. Palm OS writes bytes to the FIFO.
             byteRegister = options.s3c2410;
@@ -440,6 +536,7 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
             break;
         case 0x58000000:
             name = "ADC and touch screen";
+            if (options.deviceEmulator && word > 0x10) break;
             if (write) result = size == 4 ? adc.write(offset, value, intc) : S3cAccess::unsupported;
             else readWord([&](uint32_t o, uint32_t& v) { return adc.read(o, v); });
             break;
@@ -455,24 +552,39 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
             }
             break;
         case 0x54000000:
+            if (options.deviceEmulator) break;
             name = "IIC";
             if (write) result = size == 4 ? iic.write(offset, value) : S3cAccess::unsupported;
             else readWord([&](uint32_t o, uint32_t& v) { return iic.read(o, v); });
             break;
         case 0x55000000:
             name = "IIS";
-            // IISFIFO is a halfword register; the others take words.
-            if (write) result = size == 4 || (size == 2 && offset == 0x10) ? iis.write(offset, value) : S3cAccess::unsupported;
-            else readWord([&](uint32_t o, uint32_t& v) { return iis.read(o, v); });
+            if (write) {
+                const bool shortWrite = size == 2 && (offset == 0x10 || (options.deviceEmulator && offset == word));
+                const uint32_t divider = iis.frameDivider();
+                result = size == 4 || shortWrite ? iis.write(offset, value) : S3cAccess::unsupported;
+                if (options.deviceEmulator && iis.frameDivider() != divider) iisRest = 0;
+            } else readWord([&](uint32_t o, uint32_t& v) { return iis.read(o, v); });
             if (result == S3cAccess::ok) pumpAudioDma();
             break;
         case 0x5a000000:
+            if (options.deviceEmulator) break;
             name = "SD interface";
             // SDIDAT takes bytes, halfwords and words; the other registers words.
             if (word == 0x40) result = write ? sdi.write(offset, value, size) : sdi.read(offset, size, value);
             else if (write) result = sdi.write(offset, value, size);
             else readWord([&](uint32_t o, uint32_t& v) { return sdi.read(o, 4, v); });
             if (result == S3cAccess::ok) sdiService();
+            break;
+        case 0x59000000:
+            if (!options.deviceEmulator) break;
+            name = "SPI1";
+            if (word < 0x20 || word > 0x34) break;
+            if (write) {
+                result = size == 4 ? spiKeyboard.write(offset - 0x20, value) : S3cAccess::unsupported;
+            } else {
+                readWord([&](uint32_t o, uint32_t& v) { return spiKeyboard.read(o - 0x20, v, intc); });
+            }
             break;
         case 0x57000000:
             name = "RTC";
@@ -503,6 +615,52 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
 void S3c2442Machine::setPin(S3cGpio::Port port, unsigned bit, bool level) {
     gpio.setInputs(port, 1u << bit, level ? 1u << bit : 0, intc);
     updateLines();
+}
+
+void S3c2442Machine::pressPowerButton() {
+    if (!options.deviceEmulator) return;
+    gpio.pressPowerButton(intc);
+    updateLines();
+}
+
+void S3c2442Machine::setDeviceEmulatorDmaInterrupt(bool active, bool sfrWrite) {
+    if (!options.deviceEmulator) return;
+    constexpr uint32_t eint10 = 1u << 10;
+    const unsigned mode = (gpio.extint[1] >> 8) & 7;
+    if (!active) gpio.eintpend &= ~eint10;
+    else if (mode == 1 || mode >= 4) gpio.eintpend |= eint10;
+    intc.level(s3cIrq::eint8to23, (gpio.eintpend & ~gpio.eintmask & 0xffff00) != 0);
+    updateLines(sfrWrite);
+}
+
+void S3c2442Machine::deviceEmulatorCardChanged() {
+    intc.pulse(s3cIrq::eint3);
+    updateLines();
+}
+
+void S3c2442Machine::setDeviceEmulatorNetworkInterrupts(uint32_t active, uint32_t previous, bool sfrWrite) {
+    if (!(active | previous)) return;
+    for (unsigned pin : {8u, 9u}) {
+        const uint32_t bit = 1u << pin;
+        const unsigned mode = (gpio.extint[1] >> (4 * (pin - 8))) & 7;
+        if (active & bit) {
+            if (mode == 1 || (mode >= 4 && !(previous & bit))) gpio.eintpend |= bit;
+        } else if (previous & bit) {
+            if (mode >= 2 && (mode < 4 || mode >= 6)) gpio.eintpend |= bit;
+        }
+    }
+    intc.level(s3cIrq::eint8to23, (gpio.eintpend & ~gpio.eintmask & 0xffff00) != 0);
+    updateLines(sfrWrite);
+}
+
+void S3c2442Machine::setEmulServInterrupt(bool active, bool sfrWrite) {
+    if (!options.deviceEmulator) return;
+    constexpr uint32_t eint11 = 1u << 11;
+    const unsigned mode = (gpio.extint[1] >> 12) & 7;
+    if (!active) gpio.eintpend &= ~eint11;
+    else if (mode == 1 || mode >= 4) gpio.eintpend |= eint11;
+    intc.level(s3cIrq::eint8to23, (gpio.eintpend & ~gpio.eintmask & 0xffff00) != 0);
+    updateLines(sfrWrite);
 }
 
 void S3c2442Machine::setUsbVbus(bool on, bool powerOnly) {
@@ -631,13 +789,19 @@ void S3c2442Machine::uartReceive(unsigned channel, uint8_t byte) {
 uint32_t S3c2442Machine::uartBaud(unsigned channel) const {
     if (channel > 2) return 0;
     const auto& u = uarts[channel];
-    uint64_t hz = clock.pclk();
-    if (((u.ucon >> 10) & 3) == 3) {
+    uint64_t hz = peripheralHz();
+    if (!options.deviceEmulator && ((u.ucon >> 10) & 3) == 3) {
         if (!(uarts[2].ucon & 0x8000)) return 0;  // FCLK/n off: no clock
         const uint32_t n0 = (uarts[0].ucon >> 12) & 15, n1 = (uarts[1].ucon >> 12) & 15, n2 = (uarts[2].ucon >> 12) & 7;
         hz = clock.fclk() / (n0 ? n0 + 6 : n1 ? n1 + 21 : n2 + 36);
     }
     return uint32_t(hz / ((uint64_t(u.ubrdiv) + 1) * 16));
+}
+
+bool S3c2442Machine::queueSpiKeys(const uint8_t* bytes, size_t size) {
+    if (!options.deviceEmulator || !spiKeyboard.enqueue(bytes, size, intc)) return false;
+    updateLines();
+    return true;
 }
 
 void S3c2442Machine::setStylus(bool down, uint16_t x, uint16_t y) {
@@ -646,8 +810,20 @@ void S3c2442Machine::setStylus(bool down, uint16_t x, uint16_t y) {
 }
 
 const uint8_t* S3c2442Machine::sdramSpan(uint32_t pa, size_t n) const {
-    if (pa < sdramBase || uint64_t(pa) + n > uint64_t(sdramBase) + options.ramBytes) return nullptr;
-    return ramBuffer + (pa - sdramBase);
+    if (pa < sdramBase) return nullptr;
+    const uint32_t offset = pa - sdramBase;
+    if (offset > options.ramBytes || n > options.ramBytes - offset) return nullptr;
+    return ramBuffer + offset;
+}
+
+bool S3c2442Machine::writeDmaSdram(uint32_t pa, const uint8_t* data, size_t size) {
+    if (!sdramSpan(pa, size) || (size && !data)) return false;
+    if (size) {
+        std::memmove(ramBuffer + (pa - sdramBase), data, size);
+        // Drop translated and decoded code the DMA wrote over.
+        if (fastOn) cpuArm920LeanStoredBytes(cpuCore, pa, uint32_t(size));
+    }
+    return true;
 }
 
 bool S3c2442Machine::screen(std::vector<uint32_t>& pixels, unsigned& width, unsigned& height, std::string& why) const {
@@ -689,7 +865,7 @@ void S3c2442Machine::advance(uint64_t cpuCycles) {
     const uint64_t fromNs = elapsedNs;
     elapsedNs += mulDiv(cpuCycles, 1000000000, cpuHz, nsRest);
     if (pwmToneSink) emitPwmTone(fromNs);
-    const uint64_t pclk = mulDiv(cpuCycles, clock.pclk(), cpuHz, pclkRest);
+    const uint64_t pclk = mulDiv(cpuCycles, peripheralHz(), cpuHz, pclkRest);
     const uint64_t hclk = mulDiv(cpuCycles, clock.hclk(), cpuHz, hclkRest);
     const uint64_t ticks32k = mulDiv(cpuCycles, 32768, cpuHz, rtcRest);
     if (pclk) {
@@ -699,7 +875,7 @@ void S3c2442Machine::advance(uint64_t cpuCycles) {
     }
     if (hclk) lcd.advance(hclk, intc);
     if (ticks32k) rtc.advance(ticks32k, intc);
-    if (iis.enabled() && (clock.clkcon & iisClock)) {
+    if (iis.clocked() && (clock.clkcon & iisClock)) {
         const uint64_t frames = mulDiv(cpuCycles, iisMasterHz(), cpuHz * iis.frameDivider(), iisRest);
         if (frames) audioFrames(frames);
     }
@@ -722,7 +898,7 @@ void S3c2442Machine::emitPwmTone(uint64_t fromNs) {
     const uint64_t ticksToReload = timer.count + 1;
     for (uint64_t i = first; i <= last; ++i) {
         const uint64_t ns = uint64_t((__uint128_t(i) * nsPerSecond + sampleRate - 1) / sampleRate);
-        const uint64_t pclk = uint64_t(__uint128_t(ns - fromNs) * clock.pclk() / nsPerSecond);
+        const uint64_t pclk = uint64_t(__uint128_t(ns - fromNs) * peripheralHz() / nsPerSecond);
         const uint64_t ticks = (timer.phase + pclk) / divider;
         const bool reloaded = ticks >= ticksToReload;
         if (reloaded && !repeating) break;
@@ -756,17 +932,18 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
         consider(hostNextNs <= elapsedNs ? 0 : hostNextNs - elapsedNs, 1000000000, nsRest);
     if (!wakeOnly) {
         const uint32_t timers = fast ? (~intc.intmsk >> s3cIrq::timer0) & 0x1f : 0x1f;
-        consider(std::min({pwm.ticksToEvent(timers), watchdog.ticksToEvent(), adc.ticksToEvent()}), clock.pclk(), pclkRest);
+        consider(std::min({pwm.ticksToEvent(timers), watchdog.ticksToEvent(), adc.ticksToEvent()}), peripheralHz(), pclkRest);
         consider(lcd.ticksToEvent(), clock.hclk(), hclkRest);
         consider(rtc.ticksToEvent(), 32768, rtcRest);
         return std::min(best, audioCyclesToEvent(false, fast));
     }
     auto open = [&](unsigned source) { return !(intc.intmsk & (1u << source)); };
     const uint32_t timers = (~intc.intmsk >> s3cIrq::timer0) & 0x1f;
-    const bool wdtInterrupt = open(s3cIrq::wdtAc97) && !(intc.intsubmsk & (1u << s3cSubIrq::wdt));
-    consider(std::min(pwm.ticksToEvent(timers), watchdog.ticksToEvent(wdtInterrupt)), clock.pclk(), pclkRest);
+    const bool wdtInterrupt = open(s3cIrq::wdtAc97) &&
+        (!intc.hasWatchdogSubSource() || !(intc.intsubmsk & (1u << s3cSubIrq::wdt)));
+    consider(std::min(pwm.ticksToEvent(timers), watchdog.ticksToEvent(wdtInterrupt)), peripheralHz(), pclkRest);
     if (open(s3cIrq::lcd)) consider(lcd.ticksToEvent(true), clock.hclk(), hclkRest);
-    if (open(s3cIrq::adc) && !(intc.intsubmsk & (1u << s3cSubIrq::adc))) consider(adc.ticksToEvent(), clock.pclk(), pclkRest);
+    if (open(s3cIrq::adc) && !(intc.intsubmsk & (1u << s3cSubIrq::adc))) consider(adc.ticksToEvent(), peripheralHz(), pclkRest);
     consider(rtc.ticksToEvent(open(s3cIrq::tick), open(s3cIrq::rtc)), 32768, rtcRest);
     return std::min(best, audioCyclesToEvent(true));
 }
@@ -774,12 +951,17 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
 // ASSUMPTION "IIS prescaler": the frame clock is the master clock (MPLLin, the crystal, or PCLK) over 384 or
 // 256 with IISPSR not dividing it. wavedev.dll sets MPLLin, 384fs and IISPSR 0x42 and mixes at 44100 Hz,
 // which is 16934400 / 384; the manual's divide by N + 1 would make it 14700 Hz.
-uint64_t S3c2442Machine::iisMasterHz() const { return iis.mpllIn() ? options.crystal : clock.pclk(); }
+uint64_t S3c2442Machine::iisMasterHz() const {
+    // The Device Emulator feeds the DMA stream to a fixed 44.1 kHz endpoint. Keep iisRest in
+    // the clock-divider units stored by existing sessions.
+    if (options.deviceEmulator) return uint64_t(deviceEmulatorAudioRate) * iis.frameDivider();
+    return iis.mpllIn() ? options.crystal : peripheralHz();
+}
 
 void S3c2442Machine::audioRate(uint64_t& numerator, uint64_t& denominator) const {
-    if (iis.enabled() && (clock.clkcon & iisClock)) {
-        numerator = iisMasterHz();
-        denominator = iis.frameDivider();
+    if (iis.clocked() && (clock.clkcon & iisClock)) {
+        numerator = options.deviceEmulator ? deviceEmulatorAudioRate : iisMasterHz();
+        denominator = options.deviceEmulator ? 1 : iis.frameDivider();
     } else {
         numerator = 0;
         denominator = 1;
@@ -850,6 +1032,7 @@ bool S3c2442Machine::wifiLive() const {
 }
 
 void S3c2442Machine::wifiPins() {
+    if (options.deviceEmulator) return;
     const bool live = wifiLive();
     if (live != wifiLiveWas) {
         if (wifi.trace) {
@@ -929,6 +1112,7 @@ void S3c2442Machine::sdiService() {
 
 // GPA1 drives the speaker amplifier (wavedev.dll sets it with no headphones in and clears it with them).
 uint32_t S3c2442Machine::audioGain() const {
+    if (options.deviceEmulator) return 65536;
     if (!codecPowered() || !codec.dacOn()) return 0;
     const bool amplifier = !(gpio.con[S3cGpio::a] & 2) && (gpio.dat[S3cGpio::a] & 2);
     const bool phones = headphonesIn() && codec.headphoneDriverOn();
@@ -951,7 +1135,7 @@ void S3c2442Machine::disarmMicrophone() {
 AudioInputDemand S3c2442Machine::microphoneDemand() const {
     AudioInputDemand d;
     d.fenced = microphoneFences != 0;
-    d.active = iis.receiving() && codecPowered() && codec.adcOn();
+    d.active = iis.receiving() && (options.deviceEmulator || (codecPowered() && codec.adcOn()));
     d.route = AudioInputRoute::internalMic;
     uint64_t numerator = 0, denominator = 1;
     audioRate(numerator, denominator);
@@ -963,18 +1147,20 @@ AudioInputDemand S3c2442Machine::microphoneDemand() const {
 void S3c2442Machine::audioFrames(uint64_t frames) {
     uint64_t numerator = 0, denominator = 1;
     audioRate(numerator, denominator);
-    const bool listening = iis.receiving() && codecPowered() && codec.adcOn();
+    const bool listening = !boardVoiceAudio && iis.receiving() &&
+                           (options.deviceEmulator || (codecPowered() && codec.adcOn()));
     for (uint64_t i = 0; i < frames; ++i) {
         int16_t in[2] = {0, 0}, out[2] = {0, 0};
         if (listening) {
             const int16_t sample = microphone && microphone->pull && !microphoneFences
                 ? microphone->pull(microphone->context, AudioInputRoute::internalMic, uint32_t(numerator), uint32_t(denominator))
                 : 0;
-            codec.record(sample, in);
+            if (options.deviceEmulator) in[0] = in[1] = sample;
+            else codec.record(sample, in);
         }
         if (iis.frame(out, in)) {
-            codec.play(out[0], out[1]);
-            if (pcmSink) pcmSink(out[0], out[1], audioGain());
+            if (!options.deviceEmulator) codec.play(out[0], out[1]);
+            if (pcmSink && !boardVoiceAudio) pcmSink(out[0], out[1], audioGain());
         }
         pumpAudioDma();
     }
@@ -995,7 +1181,7 @@ void S3c2442Machine::pumpAudioDma() {
 }
 
 uint64_t S3c2442Machine::audioCyclesToEvent(bool wakeOnly, bool frameBoundary) const {
-    if (!iis.enabled() || !(clock.clkcon & iisClock)) return UINT64_MAX;
+    if (!iis.clocked() || !(clock.clkcon & iisClock)) return UINT64_MAX;
     uint64_t frames = UINT64_MAX;
     auto check = [&](S3cDmaRequest request, bool moving) {
         if (!moving) return;
@@ -1140,6 +1326,7 @@ void S3c2442Machine::resetBlocks() {
     iic.reset();
     iisRest = 0;
     for (auto& u : uarts) u.reset();
+    spiKeyboard.reset();
     lcd.reset();
     nand.reset();
     nand.dropCache();
@@ -1150,7 +1337,11 @@ void S3c2442Machine::resetBlocks() {
     irqLine = fiqLine = false;
 }
 
-int S3c2442Machine::backlightLevel() const { return pwmPinLevel(0); }
+int S3c2442Machine::backlightLevel() const {
+    if (options.deviceEmulator)
+        return !sleeping && lcd.enabled() && !(lcd.lcdcon[2] & deviceEmulatorBacklightOff) ? 1000 : 0;
+    return pwmPinLevel(0);
+}
 
 int S3c2442Machine::pwmPinLevel(unsigned pin) const {
     if (sleeping) return -1;
@@ -1170,6 +1361,12 @@ bool S3c2442Machine::setPcStops(const uint32_t* pcs, unsigned count) {
 S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
     if (stopped.stop == S3c2442Stop::budget) stopped.stop = S3c2442Stop::running;
     if (stopped.stop != S3c2442Stop::running) return stopped.stop;
+    // Leave explicit checkpoints in charge of the code hooks. With none, Fast stops at OEMIdle
+    // so its caller can skip the loop or execute the instruction normally if it does not match.
+    if (options.deviceEmulator && !pcStopsArmed) {
+        if (fastOn && delaySkip && !idleLoopsFound) findDeviceEmulatorIdleLoops();
+        cpuArm920SetCodeHooks(cpuCore, idleLoopHeads.data(), fastOn && delaySkip ? idleLoopCount : 0);
+    }
     const uint64_t target = retiredCount + idleCount + instructions;
     while (stopped.stop == S3c2442Stop::running) {
         const uint64_t used = retiredCount + idleCount;
@@ -1308,6 +1505,12 @@ void S3c2442Machine::runFast(uint64_t n) {
         // With no cost model a run's clocks are its instructions (a Thumb BL pair is 2), and it passes its budget
         // by a block at most (slack instructions, 2 clocks for a pair), so it gets what's left less two blocks.
         if (pcStopsArmed && !blPending && cpuArm920CodeHookAt(cpuCore, pc())) break;
+        if (options.deviceEmulator && !pcStopsArmed && !blPending) {
+            if (const uint64_t skipped = skipDeviceEmulatorIdle(left)) {
+                left -= skipped;
+                continue;
+            }
+        }
         if (nandAddressed && !blPending) {
             nandAddressed = false;
             if (!pcStopsArmed)
@@ -1329,7 +1532,7 @@ void S3c2442Machine::runFast(uint64_t n) {
                 left -= std::min<uint64_t>(left, instructions);
                 if (stop == arm920JitBudget || stop == arm920JitHalt) continue;
             }
-            // Stopped at a WTCNT read: a delay loop's passes go at once where they can.
+            // Stopped at a timer or ADC read: a delay loop's passes go at once where they can.
             if (!pcStopsArmed && stop == arm920JitExit && left > slack) {
                 settleFast();
                 if (const uint64_t skipped = skipDelay(left)) {
@@ -1358,7 +1561,10 @@ void S3c2442Machine::runFast(uint64_t n) {
                 blPending = blNext != ~0u;
                 if (ran == count) continue;
             }
-            if (!left || blPending) continue;
+            // A lean span that arrived at OEMIdle gives the skip a turn before the single step.
+            if (!left || blPending || (ran && options.deviceEmulator && delaySkip &&
+                                       !pcStopsArmed && cpuArm920CodeHookAt(cpuCore, pc())))
+                continue;
         }
         if (pcStopsArmed && !blPending && cpuArm920CodeHookAt(cpuCore, pc())) break;
         // A BL suffix after a lean prefix, or an instruction neither the JIT nor the lean path runs.
@@ -1372,6 +1578,68 @@ void S3c2442Machine::runFast(uint64_t n) {
     settleFast();
 }
 
+void S3c2442Machine::findDeviceEmulatorIdleLoops() {
+    if (!boardBus || (!options.deviceEmulatorRecord && !boardBus->flashReadPage(0))) return;
+    idleLoopsFound = true;
+    for (unsigned i = 0; i < std::size(deviceEmulatorIdle); ++i) {
+        const auto& loop = deviceEmulatorIdle[i];
+        const bool record = loop.result == 0;
+        if (record != options.deviceEmulatorRecord) continue;
+        const auto words = deviceEmulatorIdleWords(loop.result);
+        const auto* code = record ? sdramSpan(loop.physical, sizeof words)
+                                  : boardBus->flashReadPage(loop.physical & ~0xfffu);
+        if (code && !record) code += loop.physical & 0xfffu;
+        if (!code || std::memcmp(code, words.data(), sizeof words) != 0) continue;
+        idleLoopHeads[idleLoopCount] = loop.pc;
+        idleLoopLayouts[idleLoopCount++] = i;
+        if (idleLoopCount == idleLoopHeads.size()) break;
+    }
+}
+
+// OEMIdle polls an SDRAM flag until the IRQ handler sets it. There is no IRQ, host work
+// or DMA write inside a runFast span, so skip whole passes and let the normal runner take the tail.
+uint64_t S3c2442Machine::skipDeviceEmulatorIdle(uint64_t left) {
+    constexpr uint64_t pass = 3;
+    if (!delaySkip || left < 2 * pass || !idleLoopCount) return 0;
+    const uint32_t next = pc();
+    const DeviceEmulatorIdle* match = nullptr;
+    for (unsigned i = 0; i < idleLoopCount; ++i) {
+        const uint32_t offset = next - idleLoopHeads[i];
+        if (offset <= 8 && !(offset & 3)) {
+            match = &deviceEmulatorIdle[idleLoopLayouts[i]];
+            break;
+        }
+    }
+    if (!match || cpuIsThumb(cpuCore)) return 0;
+    const auto& loop = *match;
+    const uint32_t offset = next - loop.pc;
+    settleFast();
+    if (cpuArm920InterruptRaised(cpuCore) || !cpuArm920JitCanRun(cpuCore)) return 0;
+    uint32_t* r = cpuGetRegisters(cpuCore);
+    const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
+    if (r[4] != loop.flag || (offset == 4 && r[loop.result] != 0) || (offset == 8 && !(cpsr & ARM_SR_Z))) return 0;
+    // Recheck the live mappings and instructions after any code or flash write.
+    uint32_t value, physical;
+    const auto words = deviceEmulatorIdleWords(loop.result);
+    for (unsigned i = 0; i < pass; ++i) {
+        if (!cpuArm920PeekWord(cpuCore, loop.pc + i * 4, &value, &physical) ||
+            value != words[i] || physical != loop.physical + i * 4)
+            return 0;
+    }
+    if (!cpuArm920PeekWord(cpuCore, loop.flag, &value, &physical) || physical != loop.physicalFlag || value != 0)
+        return 0;
+
+    r[loop.result] = 0;
+    cpuSetReg(cpuCore, ARM_REG_NUM_CPSR, (cpsr & 0x0fffffff) | ARM_SR_Z | ARM_SR_C);
+    cpuSetCurInstrPC(cpuCore, offset == 0 ? loop.pc + 8 : next - 4);
+    const uint64_t skipped = left - left % pass;
+    retiredCount += skipped;
+    ++delaySkipCount;
+    delaySkipRetiredCount += skipped;
+    advance(skipped);
+    return skipped;
+}
+
 // Fast: the busy-waits the rx1950's software polls a register in, where each pass reads it, tests and branches
 // back while the wait isn't over:
 // - eboot at 8c09b9e4 and 8c09ba58: ldr r3, [r2, #8]; cmp r3, r4; bhs head (until WTCNT is below r4).
@@ -1381,6 +1649,7 @@ void S3c2442Machine::runFast(uint64_t n) {
 // - The touch driver's wait for a conversion at 01711890: ldr t, [b]; tst t, #0x8000; beq head with b on ADCCON
 //   (until ECFLG). ADCCON only changes at a write or the conversion's end, an event, so in a span every pass
 //   reads the same. The Z22's pen driver has the same wait at 200b916c, with #0x8000 encoded as 0x80 ror 24.
+//   The Device Emulator uses the same poll in its relocated touch drivers.
 // - The Palm Z22's microsecond delay (DAL at 200b01f8 and 200b0258, the boot loader at 30640d38): ldr t, [b, #off];
 //   cmp t, #0; bne head with b + off on a PWM TCNTO (until the timer reaches 0). The Z22 only.
 // At the load, with its base on the register, the passes that stay in the loop within left go at once as the
@@ -1391,6 +1660,7 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
     uint32_t* r = cpuGetRegisters(cpuCore);
     if (!delaySkip || cpuIsThumb(cpuCore) || !cpuArm920JitCanRun(cpuCore)) return 0;
     const uint32_t head = r[15];
+    if (options.deviceEmulator && (adc.ticksToEvent() == UINT64_MAX || cpuArm920InterruptRaised(cpuCore))) return 0;
     uint32_t code[5], pa;
     auto fetch = [&](unsigned n) {
         for (unsigned i = 0; i < n; ++i)
@@ -1399,17 +1669,35 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
     };
     enum { eboot, delay, adcWait, pwmWait } kind;
     unsigned t, b, sReg = 0, lReg = 0, pass, timer = 0;
+    bool adcIndirect = false;
     if (!fetch(3)) return 0;
     t = (code[0] >> 12) & 15;
     b = (code[0] >> 16) & 15;
-    if (code[0] == 0xe5923008 && code[1] == 0xe1530004 && code[2] == 0x2afffffc) {
+    if (options.deviceEmulator) {
+        // The SDK relocates the touch driver. Check its poll instructions and the live ADCCON mapping.
+        pass = 3;
+        if ((code[0] & 0xfff00fff) != 0xe5900000 || code[1] != (0xe3100902 | t << 16)) return 0;
+        if (code[2] != 0x0afffffc) {
+            // WM 6.5.3 reloads the ADCCON pointer before each read.
+            if (code[0] != 0xe5933000 || code[2] != 0x1a000000 || !fetch(4) || code[3] != 0xeafffff9) return 0;
+            uint32_t literalLoad, pointerLoad, pointer, adcAddress;
+            if (!cpuArm920PeekWord(cpuCore, head - 8, &literalLoad, &pa) || (literalLoad & 0xfffff003) != 0xe59f3000 ||
+                !cpuArm920PeekWord(cpuCore, head - 4, &pointerLoad, &pa) || pointerLoad != 0xe5933000 ||
+                !cpuArm920PeekWord(cpuCore, head + (literalLoad & 0xffc), &pointer, &pa) || (pointer & 3) ||
+                !cpuArm920PeekWord(cpuCore, pointer, &adcAddress, &pa) || adcAddress != r[3])
+                return 0;
+            pass = 6;
+            adcIndirect = true;
+        }
+        kind = adcWait;
+    } else if (code[0] == 0xe5923008 && code[1] == 0xe1530004 && code[2] == 0x2afffffc) {
         kind = eboot;
         pass = 3;
     } else if (options.s3c2410 && (code[0] & 0xfff00f00) == 0xe5900000 && code[1] == (0xe3500000 | t << 16) &&
                code[2] == 0x1afffffc) {
         kind = pwmWait;
         pass = 3;
-    } else if ((code[0] & 0xfff00fff) == 0xe5900000 &&
+    } else if (head != deviceEmulatorAdcHead && (code[0] & 0xfff00fff) == 0xe5900000 &&
                (code[1] == (0xe3100902 | t << 16) || (options.s3c2410 && code[1] == (0xe3100c80 | t << 16))) &&
                code[2] == 0x0afffffc) {
         kind = adcWait;
@@ -1424,7 +1712,7 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
     } else {
         return 0;
     }
-    if (t == 15 || b == 15 || t == b) return 0;
+    if (t == 15 || b == 15 || (t == b && !adcIndirect)) return 0;
     if (kind == pwmWait) {
         // TCNTO0 to TCNTO3 at 0x14 + 12n, TCNTO4 at 0x40.
         const uint32_t va = r[b] + (code[0] & 0xff);
@@ -1439,7 +1727,7 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
             pa != (kind == adcWait ? 0x58000000u : 0x53000008u))
             return 0;
     }
-    const uint64_t hz = cpuHz(), pclk = clock.pclk(), most = left / pass;
+    const uint64_t hz = cpuHz(), pclk = peripheralHz(), most = left / pass;
     if (!hz || !pclk || most < 2) return 0;
     uint64_t passes;
     uint32_t a, c, nzcv;
@@ -1447,8 +1735,8 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
         uint32_t v;
         if (adc.read(0, v) != S3cAccess::ok || (v & 0x8000)) return 0;
         passes = most;
-        r[t] = v;
-        // tst with a rotated immediate: Z, N and C (bit 31 of 0x8000) clear but Z set, V kept.
+        if (!adcIndirect) r[t] = v;
+        // TST with a rotated immediate sets Z, clears N and C, and leaves V unchanged.
         nzcv = 0x40000000u | (cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR) & 0x10000000u);
     } else {
         // The count pass k reads, k passes after this one, as advance() would bring the watchdog or timer there.
@@ -1497,8 +1785,8 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
                ((((a ^ c) & (a ^ diff)) >> 31) << 28);
     }
     cpuSetReg(cpuCore, ARM_REG_NUM_CPSR, (cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR) & 0x0fffffffu) | nzcv);
-    // The last instruction run was the branch back.
-    cpuSetCurInstrPC(cpuCore, head + 4 * (pass - 1));
+    // Record the last instruction of the skipped pass.
+    cpuSetCurInstrPC(cpuCore, adcIndirect ? head - 4 : head + 4 * (pass - 1));
     const uint64_t n = passes * pass;
     retiredCount += n;
     ++delaySkipCount;
@@ -1514,7 +1802,7 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
 // an instruction as the lean path would run them, with the registers and flags the last of them leaves; the pass
 // that leaves runs as usual. Returns the instructions passed.
 uint64_t S3c2442Machine::skipCountLoop(uint64_t left) {
-    if (!delaySkip || cpuIsThumb(cpuCore)) return 0;
+    if (!delaySkip || options.deviceEmulator || cpuIsThumb(cpuCore)) return 0;
     uint32_t* r = cpuGetRegisters(cpuCore);
     const uint32_t at = r[15];
     uint32_t code[5], pa;
@@ -1572,15 +1860,16 @@ static constexpr uint32_t tickReadPcs[] = {
 bool S3c2442Machine::setFastEngine(bool fast) {
     if (fast == fastOn) return true;
     cpuArm920SetLean(cpuCore, fast ? leanPage : nullptr, fast ? leanGuard : nullptr, this);
-    cpuArm920SetLeanRead(cpuCore, fast ? leanRead : nullptr);
-    cpuArm920SetLeanWrite(cpuCore, fast ? leanWrite : nullptr);
-    cpuArm920SetJitAccessPcs(cpuCore, tickReadPcs, sizeof tickReadPcs / sizeof tickReadPcs[0], true);
+    if (!options.deviceEmulator)
+        cpuArm920SetJitAccessPcs(cpuCore, tickReadPcs, sizeof tickReadPcs / sizeof tickReadPcs[0], true);
     cpuArm920SetJitMixedBlockKeys(cpuCore, true);
     if (fast && !cpuArm920SetJit(cpuCore, true)) {
         cpuArm920SetLean(cpuCore, nullptr, nullptr, this);
         return false;
     }
     if (!fast) cpuArm920SetJit(cpuCore, false);
+    cpuArm920SetLeanRead(cpuCore, fast ? leanRead : nullptr);
+    cpuArm920SetLeanWrite(cpuCore, fast ? leanWrite : nullptr);
     // Fast keeps no cache contents: dirty data goes to memory first.
     cpuArm920LeanReset(cpuCore);
     fastOn = fast;
@@ -1590,12 +1879,17 @@ bool S3c2442Machine::setFastEngine(bool fast) {
 // SDRAM (bank 6, repeating) and the steppingstone's 4 KB at 0: plain memory with no time and no side effect,
 // which the Fast engine reads and writes from host memory. The rest of bank 0 goes through the bus, whose
 // mirroring of the steppingstone is an assumption (mmio), so page table walks never memoise it.
-uint8_t* S3c2442Machine::leanPage(void* context, uint32_t pa, bool, bool* counted) {
+uint8_t* S3c2442Machine::leanPage(void* context, uint32_t pa, bool write, bool* counted) {
     auto& m = *static_cast<S3c2442Machine*>(context);
     *counted = true;
-    if (pa < 0x08000000) return pa < sizeof m.steppingstone ? m.steppingstone : nullptr;
+    if (pa < 0x08000000) {
+        if (m.boardBus) return write ? nullptr : m.boardBus->flashReadPage(pa);
+        return pa < sizeof m.steppingstone ? m.steppingstone : nullptr;
+    }
+    if (m.options.deviceEmulator && pa >= sdramBase && pa - sdramBase < m.options.ramBytes)
+        return m.ramBuffer + ((pa - sdramBase) & ~0xfffu);
     // The RAM regions create() maps: up to 4 copies of the SDRAM.
-    const uint32_t mapped = std::min<uint32_t>(4, bank6Size / m.options.ramBytes) * m.options.ramBytes;
+    const uint32_t mapped = ramCopies(m.options) * m.options.ramBytes;
     if (pa >= sdramBase && pa - sdramBase < mapped) return m.ramBuffer + ((pa - sdramBase) & (m.options.ramBytes - 1) & ~0xfffu);
     return nullptr;
 }
@@ -1691,7 +1985,9 @@ namespace {
     // The host work schedule (hostNextNs, hostUartNextNs, hostNetNextNs), only while any is set: states without it,
     // or saved with no host attached, load with none due. Version 1 had no hostNetNextNs.
     constexpr uint32_t secHostSchedule = stateFourcc("HSVC"), hostScheduleStateVersion = 2;
+    constexpr uint32_t secSpiKeyboard = stateFourcc("SPI1"), spiKeyboardStateVersion = 1;
     constexpr uint64_t s3cLayout = stateLayoutMix(stateLayoutMix(0xcbf29ce484222325ull, 0x53334332), S3c2442Machine::stateVersion);
+    constexpr uint64_t deviceEmulatorLayout = stateLayoutMix(s3cLayout, 0x53334331);
 }
 
 template <class A, class M> static void blockStates(A& a, M& m) {
@@ -1755,7 +2051,7 @@ bool S3c2442Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
     }
     // A loaded machine starts without translated code, so this one carries on without it too.
     cpuDropTranslatedCode(cpuCore);
-    StateContainerWriter file(out, s3cStateRevision, s3cLayout, 0);
+    StateContainerWriter file(out, s3cStateRevision, options.deviceEmulator ? deviceEmulatorLayout : s3cLayout, 0);
     {
         auto a = file.begin(secIdentity, stateVersion);
         uint32_t crystal = options.crystal, ram = options.ramBytes, chip = options.chipId;
@@ -1773,6 +2069,11 @@ bool S3c2442Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
         file.end();
     }
     { auto a = file.begin(secBlocks, stateVersion); blockStates(a, *this); file.end(); }
+    if (options.deviceEmulator) {
+        auto a = file.begin(secSpiKeyboard, spiKeyboardStateVersion);
+        spiKeyboard.state(a);
+        file.end();
+    }
     {
         auto a = file.begin(secAudio, audioStateVersion);
         dma.runState(a);
@@ -1834,7 +2135,8 @@ bool S3c2442Machine::loadState(const uint8_t* data, size_t size, std::string& wh
         why = "not a saved S3C2442 machine, or a damaged one";
         return false;
     }
-    if (file.coreRevision != s3cStateRevision || file.layoutFingerprint != s3cLayout) {
+    const auto layout = options.deviceEmulator ? deviceEmulatorLayout : s3cLayout;
+    if (file.coreRevision != s3cStateRevision || file.layoutFingerprint != layout) {
         why = "saved by another version of Frond's S3C2442 machine";
         return false;
     }
@@ -1885,6 +2187,13 @@ bool S3c2442Machine::loadState(const uint8_t* data, size_t size, std::string& wh
             why = "a saved PWM register exceeds 16 bits";
             return false;
         }
+    }
+
+    S3cSpiKeyboard savedSpiKeyboard;
+    if (options.deviceEmulator) {
+        if (!open(secSpiKeyboard, spiKeyboardStateVersion, a)) { why = "no saved SPI1 controller"; return false; }
+        savedSpiKeyboard.state(a);
+        if (!done(a, "SPI1 controller")) return false;
     }
 
     Uda1380 savedCodec;
@@ -2003,6 +2312,7 @@ bool S3c2442Machine::loadState(const uint8_t* data, size_t size, std::string& wh
         uarts[c].sink = sink;
     }
     lcd = blocks.lcd;
+    spiKeyboard = savedSpiKeyboard;
     hostNextNs = savedHostNext;
     std::copy(std::begin(savedHostUart), std::end(savedHostUart), std::begin(hostUartNextNs));
     hostNetNextNs = savedHostNet;

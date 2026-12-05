@@ -25,6 +25,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
         case DeviceCohort5::hplxRom: return "hplx-rom";
         case DeviceCohort5::siboRom: return "sibo-rom";
+        case DeviceCohort5::deviceEmulator: return "device-emulator";
     }
     return "unknown";
 }
@@ -80,6 +81,7 @@ int main() {
                       : p.support == DeviceSupport5::e2Desktop ? "e2-desktop"
                       : p.support == DeviceSupport5::zire72Desktop ? "zire72-desktop"
                       : p.support == DeviceSupport5::experimentalDesktop ? "experimental-desktop"
+                      : p.support == DeviceSupport5::deviceEmulatorDesktop ? "device-emulator-desktop"
                       : p.support == DeviceSupport5::staged ? "staged"
                       : p.support == DeviceSupport5::reserved ? "reserved" : "inherited-unverified")
                   << "\",\"nor_bytes\":";
@@ -101,7 +103,7 @@ int main() {
                                       deviceProfileOs5(p) == DeviceOs5::windowsCe ? "windows-ce" :
                                       deviceProfileOs5(p) == DeviceOs5::epoc ? "epoc" : "palm-os") << "\""
                   << ",\"cpu_hz\":" << p.cpuHz
-                  << ",\"original_hz\":" << deviceProfileOriginalHz5(p.deviceType)
+                  << ",\"original_hz\":" << (p.deviceType == deviceTypeInvalid && p.cpuHz ? p.cpuHz : deviceProfileOriginalHz5(p.deviceType))
                   << ",\"sound\":" << (p.capabilities.sound ? "true" : "false")
                   << ",\"storage_slot\":" << std::quoted(deviceProfileStorageSlot5(p) == DeviceStorageSlot5::memoryStick ? "memory-stick"
                         : deviceProfileStorageSlot5(p) == DeviceStorageSlot5::sd ? "sd" : "none");
