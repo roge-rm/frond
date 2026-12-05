@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build an optional Palm validation application with a locally installed SDK."""
 import argparse
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,6 +17,19 @@ name = {'sd':'FrondSDProbe','ms':'FrondMSProbe','network':'FrondNetProbe','keybo
         'host-network':'FrondHostProbe', 'compatibility':'FrondCompatProbe', 'serial':'FrondSerialProbe', 'serial-host':'FrondSerialHostProbe',
         'idle':'FrondIdleProbe', 'debugger':'FrondDebugProbe', 'audio':'FrondAudioProbe', 'irda':'FrondIRProbe', 'irda-db':'FrondDBBeam', 'bluetooth':'FrondBluetoothProbe',
         'timing68k':'FrondTiming68k', 'tone68k':'FrondTone68k', 'alarm68k':'FrondAlarm68k', 'battery68k':'FrondBattery68k', 'flash68k':'FrondFlash68k', 'ppp68k':'FrondPPP68k', 'busy68k':'FrondBusy68k', 'sync68k':'FrondSync68k', 'pen68k':'FrondPen68k', 'irprint68k':'FrondIRPrint68k', 'kbd68k':'FrondKeyboard68k', 'dana-sound':'FrondDanaSound', 'dana-irda-fifo':'FrondDanaIRFifo', 'dana-card':'FrondDanaCards'}[a.probe]
+# Skip the build when the PRC is there and its stamp matches the digest of every file the probe is built from.
+root = Path(__file__).resolve().parent.parent
+inputs = sorted((root / 'tests/palm').glob(a.probe + '-probe.*')) + [Path(__file__).resolve()]
+inputs += [root / 'tests/palm' / f for f in {'compatibility': ['compatibility-native.c', 'compatibility-thumb.S'],
+                                             'host-network': ['host-network-tone.c'], 'audio': ['audio-callback.c']}.get(a.probe, [])]
+digest = hashlib.sha256()
+for item in inputs:
+    digest.update(item.name.encode() + b'\0' + item.read_bytes())
+stamp, prc = output / 'sources.sha256', output / (name + '.prc')
+if prc.is_file() and stamp.is_file() and stamp.read_text().strip() == digest.hexdigest():
+    print(prc)
+    raise SystemExit(0)
+stamp.unlink(missing_ok=True)
 if not (sdk / 'include/PalmOS.h').is_file():
     p.error('Supply the Palm OS 5 SDK directory with --sdk')
 output.mkdir(parents=True, exist_ok=True)
@@ -85,3 +99,4 @@ if a.probe in ('host-network', 'audio'):
 subprocess.run(['build-prc', '-o', str(output / (name + '.prc')), source + '.def',
                 str(output / 'probe')] + ro + resources, check=True)
 print(output / (name + '.prc'))
+stamp.write_text(digest.hexdigest() + '\n')

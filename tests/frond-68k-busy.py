@@ -26,7 +26,7 @@ HELLO = Path.home() / 'Projects/palm/hello/Hello.prc'
 
 
 def build_probe(sdk):
-    if not PROBE.is_file() and shutil.which('m68k-palmos-gcc') and (sdk / 'include/PalmOS.h').is_file():
+    if shutil.which('m68k-palmos-gcc') and (sdk / 'include/PalmOS.h').is_file():
         subprocess.run([sys.executable, 'tools/build-palm-probe.py', '--probe', 'busy68k', '--sdk', str(sdk)],
                        cwd=ROOT, check=True, capture_output=True)
     return PROBE.is_file()

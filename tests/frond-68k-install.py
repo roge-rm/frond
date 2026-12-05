@@ -28,7 +28,7 @@ OTHER = ROOT / 'build/busy68k-probe/FrondBusy68k.prc'
 
 def build_probes(sdk):
     for probe, prc in (('sync68k', PROBE), ('busy68k', OTHER)):
-        if not prc.is_file() and shutil.which('m68k-palmos-gcc') and (sdk / 'include/PalmOS.h').is_file():
+        if shutil.which('m68k-palmos-gcc') and (sdk / 'include/PalmOS.h').is_file():
             subprocess.run([sys.executable, 'tools/build-palm-probe.py', '--probe', probe, '--sdk', str(sdk)],
                            cwd=ROOT, check=True, capture_output=True)
     return PROBE.is_file() and OTHER.is_file()

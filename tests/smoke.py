@@ -16,7 +16,6 @@ Sessions made before the folder layout (build/smoke/DEVICE.session) still load.
 """
 import argparse
 import array
-import hashlib
 import importlib.util
 import os
 import shutil
@@ -393,27 +392,11 @@ def card_image(path, host_file):
     subprocess.run(['mcopy', '-i', str(path), str(host_file), '::/HOST.TXT'], check=True)
 
 
-def probe_digest(probe):
-    """A digest of the files a probe is built from: its tests/palm/<probe>-probe.* files, the audio callback
-    and the builder."""
-    sources = sorted((ROOT / 'tests/palm').glob(probe + '-probe.*')) + [ROOT / 'tools/build-palm-probe.py']
-    if probe == 'audio':
-        sources.append(ROOT / 'tests/palm/audio-callback.c')
-    digest = hashlib.sha256()
-    for source in sources:
-        digest.update(source.name.encode() + b'\0' + source.read_bytes())
-    return digest.hexdigest()
-
-
 def build_probes():
-    """The SD and audio probe apps, built into build/smoke/probes/ and rebuilt when their sources change."""
+    """The SD and audio probe apps, built into build/smoke/probes/ and the builder rebuilds them when their sources change."""
     for probe, prc in PROBES.items():
-        folder = OUT / 'probes' / probe
-        stamp, digest = folder / 'sources.sha256', probe_digest(probe)
-        if not (folder / prc).is_file() or not stamp.is_file() or stamp.read_text().strip() != digest:
-            subprocess.run([sys.executable, str(ROOT / 'tools/build-palm-probe.py'), '--sdk', str(SDK), '--probe', probe,
-                            '--output', str(OUT / 'probes' / probe)], cwd=ROOT, check=True, capture_output=True)
-            stamp.write_text(digest + '\n')
+        subprocess.run([sys.executable, str(ROOT / 'tools/build-palm-probe.py'), '--sdk', str(SDK), '--probe', probe,
+                        '--output', str(OUT / 'probes' / probe)], cwd=ROOT, check=True, capture_output=True)
     return {probe: OUT / 'probes' / probe / prc for probe, prc in PROBES.items()}
 
 
