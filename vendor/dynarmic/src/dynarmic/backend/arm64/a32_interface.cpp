@@ -40,6 +40,7 @@ struct Jit::Impl final {
         };
 
         current_address_space.InstallCompiled(false);
+        current_state.frond_cost_hint = conf.frond_cost_hint;
         HaltReason hr = core.Run(current_address_space, current_state, &halt_reason);
 
         PerformRequestedCacheInvalidation(hr);
@@ -60,6 +61,7 @@ struct Jit::Impl final {
             jit_interface->is_executing = false;
         };
 
+        current_state.frond_cost_hint = conf.frond_cost_hint;
         HaltReason hr = core.Step(current_address_space, current_state, &halt_reason);
 
         PerformRequestedCacheInvalidation(hr);
