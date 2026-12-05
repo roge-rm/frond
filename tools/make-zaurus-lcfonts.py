@@ -38,6 +38,8 @@ NOTO_JP, NOTO_MONO_JP = 0, 5  # faces in the .ttc files
 # cell is the em box.
 NOTO_ASCENT = 0.88
 YEN = '\u00a5'  # drawn for U+005C
+# Box drawing lines run to the cell edges to join up with the next cell, so their overflow is cut off.
+BOX_DRAWING_FIRST, BOX_DRAWING_LAST = 0x2500, 0x257f
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = ROOT / 'core/src/common/storage/ZaurusLcFontsData.inc'
 
@@ -216,6 +218,42 @@ def thin(cell):
     return g
 
 
+def fit(rows, top, bottom, baseline):
+    """Fits ink that runs past rows top..bottom-1 into them, in place, keeping the baseline where it
+    is, as Sharp's fonts do with their short descenders. A glyph wholly above or below the baseline
+    (^, `, _) moves; otherwise rows past the baseline are merged in pairs, OR-ing them so strokes
+    stay connected, picking the pairs that differ least (stems, gaps) until the ink fits."""
+    def extent():
+        inked = [y for y, row in enumerate(rows) if any(row)]
+        return (inked[0], inked[-1]) if inked else (top, top)
+
+    blank = [0] * len(rows[0])
+    t, b = extent()
+    if t < top and b < baseline:
+        n = min(top - t, baseline - 1 - b)
+        rows[:] = [blank[:] for _ in range(n)] + rows[:len(rows) - n]
+    if b >= bottom and t >= baseline:
+        n = min(b - bottom + 1, t - baseline)
+        rows[:] = rows[n:] + [blank[:] for _ in range(n)]
+
+    def cost(r):
+        return sum(a != c for a, c in zip(rows[r], rows[r + 1]))
+
+    t, b = extent()
+    while b >= bottom:
+        r = min(range(max(baseline, t), b), key=lambda r: (cost(r), -r))
+        rows[r] = [a | c for a, c in zip(rows[r], rows[r + 1])]
+        del rows[r + 1]
+        rows.append(blank[:])
+        b -= 1
+    while t < top:
+        r = min(range(t, min(baseline, b + 1) - 1), key=lambda r: (cost(r), r))
+        rows[r + 1] = [a | c for a, c in zip(rows[r], rows[r + 1])]
+        del rows[r]
+        rows.insert(0, blank[:])
+        t += 1
+
+
 class NotoSource:
     # Sharp's strokes are one pixel up to 20 px and heavier above: Noto Sans CJK JP Light there,
     # Regular at 24 px and Medium at 36. The mono face only comes in Regular; it is thinned up to 20 px.
@@ -227,22 +265,33 @@ class NotoSource:
         self.baseline = round(NOTO_ASCENT * height)
 
     def draw(self, font, char, width):
-        image = Image.new('L', (width, self.height), 0)
+        """The glyph on its baseline in a cell `width` wide, fitted with fit(). Returns the cell and
+        the number of ink pixels that still fell outside it."""
+        pad = self.height // 2
+        image = Image.new('L', (width, self.height + 2 * pad), 0)
         draw = ImageDraw.Draw(image)
         draw.fontmode = '1'  # FreeType's hinted monochrome rendering
         # Proportional glyphs (Greek, Cyrillic, quotes) are centred in the fixed cell.
         x = max(0, round((width - font.getlength(char)) / 2))
-        draw.text((x, self.baseline), char, font=font, fill=255, anchor='ls')
+        draw.text((x, pad + self.baseline), char, font=font, fill=255, anchor='ls')
         pixels = image.load()
-        return [[1 if pixels[x, y] else 0 for x in range(width)] for y in range(self.height)]
+        rows = [[1 if pixels[x, y] else 0 for x in range(width)] for y in range(image.height)]
+        if not BOX_DRAWING_FIRST <= ord(char) <= BOX_DRAWING_LAST:
+            fit(rows, pad, pad + self.height, pad + self.baseline)
+        cell = rows[pad:pad + self.height]
+        return cell, sum(map(sum, rows)) - sum(map(sum, cell))
 
     def cell(self, point, kind, code):
         if kind == 'full':
-            return self.draw(self.full, chr(point), self.height)
-        if point < 0x80:
-            cell = self.draw(self.mono, YEN if point == 0x5c else chr(point), self.height // 2)
-            return thin(cell) if self.height <= 20 else cell
-        return self.draw(self.full, chr(point), self.height // 2)
+            cell, lost = self.draw(self.full, chr(point), self.height)
+        elif point < 0x80:
+            cell, lost = self.draw(self.mono, YEN if point == 0x5c else chr(point), self.height // 2)
+            cell = thin(cell) if self.height <= 20 else cell
+        else:
+            cell, lost = self.draw(self.full, chr(point), self.height // 2)
+        if lost and not BOX_DRAWING_FIRST <= point <= BOX_DRAWING_LAST:
+            raise ValueError(f'{self.height} px: U+{point:04X} lost {lost} pixels of ink at the cell edge')
+        return cell
 
 
 def source(height):

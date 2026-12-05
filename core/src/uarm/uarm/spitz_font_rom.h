@@ -52,7 +52,7 @@ inline bool fillFallback(uint8_t* cs0, size_t size) {
         const auto& font = fonts[i];
         store32(records + offset, uint32_t(font.size()));
         std::memcpy(records + offset + 4, font.data(), font.size());
-        const unsigned padded = (4 + font.size() + 3) & ~3u;
+        const auto padded = unsigned((4 + font.size() + 3) & ~size_t(3));
         offset += padded;
     }
     store32(resource, records - qpf + offset);
