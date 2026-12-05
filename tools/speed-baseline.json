@@ -189,7 +189,7 @@
           "guest_ns": 33000976466,
           "cycles": 1980058588,
           "instructions": 191914777,
-          "jit_instructions": 120113790,
+          "jit_instructions": 181026289,
           "lcd_frames": 174,
           "changed_frames": 174,
           "pcm_frames": 127424,
