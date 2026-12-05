@@ -26,4 +26,6 @@ arduinojson-LICENSE	ArduinoJson	MIT	a
 synce-LICENSE	SynCE (ActiveSync RAPI)	MIT	da
 rtmidi-LICENSE	RtMidi (Zodiac music to MIDI devices)	MIT	d
 tinysoundfont-LICENSE	TinySoundFont (Zodiac music through a SoundFont)	MIT	da
-noto-sans-cjk-OFL	Noto Sans CJK JP and TC (Zaurus keyboard legends, Psion 618c icon names)	OFL-1.1	da
+noto-sans-cjk-OFL	Noto Sans CJK JP and TC (Zaurus keyboard legends and LC Fonts, Psion 618c icon names)	OFL-1.1	da
+mplus-bitmap-fonts-LICENSE	M+ BITMAP FONTS (Zaurus LC Font, 10 px)	M+ BITMAP FONTS licence (free use, copying and distribution)	da
+shinonome-PUBLIC-DOMAIN	Shinonome fonts (Zaurus LC Font, 12 px)	Public domain	da

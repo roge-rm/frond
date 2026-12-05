@@ -1,0 +1,24 @@
+Shinonome fonts (東雲フォント)
+Yasuyuki Furukawa <yasu@on.cs.keio.ac.jp>, 2001-2004 /efont/ Project
+http://openlab.ring.gr.jp/efont/shinonome/
+
+Frond's look-alike Zaurus LC Font at 12 px is made from shnmk12, shnm6x12a and shnm6x12r
+(core/src/common/storage/ZaurusLcFontsData.inc).
+
+All font data, documents and scripts in this archive are in the public domain.
+As it is not legally possible to give up copyright in Japan at present, the
+authors listed in AUTHORS declare that they will not exercise their rights,
+which makes them public domain in practice. You may freely modify them, convert
+them to other formats, embed them and redistribute them. They come with no
+warranty at all.
+
+(In Japanese)
+このアーカイブに含まれるすべてのフォントデータ、ドキュメント、スクリプ
+ト類はすべて Public Domain で提供されています 。
+
+但し、日本に於いては現時点で著作権を放棄することは法律上不可能であり、
+AUTHORS に列挙されている作者がその権利を行使しないと宣言することで実質
+的な Public Domain であるとします。
+
+自由な改造、他フォーマットへの変換、組込み、再配布を行うことができます。
+同時に、これらはすべて完全に無保証です。
