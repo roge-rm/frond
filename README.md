@@ -122,6 +122,7 @@ Dan
 - The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](doc/using-frond.md#settings). The HP 360LX always runs Exact.
 - The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](doc/using-frond.md#68k-palm-serial-and-ppp).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](doc/using-frond.md#activesync).
+- The Microsoft Device Emulator runs Microsoft's SDK images, Pocket PC 2003 SE to Windows Mobile 6.5.3. A host folder is its Storage Card, it syncs with ActiveSync over DMA or COM1, and the phone images can call and text. See [Microsoft Device Emulator](doc/using-frond.md#microsoft-device-emulator).
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](doc/using-frond.md#hp-360lx).
 - The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](doc/using-frond.md#psion-sibo).
 - The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](doc/using-frond.md#psion-revo), [Series 5mx family](doc/using-frond.md#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](doc/using-frond.md#psion-series-5-oregon-osaris-and-geofox-one).
@@ -198,7 +199,7 @@ These builds are made as is and I haven't tried them. Get them from [Releases](h
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
 
-Frond works out the device from the NOR and never changes your files. The exact SIBO ROM versions are in [Psion SIBO](doc/using-frond.md#psion-sibo). Which ROM each 68k device and the Zodiac take is in [Firmware and machines](doc/using-frond.md#firmware-and-machines).
+Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on Allow unsupported ROMs in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](doc/using-frond.md#psion-sibo). Which ROM each 68k device and the Zodiac take is in [Firmware and machines](doc/using-frond.md#firmware-and-machines).
 
 ### Your first machine
 
@@ -209,7 +210,7 @@ On Linux use File → Firmware… or Add device, on Android import the firmware 
 - Sessions: each machine is a session you can rename, duplicate, export, import or delete. There's no autosave, so save often. See [Running a machine](doc/using-frond.md#running-a-machine).
 - Screen and buttons: the screen scales to fit and stays sharp. Use the device's buttons and silkscreen, your keyboard or a game controller. See [Buttons, keys and controllers](doc/using-frond.md#buttons-keys-and-controllers).
 - Settings: each machine has its own display, sound, battery, speed and engine. Speed goes from Original, the real device's speed, up to Uncapped. See [Settings](doc/using-frond.md#settings).
-- Apps and cards: install PRC and PDB files, or CABs on the rx1950. Cards live in a drawer, and Files copies to and from them. See [Apps](doc/using-frond.md#apps) and [Storage cards](doc/using-frond.md#storage-cards).
+- Apps and cards: install PRC and PDB files, CABs on the rx1950 and Device Emulator, or SIS files on the ARM Psions. Cards live in a drawer, and Files copies to and from them. See [Apps](doc/using-frond.md#apps) and [Storage cards](doc/using-frond.md#storage-cards).
 - Connections: infrared, Bluetooth and serial link machines on one computer or on paired Fronds on your network. On Linux serial and USB also go to a PTY or TCP port. See [Connections](doc/using-frond.md#connections).
 - Modem and phones: the 68k Palms have a snap-on modem, and most ARM Palm OS devices dial through a mobile phone over infrared or Bluetooth, onto the internet. See [Dial-up modem](doc/using-frond.md#dial-up-modem).
 - Printing: every device with infrared prints to "Frond Printer", the Psions and the HP 360LX also over serial, and the Danas to a USB printer, as a PDF or a raw file. See [Printing over infrared](doc/using-frond.md#printing-over-infrared).
@@ -217,7 +218,7 @@ On Linux use File → Firmware… or Add device, on Android import the firmware 
 - Low-latency audio: less delay between a tap and the sound, for music apps like SunVox. See [Low-latency audio](doc/using-frond.md#low-latency-audio).
 - [Sync Manager](doc/using-frond.md#sync-manager) syncs Palm OS contacts, calendar, tasks and memos. [External HotSync](doc/using-frond.md#usb-hotsync) can use pilot-link.
 - Desktop [Sync Manager](doc/using-frond.md#queue-applications-from-an-installer) unpacks supported Windows installers. On Linux and Windows it can also run compatible Palm conduits during HotSync.
-- [ActiveSync](doc/using-frond.md#activesync) also syncs rx1950 files and simple Notes. The built-in sync runs on Windows and external sync can use SynCE.
+- [ActiveSync](doc/using-frond.md#activesync) also syncs rx1950 files and simple Notes, and copies files to the Device Emulator. The built-in sync runs on Windows and external sync can use SynCE.
 
 ## For developers
 
