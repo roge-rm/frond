@@ -152,6 +152,7 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
         // The callers of this descriptor stay in block_references[descriptor]: they are live
         // and link to the next block emitted for it.
         if (const auto info_iter = block_infos.find(entry_point); info_iter != block_infos.end()) {
+            DropFrondResumes(info_iter->second);
             for (const auto& [target_descriptor, list] : info_iter->second.block_relocations) {
                 if (auto ref_iter = block_references.find(target_descriptor); ref_iter != block_references.end()) {
                     ref_iter.value().erase(entry_point);
@@ -178,6 +179,46 @@ void AddressSpace::ClearCache() {
     block_infos.clear();
     block_references.clear();
     code.set_offset(prelude_info.end_of_prelude);
+}
+
+// Frond: a checked block's resume entries go in block_entries where that location has no block of its own, and
+// leave with the block. They have no block_infos or reverse entry: a fault in them belongs to the whole block.
+void AddressSpace::AddFrondResumes(const EmittedBlockInfo& block_info) {
+    for (const auto& [descriptor, offset] : block_info.frond_resumes) {
+        if (block_entries.insert({descriptor, block_info.entry_point + offset}).second) {
+            RelinkForDescriptor(descriptor, block_info.entry_point + offset);
+        }
+    }
+}
+
+// A block of its own for a location replaces the resume entry there.
+void AddressSpace::DropFrondResume(IR::LocationDescriptor descriptor) {
+    const auto iter = block_entries.find(descriptor);
+    if (iter == block_entries.end() || block_infos.contains(iter->second)) {
+        return;
+    }
+    if (fast_dispatch_table) {
+        if (FastDispatchEntry& slot = FastDispatchSlot(descriptor); slot.location_descriptor == descriptor.Value()) {
+            slot = {~u64(0), static_cast<CodePtr>(fast_dispatch_miss)};
+        }
+    }
+    block_entries.erase(iter);
+}
+
+void AddressSpace::DropFrondResumes(const EmittedBlockInfo& block_info) {
+    for (const auto& [descriptor, offset] : block_info.frond_resumes) {
+        const auto iter = block_entries.find(descriptor);
+        if (iter == block_entries.end() || iter->second != block_info.entry_point + offset) {
+            continue;
+        }
+        if (fast_dispatch_table) {
+            if (FastDispatchEntry& slot = FastDispatchSlot(descriptor); slot.location_descriptor == descriptor.Value()) {
+                slot = {~u64(0), static_cast<CodePtr>(fast_dispatch_miss)};
+            }
+        }
+        RelinkForDescriptor(descriptor, nullptr);
+        block_entries.erase(iter);
+    }
 }
 
 // Only entries in block_entries go in: never the dispatcher, which a cold block's lookup returns.
@@ -213,6 +254,7 @@ EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
 
     EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
 
+    DropFrondResume(block.Location());
     ASSERT(block_entries.insert({block.Location(), block_info.entry_point}).second);
     ASSERT(reverse_block_entries.insert({block_info.entry_point, block.Location()}).second);
     ASSERT(block_infos.insert({block_info.entry_point, block_info}).second);
@@ -222,6 +264,7 @@ EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
         block_references[target_descriptor].insert(block_info.entry_point);
     }
     RelinkForDescriptor(block.Location(), block_info.entry_point);
+    AddFrondResumes(block_info);
 
     mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
     ProtectCodeMemory();
@@ -247,6 +290,7 @@ EmittedBlockInfo AddressSpace::EmitUnregistered(IR::Block block) {
 void AddressSpace::Install(IR::LocationDescriptor location, const EmittedBlockInfo& block_info) {
     UnprotectCodeMemory();
 
+    DropFrondResume(location);
     ASSERT(block_entries.insert({location, block_info.entry_point}).second);
     ASSERT(reverse_block_entries.insert({block_info.entry_point, location}).second);
     ASSERT(block_infos.insert({block_info.entry_point, block_info}).second);
@@ -260,6 +304,7 @@ void AddressSpace::Install(IR::LocationDescriptor location, const EmittedBlockIn
     mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
 
     RelinkForDescriptor(location, block_info.entry_point);
+    AddFrondResumes(block_info);
 
     ProtectCodeMemory();
 

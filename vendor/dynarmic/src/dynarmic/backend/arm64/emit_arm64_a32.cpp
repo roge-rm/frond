@@ -304,6 +304,51 @@ void EmitIR<IR::Opcode::A32FrondCheckCycles>(oaknut::CodeGenerator& code, EmitCo
     const A32::LocationDescriptor current_location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
     const u64 before = ctx.block.FrondCyclesBefore(current_location.PC());
     const auto exit = GenSharedLabel();
+    // A run can also start here, from an entry out of line (frond_resumes), when nothing the instructions before
+    // left in host registers is used later (the get/set pass keeps no values across this check).
+    // Only where an instruction of the block follows: a check at its end location runs nothing, and an entry there
+    // would send a block that doesn't fit back to itself.
+    const bool inside = current_location.PC() < A32::LocationDescriptor{ctx.block.EndLocation()}.PC();
+    if (ctx.frond_checked && inside && ctx.block.GetCondition() == IR::Cond::AL && ctx.reg_alloc.NoMoreUses()) {
+        ctx.fpsr.Spill();
+        const auto here = GenSharedLabel();
+        code.l(*here);
+        ctx.deferred_emits.emplace_back([&code, &ctx, here, current_location, before, a32] {
+            ctx.ebi.frond_resumes.emplace_back(current_location.SetFrondChecked(true), code.xptr<CodePtr>() - ctx.ebi.entry_point);
+            // The dispatcher enters with the checked bit set; it comes off here, as at the block's start.
+            code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
+            code.MOV(Wscratch1, ~u32(8));
+            code.AND(Wscratch0, Wscratch0, Wscratch1);
+            code.STR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
+            // The page guard for the pages from here on, as at the block's start.
+            const u32 pc = current_location.PC();
+            const u32 last = A32::LocationDescriptor{ctx.block.EndLocation()}.PC() - 1;
+            if (const auto* guard = a32->FrondPageGuard(A32::LocationDescriptor{ctx.block.Location()}.FPSCR().Value())) {
+                for (u32 page = pc >> 12; page <= last >> 12 && page < (a32->frond_page_guard_end >> 12); page++) {
+                    oaknut::Label open;
+                    code.MOV(Xscratch0, reinterpret_cast<u64>(guard + page));
+                    code.LDRB(Wscratch0, Xscratch0);
+                    code.CBZ(Wscratch0, open);
+                    code.MOV(W1, pc);
+                    code.STR(W1, Xstate, offsetof(A32JitState, regs) + sizeof(u32) * 15);
+                    code.MOV(W1, page << 12);
+                    EmitRelocation(code, ctx, LinkTarget::FrondPageGuardExit);
+                    EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+                    code.l(open);
+                }
+            }
+            // The block's code counts the cycles left from its start.
+            if (before) {
+                if (oaknut::AddSubImm::is_valid(before)) {
+                    code.ADD(Xticks, Xticks, before);
+                } else {
+                    code.MOV(Xscratch0, before);
+                    code.ADD(Xticks, Xticks, Xscratch0);
+                }
+            }
+            code.B(*here);
+        });
+    }
     // Exits when Xticks - before - 1 is negative; NZCV may hold the guest's flags, so no compare.
     if (before + 1 < 4096) {
         code.SUB(Xscratch0, Xticks, static_cast<u32>(before + 1));
@@ -377,7 +422,8 @@ void EmitIR<IR::Opcode::A32FrondCheckDeadline>(oaknut::CodeGenerator& code, Emit
         code.AND(Wscratch0, Wscratch0, Wscratch1);
         code.CBNZ(Wscratch0, *exit);
     }
-    ctx.deferred_emits.emplace_back([&code, &ctx, exit, current_location] {
+    const bool tails = a32->frond_compiled_tails && !ctx.frond_checked && ctx.conf.enable_cycle_counting;
+    ctx.deferred_emits.emplace_back([&code, &ctx, exit, current_location, mask, tails] {
         code.l(*exit);
         EmitSetUpperLocationDescriptor(code, ctx, current_location, ctx.block.Location());
         code.MOV(Wscratch0, current_location.PC());
@@ -388,6 +434,27 @@ void EmitIR<IR::Opcode::A32FrondCheckDeadline>(oaknut::CodeGenerator& code, Emit
                 code.MOV(Xscratch0, before);
                 code.SUB(Xticks, Xticks, Xscratch0);
             }
+        }
+        if (tails) {
+            // The deadline bit alone (a callback's charges passed the block's guard) comes off. With cycles left the
+            // dispatcher goes on in the checked version from this instruction (its frond_resumes), else the run ends.
+            oaknut::Label out, retry, done;
+            code.LDR(Wscratch0, Xhalt);
+            code.MOV(Wscratch1, mask);
+            code.CMP(Wscratch0, Wscratch1);
+            code.B(NE, out);
+            code.l(retry);
+            code.LDAXR(Wscratch0, Xhalt);
+            code.BIC(Wscratch0, Wscratch0, Wscratch1);
+            code.STLXR(Wscratch2, Wscratch0, Xhalt);
+            code.CBNZ(Wscratch2, retry);
+            code.CMP(Xticks, 0);
+            code.B(LE, out);
+            code.LDR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
+            code.ORR(Wscratch0, Wscratch0, 8);
+            code.STR(Wscratch0, Xstate, offsetof(A32JitState, upper_location_descriptor));
+            EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+            code.l(out);
         }
         EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
     });

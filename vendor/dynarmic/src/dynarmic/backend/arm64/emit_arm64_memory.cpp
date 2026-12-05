@@ -143,7 +143,7 @@ u32 FrondNoteThrough(EmitContext& ctx, IR::Inst* inst) {
 
 void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, bool set) {
     if (!through) return;
-    code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
+    code.LDR(Xscratch1, Xstate, offsetof(A32JitState, frond_cost_hint));
     if (set) {
         code.MOV(Wscratch0, through);
         code.STR(Wscratch0, Xscratch1, 12300);
@@ -289,7 +289,7 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint).
     if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
-        code.MOV(Xscratch1, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
+        code.LDR(Xscratch1, Xstate, offsetof(A32JitState, frond_cost_hint));
         oaknut::Label left;
         code.LDR(Wscratch0, Xscratch1, 3072 * 4);
         code.CMP(Xticks, Xscratch0);
