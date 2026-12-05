@@ -43,6 +43,8 @@ struct A32EmitContext final : public EmitContext {
     u32 frond_guard = 0;
     // Frond: a checked block (A32::LocationDescriptor::FrondChecked): callbacks see guard 0.
     bool frond_checked = false;
+    // Frond: the checked block's entries before its later instructions (EmitA32FrondCheckCycles).
+    std::vector<std::pair<IR::LocationDescriptor, CodePtr>> frond_resumes;
 };
 
 class A32EmitX64 final : public EmitX64 {
@@ -64,6 +66,7 @@ public:
         CodePtr entrypoint = nullptr;
         size_t size = 0;
         u32 first_pc = 0, last_pc = 0;
+        std::vector<std::pair<IR::LocationDescriptor, CodePtr>> frond_resumes;
     };
     EmittedBlock EmitUnregistered(IR::Block& block);
     BlockDescriptor Install(const EmittedBlock& emitted);

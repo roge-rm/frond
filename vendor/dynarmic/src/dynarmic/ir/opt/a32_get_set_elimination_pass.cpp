@@ -206,6 +206,7 @@ void FlagsPass(IR::Block& block, bool memory_barriers) {
 
 void RegisterPass(IR::Block& block, bool memory_barriers) {
     using Iterator = IR::Block::iterator;
+    const bool checked = A32::LocationDescriptor{block.Location()}.FrondChecked();
 
     struct RegInfo {
         IR::Value register_value;
@@ -384,8 +385,10 @@ void RegisterPass(IR::Block& block, bool memory_barriers) {
             // Frond: a deadline, cycle or Thumb pair check only reads the halt word and the cycles left, and
             // its exit leaves the guest state as it is, so it's treated as an access: forgetting the values
             // there reloads every register after each access.
+            // In a checked block a cycle check forgets them all, so the code after it can be a resume entry
+            // (EmitIR<A32FrondCheckCycles>).
             const bool frond_check = inst->GetOpcode() == IR::Opcode::A32FrondCheckDeadline
-                                  || inst->GetOpcode() == IR::Opcode::A32FrondCheckCycles
+                                  || (inst->GetOpcode() == IR::Opcode::A32FrondCheckCycles && !checked)
                                   || inst->GetOpcode() == IR::Opcode::A32FrondCheckPair;
             if (inst->ReadsFromCoreRegister() || inst->WritesToCoreRegister() ||
                 (memory_barriers && !frond_check && HostSeesState(*inst))) {
