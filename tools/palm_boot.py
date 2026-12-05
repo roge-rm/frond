@@ -455,6 +455,20 @@ def zire_reminder(rows):
     return title == 320 and white > 0.7 * 80 * 53 and all(outline)
 
 
+def zire31_reminder(rows):
+    """The Zire 31's setup Reminder (160x160): a full-width blue title bar and border, a white body and OK, Snooze
+    and Go To buttons. Setup sets it as a one-time alarm an hour after Done; OK at (29, 140) clears it."""
+    if rows is None or len(rows) != 160 or len(rows[0]) != 160 * 4:
+        return False
+    def px(x, y):
+        return tuple(rows[y][4 * x:4 * x + 3])
+    title = sum(1 for x in range(160) if px(x, 2) == (49, 0, 156))
+    white = sum(1 for x in range(4, 156, 2) for y in range(20, 120, 2) if min(px(x, y)) > 230)
+    # The left and right outlines of OK and Snooze on y = 140, and the OK button's top and bottom.
+    outline = [sum(px(x, 140)) < 300 for x in (6, 52, 57, 102)] + [sum(px(29, y)) < 300 for y in (128, 153)]
+    return title == 160 and white > 0.7 * 76 * 50 and all(outline)
+
+
 def e2_setup(core, root):
     """Finish factory setup on blank NAND, or Date & Time on configured NAND."""
     rows = core.wait_frame(root / 'boot-frame.png', lambda rows: calibration_target(rows, 291, 292) or
@@ -1288,25 +1302,26 @@ def rx1950_setup(core, root):
     """The rx1950's first-boot wizard (240x320): tap to begin, five alignment targets, then location, stylus, pop-up
     menus (a tap and hold, Cut, another tap and hold, Paste), password (Skip) and complete. A tap on a page that has
     not settled is lost, so each step repeats until the screen changes."""
-    def screen(name):
+    def screen(name, top=135):
         # The title and instructions; a pop-up menu or a selection below them doesn't count as a new page.
-        return b''.join(core.frame(root / name)[:135])
+        return b''.join(core.frame(root / name)[:top])
 
-    def step(name, action, tries=5, wait=4, done=None):
-        before = screen(name + '-before.png')
+    def step(name, action, tries=5, wait=4, done=None, top=135):
+        # top=60 compares the title alone, for a page whose demo animates its instructions (stylus).
+        before = screen(name + '-before.png', top)
         for _ in range(tries):
             action()
             end = time.monotonic() + wait
             while time.monotonic() < end:
                 time.sleep(1)
                 rows = core.frame(root / (name + '.png'))
-                if rows is not None and (done(rows) if done else b''.join(rows[:135]) != before):
+                if rows is not None and (done(rows) if done else b''.join(rows[:top]) != before):
                     # A page paints in stages: wait until two frames a second apart match.
                     for _ in range(10):
-                        last = b''.join(rows[:135])
+                        last = b''.join(rows[:top])
                         time.sleep(1)
                         rows = core.frame(root / (name + '.png'))
-                        if rows is not None and b''.join(rows[:135]) == last:
+                        if rows is not None and b''.join(rows[:top]) == last:
                             return
                     return
         raise AssertionError(f'rx1950 wizard: {name} did not change the screen')
@@ -1321,8 +1336,8 @@ def rx1950_setup(core, root):
         time.sleep(3)
     time.sleep(12)
     nxt = lambda: core.tap(root, 205, 226, hold_ms=300)
-    step('rx-location', nxt)
-    step('rx-stylus', nxt)
+    step('rx-location', nxt, top=60)
+    step('rx-stylus', nxt, top=60)
     def hold_and_pick(hx, hy, px, py):
         core.tap(root, hx, hy, hold_ms=1800)
         time.sleep(1)
