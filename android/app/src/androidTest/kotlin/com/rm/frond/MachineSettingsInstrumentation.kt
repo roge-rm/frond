@@ -57,15 +57,17 @@ class MachineSettingsInstrumentation : Instrumentation() {
                     .putBoolean("sound", false).putBoolean("fastAudio", true).commit()
                 val legacy = MachineSettings.from(Settings.legacyMachine(targetContext, Device.TX).json())
                 check(legacy.size == ScreenSize.WHOLE && legacy.smoothing && !legacy.sound)
+                // Sessions.read gives a migrated machine its device's default engine.
+                val migrated = legacy.copy(engine = Device.TX.defaultEngine)
                 val session = create()
                 val sidecar = File(session.folder, "${session.id}.json")
                 val json = JSONObject(sidecar.readText()).apply { remove("settings") }
                 sidecar.writeText(json.toString())
-                check(read(session).settings == legacy)
+                check(read(session).settings == migrated)
                 check(preferences.getBoolean("fastAudio.palm-tx", false))
                 preferences.edit().putString("size", "FIT").putBoolean("sound", true)
                     .putBoolean("fastAudio.palm-tx", false).commit()
-                check(read(session).settings == legacy)
+                check(read(session).settings == migrated)
                 check(JSONObject(sidecar.readText()).has("settings"))
             }
             test("HomeModel edit save and same-model isolation") {
