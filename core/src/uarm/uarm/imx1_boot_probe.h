@@ -591,6 +591,8 @@ Imx1StateInfo imx1MachineLoadState(Imx1Machine*, const uint8_t* data, size_t siz
                                    uint32_t flags = 0, const char* buildNote = nullptr);
 const char* imx1StateStatusName(Imx1StateStatus status);
 void imx1MachineStop(Imx1Machine*);
+// Stops the machine and frees all of it: core, JIT, RAM, ROM copy and board. The pointer is gone afterwards.
+void imx1MachineDestroy(Imx1Machine*);
 // One process-owned CPU with optional bootstrap registers/RAM and qualified interrupt inputs.
 Imx1ProbeResult imx1BootProbe(const uint8_t* rom, uint32_t size, Imx1ProbeEntry entry,
                             uint32_t steps, Imx1ProbeObserver observer = nullptr, void* context = nullptr,

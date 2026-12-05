@@ -458,6 +458,9 @@ bool cpuArm920JitOn(const ArmCpu*);
 // Frees the Fast blocks JIT and its compile thread: for a CPU that won't run again, or before a fork(), after
 // which cpuArm920SetJit makes a new one.
 void cpuArm920DropJit(ArmCpu*);
+// Frees an ARM920 core made by cpuInit with the MMU memory system and no GDB stub, with its JIT, MMU, icache and
+// CP15. Its memory, patch dispatch, PACE patch and system state stay with the caller.
+void cpuArm920Destroy(ArmCpu*);
 // Stop the compile worker before releasing memory that backs the JIT.
 void cpuDropJit(ArmCpu*);
 // Most instructions a JIT run can pass its budget by, plus one.

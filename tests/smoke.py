@@ -51,7 +51,8 @@ SDK = Path.home() / 'Projects/palm/palm-os-sdk/sdk-5r3'
 # nor or boot_nand, and optional nand: read-only firmware under PALM. setup takes a cold boot to
 # the launcher. app: database name launched from the launcher, taps: pen taps inside it, area: the part of
 # the screen (x0, y0, x1, y1) the app and the taps change. reminder: a check in tools/palm_boot.py for a
-# one-time setup reminder that comes due once the session is old enough, dismissed with OK before the steps.
+# one-time setup reminder that comes due once the session is old enough, dismissed with OK (reminder_ok, default
+# (50, 280)) before the steps.
 SMOKE = {
     'palm-tx': {'nor': 'TX/Palm-TX-5.4-nor.bin', 'nand': 'TX/Palm-TX-5.4-nand.bin', 'setup': 'tx_setup',
                 'app': 'Date Book', 'taps': [(100, 100)], 'area': (0, 0, 320, 448)},
@@ -74,7 +75,8 @@ SMOKE = {
                             'app': 'Calendar-PDat', 'taps': [(131, 14)], 'area': (0, 0, 320, 320),
                             'media': 'none', 'audio': 'speaker-focused'},
     'palm-zire-31': {'nor': 'Zire-31/Palm-Zire-31-nor.bin', 'nand': None, 'setup': 'zire31_setup',
-                     'app': 'Calculator', 'taps': [(30, 100)], 'area': (0, 0, 160, 160)},
+                     'app': 'Calculator', 'taps': [(30, 100)], 'area': (0, 0, 160, 160),
+                     'reminder': 'zire31_reminder', 'reminder_ok': (29, 140)},
     'palm-z22': {'boot_nand': 'Z22/Palm-Z22-nand.bin', 'setup': 'z22_setup',
                  'app': 'Calendar-PDat', 'taps': [(15, 153)], 'area': (0, 0, 160, 160),
                  'media': 'none', 'audio': 'speaker-focused'},
@@ -368,6 +370,21 @@ def differing(a, b, area):
     return count / ((x1 - x0) * (y1 - y0))
 
 
+def settled(run, path, area, seconds=30):
+    """The frame once area has stayed the same for two seconds, else the last frame after seconds. Some apps draw in
+    stages for several seconds (the T|X Date Book's Agenda view), and a tap or a save in between catches a half-drawn
+    screen."""
+    end, frames = time.monotonic() + seconds, []
+    while True:
+        rows = run.frame(path)
+        frames = (frames + [rows])[-3:]
+        if len(frames) == 3 and all(frames) and all(differing(frames[0], f, area) == 0 for f in frames[1:]):
+            return rows
+        if time.monotonic() > end:
+            return rows
+        time.sleep(1)
+
+
 def card_image(path, host_file):
     with path.open('wb') as card:
         card.truncate(SD_MIB << 20)
@@ -523,7 +540,7 @@ def clear_reminder(device, work, session):
         time.sleep(3)
         if not check(run.frame(work / 'reminder.png')):
             return session, None
-        run.tap(work, 50, 280)
+        run.tap(work, *SMOKE[device].get('reminder_ok', (50, 280)))
         run.wait_frame(work / 'reminder-cleared.png', lambda rows: rows is not None and not check(rows), 30)
         run.ready()
         cleared = work / 'cleared.session'
@@ -605,6 +622,19 @@ def sibo_app_frame(before, area, minimum):
     return settled
 
 
+def sibo_booted(run, path, seconds=60):
+    """The System screen once it has held for two seconds. Reopening a SIBO session is a warm boot, and the first
+    frames can still show the saved screen before the boot clears it, so keys sent then are lost."""
+    end, streak = time.monotonic() + seconds, 0
+    while True:
+        rows = run.frame(path)
+        streak = streak + 1 if palm_boot.sibo_system(rows) else 0
+        if streak >= 3:
+            return rows
+        need(time.monotonic() < end, 'the System screen did not settle after the warm boot')
+        time.sleep(1)
+
+
 def copy_sibo_session(device, work):
     source = session_path(device)
     target = work / 'source'
@@ -626,7 +656,7 @@ def smoke_sibo(device):
         target = work / f'saved-{engine}'
         run = Run(device, work, session, extra=('--engine', engine, '--speed', 'uncapped', '--emulated-time'))
         try:
-            run.wait_frame(work / f'startup-{engine}.png', palm_boot.sibo_system, 60)
+            sibo_booted(run, work / f'startup-{engine}.png')
             run.boot.replay([event for i, key in enumerate(cfg['keys'])
                              for event in (f'{i * 500} key-down {key}', f'{i * 500 + 180} key-up {key}')])
             selection = work / f'selected-{engine}.png'
@@ -827,12 +857,12 @@ def smoke(device, probes):
             run.ready()
             run.control.retry_ready('launch-app', cfg['app'], 60)
             time.sleep(3)
-        opened = run.frame(work / 'app.png')
+        opened = settled(run, work / 'app.png', cfg['area'])
         need(opened and differing(launcher, opened, cfg['area']) > .05, f'{cfg["app"]} did not open')
         for x, y in cfg['taps']:
             run.tap(work, x, y)
         time.sleep(1)
-        tapped = run.frame(work / 'tapped.png')
+        tapped = settled(run, work / 'tapped.png', cfg['area'])
         need(differing(opened, tapped, cfg['area']) > 0, 'the tap changed nothing')
         steps.append('app+tap')
         run.require('save', work / 'saved.session')
@@ -857,7 +887,7 @@ def list_devices(devices):
         files = [cfg.get(k) for k in ('boot_nand', 'nor', 'nand', 'os', 'cf', 'hdd1', 'font_rom') if cfg.get(k)]
         recipe = cfg.get('setup') or 'psion'
         found = [(PALM / f).is_file() for f in files]
-        ok = hasattr(palm_boot, recipe) or cfg.get('psion') or recipe == 'device_emulator_setup'
+        ok = hasattr(palm_boot, recipe) or cfg.get('psion') or cfg.get('sibo') or recipe == 'device_emulator_setup'
         bad += not ok
         print(f'{device:28} {core:10} {recipe:16} firmware {"found" if found and all(found) else "missing"}'
               f'{"" if ok else "  NO RECIPE"}')
