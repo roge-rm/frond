@@ -27,14 +27,31 @@ class MachineSettingsInstrumentation : Instrumentation() {
         return result!!.getOrThrow()
     }
 
+    private val tests = mutableListOf<Pair<String, () -> Unit>>()
+
     private fun test(name: String, work: () -> Unit) {
+        tests += name to work
+    }
+
+    // Reports each test with the status keys and codes AndroidJUnitRunner uses (1 start, 0 pass, -2 fail), so
+    // connectedDebugAndroidTest counts them.
+    private fun runTests() = tests.forEachIndexed { index, (name, work) ->
+        fun status(stream: String? = null, stack: String? = null) = Bundle().apply {
+            putString("class", this@MachineSettingsInstrumentation.javaClass.name)
+            putString("test", name)
+            putInt("numtests", tests.size)
+            putInt("current", index + 1)
+            stream?.let { putString("stream", it) }
+            stack?.let { putString("stack", it) }
+        }
+        sendStatus(1, status())
         try {
             work()
             passed++
-            sendStatus(0, Bundle().apply { putString("stream", "PASS $name\n") })
+            sendStatus(0, status("PASS $name\n"))
         } catch (e: Throwable) {
             failures += "$name: ${e.stackTraceToString()}"
-            sendStatus(-1, Bundle().apply { putString("stream", "FAIL ${failures.last()}\n") })
+            sendStatus(-2, status("FAIL ${failures.last()}\n", e.stackTraceToString()))
         }
     }
 
@@ -173,6 +190,7 @@ class MachineSettingsInstrumentation : Instrumentation() {
                 check(Sessions.read(targetContext, session.id) == null)
                 check(model.machineDraft == null)
             }
+            runTests()
         } catch (e: Throwable) {
             failures += e.stackTraceToString()
         } finally {

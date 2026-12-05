@@ -95,6 +95,17 @@ For a heavier workload than the probes, install the app with `install FILE` and 
 - Native sound apps (Acidulite): play after Stop and after Bench, with `tests/fixtures/acidulite-controls.replay` and `check-native-audio.py --seconds 60 --export-databases`, without `--continuous`.
 - Record the app version, firmware, settings and session so later runs use the same workload. Keep RAM exports and recordings out of Git, they hold every installed database.
 
+## Android tests
+
+- `cd android && heavy build ./gradlew assembleDebug testDebugUnitTest` builds the app and runs the JVM unit tests. `-Pfrond.abis=x86_64` (or `arm64-v8a`) builds only that ABI.
+- The instrumented tests in `android/app/src/androidTest` run on a device or AVD. `MachineSettingsInstrumentation` checks machine settings, session metadata and HomeModel against Android's real preferences and files, without starting a guest. It has 8 tests.
+- With the emulator on Frond's own adb server (start it with `ANDROID_ADB_SERVER_PORT=5050` in its environment so it registers there), run them through Gradle with the same variable so its test runner finds the device:
+
+  `cd android && ANDROID_ADB_SERVER_PORT=5050 ANDROID_SERIAL=emulator-5580 heavy build ./gradlew connectedDebugAndroidTest -Pfrond.abis=x86_64 --no-daemon`
+
+  `--no-daemon` makes sure the variable reaches the build, as a running daemon keeps the environment it started with. `ANDROID_SERIAL` keeps it to the emulator when real devices are on the same server. The results are in `android/app/build/outputs/androidTest-results/connected/debug/`, a failing test fails the build, and Gradle uninstalls the app afterwards.
+- By hand, after installing both debug APKs: `adb -P 5050 -s emulator-5580 shell am instrument -w com.rm.frond.debug.test/com.rm.frond.MachineSettingsInstrumentation`. It ends with `N boundary tests passed, M failed`.
+
 ## Packages and CI
 
 - `make deb` builds the amd64 package, `make deb-arm64` the arm64 one (Docker only, built from a fresh core). `python3 tools/check-package.py [--architecture arm64] FILE.deb` checks version, architecture, dependencies, ownership, modes and the full file list without installing it.
