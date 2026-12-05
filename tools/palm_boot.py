@@ -39,8 +39,9 @@ DEVICES_68K = profile_devices(PROFILES, 'runs_68k')
 # EPOC devices (the Psion Revo): run by frond from their ROM image, but not Palm OS runner devices.
 DEVICES_EPOC = profile_devices(PROFILES, lambda p: p['os'] == 'epoc' and p['device_type'] >= 0)
 DEVICES_HPLX = profile_devices(PROFILES, lambda p: p['name'] == 'hp-360lx')
-# The HP iPAQ rx1950 (Windows Mobile 5) and the Sharp Zaurus models (Linux): run by frond from their own firmware.
-DEVICES_OTHER_ARM = profile_devices(PROFILES, lambda p: p['name'] == 'hp-ipaq-rx1950' or p['name'].startswith('sharp-zaurus-'))
+# Windows Mobile and Zaurus Linux devices run by frond from their own firmware.
+DEVICES_OTHER_ARM = profile_devices(PROFILES, lambda p: p['name'] == 'hp-ipaq-rx1950' or
+                                  p['name'] == 'microsoft-device-emulator' or p['name'].startswith('sharp-zaurus-'))
 ROM_DEVICES = {**DEVICES, **DEVICES_68K, **DEVICES_EPOC, **DEVICES_HPLX, **DEVICES_OTHER_ARM}
 
 

@@ -21,6 +21,7 @@
 // packable names at the archive or destination root.
 namespace frondMachine {
 constexpr const char* sdSibling = "sd.frondsd";
+constexpr const char* storageCardDirectory = "storage-card";
 // The Zodiac's second SD slot (the W4200's), in its own card store.
 constexpr const char* sd2Sibling = "sd2.frondsd";
 constexpr const char* cfSibling = "cf.frondcf";

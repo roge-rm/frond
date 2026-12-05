@@ -10,10 +10,14 @@ class SpitzCfEthernet {
     using Transmit = void (*)(void*, const uint8_t*, size_t);
     inline static constexpr std::array<uint8_t, 6> mac{0x02, 0x46, 0x52, 0x4f, 0x4e, 0x01};
 
+    SpitzCfEthernet() = default;
+    explicit SpitzCfEthernet(bool deviceEmulator) : deviceEmulator(deviceEmulator) {}
+
     static uint8_t Attribute(uint32_t offset);
     void Reset();
     void Access(uint32_t port, bool write, uint8_t* data, unsigned size,
                 Transmit transmit, void* context);
+    bool MemoryAccess(uint32_t address, bool write, uint8_t* data, unsigned size);
     bool Receive(const uint8_t* data, size_t size);
     bool Irq() const { return interruptStatus & interruptMask; }
 
@@ -31,6 +35,7 @@ class SpitzCfEthernet {
     static constexpr uint16_t ramBase = 0x4000;
     static constexpr unsigned ramSize = 0x4000;
 
+    bool deviceEmulator = false;
     uint8_t command = 0x21;
     uint8_t pageStart = 0, pageStop = 0, boundary = 0, currentPage = 0;
     uint8_t transmitPage = 0, transmitStatus = 0, receiveStatus = 0;

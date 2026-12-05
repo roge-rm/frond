@@ -15,26 +15,28 @@ enum class DisplayMode {
     mode_160x160 = 1, mode_160x220 = 2, mode_240x240 = 3, mode_240x320 = 4,
     mode_320x320 = 5, mode_320x480 = 6, mode_480x480 = 7, mode_480x720 = 8, mode_560x160 = 9,
     mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13, mode_320x200 = 14, mode_640x320 = 15,
-    mode_240x160 = 16, mode_240x100 = 17, mode_240x80 = 18
+    mode_240x160 = 16, mode_240x100 = 17, mode_240x80 = 18, mode_176x220 = 19, mode_320x240 = 20,
+    mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom };
-enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator };
+enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator };
 // Which board model runs it. ez328 and vz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
-                          pxa270Treo650, siboAsic9 };
+                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
                        treo650, zire31, pilotProfessional,
                        t615c, n710c, nx70v,
-                       revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx, sibo };
+                       revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx, sibo,
+                       deviceEmulator };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -84,9 +86,9 @@ struct DeviceFrontend5 {
 };
 
 // The picker's groups, in the order it lists them. psion isn't listed until a Psion is offered.
-enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion };
+enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft };
 inline constexpr DeviceGroup5 deviceGroups5[] = {DeviceGroup5::palmOs5, DeviceGroup5::palmClassic, DeviceGroup5::sonyClie,
-    DeviceGroup5::tapwave, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion};
+    DeviceGroup5::tapwave, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion, DeviceGroup5::microsoft};
 inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
     switch (group) {
         case DeviceGroup5::palmOs5: return "Palm OS 5";
@@ -98,6 +100,7 @@ inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
         case DeviceGroup5::ibm: return "IBM";
         case DeviceGroup5::sharp: return "Sharp";
         case DeviceGroup5::psion: return "Psion";
+        case DeviceGroup5::microsoft: return "Microsoft";
         case DeviceGroup5::none: break;
     }
     return "";
@@ -666,6 +669,14 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "hp-360lx", 640, 240, 0, 266, "", "power", -1, -1, -1, -1, false, false, false, "", "hp-360lx"},
      0, 0, 60000000},
+    {deviceTypeMicrosoftDeviceEmulator, "microsoft-device-emulator", "Microsoft Device Emulator", DeviceGroup5::microsoft, 0,
+     DeviceCohort5::deviceEmulator, DeviceSupport5::deviceEmulatorDesktop, DeviceDetect5::deviceEmulator, 0, 0,
+     DeviceBoard5::s3c2410DeviceEmulator, DeviceArt::deviceEmulator,
+     {false, false, false, false, false, false, false, true, true, false, false, false, false, false, false, 3, true},
+     0, 0, 64u << 20, 256u << 20, DisplayMode::mode_240x320,
+     (1u << 3) | (1u << 4) | (1u << 5) | (1u << 7) | (1u << 11) | (0x3fu << 19),
+     false, DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "", 240, 320, 0, 164, "Contacts|Calendar|Soft key 1|Soft key 2", "up|down|left|right|centre|home|back|app1|app2|app3|app4|power"}, 0, 0, 203000000},
 };
 
 // The HP iPAQ rx1950's firmware Frond runs: HP's WM5 ROM (OS 5.1.1702, ROM 1.01.00 ENG) as the CEBL.nbf
@@ -1245,7 +1256,8 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
     return profile && profile->board != DeviceBoard5::none && profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::s3c2442Rx1950 &&
            profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
-           profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9;
+           profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9 &&
+           profile->board != DeviceBoard5::s3c2410DeviceEmulator;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -1254,7 +1266,8 @@ enum class DeviceOs5 { palmOs, windowsCe, linuxOs, epoc };
 inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (profile.board == DeviceBoard5::pxa270Spitz) return DeviceOs5::linuxOs;
     if (deviceTypeIsPsionEpoc5(profile.deviceType) || deviceTypeIsSibo5(profile.deviceType)) return DeviceOs5::epoc;
-    if (profile.board == DeviceBoard5::s3c2442Rx1950 || profile.board == DeviceBoard5::sh7707HpLx)
+    if (profile.board == DeviceBoard5::s3c2442Rx1950 || profile.board == DeviceBoard5::sh7707HpLx ||
+        profile.board == DeviceBoard5::s3c2410DeviceEmulator)
         return DeviceOs5::windowsCe;
     return DeviceOs5::palmOs;
 }
@@ -1475,7 +1488,7 @@ inline bool deviceProfileSupportsRam5(int32_t deviceType, uint32_t bytes) {
 
 inline bool deviceProfileSupportsDisplay5(int32_t deviceType, int32_t mode) {
     const auto* profile = deviceProfile5(deviceType);
-    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_240x80) && (profile->displayModes & (1u << mode));
+    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_480x854) && (profile->displayModes & (1u << mode));
 }
 
 enum class DeviceFirmwareError5 { none, unknownDevice, norSize, explicitNand, nandSize, norLayout };

@@ -114,7 +114,7 @@ int main() {
                 p.board == DeviceBoard5::ez328 ||
                 p.deviceType == deviceTypeFrankenE2 || p.board == DeviceBoard5::vz328 || p.deviceType == deviceTypeRx1950 ||
                 deviceTypeIsPsionEpoc5(p.deviceType) || deviceTypeIsSibo5(p.deviceType) ||
-                p.deviceType == deviceTypeHp360lx || deviceTypeIsZaurus5(p.deviceType)));
+                p.deviceType == deviceTypeHp360lx || p.deviceType == deviceTypeMicrosoftDeviceEmulator || deviceTypeIsZaurus5(p.deviceType)));
         assert((p.deviceType == deviceTypeZire72) == (p.board == DeviceBoard5::pxa270Zire72));
         assert((p.deviceType == deviceTypeZire31) == (p.board == DeviceBoard5::pxa255Zire31));
         assert((p.deviceType == deviceTypePalmZ22) == (p.board == DeviceBoard5::s3c2410Z22));
@@ -135,6 +135,7 @@ int main() {
                 : p.deviceType == deviceTypeDana ? ram == (8u << 20)
                 : p.deviceType == deviceTypeDanaWireless ? ram == (16u << 20)
                 : (p.deviceType == deviceTypeRx1950 || p.deviceType == deviceTypeTreo650) ? ram == (32u << 20)
+                : p.deviceType == deviceTypeMicrosoftDeviceEmulator ? ram == (64u << 20) || ram == (128u << 20)
                 : deviceTypeIsZaurus5(p.deviceType) ? ram == (64u << 20)
                 : p.deviceType == deviceTypePsionSeries5 ? ram == (4u << 20) || ram == (8u << 20)
                 : p.deviceType == deviceTypePsionRevo || p.deviceType == deviceTypeHp360lx ? ram == (8u << 20)
@@ -148,7 +149,8 @@ int main() {
         }
         for (int mode : {INT_MIN, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, INT_MAX}) {
             const bool expected = mode >= 1 && mode <= int(DisplayMode::mode_240x80) &&
-                ((p.deviceType == deviceTypePV && mode <= 8) || mode == int(p.defaultDisplay));
+                ((p.deviceType == deviceTypePV && mode <= 8) || mode == int(p.defaultDisplay) ||
+                 (p.deviceType == deviceTypeMicrosoftDeviceEmulator && (mode == 3 || mode == 5 || mode == 7 || mode == 11)));
             assert(deviceConfigurationDeviceSupportsDisplayMode(p.deviceType, DisplayMode(mode)) == expected);
         }
         const bool nandBoot = p.detect == DeviceDetect5::nandBoot;
@@ -192,7 +194,7 @@ int main() {
         nor.resize(at + 12);
         assert(!inspect().profile && !inspect().hasHeader);
     }
-    assert(desktopCount == 59 && names.size() == 62 && types.size() == 60);
+    assert(desktopCount == 60 && names.size() == 63 && types.size() == 61);
     assert(std::string(deviceName5(deviceTypeTX)) == "palm-tx" && std::string(deviceName5(deviceTypeE2)) == "palm-e2");
     assert(deviceProfileNamed5("palm-tx")->capabilities.serial && deviceProfileNamed5("palm-e2")->capabilities.serial);
     // Unknown names are refused, including numbers, old ids, case and prefixes.
@@ -200,7 +202,7 @@ int main() {
         assert(!deviceProfileNamed5(name) && deviceTypeNamed5(name) == deviceTypeInvalid);
     }
     assert(!deviceProfileNamed5(nullptr) && !deviceName5(deviceTypeInvalid) && !deviceName5(99));
-    const int lastDevice = std::max(int(deviceTypeAcornPocketBook), int(deviceTypeTreo650));
+    const int lastDevice = deviceTypeMicrosoftDeviceEmulator;
     for (int id : {INT_MIN, -1, lastDevice + 1, 99, INT_MAX}) {
         assert(!deviceProfile5(id) && !deviceProfileSupportsDesktop5(id));
         assert(!deviceProfileSupportsRam5(id, 32u << 20));
@@ -464,7 +466,8 @@ int main() {
                                              p.deviceType == deviceTypeRx1950 || p.deviceType == deviceTypeTreo650 ||
                                              deviceTypeIsZaurus5(p.deviceType) ||
                                              deviceTypeIsPsion5mxFamily5(p.deviceType) || p.deviceType == deviceTypePsionSeries5 ||
-                                             p.deviceType == deviceTypeGeofoxOne));
+                                             p.deviceType == deviceTypeGeofoxOne ||
+                                             p.deviceType == deviceTypeMicrosoftDeviceEmulator));
     }
     for (const auto& p : deviceProfiles5) assert(p.capabilities.backgroundPanel == (p.deviceType == deviceTypeTG50));
     // The snap-on modem: the III series and the V series connectors; the m100 series and the T415 (USB cradle) have none.
@@ -738,6 +741,7 @@ static void originalHz() {
                (pxa270 ? 312000000u : clock200 ? 200000000u : p.deviceType == deviceTypeRx1950 ? 296352000u :
                 deviceTypeIsZaurus5(p.deviceType) ? 416000000u : deviceTypeIsWindermere5(p.deviceType) ? 36864000u :
                 (p.deviceType == deviceTypePsionSeries5 || p.deviceType == deviceTypeOregonOsaris || p.deviceType == deviceTypeGeofoxOne) ? 18432000u :
+                p.deviceType == deviceTypeMicrosoftDeviceEmulator ? 203000000u :
                 p.deviceType == deviceTypeHp360lx ? 60000000u : deviceTypeIsAsic1Sibo5(p.deviceType) ? 3840000u :
                 deviceTypeIsAsic9Mx5(p.deviceType) ? 27648000u : deviceTypeIsSibo5(p.deviceType) ? 7680000u : 100000000u));
     }
@@ -1561,7 +1565,8 @@ static void pickerGroups() {
         const bool sibo = deviceTypeIsSibo5(p.deviceType);
         const unsigned firstYear = sibo ? 1991 : 1996;
         // A zero month represents a SIBO release documented to the year.
-        if (year < firstYear || year > 2010 || month > 12 || (month == 0 && !sibo)) {
+        if (p.deviceType != deviceTypeMicrosoftDeviceEmulator &&
+            (year < firstYear || year > 2010 || month > 12 || (month == 0 && !sibo))) {
             std::cerr << p.name << " has no release date\n";
             assert(false);
         }

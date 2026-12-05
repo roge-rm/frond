@@ -2173,6 +2173,359 @@
           "input": "94548da67e2bd742"
         }
       }
+    },
+    "device-emulator-wm61-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6.1 Professional (Device Emulator).bin",
+      "instructions": 7000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "4218e3df121b48cb",
+          "pcm_hash": "none",
+          "input": "5ba40f9fc76c0ef8"
+        },
+        "fast": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 3224684383,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "4218e3df121b48cb",
+          "pcm_hash": "none",
+          "input": "5ba40f9fc76c0ef8"
+        }
+      }
+    },
+    "device-emulator-wm61-busy": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6.1 Professional (Device Emulator).bin",
+      "instructions": 8700000000,
+      "replay": "device-emulator-wm61-busy.replay",
+      "results": {
+        "exact": {
+          "guest_ns": 42857142857,
+          "cycles": 8700000000,
+          "instructions": 8700000000,
+          "jit_instructions": 0,
+          "lcd_frames": 4,
+          "changed_frames": 3,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "766280d98e7776ab",
+          "pcm_hash": "none",
+          "input": "80e70238da25c681"
+        },
+        "fast": {
+          "guest_ns": 42857142857,
+          "cycles": 8700000000,
+          "instructions": 8700000000,
+          "jit_instructions": 3358406100,
+          "lcd_frames": 4,
+          "changed_frames": 3,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "766280d98e7776ab",
+          "pcm_hash": "none",
+          "input": "80e70238da25c681"
+        }
+      }
+    },
+    "device-emulator-wm6-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6 Professional (Device Emulator).bin",
+      "instructions": 7000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "b0b08bfdd7ca0c31",
+          "pcm_hash": "none",
+          "input": "1ff9af8a42d852a6"
+        },
+        "fast": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 2253677024,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "b0b08bfdd7ca0c31",
+          "pcm_hash": "none",
+          "input": "1ff9af8a42d852a6"
+        }
+      }
+    },
+    "device-emulator-wm614-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6.1.4 Professional (Device Emulator).bin",
+      "instructions": 7000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "4198814510e4c75f",
+          "pcm_hash": "none",
+          "input": "e1e4abc97d507eb5"
+        },
+        "fast": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 3292800754,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "4198814510e4c75f",
+          "pcm_hash": "none",
+          "input": "e1e4abc97d507eb5"
+        }
+      }
+    },
+    "device-emulator-wm65-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6.5 Professional (Device Emulator).bin",
+      "instructions": 15000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 73891625615,
+          "cycles": 15000000000,
+          "instructions": 15000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "2b8ef3ccb9e96283",
+          "pcm_hash": "none",
+          "input": "d11ef5e9cd21811a"
+        },
+        "fast": {
+          "guest_ns": 73891625615,
+          "cycles": 15000000000,
+          "instructions": 15000000000,
+          "jit_instructions": 6095191229,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "2b8ef3ccb9e96283",
+          "pcm_hash": "none",
+          "input": "d11ef5e9cd21811a"
+        }
+      }
+    },
+    "device-emulator-wm653-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6.5.3 Professional (Device Emulator).bin",
+      "instructions": 15000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 73891625615,
+          "cycles": 15000000000,
+          "instructions": 15000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "7ded81dba8d1d5b1",
+          "pcm_hash": "none",
+          "input": "af7087ff0a2154c4"
+        },
+        "fast": {
+          "guest_ns": 73891625615,
+          "cycles": 15000000000,
+          "instructions": 15000000000,
+          "jit_instructions": 8514845362,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "7ded81dba8d1d5b1",
+          "pcm_hash": "none",
+          "input": "af7087ff0a2154c4"
+        }
+      }
+    },
+    "device-emulator-ppc2003se-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Pocket PC 2003 SE (ARM, Device Emulator).bin",
+      "instructions": 7000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "0a8fa538407bf713",
+          "pcm_hash": "none",
+          "input": "7c4b6f77c70bd25d"
+        },
+        "fast": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 1714585758,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "0a8fa538407bf713",
+          "pcm_hash": "none",
+          "input": "7c4b6f77c70bd25d"
+        }
+      }
+    },
+    "device-emulator-wm6std-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6 Standard QVGA (Device Emulator).bin",
+      "instructions": 12000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 59113300492,
+          "cycles": 12000000000,
+          "instructions": 12000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "cddfe51902e271d3",
+          "pcm_hash": "none",
+          "input": "a8caba22e8f9aa4f"
+        },
+        "fast": {
+          "guest_ns": 59113300492,
+          "cycles": 12000000000,
+          "instructions": 12000000000,
+          "jit_instructions": 2482701985,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "cddfe51902e271d3",
+          "pcm_hash": "none",
+          "input": "a8caba22e8f9aa4f"
+        }
+      }
+    },
+    "device-emulator-wm61-vga-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6.1 Professional VGA (Device Emulator).bin",
+      "instructions": 7000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "66eb398d61b0944d",
+          "pcm_hash": "none",
+          "input": "ac065627eeefc786"
+        },
+        "fast": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 4084392773,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "66eb398d61b0944d",
+          "pcm_hash": "none",
+          "input": "ac065627eeefc786"
+        }
+      }
+    },
+    "device-emulator-wm61-wvga-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6.1 Professional WVGA (Device Emulator).bin",
+      "instructions": 7000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "26f13e758695f5c2",
+          "pcm_hash": "none",
+          "input": "7334f87ba0025506"
+        },
+        "fast": {
+          "guest_ns": 34482758620,
+          "cycles": 7000000000,
+          "instructions": 7000000000,
+          "jit_instructions": 3243533913,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "26f13e758695f5c2",
+          "pcm_hash": "none",
+          "input": "7334f87ba0025506"
+        }
+      }
+    },
+    "device-emulator-wm653-fwvga-boot": {
+      "runner": "device-emulator",
+      "images": "DEVICE_EMULATOR_FIRMWARE",
+      "rom": "Windows Mobile 6.5.3 Professional FWVGA (Device Emulator).bin",
+      "instructions": 15000000000,
+      "results": {
+        "exact": {
+          "guest_ns": 73891625615,
+          "cycles": 15000000000,
+          "instructions": 15000000000,
+          "jit_instructions": 0,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "184ff14273a00dea",
+          "pcm_hash": "none",
+          "input": "5cda2ad6646ad42d"
+        },
+        "fast": {
+          "guest_ns": 73891625615,
+          "cycles": 15000000000,
+          "instructions": 15000000000,
+          "jit_instructions": 10070361931,
+          "lcd_frames": 1,
+          "changed_frames": 1,
+          "pcm_frames": 0,
+          "frame_sequence_hash": "184ff14273a00dea",
+          "pcm_hash": "none",
+          "input": "5cda2ad6646ad42d"
+        }
+      }
     }
   }
 }

@@ -380,7 +380,7 @@ void cpuFinishInjectedCall(struct ArmCpu *cpu, T &loader);
 
 // Diagnostic cache/buffer guards do not report an architectural external abort.
 void cpuArm920SetIcacheIndexCompatibility(ArmCpu*, bool);
-void cpuArm920SetMemoryCheck(ArmCpu*, Arm920MemoryCheck, void*);
+void cpuArm920SetMemoryCheck(ArmCpu*, Arm920MemoryCheck, void*, bool coherent = false);
 Arm920DataGuard cpuArm920DataGuard(ArmCpu*);
 // Where the ARM920T data cache keeps its guard, for a caller that checks it every step; null on other CPUs.
 const Arm920DataGuard* cpuArm920DataGuardAt(ArmCpu*);

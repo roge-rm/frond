@@ -2,12 +2,12 @@
 
 // Clock and power. Reset values from the manual's register table.
 void S3cClock::reset() {
-    locktime = 0xffffffff;
-    mpllcon = 0x00096030;
-    upllcon = 0x0004d030;
-    clkcon = 0x00fffff0;
+    locktime = model == Model::s3c2410 ? 0xffffff : 0xffffffff;
+    mpllcon = model == Model::s3c2410 ? 0x5c080 : 0x96030;
+    upllcon = model == Model::s3c2410 ? 0x28080 : 0x4d030;
+    clkcon = model == Model::s3c2410 ? 0x7fff0 : 0xfffff0;
     clkslow = 0x4;
-    clkdivn = s3c2410 ? 0 : 0x4;
+    clkdivn = model == Model::s3c2442 ? 0x4 : 0;
     camdivn = 0;
     refreshRates();
 }
@@ -20,7 +20,10 @@ S3cAccess S3cClock::read(uint32_t offset, uint32_t& value) {
         case 0x0c: value = clkcon; break;
         case 0x10: value = clkslow; break;
         case 0x14: value = clkdivn; break;
-        case 0x18: value = camdivn; break;
+        case 0x18:
+            if (model == Model::s3c2410) return S3cAccess::unknown;
+            value = camdivn;
+            break;
         default: return S3cAccess::unknown;
     }
     return S3cAccess::ok;
@@ -28,13 +31,20 @@ S3cAccess S3cClock::read(uint32_t offset, uint32_t& value) {
 
 S3cAccess S3cClock::write(uint32_t offset, uint32_t value) {
     switch (offset) {
-        case 0x00: locktime = value; return S3cAccess::ok;
+        case 0x00:
+            locktime = model == Model::s3c2410 ? value & 0xffffff : value;
+            return S3cAccess::ok;
         case 0x04: mpllcon = value & 0xff3f3; break;
         case 0x08: upllcon = value & 0xff3f3; break;
-        case 0x0c: clkcon = value & 0x00fffffc; return S3cAccess::ok;
+        case 0x0c:
+            clkcon = value & (model == Model::s3c2410 ? 0x7fffc : 0xfffffc);
+            return S3cAccess::ok;
         case 0x10: clkslow = value & 0xb7; break;
-        case 0x14: clkdivn = value & 0xf; break;
-        case 0x18: camdivn = value & 0x1f1f; break;
+        case 0x14: clkdivn = value & (model == Model::s3c2410 ? 7 : 0xf); break;
+        case 0x18:
+            if (model == Model::s3c2410) return S3cAccess::unknown;
+            camdivn = value & 0x1f1f;
+            break;
         default: return S3cAccess::unknown;
     }
     refreshRates();
@@ -46,7 +56,7 @@ S3cAccess S3cClock::write(uint32_t offset, uint32_t value) {
 // p = PDIV + 2. The UPLL has no doubling.
 uint64_t S3cClock::mpll() const {
     const uint64_t m = ((mpllcon >> 12) & 0xff) + 8, p = ((mpllcon >> 4) & 0x3f) + 2, s = mpllcon & 3;
-    return (s3c2410 ? 1 : 2) * m * crystal / (p << s);
+    return (model == Model::s3c2442 ? 2 : 1) * m * crystal / (p << s);
 }
 
 uint64_t S3cClock::upll() const {
@@ -58,8 +68,12 @@ void S3cClock::refreshRates() {
     // Slow mode uses the crystal, with SLOW_VAL 0 leaving it undivided.
     const uint32_t slowVal = clkslow & 7;
     fastHz = clkslow & 0x10 ? crystal / (slowVal ? 2 * slowVal : 1) : mpll();
+    if (model == Model::s3c2410 && (clkdivn & 4)) {
+        busHz = peripheralHz = fastHz / 4;
+        return;
+    }
     static constexpr unsigned dividers[] = {1, 2, 4, 3};
-    const unsigned select = (clkdivn >> 1) & (s3c2410 ? 1 : 3);
+    const unsigned select = (clkdivn >> 1) & (model == Model::s3c2442 ? 3 : 1);
     unsigned divisor = dividers[select];
     if ((select == 2 && (camdivn & 0x200)) || (select == 3 && (camdivn & 0x100))) divisor *= 2;
     busHz = fastHz / divisor;
@@ -143,7 +157,10 @@ void S3cWatchdog::advance(uint64_t pclkTicks, S3cIntc& intc) {
         if (n < wtcnt) { wtcnt -= uint32_t(n); return; }
         n -= wtcnt;
         wtcnt = 0;
-        if (wtcon & 4) intc.subPulse(s3cSubIrq::wdt);
+        if (wtcon & 4) {
+            if (intc.hasWatchdogSubSource()) intc.subPulse(s3cSubIrq::wdt);
+            else intc.pulse(s3cIrq::wdtAc97);
+        }
         if (wtcon & 1) resetRequested = true;
     }
 }

@@ -1661,7 +1661,207 @@ static void codecTests() {
     assert(codec.reg(0x02) == 0 && codec.reg(0x13) == 0x4808);
 }
 
+static void deviceEmulatorInterruptTests() {
+    S3cIntc intc(true);
+    constexpr uint32_t timer4 = 1u << s3cIrq::timer4, uart2 = 1u << s3cIrq::uart2;
+    assert(get(intc, 0x1c) == 0x7ff);
+    intc.write(0x1c, ~0u);
+    assert(get(intc, 0x1c) == 0x7ff);
+    intc.subPulse(13);
+    intc.subPulse(6);
+    assert(get(intc, 0x18) == (1u << 6) && !intc.pending());
+    intc.write(0x1c, ~(1u << 6));
+    intc.pulse(s3cIrq::timer4);
+    intc.write(0x0c, 0);
+    intc.write(0x08, ~(uart2 | timer4));
+    assert(get(intc, 0x10) == timer4 && get(intc, 0x14) == 14);
+    intc.write(0x00, timer4);
+    intc.write(0x10, timer4);
+    assert(get(intc, 0x10) == uart2 && get(intc, 0x14) == 15);
+    intc.write(0x18, 1u << 6);
+    intc.write(0x00, uart2);
+    intc.write(0x10, uart2);
+    assert(!intc.irq());
+
+    S3cWatchdog watchdog;
+    watchdog.reset();
+    watchdog.write(0x00, 0x24);
+    watchdog.write(0x08, 1);
+    watchdog.advance(16, intc);
+    assert(intc.pending() == (1u << s3cIrq::wdtAc97) && get(intc, 0x18) == 0);
+
+    S3cGpio gpio(true);
+    gpio.reset(0x32410002, 1);
+    uint32_t value;
+    assert(get(gpio, 0x00) == 0x7fffff && gpio.read(0xd0, value) == S3cAccess::unknown);
+    gpio.write(0x60, 2, intc);        // GPG0 as EINT8.
+    gpio.write(0x8c, 1, intc);        // High level.
+    gpio.write(0xa4, ~(1u << 8), intc);
+    assert(get(gpio, 0xa8) == (1u << 8) && (intc.pending() & (1u << s3cIrq::eint8to23)));
+}
+
+static void deviceEmulatorTimerTests() {
+    S3cClock clock(12000000, S3cClock::Model::s3c2410);
+    uint32_t value;
+    assert(get(clock, 0x00) == 0xffffff && get(clock, 0x04) == 0x5c080 && get(clock, 0x0c) == 0x7fff0);
+    assert(clock.read(0x18, value) == S3cAccess::unknown);
+    assert(clock.write(0x14, ~0u) == S3cAccess::ok && get(clock, 0x14) == 7);
+    assert(clock.write(0x14, 3) == S3cAccess::ok);
+    assert(clock.hclk() == clock.fclk() / 2 && clock.pclk() == clock.fclk() / 4);
+    assert(clock.write(0x14, 4) == S3cAccess::ok);
+    assert(clock.hclk() == clock.fclk() / 4 && clock.pclk() == clock.hclk());
+    assert(clock.write(0x0c, 4) == S3cAccess::ok && clock.idle());
+    clock.wake();
+    assert(!clock.idle());
+
+    S3cPwm pwm(true);
+    S3cIntc intc(true);
+    constexpr uint32_t timer4 = 1u << s3cIrq::timer4;
+    assert(pwm.write(0x3c, 25375) == S3cAccess::ok);
+    assert(pwm.write(0x08, 2u << 20) == S3cAccess::ok);
+    assert(pwm.write(0x08, 5u << 20) == S3cAccess::ok);
+    assert(pwm.ticksToEvent() == 50750);
+    pwm.advance(50749, intc);
+    assert(get(pwm, 0x40) == 1 && !intc.pending());
+    pwm.advance(1, intc);
+    assert(get(pwm, 0x40) == 25375 && intc.pending() == timer4);
+    intc.write(0x00, timer4);
+    pwm.advance(50750, intc);
+    assert(get(pwm, 0x40) == 25375 && intc.pending() == timer4);
+
+    // Pocket PC 2003 SE uses prescaler 200, mux 3 and a one-shot.
+    pwm.reset();
+    intc.reset();
+    pwm.write(0x00, 200 << 8);
+    pwm.write(0x04, 3 << 16);
+    pwm.write(0x3c, 15);
+    pwm.write(0x08, 1 << 20);
+    assert(pwm.ticksToEvent() == 48000);
+    pwm.advance(48000, intc);
+    assert(get(pwm, 0x40) == 0 && pwm.ticksToEvent() == UINT64_MAX && intc.pending() == timer4);
+}
+
+static void deviceEmulatorSerialTests() {
+    S3cIntc intc(true);
+    for (unsigned channel = 0; channel < 3; ++channel) {
+        S3cUart uart(channel, true);
+        uart.write(0x04, 1, intc);
+        uart.write(0x08, 1, intc);
+        for (unsigned i = 0; i < 15; ++i) uart.receive(uint8_t(i), intc);
+        uint32_t value;
+        uart.read(0x18, value, intc);
+        assert(value == 15 && uart.rxRoom());
+        uart.receive(15, intc);
+        uart.receive(16, intc);
+        uart.read(0x18, value, intc);
+        assert(value == 0x100 && !uart.rxRoom());
+        for (unsigned i = 0; i < 16; ++i) {
+            uart.read(0x24, value, intc);
+            assert(value == i);
+        }
+        uart.read(0x18, value, intc);
+        assert(value == 0 && (intc.subsrcpnd & (1u << (3 * channel))));
+    }
+
+    S3cSpiKeyboard spi;
+    const uint8_t scan[] = {0x11, 0x91};
+    assert(!spi.enqueue(scan, sizeof scan, intc));
+    assert(spi.write(0, 0x20) == S3cAccess::ok);
+    assert(spi.enqueue(scan, sizeof scan, intc));
+    constexpr uint32_t keyboard = 1u << s3cIrq::eint1;
+    assert(intc.pending() == keyboard);
+    intc.write(0, keyboard);
+    uint32_t value;
+    assert(spi.read(0x04, value, intc) == S3cAccess::ok && value == 1);
+    assert(spi.read(0x14, value, intc) == S3cAccess::ok && value == 0);
+    assert(spi.write(0x10, 0xff) == S3cAccess::ok);
+    assert(spi.read(0x14, value, intc) == S3cAccess::ok && value == 0x11 && intc.pending() == keyboard);
+    intc.write(0, keyboard);
+    assert(spi.read(0x14, value, intc) == S3cAccess::ok && value == 0x91 && !intc.pending());
+    assert(spi.read(0x14, value, intc) == S3cAccess::ok && value == 0);
+}
+
+static void deviceEmulatorIisTests() {
+    S3cIntc intc(true);
+    S3cDma dma(true);
+    S3cIis iis(true);
+    uint32_t value;
+    assert(dma.read(0, value) == S3cAccess::unknown);
+    assert(dma.write(0xc0, 0) == S3cAccess::unknown);
+    iis.write(0x00, 3);
+    iis.write(0x04, 0x88);
+    iis.write(0x08, 3 << 5);
+    iis.write(0x0c, 0xa000);
+    assert(iis.clocked() && iis.frameDivider() == 1024);
+    assert(!(get(iis, 0) & 0x80));
+
+    dma.bus = [&](uint32_t address, unsigned size, bool write, uint32_t& data) {
+        assert(size == 2);
+        if (!write && address == 0x30000800) {
+            data = 0x1234;
+            return true;
+        }
+        if (write && address == 0x55000010) {
+            iis.push(uint16_t(data));
+            return true;
+        }
+        return false;
+    };
+    dma.write(0x80, 0x30000800);
+    dma.write(0x88, 0x55000010);
+    dma.write(0x8c, 3);
+    dma.write(0x90, 0x20d00001);  // IIS out, halfword, no reload, IRQ at end.
+    dma.write(0xa0, 2);
+    assert(dma.channelFor(S3cDmaRequest::iisOut) == 2);
+    dma.service(2, intc);
+    assert(!dma.on(2) && !dma.busErrors && intc.pending() == (1u << (s3cIrq::dma0 + 2)));
+    assert(get(iis, 0) & 0x80);
+    int16_t out[2], in[2] = {};
+    assert(iis.frame(out, in) && out[0] == 0x1234 && out[1] == 0);
+
+    dma.write(0x50, 0x02800001);
+    dma.write(0x60, 2);
+    assert(dma.channelFor(S3cDmaRequest::iisIn) == 1);
+}
+
+static void deviceEmulatorNandTests() {
+    S3cNand nand(true);
+    S3cIntc intc(true);
+    nand.reset();
+
+    auto write = [&](uint32_t offset, uint32_t value) {
+        assert(nand.write(offset, 1, value, intc) == S3cAccess::ok);
+    };
+    auto address = [&] { for (unsigned i = 0; i < 3; ++i) write(0x08, 0); };
+    write(0x00, 0x1000);      // Select the chip and initialise ECC.
+    write(0x04, 0x90);
+    write(0x08, 0);
+    assert(get(nand, 0x0c) == 0xec && get(nand, 0x0c) == 0x75);
+    write(0x04, 0x80);
+    address();
+    write(0x0c, 0x3c);
+    write(0x04, 0x10);
+    write(0x04, 0x70);
+    assert(get(nand, 0x10) & 1);
+    assert(get(nand, 0x0c) & 0x40);
+    write(0x04, 0x00);
+    address();
+    assert(get(nand, 0x0c) == 0x3c && get(nand, 0x0c) == 0xff);
+    write(0x04, 0x60);
+    write(0x08, 0);
+    write(0x08, 0);
+    write(0x04, 0xd0);
+    write(0x04, 0x00);
+    address();
+    assert(get(nand, 0x0c) == 0xff && nand.blockDirty(0));
+}
+
 int main() {
+    deviceEmulatorInterruptTests();
+    deviceEmulatorTimerTests();
+    deviceEmulatorSerialTests();
+    deviceEmulatorNandTests();
+    deviceEmulatorIisTests();
     sdiTests();
     dmaTests();
     iisTests();

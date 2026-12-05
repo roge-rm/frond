@@ -2,6 +2,7 @@
 
 #include "mem.h"
 #include "mem_internal.h"
+#include "mem_open_bus.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -74,6 +75,24 @@ bool memRegionAdd(struct ArmMem *mem, uint32_t pa, uint32_t sz, ArmMemAccessF aF
 
     // fail miserably
 
+    return false;
+}
+
+static bool openBus(void*, uint32_t, uint_fast8_t size, bool write, void* data) {
+    if (!write) std::memset(data, 0, size);
+    return true;
+}
+
+bool memRegionAddOpenBus(ArmMem* mem, uint32_t address, uint32_t size) {
+    return size && memRegionAdd(mem, address, size, openBus, nullptr);
+}
+
+bool memIsOpenBus(ArmMem* mem, uint32_t address, uint32_t size) {
+    for (unsigned i = REGION_BASE; i < NUM_MEM_REGIONS; ++i) {
+        const auto& region = mem->regions[i];
+        if (region.aF == openBus && address >= region.pa && uint64_t(address) + size <= region.ub)
+            return true;
+    }
     return false;
 }
 

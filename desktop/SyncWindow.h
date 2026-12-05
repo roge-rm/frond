@@ -29,7 +29,7 @@ bool available(Protocol protocol);
 QString readMachineId(const QString& session);
 QString machineId(const QString& session, QString& error);  // the caller owns the session lock
 bool openLibrary(frondSync::SyncLibrary& library, QString& error);
-bool editMachine(QWidget* parent, const QString& machineId, Protocol protocol, bool networkHotSync, bool hasContacts);
+bool editMachine(QWidget* parent, const QString& machineId, Protocol protocol, bool networkHotSync, bool hasContacts, bool machineTransport = false);
 }
 
 class SyncWindow : public QDialog {

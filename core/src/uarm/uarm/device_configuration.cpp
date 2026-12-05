@@ -74,6 +74,24 @@ DisplayConfiguration deviceConfigurationDisplayConfigForMode(DisplayMode mode) {
         case DisplayMode::mode_640x240:
             return {.width = 640, .height = 240, .graffitiHeight = 0, .density = 72};
 
+        case DisplayMode::mode_176x220:
+            return {.width = 176, .height = 220, .graffitiHeight = 0, .density = 96};
+
+        case DisplayMode::mode_320x240:
+            return {.width = 320, .height = 240, .graffitiHeight = 0, .density = 96};
+
+        case DisplayMode::mode_240x400:
+            return {.width = 240, .height = 400, .graffitiHeight = 0, .density = 96};
+
+        case DisplayMode::mode_480x800:
+            return {.width = 480, .height = 800, .graffitiHeight = 0, .density = 96};
+
+        case DisplayMode::mode_800x480:
+            return {.width = 800, .height = 480, .graffitiHeight = 0, .density = 96};
+
+        case DisplayMode::mode_480x854:
+            return {.width = 480, .height = 854, .graffitiHeight = 0, .density = 96};
+
         default:
             return DisplayConfiguration{};
     }

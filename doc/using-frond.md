@@ -56,6 +56,19 @@ For GSM data, open **Prefs → Network** in Palm OS. Tap **Modify** on the facto
 
 **Settings… → Display → Camera** lets you choose a test pattern, a picture or a camera available on the host. The stock Camera can save a 640 × 480 JPEG. Turn on **Microphone** in the running menu to send host microphone audio to the guest.
 
+### Microsoft Device Emulator
+
+Choose **Add device → Microsoft Device Emulator** and import a stock Microsoft SDK emulator ROM (.bin). If you have an SDK MSI, extract its image first. The firmware picker shows the OS, edition and screen size. It accepts Pocket PC 2003 SE, Windows Mobile 6 Standard and Professional, and the supported 6.1, 6.1.4, 6.5 and 6.5.3 Classic and Professional images. Choose the RAM when you create the machine. **Image default** uses the size from the SDK profile.
+
+Pocket PC and Windows Mobile Professional and Classic boot to Today. In Settings, use **Clock & Alarms** to set the time zone and **System → Screen → Align Screen** if taps need adjustment. Windows Mobile Standard boots to Home and uses the soft keys, five-way and number keys. Use its Settings to set the time zone.
+
+- **Folder share** appears in the guest as **Storage Card**. On Android, use the import and export buttons to copy files between the shared folder and other apps. Use **Applications → Install…** to queue a compatible ARM CAB, then follow the installer in the guest.
+- **Network adapter** offers **CS8900** and **NE2000**. Pick the adapter your guest has a driver for. Frond supplies DHCP.
+- **ActiveSync** uses **DMA** or **COM1**. Assign a profile in **Sync Manager** and start ActiveSync from the running bar. If you use COM1 for ActiveSync, leave that port free of other connections. Infrared uses COM3. Windows Mobile 6.1 Professional needs the [guest infrared setup](developer-reference.md#infrared-on-windows-mobile-61).
+- **Cellular radio** uses COM1 on the Windows Mobile 6 through 6.5 phone images. Use `local` for the virtual radio and Messaging Centre, or the [port pair setting](developer-reference.md#cellular-radio) to connect a Frond peer. Compatible guests can call and send SMS. The stock images have no MMS client. Pocket PC 2003 SE and the 6.5.3 SDK images have no supported radio driver.
+
+A saved session keeps the image, RAM and emulated flash. Reopen it in Fast or Exact. The host folder and its files stay outside the session. Soft reset restarts the guest with its data. Hard reset runs the guest's clean boot. An active call or packet data connection disconnects on reopen.
+
 ### HP 360LX
 
 Choose **Add device → HP 360LX** and pick your Windows CE 2.0 ROM. A raw `nk.bin` is 9,471,656 bytes. To dump your own handheld, run Gadgetoid's romdump on the HP and save the full 32 MiB dump to CompactFlash. Frond imports the full dump if the rest after the ROM is erased. The same Windows CE 2.0 image is used in the 320LX and 360LX. [ROM dump notes](https://github.com/Gadgetoid/sh3-emu/blob/f9c35750d57b68c65bed8944481be23a9388eda3/docs/machines/hp-320lx.md#L18)
@@ -771,18 +784,19 @@ What each device has, beyond the Devices table in the [README](../README.md#devi
 | Hold | | | | | | | yes | | | | | Silent switch |
 | Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD |
 
-| | rx1950 | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
-|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | yes | yes | buzzer | yes |
-| Low-latency audio | shorter queue | shorter queue | | | | | | |
-| Microphone | yes | yes | | | yes | yes | | yes |
-| Network | Virtual Wi-Fi | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
-| Serial port | ActiveSync | not offered | yes | yes, the dock | yes | yes | yes | yes |
-| USB HotSync | ActiveSync | PC Link | | | | | | |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes |
-| Mobile phone (infrared) | | yes | | yes | yes | yes | yes | yes |
-| Dial-up modem | | | yes | yes | yes | yes | yes | yes |
-| Card | SD | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card |
+| | rx1950 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
+|---|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | yes | yes | yes | buzzer | yes |
+| Low-latency audio | shorter queue | | shorter queue | | | | | | |
+| Microphone | yes | yes | yes | | | yes | yes | | yes |
+| Network | Virtual Wi-Fi | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
+| Serial port | ActiveSync | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |
+| USB HotSync | ActiveSync | | PC Link | | | | | | |
+| ActiveSync over DMA | | yes | | | | | | | |
+| Infrared beaming | yes | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |
+| Mobile phone (infrared) | | | yes | | yes | yes | yes | yes | yes |
+| Dial-up modem | | | | yes | yes | yes | yes | yes | yes |
+| Card | SD | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 

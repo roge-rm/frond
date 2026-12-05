@@ -52,6 +52,8 @@ IR::Block TranslateArm(LocationDescriptor descriptor, TranslateCallbacks* tcb, c
             tcb->PreCodeTranslationHook(false, arm_pc, visitor.ir);
             ticks_for_instruction = tcb->GetTicksForCode(false, arm_pc, *arm_instruction);
 
+            visitor.branch_ticks_match = ticks_for_instruction == options.condition_failed_ticks;
+
             if (options.psr_coprocessor && visitor.frond_PSR(*arm_instruction, should_continue)) {
                 // Frond: privileged status register access, done by frond_PSR.
             } else if (const auto vfp_decoder = DecodeVFP<TranslatorVisitor>(*arm_instruction)) {

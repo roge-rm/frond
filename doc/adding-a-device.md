@@ -336,6 +336,8 @@ The bar should be a recognisable approximation of the real one, not a close copy
 
 - The Zaurus SL-C3000 has more keys than `DeviceKeyMask` holds, so its art stands apart like the Dana's: `zaurusArt()` lists every key by name with its Spitz matrix row and column, `zaurusLayout` places the LCD and its parts for a `ZaurusStyle`, and `drawZaurusControls` and `zaurusKeyAt` draw and hit-test them. `clamshell` is the landscape LCD with the hard icon strip on its right and the keyboard below; `view` is the portrait LCD with the icon strip under it and the hinge edge's roller, OK and Cancel on its left. The guest's swivel switch picks the style. Its Japanese legends are 64x64 bitmaps of Noto Sans CJK JP Medium in `CjkGlyphs.h`, made by `tools/cjk-glyphs.py`; a new character goes in its set's list in that script. The set is shared: the Psion 618c's Traditional Chinese icon names come from Noto Sans CJK TC in the same header (`revoIconName`, `paintCjkText`). `make test-zaurus-art ZAURUS_ART_OUT=folder` writes previews.
 
+- Microsoft Device Emulator shares three button bars across its SDK images. `DeviceEmulatorSkin` selects Pocket PC, Pocket PC phone or Smartphone and gives the live display size so the bar fits its width after rotation. `test-wince-art` checks the layouts and key hit areas.
+
 ### Drawing (DeviceControls.cpp)
 
 - Everything is drawn into a `Canvas` with signed distance functions (`box`, `ellipse`, `ring`, `segment`, `polygon`, `arc`), then shaded and anti-aliased at the real window scale, so it stays crisp at every display scale.
@@ -392,6 +394,10 @@ For the quick check after shared changes, add an entry to `SMOKE` in `tests/smok
 Keep firmware, sessions, installed Palm applications, raw PCM and captures out of git. Public tests build synthetic headers, geometry and sessions.
 
 ## Hardware notes per SoC
+
+### S3C2410 (Microsoft Device Emulator)
+
+The Device Emulator uses one device profile. The stock image sets the board layout, screen, keys and default RAM. Keep the SDK image files private. Use the [Device Emulator smoke setup and count recipes](developer-reference.md#smoke-setup-and-count-checks) for the cold boot, app and session checks.
 
 ### SH7707 (HP 360LX)
 

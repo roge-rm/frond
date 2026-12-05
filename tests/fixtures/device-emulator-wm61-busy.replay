@@ -1,0 +1,10 @@
+# Boot to Today, open Start with the Windows key and tap Internet Explorer.
+# End on the stock ROM's local welcome page.
+7000000000 screen
+7400000000 key down 0x60
+7420000000 key up 0x60
+7600000000 screen
+7800000000 pen down 62 107
+7860000000 pen up
+8200000000 screen
+8700000000 screen

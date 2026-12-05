@@ -3,6 +3,7 @@
 #include <cstring>
 #include "MMU.h"
 #include "mem.h"
+#include "mem_open_bus.h"
 
 void Arm920DataCache::reset() {
     for (auto& segment : lines) for (auto& line : segment) line.valid = false;
@@ -77,7 +78,7 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
     const bool cacheable = enabled && MMU_TRANSLATE_RESULT_CACHEABLE(translation);
     const bool bufferable = MMU_TRANSLATE_RESULT_BUFFERABLE(translation);
     Line* hit = nullptr;
-    if (enabled && !lean) {
+    if (enabled && usesLines()) {
         auto& segment = lines[(va >> 5) & 7];
         auto& last = recent[(va >> 5) & 7];
         const uint32_t base = va & ~31u;
@@ -103,8 +104,14 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
     }
     if (!cacheable && !bufferable) return Arm920DataResult::bypass;
     if (!(hit && !write) &&
-        !supported(hit && write && bufferable ? hit->pa + (va & 31) : pa, size, write))
+        !supported(hit && write && bufferable ? hit->pa + (va & 31) : pa, size, write)) {
+        // An open bus always reads the bus value, even through a cacheable mapping.
+        if (memIsOpenBus(mem, guard.address, guard.size)) {
+            guard = {};
+            return Arm920DataResult::bypass;
+        }
         return Arm920DataResult::unsupported;
+    }
     if (write) {
         uint64_t value;
         switch (size) {
@@ -148,7 +155,7 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
     }
     if (!hit) {
         if (!supported(pa & ~31u, 32, false)) return Arm920DataResult::unsupported;
-        if (lean) {
+        if (!usesLines()) {
             if (!memAccess(mem, pa, size, false, data)) {
                 reject(pa, size, false);
                 return Arm920DataResult::unsupported;

@@ -95,6 +95,7 @@ Dan
 | AlphaSmart Dana Wireless | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | built in | |
 | **Windows Mobile, ARM** | | | | | | | | |
 | HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
+| [Microsoft Device Emulator](doc/using-frond.md#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 6 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Psion SIBO, V30** | | | | | | | | |
@@ -180,6 +181,7 @@ These builds are made as is and I haven't tried them. Get them from [Releases](h
 | Palm m125, m130, m500, m505, m515, m520 and IBM WorkPad c500 | one ROM file, 2.4 to 4.2 MB | none |
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
+| Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](doc/using-frond.md#microsoft-device-emulator) | built in the machine |
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
 | Psion Series 3, Acorn Pocket Book | 512 KiB stock SIBO ROM for the chosen model | none |
 | Psion Siena | 1 MiB stock SIBO ROM | none |

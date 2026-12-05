@@ -339,6 +339,101 @@ void TestRadioState() {
     assert(At(restored, 1, "AT+CFUN?\r", now) == "\r\n+CFUN: 1\r\nOK\r\n");
 }
 
+void TestDeviceEmulatorRadio() {
+    using frondRadio::CaifFrame;
+    std::deque<CellularPacket> wmToTreo, treoToWm;
+    constexpr auto protocol = GsmModem::Protocol::deviceEmulator;
+    GsmModem wm(std::make_unique<TestNetwork>(),
+                std::make_unique<TestLink>(wmToTreo, treoToWm, true), protocol);
+    GsmModem treo({}, std::make_unique<TestLink>(treoToWm, wmToTreo, false));
+    Register(treo);
+    uint64_t now = 2'000'000'000;
+    wm.SetPower(true, now);
+    const auto send = [&](uint8_t channel, const std::vector<uint8_t>& bytes) {
+        for (const auto byte : CaifFrame::Encode(channel, bytes.data(), bytes.size())) wm.Receive(byte, now);
+    };
+    const auto drain = [](GsmModem& modem) {
+        CaifFrame decoder;
+        std::string result;
+        for (const auto byte : Drain(modem)) {
+            if (auto f = decoder.Receive(byte)) {
+                assert(f->at(0) == 0x81 && f->at(1) == 0);
+                result.append(f->begin() + 2, f->end());
+            }
+        }
+        return result;
+    };
+    const auto at = [&](std::string_view command) {
+        std::vector<uint8_t> data{0};
+        data.insert(data.end(), command.begin(), command.end());
+        send(0x81, data);
+        return drain(wm);
+    };
+    const std::vector<uint8_t> ping{2, 5, 0, 0, 3, 1, 0xd2, 2};
+    for (size_t i = 0; i < ping.size(); ++i)
+        wm.Receive(ping[i] ^ (i == 6 ? 1 : 0), now);
+    assert(!wm.Pending());
+    for (const auto byte : ping) wm.Receive(byte, now);
+    const uint8_t pong[]{0x23, 1};
+    assert(Drain(wm) == CaifFrame::Encode(0, pong, sizeof pong));
+    send(0, {1, 1});
+    send(0, {0, 0x31, 9, 0});
+    const uint8_t open[]{0x20, 0x31, 9, 0, 1};
+    assert(Drain(wm) == CaifFrame::Encode(0, open, sizeof open));
+    assert(at("AT+CFUN=1\r").find("OK") != std::string::npos);
+    now += 300'000'000;
+    wm.Service(now);
+    assert(drain(wm).find("*EREG: 1") != std::string::npos);
+    assert(at("AT+CPIN?\r").find("+CPIN: READY") != std::string::npos);
+    assert(at("AT+CREG?\r").find("+CREG: 0,1") != std::string::npos);
+    assert(at("AT+CNMI=2,2,0,1,0\r").find("OK") != std::string::npos);
+    assert(At(treo, 1, "AT+CNMI=2,2,0,0,0\r", now).find("OK") != std::string::npos);
+
+    assert(at("AT+CMGS=15\r").find("> ") != std::string::npos);
+    assert(at("0011000B912120550501F20000AA0141\x1a").find("+CMGS: 0") != std::string::npos);
+    assert(Notifications(treo, now).find("+CMT:") != std::string::npos);
+    assert(At(treo, 1, "AT+CMGS=15\r", now).find("> ") != std::string::npos);
+    assert(At(treo, 1, "0011000B912120550501F10000AA0142\x1a", now).find("+CMGS: 0") != std::string::npos);
+    wm.PollPeer(now);
+    assert(drain(wm).find("+CMT:") != std::string::npos);
+
+    assert(at("AT*ECAM=1\r").find("OK") != std::string::npos);
+    assert(at("ATD2025550102;\r").find("*ECAV:") != std::string::npos);
+    now += 20'000'000;
+    assert(Notifications(treo, now).find("RING") != std::string::npos);
+    assert(At(treo, 1, "ATA\r", now).find("OK") != std::string::npos);
+    wm.PollPeer(now);
+    assert(drain(wm).find("CONNECT") != std::string::npos);
+    assert(wm.VoiceActive() && treo.VoiceActive());
+    for (int16_t i = 1; i <= 160; ++i) {
+        wm.SendVoice(i);
+        treo.SendVoice(-i);
+    }
+    now += 20'000'000;
+    treo.PollPeer(now);
+    wm.PollPeer(now);
+    for (int16_t i = 1; i <= 160; ++i) {
+        assert(treo.ReceiveVoice() == i);
+        assert(wm.ReceiveVoice() == -i);
+    }
+    assert(at("AT*EVH\r").find("OK") != std::string::npos);
+    now += 20'000'000;
+    assert(Notifications(treo, now).find("NO CARRIER") != std::string::npos);
+
+    assert(At(treo, 1, "ATD2025550101;\r", now).find("OK") != std::string::npos);
+    wm.PollPeer(now);
+    assert(drain(wm).find("+CRING: VOICE") != std::string::npos);
+    assert(at("AT*EVA\r").find("OK") != std::string::npos);
+    now += 20'000'000;
+    assert(Notifications(treo, now).find("CONNECT") != std::string::npos);
+    assert(wm.VoiceActive() && treo.VoiceActive());
+    assert(at("AT+CGATT=0;+CFUN=0\r").find("OK") != std::string::npos);
+    now += 20'000'000;
+    assert(Notifications(treo, now).find("NO CARRIER") != std::string::npos);
+    assert(!wm.VoiceActive() && !treo.VoiceActive());
+    assert(at("AT+CFUN?\r").find("+CFUN: 0") != std::string::npos);
+}
+
 void TestLocalServices() {
     assert(!CellularLink::Local("0:10001"));
     assert(!CellularLink::Local("10000:10000"));
@@ -465,8 +560,9 @@ int main() {
     TestFraming();
     TestModem();
     TestLocalServices();
+    TestDeviceEmulatorRadio();
     TestMessagingCentre();
     TestMmsSizeLimit();
     TestRadioState();
-    std::cout << "Treo 650 GSM framing and modem checks passed\n";
+    std::cout << "Treo 650 and Device Emulator GSM framing and modem checks passed\n";
 }

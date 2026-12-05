@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QComboBox>
+#include <QGroupBox>
 #include <QLayout>
 #include <QCheckBox>
 #include <QLineEdit>
@@ -687,6 +688,33 @@ static QAction* cardAction(QListWidget* l, int i, const char* action) {
 class WorkflowTest : public QObject {
     Q_OBJECT
  private slots:
+    void deviceEmulatorSettings() {
+        using namespace frondFirmware;
+        const auto devices = devicesInGroup(DeviceGroup5::microsoft);
+        QCOMPARE(devices.size(), size_t(1));
+        QCOMPARE(deviceName(devices.front()), QString("Microsoft Device Emulator"));
+        QCOMPARE(frondDesktopSync::protocol(devices.front()), frondDesktopSync::Protocol::activeSync);
+        QVERIFY(frondDesktopSync::startsFromBar(devices.front()));
+        frondSessions::Preferences preferences;
+        preferences.mdeImage = "wm6pro-classic";
+        preferences.mdeCellular = "local";
+        MachineSettings controls(preferences, true);
+        controls.setNewMachine();
+        controls.setDevice(mdeDevice);
+        QVERIFY(!controls.mdeSettings->isHidden());
+        QVERIFY(!controls.mdeCellular->isEnabled());
+        QCOMPARE(controls.mdeCellular->toolTip(), QString("This image has no cellular radio driver"));
+        QCOMPARE(controls.values().mdeCellular, QString("off"));
+        controls.setMdeImage("wm6pro-qvga");
+        QVERIFY(controls.mdeCellular->isEnabled());
+        QVERIFY(!controls.mdeCom1->isEnabled());
+        QCOMPARE(controls.values().mdeCellular, QString("local"));
+        controls.mdeCellular->setText("off");
+        QVERIFY(controls.mdeCom1->isEnabled());
+        controls.mdeNetwork->setCurrentIndex(controls.mdeNetwork->findData("ne2000"));
+        QCOMPARE(controls.values().mdeNetwork, QString("ne2000"));
+    }
+
     void fastAudioLaunchOption() {
         QSettings().clear(); QSettings().setValue("resume", false);
         QTemporaryDir files;

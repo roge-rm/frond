@@ -18,7 +18,10 @@ class S3cNand {
     static constexpr uint32_t pagesPerBlock = 32, blocks = 4096;
     static constexpr uint32_t pages = pagesPerBlock * blocks;
 
-    explicit S3cNand(bool s3c2410 = false) : s3c2410(s3c2410) {}
+    explicit S3cNand(bool s3c2410 = false, bool deviceEmulatorRecord = false)
+        : s3c2410(s3c2410), chip64MiB(!s3c2410 || deviceEmulatorRecord),
+          autoStatus(deviceEmulatorRecord) {}
+    size_t imageSize() const { return size_t(pageCount()) * pageSize; }
     // NAND boot copies the first eight data pages into the 4 KiB steppingstone SRAM.
     bool loadSteppingstone(uint8_t (&sram)[4096]);
     uint32_t dataRegister() const { return s3c2410 ? 0x0c : 0x10; }
@@ -41,7 +44,7 @@ class S3cNand {
     // A store's read or write failed; the chip then reads ones and programs nothing.
     uint64_t storeFailures = 0;
 
-    // image holds every page, data then spare, pages * pageSize bytes. Empty reads as erased.
+    // image holds every page, data then spare, imageSize() bytes. Empty reads as erased.
     void reset();
     void setImage(std::vector<uint8_t> image) {
         flash = std::move(image);
@@ -78,16 +81,18 @@ class S3cNand {
         a.Do32(cycles).Do32(column).Do32(row).Do32(idIndex).Do32(pageOffset).Do32(eccCount).Do8(eccColumn);
         addressCycles = cycles;
         a.DoBuffer32(eccLine, 2).DoBuffer(pageBuffer, sizeof pageBuffer);
-        a.Require(pageOffset < pageSize && addressCycles < 8, "nand pointer");
+        // A filled program buffer can end one byte past the page, including after program confirm.
+        a.Require(pageOffset <= pageSize && (mode != Mode::read || pageOffset < pageSize) && addressCycles < 8,
+                  "nand pointer");
         cachedPage = ~0u;
     }
 
    private:
     enum class Mode : uint8_t { idle, id, status, read, program, erase };
-    const bool s3c2410;
-    uint32_t blockCount() const { return s3c2410 ? blocks / 2 : blocks; }
+    const bool s3c2410, chip64MiB, autoStatus;
+    uint32_t blockCount() const { return chip64MiB ? blocks : blocks / 2; }
     uint32_t pageCount() const { return pagesPerBlock * blockCount(); }
-    unsigned rowCycles() const { return s3c2410 ? 2 : 3; }
+    unsigned rowCycles() const { return chip64MiB ? 3 : 2; }
     bool chipSelected() const { return s3c2410 ? !(nfconf & 0x0800) : !(nfcont & 2); }
     void resetEcc();
     uint8_t dataByte();

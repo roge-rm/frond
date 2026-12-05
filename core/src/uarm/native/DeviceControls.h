@@ -22,7 +22,8 @@ enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, ri
                                calendarGrid, menu, phoneEnd };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
-                                nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c };
+                                nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
+                                deviceEmulator, deviceEmulatorSmartphone };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -108,6 +109,13 @@ enum class ZaurusStyle { clamshell, view };
 // with its own lid. The Oregon Osaris and the Geofox One have their own bodies.
 enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, series5mxPro, series5mxProEnglish,
                          series5, series5German, series5Italian, series5Dutch, osaris, osarisFrench, geofox, geofoxUs };
+// The Microsoft Device Emulator's bar depends on the running image: a Pocket PC (Classic, or
+// Professional with Talk and End) or a Smartphone, and its screen size.
+enum class DeviceEmulatorKind { pocketPc, pocketPcPhone, smartphone };
+struct DeviceEmulatorSkin {
+    DeviceEmulatorKind kind{DeviceEmulatorKind::pocketPcPhone};
+    int screenWidth{240}, screenHeight{320};
+};
 
 struct DeviceControlView {
     bool keyboard{true};
@@ -128,6 +136,8 @@ struct DeviceControlView {
     std::optional<RevoVariant> revo;
     bool treoSprint{false};
     std::optional<SiboVariant> sibo;
+    // Set for the Device Emulator: picks its bar in place of the device's art.
+    std::optional<DeviceEmulatorSkin> deviceEmulator;
 };
 // Where the CLIE jog controls go: hidden, left of the LCD, or left of the keyboard. keyboard is
 // the saved name; on a CLIE without a keyboard it puts them beside the silkscreen and buttons.
@@ -208,6 +218,89 @@ constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
+constexpr int deviceEmulatorKeypadTop=220;
+// A fixed list of buttons built at compile time.
+template <size_t N>
+struct DeviceButtonList {
+    DeviceButton buttons[N]{};
+    size_t count{0};
+    constexpr void add(const DeviceButton& b) {buttons[count++]=b;}
+};
+// The Device Emulator's Pocket PC bar, after the SDK skins: a thin dark band under the screen,
+// then a silver chin with a pod in its middle: App Launch 1 and 2 over Talk and End (blank plates
+// on Classic) either side of a chrome five-way. The soft keys are plain low keys at the far left
+// and right, level with the pod's top row. Authored 2 units per pixel of a 240-wide screen and
+// scaled to the screen's width, as the skins are; width is the strip's width in units, 480 for
+// portrait and square screens, wider for landscape ones, with the pod kept the same size.
+constexpr DeviceButtonList<11> deviceEmulatorPocketPcKeys(int width, bool phone) {
+    DeviceButtonList<11> l;
+    const int c=width/2;
+    l.add({deviceEmulatorKey(0),{12,32,84,38},"Soft key 1",DeviceControlIcon::legend,6});
+    l.add({deviceEmulatorKey(1),{width-96,32,84,38},"Soft key 2",DeviceControlIcon::legend,6});
+    l.add({keyIdHard1,{c-124,26,64,50},"App Launch 1",DeviceControlIcon::contacts,6});
+    l.add({keyIdHard2,{c+60,26,64,50},"App Launch 2",DeviceControlIcon::calendarGrid,6});
+    l.add({keyIdUp,{c-18,30,36,28},"Up",DeviceControlIcon::up});
+    l.add({keyIdDown,{c-18,102,36,28},"Down",DeviceControlIcon::down});
+    l.add({keyIdLeft,{c-54,60,36,38},"Left",DeviceControlIcon::left});
+    l.add({keyIdRight,{c+18,60,36,38},"Right",DeviceControlIcon::right});
+    l.add({keyIdSelect,{c-28,60,56,38},"Enter",DeviceControlIcon::select});
+    if(phone) {
+        l.add({deviceEmulatorKey(2),{c-124,82,64,52},"Talk",DeviceControlIcon::phone,6});
+        l.add({deviceEmulatorKey(3),{c+60,82,64,52},"End",DeviceControlIcon::phoneEnd,6});
+    }
+    return l;
+}
+// The Smartphone bar: a grey pod with the five-way, the soft keys, Home and Talk down its left
+// and the other soft key, Back and End down its right, then the 12-key pad in four rows, the
+// middle column widest. The pad is the keyboard section and can be hidden. Same units as the
+// Pocket PC bar; the keys stay 480 units wide on a wider landscape strip.
+constexpr DeviceButtonList<23> deviceEmulatorSmartphoneKeys(int width) {
+    DeviceButtonList<23> l;
+    const int c=width/2,x=c-240;
+    l.add({deviceEmulatorKey(0),{x+4,20,92,34},"Soft key 1",DeviceControlIcon::legend,6});
+    l.add({deviceEmulatorKey(1),{x+384,20,92,34},"Soft key 2",DeviceControlIcon::legend,6});
+    l.add({keyIdHome,{x+4,60,92,44},"Home",DeviceControlIcon::home,6});
+    l.add({deviceEmulatorKey(2),{x+4,110,92,94},"Talk",DeviceControlIcon::phone,8});
+    l.add({keyIdBack,{x+384,60,92,44},"Back",DeviceControlIcon::back,6});
+    l.add({deviceEmulatorKey(3),{x+384,110,92,94},"End",DeviceControlIcon::phoneEnd,8});
+    l.add({keyIdUp,{x+220,35,40,34},"Up",DeviceControlIcon::up});
+    l.add({keyIdDown,{x+220,155,40,34},"Down",DeviceControlIcon::down});
+    l.add({keyIdLeft,{x+162,92,36,40},"Left",DeviceControlIcon::left});
+    l.add({keyIdRight,{x+282,92,36,40},"Right",DeviceControlIcon::right});
+    l.add({keyIdSelect,{x+202,74,76,76},"Enter",DeviceControlIcon::select});
+    const char* const labels[]={"1","2 abc","3 def","4 ghi","5 jkl","6 mno","7 pqrs","8 tuv","9 wxyz","*","0 +","#"};
+    const int cx[]={4,154,330},cw[]={144,170,146};
+    for(int i=0;i<12;++i)
+        l.add({deviceEmulatorKey(4+i),{x+cx[i%3],232+76*(i/3),cw[i%3],70},labels[i],DeviceControlIcon::legend,10,
+               DeviceControlSection::keyboard});
+    return l;
+}
+// The bar for an image's kind and screen. Portrait and square screens take the 480-unit strip;
+// landscape ones a 640-unit strip (4:3) or an 800-unit one (5:3 and wider), so the keys keep
+// the size they have under the screen's short side.
+inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kind, int screenWidth, int screenHeight) {
+    static constexpr auto ppc480=deviceEmulatorPocketPcKeys(480,false),ppc640=deviceEmulatorPocketPcKeys(640,false),
+                          ppc800=deviceEmulatorPocketPcKeys(800,false);
+    static constexpr auto phone480=deviceEmulatorPocketPcKeys(480,true),phone640=deviceEmulatorPocketPcKeys(640,true),
+                          phone800=deviceEmulatorPocketPcKeys(800,true);
+    static constexpr auto sp480=deviceEmulatorSmartphoneKeys(480),sp640=deviceEmulatorSmartphoneKeys(640),
+                          sp800=deviceEmulatorSmartphoneKeys(800);
+    auto ppc=[](const DeviceButtonList<11>& l,int w) {
+        return DeviceControlProfile{w,164,l.buttons,l.count,{w/2-58,26,116,108},22,{w/2-28,60,56,38},
+                                    DeviceControlStyle::deviceEmulator,0.12f,2,6};
+    };
+    auto sp=[](const DeviceButtonList<23>& l,int w) {
+        DeviceControlProfile p{w,550,l.buttons,l.count,{w/2-82,31,164,162},32,{w/2-38,74,76,76},
+                               DeviceControlStyle::deviceEmulatorSmartphone,0.12f,2,10};
+        p.keyboardHeight=550-deviceEmulatorKeypadTop;
+        return p;
+    };
+    static const DeviceControlProfile profiles[]={ppc(ppc480,480),ppc(ppc640,640),ppc(ppc800,800),
+                                                  ppc(phone480,480),ppc(phone640,640),ppc(phone800,800),
+                                                  sp(sp480,480),sp(sp640,640),sp(sp800,800)};
+    const int width=screenWidth<=screenHeight ? 0 : screenWidth*3<screenHeight*5 ? 1 : 2;
+    return profiles[3*int(kind)+width];
+}
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // App keys hit their whole pocket; the five-way entries place the direction parts. The TX's
@@ -912,6 +1005,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
         case DeviceArt::hpIpaqH4350: return h4350Profile;
         case DeviceArt::hp360lx: return hp360lxProfile;
+        case DeviceArt::deviceEmulator: return deviceEmulatorControls(DeviceEmulatorKind::pocketPcPhone,240,320);
         default: return empty;
     }
 }
@@ -920,7 +1014,9 @@ inline const DeviceControlProfile& deviceControls(DeviceType5 device) {return de
 // The profile a view shows: with the game controller when it is attached.
 inline const DeviceControlProfile& deviceControls(DeviceType5 device, const DeviceControlView& view) {
     const auto art = device == deviceTypeTreo650 && view.treoSprint ? DeviceArt::treo650Sprint : deviceArt(device);
-    const auto& profile=deviceControls(art,view.gamepad);
+    const auto& profile=view.deviceEmulator
+        ? deviceEmulatorControls(view.deviceEmulator->kind,view.deviceEmulator->screenWidth,view.deviceEmulator->screenHeight)
+        : deviceControls(art,view.gamepad);
     if(view.bare && profile.style!=DeviceControlStyle::tg50)return deviceControls(DeviceArt::none,false);
     return profile;
 }
@@ -1001,6 +1097,12 @@ inline std::pair<int,int> deviceSideTabKeys(const DeviceControlProfile& profile)
     }
     return {top,bottom};
 }
+// Strips scaled to the screen's width: the Zodiac's, and the Device Emulator's, whose skins
+// grow with the screen.
+inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
+    return profile.style==DeviceControlStyle::zodiac || profile.style==DeviceControlStyle::deviceEmulator ||
+           profile.style==DeviceControlStyle::deviceEmulatorSmartphone;
+}
 // Strip units to window pixels: x=left+sx*scale, y=screenHeight+top+sy*scale; the Zodiac's strip is
 // scaled to the screen's width so it fits at 90 and 270 too. Side tab units map
 // 1:unit from (sidebarLeft, screenHeight+sidebarTop). screenHeight is the LCD's height plus the
@@ -1014,7 +1116,7 @@ struct DeviceControlTransform {
     const float sidebarLeft;
     const int sidebarTop;
     DeviceControlTransform(const DeviceControlProfile& profile, int screenWidth, const DeviceControlView& view)
-        : scale(profile.style==DeviceControlStyle::zodiac ? float(screenWidth)/profile.width
+        : scale(deviceControlsFitWidth(profile) ? float(screenWidth)/profile.width
                 : deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? float(screenWidth-profile.sideTabWidth/profile.unit)/profile.width
                 : profile.style==DeviceControlStyle::tg50 ? float(deviceControlsWidth(profile,screenWidth,view))/profile.width
@@ -1022,7 +1124,7 @@ struct DeviceControlTransform {
           left(deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? float(profile.sideTabWidth/profile.unit)
                 : profile.style==DeviceControlStyle::tg50 ? 0.f
-                : profile.style==DeviceControlStyle::zodiac ? float(deviceScreenLeft(profile,view))
+                : deviceControlsFitWidth(profile) ? float(deviceScreenLeft(profile,view))
                 : deviceScreenLeft(profile,view)+float((screenWidth*profile.unit-profile.width)/2)/profile.unit),
           top(deviceSideTabBesideButtons(profile,view)
                     ? int(std::lround(profile.silkscreenHeight*scale))-profile.silkscreenHeight/profile.unit : 0),
@@ -1138,7 +1240,7 @@ inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
         r.x=r.x/profile.unit+offset.x;r.y=r.y/profile.unit+offset.y;r.w/=profile.unit;r.h/=profile.unit;
         return r;
     }
-    if(profile.style!=DeviceControlStyle::tg50 && profile.style!=DeviceControlStyle::zodiac &&
+    if(profile.style!=DeviceControlStyle::tg50 && !deviceControlsFitWidth(profile) &&
        !deviceSideTabBesideButtons(profile,view) && !deviceSideTabBelowScreen(profile,view)) {
         const int u=profile.unit;
         auto r=button.bounds;
