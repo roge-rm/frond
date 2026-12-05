@@ -1356,9 +1356,8 @@ def build_probes(sdk, required):
         if probe not in required:
             continue
         prc = ROOT / f'build/{probe}-probe/{name}.prc'
-        source = ROOT / f'tests/palm/{probe}-probe.c'
-        stale = not prc.is_file() or source.stat().st_mtime_ns > prc.stat().st_mtime_ns
-        if stale and shutil.which('m68k-palmos-gcc') and (sdk / 'include/PalmOS.h').is_file():
+        stale = not prc.is_file()
+        if shutil.which('m68k-palmos-gcc') and (sdk / 'include/PalmOS.h').is_file():
             subprocess.run([sys.executable, 'tools/build-palm-probe.py', '--probe', probe, '--sdk', str(sdk)],
                            cwd=ROOT, check=True, capture_output=True)
             stale = False
