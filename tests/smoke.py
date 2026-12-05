@@ -511,7 +511,7 @@ def make_session(device):
     try:
         if mde:
             device_emulator_setup(run, work, cfg['boot_ms'])
-        elif cfg.get('psion') or cfg.get('sibo'):
+        elif cfg.get('psion') or cfg.get('sibo') or cfg.get('setup') == 'revo_setup':
             palm_boot.setup_device(cfg.get('device', device), run.boot, work)
         else:
             getattr(palm_boot, cfg['setup'])(run.boot, work)
