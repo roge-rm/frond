@@ -818,7 +818,7 @@ $(DEVICE_EMULATOR_CORE): out/frond
 device-emulator-boot: $(OBJ_ROOT)/device-emulator-boot
 DEVICE_EMULATOR_WINDOW := tools/device-emulator-window.cpp core/src/uarm/native/DeviceControls.cpp
 $(OBJ_ROOT)/device-emulator-boot: tools/device-emulator-boot.cpp $(DEVICE_EMULATOR_WINDOW) \
-		tools/device-emulator-window.h tools/device-emulator-audio.h core/src/uarm/native/DeviceControls.h \
+		tools/device-emulator-window.h tools/device-emulator-audio.h tools/measure_window.h core/src/uarm/native/DeviceControls.h \
 		core/src/uarm/native/SdlMicrophone.h core/src/uarm/native/DeviceEmulatorInstall.h $(DEVICE_EMULATOR_CORE)
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Icore/src/uarm/uarm -Icore/src/uarm -Icore/src/common \
 		-Icore/src/uarm/native $(shell sdl2-config --cflags) $(filter %.cpp,$^) \
@@ -1486,6 +1486,14 @@ test-mem-region-bounds: out/frond
 		tests/mem-region-bounds.cpp @$(OBJ_ROOT)/mem-bounds-core.rsp $(COMMON_LIB) \
 		$(CPU_TEST_LDLIBS) -o $(OBJ_ROOT)/test-mem-region-bounds
 	$(OBJ_ROOT)/test-mem-region-bounds
+
+# The measure-start replay line: the window maths on a fake clock, then (with a ROM) a run with and without a mark.
+.PHONY: test-measure-window
+test: test-measure-window
+test-measure-window: benchmark-replay
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -Werror -UNDEBUG tests/measure-window.cpp -o $(OBJ_ROOT)/test-measure-window
+	$(OBJ_ROOT)/test-measure-window
+	python3 tests/measure-window.py --bench $(OBJ_ROOT)/benchmark-replay
 
 .PHONY: test-gameplay-metrics
 test-gameplay-metrics: benchmark-replay
