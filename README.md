@@ -19,9 +19,6 @@
 
 Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Windows CE and Windows Mobile, Psion SIBO and EPOC, and the Sharp Zaurus, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included. Let me know what works, what doesn't, and what you'd like in #frond [on my discord](https://discord.gg/9Wun47jGC6), or open an issue here.
 
-Enjoy,<br>
-Dan
-
 <details>
 <summary>More screenshots</summary>
 
