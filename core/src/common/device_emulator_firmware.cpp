@@ -614,6 +614,17 @@ bool HasCellular(const ImageProfile& profile) {
     return profile.model == Model::phone && profile.os != Os::pocketPc2003Se && profile.os != Os::mobile653;
 }
 
+bool HasStorageSetting(const ImageProfile& profile) {
+    switch (profile.os) {
+        case Os::mobile6:
+        case Os::mobile61:
+        case Os::mobile614:
+        case Os::mobile65:
+        case Os::mobile653: return true;
+        default: return false;
+    }
+}
+
 const ImageProfile* Identify(const uint8_t* data, size_t size, std::string& error) {
     error.clear();
     try {

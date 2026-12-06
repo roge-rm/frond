@@ -173,7 +173,7 @@ struct Options {
     optional<string> bluetooth;
     optional<string> messagingFolder, messagingMachine;
     optional<string> mdeNetwork, mdeFolder, mdeCom1, mdeCom2, mdeCom3, mdeInfrared, mdeSync, mdeCellular;
-    optional<unsigned> mdeAudioRoute;
+    optional<unsigned> mdeAudioRoute, mdeStorage;
     bool musicHooks{false};  // --music-hooks
     std::optional<std::string> musicSoundFont;  // --music-soundfont
     std::optional<std::string> musicMidiOut;    // --music-midi-out
@@ -1050,6 +1050,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (!ramSize && !options.ramSize) ramSize = mdeImage->ramMib << 20;
             displayMode = deviceEmulator::ImageDisplayMode(*mdeImage);
         }
+        if (options.mdeStorage && !mde) {
+            cerr << "--mde-storage requires a Device Emulator machine" << endl;
+            return false;
+        }
         if (options.threeLinkRom && !sibo::supportsThreeLinkRom(deviceType)) {
             cerr << "--3link-rom requires a Series 3, Series 3a or Pocket Book" << endl;
             return false;
@@ -1363,8 +1367,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             using Board = deviceEmulator::Board;
             const auto engine = fastEngine ? Board::Engine::automatic : Board::Engine::exact;
+            if (options.mdeStorage && sessionDevice != deviceTypeInvalid) {
+                cerr << "cannot specify the Storage size for an existing session" << endl;
+                return false;
+            }
             auto hardware = Board::create(boot, {ramSize >> 20, uint16_t(mdeImage->width),
-                uint16_t(mdeImage->height), engine, mdeImage->edition}, why);
+                uint16_t(mdeImage->height), engine, mdeImage->edition,
+                options.mdeStorage.value_or(deviceEmulator::defaultStorageMib)}, why);
             if (!hardware) {
                 cerr << why << endl;
                 return false;
@@ -3291,6 +3300,7 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-sync").help("Device Emulator: ActiveSync on DMA or COM1");
     program.add_argument("--mde-cellular").help("Device Emulator: Cellular radio off, local or PORT:PEER");
     program.add_argument("--mde-audio-route").scan<'u', unsigned>().help("Device Emulator: audio route bits (0–7)");
+    program.add_argument("--mde-storage").scan<'u', unsigned>().help("Device Emulator: WM 6.x Storage MiB for a new machine (32, 64 or 128)");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
     program.add_argument("--zaurus-factory-reset")
@@ -3752,6 +3762,7 @@ int main(int argc, char** argv) {
                        .mdeSync = program.present("--mde-sync"),
                        .mdeCellular = program.present("--mde-cellular"),
                        .mdeAudioRoute = program.present<unsigned>("--mde-audio-route"),
+                       .mdeStorage = program.present<unsigned>("--mde-storage"),
                        .musicHooks = program.get<bool>("--music-hooks"),
                        .musicSoundFont = program.present("--music-soundfont"),
                        .musicMidiOut = program.present("--music-midi-out"),

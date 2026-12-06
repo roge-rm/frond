@@ -177,7 +177,7 @@ For GSM data, open **Prefs → Network** in Palm OS. Tap **Modify** on the facto
 
 ### Microsoft Device Emulator
 
-Choose **Add device → Microsoft Device Emulator** and import a stock Microsoft SDK emulator ROM (.bin). If you have an SDK MSI, extract its image first. The firmware picker shows the OS, edition and screen size. It accepts Pocket PC 2003 SE, Windows Mobile 6 Standard and Professional, and the supported 6.1, 6.1.4, 6.5 and 6.5.3 Classic and Professional images. Choose the RAM when you create the machine. **Image default** uses the size from the SDK profile.
+Choose **Add device → Microsoft Device Emulator** and import a stock Microsoft SDK emulator ROM (.bin). If you have an SDK MSI, extract its image first. The firmware picker shows the OS, edition and screen size. It accepts Pocket PC 2003 SE, Windows Mobile 6 Standard and Professional, and the supported 6.1, 6.1.4, 6.5 and 6.5.3 Classic and Professional images. Choose the RAM when you create the machine. **Image default** uses the size from the SDK profile. Windows Mobile 6 to 6.5.3 keep Storage in RAM, 32 MiB by default. **Storage** can make it 64 MiB with at least 128 MiB of RAM, or 128 MiB with 256 MiB, and the rest of the RAM is left for programs. Like RAM, it's set when you create the machine. At 64 MiB of RAM these images only get about 2 MB of Storage.
 
 Pocket PC and Windows Mobile Professional and Classic boot to Today. In Settings, use **Clock & Alarms** to set the time zone and **System → Screen → Align Screen** if taps need adjustment. Windows Mobile Standard boots to Home and uses the soft keys, five-way and number keys. Use its Settings to set the time zone.
 

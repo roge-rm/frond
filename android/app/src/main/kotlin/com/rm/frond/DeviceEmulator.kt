@@ -13,7 +13,8 @@ internal object DeviceEmulator {
     const val NO_MMS = "No MMS client in the SDK images"
     const val NO_BLUETOOTH = "No Bluetooth controller in the SDK images"
 
-    data class Image(val id: String, val label: String, val cellular: Boolean)
+    // storage: a WM 6.x image with a Storage size setting. ramMib: the image's default RAM.
+    data class Image(val id: String, val label: String, val cellular: Boolean, val storage: Boolean = false, val ramMib: Int = 0)
 
     private val loaded by lazy {
         System.loadLibrary("frondcard")
@@ -25,7 +26,8 @@ internal object DeviceEmulator {
 
     private fun image(record: String?): Image? {
         val fields = record?.split('\t') ?: return null
-        return Image(fields[0], fields[1], fields[2] == "1")
+        return Image(fields[0], fields[1], fields[2] == "1", fields.getOrNull(3) == "1",
+            fields.getOrNull(4)?.toIntOrNull() ?: 0)
     }
 
     fun identify(file: File): Image? {
@@ -102,6 +104,8 @@ internal object DeviceEmulator {
 data class DeviceEmulatorSettings(
     val image: String = "",
     val ram: Int = 0,
+    // WM 6.x Storage for a new machine, 64 or 128 MiB; 0 keeps the image's 32 MiB.
+    val storage: Int = 0,
     val network: String = "off",
     val folder: String = "",
     // The picked tree's name, for display; empty for a path.
@@ -114,7 +118,7 @@ data class DeviceEmulatorSettings(
     val cellular: String = "off",
     val audioRoute: Int = 0,
 ) {
-    fun json(): JSONObject = JSONObject().put("image", image).put("ram", ram).put("network", network)
+    fun json(): JSONObject = JSONObject().put("image", image).put("ram", ram).put("storage", storage).put("network", network)
         .put("folder", folder).put("folderLabel", folderLabel).put("sync", sync).put("com1", com1).put("com2", com2).put("com3", com3)
         .put("infrared", infrared).put("cellular", cellular).put("audioRoute", audioRoute)
 
@@ -125,12 +129,24 @@ data class DeviceEmulatorSettings(
 
     val treeShare: Boolean get() = ShareGrants.isTree(folder)
 
+    internal fun ramMib(image: DeviceEmulator.Image?): Int = if (ram != 0) ram else image?.ramMib ?: 0
+
+    // The Storage choices the image and RAM allow; empty when the image's store is fixed.
+    internal fun storageChoices(image: DeviceEmulator.Image?): List<Int> =
+        if (image?.storage != true) emptyList() else listOf(0) + STORAGE_SIZES.filter { it <= ramMib(image) - 64 }
+
+    // Drops Storage to the largest size that still fits after the image or RAM changes. An image that
+    // can't be found keeps the stored size; the core refuses it at start if it doesn't fit.
+    internal fun fitStorage(image: DeviceEmulator.Image?): DeviceEmulatorSettings =
+        if (image == null) this else copy(storage = storageChoices(image).lastOrNull { it <= storage } ?: 0)
+
     // shareAvailable: whether a tree share can still be reached (ShareGrants.available); paths always pass.
     fun arguments(cold: Boolean, cellularAvailable: Boolean, shareAvailable: Boolean = true): List<String> = buildList {
         val radio = radioEnabled(cellularAvailable)
         val syncPort = if (radio && sync == "serial") "off" else sync
         val ir = port(infrared)
         if (cold && ram in listOf(64, 128, 256)) addAll(listOf("--ram-size", ram.toString()))
+        if (cold && storage in STORAGE_SIZES) addAll(listOf("--mde-storage", storage.toString()))
         addAll(listOf("--mde-network", network, "--mde-sync", syncPort, "--mde-infrared", ir,
             "--mde-cellular", if (radio) radioPort(cellular) else "off",
             "--mde-com1", if (radio || syncPort == "serial") "off" else port(com1),
@@ -140,6 +156,9 @@ data class DeviceEmulatorSettings(
     }
 
     companion object {
+        val STORAGE_SIZES = listOf(64, 128)
+        const val LOW_STORAGE_WARNING = "Only 2 MB of Storage with 64 MiB of RAM"
+
         private fun serial(value: String) = MdePorts.formatSerial(MdePorts.parseSerial(value))
 
         fun from(json: JSONObject?): DeviceEmulatorSettings {
@@ -147,6 +166,7 @@ data class DeviceEmulatorSettings(
             return DeviceEmulatorSettings(
                 image = json.optString("image"),
                 ram = json.optInt("ram").takeIf { it in listOf(64, 128, 256) } ?: 0,
+                storage = json.optInt("storage").takeIf { it in STORAGE_SIZES } ?: 0,
                 network = json.optString("network").takeIf { it in listOf("ne2000", "cs8900") } ?: "off",
                 folder = json.optString("folder"), folderLabel = json.optString("folderLabel"),
                 sync = json.optString("sync").takeIf { it in listOf("dma", "serial") } ?: "off",

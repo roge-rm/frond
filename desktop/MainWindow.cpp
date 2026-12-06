@@ -3846,6 +3846,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
             if (!prefs.mdeImage.isEmpty()) arguments[2] = frondFirmware::mdeImagePath(firmwareRoot(), prefs.mdeImage);
             if (!QFileInfo(arguments.value(2)).isFile()) return failure(tr("Import the selected Device Emulator image."));
             if (prefs.mdeRamMib) arguments << "--ram-size" << QString::number(prefs.mdeRamMib);
+            if (prefs.mdeStorageMib) arguments << "--mde-storage" << QString::number(prefs.mdeStorageMib);
         }
         if (int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris || frondFirmware::isGeofox(device)) {
             frondSessions::Preferences prefs;

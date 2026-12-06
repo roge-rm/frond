@@ -138,7 +138,8 @@ struct Preferences {
     int geofoxRamMib{16};
     QString geofoxKeyboard;
     QString mdeImage, mdeFolder;
-    int mdeRamMib{0}, mdeAudioRoute{0};
+    // mdeStorageMib: WM 6.x Storage for a new machine, 64 or 128; 0 keeps the image's 32 MiB.
+    int mdeRamMib{0}, mdeStorageMib{0}, mdeAudioRoute{0};
     QString mdeNetwork{"off"}, mdeCellular{"off"}, mdeSync{"off"};
     QString mdeCom1{"off"}, mdeCom2{"off"}, mdeCom3{"off"}, mdeInfrared{"off"};
     frondDana::Preferences danaView;
@@ -279,6 +280,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->mdeImage = mde.value("image").toString();
     result->mdeFolder = mde.value("folder").toString();
     result->mdeRamMib = mde.value("ram").toInt();
+    const int storage = mde.value("storage").toInt();
+    result->mdeStorageMib = storage == 64 || storage == 128 ? storage : 0;
     result->mdeAudioRoute = mde.value("audioRoute").toInt();
     result->mdeNetwork = mde.value("network").toString("off");
     result->mdeCellular = mde.value("cellular").toString("off");
@@ -325,12 +328,12 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (prefs.usbPort != "off") object.insert("usbPort", prefs.usbPort);
     if (prefs.usbPort == "printer") object.insert("usbPrinter", true);
     if (!prefs.wifiModule) object.insert("wifiModule", false);
-    if (!prefs.mdeImage.isEmpty() || !prefs.mdeFolder.isEmpty() || prefs.mdeRamMib || prefs.mdeAudioRoute ||
+    if (!prefs.mdeImage.isEmpty() || !prefs.mdeFolder.isEmpty() || prefs.mdeRamMib || prefs.mdeStorageMib || prefs.mdeAudioRoute ||
         prefs.mdeNetwork != "off" || prefs.mdeCellular != "off" || prefs.mdeSync != "off" ||
         prefs.mdeCom1 != "off" || prefs.mdeCom2 != "off" || prefs.mdeCom3 != "off" || prefs.mdeInfrared != "off")
         object.insert("deviceEmulator", QJsonObject{
             {"image", prefs.mdeImage}, {"folder", prefs.mdeFolder}, {"ram", prefs.mdeRamMib},
-            {"audioRoute", prefs.mdeAudioRoute}, {"network", prefs.mdeNetwork}, {"cellular", prefs.mdeCellular},
+            {"storage", prefs.mdeStorageMib}, {"audioRoute", prefs.mdeAudioRoute}, {"network", prefs.mdeNetwork}, {"cellular", prefs.mdeCellular},
             {"sync", prefs.mdeSync}, {"com1", prefs.mdeCom1}, {"com2", prefs.mdeCom2},
             {"com3", prefs.mdeCom3}, {"infrared", prefs.mdeInfrared}});
     if (prefs.mako) object.insert("psionModel", "mako");
