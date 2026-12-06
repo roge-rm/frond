@@ -271,7 +271,7 @@ class RunningSheetsTest {
 
     @Test fun audioRowsFollowTheHardware() {
         val vibrating = setOf("palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
-            "sony-clie-t415", "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650")
+            "sony-clie-t415", "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator")
         for (device in Device.entries) {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())
