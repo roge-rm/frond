@@ -15,9 +15,10 @@ internal object DeviceEmulator {
 
     // storage: a WM5 or WM 6.x image with a Storage size setting. ramMib: the image's default RAM.
     // storageReserveMib: the RAM a larger Storage has to leave (128 on WM5). custom: an image with no profile, which
-    // takes --any-firmware and a Screen and Keys choice.
+    // takes --any-firmware and a Screen and Keys choice. pocketPc: a Pocket PC image, which takes the Button bar choice
+    // (a custom image goes by its Keys setting).
     data class Image(val id: String, val label: String, val cellular: Boolean, val storage: Boolean = false, val ramMib: Int = 0,
-        val storageReserveMib: Int = 64, val custom: Boolean = false)
+        val storageReserveMib: Int = 64, val custom: Boolean = false, val pocketPc: Boolean = true)
 
     private val loaded by lazy {
         System.loadLibrary("frondcard")
@@ -31,7 +32,8 @@ internal object DeviceEmulator {
     private fun image(record: String?): Image? {
         val fields = record?.split('\t') ?: return null
         return Image(fields[0], fields[1], fields[2] == "1", fields.getOrNull(3) == "1",
-            fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5)?.toIntOrNull() ?: 64, fields.getOrNull(6) == "1")
+            fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5)?.toIntOrNull() ?: 64, fields.getOrNull(6) == "1",
+            fields.getOrNull(7) != "0")
     }
 
     // Images with no profile, "other-" and 16 hex digits of their SHA-256, are found by reading the file;
@@ -159,11 +161,18 @@ data class DeviceEmulatorSettings(
     // An image with no profile: the new machine's screen ("240x320") and keys ("pocketpc" or "smartphone").
     val screen: String = "",
     val edition: String = "",
+    // The Pocket PC button bar: "phone" (the SDK skin's), "numbered" or "numbered-below"; the core's --mde-bar.
+    val bar: String = "phone",
 ) {
     fun json(): JSONObject = JSONObject().put("image", image).put("ram", ram).put("storage", storage).put("network", network)
         .put("screen", screen).put("edition", edition)
         .put("folder", folder).put("folderLabel", folderLabel).put("sync", sync).put("com1", com1).put("com2", com2).put("com3", com3)
-        .put("infrared", infrared).put("cellular", cellular).put("audioRoute", audioRoute)
+        .put("infrared", infrared).put("cellular", cellular).put("audioRoute", audioRoute).put("bar", bar)
+
+    // Whether the image takes the Button bar choice: Pocket PC images, and custom ones set to Pocket PC keys.
+    internal fun barChoice(image: DeviceEmulator.Image?): Boolean =
+        if (image?.custom == true || (image == null && DeviceEmulator.isOther(this.image))) edition != "smartphone"
+        else image?.pocketPc ?: true
 
     // Ports pass as the drop-downs show them: a value they can't show (pty, unix:, a bad port) is off.
     private fun port(value: String) = MdePorts.formatSerial(MdePorts.parseSerial(value))
@@ -204,10 +213,17 @@ data class DeviceEmulatorSettings(
             "--mde-com2", port(com2), "--mde-com3", if (ir != "off") "off" else port(com3),
             "--mde-audio-route", audioRoute.toString()))
         if (folder.isNotBlank() && (!treeShare || shareAvailable)) addAll(listOf("--mde-folder", folder.trim()))
+        if (bar != "phone") addAll(listOf("--mde-bar", bar))
     }
 
     companion object {
         val STORAGE_SIZES = listOf(64, 128)
+        val BARS = listOf("phone", "numbered", "numbered-below")
+        fun barLabel(bar: String) = when (bar) {
+            "numbered" -> "Numbered"
+            "numbered-below" -> "Numbered, soft keys below"
+            else -> "Phone"
+        }
         // device_emulator_firmware.cpp CustomScreenSizes.
         val SCREENS = listOf("176x220", "240x240", "240x320", "240x400", "320x240", "320x320", "480x480", "480x640", "480x800", "480x854", "800x480")
         const val LOW_STORAGE_WARNING = "Only 2 MB of Storage with 64 MiB of RAM"
@@ -229,6 +245,7 @@ data class DeviceEmulatorSettings(
                 audioRoute = json.optInt("audioRoute").coerceIn(0, 7),
                 screen = json.optString("screen").takeIf { it in SCREENS }.orEmpty(),
                 edition = json.optString("edition").takeIf { it in listOf("pocketpc", "smartphone") }.orEmpty(),
+                bar = json.optString("bar").takeIf { it in BARS } ?: "phone",
             )
         }
     }

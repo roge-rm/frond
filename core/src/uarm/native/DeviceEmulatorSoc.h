@@ -161,8 +161,10 @@ class Soc final : public SoC {
         const auto kind = profile.edition == Edition::standard ? DeviceEmulatorKind::smartphone :
                           profile.model == Model::phone ? DeviceEmulatorKind::pocketPcPhone :
                                                         DeviceEmulatorKind::pocketPc;
-        return {kind, int(width), int(height)};
+        return {kind, int(width), int(height), bar};
     }
+    // The machine's Button bar setting (--mde-bar).
+    void SetBar(DeviceEmulatorBar value) { bar = value; }
 
    protected:
     void OnSetFramebufferDirty() override {}
@@ -211,6 +213,7 @@ class Soc final : public SoC {
     struct Jam { KeyId key; uint64_t until; };
     std::unique_ptr<Board> board;
     const ImageProfile& profile;
+    DeviceEmulatorBar bar = DeviceEmulatorBar::phone;
     std::filesystem::path folderShare;
     Buffer firmware;
     std::vector<uint8_t> saved;

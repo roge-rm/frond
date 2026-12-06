@@ -183,6 +183,7 @@ With [Allow unsupported ROMs](#allow-unsupported-roms) on, it also takes other W
 
 Pocket PC and Windows Mobile Professional and Classic boot to Today. In Settings, use **Clock & Alarms** to set the time zone and **System → Screen → Align Screen** if taps need adjustment. Windows Mobile Standard boots to Home and uses the soft keys, five-way and number keys. Use its Settings to set the time zone.
 
+- **Button bar** sets the keys under a Pocket PC screen. **Phone** follows the SDK skin, with App Launch 1 and 2, Talk and End round the five-way. **Numbered** has Buttons 1 to 4 beside the five-way with the soft keys under them, and **Numbered, soft keys below** has larger square keys with the soft keys in their own row. Buttons 1 to 4 are the ones in the guest's **Settings → Buttons**, where you can choose what each one opens.
 - **Folder share** appears in the guest as **Storage Card**. On Android, use the import and export buttons to copy files between the shared folder and other apps. Use **Applications → Install…** to queue a compatible ARM CAB, then follow the installer in the guest.
 - **Network adapter** offers **CS8900** and **NE2000**. Pick the adapter your guest has a driver for. Frond supplies DHCP.
 - **ActiveSync** uses **DMA** or **COM1**. Assign a profile in **Sync Manager** and start ActiveSync from the running bar. If you use COM1 for ActiveSync, leave that port free of other connections. Infrared uses COM3. Windows Mobile 6.1 Professional needs the [guest infrared setup](developer-reference.md#infrared-on-windows-mobile-61).

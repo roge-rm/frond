@@ -143,6 +143,8 @@ struct Preferences {
     // A new machine with an image that has no profile: screen "240x320" and edition "pocketpc" or "smartphone".
     QString mdeScreen, mdeEdition;
     QString mdeNetwork{"off"}, mdeCellular{"off"}, mdeSync{"off"};
+    // The Pocket PC button bar, the core's --mde-bar: "phone", "numbered" or "numbered-below".
+    QString mdeBar{"phone"};
     QString mdeCom1{"off"}, mdeCom2{"off"}, mdeCom3{"off"}, mdeInfrared{"off"};
     frondDana::Preferences danaView;
     // ARM devices: a MIPS readout in the corner of the Palm.
@@ -288,6 +290,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->mdeScreen = mde.value("screen").toString();
     result->mdeEdition = mde.value("edition").toString() == "smartphone" ? QStringLiteral("smartphone") : QString();
     result->mdeNetwork = mde.value("network").toString("off");
+    const auto bar = mde.value("bar").toString();
+    result->mdeBar = bar == "numbered" || bar == "numbered-below" ? bar : QStringLiteral("phone");
     result->mdeCellular = mde.value("cellular").toString("off");
     result->mdeSync = mde.value("sync").toString("off");
     result->mdeCom1 = mde.value("com1").toString("off");
@@ -334,7 +338,8 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (!prefs.wifiModule) object.insert("wifiModule", false);
     if (!prefs.mdeImage.isEmpty() || !prefs.mdeFolder.isEmpty() || prefs.mdeRamMib || prefs.mdeStorageMib || prefs.mdeAudioRoute ||
         prefs.mdeNetwork != "off" || prefs.mdeCellular != "off" || prefs.mdeSync != "off" ||
-        prefs.mdeCom1 != "off" || prefs.mdeCom2 != "off" || prefs.mdeCom3 != "off" || prefs.mdeInfrared != "off") {
+        prefs.mdeCom1 != "off" || prefs.mdeCom2 != "off" || prefs.mdeCom3 != "off" || prefs.mdeInfrared != "off" ||
+        prefs.mdeBar != "phone") {
         QJsonObject mde{
             {"image", prefs.mdeImage}, {"folder", prefs.mdeFolder}, {"ram", prefs.mdeRamMib},
             {"storage", prefs.mdeStorageMib}, {"audioRoute", prefs.mdeAudioRoute}, {"network", prefs.mdeNetwork}, {"cellular", prefs.mdeCellular},
@@ -342,6 +347,7 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
             {"com3", prefs.mdeCom3}, {"infrared", prefs.mdeInfrared}};
         if (!prefs.mdeScreen.isEmpty()) mde.insert("screen", prefs.mdeScreen);
         if (!prefs.mdeEdition.isEmpty()) mde.insert("edition", prefs.mdeEdition);
+        if (prefs.mdeBar != "phone") mde.insert("bar", prefs.mdeBar);
         object.insert("deviceEmulator", mde);
     }
     if (prefs.mako) object.insert("psionModel", "mako");

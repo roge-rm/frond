@@ -6453,9 +6453,13 @@ void paintDeviceEmulatorControls(Canvas& canvas, const DeviceControlProfile& pro
     canvas.paint(0,band-2,W,band+3,[&](float x,float y) {return canvas.edge(std::fabs(y-band-0.6f)-0.6f)*canvas.edge(db(x,y)+2);},
                  [](float,float,Rgb) {return Rgb{238,238,240};});
 
-    // The pod behind the keys: a rim of light metal in a dark outline.
-    const SDL_Rect pod=smartphone ? SDL_Rect{int(c)-140,18,280,188} : SDL_Rect{int(c)-130,20,260,120};
-    const float podCorner=smartphone ? 26 : 18;
+    // The pod behind the keys: a rim of light metal in a dark outline. The numbered bars' pod runs
+    // across all four numbered keys.
+    const bool numbered=std::any_of(profile.buttons,profile.buttons+profile.count,
+                                    [](const DeviceButton& b) {return b.key==deviceEmulatorButton3;});
+    const SDL_Rect pod=smartphone ? SDL_Rect{int(c)-140,18,280,188} :
+                       numbered ? SDL_Rect{int(c)-224,18,448,122} : SDL_Rect{int(c)-130,20,260,120};
+    const float podCorner=smartphone ? 26 : numbered ? 20 : 18;
     auto dp=[&](float x,float y) {return deviceRoundedDistance(pod,podCorner,x,y);};
     const float px0=pod.x-4,py0=pod.y-4,px1=pod.x+pod.w+4,py1=pod.y+pod.h+6;
     canvas.paint(px0,py0,px1,py1,[&](float x,float y) {return clamp01((2-dp(x,y-2))/4)*0.3f;},
@@ -6501,7 +6505,7 @@ void paintDeviceEmulatorControls(Canvas& canvas, const DeviceControlProfile& pro
     // Classic has blank plates where the phone keys go.
     const bool phone=std::any_of(profile.buttons,profile.buttons+profile.count,
                                  [](const DeviceButton& b) {return b.key==deviceEmulatorKey(2);});
-    if(!smartphone && !phone) {
+    if(!smartphone && !phone && !numbered) {
         key({int(c)-124,82,64,52},6,keyInvalid,DeviceControlIcon::legend,nullptr);
         key({int(c)+60,82,64,52},6,keyInvalid,DeviceControlIcon::legend,nullptr);
     }

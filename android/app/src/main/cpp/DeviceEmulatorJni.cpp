@@ -22,7 +22,9 @@ jstring describe(JNIEnv* env, const deviceEmulator::ImageProfile* image) {
                         '\t' + (deviceEmulator::HasCellular(*image) ? "1" : "0") +
                         '\t' + (deviceEmulator::HasStorageSetting(*image) ? "1" : "0") +
                         '\t' + std::to_string(image->ramMib) +
-                        '\t' + std::to_string(deviceEmulator::StorageReserveMib(*image));
+                        '\t' + std::to_string(deviceEmulator::StorageReserveMib(*image)) +
+                        '\t' + (image->os == deviceEmulator::Os::custom ? "1" : "0") +
+                        '\t' + (image->edition != deviceEmulator::Edition::standard ? "1" : "0");
     return env->NewStringUTF(result.c_str());
 }
 }
@@ -44,7 +46,7 @@ Java_com_rm_frond_DeviceEmulator_identifyNative(JNIEnv* env, jobject, jstring in
     const auto id = deviceEmulator::OtherImageId(bytes.data(), bytes.size());
     const auto result = id + '\t' + deviceEmulator::CustomImageName(bytes.data(), bytes.size()) + " (other image " + id.substr(6, 8) +
                         ")\t0\t" + (deviceEmulator::HasStorageVariable(bytes.data(), bytes.size()) ? "1" : "0") + '\t' +
-                        std::to_string(deviceEmulator::customRamMib) + "\t64\t1";
+                        std::to_string(deviceEmulator::customRamMib) + "\t64\t1\t1";
     return env->NewStringUTF(result.c_str());
 }
 

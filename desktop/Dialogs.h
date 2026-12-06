@@ -69,7 +69,7 @@ class MachineSettings : public QWidget {
     QGroupBox* mdeSettings;
     QScrollArea* mdeScroll;
     QLabel* mdeImageLabel;
-    QComboBox *mdeRam, *mdeStorage, *mdeNetwork, *mdeSync, *mdeScreen, *mdeEdition;
+    QComboBox *mdeRam, *mdeStorage, *mdeNetwork, *mdeSync, *mdeScreen, *mdeEdition, *mdeBar;
     bool mdeStorageShown() const;
     // For the labels of images with no profile (FirmwareStore.h mdeOtherImageInfo).
     QString firmwareRoot;

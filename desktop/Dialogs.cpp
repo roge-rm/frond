@@ -860,6 +860,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     mdeScreen = choice(tr("Screen"), screens, prefs.mdeScreen.isEmpty() ? QStringLiteral("240x320") : prefs.mdeScreen);
     mdeEdition = choice(tr("Keys"), {{tr("Pocket PC"), "pocketpc"}, {tr("Smartphone"), "smartphone"}},
                         prefs.mdeEdition.isEmpty() ? QStringLiteral("pocketpc") : prefs.mdeEdition);
+    mdeBar = choice(tr("Button bar"), {{tr("Phone"), "phone"}, {tr("Numbered"), "numbered"},
+                                       {tr("Numbered, soft keys below"), "numbered-below"}}, prefs.mdeBar);
+    connect(mdeEdition, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
     mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
                                                 {"NE2000", "ne2000"}}, prefs.mdeNetwork);
     mdeFolder = new QLineEdit(prefs.mdeFolder, mdeSettings);
@@ -1209,6 +1212,7 @@ frondSessions::Preferences MachineSettings::values() const {
             prefs.mdeScreen = other ? mdeScreen->currentData().toString() : QString();
             prefs.mdeEdition = other ? mdeEdition->currentData().toString() : QString();
         }
+        prefs.mdeBar = mdeBar->currentData().toString();
         prefs.mdeNetwork = mdeNetwork->currentData().toString();
         prefs.mdeFolder = mdeFolder->text();
         prefs.mdeSync = mdeSync->currentData().toString();
@@ -1323,6 +1327,9 @@ void MachineSettings::setMdeImage(const QString& id) {
     form->setRowVisible(mdeEdition, other);
     mdeScreen->setEnabled(newMachine);
     mdeEdition->setEnabled(newMachine);
+    // Pocket PC images take the Button bar choice; an image with no profile goes by its Keys.
+    form->setRowVisible(mdeBar, image ? image->edition != deviceEmulator::Edition::standard
+                                      : !other || mdeEdition->currentData() != "smartphone");
     updateMdeStorage();
     const bool cellular = image && deviceEmulator::HasCellular(*image);
     mdeCellular->setEnabled(cellular);

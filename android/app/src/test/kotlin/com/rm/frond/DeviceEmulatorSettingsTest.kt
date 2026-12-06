@@ -215,4 +215,28 @@ class DeviceEmulatorSettingsTest {
         assertEquals(emptyList<String>(), ShareGrants.releasable(held, held.map { it.uri }))
         assertEquals(held.map { it.uri }, ShareGrants.releasable(held, emptyList()))
     }
+
+    @Test fun buttonBar() {
+        val phone = DeviceEmulatorSettings(image = "wm6pro-qvga")
+        assertEquals("phone", phone.bar)
+        assertFalse("--mde-bar" in phone.arguments(true, false))
+        for (bar in listOf("numbered", "numbered-below")) {
+            val settings = phone.copy(bar = bar)
+            val args = settings.arguments(false, false).chunked(2).filter { it.size == 2 }.associate { it[0] to it[1] }
+            assertEquals(bar, args["--mde-bar"])
+            assertEquals(settings, DeviceEmulatorSettings.from(settings.json()))
+        }
+        assertEquals("phone", DeviceEmulatorSettings.from(org.json.JSONObject().put("bar", "square")).bar)
+        assertEquals("phone", DeviceEmulatorSettings.from(org.json.JSONObject()).bar)
+        assertEquals(listOf("Phone", "Numbered", "Numbered, soft keys below"),
+            DeviceEmulatorSettings.BARS.map(DeviceEmulatorSettings::barLabel))
+        // Pocket PC images take the choice, Smartphones don't; a custom image goes by its Keys.
+        val pocketPc = DeviceEmulator.Image("wm6pro-qvga", "WM 6", true)
+        assertTrue(phone.barChoice(pocketPc))
+        assertFalse(phone.barChoice(pocketPc.copy(pocketPc = false)))
+        assertTrue(phone.barChoice(null))
+        val custom = pocketPc.copy(id = "other-0123456789abcdef", custom = true, pocketPc = true)
+        assertTrue(phone.copy(edition = "pocketpc").barChoice(custom))
+        assertFalse(phone.copy(edition = "smartphone").barChoice(custom))
+    }
 }
