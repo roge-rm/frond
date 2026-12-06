@@ -58,6 +58,8 @@ class ShareDocumentsTest {
         }
         override fun open(tree: String, id: String, mode: String): Int { check(); return 42 }
         override fun space(tree: String): LongArray? { check(); return longArrayOf(10, 20) }
+        var grantKept = false
+        override fun granted(tree: String) = grantKept
     }
 
     private val calls = FakeCalls().also { ShareDocuments.testCalls = it }
@@ -90,6 +92,18 @@ class ShareDocumentsTest {
         assertEquals(5, ShareDocuments.rename(tree, "root/a", "b", arrayOfNulls(1)))
         calls.fail = IllegalStateException("boom")
         assertEquals(31, ShareDocuments.open(tree, "root/a", true, IntArray(1)))
+    }
+
+    @Test fun refusedOpenWithTheGrantKeptIsNotLost() {
+        calls.documents["root/a"] = Entry("root/a", "a", false, 0, 0)
+        calls.fail = SecurityException("Permission Denial: writing")
+        calls.grantKept = true
+        assertEquals(5, ShareDocuments.open(tree, "root/a", true, IntArray(1)))
+        calls.rootFail = SecurityException("Permission Denial")
+        assertEquals(5 or ShareDocuments.LOST, ShareDocuments.open(tree, "root/a", true, IntArray(1)))
+        calls.rootFail = null
+        calls.grantKept = false
+        assertEquals(5 or ShareDocuments.LOST, ShareDocuments.open(tree, "root/a", true, IntArray(1)))
     }
 
     @Test fun missingDocumentWithItsRootGoneIsLost() {

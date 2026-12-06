@@ -89,19 +89,25 @@ object ShareDocuments {
         return false
     }
 
-    // Runs a call; a missing folder or document whose root is gone too reads as the root being gone.
+    // Runs a call; a missing folder or document whose root is gone too reads as the root being gone. A refused call
+    // on a document is only lost when the grant is gone or the root stops answering; else it's just refused (a file
+    // the provider won't open for writing, say).
     private inline fun guarded(tree: String, target: Target, call: (DocumentCalls) -> Int): Int {
         val c = calls ?: return GEN_FAILURE
         return try {
             call(c)
         } catch (e: Throwable) {
             val status = status(e, target)
-            if (target != Target.ROOT && (status == FILE_NOT_FOUND || status == PATH_NOT_FOUND)) {
+            val missing = status == FILE_NOT_FOUND || status == PATH_NOT_FOUND
+            val refused = e is SecurityException && (status and LOST) != 0
+            if (target != Target.ROOT && (missing || refused)) {
+                if (refused && !(try { c.granted(tree) } catch (_: Throwable) { false })) return status
                 try {
                     c.query(tree, c.rootId(tree)) ?: return NOT_READY or LOST
                 } catch (rootError: Throwable) {
                     return status(rootError, Target.ROOT)
                 }
+                if (refused) return status and LOST.inv()
             }
             status
         }
@@ -211,6 +217,8 @@ internal interface DocumentCalls {
     fun open(tree: String, id: String, mode: String): Int
     // {available, capacity}, or null when the provider doesn't say.
     fun space(tree: String): LongArray?
+    // Read and write access to the tree are still kept.
+    fun granted(tree: String): Boolean
 }
 
 private class ResolverCalls(private val resolver: ContentResolver) : DocumentCalls {
@@ -229,6 +237,10 @@ private class ResolverCalls(private val resolver: ContentResolver) : DocumentCal
         modified = if (cursor.isNull(4)) 0 else cursor.getLong(4))
 
     override fun rootId(tree: String): String = DocumentsContract.getTreeDocumentId(treeUri(tree))
+
+    override fun granted(tree: String): Boolean = ShareGrants.granted(resolver.persistedUriPermissions.map {
+        ShareGrants.Grant(it.uri.toString(), it.isReadPermission, it.isWritePermission)
+    }, tree)
 
     override fun query(tree: String, id: String): ShareDocuments.Entry? =
         resolver.query(doc(tree, id), columns, null, null, null)?.use { if (it.moveToFirst()) entry(it) else null }

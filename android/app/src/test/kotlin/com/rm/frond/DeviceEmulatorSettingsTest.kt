@@ -26,7 +26,7 @@ class DeviceEmulatorSettingsTest {
         assertEquals("local", cold["--mde-cellular"])
         assertEquals("off", cold["--mde-sync"])
         assertEquals("off", cold["--mde-com1"])
-        assertEquals("pty", cold["--mde-com2"])
+        assertEquals("off", cold["--mde-com2"])
         assertEquals("off", cold["--mde-com3"])
         assertEquals("4", cold["--mde-audio-route"])
         val restored = args(false, false)
@@ -51,6 +51,31 @@ class DeviceEmulatorSettingsTest {
         assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("pty"))
         assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("unix:/tmp/x"))
         assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("pty"))
+    }
+
+    @Test fun unshowablePortsPassAsOff() {
+        val saved = DeviceEmulatorSettings(com1 = "unix:/tmp/x", com2 = "tcp:0", com3 = "tcp:7003",
+            infrared = "pty", cellular = "tcp:abc")
+        val args = saved.arguments(true, true).chunked(2).associate { it[0] to it[1] }
+        assertEquals("off", args["--mde-com1"])
+        assertEquals("off", args["--mde-com2"])
+        assertEquals("tcp:7003", args["--mde-com3"])  // A pty on infrared is off, so COM3 stays as shown.
+        assertEquals("off", args["--mde-infrared"])
+        assertEquals("off", args["--mde-cellular"])
+        assertFalse(saved.radioEnabled(true))
+    }
+
+    @Test fun loadNormalisesPorts() {
+        val json = org.json.JSONObject().put("com1", "pty").put("com2", "tcp:abc").put("com3", "tcp:7003")
+            .put("infrared", "unix:/x").put("cellular", "7010:7010")
+        val loaded = DeviceEmulatorSettings.from(json)
+        assertEquals("off", loaded.com1)
+        assertEquals("off", loaded.com2)
+        assertEquals("tcp:7003", loaded.com3)
+        assertEquals("off", loaded.infrared)
+        assertEquals("off", loaded.cellular)
+        assertEquals("7010:7011", DeviceEmulatorSettings.from(json.put("cellular", " 7010:7011 ")).cellular)
+        assertEquals(loaded, DeviceEmulatorSettings.from(loaded.json()))
     }
 
     @Test fun com1ActiveSyncFollowsTheSyncRow() {

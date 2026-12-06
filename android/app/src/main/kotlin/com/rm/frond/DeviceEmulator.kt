@@ -118,8 +118,10 @@ data class DeviceEmulatorSettings(
         .put("folder", folder).put("folderLabel", folderLabel).put("sync", sync).put("com1", com1).put("com2", com2).put("com3", com3)
         .put("infrared", infrared).put("cellular", cellular).put("audioRoute", audioRoute)
 
-    private fun port(value: String) = value.trim().ifEmpty { "off" }
-    fun radioEnabled(cellularAvailable: Boolean): Boolean = cellularAvailable && port(cellular) != "off"
+    // Ports pass as the drop-downs show them: a value they can't show (pty, unix:, a bad port) is off.
+    private fun port(value: String) = MdePorts.formatSerial(MdePorts.parseSerial(value))
+    private fun radioPort(value: String) = MdePorts.formatRadio(MdePorts.parseRadio(value))
+    fun radioEnabled(cellularAvailable: Boolean): Boolean = cellularAvailable && radioPort(cellular) != "off"
 
     val treeShare: Boolean get() = ShareGrants.isTree(folder)
 
@@ -130,7 +132,7 @@ data class DeviceEmulatorSettings(
         val ir = port(infrared)
         if (cold && ram in listOf(64, 128, 256)) addAll(listOf("--ram-size", ram.toString()))
         addAll(listOf("--mde-network", network, "--mde-sync", syncPort, "--mde-infrared", ir,
-            "--mde-cellular", if (radio) port(cellular) else "off",
+            "--mde-cellular", if (radio) radioPort(cellular) else "off",
             "--mde-com1", if (radio || syncPort == "serial") "off" else port(com1),
             "--mde-com2", port(com2), "--mde-com3", if (ir != "off") "off" else port(com3),
             "--mde-audio-route", audioRoute.toString()))
@@ -138,6 +140,8 @@ data class DeviceEmulatorSettings(
     }
 
     companion object {
+        private fun serial(value: String) = MdePorts.formatSerial(MdePorts.parseSerial(value))
+
         fun from(json: JSONObject?): DeviceEmulatorSettings {
             if (json == null) return DeviceEmulatorSettings()
             return DeviceEmulatorSettings(
@@ -146,9 +150,10 @@ data class DeviceEmulatorSettings(
                 network = json.optString("network").takeIf { it in listOf("ne2000", "cs8900") } ?: "off",
                 folder = json.optString("folder"), folderLabel = json.optString("folderLabel"),
                 sync = json.optString("sync").takeIf { it in listOf("dma", "serial") } ?: "off",
-                com1 = json.optString("com1", "off"), com2 = json.optString("com2", "off"),
-                com3 = json.optString("com3", "off"), infrared = json.optString("infrared", "off"),
-                cellular = json.optString("cellular", "off"), audioRoute = json.optInt("audioRoute").coerceIn(0, 7),
+                com1 = serial(json.optString("com1")), com2 = serial(json.optString("com2")),
+                com3 = serial(json.optString("com3")), infrared = serial(json.optString("infrared")),
+                cellular = MdePorts.formatRadio(MdePorts.parseRadio(json.optString("cellular"))),
+                audioRoute = json.optInt("audioRoute").coerceIn(0, 7),
             )
         }
     }

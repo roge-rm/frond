@@ -1,7 +1,7 @@
 package com.rm.frond
 
 // The Device Emulator's port settings as choices. The saved strings are the ones the core takes (off, tcp:PORT, local,
-// LOCAL:PEER); pty and unix: aren't offered here and read as Off.
+// LOCAL:PEER); pty, unix: and bad ports aren't offered here and read as Off, at launch too.
 internal object MdePorts {
     sealed interface Serial {
         object Off : Serial

@@ -333,9 +333,9 @@ class HomeModel(private val activity: HomeActivity) {
     fun cancelMachine() {
         if (copying && machineDraft?.device?.let { it.zaurus || it.psion5mxPro } == true) return
         val picked = machineDraft?.settings?.soundFont
-        val draftTree = machineDraft?.settings?.deviceEmulatorSettings?.treeShare == true
         machineDraft = null
-        if (!picked.isNullOrEmpty() || draftTree) pruneSoundFonts()
+        // A folder picked during the edit may have been replaced since, so grants are pruned on every cancel.
+        if (!picked.isNullOrEmpty()) pruneSoundFonts() else pruneGrants()
     }
 
     fun chooseMachine(device: Device) {
@@ -431,9 +431,14 @@ class HomeModel(private val activity: HomeActivity) {
         }
     }
 
+    // Releases folder grants no machine names.
+    private fun pruneGrants() {
+        try { ShareGrants.prune(activity) } catch (e: Exception) { }
+    }
+
     // Removes the SoundFont copies no machine uses any more.
     private fun pruneSoundFonts() {
-        try { ShareGrants.prune(activity) } catch (e: Exception) { }
+        pruneGrants()
         val keep = Sessions.list(activity).map { it.settings.soundFont }.filter { it.isNotEmpty() }.toSet()
         try { SoundFonts.prune(activity, keep) } catch (e: Exception) { }
     }
@@ -463,6 +468,7 @@ class HomeModel(private val activity: HomeActivity) {
                 if (current == null || current.old || current.device != draft.device) {
                     machineDraft = null
                     reload()
+                    pruneGrants()
                     return
                 }
                 Sessions.updateSettings(activity, id) { draft.settings }
