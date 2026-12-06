@@ -25,6 +25,10 @@ ifeq ($(HOST_OS),windows)
 CFLAGS_COMMON += -D_FILE_OFFSET_BITS=64
 endif
 CXXFLAGS_COMMON ?= $(CFLAGS_COMMON)
+# make CORE_NDEBUG=1 compiles the core without asserts, like the Android release build.
+ifdef CORE_NDEBUG
+CFLAGS_COMMON += -DNDEBUG
+endif
 
 STD_C ?= -std=c99
 STD_CXX ?= -std=c++17
