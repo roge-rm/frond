@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <new>
 
 #include "CPU.h"
 #include "arm920_state.h"
@@ -516,8 +517,10 @@ void icacheInval(struct icache* ic) { icacheInvalWhole(ic, false); }
 void icacheInvalGuest(struct icache* ic) { icacheInvalWhole(ic, true); }
 
 static icache* icacheInitCommon(struct ArmMem* mem) {
-    // aligned_alloc for the 64-byte alignment of the ARM920T lines; sizeof is a multiple of it.
-    struct icache* ic = (struct icache*)aligned_alloc(alignof(struct icache), sizeof(*ic));
+    // Aligned new for the 64-byte alignment of the ARM920T lines (aligned_alloc is missing on
+    // Android before API 28 and on mingw); freed with icacheFree.
+    struct icache* ic = (struct icache*)::operator new(sizeof(struct icache), std::align_val_t(alignof(struct icache)),
+                                                       std::nothrow);
 
     if (!ic) ERR("cannot alloc icache");
 
@@ -529,6 +532,10 @@ static icache* icacheInitCommon(struct ArmMem* mem) {
     icacheInval(ic);
 
     return ic;
+}
+
+void icacheFree(struct icache* ic) {
+    if (ic) ::operator delete(ic, std::align_val_t(alignof(struct icache)));
 }
 
 static void icachePrvPermChanged(void* ctx) {
