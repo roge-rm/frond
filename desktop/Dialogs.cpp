@@ -1205,7 +1205,7 @@ frondSessions::Preferences MachineSettings::values() const {
         if (newMachine) {
             prefs.mdeRamMib = mdeRam->currentData().toInt();
             prefs.mdeStorageMib = mdeStorageShown() ? mdeStorage->currentData().toInt() : 0;
-            const bool other = deviceEmulator::IsOtherImageId(mdeImage.toStdString());
+            const bool other = deviceEmulator::IsCustomImageId(mdeImage.toStdString());
             prefs.mdeScreen = other ? mdeScreen->currentData().toString() : QString();
             prefs.mdeEdition = other ? mdeEdition->currentData().toString() : QString();
         }
@@ -1312,8 +1312,8 @@ void MachineSettings::showPeripherals(bool shown) {
 }
 void MachineSettings::setMdeImage(const QString& id) {
     mdeImage = id;
-    const auto* image = deviceEmulator::FindImage(id.toStdString());
-    const bool other = deviceEmulator::IsOtherImageId(id.toStdString());
+    const auto* image = deviceEmulator::FindInstalledImage(id.toStdString());
+    const bool other = deviceEmulator::IsCustomImageId(id.toStdString());
     const auto label = image ? QString::fromStdString(deviceEmulator::ImageLabel(*image))
                              : other ? frondFirmware::mdeOtherImageInfo(firmwareRoot, id).label : QString();
     mdeImageLabel->setVisible(!label.isEmpty() && !newMachine);
@@ -1353,16 +1353,16 @@ void MachineSettings::setMdeImage(const QString& id) {
 
 // Known WM5 and WM 6.x images, and images with no profile where the board finds the store size.
 bool MachineSettings::mdeStorageShown() const {
-    if (const auto* image = deviceEmulator::FindImage(mdeImage.toStdString())) return deviceEmulator::HasStorageSetting(*image);
-    return deviceEmulator::IsOtherImageId(mdeImage.toStdString()) && frondFirmware::mdeOtherImageInfo(firmwareRoot, mdeImage).storage;
+    if (const auto* image = deviceEmulator::FindInstalledImage(mdeImage.toStdString())) return deviceEmulator::HasStorageSetting(*image);
+    return deviceEmulator::IsCustomImageId(mdeImage.toStdString()) && frondFirmware::mdeOtherImageInfo(firmwareRoot, mdeImage).storage;
 }
 
 void MachineSettings::updateMdeStorage() {
-    const auto* image = deviceEmulator::FindImage(mdeImage.toStdString());
+    const auto* image = deviceEmulator::FindInstalledImage(mdeImage.toStdString());
     const bool shown = mdeStorageShown();
     auto* form = qobject_cast<QFormLayout*>(mdeSettings->layout());
     form->setRowVisible(mdeStorage, shown);
-    const unsigned defaultRam = image ? image->ramMib : deviceEmulator::IsOtherImageId(mdeImage.toStdString()) ? deviceEmulator::customRamMib : 0;
+    const unsigned defaultRam = image ? image->ramMib : deviceEmulator::IsCustomImageId(mdeImage.toStdString()) ? deviceEmulator::customRamMib : 0;
     const unsigned ram = mdeRam->currentData().toUInt() ? mdeRam->currentData().toUInt() : defaultRam;
     form->setRowVisible(mdeStorageNote, shown && ram == 64);
     mdeStorage->setEnabled(newMachine);

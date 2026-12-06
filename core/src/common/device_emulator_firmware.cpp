@@ -715,6 +715,23 @@ const ImageProfile* FindImageByHash(std::string_view sha256) {
     return nullptr;
 }
 
+const ImageProfile* FindImageByOtherId(std::string_view id) {
+    if (!IsOtherImageId(id)) return nullptr;
+    const auto hash = id.substr(6);
+    for (const auto& profile : profiles)
+        if (View(profile.sha256).substr(0, hash.size()) == hash) return &profile;
+    return nullptr;
+}
+
+const ImageProfile* FindInstalledImage(std::string_view id) {
+    if (const auto* image = FindImage(id)) return image;
+    return FindImageByOtherId(id);
+}
+
+bool IsCustomImageId(std::string_view id) {
+    return IsOtherImageId(id) && !FindImageByOtherId(id);
+}
+
 bool IsImageCandidate(const uint8_t* prefix, size_t prefixSize, size_t imageSize) {
     if (!prefix || imageSize > flatSize || prefixSize < 4) return false;
     return (imageSize == flatSize && prefix[3] == 0xea) ||

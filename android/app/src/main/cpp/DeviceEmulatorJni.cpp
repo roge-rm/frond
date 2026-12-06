@@ -44,13 +44,19 @@ Java_com_rm_frond_DeviceEmulator_identifyNative(JNIEnv* env, jobject, jstring in
     const auto id = deviceEmulator::OtherImageId(bytes.data(), bytes.size());
     const auto result = id + '\t' + deviceEmulator::CustomImageName(bytes.data(), bytes.size()) + " (other image " + id.substr(6, 8) +
                         ")\t0\t" + (deviceEmulator::HasStorageVariable(bytes.data(), bytes.size()) ? "1" : "0") + '\t' +
-                        std::to_string(deviceEmulator::customRamMib) + "\t64";
+                        std::to_string(deviceEmulator::customRamMib) + "\t64\t1";
     return env->NewStringUTF(result.c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_rm_frond_DeviceEmulator_lookupNative(JNIEnv* env, jobject, jstring id) {
     return describe(env, deviceEmulator::FindImage(string(env, id)));
+}
+
+// An other-<hash> id whose image has a profile now; the record carries the profile's id.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_rm_frond_DeviceEmulator_lookupOtherNative(JNIEnv* env, jobject, jstring id) {
+    return describe(env, deviceEmulator::FindImageByOtherId(string(env, id)));
 }
 
 extern "C" JNIEXPORT jstring JNICALL

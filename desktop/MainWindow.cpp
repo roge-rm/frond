@@ -3849,7 +3849,8 @@ void MainWindow::startSession(const frondSessions::Info& info) {
             if (prefs.mdeRamMib) arguments << "--ram-size" << QString::number(prefs.mdeRamMib);
             if (prefs.mdeStorageMib) arguments << "--mde-storage" << QString::number(prefs.mdeStorageMib);
             // An image with no profile: the session records the screen and edition after this first start.
-            if (deviceEmulator::IsOtherImageId(prefs.mdeImage.toStdString())) {
+            // An other id whose hash has a profile now starts as that known image.
+            if (deviceEmulator::IsCustomImageId(prefs.mdeImage.toStdString())) {
                 if (!arguments.contains("--any-firmware")) arguments << "--any-firmware";
                 arguments << "--mde-screen" << (prefs.mdeScreen.isEmpty() ? QStringLiteral("240x320") : prefs.mdeScreen)
                           << "--mde-edition" << (prefs.mdeEdition.isEmpty() ? QStringLiteral("pocketpc") : prefs.mdeEdition);
@@ -4385,7 +4386,7 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
         if (mde) {
             frondSessions::Preferences preferences;
             frondSessions::readPreferences(info.path, &preferences);
-            const auto* image = deviceEmulator::FindImage(preferences.mdeImage.toStdString());
+            const auto* image = deviceEmulator::FindInstalledImage(preferences.mdeImage.toStdString());
             if (!image && info.saved) image = frondAudio::sessionMdeImage(info.path);
             gsm = id == runningMessagingId || (image && deviceEmulator::HasCellular(*image) &&
                   !preferences.mdeCellular.trimmed().isEmpty() && preferences.mdeCellular.trimmed() != "off");

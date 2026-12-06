@@ -14,9 +14,10 @@ internal object DeviceEmulator {
     const val NO_BLUETOOTH = "No Bluetooth controller in the SDK images"
 
     // storage: a WM5 or WM 6.x image with a Storage size setting. ramMib: the image's default RAM.
-    // storageReserveMib: the RAM a larger Storage has to leave (128 on WM5).
+    // storageReserveMib: the RAM a larger Storage has to leave (128 on WM5). custom: an image with no profile, which
+    // takes --any-firmware and a Screen and Keys choice.
     data class Image(val id: String, val label: String, val cellular: Boolean, val storage: Boolean = false, val ramMib: Int = 0,
-        val storageReserveMib: Int = 64)
+        val storageReserveMib: Int = 64, val custom: Boolean = false)
 
     private val loaded by lazy {
         System.loadLibrary("frondcard")
@@ -25,11 +26,12 @@ internal object DeviceEmulator {
     private external fun identifyNative(path: String, other: Boolean): String?
     private external fun lookupNative(id: String): String?
     private external fun lookupHashNative(sha256: String): String?
+    private external fun lookupOtherNative(id: String): String?
 
     private fun image(record: String?): Image? {
         val fields = record?.split('\t') ?: return null
         return Image(fields[0], fields[1], fields[2] == "1", fields.getOrNull(3) == "1",
-            fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5)?.toIntOrNull() ?: 64)
+            fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5)?.toIntOrNull() ?: 64, fields.getOrNull(6) == "1")
     }
 
     // Images with no profile, "other-" and 16 hex digits of their SHA-256, are found by reading the file;
@@ -54,19 +56,40 @@ internal object DeviceEmulator {
         return image
     }
 
-    fun lookup(id: String): Image? = if (isOther(id)) others[id] else if (id.isNotEmpty() && loaded) image(lookupNative(id)) else null
+    // folder: where an other image is installed, read when this process hasn't seen it yet.
+    fun lookup(id: String, folder: File? = null): Image? =
+        if (isOther(id)) lookupOther(id, folder, others, ::knownOther) { identify(it, true) }
+        else if (id.isNotEmpty() && loaded) image(lookupNative(id)) else null
+
+    private fun knownOther(id: String): Image? = if (loaded) image(lookupOtherNative(id)) else null
+
+    // An installed other-<hash> image keeps the id the machine stores. A hash that has a profile now (known) runs as
+    // that image, else the file is read (read) and has to match the id.
+    internal fun lookupOther(id: String, folder: File?, cache: MutableMap<String, Image>, known: (String) -> Image?,
+                             read: (File) -> Image?): Image? {
+        cache[id]?.let { return it }
+        val image = known(id)?.copy(id = id) ?: folder?.let { otherImage(id, read(File(it, "$id.bin"))) } ?: return null
+        cache[id] = image
+        return image
+    }
+
+    internal fun otherImage(id: String, identified: Image?): Image? = when {
+        identified == null -> null
+        identified.id == id -> identified
+        !isOther(identified.id) -> identified.copy(id = id)
+        else -> null
+    }
 
     fun lookupHash(sha256: String): Image? = if (loaded) image(lookupHashNative(sha256)) else null
 
-    private fun other(file: File, id: String): Image? = others[id] ?: identify(file, true)?.takeIf { it.id == id }
 
     fun installed(folder: File): List<Image> = folder.listFiles().orEmpty().mapNotNull { file ->
         val id = file.nameWithoutExtension
-        if (!file.isFile || file.extension != "bin") null else if (isOther(id)) other(file, id) else lookup(id)
+        if (!file.isFile || file.extension != "bin") null else lookup(id, folder)
     }.sortedBy { it.id }
 
     fun imageFile(folder: File, id: String): File? =
-        if (isOther(id)) File(folder, "$id.bin").takeIf { other(it, id) != null }
+        if (isOther(id)) File(folder, "$id.bin").takeIf { lookup(id, folder) != null }
         else lookup(id)?.let { File(folder, "${it.id}.bin") }
 
     fun importFiles(resolver: ContentResolver, folder: File, sources: List<Uri>) {
@@ -161,14 +184,16 @@ data class DeviceEmulatorSettings(
         if (image == null) this else copy(storage = storageChoices(image).lastOrNull { it <= storage } ?: 0)
 
     // shareAvailable: whether a tree share can still be reached (ShareGrants.available); paths always pass.
-    fun arguments(cold: Boolean, cellularAvailable: Boolean, shareAvailable: Boolean = true): List<String> = buildList {
+    // custom: the image has no profile (DeviceEmulator.Image.custom); an other id whose hash has one now runs as that image.
+    fun arguments(cold: Boolean, cellularAvailable: Boolean, shareAvailable: Boolean = true,
+                  custom: Boolean = DeviceEmulator.isOther(image)): List<String> = buildList {
         val radio = radioEnabled(cellularAvailable)
         val syncPort = if (radio && sync == "serial") "off" else sync
         val ir = port(infrared)
         if (cold && ram in listOf(64, 128, 256)) addAll(listOf("--ram-size", ram.toString()))
         if (cold && storage in STORAGE_SIZES) addAll(listOf("--mde-storage", storage.toString()))
         // The session records the screen and keys after the first start.
-        if (DeviceEmulator.isOther(image)) {
+        if (custom) {
             add("--any-firmware")
             if (cold) addAll(listOf("--mde-screen", screen.takeIf { it in SCREENS } ?: SCREENS[2],
                 "--mde-edition", if (edition == "smartphone") "smartphone" else "pocketpc"))

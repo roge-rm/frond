@@ -162,7 +162,7 @@ inline MdeOtherImage mdeOtherImageInfo(const QString& root, const QString& id) {
 }
 
 inline QString mdeImageLabel(const QString& root, const QString& id) {
-    if (const auto* image = deviceEmulator::FindImage(id.toStdString())) return QString::fromStdString(deviceEmulator::ImageLabel(*image));
+    if (const auto* image = deviceEmulator::FindInstalledImage(id.toStdString())) return QString::fromStdString(deviceEmulator::ImageLabel(*image));
     return deviceEmulator::IsOtherImageId(id.toStdString()) ? mdeOtherImageInfo(root, id).label : QString();
 }
 

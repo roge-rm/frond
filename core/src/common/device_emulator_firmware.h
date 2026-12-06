@@ -63,6 +63,12 @@ bool HasStorageVariable(const uint8_t* data, size_t size);
 // The apps keep a custom image as "other-<the first 16 hex digits of its SHA-256>.bin".
 std::string OtherImageId(const uint8_t* data, size_t size);
 bool IsOtherImageId(std::string_view id);
+// An other-<hash> id whose image has a profile now (a later release added it); null for any other id.
+const ImageProfile* FindImageByOtherId(std::string_view id);
+// The profile an installed image id runs with: a profile id, or an other id whose hash has one.
+const ImageProfile* FindInstalledImage(std::string_view id);
+// An other id with no profile: the machine takes --any-firmware, --mde-screen and --mde-edition.
+bool IsCustomImageId(std::string_view id);
 
 struct BootSpan {
     uint32_t physical;

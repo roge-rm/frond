@@ -55,6 +55,36 @@ class DeviceEmulatorSettingsTest {
         assertFalse("--any-firmware" in known || "--mde-screen" in known)
     }
 
+    @Test fun otherImageLookupAfterRestart() {
+        val id = "other-0123456789abcdef"
+        val folder = java.io.File("/images")
+        val custom = DeviceEmulator.Image(id, "Windows CE 6.0 (other image 01234567)", false, ramMib = 64, custom = true)
+        val cache = mutableMapOf<String, DeviceEmulator.Image>()
+        var reads = 0
+        val read = { file: java.io.File -> reads++; assertEquals(java.io.File(folder, "$id.bin"), file); custom }
+        // A fresh process reads the installed file once, then keeps it.
+        assertEquals(null, DeviceEmulator.lookupOther(id, null, cache, { null }, read))
+        assertEquals(custom, DeviceEmulator.lookupOther(id, folder, cache, { null }, read))
+        assertEquals(custom, DeviceEmulator.lookupOther(id, null, cache, { null }, read))
+        assertEquals(1, reads)
+        // A file that isn't that image doesn't count.
+        assertEquals(null, DeviceEmulator.lookupOther(id, folder, mutableMapOf(), { null }, { custom.copy(id = "other-fedcba9876543210") }))
+    }
+
+    @Test fun otherImageWithAProfileNowRunsAsIt() {
+        val id = "other-0123456789abcdef"
+        val wm6 = DeviceEmulator.Image("wm6pro-qvga", "WM 6", cellular = true, storage = true, ramMib = 128)
+        // By hash, with no file read.
+        val known = DeviceEmulator.lookupOther(id, null, mutableMapOf(), { wm6 }, { error("read") })!!
+        assertEquals(id, known.id)
+        assertEquals("WM 6", known.label)
+        assertFalse(known.custom)
+        // From the file, as installed() finds it.
+        assertEquals(wm6.copy(id = id), DeviceEmulator.otherImage(id, wm6))
+        val cold = DeviceEmulatorSettings(image = id, screen = "480x640").arguments(true, false, custom = known.custom)
+        assertFalse("--any-firmware" in cold || "--mde-screen" in cold || "--mde-edition" in cold)
+    }
+
     @Test fun storageOnlyOnNewWm6Machines() {
         val wm6 = DeviceEmulator.Image("wm6pro-qvga", "WM 6", cellular = true, storage = true, ramMib = 128)
         val ppc = DeviceEmulator.Image("ppc2003se", "PPC", cellular = false, storage = false, ramMib = 64)
