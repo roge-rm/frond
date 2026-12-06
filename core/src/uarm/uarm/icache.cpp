@@ -178,15 +178,16 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
         return false;
     }
     const unsigned segment = (va >> 5) & 7;
+    const uint32_t* tags = ic->arm920Tags[segment];
     auto& recent = ic->arm920Lines[segment][ic->arm920Recent[segment] & 63];
-    if (recent.valid && recent.base == maskLine(va)) {
+    if (tags[ic->arm920Recent[segment] & 63] == maskLine(va)) {
         *word = extract(recent.words[(va & 31) / 4]);
         *from = &recent;
         return true;
     }
     uint8_t& hint = ic->arm920Hint[(va >> 5) & 2047];
     auto& hinted = ic->arm920Lines[segment][hint & 63];
-    if (hinted.valid && hinted.base == maskLine(va)) {
+    if (tags[hint & 63] == maskLine(va)) {
         ic->arm920Recent[segment] = uint8_t(hint & 63);
         *word = extract(hinted.words[(va & 31) / 4]);
         *from = &hinted;

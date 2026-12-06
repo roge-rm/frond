@@ -1750,7 +1750,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
             // line) and read or write RAM, which memAccessRamInline below does the same way.
             const auto& ram = cpu->mem->regions[REGION_RAM];
             const uint32_t line = pa & ~31u;
-            if (!(size <= 8 && dc->ramSupported && !dc->guard.active && ram.ub && ram.pa <= line &&
+            if (!(size <= 8 && dc->coherent && dc->ramSupported && !dc->guard.active && ram.ub && ram.pa <= line &&
                   uint64_t(line) + 32 <= uint64_t(ram.ub))) {
                 const auto ctl = *cpu->cp15ControlWord;
                 if constexpr (!write && size <= 4) {
@@ -5531,8 +5531,8 @@ static FORCE_INLINE bool cpuPrvArm710FetchRom(ArmCpu* cpu, uint32_t pc, uint32_t
     return cpuPrvArm710FetchRomMiss(cpu, pc, fsr, instr, decoded);
 }
 
-// ARM920T, ARM state: icacheFetch's hit through the translation memo and the segment's most recent line, inline,
-// with the same checks and no side effects. False sends the fetch to icacheFetch.
+// ARM920T, ARM state: icacheFetch's hit through the translation memo and the segment's most recent or hinted line,
+// inline, with the same checks and changes (a hinted hit becomes the recent line). False sends the fetch to icacheFetch.
 static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct icache *ic, uint32_t pc, uint32_t &instr,
                                              uint32_t &decoded) {
     if ((pc & 3) || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
@@ -5545,9 +5545,18 @@ static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct i
           memo.cacheable))
         return false;
     const unsigned segment = (mva >> 5) & 7;
-    const auto &line = ic->arm920Lines[segment][ic->arm920Recent[segment] & 63];
+    const uint32_t base = mva & ~31u;
+    unsigned index = ic->arm920Recent[segment] & 63;
+    if (ic->arm920Tags[segment][index] != base) {
+        // icacheFetch's next look, the hint, with the same change to the recent index.
+        const unsigned hint = ic->arm920Hint[(mva >> 5) & 2047] & 63;
+        if (ic->arm920Tags[segment][hint] != base) return false;
+        ic->arm920Recent[segment] = uint8_t(hint);
+        index = hint;
+    }
+    const auto &line = ic->arm920Lines[segment][index];
     const unsigned slot = (mva & 31) / 4;
-    if (!line.valid || line.base != (mva & ~31u) || !(line.armDecoded & (1u << slot))) return false;
+    if (!(line.armDecoded & (1u << slot))) return false;
     instr = line.words[slot];
     decoded = line.armExec[slot];
     ic->lastCost = line.armCost[slot];
@@ -8605,7 +8614,7 @@ void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context
     dc->check = check;
     dc->context = context;
     dc->coherent = coherent;
-    dc->ramSupported = coherent && ramSupported;
+    dc->ramSupported = ramSupported;
 }
 const Arm920DataGuard* cpuArm920DataGuardAt(ArmCpu* cpu) {
     return cpu->model == ArmCpuModel::arm920t ? &cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard : nullptr;

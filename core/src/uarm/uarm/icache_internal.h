@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "icache.h"
+#include "arm920_dcache.h"
 #include "cputil.h"
 
 #define CACHE_LINE_WIDTH_BITS 5
@@ -172,10 +173,7 @@ static FORCE_INLINE void icacheArm920BranchInline(struct icache* ic) { ic->arm92
 
 // The index of the segment's valid line with this base, or 64 when none holds it. A segment never holds two.
 static FORCE_INLINE unsigned icacheArm920Find(const struct icache* ic, unsigned segment, uint32_t base) {
-    const uint32_t* tags = ic->arm920Tags[segment];
-    for (unsigned index = 0; index < 64; ++index)
-        if (tags[index] == base) return index;
-    return 64;
+    return arm920FindTag(ic->arm920Tags[segment], base);
 }
 
 // Permissions and privilege a line's fetch was checked under.

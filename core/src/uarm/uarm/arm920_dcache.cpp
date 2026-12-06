@@ -4,6 +4,7 @@
 #include "CPU.h"
 #include "MMU.h"
 #include "mem.h"
+#include "mem_internal.h"
 #include "mem_open_bus.h"
 
 void Arm920DataCache::retag() {
@@ -30,6 +31,11 @@ bool Arm920DataCache::reject(uint32_t pa, uint32_t size, bool write) {
 
 bool Arm920DataCache::supported(uint32_t pa, uint32_t size, bool write) {
     if (guard.active) return false;
+    // check's answer for a range in RAM, without the call.
+    if (ramSupported) {
+        const ArmMemRegion& ram = mem->regions[REGION_RAM];
+        if (size && ram.ub && ram.pa <= pa && uint64_t(pa) + size <= uint64_t(ram.ub)) return true;
+    }
     const bool ok = check ? check(context, pa, size, write) :
         memIsBufferRange(mem, pa, size, write);
     return ok || reject(pa, size, write);
@@ -101,16 +107,13 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
         auto& last = recent[(va >> 5) & 7];
         const uint32_t base = va & ~31u;
         unsigned found = 64;
+        const uint32_t* tag = tags[(va >> 5) & 7];
         for (unsigned r = 0; r < 4; ++r)
-            if (segment[last[r] & 63].valid && segment[last[r] & 63].va == base) { found = last[r] & 63; break; }
+            if (tag[last[r] & 63] == base) { found = last[r] & 63; break; }
         if (found == 64) {
             uint8_t& h = hint[(va >> 5) & 2047];
-            if (segment[h & 63].valid && segment[h & 63].va == base) found = h & 63;
-            else {
-                const uint32_t* tag = tags[(va >> 5) & 7];
-                for (unsigned index = 0; index < 64; ++index)
-                    if (tag[index] == base) { found = index; h = uint8_t(index); break; }
-            }
+            if (tag[h & 63] == base) found = h & 63;
+            else if ((found = arm920FindTag(tag, base)) != 64) h = uint8_t(found);
         }
         if (found != 64) {
             hit = &segment[found];
