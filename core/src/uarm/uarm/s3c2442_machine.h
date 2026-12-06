@@ -355,10 +355,15 @@ class S3c2442Machine {
     void catchUp();
     uint32_t step(uint64_t n);
     void runFast(uint64_t n);
-    uint64_t skipDelay(uint64_t left);
+    uint64_t skipDelay(uint64_t left, bool exact = false, uint32_t probeHead = 0);
     uint64_t skipCountLoop(uint64_t left);
     void findDeviceEmulatorIdleLoops();
-    uint64_t skipDeviceEmulatorIdle(uint64_t left);
+    uint64_t skipDeviceEmulatorIdle(uint64_t left, bool exact = false);
+    uint64_t skipExact(uint64_t n);
+    // Exact: the head of the delay loop whose pass skipExact just finished, UINT32_MAX for none.
+    uint32_t exactDelayHead = UINT32_MAX;
+    bool peekCode(bool exact, uint32_t va, uint32_t& word, uint32_t& pa);
+    bool peekData(bool exact, uint32_t va, uint32_t* word, uint32_t& pa);
     std::array<uint32_t, 2> idleLoopHeads{};
     std::array<uint8_t, 2> idleLoopLayouts{};
     unsigned idleLoopCount = 0;

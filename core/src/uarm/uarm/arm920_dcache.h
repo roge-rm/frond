@@ -6,6 +6,7 @@
 #include "MMU.h"
 
 struct ArmMem;
+struct ArmCpu;
 // A successful check promises ordinary, infallible backing accesses, without issuing one.
 using Arm920MemoryCheck = bool (*)(void*, uint32_t, uint32_t, bool);
 enum class Arm920DataResult { bypass, ok, unsupported };
@@ -31,6 +32,8 @@ struct Arm920DataCache {
     ArmMem* mem;
     Arm920MemoryCheck check;
     void* context;
+    // Gets the reschedule when the guard trips. Set once at CP15 init.
+    ArmCpu* cpu;
     Arm920DataGuard guard;
     // Fast and boards with coherent data memory both keep cacheable data in backing memory.
     bool lean, coherent;

@@ -24,6 +24,8 @@ void patchDispatchReset(struct PatchDispatch* pd);
 void patchDispatchOnLoadR12FromR9(struct PatchDispatch* pd, int32_t offset);
 void patchDispatchOnLoadPcFromR12(struct PatchDispatch* pd, int32_t offset, uint32_t* registers);
 void patchOnBeforeExecute(struct PatchDispatch* pd, uint32_t* registers);
+// Whether patchOnBeforeExecute has tail patches to look for.
+bool patchDispatchTailpatchPending(const struct PatchDispatch* pd);
 
 void patchDispatchAddPatch(struct PatchDispatch* pd, uint32_t syscall, HeadpatchF headpatch,
                            TailpatchF tailpatch, void* ctx);

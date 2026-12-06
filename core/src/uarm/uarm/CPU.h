@@ -522,6 +522,19 @@ bool cpuArm920CodeHookAt(const ArmCpu*, uint32_t pc);
 // when it is on a plain page (cpuArm920SetLean). False when the MMU refuses it (translation, domain or permission
 // fault in this mode) or the page isn't plain.
 bool cpuArm920PeekWord(ArmCpu*, uint32_t va, uint32_t* word, uint32_t* pa);
+// Exact: pcs (bit 0 ignored) an interpreter call stops before once it has run its first instruction, so its caller
+// sees them. Replaces the ones before; none set runs as before. False on another model or for too many.
+bool cpuArm920SetExactStops(ArmCpu*, const uint32_t* pcs, uint32_t count);
+// Exact: whether the next interpreter call would go straight to the instruction at the pc, with no interrupt,
+// wait, debugger, PACE, native call or tail patch first, in ARM state, and its caller may run instructions for it.
+bool cpuArm920ExactSkipAllowed(const ArmCpu*);
+// Exact: the word an ARM fetch at va would get now, when that fetch changes nothing saved: a live TLB entry
+// (or the MMU off) and a hit in the I-cache. False otherwise. *pa is its physical address.
+bool cpuArm920ExactPeekFetch(ArmCpu*, uint32_t va, uint32_t* word, uint32_t* pa);
+// Exact: where a word read at va in the current mode would go now, when it changes nothing saved: false if it
+// would fault, walk the page tables, fill a data cache line or trip the cache's guard. With *cached a data cache
+// line answers it and *word is the word; otherwise the read goes to the bus at *pa.
+bool cpuArm920ExactPeekRead(ArmCpu*, uint32_t va, uint32_t* pa, uint32_t* word, bool* cached);
 // Sets the Fast engine's counters. False without a JIT.
 bool cpuJitSetExecutionCounts(ArmCpu*, uint64_t blocks, uint64_t instructions);
 

@@ -158,6 +158,8 @@ void patchDispatchOnLoadPcFromR12(struct PatchDispatch* pd, int32_t offset, uint
     }
 }
 
+bool patchDispatchTailpatchPending(const struct PatchDispatch* pd) { return pd && pd->nPendingTailpatches; }
+
 void patchOnBeforeExecute(struct PatchDispatch* pd, uint32_t* registers) {
     if (pd->nPendingTailpatches == 0) return;
 
