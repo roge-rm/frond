@@ -220,6 +220,25 @@ float iconDistance(DeviceControlIcon icon, float x, float y) {
             line(-3.2f,-8.4f,-3.2f,-4);
             break;
         }
+        case DeviceControlIcon::rotate: {
+            // Three quarters of a circle turning clockwise, the arrowhead at its end.
+            d=arc(x,y,0,0,6,degrees(-60),degrees(200));
+            const float a=degrees(200),tx=6*std::cos(a),ty=6*std::sin(a);
+            // The way it turns (u) and out from the centre (n); the barbs reach back either side.
+            const float ux=-std::sin(a),uy=std::cos(a),nx=std::cos(a),ny=std::sin(a);
+            line(tx,ty,tx-3.2f*ux+3.2f*nx,ty-3.2f*uy+3.2f*ny);
+            line(tx,ty,tx-3.2f*ux-3.2f*nx,ty-3.2f*uy-3.2f*ny);
+            break;
+        }
+        case DeviceControlIcon::contextMenu:
+            // A pop-up list beside the point it was opened from.
+            d=std::fabs(box(x,y,-4,-6.5f,7.5f,7));
+            for(float row:{-3.2f,0.3f,3.8f})line(-1.6f,row,5,row);
+            d=std::min(d,std::hypot(x+7,y+6.5f)-1.4f);
+            break;
+        case DeviceControlIcon::close:
+            line(-5.5f,-5.5f,5.5f,5.5f);line(-5.5f,5.5f,5.5f,-5.5f);
+            break;
         case DeviceControlIcon::calendarGrid:
             // A month grid, five columns by four rows.
             d=std::fabs(box(x,y,-7.5f,-6,7.5f,6));

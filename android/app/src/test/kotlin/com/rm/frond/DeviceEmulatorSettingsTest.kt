@@ -228,7 +228,7 @@ class DeviceEmulatorSettingsTest {
         }
         assertEquals("phone", DeviceEmulatorSettings.from(org.json.JSONObject().put("bar", "square")).bar)
         assertEquals("phone", DeviceEmulatorSettings.from(org.json.JSONObject()).bar)
-        assertEquals(listOf("Phone", "Numbered", "Numbered, soft keys below"),
+        assertEquals(listOf("Phone", "Four buttons", "Four buttons, soft keys below"),
             DeviceEmulatorSettings.BARS.map(DeviceEmulatorSettings::barLabel))
         // Pocket PC images take the choice, Smartphones don't; a custom image goes by its Keys.
         val pocketPc = DeviceEmulator.Image("wm6pro-qvga", "WM 6", true)

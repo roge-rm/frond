@@ -860,8 +860,8 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     mdeScreen = choice(tr("Screen"), screens, prefs.mdeScreen.isEmpty() ? QStringLiteral("240x320") : prefs.mdeScreen);
     mdeEdition = choice(tr("Keys"), {{tr("Pocket PC"), "pocketpc"}, {tr("Smartphone"), "smartphone"}},
                         prefs.mdeEdition.isEmpty() ? QStringLiteral("pocketpc") : prefs.mdeEdition);
-    mdeBar = choice(tr("Button bar"), {{tr("Phone"), "phone"}, {tr("Numbered"), "numbered"},
-                                       {tr("Numbered, soft keys below"), "numbered-below"}}, prefs.mdeBar);
+    mdeBar = choice(tr("Button bar"), {{tr("Phone"), "phone"}, {tr("Four buttons"), "numbered"},
+                                       {tr("Four buttons, soft keys below"), "numbered-below"}}, prefs.mdeBar);
     connect(mdeEdition, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
     mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
                                                 {"NE2000", "ne2000"}}, prefs.mdeNetwork);

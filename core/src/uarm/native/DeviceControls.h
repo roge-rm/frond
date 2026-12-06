@@ -19,7 +19,7 @@
 enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, right, select, power, tasks, notes,
                                media, music, phone, memo, graffiti, back, legend, stick, action, function,
                                trigger, bluetooth, inbox, start, ok, wireless, taskSwitch, today,
-                               calendarGrid, menu, phoneEnd };
+                               calendarGrid, menu, phoneEnd, rotate, contextMenu, close };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
@@ -112,7 +112,7 @@ enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, seri
 // The Microsoft Device Emulator's bar depends on the running image: a Pocket PC (Classic, or
 // Professional with Talk and End) or a Smartphone, and its screen size.
 enum class DeviceEmulatorKind { pocketPc, pocketPcPhone, smartphone };
-// The Pocket PC bar a machine picks: the SDK skin's (phone), or Buttons 1-4 numbered beside the
+// The Pocket PC bar a machine picks: the SDK skin's (phone), or Buttons 1-4 beside the
 // five-way with the soft keys under them (numbered) or in their own row below (numberedBelow).
 // Smartphones keep their keypad bar.
 enum class DeviceEmulatorBar { phone, numbered, numberedBelow };
@@ -266,25 +266,26 @@ constexpr DeviceButtonList<11> deviceEmulatorPocketPcKeys(int width, bool phone)
     }
     return l;
 }
-// The numbered Pocket PC bars: Buttons 1 and 2 left of the five-way and 3 and 4 right of it in one
-// wide pod. Numbered keeps today's 164-unit strip with each soft key under its pair; numberedBelow
+// The four-button Pocket PC bars (the numbered ones in code): Buttons 1 and 2 left of the five-way
+// and 3 and 4 right of it in one wide pod, marked with WM 6's default jobs for them: Start menu,
+// rotate screen, context menu and OK/Close. Numbered keeps today's 164-unit strip with each soft key under its pair; numberedBelow
 // has square keys centred on the five-way and the soft keys in their own row, 200 units. The keys
 // stay 480 units wide on a wider landscape strip.
 constexpr DeviceButtonList<11> deviceEmulatorNumberedKeys(int width, bool below) {
     DeviceButtonList<11> l;
     const int c=width/2,x=c-240;
     if(below) {
-        l.add({keyIdHard1,{x+26,44,72,72},"1",DeviceControlIcon::legend,6});
-        l.add({keyIdHard2,{x+104,44,72,72},"2",DeviceControlIcon::legend,6});
-        l.add({deviceEmulatorButton3,{x+304,44,72,72},"3",DeviceControlIcon::legend,6});
-        l.add({deviceEmulatorButton4,{x+382,44,72,72},"4",DeviceControlIcon::legend,6});
+        l.add({keyIdHard1,{x+26,44,72,72},"Button 1",DeviceControlIcon::start,6});
+        l.add({keyIdHard2,{x+104,44,72,72},"Button 2",DeviceControlIcon::rotate,6});
+        l.add({deviceEmulatorButton3,{x+304,44,72,72},"Button 3",DeviceControlIcon::contextMenu,6});
+        l.add({deviceEmulatorButton4,{x+382,44,72,72},"Button 4",DeviceControlIcon::close,6});
         l.add({deviceEmulatorKey(0),{x+64,150,160,38},"Soft key 1",DeviceControlIcon::legend,6});
         l.add({deviceEmulatorKey(1),{x+256,150,160,38},"Soft key 2",DeviceControlIcon::legend,6});
     } else {
-        l.add({keyIdHard1,{x+24,26,70,50},"1",DeviceControlIcon::legend,6});
-        l.add({keyIdHard2,{x+102,26,70,50},"2",DeviceControlIcon::legend,6});
-        l.add({deviceEmulatorButton3,{x+308,26,70,50},"3",DeviceControlIcon::legend,6});
-        l.add({deviceEmulatorButton4,{x+386,26,70,50},"4",DeviceControlIcon::legend,6});
+        l.add({keyIdHard1,{x+24,26,70,50},"Button 1",DeviceControlIcon::start,6});
+        l.add({keyIdHard2,{x+102,26,70,50},"Button 2",DeviceControlIcon::rotate,6});
+        l.add({deviceEmulatorButton3,{x+308,26,70,50},"Button 3",DeviceControlIcon::contextMenu,6});
+        l.add({deviceEmulatorButton4,{x+386,26,70,50},"Button 4",DeviceControlIcon::close,6});
         l.add({deviceEmulatorKey(0),{x+24,88,148,40},"Soft key 1",DeviceControlIcon::legend,6});
         l.add({deviceEmulatorKey(1),{x+308,88,148,40},"Soft key 2",DeviceControlIcon::legend,6});
     }

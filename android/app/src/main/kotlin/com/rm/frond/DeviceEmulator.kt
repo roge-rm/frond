@@ -220,8 +220,8 @@ data class DeviceEmulatorSettings(
         val STORAGE_SIZES = listOf(64, 128)
         val BARS = listOf("phone", "numbered", "numbered-below")
         fun barLabel(bar: String) = when (bar) {
-            "numbered" -> "Numbered"
-            "numbered-below" -> "Numbered, soft keys below"
+            "numbered" -> "Four buttons"
+            "numbered-below" -> "Four buttons, soft keys below"
             else -> "Phone"
         }
         // device_emulator_firmware.cpp CustomScreenSizes.
