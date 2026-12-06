@@ -26,6 +26,13 @@ inline uint64_t imx1StepsUntil(uint64_t phase, uint64_t den, uint64_t n, uint64_
             const uint64_t steps = scaled64 / divisor64 + (scaled64 % divisor64 != 0);
             return steps ? steps : 1;
         }
+        // Where d divides den (k = den / d), need * d / (den * n) is need / (n * k): the same count without the
+        // product that didn't fit.
+        uint64_t step;
+        if (den % d == 0 && !__builtin_mul_overflow(n, den / d, &step)) {
+            const uint64_t need = whole64 - phase, steps = need / step + (need % step != 0);
+            return steps ? steps : 1;
+        }
     }
     // Where d divides den (k = den / d), each step adds N = n * k units of 1/den: with target * d = A * n + B,
     // target * den = A * N + B * k, so the count is A, one more when B * k passes the phase, and fewer by

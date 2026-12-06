@@ -18,7 +18,8 @@ struct Imx1GraphicsFraction {
         return d && d / imx1Gcd(d, denominator) <= (std::numeric_limits<uint64_t>::max() / 2) / denominator;
     }
     uint64_t add(uint64_t n, uint64_t d) {
-        assert(supports(d));
+        // supports(d), checked with the one remainder the branches below take as well.
+        assert(d && denominator <= std::numeric_limits<uint64_t>::max() / 2);
         if (d == denominator) {
             const uint64_t whole = n / d;
             const auto fraction = phase + n % d;
@@ -26,7 +27,9 @@ struct Imx1GraphicsFraction {
             phase = carry ? fraction - d : fraction;
             return whole + carry;
         }
-        if (denominator % d == 0) {
+        const uint64_t rest = denominator % d;
+        assert(rest == 0 || supports(d));
+        if (rest == 0) {
             // phase < denominator and (n % d) * (denominator / d) <= denominator - denominator / d, so the sum is
             // under twice the denominator (which supports keeps under 2^63): one subtraction stands for / and %.
             const uint64_t whole = n / d;
@@ -155,19 +158,22 @@ class Imx1GraphicsClocks {
         if (dac) return {vcoBase()+(dac<=5?0:dac-5)*3200000u,vcoDivisor()*post};
         return {referenceHz * (((div>>8)&63)*8+8+((div>>16)&7)), ((div&15)+1)*8*post};
     }
-    Rate systemRate() const {
-        if ((word(0x98) & 12) == 12) return {};
-        const auto control = word(0x8c);
-        if (automaticRouted() && normal)
-            return {(word(0x80)&1)?referenceHz:0,((control>>11)&15)+1};
-        auto r = output(control);
-        if (!automaticRouted() && (word(0x98) & 12) == 4) {
-            r.denominator /= ((control >> 4) & 15) + 1;
-            r.denominator *= ((control >> 11) & 15) + 1;
-        }
-        return r;
-    }
+    Rate systemRate() const { return systemRate([&](uint32_t control) { return output(control); }); }
     Rate pixelRate() const { return (word(0x98) & 12) == 12 ? Rate{} : output(word(0x90)); }
+    // pixelRate() and systemRate() together, with the PLL rate worked out at most once.
+    void sourceRates(Rate& pixel, Rate& system) const {
+        Rate pll;
+        bool havePll = false;
+        const auto out = [&](uint32_t control) {
+            if ((control & 15) != 1) return output(control);
+            if (!havePll) { pll = pllRate(); havePll = true; }
+            Rate r = pll;
+            r.denominator *= ((control >> 4) & 15) + 1;
+            return r;
+        };
+        pixel = (word(0x98) & 12) == 12 ? Rate{} : out(word(0x90));
+        system = systemRate(out);
+    }
     void advance(uint64_t ticks) {
         assert(!nextEvent() || ticks <= nextEvent());
         if ((word(0x94) & 0x300) == 0x100 && countRemaining) {
@@ -342,6 +348,18 @@ class Imx1GraphicsClocks {
         return 8000000u + ((c >> 10) & 7) * 16000000u + ((c >> 14) & 3) * 4000000u;
     }
     uint64_t vcoDivisor() const { return (word(0x88) & 0x2000) ? 4 : 1; }
+    template <class Output> Rate systemRate(Output output) const {
+        if ((word(0x98) & 12) == 12) return {};
+        const auto control = word(0x8c);
+        if (automaticRouted() && normal)
+            return {(word(0x80)&1)?referenceHz:0,((control>>11)&15)+1};
+        auto r = output(control);
+        if (!automaticRouted() && (word(0x98) & 12) == 4) {
+            r.denominator /= ((control >> 4) & 15) + 1;
+            r.denominator *= ((control >> 11) & 15) + 1;
+        }
+        return r;
+    }
     Rate output(uint32_t control) const {
         Rate r = (control & 15) == 1 ? pllRate() : Rate{(word(0x80) & 1) ? referenceHz : 0,1};
         r.denominator *= ((control >> 4) & 15) + 1;
