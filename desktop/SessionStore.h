@@ -677,9 +677,9 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
                 for (quint64 mb : {4, 8, 16, 32, 64, 128}) known |= logical == mb << 20 && physical == mb * 2048 * 521;
                 if (name != QLatin1String("ms.frondms") || !known) return mismatch;
             } else if (kind == 4 && version == 9) {
-                // Internal NAND: 528-byte units of 512 main and 16 spare bytes, up to 256 MiB.
+                // Internal NAND: 528-byte units of 512 main and 16 spare bytes.
                 if (nand || name != QLatin1String("nand.frondnand") || !physical || physical % 528 ||
-                    physical > (quint64(256) << 20) || logical != physical / 33 * 32)
+                    physical > frondSdFile::maxNandRawBytes || logical != physical / 33 * 32)
                     return mismatch;
                 nand = Card{kind, physical, generation};
                 continue;

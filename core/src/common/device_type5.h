@@ -63,6 +63,7 @@ enum DeviceType5 {
     deviceTypePsion3 = 58,
     deviceTypeAcornPocketBook = 59,
     deviceTypeMicrosoftDeviceEmulator = 60,
+    deviceTypeIpaq210 = 61,
     deviceTypeInvalid = -1
 };
 

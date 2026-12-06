@@ -291,6 +291,15 @@ inline bool jitCp15SlotWord(uint32_t w) {
     return false;
 }
 
+// XScale3 auxiliary control and cache operations in addition to the shared PXA slot.
+inline bool jitCp15SlotWord310(uint32_t w) {
+    if ((w & 0x0fef0fff) == 0x0e010f30) return true;  // auxiliary control
+    if ((w & 0x0fff0fff) == 0x0e070f3e) return true;  // clean and invalidate D-cache line
+    if ((w & 0x0fff0f10) != 0x0e270f10) return false;
+    const uint32_t crm = w & 15;
+    return crm == 7 || crm == 11 || crm == 15;
+}
+
 // The ARM920T's p15 slot in Fast blocks: jitCp15SlotWord's words, MRC of c5, c6 and c13 (fault status,
 // fault address, FCSE PID: an abort handler's reads), MCR c7, c14, 1 (clean and invalidate D-cache line,
 // through the handler as c7, c10, 1 is), and MCR c7, c5, 0 and c7, c5, 2 (I-cache invalidate, all and by

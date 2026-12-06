@@ -57,6 +57,12 @@ enum class ChunkType : uint32_t {
     treo650Board = 0x02e0,
     mt9v111 = 0x02f0,
 
+    ipaq210Machine = 0x0300,
+    pxa3xxRegisters = 0x0310,
+    pxa3xxDfc = 0x0320,
+    pxa3xxMemory = 0x0330,
+    ipaq210Board = 0x0340,
+
     pvIc = 0x1000,
     pvTimer = 0x1010,
     pvDisplay = 0x1020,

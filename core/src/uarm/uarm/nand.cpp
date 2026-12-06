@@ -16,7 +16,7 @@
 #include "memory_buffer.h"
 #include "savestate/savestateAll.h"
 
-#define SAVESTATE_VERSION 0
+#define SAVESTATE_VERSION 1
 
 enum K9nandState : uint8_t {
     K9nandStateReset,
@@ -92,7 +92,7 @@ struct NAND {
     struct Reschedule reschedule;
 
     template <typename T>
-    void DoSaveLoad(T &chunkHelper) {
+    void DoSaveLoad(T &chunkHelper, uint32_t version) {
         uint8_t state8 = static_cast<uint8_t>(state);
         uint8_t area8 = static_cast<uint8_t>(area);
 
@@ -101,6 +101,7 @@ struct NAND {
             .Do32(pageNo)
             .Do32(pageOfst)
             .Do32(busyCt);
+        if (version >= 1) chunkHelper.DoBool(lastOpFailed);
 
         state = static_cast<K9nandState>(state8);
         area = static_cast<K9nandArea>(area8);
@@ -314,7 +315,7 @@ bool nandWrite(struct NAND *nand, bool cle, bool ale, uint8_t val) {
 
             case 0xd0:
                 if (nand->area == K9nandAreaB) nand->area = K9nandAreaA;
-                if (nand->state != K9nandStateEraseAddrRxing || nand->addrBytesRxed != 2)
+                if (nand->state != K9nandStateEraseAddrRxing || nand->addrBytesRxed != nand->pageAddrBytes)
                     return false;
                 if (!nandPrvBlockErase(nand)) return false;
                 nandPrvBusy(nand, 100);
@@ -701,7 +702,7 @@ struct NAND *nandInit(uint8_t *nandContent, const struct MemoryBuffer *pageBuffe
 
     nand->byteAddrBytes = (t + 7) / 8;
     nand->areaSize = 1 << t;
-    nand->pageAddrBytes = (31 - __builtin_clz(nandPages - 1) + 7) / 8;
+    nand->pageAddrBytes = (32 - __builtin_clz(nandPages - 1) + 7) / 8;
 
     if (nand->bytesPerPage > pageBuffer->size) ERR("not enough space for page buffer");
     memcpy(&nand->pageBuf, pageBuffer, sizeof(*pageBuffer));
@@ -744,20 +745,25 @@ void nandResetPageBuffer(struct NAND *nand) {
 
 template <typename T>
 void nandSave(struct NAND *nand, T &savestate) {
-    auto chunk = savestate.GetChunk(ChunkType::nand, SAVESTATE_VERSION);
+    const uint32_t version = nand->bytesPerPage == 2112 && nand->blocksPerDevice == 2048 ? SAVESTATE_VERSION : 0;
+    auto chunk = savestate.GetChunk(ChunkType::nand, version);
     if (!chunk) abort();
 
     SaveChunkHelper helper(*chunk);
-    nand->DoSaveLoad(helper);
+    nand->DoSaveLoad(helper, version);
 }
 
 template <typename T>
 void nandLoad(struct NAND *nand, T &loader) {
-    auto chunk = loader.GetChunkOrFail(ChunkType::nand, SAVESTATE_VERSION, "nand");
+    uint32_t version;
+    auto chunk = loader.GetChunkOrFail(ChunkType::nand, SAVESTATE_VERSION, "nand", version);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
-    nand->DoSaveLoad(helper);
+    nand->DoSaveLoad(helper, version);
+    const bool readMarker = nand->state == K9nandStateReading && nand->addrBytesRxed >= 0xfe;
+    if (version >= 1 && (nand->state > K9nandStateStatusReading || nand->area > K9nandAreaC ||
+        (!readMarker && nand->addrBytesRxed > sizeof(nand->addrBytes)))) loader.NotifyError();
 }
 
 template void nandSave<Savestate<ChunkType>>(NAND *nand, Savestate<ChunkType> &savestate);

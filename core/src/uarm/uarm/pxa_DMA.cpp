@@ -19,7 +19,7 @@
 #define REG_CR 3   // command
 #define REG_CSR 4  // status
 
-#define SAVESTATE_VERSION 0
+#define SAVESTATE_VERSION 1
 
 struct PxaDmaChannel {
     uint32_t DAR;  // descriptor address register
@@ -47,12 +47,13 @@ struct PxaDma {
     uint32_t dalgn, dpcsr;
     uint32_t DINT;
     struct PxaDmaChannel channels[32];
-    uint8_t CMR[75];  // channel map registers	[  we store lower 8 bits only :-)  ]
-    struct PxaDmaPeripheral peripherals[75];  // wiring by request line, never serialized
+    bool pxa3xx;
+    uint8_t CMR[102];  // channel map registers	[  we store lower 8 bits only :-)  ]
+    struct PxaDmaPeripheral peripherals[102];  // wiring by request line, never serialized
 
     template <typename T>
-    void DoSaveLoad(T& chunkHelper) {
-        chunkHelper.Do32(dalgn).Do32(dpcsr).Do32(DINT).DoBuffer(CMR, sizeof(CMR));
+    void DoSaveLoad(T& chunkHelper, uint32_t version) {
+        chunkHelper.Do32(dalgn).Do32(dpcsr).Do32(DINT).DoBuffer(CMR, version >= 1 ? sizeof(CMR) : 75);
 
         for (size_t i = 0; i < 32; i++) channels[i].DoSaveLoad(chunkHelper);
     }
@@ -142,7 +143,7 @@ static void pxaDmaPrvChannelDescrFetch(
 // request line mapped there. A stale mapping shared with another line is ignored.
 static struct PxaDmaPeripheral* pxaDmaPrvPeripheral(struct PxaDma* dma, uint_fast8_t channel) {
     struct PxaDmaPeripheral* found = nullptr;
-    for (unsigned i = 0; i < sizeof(dma->CMR); i++) {
+    for (unsigned i = 0; i < (dma->pxa3xx ? sizeof(dma->CMR) : 75); i++) {
         if (!(dma->CMR[i] & 0x80) || (dma->CMR[i] & 0x1f) != channel) continue;
         if (found || !dma->peripherals[i].validBytes) return nullptr;
         found = &dma->peripherals[i];
@@ -474,6 +475,7 @@ static bool pxaDmaPrvChannelRegRead(struct PxaDma* dma, uint_fast8_t channel, ui
 }
 
 void pxaDmaExternalReq(struct PxaDma* dma, uint_fast8_t chNum, bool requested) {
+    if (chNum >= (dma->pxa3xx ? sizeof(dma->CMR) : 75)) return;
     uint32_t cfg = dma->CMR[chNum];
 
     if (cfg & 0x80) {  // is it mapped to a channel at all?
@@ -491,7 +493,7 @@ void pxaDmaExternalReq(struct PxaDma* dma, uint_fast8_t chNum, bool requested) {
 
 void pxaDmaSetPeripheral(struct PxaDma* dma, uint_fast8_t chNum,
                          const struct PxaDmaPeripheral* peripheral) {
-    if (chNum >= sizeof(dma->CMR)) return;
+    if (chNum >= (dma->pxa3xx ? sizeof(dma->CMR) : 75)) return;
     if (peripheral)
         dma->peripherals[chNum] = *peripheral;
     else
@@ -521,6 +523,20 @@ static bool pxaDmaPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, 
         fprintf(stderr, "%s: Unexpected %s of %u bytes to 0x%08lx\n", __func__,
                 write ? "write" : "read", size, (unsigned long)pa);
         return false;
+    }
+
+    if (dma->pxa3xx && pa >= PXA_DMA_BASE + 0x1100 && pa <= PXA_DMA_BASE + 0x1194) {
+        if (pa & 3) return false;
+        const unsigned line = 64 + (pa - PXA_DMA_BASE - 0x1100) / 4;
+        if (write) {
+            if ((dma->CMR[line] & 0x80) && dma->peripherals[line].requested)
+                pxaDmaExternalReq(dma, line, false);
+            dma->CMR[line] = *static_cast<uint32_t*>(buf);
+            pxaDmaPrvRefreshRequest(dma, line);
+        } else {
+            *static_cast<uint32_t*>(buf) = dma->CMR[line];
+        }
+        return true;
     }
 
     pa = (pa - PXA_DMA_BASE) >> 2;
@@ -628,7 +644,7 @@ static bool pxaDmaPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, 
     return true;
 }
 
-struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, struct PxaIc* ic) {
+struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, struct PxaIc* ic, bool pxa3xx) {
     struct PxaDma* dma = (struct PxaDma*)malloc(sizeof(*dma));
     uint_fast8_t i;
 
@@ -636,6 +652,7 @@ struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, 
 
     memset(dma, 0, sizeof(*dma));
     dma->ic = ic;
+    dma->pxa3xx = pxa3xx;
     dma->reschedule = reschedule;
     dma->mem = physMem;
 
@@ -657,20 +674,22 @@ bool pxaDmaTaskRequired(struct PxaDma* dma) {
 
 template <typename T>
 void pxaDmaSave(PxaDma* dma, T& savestate) {
-    auto chunk = savestate.GetChunk(ChunkType::pxaDma, SAVESTATE_VERSION);
+    const uint32_t version = dma->pxa3xx ? SAVESTATE_VERSION : 0;
+    auto chunk = savestate.GetChunk(ChunkType::pxaDma, version);
     if (!chunk) ERR("unable to allocate chunk");
 
     SaveChunkHelper helper(*chunk);
-    dma->DoSaveLoad(helper);
+    dma->DoSaveLoad(helper, version);
 }
 
 template <typename T>
 void pxaDmaLoad(PxaDma* dma, T& loader) {
-    auto chunk = loader.GetChunkOrFail(ChunkType::pxaDma, SAVESTATE_VERSION, "pxaDma");
+    uint32_t version;
+    auto chunk = loader.GetChunkOrFail(ChunkType::pxaDma, dma->pxa3xx ? SAVESTATE_VERSION : 0, "pxaDma", version);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
-    dma->DoSaveLoad(helper);
+    dma->DoSaveLoad(helper, version);
 }
 
 template void pxaDmaSave<Savestate<ChunkType>>(PxaDma* dma, Savestate<ChunkType>& savestate);

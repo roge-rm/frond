@@ -726,10 +726,10 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
                 // Memory Stick Pro: flat sectors in an SD-style file.
                 3L -> if (name != "ms.frondmsp" || logical != physical || Device.MEMORY_STICK_PRO_SIZES.none { logical == it.toLong() shl 20 })
                     return mismatch
-                // Internal NAND (v9): 528-byte units of 512 main and 16 spare bytes, up to 256 MiB.
+                // Internal NAND (v9): 528-byte units of 512 main and 16 spare bytes.
                 4L -> {
                     if (version != 9L || nand != null || name != NAND_FILE || physical <= 0L || physical % 528 != 0L ||
-                        physical > (256L shl 20) || logical != physical / 33 * 32)
+                        physical > NAND_RAW_MAX_BYTES || logical != physical / 33 * 32)
                         return mismatch
                     nand = Card(kind, physical, generation)
                     continue
@@ -1055,9 +1055,9 @@ internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolea
     }
 }
 
-// The largest nand.frondnand: a 256 MiB NAND's main and spare bytes, up to 1 MiB of padding
-// between them, the 64-byte header and a CRC per MiB.
-internal const val NAND_FILE_MAX_BYTES = 64L + (257L shl 20) + 4L * 257
+private const val NAND_RAW_MAX_BYTES = 264L shl 20 // 256 MiB of main bytes and 8 MiB of spare
+// A NAND file can pad the main bytes to a MiB boundary and has one CRC per MiB.
+internal const val NAND_FILE_MAX_BYTES = 64L + (265L shl 20) + 4L * 265
 
 // `nandMax` caps an unpacked NAND, so a damaged or hostile pack can't fill the disk.
 internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long = NAND_FILE_MAX_BYTES): Boolean = try {

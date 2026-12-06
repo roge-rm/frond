@@ -25,6 +25,7 @@ struct PxaI2c {
     struct PxaIc *ic;
     uint32_t base;
     uint32_t irqNo;
+    unsigned strideWords;
     uint16_t icr;
     uint16_t isr;
     uint8_t db;
@@ -169,8 +170,8 @@ static bool pxaI2cPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
     }
 
     pa = (pa - i2c->base) >> 2;
-    if (pa & 1) return false;
-    pa >>= 1;
+    if (pa % i2c->strideWords) return false;
+    pa /= i2c->strideWords;
 
     if (write) val = *(uint32_t *)buf;
 
@@ -227,7 +228,7 @@ static bool pxaI2cPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
 }
 
 struct PxaI2c *pxaI2cInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDma *dma,
-                          uint32_t base, uint32_t irqNo) {
+                          uint32_t base, uint32_t irqNo, bool compact) {
     struct PxaI2c *i2c = (struct PxaI2c *)malloc(sizeof(*i2c));
 
     if (!i2c) ERR("cannot alloc I2C");
@@ -237,9 +238,10 @@ struct PxaI2c *pxaI2cInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDm
     i2c->ic = ic;
     i2c->base = base;
     i2c->irqNo = irqNo;
+    i2c->strideWords = compact ? 1 : 2;
     i2c->isr |= 0x40;  // tx empty
 
-    if (!memRegionAdd(physMem, base, PXA_I2C_SIZE, pxaI2cPrvMemAccessF, i2c))
+    if (!memRegionAdd(physMem, base, compact ? 0x14 : PXA_I2C_SIZE, pxaI2cPrvMemAccessF, i2c))
         ERR("cannot add I2C to MEM at 0x%08x\n", base);
 
     return i2c;

@@ -16,7 +16,7 @@
 #define PXA_RTC_BASE 0x40900000UL
 #define PXA_RTC_SIZE 0x00001000UL
 
-#define SAVESTATE_VERSION 2
+#define SAVESTATE_VERSION 3
 
 struct PxaRtc {
     struct PxaIc *ic;
@@ -26,6 +26,10 @@ struct PxaRtc {
     bool unixEpoch;
     uint32_t (*guestSeconds)(void*);
     void* guestClockContext;
+    bool calendarEnabled;
+    bool calendarSet;
+    bool calendarDatePending;
+    uint32_t calendarTime, calendarDate, stagedDate, calendarAnchor;
     bool hostTimed;  // a guest-clock RTC counting the host's Palm-epoch time instead
 
     uint32_t RTAR;  // RTC alarm
@@ -43,6 +47,9 @@ struct PxaRtc {
             chunkHelper.Do32(RTAR).Do32(RTTR).Do8(RTSR).Do64(lastAlarmCheck);
         }
         if (version >= 2) chunkHelper.Do32(counterOffset);
+        if (version >= 3)
+            chunkHelper.DoBool(calendarSet).DoBool(calendarDatePending)
+                .Do32(calendarTime).Do32(calendarDate).Do32(stagedDate).Do32(calendarAnchor);
     }
 };
 
@@ -67,6 +74,46 @@ static uint32_t pxaRtcSourceSeconds(const PxaRtc* rtc) {
 
 static uint64_t pxaRtcCounter(const PxaRtc* rtc) {
     return pxaRtcWritableCounter(rtc) ? pxaRtcSourceSeconds(rtc) + rtc->counterOffset : palmEpochSeconds();
+}
+
+void pxaRtcEnableCalendar(PxaRtc* rtc) { rtc->calendarEnabled = true; }
+
+static unsigned daysInMonth(unsigned year, unsigned month) {
+    constexpr uint8_t days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) return 29;
+    return month >= 1 && month <= 12 ? days[month - 1] : 31;
+}
+
+static void pxaRtcSyncCalendar(PxaRtc* rtc) {
+    if (!rtc->calendarSet) return;
+    const uint32_t now = pxaRtcSourceSeconds(rtc);
+    const uint32_t elapsed = now - rtc->calendarAnchor;
+    if (!elapsed) return;
+    rtc->calendarAnchor = now;
+
+    const uint32_t time = rtc->calendarTime;
+    const uint64_t seconds = uint64_t(elapsed) + (time & 63) +
+        ((time >> 6) & 63) * 60 + ((time >> 12) & 31) * 3600;
+    const uint32_t days = seconds / 86400;
+    const uint32_t today = seconds % 86400;
+    uint32_t weekday = (time >> 17) & 7;
+    uint32_t month = (rtc->calendarDate >> 5) & 15;
+    uint32_t year = rtc->calendarDate >> 9;
+    uint32_t date = rtc->calendarDate & 31;
+    for (uint32_t i = 0; i < days; ++i) {
+        weekday = weekday == 7 ? 1 : weekday + 1;
+        if (++date > daysInMonth(year, month)) {
+            date = 1;
+            if (++month == 13) {
+                month = 1;
+                year = (year + 1) & 0xfff;
+            }
+        }
+    }
+    const uint32_t week = days ? (date - 1) / 7 + 1 : (time >> 20) & 7;
+    rtc->calendarDate = (year << 9) | (month << 5) | date;
+    rtc->calendarTime = (week << 20) | (weekday << 17) | ((today / 3600) << 12) |
+        (((today / 60) % 60) << 6) | (today % 60);
 }
 
 static void pxaRtcAlarmMatch(PxaRtc* rtc) {
@@ -123,6 +170,24 @@ static bool pxaRtcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
     }
 
     pa = (pa - PXA_RTC_BASE) >> 2;
+
+    if (rtc->calendarEnabled && (pa == 4 || pa == 5)) {
+        pxaRtcSyncCalendar(rtc);
+        if (!write) {
+            *(uint32_t*)buf = pa == 4 ? rtc->calendarTime : rtc->calendarDate;
+        } else if (pa == 5) {
+            // RYCR is staged until the following write to RDCR.
+            rtc->stagedDate = *(uint32_t*)buf & 0x1fffff;
+            rtc->calendarDatePending = true;
+        } else {
+            if (rtc->calendarDatePending) rtc->calendarDate = rtc->stagedDate;
+            rtc->calendarDatePending = false;
+            rtc->calendarSet = true;
+            rtc->calendarAnchor = pxaRtcSourceSeconds(rtc);
+            rtc->calendarTime = *(uint32_t*)buf & 0x7fffff;
+        }
+        return true;
+    }
 
     if (write) {
         val = *(uint32_t *)buf;
@@ -231,7 +296,7 @@ void pxaRtcRefreshInterrupts(PxaRtc* rtc) { pxaRtcPrvUpdateInterrupts(rtc); }
 
 template <typename T>
 void pxaRtcSave(struct PxaRtc *rtc, T &savestate) {
-    const uint32_t version = pxaRtcWritableCounter(rtc) ? SAVESTATE_VERSION : 1;
+    const uint32_t version = rtc->calendarEnabled ? SAVESTATE_VERSION : pxaRtcWritableCounter(rtc) ? 2 : 1;
     auto chunk = savestate.GetChunk(ChunkType::pxaRtc, version);
     if (!chunk) ERR("unable to allocate chunk");
 
@@ -248,7 +313,8 @@ void pxaRtcSave(struct PxaRtc *rtc, T &savestate) {
 template <typename T>
 void pxaRtcLoad(struct PxaRtc *rtc, T &loader) {
     uint32_t gotVersion;
-    auto chunk = loader.GetChunkOrFail(ChunkType::pxaRtc, SAVESTATE_VERSION, "pxa rtc", gotVersion);
+    auto chunk = loader.GetChunkOrFail(ChunkType::pxaRtc, rtc->calendarEnabled ? SAVESTATE_VERSION : 2,
+                                       "pxa rtc", gotVersion);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);

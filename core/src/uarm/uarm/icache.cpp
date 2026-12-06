@@ -99,7 +99,7 @@ static void icachePrvArm920DropDecoded(struct icache* ic) {
 
 void icacheArm920DropDecoded(struct icache* ic) { icachePrvArm920DropDecoded(ic); }
 
-void icacheArm920SetFcsePid(struct icache* ic, const uint32_t* pid) { ic->fcsePid = pid; }
+void icacheSetFcsePid(struct icache* ic, const uint32_t* pid) { ic->fcsePid = pid; }
 
 void icacheArm920SetLeanWord(struct icache* ic, bool (*word)(void*, uint32_t, unsigned, bool, uint32_t*), void* ctx) {
     ic->arm920LeanWord = word;
@@ -579,10 +579,15 @@ void icacheInvalRange(struct icache* ic, uint32_t addr, uint32_t size) {
 
 // Checks a fetch from a line or buffer that was fetched under another key: the
 // translation and permissions for this mode, as a refill would.
+// XScale fetch lines keep their VA tags, with a fresh cache after each FCSE PID change.
+static uint32_t icacheXscaleMva(const icache* ic, uint32_t va) {
+    return va < 0x02000000u && ic->fcsePid ? va | *ic->fcsePid : va;
+}
+
 template <int msys>
 static bool icachePrvCheckFetch(struct icache* ic, uint32_t va, bool privileged, uint_fast8_t* fsrP) {
     if constexpr (armMemorySystemOf(msys) == ARM_MEMORY_SYSTEM_MMU) {
-        const MMUTranslateResult r = mmuTranslate(ic->memorySystem.mmu, va, privileged, false);
+        const MMUTranslateResult r = mmuTranslate(ic->memorySystem.mmu, icacheXscaleMva(ic, va), privileged, false);
         if (!MMU_TRANSLATE_RESULT_OK(r)) {
             *fsrP = MMU_TRANSLATE_RESULT_FSR(r);
             return false;
@@ -760,7 +765,7 @@ bool icacheFetch(struct icache* ic, uint32_t va, bool privileged, uint_fast8_t* 
 
             if (cacheable) {
                 MMUTranslateResult translateResult =
-                    mmuTranslate(ic->memorySystem.mmu, va, privileged, false);
+                    mmuTranslate(ic->memorySystem.mmu, icacheXscaleMva(ic, va), privileged, false);
                 if (!MMU_TRANSLATE_RESULT_OK(translateResult)) {
                     *fsrP = MMU_TRANSLATE_RESULT_FSR(translateResult);
                     return false;

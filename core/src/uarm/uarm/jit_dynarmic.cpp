@@ -30,6 +30,7 @@
 #include "jit_fastmem_arena.h"
 #include "MMU.h"
 #include "pxa270_WMMX.h"
+#include "pxa3xx_WMMX.h"
 #include "xscale_cost.h"
 #include "dynarmic/frontend/A32/a32_ir_emitter.h"
 #include "dynarmic/interface/A32/a32.h"
@@ -328,7 +329,10 @@ constexpr HaltReason kDeadline = HaltReason::UserDefined7;
 // The instructions the p15 slot runs (jitCp15SlotWord). Each ends its block, so a user
 // mode one can be undone and handed to the interpreter, which raises the undefined
 // instruction, and the budget is checked right after it, as after an interpreted one.
-inline bool Cp15Slot(uint32_t w, bool arm920) { return arm920 ? jitCp15SlotWord920(w) : jitCp15SlotWord(w); }
+inline bool Cp15Slot(uint32_t w, bool arm920) {
+    // cpuJitPlain checks the CPU model before admitting these words.
+    return arm920 ? jitCp15SlotWord920(w) : jitCp15SlotWord(w) || jitCp15SlotWord310(w);
+}
 
 // The p15 slot's instructions end their block (Cp15Slot).
 // Translation and emission of a block run back to back on one thread (the guest thread or
@@ -2283,8 +2287,10 @@ struct Env final : public A32::UserCallbacks {
         if (Guarded(pc)) return nullptr;
         cpuJitMemoryOnly(cpu, true);
         auto s = SnapshotCode(pc, thumb, whole);
-        cpuJitMemoryOnly(cpu, false);
-        if (cpuJitRefused(cpu)) return nullptr;
+        const bool refused = cpuJitRefused(cpu);
+        // The PXA310 also requires watchable code outside lookahead.
+        cpuJitMemoryOnly(cpu, cpuGetModel(cpu) == ArmCpuModel::pxa310);
+        if (refused) return nullptr;
         return s;
     }
 
@@ -2775,7 +2781,12 @@ struct Cp15Coprocessor final : public A32::Coprocessor {
     }
     CallbackOrAccessOneWord CompileSendOneWord(bool two, unsigned opc1, A32::CoprocReg crn, A32::CoprocReg crm,
                                                unsigned opc2) override {
-        if (two || opc1 || cp15Pc == ~0u) return std::monostate{};
+        if (two || cp15Pc == ~0u) return std::monostate{};
+        if (cpuGetModel(env->cpu) == ArmCpuModel::pxa310 &&
+            (jitCp15SlotWord310(cp15Word) ||
+             (crn == A32::CoprocReg::C7 && crm == A32::CoprocReg::C5 && opc2 == 1)))
+            return Callback{&Env::Cp15Xfer, env->Cp15Current()};
+        if (opc1) return std::monostate{};
         if (crn == A32::CoprocReg::C3) return Callback{&Env::Cp15Write, env->Cp15Current()};
         if (crn == A32::CoprocReg::C7 && crm == A32::CoprocReg::C5 && opc2 == 1)
             return Callback{&Env::Cp15InvalLine, env->Cp15Current()};
@@ -2836,7 +2847,9 @@ struct WmmxCoprocessor final : public A32::Coprocessor {
     std::optional<Callback> CompileInternalOperation(bool two, unsigned opc1, A32::CoprocReg CRd, A32::CoprocReg CRn,
                                                      A32::CoprocReg CRm, unsigned opc2) override {
         const uint32_t w = Word(0x0e000000 | (opc1 << 20) | (R(CRn) << 16) | (R(CRd) << 12) | (opc2 << 5) | R(CRm));
-        if (two || !cpuJitWmmx(env->cpu) || !pxa270wmmxJitValid(w)) return std::nullopt;
+        const bool valid = cpuGetModel(env->cpu) == ArmCpuModel::pxa310 ?
+            pxa3xxWmmxJitValid(w) : pxa270wmmxJitValid(w);
+        if (two || !cpuJitWmmx(env->cpu) || !valid) return std::nullopt;
         return Callback{&Env::WmmxCdp, Op(w, opc1, R(CRd), R(CRn), R(CRm), opc2)};
     }
     CallbackOrAccessOneWord CompileSendOneWord(bool two, unsigned opc1, A32::CoprocReg CRn, A32::CoprocReg CRm,
@@ -3090,7 +3103,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         conf.frond_fastmem_defer_faults = true;
     }
 #endif
-    e.hinted = jitPrvCostHint;
+    e.hinted = jitPrvCostHint && cpuGetModel(j->cpu) != ArmCpuModel::pxa310;
     // Without the hint every access comes to the callbacks; the hint's charge and block position fields
     // still serve the deadline checks.
     conf.frond_cost_hint = cpuJitCostHint(j->cpu);
