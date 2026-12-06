@@ -48,6 +48,7 @@ class DeviceEmulatorSettingsTest {
         assertEquals(64, settings.copy(ram = 256, storage = 128).copy(ram = 0).fitStorage(wm6).storage)
         assertEquals(0, settings.copy(ram = 64).fitStorage(wm6).storage)
         assertEquals(0, settings.fitStorage(ppc).storage)
+        assertEquals(64, settings.copy(network = "ne2000").fitStorage(null).storage)
         assertEquals(128, settings.copy(ram = 256, storage = 128).fitStorage(wm6).storage)
 
         fun args(s: DeviceEmulatorSettings, cold: Boolean) = s.arguments(cold, false).chunked(2).associate { it[0] to it[1] }

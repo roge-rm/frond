@@ -135,9 +135,10 @@ data class DeviceEmulatorSettings(
     internal fun storageChoices(image: DeviceEmulator.Image?): List<Int> =
         if (image?.storage != true) emptyList() else listOf(0) + STORAGE_SIZES.filter { it <= ramMib(image) - 64 }
 
-    // Drops Storage to the largest size that still fits after the image or RAM changes.
+    // Drops Storage to the largest size that still fits after the image or RAM changes. An image that
+    // can't be found keeps the stored size; the core refuses it at start if it doesn't fit.
     internal fun fitStorage(image: DeviceEmulator.Image?): DeviceEmulatorSettings =
-        copy(storage = storageChoices(image).lastOrNull { it <= storage } ?: 0)
+        if (image == null) this else copy(storage = storageChoices(image).lastOrNull { it <= storage } ?: 0)
 
     // shareAvailable: whether a tree share can still be reached (ShareGrants.available); paths always pass.
     fun arguments(cold: Boolean, cellularAvailable: Boolean, shareAvailable: Boolean = true): List<String> = buildList {
