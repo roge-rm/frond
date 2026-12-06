@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,8 +18,12 @@ namespace deviceEmulator {
 class FolderSharing {
 public:
     bool setRoot(const std::filesystem::path& root, std::string& error);
-    bool available() const { return files.mounted(); }
+    void setStore(std::unique_ptr<FolderFs> store);
+    bool available() const { return bool(files); }
+    FolderFs* store() const { return files.get(); }
     void reset();
+    // Closes every host handle and keeps the backend.
+    void reopen() { restoreHandles(liveHandles()); }
     // A session saves guest IDs only. Loaded IDs stay reserved until the guest closes them.
     uint64_t liveHandles() const;
     void restoreHandles(uint64_t mask);
@@ -59,7 +64,7 @@ private:
         uint16_t mode = 0;
     };
 
-    FolderFs files;
+    std::unique_ptr<FolderFs> files;
     std::array<Search, 40> searches;
     std::array<OpenFile, fileSlots> opened;
     uint64_t retired = 0;

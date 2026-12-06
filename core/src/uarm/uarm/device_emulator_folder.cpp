@@ -1,4 +1,5 @@
 #include "device_emulator_folder.h"
+#include "device_emulator_folder_host.h"
 
 #include <algorithm>
 #include <cstring>
@@ -106,9 +107,21 @@ void FolderSharing::Request::putMetadata(const FolderFs::Info& info) {
 }
 
 bool FolderSharing::setRoot(const std::filesystem::path& root, std::string& error) {
-    if (!files.mount(root, error)) return false;
-    restoreHandles(liveHandles());
+    if (root.empty()) {
+        setStore(nullptr);
+        error.clear();
+        return true;
+    }
+    auto host = std::make_unique<HostFolderFs>();
+    if (!host->mount(root, error)) return false;
+    setStore(std::move(host));
     return true;
+}
+
+void FolderSharing::setStore(std::unique_ptr<FolderFs> store) {
+    const auto live = liveHandles();
+    files = std::move(store);
+    restoreHandles(live);
 }
 
 void FolderSharing::reset() { restoreHandles(0); }
@@ -121,7 +134,7 @@ uint64_t FolderSharing::liveHandles() const {
 }
 
 void FolderSharing::restoreHandles(uint64_t mask) {
-    files.reset();
+    if (files) files->reset();
     searches = {};
     opened = {};
     retired = mask & ((uint64_t{1} << fileSlots) - 1);
@@ -155,7 +168,7 @@ uint32_t FolderSharing::dispatch(S3c2442Machine& machine, Request& request, uint
         case 9: {
             if (handle >= opened.size() || !opened[handle].host) return invalidHandle;
             const auto length = request.get32(0x14);
-            if (const auto error = files.resize(opened[handle].host, length)) return error;
+            if (const auto error = files->resize(opened[handle].host, length)) return error;
             request.put32(0x10, length);
             opened[handle].position = length;
             return 0;
@@ -163,13 +176,13 @@ uint32_t FolderSharing::dispatch(S3c2442Machine& machine, Request& request, uint
         case 10: {
             if (closeRetired(handle)) return 0;
             if (handle >= opened.size() || !opened[handle].host) return invalidHandle;
-            const auto error = files.close(opened[handle].host);
+            const auto error = files->close(opened[handle].host);
             if (!error) opened[handle] = {};
             return error;
         }
         case 11: {
             FolderFs::Space space{};
-            if (const auto error = files.space(space)) return error;
+            if (const auto error = files->space(space)) return error;
             constexpr uint64_t limit = 0x7fffffa8000ull;
             request.put32(0x10, uint32_t(std::min(space.available, limit) >> 15));
             request.put32(0x14, uint32_t(std::min(space.capacity, limit) >> 15));
@@ -184,24 +197,24 @@ uint32_t FolderSharing::dispatch(S3c2442Machine& machine, Request& request, uint
     switch (command) {
         case 5: {
             FolderFs::Handle temporary{};
-            const auto error = files.open(name, genericWrite, 1, 0, temporary);
-            return error ? error : files.close(temporary);
+            const auto error = files->open(name, genericWrite, 1, 0, temporary);
+            return error ? error : files->close(temporary);
         }
         case 6: return open(request, name);
-        case 12: return files.mkdir(name);
-        case 13: return files.rmdir(name);
+        case 12: return files->mkdir(name);
+        case 13: return files->rmdir(name);
         case 14: {
             uint64_t modified;
             if (!decodeDosTime(request.get32(0xc), modified)) return failure;
             const uint32_t attributes = request.get16(0x1c) & 0x37;
-            return files.setInfo(name, attributes ? attributes : 0x80, 0, 0, modified);
+            return files->setInfo(name, attributes ? attributes : 0x80, 0, 0, modified);
         }
         case 15: {
             std::u16string destination;
             if (!request.path(destination, true)) return invalidName;
-            return files.move(name, destination);
+            return files->move(name, destination);
         }
-        case 16: return files.remove(name);
+        case 16: return files->remove(name);
         default: return failure;
     }
 }
@@ -218,7 +231,7 @@ uint32_t FolderSharing::open(Request& request, const std::u16string& name) {
 
     constexpr uint32_t accessModes[] = {genericRead, genericWrite, genericRead | genericWrite};
     FolderFs::Handle host{};
-    if (const auto error = files.open(name, accessModes[access], 3, 0, host, (sharing >> 4) - 1)) return error;
+    if (const auto error = files->open(name, accessModes[access], 3, 0, host, (sharing >> 4) - 1)) return error;
     opened[slot] = {host, name, 0, mode};
     request.put16(0xa, uint16_t(slot));
     return 0;
@@ -247,10 +260,10 @@ uint32_t FolderSharing::transfer(S3c2442Machine& machine, Request& request, bool
 
     uint32_t error;
     if (write) {
-        error = files.write(file.host, position, payload, count);
+        error = files->write(file.host, position, payload, count);
     } else {
         std::array<uint8_t, maxTransfer> data;
-        error = files.read(file.host, position, data.data(), count);
+        error = files->read(file.host, position, data.data(), count);
         if (!error && count && !machine.writeDmaSdram(pa, data.data(), count)) return failure;
     }
     if (!error) {
@@ -268,7 +281,7 @@ uint32_t FolderSharing::find(Request& request) {
         std::u16string name;
         if (!request.path(name)) return invalidName;
         FolderFs::Info info{};
-        if (const auto error = files.stat(name, info)) return error;
+        if (const auto error = files->stat(name, info)) return error;
         request.putMetadata(info);
         return 0;
     }
@@ -280,7 +293,7 @@ uint32_t FolderSharing::find(Request& request) {
         search = {};
         std::u16string wildcard;
         if (!request.path(wildcard)) return invalidName;
-        if (const auto error = files.find(wildcard, search.entries)) return error;
+        if (const auto error = files->find(wildcard, search.entries)) return error;
         if (search.entries.empty()) return 2;
     } else if (search.entries.empty()) return failure;
 
@@ -299,7 +312,7 @@ uint32_t FolderSharing::fileInfo(Request& request) {
     if (handle >= opened.size() || !opened[handle].host) return invalidHandle;
     const auto& file = opened[handle];
     FolderFs::Info info{};
-    if (const auto error = files.stat(file.host, info)) return error;
+    if (const auto error = files->stat(file.host, info)) return error;
     request.put32(0x10, size32(info.size));
     request.put32(0x14, file.position);
     request.put16(0x1c, uint16_t(info.attributes & 0x37));

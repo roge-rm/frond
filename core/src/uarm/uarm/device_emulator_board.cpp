@@ -1285,12 +1285,28 @@ void Board::setAudioRoute(uint8_t bits) {
 bool Board::setCardFolder(const std::filesystem::path& path, std::string& why) {
     const bool wasAttached = card.available();
     if (!card.setRoot(path, why)) return false;
+    cardChanged(wasAttached);
+    return true;
+}
+
+void Board::setCardStore(std::unique_ptr<FolderFs> store) {
+    const bool wasAttached = card.available();
+    card.setStore(std::move(store));
+    cardChanged(wasAttached);
+}
+
+void Board::reinsertCard() {
+    const bool wasAttached = card.available();
+    card.reopen();
+    cardChanged(wasAttached);
+}
+
+void Board::cardChanged(bool wasAttached) {
     cardDetachPending = card.available() && (cardDetachPending || wasAttached);
     cardReinsertAt = UINT64_MAX;
     scheduleHost();
     registers.folder = {};
     if (wasAttached || card.available()) signalEmulServ(folderChanged);
-    return true;
 }
 
 void Board::signalEmulServ(uint32_t event) {

@@ -8,6 +8,7 @@
 
 #include "WinCeAutorunData.h"
 #include "device_emulator_folder_fs.h"
+#include "device_emulator_folder_host.h"
 
 namespace deviceEmulator {
 namespace cardInstall {
@@ -72,8 +73,9 @@ uint32_t publish(FolderFs& card, const std::u16string& target, uint64_t size, co
 
 }  // namespace cardInstall
 
-inline bool stageCardInstall(const std::filesystem::path& folder, const std::filesystem::path& source,
-                             std::string& why) {
+// openCard returns the card to stage on, or null with the reason in why.
+template <class OpenCard>
+bool stageCardInstallOn(OpenCard&& openCard, const std::filesystem::path& source, std::string& why) {
     namespace fs = std::filesystem;
     using namespace cardInstall;
     std::error_code ec;
@@ -89,8 +91,9 @@ inline bool stageCardInstall(const std::filesystem::path& folder, const std::fil
         return false;
     }
 
-    FolderFs card;
-    if (!card.mount(folder, why)) return false;
+    FolderFs* cardStore = openCard(why);
+    if (!cardStore) return false;
+    FolderFs& card = *cardStore;
     const std::u16string root = u"\\" + source.filename().u16string();
     const std::u16string directory = u"\\2577";
     const std::u16string pending = directory + u"\\FrondPending.cab";
@@ -129,6 +132,17 @@ inline bool stageCardInstall(const std::filesystem::path& folder, const std::fil
         "The card already has a file with this name or a pending installer." :
         "Could not stage the CAB on the card (error " + std::to_string(status) + ").";
     return false;
+}
+
+inline bool stageCardInstall(const std::filesystem::path& folder, const std::filesystem::path& source,
+                             std::string& why) {
+    HostFolderFs card;
+    return stageCardInstallOn([&](std::string& reason) { return card.mount(folder, reason) ? &card : nullptr; },
+                              source, why);
+}
+
+inline bool stageCardInstall(FolderFs& card, const std::filesystem::path& source, std::string& why) {
+    return stageCardInstallOn([&](std::string&) { return &card; }, source, why);
 }
 
 }  // namespace deviceEmulator

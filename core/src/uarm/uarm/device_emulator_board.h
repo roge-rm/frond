@@ -64,6 +64,10 @@ class Board final : private S3c2410BoardBus {
     bool vibrating() const { return registers.leds[3] == 1; }
     // An empty path ejects the card. The path and live host handles belong to the frontend.
     bool setCardFolder(const std::filesystem::path& path, std::string& why);
+    void setCardStore(std::unique_ptr<FolderFs> store);
+    FolderFs* cardStore() const { return card.store(); }
+    // Ejects and reinserts the same card, which runs its autorun again.
+    void reinsertCard();
 
     // Between runs, with the original firmware for this board. Loading keeps the selected engine.
     bool saveState(std::vector<uint8_t>& out, std::string& why);
@@ -95,6 +99,7 @@ class Board final : private S3c2410BoardBus {
     void serviceCellular(uint64_t now);
     bool serialLinkOpen() const;
     void signalEmulServ(uint32_t event);
+    void cardChanged(bool wasAttached);
     void saveBoardSections(StateContainerWriter& file);
     template <class A> void identityFields(A& a) const;
 
