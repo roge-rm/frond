@@ -20,8 +20,13 @@
 
 namespace {
     constexpr uint32_t sdramBase = 0x30000000, bank6Size = 0x08000000, z22BootSram = 0xa0000000;
-    // Most instructions one interpreter call runs, so timers and interrupts are seen this often.
+    // Most instructions one interpreter call runs while an audio DMA channel moves: each IIS frame's DMA reads or
+    // writes SDRAM when the call's time is applied at its end, so call ends are where the guest and the DMA meet.
     constexpr uint32_t batch = 64;
+    // Most instructions one Exact interpreter call runs otherwise. Its length then changes nothing the guest sees:
+    // the call ends before the next event (cyclesToEvent), at every SFR access, at a wait for interrupt, a CP15 MMU
+    // switch and an unmask with an interrupt pending, and host input only comes between runs.
+    constexpr uint32_t quietBatch = 1u << 16;
     // Most instructions one Fast span runs between looks at the clocks; events end spans before this.
     constexpr uint32_t fastSpan = 1u << 22;
     // ASSUMPTION "IRQ after an SFR write": an interrupt that an SFR write raises (an unmask with a request
@@ -1364,10 +1369,12 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
     if (stopped.stop == S3c2442Stop::budget) stopped.stop = S3c2442Stop::running;
     if (stopped.stop != S3c2442Stop::running) return stopped.stop;
     // Leave explicit checkpoints in charge of the code hooks. With none, Fast stops at OEMIdle
-    // so its caller can skip the loop or execute the instruction normally if it does not match.
+    // so its caller can skip the loop or execute the instruction normally if it does not match. Exact's
+    // interpreter calls stop there too (skipExact).
     if (options.deviceEmulator && !pcStopsArmed) {
-        if (fastOn && delaySkip && !idleLoopsFound) findDeviceEmulatorIdleLoops();
+        if (delaySkip && !idleLoopsFound) findDeviceEmulatorIdleLoops();
         cpuArm920SetCodeHooks(cpuCore, idleLoopHeads.data(), fastOn && delaySkip ? idleLoopCount : 0);
+        cpuArm920SetExactStops(cpuCore, idleLoopHeads.data(), !fastOn && delaySkip ? idleLoopCount : 0);
     }
     const uint64_t target = retiredCount + idleCount + instructions;
     while (stopped.stop == S3c2442Stop::running) {
@@ -1440,7 +1447,11 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
             continue;
         }
         const bool fast = fastOn && history.empty() && !leaveStop;
-        uint64_t n = history.empty() ? std::min<uint64_t>({fast ? fastSpan : batch, cyclesToEvent(false, fast), target - used}) : 1;
+        // Exact with no audio DMA moving: long calls, and the idle skips (skipExact).
+        const bool quiet = !fast && !fastOn && delaySkip && audioCyclesToEvent(false, true) == UINT64_MAX;
+        uint64_t n = history.empty()
+            ? std::min<uint64_t>({fast ? fastSpan : quiet ? quietBatch : batch, cyclesToEvent(false, fast), target - used})
+            : 1;
         if (irqHeld) {
             if (retiredCount >= irqHeldUntil) {
                 irqHeld = false;
@@ -1453,6 +1464,11 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
             runFast(n);
             continue;
         }
+        if (quiet && !pcStopsArmed && !leaveStop && history.empty())
+            if (skipExact(n)) continue;
+        // The OEMIdle stops end calls only where skipExact runs, so other calls end where they always did.
+        if (options.deviceEmulator && !fastOn && !pcStopsArmed)
+            cpuArm920SetExactStops(cpuCore, idleLoopHeads.data(), quiet ? idleLoopCount : 0);
         if (pcStopsArmed) n = 1;
         leaveStop = false;
         const uint32_t stepPc = pc();
@@ -1460,6 +1476,8 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
             history[historyNext] = stepPc;
             historyNext = (historyNext + 1) % history.size();
         }
+        // Exact (skipExact) looks at whether the call ended at an SFR access.
+        sfrAccessed = false;
         step(n);
         if (!history.empty() && stepHook) stepHook(stepPc);
     }
@@ -1598,9 +1616,61 @@ void S3c2442Machine::findDeviceEmulatorIdleLoops() {
     }
 }
 
+// The word an instruction fetch at va gets and its physical address: Fast from the lean page, Exact only where
+// the interpreter's fetch would change nothing saved (cpuArm920ExactPeekFetch).
+bool S3c2442Machine::peekCode(bool exact, uint32_t va, uint32_t& word, uint32_t& pa) {
+    return exact ? cpuArm920ExactPeekFetch(cpuCore, va, &word, &pa) : cpuArm920PeekWord(cpuCore, va, &word, &pa);
+}
+
+// Where a word load at va goes, and with word set the word it reads from memory. Exact only where the load would
+// change nothing saved (cpuArm920ExactPeekRead); without word the load has to reach the bus (a register).
+bool S3c2442Machine::peekData(bool exact, uint32_t va, uint32_t* word, uint32_t& pa) {
+    if (!exact) return cpuArm920PeekWord(cpuCore, va, word, &pa);
+    uint32_t value = 0;
+    bool cached;
+    if (!cpuArm920ExactPeekRead(cpuCore, va, &pa, &value, &cached)) return false;
+    if (!word) return !cached;
+    if (cached) {
+        *word = value;
+        return true;
+    }
+    if (const uint8_t* at = sdramSpan(pa, 4)) {
+        std::memcpy(word, at, 4);
+        return true;
+    }
+    if (boardBus && pa < 0x08000000)
+        if (const uint8_t* page = boardBus->flashReadPage(pa & ~0xfffu)) {
+            std::memcpy(word, page + (pa & 0xfffu), 4);
+            return true;
+        }
+    return false;
+}
+
+// Exact, before an interpreter call: the Fast skips where they give the same guest state as running every
+// instruction. The OEMIdle stop (cpuArm920SetExactStops) ends a call at the loop's head; an SFR load ends one just
+// past it, and the rest of that pass runs as a call of its own so the next starts at the head.
+uint64_t S3c2442Machine::skipExact(uint64_t n) {
+    const uint32_t delayHead = exactDelayHead;
+    exactDelayHead = UINT32_MAX;
+    if (!cpuArm920ExactSkipAllowed(cpuCore)) return 0;
+    if (options.deviceEmulator && idleLoopCount)
+        if (const uint64_t skipped = skipDeviceEmulatorIdle(n, true)) return skipped;
+    if (pc() == delayHead) return skipDelay(n, true);
+    if (sfrAccessed) {
+        sfrAccessed = false;
+        const uint32_t head = pc() - 4;
+        if (const uint64_t pass = skipDelay(n, true, head); pass > 1) {
+            const uint32_t ran = step(std::min<uint64_t>(n, pass - 1));
+            exactDelayHead = head;
+            return ran;
+        }
+    }
+    return 0;
+}
+
 // OEMIdle polls an SDRAM flag until the IRQ handler sets it. There is no IRQ, host work
 // or DMA write inside a runFast span, so skip whole passes and let the normal runner take the tail.
-uint64_t S3c2442Machine::skipDeviceEmulatorIdle(uint64_t left) {
+uint64_t S3c2442Machine::skipDeviceEmulatorIdle(uint64_t left, bool exact) {
     constexpr uint64_t pass = 3;
     if (!delaySkip || left < 2 * pass || !idleLoopCount) return 0;
     const uint32_t next = pc();
@@ -1615,8 +1685,9 @@ uint64_t S3c2442Machine::skipDeviceEmulatorIdle(uint64_t left) {
     if (!match || cpuIsThumb(cpuCore)) return 0;
     const auto& loop = *match;
     const uint32_t offset = next - loop.pc;
-    settleFast();
-    if (cpuArm920InterruptRaised(cpuCore) || !cpuArm920JitCanRun(cpuCore)) return 0;
+    if (!exact) settleFast();
+    if (cpuArm920InterruptRaised(cpuCore) || !(exact ? cpuArm920ExactSkipAllowed(cpuCore) : cpuArm920JitCanRun(cpuCore)))
+        return 0;
     uint32_t* r = cpuGetRegisters(cpuCore);
     const uint32_t cpsr = cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR);
     if (r[4] != loop.flag || (offset == 4 && r[loop.result] != 0) || (offset == 8 && !(cpsr & ARM_SR_Z))) return 0;
@@ -1624,12 +1695,10 @@ uint64_t S3c2442Machine::skipDeviceEmulatorIdle(uint64_t left) {
     uint32_t value, physical;
     const auto words = deviceEmulatorIdleWords(loop.result);
     for (unsigned i = 0; i < pass; ++i) {
-        if (!cpuArm920PeekWord(cpuCore, loop.pc + i * 4, &value, &physical) ||
-            value != words[i] || physical != loop.physical + i * 4)
+        if (!peekCode(exact, loop.pc + i * 4, value, physical) || value != words[i] || physical != loop.physical + i * 4)
             return 0;
     }
-    if (!cpuArm920PeekWord(cpuCore, loop.flag, &value, &physical) || physical != loop.physicalFlag || value != 0)
-        return 0;
+    if (!peekData(exact, loop.flag, &value, physical) || physical != loop.physicalFlag || value != 0) return 0;
 
     r[loop.result] = 0;
     cpuSetReg(cpuCore, ARM_REG_NUM_CPSR, (cpsr & 0x0fffffff) | ARM_SR_Z | ARM_SR_C);
@@ -1658,15 +1727,18 @@ uint64_t S3c2442Machine::skipDeviceEmulatorIdle(uint64_t left) {
 // lean path would run them: one cycle an instruction, each read seeing the register at its own instruction, and
 // the registers and flags as the last of them leaves them. Passes from the first WTCNT reload on aren't taken, so
 // the passes that stay are a run from the first. Returns the instructions passed.
-uint64_t S3c2442Machine::skipDelay(uint64_t left) {
+// Exact (exact set) takes the same passes where the interpreter's fetches and loads would change nothing saved.
+// With probeHead set it only says whether a loop starts there, with its pass length (0 for none).
+uint64_t S3c2442Machine::skipDelay(uint64_t left, bool exact, uint32_t probeHead) {
     uint32_t* r = cpuGetRegisters(cpuCore);
-    if (!delaySkip || cpuIsThumb(cpuCore) || !cpuArm920JitCanRun(cpuCore)) return 0;
-    const uint32_t head = r[15];
+    if (!delaySkip || cpuIsThumb(cpuCore) || !(exact ? cpuArm920ExactSkipAllowed(cpuCore) : cpuArm920JitCanRun(cpuCore)))
+        return 0;
+    const uint32_t head = probeHead ? probeHead : r[15];
     if (options.deviceEmulator && (adc.ticksToEvent() == UINT64_MAX || cpuArm920InterruptRaised(cpuCore))) return 0;
     uint32_t code[5], pa;
     auto fetch = [&](unsigned n) {
         for (unsigned i = 0; i < n; ++i)
-            if (!cpuArm920PeekWord(cpuCore, head + 4 * i, &code[i], &pa)) return false;
+            if (!peekCode(exact, head + 4 * i, code[i], pa)) return false;
         return true;
     };
     enum { eboot, delay, adcWait, pwmWait } kind;
@@ -1683,10 +1755,10 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
             // WM 6.5.3 reloads the ADCCON pointer before each read.
             if (code[0] != 0xe5933000 || code[2] != 0x1a000000 || !fetch(4) || code[3] != 0xeafffff9) return 0;
             uint32_t literalLoad, pointerLoad, pointer, adcAddress;
-            if (!cpuArm920PeekWord(cpuCore, head - 8, &literalLoad, &pa) || (literalLoad & 0xfffff003) != 0xe59f3000 ||
-                !cpuArm920PeekWord(cpuCore, head - 4, &pointerLoad, &pa) || pointerLoad != 0xe5933000 ||
-                !cpuArm920PeekWord(cpuCore, head + (literalLoad & 0xffc), &pointer, &pa) || (pointer & 3) ||
-                !cpuArm920PeekWord(cpuCore, pointer, &adcAddress, &pa) || adcAddress != r[3])
+            if (!peekCode(exact, head - 8, literalLoad, pa) || (literalLoad & 0xfffff003) != 0xe59f3000 ||
+                !peekCode(exact, head - 4, pointerLoad, pa) || pointerLoad != 0xe5933000 ||
+                !peekData(exact, head + (literalLoad & 0xffc), &pointer, pa) || (pointer & 3) ||
+                !peekData(exact, pointer, &adcAddress, pa) || (!probeHead && adcAddress != r[3]))
                 return 0;
             pass = 6;
             adcIndirect = true;
@@ -1715,18 +1787,18 @@ uint64_t S3c2442Machine::skipDelay(uint64_t left) {
         return 0;
     }
     if (t == 15 || b == 15 || (t == b && !adcIndirect)) return 0;
+    if (probeHead) return pass;
     if (kind == pwmWait) {
         // TCNTO0 to TCNTO3 at 0x14 + 12n, TCNTO4 at 0x40.
         const uint32_t va = r[b] + (code[0] & 0xff);
-        if ((va & 3) || !cpuArm920PeekWord(cpuCore, va, nullptr, &pa) || (pa & ~0xffu) != 0x51000000u) return 0;
+        if ((va & 3) || !peekData(exact, va, nullptr, pa) || (pa & ~0xffu) != 0x51000000u) return 0;
         const uint32_t off = pa & 0xff;
         if (off == 0x40) timer = 4;
         else if (off >= 0x14 && off <= 0x38 && (off - 0x14) % 12 == 0) timer = (off - 0x14) / 12;
         else return 0;
     } else {
         const uint32_t va = r[b] + (kind == adcWait ? 0 : 8);
-        if ((va & 3) || !cpuArm920PeekWord(cpuCore, va, nullptr, &pa) ||
-            pa != (kind == adcWait ? 0x58000000u : 0x53000008u))
+        if ((va & 3) || !peekData(exact, va, nullptr, pa) || pa != (kind == adcWait ? 0x58000000u : 0x53000008u))
             return 0;
     }
     const uint64_t hz = cpuHz(), pclk = peripheralHz(), most = left / pass;

@@ -439,6 +439,10 @@ struct ArmCpu {
     // them to the step. Host only, never saved.
     uint32_t codeHooks[ARM920_MAX_CODE_HOOKS];
     uint32_t codeHookCount;
+    // Exact: pcs the interpreter call ends before, after the call's first instruction (cpuArm920SetExactStops).
+    // Host only, never saved.
+    uint32_t exactStops[ARM920_MAX_CODE_HOOKS];
+    uint32_t exactStopCount;
     // Most instructions this lean run may retire (cpuArm920RunLeanFor), and whether the JIT's callbacks are
     // using the lean memory path (no read or write answers from the probe there).
     uint32_t leanCount;
@@ -5520,6 +5524,35 @@ static FORCE_INLINE bool cpuPrvArm710FetchRom(ArmCpu* cpu, uint32_t pc, uint32_t
     return cpuPrvArm710FetchRomMiss(cpu, pc, fsr, instr, decoded);
 }
 
+// ARM920T, ARM state: icacheFetch's hit through the translation memo and the segment's most recent line, inline,
+// with the same checks and no side effects. False sends the fetch to icacheFetch.
+static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct icache *ic, uint32_t pc, uint32_t &instr,
+                                             uint32_t &decoded) {
+    if ((pc & 3) || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
+        return false;
+    const uint32_t mva = pc < 0x02000000u && ic->fcsePid ? pc | *ic->fcsePid : pc;
+    const ArmMmu *const mmu = ic->memorySystem.mmu;
+    const auto &memo = ic->armV4Translation;
+    if (!(memo.valid && memo.page == mva >> 12 && memo.privileged == cpu->privileged &&
+          memo.tlbWrites == mmu->tlbWrites && memo.permGen == ic->permGen && memo.ttp == mmu->transTablPA &&
+          memo.cacheable))
+        return false;
+    const unsigned segment = (mva >> 5) & 7;
+    const auto &line = ic->arm920Lines[segment][ic->arm920Recent[segment] & 63];
+    const unsigned slot = (mva & 31) / 4;
+    if (!line.valid || line.base != (mva & ~31u) || !(line.armDecoded & (1u << slot))) return false;
+    instr = line.words[slot];
+    decoded = line.armExec[slot];
+    ic->lastCost = line.armCost[slot];
+    return true;
+}
+
+static FORCE_INLINE bool cpuPrvExactStopAt(const struct ArmCpu *cpu, uint32_t pc) {
+    for (uint32_t i = 0; i < cpu->exactStopCount; ++i)
+        if (cpu->exactStops[i] == pc) return true;
+    return false;
+}
+
 // cpuCycleArm and cpuCycleThumb without a debugger, injected call or native PC break.
 // After a fetch from a valid icache line it runs on through that line for as long as
 // each instruction leaves the PC at the next one, the epoch holds and the next slot is
@@ -5538,6 +5571,8 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
 
     while (acc < cycles) {
         uint32_t pc = cpu->regs[REG_NO_PC];
+        if constexpr (armKindIsArm920(memorySystemKind))
+            if (unlikely(cpu->exactStopCount) && acc && cpuPrvExactStopAt(cpu, pc)) break;
         cpu->curInstrPC = pc;
 
         const struct icacheline *line = ic->cache + calculateIndex(pc);
@@ -5547,6 +5582,17 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
                      line->tag != calculateTag(pc) || (cached & DECODED_BITS) != kind ||
                      line->fetchKey != icacheFetchKey(ic, cpu->privileged))) {
             uint32_t instr = 0, decoded = 0;
+            if constexpr (armKindIsArm920(memorySystemKind) && size == 4) {
+                if (cpuPrvArm920FetchHit(cpu, ic, pc, instr, decoded)) {
+                    acc += cpuPrvSlotCharge(cpu, ic->lastCost);
+                    cycleAcc = acc;
+                    cpu->regs[REG_NO_PC] = pc + size;
+                    cpuPrvDecompressExecFn(decoded)(cpu, instr);
+                    cpuPrvTakeCharge(cpu, acc, cycleAcc);
+                    if (cpu->slowPath) break;
+                    continue;
+                }
+            }
             uint_fast8_t fsr;
             // A fetch sees the first clock of its instruction; a failed one costs just that.
             acc += 1;
@@ -6289,6 +6335,89 @@ bool cpuArm920SetCodeHooks(ArmCpu *cpu, const uint32_t *pcs, uint32_t count) {
 
 bool cpuArm920CodeHookAt(const ArmCpu *cpu, uint32_t pc) {
     return cpu->codeHookCount && cpuPrvCodeHookAt(cpu, pc & ~1u);
+}
+
+bool cpuArm920SetExactStops(ArmCpu *cpu, const uint32_t *pcs, uint32_t count) {
+    if (cpu->model != ArmCpuModel::arm920t || count > ARM920_MAX_CODE_HOOKS) return false;
+    for (uint32_t i = 0; i < count; ++i) cpu->exactStops[i] = pcs[i] & ~1u;
+    cpu->exactStopCount = count;
+    return true;
+}
+
+bool cpuArm920ExactSkipAllowed(const ArmCpu *cpu) {
+    // The reasons cpuPrvCycleBody clears before it runs anything.
+    constexpr uint32_t cleared = SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+                                 SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE;
+    return cpu->model == ArmCpuModel::arm920t && !cpu->leanPage && !(cpu->slowPath & ~cleared) &&
+           !cpu->arm920Waiting && !cpu->modePace && !cpu->nativeCallDepth && !cpu->nativePc[0] && !cpu->debugStub &&
+           !cpu->T && !cpu->waitingFiqs && !patchDispatchTailpatchPending(cpu->patchDispatch);
+}
+
+// The TLB's answer for mva if it holds a live entry for it (or the MMU is off), as mmuTranslate would give it
+// with no walk or fill.
+static bool cpuPrvExactTranslate(ArmCpu *cpu, uint32_t mva, bool write, MMUTranslateResult &r) {
+    ArmMmu *const mmu = cpu->memorySystem.mmu;
+    if (mmu->transTablPA == MMU_DISABLED_TTP) {
+        if (mmu->staleOn) return false;
+        r = mva;
+        return true;
+    }
+    if (mmu->tlb[mva >> 12].gen != mmu->gen) return false;
+    r = mmuTranslateCached<false>(mmu, mva, cpu->privileged);
+    (void)write;
+    return MMU_TRANSLATE_RESULT_OK(r);
+}
+
+bool cpuArm920ExactPeekFetch(ArmCpu *cpu, uint32_t va, uint32_t *word, uint32_t *pa) {
+    const struct icache *ic = cpu->ic;
+    if ((va & 3) || !ic->arm920 || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord)
+        return false;
+    const uint32_t mva = va < 0x02000000u && ic->fcsePid ? va | *ic->fcsePid : va;
+    MMUTranslateResult r;
+    if (!cpuPrvExactTranslate(cpu, mva, false, r)) return false;
+    const bool mmuOn = cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP;
+    // The fetch's own rule: cacheable with the MMU off.
+    if (!ic->arm920Enabled || (mmuOn && !MMU_TRANSLATE_RESULT_CACHEABLE(r))) return false;
+    const auto &segment = ic->arm920Lines[(mva >> 5) & 7];
+    for (unsigned index = 0; index < 64; ++index) {
+        const auto &line = segment[index];
+        if (line.valid && line.base == (mva & ~31u)) {
+            *word = line.words[(mva & 31) / 4];
+            *pa = MMU_TRANSLATE_RESULT_PA(r);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cpuArm920ExactPeekRead(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *word, bool *cached) {
+    if (va & 3) return false;
+    const uint32_t mva = cpuPrvMva(cpu, va);
+    MMUTranslateResult r;
+    if (!cpuPrvExactTranslate(cpu, mva, false, r)) return false;
+    auto *dc = cpu->arm920DataCache;
+    if (dc->guard.active) return false;
+    const bool enabled = *cpu->cp15ControlWord & 4;
+    const bool cacheable = enabled && MMU_TRANSLATE_RESULT_CACHEABLE(r);
+    const bool bufferable = MMU_TRANSLATE_RESULT_BUFFERABLE(r);
+    *pa = MMU_TRANSLATE_RESULT_PA(r);
+    *cached = false;
+    if (enabled && dc->usesLines()) {
+        const auto &segment = dc->lines[(mva >> 5) & 7];
+        for (const auto &line : segment) {
+            if (!line.valid || line.va != (mva & ~31u)) continue;
+            // A hit that the access would take as a software error, or a line it would read from.
+            if (!cacheable || line.bufferable != bufferable) return false;
+            *word = line.words[(mva & 31) / 4];
+            *cached = true;
+            return true;
+        }
+        // A cacheable miss fills a line.
+        if (cacheable) return false;
+    }
+    if (!cacheable && !bufferable) return true;
+    // The bus access goes through the cache's check first, which a refusal would leave its guard on.
+    return dc->check ? dc->check(dc->context, *pa, 4, false) : memIsBufferRange(dc->mem, *pa, 4, false);
 }
 
 bool cpuArm920PeekWord(ArmCpu *cpu, uint32_t va, uint32_t *word, uint32_t *pa) {
