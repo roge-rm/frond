@@ -68,8 +68,10 @@ enum KeyId {
 };
 
 // Microsoft Device Emulator keys: soft keys 0 and 1, Talk and End 2 and 3,
-// then the phone keypad (1 to 9, *, 0, #).
+// then the phone keypad (1 to 9, *, 0, #). keyIdHard1 and 2 are the Pocket PC's Button 1 and 2.
 constexpr KeyId deviceEmulatorKey(int n) { return KeyId(keyIdKeyboard + n); }
+// The Pocket PC's Button 3 and 4 (VK_APP3 and 4), which the SDK skins leave out.
+constexpr KeyId deviceEmulatorButton3 = deviceEmulatorKey(16), deviceEmulatorButton4 = deviceEmulatorKey(17);
 constexpr KeyId deviceEmulatorScanKey(unsigned scan) { return KeyId(keyIdKeyboard + 128 + scan); }
 
 // Treo 650 keys in art order, beginning with Q and ending with Menu.

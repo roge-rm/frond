@@ -175,6 +175,7 @@ struct Options {
     optional<string> mdeNetwork, mdeFolder, mdeCom1, mdeCom2, mdeCom3, mdeInfrared, mdeSync, mdeCellular;
     optional<unsigned> mdeAudioRoute, mdeStorage;
     optional<string> mdeScreen, mdeEdition;  // a new machine's profile for an image Frond doesn't recognise
+    optional<string> mdeBar;  // --mde-bar: phone, numbered or numbered-below
     bool musicHooks{false};  // --music-hooks
     std::optional<std::string> musicSoundFont;  // --music-soundfont
     std::optional<std::string> musicMidiOut;    // --music-midi-out
@@ -1107,6 +1108,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--mde-storage, --mde-screen and --mde-edition require a Device Emulator machine" << endl;
             return false;
         }
+        DeviceEmulatorBar mdeBar = DeviceEmulatorBar::phone;
+        if (options.mdeBar && (!mde || !parseDeviceEmulatorBar(*options.mdeBar, mdeBar))) {
+            cerr << "--mde-bar takes phone, numbered or numbered-below on a Device Emulator machine" << endl;
+            return false;
+        }
         if (options.threeLinkRom && !sibo::supportsThreeLinkRom(deviceType)) {
             cerr << "--3link-rom requires a Series 3, Series 3a or Pocket Book" << endl;
             return false;
@@ -1427,7 +1433,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             auto hardware = Board::create(boot, {ramSize >> 20, uint16_t(mdeImage->width),
                 uint16_t(mdeImage->height), engine, mdeImage->edition,
                 options.mdeStorage.value_or(deviceEmulator::defaultStorageMib),
-                deviceEmulator::StorageReserveMib(*mdeImage)}, why);
+                deviceEmulator::StorageReserveMib(*mdeImage),
+                deviceEmulator::KeyboardOs(*mdeImage, static_cast<const uint8_t*>(nor.data), nor.size)}, why);
             if (!hardware) {
                 cerr << why << endl;
                 return false;
@@ -1439,6 +1446,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             mdeSoc = make_unique<deviceEmulator::Soc>(move(hardware), *mdeImage, nor, ramSize);
+            mdeSoc->SetBar(mdeBar);
 #ifdef __ANDROID__
             // A tree share that can't be reached only costs the storage card; a plain path still has to mount.
             if (options.mdeFolder && options.mdeFolder->rfind("content://", 0) == 0) {
@@ -3357,6 +3365,7 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-audio-route").scan<'u', unsigned>().help("Device Emulator: audio route bits (0–7)");
     program.add_argument("--mde-storage").scan<'u', unsigned>().help("Device Emulator: WM 6.x Storage MiB for a new machine (32, 64 or 128)");
     program.add_argument("--mde-screen").help("Device Emulator: screen size (240x320, 480x640...) for a new machine with an unrecognized image and --any-firmware");
+    program.add_argument("--mde-bar").help("Device Emulator: Pocket PC button bar, phone, numbered or numbered-below");
     program.add_argument("--mde-edition").help("Device Emulator: pocketpc or smartphone keys for a new machine with an unrecognized image and --any-firmware");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
@@ -3822,6 +3831,7 @@ int main(int argc, char** argv) {
                        .mdeStorage = program.present<unsigned>("--mde-storage"),
                        .mdeScreen = program.present("--mde-screen"),
                        .mdeEdition = program.present("--mde-edition"),
+                       .mdeBar = program.present("--mde-bar"),
                        .musicHooks = program.get<bool>("--music-hooks"),
                        .musicSoundFont = program.present("--music-soundfont"),
                        .musicMidiOut = program.present("--music-midi-out"),

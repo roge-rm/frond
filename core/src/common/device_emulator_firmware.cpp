@@ -685,6 +685,16 @@ std::string CustomImageName(const uint8_t* data, size_t size) {
     return "Windows CE";
 }
 
+Os KeyboardOs(const ImageProfile& profile, const uint8_t* data, size_t size) {
+    if (profile.os != Os::custom) return profile.os;
+    const auto name = CustomImageName(data, size);
+    constexpr std::string_view prefix = "Windows CE ";
+    if (name.size() > prefix.size() && name.compare(0, prefix.size(), prefix) == 0 && name[prefix.size()] >= '3' &&
+        name[prefix.size()] <= '4' && name.size() > prefix.size() + 1 && name[prefix.size() + 1] == '.')
+        return Os::pocketPc2003Se;
+    return profile.os;
+}
+
 std::string OtherImageId(const uint8_t* data, size_t size) {
     return "other-" + frondSync::Sha256Hex(data, size).substr(0, 16);
 }

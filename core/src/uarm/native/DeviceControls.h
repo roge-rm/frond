@@ -19,7 +19,7 @@
 enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, right, select, power, tasks, notes,
                                media, music, phone, memo, graffiti, back, legend, stick, action, function,
                                trigger, bluetooth, inbox, start, ok, wireless, taskSwitch, today,
-                               calendarGrid, menu, phoneEnd };
+                               calendarGrid, menu, phoneEnd, rotate, contextMenu, close };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
@@ -112,10 +112,26 @@ enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, seri
 // The Microsoft Device Emulator's bar depends on the running image: a Pocket PC (Classic, or
 // Professional with Talk and End) or a Smartphone, and its screen size.
 enum class DeviceEmulatorKind { pocketPc, pocketPcPhone, smartphone };
+// The Pocket PC bar a machine picks: the SDK skin's (phone), or Buttons 1-4 beside the
+// five-way with the soft keys under them (numbered) or in their own row below (numberedBelow).
+// Smartphones keep their keypad bar.
+enum class DeviceEmulatorBar { phone, numbered, numberedBelow };
 struct DeviceEmulatorSkin {
     DeviceEmulatorKind kind{DeviceEmulatorKind::pocketPcPhone};
     int screenWidth{240}, screenHeight{320};
+    DeviceEmulatorBar bar{DeviceEmulatorBar::phone};
 };
+// --mde-bar and the apps' saved value: phone, numbered or numbered-below.
+inline const char* deviceEmulatorBarName(DeviceEmulatorBar bar) {
+    return bar==DeviceEmulatorBar::numbered ? "numbered" : bar==DeviceEmulatorBar::numberedBelow ? "numbered-below" : "phone";
+}
+inline bool parseDeviceEmulatorBar(const std::string& value, DeviceEmulatorBar& bar) {
+    if(value=="phone")bar=DeviceEmulatorBar::phone;
+    else if(value=="numbered")bar=DeviceEmulatorBar::numbered;
+    else if(value=="numbered-below")bar=DeviceEmulatorBar::numberedBelow;
+    else return false;
+    return true;
+}
 
 struct DeviceControlView {
     bool keyboard{true};
@@ -250,6 +266,37 @@ constexpr DeviceButtonList<11> deviceEmulatorPocketPcKeys(int width, bool phone)
     }
     return l;
 }
+// The four-button Pocket PC bars (the numbered ones in code): Buttons 1 and 2 left of the five-way
+// and 3 and 4 right of it in one wide pod, marked with WM 6's default jobs for them: Start menu,
+// rotate screen, context menu and OK/Close. Numbered keeps today's 164-unit strip with each soft key under its pair; numberedBelow
+// has square keys centred on the five-way and the soft keys in their own row, 200 units. The keys
+// stay 480 units wide on a wider landscape strip.
+constexpr DeviceButtonList<11> deviceEmulatorNumberedKeys(int width, bool below) {
+    DeviceButtonList<11> l;
+    const int c=width/2,x=c-240;
+    if(below) {
+        l.add({keyIdHard1,{x+26,44,72,72},"Button 1",DeviceControlIcon::start,6});
+        l.add({keyIdHard2,{x+104,44,72,72},"Button 2",DeviceControlIcon::rotate,6});
+        l.add({deviceEmulatorButton3,{x+304,44,72,72},"Button 3",DeviceControlIcon::contextMenu,6});
+        l.add({deviceEmulatorButton4,{x+382,44,72,72},"Button 4",DeviceControlIcon::close,6});
+        l.add({deviceEmulatorKey(0),{x+64,150,160,38},"Soft key 1",DeviceControlIcon::legend,6});
+        l.add({deviceEmulatorKey(1),{x+256,150,160,38},"Soft key 2",DeviceControlIcon::legend,6});
+    } else {
+        l.add({keyIdHard1,{x+24,26,70,50},"Button 1",DeviceControlIcon::start,6});
+        l.add({keyIdHard2,{x+102,26,70,50},"Button 2",DeviceControlIcon::rotate,6});
+        l.add({deviceEmulatorButton3,{x+308,26,70,50},"Button 3",DeviceControlIcon::contextMenu,6});
+        l.add({deviceEmulatorButton4,{x+386,26,70,50},"Button 4",DeviceControlIcon::close,6});
+        l.add({deviceEmulatorKey(0),{x+24,88,148,40},"Soft key 1",DeviceControlIcon::legend,6});
+        l.add({deviceEmulatorKey(1),{x+308,88,148,40},"Soft key 2",DeviceControlIcon::legend,6});
+    }
+    l.add({keyIdUp,{c-18,30,36,28},"Up",DeviceControlIcon::up});
+    l.add({keyIdDown,{c-18,102,36,28},"Down",DeviceControlIcon::down});
+    l.add({keyIdLeft,{c-54,60,36,38},"Left",DeviceControlIcon::left});
+    l.add({keyIdRight,{c+18,60,36,38},"Right",DeviceControlIcon::right});
+    l.add({keyIdSelect,{c-28,60,56,38},"Enter",DeviceControlIcon::select});
+    return l;
+}
+inline constexpr int deviceEmulatorNumberedBelowHeight=200;
 // The Smartphone bar: a grey pod with the five-way, the soft keys, Home and Talk down its left
 // and the other soft key, Back and End down its right, then the 12-key pad in four rows, the
 // middle column widest. The pad is the keyboard section and can be hidden. Same units as the
@@ -278,15 +325,21 @@ constexpr DeviceButtonList<23> deviceEmulatorSmartphoneKeys(int width) {
 // The bar for an image's kind and screen. Portrait and square screens take the 480-unit strip;
 // landscape ones a 640-unit strip (4:3) or an 800-unit one (5:3 and wider), so the keys keep
 // the size they have under the screen's short side.
-inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kind, int screenWidth, int screenHeight) {
+// bar applies to the Pocket PC kinds only.
+inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kind, int screenWidth, int screenHeight,
+                                                          DeviceEmulatorBar bar=DeviceEmulatorBar::phone) {
     static constexpr auto ppc480=deviceEmulatorPocketPcKeys(480,false),ppc640=deviceEmulatorPocketPcKeys(640,false),
                           ppc800=deviceEmulatorPocketPcKeys(800,false);
     static constexpr auto phone480=deviceEmulatorPocketPcKeys(480,true),phone640=deviceEmulatorPocketPcKeys(640,true),
                           phone800=deviceEmulatorPocketPcKeys(800,true);
     static constexpr auto sp480=deviceEmulatorSmartphoneKeys(480),sp640=deviceEmulatorSmartphoneKeys(640),
                           sp800=deviceEmulatorSmartphoneKeys(800);
-    auto ppc=[](const DeviceButtonList<11>& l,int w) {
-        return DeviceControlProfile{w,164,l.buttons,l.count,{w/2-58,26,116,108},22,{w/2-28,60,56,38},
+    static constexpr auto num480=deviceEmulatorNumberedKeys(480,false),num640=deviceEmulatorNumberedKeys(640,false),
+                          num800=deviceEmulatorNumberedKeys(800,false);
+    static constexpr auto below480=deviceEmulatorNumberedKeys(480,true),below640=deviceEmulatorNumberedKeys(640,true),
+                          below800=deviceEmulatorNumberedKeys(800,true);
+    auto ppc=[](const DeviceButtonList<11>& l,int w,int height=164) {
+        return DeviceControlProfile{w,height,l.buttons,l.count,{w/2-58,26,116,108},22,{w/2-28,60,56,38},
                                     DeviceControlStyle::deviceEmulator,0.12f,2,6};
     };
     auto sp=[](const DeviceButtonList<23>& l,int w) {
@@ -297,8 +350,14 @@ inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kin
     };
     static const DeviceControlProfile profiles[]={ppc(ppc480,480),ppc(ppc640,640),ppc(ppc800,800),
                                                   ppc(phone480,480),ppc(phone640,640),ppc(phone800,800),
-                                                  sp(sp480,480),sp(sp640,640),sp(sp800,800)};
+                                                  sp(sp480,480),sp(sp640,640),sp(sp800,800),
+                                                  ppc(num480,480),ppc(num640,640),ppc(num800,800),
+                                                  ppc(below480,480,deviceEmulatorNumberedBelowHeight),
+                                                  ppc(below640,640,deviceEmulatorNumberedBelowHeight),
+                                                  ppc(below800,800,deviceEmulatorNumberedBelowHeight)};
     const int width=screenWidth<=screenHeight ? 0 : screenWidth*3<screenHeight*5 ? 1 : 2;
+    if(kind!=DeviceEmulatorKind::smartphone && bar!=DeviceEmulatorBar::phone)
+        return profiles[9+3*(bar==DeviceEmulatorBar::numberedBelow)+width];
     return profiles[3*int(kind)+width];
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
@@ -1015,7 +1074,8 @@ inline const DeviceControlProfile& deviceControls(DeviceType5 device) {return de
 inline const DeviceControlProfile& deviceControls(DeviceType5 device, const DeviceControlView& view) {
     const auto art = device == deviceTypeTreo650 && view.treoSprint ? DeviceArt::treo650Sprint : deviceArt(device);
     const auto& profile=view.deviceEmulator
-        ? deviceEmulatorControls(view.deviceEmulator->kind,view.deviceEmulator->screenWidth,view.deviceEmulator->screenHeight)
+        ? deviceEmulatorControls(view.deviceEmulator->kind,view.deviceEmulator->screenWidth,view.deviceEmulator->screenHeight,
+                                 view.deviceEmulator->bar)
         : deviceControls(art,view.gamepad);
     if(view.bare && profile.style!=DeviceControlStyle::tg50)return deviceControls(DeviceArt::none,false);
     return profile;

@@ -4061,6 +4061,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
                   << "--mde-com1" << port(mde.mdeCom1) << "--mde-com2" << port(mde.mdeCom2)
                   << "--mde-com3" << port(mde.mdeCom3) << "--mde-infrared" << port(mde.mdeInfrared);
         if (!mde.mdeFolder.isEmpty()) arguments << "--mde-folder" << mde.mdeFolder;
+        if (mde.mdeBar != "phone") arguments << "--mde-bar" << mde.mdeBar;
         if (!syncMachineId.isEmpty() && port(mde.mdeCellular) != "off") {
             runningMessagingId = syncMachineId;
             arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;

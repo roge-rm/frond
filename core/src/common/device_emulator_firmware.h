@@ -58,6 +58,9 @@ struct ScreenSize {
 const std::vector<ScreenSize>& CustomScreenSizes();
 // "Windows CE 6.0" from the kernel's version, or "Windows CE" when it can't be read.
 std::string CustomImageName(const uint8_t* data, size_t size);
+// The OS the board's keys follow: the profile's, or for a custom image pocketPc2003Se when its kernel is older
+// than Windows CE 5 (Pocket PC 2003 takes Fn as 0x63, WM5 and later 0x21).
+Os KeyboardOs(const ImageProfile& profile, const uint8_t* data, size_t size);
 // Whether the image keeps its Storage size where the board can set it (FindStorageVariable).
 bool HasStorageVariable(const uint8_t* data, size_t size);
 // The apps keep a custom image as "other-<the first 16 hex digits of its SHA-256>.bin".

@@ -163,6 +163,12 @@ fun MachineSettingsScreen(model: HomeModel) {
                                 style = MaterialTheme.typography.bodySmall)
                     }
                 } else if (image != null) Text(image.label)
+                if (settings.barChoice(image)) {
+                    val bars = com.rm.frond.DeviceEmulatorSettings.BARS
+                    Choice("Button bar", settings.bar, bars, { com.rm.frond.DeviceEmulatorSettings.barLabel(it) }) {
+                        change(settings.copy(bar = it))
+                    }
+                }
                 val adapters = mapOf("off" to "Off", "cs8900" to "CS8900", "ne2000" to "NE2000")
                 Choice("Network adapter", settings.network, adapters.keys.toList(), { adapters.getValue(it) }) {
                     change(settings.copy(network = it))

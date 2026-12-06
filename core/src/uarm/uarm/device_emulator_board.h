@@ -33,6 +33,8 @@ class Board final : private S3c2410BoardBus {
         // A saved NOR keeps it. storageReserveMib: StorageReserveMib of the image.
         unsigned storageMib = defaultStorageMib;
         unsigned storageReserveMib = 64;
+        // Pocket PC 2003 SE's keyboard driver takes Fn as 0x63; WM5 and later as 0x21.
+        Os os = Os::mobile6;
     };
 
     // Copies the image into NOR or keeps the records needed to reload SDRAM on reset.
@@ -82,6 +84,7 @@ class Board final : private S3c2410BoardBus {
     void hardReset();
 
    private:
+    bool appButton(unsigned n, bool down);
     Board(const Options& options, uint32_t norSize, const BootImage& boot);
     bool flashAccess(uint32_t address, unsigned size, bool write, void* data) override;
     uint8_t* flashReadPage(uint32_t address) override;
@@ -122,6 +125,8 @@ class Board final : private S3c2410BoardBus {
     BatteryPower batteryPower;
     FolderSharing card;
     bool cardDetachPending = false;
+    // Buttons 1-4 held (bit n for Button n+1): the Windows key goes down with the first and up with the last.
+    uint8_t heldAppButtons = 0;
     uint64_t cardReinsertAt = UINT64_MAX;
     uint64_t syncPollAt = UINT64_MAX;
     uint64_t syncAttachAt = UINT64_MAX;

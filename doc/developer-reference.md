@@ -56,6 +56,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--mde-sync off\|dma\|serial` | Device Emulator: ActiveSync over DMA or COM1. |
 | `--mde-storage 32\|64\|128` | Device Emulator: WM5 and WM 6.x Storage in MiB for a new machine, patched into its NOR (WM 6.x) or its SDRAM image (WM5). On WM 6.x 64 needs 128 MiB of RAM and 128 needs 192; WM5 keeps 128 MiB for programs, so 192 and 256. |
 | `--mde-screen WxH`, `--mde-edition pocketpc\|smartphone` | Device Emulator: screen size and keys for a new machine on an image Frond doesn't recognise, with `--any-firmware`. Sizes: 176x220, 240x240, 240x320 (default), 240x400, 320x240, 320x320, 480x480, 480x640, 480x800, 480x854, 800x480. The session records them. |
+| `--mde-bar phone\|numbered\|numbered-below` | Device Emulator: the Pocket PC button bar. `phone` (default) is the SDK skin's, the other two (Four buttons in the apps) have Buttons 1-4. Smartphone images keep their keypad. |
 | `--mde-cellular off\|local\|PORT:PEER` | Device Emulator: the cellular radio on COM1, on its own (`local`) or linked to another machine through two free loopback UDP ports. Needs an image with the radio driver. |
 | `--mde-audio-route N` | Device Emulator: the audio route bits, 0 to 7: 1 Car Kit, 2 Headset, 4 Speaker. |
 | `--zaurus-usb-probe` | Attach a virtual USB host and log enumeration. |
