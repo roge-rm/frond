@@ -37,6 +37,24 @@ class DeviceEmulatorSettingsTest {
         assertFalse(settings.radioEnabled(false))
     }
 
+    @Test fun otherImageScreenAndKeys() {
+        val settings = DeviceEmulatorSettings(image = "other-0123456789abcdef", screen = "480x640", edition = "smartphone")
+        val cold = settings.arguments(true, false)
+        assertTrue("--any-firmware" in cold)
+        assertEquals("480x640", cold[cold.indexOf("--mde-screen") + 1])
+        assertEquals("smartphone", cold[cold.indexOf("--mde-edition") + 1])
+        // The session keeps them after the first start.
+        val restored = settings.arguments(false, false)
+        assertTrue("--any-firmware" in restored)
+        assertFalse("--mde-screen" in restored || "--mde-edition" in restored)
+        val defaults = DeviceEmulatorSettings(image = "other-0123456789abcdef", screen = "999x1").arguments(true, false)
+        assertEquals("240x320", defaults[defaults.indexOf("--mde-screen") + 1])
+        assertEquals("pocketpc", defaults[defaults.indexOf("--mde-edition") + 1])
+        assertEquals(settings, DeviceEmulatorSettings.from(settings.json()))
+        val known = DeviceEmulatorSettings(image = "wm6pro-qvga", screen = "480x640").arguments(true, false)
+        assertFalse("--any-firmware" in known || "--mde-screen" in known)
+    }
+
     @Test fun storageOnlyOnNewWm6Machines() {
         val wm6 = DeviceEmulator.Image("wm6pro-qvga", "WM 6", cellular = true, storage = true, ramMib = 128)
         val ppc = DeviceEmulator.Image("ppc2003se", "PPC", cellular = false, storage = false, ramMib = 64)

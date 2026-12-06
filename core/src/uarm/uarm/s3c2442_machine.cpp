@@ -187,7 +187,7 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
     clock.reset();
     memory.reset();
     pwm.reset();
-    watchdog.reset();
+    watchdog.reset(!options.deviceEmulator);
     rtc.binaryYear = options.rtcBinaryYear;
     rtc.reset(options.rtcStart);
     sdi.reset();
@@ -1338,7 +1338,7 @@ void S3c2442Machine::resetBlocks() {
     clock.reset();
     memory.reset();
     pwm.reset();
-    watchdog.reset();
+    watchdog.reset(!options.deviceEmulator);
     sdi.reset();
     // ASSUMPTION "SD card reset with the SoC": the card starts idle after a reset or a wake.
     if (sdVsd) vsdPowerOff(sdVsd);

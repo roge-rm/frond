@@ -141,6 +141,16 @@ fun MachineSettingsScreen(model: HomeModel) {
                     Choice("RAM", settings.ram, listOf(0, 64, 128, 256), { if (it == 0) "Image default" else "$it MiB" }) {
                         change(settings.copy(ram = it))
                     }
+                    if (image != null && DeviceEmulator.isOther(image.id)) {
+                        val screens = com.rm.frond.DeviceEmulatorSettings.SCREENS
+                        Choice("Screen", settings.screen.ifEmpty { screens[2] }, screens, { it.replace("x", " × ") }) {
+                            change(settings.copy(screen = it))
+                        }
+                        val editions = mapOf("pocketpc" to "Pocket PC", "smartphone" to "Smartphone")
+                        Choice("Keys", settings.edition.ifEmpty { "pocketpc" }, editions.keys.toList(), { editions.getValue(it) }) {
+                            change(settings.copy(edition = it))
+                        }
+                    }
                     if (image?.storage == true) {
                         val fits = settings.storageChoices(image)
                         Choice("Storage", settings.storage, listOf(0) + com.rm.frond.DeviceEmulatorSettings.STORAGE_SIZES,

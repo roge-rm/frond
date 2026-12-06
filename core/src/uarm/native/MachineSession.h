@@ -111,15 +111,18 @@ inline std::filesystem::path machineFolderForSave(const std::filesystem::path& p
 }
 
 // The session metadata, one record a line: "any-firmware" for a machine made with --any-firmware that needed it (an rx1950 or a ROM the identity checks refused),
-// "saved-at N", the host's time at the save in Unix seconds, and "zaurus-microdrive-v1 TOKEN", the Zaurus
+// "saved-at N", the host's time at the save in Unix seconds, "mde-profile ID" (below) and "zaurus-microdrive-v1 TOKEN", the Zaurus
 // Microdrive generation a save published. Older sessions hold "any-firmware" alone or nothing.
 inline constexpr char anyFirmwareRecord[] = "any-firmware";
 inline constexpr char savedAtRecord[] = "saved-at ";
+// "mde-profile ID": the profile a Device Emulator machine with an unrecognised image was made with (CustomImage).
+inline constexpr char mdeProfileRecord[] = "mde-profile ";
 
 struct SessionRecords {
     bool anyFirmware = false;
     std::optional<int64_t> savedAt;
     std::string microdrive;  // the Microdrive generation token, empty for none; checked by the reader
+    std::string mdeProfile;  // empty for none
 };
 
 inline std::vector<uint8_t> sessionMetadata(const SessionRecords& records) {
@@ -127,6 +130,7 @@ inline std::vector<uint8_t> sessionMetadata(const SessionRecords& records) {
     if (records.anyFirmware) text += std::string(anyFirmwareRecord) + "\n";
     if (records.savedAt) text += savedAtRecord + std::to_string(*records.savedAt) + "\n";
     if (!records.microdrive.empty()) text += microdriveRecord + records.microdrive + "\n";
+    if (!records.mdeProfile.empty()) text += mdeProfileRecord + records.mdeProfile + "\n";
     return {text.begin(), text.end()};
 }
 
@@ -150,6 +154,8 @@ inline SessionRecords parseSessionMetadata(const std::vector<uint8_t>& metadata)
             if (!number.empty() && stop && !*stop && errno == 0) records.savedAt = int64_t(value);
         } else if (line.rfind(microdriveRecord, 0) == 0) {
             records.microdrive = line.substr(sizeof(microdriveRecord) - 1);
+        } else if (line.rfind(mdeProfileRecord, 0) == 0) {
+            records.mdeProfile = line.substr(sizeof(mdeProfileRecord) - 1);
         }
     }
     return records;
@@ -166,7 +172,7 @@ inline void fillState(SoC& soc, frondSession::Contents& contents) {
     };
     contents.nor = copy(soc.GetRomData());
     // A session made with --any-firmware reopens without it; the save's time moves the clock on at a reopen.
-    contents.metadata = sessionMetadata({soc.AnyFirmware(), int64_t(std::time(nullptr)), {}});
+    contents.metadata = sessionMetadata({soc.AnyFirmware(), int64_t(std::time(nullptr)), {}, soc.ProfileRecord()});
     // Internal NAND saves to nand.frondnand (frondNand), never into the .frond.
     contents.memory = copy(soc.GetMemoryData());
     contents.savestate = copy(soc.GetSavestate());

@@ -78,6 +78,7 @@ class Soc final : public SoC {
         return true;
     }
     Buffer GetRomData() override { return firmware; }
+    std::string ProfileRecord() const override { return profile.os == Os::custom ? profile.id : ""; }
     Buffer GetSavestate() override { return {saved.size(), saved.data()}; }
     DeviceType5 GetDeviceType() override { return deviceTypeMicrosoftDeviceEmulator; }
     DisplayMode GetDisplayMode() override { return ImageDisplayMode(profile); }

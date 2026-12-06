@@ -3454,6 +3454,7 @@ void MainWindow::editSession(const QString& path) {
         if (const auto* image = frondAudio::sessionMdeImage(info.path)) prefs.mdeImage = QString::fromLatin1(image->id);
     }
     MachineSettingsDialog dialog(device, prefs, this);
+    dialog.controls->setFirmwareRoot(firmwareRoot());
     if (sibo::supportsThreeFax(int(device)) &&
         QFileInfo(frondSessions::machineDirOf(path) + "/cards/" + sibo::threeFaxRomFile).isFile()) {
         dialog.controls->serial->setEnabled(false);
@@ -3847,6 +3848,12 @@ void MainWindow::startSession(const frondSessions::Info& info) {
             if (!QFileInfo(arguments.value(2)).isFile()) return failure(tr("Import the selected Device Emulator image."));
             if (prefs.mdeRamMib) arguments << "--ram-size" << QString::number(prefs.mdeRamMib);
             if (prefs.mdeStorageMib) arguments << "--mde-storage" << QString::number(prefs.mdeStorageMib);
+            // An image with no profile: the session records the screen and edition after this first start.
+            if (deviceEmulator::IsOtherImageId(prefs.mdeImage.toStdString())) {
+                if (!arguments.contains("--any-firmware")) arguments << "--any-firmware";
+                arguments << "--mde-screen" << (prefs.mdeScreen.isEmpty() ? QStringLiteral("240x320") : prefs.mdeScreen)
+                          << "--mde-edition" << (prefs.mdeEdition.isEmpty() ? QStringLiteral("pocketpc") : prefs.mdeEdition);
+            }
         }
         if (int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris || frondFirmware::isGeofox(device)) {
             frondSessions::Preferences prefs;

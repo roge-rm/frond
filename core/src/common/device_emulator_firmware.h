@@ -13,7 +13,8 @@
 
 namespace deviceEmulator {
 
-enum class Os { pocketPc2003Se, mobile5, mobile6, mobile61, mobile614, mobile65, mobile653 };
+// custom: an image Frond has no profile for (CustomImage), taken with --any-firmware.
+enum class Os { pocketPc2003Se, mobile5, mobile6, mobile61, mobile614, mobile65, mobile653, custom };
 enum class Edition { pocketPc, professional, standard };
 enum class Model { classic, phone };
 
@@ -43,6 +44,26 @@ bool HasStorageSetting(const ImageProfile& profile);
 unsigned StorageReserveMib(const ImageProfile& profile);
 const ImageProfile* Identify(const uint8_t* data, size_t size, std::string& error);
 
+// An image with no profile that is still built for the Device Emulator board: B000FF, ARMv4 or ARMv4I, loaded
+// in SDRAM with the board's OEMAddressTable and OAL name. Taken with --any-firmware under a CustomImage profile.
+bool IsCustomImage(const uint8_t* data, size_t size, std::string& error);
+// The profiles for custom images: edition and screen size, chosen by the user. Null for a size the Device
+// Emulator doesn't offer. Ids are "custom-pocketpc-240x320", "custom-smartphone-176x220" and so on.
+const ImageProfile* CustomImage(Edition edition, unsigned width, unsigned height);
+inline constexpr unsigned customRamMib = 64;
+struct ScreenSize {
+    unsigned width, height;
+};
+// The screen sizes a custom image can take, the ones the SDK images use.
+const std::vector<ScreenSize>& CustomScreenSizes();
+// "Windows CE 6.0" from the kernel's version, or "Windows CE" when it can't be read.
+std::string CustomImageName(const uint8_t* data, size_t size);
+// Whether the image keeps its Storage size where the board can set it (FindStorageVariable).
+bool HasStorageVariable(const uint8_t* data, size_t size);
+// The apps keep a custom image as "other-<the first 16 hex digits of its SHA-256>.bin".
+std::string OtherImageId(const uint8_t* data, size_t size);
+bool IsOtherImageId(std::string_view id);
+
 struct BootSpan {
     uint32_t physical;
     const uint8_t* data;
@@ -55,6 +76,9 @@ struct BootImage {
     // load into SDRAM the same way but boot like WM 6.x, so they leave this clear.
     bool record = false;
     std::vector<BootSpan> spans;
+    // The OAL reads its video mode from the 0xde12de34 block at PA 0x30020044, not the 2003 SE BOOT mailbox.
+    // Images that aren't record images always do (WM5, WM 6.x); PlanBoot sets it for CE 5 record images too.
+    bool videoArgs = false;
 };
 
 // The spans borrow the supplied image. On failure boot is left unchanged.

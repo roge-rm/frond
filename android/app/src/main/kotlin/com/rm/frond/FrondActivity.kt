@@ -465,7 +465,7 @@ open class FrondActivity : SDLActivity() {
                 AlertDialog.Builder(this).setTitle("Folder share").setMessage(ShareGrants.LAUNCH_WARNING)
                     .setPositiveButton("OK", null).show()
             }
-            arguments += mde.arguments(saved == null, mdeImage?.cellular == true, share)
+            arguments += mde.arguments(saved == null, mdeImage?.cellular == true, share).filterNot { it == "--any-firmware" && it in arguments }
         }
         if (device.workabout) {
             val connector = machineSettings.workaboutSerialFor(device)

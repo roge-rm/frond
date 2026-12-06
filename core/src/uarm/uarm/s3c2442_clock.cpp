@@ -111,8 +111,8 @@ S3cAccess S3cMemoryController::write(uint32_t offset, uint32_t value) {
 
 // Watchdog: WTCON's prescaler in bits 15-8, enable bit 5, division factor 16 << bits 4-3, interrupt
 // bit 2 and reset output bit 0.
-void S3cWatchdog::reset() {
-    wtcon = 0x8021;
+void S3cWatchdog::reset(bool running) {
+    wtcon = running ? 0x8021 : 0x8000;
     wtdat = 0x8000;
     wtcnt = 0x8000;
     phase = 0;

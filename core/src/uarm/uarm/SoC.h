@@ -175,6 +175,8 @@ class SoC {
     // The rx1950 was made with a CEBL of any firmware; its session records that (MachineSession.h).
     // --any-firmware with a named device: the ROM's identity wasn't checked; the session records it.
     virtual bool AnyFirmware() const { return anyFirmwareRun; }
+    // A profile the session has to record to reopen (MachineSession.h mde-profile), empty for none.
+    virtual std::string ProfileRecord() const { return {}; }
     void SetAnyFirmware(bool on) { anyFirmwareRun = on; }
     bool anyFirmwareRun = false;
     // A saved session opened again after `seconds` closed: a board whose RTC is kept in the state and runs on guest

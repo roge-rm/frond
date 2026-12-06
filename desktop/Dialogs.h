@@ -37,6 +37,10 @@ class MachineSettings : public QWidget {
     MachineSettings(const frondSessions::Preferences& prefs, bool automaticScale, QWidget* parent = nullptr);
     frondSessions::Preferences values() const;
     void setDevice(frondFirmware::Device device);
+    void setFirmwareRoot(const QString& root) {
+        firmwareRoot = root;
+        setMdeImage(mdeImage);
+    }
     QSlider* windowScale;
     QLabel* scaleLabel;
     // Battery: Maximum, Set level or Host battery, its level, and the Charging switch.
@@ -65,7 +69,10 @@ class MachineSettings : public QWidget {
     QGroupBox* mdeSettings;
     QScrollArea* mdeScroll;
     QLabel* mdeImageLabel;
-    QComboBox *mdeRam, *mdeStorage, *mdeNetwork, *mdeSync;
+    QComboBox *mdeRam, *mdeStorage, *mdeNetwork, *mdeSync, *mdeScreen, *mdeEdition;
+    bool mdeStorageShown() const;
+    // For the labels of images with no profile (FirmwareStore.h mdeOtherImageInfo).
+    QString firmwareRoot;
     // A warning under Storage when RAM leaves no room for the store.
     QLabel* mdeStorageNote;
     void updateMdeStorage();

@@ -28,7 +28,7 @@ jstring describe(JNIEnv* env, const deviceEmulator::ImageProfile* image) {
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_rm_frond_DeviceEmulator_identifyNative(JNIEnv* env, jobject, jstring input) {
+Java_com_rm_frond_DeviceEmulator_identifyNative(JNIEnv* env, jobject, jstring input, jboolean other) {
     std::ifstream file(string(env, input), std::ios::binary | std::ios::ate);
     const auto size = file.tellg();
     if (size < 7 || size > std::streamoff(deviceEmulator::maxImageSize)) return nullptr;
@@ -38,7 +38,14 @@ Java_com_rm_frond_DeviceEmulator_identifyNative(JNIEnv* env, jobject, jstring in
     std::vector<uint8_t> bytes(static_cast<size_t>(size));
     if (!file.seekg(0) || !file.read(reinterpret_cast<char*>(bytes.data()), size)) return nullptr;
     std::string why;
-    return describe(env, deviceEmulator::Identify(bytes.data(), bytes.size(), why));
+    if (const auto* image = deviceEmulator::Identify(bytes.data(), bytes.size(), why)) return describe(env, image);
+    // With other on, an image built for the Device Emulator board that has no profile (FirmwareStore.h mdeOtherImage).
+    if (!other || !deviceEmulator::IsCustomImage(bytes.data(), bytes.size(), why)) return nullptr;
+    const auto id = deviceEmulator::OtherImageId(bytes.data(), bytes.size());
+    const auto result = id + '\t' + deviceEmulator::CustomImageName(bytes.data(), bytes.size()) + " (other image " + id.substr(6, 8) +
+                        ")\t0\t" + (deviceEmulator::HasStorageVariable(bytes.data(), bytes.size()) ? "1" : "0") + '\t' +
+                        std::to_string(deviceEmulator::customRamMib) + "\t64";
+    return env->NewStringUTF(result.c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL

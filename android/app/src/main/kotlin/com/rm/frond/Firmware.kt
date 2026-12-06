@@ -279,7 +279,7 @@ object Firmware {
     }
 
     fun detect(nor: File): Device? {
-        if (DeviceEmulator.identify(nor) != null) return Device.byId(DeviceEmulator.ID)
+        if (DeviceEmulator.identify(nor, other = true) != null) return Device.byId(DeviceEmulator.ID)
         if (siboFirmware.values.any { it.bytes == nor.length() }) {
             val hash = sha256(nor)
             siboFirmware.entries.firstOrNull { it.value.bytes == nor.length() && it.value.sha256 == hash }?.let { return Device.byId(it.key) }
@@ -651,7 +651,8 @@ object Firmware {
             else "Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater."
         if (device.deviceEmulator) return when {
             nand != null -> "Microsoft Device Emulator takes one image."
-            DeviceEmulator.identify(nor) == null -> "Choose a supported Microsoft Device Emulator image."
+            DeviceEmulator.identify(nor) == null && !(DeviceEmulator.identify(nor, other = true) != null && unsupported?.tolerate() == true) ->
+                "Choose a supported Microsoft Device Emulator image."
             else -> null
         }
         val bootNand = z22Nand(nor)
@@ -809,7 +810,7 @@ object Firmware {
             if (error == null && TreoFirmware.current(context) == TreoFirmware.other) unsupported.tolerate()
             return error
         }
-        if (device.deviceEmulator) return DeviceEmulator.install(folder(context, device), picked(context))
+        if (device.deviceEmulator) return DeviceEmulator.install(folder(context, device), picked(context), unsupported)
         return importLocked(context, device, picked(context), nandUri, anyFirmware, norChosen, unsupported)
     }
 

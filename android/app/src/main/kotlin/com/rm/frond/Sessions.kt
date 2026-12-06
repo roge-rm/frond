@@ -177,7 +177,8 @@ object Sessions {
                 digest.update(buffer, 0, count)
                 left -= count
             }
-            DeviceEmulator.lookupHash(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            DeviceEmulator.lookupHash(hash) ?: DeviceEmulator.lookup("other-" + hash.take(16))
         }
 
     // A machine made on other firmware has the session's "any-firmware" record (core MachineSession.h) and is

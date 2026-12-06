@@ -22,7 +22,7 @@ internal object DeviceEmulator {
         System.loadLibrary("frondcard")
         true
     }
-    private external fun identifyNative(path: String): String?
+    private external fun identifyNative(path: String, other: Boolean): String?
     private external fun lookupNative(id: String): String?
     private external fun lookupHashNative(sha256: String): String?
 
@@ -32,7 +32,13 @@ internal object DeviceEmulator {
             fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5)?.toIntOrNull() ?: 64)
     }
 
-    fun identify(file: File): Image? {
+    // Images with no profile, "other-" and 16 hex digits of their SHA-256, are found by reading the file;
+    // their records stay here for lookup.
+    fun isOther(id: String) = id.startsWith("other-")
+    private val others = java.util.concurrent.ConcurrentHashMap<String, Image>()
+
+    // other: also take an image built for the Device Emulator board that has no profile ("Allow unsupported ROMs").
+    fun identify(file: File, other: Boolean = false): Image? {
         val size = file.length()
         if (size !in 7..MAX_IMAGE_BYTES) return null
         val prefix = ByteArray(7)
@@ -43,19 +49,25 @@ internal object DeviceEmulator {
         }
         val candidate = prefix.contentEquals("B000FF\n".toByteArray()) ||
             (size == MAX_IMAGE_BYTES && prefix.getOrNull(3) == 0xea.toByte())
-        return if (candidate && loaded) image(identifyNative(file.path)) else null
+        val image = if (candidate && loaded) image(identifyNative(file.path, other)) else null
+        if (image != null && isOther(image.id)) others[image.id] = image
+        return image
     }
 
-    fun lookup(id: String): Image? = if (id.isNotEmpty() && loaded) image(lookupNative(id)) else null
+    fun lookup(id: String): Image? = if (isOther(id)) others[id] else if (id.isNotEmpty() && loaded) image(lookupNative(id)) else null
 
     fun lookupHash(sha256: String): Image? = if (loaded) image(lookupHashNative(sha256)) else null
 
+    private fun other(file: File, id: String): Image? = others[id] ?: identify(file, true)?.takeIf { it.id == id }
+
     fun installed(folder: File): List<Image> = folder.listFiles().orEmpty().mapNotNull { file ->
-        if (file.isFile && file.extension == "bin") lookup(file.nameWithoutExtension) else null
+        val id = file.nameWithoutExtension
+        if (!file.isFile || file.extension != "bin") null else if (isOther(id)) other(file, id) else lookup(id)
     }.sortedBy { it.id }
 
     fun imageFile(folder: File, id: String): File? =
-        lookup(id)?.let { File(folder, "${it.id}.bin") }
+        if (isOther(id)) File(folder, "$id.bin").takeIf { other(it, id) != null }
+        else lookup(id)?.let { File(folder, "${it.id}.bin") }
 
     fun importFiles(resolver: ContentResolver, folder: File, sources: List<Uri>) {
         if (!folder.isDirectory) throw IOException("Choose a readable folder.")
@@ -83,8 +95,10 @@ internal object DeviceEmulator {
         }
     }
 
-    fun install(folder: File, source: File): String? {
-        val image = identify(source) ?: return "Choose a supported Microsoft Device Emulator image."
+    // unsupported: "Allow unsupported ROMs", which takes an image with no profile.
+    fun install(folder: File, source: File, unsupported: Firmware.Unsupported? = null): String? {
+        val image = identify(source) ?: identify(source, true)?.takeIf { unsupported?.tolerate() == true }
+            ?: return "Choose a supported Microsoft Device Emulator image."
         if (!folder.isDirectory && !folder.mkdirs()) return "Couldn't save the firmware."
         val target = File(folder, "${image.id}.bin")
         val pending = File(folder, "${image.id}.part")
@@ -119,8 +133,12 @@ data class DeviceEmulatorSettings(
     val infrared: String = "off",
     val cellular: String = "off",
     val audioRoute: Int = 0,
+    // An image with no profile: the new machine's screen ("240x320") and keys ("pocketpc" or "smartphone").
+    val screen: String = "",
+    val edition: String = "",
 ) {
     fun json(): JSONObject = JSONObject().put("image", image).put("ram", ram).put("storage", storage).put("network", network)
+        .put("screen", screen).put("edition", edition)
         .put("folder", folder).put("folderLabel", folderLabel).put("sync", sync).put("com1", com1).put("com2", com2).put("com3", com3)
         .put("infrared", infrared).put("cellular", cellular).put("audioRoute", audioRoute)
 
@@ -149,6 +167,12 @@ data class DeviceEmulatorSettings(
         val ir = port(infrared)
         if (cold && ram in listOf(64, 128, 256)) addAll(listOf("--ram-size", ram.toString()))
         if (cold && storage in STORAGE_SIZES) addAll(listOf("--mde-storage", storage.toString()))
+        // The session records the screen and keys after the first start.
+        if (DeviceEmulator.isOther(image)) {
+            add("--any-firmware")
+            if (cold) addAll(listOf("--mde-screen", screen.takeIf { it in SCREENS } ?: SCREENS[2],
+                "--mde-edition", if (edition == "smartphone") "smartphone" else "pocketpc"))
+        }
         addAll(listOf("--mde-network", network, "--mde-sync", syncPort, "--mde-infrared", ir,
             "--mde-cellular", if (radio) radioPort(cellular) else "off",
             "--mde-com1", if (radio || syncPort == "serial") "off" else port(com1),
@@ -159,6 +183,8 @@ data class DeviceEmulatorSettings(
 
     companion object {
         val STORAGE_SIZES = listOf(64, 128)
+        // device_emulator_firmware.cpp CustomScreenSizes.
+        val SCREENS = listOf("176x220", "240x240", "240x320", "240x400", "320x240", "320x320", "480x480", "480x640", "480x800", "480x854", "800x480")
         const val LOW_STORAGE_WARNING = "Only 2 MB of Storage with 64 MiB of RAM"
 
         private fun serial(value: String) = MdePorts.formatSerial(MdePorts.parseSerial(value))
@@ -176,6 +202,8 @@ data class DeviceEmulatorSettings(
                 com3 = serial(json.optString("com3")), infrared = serial(json.optString("infrared")),
                 cellular = MdePorts.formatRadio(MdePorts.parseRadio(json.optString("cellular"))),
                 audioRoute = json.optInt("audioRoute").coerceIn(0, 7),
+                screen = json.optString("screen").takeIf { it in SCREENS }.orEmpty(),
+                edition = json.optString("edition").takeIf { it in listOf("pocketpc", "smartphone") }.orEmpty(),
             )
         }
     }

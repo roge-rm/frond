@@ -174,6 +174,7 @@ struct Options {
     optional<string> messagingFolder, messagingMachine;
     optional<string> mdeNetwork, mdeFolder, mdeCom1, mdeCom2, mdeCom3, mdeInfrared, mdeSync, mdeCellular;
     optional<unsigned> mdeAudioRoute, mdeStorage;
+    optional<string> mdeScreen, mdeEdition;  // a new machine's profile for an image Frond doesn't recognise
     bool musicHooks{false};  // --music-hooks
     std::optional<std::string> musicSoundFont;  // --music-soundfont
     std::optional<std::string> musicMidiOut;    // --music-midi-out
@@ -250,6 +251,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     bool nandFromMalloc = false;
     // The session was made with --any-firmware (its metadata says so).
     bool sessionAnyFirmware = false;
+    // The custom Device Emulator profile a session recorded (MachineSession.h), empty for a known image.
+    string sessionMdeProfile;
     // The host's time when the session was saved, in Unix seconds, if its metadata has it.
     std::optional<int64_t> sessionSavedAt;
     // Guest time awake between the eject and the insert, so the card driver handles the removal
@@ -434,6 +437,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
         sessionAnyFirmware = records.anyFirmware;
+        sessionMdeProfile = records.mdeProfile;
         sessionSavedAt = records.savedAt;
         if (!records.microdrive.empty() && deviceTypeIsZaurus5(sessionDevice)) {
             if (!deviceTypeHasZaurusMicrodrive5(sessionDevice)) return false;
@@ -641,7 +645,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (requestedDevice == deviceTypeMicrosoftDeviceEmulator ||
             (requestedDevice == deviceTypeInvalid && mdeCandidate)) {
             string why;
-            if (deviceEmulator::Identify(norOrSessionData.get(), norOrSessionLen, why)) {
+            // --any-firmware takes an image built for the Device Emulator board that has no profile.
+            string customWhy;
+            if (deviceEmulator::Identify(norOrSessionData.get(), norOrSessionLen, why) ||
+                (options.anyFirmware && deviceEmulator::IsCustomImage(norOrSessionData.get(), norOrSessionLen, customWhy))) {
                 if (options.nand) {
                     cerr << "Microsoft Device Emulator uses a single image" << endl;
                     return false;
@@ -1042,6 +1049,36 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (mde) {
             string why;
             mdeImage = deviceEmulator::Identify(static_cast<const uint8_t*>(nor.data), nor.size, why);
+            const bool newMachine = sessionDevice == deviceTypeInvalid;
+            if ((options.mdeScreen || options.mdeEdition) && (mdeImage || !newMachine)) {
+                cerr << "--mde-screen and --mde-edition are for a new machine with an image Frond doesn't recognize" << endl;
+                return false;
+            }
+            string customWhy;
+            if (!mdeImage && (newMachine ? options.anyFirmware : sessionAnyFirmware) &&
+                deviceEmulator::IsCustomImage(static_cast<const uint8_t*>(nor.data), nor.size, customWhy)) {
+                if (newMachine) {
+                    unsigned width = 240, height = 320;
+                    char tail = 0;
+                    if (options.mdeScreen && sscanf(options.mdeScreen->c_str(), "%ux%u%c", &width, &height, &tail) != 2) width = 0;
+                    const string edition = options.mdeEdition.value_or("pocketpc");
+                    mdeImage = edition == "pocketpc" || edition == "smartphone"
+                        ? deviceEmulator::CustomImage(edition == "smartphone" ? deviceEmulator::Edition::standard
+                                                                              : deviceEmulator::Edition::pocketPc, width, height)
+                        : nullptr;
+                    if (!mdeImage) {
+                        cerr << "--mde-screen takes a Device Emulator screen size such as 240x320, --mde-edition pocketpc or smartphone" << endl;
+                        return false;
+                    }
+                } else {
+                    mdeImage = deviceEmulator::FindImage(sessionMdeProfile);
+                    if (!mdeImage || mdeImage->os != deviceEmulator::Os::custom) {
+                        cerr << "This Device Emulator session has no profile for its image" << endl;
+                        return false;
+                    }
+                }
+                cerr << deviceEmulator::CustomImageName(static_cast<const uint8_t*>(nor.data), nor.size) << ": Frond doesn't recognize this image" << endl;
+            }
             if (!mdeImage) {
                 cerr << why << endl;
                 return false;
@@ -1050,8 +1087,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (!ramSize && !options.ramSize) ramSize = mdeImage->ramMib << 20;
             displayMode = deviceEmulator::ImageDisplayMode(*mdeImage);
         }
-        if (options.mdeStorage && !mde) {
-            cerr << "--mde-storage requires a Device Emulator machine" << endl;
+        if ((options.mdeStorage || options.mdeScreen || options.mdeEdition) && !mde) {
+            cerr << "--mde-storage, --mde-screen and --mde-edition require a Device Emulator machine" << endl;
             return false;
         }
         if (options.threeLinkRom && !sibo::supportsThreeLinkRom(deviceType)) {
@@ -1621,7 +1658,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         // A Treo made with --any-firmware (the apps' "Other" firmware) records the flag even with a stock IPL, and has
         // no messaging; the apps read the same record from the session.
-        const bool anyFirmwareRecorded = anyRom && (identityFailed || sessionAnyFirmware || (treo && sessionDevice == deviceTypeInvalid));
+        const bool anyFirmwareRecorded = (anyRom && (identityFailed || sessionAnyFirmware || (treo && sessionDevice == deviceTypeInvalid))) ||
+                                         (mdeImage && mdeImage->os == deviceEmulator::Os::custom);
         if (treo && anyFirmwareRecorded && options.messagingFolder)
             cerr << "Palm Treo 650: messaging is off on other firmware" << endl;
         if (treoVariant == treo650Firmware::Variant::Gsm120 && !(treo && anyFirmwareRecorded) &&
@@ -3302,6 +3340,8 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-cellular").help("Device Emulator: Cellular radio off, local or PORT:PEER");
     program.add_argument("--mde-audio-route").scan<'u', unsigned>().help("Device Emulator: audio route bits (0–7)");
     program.add_argument("--mde-storage").scan<'u', unsigned>().help("Device Emulator: WM 6.x Storage MiB for a new machine (32, 64 or 128)");
+    program.add_argument("--mde-screen").help("Device Emulator: screen size (240x320, 480x640...) for a new machine with an unrecognized image and --any-firmware");
+    program.add_argument("--mde-edition").help("Device Emulator: pocketpc or smartphone keys for a new machine with an unrecognized image and --any-firmware");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
     program.add_argument("--zaurus-factory-reset")
@@ -3764,6 +3804,8 @@ int main(int argc, char** argv) {
                        .mdeCellular = program.present("--mde-cellular"),
                        .mdeAudioRoute = program.present<unsigned>("--mde-audio-route"),
                        .mdeStorage = program.present<unsigned>("--mde-storage"),
+                       .mdeScreen = program.present("--mde-screen"),
+                       .mdeEdition = program.present("--mde-edition"),
                        .musicHooks = program.get<bool>("--music-hooks"),
                        .musicSoundFont = program.present("--music-soundfont"),
                        .musicMidiOut = program.present("--music-midi-out"),
