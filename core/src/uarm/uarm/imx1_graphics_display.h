@@ -77,11 +77,15 @@ class Imx1GraphicsDisplay {
     void setClockSources(Imx1GraphicsClocks::Rate pixel, Imx1GraphicsClocks::Rate system) {
         pixelSource = pixel.numerator != 0;
         systemSource = system.numerator != 0;
-        rateNumerator = pixel.numerator * pixelCycles;
-        rateDenominator = Imx1GraphicsClocks::timeHz * pixel.denominator;
-        const auto divisor = imx1Gcd(rateNumerator, rateDenominator);
-        rateNumerator /= divisor;
-        rateDenominator /= divisor;
+        const uint64_t numerator = pixel.numerator * pixelCycles, denominator = Imx1GraphicsClocks::timeHz * pixel.denominator;
+        // The same rate as before (nearly every call) keeps its lowest terms without the gcd.
+        uint64_t left, right;
+        if (!denominator || __builtin_mul_overflow(numerator, rateDenominator, &left) ||
+            __builtin_mul_overflow(denominator, rateNumerator, &right) || left != right) {
+            const auto divisor = imx1Gcd(numerator, denominator);
+            rateNumerator = numerator / divisor;
+            rateDenominator = denominator / divisor;
+        }
         if (!clockDelay) updateClocks();
         else {
             if (!pixelSource) pclk = false;

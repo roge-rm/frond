@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <optional>
 #include <memory>
 #include <string>
@@ -29,6 +30,23 @@
 
 void imx1NoteStartup(const void* probe);
 namespace {
+// An optional copy whose storage is left uninitialised until emplace. GCC's std::optional clears all of its
+// storage on construction, which for the graphics chip's copy in Probe::access cost more than the copy.
+template <class T> class LazyCopy {
+   public:
+    LazyCopy() {}
+    LazyCopy(const LazyCopy&) = delete;
+    LazyCopy& operator=(const LazyCopy&) = delete;
+    ~LazyCopy() { if (engaged) get().~T(); }
+    void emplace(const T& value) { new (bytes) T(value); engaged = true; }
+    explicit operator bool() const { return engaged; }
+    T& operator*() { return get(); }
+    const T& operator*() const { return *std::launder(reinterpret_cast<const T*>(bytes)); }
+   private:
+    T& get() { return *std::launder(reinterpret_cast<T*>(bytes)); }
+    alignas(T) unsigned char bytes[sizeof(T)];
+    bool engaged = false;
+};
 // CPU cycles of retired instructions not charged to the board and the graphics chip yet, all in clock
 // mode quietMode, and how many more can wait. No model changes state and no bound is reached within
 // them, so one charge of the sum gives the state the single charges would. Both are 0 between slices.
@@ -2763,19 +2781,19 @@ struct Probe {
             // the engine (a ring submit) works on the chip in place in both, keeping just the engine and the
             // acquisition source, which a preview always puts back.
             const bool engineOnly = write && p.cs5Configuration.engineSubmitWrite(p.result.trace.pc, address);
-            std::optional<Imx1Cs5Configuration> saved;
-            Imx1Cs5Configuration::EngineUndo engineSaved{};
-            if (engineOnly) engineSaved = p.cs5Configuration.engineUndo();
+            LazyCopy<Imx1Cs5Configuration> saved;
+            LazyCopy<Imx1Cs5Configuration::EngineUndo> engineSaved;
+            if (engineOnly) engineSaved.emplace(p.cs5Configuration.engineUndo());
             else saved.emplace(p.cs5Configuration);
             auto& candidate = preview && !engineOnly ? *saved : p.cs5Configuration;
             bool kept = preview && !engineOnly;
             struct Restore {
-                bool& kept; Imx1Cs5Configuration& chip; const std::optional<Imx1Cs5Configuration>& saved;
-                const Imx1Cs5Configuration::EngineUndo& engineSaved;
+                bool& kept; Imx1Cs5Configuration& chip; const LazyCopy<Imx1Cs5Configuration>& saved;
+                const LazyCopy<Imx1Cs5Configuration::EngineUndo>& engineSaved;
                 ~Restore() {
                     if (kept) return;
                     if (saved) chip = *saved;
-                    else chip.undoEngine(engineSaved);
+                    else chip.undoEngine(*engineSaved);
                 }
             } restore{kept, p.cs5Configuration, saved, engineSaved};
             // acceptGraphics(candidate, !preview), with the commit already in place.
