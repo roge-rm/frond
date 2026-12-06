@@ -1357,7 +1357,8 @@ S3cAccess Board::ioAccess(uint32_t address, unsigned size, bool write, uint32_t&
             value = reg;
             bool sawEject = address == 0x500f400c && registers.folder[1] == 0 && value == 1 && cardDetachPending;
             if (sawEject && !card.available()) cardDetachPending = false;
-            // Let the guest finish its removal notification before raising the insert interrupt.
+            // Let the guest finish its removal notification before raising the insert interrupt. The status
+            // read above normally starts the timer already.
             if (sawEject && card.available() && cardReinsertAt == UINT64_MAX) {
                 cardReinsertAt = soc->nanoseconds() + cardReinsertDelayNs;
                 scheduleHost();
@@ -1388,6 +1389,15 @@ S3cAccess Board::ioAccess(uint32_t address, unsigned size, bool write, uint32_t&
             value = registers.emulServPending;
             registers.emulServPending = 0;
             soc->setEmulServInterrupt(false);
+            // The guest has taken the detach event. WM 6.x probes with command 0 next; Pocket PC 2003 SE
+            // toggles the card on every event without probing, so the reinsert timer starts here.
+            if ((value & folderChanged) && cardDetachPending) {
+                if (!card.available()) cardDetachPending = false;
+                else if (cardReinsertAt == UINT64_MAX) {
+                    cardReinsertAt = soc->nanoseconds() + cardReinsertDelayNs;
+                    scheduleHost();
+                }
+            }
         }
         return S3cAccess::ok;
     }
