@@ -125,6 +125,8 @@ class Board final : private S3c2410BoardBus {
     BatteryPower batteryPower;
     FolderSharing card;
     bool cardDetachPending = false;
+    // Buttons 1-4 held (bit n for Button n+1): the Windows key goes down with the first and up with the last.
+    uint8_t heldAppButtons = 0;
     uint64_t cardReinsertAt = UINT64_MAX;
     uint64_t syncPollAt = UINT64_MAX;
     uint64_t syncAttachAt = UINT64_MAX;

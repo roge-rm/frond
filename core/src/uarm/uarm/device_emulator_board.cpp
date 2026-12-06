@@ -733,11 +733,18 @@ bool Board::setScanCode(uint8_t scan, bool down) {
     return scan && scan < 0x80 && soc->queueSpiKey(scanEvent(scan, down));
 }
 
-// Button n (0-3) holds the Windows key for its scan.
+// Button n (0-3) holds the Windows key for its scan. Buttons held together share one Windows press.
 bool Board::appButton(unsigned n, bool down) {
-    const uint8_t press[] = {windowsScan, appScans[n]};
-    const uint8_t release[] = {scanEvent(appScans[n], false), scanEvent(windowsScan, false)};
-    return soc->queueSpiKeys(down ? press : release, sizeof press);
+    const uint8_t bit = uint8_t(1u << n);
+    if (down == bool(heldAppButtons & bit)) return true;
+    uint8_t bytes[2];
+    size_t size = 0;
+    if (down && !heldAppButtons) bytes[size++] = windowsScan;
+    bytes[size++] = scanEvent(appScans[n], down);
+    if (!down && heldAppButtons == bit) bytes[size++] = scanEvent(windowsScan, false);
+    if (!soc->queueSpiKeys(bytes, size)) return false;
+    heldAppButtons = uint8_t(down ? heldAppButtons | bit : heldAppButtons & ~bit);
+    return true;
 }
 
 bool Board::setKey(KeyId key, bool down) {
