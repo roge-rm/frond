@@ -276,6 +276,8 @@ void S3c2442Machine::undefinedTaken(void* context, uint32_t pc, uint32_t instr) 
     m.undefinedPending = true;
     m.undefinedStopPc = pc;
     m.undefinedStopInstr = instr;
+    // End the interpreter call here so the run stops at this instruction.
+    cpuSetSlowPath(m.cpuCore, SLOW_PATH_REASON_RESCHEDULE);
 }
 
 uint32_t S3c2442Machine::pc() const { return cpuGetRegisters(cpuCore)[15]; }
@@ -289,6 +291,7 @@ bool S3c2442Machine::refuse(uint32_t address, unsigned size, bool write, uint32_
         stopped.write = write;
         stopped.value = value;
         stopped.text = text;
+        cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
     }
     return false;
 }

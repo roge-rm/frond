@@ -6355,7 +6355,7 @@ bool cpuArm920ExactSkipAllowed(const ArmCpu *cpu) {
 
 // The TLB's answer for mva if it holds a live entry for it (or the MMU is off), as mmuTranslate would give it
 // with no walk or fill.
-static bool cpuPrvExactTranslate(ArmCpu *cpu, uint32_t mva, bool write, MMUTranslateResult &r) {
+static bool cpuPrvExactTranslate(ArmCpu *cpu, uint32_t mva, MMUTranslateResult &r) {
     ArmMmu *const mmu = cpu->memorySystem.mmu;
     if (mmu->transTablPA == MMU_DISABLED_TTP) {
         if (mmu->staleOn) return false;
@@ -6364,7 +6364,6 @@ static bool cpuPrvExactTranslate(ArmCpu *cpu, uint32_t mva, bool write, MMUTrans
     }
     if (mmu->tlb[mva >> 12].gen != mmu->gen) return false;
     r = mmuTranslateCached<false>(mmu, mva, cpu->privileged);
-    (void)write;
     return MMU_TRANSLATE_RESULT_OK(r);
 }
 
@@ -6374,7 +6373,7 @@ bool cpuArm920ExactPeekFetch(ArmCpu *cpu, uint32_t va, uint32_t *word, uint32_t 
         return false;
     const uint32_t mva = va < 0x02000000u && ic->fcsePid ? va | *ic->fcsePid : va;
     MMUTranslateResult r;
-    if (!cpuPrvExactTranslate(cpu, mva, false, r)) return false;
+    if (!cpuPrvExactTranslate(cpu, mva, r)) return false;
     const bool mmuOn = cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP;
     // The fetch's own rule: cacheable with the MMU off.
     if (!ic->arm920Enabled || (mmuOn && !MMU_TRANSLATE_RESULT_CACHEABLE(r))) return false;
@@ -6394,7 +6393,7 @@ bool cpuArm920ExactPeekRead(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *wo
     if (va & 3) return false;
     const uint32_t mva = cpuPrvMva(cpu, va);
     MMUTranslateResult r;
-    if (!cpuPrvExactTranslate(cpu, mva, false, r)) return false;
+    if (!cpuPrvExactTranslate(cpu, mva, r)) return false;
     auto *dc = cpu->arm920DataCache;
     if (dc->guard.active) return false;
     const bool enabled = *cpu->cp15ControlWord & 4;

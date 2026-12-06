@@ -1,6 +1,7 @@
 #include "arm920_dcache.h"
 
 #include <cstring>
+#include "CPU.h"
 #include "MMU.h"
 #include "mem.h"
 #include "mem_open_bus.h"
@@ -13,7 +14,10 @@ void Arm920DataCache::reset() {
 }
 
 bool Arm920DataCache::reject(uint32_t pa, uint32_t size, bool write) {
-    if (!guard.active) guard = {pa, size, write, true};
+    if (guard.active) return false;
+    guard = {pa, size, write, true};
+    // End the interpreter call so the stop's pc is the access that tripped it.
+    if (cpu) cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
     return false;
 }
 

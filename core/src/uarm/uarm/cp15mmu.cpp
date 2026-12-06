@@ -585,6 +585,7 @@ struct ArmCP15MMU* cp15MMUInit(struct ArmCpu* cpu, struct ArmMmu* mmu, struct ic
     memset(cp15, 0, sizeof(*cp15));
 
     cp15->cpu = cpu;
+    cp15->dataCache.cpu = cpu;
     cp15->mmu = mmu;
     cp15->ic = ic;
     icacheSetXscale(ic, xscale);
