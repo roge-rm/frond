@@ -22,7 +22,7 @@ BLUEZ_LICENCES = ('bluez-COPYING', 'bluez-COPYING.LIB', 'bluez-ecc-BSD-2-Clause'
 LICENCE_FILES = ('argparse-LICENSE', 'zip-UNLICENSE', 'monocypher-LICENCE', 'nanopb-LICENSE', 'ymfm-LICENSE', 'rtmidi-LICENSE', 'tinysoundfont-LICENSE', 'noto-sans-cjk-OFL', 'mplus-bitmap-fonts-LICENSE', 'shinonome-PUBLIC-DOMAIN', 'sqlite-PUBLIC-DOMAIN', 'synce-LICENSE', *DYNARMIC_LICENCES,
                  *BLUEZ_LICENCES)
 # Docs installed under usr/share/doc/frond/ (using-frond.md is installed as README).
-DOCS = ('developer-reference.md', 'testing.md', 'performance.md', 'adding-a-device.md')
+DOCS = ('developer-reference.md',)
 FILES = {
     'usr/lib/frond/frond-core': 0o755,
     'usr/lib/frond/frond-68k-core': 0o755,

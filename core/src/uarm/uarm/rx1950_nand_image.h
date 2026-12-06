@@ -13,7 +13,7 @@ class S3cNand;
 
 // Block 0 page 9 holds the board's settings, which eboot copies into the driver globals. Neither dump has
 // it; rx1950NandImage writes the values a retail unit is assumed to hold (KITL off, no RUU update pending,
-// the kernel's debug text off). debugMessages turns the debug text on (see tools/rx1950-boot.cpp).
+// the kernel's debug text off). debugMessages turns the debug text on.
 struct Rx1950NandOptions {
     bool debugMessages = false;
 };
@@ -38,7 +38,7 @@ bool rx1950NandImage(const uint8_t* eboot, size_t ebootSize, const uint8_t* nbf,
                      std::vector<uint8_t>& flash, std::string& error, const Rx1950NandOptions& options = {});
 
 // The firmware Frond runs on the rx1950: HP's WM5 ROM (OS 5.1.1702, ROM 1.01.00 ENG) as the CEBL.nbf
-// bootloader and CEOS.nbf OS pair. Dan's logical store capture has no bootloader, spare data or reserved
+// bootloader and CEOS.nbf OS pair. A logical store capture from a real unit has no bootloader, spare data or reserved
 // blocks and holds user data, so it isn't accepted.
 struct Rx1950Firmware {
     const char* name;

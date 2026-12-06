@@ -1,6 +1,6 @@
 # Developer reference
 
-Everything here is for running the core and the tools without the desktop or Android app. `make check-docs` fails if an option, command, environment variable, tool or make target in the sources is missing from this file.
+Everything here is for running the core and the tools without the desktop or Android app.
 
 The core is `out/frond` (built by `make out/frond`). The desktop app runs it as a child and talks to it over the control socket.
 
@@ -37,7 +37,7 @@ The 68k Palms (the Palm IIIx and the rest of the 68k group in the README's Devic
 | `--spitz-prom FILE` | Use an 8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources. Direct boot reads the kernel from NAND. |
 | `--zaurus-factory-reset` | Initialise the guest home partition and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200. Use working copies. |
 | `--zaurus-update-mode` | Start a Zaurus with OK held, into Sharp's Maintenance Menu. |
-| `--boot-nand FILE` | Cold boot from a Palm Z22 NAND dump with `frond-run.py`. |
+| `--boot-nand FILE` | Cold boot from a Palm Z22 NAND dump. |
 | `--cf FILE` | A raw 512-byte-sector card image for the external CompactFlash slot on the Zaurus and Series 5mx family. For Pro startup, it needs `SYS$ROM.BIN` in its FAT root. |
 | `--psion-os FILE` | With the Series 5mx Pro v1.09 bootloader and a work folder, create a 32 MiB FAT16 boot card from the German or patched English 319 OS image. Supply one boot source. |
 | `--cf-protected` | Write-protect the external CF card. |
@@ -84,7 +84,7 @@ The 68k Palms (the Palm IIIx and the rest of the 68k group in the README's Devic
 | `--sync-machine KEY`, `--sync-profile NAME` | Use the key to remember the handheld's assigned profile, or name a profile for this run. |
 | `--sync-user NAME`, `--sync-network` | Set the name given to a new Palm on its first HotSync, or route Network HotSync to the built-in Sync Manager, respectively. |
 | `--desktop-socket PATH` | Connect to the desktop launcher's control socket, see [Control socket](#control-socket). Not with `--run-for` or `--script`. |
-| `--test-palm-wifi` | Refuse session saves, for Palm Wi-Fi Card test runs (`tools/frond-run.py --test-palm-wifi`). Needs `--desktop-socket`, not with `--save-on-disconnect`. |
+| `--test-palm-wifi` | Refuse session saves, for Palm Wi-Fi Card test runs. Needs `--desktop-socket`, not with `--save-on-disconnect`. |
 | `--save-on-disconnect FILE` | Save the session to this absolute path if the control socket closes without a `quit`, then exit, 1 if that save failed. Holds `FILE.core` locked for the run. Needs `--desktop-socket`. |
 | `--script FILE` | Run console commands from a file at start. One per line, `#` starts a comment. |
 | `--display WxH` | Display mode, if the device supports it: 160x160, 160x240, 240x240, 240x320, 320x320, 320x480, 480x480 or 480x720. |
@@ -124,7 +124,7 @@ The card files, journals, settle rules and session media are in [Storage formats
 frond --zaurus-cf --hdd1 ARCHIVE [--size-gb 4-32] [--font-rom CS0] [--require-fonts] [--progress] --output IMAGE
 ```
 
-The layout matches `tools/create-zaurus-cf.py`. Pass `--device sharp-zaurus-sl-c3100` or `--device sharp-zaurus-sl-c3200` to build the later layout from an HDD1 archive or TRIsoft SYSPART ZIP. Omitting `--size-gb` uses the model's stock capacity, 4 GB or 6 GB. For SL-C3000, `--font-rom` fills the empty LC Fonts from an 8 MiB CS0 dump. Without it they get the look-alike fonts from `tools/make-zaurus-lcfonts.py`. `--require-fonts` refuses an archive that still has no LC Font files. With `--progress`, standard output has `progress PERCENT` lines. Errors go to standard error and the exit status is 1. An existing output is refused, and a failed run leaves nothing.
+Pass `--device sharp-zaurus-sl-c3100` or `--device sharp-zaurus-sl-c3200` to build the later layout from an HDD1 archive or TRIsoft SYSPART ZIP. Omitting `--size-gb` uses the model's stock capacity, 4 GB or 6 GB. For SL-C3000, `--font-rom` fills the empty LC Fonts from an 8 MiB CS0 dump. Without it they get the look-alike fonts from `tools/make-zaurus-lcfonts.py`. `--require-fonts` refuses an archive that still has no LC Font files. With `--progress`, standard output has `progress PERCENT` lines. Errors go to standard error and the exit status is 1. An existing output is refused, and a failed run leaves nothing.
 
 `frond --zaurus-maintenance --nand FILE` checks whether a Zaurus NAND, raw or a Sharp DBK backup, has Sharp's update mode. It prints `update mode: yes` or `update mode: no` and exits 0 or 1. With `--dbk BACKUP --output FILE` it copies the update mode from a DBK of the same model into a new NAND image; it won't replace an existing file.
 
@@ -575,8 +575,6 @@ Key names:
 
 The TG50 keyboard keys are numbers 17 to 58, in rows from the top left.
 
-`tools/test-input-replay.py` checks that invalid replays fail before the guest runs.
-
 ## Connections
 
 Connections link Frond installs on a network, see [using-frond.md](using-frond.md). The desktop runs them in a per-user hub, `frond --link-service` (same binary, no window). Windows start it when they need it and it exits 30 seconds after its last client.
@@ -647,47 +645,6 @@ A `link:ID` that isn't in the store acts as `off` and shows as Unknown connectio
 
 `make deb` builds `btvirt` with `tools/build-bluetooth-provider.py` and installs it as `/usr/lib/frond/btvirt`. For This Frond's radio the hub looks for `FROND_BTVIRT`, `../lib/frond/btvirt` beside the binary, `btvirt` beside the binary, then the build tree, and runs it in `<runtime>/frond/radio/`. It stops 5 seconds after nothing uses it.
 
-## Developer runner
-
-Pass `--sd-insert IMAGE` to insert a raw SD image after the installs and keep it in the saved session. Pass `--reset` for a guest soft reset after that step and before launching the app.
-
-`tools/frond-run.py` installs PRC and PDB files into a private copy of a session, launches an app, runs a replay, takes screenshots, exports databases, and prints one JSON result. It needs Python 3.11 or later, a built core, and your own session or firmware.
-
-```sh
-python3 tools/frond-run.py --session ready.frond \
-  --install MyApp.prc --install TestData.pdb --app 'My App' \
-  --replay test.replay --screenshot 0 --screenshot 2000 \
-  --export-db MyAppLog --run-for 6 --headless --output results/run-01
-```
-
-| Option | Meaning |
-| --- | --- |
-| `--core PATH` | The core to run. Default `out/frond`. |
-| `--device NAME` | `palm-tx`, `palm-e2`, `palm-zire-72` or `sony-clie-tg50`. |
-| `--session PATH` | Restore a saved session: a machine folder (`sessions/NAME/`) or a `.frond` file. A file brings the card files (`sd.frondsd`, `ms.frondms`, `ms.frondmsp`) and the NAND file (`nand.frondnand`) beside it along. The run works on a copy. |
-| `--nor FILE`, `--nand FILE` | Cold boot from firmware instead of a session. NAND is needed for the TX, optional for the E2 and absent on the Zire. The 6 MiB E2 de-NVFS image uses `--device palm-e2` and needs no external NAND. |
-| `--output DIR` | New result folder, mode 0700. It must not exist. |
-| `--install FILE` | PRC or PDB. Repeat; installed in order. A reset request resets and waits again before the next one. |
-| `--app NAME` | Exact Palm database name to launch (case matters). |
-| `--engine fast\|exact` | CPU engine for the core. Default `exact` (the interpreter); `fast` is the JIT where the device has one. The engine and time base are printed to stderr at start and kept in `result.json` as `engine` and `time_base`. |
-| `--emulated-time` | Time the replay (waits, taps, screenshots) and `--run-for` in guest time. Default is host time, which on a slow Exact run reads as a stall. `--settle` and the other timeouts stay host time. |
-| `--resume-app` | Continue the saved app without launching it. Use one of `--app` or `--resume-app`. |
-| `--replay FILE` | Input replay. Its `snapshot` paths are replaced by `replay-snapshot-NNN.png` in the output folder. |
-| `--screenshot MS` | Capture at this many ms after the replay starts. Repeat. Files are `screenshot-NNN.png`. |
-| `--export-db NAME` | Export one database to `database-NNN.zip`. Repeat. |
-| `--run-for SECONDS` | Minimum replay time. Later events extend it. |
-| `--settle SECONDS` | Wait after launch before the readiness check and replay. Default 1. |
-| `--timeout`, `--startup-timeout`, `--ready-timeout`, `--command-timeout` | Wall-clock limits in seconds: overall 180, startup (socket and ready event) 60, each readiness phase 30, each socket command 30. |
-| `--headless` | SDL dummy video and audio. |
-| `--sound` | Sound on (off by default). |
-| `--serial ENDPOINT`, `--usb ENDPOINT` | `off`, `pty`, `tcp:PORT` or `unix:PATH`, passed to the core. |
-| `--palm-wifi-card` | Insert the Palm Wi-Fi Card after launching and use Virtual Wi-Fi. Not with `--sd-insert`. |
-| `--test-palm-wifi` | Run the core with `--test-palm-wifi`, insert the test Palm Wi-Fi Card after launching, eject it before the exports and skip the session save. Not with `--sd-insert`. |
-
-The JSON has `version`, `status` (`ok` or `error`), `stage`, `error`, the socket `steps`, input hashes, `elapsed_seconds`, `core_exit_code` and `artifacts`. The exit status is 0 for ok, 1 for a failed run and 2 for bad arguments. The core log is `core.log`. The machine runs from a copy in `working/` in the output folder and the saved session is `working/working.frond` (with its card files beside it); `artifacts.machine` and `artifacts.session` give both paths, and `working/` can be passed to `--session` for a following run.
-
-The runner waits for `guest-ready` before installs and launches, and retries only `not-ready`. Replay done means the events were sent, not that the app handled them. Input files are never written, and their hashes are checked again at the end. Results hold firmware and personal data, so keep the folder private.
-
 ## GDB and PACE monitor
 
 `--gdb PORT` starts a GDB Remote Serial Protocol server on 127.0.0.1 only, with no password. The guest doesn't start until GDB connects. Use an ARM GDB that reads XML target descriptions.
@@ -723,43 +680,6 @@ Monitor commands:
 | `monitor attribution` | Foreground app metadata at the TX native UI wait. Names and creators are hex. |
 
 Breakpoints and snapshots aren't saved in sessions. On Android, Settings > Debugger > gdb server binds to loopback by default. Turn on **Allow gdb over the network** in the same settings before starting the machine to connect from another computer.
-
-`tools/pace-report.py` combines a `monitor pace` object with the PRC you ran and prints a private report with resource offsets and, given the matching executable, symbols (`--context`, `--program`, `--executable`, `--runtime-map`, `--tool-prefix`).
-
-## Psion Revo boot probe
-
-`revo-boot-probe` (`make revo-boot-probe`, from `tools/revo-boot-probe.cpp`) boots a Revo ROM on the Windermere machine without the frontend and reports how far it gets. The ROM is read where it is, never copied. `frond --device psion-revo` is the normal runner, the probe is for hardware work and the Revo tests.
-
-```sh
-revo-boot-probe --rom ROM.bin --engine fast --seconds 30 --screenshot out.png
-```
-
-Times are guest seconds.
-
-| Option | Meaning |
-| --- | --- |
-| `--rom FILE`, `--any-rom` | The ROM. `--any-rom` skips the header check. |
-| `--model revo\|revo-plus\|mako\|618c`, `--ram MIB`, `--locale N` | Board, DRAM and the EEPROM locale (0 UK, 2 US), also over a `--load`. The Revo is the default for an 8 MiB ROM and the 618c for 16 MiB. |
-| `--engine exact\|fast` | Interpreter or the JIT. |
-| `--seconds S`, `--ticks N` | Stop at that guest time (2 by default), or after EKern has taken N 64 Hz ticks. |
-| `--every N` | A status line every N ticks (16 by default). |
-| `--digest` | Print the registers and the hashes of DRAM and the block state, to compare runs and engines. |
-| `--mmio-trace N`, `--trace FILE`, `--history N`, `--history-from S`, `--break PC`, `--peek VA` | Register access trace, the last N program counters at the stop, a stop at a program counter, and a word read at the end. |
-| `--profile S,FILE`, `--stretch S[,FROM]`, `--speed N/D` | Count the instructions run and write the busiest pcs, time each S seconds on the host, or run the CPU at N/D of its clock. |
-| `--key T,NAME[,MS]`, `--tap T,X,Y[,MS]`, `--repeat FROM,PERIOD,COUNT` | Scripted keys (names like `esc`, `enter`, `a` or `COLUMN:ROW`; Esc is On) and pen taps on LCD pixels (outside the LCD for the icon panel). |
-| `--contrast N`, `--adc CH,VALUE`, `--battery SPEC`, `--battery-at T,SPEC` | Contrast, an ADC input, and the battery as `--battery` does. |
-| `--screenshot PNG`, `--shot T,PNG` | A grey PNG when the run stops, or at a time. |
-| `--save STATE`, `--load STATE`, `--forward S` | Save the machine's state when the run stops, start from one, and move the RTC on. |
-| `--reset T,soft\|hard`, `--rtc SECONDS`, `--guest-clock` | Press reset or cold start, set the RTC at power on, and let EPOC set its own default time. |
-| `--no-skip` | Turn the poll skip off. |
-| `--pcm FILE` | Write the codec and buzzer output as PCM. |
-| `--ir-phone`, `--peer-load STATE`, `--ir-log FILE` | The IR phone in front of UART1, or a second Revo from a state as the beaming peer, and a log of the IR frames. |
-| `--peer-key`, `--peer-tap`, `--peer-shot` | Like `--key`, `--tap` and `--shot`, but for the second Revo loaded with `--peer-load`. |
-| `--modem`, `--serial-printer OUT` | The dock's Hayes modem or Frond Printer. |
-| `--plp T,LOG` with `--plp-read PATH`, `--plp-clip OUT`, `--plp-paste TEXT`, `--plp-print OUT` | Plug the PC end of the PLP link into the dock at T, list the drives and C:\, read a file and ask for the machine info, every frame going to LOG. The others open the clipboard or Printer via PC channel, or write TEXT to the clipboard first. |
-| `--plp-do ACTION` | Run Frond's Psion jobs in order, each inside a checkpoint: `install:SIS`, `launch:APP`, `backup:FOLDER`, `restore:FOLDER`, `put:HOST>EPOC`, `get:EPOC>HOST` or `list:EPOCFOLDER`. A failed job loads the state from before it and drops the rest. |
-
-`test-revo-session` and `test-revo-control` are outside `make test`. They run on a Revo ROM, 1.06 (390), given as `REVO_ROM`, and skip without it. `REVO_ENGINE` is `exact` or `fast`, `REVO_EVIDENCE` a new folder for the session test's evidence, and `PLP_JOBS` the `test-plp-jobs` program, which `test-revo-control` uses to write a `.sis`. `EPOC_CONTACTS` adds a real Contacts.cdb and `EPOC_AGENDA` a folder of Agenda files to `test-epoc-pim`.
 
 ## 68k Palms (frond-68k)
 
@@ -852,7 +772,7 @@ Read from standard input, one per line, unless `--desktop-socket` is used. Paths
 
 The framing, the replies and the events are the same as for `frond`. `frond-68k` answers these: `keyboard-grab` (`on` or `off`), `device-state`, `guest-ready`, `replay-state`, `input-replay`, `save`, `install`, `export`, `export-db`, `db-list`, `launch-app`, `reset`, `hard-reset`, `quit`, `serial-state`, `serial-mode`, `irda-state`, `irda-mode`, `irda-stats`, `irda-sync-support`, `serial-stats`, `modem-sync`, `speed-state`, `display` (`contrast=` and `smooth=`), `sound-state`, `sound-mode`, `audio-on`, `audio-off`, and the 68k Palms' own `hotsync`, `speed` (`original` or `uncapped`), `backlight-state` and `gdb-start`, `gdb-stop`, `gdb-state`. `guest-ready` and the commands that need Palm OS answer `not-ready` until the UI is up. `install`, `export`, `export-db`, `db-list` and `launch-app` wait for the app's event loop as on the console, holding back later requests, and answer `not-ready` with the reason if it doesn't come, or `asleep` when the Palm is asleep (`db-list` without `wake` doesn't wake it), as on `frond`. `window-id` is answered as on `frond`. Events are `ready`, `close`, `shortcut`, `serial` and `infrared`.
 
-What a 68k Palm doesn't have answers as absent to the state queries the desktop asks every device (`network-state` `disabled`, `hold-state` `unavailable`, `keyboard-state` `detached` unless the Palm Portable Keyboard is on the serial port, `usb-state` `off`, `sd-state` `none`, `microphone-state` and `microphone-epoch` `off` and `0`; `sd-state` is `none` on the ones without a card slot) and with `unsupported` to the rest: `usb-mode`, `bluetooth-state`, `bluetooth-mode`, `hold`, `keyboard-attach`, `keyboard-key` (without the Palm Portable Keyboard), `microphone-mode`, `network-mode` (other than `disabled`), `guest-orientation`, `rotate`, `replay-snapshots`, `sd-*` and `ms-*`. `make test-core-control` runs the same requests against both cores.
+What a 68k Palm doesn't have answers as absent to the state queries the desktop asks every device (`network-state` `disabled`, `hold-state` `unavailable`, `keyboard-state` `detached` unless the Palm Portable Keyboard is on the serial port, `usb-state` `off`, `sd-state` `none`, `microphone-state` and `microphone-epoch` `off` and `0`; `sd-state` is `none` on the ones without a card slot) and with `unsupported` to the rest: `usb-mode`, `bluetooth-state`, `bluetooth-mode`, `hold`, `keyboard-attach`, `keyboard-key` (without the Palm Portable Keyboard), `microphone-mode`, `network-mode` (other than `disabled`), `guest-orientation`, `rotate`, `replay-snapshots`, `sd-*` and `ms-*`.
 
 ### Debugging 68k apps with GDB
 
@@ -876,7 +796,7 @@ With an app set, gdb waits at `target remote` until the app starts and stops at 
 
 gdb-multiarch can't read prc-tools' COFF files. Use it with `set architecture m68k`, `set endian big` and breakpoints at addresses: `gdb-app` prints how far the code moved, add that to the symbol's address from `m68k-palmos-nm`. On Android the gdb server is on in Settings, as for ARM.
 
-The debugger costs almost nothing while no gdb is connected. `make test-frond-68k-gdb` runs both gdbs on the debug Hello app in `build/hello-debug` on an OS 3.5 ROM.
+The debugger costs almost nothing while no gdb is connected.
 
 ### Serial PPP
 
@@ -921,98 +841,17 @@ HotSync by modem: each dial picks the far end in `LineSwitch` (`src/common/modem
 
 Dial plan: the default plan is empty, so every number connects. `HayesModem::Options::dialPlan` maps dialled digit strings to BUSY, NO ANSWER, NO DIALTONE or NO CARRIER for tests. An empty number gives NO CARRIER.
 
-IR phone details: it answers discovery in a random slot as "IrCOMM" (hints PDA and IrCOMM), takes SNRM with up to 115200 baud, window 1 and 512 byte frames, answers at the guest's own minimum turnaround, and serves `IrDA:IrCOMM` and `IrDA:IrLMP` in IAS. IrCOMM is 9-wire cooked, 3-wire cooked or raw, and the modem is powered while IrCOMM is open. `irda-stats` gives `frames_in= frames_out= bad= connects= resent= timeouts=`. Tests: `make test-modem`, `make test-ir-peer`.
+IR phone details: it answers discovery in a random slot as "IrCOMM" (hints PDA and IrCOMM), takes SNRM with up to 115200 baud, window 1 and 512 byte frames, answers at the guest's own minimum turnaround, and serves `IrDA:IrCOMM` and `IrDA:IrLMP` in IAS. IrCOMM is 9-wire cooked, 3-wire cooked or raw, and the modem is powered while IrCOMM is open. `irda-stats` gives `frames_in= frames_out= bad= connects= resent= timeouts=`.
 
-IR printer details: `irda-mode printer` (or `--irda printer`) on any device with infrared puts an IrDA printer on the port, "Frond Printer" with the printer and IrCOMM hints. It serves IrLPT (IAS class `IrLPT`, IrLMP LSAP 4, what PrintBoy uses) and IrCOMM. Each connection is a job, ended by the guest's LM disconnect, IrLAP DISC or its disconnect time; finished jobs are held until `irprinter save` or `clear`. A load or reset drops a job still coming in. Tests: `make test-ir-printer`, and `make test-printer-control` for the socket commands. An overflowing job gets an LM disconnect on IrLPT or IrCOMM. The desktop and Android reuse the USB printer's job handling for it (`PrinterPanel` and `PrintJob`, `PrintJobs` and `PrintStore`) with the `irprinter` command; unsaved or arriving output is confirmed before the choice changes. On Android one notice and one notification cover both printers on a Dana: "2 prints ready" with Show, which opens the Connections sheet's prints.
+IR printer details: `irda-mode printer` (or `--irda printer`) on any device with infrared puts an IrDA printer on the port, "Frond Printer" with the printer and IrCOMM hints. It serves IrLPT (IAS class `IrLPT`, IrLMP LSAP 4, what PrintBoy uses) and IrCOMM. Each connection is a job, ended by the guest's LM disconnect, IrLAP DISC or its disconnect time; finished jobs are held until `irprinter save` or `clear`. A load or reset drops a job still coming in. An overflowing job gets an LM disconnect on IrLPT or IrCOMM. The desktop and Android reuse the USB printer's job handling for it (`PrinterPanel` and `PrintJob`, `PrintJobs` and `PrintStore`) with the `irprinter` command; unsaved or arriving output is confirmed before the choice changes. On Android one notice and one notification cover both printers on a Dana: "2 prints ready" with Show, which opens the Connections sheet's prints.
 
-IR HotSync details: `irda-mode sync` (or `--irda sync`) puts a PC on the IR port, "Frond" with the computer and IrCOMM hints (`frondIr::IrSync`, the same IrLAP, IrLMP, IAS, Tiny TP and IrCOMM as the phone). Its IrCOMM port is a Sync Manager endpoint with transport `infrared`, so the HotSync app's IR to a PC/Handheld runs the serial HotSync protocol (SLP, PADP, CMP) to the machine's profile; the CMP answer keeps the speed. `irda-state` gives `sync idle|linked|open; ` then the `sync-state` line. On frond-68k it needs Palm OS 3.3 or later, and `irda-sync-support` answers `yes` or `no` for the running ROM; on frond only Palm OS devices take it. `sync-start` still uses the cradle; start an IR HotSync from the HotSync app. Test: `make test-ir-peer` (discovery, IAS, IrCOMM and the CMP wakeup answer).
+IR HotSync details: `irda-mode sync` (or `--irda sync`) puts a PC on the IR port, "Frond" with the computer and IrCOMM hints (`frondIr::IrSync`, the same IrLAP, IrLMP, IAS, Tiny TP and IrCOMM as the phone). Its IrCOMM port is a Sync Manager endpoint with transport `infrared`, so the HotSync app's IR to a PC/Handheld runs the serial HotSync protocol (SLP, PADP, CMP) to the machine's profile; the CMP answer keeps the speed. `irda-state` gives `sync idle|linked|open; ` then the `sync-state` line. On frond-68k it needs Palm OS 3.3 or later, and `irda-sync-support` answers `yes` or `no` for the running ROM; on frond only Palm OS devices take it. `sync-start` still uses the cradle; start an IR HotSync from the HotSync app.
 
-Bluetooth phone (desktop only, any `bluetooth` device): the settings value `bluetooth` `phone` is This Frond's radio with `"phone": true` in the hub's `bt-attach`. While any machine asks for it the hub runs `bluetooth-opp-peer RADIO-SOCKET --dun` beside `btvirt` (`FROND_BT_PHONE`, else `../lib/frond/bluetooth-phone`, `bluetooth-phone` beside the binary, then the build tree; installed by `make deb` as `/usr/lib/frond/bluetooth-phone`). The hub's state is `nophone` when it's missing. The peer prints `DUN_STATE idle|dialling|online SPEED|off` lines; the hub passes the last one on as `call` in the attach status (`off` as `idle`). The peer is "Frond Phone" (class of device 0x52020C, address 02:46:52:4E:44:50 written with 0xfc01 at start, so a pairing holds whatever order radios join) with PIN 1234 and an SDP record for Dial-up Networking (0x1103, 0x1201) on RFCOMM channel 9. It takes one call at a time: another link's connect is ignored while a call is up, and the call ends on an RFCOMM DISC, L2CAP close or the link going. The channel's bytes go to `tools/bluetooth-dun.cpp`, a C shim over the same `HayesModem`, `PppServer` and `SlirpIp` on monotonic time, powered while the channel is open. `make test-bluetooth-dun` runs a scripted client through a private `btvirt`: the phone's address, then SDP, RFCOMM, `ATDT*99#`, CONNECT 33600, LCP and IPCP up, twice on the same handle (hung up by dropping the link, then by DISC).
+Bluetooth phone (desktop only, any `bluetooth` device): the settings value `bluetooth` `phone` is This Frond's radio with `"phone": true` in the hub's `bt-attach`. While any machine asks for it the hub runs `bluetooth-opp-peer RADIO-SOCKET --dun` beside `btvirt` (`FROND_BT_PHONE`, else `../lib/frond/bluetooth-phone`, `bluetooth-phone` beside the binary, then the build tree; installed by `make deb` as `/usr/lib/frond/bluetooth-phone`). The hub's state is `nophone` when it's missing. The peer prints `DUN_STATE idle|dialling|online SPEED|off` lines; the hub passes the last one on as `call` in the attach status (`off` as `idle`). The peer is "Frond Phone" (class of device 0x52020C, address 02:46:52:4E:44:50 written with 0xfc01 at start, so a pairing holds whatever order radios join) with PIN 1234 and an SDP record for Dial-up Networking (0x1103, 0x1201) on RFCOMM channel 9. It takes one call at a time: another link's connect is ignored while a call is up, and the call ends on an RFCOMM DISC, L2CAP close or the link going. The channel's bytes go to `tools/bluetooth-dun.cpp`, a C shim over the same `HayesModem`, `PppServer` and `SlirpIp` on monotonic time, powered while the channel is open.
 
 For local HotSync over Bluetooth, run `bluetooth-opp-peer RADIO-SOCKET --spp-hotsync --sync-folder DIR` beside `btvirt`. Pair with **Frond HotSync** from a Palm connection set to PC via Bluetooth and use that connection in HotSync. The peer advertises Serial Port (0x1101) on RFCOMM channel 9 and runs the Sync Manager's serial protocol on it. The peer sends up to the negotiated RFCOMM frame size and waits for credits when the link uses credit-based flow control. Use `--sync-profile NAME` to select a profile and `--pin PIN` to set the passkey (default 1234).
 
-## Using an IDE
-
-Frond has no IDE plugin. An IDE runs your build, then the [developer runner](#developer-runner) to install and try the app, and attaches GDB to a core started with `--gdb`.
-
-What each device gives you:
-
-- T|X, E2, Zire 72 and TG50: `tools/frond-run.py` for runs, and the ARM GDB stub with the PACE monitor. A 68k app on these is debugged at addresses with `monitor pace-break`, not at source lines.
-- The 68k Palms: no runner, use `frond-68k` and its console. Source-level debugging works with prc-tools' `m68k-palmos-gdb` (gdb 5.3), which is too old for the GDB front ends of VS Code and Eclipse, so run it in the IDE's terminal. `gdb-multiarch` works in the IDE at addresses, see [Debugging 68k apps with GDB](#debugging-68k-apps-with-gdb).
-
-The examples below use a TX session in `sessions/tx/`, an app `MyApp.prc` named `My App`, and Frond built in `~/frond`. Change the paths to yours.
-
-### VS Code
-
-`.vscode/tasks.json`:
-
-```json
-{
-  "version": "2.0.0",
-  "tasks": [
-    {
-      "label": "Build",
-      "type": "shell",
-      "command": "make",
-      "group": "build"
-    },
-    {
-      "label": "Run on Frond",
-      "type": "shell",
-      "command": "rm -rf build/frond-run && python3 ~/frond/tools/frond-run.py --core ~/frond/out/frond --session sessions/tx --install MyApp.prc --app 'My App' --run-for 10 --screenshot 5000 --output build/frond-run",
-      "dependsOn": "Build",
-      "problemMatcher": []
-    },
-    {
-      "label": "Frond with GDB",
-      "type": "shell",
-      "command": "~/frond/out/frond build/frond-run/working --gdb 3333",
-      "isBackground": true,
-      "problemMatcher": []
-    }
-  ]
-}
-```
-
-"Run on Frond" installs the app into a copy of the session, runs it, and leaves the result, screenshots and the saved session in `build/frond-run/`. Drop `--run-for` and add `--headless` for a quick check without a window. "Frond with GDB" starts a window on that saved session, with the app installed, and waits for GDB.
-
-`.vscode/launch.json`, with the Native Debug extension (`webfreak.debug`):
-
-```json
-{
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "name": "Attach to Frond",
-      "type": "gdb",
-      "request": "attach",
-      "remote": true,
-      "target": "127.0.0.1:3333",
-      "gdbpath": "gdb-multiarch",
-      "cwd": "${workspaceFolder}",
-      "autorun": ["set architecture arm", "set endian little"]
-    }
-  ]
-}
-```
-
-Start "Frond with GDB", then "Attach to Frond". Type monitor commands in the debug console, for example `monitor pace-break 1234`. `tools/pace-report.py` turns a stop into resource offsets and symbols.
-
-For a 68k Palm, start `frond-68k` in a terminal (`~/frond/out/frond-68k iiix.frond --gdb 2159`), then type `install MyApp.prc`, `gdb-app build/MyApp 'My App'` and `launch My App` at its console, and run `m68k-palmos-gdb` in a second terminal as shown above.
-
-### Eclipse
-
-With CDT and its GDB Hardware Debugging feature:
-
-- Run > External Tools > External Tools Configurations, a Program with Location `/usr/bin/python3` and the `frond-run.py` arguments from the VS Code task. Make a second one for `out/frond build/frond-run/working --gdb 3333`.
-- Run > Debug Configurations > GDB Hardware Debugging, a new configuration. On Debugger set the GDB command to `gdb-multiarch` and the remote target to localhost, port 3333. On Startup clear "Reset and Delay", "Halt" and "Load image", and add `set architecture arm` to the initialisation commands. A C/C++ Application is needed but only gives symbols, so any build output works.
-- Start the second external tool, then the debug configuration. Monitor commands go in the Debugger Console as `monitor pace-break 1234`.
-
-The 68k Palms work as in VS Code, in Eclipse's Terminal view.
-
-### Treo 650 controls
-
-Use `tools/frond-run.py` with `--device palm-treo650 --resume-app --emulated-time`. For a fresh boot pass the IPL as `--nor` and the DiskOnChip image as `--nand`. To open an app, pass `--replay` with stock key or pen input. Direct `--app`, `--install` and `--export-db` need guest helpers that the stock Treo firmware does not have.
+## Treo 650 phone
 
 `phone-state` reads radio, SIM and signal state. Send `phone-power` with `on` or `off`, `phone-sim` with `in` or `out` on GSM with the radio off, and `phone-signal` with a number from 0 to 31. The controls return the new phone state.
 
@@ -1082,15 +921,14 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_PALM_CONDUIT_HOST` | Path of `PalmConduitHost.exe`, the helper Sync Manager runs for Palm conduits. The desktop app sets it when it finds the helper. |
 | `FROND_SDL_THREAD_ABORT` | Set to stop the process, instead of reporting once, when an SDL game controller call comes from outside the SDL thread. The tests set it. |
 | `FROND_VFS_TRACE` | Trace guest file calls for Memory Stick file access to stderr. |
-| `FROND_TRACE_WAKE` | Log `native: host wake` to stderr each time the core wakes an idle UI task for a host call (T|X and Zire 72), for `tests/host-call-wake.py`. |
+| `FROND_TRACE_WAKE` | Log `native: host wake` to stderr each time the core wakes an idle UI task for a host call (T|X and Zire 72). |
 | `FROND_WIFI_TRACE` | Trace the virtual Wi-Fi card. |
-| `FROND_HOST_PROFILE` | Print host timing figures from the benchmark tools. |
 | `FROND_WEBCAMS` | Desktop app: a colon separated list of video devices that replaces the search of /dev/video*, for tests. |
 | `SDL_VIDEODRIVER`, `SDL_AUDIODRIVER` | Standard SDL; `dummy` for headless. |
 
 ### TwGlue call log
 
-`FROND_TWGLUE_LOG=FILE` writes a text log of what a Tapwave Native Application calls on the Zodiac, from the desktop app or `benchmark-replay`. The log starts when the ROM first calls the game's ARM entry, the TNA header (`ANWT` at +28), with r0 = 0 and the TwGlue table in r1 (the `entry` line); the second call, PilotMain, gives the `entry2` line and Call68KFunc in r2. Only calls made from game code (lr outside the ROM) are logged. Each call to a table entry gives a `call` line with the guest time in ms, the slot index and name, r0 to r3, the first four stack words, lr and any text the values point at. When the function returns, a `ret` line gives r0. Calls through the r9 module tables are logged the same way as `call DAL 146`, `Boot 518` or `UI n`, by module and index only, since the names aren't known. Calls the game makes to Call68KFunc are logged as slot 1000. A call is logged once, when the game jumps into the function; coming back to its first instruction while the call is still open (a branch to itself, or a restart after an interrupt or abort) adds nothing. Only call data is written, nothing from the game.
+`FROND_TWGLUE_LOG=FILE` writes a text log of what a Tapwave Native Application calls on the Zodiac, from the desktop app or `out/frond`. The log starts when the ROM first calls the game's ARM entry, the TNA header (`ANWT` at +28), with r0 = 0 and the TwGlue table in r1 (the `entry` line); the second call, PilotMain, gives the `entry2` line and Call68KFunc in r2. Only calls made from game code (lr outside the ROM) are logged. Each call to a table entry gives a `call` line with the guest time in ms, the slot index and name, r0 to r3, the first four stack words, lr and any text the values point at. When the function returns, a `ret` line gives r0. Calls through the r9 module tables are logged the same way as `call DAL 146`, `Boot 518` or `UI n`, by module and index only, since the names aren't known. Calls the game makes to Call68KFunc are logged as slot 1000. A call is logged once, when the game jumps into the function; coming back to its first instruction while the call is still open (a branch to itself, or a restart after an interrupt or abort) adds nothing. Only call data is written, nothing from the game.
 
 A few slots get more fields. Values are signed decimal words unless said:
 
@@ -1107,153 +945,11 @@ Arrays are cut at 64 words. A pointer that can't be read gives `?`.
 
 While it is on the machine runs one instruction at a time on the interpreter, Fast included, so it is much slower than normal. With it off nothing changes. Start it before the game launches, as a state saved after the entry call has no entry to read the table from. The slot names are from Ecliptic's `twglue_names.txt` (MIT). Only unconditional `ldr pc,[rN,#+imm]` r9 module calls are caught. Each launch starts over: open calls, input formats and poll counts are dropped. The log keeps its table across a guest reset or relaunch, and a relaunch of the same game at the same table gets no new entry line (no reset hook yet).
 
-### Tests and tools
-
-| Variable | Meaning |
-| --- | --- |
-| `FROND_DANA_SPI_ARM`, `FROND_DANA_SPI_TRACE`, `FROND_DANA_SPI_REPLAY` | Files and replay data that `tests/dana-card-spi.py` hands to its GDB script. |
-| `ISP_FRAME_AREA`, `ISP_HOST_AREA`, `ISP_ATL_AREA`, `ISP_IRQ_AREA`, `ISP_ROOT_AREA` | Scratch folders of `test-isp-frame`, `test-isp-host-pio`, `test-isp-host-atl`, `test-isp-host-irq` and `test-isp-host-root`. |
-| `RAW_PRINT_BUILD`, `RAW_PRINT_SOURCE`, `RAW_PRINT_FILE_BUILD` | Scratch folders of `test-raw-print-job` and `test-raw-print-file`. |
-| `USB_PRINTER_AREA`, `USB_RUNTIME_AREA`, `USB_PRISM2_AREA`, `USB_WIFI_AREA` | Scratch folders of `test-usb-raw-printer`, `test-usb-printer-runtime`, `test-usb-prism2-adapter` and `test-usb-wifi-runtime`. |
-| `FROND_TREO650_IMAGES`, `TREO650_GSM_SESSION`, `TREO650_SPRINT_SESSION` | Stock Treo 650 flash and launcher sessions for count-check. See [Treo 650 hardware notes](adding-a-device.md#palm-treo-650). |
-| `FROND_TREO_GSM_TRACE`, `FROND_TREO_CDMA_TRACE` | If set, log the corresponding Treo modem traffic for diagnostics. Logs can contain phone and message data. |
-| `FROND_TREO_GSM_LINK` | Pair a GSM core with a local test peer using local and remote UDP port numbers separated by a colon. |
-| `TREO650_UPDATERS`, `TREO650_NATIVE_IMPORT_TEST_ARGS` | Private stock updater folder for the Python import test, and optional ZIP or EXE paths for the native test. |
-| `FROND_CORE` | Core binary for `tests/smoke.py` and similar, such as `build/out/frond-jit`. |
-| `FROND_CORE_68K` | `frond-68k` binary for the 68k devices in `tests/smoke.py`. Default `out/frond-68k`. |
-| `FROND_SIMCITY_INSTALLER` | The SimCity 2000 installer for the desktop workflow test's InstallShield extraction check. Default `build/installer-fixtures/simcity2000/SimCity2000.exe`; skips without it. |
-| `FROND_TEST_SERIES5_BUILD113` | A Series 5 build 113 ROM for the firmware input test, which then also checks a real dump is found and taken. |
-| `WINEPREFIX` | Set by the desktop workflow test to a scratch prefix for its Windows installer checks, and put back after. The installer runner and Palm conduits always set their own. |
-| `DEVICE_CONTROLS_TEST_ARGS` | Arguments for `test-device-controls`, such as `--geofox`, `--hp-keyboard` or `--zodiac` to run one part only. |
-| `IRDA_ENDPOINT_TEST_ARGS` | Arguments for `test-irda-endpoint`. |
-| `WINDERMERE_MACHINE_TEST_ARGS` | Arguments for `test-windermere-machine`, `--geofox` or `--osaris` to run only that machine's part. |
-| `V30_CORPUS` | The SingleStepTests v20 `v1_native` folder for `test-v30-cpu`. Default `/var/tmp/frond/sibo-tests/v20/v1_native`. |
-| `V30_TEST_ARGS` | Arguments for `tools/v30-singlestep.py` in `test-v30-cpu`, such as `--limit N` or opcode groups. |
-| `HPLX_SESSION` | A calibrated HP 360LX stock desktop session without a card inserted, for `test-hplx-print`, `test-hplx-ethernet` and the HP 360LX speed recipes. |
-| `HPLX_TIMEOUT_SCALE` | Multiplies every wait in `tests/hplx-print.py`. Default 1 in Fast and 3 in Exact. |
-| `FROND_HPLX_ETHERNET` | Folder with Microsoft's five CE 2.0 Ethernet files (`arp.dll`, `dhcp.dll`, `ndis.dll`, `ne2000.dll`, `network.cpl`) for `test-hplx-ethernet`. |
-| `DEVICE_EMULATOR_FIRMWARE`, `DEVICE_EMULATOR_M0` | Optional stock firmware and private survey fixture folders for the Device Emulator import test. Set both for stock checks. The firmware folder also supplies the stock SDK ROMs for smoke and count-check. |
-| `FROND_DEVICE_IMAGES` | Firmware folder (laid out as `Palm/` with the device images) for `tests/smoke.py` and `tests/zire72-rom.py`. No default; those tests skip without it. |
-| `FROND_EMULATOR_CMD` | Command that launches the core in `tools/qualify-peripherals.py`, such as `heavy emulator`. Default `emulator`. |
-| `FROND_OBJ` | Set by the Makefile to the absolute `OBJ_ROOT` (default `build/out`, where the rebuildable output goes) for the test scripts. |
-| `FROND_GDB` | ARM-capable GDB for the debugger tests. Otherwise `gdb-multiarch` is used if found. |
-| `FROND_GDBSTUB_TARGET` | Test target binary for `tests/gdbstub.py`. Default `build/out/test-gdbstub-target`. |
-| `FROND_TX_DEBUG_CONFIG` | JSON config handed to the debugger probe script by `tests/pace-debug-tx.py`. |
-| `FROND_BTVIRT` | `btvirt` binary for the Zire 72 Bluetooth test. |
-| `FROND_BT_PHONE` | The Bluetooth phone the hub runs (the desktop tests use a stand-in). |
-| `FROND_HARD_RESET` | `1` adds the TX and E2 hard-reset run to `tests/zire72-rom.py`. |
-| `FROND_ZIRE_LAUNCHER`, `FROND_ZIRE_STORAGE`, `FROND_ZIRE_PERIPHERALS` | `1` adds the launcher and key runs, the storage runs, or the peripheral runs to the Zire 72 ROM tests. |
-| `FROND_ZIRE_EVIDENCE` | Folder those runs write screenshots to. |
-| `FROND_ARM_SESSION` | ARM session for `tests/core-control.py`. Default the palm-tx smoke machine. |
-| `FROND_LINK_PRINT` | `1` makes `make test-link-protocol` print its pinned values instead of only checking them. |
-| `FROND_LINK_ALLOW_NETWORK=1` | Allow incoming desktop Frond links on network interfaces and enable UDP discovery, whatever the Connections setting says (`0` forces it off). Without it the Connections setting decides, off by default: TCP binds to loopback and network discovery is off. |
-| `FROND_LINK_SOCKET`, `FROND_LINK_PORT`, `FROND_LINK_DISCOVERY_PORT`, `FROND_LINK_DISCOVERY_BIND`, `FROND_LINK_BEACON_TO`, `FROND_LINK_IDLE_EXIT_MS`, `FROND_LINK_PAIR_CODE_MS`, `FROND_LINK_HUB` | Link hub hooks for tests: hub socket, TCP port (0 for an ephemeral one), UDP discovery port (0 turns it off), the address the beacon socket binds, host:port beacon targets (comma list) instead of broadcast, idle exit in ms (default 30000), the pairing code's life in ms (default and most 120000) and the hub program a window starts. |
-| `XDG_RUNTIME_DIR` | Holds `frond/` (mode 0700) with the link hub's socket and the cores' link sockets. |
-| `FROND_DESKTOP`, `FROND_IR_PROBE` | `frond-desktop` and the IR probe PRC for `tests/link-irda-cores.py`. Defaults `out/frond-desktop` and a probe built with pilrc and the SDK. |
-| `FROND_ARM_SESSIONS` | Folder of ARM machine folders, one per device name, for `tests/frond-arm-install.py`, `tests/host-call-wake.py`, `tests/patched-traps.py`, `tests/card-swap-rom.py`, `tests/card-reinsert-rom.py` and `tests/link-irda-cores.py` (palm-tx only). Default `build/smoke/machines`. |
-| `FROND_REQUIRE_SESSIONS` | `1` makes those two tests fail instead of skipping when a session or the probes are missing. |
-| `FROND_NO_RECORD` | `1` stops `make test-NAME` writing its result to `build/check-passes.tsv`. |
-| `FROND_REQUIRE_E3` | `1` makes `tests/smoke.py` and `tests/frond-arm-install.py` fail instead of skipping the Tungsten E3 when its firmware or session is missing. |
-| `FROND_REQUIRE_E2_DENVFS` | The same for the E2 de-NVFS image (`palm-e2-denvfs`), whose NOR comes from `FROND_TEST_E2_DENVFS_NOR`. |
-| `FROND_IIIX_ROM`, `FROND_IIIX_CORE` | IIIx ROM and `frond-68k` binary for the opt-in IIIx run in the desktop workflow test (`iiixRealRom`). |
-| `FROND_IIIX_SHOTS` | Folder that run saves pictures of the Palm window to (needs ImageMagick's `import` and a display). |
-| `Z72_SESSION`, `FROND_TEST_MIC_LEVEL` | Zire 72 session for `make test-z72-voice-memo`, `make test-z72-camera-rom` and `make test-z72-video-rom` (skipped when empty), and the fake 1 kHz microphone level read by the core `make z72-test-mic` builds for the Voice Memo and video tests. |
-| `FROND_TG50_SESSION` | TG50 session for `tests/tg50-usb-hotsync.py`. Default `build/smoke/machines/sony-clie-tg50` (or the older `build/smoke/sony-clie-tg50.session`). |
-| `FROND_TG50_SCREENSHOT_DIR` | Folder `tests/device-controls.cpp` saves TG50 screenshots to. |
-| `FROND_CLIE_GAMEPAD_SCREENSHOT_DIR` | Folder `tests/device-controls.cpp` saves the CLIÉ game controller renders to. |
-| `FROND_ZODIAC_ROM`, `FROND_ZODIAC_SHOTS`, `FROND_ZODIAC_STATE`, `FROND_ZODIAC_WINDOW` | Opt-in Zodiac run in the desktop workflow test: the ROM, a folder for pictures of the Palm window, a bring-up state file read by the developer build of the core, and the window to capture. |
-| `FROND_ZODIAC_SCREENSHOT_DIR` | Folder `tests/device-controls.cpp` saves Zodiac screenshots to. |
-| `FROND_ZODIAC_PROBE`, `FROND_ZODIAC_PROBE_ENGINE` | Probe program and engine (`exact` or `fast`) for the Zodiac graphics Python tests. |
-| `FROND_ZODIAC_ASP_ROM`, `FROND_ZODIAC_MMCSD_ROM`, `FROND_ZODIAC_SLOT_ROM` | An original ROM for the ASP pen, empty MMC/SD and SD slot GPIO tests, which otherwise use a generated one. |
-| `FROND_ZODIAC_ASP_EVIDENCE`, `FROND_ZODIAC_MMCSD_EVIDENCE`, `FROND_ZODIAC_SLOT_EVIDENCE`, `FROND_ZODIAC_PLAIN_PROBE_EVIDENCE`, `FROND_ZODIAC_A4_PROBE_EVIDENCE`, `FROND_ZODIAC_A4_RESULTS` | File the matching Zodiac test writes its output to. |
-| `FROND_ZODIAC_BASELINE_PROBE` | Earlier probe program that `tests/zodiac-machine-frame.py` compares against. |
-| `FROND_ZODIAC_A4_PACKET`, `FROND_ZODIAC_A4_MASK`, `FROND_ZODIAC_A4_DESTINATION`, `FROND_ZODIAC_A4_SOURCE2` | Private packet, mask, destination and second source files for `test-zodiac-graphics-a4`. |
-| `FROND_ZODIAC_PLAIN_PACKET`, `FROND_ZODIAC_PLAIN_SOURCE` | Private packet and source files for `test-zodiac-graphics-plain-copy`. |
-| `FROND_ZODIAC_HOSTDATA_PACKET`, `FROND_ZODIAC_HOSTDATA_SOURCE` | Private packet and source files for the host-data and keyed-copy Zodiac graphics tests. |
-| `ZODIAC_TEST_CARD` | `1` makes `test-zodiac-normal-runtime` run only the SD card command carried through a save and load. |
-| `ZODIAC_TEST_PULL` | `1` makes `test-zodiac-normal-runtime` run only the card taken out mid-command. |
-| `ZODIAC_TEST_SLEEP` | `1` makes `test-zodiac-normal-runtime` run only the timed wait, stop mode and power-key wake through Run. |
-| `ZODIAC_TEST_STOP` | `1` makes `test-zodiac-normal-runtime` also check the stop path. |
-| `ZODIAC_NDK` | Android NDK for `test-zodiac-state-fingerprint`. Default the newest in `$ANDROID_HOME/ndk`. |
-| `FROND_TEST_CORE`, `FROND_TEST_SESSION` | Core and TX session for the desktop workflow test. |
-| `FROND_CARD_TOOL` | The program the desktop runs as the card tool (`--card`), instead of its own core. The workflow test sets it to the ARM core. |
-| `FROND_CARD_OUT` | Folder the card file tests (`tests/card-file.cpp`, Android's `CardFileTest`) write edited cards to, with the files each should hold in `NAME.files/`, for loading them in the core. |
-| `FROND_FIXTURE_OUT` | Folder the card file tests (`tests/card-file.cpp`, Android's `CardFileTest`) write that side's cut-off card fixture to, for `tests/fixtures/card-leftovers/desktop` or `android`. |
-| `FROND_SCREENSHOTS` | Folder the desktop workflow test saves its Cards window, New card and picker screenshots in. |
-| `FROND_TEST_SCREENSHOT`, `FROND_TEST_KEYBOARD`, `FROND_TEST_NETWORK` | Extra checks in that test: expected screenshot, keyboard and network state. |
-| `FROND_TEST_SHOTS` | Folder to save pictures of the home window and settings to. |
-| `FROND_TEST_SHOT` | File the desktop workflow test saves the running window with the Applications panel open to. |
-| `FROND_TEST_E2_NOR`, `FROND_TEST_E2_NAND` | E2 firmware for the running-page picture. |
-| `FROND_TEST_QUALIFIED_NOR` | TX NOR image for the firmware import test. |
-| `FROND_TEST_E2_DENVFS_NOR` | Qualified 6 MiB E2 de-NVFS NOR for desktop and Android raw/session audio checks, and for the `palm-e2-denvfs` entry in `tests/smoke.py`. Read only; changed-image checks use copies. |
-| `FROND_TEST_TG50_CORE`, `FROND_TEST_TG50_NOR`, `FROND_TEST_TG50_SESSION`, `FROND_TEST_TG50_HOST_SESSION`, `FROND_TEST_TG50_TONE_SESSION`, `FROND_TEST_TG50_SHOTS`, `FROND_TEST_TG50_BT_SOCKET` | TG50 core, firmware, sessions, picture folder and Bluetooth socket for the TG50 desktop tests. |
-| `FROND_TEST_CAMERA_SHOT` | Desktop test: a PNG path to save the Display panel with the Camera row to. |
-| `BENCH_BATTERY` | Battery setting for the Zodiac replay benchmark. Same syntax as `--battery`. |
-| `BENCH_ZODIAC_WAV`, `BENCH_ZODIAC_PACE` | Files for the Zodiac replay benchmark's PCM as WAV and its guest time, wall time, PCM counts and underruns, respectively. |
-| `FROND_BENCH_PRC` | Alternate FrondBench PRC for `test-zodiac-guest-calls`. |
-| `ZODIAC_STATE`, `ZODIAC_TEST_FAST` | State file for real-ROM Zodiac tests. Set `ZODIAC_TEST_FAST=1` to run the test binary in Fast. |
-| `ZODIAC_SESSION` | Session reopened by the Zodiac Bluetooth persistence test. |
-| `FROND_ZODIAC_SESSION` | Zodiac session for the second core in `tests/link-irda-cores.py`. |
-| `BT`, `EARLY`, `STEPS`, `TAPS` | Zodiac Bluetooth test harness settings for the radio socket, early boot trace hooks, scripted steps and timed taps. |
-| `FROND_MIGRATE` | Pass `sessions\|machine\|old` to the desktop Dana card migration test. |
-| `BENCH_SPITZ_PROM` | An 8 MiB CS0 dump for the Zaurus benchmark. It also supplies fonts for the sibling models. |
-| `BENCH_MICRODRIVE_WRITABLE` | `1` lets the Zaurus benchmark write to its `--microdrive` image. Use a disposable copy. |
-| `BENCH_PC_SAMPLES` | A file for fixed clock-interval PC samples in the Z22 benchmark. |
-| `BENCH_DUMP_RAM` | `1` makes `benchmark-replay` write guest RAM at the start and end. |
-| `BENCH_ZODIAC_LOAD` | A Zodiac state file saved by `BENCH_ZODIAC_SAVE`; `benchmark-replay` loads it and starts there. |
-| `BENCH_ZODIAC_SD2` | An SD image `benchmark-replay` puts in the Zodiac's second slot from the start, in memory. The run's end lists the sectors that differ from the file on stderr. |
-| `BENCH_ZODIAC_SAVE` | `MS:FILE` makes `benchmark-replay` save the Zodiac's state to FILE at guest time MS and stop. |
-| `BENCH_REVO_SAVE` | `MS:FOLDER` makes `benchmark-replay` save a Windermere Psion as a machine folder at guest time MS and stop, for the Revo recipes' sessions. |
-| `BENCH_ZODIAC_SAVE_CONTINUE` | `1` makes `benchmark-replay` carry on after a `BENCH_ZODIAC_SAVE`. |
-| `BENCH_ZODIAC_MUSIC_HOOKS` | `1` turns the Zodiac music hooks on in `benchmark-replay` with the events counted, `log` also prints them. |
-| `BENCH_ZODIAC_TRACE` | Makes `benchmark-replay` print the Zodiac's state every N guest ms (250 when empty) with the YMF768 ready register reads so far, screen on and off times, and at the end the chip registers, the memory and PCM hashes, the guest time of the last ready register read and the ready register reads. |
-| `BENCH_JIT_ASYNC` | Any value but empty or `0` makes `benchmark-replay` compile Fast code on the compile thread, as the app does. |
-| `BENCH_COUNT_TRACE` | `MS` makes `benchmark-replay` write the cycles and instructions so far every MS guest ms to `counts.csv`, to find where two runs part. |
-| `BENCH_STOP_AT` | `CYCLES` makes `benchmark-replay` run that many cycles in one request, print the registers and exit. |
-| `BENCH_STOP_DUMP` | `VA,WORDS` with `BENCH_STOP_AT` also prints that many guest words from VA (hex). Default 8 words. |
-| `BIKE_SESSION`, `FRONDBENCH_SESSION` | Session files for `make speed-check`. No default; a workload without one is skipped. |
-| `BIKE_REPLAY`, `FRONDBENCH_REPLAY` | Another replay for a `make speed-check` workload, such as `tests/fixtures/frondbench-run.replay` for a core before the T\|X touch calibration change (0414). |
-| `SPEED_BENCH` | `benchmark-replay` binary for `tools/speed-check.py`. |
-| `SPEED_68K` | `frond-68k` binary for the 68k recipes of `tools/speed-check.py`. Default the one next to the `benchmark-replay` in use, else `out/frond-68k`. |
-| `SPEED_MIPS` | Clock in MHz, or `original`, for `make speed-check`. Default 100. |
-| `SPEED_HOST` | Run `make speed-check` on another machine: an ssh destination (`user@host`), working in `~/frond-speed/`. |
-| `SPEED_SSH_KEY` | Optional ssh key for `SPEED_HOST`. |
-| `TEST_TIMEOUT` | Seconds each `make test` recipe line may run before it's killed and fails. Default 300; a target can set its own. |
-| `TEST_KILL_GRACE` | Seconds between TERM and KILL when a test line times out. Default 10. |
-| `E2_SESSION`, `TX_SESSION`, `ZIRE72_SESSION`, `TG50_SESSION` | Smoke session files for the `e2-busy`, `tx-media`, `zire72-busy` and `tg50-busy` recipes of `make count-check`. No default; a recipe without one is skipped. |
-| `FROND_PLP_PTY` | The PTY path that `frond-plp.py` passes to its modem-line shim. |
-| `FROND_REVO_WPRT_SPOOL` | Raw two-page Word spool for the desktop Printer via PC test. |
-| `FROND_PSION_SMOKE` | Private firmware and reference LCD images for the Qt `fiveMxPickerSmoke` test. |
-| `FROND_PSION_IMAGES` | Private Series 5mx firmware folder for `tests/smoke.py` and the four Series 5mx count recipes. Name the files `5mx.bin`, `5mx-254.bin` (OEM build 254), `mc218.bin`, `pro.bin` (v1.09), `pro-de.bin` (German 319 OS for setup), `pro-de.img` and `pro-en.img` (raw cards containing German and patched English 319). Use `COUNT_ARGS="--only 5mx-boot-word,mc218-boot-word,5mx-pro-de-boot-word,5mx-pro-en-boot-word --timing"` to time both engines at Original. |
-| `FROND_SIBO_IMAGES` | Private SIBO firmware folder (`rom/`, `mame/pocketbk/` and `mame/pocketbk2/`) for `tests/smoke.py` and the SIBO count recipes. |
-| `FROND_ZAURUS_CS0` | Optional 8 MiB CS0 dump of a real SL-C3000 for the `sharp-zaurus-sl-c3000` entry of `tests/smoke.py`, which fills the empty LC Fonts in the HDD1 archive with it. Without it the entry uses the look-alike fonts. |
-| `REVO_SESSION`, `REVO_PLUS_SESSION`, `REVO_618C_SESSION` | Psion Revo, Revo Plus and 618c sessions at the desktop (from `BENCH_REVO_SAVE` 30 s after a cold boot) for the `revo-busy`, `revo-plus-busy` and `revo-618c-busy` recipes of `make count-check`. No default; a recipe without one is skipped. |
-| `count-check` on the build host | Counts repeat on any host, so they run on the build host and only timings need the timing host. `. /var/tmp/frond/count-sessions/env.sh` sets every input below (sessions, machine folders and Zodiac cards copied from the timing host, firmware from `$FROND_DEVICE_IMAGES/palm`); the originals are in `~/frond-work/` on the timing host and the env file says how to fetch them again. Then `heavy build make count-check COUNT_ARGS="--rounds 0"` (no timing rounds on a busy host). All private, never copy elsewhere. |
-| `ZODIAC_CARDS` | Folder of Zodiac SD card images for the Zodiac game recipes of `make count-check`: `s2/doom2.img`, `s2/origo.img`, `s2/animated-dudes.img`, `s2/mtx-mototrax.img` and `s2/firehammer.img` with PopAccess, `s1/zuma.img`. No default; those recipes are skipped without it. |
-| `ZODIAC_ROM` | The Zodiac 1.1 ROM for `make test-zodiac-twgfx`. Default `Tapwave/Zodiac-2/Tapwave-Zodiac-2-v1.1.rom` under `FROND_DEVICE_IMAGES`; the test skips without it. |
-| `ZODIAC_TWGFX_ARGS` | Options for `make test-zodiac-twgfx`: `--update` rewrites `tests/zodiac-twgfx.golden`, `--engines fast` runs Fast only. |
-| `SPEED_LOCK` | Lock file for `make count-check`: count runs hold it shared, wall-clock rounds exclusive. |
-| `COUNT_ARGS` | Options for `make count-check`, like `--only tg50-boot` or `--update`. |
-| `SPEED_JOBS` | Count runs at once for `make count-check` (`--jobs`). Default 8 on a host with 16 or more cores, else 4. |
-| `FROND_CCACHE` | The core makefiles (and the desktop and Dynarmic CMake builds) compile through ccache when it's on PATH; `FROND_CCACHE=0` turns it off. `CCACHE_BASEDIR` (default `$HOME`) and `CCACHE_NOHASHDIR=1` are set for these builds unless you set them, so worktrees share hits, and override the same settings in ccache.conf. With ccache on, Dynarmic's CMake folder is `build/dynarmic` (on /home, about 40 MB) instead of under `build/out`, so its objects hit across worktrees; `DYNARMIC_OBJ` overrides it. A CMake build folder keeps the choice it was configured with; delete the folder to change it. |
-| `-Pfrond.abis` | Gradle property, `arm64-v8a`, `x86_64` or both comma separated (default both). Limits the app's native build for test builds, like `./gradlew assembleDebug -Pfrond.abis=arm64-v8a`. A release needs the default. |
-| `SPEED_REAL_MS` | Optional real-device FrondBench times, like `Integer=1000,Memory=500`, for a ratio column. |
-| `RX1950_FIRMWARE`, `RX1950_OUT`, `RX1950_INSTRUCTIONS` | `test-rx1950-boot`: the folder with CEBL.nbf and CEOS.nbf, where the logs go (default `build/rx1950-boot-logs`) and the instruction budget. |
-| `ZODIAC_1_EVIDENCE` | New folder (mode 0700) where `make test-zodiac-1-boot` copies the cold boot's `welcome.png` and `boot.log`. |
-| `ZODIAC_FAST_LEAN_SLOT2`, `ZODIAC_FAST_LEAN_RING` | Set either to make `test-zodiac-fast-lean` run only the second SD slot checks, or only the graphics ring checks, so they can be rerun with the `FROND_ZODIAC_*` and `FROND_SLOT2_*` options off. |
-| `ZAURUS_CF_SCRATCH` | Work folder of `tests/zaurus-cf-builder.py`. Default `build/zaurus-cf-builder`. |
-| `FROND_COMMIT_STORE` | Where `tools/commit-build.sh` and `tools/speed-check.py` keep the per-commit build folders. Default `/var/tmp/frond/commit-builds` when `/var/tmp/frond` exists, else `build/`. |
-| `FUZZ_TIME`, `FUZZ_OUT` | `make fuzz-run`: seconds each fuzz target runs (default 120) and the folder for its logs, corpus and crashes (default `build/fuzzing`). `FUZZ_ONLY` picks targets and `FUZZ_FLAGS` adds libFuzzer options. |
-| `FUZZ_CC`, `FUZZ_CXX`, `FUZZ_MOC` | Compilers and Qt `moc` for `make fuzz`. Default `clang-19` and `clang++-19` when present, else `clang` and `clang++`, and `/usr/lib/qt6/libexec/moc` when present, else `moc`. |
-| `FUZZ_JNI_INCLUDE` | The JDK `include` folder for the JNI fuzz targets and `make test-sync-jni`. Default the first one under `/usr/lib/jvm`. |
-| `FUZZ_SLIRP_TARBALL` | The libslirp source archive `make fuzz` builds against. Default the one `android/build-network.py` fetches, in `android/build/net/sources/`. |
-
 ### Build
 
 | Variable | Meaning |
 | --- | --- |
 | `FROND_FAST` | `0` leaves the Fast engine (Dynarmic) out. Default on for x86-64 and arm64. |
-| `HPLX_PROBE_OPT` | Compiler optimisation flags for `hplx-boot-probe`. Default `-O3 -flto`. |
 | `BUILD_JOBS` | Parallel jobs for the desktop and Dynarmic builds. Default 4. |
 | `OBJ_ROOT` | Where the core's objects, Dynarmic, the desktop build and the test binaries go. Default `build/out`; it and `out/` can each be a link to a faster disk. `make clean` empties both and leaves the rest of `build/`. |
 | `ARM64_JOBS` | Jobs for the arm64 Docker build. |
@@ -1265,9 +961,8 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `FROND_SHIMS` | Folder the packaging scripts take the installer helpers from. Default `out/installer-shims`. |
 | `FROND_DYNARMIC_SRC`, `FROND_DYNARMIC_LIBS` | Where the core's makefile finds the Dynarmic source and libraries. `make` sets them from `DYNARMIC_SRC`. |
 | `DYNARMIC_SRC` | The Dynarmic source. Default `vendor/dynarmic`. |
-| `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `/var/tmp/frond/pkg` when that folder exists, else `build`. |
-| `JIT_DIFF_ARGS` | Arguments for `make test-jit-differential`, such as `--seeds 1: --duration 3600` or `--seed N`. Use `--device-emulator` for the Device Emulator idle skip checks alone. Replaces the default runs. |
-| `PALM_SDK` | Palm OS SDK for `make frondbench` and the Palm probes. |
+| `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `build`. |
+| `PALM_SDK` | Palm OS SDK for `make frondbench`. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
 ## Tools
@@ -1277,47 +972,16 @@ All in `tools/`. Most take `--help`.
 | Tool | What it does |
 | --- | --- |
 | `frond-plp.py` | Run Linux plptools against Frond’s Terminal (PTY) serial endpoint. Build the modem-line shim with `make frond-plp`. |
-| `frond-run.py` | Developer runner, see above. |
-| `pace-report.py` | PACE report with program identity and symbols. |
-| `revo-boot-probe.cpp` | Psion Revo boot probe, see [Psion Revo boot probe](#psion-revo-boot-probe). |
-| `eiger-boot-probe.cpp` | Boots a Series 5mx family ROM on the Eiger board without the frontend (`--osaris` for the Osaris, `--geofox` for the Geofox One), with timed screenshots, taps and keys, and prints where the CPU ended. Built by `make eiger-boot-probe`. |
-| `hplx-boot-probe.cpp` | Boots an HP 360LX ROM on the SH-3 machine without the frontend and prints the registers, timing and an optional digest or PGM screenshot. Built by `make hplx-boot-probe`. |
-| `sibo-boot-probe.cpp` | Boots a SIBO ROM on the ASIC9 board for a number of steps and writes a PGM screenshot, with `--acorn-spell IMAGE` for the Pocket Book. Built by `make sibo-boot-probe`. |
-| `sh3-lockstep.py` | Runs `sh3-oracle-probe` against a private headless reference build on a private HP CE 2.0 ROM and stops at the first register or I/O difference. `--gdb-steps N` compares stock GDB single steps instead. |
-| `v30-singlestep.py` | Runs the SingleStepTests v20 `v1_native` captures through `test-v30-cpu`'s runner after checking the corpus hash. `--limit N` and opcode groups narrow it. Used by `make test-v30-cpu`. |
 | `copy-core.py DEST` | Copies `core/` (without build output) to another folder for builds that need their own objects. Running it again only updates what changed. |
-| `check-docs.py` | Checks this file against the sources (`make check-docs`). |
-| `check-usb-printer-capture.py` | Compares a private USB packet trace with one finished raw print job (`doc/usb-printer-runtime.md`). |
 | `generate-device-data.py` | Writes the device profile data for Python and Android. `--check` fails if it's stale. |
 | `zodiac-rom.py` | Makes the Zodiac ROM from Tapwave's Zodiac 1.1 update zip or the PRC inside it, with the same checks as the app's import. |
 | `create-zaurus-nand.py` | Builds a raw SL-C3100 NAND image with spare bytes from the extracted Sharp 1.02 card updater. |
-| `create-zaurus-cf.py` | Builds a sparse stock SL-C3000 internal CF from a complete `--hdd1 ARCHIVE` and its factory seed. Supply `--size-gb` from 4 to 32 and `--output IMAGE`. Use `--require-fonts` for direct boot and `--font-rom ROM` to take the LC Fonts from CS0 (the C++ builder uses the look-alike fonts without it). Requires e2fsprogs and mtools. Kept as the reference `make test-zaurus-cf-builder` checks `frond --zaurus-cf` against. |
 | `make-zaurus-lcfonts.py` | Generates the look-alike Zaurus LC Fonts in `storage/ZaurusLcFontsData.inc`: seven 1-bit QPFs with the JIS X 0208 set, from M+ BITMAP FONTS (10 px), Shinonome (12 px) and Noto Sans CJK JP (16 to 36 px). Needs xfonts-mplus, xfonts-shinonome, fonts-noto-cjk and Pillow. `--qpf-dir DIR` also writes the files. |
 | `cjk-glyphs.py` | Generates the Chinese and Japanese character bitmaps for `CjkGlyphs.h`: the Zaurus keyboard's legends from Noto Sans CJK JP, the Psion 618c's icon names from Noto Sans CJK TC. |
-| `firmware_variants.py` | Helper module: finds the firmware variant (such as the E2 de-NVFS image) of a NOR file for `frond-run.py`. |
 | `device-profiles.cpp`, `device-profiles.json` | Dumps and holds the device profiles. |
-| `zodiac-boot-probe.cpp` | Experimental SmallROM trace: `build/out/zodiac-boot-probe ROM [physical\|reset\|linked] [instruction-budget] [exact\|fast]`. Optional `--arm920-icache-index-compatibility` selects a conservative response to the ROM's undocumented CP15 form. Optional `--bootstrap-peripherals`, independent `--gpio-a-input=VALUE`, `--gpio-b-input=VALUE`, `--gpio-d-input=VALUE` and `--ram-mib=32\|128` follow the engine. Optional `--rtc-initial-time=DAY:HH:MM:SS` supplies an opaque retained chip day/time and zero subsecond phase, requiring bootstrap. Optional `--cs4-port0-input=BYTE` enables the private CS4 diagnostic recorder, requiring bootstrap. Optional `--cs5-reset-status-input=BYTE` enables the bounded private W4200 reset echo with an opaque initial byte and immediate bit-3 latch, requiring bootstrap. Reads a private ROM, stops on unsupported CPU or bus behaviour. See Zodiac bring-up and input scenarios. |
-| `device-emulator-boot.cpp` | Run a Microsoft Device Emulator image with `build/out/device-emulator-boot IMAGE OUTPUT`. Fast is the default where Dynarmic is built. Use `--engine exact` for the interpreter. `--checkpoint PC` stops before a guest instruction and can be repeated. `--digest` prints final CPU register, SDRAM and interrupt controller, timer and RTC hashes. `--trace-mmio` saves the last 256 register accesses. `--history N` keeps recent PCs in Exact. `--screen` saves the final LCD image as PPM. `--interactive` opens the SDL window with the image's controls. Use `--network cs8900` or `--network ne2000` for the built-in Ethernet adapter or the Ethernet PC Card. Both use the Frond router, with DHCP starting at `10.0.2.15`. Sessions keep the choice. Use `--network off` to disconnect. Use `--uart0`, `--uart1` or `--uart2` with `pty`, `tcp:PORT` or `unix:PATH` for serial. `--serial-port` also selects UART0, which ActiveSync can use. Use `--irda tcp:PORT` to connect UART2 in SIR mode to the infrared link. Join two TCP endpoints with `tools/link-irda.py`. UART logs go in the new output directory. |
-| `device-emulator-window.cpp` | SDL window for the boot probe. It chooses the controls from the detected image and supports touch, keyboard and F12 display rotation. |
-| `device-emulator-import.cpp` | List the image profiles in a Microsoft Device Emulator ROM or SDK MSI with `build/out/frond-device-emulator-import IMAGE`. Add a profile ID and a new output path to extract that image. |
-| `rx1950-boot.cpp` | HP iPAQ rx1950 bring-up on the S3C2442 machine: `build/out/rx1950-boot --cebl CEBL.nbf [--ceos CEOS.nbf] [--out DIR] [--instructions N]` runs eboot from SDRAM and the OS from a NAND made from the NBF, and writes `uart0.log` to `uart2.log` and `nk.log` (the kernel's debug text, with `--debug-messages`). `--nand FILE` keeps the NAND in a store file, made from the NBF the first time, with changed blocks written back at the end. CEBL.nbf and CEOS.nbf have to match the known SHA-256 hashes unless `--any-firmware` is given. `--mmio-trace N` keeps the last N register accesses, `--history N` the last pcs, `--peek VA` prints words and `--walk MVA` the page table walk at the stop, and `--watch PA` (with `--history`) prints each change to an SDRAM word with the pc. The screen at the stop goes to `screen.ppm`. Stops at the first thing the machine doesn't model. |
-| `package-deb.py`, `package_policy.py`, `check-package.py` | Build a Debian package from a fixed file list, and check one. |
+| `package-deb.py`, `package_policy.py` | Build a Debian package from a fixed file list, and check one. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
-| `check-record.py` | Records each `make test-NAME` result in `build/check-passes.tsv` and picks the checks to rerun from `tests/check-paths.tsv` (`make recheck-list` and `make recheck`, see [testing.md](testing.md)). The targets are `recheck` and `recheck-list`. |
-| `commit-build.sh` | Builds `frond`, `frond-68k` and `benchmark-replay` once per clean commit into `/var/tmp/frond/commit-builds/out-<hash>/`, copies that folder to the timing host once, lists and prunes old folders (see [testing.md](testing.md)). |
-| `treo650-import.py`, `treo650-make-flash.py` | Extract the Treo updater's boot files and build the initial DiskOnChip image, for native boot tests. |
-| `treo-boot-probe.cpp` | Fixed-time native Treo boot with optional RAM, flash and framebuffer dumps. Build with `treo-boot-probe`. |
-| `speed-check.py` | Emulation speed against fixed guest work (`make speed-check`), and guest counts against `tools/speed-baseline.json` (`make count-check`). |
-| `benchmark-replay.cpp`, `benchmark-session.cpp`, `benchmark-menu.cpp` | Benchmark programs that run a replay or session for a fixed guest time. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). |
-| `zodiac-twgfx/` | Zodiac TwGfx test program: a native (TNA) app that calls every TwGfx function and option and the Window Manager's drawing modes, `build.py` to make its PRC, `run.py` to run it headless and table what Frond draws or refuses (`make test-zodiac-twgfx`). |
-| `host-profile.h` | Host timing used by the benchmarks. |
-| `analyze-pcm.py` | Signal levels and silent gaps in 16-bit little-endian PCM. |
-| `analyze-audio-buffers.py`, `analyze-audio-timing.py`, `analyze-gameplay.py`, `analyze-menu-response.py` | Read the traces from the optional debug patches (two in `tools/debug/`, the rest in git history, see performance.md). |
-| `check-native-audio.py` | Captures a native audio stream and measures its PCM and load. |
-| `check-audio-probe.py`, `check-bluetooth-probe.py`, `check-irda-probe.py` | Check the logs of the Palm probe apps. |
-| `check-compatibility.py`, `compatibility-results.py`, `app-compatibility.py` | App and system compatibility runs and their result decoding. |
-| `build-palm-probe.py` | Builds a Palm probe app from `tests/palm/` with a local SDK (`--probe NAME`, `--sdk PATH`). |
 | `prepare-e3-wifi.py INSTALLER OUTPUT` | Makes the numbered Tungsten E3 Wi-Fi driver PRCs from Palm's Wi-Fi Installer 1.2 (its SHA-256 is checked) into a new private folder, see `using-frond.md`. |
 | `build-wince-autorun.py OUTPUT` | Rebuilds the Windows CE ARMv4T autorun helper with LLVM 19 (`clang-19`): a `.exe` writes the image itself, any other name writes the C++ header `WinCeAutorunData.h`. |
 | `build-bluetooth-provider.py`, `build-bluetooth-opp-peer.py` | Build the BlueZ H4 provider (`btvirt`, also installed by `make deb` as `/usr/lib/frond/btvirt`) and the virtual peer (OPP and SPP test peer, and the Bluetooth phone, installed as `/usr/lib/frond/bluetooth-phone`). |
@@ -1326,120 +990,27 @@ All in `tools/`. Most take `--help`.
 | `link-pty.py ENDPOINT` | Puts a PTY in front of a TCP endpoint (`PORT`, `HOST:PORT` or `listen:PORT`) for programs that only open serial devices. `--link PATH`, `--seconds N`. |
 | `link-irda.py FIRST SECOND` | Joins two infrared endpoints. `--seconds N`. |
 | `link-bluetooth.py serve\|join A B` | Carries Bluetooth controller connections over TCP. `--seconds N`. |
-| `probe-tx-serial.py`, `probe-tx-serial-host.py`, `probe-tx-usb-hotsync.py`, `probe-serial-hotsync.py` | Serial and USB HotSync probes on a copy of a TX session. `probe-serial-hotsync.py` runs pilot-link over the serial port of a TX or E2 session, pressing the HotSync button with a `key-down hotsync` replay. |
-| `qualify-peripherals.py` | Staged peripheral run against your own sessions. |
-| `tx-baseline.py` | TX acceptance checks from your own images. |
-| `test-input-replay.py` | Invalid input replays must fail before the guest runs. |
-| `palm_boot.py`, `guest_process.py`, `guest_faults.py` | Helpers the tests and tools import. |
-| `arm64/` | Dockerfile and build script for the arm64 package. |
-| `debug/` | Optional trace patches for the core. |
 
 ### Microsoft Device Emulator
 
-The Device Emulator boot probe accepts `--script FILE` to replay input and take screenshots. Each line starts with an absolute instruction budget, including idle cycles. Follow it with `screen`, `pen down X Y`, `pen up`, `key down SCAN`, `key up SCAN`, `power down` or `power up`. Pen positions use screen pixels and keys use the keyboard microcontroller's scan bytes. A `#` starts a comment. Screenshots appear in order as `screen-1.ppm`, `screen-2.ppm` and so on.
-
-The boot probe takes the screen size and default RAM from the exact ROM profile. The Professional
-and Classic SDK images use 128 MiB through Windows Mobile 6.5 and 256 MiB for 6.5.3.
-The 6.5.3 FWVGA ROM uses 480×854, the size of its Today and Start layouts. Use
-`frond-device-emulator-import IMAGE` to list the profiles in an SDK package.
-
 #### Cellular radio
 
-Start a Windows Mobile 6 through 6.5 phone image with `--cellular local` to attach
-the virtual SIM and packet network. The radio uses COM1. Point external serial
-devices at UART1 or UART2, or use DMA for ActiveSync.
+Start a Windows Mobile 6 through 6.5 phone image with `--mde-cellular local` to attach
+the virtual SIM and packet network on COM1. To call or text another machine, give each
+one `--mde-cellular PORT:PEER` with two free loopback UDP ports, in reverse order on the
+other one. The machine with the lower local port has +12025550101 and the other has
++12025550102. A Treo 650 joins with `FROND_TREO_GSM_LINK`, see Treo 650 phone.
+Pass `--messaging-folder DIR --messaging-machine ID` to share the Treo's Messaging
+Centre store. The SDK images lack a cellular MMS client, and the Windows Mobile 6.5.3
+SDK images and Pocket PC 2003 SE lack the radio driver.
 
-For calls and SMS with a Treo 650 GSM guest, pass `--cellular PORT:PEER` to the
-Device Emulator probe and set `FROND_TREO_GSM_LINK=PEER:PORT` on the Treo core.
-Use two free loopback UDP ports. The guest with the lower local port has
-+12025550101 and the other has +12025550102. In the Device Emulator window,
-F11 turns host microphone capture on or off. The other handset's audio plays
-through the host speaker while the call is active.
-
-Pass `--messaging-folder DIR --messaging-machine ID` to use the same local
-Messaging Centre store as the Treo. Each machine ID gets its own SMS number.
-The SDK images lack a cellular MMS client. The Windows Mobile 6.5.3 SDK images
-and Pocket PC 2003 SE lack the SDK radio driver used here.
-
-Reopening a session restores the virtual radio and disconnects any active call
-or packet data connection. Pass the port pair again to reconnect to a local
-peer, or pass `--cellular off` to remove the radio.
-
-#### First setup in Windows Mobile Professional and Classic
-
-Start the boot probe with `--interactive --save-state` and wait for Today. The SDK images skip
-the automatic Welcome wizard. After setup, close the window to write `state.bin` in the output
-directory.
-
-| Release | Open Clock & Alarms | Open screen alignment |
-| --- | --- | --- |
-| 6, 6.1 and 6.1.4 | Tap the date on Today. | Start → Settings → System → Screen → Align Screen. |
-| 6.5 | Select the clock on Today and tap Set. Open the Time tab. | Start → Settings → System → Screen → Align Screen. |
-| 6.5.3 | Select the clock on Today and tap Set. Open Time on the tab strip at the top. | Tap the Windows button at the bottom, then open Settings → System → Screen → Align Screen. |
-
-Set the home time zone, date and time in Clock & Alarms. On 6.5.3, use the OK button at the
-bottom. On the earlier releases, use OK at the top. Accept the clock change if prompted.
-In screen alignment, follow the crosshair through the centre and four corners. Scroll to see
-more settings on a smaller display.
-
-There is also a fixed-input setup replay for the 6.1 Professional 240×320 phone ROM.
-
-```sh
-build/out/device-emulator-boot "$ROM" "$RUN" --engine fast --instructions 12600000000 \
-  --script tests/fixtures/device-emulator-wm61-setup.replay --screen
-```
-
-#### Smoke setup and count checks
-
-Point `DEVICE_EMULATOR_FIRMWARE` at a private directory containing the ROMs below.
-Extract the QVGA phone image from each Professional SDK, the QVGA portrait image from the
-Windows Mobile 6 Standard SDK and the English emulator image for Pocket PC 2003 SE.
-Use `frond-device-emulator-import MSI` to list the image IDs. To extract one, add the ID
-and a new output path. This extracts Windows Mobile 6.1.4 Professional QVGA.
-
-```sh
-make device-emulator-import
-build/out/frond-device-emulator-import "$WM614_MSI" wm614pro-qvga \
-  "$DEVICE_EMULATOR_FIRMWARE/Windows Mobile 6.1.4 Professional (Device Emulator).bin"
-```
-
-| Recipe suffix | ROM filename |
-| --- | --- |
-| ppc2003se | `Pocket PC 2003 SE (ARM, Device Emulator).bin` |
-| wm6 | `Windows Mobile 6 Professional (Device Emulator).bin` |
-| wm6std | `Windows Mobile 6 Standard QVGA (Device Emulator).bin` |
-| wm61 | `Windows Mobile 6.1 Professional (Device Emulator).bin` |
-| wm614 | `Windows Mobile 6.1.4 Professional (Device Emulator).bin` |
-| wm65 | `Windows Mobile 6.5 Professional (Device Emulator).bin` |
-| wm653 | `Windows Mobile 6.5.3 Professional (Device Emulator).bin` |
-
-Export `DEVICE_EMULATOR_FIRMWARE` in the shell running the checks. On the timing host,
-run these in the Debian container with the build host's Fast build of
-`out/frond` and the shared speed lock. The setup recipes boot to Today or Home
-and save the machine. The smoke runs open Calendar or Contacts, save the machine and reopen it in Exact.
-
-```sh
-set -- device-emulator-ppc2003se device-emulator-wm6 device-emulator-wm6std \
-       device-emulator-wm61 device-emulator-wm614 device-emulator-wm65 device-emulator-wm653
-flock -s /var/lib/lab/frond-speed/.speed-lock python3 tests/smoke.py sessions "$@"
-flock -s /var/lib/lab/frond-speed/.speed-lock python3 tests/smoke.py run "$@"
-```
-
-For count-check on the build host, use the same private ROM directory. Each boot recipe
-has Exact and Fast baselines at Original speed. These recipes record guest counts
-and LCD hashes. The busy replay uses the stock
-6.1 QVGA image. The VGA, WVGA and FWVGA recipes also need the matching stock image
-files listed in `tools/speed-baseline.json`.
-
-```sh
-heavy build make count-check COUNT_ARGS="--rounds 0 --only device-emulator-ppc2003se-boot,device-emulator-wm6-boot,device-emulator-wm6std-boot,device-emulator-wm61-boot,device-emulator-wm614-boot,device-emulator-wm65-boot,device-emulator-wm653-boot"
-```
+Reopening a session restores the radio and disconnects any call or packet data
+connection. `--mde-cellular off` removes the radio.
 
 #### Infrared on Windows Mobile 6.1
 
-Windows Mobile 6.1 Professional needs a guest registry change before File Explorer can beam
-over UART2. Its ROM contains the SMDK2410 serial driver and the IrSIR stack. Apply these values
-in each guest, then soft reset. COM7 leaves COM3 available to the guest's IrCOMM driver.
+Windows Mobile 6.1 Professional needs this guest registry change before File Explorer can
+beam. Apply it in each guest, then soft reset.
 
 ```ini
 [HKEY_LOCAL_MACHINE\Drivers\BuiltIn\IRDA2410]
@@ -1458,21 +1029,20 @@ in each guest, then soft reset. COM7 leaves COM3 available to the guest's IrCOMM
 "IntIR"=dword:00000001
 ```
 
-Start each probe with a different infrared TCP port and link them with `tools/link-irda.py`.
-On the receiving guest, open Settings → Connections → Beam and enable Receive all incoming
-beams. On the sender, hold the file in File Explorer, choose Beam File, then tap the receiving
-device. Accept the incoming file on the other guest.
+Give each machine `--mde-infrared tcp:PORT` with a different port and join them with
+`tools/link-irda.py`. On the receiving guest, turn on Settings → Connections → Beam →
+Receive all incoming beams, then beam a file from File Explorer on the other.
 
+#### ActiveSync
 
-For ActiveSync, create a profile called Default in a sync folder with `out/frond-sync --folder SYNC create Default`. Run the probe with `--activesync dma --sync-root SYNC` for the emulator cradle. Use `--activesync serial --sync-root SYNC` for COM1 and select the 115200 Default connection in the guest's ActiveSync connections. Ctrl+F12 reconnects the selected transport in the SDL window. To enable file copies, run `out/frond-sync --folder SYNC files Default` and put files in the folder it prints.
-
-For an external serial host, run the probe with `--serial-port pty` or `--serial-port tcp:0`. Use the printed COM1 endpoint with `tools/palm-pppd.sh --activesync /dev/pts/N 115200` or `tools/palm-pppd.sh --activesync tcp:PORT 115200`. This gives the guest a PPP link to the external sync host.
+Create a profile called Default with `out/frond-sync --folder SYNC create Default` and
+start with `--sync-folder SYNC` and `--mde-sync dma` for the cradle or `--mde-sync serial`
+for COM1. With serial, pick the 115200 Default connection in the guest's ActiveSync
+settings. `out/frond-sync --folder SYNC files Default` prints the folder for file copies.
 
 ## Make targets
 
-`make` builds `out/frond` and the desktop app. Test targets build a small program and run it. They need no firmware unless noted.
-
-The embedded desktop SL-C3000 creation check uses X11 and takes private inputs as `FROND_TEST_ZAURUS_NAND`, `FROND_TEST_ZAURUS_HDD1` and `FROND_TEST_ZAURUS_CS0`. It skips when they are missing.
+`make` builds `out/frond` and the desktop app.
 
 | Target | What it does |
 | --- | --- |
@@ -1480,497 +1050,16 @@ The embedded desktop SL-C3000 creation check uses X11 and takes private inputs a
 | `prepare` | Does nothing, kept so older command lines work. |
 | `out/frond` | The core only. |
 | `out/frond-68k` | The 68k Palm runner. |
-| `frond-jit` | Copy of `out/frond` for runs that name the JIT. |
 | `desktop` | The Qt app, `out/frond-desktop`, and `out/installer-shims` when the MinGW-w64 compilers are installed. |
-| `test-zaurus-nand`, `test-zaurus-pc-link` | Check Zaurus NAND identity and the native PC Link transport. |
-| `test-zaurus-art` | Clamshell and folded layout, key hit areas and art. Optional `ZAURUS_ART_OUT` writes preview PNGs. |
-| `test-revo-art` | The Psion Revo art: lid, icon bar, keyboard and US and UK legends. Optional `REVO_ART_OUT` writes preview PNGs. |
-| `revo-boot-probe` | Build the Psion Revo boot probe. |
-| `test-revo-session` | A Jotter note kept through a save and a load in a fresh process on a Revo ROM, same digest as the run that went on. Needs `REVO_ROM`, skips without it. Outside `make test`. |
-| `test-revo-control` | The Revo's control socket commands (files, install, launch, backup, restore, a failed job rolling back, the Model switch) on a Revo ROM. Needs `REVO_ROM`, skips without it. Outside `make test`. |
-| `eiger-boot-probe`, `hplx-boot-probe`, `sibo-boot-probe` | Build the Eiger (Series 5mx family), HP 360LX and SIBO boot probes. `HPLX_PROBE_OPT` sets the HP one's optimisation. |
-| `sh3-oracle-probe` | Build the SH-3 probe that `tools/sh3-lockstep.py` compares with a reference trace. |
-| `test-cli-console` | The core's console with stdin from `/dev/null`, and Stop during a waiting command. |
-| `test-device-emulator-folder` | The Device Emulator's shared Storage Card folder: making, opening, writing, finding and renaming files and folders in a scratch folder. |
-| `test-eiger-blocks` | The Eiger board: blocks, LCD, input, the Osaris CF card and second bank, Geofox input and the Series 5 EEPROM. |
-| `test-geofox-pccard` | The Geofox One PC Card socket: attach, power, ready and card access. |
-| `test-hplx-machine` | The HP 360LX machine with a made-up ROM: memory, timers and clocks, resets and sessions, keys, battery, serial, LCD, speaker DMA and PC Cards. |
-| `test-hplx-firmware` | HP 360LX firmware detection on a made-up ROM, and rejection of changed or short ones. |
-| `test-hplx-print` | Pocket Word printing to Frond Printer over infrared and COM1 on the stock OS. Needs `HPLX_SESSION`. Outside `make test`. |
-| `test-hplx-ethernet` | PC Card Ethernet with Microsoft's CE 2.0 Ethernet files installed through stock Explorer, checked by a DHCP lease. Needs `HPLX_SESSION` and `FROND_HPLX_ETHERNET` and mtools. Outside `make test`. |
-| `test-sh3-cpu` | The SH-3 CPU: arithmetic, memory, branches, exceptions and interrupts, the MMU, translated runs, cache arrays and the disassembler. |
-| `test-sh3-cost` | SH-3 instruction and bus cycle costs: loads, status, multiplies, branches and exceptions. |
-| `test-sh3-jit-differential` | The SH-3 Fast blocks from random registers against single Exact steps. |
-| `test-sh3-quiet-chain` | Chained SH-3 steps against one-instruction steps: interrupts, deadlines, faults and self-changing code. |
-| `test-sh7707-blocks` | The SH7707 on-chip blocks: interrupts, bus, timers, DMA, clocks, RTC, watchdog, sleep and standby. |
-| `test-series5-art`, `test-sibo-art` | The Series 5 and SIBO art and key layouts. Optional `SERIES5_ART_OUT` and `SIBO_ART_OUT` write preview PNGs. |
-| `test-sibo-asic1`, `test-sibo-asic5`, `test-sibo-asic9`, `test-sibo-condor` | The SIBO chips: ASIC1 memory, display, interrupts, keyboard, serial and tones; ASIC5 accessory ROM and scanner; ASIC9 memory, LCD, timers, power, audio and Workabout charging; the Condor serial and infrared chip and the Workabout MX UARTs. |
-| `test-sibo-fax-image` | 3Fax pages saved as TIFF, and the fax transmit clock. |
-| `test-sibo-ssd` | SIBO SSD files: making RAM and Flash SSDs, loading, and reads and writes through the ASIC9. |
-| `test-v30-controls` | The V30 CPU runner on its own programs, and `tests/v30-oracle.py` on the capture adapter and byte-write comparison. |
-| `test-v30-cpu` | `test-v30-controls`, then the SingleStepTests v20 captures from `V30_CORPUS` through `tools/v30-singlestep.py`. Outside `make test`. |
-| `test-v30-cost`, `test-v30-fast-differential` | V30 instruction and prefetch costs and the board's costs, and Fast ROM blocks against Exact. |
-| `test-zaurus-package` | Stage an IPK on a card and check rollback on interrupted replacement. Outside `make test`. |
-| `test-zaurus-cf-ethernet`, `test-zaurus-cf-wifi` | Directed Billionton Ethernet and D-Link Wi-Fi CF card checks. Outside `make test`. |
-| `test-pxa270-ohci` | Directed Zaurus USB host controller and read-only flash drive checks. |
 | `deb`, `deb-arm64` | Debian packages. The arm64 one is built in Docker. |
 | `appimage`, `appimage-arm64` | AppImages for x86-64 and arm64, built in Docker on Debian 12. They carry mtools in `usr/lib/frond` for SD file exchange. |
 | `installer-shims` | Build the Windows CE installer helpers with MinGW. |
 | `clean` | Remove build output. |
 | `device-profiles` | Build the device profile dump. |
 | `generate-device-data`, `check-device-data` | Write, or check, the generated profile data. |
-| `check-docs` | This reference matches the sources. |
-| `fuzz` | Build every fuzz target (clang and libFuzzer, with ASan and UBSan) in `build/out/fuzz`, with seed corpora from `tests/fuzz/seeds.cpp`. Needs clang. |
-| `fuzz-run` | Run each fuzz target built by `fuzz` for `FUZZ_TIME` seconds, logs and crashes in `FUZZ_OUT`. `wifi-router`, `slirp-ip` and `netlib` run in their own network namespace (`unshare -rn`). |
-| `test` | Everything in the groups below marked "in `make test`". |
-| `test-desktop` | The Qt tests. Needs `mtools`. Outside `make test`. |
-| `smoke`, `smoke-sessions` | Real-firmware check per device, and making its sessions. Skips a device without firmware. |
-| `speed-check` | Speed against fixed guest work. |
-| `test-diskonchip`, `test-treo650-machine` | DiskOnChip commands, Treo board wiring and saved state. |
-| `test-treo650-import`, `test-treo650-native-import` | Updater validation and extraction, with optional private stock fixtures. |
-| `test-treo650-gsm`, `test-treo650-cdma`, `test-messaging-centre` | Treo radio protocol tests and local Messaging Centre routing and storage. |
-| `count-check` | Guest counts and hashes against `tools/speed-baseline.json`, wall-clock rounds only where they moved. The Device Emulator recipes use `device-emulator-boot` beside `benchmark-replay` and hash the frames saved by the replay. |
-| `benchmark-replay`, `benchmark-replay-jit`, `benchmark-session`, `benchmark-menu` | Build and run the benchmark programs. |
 | `frondbench` | Build FrondBench with m68k-palmos-gcc. |
-| `check-frondbench` | Rebuild FrondBench and compare it with the committed `tools/frondbench/FrondBench.prc`. Skipped when the Palm tools are missing. |
-| `zodiac-twgfx` | Build the Zodiac TwGfx test program into `build/out/zodiac-twgfx/TwGfxTest.prc` with arm-palmos-gcc, m68k-palmos-gcc and build-prc. |
-| `test-zodiac-twgfx` | Run the TwGfx test program on Fast and Exact from a card and check its table (ok, the ROM's error, refused with Frond's stop text, or crashed) against `tests/zodiac-twgfx.golden`. Needs the Palm tools, mtools and `ZODIAC_ROM`; skipped without them. About 5 minutes. Outside `make test`. |
-| `device-session-probe` | Build the device session probe. |
-| `test-zodiac-jit` | ARM920T Exact/Fast instruction checks. Optional `build/out/test-zodiac-jit ROM` compares private SmallROM traces. |
-| `zodiac-boot-probe`, `test-zodiac-boot-probe` | Build the experimental i.MX1 boot probe or run its firmware-free CPU and memory checks. |
-| `device-emulator-boot`, `device-emulator-import` | Build the Microsoft Device Emulator boot probe and image import tool. |
-| `test-device-emulator-board`, `test-device-emulator-loader`, `test-device-emulator-nor` | Check both boot layouts, LCD, touch, keys, power and NOR with synthetic firmware. |
-| `test-wince-art` | Check the Windows CE controls, including the Device Emulator skins. Set `WINCE_ART_OUT` to write preview PNGs. |
-| `test-device-emulator-import`, `test-device-emulator-files` | Check image import and the Windows CE image file readers. |
-| `rx1950-boot`, `test-rx1950-boot` | Build the HP iPAQ rx1950 boot tool, or run it until the file system writes to NAND (skips without the firmware). Outside `make test`. |
-| `test-zodiac-code-hooks` | Stop at ARM and Thumb code hooks, then continue after clearing the hooks. Outside `make test`. |
-| `test-zodiac-guest-exceptions` | Synthetic guest data and prefetch aborts, undefined instructions and alignment faults in Exact and Fast. |
-| `test-zodiac-clock` | Check Zodiac guest time, including save and reopen against the host clock. |
-| `test-zodiac-faster` | Zodiac guest clock and execution checks at Faster speed. |
-| `test-zodiac-mmu` | ARM920 TTBR/DACR, abort/reset and retained instruction-cache checks in Exact and Fast. |
-| `test-zodiac` | All the Zodiac tests below that are in `make test`. |
-| `test-zodiac-sound` | Zodiac sound words, slots, frame rate against guest time and saved state. |
-| `test-zodiac-rumble` | YMF768 bank 1 register 0x48 motor and LED bits reaching the attention path, on the model and through the machine in Exact and Fast. |
-| `test-zodiac-speed-line` | The Zodiac speed log line's FM sounding share. |
-| `test-zodiac-graphics-worker` | The Fast fill worker thread against fills on the calling thread: the same bank bytes, dirty state and saved state at each sync point. Also run with ThreadSanitizer. |
-| `test-zodiac-card-swap-cli` | Second SD slot card swaps through the native runner's Unix control socket, with a made-up ROM. Skipped on Windows. |
-| `test-zodiac-music-hook` | The Tapwave Midi Library found, and on `ZODIAC_ROM` the 1.1 ROM's; a guest's calls caught with their arguments in Exact and both Fast paths with the guest's run unchanged. |
-| `test-zodiac-music-player` | The music hooks' host sequencer: song messages at their guest times, tempo, Stop and Close, merged songs, song end and limits. ASan and UBSan. |
-| `test-zodiac-smf` | The host Standard MIDI File reader for the music hooks. ASan and UBSan. |
-| `test-zodiac-music-synth` | The SoundFont music synth: notes, holds, backlog, refusing a file that isn't a SoundFont, and the clock following the guest audio. ASan and UBSan, then ThreadSanitizer. |
-| `test-zodiac-midi-out` | The MIDI out engine against a fake port and clock: messages at their host times and never early, stops, holds, lookahead and the clock's two threads. ASan and UBSan, then ThreadSanitizer. |
-| `test-zodiac-1-boot` | `ZODIAC_ROM` (the 1.1 ROM). A Fast cold boot of the Zodiac 1 with `--framebuffer-output`, then both Zodiac models save, reopen and refuse a launch of the other model's session. `ZODIAC_1_EVIDENCE` keeps the first picture and log. Outside `make test`. |
-| `test-zodiac-stick-view` | The stick turning with the guest and host orientation. |
-| `test-zodiac-ymf768` | YMF768 register answers, power steps in the ready register and their save, FIFO and interrupt line, A4 pitch and mixing. |
-| `test-tg50-voicerec` | The TG50 Voice Recorder opens on the ROM PACE. Skips without the TG50 session. |
-| `test-zodiac-dcache` | ARM920 data cache, writeback, aliases, maintenance and instruction/JIT coherence in Exact and Fast. |
-| `test-imx1-aitc` | i.MX1 AITC reset, enable/type/force, priority/mask/vector, masked GPIO A/B/C/D requests and transactional bootstrap rejection checks. |
-| `test-imx1-clocks-gpio` | Static i.MX1 clock/GPIO reset and configuration, access rejection and explicit clock/pin limits. |
-| `test-imx1-gpio-idle` | Held GPIO level interrupts, masked history and transactional AITC guards. |
-| `test-imx1-gpio-active` | GPIO edge/level pending bits, W1C, masked events, knownness, separate board samples and transactional AITC requests. |
-| `test-imx1-gpio-pad` | Logical pad history, inactive edge baselines, SSR feedback and guarded AITC source 11. |
-| `test-imx1-spll` | Explicit nominal System PLL staging/restart, LF/output hold, spacing, FCLK/BCLK guards, phase and portable maximum charges. |
-| `test-imx1-mpll` | MCU PLL fields, restart readiness, nominal asynchronous ratios, fractional handoff and chunk invariance. |
-| `test-imx1-timer`, `test-imx1-timer2`, `test-zodiac-timer-probe` | Both timer instances, elapsed PERCLK1 progression, independent phases, compare requests, transactional AITC guards and elapsed-interrupt diagnostics in Exact/Fast. |
-| `test-zodiac-gpio-input` | Synthetic CLI scenarios for independent GPIO-A/B/D samples, idle level interrupt/ISR guards, both explicit PLL settling assumptions, headers, unknown defaults and invalid values. |
-| `test-zodiac-thumb-probe` | Exact/Fast Thumb fetch and page/end boundaries, retained cache, BL halfword state, mixed ARM/Thumb execution and conservative probe guards. |
-| `test-zodiac-thumb-add-pc` | ARM920T Thumb high ADD PC operands, flags, halfword targets, fetch aborts and probe guards, requiring generated Fast execution for each directed instruction. |
-| `test-imx1-live-clocks` | Asynchronous PRESC/BCLK divider changes, retained timer/reference phases, active/staged ratio guards and unchanged FastBus limits. |
-| `test-imx1-steps-until` | `imx1StepsUntil`'s 64-bit and divided-denominator branches against its 128-bit count, on random clock-like values and edge cases. |
-| `test-zodiac-user-bank` | Privileged User-bank transfers, bank visibility, saved-context MOVS returns and guarded forms. |
-| `test-zodiac-ldm-return` | LDM exception-return bank ordering, base writeback, partial faults, target policy, cache/MMU continuation and explicit Fast interpreter fallback. Outside `make test`. |
-| `test-zodiac-twglue-log` | The TwGlue log on a small ARM program: entry, a table call with a text argument and its return, and an r9 module call. Outside `make test`. |
-| `test-zodiac-arm-add-pc` | Aligned ARM ADD PC linkage, flags, wraparound, retained fetch state and generated Exact/Fast parity. Outside `make test`. |
-| `test-zodiac-irq` | IRQ/FIQ boundaries and masks, banked return, NIMASK and unknown-input guards, timer and GPIO ISR acknowledgement, Thumb BL interruption, stall preflight, generated batches and ARMv5 regressions. |
-| `test-zodiac-exception` | ARM/Thumb SWI entry and MOVS return, F preservation on exceptions, banked registers, vectors, cache/MMU continuations, probe guards and Exact/Fast generated code with ARMv5 regressions. |
-| `test-zodiac-multiply` | ARMv4T scalar multiply flags and C/V policy, operands, accumulation, rejected forms and Exact/Fast parity, including ordinary generated blocks and ARMv5TE regression vectors. |
-| `test-zodiac-swap` | ARMv4 SWP and SWPB on the ARM920T: aligned, misaligned and Rd = Rm forms, Fast blocks, probe guards and Exact/Fast parity. |
-| `test-zodiac-lcdc-contrast` | Explicit LCD-clock contrast policy, native transaction, counter/clock, strict and panel/DMA guards in Exact/Fast. |
-| `test-zodiac-ssi-startup` | SSI1 mux/idle configuration, empty readback, guarded effects and Exact/Fast startup. |
-| `test-zodiac-uart-startup` | Disabled UART1/2 control, reset/readback, guarded effects and Exact/Fast startup. |
-| `test-zodiac-dma-channel` | Disabled DMA channel allocation/configuration, reset and Exact/Fast execution. |
-| `test-zodiac-dma-startup` | Idle DMA global reset/control, guarded channel effects and Exact/Fast startup. |
-| `test-zodiac-store-pc` | ARM920T word STR/STM PC+12, address modes, writeback, conditions, aborts and Exact/Fast interpreter fallback. |
-| `test-zodiac-armv4-probe` | Exact halfword/signed-byte and block transfers, scalar multiply and conservative probe guards. |
-| `test-imx1-asp` | ASP configuration/reset, fixed PX1, explicit manual U stimulus, guest-clock conversion, FIFO, compare, IRQ and transactional guards. |
-| `test-imx1-rtc` | Retained RTC input, binary fields, elapsed reference clocks, sampling/alarm events, fractional phases, rollover, System PLL stall and IRQ guards. |
-| `test-zodiac-rtc-input` | Explicit RTC seed parsing, default unknown time and propagation through a synthetic ROM. |
-| `test-imx1-watchdog` | Watchdog cold reset, bounded active interval, service sequences, write-once WDE, sticky possible-timeout boundary, reset-request guards and inactive source 63. |
-| `test-imx1-pwm` | PWM reset, unknown initial duty, CLK32/PERCLK1 counter, FIFO/repeats, clock/access guards and read-clear source 34. |
-| `test-imx1-i2c` | I2C register/reset guards, HCLK divider timing, unknown/ACK/NACK responses, receive priming, START/STOP and source 39. |
-| `test-imx1-i2c-read-window` | Explicit 256-byte I2C read window, controller transactions, offsets, bounds, master NACK/STOP and unknown protocols. |
-| `test-zodiac-asp-input` | Fixed PX1 and manual U stimulus parsing, reset retention, timed polling and FIFO consumption with a synthetic ROM. |
-| `test-zodiac-cs4-capture` | Explicit opaque port-0 byte parsing, raw indexed command recording, optional bank/index/byte samples, EIM/width/sequence guards and unknown unsupplied reads. Outside `make test`. |
-| `test-zodiac-cs5-reset` | Explicit opaque W4200 reset-status input, all 256 samples, native reset-helper PC/EIM/width/phase guards, configured aperture/defaults and the full identity guard. |
-| `test-zodiac-cs5-configuration` | Configured virtual aperture, native defaults transaction, rejected access state preservation and unknown full identity/revision. |
-| `test-zodiac-virtual-graphics` | Explicit virtual 5744 identity/revision, reset and interface configuration state, strict guards, invalid profile options and synthetic Exact/Fast setup. |
-| `test-zodiac-graphics-memory` | Native window programming/readback, bounded CPU/GPU memory views, byte lanes, dirty spans, reset retention and paired lookup state. Synthetic probe bus access runs with `test-zodiac-virtual-graphics` in Exact/Fast. |
-| `test-zodiac-graphics-controller` | Native BIST/memory setup, external-memory RMW and mode commands, state-derived polling, guest-cycle completion and VRAM gating. Width, caller, value and sequence rejection plus reset retention. |
-| `test-zodiac-graphics-engine` | Native engine/scissor setup, bounded empty-ring configuration, address/tag fields and stored option RMW. Rejected transactions, EIM changes, reset and opening the following display transaction. |
-| `test-zodiac-graphics-commands` | Bounded native context packets, guest-timed solid RGB565 paint, busy/consumer readback, rejection atomicity, clipping and byte order. |
-| `test-zodiac-graphics-gpu` | The host GPU path against the CPU model: every fill kind the GPU takes, sources in either bank, fills left to the CPU, CPU reads and writes of every width on pages the GPU holds (masked writes and their patches), the differential mode and recovery from an injected GL error. `--bench FRAMES [SIZE [a4]]` times a fill-heavy frame loop with and without the GPU. Exits 77 (skipped) with no usable GPU. |
-| `test-zodiac-graphics-display` | Staged/active display words, guest latch and scan deadlines, clock requests, RGB565 conversion, stride/bounds, independent dirty generations and reset. Synthetic bus/frame Exact/Fast runs with `test-zodiac-virtual-graphics`. |
-| `test-zodiac-cs5-bus` | Fixed/DTACK/WAIT handshakes, guest HCLK stalls and timeout, narrow ports, GPIO mux, unknown-data guards, retained VRAM, asynchronous clock partitions and full synthetic Exact/Fast timer IRQ boundary. |
-| `test-zodiac-graphics-clocks` | Register-driven virtual PLL and counter, DAC/gain/offset/range, lock and measurement deadlines, normal/fast dividers and multiple calibrated targets. |
-| `test-zodiac-graphics-interrupts` | GPU masked pending, enables, W1C and knownness; explicit A13 ownership, timed status/acknowledgement and scan events during CS5 waits with Exact/Fast IRQ/FIQ parity. |
-| `test-zodiac-graphics-acquisition` | Explicit virtual raw axes and mode-1 input, native bounded polling, guest-time conversion, reset/cancellation, retained tagged FIFO, read-only counts, GPIO source patterns and real timed helper readback/identity on Exact/Fast. |
-| `test-zodiac-graphics-gpio` | Virtual two-bank GPIO, direction/latch/pull-down state, logical output pads, stored readback, unknown inputs and strict/reset/access guards. |
-| `test-zodiac-i2c-image` | Private I2C image parsing, exact length and explicit endpoint attachment with a synthetic ROM. |
-| `test-imx1-sysctrl` | SCM GCCR/FMCR configuration, guarded boot and memory mux changes, fetch isolation and Timer 1 phase. |
-| `test-imx1-eim` | EIM chip-select register state and strict bootstrap limits. |
-| `test-zodiac-mmio` | Bootstrap register/RAM state and Exact/Fast probe checks. Optional `build/out/test-zodiac-mmio-probe ROM` compares private scenarios. |
-| `test-imx1` | Every i.MX1 test below. |
-| `test-imx1-mmcsd` | MMC/SD controller registers. |
-| `test-imx1-mmcsd-card` | MMC/SD controller with a card behind it. |
-| `test-imx1-memory-dma` | i.MX1 memory-to-memory DMA: the move, DISR and interrupt timing, guards, abort, reset and saved state. |
-| `test-imx1-uart` | i.MX1 UART registers and FIFOs. |
-| `test-imx1-mpll-retune` | Equal-frequency MCU PLL reprogramming and the CPU handoff. |
-| `test-imx1-rtc-live-writes` | RTC interrupt configuration with an active watchdog. |
-| `test-imx1-run-cache` | The UART cache flag survives board assignment. |
-| `test-zodiac-asp-pen` | The ASP pen path with a generated ROM, or `FROND_ZODIAC_ASP_ROM`. |
-| `test-zodiac-bounded` | Bounded Zodiac machine runs. |
-| `test-zodiac-cscr-ssi-clocks` | Independent SSI serial and bus-clock divider changes. |
-| `test-zodiac-fast-lean` | The Fast engine's lean path against Exact: TLB flush on CP15 writes, the stop pc and an unsupported access. Outside `make test`. |
-| `test-zodiac-gpio-event` | Firmware-free GPIO scenarios through the command-line probe. |
-| `test-zodiac-graphics-a4` | Graphics A4 copy packets, with private files from `FROND_ZODIAC_A4_*`. |
-| `test-zodiac-graphics-packed-mono` | Packed monochrome graphics through the probe. |
-| `test-zodiac-graphics-plain-copy` | Plain graphics copy packets, the stretch blit at every ratio, line packets and the backlight word with drawing queued, with private files from `FROND_ZODIAC_PLAIN_*`. |
-| `test-zodiac-graphics-sd` | The SD slot as the graphics side sees it, with a card: detect, init, PIO reads and writes, errors, and save and load mid-transfer. |
-| `test-zodiac-session-cards` | A Zodiac session with a card in each slot saves and loads with both, with slot 2 ejected, with one card, and after slot 2's card was taken out. |
-| `test-zodiac-idle-wake` | MCU PLL shutdown and qualified WFI wake. |
-| `test-zodiac-live-controls` | Live controls (pen, keys, stick) on a running Zodiac machine. |
-| `test-zodiac-ymf-ready` | The Zodiac boot's chip power cycle (35 s and 40 s), sleep and wake end their YMF768 power waits in a few tries, run in Exact and Fast from a state Fast saved just before: screen times, frames and chip registers the same in both. A load from a state saved mid power-up gives the same register reads (within one in Fast) and chip registers. Needs the Zodiac ROM in `FROND_DEVICE_IMAGES`. Outside `make test`. |
-| `test-zodiac-machine` | Qualified generated guests, one-shot against sliced execution. |
-| `test-zodiac-machine-state` | Zodiac machine save and load. |
-| `test-zodiac-machine-state-cli` | Two probe processes, one saves and the other loads and has to end like an uninterrupted run. |
-| `test-zodiac-machine-state-reject` | Zodiac machine states that must be refused. |
-| `test-zodiac-mmcsd-empty` | An empty MMC/SD slot, with a generated ROM or `FROND_ZODIAC_MMCSD_ROM`. |
-| `test-zodiac-normal-runtime` | The normal runtime's view turn, pen, stick and EEPROM identity, with no firmware. |
-| `test-zodiac-pcm-transport` | PCM transport and disabled UART startup. |
-| `test-zodiac-state-fingerprint` | The state layout fingerprint is the desktop's, so states move between hosts. Skipped without an NDK. |
-| `test-zodiac-stop-mode` | Stop mode: both PLLs off, CLK32 only, wake on the GPIO lines and the RTC. |
-| `test-zodiac-trace-window` | The trace window through the probe. |
-| `test-zodiac-video` | The W4200 video overlay as player code drives it: ring, window, YUV planes and format bits. |
 | `bluetooth-opp-peer` | Build the OPP test peer, Bluetooth phone and SPP HotSync peer. |
-
-Tests in `make test`, by area:
-
-| Area | Targets |
-| --- | --- |
-| CPU and engines | `test-cpu`, `test-arm920-fcse`, `test-arm920-jit-tables`, `test-arm-conditions`, `test-pxa270-wmmx`, `test-instruction-cache`, `test-mmu-fast-path`, `test-xscale-stale-dcache`, `test-mem-region-bounds`, `test-xscale-prefetch`, `test-jit-overshoot`, `test-jit-differential`, `test-jit-compile-thread`, `test-jit-ttb-tags`, `test-zodiac-jit`, `test-xscale-cost`, `test-xscale-cost-session` |
-| SoC and timing | `test-s3c2442`, `test-s3c2442-machine`, `test-pxa-timer`, `test-pxa-power`, `test-pxa255-udc`, `test-pxa255-udc-clock`, `test-pxa255-udc-dma`, `test-pxa255-udc-dma-state`, `test-pxa270-udc`, `test-scheduler`, `test-microwire64x16`, `test-pxa-clock`, `test-pxa-faster` |
-| Device state and sessions | `test-tx-state`, `test-e2-state`, `test-tg50-state`, `test-clie-gamepad`, `test-device-profiles`, `test-device-controls`, `test-palm-candidate-art` (art for Palms not emulated yet, `PALM_CANDIDATE_ART_OUT` for preview PNGs), `test-sony-candidate-art` (art for CLIÉs not emulated yet, `SONY_CANDIDATE_ART_OUT` for preview PNGs), `test-e2-family-peripherals`, `test-multi-touch`, `test-68k-frame-bounds`, `test-68k-bus-state`, `test-session-v7`, `test-frond-68k`, `test-checkpoint-input`, `test-export-checkpoint`, `test-replay-snapshot`, `test-lifecycle`, `test-shortcut-keys`, `test-dana-host-keys`, `test-savestate-layout`, `test-controller-map`, `test-controller-map-live`, `test-controller-hotplug`, `test-host-controllers`, `test-window-layout` |
-| Palm databases | `test-native-database`, `test-native-primitives`, `test-native-governor`, `test-db-list`, `test-db-backup` |
-| Storage | `test-sd-image`, `test-sd`, `test-pxa-mmc` (memory SD and SDIO registers, transfers and interrupts), `test-sd-lifecycle` (partial transfers, removal and state compatibility), `test-card-backing`, `test-nand-store-fail` (a NAND write the backing refuses reports fail to the guest and the core carries on), `test-memory-stick-controller`, `test-memory-stick-media`, `test-ms-logical-equivalence` (the version 2 stick layout against the flat physical model, `build/out/test-ms-logical-equivalence SEQUENCES OPERATIONS` for a longer run), `test-memory-stick-pro`, `test-card-tool`, `test-storage-settle` (needs mtools), `test-storage-fat` (needs mtools), `test-storage-ms` (classic stick writes, the settled check and blank stick formats, needs mtools), `test-card-swap` (its firmware part on whichever smoke sessions are in `FROND_ARM_SESSIONS`), `test-card-reinsert` (the same sessions), `test-tg50-sd-refusal` (the TG50 smoke session; `sd-*` commands are refused on a Memory Stick device), `test-card-install`, `test-68k-card-swap` |
-| Audio | `test-sdl-audio`, `test-fast-audio`, `test-earlier-audio`, `test-audio-results`, `test-pxa-i2s-audio`, `test-tg50-pwm-audio`, `test-tg50-microphone-adc`, `test-tg50-microphone-dma`, `test-tg50-microphone-state`, `test-z72-microphone`, `test-tg50-call-budget`, `test-tg50-pace`, `test-tg50-audio-replay`, `test-tg50-serial-board`, `test-tg50-serial-configuration`, `test-sony-ma2-fm` |
-| Camera | `test-z72-camera`, `test-z72-camera-host`, `test-iwmmxt-shift`, `test-iwmmxt-ops` |
-| Serial, USB, infrared | `test-uart-lifecycle`, `test-uart-checkpoint`, `test-uart-flow`, `test-uart-dma-peer`, `test-tx-serial`, `test-hotsync-line`, `test-host-serial`, `test-pty-link`, `test-usb-enumeration`, `test-usb-host-fixture`, `test-usb-bridge`, `test-usb-bridge-soc`, `test-irda-endpoint`, `test-irda-link`, `test-irda-results`, `test-keyboard`, `test-zodiac-usb-function`, `test-mediaq-usb` |
-| Dana USB, printing and Wi-Fi | `test-68k-dana`, `test-68k-vz-registers`, `test-print-text`, `test-net-wifi-router` (the shared Ethernet router). `desktop-print` in `make test-desktop` covers the USB port row |
-| Battery | `test-battery-power`, `test-pxa-battery-pins`, `test-68k-battery`, `test-zodiac-battery` |
-| Sync Manager | `test-sync-engine`, `test-sync-pim`, `test-sync-airsync`, `test-sync-pwi`, `test-sync-files`, `test-sync-jni` |
-| Link protocol | `test-link-protocol` |
-| Psion Revo | `test-arm710-cpu` (ARM710T decode, CP15, the page walk and aborts), `test-windermere-blocks` and `test-windermere-machine` (the Windermere blocks and the machine, states included), `test-plp` (PLP frames, link, NCP and the RFSV32 and RPCS clients against recorded exchanges), `test-plp-jobs` (`.sis` install, launch, backup and restore against a Psion kept in memory), `test-epoc-pim` (EPOC store, Contacts and Agenda round trips and the `psion-sync` session on synthetic files), `test-revo-art` |
-| Bluetooth | `test-bluetooth`, `test-bluetooth-link`, `test-bluetooth-results`, `test-csr-bcsp`, `test-csr-controller-lifecycle`, `test-csr-peer-services` |
-| Network | `test-network`, `test-network-reliability`, `test-host-network`, `test-wifi`, `test-modem`, `test-ir-peer`, `test-ir-printer`, `test-acx100`, `test-rndis-host` |
-| Debugger and tools | `test-gdbstub`, `test-pace-debug`, `test-pace-step`, `test-debugger-inspect`, `test-developer-run`, `test-compatibility`, `test-gameplay-metrics`, `test-build-tools`, `test-render-link`, `test-audio-metrics`, `test-audio-timing`, `test-tx-baseline`, `test-menu-response`, `test-wm9712-irq`, `test-pxa-ac97-irq`, `test-pace-patch`, `test-gdbstub-68k-stop`, `test-fuzz-regressions`, `test-guest-memory`, `test-jit-fastmem-arena` |
-
-Not in `make test`. The first group builds a program and runs it with a private session, the rest are firmware-free and can be run by name:
-
-| Target | Needs |
-| --- | --- |
-| `test-arm-speed`, `test-frond-68k-speed` | Runtime speed control on the T\|X smoke session or IIIx ROM, respectively. |
-| `test-frond-68k-auto-off` | Idle auto-off on IIIx and m515 ROMs from `FROND_DEVICE_IMAGES`. |
-| `test-frond-arm-big-install` | Large database installs on ARM smoke sessions. |
-| `test-frond-arm-batch-install` | The T\|X smoke session (`FROND_ARM_SESSIONS`/`palm-tx`, else `build/smoke/machines/palm-tx`). Thirteen installs in a row over the socket, timed: twelve small and one 2 MB with 521 resources, then all listed. |
-| `test-tx-hotsync-top-bar` | The T\|X smoke machine (`build/smoke/machines/palm-tx`). The top bar's HotSync presses on the USB cable that is up, without replugging it. Skipped without the machine. |
-| `test-palm-sdio-wifi` | Nothing. The Palm SDIO Wi-Fi Card: enumeration, firmware load, saved state, reset, and a cut firmware stream not switching the card to its runtime registers. |
-| `test-palm-prism-frame` | Nothing. Ethernet frames to and from the Palm Wi-Fi Card's 802.11 receive and transmit frames, at sizes 14 to 1514. |
-| `test-jit-differential-arm64-qemu` | Docker (`frond-arm64-cross` image) and `qemu-aarch64`. `make test-jit-differential` built for arm64 in `build/out/arm64-qemu` and run under qemu, with `JIT_DIFF_ARGS`. Forwards `FROND_JIT_FASTMEM`, `FROND_JIT_FASTMEM_VERIFY`, `FROND_JIT_STATS` and `BUILD_ONLY` to the container, and with `FROND_ARM64_FASTMEM_CHECKS=1` the arena fault and FCSE checks too. |
-| `test-jit-fastmem-arm64-qemu` | The same with `FROND_ARM64_FASTMEM_CHECKS=1` and `--seeds 1:1`. |
-| `test-battery-control` | Battery option and control socket on ARM and 68k smoke sessions. |
-| `test-zodiac-guest-calls`, `test-zodiac-resume` | Real-ROM guest database calls and reset, or save and resume parity, in Exact and Fast. Takes `ZODIAC_ROM` and `ZODIAC_STATE`. |
-| `test-zodiac-bluetooth` | Real-ROM radio relink, address persistence, OPP and DUN against the virtual Bluetooth controller and peers. Takes `ZODIAC_ROM` and `ZODIAC_STATE`. |
-| `test-zodiac-frame-handoff` | Real-ROM cold boot in Fast with `FROND_FRAME_TRACE`: each frame goes to the window when the next slice is due, a fixed time after the guest drew it. Takes `ZODIAC_ROM`. |
-| `test-native-budget` | Firmware-free guest call budget and timeout checks. |
-| `test-tx-lifecycle-rom`, `test-tx-power-rom`, `test-tx-usb-rom` | Build only. Run the program with a TX session. |
-| `test-z72-camera-rom` | Zire 72 session in `Z72_SESSION` and ffmpeg. Camera viewfinder and photos at each size against the test pattern, a save and load with the viewfinder up, then a picture file and pushed frames in the viewfinder and a photo, and a save going back to the pattern. |
-| `test-z72-video-rom` | Zire 72 session in `Z72_SESSION`, ffmpeg and mtools. A 320 x 240 Camera clip on a blank SD card: every frame against the pattern and its counter, the frame rate and the 1 kHz tone's level, playback in Media, and a recording across a save and a load. |
-| `test-frond-68k-peripherals` | IIIx ROM. Piezo, backlight, sleep, serial HotSync (pilot-link) and databases. |
-| `test-frond-68k-gdb` | IIIx ROM, `build/hello-debug`, `m68k-palmos-gdb` and gdb-multiarch. |
-| `test-frond-68k-boot-save` | IIIx ROM. A session saved over the GDB stub mid-boot after a soft reset keeps its databases on reload. |
-| `test-frond-68k-busy` | IIIx 3.1 ROM, `m68k-palmos-gcc` and the 3.5 SDK in `~/Projects/palm/palm-os-sdk`. Database commands while an app is busy for 45 s. |
-| `test-frond-68k-install` | IIIx 3.1 ROM, `m68k-palmos-gcc` and the 3.5 SDK in `~/Projects/palm/palm-os-sdk`. Installs at the launcher and with another app in front, and install and export while hidden. |
-| `test-68k-ms` | Memory Stick controller (MB86189) on the 68k core, and runtime card changes for it. |
-| `test-68k-ez-uart-spi` | EZ and VZ UART receive with the receiver off, and the SPIM interrupt following its control bits. In `make test`. |
-| `test-68k-host-transport` | `frond-68k` host link pacing: bytes reach the guest at the line's rate after an idle spell, a drain and refill, and an IrDA frame gap. In `make test`. |
-| `test-frond-arm-install` | T\|X, E2, Zire 72 and TG50 smoke sessions (`FROND_ARM_SESSIONS`, else `build/smoke/machines`), `m68k-palmos-gcc` and the 3.5 SDK. The same installs on each ARM device, and host calls while the Palm sleeps. |
-| `test-link-irda-cores` | T\|X smoke session (`FROND_ARM_SESSIONS`, else `build/smoke/machines`) and the IR probe (`FROND_IR_PROBE`, else pilrc and the SDK). Two T\|X cores beam to each other over two link hubs on loopback, also after one sleeps and wakes. |
-| `test-host-call-wake` | T\|X and Zire 72 smoke sessions as above. A GDB breakpoint on EvtWakeup: `guest-ready` wakes nothing, a host call wakes at most once. |
-| `test-patched-traps` | T\|X smoke session as above. Hooks in the native trap table like UDMH's, written over the GDB stub: the database list, an install, an export and a launch still work, and the sync probe still gets its notify. |
-| `test-session-folder-card` | Nothing, plus the T\|X smoke session as above for its last case. A session folder that doesn't load is refused with one line, not a crash, and names the card file when one is there. |
-| `test-core-control` | ARM smoke session (`FROND_ARM_SESSION`) and IIIx ROM. The control socket on both runners, and the save when it closes without a quit. |
-| `test-printer-control` | ARM smoke session (`FROND_ARM_SESSION`) and the Dana ROM (`FROND_DEVICE_IMAGES`). `irprinter` and `printer` with their arguments through both runners' control sockets. |
-| `test-background-save` | ARM smoke session (`FROND_ARM_SESSION`, else the Zire 72 one) and IIIx ROM; a side without its input is skipped. Desktop saves written in the background on both runners match the synchronous save byte for byte, the guest runs on meanwhile, and the saved session loads again. Also the NAND and SD writes made during a save, using `FROND_SAVE_TEST_WRITES`. |
-| `test-save-replay` | Writes made while a background save writes its files are noted, read back from the running store and replayed onto the saved file when the store moves onto it. In `make test`. |
-| `test-tg50-usb-hotsync` | TG50 session (`make smoke-sessions`) and pilot-link. |
-| `test-tg50-audio-lifecycle`, `test-tg50-audio-queue` | Nothing. TG50 audio unit tests. |
-| `test-host-microphone`, `test-host-microphone-state` | Nothing. Host microphone unit tests. |
-| `test-csr-bcsp-lifetime`, `test-bluetooth-opp-peer` | Nothing. Bluetooth unit tests. |
-| `test-bluetooth-dun` | `btvirt` (`BLUETOOTH_PROVIDER`, default `build/bluetooth-provider`). The Bluetooth phone end to end. |
-| `test-z72-voice-memo` | Zire 72 session in `Z72_SESSION`. Voice Memo records a fake 1 kHz microphone through the real ROM. Skipped without the session. |
-| `test-68k-card-provider`, `test-68k-sd`, `test-dana-card-inventory` | Nothing. Dana card image, SD and card inventory unit tests. |
-| `test-isp-frame`, `test-isp-host-atl`, `test-isp-host-irq`, `test-isp-host-pio`, `test-isp-host-root` | Nothing. Unit tests of the Dana's ISP1161 USB host (`EmRegsISPDana`): frames, ATL, interrupts, PIO and the root hub. |
-| `test-raw-print-file`, `test-raw-print-job`, `test-usb-raw-printer`, `test-usb-printer-runtime` | Nothing. Raw print file and job unit tests, and the Dana's USB raw printer and its runtime. |
-| `test-usb-prism2-adapter` | The Prism 2.5 adapter leaf. |
-| `test-usb-wifi-runtime` | The Dana's adapter on the ISP1161 port: enumeration, slirp ARP, supply, port reset, swap with the printer, reset, load, a load mid frame and a rejected load. |
-| `test-dana-wifi-module` | The Dana Wireless's built-in Wi-Fi module. |
-
-Dana core keyboard commands are `dana-down NAME`, `dana-up NAME` and
-`dana-text TEXT`, in the console and control socket. Names come from
-`dana_keyboard5.h`; replay uses `key-down dana.NAME` and `key-up dana.NAME`.
-Input can be refused while the bounded keyboard queue is busy; retry after the
-machine runs. A text request holds at most 24 scan transitions (12 unshifted or
-six shifted characters), accepts ASCII and uses US key positions. Palm OS applies
-caps, sticky modifiers and repeat. SDL physical keys use Ctrl, GUI for command
-and Alt for function. The built-in keyboard is separate from infrared keyboard
-attachment.
-
-Host keys for the Dana keys a laptop lacks are in `uarm/native/DanaHostKeys.h`
-(`make test-dana-host-keys`). Ctrl+F1 to F8 are calendar, address, todo, memo,
-find, menu, apps and send, Ctrl+Esc is power, Ctrl+Shift+F1 to F8 are the same
-keys with function held, and PgUp and PgDn are function+up and function+down.
-Chords use `DanaSource5::physicalChord` and PgUp and PgDn `physicalPage`, so
-releasing one never releases the same Dana key held by another host key, and Alt
-keeps function. The Dana's ctrl press (and shift, while ctrl is held) waits until
-a key that isn't one of these chords comes, a mouse or screen key is pressed, or
-the key is let go alone, so a chord never shows ctrl or shift to the guest. Alt and
-GUI pass straight through. A host key releases what it pressed even if Ctrl is let
-go first, and `ReleaseInput()` clears the state. Either Ctrl and Shift work.
-
-In full screen on the Dana the desktop app sends `keyboard-grab on` (and `off` on leaving,
-and again after every embed), and the core grabs the keyboard with
-`SDL_SetWindowKeyboardGrab` on its own window, so the desktop's own Ctrl+F1 to F4 and
-Ctrl+Esc reach it. The core keeps the wanted state, holds the grab only while the window
-has the focus, takes it again when the focus comes back and logs once if the grab is
-refused. The reply is `on` or `off`, with `grabbed` when the grab is held.
-
-The native Dana keyboard art shares these physical names. `danaKeyboardArt()`
-supplies key bounds and legends; `danaKeyAt()` returns an art index, not a scan or
-button ID. `DanaKeysHeld` stores pressed states by name and `drawDanaKeyboard()`
-renders them. `danaLayout()` fits the wide LCD above the keyboard in an inset-safe
-viewport, with the keyboard optionally hidden. Callers apply the viewport offset.
-The art does not dispatch input or enable the frontend.
-`make test-dana-keyboard-art` checks key inventory, hit areas, rendering and layouts.
-`DANA_ART_SOURCE` and `DANA_ART_BUILD` select isolated source and build directories.
-
-The adaptive native view accepts `--dana-view "keyboard=auto zoom=2"`, the
-`dana-view` console/socket setter and `dana-view-state` query. Setter fields are
-`keyboard=auto|compact|full|hidden`, `zoom=fit|1|1.5|2|3`, `pointer=touch|pan`,
-`pan-x=0..560`, `pan-y=0..160`, `density=0.25..16`, `physical=on|off` and
-`page=abc|symbols|more|fn`.
-Pan is in guest pixels; density is renderer output pixels per logical unit.
-The complete argument is validated before changing the view or cancelling input.
-Other devices refuse these commands.
-
-Replies and `dana-view` notifications share the `dana-view:` prefix and include
-the desired fields, `resolved` keyboard mode and `page=abc|symbols|more|fn`.
-Frontends save the user's view choices; density and physical-keyboard presence
-remain live host state. Desired pan survives resizing while the rendered offset
-is clamped to the visible region. `make test-dana-view` checks layout, coordinate
-mapping and touch ownership; `DANA_VIEW_SOURCE` and `DANA_VIEW_BUILD` select
-isolated directories.
-
-`make test-dana-input` checks the typed Dana host route without firmware.
-`tests/device-rom.py --keyboard-session READY.frond --keyboard-probe PROBE.prc`
-selects its guest keyboard check, with `--device alphasmart-dana` and a new
-`--evidence` directory.
-
-Dana IrDA uses UART2 SIR on PJ4/PJ5, with active-low PG4 shutdown and the guest
-pin mux. It uses the existing `irda-mode`, `irda-state` and `irda-stats` commands
-and decoded SIR byte links. External serial stays unsupported. UART2 local FIFO
-state is saved separately from the host endpoint; loading one machine does not
-rewind a remote peer or bytes already sent to it. See the Dana checks in
-[testing.md](testing.md).
-
-Dana's staged localhost USB host uses a cooperative buffer-space query before
-submitting a bulk OUT token. A full device FIFO holds the pending request until
-space returns; only an actual ACK removes bytes from that request. Control and
-IN transfers continue independently. Other adapters keep their existing request
-scheduling. This host policy leaves the controller's full-FIFO NAK and transaction
-status behaviour unchanged. Receive-pressure checks use Palm OS's event loop
-while pausing application reads. Physical-host behaviour remains unqualified.
-
-The inherited 68k SD model reserves slot IDs 0 for SD and 1 for Memory Stick;
-a second SD slot uses ID 2. The default SD instance keeps chunk 0x1d0.
-The second instance uses chunk 0x201, with its own command, buffer and block
-cursor. SD uses version 1; MMC uses version 2 with a trailing protocol field.
-ExternalStorage writes version 1 with the two
-original image keys when the second SD is empty, or version 2 with a third
-key when it is mounted. Version 1 loads with the second SD empty. These
-chunks store media identity and protocol state, not card contents.
-
-Dana routes SPI1 to separate SD instances. Slot 0 uses B5 power, active-low
-J3 select and D2 detect; slot 1 uses K5 power, active-low F2 select and D3
-detect. F7/F0 are low for write protection. D1/D0 stay high for SD memory cards;
-SDIO interrupts are unsupported. PJ0/1/2 must select SPI1. Both selected cards
-receive clocks; overlapping replies are combined with AND as a deterministic
-contention model, without an electrical fidelity claim.
-
-Power loss and explicit insertion/removal reset only that card. Deselection
-ends its SPI transaction. Protocol restore keeps each cursor, including across
-remount, and missing legacy Dana SD chunks reset their instances. No card
-contents are rewound by these snapshots. Read-only CardImage policy is fixed
-at construction and rejects sector and byte-range writes and formatting.
-
-Dana's experimental frontend uses the native per-slot runtime attachments and
-linked sessions. The native backend also supports portable folders. Frontend
-transfer paths that cannot preserve both backings are refused.
-
-Dana runtime cards (staged): `sd-attach` and `sd2-attach` take an absolute
-`.frondsd` path, a distinct 32-character lowercase hexadecimal identity and
-`writable` or `protected`, then optional `sd` or `mmc` (default `sd`).
-Quote paths containing spaces. `--sd-attach` and
-`--sd2-attach` accept the same argument as one quoted command-line value.
-`sd-state`, `sd-eject`, `sd-insert` and `sd-take-out` address the first slot;
-`sd2-state`, `sd2-eject`, `sd2-insert` and `sd2-take-out` address the second.
-Socket commands use the same names and argument strings. `sd-export` and
-`sd2-export` write the live card to a new absolute destination path. Eject before taking
-out; taking out settles writable media into a portable card file.
-
-The T415's stick takes the same commands with `ms-`, plus `ms-protect on|off` while ejected
-and `ms-put-in IDENTITY [protected|writable]`, which attaches and inserts the stick the last
-`ms-take-out` released (default: its protection then). Files on the stick is eject,
-`ms-take-out`, a save, Files on the freed `.frondms`, then `ms-put-in`, as on the TG50.
-
-The runner takes an exclusive nonblocking file lock, rejects duplicate keys
-and CID serials. Its fixed-512-byte SDSC encoder accepts representable capacities
-from 32 MiB up to 1 GiB minus 256 KiB. The legacy scalar inventory range still
-ends at 2048 MiB; exact CSD validation rejects unrepresentable sizes within it.
-These are runtime constraints; guest qualification covers 32 MiB.
-MMC attachments accept 32, 64, 128 or 256 MiB.
-Both physical slots accept these families independently. Stable ExternalStorage/HAL
-IDs are SD0=0, MemoryStick=1 and SD2=2; Dana labels SD0 as slot 1 and SD2 as
-slot 2. Dana has no Memory Stick slot. The additive `storage_slots` inventory
-lists each slot, family rules and guest-qualified sizes. Legacy scalar SD fields
-describe the primary slot. `deviceProfileCardSizeValid5` validates native media;
-the SPI CSD encoder shares its exact representability helper. An integer MiB
-size within the SDSC bounds can still fail CSD encoding. No SDHC or SDIO.
-
-Guest qualification covers 32 MiB FAT SD and MMC on each slot, paired and in
-both mixed orders, including read/write, protection, removal, restore and
-lifecycle checks. Larger runtime capacities have synthetic geometry coverage.
-Frontend selection, single-file card conversion and unsupported socket export
-paths remain refused. ARM runner eligibility remains false; Dana uses frond-68k.
-
-CardImage can read through a bounded CardBacking provider; raw constructors
-remain writable by default. Provider images have no RawData pointer. Successful
-runtime block writes commit file generations before the SD success response.
-A commit error stops later writes. Completed external writes survive resets
-and are not rewound by protocol state. Keep the backing and generation files
-together until take-out succeeds. Protected attachment does not change payload
-bytes. Linked sessions and portable folders retain inserted and ejected cards.
-
-Native 68k linked SD sessions use `FRONDLINKSD1\n`, followed by three
-little-endian uint32 values (manifest byte length, machine FNV-1a32, manifest
-FNV-1a32), an at-most-8192-byte manifest and an ordinary SessionFile5 image.
-New manifests start with `frond-linked-sd 3`. Each row contains HAL slot (0 or 2),
-`sd`, quoted absolute backing path, 32-character lowercase hex identity, decimal
-CID serial, payload bytes, protected and inserted flags (0 or 1), then the base
-file's device, inode and nanosecond modification time, followed by `sd` or `mmc` and the committed root generation ID.
-On Windows the device field contains a tagged volume serial and the inode field
-contains the Windows file index. Older Windows linked saves and interrupted
-settles with CRT identity fields cannot establish which file the changes belong
-to. Frond reports the error and keeps the recovery files.
-
-Run `make test-linked-card-lock` on Linux and `make test-linked-card-lock-wine`
-with MinGW and Wine. The tests cover linked SD reopen, cross-process lock
-contention, a same-second edit and interrupted recovery. The Wine target uses
-a private prefix under the test output directory by default.
-
-The row kind stays `sd` for the shared block container. Missing rows mean empty
-slots. SD0/chunk01d0, MS1 and SD2/chunk0201 keep their existing IDs.
-
-These saves refer to live external backings. Keep the base `.frondsd` and all
-its `.gen-*` files together at their original paths. Completed external writes
-remain current when an older machine snapshot loads. Taking out, replacing or
-modifying the base invalidates earlier linked saves. This format is for the
-native core; portable SessionFile5 readers refuse its magic. It is not a portable
-export or a standalone machine copy. Card-free saves keep their existing format.
-Unmanaged images and failed backings still refuse saves.
-
-Load stages both backing handles and validates the descriptors and production SD
-chunks before replacing attachments. Owned files reuse their locks only at the same normalised absolute path;
-a protection change shares the owned backing with a new immutable image policy.
-The paused load retains both old handles until success and restores the old
-machine and attachments if another machine chunk fails. Provider bytes never
-rewind with protocol state.
-
-Strict Dana restore requires an existing root and a complete validated chain,
-with a root ID at least as recent as the linked descriptor. Pristine attachments
-and portable exports write a committed base marker before saving descriptors.
-Missing roots or generations fail without deleting namespace entries. Dana
-manifest versions 1 and 2 lack history proof and are refused, including pristine
-copies. Generic FileCardBacking consumers retain missing-history refusal.
-
-The uARM one-slot runtime explicitly opens a missing root from the last saved
-base. Its ordinary writes are temporary overlays; saves adopt the updated base
-without calling Commit. After a process crash, rootless overlays and indexes are
-retained and ignored, and new generations use IDs above the retained files.
-This policy cannot prove whether an absent root once represented a Commit;
-callers that need committed-history proof must use the strict provider policy.
-A present malformed root or a corrupt bound chain still refuses without cleanup.
-Ordinary writes do not become durable commits.
-
-Generation validation checks the full file and ordered unique page index before
-staging succeeds. Each index contains at most one record per geometry page;
-chains allow 256 files and validation visits at most sixteen full-card indexes.
-Strict indexes are also capped at 524288 records, the 2 GiB runtime maximum
-at 4096 bytes per page. Normal commits compact at eight generations; the larger
-chain limit allows pinned histories while bounding validation work. A commit at
-either validation limit must compact successfully before publishing its root.
-Failed compaction leaves the previous committed root readable; retry or roll back.
-Unknown namespace entries are preserved and prevent a strict pristine attach.
-Temporary names that also belong to an existing neighbouring backing are retained.
-Keep stale or crash files for diagnosis; do not delete hidden files to force attach.
-
-Dana portable folders use the native console commands `export-portable <new-folder>`,
-`copy-session <new-folder>` or `duplicate-session <new-folder>`. Each captures the
-current machine and streams both owned committed cards, including ejected cards.
-Open the folder as the runner's input, or use `import-portable <folder>` or
-`load-session <folder>`. `peek-session <folder>` checks both slots and reports
-insertion. Guest card IDs and CID serials stay with the saved protocol state;
-the copies own separate files and generation roots. Ordinary saves remain linked.
-Keep the whole folder, including hidden `.gen-*` files after use. Moving it on
-the same filesystem keeps ownership. Cross-filesystem moves are refused; use a
-runtime copy command before moving across filesystems. Use the copy commands for new copies; a
-filesystem copy with different media inodes is conservatively refused. The new
-`FRONDPORTSD1` wrapper is refused by the older common/frontend folder and container
-readers; single-file conversion and frontend import are not supported yet.
-Publication flushes the staging directory, renames without replacing an existing
-output, then flushes its parent. A failed final flush reports output published
-with uncertain durability and keeps the complete output. Only a completed parent
-flush reports success.
-
-Dana MMC media use legacy byte-addressed SPI with aligned 512-byte blocks,
-CSD structure 1.2 / MMC spec field 3.3 and the virtual product name `FRNDMC`.
-CMD1 initializes MMC; CMD55 and SD application commands are refused, and CMD8
-has no R7 response. The six-character MMC CID carries the per-card serial.
-The implementation covers initialization, identification, block reads/writes and
-reset used by Dana. CRC enable, erase, card lock and programmable CSD/write
-protection commands are unsupported. This does not claim MMCplus, high-speed
-MMC, eMMC or SDHC support. Register fields and SPI behaviour follow the
-[SanDisk MMC/RS-MMC manual 80-36-00320 v1.3](https://www.elde.cz/datasht/MMC%20-%20ProdManRS-MMCv1.3.pdf),
-sections 3.5 and 5.
-
-Portable manifests use `frond-portable-sd 3` with a trailing protocol
-column and a committed base root in each new copy. Wrapper magic, HAL slots and chunk IDs stay the same.
-SD protocol chunks retain v1. MMC chunks use v2 with a trailing uint32 protocol
-value 1; MMC refuses ACMD state. Restore checks the decoded family against the
-staged descriptor before installing either card. Ejected media retain the family.
-A standalone `.frondsd` holds blocks only; specify the family again on attachment.
 
 ## Palm Portable Keyboard
 
 `serial-mode keyboard` (or `--serial keyboard`) on frond-68k puts the Palm Portable Keyboard on the cradle serial port of a device with `serial_keyboard` (the PalmPilot Personal and Professional, the 2 MB Upgrade machines and the Palm III, IIIx, IIIe, IIIxe and IIIc); other devices answer `unsupported`. The model (`core/src/common/serial/PortableKeyboard.h`) follows Think Outside's Hardware and Electronics Reference 1.1: 9600 8N1, HotSync line pulses on power up or a key in low power (3, 1 s apart, then asleep), ID `FA FD` plus the held keys on an RTS rising edge, make code `Y<<3|X`, break `|0x80` sent twice for the last key, 6 buffered key downs, low power with RTS low or 10 minutes idle. The keyboard sees RTS through the line driver, so opening the port with RTS on can generate a rising edge. On Palm OS 2.0 the driver also pulses PM1 as GPIO, then returns the pin to the UART to get the ID after flushing the receive buffer. `serial-state` is `keyboard ready|low-power|pulsing|asleep|idle`. The window's keys go to it by physical US position (`PortableKeyboardKeys.h`). Control: `keyboard-state` is `attached` while it is plugged in, `keyboard-key HEX d|u` presses or lets go of a matrix code (`busy` when the 6-key buffer is full). Console: `keyboard-down NAME` and `keyboard-up NAME` take SDL scancode names, `keyboard-type TEXT` types US characters 10 keys a second (`\n` is Enter), `keyboard-state` prints the phase.
-
-Tests: `make test-portable-keyboard` for the protocol, and `tests/frond-68k-peripherals.py --only keyboard --sdk SDK` with the `kbd68k` probe (FrondKeyboard68k), which opens the port at 9600, raises RTS on the cradle event and checks the ID, make and break codes, low power and the wake from a key.

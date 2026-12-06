@@ -67,7 +67,7 @@ enum class DeviceNorLayout5 { any, headerOffset, smallAndBigCards };
 enum class DeviceStorageSlot5 { none, sd, memoryStick };
 struct DeviceFrontend5 {
     bool available{false};
-    const char* setup{""}; // Public setup recipe in tools/palm_boot.py.
+    const char* setup{""}; // Public setup recipe in the Palm boot harness.
     int width{0}, height{0}, silkscreenHeight{0}, stripHeight{0};
     const char* appNames{""}; // Four hard-key labels, separated by |.
     const char* buttons{""}; // Controller button IDs, separated by |.
@@ -75,7 +75,7 @@ struct DeviceFrontend5 {
     bool rotatingStatusBar{false};
     bool sdSlot{false}, camera{false};
     const char* fastAudioNorMd5{""};
-    const char* launcher{""}; // Frame predicate in tools/palm_boot.py.
+    const char* launcher{""}; // Frame predicate in the Palm boot harness.
     DeviceStorageSlot5 storageSlot{DeviceStorageSlot5::none};
     int homeKey{0}; // SDL keycode for a physical Home button.
     bool holdPresent{false}, holdSupported{false};

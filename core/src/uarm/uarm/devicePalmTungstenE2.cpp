@@ -744,7 +744,7 @@ void deviceTouch(struct Device *dev, int x, int y) {
             // Both ADC axes decrease toward the right/bottom. The TX has no
             // calibration at first boot, so the panel follows the ROM's default
             // calibration: raw X 3749 to 313 across 0..319 and Y 3943 to 124
-            // down 0..479, measured with the pen probe (tests/palm/pen68k-probe).
+            // down 0..479, measured with a pen probe.
             const int adcX = 3749 - (3436 * x + 159) / 319;
             const int adcY = 3943 - (3819 * y + 239) / 479;
             // The TX driver treats high resistance readings (>=320) as pen up.

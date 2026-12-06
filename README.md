@@ -51,7 +51,6 @@ Dan
 - [What it does](#what-it-does)
 - [For developers](#for-developers)
   - [Building](#building)
-  - [Testing](#testing)
 - [Documentation](#documentation)
 - [Licence](#licence)
 - [Special Thanks](#special-thanks)
@@ -222,14 +221,8 @@ On Linux use File → Firmware… or Add device, on Android import the firmware 
 
 ## For developers
 
-- The [developer runner](doc/developer-reference.md#developer-runner) installs and launches apps, exports RAM databases and fetches logs from the command line.
 - The [debugger](doc/developer-reference.md#gdb-and-pace-monitor) works with GDB: ARM and Thumb stepping, breakpoints, PACE inspection and 68k stepping, no watchpoints yet. On Android turn on the gdb server in Settings.
-- [Compatibility tests](doc/testing.md#real-firmware-checks) check apps launch, take input, keep their data and restore.
-- [Input and audio timing](doc/performance.md#input-and-menu-latency) tools measure latency.
 - [Developer reference](doc/developer-reference.md) has the command line, console, control socket, replay files, GDB and environment variables.
-- [Testing](doc/testing.md) lists the test levels and what each one needs.
-- [Performance](doc/performance.md) covers the engines, benchmarks and latency tools.
-- [Adding a device](doc/adding-a-device.md) explains profiles, bring-up and button bar art.
 
 ### Building
 
@@ -248,17 +241,7 @@ make -j4
 
 The Android app is in `android/` and builds with Gradle (`./gradlew assembleDebug`). On top of the packages above it needs `meson` and a JDK, 17 or newer (`sudo apt install meson openjdk-21-jdk`), and the Android SDK with its location in `ANDROID_HOME` or `android/local.properties`. Install NDK 28.2.13676358 and CMake 4.1.2 into the SDK first (`sdkmanager "ndk;28.2.13676358" "cmake;4.1.2"`). The first build downloads and builds GLib and libslirp for Android, so it needs internet access.
 
-The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynarmic`. See [Testing](doc/testing.md).
-
-### Testing
-
-These need no firmware:
-
-```sh
-make test
-QT_QPA_PLATFORM=offscreen make test-desktop
-make test-build-tools
-```
+The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynarmic`.
 
 ## Documentation
 

@@ -57,9 +57,11 @@ def main():
     run('c++', '-pthread', output / 'peer.o', output / 'bluetooth-dun.o', output / 'bluetooth-hotsync.o', output / 'bthost.o', *objects,
         common / 'libcommon-net.a', common / 'libcommon.a', *slirp, '-o', output / 'bluetooth-opp-peer')
     if args.test:
-        run('cc', *flags, ROOT / 'tests/bluetooth-bthost-config.c', *objects,
-            '-o', output / 'config-test')
-        run(output / 'config-test')
+        # The bthost config check is in the dev/ checkout.
+        config_test = ROOT / 'dev/tests/bluetooth-bthost-config.c'
+        if config_test.exists():
+            run('cc', *flags, config_test, *objects, '-o', output / 'config-test')
+            run(output / 'config-test')
         run(output / 'bluetooth-opp-peer', '--selftest-dun')
         run(output / 'bluetooth-opp-peer', '--selftest-hotsync')
     print('Built peer:', output / 'bluetooth-opp-peer')

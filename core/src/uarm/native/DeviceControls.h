@@ -769,7 +769,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                      DeviceControlStyle::treo650,0.45f,1,0,155,{0,0,0,0},0,0,0,0,0.1f};
     // HP 360LX under its 640x240 screen, 1 unit per pixel: a thin stylised hinge join, then the
     // base with the keyboard well in five rows of nearly square light keys and dark modifiers, from
-    // a straight-on photo of Dan's US unit. The whole strip is the keyboard: hiding it leaves
+    // a straight-on photo of a real US unit. The whole strip is the keyboard: hiding it leaves
     // nothing under the screen, as the device has no soft buttons. The real base is about 1.25 times the screen's width; it keeps the
     // screen's width here, scaled down with its proportions kept, so keys are 33x28 on a 42.5 by 39
     // pitch. Legends are in hp360lxLegends, in this order.

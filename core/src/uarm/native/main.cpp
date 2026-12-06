@@ -674,7 +674,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (treo || requestedDevice == deviceTypeTreo650) {
             if (!treo || (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeTreo650) ||
                 !options.nand) {
-                cerr << "Palm Treo 650 requires the IPL and DiskOnChip image from tools/treo650-make-flash.py" << endl;
+                cerr << "Palm Treo 650 requires an IPL and DiskOnChip image" << endl;
                 return false;
             }
             size_t flashSize{};

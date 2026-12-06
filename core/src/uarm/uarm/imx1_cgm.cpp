@@ -69,7 +69,7 @@ void Imx1Cgm::wakeMcuPll() {
     mcuRestartComplete = false;
     mcuContinuous = false;
     // ASSUMPTION: one CLK32 period to relock. With the RM's nominal nine (12.4.2) Firehammer's frame copy, 76 DMA
-    // interrupts each waking the ROM idle, took 27 ms of its 30 ms frame. tools/zodiac-twgfx/twtime.c times it on a
+    // interrupts each waking the ROM idle, took 27 ms of its 30 ms frame. A guest timing program times it on a
     // real Zodiac. Stop mode keeps nine (wakePlls).
     mcuWakeRemaining = 1;
     mcuWakePhase = 0;

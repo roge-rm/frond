@@ -6,8 +6,9 @@
 *.session
 __pycache__/
 
-# Local development journals and release preparation
+# Local development journals and release preparation, and the private dev/ checkout
 /.local/
+/dev/
 /doc/local-handoff.md
 
 # Crash dumps can contain guest RAM and firmware (a plain core file can't sit beside core/)

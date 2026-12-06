@@ -7063,7 +7063,7 @@ static const RevoArt& geofoxArt(RevoLegends legends) {
     using M=RevoMark;
     const auto K=RevoPart::keyboard;
     const SDL_Rect none{0,0,0,0};
-    // Rows 44 apart with flat caps, right under the Extras to System row, as Dan's front photo.
+    // Rows 44 apart with flat caps, right under the Extras to System row, as a front photo of a real unit.
     constexpr int u=52,h=40,r1=214,r2=258,r3=302,r4=346,r5=390,x0=26;
     auto k1=[&](int i) {return x0+u/2+u*i;};
     auto k2=[&](int i) {return x0+u*i;};

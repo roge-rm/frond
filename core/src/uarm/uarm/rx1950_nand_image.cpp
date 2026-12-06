@@ -11,7 +11,7 @@
 namespace {
     constexpr size_t nbfHeader = 0xa5a, nbfSector = 512 + 8;
     // ASSUMPTION "rx1950 store at block 21": 21 blocks sit outside the store (R0: 4096 blocks, 4075 in
-    // Dan's capture), block 0 the IPL, then eboot from block 1. They're marked reserved, which BootPart
+    // a real unit's capture), block 0 the IPL, then eboot from block 1. They're marked reserved, which BootPart
     // and the FAL skip, so the store starts in the first block after them.
     constexpr uint32_t reservedBlocks = 21, ebootBlock = 1, settingsPage = 9;
 
