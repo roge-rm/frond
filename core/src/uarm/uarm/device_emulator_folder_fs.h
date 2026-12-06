@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,8 @@ public:
     // True once the backend can no longer reach its files.
     virtual bool lost() const { return false; }
     virtual void reset() = 0;
+    // A new instance on the same files with its own handles, or null if that is not possible.
+    virtual std::unique_ptr<FolderFs> reopen() const = 0;
 
     virtual Status open(std::u16string_view path, uint32_t access, uint32_t disposition, uint32_t attributes,
                         Handle& handle, uint32_t share = 7) = 0;

@@ -385,6 +385,7 @@ HostFolderFs::~HostFolderFs() = default;
 bool HostFolderFs::mount(const fs::path& path, std::string& error) {
     if (path.empty()) {
         state = std::make_unique<State>();
+        this->path.clear();
         error.clear();
         return true;
     }
@@ -407,11 +408,19 @@ bool HostFolderFs::mount(const fs::path& path, std::string& error) {
         return false;
     }
     state = std::move(next);
+    this->path = path;
     error.clear();
     return true;
 }
 
 bool HostFolderFs::mounted() const { return bool(state->root); }
+std::unique_ptr<FolderFs> HostFolderFs::reopen() const {
+    auto other = std::make_unique<HostFolderFs>();
+    std::string error;
+    if (!path.empty() && !other->mount(path, error)) return nullptr;
+    return other;
+}
+
 void HostFolderFs::reset() { for (auto& file : state->files) file = {}; }
 
 FolderFs::Status HostFolderFs::open(std::u16string_view path, uint32_t access, uint32_t disposition,

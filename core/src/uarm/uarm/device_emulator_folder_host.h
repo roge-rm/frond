@@ -18,6 +18,7 @@ public:
     bool mount(const std::filesystem::path& path, std::string& error);
     bool mounted() const;
     void reset() override;
+    std::unique_ptr<FolderFs> reopen() const override;
 
     Status open(std::u16string_view path, uint32_t access, uint32_t disposition, uint32_t attributes,
                 Handle& handle, uint32_t share = 7) override;
@@ -39,6 +40,7 @@ public:
 private:
     struct State;
     std::unique_ptr<State> state;
+    std::filesystem::path path;
 };
 
 }  // namespace deviceEmulator

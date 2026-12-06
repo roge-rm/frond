@@ -46,7 +46,12 @@ class Soc final : public SoC {
             why = "Set a folder share for this machine first.";
             return false;
         }
-        if (!stageCardInstall(*store, path, why)) return false;
+        const auto staging = store->reopen();
+        if (!staging) {
+            why = "Could not open the storage card folder";
+            return false;
+        }
+        if (!stageCardInstall(*staging, path, why)) return false;
         board->reinsertCard();
         return true;
     }
