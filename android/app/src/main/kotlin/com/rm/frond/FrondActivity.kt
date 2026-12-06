@@ -256,6 +256,8 @@ open class FrondActivity : SDLActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The Device Emulator's folder share reaches its documents through this (ShareDocumentsJni.cpp).
+        ShareDocuments.resolver = applicationContext.contentResolver
         val lens = savedInstanceState?.getString(STATE_CAMERA_PERMISSION)
         pendingCameraPermission = CameraFrames.Choice.entries.firstOrNull { it.name == lens }
         if (savedInstanceState?.containsKey(STATE_CAMERA_GRANTED) == true)
@@ -458,7 +460,12 @@ open class FrondActivity : SDLActivity() {
             if (device.linkedCards) session?.let { File(it).parentFile }?.takeIf { it.canonicalFile != Sessions.folder(this).canonicalFile }?.mkdirs()
         }
         if (device.deviceEmulator) {
-            arguments += mde.arguments(saved == null, mdeImage?.cellular == true)
+            val share = ShareGrants.available(this, mde.folder)
+            if (!share) runOnUiThread {
+                AlertDialog.Builder(this).setTitle("Folder share").setMessage(ShareGrants.LAUNCH_WARNING)
+                    .setPositiveButton("OK", null).show()
+            }
+            arguments += mde.arguments(saved == null, mdeImage?.cellular == true, share)
         }
         if (device.workabout) {
             val connector = machineSettings.workaboutSerialFor(device)

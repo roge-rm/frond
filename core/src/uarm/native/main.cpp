@@ -57,6 +57,12 @@
 // In the app (ZodiacMidiJni.cpp): the MIDI output the app's MidiManager side sends from.
 std::unique_ptr<ZodiacMidiOut::Port> zodiacAndroidMidiPort();
 #endif
+#ifdef __ANDROID__
+#include "device_emulator_folder_doc.h"
+// In the app (ShareDocumentsJni.cpp): a content:// tree URI's documents through the Storage Access Framework, or null
+// with why set. SDL's thread.
+std::unique_ptr<deviceEmulator::DocumentTree> androidShareTree(const std::string& uri, std::string& why);
+#endif
 
 #ifdef __ANDROID__
 // In the app (android_main.cpp): the guest OS turned its screen, in SysGetOrientation's numbers. Guest thread.
@@ -1370,6 +1376,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             mdeSoc = make_unique<deviceEmulator::Soc>(move(hardware), *mdeImage, nor, ramSize);
+#ifdef __ANDROID__
+            // A tree share that can't be reached only costs the storage card; a plain path still has to mount.
+            if (options.mdeFolder && options.mdeFolder->rfind("content://", 0) == 0) {
+                if (auto tree = androidShareTree(*options.mdeFolder, why))
+                    mdeSoc->SetFolderStore(make_unique<deviceEmulator::DocumentFolderFs>(
+                        shared_ptr<deviceEmulator::DocumentTree>(move(tree))), *options.mdeFolder);
+                else
+                    cerr << "Folder share isn't available (" << why << "), starting without it" << endl;
+            } else
+#endif
             if (options.mdeFolder && !mdeSoc->SetFolderShare(*options.mdeFolder, why)) {
                 cerr << why << endl;
                 return false;

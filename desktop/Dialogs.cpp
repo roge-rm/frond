@@ -858,13 +858,87 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
         if (!path.isEmpty()) mdeFolder->setText(path);
     });
     mdeSync = choice(tr("ActiveSync"), {{tr("Off"), "off"}, {"DMA", "dma"}, {"COM1", "serial"}}, prefs.mdeSync);
-    mdeCom1 = line("COM1", prefs.mdeCom1);
-    mdeCom2 = line("COM2", prefs.mdeCom2);
-    mdeCom3 = line("COM3", prefs.mdeCom3);
-    mdeInfrared = line(tr("Infrared"), prefs.mdeInfrared);
-    for (auto* port : {mdeCom1, mdeCom2, mdeCom3, mdeInfrared})
-        port->setToolTip(tr("off, pty, tcp:PORT or unix:PATH"));
-    mdeCellular = line(tr("Cellular radio"), prefs.mdeCellular);
+    const auto mdeSerial = [&](const QString& label, const QString& value, int port, bool activeSync,
+                            QSpinBox*& spin) {
+        auto* box = new QComboBox(mdeSettings);
+        box->addItem(tr("Off"), "off");
+        if (activeSync) box->addItem(tr("ActiveSync"), "activesync");
+        box->addItem(tr("Terminal (PTY)"), "pty");
+        box->addItem(tr("Wait for a peer"), "tcp");
+        if (value.startsWith("unix:") && value.size() > 5) box->addItem(tr("Unix socket (%1)").arg(value.mid(5)), value);
+        spin = new QSpinBox(mdeSettings);
+        spin->setRange(1, 65535);
+        spin->setPrefix(tr("Port "));
+        const bool tcp = value.startsWith("tcp:") && value.mid(4).toInt() >= 1 && value.mid(4).toInt() <= 65535;
+        spin->setValue(tcp ? value.mid(4).toInt() : port);
+        box->setCurrentIndex(std::max(0, box->findData(tcp ? QString("tcp") : value)));
+        spin->setVisible(box->currentData() == "tcp");
+        auto* field = spin;
+        connect(box, &QComboBox::currentIndexChanged, this, [box, field] { field->setVisible(box->currentData() == "tcp"); });
+        auto* row = new QWidget(mdeSettings);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->addWidget(box, 1);
+        rowLayout->addWidget(spin);
+        mdeForm->addRow(label, row);
+        return box;
+    };
+    mdeCom1 = mdeSerial("COM1", prefs.mdeSync == "serial" ? QString("activesync") : prefs.mdeCom1, 7000, true, mdeCom1Port);
+    mdeCom2 = mdeSerial("COM2", prefs.mdeCom2, 7001, false, mdeCom2Port);
+    mdeCom3 = mdeSerial("COM3", prefs.mdeCom3, 7003, false, mdeCom3Port);
+    mdeInfrared = mdeSerial(tr("Infrared"), prefs.mdeInfrared, 7002, false, mdeInfraredPort);
+#ifdef Q_OS_WIN
+    for (auto* box : {mdeCom1, mdeCom2, mdeCom3, mdeInfrared}) {
+        auto* model = qobject_cast<QStandardItemModel*>(box->model());
+        for (int i = 0; model && i < box->count(); ++i)
+            if (box->itemData(i) != "off") model->item(i)->setEnabled(false);
+        box->setToolTip(tr("Host serial isn't available on Windows yet"));
+    }
+#endif
+    mdeCellular = new QComboBox(mdeSettings);
+    mdeCellular->addItem(tr("Off"), "off");
+    mdeCellular->addItem(tr("Local"), "local");
+    mdeCellular->addItem(tr("Linked"), "linked");
+    mdeCellularLocal = new QSpinBox(mdeSettings);
+    mdeCellularPeer = new QSpinBox(mdeSettings);
+    int linkedLocal = 7010, linkedPeer = 7011;
+    {
+        const auto parts = prefs.mdeCellular.split(':');
+        bool okLocal = false, okPeer = false;
+        const int l = parts.size() == 2 ? parts[0].toInt(&okLocal) : 0, p = parts.size() == 2 ? parts[1].toInt(&okPeer) : 0;
+        if (okLocal && okPeer && l >= 1 && l <= 65535 && p >= 1 && p <= 65535 && l != p) {
+            linkedLocal = l;
+            linkedPeer = p;
+            mdeCellular->setCurrentIndex(2);
+        } else if (prefs.mdeCellular == "local") {
+            mdeCellular->setCurrentIndex(1);
+        }
+    }
+    for (auto* spin : {mdeCellularLocal, mdeCellularPeer}) spin->setRange(1, 65535);
+    mdeCellularLocal->setPrefix(tr("Local "));
+    mdeCellularPeer->setPrefix(tr("Peer "));
+    mdeCellularLocal->setValue(linkedLocal);
+    mdeCellularPeer->setValue(linkedPeer);
+    auto* cellularRow = new QWidget(mdeSettings);
+    auto* cellularLayout = new QHBoxLayout(cellularRow);
+    cellularLayout->setContentsMargins(0, 0, 0, 0);
+    cellularLayout->addWidget(mdeCellular, 1);
+    cellularLayout->addWidget(mdeCellularLocal);
+    cellularLayout->addWidget(mdeCellularPeer);
+    mdeForm->addRow(tr("Cellular radio"), cellularRow);
+    mdeCellularLocal->setVisible(mdeCellular->currentIndex() == 2);
+    mdeCellularPeer->setVisible(mdeCellular->currentIndex() == 2);
+    connect(mdeCellular, &QComboBox::currentIndexChanged, this, [this] {
+        mdeCellularLocal->setVisible(mdeCellular->currentData() == "linked");
+        mdeCellularPeer->setVisible(mdeCellular->currentData() == "linked");
+    });
+    // The two linked ports differ: the one just edited wins and the other moves along.
+    connect(mdeCellularLocal, &QSpinBox::valueChanged, this, [this](int value) {
+        if (mdeCellularPeer->value() == value) mdeCellularPeer->setValue(value == 65535 ? 65534 : value + 1);
+    });
+    connect(mdeCellularPeer, &QSpinBox::valueChanged, this, [this](int value) {
+        if (mdeCellularLocal->value() == value) mdeCellularLocal->setValue(value == 65535 ? 65534 : value + 1);
+    });
     mdeSpeakerphone = new QCheckBox(tr("Speakerphone"), mdeSettings);
     mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & 4);
     mdeForm->addRow(mdeSpeakerphone);
@@ -875,9 +949,22 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
         label->setEnabled(false);
         mdeForm->addRow(label, new QLabel(item.second, mdeSettings));
     }
-    connect(mdeCellular, &QLineEdit::textChanged, this, [this] { setMdeImage(mdeImage); });
-    connect(mdeSync, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
-    connect(mdeInfrared, &QLineEdit::textChanged, this, [this] { setMdeImage(mdeImage); });
+    connect(mdeCellular, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
+    // COM1's ActiveSync choice and the ActiveSync row show the same state.
+    connect(mdeSync, &QComboBox::currentIndexChanged, this, [this] {
+        const QSignalBlocker block(mdeCom1);
+        if (mdeSync->currentData() == "serial") mdeCom1->setCurrentIndex(mdeCom1->findData("activesync"));
+        else if (mdeCom1->currentData() == "activesync") mdeCom1->setCurrentIndex(0);
+        mdeCom1Port->setVisible(mdeCom1->currentData() == "tcp");
+        setMdeImage(mdeImage);
+    });
+    connect(mdeCom1, &QComboBox::currentIndexChanged, this, [this] {
+        const QSignalBlocker block(mdeSync);
+        if (mdeCom1->currentData() == "activesync") mdeSync->setCurrentIndex(mdeSync->findData("serial"));
+        else if (mdeSync->currentData() == "serial") mdeSync->setCurrentIndex(0);
+        setMdeImage(mdeImage);
+    });
+    connect(mdeInfrared, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
     setMdeImage(prefs.mdeImage);
     mdeScroll = new QScrollArea(this);
     mdeScroll->setWidget(mdeSettings);
@@ -1104,11 +1191,18 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.mdeNetwork = mdeNetwork->currentData().toString();
         prefs.mdeFolder = mdeFolder->text();
         prefs.mdeSync = mdeSync->currentData().toString();
-        prefs.mdeCom1 = mdeCom1->isEnabled() ? mdeCom1->text() : "off";
-        prefs.mdeCom2 = mdeCom2->text();
-        prefs.mdeCom3 = mdeCom3->isEnabled() ? mdeCom3->text() : "off";
-        prefs.mdeInfrared = mdeInfrared->text();
-        prefs.mdeCellular = mdeCellular->isEnabled() ? mdeCellular->text() : "off";
+        const auto serialValue = [](QComboBox* box, QSpinBox* spin) {
+            const auto data = box->currentData().toString();
+            if (data == "tcp") return QString("tcp:%1").arg(spin->value());
+            return data == "activesync" ? QString("off") : data;
+        };
+        prefs.mdeCom1 = mdeCom1->isEnabled() ? serialValue(mdeCom1, mdeCom1Port) : "off";
+        prefs.mdeCom2 = serialValue(mdeCom2, mdeCom2Port);
+        prefs.mdeCom3 = mdeCom3->isEnabled() ? serialValue(mdeCom3, mdeCom3Port) : "off";
+        prefs.mdeInfrared = serialValue(mdeInfrared, mdeInfraredPort);
+        const auto radio = mdeCellular->currentData().toString();
+        prefs.mdeCellular = !mdeCellular->isEnabled() ? QString("off") : radio == "linked" ?
+            QString("%1:%2").arg(mdeCellularLocal->value()).arg(mdeCellularPeer->value()) : radio;
         prefs.mdeAudioRoute = mdeSpeakerphone->isChecked() ? 4 : 0;
     }
     prefs.batteryMode = batteryMode->currentData().toString();
@@ -1202,18 +1296,29 @@ void MachineSettings::setMdeImage(const QString& id) {
     if (image) mdeImageLabel->setText(QString::fromStdString(deviceEmulator::ImageLabel(*image)));
     const bool cellular = image && deviceEmulator::HasCellular(*image);
     mdeCellular->setEnabled(cellular);
-    mdeCellular->setToolTip(cellular ? tr("off, local or PORT:PEER") : tr("This image has no cellular radio driver"));
-    const auto active = [](const QString& text) { return !text.isEmpty() && text != "off"; };
-    const bool radio = cellular && active(mdeCellular->text());
+    mdeCellular->setToolTip(cellular ? QString() : tr("This image has no cellular radio driver"));
+    const bool radio = cellular && mdeCellular->currentData() != "off";
     auto* model = qobject_cast<QStandardItemModel*>(mdeSync->model());
     if (model) model->item(2)->setEnabled(!radio);
+    auto* com1Model = qobject_cast<QStandardItemModel*>(mdeCom1->model());
+    const int activeSyncItem = mdeCom1->findData("activesync");
+    if (com1Model && activeSyncItem >= 0) {
+#ifdef Q_OS_WIN
+        com1Model->item(activeSyncItem)->setEnabled(false);
+#else
+        com1Model->item(activeSyncItem)->setEnabled(!radio);
+#endif
+    }
     if (radio && mdeSync->currentData() == "serial") mdeSync->setCurrentIndex(0);
-    mdeCom1->setEnabled(!radio && mdeSync->currentData() != "serial");
-    mdeCom1->setToolTip(radio ? tr("COM1 is used by the cellular radio") :
-                        mdeSync->currentData() == "serial" ? tr("COM1 is used by ActiveSync") :
-                        tr("off, pty, tcp:PORT or unix:PATH"));
-    mdeCom3->setEnabled(!active(mdeInfrared->text()));
-    mdeCom3->setToolTip(mdeCom3->isEnabled() ? tr("off, pty, tcp:PORT or unix:PATH") : tr("COM3 is used by infrared"));
+    mdeCom1->setEnabled(!radio);
+    mdeCom1->setToolTip(radio ? tr("COM1 is used by the cellular radio") : QString());
+    const bool irOn = mdeInfrared->currentData() != "off";
+    mdeCom3->setEnabled(!irOn);
+    mdeCom3->setToolTip(irOn ? tr("COM3 is used by infrared") : QString());
+#ifdef Q_OS_WIN
+    for (auto* box : {mdeCom1, mdeCom2, mdeCom3, mdeInfrared})
+        if (box->isEnabled()) box->setToolTip(tr("Host serial isn't available on Windows yet"));
+#endif
 }
 
 void MachineSettings::setDevice(Device device) {

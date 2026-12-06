@@ -19,6 +19,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -28,6 +29,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.rm.frond.Device
 import com.rm.frond.DeviceEmulator
+import com.rm.frond.MdePorts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import com.rm.frond.DocumentHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -37,6 +42,7 @@ import com.rm.frond.Firmware
 import androidx.compose.material3.OutlinedTextField
 import com.rm.frond.HomeModel
 import com.rm.frond.HostFiles
+import com.rm.frond.ShareGrants
 import com.rm.frond.BluetoothChoice
 import com.rm.frond.InfraredChoice
 import com.rm.frond.SyncProtocol
@@ -139,11 +145,33 @@ fun MachineSettingsScreen(model: HomeModel) {
                 Choice("Network adapter", settings.network, adapters.keys.toList(), { adapters.getValue(it) }) {
                     change(settings.copy(network = it))
                 }
-                OutlinedTextField(value = settings.folder, onValueChange = { change(settings.copy(folder = it)) },
-                    label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                val shared = settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
+                val appFolder = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "Device Emulator")
+                val tree = settings.treeShare
+                val shareAvailable by produceState(true, settings.folder) {
+                    value = withContext(Dispatchers.IO) { ShareGrants.available(context, settings.folder) }
+                }
+                if (tree) {
+                    OutlinedTextField(value = settings.folderLabel.ifEmpty { "Folder" }, onValueChange = {},
+                        label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        readOnly = true, supportingText = if (shareAvailable) null else ({ Text(ShareGrants.UNAVAILABLE) }))
+                } else {
+                    OutlinedTextField(value = settings.folder, onValueChange = { change(settings.copy(folder = it, folderLabel = "")) },
+                        label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    val old = settings.folder.trim()
+                    if (old.isNotEmpty() && java.io.File(old).absoluteFile != appFolder.absoluteFile)
+                        Text(ShareGrants.APP_FOLDER_WARNING, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                }
+                val shared = if (tree) null else settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
                 val filesScope = rememberCoroutineScope()
                 var transferring by remember { mutableStateOf(false) }
+                val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                    if (picked != null) {
+                        if (ShareGrants.take(context, picked))
+                            change(settings.copy(folder = picked.toString(), folderLabel = ShareGrants.label(context, picked)))
+                        else model.alert = "Folder share" to "Android didn't keep access to that folder."
+                    }
+                }
                 val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
                     if (shared != null && uris.isNotEmpty()) filesScope.launch {
                         transferring = true
@@ -154,11 +182,11 @@ fun MachineSettingsScreen(model: HomeModel) {
                         if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
                     }
                 }
-                val exportFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-                    if (shared != null && tree != null) filesScope.launch {
+                val exportFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                    if (shared != null && picked != null) filesScope.launch {
                         transferring = true
                         val error = withContext(Dispatchers.IO) {
-                            runCatching { DeviceEmulator.exportFiles(shared, DocumentHost.root(context.contentResolver, tree)) }.exceptionOrNull()
+                            runCatching { DeviceEmulator.exportFiles(shared, DocumentHost.root(context.contentResolver, picked)) }.exceptionOrNull()
                         }
                         transferring = false
                         if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
@@ -166,33 +194,42 @@ fun MachineSettingsScreen(model: HomeModel) {
                 }
                 Row {
                     TextButton(onClick = {
-                        val folder = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "Device Emulator")
-                        if (folder.isDirectory || folder.mkdirs()) change(settings.copy(folder = folder.path))
+                        chooseFolder.launch(if (tree) null else ShareGrants.initialUri(settings.folder)?.let(android.net.Uri::parse))
+                    }) { Text("Choose folder") }
+                    TextButton(onClick = {
+                        if (appFolder.isDirectory || appFolder.mkdirs()) change(settings.copy(folder = appFolder.path, folderLabel = ""))
                     }, enabled = !transferring) { Text("Use app folder") }
-                    TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring && shared != null) {
-                        Text("Import files")
-                    }
-                    TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring && shared != null) {
-                        Text("Export files")
-                    }
+                    if (settings.folder.isNotBlank())
+                        TextButton(onClick = { change(settings.copy(folder = "", folderLabel = "")) }) { Text("Clear") }
+                }
+                if (shared != null) Row {
+                    TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring) { Text("Import files") }
+                    TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring) { Text("Export files") }
                 }
                 val cellular = image?.cellular == true
                 val radio = settings.radioEnabled(cellular)
                 val sync = mapOf("off" to "Off", "dma" to "DMA", "serial" to "COM1")
                 Choice("ActiveSync", settings.sync, sync.keys.toList(), { sync.getValue(it) },
                     greyed = { if (it == "serial" && radio) "COM1 is used by the cellular radio" else null }) {
-                    change(settings.copy(sync = it))
+                    change(settings.copy(sync = it, com1 = if (it == "serial") "off" else settings.com1))
                 }
-                DeviceEmulatorPort("COM1", settings.com1,
-                    if (radio) "COM1 is used by the cellular radio"
-                    else if (settings.sync == "serial") "COM1 is used by ActiveSync" else null) { change(settings.copy(com1 = it)) }
-                DeviceEmulatorPort("COM2", settings.com2) { change(settings.copy(com2 = it)) }
-                DeviceEmulatorPort("COM3", settings.com3,
-                    if (settings.infrared.trim() !in listOf("", "off")) "COM3 is used by infrared" else null) { change(settings.copy(com3 = it)) }
-                DeviceEmulatorPort("Infrared", settings.infrared) { change(settings.copy(infrared = it)) }
-                DeviceEmulatorPort("Cellular radio", settings.cellular, if (cellular) null else DeviceEmulator.NO_RADIO) {
-                    change(settings.copy(cellular = it, sync = if (it.trim() !in listOf("", "off") &&
-                        settings.sync == "serial") "off" else settings.sync))
+                val irOn = MdePorts.parseSerial(settings.infrared) != MdePorts.Serial.Off
+                MdeSerialPort("COM1", MdePorts.parseCom1(settings.com1, settings.sync), 7000, true,
+                    if (radio) "COM1 is used by the cellular radio" else null) {
+                    val (com1, syncValue) = MdePorts.withCom1(it, settings.sync)
+                    change(settings.copy(com1 = com1, sync = syncValue))
+                }
+                MdeSerialPort("COM2", MdePorts.parseSerial(settings.com2), 7001, false, null) {
+                    change(settings.copy(com2 = MdePorts.formatSerial(it)))
+                }
+                MdeSerialPort("COM3", MdePorts.parseSerial(settings.com3), 7003, false,
+                    if (irOn) "COM3 is used by infrared" else null) { change(settings.copy(com3 = MdePorts.formatSerial(it))) }
+                MdeSerialPort("Infrared", MdePorts.parseSerial(settings.infrared), 7002, false, null) {
+                    change(settings.copy(infrared = MdePorts.formatSerial(it)))
+                }
+                MdeRadioPort(MdePorts.parseRadio(settings.cellular), if (cellular) null else DeviceEmulator.NO_RADIO) {
+                    val value = MdePorts.formatRadio(it)
+                    change(settings.copy(cellular = value, sync = if (value != "off" && settings.sync == "serial") "off" else settings.sync))
                 }
                 MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
                     change(settings.copy(audioRoute = if (it) 4 else 0))
@@ -417,10 +454,73 @@ private fun MachineListenFields(current: String, onChange: (String) -> Unit) {
     }, com.rm.frond.NetRelay.port(portText) == null, listen.allowNetwork, { onChange(com.rm.frond.BeamMode.Listen(listen.port, it).encode()) })
 }
 
+private fun serialName(choice: MdePorts.Serial) = when (choice) {
+    MdePorts.Serial.Off -> "Off"
+    MdePorts.Serial.ActiveSync -> "ActiveSync"
+    is MdePorts.Serial.Wait -> "Wait for a peer"
+}
+
+@Composable
+private fun PortField(label: String, port: Int?, onText: (String) -> Unit, modifier: Modifier = Modifier) {
+    OutlinedTextField(value = port?.toString() ?: "", onValueChange = onText, label = { Text(label) }, singleLine = true,
+        isError = port == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier)
+}
+
+// A list of choices; Wait for a peer shows a port field, and a valid port saves at once.
+@Composable
+private fun MdeSerialPort(label: String, current: MdePorts.Serial, defaultPort: Int, activeSync: Boolean, reason: String?,
+                          onChange: (MdePorts.Serial) -> Unit) {
+    val options = buildList<MdePorts.Serial> {
+        add(MdePorts.Serial.Off)
+        if (activeSync) add(MdePorts.Serial.ActiveSync)
+        add(MdePorts.Serial.Wait((current as? MdePorts.Serial.Wait)?.port ?: defaultPort))
+    }
+    val shown = if (current is MdePorts.Serial.Wait) options.last() else current
+    Choice(label, shown, options, ::serialName,
+        greyed = { if (reason != null && it != MdePorts.Serial.Off) reason else null }) { onChange(it) }
+    if (current is MdePorts.Serial.Wait) {
+        var text by remember(current.port) { mutableStateOf(current.port.toString()) }
+        PortField("$label port", MdePorts.port(text), { text = it; MdePorts.port(it)?.let { p -> onChange(MdePorts.Serial.Wait(p)) } },
+            Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun MdeRadioPort(current: MdePorts.Radio, reason: String?, onChange: (MdePorts.Radio) -> Unit) {
+    val names = listOf("Off", "Local", "Linked")
+    val index = when (current) { MdePorts.Radio.Off -> 0; MdePorts.Radio.Local -> 1; is MdePorts.Radio.Linked -> 2 }
+    Choice("Cellular radio", names[index], names, { it },
+        greyed = { if (reason != null && it != "Off") reason else null }) {
+        onChange(when (it) {
+            "Local" -> MdePorts.Radio.Local
+            "Linked" -> MdePorts.Radio.Linked(7010, 7011)
+            else -> MdePorts.Radio.Off
+        })
+    }
+    if (current is MdePorts.Radio.Linked) {
+        var local by remember(current.local) { mutableStateOf(current.local.toString()) }
+        var peer by remember(current.peer) { mutableStateOf(current.peer.toString()) }
+        fun save() {
+            val l = MdePorts.port(local)
+            val p = MdePorts.port(peer)
+            if (MdePorts.linkedValid(l, p)) onChange(MdePorts.Radio.Linked(l!!, p!!))
+        }
+        val bad = !MdePorts.linkedValid(MdePorts.port(local), MdePorts.port(peer))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = local, onValueChange = { local = it; save() }, label = { Text("Local port") },
+                singleLine = true, isError = bad, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f))
+            OutlinedTextField(value = peer, onValueChange = { peer = it; save() }, label = { Text("Peer port") },
+                singleLine = true, isError = bad, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+// Bluetooth and MMS: greyed out with the reason.
 @Composable
 private fun DeviceEmulatorPort(label: String, value: String, reason: String? = null, onChange: (String) -> Unit) {
     OutlinedTextField(value = value, onValueChange = onChange, label = { Text(label) },
         enabled = reason == null, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text(if (label == "Cellular radio") "off, local or PORT:PEER" else "off, pty, tcp:PORT or unix:PATH") },
         supportingText = if (reason != null) { { Text(reason) } } else null)
 }

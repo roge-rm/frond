@@ -66,7 +66,10 @@ class MachineSettings : public QWidget {
     QScrollArea* mdeScroll;
     QLabel* mdeImageLabel;
     QComboBox *mdeRam, *mdeNetwork, *mdeSync;
-    QLineEdit *mdeFolder, *mdeCom1, *mdeCom2, *mdeCom3, *mdeInfrared, *mdeCellular;
+    QLineEdit *mdeFolder;
+    // Serial choices: Off, ActiveSync (COM1), Terminal (PTY), Wait for a peer (with the port), a stored Unix socket.
+    QComboBox *mdeCom1, *mdeCom2, *mdeCom3, *mdeInfrared, *mdeCellular;
+    QSpinBox *mdeCom1Port, *mdeCom2Port, *mdeCom3Port, *mdeInfraredPort, *mdeCellularLocal, *mdeCellularPeer;
     QCheckBox* mdeSpeakerphone;
     QString mdeImage;
     // Zodiac: Music output (the game's own FM, a SoundFont or a MIDI device), the SoundFont file and the port.

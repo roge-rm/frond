@@ -36,12 +36,28 @@ class Soc final : public SoC {
         folderShare = path;
         return true;
     }
+    void SetFolderStore(std::unique_ptr<FolderFs> store, const std::string& label) {
+        board->setCardStore(std::move(store));
+        folderShare = label;
+    }
     bool InstallCab(const std::filesystem::path& path, std::string& why) {
-        if (folderShare.empty()) {
+        FolderFs* store = board->cardStore();
+        if (!store) {
             why = "Set a folder share for this machine first.";
             return false;
         }
-        return stageCardInstall(folderShare, path, why) && board->setCardFolder(folderShare, why);
+        const auto staging = store->reopen();
+        if (!staging) {
+            why = "Could not open the storage card folder";
+            return false;
+        }
+        if (!stageCardInstall(*staging, path, why)) return false;
+        // Mount the store again so a folder replaced on the host is picked up, and the card drops its old listings.
+        if (auto fresh = store->reopen())
+            board->setCardStore(std::move(fresh));
+        else
+            board->reinsertCard();
+        return true;
     }
     void Reset() override { board->softReset(); ResetHost(); }
     void HardReset() override { board->hardReset(); ResetHost(); }

@@ -26,7 +26,7 @@ class DeviceEmulatorSettingsTest {
         assertEquals("local", cold["--mde-cellular"])
         assertEquals("off", cold["--mde-sync"])
         assertEquals("off", cold["--mde-com1"])
-        assertEquals("pty", cold["--mde-com2"])
+        assertEquals("off", cold["--mde-com2"])
         assertEquals("off", cold["--mde-com3"])
         assertEquals("4", cold["--mde-audio-route"])
         val restored = args(false, false)
@@ -35,5 +35,107 @@ class DeviceEmulatorSettingsTest {
         assertEquals("serial", restored["--mde-sync"])
         assertTrue(settings.radioEnabled(true))
         assertFalse(settings.radioEnabled(false))
+    }
+
+    @Test fun serialChoicesRoundTrip() {
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("off"))
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial(""))
+        assertEquals(MdePorts.Serial.Wait(7000), MdePorts.parseSerial("tcp:7000"))
+        assertEquals("tcp:65535", MdePorts.formatSerial(MdePorts.parseSerial("tcp:65535")))
+        assertEquals("off", MdePorts.formatSerial(MdePorts.Serial.Off))
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("tcp:0"))
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("tcp:65536"))
+    }
+
+    @Test fun ptyAndUnixReadAsOff() {
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("pty"))
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("unix:/tmp/x"))
+        assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("pty"))
+    }
+
+    @Test fun unshowablePortsPassAsOff() {
+        val saved = DeviceEmulatorSettings(com1 = "unix:/tmp/x", com2 = "tcp:0", com3 = "tcp:7003",
+            infrared = "pty", cellular = "tcp:abc")
+        val args = saved.arguments(true, true).chunked(2).associate { it[0] to it[1] }
+        assertEquals("off", args["--mde-com1"])
+        assertEquals("off", args["--mde-com2"])
+        assertEquals("tcp:7003", args["--mde-com3"])  // A pty on infrared is off, so COM3 stays as shown.
+        assertEquals("off", args["--mde-infrared"])
+        assertEquals("off", args["--mde-cellular"])
+        assertFalse(saved.radioEnabled(true))
+    }
+
+    @Test fun loadNormalisesPorts() {
+        val json = org.json.JSONObject().put("com1", "pty").put("com2", "tcp:abc").put("com3", "tcp:7003")
+            .put("infrared", "unix:/x").put("cellular", "7010:7010")
+        val loaded = DeviceEmulatorSettings.from(json)
+        assertEquals("off", loaded.com1)
+        assertEquals("off", loaded.com2)
+        assertEquals("tcp:7003", loaded.com3)
+        assertEquals("off", loaded.infrared)
+        assertEquals("off", loaded.cellular)
+        assertEquals("7010:7011", DeviceEmulatorSettings.from(json.put("cellular", " 7010:7011 ")).cellular)
+        assertEquals(loaded, DeviceEmulatorSettings.from(loaded.json()))
+    }
+
+    @Test fun com1ActiveSyncFollowsTheSyncRow() {
+        assertEquals(MdePorts.Serial.ActiveSync, MdePorts.parseCom1("tcp:7000", "serial"))
+        assertEquals(MdePorts.Serial.Wait(7000), MdePorts.parseCom1("tcp:7000", "dma"))
+        assertEquals("off" to "serial", MdePorts.withCom1(MdePorts.Serial.ActiveSync, "off"))
+        assertEquals("tcp:7000" to "off", MdePorts.withCom1(MdePorts.Serial.Wait(7000), "serial"))
+        assertEquals("off" to "dma", MdePorts.withCom1(MdePorts.Serial.Off, "dma"))
+    }
+
+    @Test fun linkedPortsDifferAndAreInRange() {
+        assertEquals(MdePorts.Radio.Local, MdePorts.parseRadio("local"))
+        assertEquals(MdePorts.Radio.Linked(7010, 7011), MdePorts.parseRadio("7010:7011"))
+        assertEquals("7010:7011", MdePorts.formatRadio(MdePorts.Radio.Linked(7010, 7011)))
+        assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("7010:7010"))
+        assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("0:7010"))
+        assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("7010:65536"))
+        assertTrue(MdePorts.linkedValid(1, 65535))
+        assertFalse(MdePorts.linkedValid(5, 5))
+        assertFalse(MdePorts.linkedValid(null, 5))
+    }
+
+    @Test fun treeShareAndLabelRoundTrip() {
+        val tree = "content://com.android.externalstorage.documents/tree/primary%3AWinMobile"
+        val settings = DeviceEmulatorSettings(image = "wm6pro-qvga", folder = tree, folderLabel = "WinMobile")
+        val back = DeviceEmulatorSettings.from(org.json.JSONObject(settings.json().toString()))
+        assertEquals(tree, back.folder)
+        assertEquals("WinMobile", back.folderLabel)
+        assertTrue(back.treeShare)
+        assertEquals(settings, back)
+    }
+
+    @Test fun oldPathIsKeptAndPassed() {
+        val old = DeviceEmulatorSettings.from(org.json.JSONObject().put("folder", "/storage/emulated/0/WinMobile"))
+        assertEquals("", old.folderLabel)
+        assertFalse(old.treeShare)
+        val args = old.arguments(true, false, shareAvailable = false)
+        assertEquals("/storage/emulated/0/WinMobile", args[args.indexOf("--mde-folder") + 1])
+    }
+
+    @Test fun unavailableShareLeavesOutTheFolder() {
+        val settings = DeviceEmulatorSettings(folder = "content://x/tree/a", folderLabel = "a")
+        assertTrue(settings.arguments(true, false, shareAvailable = true).contains("--mde-folder"))
+        assertFalse(settings.arguments(true, false, shareAvailable = false).contains("--mde-folder"))
+        assertFalse(settings.arguments(false, false, shareAvailable = false).contains("--mde-folder"))
+    }
+
+    @Test fun grantsAreKeptOnlyWithReadAndWrite() {
+        val held = listOf(ShareGrants.Grant("content://x/tree/a", true, true), ShareGrants.Grant("content://x/tree/b", true, false))
+        assertTrue(ShareGrants.granted(held, "content://x/tree/a"))
+        assertFalse(ShareGrants.granted(held, "content://x/tree/b"))
+        assertFalse(ShareGrants.granted(held, "content://x/tree/c"))
+    }
+
+    @Test fun grantIsReleasedOnlyWhenNoMachineUsesIt() {
+        val held = listOf("content://x/tree/a", "content://x/tree/b", "content://x/tree/c").map { ShareGrants.Grant(it, true, true) }
+        // Two machines share a; b was replaced everywhere; c stays with one machine.
+        assertEquals(listOf("content://x/tree/b"),
+            ShareGrants.releasable(held, listOf("content://x/tree/a", "content://x/tree/a", "content://x/tree/c")))
+        assertEquals(emptyList<String>(), ShareGrants.releasable(held, held.map { it.uri }))
+        assertEquals(held.map { it.uri }, ShareGrants.releasable(held, emptyList()))
     }
 }

@@ -390,9 +390,11 @@ object Sessions {
     // that fails nothing is removed. Blocks; run it off the main thread. Returns an error or null.
     fun delete(context: Context, s: Session, cancelled: () -> Boolean = { false }, progress: ((Long, Long) -> Unit)? = null): String? {
         require(s.id.isNotEmpty())
-        return deleteMachine(folder(context), machine(context, s.id), s.name, s.saved && !s.old, cancelled, progress) { work ->
+        val error = deleteMachine(folder(context), machine(context, s.id), s.name, s.saved && !s.old, cancelled, progress) { work ->
             SessionMetadata.locked(meta(context, s.id)) { work() }
         }
+        if (error == null && s.settings.deviceEmulatorSettings.treeShare) try { ShareGrants.prune(context) } catch (_: Exception) {}
+        return error
     }
 
     // Packs the machine's files, its card and slot.json. Its card is moved in first.
