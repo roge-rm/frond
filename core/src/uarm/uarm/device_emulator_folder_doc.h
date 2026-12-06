@@ -94,6 +94,7 @@ private:
         std::u16string parentKey;
         std::u16string name;  // Host spelling when it exists, else as asked. Empty for the root.
         bool exists = false;
+        bool cached = false;  // The parent listing came from the cache.
         DocEntry entry;
     };
     struct OpenFile {
@@ -116,6 +117,7 @@ private:
     static Info infoOf(const DocEntry& entry);
     template <class Fn> Status retried(Fn&& fn) const;
     Status sharingBlocks(const std::string& id) const;
+    Status moveRenamed(const Location& source, const std::string& to, const std::u16string& name);
 
     std::shared_ptr<DocumentTree> tree;
     Clock clock;

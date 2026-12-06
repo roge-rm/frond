@@ -52,7 +52,11 @@ class Soc final : public SoC {
             return false;
         }
         if (!stageCardInstall(*staging, path, why)) return false;
-        board->reinsertCard();
+        // Mount the store again so a folder replaced on the host is picked up, and the card drops its old listings.
+        if (auto fresh = store->reopen())
+            board->setCardStore(std::move(fresh));
+        else
+            board->reinsertCard();
         return true;
     }
     void Reset() override { board->softReset(); ResetHost(); }

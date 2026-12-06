@@ -36,7 +36,11 @@ DocumentFolderFs::DocumentFolderFs(std::shared_ptr<DocumentTree> tree, Clock clo
     : tree(std::move(tree)), clock(clock ? std::move(clock) : Clock(steadyMs)) {}
 DocumentFolderFs::~DocumentFolderFs() = default;
 
-void DocumentFolderFs::reset() { for (auto& file : files) file = {}; }
+void DocumentFolderFs::reset() {
+    for (auto& file : files) file = {};
+    cache.clear();
+    rootDoc.clear();
+}
 
 std::unique_ptr<FolderFs> DocumentFolderFs::reopen() const { return std::make_unique<DocumentFolderFs>(tree, clock); }
 
@@ -101,7 +105,11 @@ Status DocumentFolderFs::listing(const std::u16string& key, const std::string& i
 Status DocumentFolderFs::lookup(const std::u16string& key, const std::string& id, std::u16string_view wanted,
                                 bool fresh, Location& result) const {
     const Listing* list = nullptr;
-    if (const auto status = listing(key, id, fresh, list)) return status;
+    const bool usedBefore = std::exchange(usedCache, false);
+    const auto listed = listing(key, id, fresh, list);
+    result.cached = usedCache;
+    usedCache = usedCache || usedBefore;
+    if (listed) return listed;
     result.parentId = id;
     result.parentKey = key;
     result.name.assign(wanted);
@@ -180,19 +188,38 @@ Status DocumentFolderFs::open(std::u16string_view path, uint32_t access, uint32_
         if (target.name.empty() || target.entry.directory) return accessDenied;
         if (target.exists && disposition == createNew) return fileExists;
         if (!target.exists && !creates) return fileNotFound;
+        // Lists the parent again: another app may have made the name since the cached listing.
+        const auto relist = [&]() -> Status {
+            const auto parentId = target.parentId;
+            const auto parentKey = target.parentKey, name = target.name;
+            if (const auto listed = lookup(parentKey, parentId, name, true, target)) return listed;
+            if (target.exists && target.entry.directory) return accessDenied;
+            if (target.exists && disposition == createNew) return fileExists;
+            return ok;
+        };
+        if (!target.exists && target.cached) {
+            if ((status = relist()) != ok) return status;
+        }
         bool created = false;
         DocEntry entry = target.entry;
         if (!target.exists) {
             status = tree->create(target.parentId, target.name, false, entry);
-            if (status == alreadyExists) return disposition == createNew ? fileExists : alreadyExists;
-            if (status != ok) return status;
-            if (entry.name != target.name) {
+            bool clash = status == alreadyExists;
+            if (status == ok && entry.name != target.name) {
+                // The provider picked another name, so this one exists now.
                 tree->remove(entry.id);
-                cache.erase(target.parentKey);
-                return disposition == createNew ? fileExists : alreadyExists;
+                clash = true;
+            } else if (status != ok && !clash) {
+                return status;
             }
-            created = true;
             cache.erase(target.parentKey);
+            if (clash) {
+                if ((status = relist()) != ok) return status;
+                if (!target.exists) return disposition == createNew ? fileExists : alreadyExists;
+                entry = target.entry;
+            } else {
+                created = true;
+            }
         }
         const auto undo = [&] { if (created) { tree->remove(entry.id); cache.erase(target.parentKey); } };
         // A shared open must allow the accesses of every existing open, and vice versa.
@@ -379,19 +406,53 @@ Status DocumentFolderFs::move(std::u16string_view from, std::u16string_view to) 
         if (source.parentId == target.parentId) {
             status = tree->rename(source.entry.id, newName, id);
         } else {
-            status = tree->move(source.entry.id, source.parentId, target.parentId, id);
-            if (status == ok && source.name != newName) {
-                std::string renamed;
-                status = tree->rename(id, newName, renamed);
-                if (status != ok) {
-                    std::string back;
-                    tree->move(id, target.parentId, source.parentId, back);
-                }
-            }
+            status = moveRenamed(source, target.parentId, newName);
         }
         cache.clear();
         return status;
     });
+}
+
+// Renames in the source folder first, so a file in the destination with the old name doesn't block the move. When the
+// source folder already holds the new name, the file goes over under a temporary name. Each step is undone on failure.
+Status DocumentFolderFs::moveRenamed(const Location& source, const std::string& to, const std::u16string& name) {
+    std::string id = source.entry.id;
+    if (source.name == name) return tree->move(id, source.parentId, to, id);
+    // Taken unless it is free or only names the source itself (a case change).
+    const auto taken = [&](const std::u16string& wanted, bool fresh, bool& result) -> Status {
+        Location there;
+        const auto status = lookup(source.parentKey, source.parentId, wanted, fresh, there);
+        if (status == duplicateName) {
+            result = true;
+            return ok;
+        }
+        result = there.exists && there.entry.id != id;
+        return status;
+    };
+    std::u16string first = name;
+    bool busy = false;
+    if (const auto status = taken(first, true, busy)) return status;
+    for (unsigned n = 1; busy; ++n) {
+        first = u"~frond-move-";
+        for (const char c : std::to_string(n)) first += char16_t(c);
+        if (const auto status = taken(first, false, busy)) return status;
+    }
+    std::string renamed;
+    if (const auto status = tree->rename(id, first, renamed)) return status;
+    std::string moved;
+    if (const auto status = tree->move(renamed, source.parentId, to, moved)) {
+        std::string back;
+        tree->rename(renamed, source.name, back);
+        return status;
+    }
+    if (first == name) return ok;
+    std::string last;
+    if (const auto status = tree->rename(moved, name, last)) {
+        std::string back, restored;
+        if (tree->move(moved, to, source.parentId, back) == ok) tree->rename(back, source.name, restored);
+        return status;
+    }
+    return ok;
 }
 
 Status DocumentFolderFs::remove(std::u16string_view path) {
