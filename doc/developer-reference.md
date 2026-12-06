@@ -4,7 +4,15 @@ Everything here is for running the core and the tools without the desktop or And
 
 The core is `out/frond` (built by `make out/frond`). The desktop app runs it as a child and talks to it over the control socket.
 
-The 68k Palms (the Palm IIIx and the rest of the 68k group in the README's Devices table) have their own runner, `out/frond-68k` (`make out/frond-68k`, installed as `/usr/lib/frond/frond-68k-core`). It takes the same desktop arguments and speaks the same control socket, but has its own options and console, see [68k Palms (frond-68k)](#68k-palms-frond-68k). Everything outside that section is about `out/frond`.
+The 68k Palms (the Palm IIIx and the rest of the 68k group in the [Devices](using-frond.md#devices) table) have their own runner, `out/frond-68k` (`make out/frond-68k`, installed as `/usr/lib/frond/frond-68k-core`). It takes the same desktop arguments and speaks the same control socket, but has its own options and console, see [68k Palms (frond-68k)](#68k-palms-frond-68k). Everything outside that section is about `out/frond`.
+
+## Building
+
+The README has the Debian 13 packages and `make -j4` for the desktop app. `make deb` builds a Debian package in `out/` instead, which also needs `dpkg-dev` and `binutils`. Neither the packages nor the APK have firmware or apps in them.
+
+The Android app is in `android/` and builds with Gradle (`./gradlew assembleDebug`). On top of the desktop packages it needs `meson` and a JDK, 17 or newer (`sudo apt install meson openjdk-21-jdk`), and the Android SDK with its location in `ANDROID_HOME` or `android/local.properties`. Install NDK 28.2.13676358 and CMake 4.1.2 into the SDK first (`sdkmanager "ndk;28.2.13676358" "cmake;4.1.2"`). The first build downloads and builds GLib and libslirp for Android, so it needs internet access.
+
+The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynarmic`.
 
 ## Command line
 

@@ -1,13 +1,87 @@
 # Using Frond
 
-How to run machines in Frond on Linux and Android. This guide covers both and says where they differ. The 68k Palms (see the Devices table in the [README](../README.md)) have their own notes under Settings, Buttons and Connections. Install steps and the firmware each device takes are in the [README](../README.md#firmware). For command line options, console commands and the control socket see [developer-reference.md](developer-reference.md).
+How to run machines in Frond on Linux and Android. This guide covers both and says where they differ. The 68k Palms (see [Devices](#devices)) have their own notes under Settings, Buttons and Connections. Install steps are in the [README](../README.md#install), and the firmware each device takes is in [Firmware files](#firmware-files). For command line options, console commands and the control socket see [developer-reference.md](developer-reference.md).
+
+## Devices
+
+| Device | OS | Screen | Card | [Sound](#settings) | [IR](#infrared) | [Bluetooth](#bluetooth) | [Net](#network) | [Host link](#serial-port) |
+|---|---|---|---|---|---|---|---|---|
+| **Palm OS 5, ARM** | | | | | | | | |
+| Palm T\|X | 5.4 | 320×480 colour | SD | yes | yes | yes | virtual Wi-Fi | USB, serial |
+| Palm Treo 650 | 5.4 | 320×320 colour | SD | yes | yes | yes | GSM GPRS or Sprint 1x | USB, serial |
+| Tungsten E2 | 5.4 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB, serial |
+| Tungsten E3 | 5.4 | 320×480 colour | SD | yes | yes | | | USB, serial |
+| Zire 31 | 5.2 | 160×160 colour | SD | yes | yes | | | USB |
+| Palm Z22 | 5.4 | 160×160 colour | | speaker tones | yes | | | USB, IR |
+| Zire 72 | 5.2 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB |
+| Sony CLIÉ TG50 | 5.0 | 320×320 colour | Memory Stick | yes | yes | yes | | USB, serial |
+| Tapwave Zodiac 1 and 2 | 5.2 | 480×320 colour | two SD | yes | yes | yes | | USB, serial |
+| **Palm OS 1 to 4, 68k** | | | | | | | | |
+| Pilot 1000 and 5000 | 1.0 | 160×160 grey | | piezo | | | | serial |
+| PalmPilot Personal | 2.0 | 160×160 grey | | piezo | | | | serial |
+| PalmPilot Professional | 2.0 | 160×160 grey | | piezo | | | PPP | serial |
+| Pilot and PalmPilot with Palm 2 MB Upgrade | 3.0 | 160×160 grey | | piezo | yes | | PPP | serial |
+| Palm III | 3.0, 3.3 or 4.1 | 160×160 grey | | piezo | yes | | PPP | serial |
+| Palm IIIx | 3.1, 3.5 or 4.1 | 160×160 grey | | piezo | yes | | PPP | serial |
+| Palm IIIe | 3.1 | 160×160 grey | | piezo | yes | | PPP | serial |
+| Palm IIIxe | 3.5 | 160×160 grey | | piezo | yes | | PPP | serial |
+| Palm V | 3.1, 3.3 or 4.1 | 160×160 grey | | piezo | yes | | PPP | serial |
+| Palm Vx | 3.3 or 4.1 | 160×160 grey | | piezo | yes | | PPP | serial |
+| Palm IIIc | 4.1 | 160×160 colour | | piezo | yes | | PPP | serial |
+| Palm m100, m105 | 3.5 | 160×160 grey | | piezo | yes | | PPP | serial |
+| Palm m125 | 4.0 | 160×160 grey | SD or MMC | piezo | yes | | PPP | serial |
+| Palm m130 | 4.0 | 160×160 colour | SD or MMC | piezo | yes | | PPP | serial |
+| Palm m500 | 4.1 | 160×160 grey | SD or MMC | piezo | yes | | PPP | serial |
+| IBM WorkPad c500 | 4.0 | 160×160 grey | SD or MMC | piezo | yes | | PPP | serial |
+| Palm m505, m515 | 4.1 | 160×160 colour | SD or MMC | piezo | yes | | PPP | serial |
+| Palm m520 | 4.1 | 320×320 colour | SD or MMC | piezo | yes | | PPP | serial |
+| Sony CLIÉ T415 | 4.1 | 320×320 grey | Memory Stick | yes | yes | | PPP | USB, serial |
+| **Other** | | | | | | | | |
+| AlphaSmart Dana | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | USB Wi-Fi adapter | |
+| AlphaSmart Dana Wireless | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | built in | |
+| **Windows Mobile, ARM** | | | | | | | | |
+| HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
+| [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 6 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
+| **Windows CE, SH-3** | | | | | | | | |
+| HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
+| **Psion SIBO, V30** | | | | | | | | |
+| Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
+| Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
+| Psion Series 3c, Series 3mx | SIBO | 480×160 grey | two SSD slots | yes | yes | | | Remote Link |
+| Psion Siena | SIBO | 240×160 grey | external SSD drive | buzzer | yes | | | Remote Link |
+| Psion Workabout | SIBO | 240×100 grey | two SSD slots | buzzer | | | | LIF dock and expansion serial |
+| Psion Workabout MX | SIBO | 240×100 grey | two SSD slots | buzzer | yes | | PPP | LIF dock and expansion serial |
+| **Psion EPOC, ARM** | | | | | | | | |
+| Psion Revo | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
+| Psion Revo Plus (also sold as Diamond Mako) | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
+| Psion Revo 618c | EPOC R5, Chinese | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
+| Psion Series 5mx, Ericsson MC218, Series 5mx Pro | EPOC R5 | 640×240 grey | CompactFlash | yes | yes | | IR phone or modem | PLP link |
+| Psion Series 5 | EPOC R3, prototype R1 | 640×240 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
+| Oregon Osaris | EPOC R4 | 320×200 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
+| Geofox One | EPOC R3 | 640×320 grey | PC Card | yes | yes | | IR phone, serial or PC Card modem | PLP link |
+| **Linux, ARM** | | | | | | | | |
+| Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
+
+- The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](#settings). The HP 360LX always runs Exact.
+- The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
+- The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](#activesync).
+- The Microsoft Device Emulator runs Microsoft's SDK images, Pocket PC 2003 SE to Windows Mobile 6.5.3. A host folder is its Storage Card, it syncs with ActiveSync over DMA or COM1, and the phone images can call and text. See [Microsoft Device Emulator](#microsoft-device-emulator).
+- The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](#hp-360lx).
+- The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](#psion-sibo).
+- The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](#psion-revo), [Series 5mx family](#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
+- The Zaurus clamshells run Sharp's Qtopia on Linux. Each takes its own NAND backup. The SL-C3000, SL-C3100 and SL-C3200 also need an internal CF image, which Frond can build. See [Sharp Zaurus setup](#sharp-zaurus-sl-c3000).
+
+What each device has, and what isn't done yet, is in [Availability and limits](#availability-and-limits) and its [Device notes](#device-notes).
 
 ## Firmware and machines
 
 Each device you run is a machine on the Devices list (Home on Android). For devices with a recognisable NOR image, Frond can pick the model for you. Frond never changes your original firmware.
 
-- **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add device** does the same and then starts a new machine. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see Firmware in the [README](../README.md)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals.
-- The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The rx1950 starts with Windows Mobile's screen alignment, then its setup.
+- **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add device** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals.
+- The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The rx1950 starts with Windows Mobile's screen alignment, then its setup; to calibrate again later use Settings, System, Screen.
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import session…** in the File menu (Import session in the Android menu) brings an exported machine back. A row shows the device, when it was saved and its size. "Saved by an older Frond" rows can only be deleted.
 - **Hard reset** erases everything on the device. **Save first** in its prompt saves the machine before erasing. The T|X, E2, E3, Palm Z22, TG50, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 erases at once and starts at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen.
@@ -40,7 +114,48 @@ ROM choices for the 68k devices, Zodiac and Psion models
 
 - The SIBO models each take a stock ROM. Choose the RAM size in Add device. Older clamshells can also take a 3-Link ROM. See [Psion SIBO](#psion-sibo).
 
-Which file each device takes is in the [Firmware table](../README.md#firmware) in the README, and the sections below cover the ones that need more. A session has your firmware, installed apps and personal data in it. Keep it to yourself.
+A session has your firmware, installed apps and personal data in it. Keep it to yourself.
+
+### Firmware files
+
+Which file each device takes. The sections below cover the ones that need more.
+
+| Device | NOR | NAND |
+|---|---|---|
+| Palm T\|X | 16 MiB | 132 MiB raw dump, with spare bytes |
+| Palm Treo 650 | [Palm updater EXE or ZIP](#palm-treo-650) | built from the updater |
+| Tungsten E2 | 8 MiB | 34,603,008 bytes raw dump, optional |
+| Tungsten E3 | the modified 8 MiB E2 ROM | optional |
+| Zire 31 | 3,997,696 bytes | none |
+| Palm Z22 | | 34,603,008-byte raw boot dump, with spare bytes |
+| Zire 72 | 14,942,208 bytes | none |
+| Sony CLIÉ TG50 | 13,041,664 bytes | none |
+| Tapwave Zodiac 1 and 2 | the 8,192,000 byte ROM, or Tapwave's Zodiac 1.1 update (the zip or the PRC in it) | none |
+| Pilot 1000 and 5000 | the same 512 KiB Palm OS 1.0 ROM, choose the model for its RAM size | none |
+| PalmPilot Personal and Professional | one 1 MiB Palm OS 2.0 ROM for the chosen model | none |
+| Pilot and PalmPilot with Palm 2 MB Upgrade | the upgrade card's Palm OS 3.0 ROM, choose the original Pilot or PalmPilot case | none |
+| Palm III, IIIx, IIIe, IIIxe, IIIc, V, Vx, m100 and m105 | one ROM file, 1.2 to 2.1 MB | none |
+| Palm m125, m130, m500, m505, m515, m520 and IBM WorkPad c500 | one ROM file, 2.4 to 4.2 MB | none |
+| AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
+| HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
+| Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](#microsoft-device-emulator) | built in the machine |
+| HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
+| Psion Series 3, Acorn Pocket Book | 512 KiB stock SIBO ROM for the chosen model | none |
+| Psion Siena | 1 MiB stock SIBO ROM | none |
+| Psion Series 3a, Pocket Book II, Series 3c, Series 3mx, Workabout and Workabout MX | 2 MiB stock SIBO ROM for the chosen model | none |
+| Psion Revo and Revo Plus | one 8 MiB EPOC ROM file | none |
+| Psion Revo 618c | one 16 MiB EPOC ROM file | none |
+| Psion Series 5mx | 16 MiB UK EPOC 1.05 (260) ROM | none |
+| Ericsson MC218 | 12 MiB English EPOC 1.05 (259) ROM | none |
+| Psion Series 5mx Pro | 128 KiB v1.09 bootloader | German EPOC 1.05 (319) or community-patched English 319, supplied as `SYS$ROM.BIN` or on a raw CompactFlash boot card |
+| Psion Series 5 | 6 MiB EPOC 1.01 (145) ROM, English, German, Italian or Dutch, or the known English 1.00 (113) dump with reconstructed kernel and loader code | none |
+| Oregon Osaris | 8 MiB EPOC 1.02 (209) ROM, English or French | none |
+| Geofox One | 8 MiB English EPOC 1.01 (146) ROM | none |
+| Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
+| Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
+
+Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on [Allow unsupported ROMs](#allow-unsupported-roms) in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](#psion-sibo). Which ROM each 68k device and the Zodiac take is above.
 
 ### Allow unsupported ROMs
 
@@ -782,9 +897,13 @@ Identities: the T|X's address comes from its image, so two clones of one T|X ima
 
 Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted Devices on all four, and serial (SPP) on the T|X, E2 and TG50. TG50 payload transfers aren't checked on Android. Other Bluetooth networking (LAN access, PAN) and other profiles aren't supported.
 
+## Windows and macOS
+
+The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and the dmg is for Apple silicon and Intel Macs. They're made as is and I haven't tried them. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
+
 ## Availability and limits
 
-What each device has, beyond the Devices table in the [README](../README.md#devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
+What each device has, beyond the [Devices](#devices) table. The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
 | | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
