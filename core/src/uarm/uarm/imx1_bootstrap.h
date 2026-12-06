@@ -440,6 +440,33 @@ class Imx1Bootstrap {
     static bool plainPagesWrite(uint32_t address) {
         return (address & 0xfffff000) == 0x00209000 || (address & 0xfffff000) == 0x00221000;
     }
+    // Everything plainPage reads but the addresses: two equal keys give the same pages. Outside register writes
+    // the key only changes towards more plain pages (the PCM DMA ending or going back to its first buffer).
+    struct PlainPagesKey {
+        uint32_t pcmSource = 0, pcmStart = 0, pcmLength = 0, control[2] = {}, bytes[2] = {};
+        bool pcmActive = false, modeSet[2] = {};
+        bool operator==(const PlainPagesKey& o) const {
+            return pcmActive == o.pcmActive && pcmSource == o.pcmSource && pcmStart == o.pcmStart &&
+                   pcmLength == o.pcmLength && control[0] == o.control[0] && control[1] == o.control[1] &&
+                   bytes[0] == o.bytes[0] && bytes[1] == o.bytes[1] && modeSet[0] == o.modeSet[0] &&
+                   modeSet[1] == o.modeSet[1];
+        }
+    };
+    PlainPagesKey plainPagesKey() const {
+        PlainPagesKey k;
+        k.pcmActive = dmaPcmActive;
+        if (dmaPcmActive) {
+            k.pcmSource = dmaPcmSource;
+            k.pcmStart = dmaChannels[10][0];
+            k.pcmLength = dmaChannels[10][2];
+        }
+        for (unsigned bank = 0; bank < 2; ++bank) {
+            k.control[bank] = sdram[bank].control;
+            k.bytes[bank] = sdram[bank].bytes;
+            k.modeSet[bank] = sdram[bank].modeSet;
+        }
+        return k;
+    }
     static bool isRamAddress(uint32_t address) {
         return (address >= 0x00300000 && address < 0x00400000) ||
                (address >= 0x08000000 && address < 0x10000000);

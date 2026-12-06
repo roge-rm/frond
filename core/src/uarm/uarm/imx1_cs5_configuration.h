@@ -608,7 +608,9 @@ class Imx1Cs5Configuration {
             advanceDisplay(step);
             clocks.advance(step);
             ticks -= step;
-            display.setClockSources(clocks.pixelRate(), clocks.systemRate());
+            Imx1GraphicsClocks::Rate pixel, system;
+            clocks.sourceRates(pixel, system);
+            display.setClockSources(pixel, system);
         }
     }
     Imx1BootstrapAccess boardAccess(uint32_t pc, uint32_t address, uint32_t size, bool write, uint32_t& value) {

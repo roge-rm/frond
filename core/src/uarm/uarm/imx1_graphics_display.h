@@ -102,7 +102,8 @@ class Imx1GraphicsDisplay {
             if (phase >= framePeriod) return 0;
             const uint64_t horizontal = activeWord(0x420) & 0x7ff;
             const uint64_t end = (activeWord(0x428) >> 16) & 0x3ff;
-            const uint64_t edge = (end * horizontal * pixelCycles) % framePeriod;
+            uint64_t edge = end * horizontal * pixelCycles;
+            if (edge >= framePeriod) edge %= framePeriod;
             const uint64_t blank = phase < edge ? edge - phase : edge + framePeriod - phase;
             ticks = std::min(ticks, imx1StepsUntil(pixelFraction.phase, pixelFraction.denominator,
                                                    rateNumerator, rateDenominator, std::min(framePeriod - phase, blank)));
@@ -128,14 +129,21 @@ class Imx1GraphicsDisplay {
                 const uint64_t elapsed = phase + pixelFraction.add(step * rateNumerator, rateDenominator);
                 const uint64_t horizontal = activeWord(0x420) & 0x7ff;
                 const uint64_t end = (activeWord(0x428) >> 16) & 0x3ff;
-                const uint64_t edge = (end * horizontal * pixelCycles) % framePeriod;
-                // Entry into the vertical blank interval, including end == total.
-                blankEvents += (elapsed + framePeriod - edge) / framePeriod -
-                               (phase + framePeriod - edge) / framePeriod;
-                const uint64_t crossed = elapsed / framePeriod;
-                frames += crossed;
-                phase = elapsed % framePeriod;
-                frameBoundary = crossed != 0;
+                uint64_t edge = end * horizontal * pixelCycles;
+                if (edge >= framePeriod) edge %= framePeriod;
+                if (phase < framePeriod && elapsed < framePeriod) {
+                    // Within the frame, as most steps are: the sums below without a divide.
+                    blankEvents += uint64_t(elapsed >= edge) - uint64_t(phase >= edge);
+                    phase = elapsed;
+                } else {
+                    // Entry into the vertical blank interval, including end == total.
+                    blankEvents += (elapsed + framePeriod - edge) / framePeriod -
+                                   (phase + framePeriod - edge) / framePeriod;
+                    const uint64_t crossed = elapsed / framePeriod;
+                    frames += crossed;
+                    phase = elapsed % framePeriod;
+                    frameBoundary = crossed != 0;
+                }
             }
             remaining -= step;
             const bool clocksDue = clockDelay && step >= clockDelay;
