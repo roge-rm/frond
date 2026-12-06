@@ -1,19 +1,29 @@
-# Frond
+<p align="center"><img src="doc/images/frond-icon.png" width="112" height="112" alt="Frond icon" /></p>
 
-Frond is a PDA emulator for Linux and Android, for running apps and games and writing your own. There are builds for Windows and macOS too, untested.
+<h1 align="center">Frond</h1>
 
-It runs Palm OS, Windows CE, Windows Mobile, Psion SIBO and EPOC, and Sharp Zaurus Linux devices. Depending on the model, Frond supports sound, cards, infrared, Bluetooth, sync and networking, and it saves sessions. The table below shows each one and what it has.
+<p align="center">A PDA emulator for Linux and Android: Palm OS, Windows CE and Windows Mobile, Psion, Zaurus.</p>
 
-Frond started as a fork of [CloudpilotEmu](https://github.com/cloudpilot-emu/cloudpilot-emu) (and [uARM](https://github.com/uARM-Palm/uARM)) but has since grown much larger in scope. Frond now emulates many devices beyond Palm OS, sports a customized version of the Dynarmic JIT, simulates a wide variety of peripherals and attached devices, provides a unified syncronization manager for PIM/application management, and more.
+<p align="center">
+  <a href="https://github.com/roge-rm/frond/releases/latest"><img src="https://img.shields.io/github/v/release/roge-rm/frond?label=release" alt="Latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="Licence: GPL-3.0" /></a>
+  <a href="https://hunke.ws/fdroid/repo?fingerprint=80438B253C257BCCE05CDCB9E3AC9B6174C2250659962B14FCBE7F32FD42D53E"><img src="https://img.shields.io/badge/F--Droid-my%20repo-1976d2?logo=fdroid&amp;logoColor=white" alt="F-Droid repo" /></a>
+  <a href="https://discord.gg/9Wun47jGC6"><img src="https://img.shields.io/badge/Discord-%23frond-5865f2?logo=discord&amp;logoColor=white" alt="Discord" /></a>
+</p>
 
-You need your own firmware for each device, none is included.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="doc/images/readme-devices-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="doc/images/readme-devices-light.png" />
+  <img src="doc/images/readme-devices-light.png" width="100%" alt="The Palm T|X, Tapwave Zodiac, iPAQ rx1950, Psion Revo and Sharp Zaurus SL-C3000 in Frond on Linux, side by side at about real relative size" />
+</picture>
 
-Let me know what works, what doesn't, and what you'd like in #frond [on my discord](https://discord.gg/9Wun47jGC6) - or open an issue here.
+Frond runs old PDAs on your computer or phone, for their apps and games or for writing your own. It covers Palm OS from the Pilot 1000 to the T|X and Zodiac, Windows CE and Windows Mobile, Psion SIBO and EPOC, and the Sharp Zaurus, with sound, cards, infrared, Bluetooth, sync and networking depending on the model, and it saves sessions. You need your own firmware for each device, none is included. Let me know what works, what doesn't, and what you'd like in #frond [on my discord](https://discord.gg/9Wun47jGC6), or open an issue here.
 
 Enjoy,<br>
 Dan
 
----
+<details>
+<summary>More screenshots</summary>
 
 <table>
   <tr>
@@ -43,105 +53,40 @@ Dan
   </tr>
 </table>
 
-- [Devices](#devices)
-- [Getting started](#getting-started)
-  - [Installing](#installing)
-  - [Firmware](#firmware)
-  - [Your first machine](#your-first-machine)
-- [What it does](#what-it-does)
-- [For developers](#for-developers)
-  - [Building](#building)
-- [Documentation](#documentation)
-- [Licence](#licence)
-- [Special Thanks](#special-thanks)
+</details>
 
 ## Devices
 
-| Device | OS | Screen | Card | [Sound](doc/using-frond.md#settings) | [IR](doc/using-frond.md#infrared) | [Bluetooth](doc/using-frond.md#bluetooth) | [Net](doc/using-frond.md#network) | [Host link](doc/using-frond.md#serial-port) |
-|---|---|---|---|---|---|---|---|---|
-| **Palm OS 5, ARM** | | | | | | | | |
-| Palm T\|X | 5.4 | 320×480 colour | SD | yes | yes | yes | virtual Wi-Fi | USB, serial |
-| Palm Treo 650 | 5.4 | 320×320 colour | SD | yes | yes | yes | GSM GPRS or Sprint 1x | USB, serial |
-| Tungsten E2 | 5.4 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB, serial |
-| Tungsten E3 | 5.4 | 320×480 colour | SD | yes | yes | | | USB, serial |
-| Zire 31 | 5.2 | 160×160 colour | SD | yes | yes | | | USB |
-| Palm Z22 | 5.4 | 160×160 colour | | speaker tones | yes | | | USB, IR |
-| Zire 72 | 5.2 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB |
-| Sony CLIÉ TG50 | 5.0 | 320×320 colour | Memory Stick | yes | yes | yes | | USB, serial |
-| Tapwave Zodiac 1 and 2 | 5.2 | 480×320 colour | two SD | yes | yes | yes | | USB, serial |
-| **Palm OS 1 to 4, 68k** | | | | | | | | |
-| Pilot 1000 and 5000 | 1.0 | 160×160 grey | | piezo | | | | serial |
-| PalmPilot Personal | 2.0 | 160×160 grey | | piezo | | | | serial |
-| PalmPilot Professional | 2.0 | 160×160 grey | | piezo | | | PPP | serial |
-| Pilot and PalmPilot with Palm 2 MB Upgrade | 3.0 | 160×160 grey | | piezo | yes | | PPP | serial |
-| Palm III | 3.0, 3.3 or 4.1 | 160×160 grey | | piezo | yes | | PPP | serial |
-| Palm IIIx | 3.1, 3.5 or 4.1 | 160×160 grey | | piezo | yes | | PPP | serial |
-| Palm IIIe | 3.1 | 160×160 grey | | piezo | yes | | PPP | serial |
-| Palm IIIxe | 3.5 | 160×160 grey | | piezo | yes | | PPP | serial |
-| Palm V | 3.1, 3.3 or 4.1 | 160×160 grey | | piezo | yes | | PPP | serial |
-| Palm Vx | 3.3 or 4.1 | 160×160 grey | | piezo | yes | | PPP | serial |
-| Palm IIIc | 4.1 | 160×160 colour | | piezo | yes | | PPP | serial |
-| Palm m100, m105 | 3.5 | 160×160 grey | | piezo | yes | | PPP | serial |
-| Palm m125 | 4.0 | 160×160 grey | SD or MMC | piezo | yes | | PPP | serial |
-| Palm m130 | 4.0 | 160×160 colour | SD or MMC | piezo | yes | | PPP | serial |
-| Palm m500 | 4.1 | 160×160 grey | SD or MMC | piezo | yes | | PPP | serial |
-| IBM WorkPad c500 | 4.0 | 160×160 grey | SD or MMC | piezo | yes | | PPP | serial |
-| Palm m505, m515 | 4.1 | 160×160 colour | SD or MMC | piezo | yes | | PPP | serial |
-| Palm m520 | 4.1 | 320×320 colour | SD or MMC | piezo | yes | | PPP | serial |
-| Sony CLIÉ T415 | 4.1 | 320×320 grey | Memory Stick | yes | yes | | PPP | USB, serial |
-| **Other** | | | | | | | | |
-| AlphaSmart Dana | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | USB Wi-Fi adapter | |
-| AlphaSmart Dana Wireless | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | built in | |
-| **Windows Mobile, ARM** | | | | | | | | |
-| HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
-| [Microsoft Device Emulator](doc/using-frond.md#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 6 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
-| **Windows CE, SH-3** | | | | | | | | |
-| HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
-| **Psion SIBO, V30** | | | | | | | | |
-| Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
-| Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
-| Psion Series 3c, Series 3mx | SIBO | 480×160 grey | two SSD slots | yes | yes | | | Remote Link |
-| Psion Siena | SIBO | 240×160 grey | external SSD drive | buzzer | yes | | | Remote Link |
-| Psion Workabout | SIBO | 240×100 grey | two SSD slots | buzzer | | | | LIF dock and expansion serial |
-| Psion Workabout MX | SIBO | 240×100 grey | two SSD slots | buzzer | yes | | PPP | LIF dock and expansion serial |
-| **Psion EPOC, ARM** | | | | | | | | |
-| Psion Revo | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
-| Psion Revo Plus (also sold as Diamond Mako) | EPOC R5 | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
-| Psion Revo 618c | EPOC R5, Chinese | 480×160 grey | | yes | yes | | IR phone or modem | PLP link |
-| Psion Series 5mx, Ericsson MC218, Series 5mx Pro | EPOC R5 | 640×240 grey | CompactFlash | yes | yes | | IR phone or modem | PLP link |
-| Psion Series 5 | EPOC R3, prototype R1 | 640×240 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
-| Oregon Osaris | EPOC R4 | 320×200 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
-| Geofox One | EPOC R3 | 640×320 grey | PC Card | yes | yes | | IR phone, serial or PC Card modem | PLP link |
-| **Linux, ARM** | | | | | | | | |
-| Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
-| Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
-| Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
-| Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
+- Palm OS 5: Palm T|X, Treo 650, Tungsten E2 and E3, Zire 31, Z22 and Zire 72, Sony CLIÉ TG50, Tapwave Zodiac 1 and 2.
+- Palm OS 1 to 4 and Dana: Pilot 1000 and 5000, PalmPilot Personal and Professional, the Palm 2 MB Upgrade, Palm III, IIIx, IIIe, IIIxe, IIIc, V and Vx, m100, m105, m125, m130, m500, m505, m515 and m520, IBM WorkPad c500, Sony CLIÉ T415, AlphaSmart Dana and Dana Wireless.
+- Windows CE and Windows Mobile: HP iPAQ rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX.
+- Psion SIBO: Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II.
+- Psion EPOC: Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One.
+- Sharp Zaurus: SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
 
-- The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](doc/using-frond.md#settings). The HP 360LX always runs Exact.
-- The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](doc/using-frond.md#68k-palm-serial-and-ppp).
-- The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](doc/using-frond.md#activesync).
-- The Microsoft Device Emulator runs Microsoft's SDK images, Pocket PC 2003 SE to Windows Mobile 6.5.3. A host folder is its Storage Card, it syncs with ActiveSync over DMA or COM1, and the phone images can call and text. See [Microsoft Device Emulator](doc/using-frond.md#microsoft-device-emulator).
-- The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](doc/using-frond.md#hp-360lx).
-- The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](doc/using-frond.md#psion-sibo).
-- The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](doc/using-frond.md#psion-revo), [Series 5mx family](doc/using-frond.md#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](doc/using-frond.md#psion-series-5-oregon-osaris-and-geofox-one).
-- The Zaurus clamshells run Sharp's Qtopia on Linux. Each takes its own NAND backup. The SL-C3000, SL-C3100 and SL-C3200 also need an internal CF image, which Frond can build. See [Sharp Zaurus setup](doc/using-frond.md#sharp-zaurus-sl-c3000).
+What each device supports is in [Devices](doc/using-frond.md#devices) and [Availability and limits](doc/using-frond.md#availability-and-limits).
 
-What each device has, and what isn't done yet, is in [Availability and limits](doc/using-frond.md#availability-and-limits) and its [Device notes](doc/using-frond.md#device-notes).
+## Features
 
-## Getting started
+- Sessions and saves: each machine has its own settings and speed, from the real device's up to Uncapped, and you can duplicate, export and import it. See [Running a machine](doc/using-frond.md#running-a-machine).
+- Buttons, keyboard and controllers: the device's own buttons and silkscreen, your keyboard or a game controller. See [Buttons, keys and controllers](doc/using-frond.md#buttons-keys-and-controllers).
+- Connections: infrared, Bluetooth, serial, a dial-up modem or mobile phone, and networking, between machines or Fronds on your network. See [Connections](doc/using-frond.md#connections).
+- Sync: [Sync Manager](doc/using-frond.md#sync-manager) and [HotSync](doc/using-frond.md#usb-hotsync) for Palm OS, [ActiveSync](doc/using-frond.md#activesync) for Windows Mobile and [Psion sync](doc/using-frond.md#psion-sync).
+- Printing: over infrared, serial or USB, to a PDF or a raw file. See [Printing over infrared](doc/using-frond.md#printing-over-infrared).
+- Debugger: GDB for ARM, Thumb and PACE, and prc-tools gdb for the 68k Palms. See [GDB and PACE monitor](doc/developer-reference.md#gdb-and-pace-monitor).
 
-### Installing
+The rest is in [Using Frond](doc/using-frond.md) and the [Developer reference](doc/developer-reference.md).
 
-#### Android
+## Install
 
-Android 8 or newer. Add [my F-Droid repo](https://hunke.ws/fdroid/repo?fingerprint=80438B253C257BCCE05CDCB9E3AC9B6174C2250659962B14FCBE7F32FD42D53E), then search for Frond. F-Droid offers new versions as updates.
+- Android 8 or newer: add [my F-Droid repo](https://hunke.ws/fdroid/repo?fingerprint=80438B253C257BCCE05CDCB9E3AC9B6174C2250659962B14FCBE7F32FD42D53E) and search for Frond, which then offers new versions as updates, or get the APK from [Releases](https://github.com/roge-rm/frond/releases).
+- Linux: on Debian 13 (Trixie) and the 64-bit Raspberry Pi OS based on it, `sudo apt install frond` from my apt repo (set up below), or the amd64 or arm64 `.deb` from [Releases](https://github.com/roge-rm/frond/releases). On other distributions use the x86_64 or aarch64 AppImage.
+- Windows and macOS: the installer (`Frond-*-setup.exe`) or zip for 64-bit Windows and the dmg for Apple silicon or Intel Macs are in [Releases](https://github.com/roge-rm/frond/releases), made as is and untested. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
 
-Or get the APK from [Releases](https://github.com/roge-rm/frond/releases).
+<details>
+<summary>Linux setup</summary>
 
-#### Linux
-
-On Debian 13 (Trixie) and the 64-bit Raspberry Pi OS based on it, the easiest way is my apt repo, so it updates with the rest of the system. Add it once:
+Add my apt repo once, so Frond updates with the rest of the system:
 
 ```
 sudo curl -fsSLo /etc/apt/keyrings/hunke.asc https://hunke.ws/apt/hunke.asc
@@ -149,82 +94,17 @@ echo "deb [signed-by=/etc/apt/keyrings/hunke.asc] https://hunke.ws/apt stable ma
 sudo apt update
 ```
 
-Then `sudo apt install frond`. It shows up in the application menu.
+Then `sudo apt install frond`. It shows up in the application menu. A `.deb` from Releases installs with `sudo apt install ./frond_*.deb`.
 
-Or get the `.deb` for your machine, amd64 or arm64, from [Releases](https://github.com/roge-rm/frond/releases) and install it with `sudo apt install ./frond_*.deb`.
+The AppImage needs a fairly recent distribution, Debian 12 or Ubuntu 22.10 or newer. Make it executable and run it. It needs FUSE, which most desktops have. If it won't start, install `fuse3`, or run it with `--appimage-extract-and-run`.
 
-On other distributions get the AppImage for x86_64 or aarch64 from [Releases](https://github.com/roge-rm/frond/releases), make it executable and run it. It needs a fairly recent distribution, Debian 12 or Ubuntu 22.10 or newer.
+</details>
 
-It needs FUSE, which most desktops have. If it won't start, install `fuse3`, or run it with `--appimage-extract-and-run`.
+## Firmware
 
-#### Windows and macOS
+Which file each device takes, and how to add a machine from it, is in [Firmware files](doc/using-frond.md#firmware-files) and [Firmware and machines](doc/using-frond.md#firmware-and-machines).
 
-These builds are made as is and I haven't tried them. Get them from [Releases](https://github.com/roge-rm/frond/releases): the installer (`Frond-*-setup.exe`) or the zip for 64-bit Windows, and the dmg for an Apple silicon or Intel Mac. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
-
-### Firmware
-
-| Device | NOR | NAND |
-|---|---|---|
-| Palm T\|X | 16 MiB | 132 MiB raw dump, with spare bytes |
-| Palm Treo 650 | [Palm updater EXE or ZIP](doc/using-frond.md#palm-treo-650) | built from the updater |
-| Tungsten E2 | 8 MiB | 34,603,008 bytes raw dump, optional |
-| Tungsten E3 | the modified 8 MiB E2 ROM | optional |
-| Zire 31 | 3,997,696 bytes | none |
-| Palm Z22 | | 34,603,008-byte raw boot dump, with spare bytes |
-| Zire 72 | 14,942,208 bytes | none |
-| Sony CLIÉ TG50 | 13,041,664 bytes | none |
-| Tapwave Zodiac 1 and 2 | the 8,192,000 byte ROM, or Tapwave's Zodiac 1.1 update (the zip or the PRC in it) | none |
-| Pilot 1000 and 5000 | the same 512 KiB Palm OS 1.0 ROM, choose the model for its RAM size | none |
-| PalmPilot Personal and Professional | one 1 MiB Palm OS 2.0 ROM for the chosen model | none |
-| Pilot and PalmPilot with Palm 2 MB Upgrade | the upgrade card's Palm OS 3.0 ROM, choose the original Pilot or PalmPilot case | none |
-| Palm III, IIIx, IIIe, IIIxe, IIIc, V, Vx, m100 and m105 | one ROM file, 1.2 to 2.1 MB | none |
-| Palm m125, m130, m500, m505, m515, m520 and IBM WorkPad c500 | one ROM file, 2.4 to 4.2 MB | none |
-| AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
-| HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
-| Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](doc/using-frond.md#microsoft-device-emulator) | built in the machine |
-| HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
-| Psion Series 3, Acorn Pocket Book | 512 KiB stock SIBO ROM for the chosen model | none |
-| Psion Siena | 1 MiB stock SIBO ROM | none |
-| Psion Series 3a, Pocket Book II, Series 3c, Series 3mx, Workabout and Workabout MX | 2 MiB stock SIBO ROM for the chosen model | none |
-| Psion Revo and Revo Plus | one 8 MiB EPOC ROM file | none |
-| Psion Revo 618c | one 16 MiB EPOC ROM file | none |
-| Psion Series 5mx | 16 MiB UK EPOC 1.05 (260) ROM | none |
-| Ericsson MC218 | 12 MiB English EPOC 1.05 (259) ROM | none |
-| Psion Series 5mx Pro | 128 KiB v1.09 bootloader | German EPOC 1.05 (319) or community-patched English 319, supplied as `SYS$ROM.BIN` or on a raw CompactFlash boot card |
-| Psion Series 5 | 6 MiB EPOC 1.01 (145) ROM, English, German, Italian or Dutch, or the known English 1.00 (113) dump with reconstructed kernel and loader code | none |
-| Oregon Osaris | 8 MiB EPOC 1.02 (209) ROM, English or French | none |
-| Geofox One | 8 MiB English EPOC 1.01 (146) ROM | none |
-| Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
-| Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
-| Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
-
-Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on [Allow unsupported ROMs](doc/using-frond.md#allow-unsupported-roms) in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](doc/using-frond.md#psion-sibo). Which ROM each 68k device and the Zodiac take is in [Firmware and machines](doc/using-frond.md#firmware-and-machines).
-
-### Your first machine
-
-On Linux use File → Firmware… or Add device, on Android import the firmware when you add a device. Add device starts a new machine with its own settings. Go through the device's own setup the first time. If taps land in the wrong spot, calibrate the screen in Prefs on Palm OS, or Settings, System, Screen on Windows Mobile.
-
-## What it does
-
-- Sessions: each machine is a session you can rename, duplicate, export, import or delete. There's no autosave, so save often. See [Running a machine](doc/using-frond.md#running-a-machine).
-- Screen and buttons: the screen scales to fit and stays sharp. Use the device's buttons and silkscreen, your keyboard or a game controller. See [Buttons, keys and controllers](doc/using-frond.md#buttons-keys-and-controllers).
-- Settings: each machine has its own display, sound, battery, speed and engine. Speed goes from Original, the real device's speed, up to Uncapped. See [Settings](doc/using-frond.md#settings).
-- Apps and cards: install PRC and PDB files, CABs on the rx1950 and Device Emulator, or SIS files on the ARM Psions. Cards live in a drawer, and Files copies to and from them. See [Apps](doc/using-frond.md#apps) and [Storage cards](doc/using-frond.md#storage-cards).
-- Connections: infrared, Bluetooth and serial link machines on one computer or on paired Fronds on your network. On Linux serial and USB also go to a PTY or TCP port. See [Connections](doc/using-frond.md#connections).
-- Modem and phones: the 68k Palms have a snap-on modem, and most ARM Palm OS devices dial through a mobile phone over infrared or Bluetooth, onto the internet. See [Dial-up modem](doc/using-frond.md#dial-up-modem).
-- Printing: every device with infrared prints to "Frond Printer", the Psions and the HP 360LX also over serial, and the Danas to a USB printer, as a PDF or a raw file. See [Printing over infrared](doc/using-frond.md#printing-over-infrared).
-- Zodiac music: Zodiac games can play their music through a SoundFont you have or a MIDI device, like a synth, instead of the FM chip. See [Music output](doc/using-frond.md#music-output).
-- Low-latency audio: less delay between a tap and the sound, for music apps like SunVox. See [Low-latency audio](doc/using-frond.md#low-latency-audio).
-- [Sync Manager](doc/using-frond.md#sync-manager) syncs Palm OS contacts, calendar, tasks and memos. [External HotSync](doc/using-frond.md#usb-hotsync) can use pilot-link.
-- Desktop [Sync Manager](doc/using-frond.md#queue-applications-from-an-installer) unpacks supported Windows installers. On Linux and Windows it can also run compatible Palm conduits during HotSync.
-- [ActiveSync](doc/using-frond.md#activesync) also syncs rx1950 files and simple Notes, and copies files to the Device Emulator. The built-in sync runs on Windows and external sync can use SynCE.
-
-## For developers
-
-- The [debugger](doc/developer-reference.md#gdb-and-pace-monitor) works with GDB: ARM and Thumb stepping, breakpoints, PACE inspection and 68k stepping, no watchpoints yet. On Android turn on the gdb server in Settings.
-- [Developer reference](doc/developer-reference.md) has the command line, console, control socket, replay files, GDB and environment variables.
-
-### Building
+## Building
 
 On Debian 13 (Trixie):
 
@@ -237,30 +117,20 @@ make -j4
 ./out/frond-desktop
 ```
 
-`make deb` builds a Debian package in `out/` instead, which also needs `dpkg-dev` and `binutils`. Neither the packages nor the APK have firmware or apps in them.
-
-The Android app is in `android/` and builds with Gradle (`./gradlew assembleDebug`). On top of the packages above it needs `meson` and a JDK, 17 or newer (`sudo apt install meson openjdk-21-jdk`), and the Android SDK with its location in `ANDROID_HOME` or `android/local.properties`. Install NDK 28.2.13676358 and CMake 4.1.2 into the SDK first (`sdkmanager "ndk;28.2.13676358" "cmake;4.1.2"`). The first build downloads and builds GLib and libslirp for Android, so it needs internet access.
-
-The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynarmic`.
-
-## Documentation
-
-- [Using Frond](doc/using-frond.md) covers machines, settings, keys, cards and connections.
-
----
+`make deb` and the Android app are in [Building](doc/developer-reference.md#building).
 
 ## Licence
 
 Frond is free software under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE).
 
-It's built on [CloudpilotEmu](https://github.com/cloudpilot-emu/cloudpilot-emu) (its execution core, PACE support and SDL frontend) and Dmitry Grinberg's [uARM](https://github.com/uARM-Palm/uARM) TX board model. Thanks to their authors.
+Frond started as a fork of [CloudpilotEmu](https://github.com/cloudpilot-emu/cloudpilot-emu) and [uARM](https://github.com/uARM-Palm/uARM) and has grown much larger in scope. It now emulates many devices beyond Palm OS, has its own version of the Dynarmic JIT, simulates a wide range of peripherals and attached devices, has one synchronization manager for PIM data and apps, and more. It's still built on CloudpilotEmu (its execution core, PACE support and SDL frontend) and Dmitry Grinberg's uARM TX board model. Thanks to their authors.
 
 The firmware and apps for these devices have their own licences and you need to supply them yourself.
 
 ## Special Thanks
 
-Frond started as a solo project but grew almost right away and has turned into a small community project. 
+Frond started as a solo project and turned into a small community project almost right away.
 
-Thank you to [palmtoplover777](https://github.com/dyharlan) especially as they have been a constant source of ideas, inspiration, hints, clues, and bug reports that have kept the project progressing. The Zodiac emulator would not have happened without their essential contributions.
+Thank you especially to [palmtoplover777](https://github.com/dyharlan), a constant source of ideas, inspiration, hints, clues and bug reports that have kept the project going. The Zodiac emulator wouldn't have happened without their contributions.
 
-Thanks as well to the authors of the [CERF](https://cerf.cx/) and [WindEmu](https://github.com/Treeki/WindEmu), and to [Gadgetoid](https://github.com/Gadgetoid), author of [sh3-emu](https://github.com/Gadgetoid/sh3-emu). Their work has been immensely helpful.
+Thanks as well to the authors of [CERF](https://cerf.cx/) and [WindEmu](https://github.com/Treeki/WindEmu), and to [Gadgetoid](https://github.com/Gadgetoid), author of [sh3-emu](https://github.com/Gadgetoid/sh3-emu). Their work has been immensely helpful.
