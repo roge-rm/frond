@@ -901,10 +901,9 @@ uint32_t* SocIMX1::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirty
     const bool acquired = panel != nullptr;
     // After a load or a reset the frame the machine already has is shown again.
     if (!panel && redraw) panel = imx1MachinePeekFrame(machine, width, height);
-    if (panel && width == zodiacPanelWidth && height == zodiacPanelHeight) {
-        std::copy(panel, panel + view.size(), view.begin());
-        framePending = true;
-    }
+    // A frame handed over before and not taken (no ResetPendingFrame) is the machine's frame as it is now.
+    if (!panel && framePending) panel = imx1MachinePeekFrame(machine, width, height);
+    framePending = panel && width == zodiacPanelWidth && height == zodiacPanelHeight;
     if (acquired) imx1MachineAcknowledgeFrame(machine);
     if (redraw) {
         // The redraw a resize or rotation asked for is done, so the next one is noticed.
@@ -914,7 +913,8 @@ uint32_t* SocIMX1::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirty
     if (!framePending) return nullptr;
     firstDirtyLine = 0;
     lastDirtyLine = zodiacPanelHeight - 1;
-    return view.data();
+    // The frontends only read it; the interface hands out a writable pointer.
+    return const_cast<uint32_t*>(panel);
 }
 
 void SocIMX1::AnalogStick(float x, float y) {

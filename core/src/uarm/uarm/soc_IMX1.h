@@ -458,9 +458,8 @@ class SocIMX1 : public SoC, public RomPace {
     bool halted{false};
     bool hostTimeLimit{true};
 
-    // The panel frame handed to the frontend, a copy, so the machine's frame is acknowledged at
-    // once. The frontend turns it on the GPU.
-    std::vector<uint32_t> view = std::vector<uint32_t>(size_t(zodiacPanelWidth) * zodiacPanelHeight);
+    // GetPendingFrame hands the frontend the machine's own pixels, to be read before the machine runs again (the
+    // frontends copy them at once), and acknowledges the machine's frame. The frontend turns it on the GPU.
     bool framePending{false}, redraw{true};
     GuestOrientationTracker orientationTracker;
     // The stick as the host pushed it, and the quarter turns the guest's screen has: the guest gets the
