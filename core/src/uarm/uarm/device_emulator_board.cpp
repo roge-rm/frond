@@ -1,6 +1,7 @@
 #include "device_emulator_board.h"
 
 #include <algorithm>
+#include <iostream>
 #include <string_view>
 
 #include "CPU.h"
@@ -1352,6 +1353,13 @@ S3cAccess Board::ioAccess(uint32_t address, unsigned size, bool write, uint32_t&
             if (address == 0x500f4004)
                 registers.folder[3] = cardDetachPending && value != 10 ? 1 :
                     card.execute(*soc, registers.folder[0], value);
+            if (address == 0x500f4004 && card.store() && card.store()->lost()) {
+                // The guest still reads this command's result; the eject clears the other registers.
+                const auto result = registers.folder[3];
+                std::cerr << "Folder share: access lost, Storage Card removed" << std::endl;
+                setCardStore(nullptr);
+                registers.folder[3] = result;
+            }
         }
         return S3cAccess::ok;
     }

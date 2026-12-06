@@ -45,6 +45,7 @@ SOURCE_CXX =		 					\
 	uarm/soc_PalmZ22.cpp				\
 	uarm/device_emulator_board.cpp		\
 	uarm/device_emulator_folder.cpp		\
+	uarm/device_emulator_folder_doc.cpp		\
 	uarm/device_emulator_folder_host.cpp	\
 	uarm/device_emulator_nor.cpp		\
 	uarm/s3c2442_machine.cpp			\
