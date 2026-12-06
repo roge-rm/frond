@@ -1,6 +1,7 @@
 #ifndef FROND_DEVICE_EMULATOR_FIRMWARE_H
 #define FROND_DEVICE_EMULATOR_FIRMWARE_H
 
+#include "device_emulator_storage.h"
 #include "device_profile5.h"
 
 #include <cstddef>
@@ -34,6 +35,9 @@ bool IsImageCandidate(const uint8_t* prefix, size_t prefixSize, size_t imageSize
 std::string ImageLabel(const ImageProfile& profile);
 DisplayMode ImageDisplayMode(const ImageProfile& profile);
 bool HasCellular(const ImageProfile& profile);
+
+// WM 6.x images, whose Storage size can be set (device_emulator_storage.h).
+bool HasStorageSetting(const ImageProfile& profile);
 const ImageProfile* Identify(const uint8_t* data, size_t size, std::string& error);
 
 struct BootSpan {

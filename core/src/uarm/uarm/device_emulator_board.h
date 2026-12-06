@@ -27,6 +27,8 @@ class Board final : private S3c2410BoardBus {
         uint16_t height = 320;
         Engine engine = Engine::automatic;
         Edition edition = Edition::professional;
+        // WM 6.x Storage size, patched into the new machine's NOR. A saved NOR keeps it.
+        unsigned storageMib = defaultStorageMib;
     };
 
     // Copies the image into NOR or keeps the records needed to reload SDRAM on reset.

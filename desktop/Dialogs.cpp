@@ -845,6 +845,12 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     };
     mdeRam = choice(tr("RAM"), {{tr("Image default"), "0"}, {"64 MiB", "64"},
                                 {"128 MiB", "128"}, {"256 MiB", "256"}}, QString::number(prefs.mdeRamMib));
+    // WM 6.x Storage; 0 keeps the image's 32 MiB.
+    mdeStorage = choice(tr("Storage"), {{"32 MiB", "0"}, {"64 MiB", "64"}, {"128 MiB", "128"}},
+                        QString::number(prefs.mdeStorageMib));
+    mdeStorageNote = new QLabel(tr("Only 2 MB of Storage with 64 MiB of RAM"), mdeSettings);
+    mdeForm->addRow(QString(), mdeStorageNote);
+    connect(mdeRam, &QComboBox::currentIndexChanged, this, [this] { updateMdeStorage(); });
     mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
                                                 {"NE2000", "ne2000"}}, prefs.mdeNetwork);
     mdeFolder = new QLineEdit(prefs.mdeFolder, mdeSettings);
@@ -1187,7 +1193,11 @@ frondSessions::Preferences MachineSettings::values() const {
     prefs.showMips = showMips->isChecked();
     if (frondFirmware::isMde(device)) {
         prefs.mdeImage = mdeImage;
-        if (newMachine) prefs.mdeRamMib = mdeRam->currentData().toInt();
+        if (newMachine) {
+            prefs.mdeRamMib = mdeRam->currentData().toInt();
+            const auto* image = deviceEmulator::FindImage(mdeImage.toStdString());
+            prefs.mdeStorageMib = image && deviceEmulator::HasStorageSetting(*image) ? mdeStorage->currentData().toInt() : 0;
+        }
         prefs.mdeNetwork = mdeNetwork->currentData().toString();
         prefs.mdeFolder = mdeFolder->text();
         prefs.mdeSync = mdeSync->currentData().toString();
@@ -1294,6 +1304,7 @@ void MachineSettings::setMdeImage(const QString& id) {
     const auto* image = deviceEmulator::FindImage(id.toStdString());
     mdeImageLabel->setVisible(image && !newMachine);
     if (image) mdeImageLabel->setText(QString::fromStdString(deviceEmulator::ImageLabel(*image)));
+    updateMdeStorage();
     const bool cellular = image && deviceEmulator::HasCellular(*image);
     mdeCellular->setEnabled(cellular);
     mdeCellular->setToolTip(cellular ? QString() : tr("This image has no cellular radio driver"));
@@ -1319,6 +1330,26 @@ void MachineSettings::setMdeImage(const QString& id) {
     for (auto* box : {mdeCom1, mdeCom2, mdeCom3, mdeInfrared})
         if (box->isEnabled()) box->setToolTip(tr("Host serial isn't available on Windows yet"));
 #endif
+}
+
+void MachineSettings::updateMdeStorage() {
+    const auto* image = deviceEmulator::FindImage(mdeImage.toStdString());
+    const bool shown = image && deviceEmulator::HasStorageSetting(*image);
+    auto* form = qobject_cast<QFormLayout*>(mdeSettings->layout());
+    form->setRowVisible(mdeStorage, shown);
+    const unsigned ram = mdeRam->currentData().toUInt() ? mdeRam->currentData().toUInt() : image ? image->ramMib : 0;
+    form->setRowVisible(mdeStorageNote, shown && ram == 64);
+    mdeStorage->setEnabled(newMachine);
+    if (!shown) return;
+    auto* model = qobject_cast<QStandardItemModel*>(mdeStorage->model());
+    int fitting = 0;
+    for (int i = 0; i < mdeStorage->count(); ++i) {
+        const unsigned storage = mdeStorage->itemData(i).toUInt();
+        const bool fits = deviceEmulator::StorageFits(storage ? storage : deviceEmulator::defaultStorageMib, ram);
+        if (model) model->item(i)->setEnabled(fits);
+        if (fits && i <= mdeStorage->currentIndex()) fitting = i;
+    }
+    if (newMachine) mdeStorage->setCurrentIndex(fitting);
 }
 
 void MachineSettings::setDevice(Device device) {
@@ -1377,6 +1408,7 @@ void MachineSettings::setDevice(Device device) {
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
     mdeScroll->setVisible(frondFirmware::isMde(device));
     mdeRam->setEnabled(newMachine);
+    updateMdeStorage();
     const bool osarisSetup = newMachine && int(device) == deviceTypeOregonOsaris;
     workaboutSettings->setVisible(deviceTypeIsWorkabout5(int(device)));
     const int laser = workaboutSerial->findData("laser");

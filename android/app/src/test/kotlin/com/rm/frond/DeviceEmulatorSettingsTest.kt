@@ -37,6 +37,30 @@ class DeviceEmulatorSettingsTest {
         assertFalse(settings.radioEnabled(false))
     }
 
+    @Test fun storageOnlyOnNewWm6Machines() {
+        val wm6 = DeviceEmulator.Image("wm6pro-qvga", "WM 6", cellular = true, storage = true, ramMib = 128)
+        val ppc = DeviceEmulator.Image("ppc2003se", "PPC", cellular = false, storage = false, ramMib = 64)
+        val settings = DeviceEmulatorSettings(image = wm6.id, storage = 64)
+        assertEquals(listOf(0, 64), settings.storageChoices(wm6))
+        assertEquals(listOf(0, 64, 128), settings.copy(ram = 256).storageChoices(wm6))
+        assertEquals(listOf(0), settings.copy(ram = 64).storageChoices(wm6))
+        assertEquals(emptyList<Int>(), settings.storageChoices(ppc))
+        assertEquals(64, settings.copy(ram = 256, storage = 128).copy(ram = 0).fitStorage(wm6).storage)
+        assertEquals(0, settings.copy(ram = 64).fitStorage(wm6).storage)
+        assertEquals(0, settings.fitStorage(ppc).storage)
+        assertEquals(128, settings.copy(ram = 256, storage = 128).fitStorage(wm6).storage)
+
+        fun args(s: DeviceEmulatorSettings, cold: Boolean) = s.arguments(cold, false).chunked(2).associate { it[0] to it[1] }
+        assertEquals("64", args(settings, true)["--mde-storage"])
+        assertFalse(args(settings, false).containsKey("--mde-storage"))
+        assertFalse(args(settings.copy(storage = 0), true).containsKey("--mde-storage"))
+
+        val saved = DeviceEmulatorSettings.from(settings.copy(ram = 256, storage = 128).json())
+        assertEquals(128, saved.storage)
+        assertEquals(0, DeviceEmulatorSettings.from(settings.json().put("storage", 96)).storage)
+        assertEquals(0, DeviceEmulatorSettings.from(org.json.JSONObject()).storage)
+    }
+
     @Test fun serialChoicesRoundTrip() {
         assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("off"))
         assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial(""))

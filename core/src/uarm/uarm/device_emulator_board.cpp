@@ -357,6 +357,20 @@ std::unique_ptr<Board> Board::create(const BootImage& boot, const Options& optio
             board->records.push_back({span.physical, {span.data, span.data + span.size}});
         }
     }
+    if (options.storageMib != defaultStorageMib) {
+        if (!StorageFits(options.storageMib, options.ramMib)) {
+            error = "Storage of " + std::to_string(options.storageMib) + " MiB needs at least " +
+                    std::to_string(options.storageMib + 64) + " MiB of RAM";
+            return nullptr;
+        }
+        const size_t offset = boot.record || boot.spans.size() != 1 || boot.spans[0].physical
+            ? 0 : FindStorageSize(boot.spans[0].data, boot.spans[0].size);
+        if (!offset) {
+            error = "This image has a fixed Storage size";
+            return nullptr;
+        }
+        putLittle(board->nor.arrayData() + offset, 4, options.storageMib * mib);
+    }
     auto socOptions = S3c2442Options::forDeviceEmulator();
     socOptions.ramBytes = options.ramMib * mib;
     socOptions.deviceEmulatorRecord = boot.record;

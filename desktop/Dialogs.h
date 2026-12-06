@@ -65,7 +65,10 @@ class MachineSettings : public QWidget {
     QGroupBox* mdeSettings;
     QScrollArea* mdeScroll;
     QLabel* mdeImageLabel;
-    QComboBox *mdeRam, *mdeNetwork, *mdeSync;
+    QComboBox *mdeRam, *mdeStorage, *mdeNetwork, *mdeSync;
+    // A warning under Storage when RAM leaves no room for the store.
+    QLabel* mdeStorageNote;
+    void updateMdeStorage();
     QLineEdit *mdeFolder;
     // Serial choices: Off, ActiveSync (COM1), Terminal (PTY), Wait for a peer (with the port), a stored Unix socket.
     QComboBox *mdeCom1, *mdeCom2, *mdeCom3, *mdeInfrared, *mdeCellular;

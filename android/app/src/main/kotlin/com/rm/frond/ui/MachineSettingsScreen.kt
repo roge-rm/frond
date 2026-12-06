@@ -127,8 +127,9 @@ fun MachineSettingsScreen(model: HomeModel) {
                 }
                 val image = DeviceEmulator.lookup(settings.image) ?: savedImage ?: images.firstOrNull().takeUnless { editing }
                 fun change(next: com.rm.frond.DeviceEmulatorSettings) {
+                    val nextImage = DeviceEmulator.lookup(next.image) ?: image
                     model.changeMachineSettings(draft.settings.copy(deviceEmulatorSettings = next.copy(
-                        image = next.image.ifEmpty { image?.id.orEmpty() })))
+                        image = next.image.ifEmpty { image?.id.orEmpty() }).fitStorage(nextImage)))
                 }
                 Header("Device Emulator")
                 if (!editing) {
@@ -139,6 +140,16 @@ fun MachineSettingsScreen(model: HomeModel) {
                     TextButton(onClick = { model.openFirmware(draft.device) }) { Text("Import image") }
                     Choice("RAM", settings.ram, listOf(0, 64, 128, 256), { if (it == 0) "Image default" else "$it MiB" }) {
                         change(settings.copy(ram = it))
+                    }
+                    if (image?.storage == true) {
+                        val fits = settings.storageChoices(image)
+                        Choice("Storage", settings.storage, listOf(0) + com.rm.frond.DeviceEmulatorSettings.STORAGE_SIZES,
+                            { if (it == 0) "32 MiB" else "$it MiB" }, { if (it in fits) null else "Needs ${it + 64} MiB of RAM" }) {
+                            change(settings.copy(storage = it))
+                        }
+                        if (settings.ramMib(image) == 64)
+                            Text(com.rm.frond.DeviceEmulatorSettings.LOW_STORAGE_WARNING, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall)
                     }
                 } else if (image != null) Text(image.label)
                 val adapters = mapOf("off" to "Off", "cs8900" to "CS8900", "ne2000" to "NE2000")
