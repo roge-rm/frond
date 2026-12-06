@@ -336,6 +336,13 @@ inline bool z22Nand(QFile& file) {
     });
 }
 
+// The Z22 boot signatures at any image size, for the unsupported setting.
+inline bool z22NandHeader(QFile& file) {
+    return file.size() >= qint64(palmZ22NandHeaderBytes5) && palmZ22NandHeader5([&](size_t at, uint8_t* bytes, size_t count) {
+        return file.seek(at) && file.read(reinterpret_cast<char*>(bytes), count) == qint64(count);
+    });
+}
+
 // An EPOC ROM image's kind from its header (deviceProfileEpocRom5).
 inline DeviceEpocRom5 epocRom(QFile& rom) {
     const qint64 size = rom.size();
@@ -389,7 +396,7 @@ inline QString unsupportedWarning() { return QStringLiteral("Frond doesn't recog
 // Check a Psion ROM against the chosen machine.
 inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString& nandPath, Unsupported* unsupported = nullptr) {
     const auto name = deviceName(device);
-    if (rom == DeviceEpocRom5::series5Early) return QStringLiteral("This Series 5 build 113 dump doesn't match the supported image.");
+    if (rom == DeviceEpocRom5::series5Early) return QStringLiteral("This Series 5 build 113 dump can't start. Its loader code is damaged and Frond only repairs the supported dump.");
     if (rom == DeviceEpocRom5::none) return QStringLiteral("This file isn't a %1 ROM image.").arg(name);
     if (!deviceProfileTakesEpocRom5(int(device), rom) &&
         !(rom != DeviceEpocRom5::series5mxPro && unsupported && unsupported->tolerate())) {
@@ -500,7 +507,8 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         if (chosen != Device::automatic && chosen != Device::z22)
             return QStringLiteral("This is a Palm Z22 NAND image. Choose Palm Z22.");
         // An unsupported Z22 NAND still needs the raw size with spare bytes.
-        if (!bootNand && !(chosen == Device::z22 && nor.size() == qint64(palmZ22NandBytes5) && unsupported && unsupported->tolerate()))
+        // An unsupported Z22 NAND takes any size that holds the boot headers (the core pads or cuts it), or the raw size without them.
+        if (!bootNand && !(chosen == Device::z22 && (nor.size() == qint64(palmZ22NandBytes5) || z22NandHeader(nor)) && unsupported && unsupported->tolerate()))
             return QStringLiteral("Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes.");
         if (!nandPath.isEmpty()) return QStringLiteral("The Palm Z22 takes one NAND image.");
         if (resolved) *resolved = Device::z22;

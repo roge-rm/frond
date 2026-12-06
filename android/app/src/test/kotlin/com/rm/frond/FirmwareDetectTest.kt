@@ -321,6 +321,49 @@ class FirmwareDetectTest {
         assertNull(Firmware.check(Device.byId("alphasmart-dana-wireless")!!, rom, null))
     }
 
+    // Allow unsupported ROMs on the 68k devices: a ROM recognised as another device is taken with the setting on.
+    @Test fun palm68kRomRecognisedAsAnotherDeviceFollowsTheSetting() {
+        val rom = dana()
+        val other = checkNotNull(Device.byId("pilot-1000"))
+        assertEquals("This is an ${Device.byId("alphasmart-dana")!!.label} ROM. Choose ${Device.byId("alphasmart-dana")!!.label}.",
+            Firmware.check(other, rom, null, false, Firmware.Unsupported(false)))
+        val on = Firmware.Unsupported(true)
+        assertNull(Firmware.check(other, rom, null, true, on))
+        assertTrue(on.used)
+        assertNotNull(Firmware.check(other, rom, tmp.newFile(), true, Firmware.Unsupported(true)))
+        val own = Firmware.Unsupported(true)
+        assertNull(Firmware.check(Device.byId("alphasmart-dana")!!, rom, null, true, own))
+        assertFalse(own.used)
+    }
+
+    // Allow unsupported ROMs on the Z22: a NAND with the boot headers at another size is taken; below the headers it isn't.
+    @Test fun z22NandOfAnySizeFollowsTheSetting() {
+        val z22 = checkNotNull(Device.byId("palm-z22"))
+        fun image(size: Long) = tmp.newFile().apply {
+            RandomAccessFile(this, "rw").use { f ->
+                f.setLength(size)
+                fun put(at: Long, b: ByteArray) { if (at + b.size <= size) { f.seek(at); f.write(b) } }
+                put(0, byteArrayOf(0x18, 0xf0.toByte(), 0x9f.toByte(), 0xe5.toByte()))
+                put(0x40, "sectIPL1".toByteArray()); put(0x58, "TIGA".toByteArray())
+                put(0x1a0, byteArrayOf(0x04, 0, 0, 0x4c)); put(0x5a4, byteArrayOf(0x0c, 0, 0, 0x4e))
+                put(0x14a10, "sectSPL1".toByteArray())
+            }
+        }
+        val raw = "Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."
+        for (size in listOf(34_603_008L - 528 * 64, 34_603_008L + 528 * 64, 0x14a18L)) {
+            val f = image(size)
+            assertEquals(raw, Firmware.check(z22, f, null, false, Firmware.Unsupported(false)))
+            val on = Firmware.Unsupported(true)
+            assertNull("$size", Firmware.check(z22, f, null, false, on))
+            assertTrue(on.used)
+            assertEquals("The Palm Z22 takes one NAND image.", Firmware.check(z22, f, tmp.newFile(), false, Firmware.Unsupported(true)))
+        }
+        // Too short to hold the boot headers, or no headers at the wrong size.
+        assertEquals(raw, Firmware.check(z22, image(0x14a17L), null, false, Firmware.Unsupported(true)))
+        assertEquals(raw, Firmware.check(z22, tmp.newFile().apply { writeBytes(ByteArray(40_000_000)) }, null, false, Firmware.Unsupported(true)))
+        assertTrue(Firmware.pickLimit(z22, true) > Firmware.pickLimit(z22, false))
+    }
+
     @Test fun danaRomWithABrokenSecondCardIsRefused() {
         val wrongSize = dana(5L shl 20)
         assertNull(Firmware.inspectRom68k(wrongSize).device)

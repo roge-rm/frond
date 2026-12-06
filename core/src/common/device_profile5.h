@@ -774,9 +774,11 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
 
 // Identify the Z22 by the IPL and SPL on the statically mapped boot pages. The user store
 // can change independently of these reads. Offsets include 16 spare bytes per page.
+// The boot signatures end at 0x14a10 + 8; an image shorter than that has no header to check.
+inline constexpr size_t palmZ22NandHeaderBytes5 = 0x14a18;
+
 template <class Reader>
-inline bool palmZ22NandImage5(size_t size, Reader read) {
-    if (size != palmZ22NandBytes5) return false;
+inline bool palmZ22NandHeader5(Reader read) {
     uint8_t bytes[8];
     auto matches = [&](size_t at, const char* expected, size_t count) {
         return read(at, bytes, count) && std::memcmp(bytes, expected, count) == 0;
@@ -784,6 +786,11 @@ inline bool palmZ22NandImage5(size_t size, Reader read) {
     return matches(0, "\x18\xf0\x9f\xe5", 4) && matches(0x40, "sectIPL1", 8) &&
            matches(0x58, "TIGA", 4) && matches(0x1a0, "\x04\x00\x00\x4c", 4) &&
            matches(0x5a4, "\x0c\x00\x00\x4e", 4) && matches(0x14a10, "sectSPL1", 8);
+}
+
+template <class Reader>
+inline bool palmZ22NandImage5(size_t size, Reader read) {
+    return size == palmZ22NandBytes5 && palmZ22NandHeader5(read);
 }
 
 // A shared ROM can identify the family. Sessions still check the exact device type.

@@ -207,8 +207,12 @@ object Firmware {
 
     private const val Z22_NAND_BYTES = 65_536L * 528
     // The IPL and SPL signatures include the spare bytes in their raw offsets.
-    private fun z22Nand(image: File): Boolean {
-        if (image.length() != Z22_NAND_BYTES) return false
+    private fun z22Nand(image: File): Boolean = image.length() == Z22_NAND_BYTES && z22Header(image)
+
+    // The boot signatures end at 0x14a10 + 8. With the unsupported setting on the core pads or cuts other sizes.
+    private const val Z22_HEADER_BYTES = 0x14a18L
+    private fun z22Header(image: File): Boolean {
+        if (image.length() < Z22_HEADER_BYTES) return false
         return try {
             RandomAccessFile(image, "r").use { file ->
                 fun matches(at: Long, bytes: ByteArray): Boolean {
@@ -305,7 +309,7 @@ object Firmware {
 
     // The EPOC ROM header follows deviceProfileEpocRom5.
     enum class EpocRom { NONE, REVO, SIXTEEN, SERIES_5MX, MC218, SERIES_5MX_PRO, SERIES_5, SERIES_5_EARLY, SERIES_5_EARLY_REPAIRED, OSARIS, GEOFOX }
-    private const val SERIES_5_EARLY_MESSAGE = "This Series 5 build 113 dump doesn't match the supported image."
+    private const val SERIES_5_EARLY_MESSAGE = "This Series 5 build 113 dump can't start. Its loader code is damaged and Frond only repairs the supported dump."
     private val SERIES_5_BUILD_113 = KnownFile("S5_v1.00(113)_eng.bin", 6L shl 20,
         "37fbd91093dfe80b49d7925da54d945eb1ee5126618aecbdd931c217d46552ce")
     private const val EPOC_REVO = "psion-revo"
@@ -578,10 +582,12 @@ object Firmware {
 
     // Bigger than any NOR the app takes; anything past it is refused while copying. With the rx1950 chosen the
     // limit is the biggest OS .nbf, so one picked as the NOR gets its own message from check().
-    internal fun pickLimit(device: Device?) =
+    // A Z22 NAND of another size is taken with the unsupported setting on, up to twice the chip.
+    internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
             device?.rx1950 == true -> RX1950_NBF_MAX
             device == null || device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
+            device.nandBoot && anyFirmware -> Z22_NAND_BYTES * 2
             else -> Z22_NAND_BYTES
         }
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
@@ -603,7 +609,7 @@ object Firmware {
                 to.outputStream().use { o ->
                     val buffer = ByteArray(1 shl 20)
                     var total = 0L
-                    val limit = pickLimit(device)
+                    val limit = pickLimit(device, anyFirmware)
                     while (true) {
                         val n = i.read(buffer)
                         if (n < 0) break
@@ -659,7 +665,7 @@ object Firmware {
         // An unsupported ROM still needs the size (and for SIBO the reset jump) of the chosen device's own.
         if (device.nandBoot || bootNand) return when {
             !device.nandBoot -> "This is a Palm Z22 NAND image. Choose Palm Z22."
-            !bootNand && !(nor.length() == Z22_NAND_BYTES && unsupported?.tolerate() == true) -> "Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."
+            !bootNand && !((nor.length() == Z22_NAND_BYTES || z22Header(nor)) && unsupported?.tolerate() == true) -> "Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."
             nand != null -> "The Palm Z22 takes one NAND image."
             else -> null
         }

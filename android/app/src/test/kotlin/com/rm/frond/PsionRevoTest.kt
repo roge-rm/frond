@@ -6,6 +6,7 @@ import com.rm.frond.RunningSheets.ConnRow
 import com.rm.frond.RunningSheets.DisplayRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -264,7 +265,12 @@ class PsionRevoTest {
             it.writeBytes("SERIES5 R1")
         }
         assertNull(Firmware.detect(rom))
-        assertEquals("This Series 5 build 113 dump doesn't match the supported image.", Firmware.check(series5, rom, null))
+        assertEquals("This Series 5 build 113 dump can't start. Its loader code is damaged and Frond only repairs the supported dump.", Firmware.check(series5, rom, null))
+        // The setting doesn't help: the dump can't start, so the message stays.
+        val on113 = Firmware.Unsupported(true)
+        assertEquals("This Series 5 build 113 dump can't start. Its loader code is damaged and Frond only repairs the supported dump.",
+            Firmware.check(series5, rom, null, true, on113))
+        assertFalse(on113.used)
         System.getenv("FROND_TEST_SERIES5_BUILD113")?.let { source ->
             val known = java.io.File(source)
             assertEquals(Firmware.EpocRom.SERIES_5_EARLY_REPAIRED, Firmware.epocRom(known))
@@ -352,6 +358,9 @@ class PsionRevoTest {
         assertEquals(pro, Firmware.detect(flash))
         assertEquals("This bootloader is for the Psion Series 5mx Pro. Choose Psion Series 5mx Pro.", Firmware.check(revo, flash, null))
         assertEquals("Choose the Series 5mx Pro v1.09 bootloader.", Firmware.check(pro, flash, null))
+        assertEquals("Choose the Series 5mx Pro v1.09 bootloader.", Firmware.check(pro, flash, null, true, Firmware.Unsupported(true)))
+        // Another Psion refuses the bootloader with the setting on too: it isn't a ROM.
+        assertNotNull(Firmware.check(revo, flash, null, true, Firmware.Unsupported(true)))
         assertEquals(RevoKeys.Layout.GERMAN, RevoKeys.layout(pro, PsionModel.REVO_PLUS))
         RandomAccessFile(flash, "rw").use { le32(it, 0x278, 0xeb0033ebL) }
         assertEquals(Firmware.EpocRom.NONE, Firmware.epocRom(flash))
