@@ -52,7 +52,9 @@ constexpr uint8_t ne2000Cis[] = {
 constexpr uint64_t ledUnitNs = 100000000;
 constexpr uint64_t cardReinsertDelayNs = 250000000;
 constexpr size_t legacyNandBytes = size_t(S3cNand::pages / 2) * S3cNand::pageSize;
-constexpr uint8_t fnScan = 0x63, smartphoneFnScan = 0x21, windowsScan = 0x60;
+constexpr uint8_t fnScan2003 = 0x63, fnScan = 0x21, windowsScan = 0x60;
+// Windows with these give VK_APP1-4, the guest's Button 1-4 (Settings > Buttons).
+constexpr uint8_t appScans[] = {0x64, 0x65, 0x66, 0x67};
 constexpr uint8_t phoneScans[] = {
     0x31, 0x39, 0x2f, 0x37,  // F1–F4, through Fn.
     0x31, 0x39, 0x2f, 0x37, 0x3f, 0x47, 0x4f, 0x57, 0x41,  // 1–9.
@@ -731,8 +733,15 @@ bool Board::setScanCode(uint8_t scan, bool down) {
     return scan && scan < 0x80 && soc->queueSpiKey(scanEvent(scan, down));
 }
 
+// Button n (0-3) holds the Windows key for its scan.
+bool Board::appButton(unsigned n, bool down) {
+    const uint8_t press[] = {windowsScan, appScans[n]};
+    const uint8_t release[] = {scanEvent(appScans[n], false), scanEvent(windowsScan, false)};
+    return soc->queueSpiKeys(down ? press : release, sizeof press);
+}
+
 bool Board::setKey(KeyId key, bool down) {
-    const uint8_t fn = options.edition == Edition::standard ? smartphoneFnScan : fnScan;
+    const uint8_t fn = options.os == Os::pocketPc2003Se ? fnScan2003 : fnScan;
     const auto functionKey = [&](uint8_t scan) {
         const uint8_t bytes[] = {fn, scanEvent(scan, down), scanEvent(fn, false)};
         return soc->queueSpiKeys(bytes, sizeof bytes);
@@ -752,18 +761,13 @@ bool Board::setKey(KeyId key, bool down) {
         case keyIdHard3: return functionKey(phoneScans[0]);
         case keyIdHard4: return functionKey(phoneScans[1]);
         case keyIdHard1:
-        case keyIdHard2: {
-            // App launch keys hold the Windows key for F1 or F2.
-            const uint8_t scan = phoneScans[key == keyIdHard1 ? 0 : 1];
-            const uint8_t press[] = {windowsScan, fn, scan, scanEvent(fn, false)};
-            const uint8_t release[] = {
-                fn, scanEvent(scan, false), scanEvent(fn, false), scanEvent(windowsScan, false)
-            };
-            return soc->queueSpiKeys(down ? press : release, sizeof press);
-        }
+        case keyIdHard2:
+            return appButton(key == keyIdHard1 ? 0 : 1, down);
         default: break;
     }
     const unsigned phone = unsigned(key) - deviceEmulatorKey(0);
+    if (key == deviceEmulatorButton3 || key == deviceEmulatorButton4)
+        return appButton(key == deviceEmulatorButton3 ? 2 : 3, down);
     if (phone >= std::size(phoneScans)) {
         const unsigned scan = unsigned(key) - deviceEmulatorScanKey(0);
         return scan < 128 && setScanCode(uint8_t(scan), down);
