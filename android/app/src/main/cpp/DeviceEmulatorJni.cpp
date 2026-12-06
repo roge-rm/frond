@@ -21,7 +21,8 @@ jstring describe(JNIEnv* env, const deviceEmulator::ImageProfile* image) {
     const auto result = std::string(image->id) + '\t' + deviceEmulator::ImageLabel(*image) +
                         '\t' + (deviceEmulator::HasCellular(*image) ? "1" : "0") +
                         '\t' + (deviceEmulator::HasStorageSetting(*image) ? "1" : "0") +
-                        '\t' + std::to_string(image->ramMib);
+                        '\t' + std::to_string(image->ramMib) +
+                        '\t' + std::to_string(deviceEmulator::StorageReserveMib(*image));
     return env->NewStringUTF(result.c_str());
 }
 }

@@ -845,7 +845,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     };
     mdeRam = choice(tr("RAM"), {{tr("Image default"), "0"}, {"64 MiB", "64"},
                                 {"128 MiB", "128"}, {"256 MiB", "256"}}, QString::number(prefs.mdeRamMib));
-    // WM 6.x Storage; 0 keeps the image's 32 MiB.
+    // WM5 and WM 6.x Storage; 0 keeps the image's 32 MiB.
     mdeStorage = choice(tr("Storage"), {{"32 MiB", "0"}, {"64 MiB", "64"}, {"128 MiB", "128"}},
                         QString::number(prefs.mdeStorageMib));
     mdeStorageNote = new QLabel(tr("Only 2 MB of Storage with 64 MiB of RAM"), mdeSettings);
@@ -1345,7 +1345,8 @@ void MachineSettings::updateMdeStorage() {
     int fitting = 0;
     for (int i = 0; i < mdeStorage->count(); ++i) {
         const unsigned storage = mdeStorage->itemData(i).toUInt();
-        const bool fits = deviceEmulator::StorageFits(storage ? storage : deviceEmulator::defaultStorageMib, ram);
+        const bool fits = deviceEmulator::StorageFits(storage ? storage : deviceEmulator::defaultStorageMib, ram,
+                                                      deviceEmulator::StorageReserveMib(*image));
         if (model) model->item(i)->setEnabled(fits);
         if (fits && i <= mdeStorage->currentIndex()) fitting = i;
     }

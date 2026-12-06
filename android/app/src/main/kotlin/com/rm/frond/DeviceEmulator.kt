@@ -13,8 +13,10 @@ internal object DeviceEmulator {
     const val NO_MMS = "No MMS client in the SDK images"
     const val NO_BLUETOOTH = "No Bluetooth controller in the SDK images"
 
-    // storage: a WM 6.x image with a Storage size setting. ramMib: the image's default RAM.
-    data class Image(val id: String, val label: String, val cellular: Boolean, val storage: Boolean = false, val ramMib: Int = 0)
+    // storage: a WM5 or WM 6.x image with a Storage size setting. ramMib: the image's default RAM.
+    // storageReserveMib: the RAM a larger Storage has to leave (128 on WM5).
+    data class Image(val id: String, val label: String, val cellular: Boolean, val storage: Boolean = false, val ramMib: Int = 0,
+        val storageReserveMib: Int = 64)
 
     private val loaded by lazy {
         System.loadLibrary("frondcard")
@@ -27,7 +29,7 @@ internal object DeviceEmulator {
     private fun image(record: String?): Image? {
         val fields = record?.split('\t') ?: return null
         return Image(fields[0], fields[1], fields[2] == "1", fields.getOrNull(3) == "1",
-            fields.getOrNull(4)?.toIntOrNull() ?: 0)
+            fields.getOrNull(4)?.toIntOrNull() ?: 0, fields.getOrNull(5)?.toIntOrNull() ?: 64)
     }
 
     fun identify(file: File): Image? {
@@ -104,7 +106,7 @@ internal object DeviceEmulator {
 data class DeviceEmulatorSettings(
     val image: String = "",
     val ram: Int = 0,
-    // WM 6.x Storage for a new machine, 64 or 128 MiB; 0 keeps the image's 32 MiB.
+    // WM5 and WM 6.x Storage for a new machine, 64 or 128 MiB; 0 keeps the image's 32 MiB.
     val storage: Int = 0,
     val network: String = "off",
     val folder: String = "",
@@ -133,7 +135,7 @@ data class DeviceEmulatorSettings(
 
     // The Storage choices the image and RAM allow; empty when the image's store is fixed.
     internal fun storageChoices(image: DeviceEmulator.Image?): List<Int> =
-        if (image?.storage != true) emptyList() else listOf(0) + STORAGE_SIZES.filter { it <= ramMib(image) - 64 }
+        if (image?.storage != true) emptyList() else listOf(0) + STORAGE_SIZES.filter { it <= ramMib(image) - image.storageReserveMib }
 
     // Drops Storage to the largest size that still fits after the image or RAM changes. An image that
     // can't be found keeps the stored size; the core refuses it at start if it doesn't fit.

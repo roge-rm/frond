@@ -45,6 +45,10 @@ class DeviceEmulatorSettingsTest {
         assertEquals(listOf(0, 64, 128), settings.copy(ram = 256).storageChoices(wm6))
         assertEquals(listOf(0), settings.copy(ram = 64).storageChoices(wm6))
         assertEquals(emptyList<Int>(), settings.storageChoices(ppc))
+        // WM5 keeps 128 MiB of RAM free of a larger Storage.
+        val wm5 = DeviceEmulator.Image("wm5-vga", "WM5", cellular = false, storage = true, ramMib = 128, storageReserveMib = 128)
+        assertEquals(listOf(0), settings.storageChoices(wm5))
+        assertEquals(listOf(0, 64, 128), settings.copy(ram = 256).storageChoices(wm5))
         assertEquals(64, settings.copy(ram = 256, storage = 128).copy(ram = 0).fitStorage(wm6).storage)
         assertEquals(0, settings.copy(ram = 64).fitStorage(wm6).storage)
         assertEquals(0, settings.fitStorage(ppc).storage)

@@ -13,7 +13,7 @@
 
 namespace deviceEmulator {
 
-enum class Os { pocketPc2003Se, mobile6, mobile61, mobile614, mobile65, mobile653 };
+enum class Os { pocketPc2003Se, mobile5, mobile6, mobile61, mobile614, mobile65, mobile653 };
 enum class Edition { pocketPc, professional, standard };
 enum class Model { classic, phone };
 
@@ -36,8 +36,11 @@ std::string ImageLabel(const ImageProfile& profile);
 DisplayMode ImageDisplayMode(const ImageProfile& profile);
 bool HasCellular(const ImageProfile& profile);
 
-// WM 6.x images, whose Storage size can be set (device_emulator_storage.h).
+// WM5 and WM 6.x images, whose Storage size can be set (device_emulator_storage.h).
 bool HasStorageSetting(const ImageProfile& profile);
+// The RAM a Storage size above the default has to leave (StorageFits). WM5 VGA can't draw Today
+// with only the base 64 MiB bank left, so WM5 keeps 128.
+unsigned StorageReserveMib(const ImageProfile& profile);
 const ImageProfile* Identify(const uint8_t* data, size_t size, std::string& error);
 
 struct BootSpan {
@@ -48,6 +51,8 @@ struct BootSpan {
 
 struct BootImage {
     uint32_t entry = 0;
+    // The Pocket PC 2003 SE layout: an ARMv4 B000FF image with its own boot arguments. WM5 B000FF images
+    // load into SDRAM the same way but boot like WM 6.x, so they leave this clear.
     bool record = false;
     std::vector<BootSpan> spans;
 };

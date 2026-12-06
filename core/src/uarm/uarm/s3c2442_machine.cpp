@@ -40,21 +40,31 @@ namespace {
     // The Device Emulator drives the power button, PC Card, Ethernet, DMA transport and EmulServ in software.
     constexpr uint32_t deviceEmulatorBoardEints = 0xf00 | (1u << s3cIrq::eint0);
     constexpr uint32_t deviceEmulatorBacklightOff = 1u << 28;  // LCDCON3
+    // Where the loop runs: WM 6.x from NOR, Pocket PC 2003 SE (record images) and WM5 from SDRAM.
+    enum class IdleCode : uint8_t { flash, record, sdram };
     struct DeviceEmulatorIdle {
         uint32_t pc, physical, flag, physicalFlag;
         unsigned result;
+        IdleCode code;
+        // Physical address of the literal holding flag, for layouts whose code is shared by several images.
+        uint32_t flagLiteral;
     };
 
     // OEMIdle in the stock SDK kernels. Pocket PC 2003 SE loads its two loops into SDRAM.
     constexpr DeviceEmulatorIdle deviceEmulatorIdle[] = {
-        {0x88070068, 0x00070068, 0x80098728, 0x30098728, 3},  // WM 6 Standard
-        {0x88070078, 0x00070078, 0x80098728, 0x30098728, 3},  // WM 6 Professional
-        {0x88071290, 0x00071290, 0x80098908, 0x30098908, 3},  // WM 6.1
-        {0x88071ddc, 0x00071ddc, 0x800989c8, 0x300989c8, 3},  // WM 6.1.4
-        {0x88071e60, 0x00071e60, 0x800989c8, 0x300989c8, 3},  // WM 6.5
-        {0x8806fa5c, 0x0006fa5c, 0x800a09c8, 0x300a09c8, 3},  // WM 6.5.3
-        {0x8007a714, 0x3207a714, 0x8c248d44, 0x30248d44, 0},
-        {0x8007a724, 0x3207a724, 0x8c248d44, 0x30248d44, 0},
+        {0x88070068, 0x00070068, 0x80098728, 0x30098728, 3, IdleCode::flash, 0},  // WM 6 Standard
+        {0x88070078, 0x00070078, 0x80098728, 0x30098728, 3, IdleCode::flash, 0},  // WM 6 Professional
+        {0x88071290, 0x00071290, 0x80098908, 0x30098908, 3, IdleCode::flash, 0},  // WM 6.1
+        {0x88071ddc, 0x00071ddc, 0x800989c8, 0x300989c8, 3, IdleCode::flash, 0},  // WM 6.1.4
+        {0x88071e60, 0x00071e60, 0x800989c8, 0x300989c8, 3, IdleCode::flash, 0},  // WM 6.5
+        {0x8806fa5c, 0x0006fa5c, 0x800a09c8, 0x300a09c8, 3, IdleCode::flash, 0},  // WM 6.5.3
+        {0x8007a714, 0x3207a714, 0x8c248d44, 0x30248d44, 0, IdleCode::record, 0},
+        {0x8007a724, 0x3207a724, 0x8c248d44, 0x30248d44, 0, IdleCode::record, 0},
+        // WM5: one OEMIdle, its flag placed by each image's RAM layout.
+        {0x800afde4, 0x300afde4, 0x814c8708, 0x314c8708, 3, IdleCode::sdram, 0x300afdfc},  // no phone
+        {0x800afde4, 0x300afde4, 0x81588708, 0x31588708, 3, IdleCode::sdram, 0x300afdfc},  // phone
+        {0x800afde4, 0x300afde4, 0x81628708, 0x31628708, 3, IdleCode::sdram, 0x300afdfc},  // VGA no phone
+        {0x800afde4, 0x300afde4, 0x81708708, 0x31708708, 3, IdleCode::sdram, 0x300afdfc},  // VGA phone
     };
 
     constexpr std::array<uint32_t, 3> deviceEmulatorIdleWords(unsigned result) {
@@ -1614,13 +1624,19 @@ void S3c2442Machine::findDeviceEmulatorIdleLoops() {
     idleLoopsFound = true;
     for (unsigned i = 0; i < std::size(deviceEmulatorIdle); ++i) {
         const auto& loop = deviceEmulatorIdle[i];
-        const bool record = loop.result == 0;
-        if (record != options.deviceEmulatorRecord) continue;
+        const bool flash = loop.code == IdleCode::flash;
+        if ((loop.code == IdleCode::record) != options.deviceEmulatorRecord) continue;
         const auto words = deviceEmulatorIdleWords(loop.result);
-        const auto* code = record ? sdramSpan(loop.physical, sizeof words)
-                                  : boardBus->flashReadPage(loop.physical & ~0xfffu);
-        if (code && !record) code += loop.physical & 0xfffu;
+        const auto* code = flash ? boardBus->flashReadPage(loop.physical & ~0xfffu)
+                                 : sdramSpan(loop.physical, sizeof words);
+        if (code && flash) code += loop.physical & 0xfffu;
         if (!code || std::memcmp(code, words.data(), sizeof words) != 0) continue;
+        if (loop.flagLiteral) {
+            const auto* literal = sdramSpan(loop.flagLiteral, 4);
+            uint32_t flag = 0;
+            if (literal) std::memcpy(&flag, literal, sizeof flag);
+            if (!literal || flag != loop.flag) continue;
+        }
         idleLoopHeads[idleLoopCount] = loop.pc;
         idleLoopLayouts[idleLoopCount++] = i;
         if (idleLoopCount == idleLoopHeads.size()) break;
