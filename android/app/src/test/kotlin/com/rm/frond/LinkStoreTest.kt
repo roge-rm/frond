@@ -80,7 +80,7 @@ class LinkStoreTest {
     @Test fun peersRoundTripInTheDesktopFormat() {
         val s = LinkStore(folder(), FakeKeys)
         assertNull(s.open("Phone"))
-        s.put(LinkStore.Peer(id(1), "Desk", "dan-laptop", key(7), address = "192.168.1.20", lastHost = "192.168.1.20", lastPort = 5035, lastSeen = 42))
+        s.put(LinkStore.Peer(id(1), "Desk", "laptop", key(7), address = "192.168.1.20", lastHost = "192.168.1.20", lastPort = 5035, lastSeen = 42))
         s.put(LinkStore.Peer(id(2), "Old", "old", key(8), paired = false))
         assertTrue(s.save())
         assertEquals("rw-------", mode(File(folder(), "connections.json")))
@@ -139,7 +139,7 @@ class LinkStoreTest {
     @Test fun bluetoothRadioChoiceRoundTrips() {
         val s = LinkStore(folder(), FakeKeys)
         assertNull(s.open("Phone"))
-        s.put(LinkStore.Peer(id(5), "Desk", "dan-laptop", key(3), bluetoothRadio = "there", bluetoothRadioAt = 1762600000123))
+        s.put(LinkStore.Peer(id(5), "Desk", "laptop", key(3), bluetoothRadio = "there", bluetoothRadioAt = 1762600000123))
         assertTrue(s.save())
         val e = JSONObject(File(folder(), "connections.json").readText()).getJSONArray("entries").getJSONObject(0)
         assertEquals("there", e.getString("bluetoothRadio"))

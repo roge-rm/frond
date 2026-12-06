@@ -48,14 +48,14 @@ class LinkWireTest {
     }
 
     @Test fun pairRequestMatchesTheHub() {
-        val f = LinkWire.pairRequest(id, "dan-laptop")
-        val body = bytes('F'.code, 'R'.code, 'L'.code, 1, 'P'.code, 0) + id + bytes(10) + "dan-laptop".toByteArray()
+        val f = LinkWire.pairRequest(id, "laptop")
+        val body = bytes('F'.code, 'R'.code, 'L'.code, 1, 'P'.code, 0) + id + bytes(6) + "laptop".toByteArray()
         assertArrayEquals(bytes(0, body.size) + body, f)
         val (inner, used) = LinkWire.frameAt(f, f.size)!!
         assertEquals(f.size, used)
         val r = LinkWire.parsePairFrame(inner) as LinkWire.PairFrame.Request
         assertArrayEquals(id, r.id)
-        assertEquals("dan-laptop", r.name)
+        assertEquals("laptop", r.name)
         assertNull(LinkWire.frameAt(f, f.size - 1))
         // A refuse frame: "FRL" 1 'R' reason.
         val refused = LinkWire.parsePairFrame(bytes('F'.code, 'R'.code, 'L'.code, 1, 'R'.code, 7)) as LinkWire.PairFrame.Refused
@@ -114,11 +114,11 @@ class LinkWireTest {
         assertEquals("Wrong code", LinkWire.pairResultText("wrongcode", "Pixel"))
         assertEquals("Open Connections on Pixel first.", LinkWire.pairResultText("notpairing", "Pixel"))
         assertEquals("Couldn't reach Pixel.", LinkWire.pairResultText("unreachable", "Pixel"))
-        val row = LinkWire.ConnectionRow("id", "Desk", "dan-laptop", "", up = true, rtt = 4, keyChanged = false, forgotten = false, seen = "", channels = "Infrared: TX – E2")
+        val row = LinkWire.ConnectionRow("id", "Desk", "laptop", "", up = true, rtt = 4, keyChanged = false, forgotten = false, seen = "", channels = "Infrared: TX – E2")
         assertEquals("Connected · 4 ms · Infrared: TX – E2", LinkWire.connectionStatus(row))
         assertEquals("Not seen, network connections are off", LinkWire.connectionStatus(row.copy(up = false, network = false)))
         assertEquals("Key changed, pair again", LinkWire.connectionStatus(row.copy(keyChanged = true)))
-        assertEquals("Not paired on dan-laptop, pair again", LinkWire.connectionStatus(row.copy(up = false, forgotten = true)))
+        assertEquals("Not paired on laptop, pair again", LinkWire.connectionStatus(row.copy(up = false, forgotten = true)))
         assertEquals("Seen at 192.168.1.20", LinkWire.connectionStatus(row.copy(up = false, seen = "192.168.1.20")))
         assertEquals("Not seen", LinkWire.connectionStatus(row.copy(up = false)))
         val ir = LinkWire.IrStatus(state = "joined", peer = "Desk", machine = "Palm TX")
@@ -134,7 +134,7 @@ class LinkWireTest {
     }
 
     @Test fun snapshotRowsParse() {
-        val state = JSONObject("""{"type":"state","connections":[{"id":"aa","name":"Desk","peerName":"dan-laptop","up":true,"rtt":3,
+        val state = JSONObject("""{"type":"state","connections":[{"id":"aa","name":"Desk","peerName":"laptop","up":true,"rtt":3,
             "keyChanged":false,"channels":"","seen":"10.0.0.2"},{"id":"bb","name":"Old","keyChanged":true}],"nearby":[]}""")
         val rows = ConnectionsModel.parseRows(state)
         assertEquals(listOf("Desk", "Old"), rows.map { it.name })

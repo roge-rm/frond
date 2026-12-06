@@ -923,13 +923,12 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_VFS_TRACE` | Trace guest file calls for Memory Stick file access to stderr. |
 | `FROND_TRACE_WAKE` | Log `native: host wake` to stderr each time the core wakes an idle UI task for a host call (T|X and Zire 72). |
 | `FROND_WIFI_TRACE` | Trace the virtual Wi-Fi card. |
-| `FROND_HOST_PROFILE` | Print host timing figures from the benchmark tools. |
 | `FROND_WEBCAMS` | Desktop app: a colon separated list of video devices that replaces the search of /dev/video*, for tests. |
 | `SDL_VIDEODRIVER`, `SDL_AUDIODRIVER` | Standard SDL; `dummy` for headless. |
 
 ### TwGlue call log
 
-`FROND_TWGLUE_LOG=FILE` writes a text log of what a Tapwave Native Application calls on the Zodiac, from the desktop app or `benchmark-replay`. The log starts when the ROM first calls the game's ARM entry, the TNA header (`ANWT` at +28), with r0 = 0 and the TwGlue table in r1 (the `entry` line); the second call, PilotMain, gives the `entry2` line and Call68KFunc in r2. Only calls made from game code (lr outside the ROM) are logged. Each call to a table entry gives a `call` line with the guest time in ms, the slot index and name, r0 to r3, the first four stack words, lr and any text the values point at. When the function returns, a `ret` line gives r0. Calls through the r9 module tables are logged the same way as `call DAL 146`, `Boot 518` or `UI n`, by module and index only, since the names aren't known. Calls the game makes to Call68KFunc are logged as slot 1000. A call is logged once, when the game jumps into the function; coming back to its first instruction while the call is still open (a branch to itself, or a restart after an interrupt or abort) adds nothing. Only call data is written, nothing from the game.
+`FROND_TWGLUE_LOG=FILE` writes a text log of what a Tapwave Native Application calls on the Zodiac, from the desktop app or `out/frond`. The log starts when the ROM first calls the game's ARM entry, the TNA header (`ANWT` at +28), with r0 = 0 and the TwGlue table in r1 (the `entry` line); the second call, PilotMain, gives the `entry2` line and Call68KFunc in r2. Only calls made from game code (lr outside the ROM) are logged. Each call to a table entry gives a `call` line with the guest time in ms, the slot index and name, r0 to r3, the first four stack words, lr and any text the values point at. When the function returns, a `ret` line gives r0. Calls through the r9 module tables are logged the same way as `call DAL 146`, `Boot 518` or `UI n`, by module and index only, since the names aren't known. Calls the game makes to Call68KFunc are logged as slot 1000. A call is logged once, when the game jumps into the function; coming back to its first instruction while the call is still open (a branch to itself, or a restart after an interrupt or abort) adds nothing. Only call data is written, nothing from the game.
 
 A few slots get more fields. Values are signed decimal words unless said:
 
@@ -996,31 +995,22 @@ All in `tools/`. Most take `--help`.
 
 #### Cellular radio
 
-Start a Windows Mobile 6 through 6.5 phone image with `--cellular local` to attach
-the virtual SIM and packet network. The radio uses COM1. Point external serial
-devices at UART1 or UART2, or use DMA for ActiveSync.
+Start a Windows Mobile 6 through 6.5 phone image with `--mde-cellular local` to attach
+the virtual SIM and packet network on COM1. To call or text another machine, give each
+one `--mde-cellular PORT:PEER` with two free loopback UDP ports, in reverse order on the
+other one. The machine with the lower local port has +12025550101 and the other has
++12025550102. A Treo 650 joins with `FROND_TREO_GSM_LINK`, see Treo 650 phone.
+Pass `--messaging-folder DIR --messaging-machine ID` to share the Treo's Messaging
+Centre store. The SDK images lack a cellular MMS client, and the Windows Mobile 6.5.3
+SDK images and Pocket PC 2003 SE lack the radio driver.
 
-For calls and SMS with a Treo 650 GSM guest, pass `--cellular PORT:PEER` to the
-Device Emulator probe and set `FROND_TREO_GSM_LINK=PEER:PORT` on the Treo core.
-Use two free loopback UDP ports. The guest with the lower local port has
-+12025550101 and the other has +12025550102. In the Device Emulator window,
-F11 turns host microphone capture on or off. The other handset's audio plays
-through the host speaker while the call is active.
-
-Pass `--messaging-folder DIR --messaging-machine ID` to use the same local
-Messaging Centre store as the Treo. Each machine ID gets its own SMS number.
-The SDK images lack a cellular MMS client. The Windows Mobile 6.5.3 SDK images
-and Pocket PC 2003 SE lack the SDK radio driver used here.
-
-Reopening a session restores the virtual radio and disconnects any active call
-or packet data connection. Pass the port pair again to reconnect to a local
-peer, or pass `--cellular off` to remove the radio.
+Reopening a session restores the radio and disconnects any call or packet data
+connection. `--mde-cellular off` removes the radio.
 
 #### Infrared on Windows Mobile 6.1
 
-Windows Mobile 6.1 Professional needs a guest registry change before File Explorer can beam
-over UART2. Its ROM contains the SMDK2410 serial driver and the IrSIR stack. Apply these values
-in each guest, then soft reset. COM7 leaves COM3 available to the guest's IrCOMM driver.
+Windows Mobile 6.1 Professional needs this guest registry change before File Explorer can
+beam. Apply it in each guest, then soft reset.
 
 ```ini
 [HKEY_LOCAL_MACHINE\Drivers\BuiltIn\IRDA2410]
@@ -1039,15 +1029,16 @@ in each guest, then soft reset. COM7 leaves COM3 available to the guest's IrCOMM
 "IntIR"=dword:00000001
 ```
 
-Start each probe with a different infrared TCP port and link them with `tools/link-irda.py`.
-On the receiving guest, open Settings → Connections → Beam and enable Receive all incoming
-beams. On the sender, hold the file in File Explorer, choose Beam File, then tap the receiving
-device. Accept the incoming file on the other guest.
+Give each machine `--mde-infrared tcp:PORT` with a different port and join them with
+`tools/link-irda.py`. On the receiving guest, turn on Settings → Connections → Beam →
+Receive all incoming beams, then beam a file from File Explorer on the other.
 
+#### ActiveSync
 
-For ActiveSync, create a profile called Default in a sync folder with `out/frond-sync --folder SYNC create Default`. Run the probe with `--activesync dma --sync-root SYNC` for the emulator cradle. Use `--activesync serial --sync-root SYNC` for COM1 and select the 115200 Default connection in the guest's ActiveSync connections. Ctrl+F12 reconnects the selected transport in the SDL window. To enable file copies, run `out/frond-sync --folder SYNC files Default` and put files in the folder it prints.
-
-For an external serial host, run the probe with `--serial-port pty` or `--serial-port tcp:0`. Use the printed COM1 endpoint with `tools/palm-pppd.sh --activesync /dev/pts/N 115200` or `tools/palm-pppd.sh --activesync tcp:PORT 115200`. This gives the guest a PPP link to the external sync host.
+Create a profile called Default with `out/frond-sync --folder SYNC create Default` and
+start with `--sync-folder SYNC` and `--mde-sync dma` for the cradle or `--mde-sync serial`
+for COM1. With serial, pick the 115200 Default connection in the guest's ActiveSync
+settings. `out/frond-sync --folder SYNC files Default` prints the folder for file copies.
 
 ## Make targets
 
