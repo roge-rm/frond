@@ -104,6 +104,8 @@ data class DeviceEmulatorSettings(
     val ram: Int = 0,
     val network: String = "off",
     val folder: String = "",
+    // The picked tree's name, for display; empty for a path.
+    val folderLabel: String = "",
     val sync: String = "off",
     val com1: String = "off",
     val com2: String = "off",
@@ -113,13 +115,16 @@ data class DeviceEmulatorSettings(
     val audioRoute: Int = 0,
 ) {
     fun json(): JSONObject = JSONObject().put("image", image).put("ram", ram).put("network", network)
-        .put("folder", folder).put("sync", sync).put("com1", com1).put("com2", com2).put("com3", com3)
+        .put("folder", folder).put("folderLabel", folderLabel).put("sync", sync).put("com1", com1).put("com2", com2).put("com3", com3)
         .put("infrared", infrared).put("cellular", cellular).put("audioRoute", audioRoute)
 
     private fun port(value: String) = value.trim().ifEmpty { "off" }
     fun radioEnabled(cellularAvailable: Boolean): Boolean = cellularAvailable && port(cellular) != "off"
 
-    fun arguments(cold: Boolean, cellularAvailable: Boolean): List<String> = buildList {
+    val treeShare: Boolean get() = ShareGrants.isTree(folder)
+
+    // shareAvailable: whether a tree share can still be reached (ShareGrants.available); paths always pass.
+    fun arguments(cold: Boolean, cellularAvailable: Boolean, shareAvailable: Boolean = true): List<String> = buildList {
         val radio = radioEnabled(cellularAvailable)
         val syncPort = if (radio && sync == "serial") "off" else sync
         val ir = port(infrared)
@@ -129,7 +134,7 @@ data class DeviceEmulatorSettings(
             "--mde-com1", if (radio || syncPort == "serial") "off" else port(com1),
             "--mde-com2", port(com2), "--mde-com3", if (ir != "off") "off" else port(com3),
             "--mde-audio-route", audioRoute.toString()))
-        if (folder.isNotBlank()) addAll(listOf("--mde-folder", folder.trim()))
+        if (folder.isNotBlank() && (!treeShare || shareAvailable)) addAll(listOf("--mde-folder", folder.trim()))
     }
 
     companion object {
@@ -139,7 +144,7 @@ data class DeviceEmulatorSettings(
                 image = json.optString("image"),
                 ram = json.optInt("ram").takeIf { it in listOf(64, 128, 256) } ?: 0,
                 network = json.optString("network").takeIf { it in listOf("ne2000", "cs8900") } ?: "off",
-                folder = json.optString("folder"),
+                folder = json.optString("folder"), folderLabel = json.optString("folderLabel"),
                 sync = json.optString("sync").takeIf { it in listOf("dma", "serial") } ?: "off",
                 com1 = json.optString("com1", "off"), com2 = json.optString("com2", "off"),
                 com3 = json.optString("com3", "off"), infrared = json.optString("infrared", "off"),

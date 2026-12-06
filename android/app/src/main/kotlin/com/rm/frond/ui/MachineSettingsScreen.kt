@@ -19,6 +19,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -37,6 +38,7 @@ import com.rm.frond.Firmware
 import androidx.compose.material3.OutlinedTextField
 import com.rm.frond.HomeModel
 import com.rm.frond.HostFiles
+import com.rm.frond.ShareGrants
 import com.rm.frond.BluetoothChoice
 import com.rm.frond.InfraredChoice
 import com.rm.frond.SyncProtocol
@@ -139,11 +141,33 @@ fun MachineSettingsScreen(model: HomeModel) {
                 Choice("Network adapter", settings.network, adapters.keys.toList(), { adapters.getValue(it) }) {
                     change(settings.copy(network = it))
                 }
-                OutlinedTextField(value = settings.folder, onValueChange = { change(settings.copy(folder = it)) },
-                    label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                val shared = settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
+                val appFolder = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "Device Emulator")
+                val tree = settings.treeShare
+                val shareAvailable by produceState(true, settings.folder) {
+                    value = withContext(Dispatchers.IO) { ShareGrants.available(context, settings.folder) }
+                }
+                if (tree) {
+                    OutlinedTextField(value = settings.folderLabel.ifEmpty { "Folder" }, onValueChange = {},
+                        label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        readOnly = true, supportingText = if (shareAvailable) null else ({ Text(ShareGrants.UNAVAILABLE) }))
+                } else {
+                    OutlinedTextField(value = settings.folder, onValueChange = { change(settings.copy(folder = it, folderLabel = "")) },
+                        label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    val old = settings.folder.trim()
+                    if (old.isNotEmpty() && java.io.File(old).absoluteFile != appFolder.absoluteFile)
+                        Text(ShareGrants.APP_FOLDER_WARNING, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                }
+                val shared = if (tree) null else settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
                 val filesScope = rememberCoroutineScope()
                 var transferring by remember { mutableStateOf(false) }
+                val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                    if (picked != null) {
+                        if (ShareGrants.take(context, picked))
+                            change(settings.copy(folder = picked.toString(), folderLabel = ShareGrants.label(context, picked)))
+                        else model.alert = "Folder share" to "Android didn't keep access to that folder."
+                    }
+                }
                 val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
                     if (shared != null && uris.isNotEmpty()) filesScope.launch {
                         transferring = true
@@ -154,11 +178,11 @@ fun MachineSettingsScreen(model: HomeModel) {
                         if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
                     }
                 }
-                val exportFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-                    if (shared != null && tree != null) filesScope.launch {
+                val exportFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                    if (shared != null && picked != null) filesScope.launch {
                         transferring = true
                         val error = withContext(Dispatchers.IO) {
-                            runCatching { DeviceEmulator.exportFiles(shared, DocumentHost.root(context.contentResolver, tree)) }.exceptionOrNull()
+                            runCatching { DeviceEmulator.exportFiles(shared, DocumentHost.root(context.contentResolver, picked)) }.exceptionOrNull()
                         }
                         transferring = false
                         if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
@@ -166,15 +190,17 @@ fun MachineSettingsScreen(model: HomeModel) {
                 }
                 Row {
                     TextButton(onClick = {
-                        val folder = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "Device Emulator")
-                        if (folder.isDirectory || folder.mkdirs()) change(settings.copy(folder = folder.path))
+                        chooseFolder.launch(if (tree) null else ShareGrants.initialUri(settings.folder)?.let(android.net.Uri::parse))
+                    }) { Text("Choose folder") }
+                    TextButton(onClick = {
+                        if (appFolder.isDirectory || appFolder.mkdirs()) change(settings.copy(folder = appFolder.path, folderLabel = ""))
                     }, enabled = !transferring) { Text("Use app folder") }
-                    TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring && shared != null) {
-                        Text("Import files")
-                    }
-                    TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring && shared != null) {
-                        Text("Export files")
-                    }
+                    if (settings.folder.isNotBlank())
+                        TextButton(onClick = { change(settings.copy(folder = "", folderLabel = "")) }) { Text("Clear") }
+                }
+                if (shared != null) Row {
+                    TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring) { Text("Import files") }
+                    TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring) { Text("Export files") }
                 }
                 val cellular = image?.cellular == true
                 val radio = settings.radioEnabled(cellular)

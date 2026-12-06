@@ -142,9 +142,18 @@ object ShareDocuments {
             OK
         }
 
+    // Renames to exactly this name or not at all (183 and the old name restored).
     @JvmStatic fun rename(tree: String, id: String, name: String, out: Array<String?>): Int =
         guarded(tree, Target.DOCUMENT) { c ->
-            out[0] = c.rename(tree, id, name) ?: return@guarded GEN_FAILURE
+            val before = c.query(tree, id) ?: return@guarded FILE_NOT_FOUND
+            val newId = c.rename(tree, id, name) ?: return@guarded GEN_FAILURE
+            val entry = c.query(tree, newId)
+            if (entry == null || entry.name != name) {
+                // The provider picked another name: put the old one back.
+                try { c.rename(tree, newId, before.name) } catch (_: Throwable) {}
+                return@guarded if (entry == null) GEN_FAILURE else ALREADY_EXISTS
+            }
+            out[0] = newId
             OK
         }
 

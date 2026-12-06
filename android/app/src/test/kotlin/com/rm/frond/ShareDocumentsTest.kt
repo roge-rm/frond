@@ -40,7 +40,15 @@ class ShareDocumentsTest {
             parents[id] = parent
             return id
         }
-        override fun rename(tree: String, id: String, name: String): String { check(); return id }
+        val renamed = mutableListOf<String>()
+        override fun rename(tree: String, id: String, name: String): String {
+            check()
+            val actual = renameTo?.invoke(name) ?: name
+            val old = documents.getValue(id)
+            documents[id] = old.copy(name = actual)
+            renamed += actual
+            return id
+        }
         override fun move(tree: String, id: String, from: String, to: String): String { check(); return id }
         override fun delete(tree: String, id: String) {
             check()
@@ -76,6 +84,7 @@ class ShareDocumentsTest {
 
     @Test fun callsNeverThrow() {
         calls.fail = SecurityException("Permission Denial")
+        calls.documents["root/a"] = Entry("root/a", "a", false, 0, 0)
         assertEquals(5 or ShareDocuments.LOST, ShareDocuments.remove(tree, "root/a"))
         calls.fail = UnsupportedOperationException()
         assertEquals(5, ShareDocuments.rename(tree, "root/a", "b", arrayOfNulls(1)))
@@ -114,6 +123,16 @@ class ShareDocumentsTest {
         val folder = arrayOfNulls<Any>(2)
         assertEquals(0, ShareDocuments.create(tree, "root", "Folder", true, folder))
         assertEquals(1L, (folder[1] as LongArray)[0])
+    }
+
+    @Test fun renameKeepsOnlyTheExactName() {
+        val out = arrayOfNulls<String>(1)
+        calls.documents["root/a"] = Entry("root/a", "a", false, 0, 0)
+        assertEquals(0, ShareDocuments.rename(tree, "root/a", "b", out))
+        assertEquals("b", calls.documents.getValue("root/a").name)
+        calls.renameTo = { if (it == "c") "c (1)" else it }
+        assertEquals(ShareDocuments.ALREADY_EXISTS, ShareDocuments.rename(tree, "root/a", "c", out))
+        assertEquals("b", calls.documents.getValue("root/a").name)
     }
 
     @Test fun packedListingRoundTrip() {
