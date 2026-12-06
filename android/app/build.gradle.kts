@@ -221,7 +221,7 @@ android {
                     "-DCMAKE_CXX_COMPILER_LAUNCHER=$ccache;prefix_command=",
                 )
                 targets += listOf("main", "main68k", "frondcard", "frondlink", "frondsync", "frond-bluetooth-phone")
-                if (jitDifferential) targets += listOf("jit-differential", "benchmark-replay")
+                if (jitDifferential) targets += listOf("jit-differential", "benchmark-replay", "frond-68k")
             }
         }
     }

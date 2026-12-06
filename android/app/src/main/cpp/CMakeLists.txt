@@ -270,6 +270,18 @@ target_compile_options(main68k PRIVATE -O2 -g
     -Wno-missing-field-initializers)
 target_link_libraries(main68k PRIVATE frond68kcore frondcommon SDL2 SDL2main SDL2_image log)
 
+# frond-68k as a command-line program (--run-for, --input-replay) for timing 68k machines on a device, built
+# with -Pfrond.jitDifferential=true. Same sources as libmain68k.so, with a main() in dev/tools calling its entry point.
+if(FROND_JIT_DIFFERENTIAL)
+    add_executable(frond-68k "${FROND_DEV}/tools/frond-68k-main.cpp" ${cloudpilot_frond})
+    target_include_directories(frond-68k BEFORE PRIVATE "${CLOUDPILOT}/frond")
+    target_include_directories(frond-68k PRIVATE "${CLOUDPILOT}/native")
+    target_compile_options(frond-68k PRIVATE -O2 -g
+        -Wno-unused-parameter -Wno-pragma-pack -Wno-multichar -Wno-unknown-pragmas
+        -Wno-missing-field-initializers)
+    target_link_libraries(frond-68k PRIVATE frond68kcore frondcommon SDL2 SDL2_image log)
+endif()
+
 # The card tool (native/CardTool.h) and the storage library (common/storage) for the app's home
 # process as libfrondcard.so: the core's card file code and the JNI entries, without SDL, so it
 # loads outside the :emulator process. Unit tests load a host build of CardStorageJni.cpp and ZaurusCfJni.cpp.
