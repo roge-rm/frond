@@ -2702,8 +2702,20 @@ struct Probe {
     static bool access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
         auto& p = *static_cast<Probe*>(context);
         if (!leanSubmit && (pendingBoardCycles || pendingBoardHclk)) p.flushSubmitBoard();
-        // A register write can change which pages are plain (SDRAM modes, the PCM DMA buffer).
-        if (p.fastEngine && write && Imx1Bootstrap::plainPagesWrite(address)) cpuArm920LeanFlush(p.cpu);
+        // A register write can change which pages are plain (SDRAM modes, the PCM DMA buffer): the Fast pages are
+        // dropped once it has, when it leaves plainPage's inputs different. No guest code runs in between, and
+        // nothing else moves the inputs but towards more plain pages, which the pages kept can only understate.
+        struct PlainPagesCheck {
+            Probe* probe = nullptr;
+            Imx1Bootstrap::PlainPagesKey before;
+            ~PlainPagesCheck() {
+                if (probe && !(probe->peripherals.plainPagesKey() == before)) cpuArm920LeanFlush(probe->cpu);
+            }
+        } plainPagesCheck;
+        if (p.fastEngine && write && Imx1Bootstrap::plainPagesWrite(address)) {
+            plainPagesCheck.before = p.peripherals.plainPagesKey();
+            plainPagesCheck.probe = &p;
+        }
         // ROM and RAM hold no time. Everything else sees the board at this instruction's own time, and so
         // does the PCM DMA when its buffer is written.
         // A timer count read inside the quiet cycles is worked out without charging them.
