@@ -23,7 +23,7 @@ constexpr uint32_t norLimit = 128 * mib;
 constexpr uint32_t resetFlag = 0x3002004e;
 constexpr uint32_t boardSection = stateFourcc("DEBD"), norSection = stateFourcc("DNOR"),
                    nandSection = stateFourcc("DNAN"), radioSection = stateFourcc("DEGS");
-constexpr uint32_t boardStateVersion = 4, storageStateVersion = 1, radioStateVersion = 1;
+constexpr uint32_t boardStateVersion = 5, storageStateVersion = 1, radioStateVersion = 1;
 constexpr auto radioProtocol = frondRadio::GsmModem::Protocol::deviceEmulator;
 constexpr uint32_t audioRouteChanged = 1, folderChanged = 1u << 30;
 constexpr uint32_t syncChannel = 6, syncBank = syncChannel - 4;
@@ -343,6 +343,7 @@ std::unique_ptr<Board> Board::create(const BootImage& boot, const Options& optio
         return nullptr;
     }
     auto board = std::unique_ptr<Board>(new Board(options, norSize, boot));
+    board->storeMib = options.storageMib;
     board->firmwareId = 14695981039346656037ull;
     for (const auto& span : boot.spans) {
         board->firmwareId = stateLayoutMix(board->firmwareId, span.physical);
@@ -357,27 +358,30 @@ std::unique_ptr<Board> Board::create(const BootImage& boot, const Options& optio
             board->records.push_back({span.physical, {span.data, span.data + span.size}});
         }
     }
+    // WM5 loads into SDRAM with VA 0x80000000 at 0x30000000 and keeps its store size in the records, which
+    // every reset reloads; the board remembers where so a reopened session can patch them again.
+    const bool flat = !boot.record && boot.spans.size() == 1 && !boot.spans[0].physical;
+    if (!flat && !boot.record) {
+        std::vector<StorageSegment> segments;
+        for (const auto& record : board->records)
+            segments.push_back({record.address + 0x50000000u, record.bytes.data(), record.bytes.size()});
+        size_t index = 0, offset = 0;
+        if (!segments.empty() && FindStorageVariable(segments, index, offset)) board->recordStore = {index, offset};
+    }
     if (options.storageMib != defaultStorageMib) {
         if (!StorageFits(options.storageMib, options.ramMib, options.storageReserveMib)) {
             error = "Storage of " + std::to_string(options.storageMib) + " MiB needs at least " +
                     std::to_string(options.storageMib + options.storageReserveMib) + " MiB of RAM";
             return nullptr;
         }
-        // WM 6.x runs from NOR; WM5 loads into SDRAM with VA 0x80000000 at 0x30000000.
-        const bool flat = !boot.record && boot.spans.size() == 1 && !boot.spans[0].physical;
-        std::vector<StorageSegment> segments;
-        if (!flat && !boot.record)
-            for (const auto& record : board->records)
-                segments.push_back({record.address + 0x50000000u, record.bytes.data(), record.bytes.size()});
-        size_t index = 0, offset = 0;
-        if (flat) offset = FindStorageSize(boot.spans[0].data, boot.spans[0].size);
-        else if (!segments.empty() && !FindStorageVariable(segments, index, offset)) offset = 0;
-        if (!offset) {
+        // WM 6.x runs from NOR, and the saved NOR keeps the patch.
+        const size_t offset = flat ? FindStorageSize(boot.spans[0].data, boot.spans[0].size) : 0;
+        if (!offset && !board->recordStore) {
             error = "This image has a fixed Storage size";
             return nullptr;
         }
-        auto* target = flat ? board->nor.arrayData() : board->records[index].bytes.data();
-        putLittle(target + offset, 4, options.storageMib * mib);
+        if (offset) putLittle(board->nor.arrayData() + offset, 4, options.storageMib * mib);
+        else board->patchRecordStore(options.storageMib);
     }
     auto socOptions = S3c2442Options::forDeviceEmulator();
     socOptions.ramBytes = options.ramMib * mib;
@@ -506,6 +510,8 @@ void Board::saveBoardSections(StateContainerWriter& file) {
         uint8_t adapter = uint8_t(networkAdapter());
         a.Do8(adapter);
         if (ethernet) ethernet->state(a);
+        uint32_t store = storeMib;
+        a.Do32(store);
         file.end();
     }
     {
@@ -568,6 +574,10 @@ bool Board::loadState(const uint8_t* data, size_t size, std::string& why) {
             savedNetwork->state(a);
         }
     }
+    // Sessions before version 5 kept the default store.
+    uint32_t savedStore = defaultStorageMib;
+    if (board->version >= 5)
+        a.Do32(savedStore).Require(savedStore == defaultStorageMib || savedStore == 64 || savedStore == 128, "storage size");
     if (!a.complete()) {
         why = std::string("the Device Emulator board state doesn't fit: ") + (a.detail() ? a.detail() : "extra data");
         return false;
@@ -644,7 +654,15 @@ bool Board::loadState(const uint8_t* data, size_t size, std::string& why) {
     }
     nor = std::move(savedNor);
     soc->nand.setImage(std::move(savedNand));
+    // The SDRAM came back from the state; the records have to match it before a reset reloads them.
+    if (recordStore) patchRecordStore(savedStore);
+    else storeMib = savedStore;
     return true;
+}
+
+void Board::patchRecordStore(unsigned mibs) {
+    storeMib = mibs;
+    putLittle(records[recordStore->first].bytes.data() + recordStore->second, 4, mibs * mib);
 }
 
 bool Board::screen(std::vector<uint32_t>& pixels, unsigned& width, unsigned& height, std::string& why, bool abgr) const {

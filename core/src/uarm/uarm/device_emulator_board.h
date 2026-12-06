@@ -3,6 +3,8 @@
 
 #include <array>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <string_view>
 
 #include "BatteryPower.h"
@@ -141,6 +143,10 @@ class Board final : private S3c2410BoardBus {
     std::array<uint8_t, 0x1000> dmaPacket{};
     DeviceEmulatorNor nor;
     std::vector<Record> records;
+    // WM5: the record and offset of the RAMFMD size (FindStorageVariable). storeMib is saved with the session.
+    std::optional<std::pair<size_t, size_t>> recordStore;
+    unsigned storeMib = defaultStorageMib;
+    void patchRecordStore(unsigned mibs);
     struct Registers {
         std::array<uint8_t, 0x2000> transportBuffers{};
         std::array<uint32_t, 0x48> transportRegs{};
