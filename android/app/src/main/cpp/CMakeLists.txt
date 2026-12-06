@@ -310,7 +310,7 @@ endif()
 
 # The desktop front end (what out/frond runs) with the readline CLI swapped for a
 # stub. Its main() is renamed so android_main.cpp can set up the process first.
-add_library(main SHARED android_main.cpp CliNone.cpp ZodiacMidiJni.cpp PrintWprtJni.cpp ${front_end})
+add_library(main SHARED android_main.cpp CliNone.cpp ZodiacMidiJni.cpp PrintWprtJni.cpp ShareDocumentsJni.cpp ${front_end})
 target_include_directories(main PRIVATE "${UARM}/native" "${network}/include" "${FROND_REPO}/print")
 set_source_files_properties("${UARM}/native/main.cpp" PROPERTIES
     COMPILE_DEFINITIONS "SDL_MAIN_HANDLED;main=frond_core_main")

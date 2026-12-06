@@ -256,6 +256,8 @@ open class FrondActivity : SDLActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The Device Emulator's folder share reaches its documents through this (ShareDocumentsJni.cpp).
+        ShareDocuments.resolver = applicationContext.contentResolver
         val lens = savedInstanceState?.getString(STATE_CAMERA_PERMISSION)
         pendingCameraPermission = CameraFrames.Choice.entries.firstOrNull { it.name == lens }
         if (savedInstanceState?.containsKey(STATE_CAMERA_GRANTED) == true)
