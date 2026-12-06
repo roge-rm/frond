@@ -724,6 +724,22 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         SpitzNandInfo zaurusInfo;
         const auto zaurusDevice = spitzReadNandInfo(norOrSessionData.get(), norOrSessionLen, zaurusInfo)
             ? spitzNandDevice(zaurusInfo.model) : deviceTypeInvalid;
+        // --any-firmware takes a Z22 NAND with the boot headers at another size: short ones are padded with erased
+        // bytes, long ones cut to the chip size.
+        if (options.anyFirmware && requestedDevice == deviceTypePalmZ22 && norOrSessionLen != palmZ22NandBytes5) {
+            if (norOrSessionLen < palmZ22NandHeaderBytes5) {
+                cerr << "the Palm Z22 NAND image is too short to hold the boot headers" << endl;
+                return false;
+            }
+            const auto* old = norOrSessionData.get();
+            if (palmZ22NandHeader5([&](size_t at, uint8_t* bytes, size_t count) { memcpy(bytes, old + at, count); return true; })) {
+                unique_ptr<uint8_t[]> resized(new uint8_t[palmZ22NandBytes5]);
+                memset(resized.get(), 0xff, palmZ22NandBytes5);
+                memcpy(resized.get(), old, min(norOrSessionLen, palmZ22NandBytes5));
+                norOrSessionData = std::move(resized);
+                norOrSessionLen = palmZ22NandBytes5;
+            }
+        }
         // --any-firmware takes a named Z22 NAND of the right size without its boot headers.
         const bool z22 = z22Image(norOrSessionData.get(), norOrSessionLen) ||
                          (options.anyFirmware && requestedDevice == deviceTypePalmZ22 && norOrSessionLen == palmZ22NandBytes5);
