@@ -7857,6 +7857,8 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
         int stop;
         const uint32_t runStart = acc;
+        const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
+                             cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
         cpu->costInJitRun = true;
         acc += jitRun(cpu->jit, cpu->regs, cpsr, cycles - acc, stop);
         cpu->costInJitRun = false;
@@ -7897,7 +7899,11 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // Before the slow path check: in Exact the data abort is taken inside the same
         // instruction as the access, before any interrupt an earlier access raised.
         const FrondJitAbort *abort = stop == FROND_JIT_ABORT ? &jitLastAbort(cpu->jit) : nullptr;
-        if (cpu->slowPath && !abort) break;
+        // A D-cache guard the run tripped undid its instruction; the interpreter runs it (its
+        // undefined trap) before the guard's slow path ends the call, as Exact does.
+        const bool tripped = stop == FROND_JIT_INTERPRET && !guarded && cpuPrvArm920<memorySystemKind>(cpu) &&
+                             cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
+        if (cpu->slowPath && !abort && !tripped) break;
         // A run that used the whole budget leaves the instruction it stopped at to the next request, as
         // Exact does, unless it is an access that already aborted.
         if (acc >= cycles && !abort) break;
