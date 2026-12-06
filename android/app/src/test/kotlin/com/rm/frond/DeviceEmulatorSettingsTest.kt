@@ -37,6 +37,42 @@ class DeviceEmulatorSettingsTest {
         assertFalse(settings.radioEnabled(false))
     }
 
+    @Test fun serialChoicesRoundTrip() {
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("off"))
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial(""))
+        assertEquals(MdePorts.Serial.Wait(7000), MdePorts.parseSerial("tcp:7000"))
+        assertEquals("tcp:65535", MdePorts.formatSerial(MdePorts.parseSerial("tcp:65535")))
+        assertEquals("off", MdePorts.formatSerial(MdePorts.Serial.Off))
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("tcp:0"))
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("tcp:65536"))
+    }
+
+    @Test fun ptyAndUnixReadAsOff() {
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("pty"))
+        assertEquals(MdePorts.Serial.Off, MdePorts.parseSerial("unix:/tmp/x"))
+        assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("pty"))
+    }
+
+    @Test fun com1ActiveSyncFollowsTheSyncRow() {
+        assertEquals(MdePorts.Serial.ActiveSync, MdePorts.parseCom1("tcp:7000", "serial"))
+        assertEquals(MdePorts.Serial.Wait(7000), MdePorts.parseCom1("tcp:7000", "dma"))
+        assertEquals("off" to "serial", MdePorts.withCom1(MdePorts.Serial.ActiveSync, "off"))
+        assertEquals("tcp:7000" to "off", MdePorts.withCom1(MdePorts.Serial.Wait(7000), "serial"))
+        assertEquals("off" to "dma", MdePorts.withCom1(MdePorts.Serial.Off, "dma"))
+    }
+
+    @Test fun linkedPortsDifferAndAreInRange() {
+        assertEquals(MdePorts.Radio.Local, MdePorts.parseRadio("local"))
+        assertEquals(MdePorts.Radio.Linked(7010, 7011), MdePorts.parseRadio("7010:7011"))
+        assertEquals("7010:7011", MdePorts.formatRadio(MdePorts.Radio.Linked(7010, 7011)))
+        assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("7010:7010"))
+        assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("0:7010"))
+        assertEquals(MdePorts.Radio.Off, MdePorts.parseRadio("7010:65536"))
+        assertTrue(MdePorts.linkedValid(1, 65535))
+        assertFalse(MdePorts.linkedValid(5, 5))
+        assertFalse(MdePorts.linkedValid(null, 5))
+    }
+
     @Test fun treeShareAndLabelRoundTrip() {
         val tree = "content://com.android.externalstorage.documents/tree/primary%3AWinMobile"
         val settings = DeviceEmulatorSettings(image = "wm6pro-qvga", folder = tree, folderLabel = "WinMobile")

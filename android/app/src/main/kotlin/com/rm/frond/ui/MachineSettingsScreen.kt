@@ -29,6 +29,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.rm.frond.Device
 import com.rm.frond.DeviceEmulator
+import com.rm.frond.MdePorts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import com.rm.frond.DocumentHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -207,18 +211,25 @@ fun MachineSettingsScreen(model: HomeModel) {
                 val sync = mapOf("off" to "Off", "dma" to "DMA", "serial" to "COM1")
                 Choice("ActiveSync", settings.sync, sync.keys.toList(), { sync.getValue(it) },
                     greyed = { if (it == "serial" && radio) "COM1 is used by the cellular radio" else null }) {
-                    change(settings.copy(sync = it))
+                    change(settings.copy(sync = it, com1 = if (it == "serial") "off" else settings.com1))
                 }
-                DeviceEmulatorPort("COM1", settings.com1,
-                    if (radio) "COM1 is used by the cellular radio"
-                    else if (settings.sync == "serial") "COM1 is used by ActiveSync" else null) { change(settings.copy(com1 = it)) }
-                DeviceEmulatorPort("COM2", settings.com2) { change(settings.copy(com2 = it)) }
-                DeviceEmulatorPort("COM3", settings.com3,
-                    if (settings.infrared.trim() !in listOf("", "off")) "COM3 is used by infrared" else null) { change(settings.copy(com3 = it)) }
-                DeviceEmulatorPort("Infrared", settings.infrared) { change(settings.copy(infrared = it)) }
-                DeviceEmulatorPort("Cellular radio", settings.cellular, if (cellular) null else DeviceEmulator.NO_RADIO) {
-                    change(settings.copy(cellular = it, sync = if (it.trim() !in listOf("", "off") &&
-                        settings.sync == "serial") "off" else settings.sync))
+                val irOn = MdePorts.parseSerial(settings.infrared) != MdePorts.Serial.Off
+                MdeSerialPort("COM1", MdePorts.parseCom1(settings.com1, settings.sync), 7000, true,
+                    if (radio) "COM1 is used by the cellular radio" else null) {
+                    val (com1, syncValue) = MdePorts.withCom1(it, settings.sync)
+                    change(settings.copy(com1 = com1, sync = syncValue))
+                }
+                MdeSerialPort("COM2", MdePorts.parseSerial(settings.com2), 7001, false, null) {
+                    change(settings.copy(com2 = MdePorts.formatSerial(it)))
+                }
+                MdeSerialPort("COM3", MdePorts.parseSerial(settings.com3), 7003, false,
+                    if (irOn) "COM3 is used by infrared" else null) { change(settings.copy(com3 = MdePorts.formatSerial(it))) }
+                MdeSerialPort("Infrared", MdePorts.parseSerial(settings.infrared), 7002, false, null) {
+                    change(settings.copy(infrared = MdePorts.formatSerial(it)))
+                }
+                MdeRadioPort(MdePorts.parseRadio(settings.cellular), if (cellular) null else DeviceEmulator.NO_RADIO) {
+                    val value = MdePorts.formatRadio(it)
+                    change(settings.copy(cellular = value, sync = if (value != "off" && settings.sync == "serial") "off" else settings.sync))
                 }
                 MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
                     change(settings.copy(audioRoute = if (it) 4 else 0))
@@ -443,10 +454,73 @@ private fun MachineListenFields(current: String, onChange: (String) -> Unit) {
     }, com.rm.frond.NetRelay.port(portText) == null, listen.allowNetwork, { onChange(com.rm.frond.BeamMode.Listen(listen.port, it).encode()) })
 }
 
+private fun serialName(choice: MdePorts.Serial) = when (choice) {
+    MdePorts.Serial.Off -> "Off"
+    MdePorts.Serial.ActiveSync -> "ActiveSync"
+    is MdePorts.Serial.Wait -> "Wait for a peer"
+}
+
+@Composable
+private fun PortField(label: String, port: Int?, onText: (String) -> Unit, modifier: Modifier = Modifier) {
+    OutlinedTextField(value = port?.toString() ?: "", onValueChange = onText, label = { Text(label) }, singleLine = true,
+        isError = port == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier)
+}
+
+// A list of choices; Wait for a peer shows a port field, and a valid port saves at once.
+@Composable
+private fun MdeSerialPort(label: String, current: MdePorts.Serial, defaultPort: Int, activeSync: Boolean, reason: String?,
+                          onChange: (MdePorts.Serial) -> Unit) {
+    val options = buildList<MdePorts.Serial> {
+        add(MdePorts.Serial.Off)
+        if (activeSync) add(MdePorts.Serial.ActiveSync)
+        add(MdePorts.Serial.Wait((current as? MdePorts.Serial.Wait)?.port ?: defaultPort))
+    }
+    val shown = if (current is MdePorts.Serial.Wait) options.last() else current
+    Choice(label, shown, options, ::serialName,
+        greyed = { if (reason != null && it != MdePorts.Serial.Off) reason else null }) { onChange(it) }
+    if (current is MdePorts.Serial.Wait) {
+        var text by remember(current.port) { mutableStateOf(current.port.toString()) }
+        PortField("$label port", MdePorts.port(text), { text = it; MdePorts.port(it)?.let { p -> onChange(MdePorts.Serial.Wait(p)) } },
+            Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun MdeRadioPort(current: MdePorts.Radio, reason: String?, onChange: (MdePorts.Radio) -> Unit) {
+    val names = listOf("Off", "Local", "Linked")
+    val index = when (current) { MdePorts.Radio.Off -> 0; MdePorts.Radio.Local -> 1; is MdePorts.Radio.Linked -> 2 }
+    Choice("Cellular radio", names[index], names, { it },
+        greyed = { if (reason != null && it != "Off") reason else null }) {
+        onChange(when (it) {
+            "Local" -> MdePorts.Radio.Local
+            "Linked" -> MdePorts.Radio.Linked(7010, 7011)
+            else -> MdePorts.Radio.Off
+        })
+    }
+    if (current is MdePorts.Radio.Linked) {
+        var local by remember(current.local) { mutableStateOf(current.local.toString()) }
+        var peer by remember(current.peer) { mutableStateOf(current.peer.toString()) }
+        fun save() {
+            val l = MdePorts.port(local)
+            val p = MdePorts.port(peer)
+            if (MdePorts.linkedValid(l, p)) onChange(MdePorts.Radio.Linked(l!!, p!!))
+        }
+        val bad = !MdePorts.linkedValid(MdePorts.port(local), MdePorts.port(peer))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = local, onValueChange = { local = it; save() }, label = { Text("Local port") },
+                singleLine = true, isError = bad, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f))
+            OutlinedTextField(value = peer, onValueChange = { peer = it; save() }, label = { Text("Peer port") },
+                singleLine = true, isError = bad, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+// Bluetooth and MMS: greyed out with the reason.
 @Composable
 private fun DeviceEmulatorPort(label: String, value: String, reason: String? = null, onChange: (String) -> Unit) {
     OutlinedTextField(value = value, onValueChange = onChange, label = { Text(label) },
         enabled = reason == null, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text(if (label == "Cellular radio") "off, local or PORT:PEER" else "off, pty, tcp:PORT or unix:PATH") },
         supportingText = if (reason != null) { { Text(reason) } } else null)
 }
