@@ -1746,13 +1746,20 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
                 if (unlikely(cpu->leanPage != nullptr)) cpuPrvArm920Stored(cpu, pa, size, buf);
             auto* dc = cpu->arm920DataCache;
             dc->mem = cpu->mem;
-            const auto ctl = *cpu->cp15ControlWord;
-            if constexpr (!write && size <= 4) {
-                if ((ctl & 4) && dc->readRecent<size>(vaddr, translateResult, buf)) return true;
+            // Coherent data in RAM: access would pass its checks (no guard, check true for the access and its
+            // line) and read or write RAM, which memAccessRamInline below does the same way.
+            const auto& ram = cpu->mem->regions[REGION_RAM];
+            const uint32_t line = pa & ~31u;
+            if (!(size <= 8 && dc->ramSupported && !dc->guard.active && ram.ub && ram.pa <= line &&
+                  uint64_t(line) + 32 <= uint64_t(ram.ub))) {
+                const auto ctl = *cpu->cp15ControlWord;
+                if constexpr (!write && size <= 4) {
+                    if ((ctl & 4) && dc->readRecent<size>(vaddr, translateResult, buf)) return true;
+                }
+                const auto result = dc->access(vaddr, translateResult, size, write, buf, ctl & 4, ctl & 0x4000);
+                if (result == Arm920DataResult::ok) return true;
+                if (result == Arm920DataResult::unsupported) { if (fsrP) *fsrP = 0; return false; }
             }
-            const auto result = dc->access(vaddr, translateResult, size, write, buf, ctl & 4, ctl & 0x4000);
-            if (result == Arm920DataResult::ok) return true;
-            if (result == Arm920DataResult::unsupported) { if (fsrP) *fsrP = 0; return false; }
         }
     } else {
         if (!MPU_TEST_RESULT_OK(mpuTestAddress(cpu->memorySystem.mpu, vaddr, priviledged, write))) {
@@ -6377,16 +6384,11 @@ bool cpuArm920ExactPeekFetch(ArmCpu *cpu, uint32_t va, uint32_t *word, uint32_t 
     const bool mmuOn = cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP;
     // The fetch's own rule: cacheable with the MMU off.
     if (!ic->arm920Enabled || (mmuOn && !MMU_TRANSLATE_RESULT_CACHEABLE(r))) return false;
-    const auto &segment = ic->arm920Lines[(mva >> 5) & 7];
-    for (unsigned index = 0; index < 64; ++index) {
-        const auto &line = segment[index];
-        if (line.valid && line.base == (mva & ~31u)) {
-            *word = line.words[(mva & 31) / 4];
-            *pa = MMU_TRANSLATE_RESULT_PA(r);
-            return true;
-        }
-    }
-    return false;
+    const unsigned index = icacheArm920Find(ic, (mva >> 5) & 7, mva & ~31u);
+    if (index == 64) return false;
+    *word = ic->arm920Lines[(mva >> 5) & 7][index].words[(mva & 31) / 4];
+    *pa = MMU_TRANSLATE_RESULT_PA(r);
+    return true;
 }
 
 bool cpuArm920ExactPeekRead(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *word, bool *cached) {
@@ -8596,13 +8598,14 @@ void cpuArm920SetIcacheIndexCompatibility(ArmCpu* cpu, bool enabled) {
         cp15MMUArm920SetIcacheIndexCompatibility(cpu->cp15.cp15mmu, enabled);
 }
 
-void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context, bool coherent) {
+void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context, bool coherent, bool ramSupported) {
     if (cpu->model != ArmCpuModel::arm920t) return;
     auto* dc = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
     dc->mem = cpu->mem;
     dc->check = check;
     dc->context = context;
     dc->coherent = coherent;
+    dc->ramSupported = coherent && ramSupported;
 }
 const Arm920DataGuard* cpuArm920DataGuardAt(ArmCpu* cpu) {
     return cpu->model == ArmCpuModel::arm920t ? &cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard : nullptr;

@@ -6,8 +6,15 @@
 #include "mem.h"
 #include "mem_open_bus.h"
 
+void Arm920DataCache::retag() {
+    for (unsigned segment = 0; segment < 8; ++segment)
+        for (unsigned index = 0; index < 64; ++index)
+            tags[segment][index] = lines[segment][index].valid ? lines[segment][index].va : 1;
+}
+
 void Arm920DataCache::reset() {
     for (auto& segment : lines) for (auto& line : segment) line.valid = false;
+    retag();
     std::memset(victim, 0, sizeof(victim));
     random = 1;
     guard = {};
@@ -45,6 +52,7 @@ bool Arm920DataCache::clean(Line& line) {
 
 void Arm920DataCache::invalidate() {
     for (auto& segment : lines) for (auto& line : segment) line.valid = false;
+    retag();
 }
 
 bool Arm920DataCache::maintain(uint32_t operand, bool index, bool cleaning, bool invalidating) {
@@ -54,14 +62,20 @@ bool Arm920DataCache::maintain(uint32_t operand, bool index, bool cleaning, bool
     if (index) {
         auto& line = segment[operand >> 26];
         if (cleaning && !clean(line)) return false;
-        if (invalidating) line.valid = false;
+        if (invalidating) {
+            line.valid = false;
+            tags[(operand >> 5) & 7][operand >> 26] = 1;
+        }
         return true;
     }
     for (unsigned i = 0; i < 64; ++i) {
         auto& line = segment[i];
         if (!line.valid || line.va != (operand & ~31u)) continue;
         if (cleaning && !clean(line)) return false;
-        if (invalidating) line.valid = false;
+        if (invalidating) {
+            line.valid = false;
+            tags[(operand >> 5) & 7][i] = 1;
+        }
     }
     return true;
 }
@@ -92,9 +106,11 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
         if (found == 64) {
             uint8_t& h = hint[(va >> 5) & 2047];
             if (segment[h & 63].valid && segment[h & 63].va == base) found = h & 63;
-            else
+            else {
+                const uint32_t* tag = tags[(va >> 5) & 7];
                 for (unsigned index = 0; index < 64; ++index)
-                    if (segment[index].valid && segment[index].va == base) { found = index; h = uint8_t(index); break; }
+                    if (tag[index] == base) { found = index; h = uint8_t(index); break; }
+            }
         }
         if (found != 64) {
             hit = &segment[found];
@@ -184,6 +200,7 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
         line.dirty = 0;
         line.bufferable = bufferable;
         line.valid = true;
+        tags[segment][index] = line.va;
         remember(recent[segment], uint8_t(index));
         hint[(va >> 5) & 2047] = uint8_t(index);
         if (roundRobin) ++victim[segment]; else random = nextRandom;

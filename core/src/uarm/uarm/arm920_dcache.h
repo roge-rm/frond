@@ -29,6 +29,9 @@ struct Arm920DataCache {
     // The index a line with bits 15:5 of its address was last found or filled at, looked at after recent and
     // before the whole segment (bits 7:5 are the segment). Only a hint: it is checked against the line. Not saved.
     uint8_t hint[2048];
+    // Each line's va while it's valid, 1 (no line address) while it isn't, so a whole-segment search reads 256
+    // bytes instead of the lines. Kept with valid and va wherever they change (retag after a restore). Not saved.
+    uint32_t tags[8][64];
     ArmMem* mem;
     Arm920MemoryCheck check;
     void* context;
@@ -37,8 +40,12 @@ struct Arm920DataCache {
     Arm920DataGuard guard;
     // Fast and boards with coherent data memory both keep cacheable data in backing memory.
     bool lean, coherent;
+    // Coherent only: check accepts every range inside the RAM region (reads and writes), so an access whose
+    // 32-byte line is all in RAM goes straight to RAM, as access would after its checks.
+    bool ramSupported;
     bool usesLines() const { return !(lean || coherent); }
     void reset();
+    void retag();
     bool supported(uint32_t pa, uint32_t size, bool write);
     bool reject(uint32_t pa, uint32_t size, bool write);
     bool clean(Line& line);

@@ -586,6 +586,7 @@ struct ArmCP15MMU* cp15MMUInit(struct ArmCpu* cpu, struct ArmMmu* mmu, struct ic
 
     cp15->cpu = cpu;
     cp15->dataCache.cpu = cpu;
+    cp15->dataCache.retag();
     cp15->mmu = mmu;
     cp15->ic = ic;
     icacheSetXscale(ic, xscale);
@@ -751,6 +752,7 @@ void cp15MMUArm920Apply(ArmCP15MMU* cp, const Arm920SavedState& s) {
             to.valid = from.valid;
             to.bufferable = from.bufferable;
         }
+    dc.retag();
     memcpy(dc.victim, s.dcacheVictim, sizeof(dc.victim));
     dc.random = s.dcacheRandom;
     dc.guard = {s.guardAddress, s.guardSize, s.guardWrite, s.guardActive};

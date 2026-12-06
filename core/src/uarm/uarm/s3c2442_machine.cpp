@@ -154,7 +154,10 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
         cpuArm920SetRamMirror(m->cpuCore, sdramBase, options.ramBytes, sdramBase + bank6Size);
     cpuArm920EnableWait(m->cpuCore);
     // Microsoft's Device Emulator keeps data in memory across guest cache invalidation.
-    cpuArm920SetMemoryCheck(m->cpuCore, cacheCheck, m.get(), options.deviceEmulator);
+    // cacheCheck accepts every range in the SDRAM there (memIsBufferRange), which lies clear of its NOR and LCD spans.
+    cpuArm920SetMemoryCheck(m->cpuCore, cacheCheck, m.get(), options.deviceEmulator,
+                            options.deviceEmulator && !options.s3c2410 && sdramBase >= 0x08000000 &&
+                                ramEnd > sdramBase && ramEnd <= 0x4d000000);
     cpuSetUndefinedHook(m->cpuCore, undefinedTaken, m.get());
     // Windows CE's demand paging takes data aborts all the time.
     cpuSetAbortLogLimit(m->cpuCore, true);

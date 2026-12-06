@@ -81,6 +81,9 @@ struct icache {
         uint16_t armCost[8], thumbCost[16];
         uint32_t armExec[8], thumbExec[16], thumbInstr[16];
     } arm920Lines[8][64];
+    // Each line's base while it's valid, 1 (no base) while it isn't, so a whole-segment search reads 256 bytes
+    // instead of the lines. Kept with valid and base wherever they change. Not saved.
+    uint32_t arm920Tags[8][64];
     // The line each segment's last fetch hit, looked at first. A segment never holds two valid lines
     // with one base, as a line is only filled after a search found none. Not saved.
     uint8_t arm920Recent[8];
@@ -108,6 +111,12 @@ struct icache {
         uint32_t page, paPage, tlbWrites, permGen, ttp;
         bool privileged, cacheable, valid;
     } armV4Translation;
+    // Earlier translations of the same kind by page (bits 15:12), each live under the same rule, so a fetch that
+    // moves between a few pages finds its page again without mmuTranslate. A hit becomes armV4Translation. Not saved.
+    struct ArmV4TranslationMemo {
+        uint32_t page, paPage, tlbWrites, permGen, ttp;
+        bool privileged, cacheable, valid;
+    } armV4Translations[16];
     // ARM920T Fast: answers a fetch from the lean decode cache or a plain host page, or returns false for
     // the model to read it uncached. While set the model fills no lines. Not saved.
     bool (*arm920LeanWord)(void* ctx, uint32_t va, unsigned size, bool privileged, uint32_t* word);
@@ -157,6 +166,14 @@ static constexpr uint16_t ICACHE_COST_ONE = icacheCostSlot(1, 14);
 
 // icacheArm920Branch for the interpreter's hot paths, inline so their callers need no call or stack frame.
 static FORCE_INLINE void icacheArm920BranchInline(struct icache* ic) { ic->arm920ContinuationCount = 0; }
+
+// The index of the segment's valid line with this base, or 64 when none holds it. A segment never holds two.
+static FORCE_INLINE unsigned icacheArm920Find(const struct icache* ic, unsigned segment, uint32_t base) {
+    const uint32_t* tags = ic->arm920Tags[segment];
+    for (unsigned index = 0; index < 64; ++index)
+        if (tags[index] == base) return index;
+    return 64;
+}
 
 // Permissions and privilege a line's fetch was checked under.
 static inline uint32_t icacheFetchKey(const struct icache* ic, bool privileged) {
