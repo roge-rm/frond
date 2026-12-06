@@ -1,7 +1,7 @@
 #pragma once
 
 #include "device_type5.h"
-// The Psion SIBO window sizes the desktop fits a scale to, in body units; tests/sibo-art.cpp checks
+// The Psion SIBO window sizes the desktop fits a scale to, in body units; a test checks
 // them against siboDeviceSize for every variant, shown and hidden.
 enum class SiboVariant { series3a, pocketBook2, series3c, series3mx, series3, pocketBook1, siena, workabout, workaboutMx, workaboutLaser };
 

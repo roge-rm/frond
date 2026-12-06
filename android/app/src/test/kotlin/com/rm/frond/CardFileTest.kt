@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -291,13 +292,14 @@ class CardFileTest {
     }
 
     // ---- Leftovers shared with the desktop ----
-    // tests/fixtures/card-leftovers/<side>/: a card cut off at the commit file ("commit") and at
+    // dev/tests/fixtures/card-leftovers/<side>/ in the dev/ checkout: a card cut off at the commit file ("commit") and at
     // the data ("intent"), written by each app's CardFile, with what it holds once settled. Each
-    // app settles both sides' fixtures. FROND_FIXTURE_OUT=<dir> writes this side's again.
+    // app settles both sides' fixtures, skipped without dev/. FROND_FIXTURE_OUT=<dir> writes this
+    // side's again.
 
     private val leftovers: File?
         get() = generateSequence(File("").absoluteFile) { it.parentFile }
-            .map { File(it, "tests/fixtures/card-leftovers") }.firstOrNull { it.isDirectory }
+            .map { File(it, "dev/tests/fixtures/card-leftovers") }.firstOrNull { it.isDirectory }
 
     // The card file as its 512-byte blocks that aren't all zero: "FRONDSP1", the length, then each
     // block's offset and bytes (little endian).
@@ -374,7 +376,7 @@ class CardFileTest {
     }
 
     @Test fun leftoversFromEitherAppSettle() {
-        val root = leftovers ?: return fail("no tests/fixtures/card-leftovers")
+        val root = leftovers ?: return assumeTrue("no dev/tests/fixtures/card-leftovers", false)
         for (side in listOf("android", "desktop")) for ((name, _) in leftoverCases) {
             val from = File(root, side)
             val file = File(dir("leftover-$side-$name"), "sd.frondsd")

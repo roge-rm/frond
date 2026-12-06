@@ -24,7 +24,7 @@ class PalmIIIxTest {
     private val colourIds = listOf("palm-iiic", "palm-m505", "palm-m515", "palm-m130", "palm-m520")
     private val greyVzIds = listOf("sony-clie-t415")
 
-    // A 68k ROM with a big-endian card header, like tests/firmware-input.cpp's rom68k.
+    // A 68k ROM with a big-endian card header, like rom68k in the desktop firmware-input test.
     private fun rom(size: Long, version: Int, flags: Int = 0x0020, company: Long = 0, hal: Long = 0,
                     resetOffset: Long = 0x822a, base: Long = 0x10c00000L): File {
         val f = tmp.newFile()

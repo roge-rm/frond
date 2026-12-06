@@ -211,16 +211,20 @@ if(FROND_DYNARMIC AND ANDROID_ABI MATCHES "^(arm64-v8a|x86_64)$")
     endif()
 endif()
 
-# The JIT differential test (tests/jit-differential.cpp) and benchmark-replay as command-line
-# programs, built with -Pfrond.jitDifferential=true, for adb push to /data/local/tmp.
+# The JIT differential test and benchmark-replay from the dev/ checkout as command-line programs,
+# built with -Pfrond.jitDifferential=true, for adb push to /data/local/tmp.
+set(FROND_DEV "${FROND_REPO}/dev")
 option(FROND_JIT_DIFFERENTIAL "Also build the jit-differential program" OFF)
 if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
-    add_executable(jit-differential "${FROND_REPO}/tests/jit-differential.cpp")
+    if(NOT EXISTS "${FROND_DEV}/tests/jit-differential.cpp")
+        message(FATAL_ERROR "frond.jitDifferential needs the dev/ checkout")
+    endif()
+    add_executable(jit-differential "${FROND_DEV}/tests/jit-differential.cpp")
     target_compile_options(jit-differential PRIVATE -O2 -g)
     target_link_libraries(jit-differential PRIVATE frondcore dynarmic log)
-    # tools/benchmark-replay.cpp too, for Bike and FrondBench speed and hashes on a device.
-    add_executable(benchmark-replay "${FROND_REPO}/tools/benchmark-replay.cpp")
-    target_include_directories(benchmark-replay PRIVATE "${FROND_REPO}/tools" "${UARM}/native")
+    # benchmark-replay too, for Bike and FrondBench speed and hashes on a device.
+    add_executable(benchmark-replay "${FROND_DEV}/tools/benchmark-replay.cpp")
+    target_include_directories(benchmark-replay PRIVATE "${FROND_DEV}/tools" "${UARM}/native")
     target_compile_definitions(benchmark-replay PRIVATE SDL_MAIN_HANDLED)
     target_compile_options(benchmark-replay PRIVATE -O2 -g)
     target_link_libraries(benchmark-replay PRIVATE frondcore SDL2 SDL2_image log)
@@ -292,9 +296,13 @@ target_include_directories(frondlink PRIVATE "${LINK}")
 target_compile_options(frondlink PRIVATE -O2 -g)
 
 if(FROND_SELF_TEST)
-    # The CPU tests from tests/ run as the synthetic self-test.
-    add_library(main SHARED self_test.cpp test_arm_alignment.cpp test_instruction_cache.cpp)
-    target_include_directories(main PRIVATE "${FROND_REPO}/tests")
+    # The CPU tests from the dev/ checkout run as the synthetic self-test.
+    if(NOT EXISTS "${FROND_DEV}/android/self_test.cpp")
+        message(FATAL_ERROR "frond.selfTest needs the dev/ checkout")
+    endif()
+    add_library(main SHARED "${FROND_DEV}/android/self_test.cpp" "${FROND_DEV}/android/test_arm_alignment.cpp"
+        "${FROND_DEV}/android/test_instruction_cache.cpp")
+    target_include_directories(main PRIVATE "${FROND_DEV}/tests" "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_options(main PRIVATE -O2)
     target_link_libraries(main PRIVATE frondcore SDL2 SDL2main log)
     return()

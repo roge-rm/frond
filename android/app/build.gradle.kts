@@ -48,12 +48,14 @@ val sdlImageUrl =
     "https://github.com/libsdl-org/SDL_image/releases/download/release-$sdlImageVersion/SDL2_image-$sdlImageVersion.tar.gz"
 val sdlImageSource = File(sdlRoot, "SDL2_image-$sdlImageVersion")
 
-// Self-test build: -Pfrond.selfTest=true builds the M1 CPU self-test as libmain.so
-// instead of the emulator.
-val selfTest = providers.gradleProperty("frond.selfTest").map { it.toBoolean() }.getOrElse(false)
-// -Pfrond.jitDifferential=true also builds tests/jit-differential.cpp and tools/benchmark-replay.cpp
+// The two builds below need the dev/ checkout and are skipped without it.
+val devCheckout = File(repoRoot, "dev/tests").isDirectory
+// Self-test build: -Pfrond.selfTest=true builds the M1 CPU self-test as libmain.so instead of the
+// emulator.
+val selfTest = devCheckout && providers.gradleProperty("frond.selfTest").map { it.toBoolean() }.getOrElse(false)
+// -Pfrond.jitDifferential=true also builds jit-differential and benchmark-replay
 // as programs (arm64-v8a and x86_64), to push to /data/local/tmp and run with adb shell.
-val jitDifferential = providers.gradleProperty("frond.jitDifferential").map { it.toBoolean() }.getOrElse(false)
+val jitDifferential = devCheckout && providers.gradleProperty("frond.jitDifferential").map { it.toBoolean() }.getOrElse(false)
 
 // -Pfrond.abis=arm64-v8a limits the native build to those ABIs (comma separated), for test builds.
 // Default: arm64-v8a and x86_64, which a release needs.

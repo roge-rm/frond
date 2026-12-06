@@ -18,7 +18,7 @@ class SonyT415Test {
 
     private val t415 get() = Device.byId("sony-clie-t415")!!
 
-    // A VZ ROM with a big-endian card header at 0, like tests/firmware-input.cpp's rom68k.
+    // A VZ ROM with a big-endian card header at 0, like rom68k in the desktop firmware-input test.
     private fun rom(size: Long, company: Long = 0x736f6e79L, hal: Long = 0x766e6365L, base: Long = 0x10000000L,
                     flags: Int = 0x0040): File {
         val f = tmp.newFile()

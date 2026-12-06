@@ -41,13 +41,13 @@ class LinkStoreTest {
         assertEquals(1, saved.getInt("version"))
         assertEquals(first.hex, saved.getString("id"))
         assertEquals(LinkWire.hex(first.secret), saved.getString("secret"))
-        a.setName("Dan's phone")
+        a.setName("Ann's phone")
         a.close()
         val b = LinkStore(folder(), FakeKeys)
         assertNull(b.open("Other"))
         assertArrayEquals(first.id, b.identity.id)
         assertArrayEquals(first.secret, b.identity.secret)
-        assertEquals("Dan's phone", b.identity.name)
+        assertEquals("Ann's phone", b.identity.name)
         b.close()
     }
 

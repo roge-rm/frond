@@ -1,6 +1,6 @@
 # Using Frond
 
-How to run machines in Frond on Linux and Android. This guide covers both and says where they differ. The 68k Palms (see the Devices table in the [README](../README.md)) have their own notes under Settings, Buttons and Connections. Install steps and the firmware each device takes are in the [README](../README.md#firmware). For command line options, console commands and the control socket see [developer-reference.md](developer-reference.md), for tests [testing.md](testing.md) and for speed and audio diagnostics [performance.md](performance.md).
+How to run machines in Frond on Linux and Android. This guide covers both and says where they differ. The 68k Palms (see the Devices table in the [README](../README.md)) have their own notes under Settings, Buttons and Connections. Install steps and the firmware each device takes are in the [README](../README.md#firmware). For command line options, console commands and the control socket see [developer-reference.md](developer-reference.md).
 
 ## Firmware and machines
 
@@ -54,7 +54,7 @@ Follow the Palm OS setup and tap the calibration targets. On GSM, choose the lan
 
 Open apps from the stock Palm launcher. Install PRC and PDB files through USB HotSync, infrared or Bluetooth beaming, or copy files from an SD card in Palm OS. Frond's direct Applications and internal Files controls need guest helpers that the stock Treo firmware does not have.
 
-While the machine runs, choose **Phone…** from the running menu or open the **Phone** section in **Connections**. **Radio on** turns on the virtual phone, and **Signal** sets reception. On GSM, switch the radio off before changing **SIM inserted**. You can also hold the red Power/End key to switch the radio. GSM has GPRS data, SMS and picture messages. Sprint has 1x data. Use stock Messaging to send to another session's virtual number. See [Messaging Centre](#messaging-centre). GSM voice calls work between two [paired native cores](developer-reference.md#treo-650-controls).
+While the machine runs, choose **Phone…** from the running menu or open the **Phone** section in **Connections**. **Radio on** turns on the virtual phone, and **Signal** sets reception. On GSM, switch the radio off before changing **SIM inserted**. You can also hold the red Power/End key to switch the radio. GSM has GPRS data, SMS and picture messages. Sprint has 1x data. Use stock Messaging to send to another session's virtual number. See [Messaging Centre](#messaging-centre). GSM voice calls work between two [paired native cores](developer-reference.md#treo-650-phone).
 
 For GSM data, open **Prefs → Network** in Palm OS. Tap **Modify** on the factory service, select **GPRS** under **Connection**, and enter `frond` in **APN**. Tap **Connect**. GSM and Sprint data reach services listening on the host loopback address as `10.0.2.2` in the guest. For example, type `http://10.0.2.2:8000/` in stock Web when a local web server is listening on port 8000.
 
@@ -150,7 +150,7 @@ For a command line boot from stock NAND and a raw internal CF image, run the cor
 out/frond SYSTC300.DBK --device sharp-zaurus-sl-c3000 --microdrive microdrive.img
 ```
 
-Add `--spitz-prom cs0.bin` to boot through a CS0 dump. The core opens the internal image read-only by default. Pass `--microdrive-writable` with a working copy to keep disk writes. Use `--cf` for a raw image in the external CF slot and `--mmc` with `--sd` for a legacy MMC image. See the [developer reference](developer-reference.md#sl-c3000) for USB probes and command line options.
+Add `--spitz-prom cs0.bin` to boot through a CS0 dump. The core opens the internal image read-only by default. Pass `--microdrive-writable` with a working copy to keep disk writes. Use `--cf` for a raw image in the external CF slot and `--mmc` with `--sd` for a legacy MMC image. See the [developer reference](developer-reference.md#command-line) for USB probes and command line options.
 
 ## Running a machine
 
@@ -232,11 +232,27 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Contrast | The grey 68k Palms and Dana only. 0 to 100, default 50, lower fades the ink and higher darkens the panel. It's in the Display panel too and is saved with the machine. |
 | Battery | Maximum (the default, with Charging off), Set level (a 0 to 100 slider) or Host battery, which follows this computer's level and charging, read about once a minute (a computer with no battery reads 100% on external power). Charging says whether the device sits on its charger, for Maximum and Set level. Low levels bring up the device's own warnings and auto-off. It applies at once, is in the Display panel too, and is saved with the machine, not the session. Greyed in the Display panel on devices that don't have it yet, and Charging is greyed there where the charger isn't modelled (the saved choice is kept). |
 | Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the Zaurus at 416 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
-| Engine | Exact or Fast. See [performance.md](performance.md). New machines start on Fast. The 68k Palms, the Danas and the HP 360LX only run Exact, so it never shows there. |
+| Engine | Exact or Fast. See [Engines](#engines). New machines start on Fast. The 68k Palms, the Danas and the HP 360LX only run Exact, so it never shows there. |
 
 Android also has Settings in the home menu: Orientation (follow the phone, portrait or landscape), the gdb server and its port, and the controller keys.
 
 The button bars and silkscreens are drawn at the chosen size. The E3 uses the E2 button bar, with its input area drawn by Palm OS.
+
+### Engines
+
+Each machine runs on the Exact engine (the interpreter) or the Fast engine (the Dynarmic JIT, built in on x86-64 and arm64 unless `FROND_FAST=0`). `--engine exact|fast` picks one, default exact. `FROND_JIT=1` or `0` in the environment overrides both. A debugger attached to a machine runs it on Exact. On the Tapwave Zodiac 2, Fast runs the JIT and skips some of Exact's cache and bus timing, so its frames and sound can differ a little from Exact's; new Zodiac machines start on it. New T|X and Zire 72 machines start on Fast too, as they fall behind Original speed on Exact. The Palm IIIx, Dana and Dana Wireless (`frond-68k`) only have the Exact engine, there is no JIT for 68k and the setting is hidden for them.
+
+Fast interprets code until a block has been reached a few times, then compiles it on a background thread. Tuning variables, for measuring and tests only:
+
+| Variable | Meaning |
+| --- | --- |
+| `FROND_JIT` | `1` Fast, `0` Exact. Overrides `--engine`. |
+| `FROND_JIT_HOT` | Times a block is reached before it is compiled. Default 4, `1` compiles everything at once. |
+| `FROND_JIT_THREAD` | `0` compiles in place instead of on the thread. |
+| `FROND_JIT_SYNC` | `1` waits for each compile where it was asked for, so runs stop at the same places every time. The benchmark tools and tests turn this on themselves. |
+| `FROND_JIT_AHEAD` | How many links ahead of a requested block the thread also compiles. `0` is off, the default. |
+| `FROND_JIT_MAX_UNCHECKED` | Longest run of guest instructions between checks of the cycle budget. Default 64, `0` no limit. |
+| `FROND_JIT_STATS` | `1` prints compile and exit counters when the process ends. |
 
 ### Music output
 
@@ -254,7 +270,7 @@ Anything else the FM chip plays outside the games' MIDI music isn't heard with S
 
 Off by default. On the T|X, E2, E3 and Zire 72 with their qualified firmware, it plays one open 44.1 kHz stereo stream with less delay, for music apps like SunVox, and goes back to normal audio when your computer or phone can't keep up, which can pause the sound for a moment. Anything else, like several streams or other formats, uses normal audio.
 
-On the Zire 31, Treo 650, TG50, rx1950 and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine. Diagnostics are in [performance.md](performance.md).
+On the Zire 31, Treo 650, TG50, rx1950 and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
 
 ## Buttons, keys and controllers
 
@@ -952,4 +968,4 @@ Frond also takes the known 6 MiB English Series 5 build 113 dump. It reconstruct
 - A full disk or a machine folder that can't be written: on a device with NAND the machine keeps running, the OS sees its writes to internal storage fail (an install says out of memory) and the Emulator log says "NAND: a write to the machine's NAND file failed". Free some space, then reset the Palm.
 - A card that stops responding after an eject or sleep during writes: reset the device. The card image is intact.
 - "This session is open in another Frond": close the other window, or it's still running.
-- Diagnostics and logs for bug reports: Emulator log, and [performance.md](performance.md) for speed and audio traces.
+- Diagnostics and logs for bug reports: the Emulator log (Ctrl+L, or Emulator log in the running menu) has the core's messages.

@@ -14,12 +14,12 @@
 //
 // sdCardData: uarm/sdcard.cpp; native/Commands.cpp
 // save/export; native/DesktopControl.h sd-export and save; native/ReadOnlyGuest.h
-// copy/restore; tests/tx-lifecycle-rom.cpp; tests/e2-state.cpp.
+// copy/restore; the lifecycle and E2 state tests.
 //
 // SessionFile5 GetSd/SetSd: common/session/session_file5.{h,cpp}; native/main.cpp
-// readSession; native/Commands.cpp and DesktopControl.h save; tests/sd-session.cpp,
-// e2-state.cpp, device-profiles.cpp, tx-lifecycle-rom.cpp; GetSdSize guards in
-// tests/tx-power-rom.cpp, tests/device-session.cpp, tools/benchmark-*.cpp.
+// readSession; native/Commands.cpp and DesktopControl.h save; the session,
+// E2 state, device profile and lifecycle tests; GetSdSize guards in the power and device
+// session tests and the benchmark tools.
 //
 // There is no sdCardInsert. Insertion is SoC::SdInsert / SdEject / SdRemount and
 // deviceSetSdCardInserted: SoC.cpp, soc_generic_impl.h, native/main.cpp,

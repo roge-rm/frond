@@ -1,5 +1,5 @@
 #pragma once
-// The Psion window sizes the desktop fits a scale to, in lid units; tests/series5-art.cpp checks
+// The Psion window sizes the desktop fits a scale to, in lid units; a test checks
 // them against revoDeviceSize for every family, shown and hidden.
 #include "device_type5.h"
 

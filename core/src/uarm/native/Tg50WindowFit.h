@@ -1,6 +1,6 @@
 #pragma once
 // The TG50 window sizes the desktop fits a scale to: the 320x320 LCD and the strip below it.
-// tests/device-controls.cpp checks them against deviceControlsWidth and deviceControlsHeight.
+// A test checks them against deviceControlsWidth and deviceControlsHeight.
 
 struct Tg50FitSize { int width, height; };
 
