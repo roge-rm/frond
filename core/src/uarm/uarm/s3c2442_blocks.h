@@ -154,7 +154,9 @@ class S3cPwm {
 // Watchdog at 0x53000000 (manual chapter 18), in PCLK ticks.
 class S3cWatchdog {
    public:
-    void reset();
+    // running: the chip's own reset, counting with the reset output on. The Device Emulator's watchdog
+    // starts stopped: the CE 5 platform builds never stop it and run there.
+    void reset(bool running = true);
     S3cAccess read(uint32_t offset, uint32_t& value);
     S3cAccess write(uint32_t offset, uint32_t value);
     void advance(uint64_t pclkTicks, S3cIntc& intc);

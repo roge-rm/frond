@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QLockFile>
 #include <QSaveFile>
 #include <QString>
@@ -119,8 +120,9 @@ inline QPair<QString, QString> storedTreoPair(const QString& root) {
     return {base + "/nor.bin", base + "/nand.bin"};
 }
 
+// id: a profile id, or other-<hash> for an image with no profile (mdeOtherImage).
 inline QString mdeImagePath(const QString& root, const QString& id) {
-    if (!deviceEmulator::FindImage(id.toStdString())) return {};
+    if (!deviceEmulator::FindImage(id.toStdString()) && !deviceEmulator::IsOtherImageId(id.toStdString())) return {};
     return folder(root, mdeDevice) + '/' + id + ".bin";
 }
 
@@ -129,9 +131,39 @@ inline QStringList mdeImages(const QString& root) {
     const QDir directory(folder(root, mdeDevice));
     for (const auto& file : directory.entryList({"*.bin"}, QDir::Files | QDir::NoSymLinks)) {
         const auto id = file.chopped(4);
-        if (deviceEmulator::FindImage(id.toStdString())) ids << id;
+        if (deviceEmulator::FindImage(id.toStdString()) || deviceEmulator::IsOtherImageId(id.toStdString())) ids << id;
     }
     return ids;
+}
+
+// What the settings show for an image with no profile, read once per file.
+struct MdeOtherImage {
+    QString label;
+    bool storage = false;
+};
+// By id: the id is the image's hash, so one id is one image. file is the image, picked or installed.
+inline MdeOtherImage mdeOtherImageInfo(QFile& file, const QString& id) {
+    static QHash<QString, MdeOtherImage> known;
+    if (const auto found = known.constFind(id); found != known.cend()) return *found;
+    if (!file.isOpen() || !file.seek(0)) return {};
+    const auto data = file.read(deviceEmulator::maxImageSize);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(data.constData());
+    const MdeOtherImage info{QStringLiteral("%1 (other image %2)")
+                                 .arg(QString::fromStdString(deviceEmulator::CustomImageName(bytes, data.size())), id.mid(6, 8)),
+                             deviceEmulator::HasStorageVariable(bytes, data.size())};
+    known.insert(id, info);
+    return info;
+}
+inline MdeOtherImage mdeOtherImageInfo(const QString& root, const QString& id) {
+    QFile file(mdeImagePath(root, id));
+    if (!deviceEmulator::IsOtherImageId(id.toStdString())) return {};
+    file.open(QIODevice::ReadOnly);
+    return mdeOtherImageInfo(file, id);
+}
+
+inline QString mdeImageLabel(const QString& root, const QString& id) {
+    if (const auto* image = deviceEmulator::FindInstalledImage(id.toStdString())) return QString::fromStdString(deviceEmulator::ImageLabel(*image));
+    return deviceEmulator::IsOtherImageId(id.toStdString()) ? mdeOtherImageInfo(root, id).label : QString();
 }
 
 inline QString storedPrimaryFirmware(const QString& root, Device device) {
@@ -220,9 +252,11 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         QFile input(norPath);
         if (!input.open(QIODevice::ReadOnly)) return QStringLiteral("Couldn't read the image.");
         const auto* image = mdeImage(input);
-        if (!image) return QStringLiteral("Choose a supported Microsoft Device Emulator image.");
+        // validateFiles let an image with no profile through only with the setting on.
+        const auto other = image ? QString() : mdeOtherImage(input);
+        if (!image && other.isEmpty()) return QStringLiteral("Choose a supported Microsoft Device Emulator image.");
         if (!QDir().mkpath(folder(root, device))) return QStringLiteral("Couldn't save the firmware.");
-        QSaveFile output(mdeImagePath(root, QString::fromLatin1(image->id)));
+        QSaveFile output(mdeImagePath(root, image ? QString::fromLatin1(image->id) : other));
         if (!input.seek(0) || !output.open(QIODevice::WriteOnly)) return QStringLiteral("Couldn't save the firmware.");
         while (!input.atEnd()) {
             const auto block = input.read(65536);
@@ -230,6 +264,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         }
         if (!output.commit()) return QStringLiteral("Couldn't save the firmware.");
         if (resolved) *resolved = device;
+        if (unsupportedUsed) *unsupportedUsed = !image;
         return {};
     }
     const bool rx1950 = profile(device).board == DeviceBoard5::s3c2442Rx1950;

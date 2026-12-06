@@ -165,7 +165,8 @@ object Sessions {
         null
     }
 
-    internal fun deviceEmulatorImage(file: File): DeviceEmulator.Image? =
+    // folder: the installed images, for one with no profile that this process hasn't read yet.
+    internal fun deviceEmulatorImage(file: File, folder: File? = null): DeviceEmulator.Image? =
         withNor(file, device = Device.byId(DeviceEmulator.ID)) { input, size ->
             if (size > DeviceEmulator.MAX_IMAGE_BYTES) return@withNor null
             val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -177,7 +178,8 @@ object Sessions {
                 digest.update(buffer, 0, count)
                 left -= count
             }
-            DeviceEmulator.lookupHash(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+            val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            DeviceEmulator.lookupHash(hash) ?: DeviceEmulator.lookup("other-" + hash.take(16), folder)
         }
 
     // A machine made on other firmware has the session's "any-firmware" record (core MachineSession.h) and is

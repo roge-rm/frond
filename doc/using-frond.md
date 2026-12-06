@@ -159,7 +159,7 @@ Frond works out the device from the NOR and never changes your files. To try a R
 
 ### Allow unsupported ROMs
 
-Turn on **Allow unsupported ROMs** in Settings (in both apps) to import a ROM Frond doesn't recognise. Choose the device yourself, and Frond warns that it may not start. The Series 5mx Pro and the Microsoft Device Emulator don't take one. A machine made this way still opens after you turn the setting off. On the rx1950 the setting takes any NOR of HP's size, and keeps the stored one if you only pick a new NAND. On the Treo 650 it takes an updater that isn't GSM 1.20 or Sprint 1.12 as the **Other** firmware, and machines on Other firmware have no messaging.
+Turn on **Allow unsupported ROMs** in Settings (in both apps) to import a ROM Frond doesn't recognise. Choose the device yourself, and Frond warns that it may not start. The Series 5mx Pro doesn't take one, and the Microsoft Device Emulator only takes images built for its own board. A machine made this way still opens after you turn the setting off. On the rx1950 the setting takes any NOR of HP's size, and keeps the stored one if you only pick a new NAND. On the Treo 650 it takes an updater that isn't GSM 1.20 or Sprint 1.12 as the **Other** firmware, and machines on Other firmware have no messaging.
 
 ### Palm Treo 650
 
@@ -178,6 +178,8 @@ For GSM data, open **Prefs → Network** in Palm OS. Tap **Modify** on the facto
 ### Microsoft Device Emulator
 
 Choose **Add device → Microsoft Device Emulator** and import a stock Microsoft SDK emulator ROM (.bin). If you have an SDK MSI, extract its image first. The firmware picker shows the OS, edition and screen size. It accepts Pocket PC 2003 SE, the four Windows Mobile 5 Pocket PC images (QVGA and VGA, with and without phone), Windows Mobile 6 Standard and Professional, and the supported 6.1, 6.1.4, 6.5 and 6.5.3 Classic and Professional images. Choose the RAM when you create the machine. **Image default** uses the size from the SDK profile. Windows Mobile 5 to 6.5.3 keep Storage in RAM, 32 MiB by default. **Storage** can make it 64 MiB with at least 128 MiB of RAM, or 128 MiB with 256 MiB, and the rest of the RAM is left for programs. Windows Mobile 5 needs 256 MiB of RAM for either. Like RAM, it's set when you create the machine. At 64 MiB of RAM these images only get about 2 MB of Storage.
+
+With [Allow unsupported ROMs](#allow-unsupported-roms) on, it also takes other Windows CE 5 and 6 images built for the Device Emulator board, such as your own Platform Builder images. They're listed as **Other image** with their Windows CE version. When you create the machine, choose the **Screen** size and **Keys** (**Pocket PC** for touch, **Smartphone** for soft keys) along with the RAM, 64 MiB by default. A saved session keeps them. Storage shows only if the image has the WM5 and WM 6.x Storage setting.
 
 Pocket PC and Windows Mobile Professional and Classic boot to Today. In Settings, use **Clock & Alarms** to set the time zone and **System → Screen → Align Screen** if taps need adjustment. Windows Mobile Standard boots to Home and uses the soft keys, five-way and number keys. Use its Settings to set the time zone.
 

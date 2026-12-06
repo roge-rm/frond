@@ -160,6 +160,22 @@ constexpr ImageProfile profiles[] = {
      Os::mobile65, Edition::professional, Model::phone, 240, 400, 96, 128},
 };
 
+#define FROND_CUSTOM(edition, name, w, h, dpi) \
+    {"custom-" name "-" #w "x" #h, "", "", Os::custom, Edition::edition, Model::classic, w, h, dpi, customRamMib}
+#define FROND_CUSTOM_SIZES(edition, name)                                                                           \
+    FROND_CUSTOM(edition, name, 176, 220, 96), FROND_CUSTOM(edition, name, 240, 240, 96),                            \
+        FROND_CUSTOM(edition, name, 240, 320, 96), FROND_CUSTOM(edition, name, 240, 400, 96),                        \
+        FROND_CUSTOM(edition, name, 320, 240, 96), FROND_CUSTOM(edition, name, 320, 320, 128),                       \
+        FROND_CUSTOM(edition, name, 480, 480, 192), FROND_CUSTOM(edition, name, 480, 640, 192),                      \
+        FROND_CUSTOM(edition, name, 480, 800, 192), FROND_CUSTOM(edition, name, 480, 854, 192),                      \
+        FROND_CUSTOM(edition, name, 800, 480, 192)
+constexpr ImageProfile customProfiles[] = {
+    FROND_CUSTOM_SIZES(pocketPc, "pocketpc"),
+    FROND_CUSTOM_SIZES(standard, "smartphone"),
+};
+#undef FROND_CUSTOM_SIZES
+#undef FROND_CUSTOM
+
 struct Invalid {
     const char* message;
 };
@@ -264,6 +280,8 @@ public:
         if (record) {
             layout({0x80000000, 0x32000000, 32, 0x82000000, 0x08000000, 32}, {0x88000000, 0x20000000, 32});
             layout({0x80000000, 0x30000000, 64}, {0x88000000, 0x20000000, 32});
+            // CE 6 platform builds load into SDRAM and map NOR like WM 6.x.
+            layout({0x80000000, 0x30000000, 64}, {0x88000000, 0, 96});
         } else {
             layout({0x80000000, 0x30000000, 64}, {0x88000000, 0, 96});
         }
@@ -322,6 +340,37 @@ void CheckRom(View bytes) {
     Require(rom.HasBoardMarkers(), otherBoard);
     if (!rom.record)
         Require(bytes.size() == flatSize && uint8_t(bytes[3]) == 0xea, badRom);
+}
+
+// A custom image: record images only, loaded at 0x80000000-0x8fffffff in a layout PlanRecordImage can place.
+void CheckCustomRom(View bytes) {
+    Require(bytes.substr(0, recordMagic.size()) == recordMagic, badRom);
+    const Rom rom(bytes);
+    const auto header = ReadRomHeader(rom);
+    const auto cpu = Little(header, 68, 2, badRom);
+    Require(cpu != 0x014c, "The image is for x86. Microsoft Device Emulator requires ARM.");
+    Require((cpu == 0x01c0 || cpu == 0x01c2) && rom.xip >= 0x80000000 && rom.xip < 0x90000000, badRom);
+    Require(rom.HasBoardMarkers(), otherBoard);
+}
+
+// The kernel module's subsystem version: nk.exe's e32 header, found through the ROM's table of contents.
+std::string KernelName(View bytes) {
+    const Rom rom(bytes);
+    const auto header = ReadRomHeader(rom);
+    const auto headerAddress = Little(rom.Read(rom.xip + 0x44, 4), 0, 4, badRom);
+    const auto modules = Little(header, 16, 4, badRom);
+    for (uint32_t i = 0; i < modules && i < 1024; ++i) {
+        const auto entry = rom.Read(headerAddress + 84 + 32 * i, 32);
+        if (entry.size() < 32) break;
+        const auto name = rom.Read(Little(entry, 16, 4, badRom), 7);
+        if (name.size() < 7 || name.substr(0, 7) != View("nk.exe\0", 7)) continue;
+        const auto e32 = rom.Read(Little(entry, 20, 4, badRom), 16);
+        if (e32.size() < 16) break;
+        const auto major = Little(e32, 12, 2, badRom), minor = Little(e32, 14, 2, badRom);
+        if (major < 3 || major > 9 || minor > 99) break;
+        return "Windows CE " + std::to_string(major) + "." + std::to_string(minor);
+    }
+    return "Windows CE";
 }
 
 class CompoundFile {
@@ -548,6 +597,16 @@ uint32_t RomPhysical(uint32_t address, uint32_t ramStart) {
     return ramStart >= 0x80000000 && nor < norWindow ? nor : address - 0x50000000u;
 }
 
+bool HasVideoArgs(const Rom& rom) {
+    constexpr View magic("\x34\xde\x12\xde", 4);
+    for (const auto& section : rom.Sections()) {
+        if (section.address - rom.xip >= 0x400000) break;
+        for (auto at = section.bytes.find(magic); at != View::npos; at = section.bytes.find(magic, at + 1))
+            if ((section.address + at) % 4 == 0) return true;
+    }
+    return false;
+}
+
 BootImage PlanRecordImage(View bytes) {
     const Rom rom(bytes);
     const auto header = ReadRomHeader(rom);
@@ -555,7 +614,10 @@ BootImage PlanRecordImage(View bytes) {
     Require(cpu == 0x01c0 || cpu == 0x01c2, badRom);
     const auto ramStart = Little(header, 20, 4, badRom);
 
-    BootImage boot{RomPhysical(rom.entry, ramStart), cpu == 0x01c0, {}};
+    // 2003 SE and CE 5 builds run from SDRAM at 0x32000000 with the bus at 0x08000000 (RomPhysical).
+    // Only 2003 SE's OAL reads the BOOT mailbox; the others look for the 0xde12de34 block.
+    BootImage boot{RomPhysical(rom.entry, ramStart), cpu == 0x01c0 || (ramStart >= 0x8c000000 && ramStart < 0x92000000), {}};
+    boot.videoArgs = !boot.record || HasVideoArgs(rom);
     boot.spans.reserve(rom.Sections().size());
     for (const auto& section : rom.Sections()) {
         const uint32_t physical = RomPhysical(section.address, ramStart);
@@ -580,13 +642,94 @@ BootImage PlanFlatImage(View bytes) {
 const ImageProfile* FindImage(std::string_view id) {
     for (const auto& profile : profiles)
         if (id == profile.id) return &profile;
+    for (const auto& profile : customProfiles)
+        if (id == profile.id) return &profile;
     return nullptr;
+}
+
+const ImageProfile* CustomImage(Edition edition, unsigned width, unsigned height) {
+    for (const auto& profile : customProfiles)
+        if (profile.edition == edition && profile.width == width && profile.height == height) return &profile;
+    return nullptr;
+}
+
+const std::vector<ScreenSize>& CustomScreenSizes() {
+    static const std::vector<ScreenSize> sizes = [] {
+        std::vector<ScreenSize> list;
+        for (const auto& profile : customProfiles)
+            if (profile.edition == Edition::pocketPc) list.push_back({profile.width, profile.height});
+        return list;
+    }();
+    return sizes;
+}
+
+bool IsCustomImage(const uint8_t* data, size_t size, std::string& error) {
+    error.clear();
+    try {
+        Require(data && size && size <= flatSize, badRom);
+        const View bytes{reinterpret_cast<const char*>(data), size};
+        CheckCustomRom(bytes);
+        PlanRecordImage(bytes);
+        return true;
+    } catch (const Invalid& invalid) {
+        error = invalid.message;
+    }
+    return false;
+}
+
+std::string CustomImageName(const uint8_t* data, size_t size) {
+    try {
+        if (data && size >= recordMagic.size()) return KernelName({reinterpret_cast<const char*>(data), size});
+    } catch (const Invalid&) {
+    }
+    return "Windows CE";
+}
+
+std::string OtherImageId(const uint8_t* data, size_t size) {
+    return "other-" + frondSync::Sha256Hex(data, size).substr(0, 16);
+}
+
+bool IsOtherImageId(std::string_view id) {
+    constexpr std::string_view prefix = "other-";
+    return id.size() == prefix.size() + 16 && id.substr(0, prefix.size()) == prefix &&
+           id.find_first_not_of("0123456789abcdef", prefix.size()) == std::string_view::npos;
+}
+
+bool HasStorageVariable(const uint8_t* data, size_t size) {
+    if (FindStorageSize(data, size)) return true;
+    BootImage boot;
+    std::string error;
+    if (!data || size < recordMagic.size() || View(reinterpret_cast<const char*>(data), recordMagic.size()) != recordMagic ||
+        !PlanBoot(data, size, boot, error) || boot.record)
+        return false;
+    // The SDRAM records the board searches (Board::create), at VA = PA + 0x50000000.
+    std::vector<StorageSegment> segments;
+    for (const auto& span : boot.spans) segments.push_back({span.physical + 0x50000000u, span.data, span.size});
+    size_t index = 0, offset = 0;
+    return !segments.empty() && FindStorageVariable(segments, index, offset);
 }
 
 const ImageProfile* FindImageByHash(std::string_view sha256) {
     for (const auto& profile : profiles)
         if (sha256 == profile.sha256) return &profile;
     return nullptr;
+}
+
+const ImageProfile* FindImageByOtherId(std::string_view id) {
+    if (!IsOtherImageId(id)) return nullptr;
+    const auto hash = id.substr(6);
+    for (const auto& profile : profiles)
+        if (View(profile.sha256).substr(0, hash.size()) == hash) return &profile;
+    return nullptr;
+}
+
+const ImageProfile* FindInstalledImage(std::string_view id) {
+    if (const auto* image = FindImage(id)) return image;
+    return FindImageByOtherId(id);
+}
+
+bool IsCustomImageId(std::string_view id) {
+    return IsOtherImageId(id) && !FindImageByOtherId(id);
 }
 
 bool IsImageCandidate(const uint8_t* prefix, size_t prefixSize, size_t imageSize) {
@@ -605,6 +748,9 @@ std::string ImageLabel(const ImageProfile& profile) {
         case Os::mobile614: version = "Windows Mobile 6.1.4"; break;
         case Os::mobile65: version = "Windows Mobile 6.5"; break;
         case Os::mobile653: version = "Windows Mobile 6.5.3"; break;
+        case Os::custom:
+            return std::string(profile.edition == Edition::standard ? "Other image, Smartphone keys" : "Other image") +
+                   " (" + std::to_string(profile.width) + " × " + std::to_string(profile.height) + ")";
     }
     const char* edition = profile.os == Os::mobile5 ? (profile.model == Model::phone ? " Pocket PC Phone" : " Pocket PC") :
                           profile.edition == Edition::pocketPc ? "" :

@@ -313,7 +313,7 @@ struct Board::InfraredPort final : HostInfraredPort {
 Board::~Board() { infrared.reset(); }
 
 Board::Board(const Options& options, uint32_t norSize, const BootImage& boot)
-    : options(options), entry(boot.entry), recordImage(boot.record), nor(norSize) {}
+    : options(options), entry(boot.entry), recordImage(boot.record), videoArgs(!boot.record || boot.videoArgs), nor(norSize) {}
 
 std::unique_ptr<Board> Board::create(const BootImage& boot, const Options& options, std::string& error) {
     if (options.ramMib < 64 || options.ramMib > 256 || !options.width || !options.height ||
@@ -448,7 +448,7 @@ void Board::resetDevices() {
     setPowerButton(false);
     for (const auto& record : records) soc->loadRam(record.address, record.bytes.data(), record.bytes.size());
 
-    if (recordImage) {
+    if (!videoArgs) {
         constexpr uint8_t bootMagic[] = {'B', 'O', 'O', 'T'};
         uint8_t video[8]{};
         putLittle(video, 2, options.width);

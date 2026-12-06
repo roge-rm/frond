@@ -116,6 +116,8 @@ class Board final : private S3c2410BoardBus {
     const Options options;
     const uint32_t entry;
     const bool recordImage;
+    // The OAL takes its video mode from PA 0x30020044 (BootImage::videoArgs), else the 2003 SE BOOT mailbox.
+    const bool videoArgs;
     uint64_t firmwareId = 0;
     BatteryPower batteryPower;
     FolderSharing card;

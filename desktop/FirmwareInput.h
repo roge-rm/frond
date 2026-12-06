@@ -68,6 +68,20 @@ inline const deviceEmulator::ImageProfile* mdeImage(QFile& file) {
     return deviceEmulator::Identify(reinterpret_cast<const uint8_t*>(data.constData()), data.size(), why);
 }
 
+// An image built for the Device Emulator that has no profile, taken with "Allow unsupported ROMs": its
+// other-<hash> id (deviceEmulator::OtherImageId), or empty.
+inline QString mdeOtherImage(QFile& file) {
+    if (!file.seek(0)) return {};
+    const auto prefix = file.peek(7);
+    if (!deviceEmulator::IsImageCandidate(reinterpret_cast<const uint8_t*>(prefix.constData()), prefix.size(), file.size()))
+        return {};
+    const auto data = file.read(deviceEmulator::maxImageSize);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(data.constData());
+    std::string why;
+    if (deviceEmulator::Identify(bytes, data.size(), why) || !deviceEmulator::IsCustomImage(bytes, data.size(), why)) return {};
+    return QString::fromStdString(deviceEmulator::OtherImageId(bytes, data.size()));
+}
+
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
@@ -417,7 +431,7 @@ inline bool siboLayout(Device device, QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
-    if (mdeImage(nor)) return mdeDevice;
+    if (mdeImage(nor) || !mdeOtherImage(nor).isEmpty()) return mdeDevice;
     if (deviceProfile5(deviceTypePalmZ22)->frontend.available && z22Nand(nor)) return Device::z22;
     if (const auto sibo = siboRom(nor); sibo != deviceTypeInvalid && pickerOffers(sibo)) return static_cast<Device>(sibo);
     if (pickerOffers(deviceTypeHp360lx) && hp360lxRom(nor)) return static_cast<Device>(deviceTypeHp360lx);
@@ -469,8 +483,10 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                                       : QStringLiteral("Choose a readable firmware file.");
     const auto* mde = mdeImage(nor);
-    if (mde || isMde(chosen)) {
-        if (!mde) return QStringLiteral("Choose a supported Microsoft Device Emulator image.");
+    const bool otherMde = !mde && !mdeOtherImage(nor).isEmpty();
+    if (mde || otherMde || isMde(chosen)) {
+        if (!mde && !(otherMde && unsupported && unsupported->tolerate()))
+            return QStringLiteral("Choose a supported Microsoft Device Emulator image.");
         if (chosen != Device::automatic && !isMde(chosen))
             return QStringLiteral("This is a Microsoft Device Emulator image.");
         if (!nandPath.isEmpty()) return QStringLiteral("Microsoft Device Emulator takes one image.");

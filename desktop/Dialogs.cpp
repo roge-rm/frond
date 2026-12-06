@@ -177,15 +177,15 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         mdeChoice->clear();
         if (mde) {
             if (nor->text().isEmpty()) {
-                for (const auto& installed : frondFirmware::mdeImages(this->root)) {
-                    const auto* image = deviceEmulator::FindImage(installed.toStdString());
-                    mdeChoice->addItem(QString::fromStdString(deviceEmulator::ImageLabel(*image)), installed);
-                }
+                for (const auto& installed : frondFirmware::mdeImages(this->root))
+                    mdeChoice->addItem(frondFirmware::mdeImageLabel(this->root, installed), installed);
             } else {
                 QFile file(nor->text());
                 if (file.open(QIODevice::ReadOnly)) {
                     if (const auto* image = frondFirmware::mdeImage(file))
                         mdeChoice->addItem(QString::fromStdString(deviceEmulator::ImageLabel(*image)), QString::fromLatin1(image->id));
+                    else if (const auto other = frondFirmware::mdeOtherImage(file); !other.isEmpty())
+                        mdeChoice->addItem(frondFirmware::mdeOtherImageInfo(file, other).label, other);
                 }
             }
             mdeChoice->setCurrentIndex(std::max(0, mdeChoice->findData(id)));
@@ -286,6 +286,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     layout->addLayout(form);
     if (initialSettings) {
         machineSettings = new MachineSettings(*initialSettings, automaticScale, this);
+        machineSettings->setFirmwareRoot(root);
         machineSettings->setNewMachine();
         auto update = [this] {
             auto selected = frondFirmware::deviceFromId(device->currentData().toString());
@@ -851,6 +852,14 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     mdeStorageNote = new QLabel(tr("Only 2 MB of Storage with 64 MiB of RAM"), mdeSettings);
     mdeForm->addRow(QString(), mdeStorageNote);
     connect(mdeRam, &QComboBox::currentIndexChanged, this, [this] { updateMdeStorage(); });
+    // An image with no profile: the screen and keys it gets, set when the machine is made.
+    QList<QPair<QString, QString>> screens;
+    for (const auto& size : deviceEmulator::CustomScreenSizes())
+        screens.append({QStringLiteral("%1 × %2").arg(size.width).arg(size.height),
+                        QStringLiteral("%1x%2").arg(size.width).arg(size.height)});
+    mdeScreen = choice(tr("Screen"), screens, prefs.mdeScreen.isEmpty() ? QStringLiteral("240x320") : prefs.mdeScreen);
+    mdeEdition = choice(tr("Keys"), {{tr("Pocket PC"), "pocketpc"}, {tr("Smartphone"), "smartphone"}},
+                        prefs.mdeEdition.isEmpty() ? QStringLiteral("pocketpc") : prefs.mdeEdition);
     mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
                                                 {"NE2000", "ne2000"}}, prefs.mdeNetwork);
     mdeFolder = new QLineEdit(prefs.mdeFolder, mdeSettings);
@@ -1195,8 +1204,10 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.mdeImage = mdeImage;
         if (newMachine) {
             prefs.mdeRamMib = mdeRam->currentData().toInt();
-            const auto* image = deviceEmulator::FindImage(mdeImage.toStdString());
-            prefs.mdeStorageMib = image && deviceEmulator::HasStorageSetting(*image) ? mdeStorage->currentData().toInt() : 0;
+            prefs.mdeStorageMib = mdeStorageShown() ? mdeStorage->currentData().toInt() : 0;
+            const bool other = deviceEmulator::IsCustomImageId(mdeImage.toStdString());
+            prefs.mdeScreen = other ? mdeScreen->currentData().toString() : QString();
+            prefs.mdeEdition = other ? mdeEdition->currentData().toString() : QString();
         }
         prefs.mdeNetwork = mdeNetwork->currentData().toString();
         prefs.mdeFolder = mdeFolder->text();
@@ -1301,9 +1312,17 @@ void MachineSettings::showPeripherals(bool shown) {
 }
 void MachineSettings::setMdeImage(const QString& id) {
     mdeImage = id;
-    const auto* image = deviceEmulator::FindImage(id.toStdString());
-    mdeImageLabel->setVisible(image && !newMachine);
-    if (image) mdeImageLabel->setText(QString::fromStdString(deviceEmulator::ImageLabel(*image)));
+    const auto* image = deviceEmulator::FindInstalledImage(id.toStdString());
+    const bool other = deviceEmulator::IsCustomImageId(id.toStdString());
+    const auto label = image ? QString::fromStdString(deviceEmulator::ImageLabel(*image))
+                             : other ? frondFirmware::mdeOtherImageInfo(firmwareRoot, id).label : QString();
+    mdeImageLabel->setVisible(!label.isEmpty() && !newMachine);
+    mdeImageLabel->setText(label);
+    auto* form = qobject_cast<QFormLayout*>(mdeSettings->layout());
+    form->setRowVisible(mdeScreen, other);
+    form->setRowVisible(mdeEdition, other);
+    mdeScreen->setEnabled(newMachine);
+    mdeEdition->setEnabled(newMachine);
     updateMdeStorage();
     const bool cellular = image && deviceEmulator::HasCellular(*image);
     mdeCellular->setEnabled(cellular);
@@ -1332,12 +1351,19 @@ void MachineSettings::setMdeImage(const QString& id) {
 #endif
 }
 
+// Known WM5 and WM 6.x images, and images with no profile where the board finds the store size.
+bool MachineSettings::mdeStorageShown() const {
+    if (const auto* image = deviceEmulator::FindInstalledImage(mdeImage.toStdString())) return deviceEmulator::HasStorageSetting(*image);
+    return deviceEmulator::IsCustomImageId(mdeImage.toStdString()) && frondFirmware::mdeOtherImageInfo(firmwareRoot, mdeImage).storage;
+}
+
 void MachineSettings::updateMdeStorage() {
-    const auto* image = deviceEmulator::FindImage(mdeImage.toStdString());
-    const bool shown = image && deviceEmulator::HasStorageSetting(*image);
+    const auto* image = deviceEmulator::FindInstalledImage(mdeImage.toStdString());
+    const bool shown = mdeStorageShown();
     auto* form = qobject_cast<QFormLayout*>(mdeSettings->layout());
     form->setRowVisible(mdeStorage, shown);
-    const unsigned ram = mdeRam->currentData().toUInt() ? mdeRam->currentData().toUInt() : image ? image->ramMib : 0;
+    const unsigned defaultRam = image ? image->ramMib : deviceEmulator::IsCustomImageId(mdeImage.toStdString()) ? deviceEmulator::customRamMib : 0;
+    const unsigned ram = mdeRam->currentData().toUInt() ? mdeRam->currentData().toUInt() : defaultRam;
     form->setRowVisible(mdeStorageNote, shown && ram == 64);
     mdeStorage->setEnabled(newMachine);
     if (!shown) return;
@@ -1346,7 +1372,7 @@ void MachineSettings::updateMdeStorage() {
     for (int i = 0; i < mdeStorage->count(); ++i) {
         const unsigned storage = mdeStorage->itemData(i).toUInt();
         const bool fits = deviceEmulator::StorageFits(storage ? storage : deviceEmulator::defaultStorageMib, ram,
-                                                      deviceEmulator::StorageReserveMib(*image));
+                                                      image ? deviceEmulator::StorageReserveMib(*image) : 64);
         if (model) model->item(i)->setEnabled(fits);
         if (fits && i <= mdeStorage->currentIndex()) fitting = i;
     }

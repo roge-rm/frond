@@ -421,8 +421,8 @@ open class FrondActivity : SDLActivity() {
         val deviceEmulatorFolder = if (device.deviceEmulator) Firmware.folder(this, device) else null
         val mdeRom = deviceEmulatorFolder?.let { DeviceEmulator.imageFile(it, mde.image) }
         val mdeImage = if (device.deviceEmulator) {
-            DeviceEmulator.lookup(mde.image)
-                ?: if (saved != null) Sessions.deviceEmulatorImage(saved)
+            DeviceEmulator.lookup(mde.image, deviceEmulatorFolder)
+                ?: if (saved != null) Sessions.deviceEmulatorImage(saved, deviceEmulatorFolder)
                 else extras?.getString(EXTRA_NOR)?.let { DeviceEmulator.identify(File(it)) }
                     ?: DeviceEmulator.installed(deviceEmulatorFolder!!).firstOrNull()
         } else null
@@ -465,7 +465,7 @@ open class FrondActivity : SDLActivity() {
                 AlertDialog.Builder(this).setTitle("Folder share").setMessage(ShareGrants.LAUNCH_WARNING)
                     .setPositiveButton("OK", null).show()
             }
-            arguments += mde.arguments(saved == null, mdeImage?.cellular == true, share)
+            arguments += mde.arguments(saved == null, mdeImage?.cellular == true, share, mdeImage?.custom ?: DeviceEmulator.isOther(mde.image)).filterNot { it == "--any-firmware" && it in arguments }
         }
         if (device.workabout) {
             val connector = machineSettings.workaboutSerialFor(device)

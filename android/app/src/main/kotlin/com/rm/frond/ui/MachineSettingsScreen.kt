@@ -122,12 +122,13 @@ fun MachineSettingsScreen(model: HomeModel) {
                 val savedImage = remember(draft.sessionId, settings.image) {
                     if (editing && settings.image.isEmpty())
                         draft.sessionId?.let { com.rm.frond.Sessions.read(context, it) }?.file
-                            ?.takeIf { it.isFile }?.let(com.rm.frond.Sessions::deviceEmulatorImage)
+                            ?.takeIf { it.isFile }?.let { com.rm.frond.Sessions.deviceEmulatorImage(it, Firmware.folder(context, draft.device)) }
                     else null
                 }
-                val image = DeviceEmulator.lookup(settings.image) ?: savedImage ?: images.firstOrNull().takeUnless { editing }
+                val imageFolder = Firmware.folder(context, draft.device)
+                val image = DeviceEmulator.lookup(settings.image, imageFolder) ?: savedImage ?: images.firstOrNull().takeUnless { editing }
                 fun change(next: com.rm.frond.DeviceEmulatorSettings) {
-                    val nextImage = DeviceEmulator.lookup(next.image) ?: image
+                    val nextImage = DeviceEmulator.lookup(next.image, imageFolder) ?: image
                     model.changeMachineSettings(draft.settings.copy(deviceEmulatorSettings = next.copy(
                         image = next.image.ifEmpty { image?.id.orEmpty() }).fitStorage(nextImage)))
                 }
@@ -140,6 +141,16 @@ fun MachineSettingsScreen(model: HomeModel) {
                     TextButton(onClick = { model.openFirmware(draft.device) }) { Text("Import image") }
                     Choice("RAM", settings.ram, listOf(0, 64, 128, 256), { if (it == 0) "Image default" else "$it MiB" }) {
                         change(settings.copy(ram = it))
+                    }
+                    if (image?.custom == true) {
+                        val screens = com.rm.frond.DeviceEmulatorSettings.SCREENS
+                        Choice("Screen", settings.screen.ifEmpty { screens[2] }, screens, { it.replace("x", " × ") }) {
+                            change(settings.copy(screen = it))
+                        }
+                        val editions = mapOf("pocketpc" to "Pocket PC", "smartphone" to "Smartphone")
+                        Choice("Keys", settings.edition.ifEmpty { "pocketpc" }, editions.keys.toList(), { editions.getValue(it) }) {
+                            change(settings.copy(edition = it))
+                        }
                     }
                     if (image?.storage == true) {
                         val fits = settings.storageChoices(image)
