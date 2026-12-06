@@ -897,6 +897,10 @@ Identities: the T|X's address comes from its image, so two clones of one T|X ima
 
 Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted Devices on all four, and serial (SPP) on the T|X, E2 and TG50. TG50 payload transfers aren't checked on Android. Other Bluetooth networking (LAN access, PAN) and other profiles aren't supported.
 
+## Windows and macOS
+
+The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and the dmg is for Apple silicon and Intel Macs. They're made as is and I haven't tried them. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
+
 ## Availability and limits
 
 What each device has, beyond the [Devices](#devices) table. The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.

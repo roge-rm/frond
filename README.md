@@ -54,12 +54,12 @@ Frond runs old PDAs on your computer or phone, for their apps and games or for w
 
 ## Devices
 
-- Palm OS 5: Palm T|X, Treo 650, Tungsten E2 and E3, Zire 31, Z22 and Zire 72, Sony CLIÉ TG50, Tapwave Zodiac 1 and 2.
-- Palm OS 1 to 4 and Dana: Pilot 1000 and 5000, PalmPilot Personal and Professional, the Palm 2 MB Upgrade, Palm III, IIIx, IIIe, IIIxe, IIIc, V and Vx, m100, m105, m125, m130, m500, m505, m515 and m520, IBM WorkPad c500, Sony CLIÉ T415, AlphaSmart Dana and Dana Wireless.
-- Windows CE and Windows Mobile: HP iPAQ rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX.
-- Psion SIBO: Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II.
-- Psion EPOC: Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One.
-- Sharp Zaurus: SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
+- **Palm OS 5:** Palm T|X, Treo 650, Tungsten E2 and E3, Zire 31, Z22 and Zire 72, Sony CLIÉ TG50, Tapwave Zodiac 1 and 2.
+- **Palm OS 1 to 4 and Dana:** Pilot 1000 and 5000, PalmPilot Personal and Professional, the Palm 2 MB Upgrade, Palm III, IIIx, IIIe, IIIxe, IIIc, V and Vx, m100, m105, m125, m130, m500, m505, m515 and m520, IBM WorkPad c500, Sony CLIÉ T415, AlphaSmart Dana and Dana Wireless.
+- **Windows CE and Windows Mobile:** HP iPAQ rx1950, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3), HP 360LX.
+- **Psion SIBO:** Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II.
+- **Psion EPOC:** Revo, Revo Plus (Diamond Mako) and Revo 618c, Series 5, Series 5mx and 5mx Pro, Ericsson MC218, Oregon Osaris, Geofox One.
+- **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
 
 What each device supports is in [Devices](doc/using-frond.md#devices) and [Availability and limits](doc/using-frond.md#availability-and-limits).
 
@@ -78,7 +78,7 @@ The rest is in [Using Frond](doc/using-frond.md) and the [Developer reference](d
 
 - Android 8 or newer: add [my F-Droid repo](https://hunke.ws/fdroid/repo?fingerprint=80438B253C257BCCE05CDCB9E3AC9B6174C2250659962B14FCBE7F32FD42D53E) and search for Frond, which then offers new versions as updates, or get the APK from [Releases](https://github.com/roge-rm/frond/releases).
 - Linux: on Debian 13 (Trixie) and the 64-bit Raspberry Pi OS based on it, `sudo apt install frond` from my apt repo (set up below), or the amd64 or arm64 `.deb` from [Releases](https://github.com/roge-rm/frond/releases). On other distributions use the x86_64 or aarch64 AppImage.
-- Windows and macOS: the installer (`Frond-*-setup.exe`) or zip for 64-bit Windows and the dmg for Apple silicon or Intel Macs are in [Releases](https://github.com/roge-rm/frond/releases), made as is and untested. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
+- Windows and macOS: the installer or zip for 64-bit Windows and the dmg for Macs are in [Releases](https://github.com/roge-rm/frond/releases), made as is and untested. See [Windows and macOS](doc/using-frond.md#windows-and-macos).
 
 <details>
 <summary>Linux setup</summary>
