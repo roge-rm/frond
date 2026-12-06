@@ -70,16 +70,19 @@ struct icache {
     uint8_t arm920ContinuationCount;
     uint32_t arm920Random;
     uint8_t arm920Victim[8];
-    struct Arm920Line {
+    // What an ARM fetch hit reads comes first, in the line's first 64-byte block.
+    struct alignas(64) Arm920Line {
         uint32_t base;
-        uint32_t words[8];
         bool valid;
         // Exact's decode of the words, filled at a slot's first fetch (bit set in armDecoded or thumbDecoded) and
         // dropped when the words change (fill, load). Not saved.
         uint8_t armDecoded;
         uint16_t thumbDecoded;
-        uint16_t armCost[8], thumbCost[16];
-        uint32_t armExec[8], thumbExec[16], thumbInstr[16];
+        uint32_t words[8];
+        uint16_t armCost[8];
+        uint32_t armExec[8];
+        uint16_t thumbCost[16];
+        uint32_t thumbExec[16], thumbInstr[16];
     } arm920Lines[8][64];
     // Each line's base while it's valid, 1 (no base) while it isn't, so a whole-segment search reads 256 bytes
     // instead of the lines. Kept with valid and base wherever they change. Not saved.

@@ -515,7 +515,8 @@ void icacheInval(struct icache* ic) { icacheInvalWhole(ic, false); }
 void icacheInvalGuest(struct icache* ic) { icacheInvalWhole(ic, true); }
 
 static icache* icacheInitCommon(struct ArmMem* mem) {
-    struct icache* ic = (struct icache*)malloc(sizeof(*ic));
+    // aligned_alloc for the 64-byte alignment of the ARM920T lines; sizeof is a multiple of it.
+    struct icache* ic = (struct icache*)aligned_alloc(alignof(struct icache), sizeof(*ic));
 
     if (!ic) ERR("cannot alloc icache");
 

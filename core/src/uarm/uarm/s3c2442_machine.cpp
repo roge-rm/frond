@@ -929,9 +929,14 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
     uint64_t best = UINT64_MAX;
     auto consider = [&](uint64_t ticks, uint64_t hz, uint64_t rest) {
         if (ticks == UINT64_MAX || !hz) return;
-        // Cycles c with (c * hz + rest) / cpuHz >= ticks.
-        const __uint128_t need = __uint128_t(ticks) * cpuHz;
-        const uint64_t cycles = need <= rest ? 1 : uint64_t((need - rest + hz - 1) / hz);
+        // Cycles c with (c * hz + rest) / cpuHz >= ticks, in 64 bits when nothing overflows.
+        uint64_t narrow, cycles;
+        if (!__builtin_mul_overflow(ticks, cpuHz, &narrow) && narrow <= UINT64_MAX - hz) {
+            cycles = narrow <= rest ? 1 : (narrow - rest + hz - 1) / hz;
+        } else {
+            const __uint128_t need = __uint128_t(ticks) * cpuHz;
+            cycles = need <= rest ? 1 : uint64_t((need - rest + hz - 1) / hz);
+        }
         best = std::min(best, std::max<uint64_t>(cycles, 1));
     };
     // The Wi-Fi chip and access point, in nanoseconds: a frame or scan step can raise its interrupt.
