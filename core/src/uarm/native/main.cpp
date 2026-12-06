@@ -1373,7 +1373,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             auto hardware = Board::create(boot, {ramSize >> 20, uint16_t(mdeImage->width),
                 uint16_t(mdeImage->height), engine, mdeImage->edition,
-                options.mdeStorage.value_or(deviceEmulator::defaultStorageMib)}, why);
+                options.mdeStorage.value_or(deviceEmulator::defaultStorageMib),
+                deviceEmulator::StorageReserveMib(*mdeImage)}, why);
             if (!hardware) {
                 cerr << why << endl;
                 return false;

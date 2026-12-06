@@ -358,18 +358,26 @@ std::unique_ptr<Board> Board::create(const BootImage& boot, const Options& optio
         }
     }
     if (options.storageMib != defaultStorageMib) {
-        if (!StorageFits(options.storageMib, options.ramMib)) {
+        if (!StorageFits(options.storageMib, options.ramMib, options.storageReserveMib)) {
             error = "Storage of " + std::to_string(options.storageMib) + " MiB needs at least " +
-                    std::to_string(options.storageMib + 64) + " MiB of RAM";
+                    std::to_string(options.storageMib + options.storageReserveMib) + " MiB of RAM";
             return nullptr;
         }
-        const size_t offset = boot.record || boot.spans.size() != 1 || boot.spans[0].physical
-            ? 0 : FindStorageSize(boot.spans[0].data, boot.spans[0].size);
+        // WM 6.x runs from NOR; WM5 loads into SDRAM with VA 0x80000000 at 0x30000000.
+        const bool flat = !boot.record && boot.spans.size() == 1 && !boot.spans[0].physical;
+        std::vector<StorageSegment> segments;
+        if (!flat && !boot.record)
+            for (const auto& record : board->records)
+                segments.push_back({record.address + 0x50000000u, record.bytes.data(), record.bytes.size()});
+        size_t index = 0, offset = 0;
+        if (flat) offset = FindStorageSize(boot.spans[0].data, boot.spans[0].size);
+        else if (!segments.empty() && !FindStorageVariable(segments, index, offset)) offset = 0;
         if (!offset) {
             error = "This image has a fixed Storage size";
             return nullptr;
         }
-        putLittle(board->nor.arrayData() + offset, 4, options.storageMib * mib);
+        auto* target = flat ? board->nor.arrayData() : board->records[index].bytes.data();
+        putLittle(target + offset, 4, options.storageMib * mib);
     }
     auto socOptions = S3c2442Options::forDeviceEmulator();
     socOptions.ramBytes = options.ramMib * mib;

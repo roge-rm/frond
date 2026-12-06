@@ -21,6 +21,7 @@ using View = std::string_view;
 using Bytes = std::vector<uint8_t>;
 
 constexpr uint32_t recordBase = 0x80040000;
+constexpr uint32_t wm5Base = 0x80070000;
 constexpr uint32_t flatBase = 0x88000000;
 constexpr uint32_t flatXip = 0x88030000;
 constexpr size_t flatSize = maxImageSize;
@@ -33,6 +34,19 @@ constexpr ImageProfile profiles[] = {
     {"ppc2003se", "Pocket PC 2003 SE (ARM, Device Emulator).bin",
      "7c4b6f77c70bd25d267300fb7975446057f700120d4df428bb6bf948bcdfd552",
      Os::pocketPc2003Se, Edition::pocketPc, Model::classic, 240, 320, 96, 64},
+    // WM5 Pocket PC SDK: screen, dpi and Memory from the SDK's Properties.xml, portrait skins.
+    {"wm5-qvga", "PPC_USA.bin",
+     "7e5476179912538d9ce1bd4e03fadb966e4e4e3f5cf7213e98c69b487376d840",
+     Os::mobile5, Edition::pocketPc, Model::classic, 240, 320, 96, 128},
+    {"wm5-phone-qvga", "PPC_USA_GSM_VR.BIN",
+     "aaf7a885b86a01a8de79b3afb10e8bc37525d253e5638d31709187ee52bec8db",
+     Os::mobile5, Edition::pocketPc, Model::phone, 240, 320, 96, 128},
+    {"wm5-vga", "PPC_USA_VGA.bin",
+     "771d977faf8c6a8c9045fdde429190f65ce92f708cd2e71049a51b8b4fd86cd4",
+     Os::mobile5, Edition::pocketPc, Model::classic, 480, 640, 192, 128},
+    {"wm5-phone-vga", "PPC_USA_GSM_VGA_VR.BIN",
+     "80687af1897df96a028687a278f49d2e37b7411e5efabd531c8a2ac603574a8b",
+     Os::mobile5, Edition::pocketPc, Model::phone, 480, 640, 192, 128},
     {"wm6pro-square-320", "PPC_USA_GSM_QVGA_VR.BIN",
      "bf9fc940abc70460208cb4c27b695ff48fee454e58108145f8f12874037dfd67",
      Os::mobile6, Edition::professional, Model::phone, 320, 320, 128, 128},
@@ -238,35 +252,38 @@ public:
         std::array<char, (std::size(oal) - 1) * 2> wide{};
         for (size_t i = 0; i + 1 < std::size(oal); ++i) wide[2 * i] = char(oal[i]);
 
-        // The ROM runs from SDRAM on 2003 SE and from NOR on Windows Mobile.
-        const uint32_t ram[] = {0x80000000, record ? 0x32000000u : 0x30000000u, record ? 32u : 64u};
-        const uint32_t bus[] = {0x84000000, 0x10000000, 32, 0x86000000, 0x18000000, 32,
-                                0x88000000, record ? 0x20000000u : 0u, record ? 32u : 96u};
-        std::array<char, 15 * 4> table{};
-        auto row = table.begin();
-        auto append = [&](uint32_t value) {
-            for (unsigned i = 0; i < 4; ++i) *row++ = char(value >> (8 * i));
+        // OEMAddressTable: the ROM runs from SDRAM on 2003 SE and WM5, from NOR on WM 6.x.
+        // 2003 SE maps 32 MiB of SDRAM at 0x32000000 and the bus at 0x08000000; WM5 maps 64 MiB at 0x30000000.
+        std::vector<std::vector<uint32_t>> layouts;
+        const std::vector<uint32_t> buses = {0x84000000, 0x10000000, 32, 0x86000000, 0x18000000, 32};
+        auto layout = [&](std::vector<uint32_t> ram, std::vector<uint32_t> nor) {
+            ram.insert(ram.end(), buses.begin(), buses.end());
+            ram.insert(ram.end(), nor.begin(), nor.end());
+            layouts.push_back(std::move(ram));
         };
-        for (auto value : ram) append(value);
         if (record) {
-            append(0x82000000);
-            append(0x08000000);
-            append(32);
+            layout({0x80000000, 0x32000000, 32, 0x82000000, 0x08000000, 32}, {0x88000000, 0x20000000, 32});
+            layout({0x80000000, 0x30000000, 64}, {0x88000000, 0x20000000, 32});
+        } else {
+            layout({0x80000000, 0x30000000, 64}, {0x88000000, 0, 96});
         }
-        for (auto value : bus) append(value);
-        const View mapping(table.data(), row - table.begin());
+        std::vector<std::string> mappings;
+        for (const auto& values : layouts) {
+            std::string table;
+            for (auto value : values)
+                for (unsigned i = 0; i < 4; ++i) table.push_back(char(value >> (8 * i)));
+            mappings.push_back(std::move(table));
+        }
         bool haveOal = false, haveTable = false;
         for (const auto& section : sections) {
-            const uint32_t base = record ? recordBase : flatBase;
+            const uint32_t base = record ? xip : flatBase;
             if (section.address - base >= 0x400000) break;
             const auto prefix = section.bytes.substr(0, 0x400000 - (section.address - base));
             haveOal |= prefix.find(View(wide.data(), wide.size())) != View::npos ||
                        prefix.find("Microsoft DeviceEmulator") != View::npos;
-            for (auto at = prefix.find(mapping); at != View::npos; at = prefix.find(mapping, at + 1)) {
-                if ((section.address + at) % 4 == 0) {
-                    haveTable = true;
-                    break;
-                }
+            for (const auto& mapping : mappings) {
+                for (auto at = prefix.find(mapping); at != View::npos && !haveTable; at = prefix.find(mapping, at + 1))
+                    haveTable = (section.address + at) % 4 == 0;
             }
             if (haveOal && haveTable) return true;
         }
@@ -296,11 +313,12 @@ View ReadRomHeader(const Rom& rom) {
 
 void CheckRom(View bytes) {
     const Rom rom(bytes);
-    Require(!rom.record || rom.xip == recordBase, badRom);
+    // 2003 SE (ARMv4) loads at 0x80040000, WM5 (ARMv4I) at 0x80070000.
     const auto header = ReadRomHeader(rom);
     const auto cpu = Little(header, 68, 2, badRom);
     Require(cpu != 0x014c, "The SDK image is for x86. Microsoft Device Emulator requires ARM.");
-    Require(cpu == (rom.record ? 0x01c0u : 0x01c2u), badRom);
+    Require(rom.record ? (cpu == 0x01c0 && rom.xip == recordBase) || (cpu == 0x01c2 && rom.xip == wm5Base)
+                       : cpu == 0x01c2, badRom);
     Require(rom.HasBoardMarkers(), otherBoard);
     if (!rom.record)
         Require(bytes.size() == flatSize && uint8_t(bytes[3]) == 0xea, badRom);
@@ -537,7 +555,7 @@ BootImage PlanRecordImage(View bytes) {
     Require(cpu == 0x01c0 || cpu == 0x01c2, badRom);
     const auto ramStart = Little(header, 20, 4, badRom);
 
-    BootImage boot{RomPhysical(rom.entry, ramStart), true, {}};
+    BootImage boot{RomPhysical(rom.entry, ramStart), cpu == 0x01c0, {}};
     boot.spans.reserve(rom.Sections().size());
     for (const auto& section : rom.Sections()) {
         const uint32_t physical = RomPhysical(section.address, ramStart);
@@ -581,13 +599,15 @@ std::string ImageLabel(const ImageProfile& profile) {
     const char* version = "";
     switch (profile.os) {
         case Os::pocketPc2003Se: version = "Pocket PC 2003 SE"; break;
+        case Os::mobile5: version = "Windows Mobile 5"; break;
         case Os::mobile6: version = "Windows Mobile 6"; break;
         case Os::mobile61: version = "Windows Mobile 6.1"; break;
         case Os::mobile614: version = "Windows Mobile 6.1.4"; break;
         case Os::mobile65: version = "Windows Mobile 6.5"; break;
         case Os::mobile653: version = "Windows Mobile 6.5.3"; break;
     }
-    const char* edition = profile.edition == Edition::pocketPc ? "" :
+    const char* edition = profile.os == Os::mobile5 ? (profile.model == Model::phone ? " Pocket PC Phone" : " Pocket PC") :
+                          profile.edition == Edition::pocketPc ? "" :
                           profile.edition == Edition::standard ? " Standard" :
                           profile.model == Model::classic ? " Classic" : " Professional";
     return std::string(version) + edition + " (" + std::to_string(profile.width) + " × " +
@@ -610,12 +630,15 @@ DisplayMode ImageDisplayMode(const ImageProfile& profile) {
     }
 }
 
+// The WM5 phone images run fakeril.dll, which never opens COM1.
 bool HasCellular(const ImageProfile& profile) {
-    return profile.model == Model::phone && profile.os != Os::pocketPc2003Se && profile.os != Os::mobile653;
+    return profile.model == Model::phone && profile.os != Os::pocketPc2003Se && profile.os != Os::mobile5 &&
+           profile.os != Os::mobile653;
 }
 
 bool HasStorageSetting(const ImageProfile& profile) {
     switch (profile.os) {
+        case Os::mobile5:
         case Os::mobile6:
         case Os::mobile61:
         case Os::mobile614:
@@ -623,6 +646,10 @@ bool HasStorageSetting(const ImageProfile& profile) {
         case Os::mobile653: return true;
         default: return false;
     }
+}
+
+unsigned StorageReserveMib(const ImageProfile& profile) {
+    return profile.os == Os::mobile5 ? 128 : 64;
 }
 
 const ImageProfile* Identify(const uint8_t* data, size_t size, std::string& error) {

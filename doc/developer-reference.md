@@ -54,7 +54,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--mde-com1 ENDPOINT`, `--mde-com2 ENDPOINT`, `--mde-com3 ENDPOINT` | Device Emulator: the serial ports, each `off`, `pty`, `tcp:PORT` or `unix:PATH`. |
 | `--mde-infrared ENDPOINT` | Device Emulator: the infrared port, with the same choices. |
 | `--mde-sync off\|dma\|serial` | Device Emulator: ActiveSync over DMA or COM1. |
-| `--mde-storage 32\|64\|128` | Device Emulator: WM 6.x Storage in MiB for a new machine, patched into its NOR. 64 needs 128 MiB of RAM and 128 needs 192. |
+| `--mde-storage 32\|64\|128` | Device Emulator: WM5 and WM 6.x Storage in MiB for a new machine, patched into its NOR (WM 6.x) or its SDRAM image (WM5). On WM 6.x 64 needs 128 MiB of RAM and 128 needs 192; WM5 keeps 128 MiB for programs, so 192 and 256. |
 | `--mde-cellular off\|local\|PORT:PEER` | Device Emulator: the cellular radio on COM1, on its own (`local`) or linked to another machine through two free loopback UDP ports. Needs an image with the radio driver. |
 | `--mde-audio-route N` | Device Emulator: the audio route bits, 0 to 7: 1 Car Kit, 2 Headset, 4 Speaker. |
 | `--zaurus-usb-probe` | Attach a virtual USB host and log enumeration. |
@@ -1011,7 +1011,8 @@ other one. The machine with the lower local port has +12025550101 and the other 
 +12025550102. A Treo 650 joins with `FROND_TREO_GSM_LINK`, see Treo 650 phone.
 Pass `--messaging-folder DIR --messaging-machine ID` to share the Treo's Messaging
 Centre store. The SDK images lack a cellular MMS client, and the Windows Mobile 6.5.3
-SDK images and Pocket PC 2003 SE lack the radio driver.
+SDK images and Pocket PC 2003 SE lack the radio driver. The Windows Mobile 5 phone images
+run fakeril.dll, which never opens COM1.
 
 Reopening a session restores the radio and disconnects any call or packet data
 connection. `--mde-cellular off` removes the radio.
