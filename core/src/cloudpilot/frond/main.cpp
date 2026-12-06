@@ -832,7 +832,7 @@ optional<DanaScan5> danaForLegacyKey(KeyId key) {
 // milliseconds from when the replay was loaded.
 class Replay {
    public:
-    enum class Kind { penDown, penUp, keyDown, keyUp, snapshot };
+    enum class Kind { penDown, penUp, keyDown, keyUp, snapshot, measureStart };
     struct Event {
         uint64_t at;
         Kind kind;
@@ -884,6 +884,11 @@ class Replay {
                     danaHeld[event.dana->Code()]=command=="key-down";
                     if(std::count(danaHeld.begin(),danaHeld.end(),true)>8) return fail();
                 }
+            } else if (command == "measure-start") {
+                // Starts the timing window of a headless run; at most one.
+                if (any_of(loaded.begin(), loaded.end(), [](const Event& e) { return e.kind == Kind::measureStart; }))
+                    return fail();
+                event.kind = Kind::measureStart;
             } else if (command == "snapshot") {
                 event.kind = Kind::snapshot;
                 if (!(tokens >> quoted(event.path)) || event.path.empty()) return fail();
@@ -1126,6 +1131,14 @@ class Runner {
         }
         cout << "ran " << gSession->GetSystemCycles() << " cycles, " << guestSeconds
              << " guest seconds, now at " << gSession->GetClocksPerSecond() << " clocks per second" << endl;
+        if (measureWindow) {
+            const double guest = guestSeconds - measureWindow->first;
+            const double wall = chrono::duration<double>(Clock::now() - measureWindow->second).count();
+            char text[160];
+            snprintf(text, sizeof(text), "window from %.6f s: guest %.6f s, wall %.6f s, ratio %.6f", measureWindow->first,
+                     guest, wall, wall > 0 ? guest / wall : 0.0);
+            cout << text << endl;
+        }
         return Finish();
     }
 
@@ -1209,6 +1222,8 @@ class Runner {
 
    private:
     using Clock = chrono::steady_clock;
+    // The replay's measure-start: guest seconds and the wall clock then.
+    optional<pair<double, Clock::time_point>> measureWindow;
 
     // Host commands that call into Palm OS (install, launch, database lists and exports) wait for
     // the guest's event loop, where no app or system call is half done, and run there inside the
@@ -1935,6 +1950,9 @@ class Runner {
                 case Replay::Kind::keyUp:
                     if(event.dana) return DanaKey(DanaSource5::replay,*event.dana,event.kind==Replay::Kind::keyDown);
                     Key(event.key, event.kind == Replay::Kind::keyDown); break;
+                case Replay::Kind::measureStart:
+                    if (!measureWindow) measureWindow = {guestSeconds, Clock::now()};
+                    break;
                 case Replay::Kind::snapshot: {
                     bool blank = false;
                     if (!SaveFrame(event.path, blank)) cerr << "cannot capture replay snapshot: " << event.path << endl;
