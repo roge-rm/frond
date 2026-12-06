@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <new>
 
 #include "CPU.h"
 #include "arm920_state.h"
@@ -42,6 +43,15 @@ static FORCE_INLINE bool icachePrvTranslateV4T(struct icache* ic, uint32_t va, b
         cacheable = memo.cacheable;
         return true;
     }
+    auto& earlier = ic->armV4Translations[(va >> 12) & 15];
+    if (earlier.valid && earlier.page == va >> 12 && earlier.privileged == privileged &&
+        earlier.tlbWrites == mmu->tlbWrites && earlier.permGen == ic->permGen && earlier.ttp == mmu->transTablPA) {
+        memo = {earlier.page, earlier.paPage, earlier.tlbWrites, earlier.permGen, earlier.ttp, earlier.privileged,
+                earlier.cacheable, true};
+        pa = (memo.paPage << 12) | (va & 0xfff);
+        cacheable = memo.cacheable;
+        return true;
+    }
     const auto r = mmuTranslate(mmu, va, privileged, false);
     if (!MMU_TRANSLATE_RESULT_OK(r)) {
         *fsr = MMU_TRANSLATE_RESULT_FSR(r);
@@ -50,7 +60,10 @@ static FORCE_INLINE bool icachePrvTranslateV4T(struct icache* ic, uint32_t va, b
     pa = MMU_TRANSLATE_RESULT_PA(r);
     cacheable = mmuIsOn(mmu) ? MMU_TRANSLATE_RESULT_CACHEABLE(r) : cacheWithMmuOff;
     memo.valid = mmu->transTablPA != MMU_DISABLED_TTP && mmu->tlb[va >> 12].gen == mmu->gen;
-    if (memo.valid) memo = {va >> 12, pa >> 12, mmu->tlbWrites, ic->permGen, mmu->transTablPA, privileged, cacheable, true};
+    if (memo.valid) {
+        memo = {va >> 12, pa >> 12, mmu->tlbWrites, ic->permGen, mmu->transTablPA, privileged, cacheable, true};
+        earlier = {memo.page, memo.paPage, memo.tlbWrites, memo.permGen, memo.ttp, privileged, cacheable, true};
+    }
     return true;
 }
 
@@ -166,29 +179,28 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
         return false;
     }
     const unsigned segment = (va >> 5) & 7;
+    const uint32_t* tags = ic->arm920Tags[segment];
     auto& recent = ic->arm920Lines[segment][ic->arm920Recent[segment] & 63];
-    if (recent.valid && recent.base == maskLine(va)) {
+    if (tags[ic->arm920Recent[segment] & 63] == maskLine(va)) {
         *word = extract(recent.words[(va & 31) / 4]);
         *from = &recent;
         return true;
     }
     uint8_t& hint = ic->arm920Hint[(va >> 5) & 2047];
     auto& hinted = ic->arm920Lines[segment][hint & 63];
-    if (hinted.valid && hinted.base == maskLine(va)) {
+    if (tags[hint & 63] == maskLine(va)) {
         ic->arm920Recent[segment] = uint8_t(hint & 63);
         *word = extract(hinted.words[(va & 31) / 4]);
         *from = &hinted;
         return true;
     }
-    for (unsigned index = 0; index < 64; ++index) {
+    if (const unsigned index = icacheArm920Find(ic, segment, maskLine(va)); index < 64) {
         auto& line = ic->arm920Lines[segment][index];
-        if (line.valid && line.base == maskLine(va)) {
-            ic->arm920Recent[segment] = uint8_t(index);
-            hint = uint8_t(index);
-            *word = extract(line.words[(va & 31) / 4]);
-            *from = &line;
-            return true;
-        }
+        ic->arm920Recent[segment] = uint8_t(index);
+        hint = uint8_t(index);
+        *word = extract(line.words[(va & 31) / 4]);
+        *from = &line;
+        return true;
     }
     uint32_t words[8];
     for (unsigned i = 0; i < 8; ++i) {
@@ -211,6 +223,7 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     line.base = maskLine(va);
     std::memcpy(line.words, words, sizeof(words));
     line.valid = true;
+    ic->arm920Tags[segment][victim] = line.base;
     line.armDecoded = 0;
     line.thumbDecoded = 0;
     ic->arm920Recent[segment] = uint8_t(victim);
@@ -304,6 +317,7 @@ void icacheArm920Apply(struct icache* ic, const Arm920SavedState& s) {
             to.base = from.base;
             std::memcpy(to.words, from.words, sizeof(to.words));
             to.valid = from.valid;
+            ic->arm920Tags[segment][index] = to.valid ? to.base : 1;
             to.armDecoded = 0;
             to.thumbDecoded = 0;
         }
@@ -481,6 +495,8 @@ static void icacheInvalWhole(struct icache* ic, bool guest) {
 #endif
     for (auto& segment : ic->arm920Lines)
         for (auto& line : segment) line.valid = false;
+    for (auto& segment : ic->arm920Tags)
+        for (auto& tag : segment) tag = 1;
     ic->nextFetchBuffer = 0;
     for (auto& buffer : ic->fetchBuffers) {
         buffer.base = 0xffffffff;
@@ -501,7 +517,10 @@ void icacheInval(struct icache* ic) { icacheInvalWhole(ic, false); }
 void icacheInvalGuest(struct icache* ic) { icacheInvalWhole(ic, true); }
 
 static icache* icacheInitCommon(struct ArmMem* mem) {
-    struct icache* ic = (struct icache*)malloc(sizeof(*ic));
+    // Aligned new for the 64-byte alignment of the ARM920T lines (aligned_alloc is missing on
+    // Android before API 28 and on mingw); freed with icacheFree.
+    struct icache* ic = (struct icache*)::operator new(sizeof(struct icache), std::align_val_t(alignof(struct icache)),
+                                                       std::nothrow);
 
     if (!ic) ERR("cannot alloc icache");
 
@@ -515,12 +534,17 @@ static icache* icacheInitCommon(struct ArmMem* mem) {
     return ic;
 }
 
+void icacheFree(struct icache* ic) {
+    if (ic) ::operator delete(ic, std::align_val_t(alignof(struct icache)));
+}
+
 static void icachePrvPermChanged(void* ctx) {
     struct icache* ic = (struct icache*)ctx;
     if (++ic->permGen >= 0x7fffffff) {
         // Keys would come round again: forget every line's.
         ic->permGen = 1;
         ic->armV4Translation.valid = false;
+        for (auto& earlier : ic->armV4Translations) earlier.valid = false;
         for (auto& line : ic->cache) line.fetchKey = 0;
         for (auto& buffer : ic->fetchBuffers) buffer.fetchKey = 0;
     }
@@ -555,8 +579,11 @@ void icacheInvalAddr(struct icache* ic, uint32_t va) {
 #endif
         }
     if (ic->arm920) {
-        for (auto& line : ic->arm920Lines[(va >> 5) & 7])
-            if (line.valid && line.base == maskLine(va)) line.valid = false;
+        const unsigned segment = (va >> 5) & 7;
+        if (const unsigned index = icacheArm920Find(ic, segment, maskLine(va)); index < 64) {
+            ic->arm920Lines[segment][index].valid = false;
+            ic->arm920Tags[segment][index] = 1;
+        }
         // The Fast engine's decoded copy of the line.
         struct icacheline* decoded = ic->cache + calculateIndex(va);
         if (decoded->revision == ic->revision && decoded->tag == calculateTag(va)) decoded->revision = ic->revision - 1;
@@ -671,12 +698,21 @@ bool icacheFetch(struct icache* ic, uint32_t va, bool privileged, uint_fast8_t* 
             ic->arm920ContinuationPc += 4;
         }
         if (from) {
-            // The line's words are what the fetch read, so its decode is this word's.
+            // The line's words are what the fetch read, so its decode is this word's. A slot's first decode
+            // takes the by-word decode memo's, which holds the same decode and charge for the word.
             if constexpr (sz == 2) {
                 const unsigned slot = (va & 31) / 2;
                 if (!(from->thumbDecoded & (1u << slot))) {
-                    from->thumbExec[slot] = cpuDecodeThumb<msys>(word, from->thumbInstr[slot]);
-                    from->thumbCost[slot] = icachePrvCost<2>(ic, word);
+                    auto& m = ic->arm920DecodedThumb[(word ^ (word >> 11)) & 2047];
+                    if (!m.valid || m.word != word) {
+                        m.decoded = cpuDecodeThumb<msys>(word, m.instr);
+                        m.cost = icachePrvCost<2>(ic, word);
+                        m.word = word;
+                        m.valid = true;
+                    }
+                    from->thumbExec[slot] = m.decoded;
+                    from->thumbInstr[slot] = m.instr;
+                    from->thumbCost[slot] = m.cost;
                     from->thumbDecoded |= uint16_t(1u << slot);
                 }
                 instr = from->thumbInstr[slot];
@@ -685,8 +721,15 @@ bool icacheFetch(struct icache* ic, uint32_t va, bool privileged, uint_fast8_t* 
             } else {
                 const unsigned slot = (va & 31) / 4;
                 if (!(from->armDecoded & (1u << slot))) {
-                    from->armExec[slot] = cpuDecodeArm<msys>(word);
-                    from->armCost[slot] = icachePrvCost<4>(ic, word);
+                    auto& m = ic->arm920DecodedArm[(word ^ (word >> 12) ^ (word >> 24)) & 4095];
+                    if (!m.valid || m.word != word) {
+                        m.decoded = cpuDecodeArm<msys>(word);
+                        m.cost = icachePrvCost<4>(ic, word);
+                        m.word = word;
+                        m.valid = true;
+                    }
+                    from->armExec[slot] = m.decoded;
+                    from->armCost[slot] = m.cost;
                     from->armDecoded |= uint8_t(1u << slot);
                 }
                 instr = word;

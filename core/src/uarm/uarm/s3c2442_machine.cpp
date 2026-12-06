@@ -154,7 +154,10 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
         cpuArm920SetRamMirror(m->cpuCore, sdramBase, options.ramBytes, sdramBase + bank6Size);
     cpuArm920EnableWait(m->cpuCore);
     // Microsoft's Device Emulator keeps data in memory across guest cache invalidation.
-    cpuArm920SetMemoryCheck(m->cpuCore, cacheCheck, m.get(), options.deviceEmulator);
+    // cacheCheck accepts every range in the SDRAM (memIsBufferRange), which lies clear of the NOR or steppingstone,
+    // the Device Emulator's LCD span and the Z22's boot SRAM.
+    cpuArm920SetMemoryCheck(m->cpuCore, cacheCheck, m.get(), options.deviceEmulator,
+                            sdramBase >= 0x08000000 && ramEnd > sdramBase && ramEnd <= 0x4d000000);
     cpuSetUndefinedHook(m->cpuCore, undefinedTaken, m.get());
     // Windows CE's demand paging takes data aborts all the time.
     cpuSetAbortLogLimit(m->cpuCore, true);
@@ -926,9 +929,14 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
     uint64_t best = UINT64_MAX;
     auto consider = [&](uint64_t ticks, uint64_t hz, uint64_t rest) {
         if (ticks == UINT64_MAX || !hz) return;
-        // Cycles c with (c * hz + rest) / cpuHz >= ticks.
-        const __uint128_t need = __uint128_t(ticks) * cpuHz;
-        const uint64_t cycles = need <= rest ? 1 : uint64_t((need - rest + hz - 1) / hz);
+        // Cycles c with (c * hz + rest) / cpuHz >= ticks, in 64 bits when nothing overflows.
+        uint64_t narrow, cycles;
+        if (!__builtin_mul_overflow(ticks, cpuHz, &narrow) && narrow <= UINT64_MAX - hz) {
+            cycles = narrow <= rest ? 1 : (narrow - rest + hz - 1) / hz;
+        } else {
+            const __uint128_t need = __uint128_t(ticks) * cpuHz;
+            cycles = need <= rest ? 1 : uint64_t((need - rest + hz - 1) / hz);
+        }
         best = std::min(best, std::max<uint64_t>(cycles, 1));
     };
     // The Wi-Fi chip and access point, in nanoseconds: a frame or scan step can raise its interrupt.

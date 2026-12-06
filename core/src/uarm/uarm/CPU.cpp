@@ -1746,13 +1746,20 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
                 if (unlikely(cpu->leanPage != nullptr)) cpuPrvArm920Stored(cpu, pa, size, buf);
             auto* dc = cpu->arm920DataCache;
             dc->mem = cpu->mem;
-            const auto ctl = *cpu->cp15ControlWord;
-            if constexpr (!write && size <= 4) {
-                if ((ctl & 4) && dc->readRecent<size>(vaddr, translateResult, buf)) return true;
+            // Coherent data in RAM: access would pass its checks (no guard, check true for the access and its
+            // line) and read or write RAM, which memAccessRamInline below does the same way.
+            const auto& ram = cpu->mem->regions[REGION_RAM];
+            const uint32_t line = pa & ~31u;
+            if (!(size <= 8 && dc->coherent && dc->ramSupported && !dc->guard.active && ram.ub && ram.pa <= line &&
+                  uint64_t(line) + 32 <= uint64_t(ram.ub))) {
+                const auto ctl = *cpu->cp15ControlWord;
+                if constexpr (!write && size <= 4) {
+                    if ((ctl & 4) && dc->readRecent<size>(vaddr, translateResult, buf)) return true;
+                }
+                const auto result = dc->access(vaddr, translateResult, size, write, buf, ctl & 4, ctl & 0x4000);
+                if (result == Arm920DataResult::ok) return true;
+                if (result == Arm920DataResult::unsupported) { if (fsrP) *fsrP = 0; return false; }
             }
-            const auto result = dc->access(vaddr, translateResult, size, write, buf, ctl & 4, ctl & 0x4000);
-            if (result == Arm920DataResult::ok) return true;
-            if (result == Arm920DataResult::unsupported) { if (fsrP) *fsrP = 0; return false; }
         }
     } else {
         if (!MPU_TEST_RESULT_OK(mpuTestAddress(cpu->memorySystem.mpu, vaddr, priviledged, write))) {
@@ -4911,7 +4918,7 @@ void cpuArm920Destroy(ArmCpu* cpu) {
     delete cpu->leanCode;
     delete cpu->m68kTrap0Handlers;
     free(cpu->cp15.cp15mmu);
-    free(cpu->ic);
+    icacheFree(cpu->ic);
     free(cpu->memorySystem.mmu);
     free(cpu);
 }
@@ -5524,8 +5531,8 @@ static FORCE_INLINE bool cpuPrvArm710FetchRom(ArmCpu* cpu, uint32_t pc, uint32_t
     return cpuPrvArm710FetchRomMiss(cpu, pc, fsr, instr, decoded);
 }
 
-// ARM920T, ARM state: icacheFetch's hit through the translation memo and the segment's most recent line, inline,
-// with the same checks and no side effects. False sends the fetch to icacheFetch.
+// ARM920T, ARM state: icacheFetch's hit through the translation memo and the segment's most recent or hinted line,
+// inline, with the same checks and changes (a hinted hit becomes the recent line). False sends the fetch to icacheFetch.
 static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct icache *ic, uint32_t pc, uint32_t &instr,
                                              uint32_t &decoded) {
     if ((pc & 3) || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
@@ -5538,9 +5545,18 @@ static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct i
           memo.cacheable))
         return false;
     const unsigned segment = (mva >> 5) & 7;
-    const auto &line = ic->arm920Lines[segment][ic->arm920Recent[segment] & 63];
+    const uint32_t base = mva & ~31u;
+    unsigned index = ic->arm920Recent[segment] & 63;
+    if (ic->arm920Tags[segment][index] != base) {
+        // icacheFetch's next look, the hint, with the same change to the recent index.
+        const unsigned hint = ic->arm920Hint[(mva >> 5) & 2047] & 63;
+        if (ic->arm920Tags[segment][hint] != base) return false;
+        ic->arm920Recent[segment] = uint8_t(hint);
+        index = hint;
+    }
+    const auto &line = ic->arm920Lines[segment][index];
     const unsigned slot = (mva & 31) / 4;
-    if (!line.valid || line.base != (mva & ~31u) || !(line.armDecoded & (1u << slot))) return false;
+    if (!(line.armDecoded & (1u << slot))) return false;
     instr = line.words[slot];
     decoded = line.armExec[slot];
     ic->lastCost = line.armCost[slot];
@@ -6377,16 +6393,11 @@ bool cpuArm920ExactPeekFetch(ArmCpu *cpu, uint32_t va, uint32_t *word, uint32_t 
     const bool mmuOn = cpu->memorySystem.mmu->transTablPA != MMU_DISABLED_TTP;
     // The fetch's own rule: cacheable with the MMU off.
     if (!ic->arm920Enabled || (mmuOn && !MMU_TRANSLATE_RESULT_CACHEABLE(r))) return false;
-    const auto &segment = ic->arm920Lines[(mva >> 5) & 7];
-    for (unsigned index = 0; index < 64; ++index) {
-        const auto &line = segment[index];
-        if (line.valid && line.base == (mva & ~31u)) {
-            *word = line.words[(mva & 31) / 4];
-            *pa = MMU_TRANSLATE_RESULT_PA(r);
-            return true;
-        }
-    }
-    return false;
+    const unsigned index = icacheArm920Find(ic, (mva >> 5) & 7, mva & ~31u);
+    if (index == 64) return false;
+    *word = ic->arm920Lines[(mva >> 5) & 7][index].words[(mva & 31) / 4];
+    *pa = MMU_TRANSLATE_RESULT_PA(r);
+    return true;
 }
 
 bool cpuArm920ExactPeekRead(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *word, bool *cached) {
@@ -7846,6 +7857,8 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
         int stop;
         const uint32_t runStart = acc;
+        const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
+                             cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
         cpu->costInJitRun = true;
         acc += jitRun(cpu->jit, cpu->regs, cpsr, cycles - acc, stop);
         cpu->costInJitRun = false;
@@ -7886,7 +7899,11 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         // Before the slow path check: in Exact the data abort is taken inside the same
         // instruction as the access, before any interrupt an earlier access raised.
         const FrondJitAbort *abort = stop == FROND_JIT_ABORT ? &jitLastAbort(cpu->jit) : nullptr;
-        if (cpu->slowPath && !abort) break;
+        // A D-cache guard the run tripped undid its instruction; the interpreter runs it (its
+        // undefined trap) before the guard's slow path ends the call, as Exact does.
+        const bool tripped = stop == FROND_JIT_INTERPRET && !guarded && cpuPrvArm920<memorySystemKind>(cpu) &&
+                             cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
+        if (cpu->slowPath && !abort && !tripped) break;
         // A run that used the whole budget leaves the instruction it stopped at to the next request, as
         // Exact does, unless it is an access that already aborted.
         if (acc >= cycles && !abort) break;
@@ -8596,13 +8613,14 @@ void cpuArm920SetIcacheIndexCompatibility(ArmCpu* cpu, bool enabled) {
         cp15MMUArm920SetIcacheIndexCompatibility(cpu->cp15.cp15mmu, enabled);
 }
 
-void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context, bool coherent) {
+void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context, bool coherent, bool ramSupported) {
     if (cpu->model != ArmCpuModel::arm920t) return;
     auto* dc = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
     dc->mem = cpu->mem;
     dc->check = check;
     dc->context = context;
     dc->coherent = coherent;
+    dc->ramSupported = ramSupported;
 }
 const Arm920DataGuard* cpuArm920DataGuardAt(ArmCpu* cpu) {
     return cpu->model == ArmCpuModel::arm920t ? &cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard : nullptr;

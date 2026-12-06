@@ -15,6 +15,8 @@ struct icache;
 typedef uint32_t (*DecodeFn)(uint32_t opcode);
 
 struct icache* icacheInit(struct ArmMem* mem, struct ArmMmu* mmu);
+// Frees an icache from icacheInit.
+void icacheFree(struct icache* ic);
 struct icache* icacheInit(struct ArmMem* mem, struct ArmMpu* mpu);
 
 // XScale has two 32-byte fetch buffers even when instruction caching is disabled.

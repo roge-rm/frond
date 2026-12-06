@@ -2,8 +2,45 @@
 #define FROND_ARM920_DCACHE_H
 
 #include <cstdint>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "MMU.h"
+
+// The index of the entry of a segment's 64 line tags that equals base, or 64. Valid lines hold their 32-byte
+// aligned address and invalid ones 1, and a segment never holds two valid lines with one address, so at most one
+// matches and the search order doesn't change the answer.
+static inline unsigned arm920FindTag(const uint32_t* tags, uint32_t base) {
+#if defined(__SSE2__)
+    const __m128i t = _mm_set1_epi32(int(base));
+    const auto mask = [&](unsigned i) {
+        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(tags + i));
+        return unsigned(_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(v, t))));
+    };
+    for (unsigned i = 0; i < 64; i += 16) {
+        const unsigned m = mask(i) | mask(i + 4) << 4 | mask(i + 8) << 8 | mask(i + 12) << 12;
+        if (m) return i + unsigned(__builtin_ctz(m));
+    }
+    return 64;
+#elif defined(__aarch64__)
+    const uint32x4_t t = vdupq_n_u32(base);
+    for (unsigned i = 0; i < 64; i += 16) {
+        const uint32x4_t c = vorrq_u32(vorrq_u32(vceqq_u32(vld1q_u32(tags + i), t), vceqq_u32(vld1q_u32(tags + i + 4), t)),
+                                       vorrq_u32(vceqq_u32(vld1q_u32(tags + i + 8), t), vceqq_u32(vld1q_u32(tags + i + 12), t)));
+        if (vmaxvq_u32(c))
+            for (unsigned j = i; j < i + 16; ++j)
+                if (tags[j] == base) return j;
+    }
+    return 64;
+#else
+    for (unsigned i = 0; i < 64; ++i)
+        if (tags[i] == base) return i;
+    return 64;
+#endif
+}
 
 struct ArmMem;
 struct ArmCpu;
@@ -29,6 +66,9 @@ struct Arm920DataCache {
     // The index a line with bits 15:5 of its address was last found or filled at, looked at after recent and
     // before the whole segment (bits 7:5 are the segment). Only a hint: it is checked against the line. Not saved.
     uint8_t hint[2048];
+    // Each line's va while it's valid, 1 (no line address) while it isn't, so a whole-segment search reads 256
+    // bytes instead of the lines. Kept with valid and va wherever they change (retag after a restore). Not saved.
+    uint32_t tags[8][64];
     ArmMem* mem;
     Arm920MemoryCheck check;
     void* context;
@@ -37,8 +77,13 @@ struct Arm920DataCache {
     Arm920DataGuard guard;
     // Fast and boards with coherent data memory both keep cacheable data in backing memory.
     bool lean, coherent;
+    // check accepts every range inside the RAM region (reads and writes): supported answers those itself, and
+    // with coherent set an access whose 32-byte line is all in RAM goes straight to RAM, as access would after
+    // its checks.
+    bool ramSupported;
     bool usesLines() const { return !(lean || coherent); }
     void reset();
+    void retag();
     bool supported(uint32_t pa, uint32_t size, bool write);
     bool reject(uint32_t pa, uint32_t size, bool write);
     bool clean(Line& line);
