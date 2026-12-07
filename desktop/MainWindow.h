@@ -359,6 +359,7 @@ class MainWindow : public QMainWindow {
     QComboBox* bluetooth;
     QLabel* bluetoothState;
     QListWidget* sessionList;
+    QWidget* emptyBox;
     QLabel* emptyNote;
     QPushButton* addButton;
     SettingsDialog* settingsDialog;

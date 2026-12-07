@@ -115,7 +115,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     home->setObjectName("home");
     auto* homeLayout = new QVBoxLayout(home);
     homeLayout->setContentsMargins(0, 0, 0, 0);
-    auto* title = new QLabel(tr("Devices"), home);
+    auto* title = new QLabel(tr("Machines"), home);
     auto titleFont = title->font();
     titleFont.setPointSizeF(titleFont.pointSizeF() * 1.4); titleFont.setBold(true);
     title->setFont(titleFont);
@@ -127,12 +127,22 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     sessionList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     sessionList->setMinimumHeight(260);
     homeLayout->addWidget(sessionList, 1);
-    emptyNote = new QLabel(tr("No devices yet. Click Add device to set one up."), home);
+    // The first step sits under the heading, where the list will be.
+    emptyBox = new QWidget(home);
+    auto* emptyLayout = new QVBoxLayout(emptyBox);
+    emptyLayout->setContentsMargins(0, 0, 0, 0);
+    emptyNote = new QLabel(tr("No machines yet. Add one to get started."), emptyBox);
     emptyNote->setObjectName("emptyNote");
     emptyNote->setWordWrap(true);
-    homeLayout->addWidget(emptyNote);
+    emptyLayout->addWidget(emptyNote);
+    auto* emptyAdd = new QPushButton(tr("Add machine"), emptyBox);
+    emptyAdd->setObjectName("addDeviceEmpty");
+    emptyLayout->addWidget(emptyAdd, 0, Qt::AlignLeft);
+    emptyLayout->addStretch(1);
+    connect(emptyAdd, &QPushButton::clicked, this, &MainWindow::addDevice);
+    homeLayout->addWidget(emptyBox, 1);
     auto* homeButtons = new QHBoxLayout;
-    addButton = new QPushButton(tr("Add device"), home);
+    addButton = new QPushButton(tr("Add machine"), home);
     addButton->setObjectName("addDevice");
     startButton = new QPushButton(tr("Start"), home);
     startButton->setObjectName("start"); startButton->setDefault(true);
@@ -3402,6 +3412,7 @@ void MainWindow::refreshSessions(const QString& select) {
     if (selectRow < 0 && row > 0) selectRow = 0;
     if (selectRow >= 0) sessionList->setCurrentRow(selectRow);
     sessionList->setVisible(row > 0);
+    emptyBox->setVisible(row == 0);
     emptyNote->setVisible(row == 0);
     refresh();
 }
