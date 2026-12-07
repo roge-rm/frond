@@ -34,6 +34,8 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -885,16 +887,17 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
 }
 
 @Composable
-private fun SheetAction(label: String, iconRes: Int? = null, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SheetAction(label: String, iconRes: Int? = null, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, enabled: Boolean = true, reason: String? = null, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(label) },
+        supportingContent = if (!enabled && reason != null) ({ Text(reason) }) else null,
         leadingContent = when {
             iconRes != null -> ({ Icon(painterResource(iconRes), contentDescription = null) })
             icon != null -> ({ Icon(icon, contentDescription = null) })
             else -> null
         },
         colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = if (enabled) Modifier.clickableRow(onClick = onClick) else Modifier.alpha(0.38f),
+        modifier = if (enabled) Modifier.clickableRow(onClick = onClick) else Modifier.alpha(0.38f).semantics { disabled() },
     )
 }
 
@@ -921,7 +924,7 @@ private fun H4350UsbRow(device: Device) {
 @Composable
 private fun ConnItem(title: String, usable: Boolean, text: String?, onClick: () -> Unit) = ListItem(
     headlineContent = { Text(title, color = if (usable) Color.Unspecified else Faded) },
-    supportingContent = text?.let { { Text(it, color = if (usable) Color.Unspecified else Faded) } },
+    supportingContent = text?.let { { Text(it, color = if (usable) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant) } },
     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
     modifier = if (usable) Modifier.clickableRow(onClick = onClick) else Modifier,
 )

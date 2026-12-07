@@ -252,7 +252,8 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
     for (const auto& row : runningRules::rows(traits, state)) {
         auto* action = actions[row.id];
         action->setVisible(true);
-        const auto suffix = row.id == Id::Phone ? row.value : keyText[row.id];
+        // A greyed row shows its reason in place of the key.
+        const auto suffix = !row.enabled && !row.reason.isEmpty() ? row.reason : row.id == Id::Phone ? row.value : keyText[row.id];
         action->setText(suffix.isEmpty() ? row.label : row.label + '\t' + suffix);
         action->setEnabled(row.enabled);
         if (row.on) action->setChecked(*row.on);

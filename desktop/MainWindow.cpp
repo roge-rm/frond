@@ -1103,6 +1103,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     fastAudioToggle->setObjectName("runningFastAudio");
     fastAudioToggle->setToolTip(tr("Applies at next start"));
     audioGrid->addWidget(fastAudioToggle, 6, 0, 1, 3);
+    audioNote = new QLabel(root);
+    audioNote->setObjectName("runningAudioNote");
+    audioNote->setEnabled(false);
+    audioNote->setWordWrap(true);
+    audioGrid->addWidget(audioNote, 8, 0, 1, 3);
     for (auto* w : std::initializer_list<QWidget*>{psionModelBox, rumbleToggle, fastAudioToggle}) runningButtons << w;
     // These only change the machine's settings; the core reads them when it starts.
     auto savedSetting = [this](auto change) {
@@ -2305,6 +2310,22 @@ void MainWindow::refresh() {
         }
         if (running) fitWindow();
     }
+    // A part the device has that Frond doesn't run yet shows its reason, dim, where its state reads; a real state replaces it.
+    {
+        const auto dev = currentDevice();
+        const auto reasonOn = [&](QLabel* state, DeviceHardware5 hw) {
+            const QString reason = frondFirmware::has(dev, hw) && !frondFirmware::runs(dev, hw) ? frondFirmware::hardwareTip(dev, hw) : QString();
+            const QString shownReason = state->property("greyReason").toString();
+            if (!reason.isEmpty() && state->text().isEmpty()) {
+                state->setText(reason); state->setProperty("greyReason", reason); state->setEnabled(false);
+            } else if (!shownReason.isEmpty() && (reason != shownReason || state->text() != shownReason)) {
+                if (state->text() == shownReason) state->clear();
+                state->setProperty("greyReason", QString()); state->setEnabled(true);
+            }
+        };
+        reasonOn(serialState, DeviceHardware5::serial); reasonOn(usbState, DeviceHardware5::usb);
+        reasonOn(irdaState, DeviceHardware5::infrared); reasonOn(bluetoothState, DeviceHardware5::bluetooth);
+    }
     for (auto* state : {serialState, usbState, irdaState, bluetoothState, microphoneState, cameraState}) state->setVisible(!state->text().isEmpty());
     setWindowTitle(running && !sessionPath.isEmpty() ? QFileInfo(sessionPath).completeBaseName() : tr("Frond"));
     const auto* current = sessionList->currentItem();
@@ -2364,7 +2385,6 @@ void MainWindow::refresh() {
     showBattery();
     const bool m68k = frondFirmware::runs68k(currentDevice());
     const auto rowTraits = runningRules::traitsFor(currentDevice());
-    const bool listsPresentOnly = rowTraits.listsPresentOnly;
     const auto has = [&](DeviceHardware5 hw) { return frondFirmware::has(currentDevice(), hw); };
     phoneGroup->setVisible(running && rowTraits.phone);
     phonePower->setChecked(phonePowerTarget.value_or(phonePowered.value_or(false)));
@@ -2421,9 +2441,16 @@ void MainWindow::refresh() {
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
     shown(caps.vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
-    shown(!listsPresentOnly || frondAudio::lowLatencyAvailable(currentDevice()), {fastAudioToggle});
+    shown(true, {fastAudioToggle});
     fastAudioToggle->setEnabled(enabled && frondAudio::lowLatencyAvailable(currentDevice()));
     fastAudioToggle->setToolTip(frondAudio::lowLatencyAvailable(currentDevice()) ? QString() : runningRules::notOnDeviceReason());
+    {
+        QStringList greyed;
+        if (!caps.sound) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
+        if (!frondAudio::lowLatencyAvailable(currentDevice())) greyed << tr("Low-latency audio: %1").arg(runningRules::notOnDeviceReason());
+        audioNote->setText(greyed.join('\n'));
+        audioNote->setVisible(!greyed.isEmpty());
+    }
     const auto& jogFrontend = frondFirmware::profile(currentDevice()).frontend;
     shown(frondSessions::jogControlsShown(jogFrontend), {jogLabel, jogBox});
     shown(frondSessions::jogLandscapeShown(jogFrontend), {jogLandscapeLabel, jogLandscapeBox});

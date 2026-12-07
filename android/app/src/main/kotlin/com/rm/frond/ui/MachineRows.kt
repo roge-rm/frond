@@ -62,7 +62,7 @@ fun MachineSwitchRow(
     val line = if (enabled) note else reason
     ListItem(
         headlineContent = { Text(label, color = if (enabled) Color.Unspecified else faded) },
-        supportingContent = if (line != null) ({ Text(line) }) else null,
+        supportingContent = if (line != null) ({ Text(line, color = MaterialTheme.colorScheme.onSurfaceVariant) }) else null,
         trailingContent = { Switch(checked = checked, enabled = enabled, onCheckedChange = onChange) },
         modifier = if (enabled) Modifier.clickableRow { onChange(!checked) } else Modifier,
     )
@@ -126,7 +126,8 @@ fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boo
         MachineSwitchRow("Screen only", screenOnly, listStyle) { onChange(settings.copy(screenOnly = it)) }
     }
     if (device.keyboardChoice) {
-        MachineSwitchRow("Show keyboard", settings.showKeyboard, listStyle, enabled = !screenOnly) {
+        MachineSwitchRow("Show keyboard", settings.showKeyboard, listStyle, enabled = !screenOnly,
+            reason = "Off while Screen only is on") {
             onChange(settings.copy(showKeyboard = it))
         }
     }
@@ -144,7 +145,7 @@ fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boo
 
 @Composable
 fun MachineSoundRow(device: Device, settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
-    MachineSwitchRow("Sound", device.sound && settings.sound, listStyle, enabled = device.sound) {
+    MachineSwitchRow("Sound", device.sound && settings.sound, listStyle, enabled = device.sound, reason = Device.HARDWARE_REASON) {
         onChange(settings.copy(sound = it))
     }
 }
@@ -190,7 +191,8 @@ fun MachineEngineRow(settings: MachineSettings, listStyle: Boolean, onChange: (M
 // Zodiac only; the core uses it in Fast only, so it's greyed in Exact.
 @Composable
 fun MachineDirectStickRow(settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
-    MachineSwitchRow("Direct stick", settings.directStick, listStyle, enabled = settings.engine == Engine.FAST) {
+    MachineSwitchRow("Direct stick", settings.directStick, listStyle, enabled = settings.engine == Engine.FAST,
+        reason = "Needs the Fast engine") {
         onChange(settings.copy(directStick = it))
     }
 }
@@ -230,12 +232,14 @@ fun MachineBatteryRows(settings: MachineSettings, listStyle: Boolean, info: Batt
     if (usable) {
         MachineChoiceRow("Battery", settings.batteryMode, BatteryMode.entries, { it.label }, listStyle) { onChange(settings.copy(batteryMode = it)) }
     } else {
-        ListItem(headlineContent = { Text("Battery", color = faded) }, supportingContent = { Text(settings.batteryMode.label, color = faded) })
+        ListItem(headlineContent = { Text("Battery", color = faded) },
+            supportingContent = { Text(settings.batteryMode.label, color = MaterialTheme.colorScheme.onSurfaceVariant) })
     }
     if (settings.batteryMode == BatteryMode.LEVEL) MachineBatteryLevelRow(settings, listStyle, usable, onChange)
     if (settings.batteryMode != BatteryMode.HOST) {
         MachineSwitchRow(if (externalPower) "External power" else "Charging", settings.batteryCharging, listStyle,
-            usable && (info?.chargingSupported ?: true)) {
+            usable && (info?.chargingSupported ?: true),
+            reason = if (usable) Device.ABSENT_REASON else null) {
             onChange(settings.copy(batteryCharging = it))
         }
     }
@@ -294,7 +298,7 @@ fun MicrophoneRow(model: RunningModel) {
     ListItem(
         headlineContent = { Text("Microphone", color = if (supported) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
         supportingContent = when {
-            !supported -> model.device.reasonFor(com.rm.frond.Device.MICROPHONE)?.let { reason -> { Text(reason) } }
+            !supported -> (model.device.reasonFor(com.rm.frond.Device.MICROPHONE) ?: Device.HARDWARE_REASON).let { reason -> { Text(reason) } }
             model.microphone == "pending" -> ({ Text("Ready on return") })
             model.microphone.startsWith("off ") -> ({ Text(model.microphone.removePrefix("off ")) })
             else -> null

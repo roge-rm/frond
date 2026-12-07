@@ -811,6 +811,11 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     headphonesIn->setObjectName("headphonesIn");
     soundLayout->addWidget(headphonesIn);
     soundLayout->addWidget(fastAudio);
+    audioNote = new QLabel(sound);
+    audioNote->setObjectName("audioNote");
+    audioNote->setEnabled(false);
+    audioNote->setWordWrap(true);
+    soundLayout->addWidget(audioNote);
     rumble = new QCheckBox(tr("Rumble"), sound);
     rumble->setObjectName("rumble");
     soundLayout->addWidget(rumble);
@@ -1043,8 +1048,8 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     mdeSpeakerphone = new QCheckBox(tr("Speakerphone"), mdeSettings);
     mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & 4);
     mdeForm->addRow(mdeSpeakerphone);
-    for (const auto& item : {qMakePair(tr("Bluetooth"), tr("No Bluetooth controller in the SDK images")),
-                             qMakePair(tr("MMS"), tr("No MMS client in the SDK images"))}) {
+    for (const auto& item : {qMakePair(tr("Bluetooth"), QString::fromLatin1(deviceImageReason5)),
+                             qMakePair(tr("MMS"), QString::fromLatin1(deviceImageReason5))}) {
         auto* label = new QLabel(item.first, mdeSettings);
         label->setToolTip(item.second);
         label->setEnabled(false);
@@ -1427,7 +1432,7 @@ void MachineSettings::setMdeImage(const QString& id) {
     updateMdeStorage();
     const bool cellular = image && deviceEmulator::HasCellular(*image);
     mdeCellular->setEnabled(cellular);
-    mdeCellular->setToolTip(cellular ? QString() : tr("This image has no cellular radio driver"));
+    mdeCellular->setToolTip(cellular ? QString() : QString::fromLatin1(deviceImageReason5));
     const bool radio = cellular && mdeCellular->currentData() != "off";
     auto* model = qobject_cast<QStandardItemModel*>(mdeSync->model());
     if (model) model->item(2)->setEnabled(!radio);
@@ -1579,7 +1584,7 @@ void MachineSettings::setDevice(Device device) {
     jogControls->setItemText(jogControls->findData(int(frondSessions::JogControls::keyboard)),
         frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(frontend)));
     const bool m68k = frondFirmware::runs68k(device);
-    fastAudio->setVisible(!m68k);
+    fastAudio->setVisible(true);
     headphonesIn->setVisible(known && frondFirmware::headphonesSupported(device));
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     rumble->setVisible(known && frondFirmware::capabilities(device).vibrate);
@@ -1610,10 +1615,18 @@ void MachineSettings::setDevice(Device device) {
     audio->setToolTip(soundSupported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         frondFirmware::hardwareReason());
     const bool supported = frondAudio::lowLatencyAvailable(device);
-    fastAudio->setVisible(!m68k && (supported || device == Device::automatic || !frondFirmware::isPsion(device)));
+    fastAudio->setVisible(true);
     fastAudio->setEnabled(supported);
     fastAudio->setToolTip(supported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         runningRules::notOnDeviceReason());
+    // The reason of a greyed row stays on screen beside it.
+    QStringList greyed;
+    if (device != Device::automatic) {
+        if (!soundSupported) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
+        if (!supported) greyed << tr("Low-latency audio: %1").arg(runningRules::notOnDeviceReason());
+    }
+    audioNote->setText(greyed.join('\n'));
+    audioNote->setVisible(!greyed.isEmpty());
     if (automaticScale && device != Device::automatic) {
         const QSignalBlocker blocked(windowScale);
         windowScale->setValue(fittingScaleQuarters(device, showKeyboard->isChecked(),

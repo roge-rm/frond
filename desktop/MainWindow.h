@@ -488,6 +488,7 @@ class MainWindow : public QMainWindow {
     frondFirmware::Device runningDevice{frondFirmware::Device::tx};
     bool microphoneArmed{false};
     QLabel* microphoneState;
+    QLabel* audioNote{nullptr};
     QComboBox* cameraBox; QLabel *cameraLabel, *cameraState;
     bool cameraRead{false};  // camera-state is to be asked once the running commands are done
     QString cameraWebcam;  // the webcam last chosen

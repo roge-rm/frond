@@ -406,7 +406,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
     for (int i = 0; i < (psion ? 3 : int(actions.size())); ++i) {
         if (!palm) break;
         if (i == int(PimKind::contacts) && !hasContacts) {
-            auto* unavailable = new QLabel(QObject::tr("Unavailable on this device"), &dialog);
+            auto* unavailable = new QLabel(QString::fromLatin1(deviceAbsentReason5), &dialog);
             unavailable->setEnabled(false);
             layout->addRow(kindName(PimKind::contacts), unavailable);
             continue;

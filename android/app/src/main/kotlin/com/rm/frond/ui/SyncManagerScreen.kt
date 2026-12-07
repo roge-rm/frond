@@ -266,7 +266,7 @@ internal fun SyncDeviceDialog(
                 // A Psion syncs Agenda through Calendar and Tasks.
                 if ((palm || psion) && assigned != 0L && start == null) SyncKind.entries.filter { palm || it != SyncKind.MEMOS }.forEach { kind ->
                     if (kind == SyncKind.CONTACTS && !hasContacts) {
-                        Text("Contacts · Unavailable on this device")
+                        Text("Contacts · ${com.rm.frond.Device.ABSENT_REASON}")
                         return@forEach
                     }
                     val action = actions.optString(kind.wire, "sync")

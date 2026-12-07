@@ -159,7 +159,7 @@ class RunningMenuTest {
         assertEquals("Not emulated yet", v.reasonFor(Device.SERIAL_KEYBOARD))
         assertEquals(null, Device.byId("palm-iiix")!!.reasonFor(Device.SERIAL_KEYBOARD))
         val zaurus = rows(Device.byId(Device.ZAURUS_ID)!!, RunningMenu.State(zaurusUpdateMode = false)).associateBy { it.id }
-        assertEquals("Not available on this device yet", zaurus.getValue(RunningMenu.Id.SAVE_COPY).note)
+        assertEquals("Not emulated yet", zaurus.getValue(RunningMenu.Id.SAVE_COPY).note)
         assertEquals("Not emulated yet", zaurus.getValue(RunningMenu.Id.HARD_RESET).note)
         assertEquals("This NAND has no update mode", zaurus.getValue(RunningMenu.Id.UPDATE_MODE).note)
     }

@@ -122,7 +122,7 @@ data class Device internal constructor(
     fun runs(part: String) = part in hardwareSupported
     // The note on a greyed row for a part the device has, or null when it works or isn't there.
     fun reasonFor(part: String): String? = when {
-        h4350 && part == USB -> "USB ActiveSync file transfer is unavailable"
+        h4350 && part == USB -> HARDWARE_REASON
         has(part) && !runs(part) -> HARDWARE_REASON
         else -> null
     }
@@ -134,7 +134,7 @@ data class Device internal constructor(
     val rotates: Boolean get() = !runs68k && !epoc && !sibo
     val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator
     // The HP 360LX links to the infrared phone but its infrared dial-up isn't checked: the choice is greyed with this.
-    val irPhoneGreyed: String? get() = if (irPhone && hp360lx) "Infrared dial-up isn't checked on this device" else null
+    val irPhoneGreyed: String? get() = if (irPhone && hp360lx) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
     // The USB link is a network (RNDIS): on or off, with no endpoint.
     val usbNetwork: Boolean get() = !palmOs && !zaurus && !epoc && !sibo
@@ -267,7 +267,10 @@ data class Device internal constructor(
         const val MICROPHONE = "microphone"
         const val CAMERA = "camera"
         const val SERIAL_KEYBOARD = "serial-keyboard"
+        // The same words as the core's deviceHardwareReason5, deviceAbsentReason5 and deviceImageReason5.
         const val HARDWARE_REASON = "Not emulated yet"
+        const val ABSENT_REASON = "Not on this device"
+        const val IMAGE_REASON = "Not in this image"
         const val ZODIAC_ID = "tapwave-zodiac-2"
         const val RX1950_ID = "hp-ipaq-rx1950"
         const val H4350_ID = "hp-ipaq-h4350"

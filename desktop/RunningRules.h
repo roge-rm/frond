@@ -107,7 +107,7 @@ struct Row {
 // Reasons on greyed rows, worded as on Android (RunningMenu.kt).
 inline QString beamingOnReason() { return QObject::tr("Infrared beaming is on"); }
 inline QString keyboardOnReason() { return QObject::tr("Infrared keyboard is attached"); }
-inline QString notOnDeviceReason() { return QObject::tr("Not available on this device yet"); }
+inline QString notOnDeviceReason() { return QString::fromLatin1(deviceHardwareReason5); }
 inline QString noUpdateModeReason() { return QObject::tr("This NAND has no update mode"); }
 
 // What the window and the core have said so far; an unset hold is not known yet.

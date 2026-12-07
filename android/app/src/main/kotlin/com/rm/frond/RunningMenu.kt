@@ -79,7 +79,7 @@ object RunningMenu {
     // Notes on greyed rows, worded as on the desktop (RunningRules.h).
     const val BEAMING_ON = "Infrared beaming is on"
     const val KEYBOARD_ON = "Infrared keyboard is attached"
-    const val NOT_ON_DEVICE = "Not available on this device yet"
+    const val NOT_ON_DEVICE = Device.HARDWARE_REASON
     const val NO_UPDATE_MODE = "This NAND has no update mode"
 
     private fun gamepadRow(s: State): Row = when (s.gamepad) {
