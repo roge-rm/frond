@@ -98,7 +98,7 @@ fun MachineSettingsScreen(model: HomeModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (editing) "Edit settings" else "Add device") },
+                title = { Text(if (editing) "Edit settings" else "Add device", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     TextButton(onClick = { model.cancelMachine() }) { Text("Cancel") }
                 },

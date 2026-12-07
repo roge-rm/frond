@@ -31,14 +31,21 @@ object RunningBar {
     // Sound shows only on devices that make sound.
     fun soundKey(device: Device) = device.sound
 
-    // Landscape has less height to spare, so its bar is shorter.
-    const val LANDSCAPE_HEIGHT_DP = 40
+    // The buttons are 48 dp in both orientations.
+    const val LANDSCAPE_HEIGHT_DP = 48
 
     // The least height the Palm keeps when the bar takes its own space; with less room the bar overlays.
     const val MIN_PALM_DP = 200
 
     // Auto-hide mode hides the bar after this long without a touch on it.
     const val AUTO_HIDE_MS = 4000L
+
+    // How many optional buttons fit the bar: Back, More and a name of at least 96 dp stay, and `fixed` buttons always show.
+    fun barSlots(widthDp: Int, fixed: Int) = maxOf(0, (widthDp - 96 - 96) / 48 - fixed)
+
+    // The indexes of the buttons that go into More: the lowest ranks first, until at most `slots` stay on the bar.
+    fun overflow(ranks: List<Int>, slots: Int): Set<Int> =
+        ranks.indices.sortedBy { ranks[it] }.take(maxOf(0, ranks.size - slots)).toSet()
 
     fun heightDp(portrait: Boolean) = if (portrait) HEIGHT_DP else LANDSCAPE_HEIGHT_DP
 
