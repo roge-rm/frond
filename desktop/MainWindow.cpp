@@ -3982,12 +3982,12 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     sessionLock->setStaleLockTime(0);
     if (!sessionLock->tryLock()) {
         sessionLock.reset();
-        return failure(tr("This working session is already open, or its lock file could not be created."));
+        return failure(tr("This machine is already open, or its lock file could not be created."));
     }
     // A core left running by a Frond that stopped still holds the session while it saves.
     if (frondSessions::coreRunning(sessionPath)) {
         sessionLock.reset();
-        return failure(tr("The device that last ran this machine is still saving it. Try again in a moment."));
+        return failure(tr("The Frond that last ran this machine is still saving it. Try again in a moment."));
     }
     if (!QFileInfo::exists(frondSessions::preferencesPath(target)) && !arguments.isEmpty() &&
         frondSessions::readPreferences(arguments.first(), &runningPreferences, frondFirmware::fastByDefault(startDevice))) {

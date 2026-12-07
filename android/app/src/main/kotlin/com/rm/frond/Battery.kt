@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 enum class BatteryMode(val label: String, val arg: String) {
     MAX("Maximum", "max"),
     LEVEL("Set level", "level"),
-    HOST("Phone battery", "host"),
+    HOST("Battery of the phone or tablet", "host"),
 }
 
 // What the phone reports: its level, and whether it is on external power.

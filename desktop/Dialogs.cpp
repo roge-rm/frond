@@ -509,7 +509,7 @@ QString FirmwareDialog::prepareZaurus() {
     if (!stage->isValid()) return tr("Couldn't create the machine storage folder. Free some space and try again.");
     QLockFile stageLock(stage->path() + ".lock");
     stageLock.setStaleLockTime(0);
-    if (!stageLock.tryLock()) return tr("Couldn't create the machine storage folder. Free some space and try again.");
+    if (!stageLock.tryLock()) return tr("Another import is still running. Try again when it's done.");
 
     const auto cf = stage->filePath(frondSessions::zaurusCf);
     QProgressDialog progress(create ? tr("Creating the CF image…") : tr("Copying the CF image…"), tr("Cancel"),

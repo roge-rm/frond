@@ -82,7 +82,7 @@ What each device has, and what isn't done yet, is in [Availability and limits](#
 
 Each device you run is a machine on the Devices list (Home on Android). For devices with a recognisable NOR image, Frond can pick the model for you. Frond never changes your original firmware.
 
-- **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add device** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals.
+- **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add machine** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals.
 - The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The h4350 and rx1950 start with Windows Mobile's screen alignment, then its setup; to calibrate again later use Settings, System, Screen.
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device, when it was saved and its size. "Saved by an older Frond" rows can only be deleted.
@@ -114,7 +114,7 @@ ROM choices for the 68k devices, Zodiac and Psion models
 
 - The Series 5, Osaris and Geofox One each take a single EPOC ROM. Choose the RAM size when adding the machine. See [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
 
-- The SIBO models each take a stock ROM. Choose the RAM size in Add device. Older clamshells can also take a 3-Link ROM. See [Psion SIBO](#psion-sibo).
+- The SIBO models each take a stock ROM. Choose the RAM size in Add machine. Older clamshells can also take a 3-Link ROM. See [Psion SIBO](#psion-sibo).
 
 A session has your firmware, installed apps and personal data in it. Keep it to yourself.
 
@@ -166,7 +166,7 @@ Turn on **Allow unsupported ROMs** in Settings (in both apps) to import a ROM Fr
 
 ### Palm Treo 650
 
-Choose **Add device → Palm Treo 650** and pick the Palm GSM 1.20 or Sprint 1.12 updater as an EXE or its original ZIP. Frond takes the boot loader from the updater and builds the internal flash. Import both if you want to choose a variant when making a new machine. A saved machine keeps the firmware it started with.
+Choose **Add machine → Palm Treo 650** and pick the Palm GSM 1.20 or Sprint 1.12 updater as an EXE or its original ZIP. Frond takes the boot loader from the updater and builds the internal flash. Import both if you want to choose a variant when making a new machine. A saved machine keeps the firmware it started with.
 
 Follow the Palm OS setup and tap the calibration targets. On GSM, choose the language and press the physical Z when setup asks about the keyboard. **Settings… → Display → Show keyboard** opens the keys below the screen. The default engine is **Fast**.
 
@@ -189,7 +189,7 @@ python3 tools/ipaq-h4350-import.py SP28375.exe --doc-image h4350-public.raw
 
 This image starts at the Windows Mobile kernel. To start through the original IPL and bootloader, supply both of your own dumps with `--ipl IPL --bootloader BDK0` and choose a new output file. The IPL can be a 1 KiB dump or the 8 KiB reset window. The BDK0 bootloader is 256 KiB.
 
-In **Add device → HP iPAQ h4350**, pick the generated file as **DiskOnChip image**. On Android, copy the generated file to the phone or tablet first. Follow Welcome, Align Screen and the rest of stock setup to reach Today. **Show keyboard** adds the thumb keys below the LCD. Fast is the default engine and Original follows the guest clock up to 398 MHz.
+In **Add machine → HP iPAQ h4350**, pick the generated file as **DiskOnChip image**. On Android, copy the generated file to the phone or tablet first. Follow Welcome, Align Screen and the rest of stock setup to reach Today. **Show keyboard** adds the thumb keys below the LCD. Fast is the default engine and Original follows the guest clock up to 398 MHz.
 
 Save the machine to keep iPAQ File Store and the RAM files. With **Reset**, both survive. **Hard reset** starts setup again and keeps the contents of iPAQ File Store.
 
@@ -197,7 +197,7 @@ To use Wi-Fi, select **Virtual Wi-Fi** in Frond, then open **Start → iPAQ Wire
 
 ### Microsoft Device Emulator
 
-Choose **Add device → Microsoft Device Emulator** and import a stock Microsoft SDK emulator ROM (.bin). If you have an SDK MSI, extract its image first. The firmware picker shows the OS, edition and screen size. It accepts Pocket PC 2003 SE, the four Windows Mobile 5 Pocket PC images (QVGA and VGA, with and without phone), Windows Mobile 6 Standard and Professional, and the supported 6.1, 6.1.4, 6.5 and 6.5.3 Classic and Professional images. Choose the RAM when you create the machine. **Image default** uses the size from the SDK profile. Windows Mobile 5 to 6.5.3 keep Storage in RAM, 32 MiB by default. **Storage** can make it 64 MiB with at least 128 MiB of RAM, or 128 MiB with 256 MiB, and the rest of the RAM is left for programs. Windows Mobile 5 needs 256 MiB of RAM for either. Like RAM, it's set when you create the machine. At 64 MiB of RAM these images only get about 2 MB of Storage.
+Choose **Add machine → Microsoft Device Emulator** and import a stock Microsoft SDK emulator ROM (.bin). If you have an SDK MSI, extract its image first. The firmware picker shows the OS, edition and screen size. It accepts Pocket PC 2003 SE, the four Windows Mobile 5 Pocket PC images (QVGA and VGA, with and without phone), Windows Mobile 6 Standard and Professional, and the supported 6.1, 6.1.4, 6.5 and 6.5.3 Classic and Professional images. Choose the RAM when you create the machine. **Image default** uses the size from the SDK profile. Windows Mobile 5 to 6.5.3 keep Storage in RAM, 32 MiB by default. **Storage** can make it 64 MiB with at least 128 MiB of RAM, or 128 MiB with 256 MiB, and the rest of the RAM is left for programs. Windows Mobile 5 needs 256 MiB of RAM for either. Like RAM, it's set when you create the machine. At 64 MiB of RAM these images only get about 2 MB of Storage.
 
 With [Allow unsupported ROMs](#allow-unsupported-roms) on, it also takes other Windows CE 5 and 6 images built for the Device Emulator board, such as your own Platform Builder images. They're listed as **Other image** with their Windows CE version. When you create the machine, choose the **Screen** size and **Keys** (**Pocket PC** for touch, **Smartphone** for soft keys) along with the RAM, 64 MiB by default. A saved session keeps them. Storage shows only if the image has the WM5 and WM 6.x Storage setting.
 
@@ -205,6 +205,7 @@ Pocket PC and Windows Mobile Professional and Classic boot to Today. In Settings
 
 - **Button bar** sets the keys under a Pocket PC screen. **Phone** follows the SDK skin, with App Launch 1 and 2, Talk and End round the five-way. **Four buttons** has the guest's Buttons 1 to 4 beside the five-way with the soft keys under them, and **Four buttons, soft keys below** has larger square keys with the soft keys in their own row. Their icons show what Windows Mobile 6 does with them at first: Start menu, rotate screen, context menu and OK/Close. Choose what each one does in the guest's **Settings → Buttons**.
 - **Folder share** appears in the guest as **Storage Card**. On Android, use the import and export buttons to copy files between the shared folder and other apps. Use **Applications → Install…** to queue a compatible ARM CAB, then follow the installer in the guest.
+- The **Advanced** group holds the **Network adapter**, **ActiveSync**, COM ports, **Infrared** and **Cellular radio**.
 - **Network adapter** offers **CS8900** and **NE2000**. Pick the adapter your guest has a driver for. Frond supplies DHCP.
 - **ActiveSync** uses **DMA** or **COM1**. Assign a profile in **Sync Manager** and start ActiveSync from the running bar. If you use COM1 for ActiveSync, leave that port free of other connections. Infrared uses COM3. Windows Mobile 6.1 Professional needs the [guest infrared setup](developer-reference.md#infrared-on-windows-mobile-61).
 - **Cellular radio** uses COM1 on the Windows Mobile 6 through 6.5 phone images. Use `local` for the virtual radio and Messaging Centre, or the [port pair setting](developer-reference.md#cellular-radio) to connect a Frond peer. Compatible guests can call and send SMS. The stock images have no MMS client. Pocket PC 2003 SE, the 6.5.3 SDK images and the Windows Mobile 5 phone images (a built-in fake radio) have no supported radio driver.
@@ -213,7 +214,7 @@ A saved session keeps the image, RAM and emulated flash. Reopen it in Fast or Ex
 
 ### HP 360LX
 
-Choose **Add device → HP 360LX** and pick your Windows CE 2.0 ROM. A raw `nk.bin` is 9,471,656 bytes. To dump your own handheld, run Gadgetoid's romdump on the HP and save the full 32 MiB dump to CompactFlash. Frond imports the full dump if the rest after the ROM is erased. The same Windows CE 2.0 image is used in the 320LX and 360LX. [ROM dump notes](https://github.com/Gadgetoid/sh3-emu/blob/f9c35750d57b68c65bed8944481be23a9388eda3/docs/machines/hp-320lx.md#L18)
+Choose **Add machine → HP 360LX** and pick your Windows CE 2.0 ROM. A raw `nk.bin` is 9,471,656 bytes. To dump your own handheld, run Gadgetoid's romdump on the HP and save the full 32 MiB dump to CompactFlash. Frond imports the full dump if the rest after the ROM is erased. The same Windows CE 2.0 image is used in the 320LX and 360LX. [ROM dump notes](https://github.com/Gadgetoid/sh3-emu/blob/f9c35750d57b68c65bed8944481be23a9388eda3/docs/machines/hp-320lx.md#L18)
 
 Follow the Handheld PC Setup Wizard. Tap each of the five calibration targets, accept the calibration and finish the time and owner setup. The default engine is **Fast**. **Exact** uses the SH-3 interpreter. **Show keyboard** puts the US keyboard below the LCD. US and French AZERTY host keyboards can type on the US guest keyboard.
 
@@ -231,7 +232,7 @@ Under **Storage**, insert or create a CompactFlash image. Turn on **Use PC Card 
 
 ### Sharp Zaurus SL-C3000
 
-Choose **Add device → Sharp Zaurus SL-C3000**. Pick an SL-C3000 `SYSTC300.DBK` backup or raw NAND dump with spare bytes, and supply the internal disk. Frond keeps its own copies of these images.
+Choose **Add machine → Sharp Zaurus SL-C3000**. Pick an SL-C3000 `SYSTC300.DBK` backup or raw NAND dump with spare bytes, and supply the internal disk. Frond keeps its own copies of these images.
 
 - On desktop, choose **Use an existing CF image** for a raw disk image. To build an image, choose **Create a CF image**, pick the matching Sharp HDD1 archive and set **Capacity** from 4 to 32 GB. The archive needs its embedded factory seed. The image is sparse and takes more host space as sectors are written.
 - On Android, choose **Create from HDD1 archive** and pick the archive, or **Import a CF image** and pick an **Existing CF image**, like one made by the desktop builder or `frond --zaurus-cf`.
@@ -241,7 +242,7 @@ New machines start on **Fast**, the JIT. Choose **Exact** for the interpreter. O
 
 #### SL-C1000, SL-C3100 and SL-C3200
 
-Choose the model under **Add device → Sharp**, then pick its Sharp DBK or a raw NAND image with spare bytes. The SL-C1000 needs only the NAND. For the SL-C3100 and SL-C3200, supply a raw internal CF image or choose **Create a CF image** and give Frond the model's Sharp HDD1 archive or TRIsoft SYSPART ZIP. The stock sizes are 4 GB and 6 GB respectively.
+Choose the model under **Add machine → Sharp**, then pick its Sharp DBK or a raw NAND image with spare bytes. The SL-C1000 needs only the NAND. For the SL-C3100 and SL-C3200, supply a raw internal CF image or choose **Create a CF image** and give Frond the model's Sharp HDD1 archive or TRIsoft SYSPART ZIP. The stock sizes are 4 GB and 6 GB respectively.
 
 An 8 MiB CS0 dump provides the original LC Fonts. Without it, the SL-C3000 CF builder fills the empty LC Font files with look-alike fonts, and the SL-C1000, SL-C3100 and SL-C3200 get them too. They have the same sizes and the same Japanese character set (JIS X 0208), drawn from M+ BITMAP FONTS at 10 px, Shinonome at 12 px and Noto Sans CJK JP from 16 to 36 px.
 
@@ -314,14 +315,14 @@ On Android the controls sit in a bar along the top of the running machine. Taps 
 
 ### Linux bar and panels
 
-On Linux the bar sits at the top of Frond's window while a machine runs, above a Machine menu with the same rows as ⋮ on Android plus Full screen, Save and Save and stop (Hard reset… is red). The device is inside Frond's window under the bar (on X11, and on Wayland through XWayland). Applications, Storage, Display and Connections open as a panel at the right of the Palm and the window grows to the right, so the Palm keeps its size. Hide bar leaves a thin strip with a tab at the top, and the choice is remembered for each machine. The Machine menu shows each row's keys. Display has Size, Smooth pixels, Show keyboard and Jog controls (TG50) and Speed, which change while the device runs. Rumble or Vibrate is there too where the device has it, and changes while the device runs. Model (Revo Plus) and Low-latency audio are there as well and apply at the next start. A click on the device gives it the keys and a click in a panel takes them back, wherever the pointer is when you type; switching to another window and back keeps the choice. If the device's window can't be embedded, it stays in its own window, with the bar and the panels in Frond's window. Ctrl+1 to Ctrl+4 open and close them, and so does the bar button or the panel's ✕.
+On Linux the bar sits at the top of Frond's window while a machine runs, above a Machine menu with the same rows as ⋮ on Android plus Full screen, Save and Save and stop (Hard reset… is red). The device is inside Frond's window under the bar (on X11, and on Wayland through XWayland). Applications, Storage, Settings and Connections open as a panel at the right of the Palm and the window grows to the right, so the Palm keeps its size. Hide bar leaves a thin strip with a tab at the top, and the choice is remembered for each machine. The Machine menu shows each row's keys. Settings has Size, Smooth pixels, Show keyboard and Jog controls (TG50) and Speed, which change while the device runs. Rumble or Vibrate is there too where the device has it, and changes while the device runs. Model (Revo Plus) and Low-latency audio are there as well and apply at the next start. A click on the device gives it the keys and a click in a panel takes them back, wherever the pointer is when you type; switching to another window and back keeps the choice. If the device's window can't be embedded, it stays in its own window, with the bar and the panels in Frond's window. Ctrl+1 to Ctrl+4 open and close them, and so does the bar button or the panel's ✕.
 
 F11 or the Full screen row in the Machine menu fills the screen. The bar hides after 3 seconds and comes back when the pointer touches the top edge. Panels open over the device instead of widening the window.
 
 Shortcuts work in the device window and in Frond's: Ctrl+S Save, Ctrl+Shift+S Save a copy, Ctrl+W Save and stop, Ctrl+I Install, Ctrl+M Sound, Ctrl+B Hide bar, Ctrl+L Emulator log, Ctrl+R Reset, F12 Screenshot, Ctrl+Q Quit. With the infrared keyboard attached, and on a Dana while it has the keys, the Ctrl keys go to the device and only F11 and F12 still come back to Frond.
 
 - Applications lists the installed apps, each with Launch, Export and Delete. Double-click launches. Dropping PRC and PDB files on the window installs them.
-- Storage has the card controls below. Display also has Contrast (the grey 68k Palms and Dana), Sound, Microphone and Rotate (not on the 68k Palms, Dana and Revo, which leave out the rows they don't have). Connections has infrared beaming, Bluetooth, serial, USB HotSync, the Dana's USB port and Wi-Fi, HotSync and Pair with another Frond…, which opens Connections.
+- Storage has the card controls below. Settings also has Contrast (the grey 68k Palms and Dana), Sound, Microphone and Rotate (not on the 68k Palms, Dana and Revo, which leave out the rows they don't have). Connections has infrared beaming, Bluetooth, serial, USB HotSync, the Dana's USB port and Wi-Fi, HotSync and Pair with another Frond…, which opens Connections.
 
 ### Apps
 
@@ -368,7 +369,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Low-latency audio | Less delay between a tap and the sound. See below. |
 | Music output | Zodiac only. Where the games' music goes. See [Music output](#music-output). |
 | Contrast | The grey 68k Palms and Dana only. 0 to 100, default 50, lower fades the ink and higher darkens the panel. It's in the Display panel too and is saved with the machine. |
-| Battery | Maximum (the default, with Charging off), Set level (a 0 to 100 slider) or Computer battery (Phone battery on Android), which follows this computer's level and charging, read about once a minute (a computer with no battery reads 100% on external power). Charging says whether the device sits on its charger, for Maximum and Set level. Low levels bring up the device's own warnings and auto-off. It applies at once, is in the Display panel too, and is saved with the machine, not the session. Greyed in the Display panel on devices that don't have it yet, and Charging is greyed there where the charger isn't modelled (the saved choice is kept). |
+| Battery | Maximum (the default, with Charging off), Set level (a 0 to 100 slider) or Computer battery, which follows this computer's level and charging, read about once a minute (a computer with no battery reads 100% on external power). On Android it is Battery of the phone or tablet and follows that. Charging says whether the device sits on its charger, for Maximum and Set level. Low levels bring up the device's own warnings and auto-off. It applies at once, is in the Settings panel (Display on Android) too, and is saved with the machine. Greyed in that panel on devices that don't have it yet, and Charging is greyed there where the charger isn't modelled (the saved choice is kept). |
 | Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the Zaurus at 416 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
 | Engine | Exact or Fast. See [Engines](#engines). New machines start on Fast. The 68k Palms, the Danas and the HP 360LX only run Exact, so it never shows there. |
 
@@ -511,7 +512,7 @@ The Zodiac and the Dana have two card slots, and the VZ Palms (m125, m130, m500,
 
 Each slot links its own card, so a machine holds at most one card per slot, and a card sits in one slot of one machine at a time. The Cards screen lists a card in a two-slot machine as "In Zodiac · Card 2", and Link to machines lists each slot. Take a card out of one slot and it can go in the other slot or another machine.
 
-Add device has a Card 1 and a Card 2 choice for the Zodiac and the Dana: No card, or a free card from the drawer. They go in after the first start.
+Add machine has a Card 1 and a Card 2 choice for the Zodiac and the Dana: No card, or a free card from the drawer. They go in after the first start.
 
 The write-protect switch is only on the TG50's Memory Stick. On the Dana, the VZ Palms and the T415 set protection in Cards before the card goes in.
 
@@ -1027,7 +1028,7 @@ Microphone (Zire 72, TG50, h4350 and rx1950) is off each time it starts. Turn it
 
 ### Psion SIBO
 
-In **Add device → Psion**, choose a model and its stock ROM. The importer also identifies the model from the image. It checks the exact ROM contents.
+In **Add machine → Psion**, choose a model and its stock ROM. The importer also identifies the model from the image. It checks the exact ROM contents.
 
 | Model | Stock ROM | RAM choices |
 |---|---|---|
@@ -1064,7 +1065,7 @@ For your own serial peer, choose a connection in **Serial port**. On Linux, the 
 
 #### 3Fax on the Series 3a
 
-Add a Series 3a with at least 512 KiB of RAM and choose the raw 1 MiB **3Fax ROM** in Add device. Leave the 3-Link ROM field empty. In the guest's System screen press Psion+I, choose disk C and install `Fax3.app`. Open Fax, make a message and queue it for sending.
+Add a Series 3a with at least 512 KiB of RAM and choose the raw 1 MiB **3Fax ROM** in Add machine. Leave the 3-Link ROM field empty. In the guest's System screen press Psion+I, choose disk C and install `Fax3.app`. Open Fax, make a message and queue it for sending.
 
 Frond answers the call locally and saves each transmitted page as a TIFF. Open **Messaging Centre → Faxes** on desktop or Android to find and export the pages, including when the machine is stopped. On desktop, you can also open a page in your image viewer. The pages and ROM stay with a portable session. With the native runner, `--3fax-rom` attaches an image for that launch.
 
@@ -1096,7 +1097,7 @@ Install, files and backup run over the PLP link on the dock port. Leave Frond's 
 
 ### Psion Series 5mx family
 
-Choose a model under **Add device → Psion**. The Series 5mx takes the 16 MiB UK EPOC 1.05 (260) ROM or the 9.6 MiB OEM English 1.05 (254) ROM. The Ericsson MC218 takes the 12 MiB English 1.05 (259) ROM. Both start at their stock System or Desktop screen.
+Choose a model under **Add machine → Psion**. The Series 5mx takes the 16 MiB UK EPOC 1.05 (260) ROM or the 9.6 MiB OEM English 1.05 (254) ROM. The Ericsson MC218 takes the 12 MiB English 1.05 (259) ROM. Both start at their stock System or Desktop screen.
 
 For the 32 MiB Series 5mx Pro, choose the 128 KiB v1.09 bootloader. Choose **OS image** and pick `SYS$ROM.BIN` to make a 32 MiB FAT16 boot card, or choose **CompactFlash boot card** and pick a raw card image with that file in its root. The qualified OS images are stock German 1.05 (319) and the community-patched English 319. German uses QWERTZ and English uses UK QWERTY. The v1.08 bootloader and other Series 5mx and MC218 ROM builds are outside the qualified set.
 
@@ -1108,7 +1109,7 @@ For the 32 MiB Series 5mx Pro, choose the 128 KiB v1.09 bootloader. Choose **OS 
 
 ### Psion Series 5, Oregon Osaris and Geofox One
 
-Choose the model under **Add device → Psion**, then import its ROM.
+Choose the model under **Add machine → Psion**, then import its ROM.
 
 | Device | Stock ROM | RAM |
 |---|---|---|
@@ -1135,5 +1136,5 @@ Frond also takes the known 6 MiB English Series 5 build 113 dump. It reconstruct
 - Low-latency audio drops back to normal on starvation until the next reset. Use normal audio for projects that need a bigger queue.
 - A full disk or a machine folder that can't be written: on a device with NAND the machine keeps running, the OS sees its writes to internal storage fail (an install says out of memory) and the Emulator log says "NAND: a write to the machine's NAND file failed". Free some space, then reset the Palm.
 - A card that stops responding after an eject or sleep during writes: reset the device. The card image is intact.
-- "This session is open in another Frond": close the other window, or it's still running.
+- "This machine is open in another Frond": close the other window, or it's still running.
 - Diagnostics and logs for bug reports: the Emulator log (Ctrl+L, or Emulator log in the running menu) has the core's messages.

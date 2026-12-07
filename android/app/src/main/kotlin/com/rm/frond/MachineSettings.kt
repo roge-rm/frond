@@ -53,7 +53,7 @@ enum class CpuSpeed(val label: String, val arg: String) {
 
     val line: String get() = when (this) {
         ORIGINAL -> "The real device's speed."
-        UNCAPPED -> "As fast as this phone can go."
+        UNCAPPED -> "As fast as this phone or tablet can go."
         else -> "${label.removeSuffix("x")} times the real device's speed."
     }
 

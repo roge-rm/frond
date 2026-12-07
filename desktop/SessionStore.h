@@ -1375,7 +1375,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
     const auto sd2Settle = sdSettleOf(fromDir, frond, false, true);
     const bool cfSwap = hasCf && zaurusCfSwapOf(fromDir).has_value();
     if (hasCf && QFileInfo::exists(fromDir + '/' + zaurusExternalCfSlot) && !cfSwap)
-        return QStringLiteral("The removable CF card state is invalid. Delete the machine and add it again.");
+        return QStringLiteral("The removable CF card state is invalid. Open the machine, take the card out and save, then try again.");
     const auto cfSettle = hasCf ? sdSettleOf(fromDir, frond, false, false, true) : SdSettle{};
     const QString nandName = QStringLiteral("nand.frondnand");
     QList<QPair<QString, QString>> jobs;  // source, destination

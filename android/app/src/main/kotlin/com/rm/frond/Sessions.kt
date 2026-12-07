@@ -442,7 +442,7 @@ object Sessions {
         if (device.zaurus) ZaurusImages.portableError(s.folder, s.saved, device)?.let { return it }
         val marker = File(s.folder, ZaurusImages.CF_SLOT)
         if (marker.exists()) {
-            if (ZaurusCfSlot.read(s.folder) == null) return "The removable CF card state is invalid. Delete the machine and add it again."
+            if (ZaurusCfSlot.read(s.folder) == null) return "The removable CF card state is invalid. Open the machine, take the card out and save, then try again."
             val settle = sdSettleOf(s.folder, cf = true)
             val cf = File(s.folder, settle.sibling)
             if (settle.full == null && settle.journal == null && (!cf.isFile || !CardFile.settle(cf)))
@@ -622,7 +622,7 @@ object Sessions {
                     !ssds.renameTo(File(dest, "cards"))))
                 return "Couldn't import the SSD files."
             if (device.compactFlash && File(files, ZaurusImages.CF_SLOT).exists() && ZaurusCfSlot.read(files) == null)
-                return "The removable CF card state is invalid. Delete the machine and add it again."
+                return "The removable CF card state is invalid. Choose another file."
             if (!linked && header.version >= 7L) {
                 checkImportedSiblings(staged, frond, Cards.readSlot(staged).swap || Cards.readSlot(staged, 1).swap,
                     cfSwap = device.compactFlash && ZaurusCfSlot.read(staged) != null)?.let { return it }
