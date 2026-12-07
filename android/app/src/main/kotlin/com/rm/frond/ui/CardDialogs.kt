@@ -2,6 +2,8 @@ package com.rm.frond.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -159,7 +161,8 @@ fun LinkCardsDialog(cardName: String, options: List<CardChoices.LinkOption>, onD
     )
 }
 
-// "SD card for Palm TX": No card, then the cards the slot takes, with New card and Link to machines….
+// "SD card for Palm TX": No card, then the cards the slot takes, with New card, Import image…, Import folder… and Link to machines….
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CardPickerDialog(
     title: String,
@@ -167,6 +170,8 @@ fun CardPickerDialog(
     selected: String?,
     onSelect: (String?) -> Unit,
     onNewCard: () -> Unit,
+    onImportImage: () -> Unit,
+    onImportFolder: () -> Unit,
     onLink: () -> Unit,
     onDismiss: () -> Unit,
     onOk: () -> Unit,
@@ -185,8 +190,10 @@ fun CardPickerDialog(
                         )
                     }
                 }
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onNewCard, shape = MaterialTheme.shapes.small) { Text("New card") }
+                    OutlinedButton(onClick = onImportImage, shape = MaterialTheme.shapes.small) { Text("Import image…") }
+                    OutlinedButton(onClick = onImportFolder, shape = MaterialTheme.shapes.small) { Text("Import folder…") }
                     OutlinedButton(onClick = onLink, enabled = selected != null, shape = MaterialTheme.shapes.small) { Text("Link to machines…") }
                 }
             }

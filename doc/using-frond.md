@@ -332,6 +332,7 @@ Under Applications (the Linux panel or the Android sheet):
 - **Launch** and **Export** on an app's row start it or write its database as a ZIP. **Delete** asks first, then removes the app and the databases with its creator. Palm OS refuses the app that is open or one in ROM, and leaves its data.
 - **Other…** takes any database name, to launch or export it. Use it for an open system database, like `Shim Logs`, that stops the full export.
 - **Export all…** writes a ZIP of everything in RAM, other apps and your data included.
+- **Back up…** and **Restore…** under Storage → Internal are in [Files](#files).
 
 Close Palm dialogs first if an install or export can't get through.
 
@@ -559,7 +560,7 @@ Open Cards from the main menu on Linux, or from the home menu on Android. SD car
 - **Link to machines** lets several machines share one card. Only one of them holds it at a time: the others show "Games is in Palm TX". Take it out of one machine and another can take it with Insert.
 - **Take out** puts a card back in the drawer.
 
-In a machine, the SD card or Memory Stick row shows the card's name or No card. Tap it to pick a card from the drawer, greyed when it is in another machine or too big for the device, or make a new one there. Changing the card ejects the old one first (close files on the device first, as Frond can't flush them), and the old card goes back to the drawer. A picked card is inserted at once.
+In a machine, the SD card or Memory Stick row shows the card's name. With no card, it reads **Insert card…**, beside **Import image…** (on Android, the Storage sheet has both as rows). Insert card… opens the picker: choose a card from the drawer, greyed when it is in another machine or too big for the device, or make or bring in a new one with **New card**, **Import image…** (a raw image or a `.frondms`) or **Import folder…**. The new card is chosen when the picker comes back, and OK inserts it. On Android, **Cards…** in the Storage sheet opens the Cards screen while the machine runs, and Back returns to the machine. Changing the card ejects the old one first (close files on the device first, as Frond can't flush them), and the old card goes back to the drawer. A picked card is inserted at once.
 
 Duplicating a machine with a card asks what to do with it: Link (the copy shares the card), Copy (a copy of the card) or No card. A machine's Export packs its card, and importing it makes a new card in the drawer.
 
@@ -591,7 +592,9 @@ On the T415, Files is beside Memory Stick… in the Storage panel and on the Mem
 
 A classic Memory Stick opens in Files only when its last write is finished; if not, put it in the TG50 once. A blank stick, new or put in a TG50 but never formatted, is formatted the way the TG50 does it the first time Files opens it.
 
-Internal lists the databases in the device's RAM by file name, with their type and creator, while the machine runs. Add files installs PRC and PDB files (on Linux a dropped folder installs the files in it), Export… writes the selected databases to a folder as PRC and PDB files, and Delete removes them. There are no folders, so Add folder, Cut, Copy, Paste, Rename and New folder aren't there. As in Applications, the Palm refuses a database that is open or in ROM.
+Internal lists the databases in the device's RAM by file name, with their type and creator, while the machine runs. Add files installs PRC and PDB files (on Linux a dropped folder installs the files in it), Export… writes the selected databases to a folder as PRC and PDB files, and Delete removes them. There are no folders, so Add folder, Cut, Copy, Paste, Rename and New folder aren't there. On Android a tap on a file selects it, and **Export** in the bottom bar saves one file under a name you choose or several into a folder. As in Applications, the Palm refuses a database that is open or in ROM.
+
+On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. Both are hidden where the device has no Internal storage to read, and the Treo doesn't have them.
 
 On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
 

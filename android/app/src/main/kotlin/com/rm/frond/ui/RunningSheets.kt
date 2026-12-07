@@ -324,6 +324,12 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
         return
     }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
+    if (model.device.cardSupported) {
+        val context = LocalContext.current
+        SheetAction("Cards…", R.drawable.ic_folder) {
+            context.startActivity(android.content.Intent(context, com.rm.frond.HomeActivity::class.java).putExtra(com.rm.frond.HomeActivity.EXTRA_CARDS_ONLY, true))
+        }
+    }
     if (model.device.linkedCards && !model.device.memoryStick) {
         val savePortable = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             if (uri != null) model.exportPortable(uri)
@@ -351,6 +357,37 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     } else if (!model.device.epoc && !model.device.hp360lx && !model.device.treo650) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
+        if (model.canBackUp) PalmBackupRows(model)
+    }
+}
+
+// Palm Internal: Back up… into a new folder of a picked folder, Restore… from one. Restore asks before it
+// replaces databases that are on the machine already.
+@Composable
+private fun PalmBackupRows(model: RunningModel) {
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) model.backUpDatabases(tree, java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()))
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) model.restoreDatabases(tree)
+    }
+    val free = model.busy == null
+    SheetAction("Back up…", enabled = free) { backup.launch(null) }
+    SheetAction("Restore…", enabled = free) { restore.launch(null) }
+    model.restoreAsk?.let { ask ->
+        val n = ask.present.size
+        AlertDialog(
+            onDismissRequest = { model.restoreAsk = null },
+            title = { Text("Restore") },
+            text = { Text("${if (n == 1) "1 of ${ask.files} databases is" else "$n of ${ask.files} databases are"} already on this machine. Replace ${if (n == 1) "it" else "them"} with the backup's?") },
+            confirmButton = { TextButton(onClick = { model.restoreRun(ask, true) }) { Text("Replace", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { model.restoreRun(ask, false) }) { Text("Skip") }
+                    TextButton(onClick = { model.restoreAsk = null }) { Text("Cancel") }
+                }
+            },
+        )
     }
 }
 
@@ -432,6 +469,9 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     val pickCf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.insertCompactFlash(uri)
     }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.importImage(uri)
+    }
     val saveImage = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null && model.selectSlot(n)) model.job("Copying", "Couldn't export the image", cancellable = true) {
             it.exportImage(uri)
@@ -507,6 +547,10 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
         CardRow.UNLINK -> SheetAction("Unlink") { model.unlink(n) }
+        CardRow.INSERT_CARD -> SheetAction("Insert card…", R.drawable.ic_card_in, enabled = model.busy == null && !shown.pending) { model.openPicker(n = n) }
+        CardRow.IMPORT_IMAGE -> SheetAction("Import image…", enabled = model.busy == null && !shown.pending) {
+            if (model.selectSlot(n)) pickImage.launch(arrayOf("*/*"))
+        }
         CardRow.INSERT_LINKED -> SheetAction("Insert", R.drawable.ic_card_in) { model.insertLinked(n) }
         CardRow.FILES -> SheetAction("Files…", R.drawable.ic_folder) {
             if (state == SdCard.State.INSERTED) confirmFiles = true else if (model.selectSlot(n)) model.openFiles()

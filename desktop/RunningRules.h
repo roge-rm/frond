@@ -3,6 +3,7 @@
 #include <QRect>
 #include <QRegularExpression>
 #include <QSize>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <algorithm>
@@ -460,6 +461,38 @@ inline std::vector<Database> dataOf(const std::vector<Database>& all, const Data
     std::vector<Database> out;
     for (const auto& d : all) if (d.creator == app.creator && d.name != app.name) out.push_back(d);
     return out;
+}
+
+// A Palm backup folder: every RAM database as its .prc or .pdb, and this list beside them, a line
+// of the file, type, creator and name (tab separated) after a first line that names it.
+inline QString backupListName() { return QStringLiteral("frond-palm-backup.txt"); }
+inline QString backupList(const std::vector<Database>& all) {
+    QString out = QStringLiteral("Frond Palm backup\n");
+    for (const auto& d : all)
+        out += databaseFile(d) + '\t' + d.type + '\t' + d.creator + '\t' + d.name + '\n';
+    return out;
+}
+// The files of a backup folder that Restore takes: .prc, .pdb and .pqa, by name.
+inline QStringList backupFiles(const QStringList& names) {
+    QStringList out;
+    for (const auto& n : names) {
+        const auto lower = n.toLower();
+        if (lower.endsWith(QLatin1String(".prc")) || lower.endsWith(QLatin1String(".pdb")) || lower.endsWith(QLatin1String(".pqa")))
+            out << n;
+    }
+    out.sort(Qt::CaseInsensitive);
+    return out;
+}
+// Which of the backup's files are on the machine already (by the file name they export as).
+struct RestorePlan {
+    QStringList fresh, present;
+};
+inline RestorePlan restorePlan(const QStringList& files, const std::vector<Database>& onMachine) {
+    QSet<QString> have;
+    for (const auto& d : onMachine) have.insert(databaseFile(d).toLower());
+    RestorePlan plan;
+    for (const auto& f : files) (have.contains(f.toLower()) ? plan.present : plan.fresh) << f;
+    return plan;
 }
 
 }  // namespace runningRules

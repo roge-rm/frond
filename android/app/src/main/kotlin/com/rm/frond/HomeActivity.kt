@@ -203,9 +203,13 @@ class HomeModel(private val activity: HomeActivity) {
         connections = null
     }
 
+    // Opened from a running machine's Storage sheet: Back leaves Frond's home screen too.
+    var cardsOnly = false
+
     fun closeCards() {
         CardImageFiles.current?.takeIf { it.isOpen }?.close()
         cards = null
+        if (cardsOnly) activity.finish()
     }
 
     // Starts a session. With an emulator process still listed it brings a shown emulator forward,
@@ -561,6 +565,11 @@ class HomeModel(private val activity: HomeActivity) {
 }
 
 class HomeActivity : ComponentActivity() {
+    companion object {
+        // Set by the running machine's Cards… row: the Cards screen alone.
+        const val EXTRA_CARDS_ONLY = "cardsOnly"
+    }
+
     private val model = HomeModel(this)
     private var processWatch: Job? = null
 
@@ -579,6 +588,10 @@ class HomeActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         HomeWork.model = model
         model.restore(savedInstanceState)
+        if (intent?.getBooleanExtra(EXTRA_CARDS_ONLY, false) == true) {
+            model.cardsOnly = true
+            model.openCards()
+        }
         // A card still open in Files from before a recreate: its view comes back.
         if (CardImageFiles.current?.isOpen == true) model.openCards()
         // Cards: stale copies go and existing machines' cards move in. Machines running elsewhere wait.
