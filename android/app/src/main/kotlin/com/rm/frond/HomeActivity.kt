@@ -179,7 +179,7 @@ class HomeModel(private val activity: HomeActivity) {
         Firmware.recover(activity)
         // A recovery session left by an SD exchange that never finished, once the emulator is gone.
         if (!emulatorRunning()) Sessions.adoptRecovery(activity)?.let {
-            alert = "Exchange didn't finish" to "The session from before the SD card exchange is here as \"$it\"."
+            alert = "Exchange didn't finish" to "The machine from before the SD card exchange is here as \"$it\"."
         }
         refreshRunning()
         sessions = Sessions.list(activity)
@@ -229,14 +229,14 @@ class HomeModel(private val activity: HomeActivity) {
                     EmulatorStart.Action.BRING_FORWARD -> { m.bringEmulatorForward(dryRun = false); return@start }
                     EmulatorStart.Action.WAIT -> if (toldModel !== m) {
                         toldModel = m
-                        m.notice = "Waiting for the last session to close"
+                        m.notice = "Waiting for the last machine to close"
                     }
                     EmulatorStart.Action.END_STALE -> {
                         ended = true
                         m.endEmulatorProcesses()
                     }
                     EmulatorStart.Action.GIVE_UP -> {
-                        m.alert = "Couldn't start" to "The last session's emulator is still running. Force stop Frond in Android's app settings and try again."
+                        m.alert = "Couldn't start" to "The last machine's emulator is still running. Force stop Frond in Android's app settings and try again."
                         return@start
                     }
                 }
@@ -248,7 +248,7 @@ class HomeModel(private val activity: HomeActivity) {
     // Home has gone to the background for good: nothing is started from there.
     fun cancelStart() {
         HomeWork.starts.cancel()
-        if (notice == "Waiting for the last session to close") notice = null
+        if (notice == "Waiting for the last machine to close") notice = null
     }
 
     // Brings a task with an emulator activity on top to the front. With dryRun it only says
@@ -278,7 +278,7 @@ class HomeModel(private val activity: HomeActivity) {
         val session = Sessions.read(activity, requested.id) ?: return
         val device = session.device
         if (session.old || device == null) {
-            alert = "Saved by an older Frond" to "This session was saved by an older Frond and can't be loaded."
+            alert = "Saved by an older Frond" to "This machine was saved by an older Frond and can't be loaded. Open it in that Frond, or add the machine again."
             return
         }
         if (device.zaurus) {
@@ -508,7 +508,7 @@ class HomeModel(private val activity: HomeActivity) {
                 start(session)
             }
         } catch (e: Exception) {
-            alert = "Couldn't save settings" to "Couldn't write the machine settings."
+            alert = "Couldn't save settings" to "Couldn't write the machine settings. Free some space and try again."
         }
     }
 

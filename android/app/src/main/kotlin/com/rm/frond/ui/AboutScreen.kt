@@ -70,7 +70,7 @@ fun AboutScreen(model: HomeModel) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Frond $version", style = MaterialTheme.typography.titleLarge)
-            Text("A Palm OS emulator.", Modifier.padding(top = 4.dp))
+            Text("An emulator for classic handhelds.", Modifier.padding(top = 4.dp))
             Text("Copyright Frond, CloudpilotEmu and uARM authors.", Modifier.padding(top = 12.dp))
             Text("GPL-3.0-or-later, with no warranty.")
             TextButton(onClick = { uris.openUri(SOURCE) }) { Text("github.com/roge-rm/frond") }

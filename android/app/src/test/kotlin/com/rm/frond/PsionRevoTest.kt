@@ -231,7 +231,7 @@ class PsionRevoTest {
         for (d in listOf(revo, plus, Device.TX)) assertEquals(sixteen, Firmware.check(d, big, null))
         for (bad in listOf(epocRom(8L shl 20, 16L shl 20), epocRom(4L shl 20), tmp.newFile().apply { writeBytes(ByteArray(8 shl 20)) })) {
             assertEquals(Firmware.EpocRom.NONE, Firmware.epocRom(bad))
-            assertEquals("This file isn't a Psion Revo ROM image.", Firmware.check(revo, bad, null))
+            assertEquals("This file isn't a Psion Revo ROM image. Choose another file.", Firmware.check(revo, bad, null))
         }
         for (d in listOf(plus, r618c)) assertTrue(d.epoc && d.group == "Psion" && d.keyboardChoice && !d.infraredKeyboard)
     }

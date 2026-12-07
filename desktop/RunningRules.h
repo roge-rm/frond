@@ -17,6 +17,7 @@ namespace runningRules {
 // What a device has. Hardware it doesn't have isn't listed; a part it has that Frond doesn't run yet is
 // greyed with its reason.
 struct Traits {
+    bool engineChoice{false};
     bool runs68k{false}, listsPresentOnly{false}, holdPresent{false}, holdSupported{false}, keyboard{false}, microphone{false},
         network{false}, sound{false}, powerKey{false}, cardSlot{false}, guestServices{true};
     // The device has the part (the row shows); keyboard, microphone and network above say Frond runs it.
@@ -54,6 +55,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     const auto caps = frondFirmware::capabilities(device);
     Traits t;
     t.runs68k = frondFirmware::runs68k(device);
+    t.engineChoice = frondFirmware::engineChoice(device);
     t.holdPresent = profile.frontend.holdPresent;
     t.holdSupported = profile.frontend.holdSupported;
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
@@ -171,7 +173,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
                                      s.updateKnown && !s.updateAvailable ? noUpdateModeReason() : QString()});
     out.push_back({Id::HardReset, QObject::tr("Hard reset…"), std::nullopt, {}, ready && t.hardReset, true, 3,
                    t.hardReset ? QString() : hardware});
-    out.push_back({Id::SaveStop, QObject::tr("Save and Stop"), std::nullopt, {}, s.running && ready, false, 4});
+    out.push_back({Id::SaveStop, QObject::tr("Save and stop"), std::nullopt, {}, s.running && ready, false, 4});
     return out;
 }
 
@@ -358,12 +360,13 @@ inline QString speedFigure(const QString& reply) {
     return match.captured(2) == "MHz" ? QObject::tr("%1 MHz").arg(value) : QObject::tr("%1 MIPS").arg(value);
 }
 
-// The line under the machine's name: the engine on ARM devices, else the device, left empty when the
-// machine has the device's own name. A speed figure follows the engine when the readout is on and the
-// Palm isn't embedded in the window.
+// The line under the machine's name: the engine where the device has a choice of engine, else the
+// device's name when the machine is called something else. A speed figure follows when the readout is
+// on and the Palm isn't embedded in the window.
 inline QString subtitle(const Traits& t, bool fastEngine, const QString& deviceName, const QString& speed = {},
                         const QString& machine = {}) {
     if (t.runs68k) return machine == deviceName ? QString() : deviceName;
+    if (!t.engineChoice) return !speed.isEmpty() ? speed : machine == deviceName ? QString() : deviceName;
     const auto engine = fastEngine ? QObject::tr("Fast") : QObject::tr("Exact");
     return speed.isEmpty() ? engine : engine + QStringLiteral(" \u00b7 ") + speed;
 }

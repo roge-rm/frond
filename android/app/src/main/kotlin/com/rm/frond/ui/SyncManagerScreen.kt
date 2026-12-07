@@ -88,7 +88,7 @@ private class SyncWork(private val scope: CoroutineScope) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Couldn't complete the sync manager operation."
+                error = e.message ?: "Couldn't complete the sync. Try again."
             } finally {
                 pending--
             }

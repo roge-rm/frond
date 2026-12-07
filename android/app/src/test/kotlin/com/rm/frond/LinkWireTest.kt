@@ -112,7 +112,7 @@ class LinkWireTest {
     @Test fun textsMatchTheDesktop() {
         assertEquals("482 913", LinkWire.showCode("482913"))
         assertEquals("Wrong code", LinkWire.pairResultText("wrongcode", "Pixel"))
-        assertEquals("Open Connections on Pixel first.", LinkWire.pairResultText("notpairing", "Pixel"))
+        assertEquals("Open Paired Fronds on Pixel first.", LinkWire.pairResultText("notpairing", "Pixel"))
         assertEquals("Couldn't reach Pixel.", LinkWire.pairResultText("unreachable", "Pixel"))
         val row = LinkWire.ConnectionRow("id", "Desk", "laptop", "", up = true, rtt = 4, keyChanged = false, forgotten = false, seen = "", channels = "Infrared: TX – E2")
         assertEquals("Connected · 4 ms · Infrared: TX – E2", LinkWire.connectionStatus(row))

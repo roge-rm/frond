@@ -56,7 +56,7 @@ object ZaurusImages {
             if (!cf.isFile || cf.length() !in 512..MAX_CF_BYTES || cf.length() % 512 != 0L) return CF_ERROR
             if (saved && !check.isFile) return "Open and save the Zaurus once to link its internal CF image."
             if ((check.exists() && !validToken(check)) || (commit.exists() && !validToken(commit)))
-                return "The Zaurus internal CF identity or checkpoint is invalid."
+                return "The Zaurus internal CF identity or checkpoint is invalid. Delete the machine and add it again."
         } else if (cf.exists() || check.exists() || commit.exists()) {
             return "This Zaurus has no internal CF slot."
         }
@@ -67,7 +67,7 @@ object ZaurusImages {
         val prom = File(dir, PROM)
         if (prom.exists() && !validProm(prom)) return PROM_ERROR
         if (File(dir, CF_SLOT).exists() && ZaurusCfSlot.read(dir) == null)
-            return "The removable CF card state is invalid."
+            return "The removable CF card state is invalid. Delete the machine and add it again."
         return null
     }
 

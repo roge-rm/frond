@@ -1045,7 +1045,7 @@ class RunningModel(
             FrondActivity.running?.battery?.changed(settings)
             if (settings.headphonesIn != old.headphonesIn) FrondActivity.running?.applyHeadphones()
         } catch (e: Exception) {
-            alert = "Couldn't save settings" to "Couldn't write the machine settings."
+            alert = "Couldn't save settings" to "Couldn't write the machine settings. Free some space and try again."
         }
     }
 
@@ -1066,7 +1066,7 @@ class RunningModel(
         microphoneOwner?.microphoneOnReturn(on)
         val id = sessionId ?: return
         try { Sessions.updateSettings(activity.applicationContext, id) { it.copy(microphone = on) } }
-        catch (e: Exception) { alert = "Couldn't save settings" to "Couldn't write the machine settings." }
+        catch (e: Exception) { alert = "Couldn't save settings" to "Couldn't write the machine settings. Free some space and try again." }
         if (on) microphone = "pending"
         else {
             microphone = "off"
@@ -1656,7 +1656,7 @@ class RunningModel(
                     }
                     null
                 } catch (e: Exception) {
-                    "Couldn't write the machine settings."
+                    "Couldn't write the machine settings. Free some space and try again."
                 }
             }
         }
@@ -1822,7 +1822,7 @@ class RunningModel(
         // onSaved runs after a good save. Returns an error message or null.
         fun runHardReset(path: String?, saveFirst: Boolean, onSaved: () -> Unit = {}, request: (String, String) -> ControlLink.Reply): String? {
             if (saveFirst) {
-                if (path == null) return "There's no session to save."
+                if (path == null) return "There's no machine to save."
                 val saved = request("save", path)
                 if (!saved.ok) return saved.message
                 onSaved()

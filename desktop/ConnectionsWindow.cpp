@@ -31,7 +31,7 @@ QString resultText(const QString& result, const QString& name) {
     if (result == "wrongcode") return QObject::tr("Wrong code");
     if (result == "lockedout") return QObject::tr("Too many wrong codes. Try again in a minute.");
     if (result == "expired") return QObject::tr("The code ran out. Pair again.");
-    if (result == "notpairing") return QObject::tr("Open Connections on %1 first.").arg(name);
+    if (result == "notpairing") return QObject::tr("Open Paired Fronds on %1 first.").arg(name);
     if (result == "unreachable") return QObject::tr("Couldn't reach %1.").arg(name);
     if (result == "version") return QObject::tr("%1 runs a Frond that can't pair with this one.").arg(name);
     return QObject::tr("Pairing didn't finish.");
@@ -91,7 +91,7 @@ void PairCodeDialog::message(const QJsonObject& m) {
 }
 
 ConnectionsWindow::ConnectionsWindow(LinkClient* link, QWidget* parent) : QDialog(parent), client(link) {
-    setWindowTitle(tr("Connections"));
+    setWindowTitle(tr("Paired Fronds"));
     setObjectName("connectionsWindow");
     resize(460, 520);
     auto* layout = new QVBoxLayout(this);
@@ -114,7 +114,7 @@ ConnectionsWindow::ConnectionsWindow(LinkClient* link, QWidget* parent) : QDialo
         label->setFont(font);
         return label;
     };
-    layout->addWidget(heading(tr("Connections")));
+    layout->addWidget(heading(tr("Paired Fronds")));
     list = new QListWidget(this);
     list->setObjectName("connectionList");
     list->setContextMenuPolicy(Qt::CustomContextMenu);

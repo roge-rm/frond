@@ -210,7 +210,7 @@ object LinkWire {
         "wrongcode" -> "Wrong code"
         "lockedout" -> "Too many wrong codes. Try again in a minute."
         "expired" -> "The code ran out. Pair again."
-        "notpairing" -> "Open Connections on $name first."
+        "notpairing" -> "Open Paired Fronds on $name first."
         "unreachable" -> "Couldn't reach $name."
         "version" -> "$name runs a Frond that can't pair with this one."
         else -> "Pairing didn't finish."

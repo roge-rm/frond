@@ -83,7 +83,7 @@ fun ConnectionsScreen(home: HomeModel, model: ConnectionsModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Connections") },
+                title = { Text("Paired Fronds") },
                 navigationIcon = {
                     IconButton(onClick = { home.closeConnections() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
@@ -120,11 +120,11 @@ fun ConnectionsScreen(home: HomeModel, model: ConnectionsModel) {
             }
             item(key = "net") {
                 SwitchRow("Allow incoming Frond links over the network", home.settings.linkNetwork) { v -> home.update(home.settings.copy(linkNetwork = v)) }
-                Text("Applies when the link service next starts.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium)
+                Text("Takes effect the next time Frond starts.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium)
             }
-            item(key = "hc") { Header("Connections", Modifier.padding(start = 16.dp, top = 8.dp)) }
+            item(key = "hc") { Header("Paired Fronds", Modifier.padding(start = 16.dp, top = 8.dp)) }
             if (!model.loaded) item(key = "loading") { Progress() }
-            else if (model.rows.isEmpty()) item(key = "ec") { EmptyNote("No connections.") }
+            else if (model.rows.isEmpty()) item(key = "ec") { EmptyNote("No paired Fronds.") }
             items(model.rows, key = { "c" + it.id }) { row ->
                 ConnectionRow(row, onRename = { renaming = it }, onAddress = { addressing = it }, onRadio = { radioFor = it },
                     onForget = { forgetting = it })

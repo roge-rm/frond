@@ -40,7 +40,7 @@ DesktopClient::DesktopClient(QObject* parent) : QObject(parent) {
     connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this](int code, QProcess::ExitStatus status) {
         if (!expectingExit && (status == QProcess::CrashExit || code != 0))
-            emit error(tr("The emulator stopped unexpectedly."));
+            emit error(tr("The emulator stopped unexpectedly. The emulator log has the details."));
         else if (!expectingExit) emit error(tr("The emulator stopped."));
         deadline.stop(); lostConnection.stop(); ready = false; pending.clear(); backgroundId = 0;
         if (socket) { socket->disconnect(this); socket->deleteLater(); socket = nullptr; }

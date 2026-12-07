@@ -21,12 +21,12 @@ object CoreLog {
     fun refusal(log: String): String? {
         for (line in log.lines().asReversed()) {
             if (line.startsWith("failed to remount SD card: "))
-                return "Frond couldn't open this session: its card isn't the one it was saved with."
+                return "Frond couldn't open this machine: its card isn't the one it was saved with."
             if (line.startsWith("session refused: ")) {
                 var reason = line.removePrefix("session refused: ").trim()
                 if (reason.startsWith("linked card committed history"))
-                    reason = "a card's saved changes are missing or don't match the session"
-                return "Frond couldn't open this session: $reason."
+                    reason = "a card's saved changes are missing or don't match the machine"
+                return "Frond couldn't open this machine: $reason."
             }
             val at = line.indexOf(": this ROM ")
             if (at > 0 && ' ' !in line.substring(0, at))

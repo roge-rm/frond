@@ -81,12 +81,12 @@ internal object DanaSession {
     // siblings on startup and never need the original absolute paths.
     fun stage(file: File, dest: File, packed: Boolean, includeCards: Boolean = true,
               cancelled: () -> Boolean = { false }, library: File? = null): String? {
-        val header = inspect(file) ?: return "That session's card list is damaged."
-        val device = Device.byId(header.device) ?: return "That session's device is unknown."
+        val header = inspect(file) ?: return "That machine's card list is damaged."
+        val device = Device.byId(header.device) ?: return "That machine's device is unknown."
         val dir = file.absoluteFile.parentFile ?: return "Couldn't read the session."
         val rows = Cards.linkedRows(file).associateBy { it.n }
         val manifest = StringBuilder("frond-linked-sd 3\n")
-        val mismatch = "That session's card files don't match."
+        val mismatch = "That machine's card files don't match."
         val cardRows = header.rows.toMutableList()
         if (!packed && includeCards && !header.portable && library != null) {
             for (n in 0 until Cards.SLOTS) {
@@ -102,7 +102,7 @@ internal object DanaSession {
                 var key = card.key?.takeIf { Cards.validKey(it) } ?: String(Cards.newIdentity(), Charsets.US_ASCII)
                 while (key.take(8) in used) key = String(Cards.newIdentity(), Charsets.US_ASCII)
                 if (previous != null && previous[3] != key)
-                    return "Open and save the session with its replacement card first."
+                    return "Open and save the machine with its replacement card first."
                 val inserted = previous?.get(7) ?: "1"
                 val id = if (stick) "1" else if (n == 1) "2" else "0"
                 val size = if (stick) storedBytes(info) else info.payload
@@ -138,7 +138,7 @@ internal object DanaSession {
                 if (packed || header.portable || detached) {
                     if (!packed && !header.portable && (Cards.hasGenerations(dir, name) || Cards.hasJournals(dir, name) ||
                         File(dir, ".settling-$name").exists())) return "The card has an unfinished write."
-                    if (!source.isFile) return "Import the complete session archive with its card files."
+                    if (!source.isFile) return "Import the complete machine archive with its card files."
                     val info = CardFile.info(source, checked = true) ?: return mismatch
                     if (info.version != 2L || info.nand || info.classic != stick || storedBytes(info) != size ||
                         (stick && !family.accepts(classicV2Physical(info.payload, info.side) / 521 * 512))) return mismatch
@@ -165,7 +165,7 @@ internal object DanaSession {
             val saved = row.subList(3, 8).joinToString(" ")
             manifest.append("${row[0]} ${row[1]} ${archivePath(name)} $saved 0 0 0 $protocol 0\n")
             if (!Cards.writeSlot(dest, Cards.Slot(present = true, swap = true, name = slot.name), n))
-                return "Couldn't save the session's card list."
+                return "Couldn't save the machine's card list."
         }
         val bytes = manifest.toString().toByteArray(Charsets.UTF_8)
         RandomAccessFile(file, "r").use { input ->

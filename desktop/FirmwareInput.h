@@ -415,7 +415,7 @@ inline QString unsupportedWarning() { return QStringLiteral("Frond doesn't recog
 inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString& nandPath, Unsupported* unsupported = nullptr) {
     const auto name = deviceName(device);
     if (rom == DeviceEpocRom5::series5Early) return QStringLiteral("This Series 5 build 113 dump can't start. Its loader code is damaged and Frond only repairs the supported dump.");
-    if (rom == DeviceEpocRom5::none) return QStringLiteral("This file isn't a %1 ROM image.").arg(name);
+    if (rom == DeviceEpocRom5::none) return QStringLiteral("This file isn't a %1 ROM image. Choose another file.").arg(name);
     if (!deviceProfileTakesEpocRom5(int(device), rom) &&
         !(rom != DeviceEpocRom5::series5mxPro && unsupported && unsupported->tolerate())) {
         if (rom == DeviceEpocRom5::revo)

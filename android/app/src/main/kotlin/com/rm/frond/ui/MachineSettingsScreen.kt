@@ -249,10 +249,6 @@ fun MachineSettingsScreen(model: HomeModel) {
                             change(settings.copy(bar = it))
                         }
                     }
-                    val adapters = mapOf("off" to "Off", "cs8900" to "CS8900", "ne2000" to "NE2000")
-                    Choice("Network adapter", settings.network, adapters.keys.toList(), { adapters.getValue(it) }) {
-                        change(settings.copy(network = it))
-                    }
                     val appFolder = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "Device Emulator")
                     val tree = settings.treeShare
                     val shareAvailable by produceState(true, settings.folder) {
@@ -303,7 +299,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                     Row {
                         TextButton(onClick = {
                             chooseFolder.launch(if (tree) null else ShareGrants.initialUri(settings.folder)?.let(android.net.Uri::parse))
-                        }) { Text("Choose folder") }
+                        }) { Text("Choose folder…") }
                         TextButton(onClick = {
                             if (appFolder.isDirectory || appFolder.mkdirs()) change(settings.copy(folder = appFolder.path, folderLabel = ""))
                         }, enabled = !transferring) { Text("Use app folder") }
@@ -313,6 +309,16 @@ fun MachineSettingsScreen(model: HomeModel) {
                     if (shared != null) Row {
                         TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring) { Text("Import files") }
                         TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring) { Text("Export files") }
+                    }
+                    MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
+                        change(settings.copy(audioRoute = if (it) 4 else 0))
+                    }
+                    DeviceEmulatorPort("Bluetooth", "", DeviceEmulator.NO_BLUETOOTH) {}
+                    DeviceEmulatorPort("MMS", "", DeviceEmulator.NO_MMS) {}
+                    Header("Advanced", Modifier.padding(top = 16.dp))
+                    val adapters = mapOf("off" to "Off", "cs8900" to "CS8900", "ne2000" to "NE2000")
+                    Choice("Network adapter", settings.network, adapters.keys.toList(), { adapters.getValue(it) }) {
+                        change(settings.copy(network = it))
                     }
                     val cellular = image?.cellular == true
                     val radio = settings.radioEnabled(cellular)
@@ -339,11 +345,6 @@ fun MachineSettingsScreen(model: HomeModel) {
                         val value = MdePorts.formatRadio(it)
                         change(settings.copy(cellular = value, sync = if (value != "off" && settings.sync == "serial") "off" else settings.sync))
                     }
-                    MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
-                        change(settings.copy(audioRoute = if (it) 4 else 0))
-                    }
-                    DeviceEmulatorPort("Bluetooth", "", DeviceEmulator.NO_BLUETOOTH) {}
-                    DeviceEmulatorPort("MMS", "", DeviceEmulator.NO_MMS) {}
                 }
                 if (!editing && draft.device.sibo) {
                     Choice("RAM", draft.settings.siboRamKib, draft.device.siboRamSizes, {
