@@ -28,6 +28,9 @@
 #include <QProgressDialog>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QThread>
+#include <QEventLoop>
+#include <memory>
 #include <QSlider>
 #include <QVBoxLayout>
 #include <QGuiApplication>
@@ -64,7 +67,7 @@ static QScrollArea* scrolled(QWidget* settings, QDialog* dialog) {
 
 FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* parent,
                                const frondSessions::Preferences* initialSettings, bool automaticScale) : QDialog(parent), root(root) {
-    setWindowTitle(tr("Import firmware"));
+    setWindowTitle(initialSettings ? tr("Add machine") : tr("Import firmware"));
     setObjectName("firmwareDialog");
     form = new QFormLayout;
     // The combo holds the choice (its items are the device's fixed name; empty detects) and stays hidden. The
@@ -105,6 +108,11 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         }
         for (auto group : deviceGroups5) {
             auto members = frondFirmware::devicesInGroup(group);
+            // The Zaurus models go by model number, not release date.
+            if (group == DeviceGroup5::sharp)
+                std::stable_sort(members.begin(), members.end(), [](Device a, Device b) {
+                    return frondFirmware::deviceName(a).localeAwareCompare(frondFirmware::deviceName(b)) < 0;
+                });
             members.erase(std::remove_if(members.begin(), members.end(), [&](Device d) { return !offered(d); }), members.end());
             if (members.empty()) continue;
             auto* sub = menu->addMenu(QString::fromUtf8(deviceGroupName5(group)));
@@ -119,7 +127,15 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     };
     connect(menu, &QMenu::aboutToShow, this, fillMenu);
     fillMenu();
-    auto showChoice = [this, deviceButton] { deviceButton->setText(device->currentText()); };
+    // With Detect chosen the button names the device the picked firmware is for.
+    auto showChoice = [this, deviceButton] {
+        auto text = device->currentText();
+        if (device->currentData().toString().isEmpty() && nor && !nor->text().isEmpty())
+            if (const auto detected = frondFirmware::detectPicked(nor->text()); detected != Device::automatic)
+                text = tr("%1 (detected)").arg(frondFirmware::deviceName(detected));
+        deviceButton->setText(text);
+    };
+    nor = nullptr;
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
@@ -142,6 +158,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         return edit;
     };
     nor = field(tr("Firmware image"), "nor", &norLabel, images);
+    connect(nor, &QLineEdit::textChanged, this, showChoice);
+    showChoice();
     nand = field(tr("NAND image (optional)"), "nand", &nandLabel, images);
     treoChoice = new QComboBox(this);
     treoChoice->setObjectName("treoFirmwareChoice");
@@ -187,7 +205,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         auto selected = frondFirmware::deviceFromId(device->currentData().toString());
         if (selected == Device::automatic) {
             const auto detected = frondFirmware::detectPicked(nor->text());
-            if (frondFirmware::isPsion(detected) || frondFirmware::singleNandDevice(detected) || frondFirmware::isTreo(detected) || frondFirmware::isMde(detected)) selected = detected;
+            if (detected != Device::automatic) selected = detected;
         }
         const bool treo = frondFirmware::isTreo(selected);
         const bool mde = frondFirmware::isMde(selected);
@@ -251,7 +269,15 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         nandLabel->setText(zaurus ? tr("NAND backup") :
-                           rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional)"));
+                           rx1950 ? tr("OS image (CEOS.nbf)")
+                           : frondFirmware::profile(selected).requiresExplicitNand ? tr("NAND image") : tr("NAND image (optional)"));
+        norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
+                             : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
+                             : treo || psionPro || selected == Device::automatic ? QString()
+                             : bootNand ? tr("The NAND flash image the device boots from.")
+                             : tr("The device's NOR flash: the ROM it boots from."));
+        nandLabel->setToolTip(zaurus ? tr("A backup of the NAND flash with its spare bytes.")
+                              : tr("The NAND flash: the device's storage. Some devices keep part of the OS here."));
         if (threeLinkRom) {
             form->setRowVisible(threeLinkRomLabel, sibo::supportsThreeLinkRom(int(selected)));
             form->setRowVisible(threeFaxRomLabel, sibo::supportsThreeFax(int(selected)));
@@ -283,7 +309,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     if (psionBootMode) connect(psionBootMode, &QComboBox::currentIndexChanged, this, nandShown);
     nandShown();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
-    auto* import = buttons->addButton(tr("Import"), QDialogButtonBox::AcceptRole);
+    auto* import = buttons->addButton(initialSettings ? tr("Add") : tr("Import"), QDialogButtonBox::AcceptRole);
     import->setObjectName("import");
     import->setDefault(true);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -373,7 +399,12 @@ QStringList FirmwareDialog::chosenCards() const {
 QString FirmwareDialog::psionBootSource() const { return psionBoot ? psionBoot->text() : QString(); }
 bool FirmwareDialog::psionBootUsesCard() const { return psionBootMode && psionBootMode->currentIndex() == 1; }
 
+void FirmwareDialog::reject() {
+    if (!importing) QDialog::reject();
+}
+
 QString FirmwareDialog::importImages() {
+    if (importing) return frondSessions::cancelledText();
     auto chosen = frondFirmware::deviceFromId(device->currentData().toString());
     if (frondFirmware::isTreo(chosen) && nor->text().isEmpty() && treoChoice->currentIndex() >= 0) {
         const auto error = frondFirmware::selectTreo(root, treoChoice->currentData().toString());
@@ -398,9 +429,35 @@ QString FirmwareDialog::importImages() {
             return {};
         }
     }
-    const auto error = frondFirmware::isZaurus(chosen) ? prepareZaurus() :
-        frondFirmware::importImages(root, chosen, nor->text(), nand->isEnabled() ? nand->text() : QString(), &chosen,
-                                    allowUnsupportedRoms(), &importedUnsupported);
+    QString error;
+    if (frondFirmware::isZaurus(chosen)) error = prepareZaurus();
+    else {
+        // The copy runs on a worker so the dialog keeps painting; a progress box shows if it takes a moment.
+        const auto norPath = nor->text();
+        const auto nandPath = nand->isEnabled() ? nand->text() : QString();
+        const bool any = allowUnsupportedRoms();
+        bool unsupported = false;
+        // The checks use caches that only one thread may touch, so the dialog takes no input while the worker runs.
+        importing = true;
+        setEnabled(false);
+        std::unique_ptr<QThread> worker(QThread::create([&] {
+            error = frondFirmware::importImages(root, chosen, norPath, nandPath, &chosen, any, &unsupported);
+        }));
+        QProgressDialog progress(tr("Copying the firmware…"), QString(), 0, 0, this);
+        progress.setWindowModality(Qt::WindowModal);
+        progress.setCancelButton(nullptr);
+        // A busy bar from the moment the dialog locks.
+        progress.setMinimumDuration(0);
+        progress.show();
+        QEventLoop loop;
+        connect(worker.get(), &QThread::finished, &loop, &QEventLoop::quit);
+        worker->start();
+        loop.exec();
+        worker->wait();
+        importing = false;
+        setEnabled(true);
+        importedUnsupported = unsupported;
+    }
     if (!error.isEmpty()) return error;
     stored = chosen;
     return prepareSiboAccessories();

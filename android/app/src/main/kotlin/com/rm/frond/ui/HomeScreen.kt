@@ -146,7 +146,7 @@ fun HomeScreen(model: HomeModel) {
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                text = { Text("Add device") },
+                text = { Text("Add machine") },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -155,7 +155,7 @@ fun HomeScreen(model: HomeModel) {
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
-            item(key = "header") { Header("Devices", Modifier.padding(start = 16.dp, top = 8.dp)) }
+            item(key = "header") { Header("Machines", Modifier.padding(start = 16.dp, top = 8.dp)) }
             items(model.sessions, key = { it.id }) { s ->
                 SessionRow(s, onMenu = { model.refreshRunning() }, editable = !busy && !model.running, onEdit = { model.edit(it) }, onOpen = { model.start(s) }, onRename = { renaming = it }, onDuplicate = {
                     duplicating = it
@@ -164,7 +164,7 @@ fun HomeScreen(model: HomeModel) {
                     exportSession.launch("${it.name}.zip")
                 })
             }
-            if (model.sessions.isEmpty()) item(key = "empty") { EmptyNote("No devices yet. Tap Add device to set one up.") }
+            if (model.sessions.isEmpty()) item(key = "empty") { EmptyNote("No machines yet. Tap Add machine to set one up.") }
             item { Spacer(Modifier.size(80.dp)) }
         }
     }

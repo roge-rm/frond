@@ -480,7 +480,7 @@ inline QString validateRom68k(Device device, QFile& rom, const QString& nandPath
     const auto name = deviceName(device);
     if (!info.hasHeader) return QStringLiteral("This file isn't a %1 ROM.").arg(name);
     const bool tolerated = (!info.profile || !deviceProfileTakes68kRom5(profile(device), info)) && unsupported && unsupported->tolerate();
-    if (!info.profile && !tolerated) return QStringLiteral("This ROM isn't one the %1 can run.").arg(name);
+    if (!info.profile && !tolerated) return QStringLiteral("This ROM isn't one the %1 can run. To try it anyway, turn on Allow unsupported ROMs in Settings.").arg(name);
     // The Dana Wireless runs the Dana's ROM, and the EZ devices share ROMs the header can't tell apart.
     if (!tolerated && !deviceProfileTakes68kRom5(profile(device), info))
         return QStringLiteral("This is %1 %2 ROM. Choose %2.").arg(aOrAn(QString::fromUtf8(info.profile->displayName)), QString::fromUtf8(info.profile->displayName));

@@ -151,6 +151,8 @@ class FirmwareDialog : public QDialog {
     MachineSettings* machineSettings{nullptr};
     // Validates and copies; returns an error message, or empty once the images are stored.
     QString importImages();
+    // Ignored while the copy runs, so the machine isn't added after a cancel.
+    void reject() override;
     QComboBox* mdeChoice;
     QComboBox* treoChoice = nullptr;
     frondFirmware::Device imported() const { return stored; }
@@ -189,6 +191,7 @@ class FirmwareDialog : public QDialog {
     // The "Allow unsupported ROMs" setting; importedUnsupported says the last import needed it.
     static bool allowUnsupportedRoms() { return QSettings().value("allowUnsupportedRoms", false).toBool(); }
     bool importedUnsupported{false};
+    bool importing{false};
     frondFirmware::Device stored{frondFirmware::Device::automatic};
 };
 

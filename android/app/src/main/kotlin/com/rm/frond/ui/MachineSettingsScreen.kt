@@ -63,8 +63,12 @@ fun MachineSettingsScreen(model: HomeModel) {
     if (syncOpen && syncId != null) SyncDeviceDialog(syncId, onClose = { syncOpen = false },
         protocol = SyncProtocol.forDevice(draft.device), networkHotSync = draft.device.supportsNetworkHotSync(),
         hasContacts = draft.device.psionContacts, machineTransport = draft.device.deviceEmulator)
-    val zSetup = !editing && draft.device.zaurus
-    val proSetup = !editing && draft.device.psion5mxPro
+    val form = rememberFirmwareForm(model)
+    // Adding: the settings follow once the device is chosen or found from the firmware.
+    val known = editing || form.device != null
+    form.onDevice = { model.chooseMachine(it) }
+    val zSetup = known && !editing && draft.device.zaurus
+    val proSetup = known && !editing && draft.device.psion5mxPro
     val ready = if (zSetup) draft.zaurus.ready(draft.device) else model.firmwareReady[draft.device] == true
     val pickNand = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseZaurusImages { it.copy(nand = uri.toString()) }
@@ -90,7 +94,7 @@ fun MachineSettingsScreen(model: HomeModel) {
     val pickAcornSpell = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseSiboAccessories { it.copy(spell = uri.toString()) }
     }
-    if (zSetup || proSetup || !editing && draft.device.threeLinkRom) CopyingDialog(model)
+    if (zSetup || proSetup || known && !editing && draft.device.threeLinkRom) CopyingDialog(model)
     model.alert?.let { (title, text) ->
         AlertDialog(onDismissRequest = { model.alert = null }, title = { Text(title) }, text = { Text(text) },
             confirmButton = { TextButton(onClick = { model.alert = null }) { Text("OK") } })
@@ -98,364 +102,376 @@ fun MachineSettingsScreen(model: HomeModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (editing) "Edit settings" else "Add device", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(if (editing) "Edit settings" else "Add machine", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     TextButton(onClick = { model.cancelMachine() }) { Text("Cancel") }
                 },
                 actions = {
-                    TextButton(onClick = { model.saveMachine() },
-                        enabled = !model.copying && !model.running && (!zSetup || ready) &&
-                            (!proSetup || !ready || draft.psionBoot.uri != null)) {
-                        Text(if (editing) "Save" else if (ready || zSetup) "Add" else "Import firmware")
+                    val canAdd = when {
+                        editing -> true
+                        !known -> false
+                        zSetup -> ready
+                        else -> (if (form.hasPicks) form.canImport else ready) && (!proSetup || draft.psionBoot.uri != null)
+                    }
+                    TextButton(onClick = {
+                        if (editing || zSetup || !form.hasPicks) model.saveMachine()
+                        else form.import { _, image ->
+                            // The image just added is the one the machine uses.
+                            if (image != null) model.machineDraft?.let {
+                                model.changeMachineSettings(it.settings.copy(deviceEmulatorSettings = it.settings.deviceEmulatorSettings.copy(image = image)))
+                            }
+                            model.saveMachine()
+                        }
+                    }, enabled = !model.copying && !model.running && !form.busy && canAdd) {
+                        Text(if (editing) "Save" else "Add")
                     }
                 },
             )
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            if (!editing) DeviceChoice("Device", draft.device) { model.chooseMachine(it) }
-            if (draft.device.deviceEmulator) {
-                val settings = draft.settings.deviceEmulatorSettings
-                val images = remember(ready, draft, model.firmwareOpen) {
-                    DeviceEmulator.installed(Firmware.folder(context, draft.device))
-                }
-                val savedImage = remember(draft.sessionId, settings.image) {
-                    if (editing && settings.image.isEmpty())
-                        draft.sessionId?.let { com.rm.frond.Sessions.read(context, it) }?.file
-                            ?.takeIf { it.isFile }?.let { com.rm.frond.Sessions.deviceEmulatorImage(it, Firmware.folder(context, draft.device)) }
-                    else null
-                }
-                val imageFolder = Firmware.folder(context, draft.device)
-                val image = DeviceEmulator.lookup(settings.image, imageFolder) ?: savedImage ?: images.firstOrNull().takeUnless { editing }
-                fun change(next: com.rm.frond.DeviceEmulatorSettings) {
-                    val nextImage = DeviceEmulator.lookup(next.image, imageFolder) ?: image
-                    model.changeMachineSettings(draft.settings.copy(deviceEmulatorSettings = next.copy(
-                        image = next.image.ifEmpty { image?.id.orEmpty() }).fitStorage(nextImage)))
-                }
-                Header("Device Emulator")
-                if (!editing) {
-                    if (image != null && images.isNotEmpty())
-                        Choice("Image (OS, edition, screen)", image, images, { it.label }) {
-                            change(settings.copy(image = it.id, cellular = if (it.cellular) settings.cellular else "off"))
-                        }
-                    TextButton(onClick = { model.openFirmware(draft.device) }) { Text("Import image") }
-                    Choice("RAM", settings.ram, listOf(0, 64, 128, 256), { if (it == 0) "Image default" else "$it MiB" }) {
-                        change(settings.copy(ram = it))
+            if (!editing) FirmwareRows(form, zaurus = true, stored = ready)
+            if (form.busy) Progress()
+            if (known) {
+                if (!editing && draft.device.threeLinkRom) {
+                    val picks = draft.siboAccessories
+                    SetupImagePicker("3-Link ROM (optional)", picks.link) { pickThreeLink.launch(arrayOf("*/*")) }
+                    if (picks.link != null)
+                        TextButton(onClick = { model.chooseSiboAccessories { it.copy(link = null) } }) { Text("Clear 3-Link ROM") }
+                    if (draft.device.threeFax) {
+                        SetupImagePicker("3Fax ROM (optional)", picks.fax) { pickThreeFax.launch(arrayOf("*/*")) }
+                        if (picks.fax != null)
+                            TextButton(onClick = { model.chooseSiboAccessories { it.copy(fax = null) } }) { Text("Clear 3Fax ROM") }
                     }
-                    if (image?.custom == true) {
-                        val screens = com.rm.frond.DeviceEmulatorSettings.SCREENS
-                        Choice("Screen", settings.screen.ifEmpty { screens[2] }, screens, { it.replace("x", " × ") }) {
-                            change(settings.copy(screen = it))
+                    if (draft.device.acornSpell) {
+                        SetupImagePicker("Acorn Spell SSD (optional)", picks.spell) { pickAcornSpell.launch(arrayOf("*/*")) }
+                        if (picks.spell != null)
+                            TextButton(onClick = { model.chooseSiboAccessories { it.copy(spell = null) } }) { Text("Clear Acorn Spell SSD") }
+                    }
+                }
+                if (proSetup) {
+                    val pick = draft.psionBoot
+                    Header("Boot images")
+                    Choice("Boot source", pick.source, PsionProImages.Source.entries, { it.label }) { source ->
+                        if (pick.source != source) model.choosePsionBoot { PsionProImages.Pick(source) }
+                    }
+                    SetupImagePicker(pick.source.inputLabel, pick.uri) { pickPsionBoot.launch(arrayOf("*/*")) }
+                }
+                if (zSetup) {
+                    val picks = draft.zaurus
+                    Header("Zaurus images")
+                    SetupImagePicker("NAND backup", picks.nand) { pickNand.launch(arrayOf("*/*")) }
+                    val device = draft.device
+                    val c3000 = device.id == Device.ZAURUS_ID
+                    val archive = if (c3000) "HDD1 archive" else "HDD1 or SYSPART archive"
+                    if (device.zaurusHasInternalCf) {
+                        Choice("Internal CF", picks.create, listOf(false, true),
+                            { if (it) "Create from $archive" else "Import a CF image" }) { create ->
+                            model.chooseZaurusImages { it.copy(create = create) }
                         }
-                        val editions = mapOf("pocketpc" to "Pocket PC", "smartphone" to "Smartphone")
-                        Choice("Keys", settings.edition.ifEmpty { "pocketpc" }, editions.keys.toList(), { editions.getValue(it) }) {
-                            change(settings.copy(edition = it))
+                        if (picks.create) {
+                            SetupImagePicker(archive, picks.hdd1) { pickHdd1.launch(arrayOf("*/*")) }
+                            Choice("Size", picks.sizeGb, ZaurusCf.sizes(device.id).toList(), ZaurusCf::sizeName) { size ->
+                                model.chooseZaurusImages { it.copy(sizeGb = size) }
+                            }
+                            val free = remember(picks.sizeGb) { com.rm.frond.Sessions.folder(context).usableSpace }
+                            ZaurusCf.fillWarning(free, picks.sizeGb, device.id)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                        } else {
+                            SetupImagePicker("Existing CF image", picks.cf) { pickCf.launch(arrayOf("*/*")) }
                         }
                     }
-                    if (image?.storage == true) {
-                        val fits = settings.storageChoices(image)
-                        Choice("Storage", settings.storage, listOf(0) + com.rm.frond.DeviceEmulatorSettings.STORAGE_SIZES,
-                            { if (it == 0) "32 MiB" else "$it MiB" }, { if (it in fits) null else "Needs ${it + 64} MiB of RAM" }) {
-                            change(settings.copy(storage = it))
+                    val fontOnly = c3000 && picks.create
+                    val promLabel = when {
+                        fontOnly -> "CS0 font source"
+                        c3000 -> "CS0 boot PROM"
+                        else -> "CS0 dump"
+                    }
+                    SetupImagePicker("$promLabel (optional)", picks.prom) { pickProm.launch(arrayOf("*/*")) }
+                    if (picks.prom != null)
+                        TextButton(onClick = { model.chooseZaurusImages { it.copy(prom = null) } }) {
+                            Text(if (fontOnly) "Remove font source" else if (c3000) "Remove boot PROM" else "Remove CS0 dump")
                         }
-                        if (settings.ramMib(image) == 64)
-                            Text(com.rm.frond.DeviceEmulatorSettings.LOW_STORAGE_WARNING, color = MaterialTheme.colorScheme.error,
+                }
+                if (draft.device.deviceEmulator) {
+                    val settings = draft.settings.deviceEmulatorSettings
+                    val images = remember(ready, draft, model.firmwareOpen) {
+                        DeviceEmulator.installed(Firmware.folder(context, draft.device))
+                    }
+                    val savedImage = remember(draft.sessionId, settings.image) {
+                        if (editing && settings.image.isEmpty())
+                            draft.sessionId?.let { com.rm.frond.Sessions.read(context, it) }?.file
+                                ?.takeIf { it.isFile }?.let { com.rm.frond.Sessions.deviceEmulatorImage(it, Firmware.folder(context, draft.device)) }
+                        else null
+                    }
+                    val imageFolder = Firmware.folder(context, draft.device)
+                    val image = DeviceEmulator.lookup(settings.image, imageFolder) ?: savedImage ?: images.firstOrNull().takeUnless { editing }
+                    fun change(next: com.rm.frond.DeviceEmulatorSettings) {
+                        val nextImage = DeviceEmulator.lookup(next.image, imageFolder) ?: image
+                        model.changeMachineSettings(draft.settings.copy(deviceEmulatorSettings = next.copy(
+                            image = next.image.ifEmpty { image?.id.orEmpty() }).fitStorage(nextImage)))
+                    }
+                    Header("Device Emulator")
+                    if (!editing) {
+                        if (image != null && images.isNotEmpty())
+                            Choice("Image (OS, edition, screen)", image, images, { it.label }) {
+                                change(settings.copy(image = it.id, cellular = if (it.cellular) settings.cellular else "off"))
+                            }
+                        Choice("RAM", settings.ram, listOf(0, 64, 128, 256), { if (it == 0) "Image default" else "$it MiB" }) {
+                            change(settings.copy(ram = it))
+                        }
+                        if (image?.custom == true) {
+                            val screens = com.rm.frond.DeviceEmulatorSettings.SCREENS
+                            Choice("Screen", settings.screen.ifEmpty { screens[2] }, screens, { it.replace("x", " × ") }) {
+                                change(settings.copy(screen = it))
+                            }
+                            val editions = mapOf("pocketpc" to "Pocket PC", "smartphone" to "Smartphone")
+                            Choice("Keys", settings.edition.ifEmpty { "pocketpc" }, editions.keys.toList(), { editions.getValue(it) }) {
+                                change(settings.copy(edition = it))
+                            }
+                        }
+                        if (image?.storage == true) {
+                            val fits = settings.storageChoices(image)
+                            Choice("Storage", settings.storage, listOf(0) + com.rm.frond.DeviceEmulatorSettings.STORAGE_SIZES,
+                                { if (it == 0) "32 MiB" else "$it MiB" }, { if (it in fits) null else "Needs ${it + 64} MiB of RAM" }) {
+                                change(settings.copy(storage = it))
+                            }
+                            if (settings.ramMib(image) == 64)
+                                Text(com.rm.frond.DeviceEmulatorSettings.LOW_STORAGE_WARNING, color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (image != null) Text(image.label)
+                    if (settings.barChoice(image)) {
+                        val bars = com.rm.frond.DeviceEmulatorSettings.BARS
+                        Choice("Button bar", settings.bar, bars, { com.rm.frond.DeviceEmulatorSettings.barLabel(it) }) {
+                            change(settings.copy(bar = it))
+                        }
+                    }
+                    val adapters = mapOf("off" to "Off", "cs8900" to "CS8900", "ne2000" to "NE2000")
+                    Choice("Network adapter", settings.network, adapters.keys.toList(), { adapters.getValue(it) }) {
+                        change(settings.copy(network = it))
+                    }
+                    val appFolder = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "Device Emulator")
+                    val tree = settings.treeShare
+                    val shareAvailable by produceState(true, settings.folder) {
+                        value = withContext(Dispatchers.IO) { ShareGrants.available(context, settings.folder) }
+                    }
+                    if (tree) {
+                        OutlinedTextField(value = settings.folderLabel.ifEmpty { "Folder" }, onValueChange = {},
+                            label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                            readOnly = true, supportingText = if (shareAvailable) null else ({ Text(ShareGrants.UNAVAILABLE) }))
+                    } else {
+                        OutlinedTextField(value = settings.folder, onValueChange = { change(settings.copy(folder = it, folderLabel = "")) },
+                            label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        val old = settings.folder.trim()
+                        if (old.isNotEmpty() && java.io.File(old).absoluteFile != appFolder.absoluteFile)
+                            Text(ShareGrants.APP_FOLDER_WARNING, color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall)
                     }
-                } else if (image != null) Text(image.label)
-                if (settings.barChoice(image)) {
-                    val bars = com.rm.frond.DeviceEmulatorSettings.BARS
-                    Choice("Button bar", settings.bar, bars, { com.rm.frond.DeviceEmulatorSettings.barLabel(it) }) {
-                        change(settings.copy(bar = it))
-                    }
-                }
-                val adapters = mapOf("off" to "Off", "cs8900" to "CS8900", "ne2000" to "NE2000")
-                Choice("Network adapter", settings.network, adapters.keys.toList(), { adapters.getValue(it) }) {
-                    change(settings.copy(network = it))
-                }
-                val appFolder = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "Device Emulator")
-                val tree = settings.treeShare
-                val shareAvailable by produceState(true, settings.folder) {
-                    value = withContext(Dispatchers.IO) { ShareGrants.available(context, settings.folder) }
-                }
-                if (tree) {
-                    OutlinedTextField(value = settings.folderLabel.ifEmpty { "Folder" }, onValueChange = {},
-                        label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        readOnly = true, supportingText = if (shareAvailable) null else ({ Text(ShareGrants.UNAVAILABLE) }))
-                } else {
-                    OutlinedTextField(value = settings.folder, onValueChange = { change(settings.copy(folder = it, folderLabel = "")) },
-                        label = { Text("Folder share") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    val old = settings.folder.trim()
-                    if (old.isNotEmpty() && java.io.File(old).absoluteFile != appFolder.absoluteFile)
-                        Text(ShareGrants.APP_FOLDER_WARNING, color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall)
-                }
-                val shared = if (tree) null else settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
-                val filesScope = rememberCoroutineScope()
-                var transferring by remember { mutableStateOf(false) }
-                val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
-                    if (picked != null) {
-                        if (ShareGrants.take(context, picked))
-                            change(settings.copy(folder = picked.toString(), folderLabel = ShareGrants.label(context, picked)))
-                        else model.alert = "Folder share" to "Android didn't keep access to that folder."
-                    }
-                }
-                val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-                    if (shared != null && uris.isNotEmpty()) filesScope.launch {
-                        transferring = true
-                        val error = withContext(Dispatchers.IO) {
-                            runCatching { DeviceEmulator.importFiles(context.contentResolver, shared, uris) }.exceptionOrNull()
+                    val shared = if (tree) null else settings.folder.trim().takeIf { it.isNotEmpty() }?.let { java.io.File(it) }
+                    val filesScope = rememberCoroutineScope()
+                    var transferring by remember { mutableStateOf(false) }
+                    val chooseFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                        if (picked != null) {
+                            if (ShareGrants.take(context, picked))
+                                change(settings.copy(folder = picked.toString(), folderLabel = ShareGrants.label(context, picked)))
+                            else model.alert = "Folder share" to "Android didn't keep access to that folder."
                         }
-                        transferring = false
-                        if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
                     }
-                }
-                val exportFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
-                    if (shared != null && picked != null) filesScope.launch {
-                        transferring = true
-                        val error = withContext(Dispatchers.IO) {
-                            runCatching { DeviceEmulator.exportFiles(shared, DocumentHost.root(context.contentResolver, picked)) }.exceptionOrNull()
+                    val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+                        if (shared != null && uris.isNotEmpty()) filesScope.launch {
+                            transferring = true
+                            val error = withContext(Dispatchers.IO) {
+                                runCatching { DeviceEmulator.importFiles(context.contentResolver, shared, uris) }.exceptionOrNull()
+                            }
+                            transferring = false
+                            if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
                         }
-                        transferring = false
-                        if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
                     }
-                }
-                Row {
-                    TextButton(onClick = {
-                        chooseFolder.launch(if (tree) null else ShareGrants.initialUri(settings.folder)?.let(android.net.Uri::parse))
-                    }) { Text("Choose folder") }
-                    TextButton(onClick = {
-                        if (appFolder.isDirectory || appFolder.mkdirs()) change(settings.copy(folder = appFolder.path, folderLabel = ""))
-                    }, enabled = !transferring) { Text("Use app folder") }
-                    if (settings.folder.isNotBlank())
-                        TextButton(onClick = { change(settings.copy(folder = "", folderLabel = "")) }) { Text("Clear") }
-                }
-                if (shared != null) Row {
-                    TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring) { Text("Import files") }
-                    TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring) { Text("Export files") }
-                }
-                val cellular = image?.cellular == true
-                val radio = settings.radioEnabled(cellular)
-                val sync = mapOf("off" to "Off", "dma" to "DMA", "serial" to "COM1")
-                Choice("ActiveSync", settings.sync, sync.keys.toList(), { sync.getValue(it) },
-                    greyed = { if (it == "serial" && radio) "COM1 is used by the cellular radio" else null }) {
-                    change(settings.copy(sync = it, com1 = if (it == "serial") "off" else settings.com1))
-                }
-                val irOn = MdePorts.parseSerial(settings.infrared) != MdePorts.Serial.Off
-                MdeSerialPort("COM1", MdePorts.parseCom1(settings.com1, settings.sync), 7000, true,
-                    if (radio) "COM1 is used by the cellular radio" else null) {
-                    val (com1, syncValue) = MdePorts.withCom1(it, settings.sync)
-                    change(settings.copy(com1 = com1, sync = syncValue))
-                }
-                MdeSerialPort("COM2", MdePorts.parseSerial(settings.com2), 7001, false, null) {
-                    change(settings.copy(com2 = MdePorts.formatSerial(it)))
-                }
-                MdeSerialPort("COM3", MdePorts.parseSerial(settings.com3), 7003, false,
-                    if (irOn) "COM3 is used by infrared" else null) { change(settings.copy(com3 = MdePorts.formatSerial(it))) }
-                MdeSerialPort("Infrared", MdePorts.parseSerial(settings.infrared), 7002, false, null) {
-                    change(settings.copy(infrared = MdePorts.formatSerial(it)))
-                }
-                MdeRadioPort(MdePorts.parseRadio(settings.cellular), if (cellular) null else DeviceEmulator.NO_RADIO) {
-                    val value = MdePorts.formatRadio(it)
-                    change(settings.copy(cellular = value, sync = if (value != "off" && settings.sync == "serial") "off" else settings.sync))
-                }
-                MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
-                    change(settings.copy(audioRoute = if (it) 4 else 0))
-                }
-                DeviceEmulatorPort("Bluetooth", "", DeviceEmulator.NO_BLUETOOTH) {}
-                DeviceEmulatorPort("MMS", "", DeviceEmulator.NO_MMS) {}
-            }
-            if (!editing && draft.device.sibo) {
-                Choice("RAM", draft.settings.siboRamKib, draft.device.siboRamSizes, {
-                    if (it == 0) "Default" else "$it KiB"
-                }) { model.changeMachineSettings(draft.settings.copy(siboRamKib = it)) }
-            }
-            if (!editing && draft.device.threeLinkRom) {
-                val picks = draft.siboAccessories
-                SetupImagePicker("3-Link ROM (optional)", picks.link) { pickThreeLink.launch(arrayOf("*/*")) }
-                if (picks.link != null)
-                    TextButton(onClick = { model.chooseSiboAccessories { it.copy(link = null) } }) { Text("Clear 3-Link ROM") }
-                if (draft.device.threeFax) {
-                    SetupImagePicker("3Fax ROM (optional)", picks.fax) { pickThreeFax.launch(arrayOf("*/*")) }
-                    if (picks.fax != null)
-                        TextButton(onClick = { model.chooseSiboAccessories { it.copy(fax = null) } }) { Text("Clear 3Fax ROM") }
-                }
-                if (draft.device.acornSpell) {
-                    SetupImagePicker("Acorn Spell SSD (optional)", picks.spell) { pickAcornSpell.launch(arrayOf("*/*")) }
-                    if (picks.spell != null)
-                        TextButton(onClick = { model.chooseSiboAccessories { it.copy(spell = null) } }) { Text("Clear Acorn Spell SSD") }
-                }
-            }
-            if (draft.device.workabout) {
-                val connector = draft.settings.workaboutSerialFor(draft.device)
-                val laserLabel = "LIF dock and integrated laser"
-                if (editing && connector == "laser") {
-                    OutlinedTextField(
-                        value = laserLabel,
-                        onValueChange = {},
-                        label = { Text("Serial connector") },
-                        enabled = false,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    )
-                } else {
-                    val connectors = buildMap {
-                        put("", "Default")
-                        put("dock", "LIF dock (C)")
-                        put("a", "RS-232 (A)")
-                        put("b", "Second expansion port")
-                        if (!editing && draft.device.workaboutLaserOption) put("laser", laserLabel)
-                    }
-                    Choice("Serial connector", connector, connectors.keys.toList(), connectors::getValue) {
-                        model.changeMachineSettings(draft.settings.copy(workaboutSerial = it))
-                    }
-                }
-                Choice("Main battery", draft.settings.workaboutNicd, listOf(false, true), {
-                    if (it) "NiCd pack" else "AA alkaline cells"
-                }) { model.changeMachineSettings(draft.settings.copy(workaboutNicd = it)) }
-            }
-            if (!editing && draft.device.psionSeries5) {
-                Choice("RAM", draft.settings.series5RamMib, listOf(4, 8), { "$it MiB" }) {
-                    model.changeMachineSettings(draft.settings.copy(series5RamMib = it))
-                }
-            }
-            if (!editing && draft.device.osaris) {
-                Choice("RAM", draft.settings.osarisRamMib, listOf(4, 8, 16), { "$it MiB" }) {
-                    model.changeMachineSettings(draft.settings.copy(osarisRamMib = it))
-                }
-            }
-            if (draft.device.geofox) {
-                if (!editing) {
-                    Choice("RAM", draft.settings.geofoxRamMib, listOf(4, 16), { "$it MiB" }) {
-                        model.changeMachineSettings(draft.settings.copy(geofoxRamMib = it))
-                    }
-                }
-                Choice("Keyboard", draft.settings.geofoxKeyboard, listOf("", "uk", "us"),
-                    { if (it.isEmpty()) "Automatic" else it.uppercase() }) {
-                    model.changeMachineSettings(draft.settings.copy(geofoxKeyboard = it))
-                }
-            }
-            if (proSetup) {
-                val pick = draft.psionBoot
-                Header("Boot images")
-                TextButton(onClick = { model.openFirmware(draft.device) }, enabled = !model.copying) {
-                    Text(draft.device.firmwareLabel + if (ready) " (imported)" else " (choose file)")
-                }
-                Choice("Boot source", pick.source, PsionProImages.Source.entries, { it.label }) { source ->
-                    if (pick.source != source) model.choosePsionBoot { PsionProImages.Pick(source) }
-                }
-                SetupImagePicker(pick.source.inputLabel, pick.uri) { pickPsionBoot.launch(arrayOf("*/*")) }
-            }
-            if (zSetup) {
-                val picks = draft.zaurus
-                Header("Zaurus images")
-                SetupImagePicker("NAND backup", picks.nand) { pickNand.launch(arrayOf("*/*")) }
-                val device = draft.device
-                val c3000 = device.id == Device.ZAURUS_ID
-                val archive = if (c3000) "HDD1 archive" else "HDD1 or SYSPART archive"
-                if (device.zaurusHasInternalCf) {
-                    Choice("Internal CF", picks.create, listOf(false, true),
-                        { if (it) "Create from $archive" else "Import a CF image" }) { create ->
-                        model.chooseZaurusImages { it.copy(create = create) }
-                    }
-                    if (picks.create) {
-                        SetupImagePicker(archive, picks.hdd1) { pickHdd1.launch(arrayOf("*/*")) }
-                        Choice("Size", picks.sizeGb, ZaurusCf.sizes(device.id).toList(), ZaurusCf::sizeName) { size ->
-                            model.chooseZaurusImages { it.copy(sizeGb = size) }
+                    val exportFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { picked ->
+                        if (shared != null && picked != null) filesScope.launch {
+                            transferring = true
+                            val error = withContext(Dispatchers.IO) {
+                                runCatching { DeviceEmulator.exportFiles(shared, DocumentHost.root(context.contentResolver, picked)) }.exceptionOrNull()
+                            }
+                            transferring = false
+                            if (error != null) model.alert = "Folder share" to (error.message ?: "Couldn't copy the files.")
                         }
-                        val free = remember(picks.sizeGb) { com.rm.frond.Sessions.folder(context).usableSpace }
-                        ZaurusCf.fillWarning(free, picks.sizeGb, device.id)?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(horizontal = 16.dp))
-                        }
+                    }
+                    Row {
+                        TextButton(onClick = {
+                            chooseFolder.launch(if (tree) null else ShareGrants.initialUri(settings.folder)?.let(android.net.Uri::parse))
+                        }) { Text("Choose folder") }
+                        TextButton(onClick = {
+                            if (appFolder.isDirectory || appFolder.mkdirs()) change(settings.copy(folder = appFolder.path, folderLabel = ""))
+                        }, enabled = !transferring) { Text("Use app folder") }
+                        if (settings.folder.isNotBlank())
+                            TextButton(onClick = { change(settings.copy(folder = "", folderLabel = "")) }) { Text("Clear") }
+                    }
+                    if (shared != null) Row {
+                        TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring) { Text("Import files") }
+                        TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring) { Text("Export files") }
+                    }
+                    val cellular = image?.cellular == true
+                    val radio = settings.radioEnabled(cellular)
+                    val sync = mapOf("off" to "Off", "dma" to "DMA", "serial" to "COM1")
+                    Choice("ActiveSync", settings.sync, sync.keys.toList(), { sync.getValue(it) },
+                        greyed = { if (it == "serial" && radio) "COM1 is used by the cellular radio" else null }) {
+                        change(settings.copy(sync = it, com1 = if (it == "serial") "off" else settings.com1))
+                    }
+                    val irOn = MdePorts.parseSerial(settings.infrared) != MdePorts.Serial.Off
+                    MdeSerialPort("COM1", MdePorts.parseCom1(settings.com1, settings.sync), 7000, true,
+                        if (radio) "COM1 is used by the cellular radio" else null) {
+                        val (com1, syncValue) = MdePorts.withCom1(it, settings.sync)
+                        change(settings.copy(com1 = com1, sync = syncValue))
+                    }
+                    MdeSerialPort("COM2", MdePorts.parseSerial(settings.com2), 7001, false, null) {
+                        change(settings.copy(com2 = MdePorts.formatSerial(it)))
+                    }
+                    MdeSerialPort("COM3", MdePorts.parseSerial(settings.com3), 7003, false,
+                        if (irOn) "COM3 is used by infrared" else null) { change(settings.copy(com3 = MdePorts.formatSerial(it))) }
+                    MdeSerialPort("Infrared", MdePorts.parseSerial(settings.infrared), 7002, false, null) {
+                        change(settings.copy(infrared = MdePorts.formatSerial(it)))
+                    }
+                    MdeRadioPort(MdePorts.parseRadio(settings.cellular), if (cellular) null else DeviceEmulator.NO_RADIO) {
+                        val value = MdePorts.formatRadio(it)
+                        change(settings.copy(cellular = value, sync = if (value != "off" && settings.sync == "serial") "off" else settings.sync))
+                    }
+                    MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
+                        change(settings.copy(audioRoute = if (it) 4 else 0))
+                    }
+                    DeviceEmulatorPort("Bluetooth", "", DeviceEmulator.NO_BLUETOOTH) {}
+                    DeviceEmulatorPort("MMS", "", DeviceEmulator.NO_MMS) {}
+                }
+                if (!editing && draft.device.sibo) {
+                    Choice("RAM", draft.settings.siboRamKib, draft.device.siboRamSizes, {
+                        if (it == 0) "Default" else "$it KiB"
+                    }) { model.changeMachineSettings(draft.settings.copy(siboRamKib = it)) }
+                }
+                if (draft.device.workabout) {
+                    val connector = draft.settings.workaboutSerialFor(draft.device)
+                    val laserLabel = "LIF dock and integrated laser"
+                    if (editing && connector == "laser") {
+                        OutlinedTextField(
+                            value = laserLabel,
+                            onValueChange = {},
+                            label = { Text("Serial connector") },
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        )
                     } else {
-                        SetupImagePicker("Existing CF image", picks.cf) { pickCf.launch(arrayOf("*/*")) }
+                        val connectors = buildMap {
+                            put("", "Default")
+                            put("dock", "LIF dock (C)")
+                            put("a", "RS-232 (A)")
+                            put("b", "Second expansion port")
+                            if (!editing && draft.device.workaboutLaserOption) put("laser", laserLabel)
+                        }
+                        Choice("Serial connector", connector, connectors.keys.toList(), connectors::getValue) {
+                            model.changeMachineSettings(draft.settings.copy(workaboutSerial = it))
+                        }
+                    }
+                    Choice("Main battery", draft.settings.workaboutNicd, listOf(false, true), {
+                        if (it) "NiCd pack" else "AA alkaline cells"
+                    }) { model.changeMachineSettings(draft.settings.copy(workaboutNicd = it)) }
+                }
+                if (!editing && draft.device.psionSeries5) {
+                    Choice("RAM", draft.settings.series5RamMib, listOf(4, 8), { "$it MiB" }) {
+                        model.changeMachineSettings(draft.settings.copy(series5RamMib = it))
                     }
                 }
-                val fontOnly = c3000 && picks.create
-                val promLabel = when {
-                    fontOnly -> "CS0 font source"
-                    c3000 -> "CS0 boot PROM"
-                    else -> "CS0 dump"
-                }
-                SetupImagePicker("$promLabel (optional)", picks.prom) { pickProm.launch(arrayOf("*/*")) }
-                if (picks.prom != null)
-                    TextButton(onClick = { model.chooseZaurusImages { it.copy(prom = null) } }) {
-                        Text(if (fontOnly) "Remove font source" else if (c3000) "Remove boot PROM" else "Remove CS0 dump")
-                    }
-            }
-            // A card for each slot of a two-slot machine.
-            if (!editing && com.rm.frond.Cards.hasSlot(draft.device, 1)) {
-                Header("Cards")
-                for (n in 0 until 2) {
-                    val choices = remember(draft.device, n) {
-                        com.rm.frond.CardChoices.startCardChoices(com.rm.frond.Sessions.folder(context), draft.device, n)
-                    }
-                    val value = draft.cards[n].takeIf { id -> choices.any { it.first == id } } ?: ""
-                    Choice("Card ${n + 1}", value, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
-                        model.chooseStartCard(n, it)
+                if (!editing && draft.device.osaris) {
+                    Choice("RAM", draft.settings.osarisRamMib, listOf(4, 8, 16), { "$it MiB" }) {
+                        model.changeMachineSettings(draft.settings.copy(osarisRamMib = it))
                     }
                 }
-            }
-            Header("Display", if (!editing && com.rm.frond.Cards.hasSlot(draft.device, 1)) Modifier.padding(top = 16.dp) else Modifier)
-            MachineDisplayRows(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
-            val rows = MachineRows.of(draft.device)
-            Header("Audio", Modifier.padding(top = 16.dp))
-            MachineSoundRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
-            if (draft.device.headphonesSupported) MachineHeadphonesRow(draft.settings, false) { model.changeMachineSettings(it) }
-            if (rows.audioPreview) {
-                MachineAudioPreviewRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
-            }
-            if (draft.device.vibrate) MachineRumbleRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
-            if (draft.device.voiceKey) MachineRecordKeyRow(draft.settings, false) { model.changeMachineSettings(it) }
-            if (draft.device.zodiac) MachineMusicRows(draft.settings, { model.changeMachineSettings(it) }) { model.importSoundFont(it) }
-            Header("Battery", Modifier.padding(top = 16.dp))
-            MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.externalPower) {
-                model.changeMachineSettings(it)
-            }
-            if (rows.speed || rows.engine) Header("Speed", Modifier.padding(top = 16.dp))
-            if (rows.speed) MachineSpeedRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
-            if (rows.engine) MachineEngineRow(draft.settings, false) { model.changeMachineSettings(it) }
-            if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
-            if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth) Header("Connections", Modifier.padding(top = 16.dp))
-            if (draft.device.infrared) {
-                val choices = remember(draft.device, draft.settings.infrared, draft.settings.irSync) {
-                    InfraredChoice.infraredChoices(draft.settings.infrared, LinkStore.choices(InfraredChoice.folder(context)), draft.device.irPhone,
-                        sync = InfraredChoice.offerIrSync(draft.device, draft.settings), listenPort = com.rm.frond.IrRelay.defaultPort)
+                if (draft.device.geofox) {
+                    if (!editing) {
+                        Choice("RAM", draft.settings.geofoxRamMib, listOf(4, 16), { "$it MiB" }) {
+                            model.changeMachineSettings(draft.settings.copy(geofoxRamMib = it))
+                        }
+                    }
+                    Choice("Keyboard", draft.settings.geofoxKeyboard, listOf("", "uk", "us"),
+                        { if (it.isEmpty()) "Automatic" else it.uppercase() }) {
+                        model.changeMachineSettings(draft.settings.copy(geofoxKeyboard = it))
+                    }
                 }
-                val phoneGreyed = draft.device.irPhoneGreyed
-                val current = draft.settings.infrared.takeIf { value -> choices.any { it.first == value } &&
-                    !(value == InfraredChoice.PHONE && phoneGreyed != null) } ?: InfraredChoice.OFF
-                Choice("Infrared", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
-                    { v -> phoneGreyed.takeIf { v == InfraredChoice.PHONE } }) {
-                    model.changeMachineSettings(draft.settings.copy(infrared = it))
+                // A card for each slot of a two-slot machine.
+                if (!editing && com.rm.frond.Cards.hasSlot(draft.device, 1)) {
+                    Header("Cards")
+                    for (n in 0 until 2) {
+                        val choices = remember(draft.device, n) {
+                            com.rm.frond.CardChoices.startCardChoices(com.rm.frond.Sessions.folder(context), draft.device, n)
+                        }
+                        val value = draft.cards[n].takeIf { id -> choices.any { it.first == id } } ?: ""
+                        Choice("Card ${n + 1}", value, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
+                            model.chooseStartCard(n, it)
+                        }
+                    }
                 }
-                MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(infrared = it)) }
-            }
-            val faxFitted = draft.device.threeFax && (draft.siboAccessories.fax != null ||
-                draft.sessionId?.let { com.rm.frond.SiboAccessories.faxFitted(com.rm.frond.Sessions.machine(context, it)) } == true)
-            if (draft.device.serialPort && !faxFitted) {
-                val choices = remember(draft.device, draft.settings.serial) {
-                    InfraredChoice.serialChoices(draft.settings.serial, LinkStore.choices(InfraredChoice.folder(context)),
-                        draft.device.modem, SyncProtocol.cradleHotSync(draft.device), ppp = draft.device.directPpp,
-                        keyboard = draft.device.has(Device.SERIAL_KEYBOARD), listenPort = com.rm.frond.SerialRelay.defaultPort,
-                        plpPrinter = draft.device.epoc, printer = draft.device.serialPrinter)
+                Header("Display", if (!editing && com.rm.frond.Cards.hasSlot(draft.device, 1)) Modifier.padding(top = 16.dp) else Modifier)
+                MachineDisplayRows(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
+                val rows = MachineRows.of(draft.device)
+                Header("Audio", Modifier.padding(top = 16.dp))
+                MachineSoundRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
+                if (draft.device.headphonesSupported) MachineHeadphonesRow(draft.settings, false) { model.changeMachineSettings(it) }
+                if (rows.audioPreview) {
+                    MachineAudioPreviewRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
                 }
-                val keyboardGreyed = draft.device.reasonFor(Device.SERIAL_KEYBOARD)
-                val current = draft.settings.serial.takeIf { value -> choices.any { it.first == value } &&
-                    !(value == InfraredChoice.KEYBOARD && keyboardGreyed != null) } ?: InfraredChoice.OFF
-                Choice("Serial port", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
-                    { v -> keyboardGreyed.takeIf { v == InfraredChoice.KEYBOARD } }) {
-                    model.changeMachineSettings(draft.settings.copy(serial = it))
+                if (draft.device.vibrate) MachineRumbleRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
+                if (draft.device.voiceKey) MachineRecordKeyRow(draft.settings, false) { model.changeMachineSettings(it) }
+                if (draft.device.zodiac) MachineMusicRows(draft.settings, { model.changeMachineSettings(it) }) { model.importSoundFont(it) }
+                Header("Battery", Modifier.padding(top = 16.dp))
+                MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.externalPower) {
+                    model.changeMachineSettings(it)
                 }
-                MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(serial = it)) }
-            }
-            if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
-            if (draft.device.bluetooth) {
-                val choices = remember(draft.device, draft.settings.bluetooth) {
-                    BluetoothChoice.choices(draft.settings.bluetooth, LinkStore.choices(InfraredChoice.folder(context)))
+                if (rows.speed || rows.engine) Header("Speed", Modifier.padding(top = 16.dp))
+                if (rows.speed) MachineSpeedRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
+                if (rows.engine) MachineEngineRow(draft.settings, false) { model.changeMachineSettings(it) }
+                if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
+                if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth) Header("Connections", Modifier.padding(top = 16.dp))
+                if (draft.device.infrared) {
+                    val choices = remember(draft.device, draft.settings.infrared, draft.settings.irSync) {
+                        InfraredChoice.infraredChoices(draft.settings.infrared, LinkStore.choices(InfraredChoice.folder(context)), draft.device.irPhone,
+                            sync = InfraredChoice.offerIrSync(draft.device, draft.settings), listenPort = com.rm.frond.IrRelay.defaultPort)
+                    }
+                    val phoneGreyed = draft.device.irPhoneGreyed
+                    val current = draft.settings.infrared.takeIf { value -> choices.any { it.first == value } &&
+                        !(value == InfraredChoice.PHONE && phoneGreyed != null) } ?: InfraredChoice.OFF
+                    Choice("Infrared", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
+                        { v -> phoneGreyed.takeIf { v == InfraredChoice.PHONE } }) {
+                        model.changeMachineSettings(draft.settings.copy(infrared = it))
+                    }
+                    MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(infrared = it)) }
                 }
-                Choice("Bluetooth", draft.settings.bluetooth, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
-                    model.changeMachineSettings(draft.settings.copy(bluetooth = it))
+                val faxFitted = draft.device.threeFax && (draft.siboAccessories.fax != null ||
+                    draft.sessionId?.let { com.rm.frond.SiboAccessories.faxFitted(com.rm.frond.Sessions.machine(context, it)) } == true)
+                if (draft.device.serialPort && !faxFitted) {
+                    val choices = remember(draft.device, draft.settings.serial) {
+                        InfraredChoice.serialChoices(draft.settings.serial, LinkStore.choices(InfraredChoice.folder(context)),
+                            draft.device.modem, SyncProtocol.cradleHotSync(draft.device), ppp = draft.device.directPpp,
+                            keyboard = draft.device.has(Device.SERIAL_KEYBOARD), listenPort = com.rm.frond.SerialRelay.defaultPort,
+                            plpPrinter = draft.device.epoc, printer = draft.device.serialPrinter)
+                    }
+                    val keyboardGreyed = draft.device.reasonFor(Device.SERIAL_KEYBOARD)
+                    val current = draft.settings.serial.takeIf { value -> choices.any { it.first == value } &&
+                        !(value == InfraredChoice.KEYBOARD && keyboardGreyed != null) } ?: InfraredChoice.OFF
+                    Choice("Serial port", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
+                        { v -> keyboardGreyed.takeIf { v == InfraredChoice.KEYBOARD } }) {
+                        model.changeMachineSettings(draft.settings.copy(serial = it))
+                    }
+                    MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(serial = it)) }
+                }
+                if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
+                if (draft.device.bluetooth) {
+                    val choices = remember(draft.device, draft.settings.bluetooth) {
+                        BluetoothChoice.choices(draft.settings.bluetooth, LinkStore.choices(InfraredChoice.folder(context)))
+                    }
+                    Choice("Bluetooth", draft.settings.bluetooth, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
+                        model.changeMachineSettings(draft.settings.copy(bluetooth = it))
+                    }
                 }
             }
         }
