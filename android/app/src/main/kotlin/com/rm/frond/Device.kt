@@ -269,6 +269,7 @@ data class Device internal constructor(
         const val SERIAL_KEYBOARD = "serial-keyboard"
         // The same words as the core's deviceHardwareReason5, deviceAbsentReason5 and deviceImageReason5.
         const val HARDWARE_REASON = "Not emulated yet"
+        const val UNSUPPORTED_REASON = "Not supported yet"
         const val ABSENT_REASON = "Not on this device"
         const val IMAGE_REASON = "Not in this image"
         const val ZODIAC_ID = "tapwave-zodiac-2"

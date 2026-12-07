@@ -84,8 +84,8 @@ class PsionRevoTest {
         val d = revo
         assertEquals(Engine.FAST, d.defaultEngine)
         assertTrue(d.coreDefaultsFast)
-        assertEquals(MachineRows(contrast = false, speed = true, engine = true, audioPreview = true), MachineRows.of(d))
-        assertEquals(listOf(AudioRow.SOUND, AudioRow.AUDIO_PREVIEW), RunningSheets.audioRows(d))
+        assertEquals(MachineRows(contrast = false, speed = true, engine = true, audioPreview = false), MachineRows.of(d))
+        assertEquals(listOf(AudioRow.SOUND), RunningSheets.audioRows(d))
         assertFalse(d.lowLatencyAudio)
         assertTrue(DisplayRow.SHOW_KEYBOARD in RunningSheets.displayRows(d) && DisplayRow.SPEED in RunningSheets.displayRows(d))
         assertTrue("--hide-keyboard" in MachineSettings(showKeyboard = false).arguments(tg50Controls = d.keyboardChoice))

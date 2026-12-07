@@ -198,7 +198,7 @@ class PalmIIIxTest {
         for (id in colourIds) {
             val d = Device.byId(id)!!
             assertTrue(id, d in Device.shown && d.runs68k && d.colourLcd && !d.lcdContrast)
-            assertEquals(MachineRows(contrast = false, speed = true, engine = false, audioPreview = true), MachineRows.of(d))
+            assertEquals(MachineRows(contrast = false, speed = true, engine = false, audioPreview = false), MachineRows.of(d))
         }
         assertTrue(iiix.lcdContrast && !iiix.colourLcd)
         for (id in colourIds - "palm-iiic") assertEquals(id, 1, Device.byId(id)!!.storageSlots.size)
@@ -233,7 +233,7 @@ class PalmIIIxTest {
     }
 
     @Test fun settingsRowsFollowTheDevice() {
-        assertEquals(MachineRows(contrast = true, speed = true, engine = false, audioPreview = true), MachineRows.of(iiix))
+        assertEquals(MachineRows(contrast = true, speed = true, engine = false, audioPreview = false), MachineRows.of(iiix))
         assertEquals(MachineRows(contrast = false, speed = true, engine = true, audioPreview = true), MachineRows.of(Device.TX))
     }
 

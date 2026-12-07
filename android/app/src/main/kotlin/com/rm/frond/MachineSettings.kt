@@ -106,7 +106,7 @@ data class MachineRows(val contrast: Boolean, val speed: Boolean, val engine: Bo
             contrast = device.lcdContrast,
             speed = true,
             engine = device.engineChoice,
-            audioPreview = true,
+            audioPreview = !device.listsPresentOnly && !device.zodiac && device.id != "palm-z22",
         )
     }
 }

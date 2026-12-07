@@ -1113,7 +1113,10 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     directStick->setChecked(prefs.directStick);
     speedLayout->addWidget(directStick);
     connect(engine, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this] { directStick->setEnabled(engine->currentData().toBool()); });
+            [this] {
+                directStick->setEnabled(engine->currentData().toBool());
+                directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
+            });
     layout->addWidget(speedBox);
     peripherals = new QGroupBox(tr("Connections"), this);
     auto* peripheralsLayout = new QGridLayout(peripherals);
@@ -1584,7 +1587,7 @@ void MachineSettings::setDevice(Device device) {
     jogControls->setItemText(jogControls->findData(int(frondSessions::JogControls::keyboard)),
         frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(frontend)));
     const bool m68k = frondFirmware::runs68k(device);
-    fastAudio->setVisible(true);
+    fastAudio->setVisible(!m68k);
     headphonesIn->setVisible(known && frondFirmware::headphonesSupported(device));
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     rumble->setVisible(known && frondFirmware::capabilities(device).vibrate);
@@ -1609,13 +1612,16 @@ void MachineSettings::setDevice(Device device) {
     }
     directStick->setVisible(device != Device::automatic && frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac);
     directStick->setEnabled(engine->currentData().toBool());
+    directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
     speedGroup->setVisible(true);
     const bool soundSupported = device != Device::automatic && frondFirmware::capabilities(device).sound;
     audio->setEnabled(soundSupported);
     audio->setToolTip(soundSupported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         frondFirmware::hardwareReason());
     const bool supported = frondAudio::lowLatencyAvailable(device);
-    fastAudio->setVisible(true);
+    const auto board = device == Device::automatic ? DeviceBoard5::none : frondFirmware::profile(device).board;
+    fastAudio->setVisible(!m68k && (supported || device == Device::automatic ||
+        (!frondFirmware::isPsion(device) && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2410Z22)));
     fastAudio->setEnabled(supported);
     fastAudio->setToolTip(supported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         runningRules::notOnDeviceReason());
@@ -1623,7 +1629,6 @@ void MachineSettings::setDevice(Device device) {
     QStringList greyed;
     if (device != Device::automatic) {
         if (!soundSupported) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
-        if (!supported) greyed << tr("Low-latency audio: %1").arg(runningRules::notOnDeviceReason());
     }
     audioNote->setText(greyed.join('\n'));
     audioNote->setVisible(!greyed.isEmpty());

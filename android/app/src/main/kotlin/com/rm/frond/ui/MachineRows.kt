@@ -239,7 +239,7 @@ fun MachineBatteryRows(settings: MachineSettings, listStyle: Boolean, info: Batt
     if (settings.batteryMode != BatteryMode.HOST) {
         MachineSwitchRow(if (externalPower) "External power" else "Charging", settings.batteryCharging, listStyle,
             usable && (info?.chargingSupported ?: true),
-            reason = if (usable) Device.ABSENT_REASON else null) {
+            reason = if (usable) Device.HARDWARE_REASON else null) {
             onChange(settings.copy(batteryCharging = it))
         }
     }

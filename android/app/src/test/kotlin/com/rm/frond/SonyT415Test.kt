@@ -56,7 +56,7 @@ class SonyT415Test {
         assertEquals("", d.pendingUsb)
         assertEquals(Frond68kActivity::class.java, Emulators.activity(d))
         assertEquals(":emulator68k", Emulators.process(d))
-        assertEquals(MachineRows(contrast = true, speed = true, engine = false, audioPreview = true), MachineRows.of(d))
+        assertEquals(MachineRows(contrast = true, speed = true, engine = false, audioPreview = false), MachineRows.of(d))
     }
 
     @Test fun theMemoryStickIsOneLinkedSlot() {

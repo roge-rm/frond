@@ -256,7 +256,7 @@ class RunningSheetsTest {
             val device = Device.byId(id)!!
             assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
             assertEquals(SyncProtocol.PSION, SyncProtocol.forDevice(device))
-            assertEquals(listOf(AudioRow.SOUND, AudioRow.MICROPHONE, AudioRow.AUDIO_PREVIEW), RunningSheets.audioRows(device))
+            assertEquals(listOf(AudioRow.SOUND, AudioRow.MICROPHONE), RunningSheets.audioRows(device))
             assertTrue(device.serialPort && device.modem && device.infrared && device.irPhone)
             assertEquals(listOf(ConnRow.BEAM, ConnRow.SERIAL), RunningSheets.connectionRows(device, NetRelay.Phase.OFF, false))
             assertTrue(DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(device))
@@ -276,7 +276,7 @@ class RunningSheetsTest {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())
             assertEquals(device.id, device.has(Device.MICROPHONE), AudioRow.MICROPHONE in rows)
-            assertTrue(device.id, AudioRow.AUDIO_PREVIEW in rows)
+            assertEquals(device.id, !device.listsPresentOnly && !device.zodiac && device.id != "palm-z22", AudioRow.AUDIO_PREVIEW in rows)
             assertEquals(device.id, device.id in vibrating, AudioRow.RUMBLE in rows)
         }
     }

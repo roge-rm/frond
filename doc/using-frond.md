@@ -597,7 +597,7 @@ On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP lin
 
 ## Connections
 
-Each device only gets the connections it really has. A control it has but Frond doesn't run yet is greyed out on both apps and every device, with "Not emulated yet" next to it. A part missing from the device is "Not on this device" and one missing from the firmware image is "Not in this image". The Zire 72 has no serial port, so that row isn't shown.
+Each device only gets the connections it really has. A control it has but Frond doesn't run yet is greyed out on both apps and every device, with "Not emulated yet" next to it. A part missing from the device is "Not on this device", one missing from the firmware image is "Not in this image", and a Frond feature that isn't there yet (Save a copy on the Zaurus) is "Not supported yet". Low-latency audio is left out where it can't apply (68k, Psion, Zodiac, Z22). The Zire 72 has no serial port, so that row isn't shown.
 
 ### Messaging Centre
 

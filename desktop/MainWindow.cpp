@@ -2438,16 +2438,21 @@ void MainWindow::refresh() {
     shown(runningRules::traitsFor(currentDevice()).keyboardChoice, {keyboardShow});
     shown(frondFirmware::screenOnlyChoice(currentDevice()), {screenOnlyToggle});
     keyboardShow->setEnabled(enabled && !(frondFirmware::screenOnlyChoice(currentDevice()) && runningPreferences.screenOnly));
+    keyboardShow->setText(frondFirmware::screenOnlyChoice(currentDevice()) && runningPreferences.screenOnly ?
+                          tr("Show keyboard (Off while Screen only is on)") : tr("Show keyboard"));
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
     shown(caps.vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
-    shown(true, {fastAudioToggle});
+    {
+        const auto board = frondFirmware::profile(currentDevice()).board;
+        shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
+              (!rowTraits.listsPresentOnly && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2410Z22), {fastAudioToggle});
+    }
     fastAudioToggle->setEnabled(enabled && frondAudio::lowLatencyAvailable(currentDevice()));
     fastAudioToggle->setToolTip(frondAudio::lowLatencyAvailable(currentDevice()) ? QString() : runningRules::notOnDeviceReason());
     {
         QStringList greyed;
         if (!caps.sound) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
-        if (!frondAudio::lowLatencyAvailable(currentDevice())) greyed << tr("Low-latency audio: %1").arg(runningRules::notOnDeviceReason());
         audioNote->setText(greyed.join('\n'));
         audioNote->setVisible(!greyed.isEmpty());
     }
@@ -3103,6 +3108,8 @@ void MainWindow::showBattery() {
     const bool on = client.available() && batteryKnown && batterySupported;
     for (QWidget* w : {static_cast<QWidget*>(batteryBox), static_cast<QWidget*>(batteryLevel)}) w->setEnabled(on);
     batteryCharging->setEnabled(on && batteryChargingSupported);
+    batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
+    if (on && !batteryChargingSupported) batteryCharging->setText(batteryCharging->text() + QStringLiteral(" (%1)").arg(frondFirmware::hardwareReason()));
 }
 // The speed readout: polled once a second while it is on, for an ARM device that is up and idle.
 // The reply starts "312.00 MHz, limit ...".
