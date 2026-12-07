@@ -26,7 +26,8 @@ namespace Dynarmic::Backend::Arm64 {
 
 class AddressSpace {
 public:
-    AddressSpace(size_t code_cache_size, bool fastmem);
+    // Frond: slack is room beyond code_cache_size for the store thunk's code (frond_extra).
+    AddressSpace(size_t code_cache_size, bool fastmem, size_t slack = 0);
     virtual ~AddressSpace();
 
     virtual IR::Block GenerateIR(IR::LocationDescriptor) const = 0;
@@ -110,6 +111,13 @@ protected:
     FakeCall FastmemCallback(u64 host_pc);
 
     const size_t code_cache_size;
+    // Frond: the buffer's size, code_cache_size plus the slack.
+    const size_t frond_buffer_size;
+    // Frond: the store thunk's code (its prelude part, frond_prelude_extra, and each block's calls) is left out of
+    // GetRemainingSize, so the cache fills and clears at the same point as without the thunk: Fast's counts
+    // follow those clears.
+    size_t frond_prelude_extra = 0;
+    size_t frond_extra = 0;
     // Frond: ClearCache calls, for A32::Jit::CompileStats. Guest thread only.
     u64 cache_clears = 0;
     oaknut::CodeBlock mem;

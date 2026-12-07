@@ -309,12 +309,14 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
                 miss = &*thunk_entry;
                 const u32 through = ctx.frond_through;
                 ctx.deferred_emits.emplace_back([&code, &ctx, Xaddr, fallback, hit, thunk_entry, through] {
+                    const std::ptrdiff_t before = code.offset();
                     code.l(*thunk_entry);
                     code.MOV(Wscratch0, Xaddr.toW());
                     code.MOV(Xscratch1, through);
                     EmitRelocation(code, ctx, LinkTarget::FrondStoreThunk);
                     code.CBNZ(Wscratch0, *fallback);
                     code.B(*hit);
+                    ctx.ebi.frond_stub_bytes += static_cast<size_t>(code.offset() - before);
                 });
             }
             code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);

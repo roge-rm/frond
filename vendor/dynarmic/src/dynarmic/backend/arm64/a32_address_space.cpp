@@ -203,7 +203,7 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
 }
 
 A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
-        : AddressSpace(conf.code_cache_size, conf.fastmem_pointer.has_value())
+        : AddressSpace(conf.code_cache_size, conf.fastmem_pointer.has_value(), conf.frond_cost_hint ? conf.code_cache_size / 2 : 0)
         , conf(conf) {
     block_entries = decltype(block_entries)(0, IR::BlockKeyHash{conf.frond_mixed_block_keys});
     EmitPrelude();
@@ -761,7 +761,17 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.isb_raised = EmitCallTrampoline<&A32::UserCallbacks::InstructionSynchronizationBarrierRaised>(code, conf.callbacks);
     prelude_info.add_ticks = EmitCallTrampoline<&A32::UserCallbacks::AddTicks>(code, conf.callbacks);
     prelude_info.get_ticks_remaining = EmitCallTrampoline<&A32::UserCallbacks::GetTicksRemaining>(code, conf.callbacks);
-    prelude_info.frond_store_thunk = EmitFrondStoreThunk(code, conf);
+    {
+        // Padded to 16 bytes so the prelude's later alignments fall as they would without it.
+        const std::ptrdiff_t before = code.offset();
+        prelude_info.frond_store_thunk = EmitFrondStoreThunk(code, conf);
+        if (code.offset() != before) {
+            while ((code.offset() - before) % 16)
+                code.BRK(0);
+            frond_prelude_extra = static_cast<size_t>(code.offset() - before);
+            frond_extra = frond_prelude_extra;
+        }
+    }
 
     oaknut::Label return_from_run_code, l_return_to_dispatcher, l_fast_dispatch_table;
 

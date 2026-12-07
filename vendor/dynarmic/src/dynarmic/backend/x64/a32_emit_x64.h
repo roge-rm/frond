@@ -45,6 +45,8 @@ struct A32EmitContext final : public EmitContext {
     bool frond_checked = false;
     // Frond: the write buffer store thunk (A32EmitX64::GenFrondStoreThunk), null for none.
     const void* frond_store_thunk = nullptr;
+    // Frond: bytes of this block's store thunk calls (BlockOfCode::FrondExtra).
+    size_t frond_stub_bytes = 0;
     // Frond: the checked block's entries before its later instructions (EmitA32FrondCheckCycles).
     std::vector<std::pair<IR::LocationDescriptor, CodePtr>> frond_resumes;
 };

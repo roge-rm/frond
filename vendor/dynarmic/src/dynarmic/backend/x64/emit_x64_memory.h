@@ -108,7 +108,9 @@ template<>
                 Xbyak::Label* const fallback = &abort;
                 const u32 through = ctx.frond_through;
                 const void* const thunk = ctx.frond_store_thunk;
+                size_t* const stub_bytes = &ctx.frond_stub_bytes;
                 ctx.deferred_emits.emplace_back([=, &code] {
+                    const u8* const before = code.getCurr<const u8*>();
                     code.L(*thunk_entry);
                     code.push(rdi);
                     code.push(rsi);
@@ -119,6 +121,7 @@ template<>
                     code.pop(rdi);
                     code.jnz(*fallback, code.T_NEAR);
                     code.jmp(*hit, code.T_NEAR);
+                    *stub_bytes += static_cast<size_t>(code.getCurr<const u8*>() - before);
                 });
             }
             code.shr(t, 2);

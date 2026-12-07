@@ -90,7 +90,16 @@ A32EmitX64::A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_in
         EnablePatchRetirement();
     }
     GenFastmemFallbacks();
-    GenFrondStoreThunk();
+    {
+        const u8* const before = code.getCurr<const u8*>();
+        GenFrondStoreThunk();
+        size_t bytes = static_cast<size_t>(code.getCurr<const u8*>() - before);
+        if (bytes) {
+            for (; bytes % 16; bytes++)
+                code.int3();
+            code.FrondPreludeExtra(bytes);
+        }
+    }
     GenTerminalHandlers();
     code.PreludeComplete();
     ClearFastDispatchTable();
@@ -260,6 +269,13 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
 
     for (auto& deferred_emit : ctx.deferred_emits) {
         deferred_emit();
+    }
+    if (ctx.frond_stub_bytes) {
+        while (ctx.frond_stub_bytes % 16) {
+            code.int3();
+            ctx.frond_stub_bytes++;
+        }
+        code.FrondExtra(ctx.frond_stub_bytes);
     }
     code.int3();
 
