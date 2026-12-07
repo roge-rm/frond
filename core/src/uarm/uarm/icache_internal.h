@@ -81,6 +81,9 @@ struct icache {
         uint16_t thumbDecoded;
         uint32_t words[8];
         uint16_t armCost[8];
+        // A machine's own answers about each ARM slot's word (cpuArm920PeekStep): bits known, bits set, and bits
+        // its Exact runner may run without asking (cpuArm920RunExact). Cleared with armDecoded. Not saved.
+        uint8_t armNote[3];
         uint32_t armExec[8];
         uint16_t thumbCost[16];
         uint32_t thumbExec[16], thumbInstr[16];
@@ -103,7 +106,9 @@ struct icache {
     } arm920DecodedArm[4096], arm920DecodedThumb[2048];
     // A fetch runStep made just before the step (cpuPrefetchInstruction), answered again by the step's own
     // fetch of the same VA, size and mode with nothing run between. Not saved.
-    bool arm920Prefetched, arm920PrefetchPrivileged;
+    // With arm920PrefetchDecoded the fetch was the inline hit's (cpuArm920PeekStep): the step takes the decode and
+    // charge from arm920PrefetchLine's ARM slot.
+    bool arm920Prefetched, arm920PrefetchPrivileged, arm920PrefetchDecoded;
     uint8_t arm920PrefetchSize;
     uint32_t arm920PrefetchVa, arm920PrefetchWord;
     // The line the prefetched word came from, or null when it came from outside the lines.
@@ -175,6 +180,13 @@ static FORCE_INLINE void icacheArm920BranchInline(struct icache* ic) { ic->arm92
 static FORCE_INLINE unsigned icacheArm920Find(const struct icache* ic, unsigned segment, uint32_t base) {
     return arm920FindTag(ic->arm920Tags[segment], base);
 }
+
+// icacheFetch's ARM fetch where the word is already held: a translation from the memo or the earlier translations,
+// a cached line found by recent, hint or tag, and the slot decoded if it isn't yet, with the same changes icacheFetch
+// makes. False, before any change but a memo update icacheFetch makes too, for a walk, an uncached page, a line
+// fill, a misaligned pc, a prefetch, a continuation or lean words.
+bool icacheArm920FetchHeld(struct icache* ic, uint32_t va, bool privileged, uint32_t* instr, uint32_t* decoded,
+                           icache::Arm920Line** line);
 
 // Permissions and privilege a line's fetch was checked under.
 static inline uint32_t icacheFetchKey(const struct icache* ic, bool privileged) {

@@ -321,6 +321,11 @@ void imx1MachineYmfSamples(const Imx1Machine*, uint64_t* samples, uint64_t* soun
 uint64_t imx1MachinePcmUnderrunWords(const Imx1Machine*);
 // Instructions the Fast engine ran on its lean path since the machine was made.
 uint64_t imx1MachineLeanRetired(const Imx1Machine*);
+// Instructions and runs Exact's quiet-span runner took since the machine was made (the steps take the rest).
+// imx1SetExactRunner(false) turns it off (FROND_EXACT_RUNNER=0 at start), for tests.
+uint64_t imx1MachineExactRetired(const Imx1Machine*);
+uint64_t imx1MachineExactRuns(const Imx1Machine*);
+void imx1SetExactRunner(bool on);
 // Timer count reads the lean path answered, including any in an instruction the step then ran again.
 uint64_t imx1MachineLeanTimerReads(const Imx1Machine*);
 // Graphics memory writes the Fast engine took on its lean path, wait clocks deferred.

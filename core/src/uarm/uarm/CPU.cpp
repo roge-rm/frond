@@ -5534,8 +5534,22 @@ static FORCE_INLINE bool cpuPrvArm710FetchRom(ArmCpu* cpu, uint32_t pc, uint32_t
 // ARM920T, ARM state: icacheFetch's hit through the translation memo and the segment's most recent or hinted line,
 // inline, with the same checks and changes (a hinted hit becomes the recent line). False sends the fetch to icacheFetch.
 static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct icache *ic, uint32_t pc, uint32_t &instr,
-                                             uint32_t &decoded) {
-    if ((pc & 3) || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
+                                             uint32_t &decoded, icache::Arm920Line **hitLine = nullptr) {
+    if (ic->arm920Prefetched) {
+        // cpuArm920PeekStep's hit, taken as icacheFetch would take that prefetch: its word, and the decode and charge
+        // of the slot it came from. Any other prefetch, or one for another fetch, goes to icacheFetch as before.
+        if (!ic->arm920PrefetchDecoded || pc != ic->arm920PrefetchVa || ic->arm920PrefetchSize != 4 ||
+            cpu->privileged != ic->arm920PrefetchPrivileged)
+            return false;
+        ic->arm920Prefetched = false;
+        const auto &line = *ic->arm920PrefetchLine;
+        const unsigned slot = (pc & 31) / 4;
+        instr = ic->arm920PrefetchWord;
+        decoded = line.armExec[slot];
+        ic->lastCost = line.armCost[slot];
+        return true;
+    }
+    if ((pc & 3) || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
         return false;
     const uint32_t mva = pc < 0x02000000u && ic->fcsePid ? pc | *ic->fcsePid : pc;
     const ArmMmu *const mmu = ic->memorySystem.mmu;
@@ -5554,13 +5568,104 @@ static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct i
         ic->arm920Recent[segment] = uint8_t(hint);
         index = hint;
     }
-    const auto &line = ic->arm920Lines[segment][index];
+    auto &line = ic->arm920Lines[segment][index];
     const unsigned slot = (mva & 31) / 4;
     if (!(line.armDecoded & (1u << slot))) return false;
     instr = line.words[slot];
     decoded = line.armExec[slot];
     ic->lastCost = line.armCost[slot];
+    if (hitLine) *hitLine = &line;
     return true;
+}
+
+bool cpuArm920PeekStep(ArmCpu *cpu, uint32_t va, uint32_t *word, uint8_t **note, uint8_t *bit) {
+    struct icache *const ic = cpu->ic;
+    if (cpu->model != ArmCpuModel::arm920t || cpu->T || ic->arm920Prefetched) return false;
+    uint32_t instr, decoded;
+    if (!cpuPrvArm920FetchHit(cpu, ic, va, instr, decoded)) return false;
+    // The hit's line, found again by its tag (the hit left it the segment's recent line).
+    const uint32_t mva = va < 0x02000000u && ic->fcsePid ? va | *ic->fcsePid : va;
+    auto &line = ic->arm920Lines[(mva >> 5) & 7][ic->arm920Recent[(mva >> 5) & 7] & 63];
+    ic->arm920Prefetched = true;
+    ic->arm920PrefetchDecoded = true;
+    ic->arm920PrefetchVa = va;
+    ic->arm920PrefetchSize = 4;
+    ic->arm920PrefetchPrivileged = cpu->privileged;
+    ic->arm920PrefetchWord = instr;
+    ic->arm920PrefetchLine = &line;
+    *word = instr;
+    *note = line.armNote;
+    *bit = uint8_t(1u << ((mva & 31) / 4));
+    return true;
+}
+
+// Exact's quiet-span runner: cpuCycleLine's ARM loop for the ARM920T, one instruction at a time from the inline
+// fetch hit, with each instruction's checks first. Every instruction it runs is one a cpuCycle(cpu, 1) call would run
+// the same way: the per-call work cpuPrvCycleBody does before the loop has nothing to do here (no interrupt due, which
+// the caller checks, no MMU switch lag, no tail patch, PACE, native call or debugger), and the reasons it clears are
+// cleared before the first instruction, as that call would; any reason set after an instruction ends the run there.
+// Each instruction's memory charges join the count after it as cpuPrvTakeCharge adds them, so the data cache model
+// sees costClock + the count as a call per instruction shows it. Stops before: a pc in stops, a fetch the inline hit
+// doesn't answer, a word the slot's run note doesn't clear and check refuses (check may set the note). Stops after:
+// the clocks reach budget, count instructions, an exception entry, a switch to Thumb, or run->stopAfter.
+uint32_t cpuArm920RunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, const uint32_t *stops, uint32_t stopCount,
+                           ArmExactCheck check, void *context, ArmExactRun *run) {
+    run->count = 0;
+    run->stopAfter = false;
+    struct icache *const ic = cpu->ic;
+    if (cpu->model != ArmCpuModel::arm920t || cpu->T || cpu->leanPage || !budget || !count || ic->arm920Prefetched ||
+        cpu->arm920Waiting || cpu->modePace || cpu->nativeCallDepth || cpu->nativePc[0] || cpu->debugStub ||
+        (cpu->slowPath & SLOW_PATH_REASON_CP15) || icacheArm920ContinuationPending(ic) ||
+        patchDispatchTailpatchPending(cpu->patchDispatch))
+        return 0;
+#ifdef FROND_DYNARMIC
+    if (cpu->jit && !cpu->jitLoopOnly) return 0;
+#endif
+    uint32_t cycleAcc = 0;
+    uint32_t acc = 0;
+    CycleProgress progress(cpu, &cycleAcc);
+    const uint64_t sequence = cpu->exceptionSequence;
+    uint32_t done = 0;
+    while (acc < budget && done < count) {
+        const uint32_t pc = cpu->regs[REG_NO_PC];
+        bool stop = false;
+        for (uint32_t i = 0; i < stopCount; ++i) stop |= stops[i] == pc;
+        if (stop) break;
+        uint32_t instr, decoded;
+        icache::Arm920Line *line = nullptr;
+        if (!cpuPrvArm920FetchHit(cpu, ic, pc, instr, decoded, &line) &&
+            !icacheArm920FetchHeld(ic, pc, cpu->privileged, &instr, &decoded, &line))
+            break;
+        const uint32_t mva = pc < 0x02000000u && ic->fcsePid ? pc | *ic->fcsePid : pc;
+        const uint8_t bit = uint8_t(1u << ((mva & 31) / 4));
+        if (!(line->armNote[2] & bit) && !check(context, instr, line->armNote, bit)) break;
+        if (!done)
+            cpuClearSlowPath(cpu, SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
+                                      SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE);
+        run->pc = pc;
+        run->instr = instr;
+        run->flags = cpu->flags;
+        run->accBefore = acc;
+        cpu->curInstrPC = pc;
+        acc += cpuPrvSlotCharge(cpu, ic->lastCost);
+        cycleAcc = acc;
+        cpu->regs[REG_NO_PC] = pc + 4;
+        cpuPrvDecompressExecFn(decoded)(cpu, instr);
+        cpuPrvTakeCharge(cpu, acc, cycleAcc);
+        run->count = ++done;
+        if (cpu->slowPath || run->stopAfter || cpu->T || cpu->exceptionSequence != sequence) break;
+    }
+    // As cpuPrvEndBatch.
+    acc += cpu->jitHint.pending;
+    cpu->jitHint.pending = 0;
+    cpu->costClock += acc;
+    return acc;
+}
+
+ArmCpuStepView cpuStepView(ArmCpu *cpu) {
+    return {cpu->regs, &cpu->flags, &cpu->SPSR, &cpu->Q, &cpu->T, &cpu->I, &cpu->F, &cpu->M, cpu->cp15ControlWord,
+            &cpu->arm920Waiting, &cpu->waitingIrqs, &cpu->waitingFiqs, &cpu->exceptionSequence,
+            &cpu->ic->arm920Prefetched};
 }
 
 static FORCE_INLINE bool cpuPrvExactStopAt(const struct ArmCpu *cpu, uint32_t pc) {
@@ -8621,6 +8726,10 @@ void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context
     dc->context = context;
     dc->coherent = coherent;
     dc->ramSupported = ramSupported;
+}
+
+void cpuArm920SetCheckWindows(ArmCpu* cpu, const uint32_t* windows) {
+    if (cpu->model == ArmCpuModel::arm920t) cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->checkWindows = windows;
 }
 const Arm920DataGuard* cpuArm920DataGuardAt(ArmCpu* cpu) {
     return cpu->model == ArmCpuModel::arm920t ? &cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard : nullptr;

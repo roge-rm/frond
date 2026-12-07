@@ -129,6 +129,13 @@ bool leanSubmit = false;
 // the next board access. 0 between slices.
 uint32_t pendingBoardCycles = 0, pendingBoardHclk = 0;
 bool scanPollSkip = true, fifoWaitSkip = true, uartPollSkip = true;
+// Exact's quiet-span runner (runExact). FROND_EXACT_RUNNER=0 turns it off, for measuring; imx1SetExactRunner for
+// tests. Runs and instructions since the machine was made.
+bool exactRunner = [] {
+    const char* v = std::getenv("FROND_EXACT_RUNNER");
+    return !(v && *v && !std::strcmp(v, "0"));
+}();
+uint64_t exactRuns = 0, exactRetired = 0;
 // Fast blocks: the pen routine's ASP FIFO wait (skipAspPoll). FROND_ASP_POLL_SKIP=0 turns it off, for measuring. A
 // FIFO_PTR read by the loop's load that sees the loop go on ends the JIT run, so the next run starts on the load
 // (aspHalted); aspHaltOff stops that until the next step once a skip after such a halt passed nothing.
@@ -429,6 +436,31 @@ struct Probe {
     // every instruction through the step. Host side, not saved.
     bool pcStopHooked = false;
     bool pcStopStepped() const { return pcStop.armed && !pcStopHooked; }
+    void exactSync() {
+        const auto& r = *exact.run;
+        retired += r.count;
+        work += r.count;
+        deferredCycles += r.accBefore;
+        quietCycles -= r.accBefore;
+        exact.workBefore = work;
+        ++work;
+        result.trace = {retired, r.pc, r.instr, r.flags | exact.cpsrRest, 0, 4};
+        exact.synced = true;
+    }
+    void exactAccess(uint32_t address, uint_fast8_t size, bool write) {
+        auto& r = *exact.run;
+        if (r.count != exact.busCount) {
+            exact.busCount = r.count;
+            exact.busBefore = result.busAccesses;
+        }
+        if (exact.synced) return;
+        // As access tells them apart: RAM (but a write the PCM DMA reads) and resolved reads hold no time.
+        if ((Imx1Bootstrap::isRamAddress(address) && !(write && peripherals.pcmDmaReads(address, size))) ||
+            (!write && resolve(address, size)))
+            return;
+        exactSync();
+        r.stopAfter = true;
+    }
     // quietWriteClocks' last count, with what it depends on. Host side, not saved.
     struct QuietWriteMemo {
         Imx1Cs5Mode mode;
@@ -492,6 +524,20 @@ struct Probe {
     ArmMem* mem = nullptr;
     Imx1ProbeOptions options{};
     Imx1Bootstrap peripherals;
+    // The CPU's step state for runStep's reads, taken at each slice's start.
+    ArmCpuStepView cpuView{};
+    // Exact's quiet-span runner (runExact), set while cpuArm920RunExact runs. An access that isn't plain memory (one
+    // that sees the time, the trace or the charge) first brings the probe up to the running instruction as the
+    // steps before it would have left it (exactSync) and ends the run after it. synced says that happened; cpsrRest
+    // is the CPSR bits other than the flags, fixed through a run; workBefore the work before the synced
+    // instruction's own count; busCount the instruction (run count) that made the run's last bus access and
+    // busBefore the bus count before its first one. Host side, not saved.
+    struct ExactRunState {
+        ArmExactRun* run = nullptr;
+        uint64_t workBefore = 0, busBefore = 0;
+        uint32_t cpsrRest = 0, busCount = 0;
+        bool synced = false;
+    } exact;
     // The id of the card in the slot, saved with the card section.
     std::string mmcsdCardId;
     Imx1Cs4Capture cs4Capture;
@@ -538,7 +584,8 @@ struct Probe {
                                            sizeof(Imx1GraphicsCommands::Undo) + 3 * sizeof(Imx1GraphicsRate) +
                                            Imx1GraphicsSd::unsavedBytes + sizeof(PcStop) + sizeof(CodeHooks) +
                                            sizeof(QuietWriteMemo) + Imx1GraphicsCommands::unsavedBytes +
-                                           sizeof(std::unique_ptr<Imx1GraphicsWorker>) + sizeof(const Arm920DataGuard*);
+                                           sizeof(std::unique_ptr<Imx1GraphicsWorker>) + sizeof(const Arm920DataGuard*) +
+                                           sizeof(ArmCpuStepView) + sizeof(ExactRunState);
     // Attaches the GPU to graphics memory as it is now, or lets it go outside Fast.
     void attachGraphicsGpu() {
         const auto mode = Imx1GraphicsGpu::modeFromEnvironment();
@@ -2701,6 +2748,15 @@ struct Probe {
     }
     static bool access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
         auto& p = *static_cast<Probe*>(context);
+        if (!p.exact.run) return accessBody(context, address, size, write, data);
+        p.exactAccess(address, size, write);
+        const bool ok = accessBody(context, address, size, write, data);
+        // A failed access ends the step there, so the run ends after this instruction.
+        if (!ok || p.failed) p.exact.run->stopAfter = true;
+        return ok;
+    }
+    static bool accessBody(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
+        auto& p = *static_cast<Probe*>(context);
         if (!leanSubmit && (pendingBoardCycles || pendingBoardHclk)) p.flushSubmitBoard();
         // A register write can change which pages are plain (SDRAM modes, the PCM DMA buffer): the Fast pages are
         // dropped once it has, when it leaves plainPage's inputs different. No guest code runs in between, and
@@ -3254,6 +3310,7 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     }
     leanRetired = 0;
     leanTimerReads = 0;
+    exactRuns = exactRetired = 0;
     jitRetired = 0;
     jitRuns = 0;
     leanCs5Writes = 0;
@@ -3310,6 +3367,8 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     cpuSetCostModel(p->cpu, true, uint8_t(cost::Core::arm920t), false);
     if (p->options.bootstrapPeripherals) cpuArm920EnableWait(p->cpu);
     cpuArm920SetMemoryCheck(p->cpu, Probe::cacheMemoryCheck, p);
+    // cacheMemoryCheck accepts every range inside an SDRAM bank in normal mode, with the board on.
+    if (p->options.bootstrapPeripherals) cpuArm920SetCheckWindows(p->cpu, p->peripherals.cacheRamWindows());
     cpuArm920SetIcacheIndexCompatibility(p->cpu, p->options.arm920IcacheIndexCompatibility);
     p->result.stop = Imx1ProbeStop::budget;
     p->observer = observer;
@@ -3353,16 +3412,154 @@ Imx1MachineRun imx1MachineInspect(Imx1Machine* machine) {
             Imx1MachineStatus::yielded, p->retired, p->result};
 }
 
+// bootstrapInstructionChecked for a word where only the word matters, through checkMemo, kept in the slot's notes
+// where there are some.
+static inline bool wordChecked(uint32_t i, uint8_t* note, uint8_t noteBit) {
+    auto& m = checkMemo[(i ^ (i >> 12) ^ (i >> 24)) & (std::size(checkMemo) - 1)];
+    if (!m.valid || m.word != i) m = {i, true, bootstrapInstructionChecked(i, nullptr, 0, 0, false)};
+    if (note) {
+        note[0] |= noteBit;
+        note[1] = m.result ? note[1] | noteBit : note[1] & ~noteBit;
+    }
+    return m.result;
+}
+
+// runStep's part after the instruction ran, for it and for the last instruction of an Exact run (runExact). t is
+// result.trace as the step set it; f what the step saw before it ran and its clocks.
+struct StepFacts {
+    uint64_t workBefore, busBefore, cs5Before, idleBefore, entriesBefore, exceptions;
+    uint32_t cycles;
+    uint_fast8_t fsr;
+    bool thumb, passes, undefined, fetchAbort;
+    const Probe::Recent* recent;
+};
+__attribute__((always_inline)) static inline bool finishStep(Probe* p, const StepFacts& f) {
+    const ArmCpuStepView& v = p->cpuView;
+    auto& t = p->result.trace;
+    const uint64_t step = t.step;
+    const auto cycles = f.cycles;
+    const bool thumb = f.thumb, passes = f.passes, undefined = f.undefined, fetchAbort = f.fetchAbort;
+    const auto fsr = f.fsr;
+    const auto exceptions = f.exceptions;
+    const uint64_t workBefore = f.workBefore, busBefore = f.busBefore, cs5Before = f.cs5Before,
+                   idleBefore = f.idleBefore, entriesBefore = f.entriesBefore;
+    if (p->failed) return false;
+    if (p->dataGuard->active) {
+        const auto dataGuard = *p->dataGuard;
+        p->result.stop = Imx1ProbeStop::unsupportedDataCache;
+        p->result.address = dataGuard.address;
+        p->result.size = dataGuard.size;
+        p->result.value = dataGuard.write;
+        return false;
+    }
+    const bool softwareEntry = softwareInterrupt(t.instruction, thumb) &&
+                               (thumb || passes);
+    const bool entered = *v.exceptionSequence != exceptions;
+    const bool guestTaken = entered && p->guestExceptions &&
+                            !(!fetchAbort && !thumb && (t.instruction & 0x0f000f10) == 0x0e000f10) &&
+                            guestEntry(p->cpu, t, exceptions, undefined, fetchAbort);
+    if ((entered && !guestTaken &&
+         !(softwareEntry && *v.exceptionSequence == exceptions + 1 &&
+           (v.regs[15] == 8 || v.regs[15] == 0xffff0008) &&
+           v.regs[14] == t.pc + t.instructionSize &&
+           *v.spsr == t.cpsr &&
+           cpuStepCpsr(v) == ((t.cpsr & ~0xbfu) | 0x93))) ||
+        ((undefined || fetchAbort) && !guestTaken)) {
+        p->result.stop = undefined ? Imx1ProbeStop::unsupportedInstruction :
+                         !fetchAbort && !thumb && (t.instruction & 0x0f000f10) == 0x0e000f10 ?
+                         Imx1ProbeStop::unsupportedCp15 : Imx1ProbeStop::exception;
+        if (fetchAbort) { p->result.address = t.pc; p->result.value = fsr; p->result.size = t.instructionSize; }
+        return false;
+    }
+    if (p->options.diagnosticSnapshot) {
+        p->recent[p->recentNext]=*f.recent;
+        p->recentNext=(p->recentNext+1)%4096;
+        if (p->recentCount<4096) ++p->recentCount;
+    }
+    p->blPrefix = thumb && (t.instruction & 0xf800) == 0xf000;
+    p->blNextPc = t.pc + 2;
+    const bool contextReturn = !thumb && passes &&
+        (((t.instruction & 0x0ffffff0) == 0x01b0f000) ||
+         ((t.instruction & 0x0fffffff) == 0x025ef004) ||
+         ((t.instruction & 0x0e508000) == 0x08508000));
+    // A scheduler can resume another task before returning to the interrupted BL suffix.
+    if (contextReturn) {
+        const auto* registers = v.regs;
+        const auto cpsr = cpuStepCpsr(v);
+        for (size_t n = p->interruptedPrefixCount; n > 0; --n) {
+            const auto& saved = p->interruptedPrefixes[n - 1];
+            if ((t.cpsr & 31) == saved.mode && registers[15] == saved.pc &&
+                cpsr == saved.cpsr && registers[14] == saved.lr && registers[13] == saved.sp) {
+                p->blPrefix = true;
+                p->blNextPc = saved.pc;
+                p->interruptedPrefixes[n - 1] = p->interruptedPrefixes[--p->interruptedPrefixCount];
+                break;
+            }
+        }
+    }
+    ++p->retired;
+    // skipUartPollStepped passes nothing unless the three records are its load, tst and branch words, so other
+    // words keep only what fails it (and uartPollCandidate) at once.
+    auto& record = stepped[step % 3];
+    const uint32_t w = t.instruction;
+    if ((w & 0xfff00000u) == 0xe5900000u || (w & 0xfff0f000u) == 0xe3100000u || w == 0x0afffffcu || w == 0x1afffffcu)
+        record = {step, t.pc, w, cycles, uint32_t(p->result.busAccesses - busBefore), lastBusAddress,
+                  !thumb && !entered && !fetchAbort && p->work == workBefore + 1 &&
+                      p->result.cs5WaitClocks == cs5Before && p->result.idleHclk == idleBefore &&
+                      p->result.irqEntries + p->result.fiqEntries == entriesBefore};
+    else {
+        record.step = step;
+        record.instruction = w;
+        record.plain = false;
+    }
+    const uint32_t clockMode = *v.controlWord >> 30;
+    if (p->options.bootstrapPeripherals && quietCycles && cycles <= quietCycles && clockMode == quietMode) {
+        deferredCycles += cycles;
+        quietCycles -= cycles;
+    } else if (p->options.bootstrapPeripherals) {
+        if (!p->chargeDeferred()) { p->clockBoundary(); return false; }
+        // The write that turned the CPU's own clock off ends there. The time after it passes in the wait loop.
+        if (p->peripherals.cpuClockHeld(clockMode)) return true;
+        // An access charged the span so far. When a new span starts here, in the same clock mode and with no bus
+        // stall to finish, this instruction's cycles wait in it, which gives the state their own charge would.
+        // With a clock boundary pending they are charged below first, so the stop comes with them charged.
+        if (clockMode == quietMode && p->graphicsWireStatus == Imx1BootstrapAccess::ok &&
+            !p->peripherals.systemPllBusStallPending()) {
+            uint64_t side = 0;
+            const uint64_t span = p->quietCpuCycles(quietMode, true, false, &side);
+            if (span > cycles && p->boundaryStatus() == Imx1BootstrapAccess::ok) {
+                deferredCycles = cycles;
+                quietCycles = span - cycles;
+                boardSlack = side > span ? side - span : 0;
+                spanCrosses = false;
+                linesPending = true;
+                return true;
+            }
+        }
+        const auto graphicsStatus = p->advanceGraphicsCpu(cycles, p->peripherals.cpuReferencePeriod(clockMode));
+        if (graphicsStatus != Imx1BootstrapAccess::ok) {
+            p->result.stop = Imx1ProbeStop::unsupportedPeripheral;
+            p->result.peripheralStatus = graphicsStatus;
+            return false;
+        }
+        if (p->graphicsMemory) p->graphicsFrame.advance(p->cs5Configuration, *p->graphicsMemory, p->peripherals.eimState());
+        p->peripherals.advanceCpuCycles(cycles, clockMode, p->options.assumeMpllSettled);
+        if (p->clockBoundary()) return false;
+    }
+    return true;
+}
+
 // One guarded step: the probe guard, interrupts, one retired instruction and its charge. Returns false
 // where the slice ends (a stop, a bound or a refused charge).
 static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     if (p->boundReached()) return false;
+    const ArmCpuStepView& v = p->cpuView;
     if (p->pcStop.armed) {
-        if (!p->pcStop.leave && p->pcStop.at(cpuGetRegisters(p->cpu)[15] & ~1u)) { p->pcStop.hit = true; return false; }
+        if (!p->pcStop.leave && p->pcStop.at(v.regs[15] & ~1u)) { p->pcStop.hit = true; return false; }
         p->pcStop.leave = false;
     }
     if (p->codeHooks.count) {
-        if (!p->codeHooks.leave && p->codeHooks.at(cpuGetRegisters(p->cpu)[15] & ~1u)) { p->codeHooks.hit = true; return false; }
+        if (!p->codeHooks.leave && p->codeHooks.at(v.regs[15] & ~1u)) { p->codeHooks.hit = true; return false; }
         p->codeHooks.leave = false;
     }
     const uint64_t step = p->retired;
@@ -3381,7 +3578,7 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
         p->result.gpioEventApplied = true;
     }
     if (p->options.bootstrapPeripherals &&
-        (cpuArm920Waiting(p->cpu) || !p->peripherals.mcuEnabled() || p->peripherals.mcuWakePending() ||
+        (*v.waiting || !p->peripherals.mcuEnabled() || p->peripherals.mcuWakePending() ||
          p->peripherals.systemStopped())) {
         if (!p->chargeDeferred()) { p->clockBoundary(); return false; }
         bool wake = p->peripherals.wakeMcuFromInterrupt();
@@ -3448,23 +3645,24 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
         if (!quiet) {
             p->updateInterrupts();
             if (!deferredCycles && !deferredHclk) {
-                quietMode = cpuArm920ClockMode(p->cpu);
+                quietMode = *v.controlWord >> 30;
                 uint64_t side = 0;
                 quietCycles = p->quietCpuCycles(quietMode, true, false, &side);
                 boardSlack = side > quietCycles ? side - quietCycles : 0;
                 spanCrosses = false;
             }
         }
-        const auto pc = cpuGetRegisters(p->cpu)[15];
-        const auto cpsr = cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR);
-        const auto lr = cpuGetRegisters(p->cpu)[14];
-        const auto sp = cpuGetRegisters(p->cpu)[13];
+        const auto pc = v.regs[15];
+        const auto cpsr = cpuStepCpsr(v);
+        const auto lr = v.regs[14];
+        const auto sp = v.regs[13];
         // With no interrupt taken nothing has changed, so the trace below takes this CPSR.
         stepCpsr = cpsr;
-        if (cpuProcessPendingInterrupts(p->cpu)) {
+        // cpuProcessPendingInterrupts does nothing unless one is due.
+        if (cpuStepInterruptDue(v) && cpuProcessPendingInterrupts(p->cpu)) {
             stepCpsrKnown = false;
-            const auto vector = cpuGetRegisters(p->cpu)[15];
-            const auto mode = cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR) & 31;
+            const auto vector = v.regs[15];
+            const auto mode = cpuStepCpsr(v) & 31;
             if (p->blPrefix) {
                 bool known = false;
                 for (size_t n = 0; n < p->interruptedPrefixCount; ++n) {
@@ -3480,18 +3678,25 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
             const bool fiq = mode == ARM_SR_MODE_FIQ;
             if (fiq) ++p->result.fiqEntries; else ++p->result.irqEntries;
             if (p->options.interruptObserver) p->options.interruptObserver(p->options.interruptContext,
-                {step, pc, cpsr, vector, cpuGetRegisters(p->cpu)[14], fiq, p->peripherals.interruptPending()});
+                {step, pc, cpsr, vector, v.regs[14], fiq, p->peripherals.interruptPending()});
         }
     }
     auto& t = p->result.trace;
-    t = {step, cpuGetRegisters(p->cpu)[15], 0,
-         stepCpsrKnown ? stepCpsr : cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR), 0, cpuIsThumb(p->cpu) ? 2u : 4u};
+    t = {step, v.regs[15], 0, stepCpsrKnown ? stepCpsr : cpuStepCpsr(v), 0, *v.t ? 2u : 4u};
     uint_fast8_t fsr = 0;
     // A fetch that aborts goes to the prefetch abort vector in the step below, outside a Thumb BL pair.
     bool fetchAbort = false;
-    // The step's own fetch below takes this word again; a return before it forgets it.
-    struct DropPrefetch { ArmCpu* cpu; ~DropPrefetch() { cpuDropPrefetch(cpu); } } dropPrefetch{p->cpu};
-    if (!cpuPrefetchInstruction(p->cpu, t.pc, &t.instruction, &fsr)) {
+    // The step's own fetch below takes this word again; a return before it forgets it. An ARM fetch the inline hit
+    // answers hands over its decode too, and the slot's notes keep the word's bootstrapInstructionChecked answer.
+    struct DropPrefetch {
+        ArmCpu* cpu;
+        const bool* held;
+        ~DropPrefetch() { if (*held) cpuDropPrefetch(cpu); }
+    } dropPrefetch{p->cpu, v.prefetchHeld};
+    uint8_t* note = nullptr;
+    uint8_t noteBit = 0;
+    if (t.instructionSize == 4 && cpuArm920PeekStep(p->cpu, t.pc, &t.instruction, &note, &noteBit)) {
+    } else if (!cpuPrefetchInstruction(p->cpu, t.pc, &t.instruction, &fsr)) {
         t.instruction = 0;
         t.fetched = false;
         if (p->failed) return false;
@@ -3506,7 +3711,7 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     }
     if (!fetchAbort && t.instructionSize == 4 && (t.instruction & 0x0f100f10) == 0x0e000f10) {
         const unsigned source = (t.instruction >> 12) & 15;
-        t.operand = source == 15 ? t.pc + 8 : cpuGetRegisters(p->cpu)[source];
+        t.operand = source == 15 ? t.pc + 8 : v.regs[source];
     }
     if (p->observer) p->observer(p->observerContext, t);
     const bool thumb = t.instructionSize == 2;
@@ -3515,17 +3720,15 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     const auto alignmentFaults = [p] { return p->guestExceptions && cpuArm920AlignmentFaults(p->cpu); };
     // bootstrapInstructionChecked, remembered by word where its answer depends on the word alone.
     const auto armChecked = [&] {
+        if (note && (note[0] & noteBit)) return (note[1] & noteBit) != 0;
         const uint32_t i = t.instruction;
         if (bootstrapCheckUsesState(i))
-            return bootstrapInstructionChecked(i, cpuGetRegisters(p->cpu), t.cpsr,
-                                               cpuGetRegExternal(p->cpu, ARM_REG_NUM_SPSR), alignmentFaults());
-        auto& m = checkMemo[(i ^ (i >> 12) ^ (i >> 24)) & (std::size(checkMemo) - 1)];
-        if (!m.valid || m.word != i) m = {i, true, bootstrapInstructionChecked(i, nullptr, 0, 0, false)};
-        return m.result;
+            return bootstrapInstructionChecked(i, v.regs, t.cpsr, *v.spsr, alignmentFaults());
+        return wordChecked(i, note, noteBit);
     };
     const bool refused = !fetchAbort && (p->prefixCapacityExceeded ||
         (p->blPrefix && (!thumb || t.pc != p->blNextPc || (t.instruction & 0xf800) != 0xf800)) ||
-        (thumb ? !bootstrapThumb(t.instruction, cpuGetRegisters(p->cpu), p->blPrefix && t.pc == p->blNextPc,
+        (thumb ? !bootstrapThumb(t.instruction, v.regs, p->blPrefix && t.pc == p->blNextPc,
                                  alignmentFaults()) :
          (t.instruction >> 28 == 15 && !neverExecutedPld(t.instruction)) ||
          (passes && !armChecked())));
@@ -3543,13 +3746,13 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
         p->result.stop = Imx1ProbeStop::unsupportedCp15;
         return false;
     }
-    const auto exceptions = cpuExceptionSequence(p->cpu);
+    const auto exceptions = *v.exceptionSequence;
     // Each probe call retires one instruction. Capture its entry operands;
     // a Fast memory callback need not spill its current register values.
     p->graphicsSampledPin = 32;
     p->graphicsSampleOffset = 0;
     if (!thumb && t.pc == 0x200b9cd4 && t.instruction == 0xe791100c) {
-        const auto* registers = cpuGetRegisters(p->cpu);
+        const auto* registers = v.regs;
         if (registers[0] < 16 && registers[7] == 1 && (registers[12] == 0x4c0 || registers[12] == 0x530)) {
             p->graphicsSampledPin = registers[0];
             p->graphicsSampleOffset = registers[12];
@@ -3557,104 +3760,12 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     }
     Probe::Recent recent;
     if (p->options.diagnosticSnapshot) {
-        const auto* r=cpuGetRegisters(p->cpu);
+        const auto* r=v.regs;
         recent={t.step,t.pc,t.instruction,t.cpsr,r[13],r[14],r[0],r[1],r[2],r[3]};
     }
     const auto cycles = cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(p->cpu, 1);
-    if (p->failed) return false;
-    if (p->dataGuard->active) {
-        const auto dataGuard = *p->dataGuard;
-        p->result.stop = Imx1ProbeStop::unsupportedDataCache;
-        p->result.address = dataGuard.address;
-        p->result.size = dataGuard.size;
-        p->result.value = dataGuard.write;
-        return false;
-    }
-    const bool softwareEntry = softwareInterrupt(t.instruction, thumb) &&
-                               (thumb || passes);
-    const bool entered = cpuExceptionSequence(p->cpu) != exceptions;
-    const bool guestTaken = entered && p->guestExceptions &&
-                            !(!fetchAbort && !thumb && (t.instruction & 0x0f000f10) == 0x0e000f10) &&
-                            guestEntry(p->cpu, t, exceptions, undefined, fetchAbort);
-    if ((entered && !guestTaken &&
-         !(softwareEntry && cpuExceptionSequence(p->cpu) == exceptions + 1 &&
-           (cpuGetRegisters(p->cpu)[15] == 8 || cpuGetRegisters(p->cpu)[15] == 0xffff0008) &&
-           cpuGetRegisters(p->cpu)[14] == t.pc + t.instructionSize &&
-           cpuGetRegExternal(p->cpu, ARM_REG_NUM_SPSR) == t.cpsr &&
-           cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR) == ((t.cpsr & ~0xbfu) | 0x93))) ||
-        ((undefined || fetchAbort) && !guestTaken)) {
-        p->result.stop = undefined ? Imx1ProbeStop::unsupportedInstruction :
-                         !fetchAbort && !thumb && (t.instruction & 0x0f000f10) == 0x0e000f10 ?
-                         Imx1ProbeStop::unsupportedCp15 : Imx1ProbeStop::exception;
-        if (fetchAbort) { p->result.address = t.pc; p->result.value = fsr; p->result.size = t.instructionSize; }
-        return false;
-    }
-    if (p->options.diagnosticSnapshot) {
-        p->recent[p->recentNext]=recent;
-        p->recentNext=(p->recentNext+1)%4096;
-        if (p->recentCount<4096) ++p->recentCount;
-    }
-    p->blPrefix = thumb && (t.instruction & 0xf800) == 0xf000;
-    p->blNextPc = t.pc + 2;
-    const bool contextReturn = !thumb && passes &&
-        (((t.instruction & 0x0ffffff0) == 0x01b0f000) ||
-         ((t.instruction & 0x0fffffff) == 0x025ef004) ||
-         ((t.instruction & 0x0e508000) == 0x08508000));
-    // A scheduler can resume another task before returning to the interrupted BL suffix.
-    if (contextReturn) {
-        const auto* registers = cpuGetRegisters(p->cpu);
-        const auto cpsr = cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR);
-        for (size_t n = p->interruptedPrefixCount; n > 0; --n) {
-            const auto& saved = p->interruptedPrefixes[n - 1];
-            if ((t.cpsr & 31) == saved.mode && registers[15] == saved.pc &&
-                cpsr == saved.cpsr && registers[14] == saved.lr && registers[13] == saved.sp) {
-                p->blPrefix = true;
-                p->blNextPc = saved.pc;
-                p->interruptedPrefixes[n - 1] = p->interruptedPrefixes[--p->interruptedPrefixCount];
-                break;
-            }
-        }
-    }
-    ++p->retired;
-    stepped[step % 3] = {step, t.pc, t.instruction, cycles, uint32_t(p->result.busAccesses - busBefore), lastBusAddress,
-                         !thumb && !entered && !fetchAbort && p->work == workBefore + 1 &&
-                             p->result.cs5WaitClocks == cs5Before && p->result.idleHclk == idleBefore &&
-                             p->result.irqEntries + p->result.fiqEntries == entriesBefore};
-    if (p->options.bootstrapPeripherals && quietCycles && cycles <= quietCycles &&
-        cpuArm920ClockMode(p->cpu) == quietMode) {
-        deferredCycles += cycles;
-        quietCycles -= cycles;
-    } else if (p->options.bootstrapPeripherals) {
-        if (!p->chargeDeferred()) { p->clockBoundary(); return false; }
-        // The write that turned the CPU's own clock off ends there. The time after it passes in the wait loop.
-        if (p->peripherals.cpuClockHeld(cpuArm920ClockMode(p->cpu))) return true;
-        // An access charged the span so far. When a new span starts here, in the same clock mode and with no bus
-        // stall to finish, this instruction's cycles wait in it, which gives the state their own charge would.
-        // With a clock boundary pending they are charged below first, so the stop comes with them charged.
-        if (cpuArm920ClockMode(p->cpu) == quietMode && p->graphicsWireStatus == Imx1BootstrapAccess::ok &&
-            !p->peripherals.systemPllBusStallPending()) {
-            uint64_t side = 0;
-            const uint64_t span = p->quietCpuCycles(quietMode, true, false, &side);
-            if (span > cycles && p->boundaryStatus() == Imx1BootstrapAccess::ok) {
-                deferredCycles = cycles;
-                quietCycles = span - cycles;
-                boardSlack = side > span ? side - span : 0;
-                spanCrosses = false;
-                linesPending = true;
-                return true;
-            }
-        }
-        const auto graphicsStatus = p->advanceGraphicsCpu(cycles, p->peripherals.cpuReferencePeriod(cpuArm920ClockMode(p->cpu)));
-        if (graphicsStatus != Imx1BootstrapAccess::ok) {
-            p->result.stop = Imx1ProbeStop::unsupportedPeripheral;
-            p->result.peripheralStatus = graphicsStatus;
-            return false;
-        }
-        if (p->graphicsMemory) p->graphicsFrame.advance(p->cs5Configuration, *p->graphicsMemory, p->peripherals.eimState());
-        p->peripherals.advanceCpuCycles(cycles, cpuArm920ClockMode(p->cpu), p->options.assumeMpllSettled);
-        if (p->clockBoundary()) return false;
-    }
-    return true;
+    return finishStep(p, {workBefore, busBefore, cs5Before, idleBefore, entriesBefore, exceptions, cycles, fsr, thumb,
+                          passes, undefined, fetchAbort, p->options.diagnosticSnapshot ? &recent : nullptr});
 }
 
 // The CPU's code hooks: the machine's own, and in Fast the armed pc stops too when there's room. Setting the same
@@ -3674,6 +3785,90 @@ static void syncPcStopHooks(Probe* p) {
     }
 }
 
+// Exact's quiet-span runner: whether cpuArm920RunExact may run word i as runStep would run it with nothing else to
+// do. False for words runStep has to see itself: coprocessor words (CP15, its clock check and operand), SWI, NV,
+// MSR and the S forms that load the CPSR from the SPSR (they can unmask an interrupt or end an interrupted Thumb BL
+// pair's handler, contextReturn), the UART poll's branch back (its stepped record), and words runStep refuses. Words
+// where only the word matters get the run note, which holds while the slot holds the word.
+static bool exactCheck(void* context, uint32_t i, uint8_t* note, uint8_t bit) {
+    auto& p = *static_cast<Probe*>(context);
+    if ((i & 0x0c000000) == 0x0c000000 || i >> 28 == 15 || (i & 0x0fb000f0) == 0x01200000 ||
+        (i & 0x0fb00000) == 0x03200000 || (i & 0x0e400000) == 0x08400000 ||
+        ((i & 0x0c000000) == 0 && ((i >> 12) & 15) == 15 && (i & 0x00100000)) || i == 0x0afffffcu || i == 0x1afffffcu)
+        return false;
+    if (!bootstrapCheckUsesState(i)) {
+        if (!((note[0] & bit) ? (note[1] & bit) != 0 : wordChecked(i, note, bit))) return false;
+        note[2] |= bit;
+        return true;
+    }
+    // As runStep's check: only an instruction that passes its condition is looked at.
+    const auto& v = p.cpuView;
+    const uint32_t cpsr = cpuStepCpsr(v);
+    return !condition(i, cpsr) ||
+           bootstrapInstructionChecked(i, v.regs, cpsr, *v.spsr, p.guestExceptions && cpuArm920AlignmentFaults(p.cpu));
+}
+
+// Exact: after a step, the instructions that follow while the quiet span holds run in one cpuArm920RunExact call
+// instead of a step each, with the same results. Each one is an instruction the step would have run with nothing to
+// look at: the span is quiet (no charge, interrupt lines unchanged), so runStep's checks before it all pass and its
+// charge only defers the clocks, and they stay so through the run because everything that could change them ends it.
+// Before an instruction: a pc stop, code hook or the graphics sample pc (stops), a fetch the inline hit doesn't
+// answer, a word exactCheck refuses, the GPIO event's step, the work bound, the slice's last instruction, and the
+// span's clocks (budget). After one: an access that isn't plain memory or fails (exactAccess, the step's time and
+// trace are brought up to it first), a data cache guard refusal, an exception, a switch to Thumb, a slow path reason
+// (an unmask with an interrupt due, among them). The run's last instruction then goes through finishStep as the
+// step's own would. Instructions before it only retire, count their work and defer their clocks; the stepped
+// records skipUartPollStepped reads only matter for its three words, and the run never ends a round of them (the
+// branch back runs as a step). most is the most instructions; ran gets how many ran. False where runStep would be.
+static bool runExact(Probe* p, uint64_t most, const uint32_t* stops, uint32_t stopCount, uint32_t& ran) {
+    ran = 0;
+    const ArmCpuStepView& v = p->cpuView;
+    if (!quietCycles || linesPending || p->blPrefix || p->interruptedPrefixCount || p->prefixCapacityExceeded ||
+        p->failed || *v.waiting || *v.t || (*v.controlWord >> 30) != quietMode || cpuStepInterruptDue(v) ||
+        !p->peripherals.mcuEnabled() || p->peripherals.mcuWakePending() || p->peripherals.systemStopped())
+        return true;
+    if (p->bounds) {
+        if (p->boundReached()) return true;
+        const uint64_t used = p->work - p->sliceWorkStart;
+        most = std::min(most, p->bounds->work - used - 1);
+    }
+    if (!p->result.gpioEventApplied && p->options.gpioEventAfterInstructions &&
+        p->options.gpioEventAfterInstructions >= p->retired)
+        most = std::min(most, p->options.gpioEventAfterInstructions - p->retired);
+    if (!most) return true;
+    const uint64_t retired = p->retired, cs5Before = p->result.cs5WaitClocks, idleBefore = p->result.idleHclk,
+                   entriesBefore = p->result.irqEntries + p->result.fiqEntries, exceptions = *v.exceptionSequence;
+    p->graphicsSampledPin = 32;
+    p->graphicsSampleOffset = 0;
+    p->exact.cpsrRest = (*v.q ? 0x08000000u : 0) | (*v.i ? 0x80u : 0) | (*v.f ? 0x40u : 0) | *v.m;
+    p->exact.synced = false;
+    p->exact.busCount = UINT32_MAX;
+    ArmExactRun run;
+    p->exact.run = &run;
+    const uint32_t clocks = cpuArm920RunExact(p->cpu, uint32_t(std::min<uint64_t>(quietCycles, UINT32_MAX / 2)),
+                                              uint32_t(std::min<uint64_t>(most, UINT32_MAX / 2)), stops, stopCount,
+                                              exactCheck, p, &run);
+    p->exact.run = nullptr;
+    // clocks is dropped: jitHint.pending is 0 between batches, so a run adds nothing the step doesn't charge.
+    if (!run.count) return true;
+    ran = run.count;
+    ++exactRuns;
+    exactRetired += run.count;
+    const uint32_t cpsr = run.flags | p->exact.cpsrRest;
+    if (!p->exact.synced) {
+        p->retired += run.count - 1;
+        p->work += run.count - 1;
+        deferredCycles += run.accBefore;
+        quietCycles -= run.accBefore;
+        p->exact.workBefore = p->work;
+        ++p->work;
+        p->result.trace = {retired + run.count - 1, run.pc, run.instr, cpsr, 0, 4};
+    }
+    const uint64_t busBefore = p->exact.busCount == run.count - 1 ? p->exact.busBefore : p->result.busAccesses;
+    return finishStep(p, {p->exact.workBefore, busBefore, cs5Before, idleBefore, entriesBefore, exceptions,
+                          clocks - run.accBefore, 0, false, condition(run.instr, cpsr), false, false, nullptr});
+}
+
 static void runSlice(Imx1Machine* machine, uint32_t retiredBudget, uint64_t idleHclkLimit) {
     auto* p = machine->probe;
     if (p->stopped || p->terminal || !retiredBudget) return;
@@ -3685,6 +3880,7 @@ static void runSlice(Imx1Machine* machine, uint32_t retiredBudget, uint64_t idle
         return;
     }
     p->result.stop = Imx1ProbeStop::budget;
+    p->cpuView = cpuStepView(p->cpu);
     // A round seen in an earlier slice may be from before a state load.
     for (auto& e : stepped) e.step = UINT64_MAX;
     // Crossing starts afresh each slice, so a state load runs as the slice after a save would.
@@ -3700,18 +3896,41 @@ static void runSlice(Imx1Machine* machine, uint32_t retiredBudget, uint64_t idle
         // Exact: UART status polls pass at once (skipUartPollStepped). Not with an observer, which sees every step.
         const bool pollSkip = !p->fastEngine && p->options.bootstrapPeripherals && !p->observer &&
                               !p->options.diagnosticSnapshot && !p->options.busObserver;
+        // The stops runExact leaves to the step: pc stops, code hooks and the graphics sample's pc. Built once per
+        // slice, as pc stops and code hooks only change between slices.
+        uint32_t stops[imx1MachineMaximumPcStops + imx1MachineMaximumCodeHooks + 1];
+        uint32_t stopCount = 0;
+        const bool runnerOn = pollSkip && exactRunner && !p->options.cs5ConfigurationObserver &&
+                              !p->options.cs5ResetObserver && !p->options.cs4Observer;
+        if (runnerOn) {
+            if (p->pcStop.armed)
+                for (unsigned i = 0; i < p->pcStop.count; ++i) stops[stopCount++] = p->pcStop.pcs[i];
+            for (unsigned i = 0; i < p->codeHooks.count; ++i) stops[stopCount++] = p->codeHooks.pcs[i];
+            stops[stopCount++] = 0x200b9cd4;
+        }
         for (uint32_t slice = 0; slice < retiredBudget; ++slice) {
             if (!runStep(p, idleHclkLimit)) break;
-            if (!pollSkip || slice + 2 >= retiredBudget || !p->uartPollCandidate()) continue;
-            // The slice always ends on a step.
-            uint64_t hard = retiredBudget - slice - 2;
-            if (p->bounds) {
-                const uint64_t used = p->work - p->sliceWorkStart;
-                hard = used + 1 >= p->bounds->work ? 0 : std::min(hard, p->bounds->work - used - 1);
+            if (pollSkip && slice + 2 < retiredBudget && p->uartPollCandidate()) {
+                // The slice always ends on a step.
+                uint64_t hard = retiredBudget - slice - 2;
+                if (p->bounds) {
+                    const uint64_t used = p->work - p->sliceWorkStart;
+                    hard = used + 1 >= p->bounds->work ? 0 : std::min(hard, p->bounds->work - used - 1);
+                }
+                if (!p->result.gpioEventApplied && p->options.gpioEventAfterInstructions > p->retired)
+                    hard = std::min(hard, p->options.gpioEventAfterInstructions - p->retired);
+                const uint64_t skipped = p->skipUartPollStepped(hard);
+                slice += uint32_t(skipped);
+                if (skipped) continue;
             }
-            if (!p->result.gpioEventApplied && p->options.gpioEventAfterInstructions > p->retired)
-                hard = std::min(hard, p->options.gpioEventAfterInstructions - p->retired);
-            slice += uint32_t(p->skipUartPollStepped(hard));
+            // The quiet span's next instructions in one run; the slice's last one is left to a step. The run's last
+            // instruction is never the poll's branch back, so the skip above would find nothing after it.
+            if (runnerOn && slice + 2 < retiredBudget) {
+                uint32_t ran;
+                const bool going = runExact(p, retiredBudget - slice - 2, stops, stopCount, ran);
+                slice += ran;
+                if (!going) break;
+            }
         }
     } else {
         // Fast: after each step, the rest of a quiet span runs in the JIT and on the lean path. Their instructions
@@ -3975,6 +4194,9 @@ bool imx1MachineSetCpuClockMultiplier(Imx1Machine* machine, uint32_t num, uint32
 }
 
 uint64_t imx1MachineLeanRetired(const Imx1Machine*) { return leanRetired; }
+uint64_t imx1MachineExactRetired(const Imx1Machine*) { return exactRetired; }
+uint64_t imx1MachineExactRuns(const Imx1Machine*) { return exactRuns; }
+void imx1SetExactRunner(bool on) { exactRunner = on; }
 
 uint64_t imx1MachineJitRetired(const Imx1Machine*) { return jitRetired; }
 
@@ -4587,6 +4809,7 @@ void imx1MachineStop(Imx1Machine* machine) {
     p->peripherals.setI2cObserver(nullptr, nullptr);
     p->peripherals.setI2cBus(nullptr);
     p->options = {};
+    cpuArm920SetCheckWindows(p->cpu, nullptr);
     p->observer = nullptr; p->observerContext = nullptr;
     p->stopped = true;
     // The core lives on, but nothing runs it again: give back the JIT's memory.

@@ -225,6 +225,7 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     line.valid = true;
     ic->arm920Tags[segment][victim] = line.base;
     line.armDecoded = 0;
+    line.armNote[0] = line.armNote[1] = line.armNote[2] = 0;
     line.thumbDecoded = 0;
     ic->arm920Recent[segment] = uint8_t(victim);
     hint = uint8_t(victim);
@@ -245,6 +246,7 @@ bool icacheArm920Prefetch(struct icache* ic, uint32_t va, unsigned size, bool pr
     ic->arm920Prefetched = false;
     if (!icachePrvArm920Fetch(ic, va, size, privileged, fsr, word, &ic->arm920PrefetchLine)) return false;
     ic->arm920Prefetched = true;
+    ic->arm920PrefetchDecoded = false;
     ic->arm920PrefetchVa = va;
     ic->arm920PrefetchSize = uint8_t(size);
     ic->arm920PrefetchPrivileged = privileged;
@@ -319,6 +321,7 @@ void icacheArm920Apply(struct icache* ic, const Arm920SavedState& s) {
             to.valid = from.valid;
             ic->arm920Tags[segment][index] = to.valid ? to.base : 1;
             to.armDecoded = 0;
+            to.armNote[0] = to.armNote[1] = to.armNote[2] = 0;
             to.thumbDecoded = 0;
         }
     ic->arm920Prefetched = false;
@@ -415,7 +418,10 @@ void icacheSetCost(struct icache* ic, bool on, uint8_t core) {
     for (auto& m : ic->arm920DecodedArm) m.valid = false;
     for (auto& m : ic->arm920DecodedThumb) m.valid = false;
     for (auto& segment : ic->arm920Lines)
-        for (auto& line : segment) line.armDecoded = line.thumbDecoded = 0;
+        for (auto& line : segment) {
+            line.armDecoded = line.thumbDecoded = 0;
+            line.armNote[0] = line.armNote[1] = line.armNote[2] = 0;
+        }
     icacheInval(ic);  // lines hold slots charged under the old setting
 }
 
@@ -944,3 +950,58 @@ DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_MMU);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_MPU);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM920T);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM710T);
+
+bool icacheArm920FetchHeld(struct icache* ic, uint32_t va, bool privileged, uint32_t* instr, uint32_t* decoded,
+                           icache::Arm920Line** line) {
+    if ((va & 3) || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
+        return false;
+    if (va < 0x02000000u && ic->fcsePid) va |= *ic->fcsePid;
+    // icachePrvTranslateV4T's memo and earlier translations only: no walk.
+    ArmMmu* const mmu = ic->memorySystem.mmu;
+    auto& memo = ic->armV4Translation;
+    if (!(memo.valid && memo.page == va >> 12 && memo.privileged == privileged && memo.tlbWrites == mmu->tlbWrites &&
+          memo.permGen == ic->permGen && memo.ttp == mmu->transTablPA)) {
+        auto& earlier = ic->armV4Translations[(va >> 12) & 15];
+        if (!(earlier.valid && earlier.page == va >> 12 && earlier.privileged == privileged &&
+              earlier.tlbWrites == mmu->tlbWrites && earlier.permGen == ic->permGen && earlier.ttp == mmu->transTablPA))
+            return false;
+        memo = {earlier.page, earlier.paPage, earlier.tlbWrites, earlier.permGen, earlier.ttp, earlier.privileged,
+                earlier.cacheable, true};
+    }
+    if (!memo.cacheable) return false;
+    // icachePrvArm920Fetch's line lookup, without the fill.
+    const unsigned segment = (va >> 5) & 7;
+    const uint32_t* tags = ic->arm920Tags[segment];
+    unsigned index = ic->arm920Recent[segment] & 63;
+    if (tags[index] != maskLine(va)) {
+        uint8_t& hint = ic->arm920Hint[(va >> 5) & 2047];
+        if (tags[hint & 63] == maskLine(va)) index = hint & 63;
+        else {
+            index = icacheArm920Find(ic, segment, maskLine(va));
+            if (index >= 64) return false;
+            hint = uint8_t(index);
+        }
+        ic->arm920Recent[segment] = uint8_t(index);
+    }
+    // icacheFetch's slot decode.
+    auto& from = ic->arm920Lines[segment][index];
+    const unsigned slot = (va & 31) / 4;
+    const uint32_t word = from.words[slot];
+    if (!(from.armDecoded & (1u << slot))) {
+        auto& m = ic->arm920DecodedArm[(word ^ (word >> 12) ^ (word >> 24)) & 4095];
+        if (!m.valid || m.word != word) {
+            m.decoded = cpuDecodeArm<ARM_MEMORY_SYSTEM_ARM920T>(word);
+            m.cost = icachePrvCost<4>(ic, word);
+            m.word = word;
+            m.valid = true;
+        }
+        from.armExec[slot] = m.decoded;
+        from.armCost[slot] = m.cost;
+        from.armDecoded |= uint8_t(1u << slot);
+    }
+    *instr = word;
+    *decoded = from.armExec[slot];
+    ic->lastCost = from.armCost[slot];
+    *line = &from;
+    return true;
+}
