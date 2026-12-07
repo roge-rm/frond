@@ -516,7 +516,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeIpaq210, "hp-ipaq-210", "HP iPAQ 210", DeviceGroup5::hp, 200801, DeviceCohort5::ipaq210Nand,
      DeviceSupport5::experimentalDesktop, DeviceDetect5::ipaq210Update, 0, 0, DeviceBoard5::pxa310Ipaq210,
      DeviceArt::hpIpaq210, {false, false, false, false, false, false, false, true, true, false, false, false, false, false, false, 3}, 0, 2112u * 64 * 2048, 128u << 20, 128u << 20, DisplayMode::mode_480x640, 1u << 11, true,
-     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 32ull << 30,
      {false, "ipaq210", 480, 640, 0, 176, "Calendar|Start|OK|Messaging",
       "app1|app2|app3|app4|up|down|left|right|centre", -1, -1, -1, -1, false, true, false, "", "ipaq210"},
      0, 0, 624000000},
@@ -1464,11 +1464,15 @@ inline bool deviceProfileCardSizeValid5(int32_t type, DeviceCardSlot5 slot,
     return !rule.legacyCsd || legacyCardLayout(bytes/512,mult,size);
 }
 
-// Raw SD image sizes the CLI takes. Bounds are the largest standard-capacity card each device is
-// believed to read; the E2 stays at 1 GiB, and its minimum stays 512 bytes so old sessions load.
+// Slots that take SDHC cards, past 2 GiB.
+inline bool deviceProfileTakesSdhc5(const DeviceProfile5& p) { return p.board == DeviceBoard5::pxa310Ipaq210; }
+// Raw SD image sizes the CLI takes. Bounds are the largest card each device is believed to read,
+// standard capacity up to 2 GiB unless the slot takes SDHC; the E2 stays at 1 GiB, and its minimum
+// stays 512 bytes so old sessions load.
 inline bool deviceProfileSdSizeValid5(int32_t deviceType, uint64_t bytes) {
     if (!bytes || bytes % 512) return false;
     const auto* profile = deviceProfile5(deviceType);
+    if (bytes > (2048ull << 20) && !(profile && deviceProfileTakesSdhc5(*profile))) return false;
     if (profile && deviceProfileLinkedCards5(*profile))
         return deviceProfileCardSizeValid5(deviceType,DeviceCardSlot5::sd0,DeviceCardFamily5::sdsc,bytes);
     return !profile || (bytes >= profile->sdMin && bytes <= profile->sdMax);

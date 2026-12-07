@@ -96,7 +96,7 @@ inline SdResult loadSdImage(const std::filesystem::path& folder, int32_t deviceT
     if (::stat(source.c_str(), &st) < 0 || !S_ISREG(st.st_mode))
         return frondSdCandidate::fail("read", "Could not read the card image.");
     const uint64_t bytes = uint64_t(st.st_size);
-    if (!(compactFlash ? frondSdFile::validPayloadSize(bytes) : sdImageFits(deviceType, bytes))) return frondSdCandidate::fail("size", "sd card image has bad size");
+    if (!(compactFlash ? frondSdFile::validClassicSize(bytes) : sdImageFits(deviceType, bytes))) return frondSdCandidate::fail("size", "sd card image has bad size");
     if (bytes <= frondSdCandidate::ramMaxBytes && (!compactFlash || folder.empty())) {
         std::vector<uint8_t> image;
         if (!frondMachine::readBytes(source, image) || image.size() != bytes)
