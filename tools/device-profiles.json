@@ -4008,7 +4008,8 @@
         "usb-host"
       ],
       "hardware_supported": [
-        "microphone"
+        "microphone",
+        "compact-flash"
       ],
       "colour_lcd": false,
       "os": "windows-ce",

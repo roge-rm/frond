@@ -1341,7 +1341,8 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(caps.serial, DeviceHardware5::serial) | bit(caps.usb, DeviceHardware5::usb) |
            bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
            bit(caps.microphone, DeviceHardware5::microphone) | bit(p.frontend.camera, DeviceHardware5::camera) |
-           bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard);
+           bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard) |
+           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::compactFlash);
 }
 
 // What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
@@ -1355,8 +1356,7 @@ inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.deviceType == deviceTypeIpaq210)
         return uint32_t(DeviceHardware5::network) | uint32_t(DeviceHardware5::usb) |
-               uint32_t(DeviceHardware5::bluetooth) |
-               uint32_t(DeviceHardware5::compactFlash) | uint32_t(DeviceHardware5::usbHost);
+               uint32_t(DeviceHardware5::bluetooth) | uint32_t(DeviceHardware5::usbHost);
     uint32_t pending = 0;
     if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::infraredKeyboard);
