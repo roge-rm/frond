@@ -38,6 +38,10 @@ public:
     // socket comes back empty.
     void Restore(const CfAta::Bus* bus);
     void UpdatePins();
+    // The card's IREQ as the QuickLogic interrupt status sees it, in I/O mode only.
+    bool CardIrq() const;
+    using IrqChanged = void (*)(void* context);
+    void SetIrqChanged(IrqChanged changed, void* context) { irqChanged = changed; irqContext = context; }
 
     template <typename T> void SaveLoad(T& state) {
         uint8_t kind = uint8_t(card);
@@ -81,6 +85,8 @@ private:
     std::optional<SpitzCfEthernet> ethernet;
     Transmit transmit = nullptr;
     void* transmitContext = nullptr;
+    IrqChanged irqChanged = nullptr;
+    void* irqContext = nullptr;
 };
 }
 

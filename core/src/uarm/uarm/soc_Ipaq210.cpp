@@ -531,7 +531,7 @@ void SocIpaq210::Save(T& state) {
     systemStateSave(systemState, state);
     board->Save(state);
     vsdSave(card, state);
-    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 4);
+    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 5);
     if (!chunk) return;
     const char* id = cardInserted ? sdCardGetId() : "";
     std::strncpy(cardId, id, sizeof(cardId) - 1);
@@ -547,11 +547,12 @@ void SocIpaq210::Save(T& state) {
     quickLogic.cf.SaveLoad(helper);
     helper.DoBool(cfProtected).DoBuffer(cfCardId, sizeof(cfCardId));
     helper.DoBool(powerKey).Do64(powerReleaseAt);
+    quickLogic.SaveLoadInterrupts(helper);
 }
 
 void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     uint32_t version;
-    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 4, "iPAQ 210 board", version);
+    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 5, "iPAQ 210 board", version);
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     SaveLoadBoard(helper);
@@ -582,6 +583,10 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
         powerKey = false;
         powerReleaseAt = 0;
     }
+    if (version >= 5) {
+        quickLogic.SaveLoadInterrupts(helper);
+        quickLogic.UpdateIrq();
+    } else quickLogic.ResetInterrupts();  // Older sessions had no QuickLogic interrupt line.
     if (chunk->HasError() || cfCardId[sizeof(cfCardId) - 1] || !touch.AudioTimingValid(timerHz) || timerPhase >= timerUnit || uartPhase >= timerHz || framePhase >= timerHz || cardId[sizeof(cardId) - 1]) {
         loader.NotifyError();
         return;

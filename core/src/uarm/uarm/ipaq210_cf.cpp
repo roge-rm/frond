@@ -197,11 +197,15 @@ CfAta::Bus ipaq210Boot::CfSocket::AtaBus() {
             [](void* context) { static_cast<CfSocket*>(context)->UpdatePins(); }};
 }
 
+bool ipaq210Boot::CfSocket::CardIrq() const {
+    if (!Ready() || !config.IoMode()) return false;
+    return ethernet ? ethernet->Irq() : ata.Irq();
+}
+
 void ipaq210Boot::CfSocket::UpdatePins() {
     if (!registers) return;
-    // The card's interrupt (registry ClientIrq 0xdb) isn't wired yet: its GPIO is unknown, and atadisk.dll
-    // gets by polling the alternate status.
     for (const auto pin : detectPins) registers->SetGpioInput(pin, !Present());
+    if (irqChanged) irqChanged(irqContext);
 }
 
 void ipaq210Boot::CfSocket::ResetCard() {

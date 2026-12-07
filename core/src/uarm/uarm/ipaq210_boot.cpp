@@ -35,7 +35,15 @@ bool copyBootImage(ArmMem* memory, ReadPage readPage, unsigned page, uint32_t ad
 }
 }
 
-bool ipaq210Boot::QuickLogic::Attach(ArmMem* memory) {
+namespace {
+constexpr unsigned quickLogicIrqPin = 113;
+constexpr uint32_t cfIrq = 1u << 28, interruptSources = 0xf0000180;
+}
+
+bool ipaq210Boot::QuickLogic::Attach(ArmMem* memory, Pxa3xxRegisters& board) {
+    registers = &board;
+    cf.SetIrqChanged([](void* context) { static_cast<QuickLogic*>(context)->UpdateIrq(); }, this);
+    UpdateIrq();
     // QLPowerManager and QLUSB20FN map the first two windows; pcc_quicklogic.dll maps the CF socket's.
     return memRegionAdd(memory, 0, 0x20, Access, this) &&
            memRegionAddOpenBus(memory, 0x20, 0x40000 - 0x20) &&
@@ -50,6 +58,8 @@ bool ipaq210Boot::QuickLogic::Access(void* context, uint32_t address, uint_fast8
     uint32_t mask = 0, fixed = 0;
     switch (address & ~3u) {
         case 0: fixed = 0x10042; break;  // pcc_quicklogic.dll refuses the socket without this ID.
+        case 8: reg = &chip.interruptEnable; mask = interruptSources; break;
+        case 0xc: fixed = chip.cf.CardIrq() ? cfIrq : 0; break;
         case 0x10: reg = &chip.control; mask = 0x20000; break;
         case 0x18: reg = &chip.usbPower; mask = 0x10; break;
         case 0x40000: fixed = 1u << 16 | (chip.usbVbus ? 1u << 19 : 0); break; // GOTGCTL
@@ -68,11 +78,18 @@ bool ipaq210Boot::QuickLogic::Access(void* context, uint32_t address, uint_fast8
         std::memcpy(&data, buffer, size);
         const uint32_t lanes = (UINT32_MAX >> ((4 - size) * 8)) << shift;
         *reg = (*reg & ~(lanes & mask)) | ((data << shift) & mask);
+        if (reg == &chip.interruptEnable) chip.UpdateIrq();
     } else if (!write) {
         const uint32_t data = (reg ? *reg : fixed) >> shift;
         std::memcpy(buffer, &data, size);
     }
     return true;
+}
+
+void ipaq210Boot::QuickLogic::UpdateIrq() {
+    if (!registers) return;
+    const uint32_t status = cf.CardIrq() ? cfIrq : 0;
+    registers->SetGpioInput(quickLogicIrqPin, !(status & interruptEnable));
 }
 
 bool ipaq210Boot::MapBoard(ArmMem* memory, SocPxa3xx& soc, QuickLogic& quickLogic) {
@@ -83,7 +100,7 @@ bool ipaq210Boot::MapBoard(ArmMem* memory, SocPxa3xx& soc, QuickLogic& quickLogi
     // The boot ROM has unmapped itself from CS0.
     // A word load from the halfword pad list makes the OBM's final posted-write
     // readback land in an unused aperture. The loader discards that value.
-    return quickLogic.Attach(memory) && quickLogic.cf.Attach(memory, soc.Registers()) &&
+    return quickLogic.cf.Attach(memory, soc.Registers()) && quickLogic.Attach(memory, soc.Registers()) &&
            memRegionAddOpenBus(memory, 0x46190000, 4) &&
            memRegionAddOpenBus(memory, 0x14000000, 4) &&
            memRegionAdd(memory, 0x14200000, 4, bootBoardOutput, nullptr);
