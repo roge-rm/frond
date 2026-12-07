@@ -1,3 +1,5 @@
+#include "audio_queue.h"
+#include "pxa_PWM.h"
 #include "soc_Ipaq210.h"
 
 #include "CPU.h"
@@ -70,6 +72,9 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
     self.nand = self.board->FlashController().Flash();
     self.touch.Attach(*self.board);
     self.gauge.Attach(*self.board);
+    self.board->Registers().AttachResume(Resume, &self);
+    pxaRtcSetWakeCallback(self.board->Rtc(), Alarm, &self);
+    self.ApplyInputs(false);
     self.board->Registers().SetGpioInput(sdDetect, true);
     self.board->Registers().AttachGpioLevels(GpioLevels, &self);
     self.card = vsdInit(sdCardRead, sdCardWrite, 0);
@@ -93,6 +98,7 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
 }
 
 SocIpaq210::~SocIpaq210() {
+    touch.SetInput(nullptr);
     board.reset();
     if (cpu) cpuArm920Destroy(cpu);
     destroyPatchDispatch(patchDispatch);
@@ -155,7 +161,7 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
                                                             : uint64_t(remainingUnits / unitsPerCycle);
         const uint32_t timerLimit = (timerUnit - timerPhase + phasePerCycle - 1) / phasePerCycle;
         const uint32_t budget = std::min<uint64_t>(remaining, timerLimit);
-        const uint32_t idle = board->IdleCycles(budget, skipIdle);
+        const uint32_t idle = PowerSleeping() ? budget : board->IdleCycles(budget, skipIdle);
         const uint32_t executed = idle ? 0 : cpuCycleAnyKind(cpu, board->PeripheralStepPending() ? 1 : budget);
         const uint32_t elapsed = idle ? idle : executed;
         if (!elapsed) break;
@@ -168,9 +174,15 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
 }
 
 void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
-    board->TickNand();
-    if (dmaPending) dmaPending = board->TickDma();
-    if (sspPending) {
+    const bool asleep = PowerSleeping();
+    if (sleepingAudio != asleep) {
+        sleepingAudio = asleep;
+        touch.FenceInput(externalAudioFence || asleep);
+        if (asleep && audioQueue) audioQueueClear(audioQueue);
+    }
+    if (!asleep) board->TickNand();
+    if (!asleep && dmaPending) dmaPending = board->TickDma();
+    if (!asleep && sspPending) {
         sspPending = false;
         for (unsigned i = 0; i < 4; ++i) {
             pxaSspPeriodic(board->Ssp(i));
@@ -183,7 +195,10 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
     if (!added) return;
     const uint64_t seconds = ticks / timerHz;
     ticks += added;
+    if (ticks / timerHz != seconds) pxaRtcTick(board->Rtc());
+    if (asleep) return;
     pxaTimrTick(board->Timer(), added);
+    touch.Advance(added, timerHz, pcmEnabled && !pcmSuspended && !externalAudioFence ? audioQueue : nullptr);
     uartPhase += added * uartHz;
     if (uartPhase >= timerHz) {
         uartPhase -= timerHz;
@@ -193,9 +208,10 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
     if (framePhase >= timerHz) {
         framePhase -= timerHz;
         pxaLcdSetFramebufferDirty(board->Lcd());
+        pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
         pxaLcdTick(board->Lcd());
+        board->Registers().TickMiniLcd();
     }
-    if (ticks / timerHz != seconds) pxaRtcTick(board->Rtc());
 }
 
 void SocIpaq210::DumpMMU() { mmuDump(cpuGetMMU(cpu)); }
@@ -204,7 +220,16 @@ void SocIpaq210::PumpInput() {
     uint64_t now = ticks;
     if (now < nextInput) return;
     nextInput = now + timerHz / 1000;
-    keyEventQueue->Clear();
+    while (keyEventQueue->GetSize()) {
+        const auto event = keyEventQueue->Peek();
+        if (event.key == keyIdPower && !event.keyDown && powerKey && now < powerReleaseAt) break;
+        keyEventQueue->Pop();
+        if (event.key != keyIdPower || event.keyDown == powerKey) continue;
+        powerKey = event.keyDown;
+        if (powerKey) powerReleaseAt = now + timerHz / 10;
+        ApplyInputs(true);
+        board->Registers().SetExternalWakeInput(powerKey);
+    }
     if (!penEventQueue->GetSize() || (!penEventQueue->Peek().penDown && now < penReleaseAt)) return;
     const auto pen = penEventQueue->Pop();
     touch.SetPen(pen.penDown ? pen.x : 0, pen.penDown ? pen.y : 0, pen.penDown);
@@ -212,7 +237,106 @@ void SocIpaq210::PumpInput() {
     penDown = pen.penDown;
 }
 
-bool SocIpaq210::LcdEnabled() { return pxaLcdIsEnabled(board->Lcd()); }
+bool SocIpaq210::PowerSleeping() const { return board->Registers().Sleeping(); }
+
+void SocIpaq210::Alarm(void* context) {
+    auto& registers = static_cast<SocIpaq210*>(context)->board->Registers();
+    registers.SetSystemWake(1u << 31);
+    registers.SetApplicationWake(1u << 31);
+}
+
+void SocIpaq210::Resume(void* context, bool deep) {
+    auto& self = *static_cast<SocIpaq210*>(context);
+    ++self.powerWakes;
+    if (deep) {
+        cpuReset(self.cpu, ipaq210Boot::entry);
+        cpuWakeup(self.cpu);
+    }
+}
+
+void SocIpaq210::ApplyInputs(bool reportEdges) {
+    auto& registers = board->Registers();
+    const bool ac = battery.ExternalPower();
+    pmic.SetInputs(ac, usb, powerKey, reportEdges);
+    quickLogic.SetUsbPower(usb);
+    gauge.SetPower(battery, usb);
+    touch.SetHeadphones(headphones);
+    // Adapter detect is active low, QuickLogic VBUS is active high.
+    const bool external = ac || usb;
+    registers.SetGpioInput(91, !external);
+    registers.SetGpioInput(105, external && battery.Percent() == 100);
+    registers.SetGpioInput(106, external && battery.Percent() < 100);
+    registers.SetGpioInput(18, usb);
+}
+
+bool SocIpaq210::SetBattery(const BatteryPower& value) {
+    const bool inserted = !battery.ExternalPower() && value.ExternalPower();
+    battery = value;
+    ApplyInputs(true);
+    if (inserted) {
+        board->Registers().SetSystemWake(1u);
+        board->Registers().SetApplicationWake(1u);
+    }
+    return true;
+}
+
+void SocIpaq210::SetUsbCable(bool attached) {
+    if (usb == attached) return;
+    usb = attached;
+    ApplyInputs(true);
+    if (attached) {
+        board->Registers().SetSystemWake(1u);
+        board->Registers().SetApplicationWake(1u);
+    }
+}
+
+bool SocIpaq210::SetHeadphones(bool in) {
+    headphones = in;
+    touch.SetHeadphones(in);
+    return true;
+}
+
+uint8_t SocIpaq210::BacklightLevel() const {
+    if (PowerSleeping()) return 0;
+    const auto pwm = pxaPwmRegisters(board->Pwm(2));
+    if (!pwm.period) return 255;  // Eboot draws before the backlight driver sets PWM.
+    if (!board->Registers().ClockEnabled(33)) return 0;
+    if (pwm.duty & 0x400) return 255;
+    return std::min(255u, 255u * (pwm.duty & 0x3ff) / ((pwm.period & 0x3ff) + 1));
+}
+
+bool SocIpaq210::LcdEnabled() { return !PowerSleeping() && pxaLcdIsEnabled(board->Lcd()); }
+
+SoC::Attention SocIpaq210::GuestAttention() {
+    const auto& registers = board->Registers();
+    Attention indication;
+    if (registers.GpioOutput(5)) indication.ledColour = ledGreen;
+    else if (battery.ExternalPower() || usb)
+        indication.ledColour = battery.Percent() < 100 ? Attention::amber : ledGreen;
+    // The second NLed output has its own lamp.
+    indication.led = registers.GpioOutput(3);
+    return indication;
+}
+
+AudioInputDemand SocIpaq210::MicrophoneDemand() {
+    auto demand = touch.InputDemand();
+    demand.active &= !PowerSleeping() && board->Registers().ClockEnabled(24);
+    return demand;
+}
+
+void SocIpaq210::SetMicrophoneSource(const AudioInputSource* source) { touch.SetInput(source); }
+
+void SocIpaq210::SetAudioOutputFenced(bool fence) {
+    externalAudioFence = fence;
+    touch.FenceInput(fence || PowerSleeping());
+    if (fence && audioQueue) audioQueueClear(audioQueue);
+}
+
+void SocIpaq210::OnSetAudioQueue(AudioQueue*) { OnSetPcmSuspended(); }
+void SocIpaq210::OnSetPcmOutputEnabled() { OnSetPcmSuspended(); }
+void SocIpaq210::OnSetPcmSuspended() {
+    if (audioQueue && (!pcmEnabled || pcmSuspended)) audioQueueClear(audioQueue);
+}
 
 uint32_t* SocIpaq210::GetPendingFrame(uint32_t& first, uint32_t& last) {
     first = 0;
@@ -275,21 +399,34 @@ void SocIpaq210::Save(T& state) {
     systemStateSave(systemState, state);
     board->Save(state);
     vsdSave(card, state);
-    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 1);
+    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 2);
     if (!chunk) return;
     const char* id = cardInserted ? sdCardGetId() : "";
     std::strncpy(cardId, id, sizeof(cardId) - 1);
     cardId[sizeof(cardId) - 1] = '\0';
     SaveChunkHelper helper(*chunk);
     SaveLoadBoard(helper);
+    touch.SaveLoadAudio(helper);
+    gauge.SaveLoadLevel(helper);
+    quickLogic.SaveLoadUsb(helper);
 }
 
 void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
-    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 1, "iPAQ 210 board");
+    uint32_t version;
+    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 2, "iPAQ 210 board", version);
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     SaveLoadBoard(helper);
-    if (chunk->HasError() || timerPhase >= timerUnit || uartPhase >= timerHz || framePhase >= timerHz || cardId[sizeof(cardId) - 1]) {
+    if (version >= 2) {
+        touch.SaveLoadAudio(helper);
+        gauge.SaveLoadLevel(helper);
+        quickLogic.SaveLoadUsb(helper);
+    } else {
+        touch.ClearAudioTiming();
+        gauge.SetLegacyLevel();
+        quickLogic.ResetUsbIdleState();
+    }
+    if (chunk->HasError() || !touch.AudioTimingValid(timerHz) || timerPhase >= timerUnit || uartPhase >= timerHz || framePhase >= timerHz || cardId[sizeof(cardId) - 1]) {
         loader.NotifyError();
         return;
     }
@@ -302,6 +439,8 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     if (!loader.HasChunk(ChunkType::vsd)) loader.NotifyError();
     else if (cardInserted && sectors && !std::strcmp(cardId, sdCardGetId())) vsdLoad(card, loader);
     RestoreCard(cardInserted, cardId);
+    ApplyInputs(false);
+    pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
 }
 
 bool SocIpaq210::Save() { return savestate->Save(*this); }
@@ -320,6 +459,11 @@ bool SocIpaq210::Load(size_t size, void* data) {
         return false;
     }
     if (!RestoringCheckpoint()) {
+        touch.SetInput(nullptr);
+        if (audioQueue) audioQueueClear(audioQueue);
+        powerKey = false;
+        board->Registers().SetExternalWakeInput(false, false);
+        ApplyInputs(false);
         keyEventQueue->Clear();
         penEventQueue->Clear();
         if (penDown) touch.SetPen(0, 0, false);
@@ -353,6 +497,11 @@ void SocIpaq210::Reset() {
     if (!ipaq210Boot::LoadBootImages(mem, nand))
         std::fputs("iPAQ 210: could not reload the boot loader from NAND\n", stderr);
     SoC::Reset();
+    touch.SetInput(nullptr);
+    if (audioQueue) audioQueueClear(audioQueue);
+    powerKey = false;
+    board->Registers().SetExternalWakeInput(false, false);
+    ApplyInputs(false);
     jammedKey = keyInvalid;
     if (inserted) SdInsert();
 }

@@ -648,6 +648,21 @@ void cp15MMUConfigureArm920Bootstrap(struct ArmCP15MMU* cp15) {
     mmuSetR(cp15->mmu, false);
 }
 
+void cp15MMUResetPxa310(struct ArmCP15MMU* cp15) {
+    cp15->control = 0x00004072;
+    cp15->mmuSwitchCy = 0;
+    cp15->ttb = 0;
+    cp15->FSR = cp15->FAR = cp15->IFSR = 0;
+    cp15->CPAR = cp15->ACP = 0;
+    cpuSetCPAR(cp15->cpu, 0);
+    cpuClearSlowPath(cp15->cpu, SLOW_PATH_REASON_CP15);
+    cpuSetVectorAddr(cp15->cpu, 0);
+    cpuSetPid(cp15->cpu, 0);
+    mmuSetDomainCfg(cp15->mmu, 0);
+    mmuSetS(cp15->mmu, false);
+    mmuSetR(cp15->mmu, false);
+}
+
 void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15) {
     cp15->arm710 = true;
     cp15->control = 0x70;  // MMU, cache and write buffer off, little endian

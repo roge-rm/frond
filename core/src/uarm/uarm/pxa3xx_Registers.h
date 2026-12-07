@@ -24,6 +24,11 @@ public:
     Pxa3xxRegisters& operator=(const Pxa3xxRegisters&) = delete;
 
     void SetGpioInput(unsigned pin, bool level);
+    bool GpioOutput(unsigned pin) const;
+    void SetExternalWakeInput(bool level, bool reportEdge = true);
+    bool Sleeping() const { return powerMode == 2 || powerMode == 3 || powerMode == 6; }
+    using Resume = void (*)(void*, bool deep);
+    void AttachResume(Resume callback, void* context) { resume = callback; resumeContext = context; }
     using GpioLevels = uint32_t (*)(void* context, unsigned bank, uint32_t levels, uint32_t outputs);
     void AttachGpioLevels(GpioLevels levels, void* context) { gpioLevels = levels; gpioContext = context; }
     void SetSystemWake(uint32_t sources);
@@ -53,6 +58,8 @@ private:
     bool Power(uint32_t address, bool write, uint32_t& value);
     bool OneWire(uint32_t offset, bool write, uint32_t& value);
     void GpioIrq();
+    void UpdateExternalWakeIrq();
+    void ResumeSleep();
     void OneWireIrq();
     bool PerfCounter(uint8_t crn, uint8_t crm, bool read, uint32_t& value);
     void SyncCycleCounter();
@@ -64,6 +71,7 @@ private:
     std::array<uint16_t, 0x67c / 4> pinControl{};
     std::array<uint32_t, 5> miniLcd{{1, 0, 0, 0, 0}};
     uint32_t miniLcdFrames = 0;
+    uint32_t wtmControl = 0;
     std::array<uint32_t, 17> dmc{};
     uint32_t usbDmaControl = 0;
     uint32_t usbControl = 0;
@@ -88,6 +96,8 @@ private:
     void* gpioContext = nullptr;
     OneWireTransfer oneWireTransfer = nullptr;
     void* oneWireContext = nullptr;
+    Resume resume = nullptr;
+    void* resumeContext = nullptr;
 };
 
 #endif

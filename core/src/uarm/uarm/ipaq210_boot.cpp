@@ -4,6 +4,7 @@
 #include "mem_open_bus.h"
 #include "pxa_AC97.h"
 #include "soc_PXA3xx.h"
+#include "audio_queue.h"
 
 #include <algorithm>
 #include <cstring>
@@ -46,11 +47,16 @@ bool ipaq210Boot::QuickLogic::Access(void* context, uint32_t address, uint_fast8
     auto& chip = *static_cast<QuickLogic*>(context);
     if ((size != 1 && size != 2 && size != 4) || address % size) return false;
     uint32_t* reg = nullptr;
-    uint32_t mask = 0;
+    uint32_t mask = 0, fixed = 0;
     switch (address & ~3u) {
         case 0x10: reg = &chip.control; mask = 0x20000; break;
         case 0x18: reg = &chip.usbPower; mask = 0x10; break;
+        case 0x40000: fixed = 1u << 16 | (chip.usbVbus ? 1u << 19 : 0); break; // GOTGCTL
+        case 0x40008: reg = &chip.usbAhb; mask = 0x1ff; break;
+        case 0x40010: fixed = 1u << 31; break;  // AHB idle, reset and flush commands complete.
         case 0x40014: reg = &chip.usbControl; mask = 0x80; break;
+        case 0x40040: fixed = 0x4f542000; break;  // Synopsys OTG 2.x ID.
+        case 0x40804: reg = &chip.usbDeviceControl; mask = 3; break;
         case 0x40440: reg = &chip.usbEndpointControl; mask = 0x1080; break;
         case 0x40e00: reg = &chip.peripheralClocks; mask = 3; break;
         default: break;  // No card, USB attachment or pending interrupt.
@@ -62,7 +68,7 @@ bool ipaq210Boot::QuickLogic::Access(void* context, uint32_t address, uint_fast8
         const uint32_t lanes = (UINT32_MAX >> ((4 - size) * 8)) << shift;
         *reg = (*reg & ~(lanes & mask)) | ((data << shift) & mask);
     } else if (!write) {
-        const uint32_t data = reg ? *reg >> shift : 0;
+        const uint32_t data = (reg ? *reg : fixed) >> shift;
         std::memcpy(buffer, &data, size);
     }
     return true;
@@ -94,26 +100,48 @@ bool ipaq210Boot::Prepare(ArmMem* memory, SocPxa3xx& soc, QuickLogic& quickLogic
            LoadBootImages(memory, soc.FlashController().Flash());
 }
 
-void ipaq210Boot::TouchCodec::Attach(SocPxa3xx& board) {
+ipaq210Boot::Wm9713::Wm9713() { ResetRegisters(); }
+
+void ipaq210Boot::Wm9713::ResetRegisters() {
+    registers.fill(0);
+    registers[0x02 / 2] = registers[0x04 / 2] = registers[0x06 / 2] = 0x8080;
+    registers[0x0c / 2] = 0xe808;
+    registers[0x12 / 2] = 0x8000;
+    registers[0x14 / 2] = 0xd600;
+    registers[0x26 / 2] = 0x7f00;
+    registers[0x28 / 2] = 0x0405;
+    registers[0x2a / 2] = 0x0410;
+    registers[0x2c / 2] = registers[0x32 / 2] = 48000;
+    playPhase = recordPhase = outputPhase = playSample = 0;
+}
+
+void ipaq210Boot::Wm9713::Attach(SocPxa3xx& board) {
     soc = &board;
     pxaAC97clientAdd(soc->Audio(), Ac97PrimaryAudio, Read, Write, this);
     pxaAC97clientAdd(soc->Audio(), Ac97PrimaryModem, Read, Write, this);
     soc->Registers().SetGpioInput(89, false);
+    SetHeadphones(headphones);
 }
 
-void ipaq210Boot::TouchCodec::SetPen(unsigned screenX, unsigned screenY, bool pressed) {
+void ipaq210Boot::Wm9713::SetPen(unsigned screenX, unsigned screenY, bool pressed) {
     x = 512 + std::min(screenX, 479u) * 3072 / 479;
     y = 512 + std::min(screenY, 639u) * 3072 / 639;
     down = pressed;
     soc->Registers().SetGpioInput(89, down);
 }
 
-bool ipaq210Boot::TouchCodec::Read(void* context, uint32_t address, uint16_t* value) {
-    const auto& codec = *static_cast<TouchCodec*>(context);
+bool ipaq210Boot::Wm9713::Read(void* context, uint32_t address, uint16_t* value) {
+    const auto& codec = *static_cast<Wm9713*>(context);
     switch (address) {
         case 0x00: *value = 0x6174; break;
-        case 0x26: *value = codec.registers[address / 2] | 0xf; break;
-        case 0x54: *value = codec.down ? 0x2000 : 0; break;
+        case 0x26: *value = (codec.registers[address / 2] & 0x7f00) | 0xf; break;
+        case 0x54: {
+            constexpr unsigned pins[] = {1, 6, 7, 8};
+            const uint16_t pin = 1u << pins[(codec.registers[0x5a / 2] >> 6) & 3];
+            *value = (codec.registers[address / 2] & ~(pin | 0x2000)) |
+                     (codec.down ? 0x2000 : 0) | (codec.headphones ? 0 : pin);
+            break;
+        }
         case 0x7a: *value = codec.sample | (codec.down ? 0x8000 : 0); break;
         case 0x7c: *value = 0x574d; break;
         case 0x7e: *value = 0x4c13; break;
@@ -122,8 +150,13 @@ bool ipaq210Boot::TouchCodec::Read(void* context, uint32_t address, uint16_t* va
     return true;
 }
 
-bool ipaq210Boot::TouchCodec::Write(void* context, uint32_t address, uint16_t value) {
-    auto& codec = *static_cast<TouchCodec*>(context);
+bool ipaq210Boot::Wm9713::Write(void* context, uint32_t address, uint16_t value) {
+    auto& codec = *static_cast<Wm9713*>(context);
+    if (!address) {
+        codec.ResetRegisters();
+        return true;
+    }
+    if (address == 0x28 || address >= 0x7c) return true;
     // The touch driver polls bit 9 for the end of a single X or Y conversion.
     if (address == 0x74 && (value & 0x200)) {
         codec.sample = (value & 7) == 2 ? codec.x : codec.y;
@@ -133,17 +166,118 @@ bool ipaq210Boot::TouchCodec::Write(void* context, uint32_t address, uint16_t va
     return true;
 }
 
+void ipaq210Boot::Wm9713::SetHeadphones(bool in) {
+    headphones = in;
+    soc->Registers().SetGpioInput(9, in);
+}
+
+void ipaq210Boot::Wm9713::SetInput(const AudioInputSource* source) {
+    if (input.disarm) input.disarm(input.context);
+    input = source ? *source : AudioInputSource{};
+    if (inputFenced && input.fence) input.fence(input.context, true);
+}
+
+void ipaq210Boot::Wm9713::FenceInput(bool fence) {
+    if (inputFenced == fence) return;
+    inputFenced = fence;
+    if (input.fence) input.fence(input.context, fence);
+}
+
+unsigned ipaq210Boot::Wm9713::PlaybackRate() const {
+    if (registers[0x26 / 2] & 0x5200) return 0;
+    return (registers[0x2a / 2] & 1) ? std::clamp<unsigned>(registers[0x2c / 2], 8000, 48000) : 48000;
+}
+
+unsigned ipaq210Boot::Wm9713::RecordRate() const {
+    if (registers[0x26 / 2] & 0x5100) return 0;
+    return (registers[0x2a / 2] & 1) ? std::clamp<unsigned>(registers[0x32 / 2], 8000, 48000) : 48000;
+}
+
+AudioInputDemand ipaq210Boot::Wm9713::InputDemand() const {
+    const auto mux = registers[0x14 / 2];
+    const unsigned left = (mux >> 3) & 7, right = mux & 7;
+    const auto rate = RecordRate();
+    const bool microphone = left < 2 || right < 2;
+    const auto route = !microphone ? AudioInputRoute::analogIn :
+                       headphones ? AudioInputRoute::externalMic : AudioInputRoute::internalMic;
+    return {rate && !(registers[0x12 / 2] & 0x8000), inputFenced, route, rate, 1};
+}
+
+uint32_t ipaq210Boot::Wm9713::MixOutput(uint32_t sample) const {
+    const uint16_t dac = registers[0x0c / 2];
+    const bool mono = !headphones && (dac & 0x4000) && !(dac & 0x2000);
+    const uint16_t out = registers[(headphones ? 0x04 : mono ? 0x08 : 0x02) / 2];
+    if ((dac & (headphones ? 0x8000 : mono ? 0x2000 : 0x4000))) return 0;
+    const auto mix = [dac](int16_t pcm, unsigned shift, uint8_t volume) -> int16_t {
+        if (volume & 0x80) return 0;
+        // DAC PGA steps are 1.5 dB, output steps 1 dB. Apply the host mix in fixed point.
+        constexpr unsigned dacGain[] = {4076, 3430, 2886, 2428, 2043, 1719, 1446, 1217};
+        constexpr unsigned outGain[] = {1024, 913, 813, 725, 646, 575};
+        const unsigned d = (dac >> shift) & 31, v = volume & 63;
+        int64_t value = int64_t(pcm) * dacGain[d % 8] * outGain[v % 6];
+        value /= int64_t{1024} * 1024 * (1 << (2 * (d / 8) + v / 6));
+        return std::clamp<int64_t>(value, -32768, 32767);
+    };
+    const auto left = mix(int16_t(sample), 8, mono ? uint8_t(out) : uint8_t(out >> 8));
+    const auto right = mix(int16_t(sample >> 16), 0, uint8_t(out));
+    if (headphones) return uint16_t(left) | (uint32_t(uint16_t(right)) << 16);
+    const auto speaker = uint16_t((int(left) + int(right)) / 2);
+    return speaker | (uint32_t(speaker) << 16);
+}
+
+void ipaq210Boot::Wm9713::Advance(uint32_t timerTicks, uint32_t timerHz, AudioQueue* queue) {
+    if (!soc->Registers().ClockEnabled(24)) return;
+    const auto rate = PlaybackRate();
+    if (rate) {
+        playPhase += timerTicks * rate;
+        while (playPhase >= timerHz) {
+            playPhase -= timerHz;
+            pxaAC97clientClientWantData(soc->Audio(), Ac97PrimaryAudio, &playSample);
+        }
+    }
+    const auto demand = InputDemand();
+    if (demand.active) {
+        recordPhase += timerTicks * demand.rateNumerator;
+        while (recordPhase >= timerHz) {
+            recordPhase -= timerHz;
+            const uint16_t sample = input.pull && !demand.fenced ?
+                input.pull(input.context, demand.route, demand.rateNumerator, 1) : 0;
+            pxaAC97clientClientHaveData(soc->Audio(), Ac97PrimaryAudio, sample | (uint32_t(sample) << 16));
+        }
+    }
+    if (!queue) return;
+    outputPhase += timerTicks * 44100;
+    while (outputPhase >= timerHz) {
+        outputPhase -= timerHz;
+        audioQueuePush(queue, rate ? MixOutput(playSample) : 0);
+    }
+}
+
 ipaq210Boot::BatteryGauge::BatteryGauge() {
     // DS276x-compatible voltage (4.10 V), charge (2200 mAh) and temperature (25 C).
     memory.fill(0xff);
     std::fill_n(memory.begin(), 0x40, 0);
-    const auto store = [this](unsigned address, uint16_t value) {
-        memory[address] = value >> 8;
-        memory[address + 1] = value & 0xff;
-    };
-    store(0x0c, ((4100000 + 2440) / 4880) << 5);
-    store(0x10, 2200 * 4);
-    store(0x18, 25 * 256);
+    SetPower({}, false);
+    Store(0x18, 25 * 256);
+}
+
+void ipaq210Boot::BatteryGauge::Store(unsigned address, uint16_t value) {
+    memory[address] = value >> 8;
+    memory[address + 1] = value & 0xff;
+}
+
+void ipaq210Boot::BatteryGauge::SetPower(const BatteryPower& power, bool usb) {
+    const auto percent = power.Percent();
+    // DS276x reports voltage in 4.88 mV steps and charge in quarter-mAh.
+    const unsigned microvolts = 3300000 + percent * 8000;
+    Store(0x0c, ((microvolts + 2440) / 4880) << 5);
+    if (!powerSet || configuredPercent != percent) Store(0x10, 88 * percent);
+    configuredPercent = percent;
+    powerSet = true;
+    const bool external = power.ExternalPower() || usb;
+    // 1.5625 mA per signed current count for the 25 mOhm sense resistor.
+    const int counts = external ? (percent < 100 ? 320 : 0) : -96;
+    Store(0x0e, uint16_t(counts * 8));
 }
 
 void ipaq210Boot::BatteryGauge::Attach(SocPxa3xx& soc) {
@@ -185,6 +319,24 @@ uint8_t ipaq210Boot::BatteryGauge::Transfer(void* context, bool reset, uint8_t v
     return 0xff;
 }
 
+ipaq210Boot::Da9034::Da9034() {
+    // A mask bit of one disables the corresponding event interrupt.
+    std::fill_n(registers.begin() + 7, 4, 0xff);
+}
+
+void ipaq210Boot::Da9034::SetInputs(bool ac, bool usb, bool key, bool reportEdges) {
+    constexpr uint8_t charger = 1u << 3, onKey = 1u;
+    constexpr uint8_t usbDevice = 1u, validVbus = 7u << 4;
+    const uint8_t supply = (ac ? charger : 0) | (key ? onKey : 0);
+    const uint8_t vbus = usb ? usbDevice | validVbus : 0;
+    if (reportEdges) {
+        registers[1] |= (registers[5] ^ supply) & (charger | onKey);
+        if ((registers[6] ^ vbus) & usbDevice) registers[2] |= (1u << 2) | validVbus;
+    }
+    registers[5] = (registers[5] & ~(charger | onKey)) | supply;
+    registers[6] = (registers[6] & ~(usbDevice | validVbus)) | vbus;
+}
+
 bool ipaq210Boot::Da9034::Attach(PxaI2c* bus) {
     return bus && pxaI2cDeviceAdd(bus, Transfer, this);
 }
@@ -210,11 +362,17 @@ uint_fast8_t ipaq210Boot::Da9034::Transfer(void* context, ActionI2C action, uint
                 pmic.expectRegister = false;
                 pmic.address = value;
             } else {
-                pmic.registers[pmic.address++] = value;
+                const auto address = pmic.address++;
+                if (address >= 7) pmic.registers[address] = value;
             }
             return 1;
-        case i2cRx:
-            return pmic.selected ? pmic.registers[pmic.address++] : 0;
+        case i2cRx: {
+            if (!pmic.selected) return 0;
+            const auto address = pmic.address++;
+            const auto value = pmic.registers[address];
+            if (address >= 1 && address <= 4) pmic.registers[address] = 0;
+            return value;
+        }
     }
     return 0;
 }

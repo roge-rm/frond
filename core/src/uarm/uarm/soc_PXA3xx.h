@@ -46,6 +46,7 @@ public:
     PxaIc* Interrupts() const { return ic; }
     PxaI2c* PowerI2c() const { return powerI2c; }
     PxaLcd* Lcd() const { return lcd; }
+    PxaPwm* Pwm(unsigned index) const { return pwm[index]; }
     PxaMmc* Mmc(unsigned index) const { return index < mmc.size() ? mmc[index] : nullptr; }
     PxaUart* Uart(unsigned index) const { return index < uart.size() ? uart[index] : nullptr; }
     PxaSsp* Ssp(unsigned index) const { return index < ssp.size() ? ssp[index] : nullptr; }

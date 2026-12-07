@@ -4007,12 +4007,14 @@
         "compact-flash",
         "usb-host"
       ],
-      "hardware_supported": [],
+      "hardware_supported": [
+        "microphone"
+      ],
       "colour_lcd": false,
       "os": "windows-ce",
       "cpu_hz": 624000000,
       "original_hz": 624000000,
-      "sound": false,
+      "sound": true,
       "storage_slot": "sd",
       "card_sockets": [],
       "storage_slots": [
@@ -4068,7 +4070,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
-      "microphone": false,
+      "microphone": true,
       "vibrate": false,
       "serial": false,
       "keyboard": false,

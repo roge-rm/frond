@@ -515,7 +515,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     // The iPAQ 210 boots from its 256 MiB NAND, with spare, and has 128 MiB DDR.
     {deviceTypeIpaq210, "hp-ipaq-210", "HP iPAQ 210", DeviceGroup5::hp, 200801, DeviceCohort5::ipaq210Nand,
      DeviceSupport5::experimentalDesktop, DeviceDetect5::ipaq210Update, 0, 0, DeviceBoard5::pxa310Ipaq210,
-     DeviceArt::hpIpaq210, {}, 0, 2112u * 64 * 2048, 128u << 20, 128u << 20, DisplayMode::mode_480x640, 1u << 11, true,
+     DeviceArt::hpIpaq210, {false, false, false, false, false, false, false, true, true, false, false, false, false, false, false, 3}, 0, 2112u * 64 * 2048, 128u << 20, 128u << 20, DisplayMode::mode_480x640, 1u << 11, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
      {false, "ipaq210", 480, 640, 0, 176, "Calendar|Start|OK|Messaging",
       "app1|app2|app3|app4|up|down|left|right|centre", -1, -1, -1, -1, false, true, false, "", "ipaq210"},
@@ -1355,7 +1355,7 @@ inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.deviceType == deviceTypeIpaq210)
         return uint32_t(DeviceHardware5::network) | uint32_t(DeviceHardware5::usb) |
-               uint32_t(DeviceHardware5::bluetooth) | uint32_t(DeviceHardware5::microphone) |
+               uint32_t(DeviceHardware5::bluetooth) |
                uint32_t(DeviceHardware5::compactFlash) | uint32_t(DeviceHardware5::usbHost);
     uint32_t pending = 0;
     if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))

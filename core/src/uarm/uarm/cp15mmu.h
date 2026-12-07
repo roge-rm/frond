@@ -29,6 +29,7 @@ uint32_t cp15MMUClockMode(const struct ArmCP15MMU* cp15);
 void cp15MMUConfigureArm920Bootstrap(struct ArmCP15MMU* cp15);
 // ARM710A and ARM710T: their CP15 registers, low vectors, no FCSE, caches and MMU off. Unknown operations raise undefined.
 void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15);
+void cp15MMUResetPxa310(struct ArmCP15MMU* cp15);
 
 template <typename T>
 void cp15MMUSave(struct ArmCP15MMU* cp15, T& savestate);

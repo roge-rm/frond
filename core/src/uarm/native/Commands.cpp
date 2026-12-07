@@ -21,6 +21,7 @@
 #include "SoC.h"
 #include "RawPrintFile.h"
 #include "soc_Sibo.h"
+#include "soc_Ipaq210.h"
 #include "app_launcher.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -245,6 +246,19 @@ namespace {
         if (!BatteryPower::Parse(spec, battery)) return env.PrintUsage();
         auto* soc = static_cast<commands::Context*>(context)->soc;
         cout << "battery: " << (soc->SetBattery(battery) ? soc->Battery().Describe() : "unavailable") << endl;
+    }
+
+    void CmdUsbPower(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (args.size() > 1 || (!args.empty() && args[0] != "in" && args[0] != "out"))
+            return env.PrintUsage();
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        auto* ipaq = dynamic_cast<SocIpaq210*>(soc);
+        if (!ipaq) {
+            cout << "usb power: unavailable" << endl;
+            return;
+        }
+        if (!args.empty()) ipaq->SetUsbCable(args[0] == "in");
+        cout << "usb power: " << (ipaq->UsbCableAttached() ? "in" : "out") << endl;
     }
 
     void CmdPowerState(vector<string> args, cli::CommandEnvironment& env, void* context) {
@@ -811,6 +825,7 @@ namespace {
           .cmd = CmdSaveNand},
          {.name = "battery-state", .description = "Show the machine's battery setting.", .cmd = CmdBatteryState},
          {.name = "battery", .usage = "battery <max|level N|host N> [charging|battery]", .description = "Set the machine's battery and external power.", .cmd = CmdBattery},
+         {.name = "usb-power", .usage = "usb-power [in|out]", .description = "Show or set USB power on the iPAQ 210.", .cmd = CmdUsbPower},
          {.name = "power-state", .description = "Show standby and the wake count.", .cmd = CmdPowerState},
          {.name = "serialprinter", .usage = "serialprinter [status|clear|save <absolute path>]",
           .description = "Show, clear or save the raw serial printer output.", .cmd = CmdSerialPrinter},

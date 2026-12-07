@@ -4810,6 +4810,10 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
             mmuReset(cpu->memorySystem.mmu);
             if (cpu->model == ArmCpuModel::arm920t) cp15MMUConfigureArm920Bootstrap(cpu->cp15.cp15mmu);
             if (cpuModelIsArm710(cpu->model)) cp15MMUConfigureArm710(cpu->cp15.cp15mmu);
+            if (cpu->model == ArmCpuModel::pxa310) {
+                cpu->T = false;
+                cp15MMUResetPxa310(cpu->cp15.cp15mmu);
+            }
             break;
 
         case ARM_MEMORY_SYSTEM_MPU:

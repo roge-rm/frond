@@ -16,7 +16,20 @@ public:
     DisplayMode GetDisplayMode() override { return DisplayMode::mode_480x640; }
     bool GuestServicesSupported() const override { return false; }
     bool InstallsToCard() const override { return true; }
-    bool PowerButtonSupported() const override { return false; }
+    bool BatterySupported() const override { return true; }
+    bool SetBattery(const BatteryPower& value) override;
+    bool HeadphonesSupported() const override { return true; }
+    bool HeadphonesIn() const override { return headphones; }
+    bool SetHeadphones(bool in) override;
+    void SetUsbCable(bool attached);
+    bool UsbCableAttached() const { return usb; }
+    bool PowerSleeping() const override;
+    uint8_t BacklightLevel() const;
+    uint64_t PowerWakes() const override { return powerWakes; }
+    Attention GuestAttention() override;
+    AudioInputDemand MicrophoneDemand() override;
+    void SetMicrophoneSource(const AudioInputSource* source) override;
+    void SetAudioOutputFenced(bool fence) override;
     bool CardSwappedOnLoad() const { return cardSwapped; }
     Buffer GetRomData() override { return {}; }
     bool Save() override;
@@ -43,9 +56,9 @@ protected:
     void OnSetFramebufferDirty() override;
     bool OnSleep() override { return false; }
     void OnWakeup() override {}
-    void OnSetAudioQueue(AudioQueue*) override {}
-    void OnSetPcmOutputEnabled() override {}
-    void OnSetPcmSuspended() override {}
+    void OnSetAudioQueue(AudioQueue*) override;
+    void OnSetPcmOutputEnabled() override;
+    void OnSetPcmSuspended() override;
     void OnSdInsert() override;
     void OnSdRemount() override {}
     void OnSdEject() override;
@@ -53,6 +66,9 @@ protected:
 private:
     SocIpaq210() = default;
     void PumpInput();
+    void ApplyInputs(bool reportEdges);
+    static void Alarm(void* context);
+    static void Resume(void* context, bool deep);
     void Advance(uint64_t cycles, uint64_t phasePerCycle);
     void RestoreCard(bool wasInserted, const char* id);
     template <typename T> void SaveLoadBoard(T& helper);
@@ -63,7 +79,7 @@ private:
     std::unique_ptr<SocPxa3xx> board;
     ipaq210Boot::Da9034 pmic;
     ipaq210Boot::QuickLogic quickLogic;
-    ipaq210Boot::TouchCodec touch;
+    ipaq210Boot::Wm9713 touch;
     ipaq210Boot::BatteryGauge gauge;
     MemoryBuffer palette{};
     ArmRam* bootAlias = nullptr;
@@ -72,6 +88,9 @@ private:
     bool sdProtected = false;
     bool cardSwapped = false;
     bool skipIdle = true;
+    bool headphones = false, usb = false, powerKey = false;
+    bool externalAudioFence = false, sleepingAudio = false;
+    uint64_t powerWakes = 0, powerReleaseAt = 0;
     bool dmaPending = false, sspPending = false;
     uint64_t ticks = 0, timerPhase = 0;
     uint32_t uartPhase = 0, framePhase = 0;

@@ -16,7 +16,7 @@
 #define PXA_RTC_BASE 0x40900000UL
 #define PXA_RTC_SIZE 0x00001000UL
 
-#define SAVESTATE_VERSION 3
+#define SAVESTATE_VERSION 4
 
 struct PxaRtc {
     struct PxaIc *ic;
@@ -34,27 +34,41 @@ struct PxaRtc {
 
     uint32_t RTAR;  // RTC alarm
     uint32_t RTTR;  // RTC trim - we ignore this alltogether
-    uint8_t RTSR;   // RTC status
+    uint32_t RTSR;  // RTC status
     void (*wakeCallback)(void*);
     void* wakeContext;
+    uint32_t calendarAlarms[4];
 
     template <typename T>
     void DoSaveLoad(T &chunkHelper, uint32_t version) {
+        uint8_t legacyStatus = uint8_t(RTSR);
         if (version == 0) {
             uint32_t lastSeenTime = 0, RCNR = 0;
-            chunkHelper.Do32(lastSeenTime).Do32(RCNR).Do32(RTAR).Do32(RTTR).Do8(RTSR);
+            chunkHelper.Do32(lastSeenTime).Do32(RCNR).Do32(RTAR).Do32(RTTR).Do8(legacyStatus);
         } else {
-            chunkHelper.Do32(RTAR).Do32(RTTR).Do8(RTSR).Do64(lastAlarmCheck);
+            chunkHelper.Do32(RTAR).Do32(RTTR);
+            if (version >= 4) chunkHelper.Do32(RTSR);
+            else chunkHelper.Do8(legacyStatus);
+            chunkHelper.Do64(lastAlarmCheck);
         }
+        if (version < 4) RTSR = legacyStatus;
         if (version >= 2) chunkHelper.Do32(counterOffset);
         if (version >= 3)
             chunkHelper.DoBool(calendarSet).DoBool(calendarDatePending)
                 .Do32(calendarTime).Do32(calendarDate).Do32(stagedDate).Do32(calendarAnchor);
+        for (auto& alarm : calendarAlarms) {
+            if (version >= 4) chunkHelper.Do32(alarm);
+            else alarm = 0;
+        }
     }
 };
 
+static uint32_t pxaRtcAlarmFlags(const PxaRtc* rtc) {
+    return rtc->calendarEnabled ? 0x51 : 1;
+}
+
 static void pxaRtcPrvUpdateInterrupts(struct PxaRtc *rtc) {
-    pxaIcInt(rtc->ic, PXA_I_RTC_ALM, !!(rtc->RTSR & 1));
+    pxaIcInt(rtc->ic, PXA_I_RTC_ALM, !!(rtc->RTSR & pxaRtcAlarmFlags(rtc)));
     pxaIcInt(rtc->ic, PXA_I_RTC_HZ, !!(rtc->RTSR & 2));
 }
 
@@ -119,7 +133,8 @@ static void pxaRtcSyncCalendar(PxaRtc* rtc) {
 static void pxaRtcAlarmMatch(PxaRtc* rtc) {
     if (rtc->RTSR & 0x04) rtc->RTSR |= 1;
     // PXA27x 21.4.6.2: sleep wake is independent of RTSR[ALE].
-    if (rtc->wakeCallback) rtc->wakeCallback(rtc->wakeContext);
+    if (rtc->wakeCallback && (!rtc->calendarEnabled || (rtc->RTSR & 4)))
+        rtc->wakeCallback(rtc->wakeContext);
 }
 
 static void pxaRtcPrvUpdateAlarm(struct PxaRtc *rtc) {
@@ -135,11 +150,11 @@ static void pxaRtcPrvUpdateAlarm(struct PxaRtc *rtc) {
         rtc->lastAlarmCheck = now;
     }
 
-    pxaIcInt(rtc->ic, PXA_I_RTC_ALM, !!(rtc->RTSR & 1));
+    pxaIcInt(rtc->ic, PXA_I_RTC_ALM, !!(rtc->RTSR & pxaRtcAlarmFlags(rtc)));
 }
 
 PxaRtcRetained pxaRtcRetained(const PxaRtc* rtc) {
-    return {rtc->lastAlarmCheck, rtc->counterOffset, rtc->RTAR, rtc->RTTR, rtc->RTSR};
+    return {rtc->lastAlarmCheck, rtc->counterOffset, rtc->RTAR, rtc->RTTR, uint8_t(rtc->RTSR)};
 }
 
 void pxaRtcRestoreRetained(PxaRtc* rtc, const PxaRtcRetained& retained) {
@@ -189,6 +204,13 @@ static bool pxaRtcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
         return true;
     }
 
+    if (rtc->calendarEnabled && pa >= 6 && pa <= 9) {
+        auto& alarm = rtc->calendarAlarms[pa - 6];
+        if (write) alarm = *(uint32_t*)buf & (pa & 1 ? 0x1fffff : 0x7fffff);
+        else *(uint32_t*)buf = alarm;
+        return true;
+    }
+
     if (write) {
         val = *(uint32_t *)buf;
 
@@ -210,11 +232,13 @@ static bool pxaRtcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
                 break;
             }
 
-            case 2:
-                rtc->RTSR = (val & ~3UL) | ((rtc->RTSR & ~val) & 3UL);
+            case 2: {
+                const uint32_t status = rtc->calendarEnabled ? 0x53 : 3;
+                rtc->RTSR = (val & ~status) | ((rtc->RTSR & ~val) & status);
+                if (!rtc->calendarEnabled) rtc->RTSR &= 0xff;
                 pxaRtcPrvUpdateInterrupts(rtc);
-
                 break;
+            }
 
             case 3:
                 if (!(rtc->RTTR & 0x80000000UL)) rtc->RTTR = val;
@@ -264,6 +288,18 @@ struct PxaRtc *pxaRtcInit(struct ArmMem *physMem, struct PxaIc *ic, bool unixEpo
 void pxaRtcTick(struct PxaRtc *rtc) {
     pxaRtcPrvUpdateAlarm(rtc);
     pxaRtcTickHz(rtc);
+    if (!rtc->calendarEnabled || !rtc->calendarSet) return;
+    pxaRtcSyncCalendar(rtc);
+    for (unsigned alarm = 0; alarm < 2; ++alarm) {
+        const uint32_t status = 1u << (4 + alarm * 2), enable = status << 1;
+        const uint32_t day = rtc->calendarAlarms[2 * alarm], year = rtc->calendarAlarms[2 * alarm + 1];
+        const uint32_t dayMask = (year & 31) ? 0x1ffff : 0x7fffff;
+        if (!(rtc->RTSR & enable) || (rtc->RTSR & status) ||
+            (rtc->calendarTime & dayMask) != (day & dayMask) || rtc->calendarDate != year) continue;
+        rtc->RTSR |= status;
+        if (rtc->wakeCallback) rtc->wakeCallback(rtc->wakeContext);
+    }
+    pxaRtcPrvUpdateInterrupts(rtc);
 }
 
 void pxaRtcUseGuestClock(PxaRtc* rtc, uint32_t (*seconds)(void*), void* context) {

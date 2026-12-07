@@ -16,6 +16,7 @@ constexpr uint32_t gpioBase = 0x40e00000, mfpBase = 0x40e10000;
 constexpr uint32_t servicePowerBase = 0x40f50000, appPowerBase = 0x40f40000;
 constexpr uint32_t oneWireBase = 0x41b00000, clockBase = 0x41340000, oscillator = 0x41350000;
 constexpr uint32_t miniLcdBase = 0x46000000, dmcBase = 0x48100000, smcBase = 0x4a000000;
+constexpr uint32_t wtmControlAddress = 0x43000010;
 constexpr uint32_t d0cs = 1u << 26;
 constexpr unsigned oneWireIrq = 44;
 constexpr uint32_t pmuEnable = 1, pmuResetEvents = 2, pmuResetCycles = 4, pmuDivide = 8;
@@ -28,7 +29,7 @@ struct Region {
 constexpr Region regions[] = {
     {gpioBase, 0x1000}, {mfpBase, 0x10000}, {servicePowerBase, 0xc0}, {servicePowerBase + 0xe4, 0x3c},
     {appPowerBase, 0x1000}, {oneWireBase, 0x1000}, {clockBase, 0x1000}, {oscillator, 0x1000},
-    {0x54100000, 0x600}, {0x54101080, 4}, {miniLcdBase, 0x10000}, {dmcBase, 0x1000}, {smcBase, 0x1000},
+    {wtmControlAddress, 4}, {0x54100000, 0x600}, {0x54101080, 4}, {miniLcdBase, 0x10000}, {dmcBase, 0x1000}, {smcBase, 0x1000},
 };
 
 // PXA31x pad addresses, Vol. I table 16.
@@ -113,6 +114,11 @@ bool Pxa3xxRegisters::Access(void* context, uint32_t address, uint_fast8_t size,
 }
 
 bool Pxa3xxRegisters::Transfer(uint32_t address, bool write, uint32_t& value) {
+    // CTMCR is used by the OAL before storing the suspend hand-off in SRAM.
+    if (address == wtmControlAddress) {
+        valueRegister(wtmControl, write, value, 0x0d);
+        return true;
+    }
     const uint32_t base = address & ~0xfffu, offset = address & 0xfff;
     if (address >= mfpBase && address < mfpBase + 0x10000) {
         const auto pad = address - mfpBase;
@@ -243,6 +249,11 @@ void Pxa3xxRegisters::SetGpioInput(unsigned pin, bool level) {
     GpioIrq();
 }
 
+bool Pxa3xxRegisters::GpioOutput(unsigned pin) const {
+    const auto& bank = banks[pin / 32];
+    return (bank.outputs & bank.direction) & (1u << (pin % 32));
+}
+
 void Pxa3xxRegisters::GpioIrq() {
     pxaIcInt(ic, PXA_I_GPIO_0, banks[0].edges & 1);
     pxaIcInt(ic, PXA_I_GPIO_1, banks[0].edges & 2);
@@ -295,6 +306,17 @@ uint32_t Pxa3xxRegisters::CoreClockHz() const {
 
 bool Pxa3xxRegisters::Power(uint32_t address, bool write, uint32_t& value) {
     const uint32_t offset = address & 0xfff;
+    if (address >= servicePowerBase && offset == 0x18) {
+        constexpr uint32_t input = 1u, edge = 1u << 29;
+        auto& pecr = servicePower[6];
+        if (write) {
+            pecr = (value & ~(input | edge)) | (pecr & input) | ((pecr & edge) & ~value);
+            UpdateExternalWakeIrq();
+        } else {
+            value = pecr;
+        }
+        return true;
+    }
     if (address >= servicePowerBase)
         return tableRegister(servicePowerOffsets, servicePower, offset, write, value,
                              offset == 0x04 || offset == 0x14);
@@ -311,12 +333,43 @@ bool Pxa3xxRegisters::Power(uint32_t address, bool write, uint32_t& value) {
                          offset == 0x1c || offset == 0x24);
 }
 
+void Pxa3xxRegisters::UpdateExternalWakeIrq() {
+    constexpr uint32_t enabled = 1u << 28, edge = 1u << 29;
+    pxaIcInt(ic, 49, (servicePower[6] & (enabled | edge)) == (enabled | edge));
+}
+
+void Pxa3xxRegisters::SetExternalWakeInput(bool level, bool reportEdge) {
+    constexpr uint32_t input = 1u, output = 1u << 4, edge = 1u << 29;
+    auto& pecr = servicePower[6];
+    if ((pecr & output) || bool(pecr & input) == level) return;
+    pecr = (pecr & ~input) | (level ? input : 0);
+    if (!reportEdge) return;
+    pecr |= edge;
+    UpdateExternalWakeIrq();
+    SetApplicationWake(1u);
+    SetSystemWake(level ? 1u : 4u);
+}
+
+void Pxa3xxRegisters::ResumeSleep() {
+    const bool deep = powerMode == 6;
+    powerMode = 0;
+    if (deep) {
+        // S2/D3 wakes at the boot ROM hand-off with retained SRAM and DDR.
+        if (resume) resume(resumeContext, true);
+        else cpuWakeup(cpu);
+    } else {
+        cpuWakeup(cpu);
+        if (resume) resume(resumeContext, false);
+    }
+}
+
 void Pxa3xxRegisters::SetSystemWake(uint32_t sources) {
     const uint32_t enabled = sources & servicePower[4];  // PWER
     servicePower[5] |= enabled;                        // PWSR
-    if (enabled && powerMode >= 6) {
-        powerMode = 0;
-        cpuWakeup(cpu);
+    const uint32_t source = (enabled & 5 ? 1u : 0) | (enabled & (1u << 31));
+    if (powerMode == 6 && enabled) {
+        applicationPower[3] |= source & applicationPower[2];
+        ResumeSleep();
     }
 }
 
@@ -330,10 +383,7 @@ void Pxa3xxRegisters::SetApplicationWake(uint32_t sources) {
     }
     const uint32_t enabled = sources & applicationPower[enable];
     applicationPower[enable + 1] |= enabled;
-    if (enabled) {
-        powerMode = 0;
-        cpuWakeup(cpu);
-    }
+    if (enabled) ResumeSleep();
 }
 
 void Pxa3xxRegisters::TickMiniLcd() {
@@ -480,7 +530,10 @@ bool Pxa3xxRegisters::Cp14(ArmCpu* cpu, void* context, bool two, bool read, uint
                 regs.powerMode = mode;
                 if (mode == 2) regs.applicationPower[0] |= 4;
                 if (mode == 3) regs.applicationPower[0] |= 2;
-                if (mode == 6) regs.applicationPower[0] |= rdh | 1;
+                if (mode == 6) {
+                    regs.applicationPower[0] |= rdh | 1;
+                    regs.servicePower[1] |= 1;  // PSR[SS2S] selects the retained boot path.
+                }
                 if (mode) cpuSetSleeping(cpu);
             }
             break;
@@ -526,15 +579,19 @@ void Pxa3xxRegisters::DoSaveLoad(T& state) {
 
 template <typename T>
 void Pxa3xxRegisters::Save(T& state) {
-    SaveChunkHelper helper(*state.GetChunk(ChunkType::pxa3xxRegisters, 1));
+    SaveChunkHelper helper(*state.GetChunk(ChunkType::pxa3xxRegisters, 2));
     DoSaveLoad(helper);
+    helper.Do32(wtmControl);
 }
 
 void Pxa3xxRegisters::Load(SavestateLoader<ChunkType>& loader) {
-    auto* chunk = loader.GetChunkOrFail(ChunkType::pxa3xxRegisters, 1, "PXA310 registers");
+    uint32_t version;
+    auto* chunk = loader.GetChunkOrFail(ChunkType::pxa3xxRegisters, 2, "PXA310 registers", version);
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper);
+    if (version >= 2) helper.Do32(wtmControl);
+    else wtmControl = 0;
     if (!CoreClockHz() || cycleDividerPhase > 63) loader.NotifyError();
 }
 template void Pxa3xxRegisters::Save(Savestate<ChunkType>&);
