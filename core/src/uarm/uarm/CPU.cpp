@@ -558,7 +558,7 @@ static void cpuPrvJoinNote(struct ArmCpu *cpu, cost::Core core, uint32_t block, 
     const unsigned depth = cost::writeBufferDepth(core);
     if (queued) {
         cpu->jitHint.join[i] = block;
-        cpu->jitHint.joinStart[i] = cpu->dcache.bufferStart[(cpu->dcache.bufferNext + depth - 1) % depth];
+        cpu->jitHint.joinStart[i] = cpu->dcache.bufferStart[(cpu->dcache.bufferNext + depth - 1) & (depth - 1)];
         return;
     }
     if (cpu->jitHint.join[i] == block) return;
@@ -583,7 +583,7 @@ static uint32_t cpuPrvCacheStall(struct ArmCpu *cpu, cost::Core core, const cost
         const unsigned depth = cost::writeBufferDepth(core);
         const unsigned n = std::min<unsigned>(e.writebacks + e.buffered, depth);
         for (unsigned q = 0; q < n; q++) {
-            const unsigned slot = (cpu->dcache.bufferNext + q) % depth;
+            const unsigned slot = (cpu->dcache.bufferNext + q) & (depth - 1);
             const uint32_t b = cpu->dcache.bufferBlock[slot];
             if (!b) continue;
             const uint32_t block = b << 4, i = (block >> 4) & 2047;
@@ -627,13 +627,10 @@ static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, uint32_t va, cost::P
     if (l & cost::kLineDirtyHigh) cpu->jitHint.store[((line + 16) >> 4) & 2047] = line + 16;
 }
 
-static FORCE_INLINE auto cpuPrvCacheIndex([[maybe_unused]] struct ArmCpu* cpu) {
-#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
-    (defined(__aarch64__) && defined(__ANDROID__))
-    return cost::Core(cpu->costCore) == cost::Core::pxa27x ? &cpu->dcacheIndex : nullptr;
-#else
-    return nullptr;
-#endif
+// The XScale's lookups go through the way index (the same ways as the full search, so the same results).
+static FORCE_INLINE auto cpuPrvCacheIndex(struct ArmCpu* cpu) {
+    const cost::Core core = cost::Core(cpu->costCore);
+    return core == cost::Core::pxa25x || core == cost::Core::pxa27x ? &cpu->dcacheIndex : nullptr;
 }
 
 static FORCE_INLINE uint32_t cpuPrvEvictedLine(uint32_t l) { return (l & cost::kLineAddressMask) << 5; }
@@ -659,6 +656,93 @@ void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
 
 void cpuJitCostHalted(struct ArmCpu *cpu) { cpu->jitHint.halted = 1; }
 
+// The data cache model's core clock for an access now, as cacheStall takes it.
+static FORCE_INLINE uint64_t cpuPrvCostNow(struct ArmCpu *cpu) {
+    uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
+#ifdef FROND_DYNARMIC
+    if (cpu->costInJitRun) now += jitRanThroughNow(cpu->jit);
+#endif
+    return now;
+}
+
+// A store that goes to the write buffer: on a buffered or write-through page, or on a write-back page
+// whose line isn't in the cache (the hinted way already missed there). dataCacheAccess, cpuPrvCacheStall and
+// cpuPrvJoinNote in one, with the same state, charge and hint as those: a write-back store that finds its
+// line in another way is a hit, a write-through one notes a line it finds and still goes to the buffer, where
+// the store joins an entry or takes one. Returns the charge.
+static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p,
+                                                 uint32_t drain) {
+    cost::DataCacheState &s = cpu->dcache;
+    if (p != cost::Policy::buffered) {
+        const cost::CacheGeometry &g = cost::cacheGeometry(core);
+        const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
+        const unsigned hinted = cpu->dcacheHint[set] & (g.ways - 1);
+        const int way = p == cost::Policy::writeThrough && cpuPrvLineMatches(s.line[set * g.ways + hinted], va)
+                            ? int(hinted) : cost::detail::findWay(s, g, va, cpuPrvCacheIndex(cpu));
+        if (way >= 0) {
+            cpu->dcacheHint[set] = uint8_t(way);
+            uint32_t &line = s.line[set * g.ways + unsigned(way)];
+            if (p == cost::Policy::writeBack) {
+                line |= (va & 16) ? cost::kLineDirtyHigh : cost::kLineDirtyLow;
+                if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, line);
+                return 0;
+            }
+            if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, line);
+        }
+    }
+    const cost::BufferedStore r = cost::writeBufferStore(s, core, va, cpuPrvCostNow(cpu), drain);
+    if (!cpu->costJitHint) return r.stall;
+    const uint32_t block = va & ~15u, j = (block >> 4) & 2047;
+    CostJitHint &h = cpu->jitHint;
+    if (r.joined) {
+        // cpuPrvJoinNote(false): the latest start of the block's slots.
+        if (h.join[j] == block) return r.stall;
+        uint64_t latest = 0;
+        for (unsigned m = r.held; m; m &= m - 1) latest = std::max(latest, s.bufferStart[__builtin_ctz(m)]);
+        h.join[j] = block;
+        h.joinStart[j] = latest;
+        return r.stall;
+    }
+    // cpuPrvCacheStall's drop of the join entry for the block the slot held, then cpuPrvJoinNote(true).
+    if (r.oldBlock) {
+        const uint32_t old = r.oldBlock << 4, i = (old >> 4) & 2047;
+        if (h.join[i] == old && h.joinStart[i] == r.oldStart) cpuPrvJoinDrop(cpu, old);
+    }
+    h.join[j] = block;
+    h.joinStart[j] = s.bufferStart[r.slot];
+    return r.stall;
+}
+
+// A load on a cached page whose hinted way missed: dataCacheAccess and cpuPrvCacheStall as the general path
+// runs them, without its branches. A line in another way is a hit; otherwise the set's victim is written back
+// if dirty and the line filled. Returns the charge.
+static FORCE_INLINE uint32_t cpuPrvCachedLoad(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p,
+                                              const cost::CacheCosts &k) {
+    cost::DataCacheState &s = cpu->dcache;
+    const cost::CacheGeometry &g = cost::cacheGeometry(core);
+    const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
+    uint32_t *base = s.line + set * g.ways;
+    auto *index = cpuPrvCacheIndex(cpu);
+    const int way = cost::detail::findWay(s, g, va, index);
+    if (way >= 0) {
+        cpu->dcacheHint[set] = uint8_t(way);
+        if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, base[way]);
+        return 0;
+    }
+    cost::CacheEvents e;
+    uint32_t &line = cost::detail::allocate(s, g, va, true, e, index);
+    cpu->dcacheHint[set] = uint8_t(&line - base);
+    e.fills = 1;
+    if (cpu->costJitHint) {
+        if (e.evicted) cpuPrvHintDrop(cpu, cpuPrvEvictedLine(e.evicted), true);
+        cpuPrvHintNote(cpu, va, p, line);
+        // A filled line turns its blocks' stores into hits.
+        cpuPrvJoinDrop(cpu, va & ~31u);
+        cpuPrvJoinDrop(cpu, (va & ~31u) + 16);
+    }
+    return cpuPrvCacheStall(cpu, core, e, k, cpuPrvCostNow(cpu));
+}
+
 // One load or store's charge: the data cache model's for SDRAM, SRAM and flash, the region charge for the
 // rest. info is the page's (cpuPrvCostInfo). Only inside a batch: accesses from outside one (host reads,
 // injected call setup) neither change the model nor charge. PACE's accesses change it without a charge,
@@ -683,10 +767,22 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
                 return;
             }
         }
-        uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
-#ifdef FROND_DYNARMIC
-        if (cpu->costInJitRun) now += jitRanThroughNow(cpu->jit);
-#endif
+        // Everything but a write-allocate store miss takes a shorter path that gives the same results.
+        const cost::CacheCosts &k = cpu->cacheCosts[region == cost::sram ? 1 : region == cost::flash ? 2 : 0];
+        if (!cost::policyCached(p)) {
+            if (write && p == cost::Policy::buffered) charge = cpuPrvBufferedStore(cpu, core, va, p, k.buffered);
+            else
+                charge = cost::fillStall(cpu->dcache.busFreeAt, cpuPrvCostNow(cpu),
+                                         write ? k.uncachedStore : k.uncachedLoad);
+            if (!cpu->modePace) cpu->jitHint.pending += charge;
+            return;
+        }
+        if (!write || p != cost::Policy::writeBackAllocate) {
+            charge = write ? cpuPrvBufferedStore(cpu, core, va, p, k.buffered) : cpuPrvCachedLoad(cpu, core, va, p, k);
+            if (!cpu->modePace) cpu->jitHint.pending += charge;
+            return;
+        }
+        const uint64_t now = cpuPrvCostNow(cpu);
         const cost::CacheEvents e = cost::dataCacheAccessHinted(cpu->dcache, core, va, p, write, now, cpu->dcacheHint,
                                                                  true, cpuPrvCacheIndex(cpu));
         if (cpu->costJitHint) {
@@ -710,8 +806,7 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
             if (buffer) cpuPrvJoinNote(cpu, core, va & ~15u, false);
             return;
         }
-        const unsigned k = region == cost::sram ? 1 : region == cost::flash ? 2 : 0;
-        charge = cpuPrvCacheStall(cpu, core, e, cpu->cacheCosts[k], now);
+        charge = cpuPrvCacheStall(cpu, core, e, k, now);
         if (buffer) cpuPrvJoinNote(cpu, core, va & ~15u, e.buffered);
     }
     if (!cpu->modePace) cpu->jitHint.pending += charge;
@@ -2136,10 +2231,7 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
         return;
     }
     cost::dataCacheLoadBytes(cpu->dcache, bytes, version);
-#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
-    (defined(__aarch64__) && defined(__ANDROID__))
     if (auto* index = cpuPrvCacheIndex(cpu)) index->rebuild(cpu->dcache, cost::Core(cpu->costCore));
-#endif
     cpu->costClock = clock;
 }
 
