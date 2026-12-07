@@ -34,6 +34,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
+#include <QClipboard>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -861,9 +862,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     camera->beforePopup = [this] { fillCamera(); };
     cameraBox = camera;
     cameraBox->setObjectName("camera");
-    cameraLabel = label(tr("Camera"), 9, displayGrid); displayGrid->addWidget(cameraBox, 9, 1, 1, 2);
+    cameraLabel = label(tr("Camera"), 12, displayGrid); displayGrid->addWidget(cameraBox, 12, 1, 1, 2);
     cameraState = new QLabel(root); cameraState->setObjectName("cameraState"); cameraState->setWordWrap(true);
-    displayGrid->addWidget(cameraState, 10, 1, 1, 2);
+    displayGrid->addWidget(cameraState, 13, 1, 1, 2);
     fillCamera();
     connect(cameraBox, qOverload<int>(&QComboBox::activated), this, [this](int index) { chooseCamera(index); });
     network = new QComboBox(root);
@@ -890,11 +891,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     serialPort->setRange(1, 65535);
     serialPort->setPrefix(tr("Port "));
     loadSerialSettings();
-    serialLabel = label(tr("Serial port"), 4, grid); grid->addLayout(stack(serial, serialPort), 4, 1, 1, 2);
+    serialLabel = label(tr("Serial port"), 10, grid); grid->addLayout(stack(serial, serialPort), 10, 1, 1, 2);
     serialState = new QLabel(root);
     serialState->setObjectName("serialState");
     serialState->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    grid->addWidget(serialState, 5, 1, 1, 2);
+    grid->addWidget(serialState, 11, 1, 1, 2);
     // While running, the choice is saved only once the core has opened it.
     auto serialChanged = [this] {
         if (client.running()) {
@@ -929,11 +930,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usbPort->setRange(1, 65535);
     usbPort->setPrefix(tr("Port "));
     loadUsbSettings();
-    usbLabel = label(tr("USB HotSync"), 6, grid); grid->addLayout(stack(usb, usbPort), 6, 1, 1, 2);
+    usbLabel = label(tr("USB HotSync"), 12, grid); grid->addLayout(stack(usb, usbPort), 12, 1, 1, 2);
     usbState = new QLabel(root);
     usbState->setObjectName("usbState");
     usbState->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    grid->addWidget(usbState, 7, 1, 1, 2);
+    grid->addWidget(usbState, 13, 1, 1, 2);
     auto usbChanged = [this] {
         if (client.running()) {
             if (client.available()) send("usb-mode", usbArgument());
@@ -955,9 +956,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     irda->setToolTip(tr("Pick a connection to beam to another Frond. Pair them in File > Connections."));
     irdaPort=new QSpinBox(root);irdaPort->setObjectName("irdaPort");
     irdaPort->setRange(1,65535);irdaPort->setPrefix(tr("Port "));loadIrdaSettings();
-    irdaLabel = label(tr("Infrared beaming"), 8, grid); grid->addLayout(stack(irda, irdaPort), 8, 1, 1, 2);
+    irdaLabel = label(tr("Infrared beaming"), 5, grid); grid->addLayout(stack(irda, irdaPort), 5, 1, 1, 2);
     irdaState=new QLabel(root);irdaState->setObjectName("irdaState");
-    irdaState->setTextInteractionFlags(Qt::TextSelectableByMouse);grid->addWidget(irdaState, 9, 1, 1, 2);
+    irdaState->setTextInteractionFlags(Qt::TextSelectableByMouse);grid->addWidget(irdaState, 6, 1, 1, 2);
     auto irdaChanged=[this] {
         if(client.running()){
             if (!leavePrinterOk()) { const QSignalBlocker blocked(irda); irda->setCurrentIndex(std::max(0, irda->findData("printer"))); return; }
@@ -980,13 +981,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     bluetoothSocket->setObjectName("bluetoothSocket");
     bluetoothSocket->setPlaceholderText(tr("Absolute controller socket path"));
     loadBluetoothSettings();
-    bluetoothLabel = label(tr("Bluetooth"), 10, grid); grid->addWidget(bluetooth, 10, 1, 1, 2); grid->addWidget(bluetoothSocket, 11, 0, 1, 3);
+    bluetoothLabel = label(tr("Bluetooth"), 7, grid); grid->addWidget(bluetooth, 7, 1, 1, 2); grid->addWidget(bluetoothSocket, 8, 0, 1, 3);
     bluetoothState = new QLabel(root); bluetoothState->setObjectName("bluetoothState");
     bluetoothState->setWordWrap(true); bluetoothState->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    grid->addWidget(bluetoothState, 12, 1, 1, 2);
+    grid->addWidget(bluetoothState, 9, 1, 1, 2);
     syncSettingsButton = new QPushButton(tr("Sync settings…"), root);
     syncSettingsButton->setObjectName("runningSyncSettings");
-    grid->addWidget(syncSettingsButton, 13, 0, 1, 3);
+    grid->addWidget(syncSettingsButton, 4, 0, 1, 3);
     connect(syncSettingsButton, &QPushButton::clicked, this, [this] { editSyncSettings(sessionPath, this); });
     grid->setColumnStretch(1, 1);
     grid->setColumnMinimumWidth(2, 110);
@@ -1025,7 +1026,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         hpKeyLayout->addWidget(control);
         connect(control, &QPushButton::clicked, this, [this, key] { send("hp-panel-key", key.second); });
     }
-    displayGrid->addWidget(hpPanelKeys, 9, 0, 1, 3);
+    displayGrid->addWidget(hpPanelKeys, 10, 0, 1, 3);
     siboKeys = new QWidget(root);
     auto* siboKeyLayout = new QVBoxLayout(siboKeys);
     siboKeyLayout->setContentsMargins(0, 0, 0, 0);
@@ -1050,7 +1051,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (accepted && !value.isEmpty()) send(entry.second, value);
         });
     }
-    displayGrid->addWidget(siboKeys, 10, 0, 1, 3);
+    displayGrid->addWidget(siboKeys, 11, 0, 1, 3);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
     sizeSlider = new QSlider(Qt::Horizontal, root);
@@ -1067,28 +1068,40 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     displayGrid->addWidget(mipsToggle, 4, 0, 1, 3);
     keyboardShow = new QCheckBox(tr("Show keyboard"), root);
     keyboardShow->setObjectName("runningShowKeyboard");
-    displayGrid->addWidget(keyboardShow, 6, 0, 1, 3);
+    displayGrid->addWidget(keyboardShow, 7, 0, 1, 3);
     screenOnlyToggle = new QCheckBox(tr("Screen only"), root);
     screenOnlyToggle->setObjectName("runningScreenOnly");
-    displayGrid->addWidget(screenOnlyToggle, 5, 0, 1, 3);
-    jogLabel = label(tr("Jog controls"), 7, displayGrid);
+    displayGrid->addWidget(screenOnlyToggle, 6, 0, 1, 3);
+    jogLabel = label(tr("Jog controls"), 8, displayGrid);
     jogBox = new QComboBox(root);
     jogBox->setObjectName("runningJogControls");
     for (auto jog : {frondSessions::JogControls::hidden, frondSessions::JogControls::screen, frondSessions::JogControls::keyboard})
         jogBox->addItem(frondSessions::jogControlsLabel(jog, false), int(jog));
-    displayGrid->addWidget(jogBox, 7, 1, 1, 2);
-    jogLandscapeLabel = label(tr("Jog in landscape"), 8, displayGrid);
+    displayGrid->addWidget(jogBox, 8, 1, 1, 2);
+    jogLandscapeLabel = label(tr("Jog in landscape"), 9, displayGrid);
     jogLandscapeBox = new QComboBox(root);
     jogLandscapeBox->setObjectName("runningJogLandscape");
     for (auto jog : {frondSessions::JogLandscape::hidden, frondSessions::JogLandscape::beside,
                      frondSessions::JogLandscape::under, frondSessions::JogLandscape::over})
         jogLandscapeBox->addItem(frondSessions::jogLandscapeLabel(jog), int(jog));
-    displayGrid->addWidget(jogLandscapeBox, 8, 1, 1, 2);
+    displayGrid->addWidget(jogLandscapeBox, 9, 1, 1, 2);
     speedLabel = label(tr("Speed"), 0, speedGrid);
     speedBox = new QComboBox(root);
     speedBox->setObjectName("runningSpeed");
     fillSpeedBox(speedBox, false, "original");
     speedGrid->addWidget(speedBox, 0, 1, 1, 2);
+    // The engine is chosen when the machine starts; here it only shows which one is running.
+    engineLabel = label(tr("Engine"), 1, speedGrid);
+    engineBox = new QComboBox(root);
+    engineBox->setObjectName("runningEngine");
+    engineBox->addItem(tr("Exact"), false);
+    engineBox->addItem(tr("Fast"), true);
+    engineBox->setEnabled(false);
+    speedGrid->addWidget(engineBox, 1, 1, 1, 2);
+    engineNote = new QLabel(tr("Applies at next start"), root);
+    engineNote->setObjectName("runningEngineNote");
+    engineNote->setEnabled(false);
+    speedGrid->addWidget(engineNote, 2, 1, 1, 2);
     psionModelLabel = label(tr("Model"), 0, displayGrid);
     psionModelBox = new QComboBox(root);
     psionModelBox->setObjectName("runningPsionModel");
@@ -1190,10 +1203,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusLid->addItem(tr("Fold to portrait"), "folded");
     zaurusLid->setCurrentIndex(-1);
     zaurusLidLabel->setBuddy(zaurusLid);
-    displayGrid->addWidget(zaurusLidLabel, 11, 0);
-    displayGrid->addWidget(zaurusLid, 11, 1, 1, 2);
+    displayGrid->addWidget(zaurusLidLabel, 14, 0);
+    displayGrid->addWidget(zaurusLid, 14, 1, 1, 2);
     psionCaseButton = button(tr("Close case"), "psionCase");
-    displayGrid->addWidget(psionCaseButton, 11, 0, 1, 3);
+    displayGrid->addWidget(psionCaseButton, 15, 0, 1, 3);
     connect(psionCaseButton, &QPushButton::clicked, this, [this] {
         send("psion-case", psionCase == "open" ? "closed" : "open");
     });
@@ -1270,6 +1283,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* logLayout = new QVBoxLayout(logDialog);
     log = new QPlainTextEdit(logDialog); log->setObjectName("logText"); log->setReadOnly(true); log->setMaximumBlockCount(1000);
     logLayout->addWidget(log);
+    auto* logButtons = new QDialogButtonBox(QDialogButtonBox::Close, logDialog);
+    auto* logCopy = logButtons->addButton(tr("Copy all"), QDialogButtonBox::ActionRole);
+    logCopy->setObjectName("logCopy");
+    connect(logCopy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(log->toPlainText()); });
+    connect(logButtons, &QDialogButtonBox::rejected, logDialog, &QDialog::close);
+    logLayout->addWidget(logButtons);
     connect(logButton, &QPushButton::clicked, logDialog, &QWidget::show);
     // This Frond and connections: the hub listens for the core first, then the core is pointed at it.
     auto bluetoothChanged = [this] {
@@ -2462,6 +2481,8 @@ void MainWindow::refresh() {
     jogBox->setItemText(jogBox->findData(int(frondSessions::JogControls::keyboard)),
         frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(jogFrontend)));
     shown(true, {speedLabel, speedBox});
+    shown(frondFirmware::engineChoice(currentDevice()), {engineLabel, engineBox, engineNote});
+    engineBox->setCurrentIndex(runningPreferences.fastEngine ? 1 : 0);
     // Refilled only when the device family changes, so an open list isn't rebuilt by a later refresh.
     if (speedBox->count() != frondSessions::speedChoices(m68k).size())
         fillSpeedBox(speedBox, m68k, frondSessions::speedName(runningPreferences));
@@ -2542,6 +2563,10 @@ void MainWindow::refresh() {
     irda->setEnabled(editable && caps.infrared && !keyboard->isChecked());
     irdaPort->setEnabled(caps.infrared && !keyboard->isChecked() && irda->currentData()=="tcp"); irdaPort->setReadOnly(!editable);
     if (has(DeviceHardware5::infrared)) irdaPort->setVisible(!irda->currentData().toString().startsWith("link:"));
+    // A port field shows only for the mode that uses it.
+    serialPort->setVisible(serialPort->isVisibleTo(this) && serial->currentData() == "tcp");
+    usbPort->setVisible(usbPort->isVisibleTo(this) && usb->currentData() == "tcp");
+    irdaPort->setVisible(irdaPort->isVisibleTo(this) && irda->currentData() == "tcp");
     bluetooth->setEnabled(editable && caps.bluetooth);
     bluetoothSocket->setEnabled(caps.bluetooth && bluetooth->currentData() == "socket"); bluetoothSocket->setReadOnly(!editable);
     if (has(DeviceHardware5::bluetooth)) bluetoothSocket->setVisible(bluetooth->currentData() == "socket");
@@ -2802,6 +2827,8 @@ void MainWindow::refresh() {
     if (fullScreenOn) showOverlayBar(overlayBarShown);
     else runningBar->setVisible(running && runningBar->barShown());
 }
+// The panel's width: 300 px at the usual font, wider for a larger one.
+int MainWindow::panelWidthNow() const { return std::max(runningRules::panelWidth, fontMetrics().averageCharWidth() * 42); }
 void MainWindow::notify(const QString& text, int ms) {
     if (client.running()) runningBar->say(text, ms);
     else statusBar()->showMessage(text);
@@ -2823,7 +2850,7 @@ void MainWindow::setPanelOpen(bool open) {
     const bool changed = open != panelWasOpen;
     panelWasOpen = open;
     if (embedded) {
-        panels->setFixedWidth(runningRules::panelWidth);
+        panels->setFixedWidth(panelWidthNow());
         // Showing the panel can already stretch the window to the layout's minimum, so opening
         // starts from the width the window had without it.
         if (changed && client.running() && !isMaximized() && !isFullScreen()) {
@@ -2834,7 +2861,7 @@ void MainWindow::setPanelOpen(bool open) {
             if (open) resize(runningRules::windowWidth(baseWidth, true), height());
             else {
                 // The layout's minimum width settles after the panel is gone.
-                const int target = std::max(1, width() - runningRules::panelWidth);
+                const int target = std::max(1, width() - panelWidthNow());
                 QTimer::singleShot(0, this, [this, target] {
                     if (client.running() && embedded && !panelWasOpen && !isMaximized() && !isFullScreen()) resize(target, height());
                 });
@@ -2973,7 +3000,7 @@ void MainWindow::embedReply(bool ok, const QString& message) {
         return;
     }
     panels->setMinimumHeight(0);
-    panels->setFixedWidth(runningRules::panelWidth);
+    panels->setFixedWidth(panelWidthNow());
     palmHolder->show();
     if (fullScreenOn && frondFirmware::isDana(runningDevice)) send("keyboard-grab", "on");
     if (!isMaximized() && !isFullScreen()) {
@@ -3279,6 +3306,8 @@ void MainWindow::barChosen(runningRules::Id id) {
             if (gamepadState == "attached" || gamepadState == "detached") send("gamepad", gamepadState == "attached" ? "off" : "on");
             break;
         case Id::Microphone: microphoneToggle->click(); break;
+        case Id::Applications: togglePanel(0); break;
+        case Id::Storage: togglePanel(1); break;
         case Id::Display: panels->open(2); break;
         case Id::Phone: pollPhone(); panels->open(3); break;
         case Id::Connections: panels->open(3); break;
@@ -4103,7 +4132,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // Draw a 160-pixel Palm LCD at twice its pixel size at 1×.
     const auto& lcd = frondFirmware::profile(startDevice).frontend;
     const bool lowRes = lcd.width == 160 || (m68k && lcd.height == 160);
-    arguments << "--window-scale" << QString::number(runningPreferences.scale / (lowRes ? 2.0 : 4.0));
+    // The core's window is in device pixels, so the size follows the screen's scale factor; its largest scale is 4.
+    arguments << "--window-scale" << QString::number(std::min(4.0, runningPreferences.scale / (lowRes ? 2.0 : 4.0) * devicePixelRatioF()));
     // The Palm's window follows Frond's window when it is embedded.
     embedWanted = runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED"));
     embedTried = embedded = false;

@@ -91,7 +91,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     return t;
 }
 
-enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
+enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
 
 struct Row {
@@ -155,6 +155,8 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     if (t.hasNetwork) out.push_back({Id::Network, QObject::tr("Network"), std::nullopt, s.network,
                                      ready && t.network && !s.network.isEmpty(), false, 0, t.network ? QString() : hardware});
     if (t.syncManager) out.push_back({Id::SyncManager, QObject::tr("Sync Manager…"), std::nullopt, {}, true, false, 0});
+    if (!t.palmOs || t.guestServices) out.push_back({Id::Applications, QObject::tr("Applications…"), std::nullopt, {}, true, false, 1});
+    out.push_back({Id::Storage, QObject::tr("Storage…"), std::nullopt, {}, ready, false, 1});
     out.push_back({Id::Display, QObject::tr("Settings…"), std::nullopt, {}, true, false, 1});
     if (t.phone) out.push_back({Id::Phone, QObject::tr("Phone…"), std::nullopt,
         !s.phonePowered ? QString() : *s.phonePowered ? QObject::tr("On") : QObject::tr("Off"), ready, false, 1});
@@ -213,6 +215,8 @@ inline std::optional<Id> rowFor(Shortcut what) {
         case Shortcut::Save: return Id::Save;
         case Shortcut::SaveCopy: return Id::SaveCopy;
         case Shortcut::SaveStop: return Id::SaveStop;
+        case Shortcut::Applications: return Id::Applications;
+        case Shortcut::Card: return Id::Storage;
         case Shortcut::Display: return Id::Display;
         case Shortcut::Connections: return Id::Connections;
         case Shortcut::HideBar: return Id::HideBar;

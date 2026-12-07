@@ -138,7 +138,7 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     Row(Modifier.padding(horizontal = 8.dp)) {
         TextButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text("Install…") }
         TextButton(onClick = { exportName = null; save.launch("Palm databases.zip") }) { Text("Export all…") }
-        TextButton(onClick = { model.askName("other") }) { Text("Other…") }
+        TextButton(onClick = { model.askName("other") }) { Text("Other databases…") }
     }
     val apps = model.apps
     if (apps == null) Progress()
@@ -146,7 +146,6 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     for (app in apps.orEmpty()) {
         ListItem(
             headlineContent = { Text(app.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text(app.creator) },
             trailingContent = {
                 Row {
                     for (action in RunningSheets.appActions) when (action) {
@@ -165,7 +164,6 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-    FrondBenchRows(enabled = model.canInstallFrondBench, onInstall = { model.installFrondBench() })
     deleting?.let { name ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -620,15 +618,11 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         model.readZaurusRemote()
     }
     val groups = RunningSheets.groups(device)
-    var picked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
-    val index = picked.coerceIn(0, groups.size - 1)
-    androidx.compose.material3.ScrollableTabRow(selectedTabIndex = index, edgePadding = 8.dp, containerColor = Color.Transparent) {
-        groups.forEachIndexed { i, group ->
-            androidx.compose.material3.Tab(selected = i == index, onClick = { picked = i }, text = { Text(group.label) })
-        }
-    }
     val rows = RunningSheets.displayRows(device)
-    when (groups[index]) {
+    // One list with a heading per group, so the sheet doesn't change height between tabs.
+    for (group in groups) {
+    Header(group.label, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+    when (group) {
         RunningSheets.Group.DISPLAY -> {
             MachineDisplayRows(device, model.settings, true) { model.changeSettings(it) }
             if (device.sibo) {
@@ -714,7 +708,17 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 MachineSwitchRow("Battery door open", model.h4350BatteryDoorOpen == true, true,
                     enabled = model.h4350BatteryDoorOpen != null && model.busy == null, onChange = model::changeH4350BatteryDoor)
         }
-        RunningSheets.Group.SPEED -> MachineSpeedRow(device, model.settings, true) { model.changeSettings(it) }
+        RunningSheets.Group.SPEED -> {
+            MachineSpeedRow(device, model.settings, true) { model.changeSettings(it) }
+            // The engine is chosen when the machine starts.
+            if (device.engineChoice) ListItem(
+                headlineContent = { Text("Engine") },
+                supportingContent = { Text("${model.settings.engine.label}. Applies at next start") },
+                modifier = Modifier.alpha(0.6f),
+                colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+            )
+        }
+    }
     }
 }
 
