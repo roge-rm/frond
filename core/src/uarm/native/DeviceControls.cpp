@@ -245,9 +245,6 @@ float iconDistance(DeviceControlIcon icon, float x, float y) {
             for(float gx:{-4.5f,-1.5f,1.5f,4.5f})line(gx,-6,gx,6);
             for(float gy:{-3.f,0.f,3.f})line(-7.5f,gy,7.5f,gy);
             break;
-        case DeviceControlIcon::record:
-            d=std::hypot(x,y)-3.4f;
-            break;
         default: break;
     }
     return d;
@@ -3235,8 +3232,7 @@ void paintIpaqRoundKey(Canvas& canvas, const SDL_Rect& hit, bool held, DeviceCon
     canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
         return canvas.edge(std::fabs(dk(x,y)+1)-0.4f)*(held ? 0.1f : 0.5f)*clamp01((cy-y)/dome);
     },[](float,float,Rgb) {return Rgb{128,132,142};});
-    const Rgb ink=icon==DeviceControlIcon::record ? Rgb{158,23,36} :
-                  chrome ? (held ? Rgb{50,52,58} : Rgb{20,22,26}) : held ? Rgb{96,99,106} : Rgb{206,209,216};
+    const Rgb ink=chrome ? (held ? Rgb{50,52,58} : Rgb{20,22,26}) : held ? Rgb{96,99,106} : Rgb{206,209,216};
     const float k=iconScale,reach=11*k,icy=cy+sink;
     canvas.paint(cx-reach,icy-reach,cx+reach,icy+reach,[&](float x,float y) {
         return canvas.edge(iconDistance(icon,(x-cx)/k,(y-icy)/k)*k-0.6f*k);
