@@ -505,7 +505,8 @@ void SocIpaq210::PollCfNetwork() {
         }
 }
 
-void SocIpaq210::RestoreCompactFlash() {
+// False when the saved ATA state doesn't fit the card it goes back on; the load is refused.
+bool SocIpaq210::RestoreCompactFlash() {
     using Card = ipaq210Boot::CfSocket::Card;
     auto& socket = quickLogic.cf;
     auto& store = sdCardStore(1);
@@ -513,6 +514,7 @@ void SocIpaq210::RestoreCompactFlash() {
     const bool sameCard = store.initialized() && (cfSwapOnLoad || !std::strcmp(cfCardId, store.getId()));
     if (storage && sameCard && store.sectorCount() && store.sectorCount() <= CfAta::maxSectors) {
         const auto bus = CompactFlashBus();
+        if (!bus.sectors || bus.sectors > CfAta::maxSectors || !socket.ValidAta(bus.sectors)) return false;
         socket.Restore(&bus);
         cfEpoch = store.epoch();
     } else {
@@ -524,6 +526,7 @@ void SocIpaq210::RestoreCompactFlash() {
         socket.SetTransmit(nullptr, nullptr);
         cfRouter.reset();
     }
+    return true;
 }
 
 void SocIpaq210::RestoreCard(bool wasInserted, const char* id) {
@@ -622,7 +625,10 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     if (!loader.HasChunk(ChunkType::vsd)) loader.NotifyError();
     else if (cardInserted && sectors && !std::strcmp(cardId, sdCardGetId())) vsdLoad(card, loader);
     RestoreCard(cardInserted, cardId);
-    RestoreCompactFlash();
+    if (!RestoreCompactFlash()) {
+        loader.NotifyError();
+        return;
+    }
     ApplyInputs(false);
     pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
 }

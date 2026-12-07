@@ -232,7 +232,7 @@ inline QString validatePsionProBoot(const QString& path, bool cardImage) {
         return QStringLiteral("Choose an intact Series 5mx Pro 1.05 (319) OS image.");
     }
     QFile file(path);
-    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) || !frondSdFile::validPayloadSize(file.size()))
+    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) || !frondSdFile::validClassicSize(file.size()))
         return QStringLiteral("Choose a raw CompactFlash image with 512-byte sectors, up to 2 GiB.");
     const auto header = file.peek(7);
     if (header == "FRONDCF" || header == "FRONDSD")

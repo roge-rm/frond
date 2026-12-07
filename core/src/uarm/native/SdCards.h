@@ -52,9 +52,11 @@ inline bool sdImageFits(int32_t deviceType, uint64_t bytes) {
 
 inline std::string sdImageSizes(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
-    const uint64_t most = std::min<uint64_t>(profile ? profile->sdMax : frondSdFile::maxPayloadBytes,
-                                             frondSdFile::maxPayloadBytes);
-    return "Use a raw SD image of 32 to " + std::to_string(most >> 20) + " MiB, aligned to 512 bytes.";
+    const bool sdhc = profile && deviceProfileTakesSdhc5(*profile);
+    const uint64_t most = std::min<uint64_t>(profile ? profile->sdMax : frondSdFile::classicMaxBytes,
+                                             sdhc ? frondSdFile::maxPayloadBytes : frondSdFile::classicMaxBytes);
+    return "Use a raw SD image of 32 to " + std::to_string(most >> 20) + " MiB, aligned to 512 bytes" +
+           (sdhc ? ", and to 512 KiB past 2048 MiB." : ".");
 }
 
 inline SdResult sdInRam(std::vector<uint8_t>& image, unsigned slot = 0) {

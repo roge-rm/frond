@@ -378,9 +378,8 @@ void Pxa3xxRegisters::SetApplicationWake(uint32_t sources) {
     switch (powerMode) {
         case 2: enable = 8; break;
         case 3: enable = 4; break;
-        case 6:
-        case 7: enable = 2; break;
-        default: return;
+        case 6: enable = 2; break;
+        default: return;  // S3 (mode 7) wakes only through PWER.
     }
     const uint32_t enabled = sources & applicationPower[enable];
     applicationPower[enable + 1] |= enabled;

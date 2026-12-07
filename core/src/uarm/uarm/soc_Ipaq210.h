@@ -88,7 +88,7 @@ private:
     void Advance(uint64_t cycles, uint64_t phasePerCycle);
     void RestoreCard(bool wasInserted, const char* id);
     CfAta::Bus CompactFlashBus();
-    void RestoreCompactFlash();
+    bool RestoreCompactFlash();
     void PollCfNetwork();
     template <typename T> void SaveLoadBoard(T& helper);
     static void Schedule(void* context, uint32_t task);

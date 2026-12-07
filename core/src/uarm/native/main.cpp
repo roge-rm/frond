@@ -526,6 +526,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         for (const auto& media : contents.media) {
             if (media.kind != frondMachine::kindCf) continue;
             if (!deviceTypeHasCompactFlash5(profile->deviceType) || options.compactFlash ||
+                !frondSdFile::validClassicSize(media.physicalSize) ||
                 !frondNative::attachFolderMedia(contents, folder, frondMachine::kindCf)) {
                 cerr << "session CF card is unsupported, missing or unreadable" << endl;
                 return false;

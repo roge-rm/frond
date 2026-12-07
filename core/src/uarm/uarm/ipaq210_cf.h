@@ -58,6 +58,8 @@ public:
     }
     // The card a loaded state had in the socket.
     Card SavedCard() const { return savedCard; }
+    // A loaded ATA state whose sector buffer position and transfer fit a card of `sectors`.
+    bool ValidAta(uint32_t sectors) const { return ata.ValidTransfer(sectors); }
     void ForgetSavedCard() { savedCard = Card::none; }
 
 private:

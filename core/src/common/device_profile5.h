@@ -1468,11 +1468,12 @@ inline bool deviceProfileCardSizeValid5(int32_t type, DeviceCardSlot5 slot,
 inline bool deviceProfileTakesSdhc5(const DeviceProfile5& p) { return p.board == DeviceBoard5::pxa310Ipaq210; }
 // Raw SD image sizes the CLI takes. Bounds are the largest card each device is believed to read,
 // standard capacity up to 2 GiB unless the slot takes SDHC; the E2 stays at 1 GiB, and its minimum
-// stays 512 bytes so old sessions load.
+// stays 512 bytes so old sessions load. With no profile the bound is 2 GiB. Past 2 GiB a card is
+// SDHC, whose CSD gives its size in 512 KiB units, so the size must be a whole number of them.
 inline bool deviceProfileSdSizeValid5(int32_t deviceType, uint64_t bytes) {
     if (!bytes || bytes % 512) return false;
     const auto* profile = deviceProfile5(deviceType);
-    if (bytes > (2048ull << 20) && !(profile && deviceProfileTakesSdhc5(*profile))) return false;
+    if (bytes > (2048ull << 20) && (!(profile && deviceProfileTakesSdhc5(*profile)) || bytes % (512ull << 10))) return false;
     if (profile && deviceProfileLinkedCards5(*profile))
         return deviceProfileCardSizeValid5(deviceType,DeviceCardSlot5::sd0,DeviceCardFamily5::sdsc,bytes);
     return !profile || (bytes >= profile->sdMin && bytes <= profile->sdMax);

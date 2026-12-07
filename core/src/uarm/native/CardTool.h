@@ -62,12 +62,13 @@ inline bool parseKind(const std::string& text, Kind& kind) {
 inline const char* kindName(Kind kind) { return kind == Kind::sd ? "sd" : kind == Kind::ms ? "ms" : "mspro"; }
 
 // Sizes some device takes: SD within the bounds of the profiles with an SD slot (past 2 GiB only
-// SDHC slots), Pro up to the largest msProMaxMib, classic sticks from the union of msSizes.
+// SDHC slots, in 512 KiB units), Pro up to the largest msProMaxMib, classic sticks from the union of msSizes.
 inline bool sdBytesTaken(uint64_t bytes) {
     if (!frondSdFile::validPayloadSize(bytes)) return false;
     for (const auto& profile : deviceProfiles5)
         if (profile.frontend.sdSlot && profile.board != DeviceBoard5::none && bytes >= profile.sdMin &&
-            bytes <= profile.sdMax && (bytes <= frondSdFile::classicMaxBytes || deviceProfileTakesSdhc5(profile)))
+            bytes <= profile.sdMax &&
+            (bytes <= frondSdFile::classicMaxBytes || (deviceProfileTakesSdhc5(profile) && bytes % (512ull << 10) == 0)))
             return true;
     return false;
 }
