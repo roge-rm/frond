@@ -492,6 +492,8 @@ struct Probe {
     ArmMem* mem = nullptr;
     Imx1ProbeOptions options{};
     Imx1Bootstrap peripherals;
+    // The CPU's step state for runStep's reads, taken at each slice's start.
+    ArmCpuStepView cpuView{};
     // The id of the card in the slot, saved with the card section.
     std::string mmcsdCardId;
     Imx1Cs4Capture cs4Capture;
@@ -538,7 +540,8 @@ struct Probe {
                                            sizeof(Imx1GraphicsCommands::Undo) + 3 * sizeof(Imx1GraphicsRate) +
                                            Imx1GraphicsSd::unsavedBytes + sizeof(PcStop) + sizeof(CodeHooks) +
                                            sizeof(QuietWriteMemo) + Imx1GraphicsCommands::unsavedBytes +
-                                           sizeof(std::unique_ptr<Imx1GraphicsWorker>) + sizeof(const Arm920DataGuard*);
+                                           sizeof(std::unique_ptr<Imx1GraphicsWorker>) + sizeof(const Arm920DataGuard*) +
+                                           sizeof(ArmCpuStepView);
     // Attaches the GPU to graphics memory as it is now, or lets it go outside Fast.
     void attachGraphicsGpu() {
         const auto mode = Imx1GraphicsGpu::modeFromEnvironment();
@@ -3310,6 +3313,8 @@ Imx1Machine* imx1MachineCreate(const uint8_t* rom, uint32_t size, Imx1ProbeEntry
     cpuSetCostModel(p->cpu, true, uint8_t(cost::Core::arm920t), false);
     if (p->options.bootstrapPeripherals) cpuArm920EnableWait(p->cpu);
     cpuArm920SetMemoryCheck(p->cpu, Probe::cacheMemoryCheck, p);
+    // cacheMemoryCheck accepts every range inside an SDRAM bank in normal mode, with the board on.
+    if (p->options.bootstrapPeripherals) cpuArm920SetCheckWindows(p->cpu, p->peripherals.cacheRamWindows());
     cpuArm920SetIcacheIndexCompatibility(p->cpu, p->options.arm920IcacheIndexCompatibility);
     p->result.stop = Imx1ProbeStop::budget;
     p->observer = observer;
@@ -3357,12 +3362,13 @@ Imx1MachineRun imx1MachineInspect(Imx1Machine* machine) {
 // where the slice ends (a stop, a bound or a refused charge).
 static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     if (p->boundReached()) return false;
+    const ArmCpuStepView& v = p->cpuView;
     if (p->pcStop.armed) {
-        if (!p->pcStop.leave && p->pcStop.at(cpuGetRegisters(p->cpu)[15] & ~1u)) { p->pcStop.hit = true; return false; }
+        if (!p->pcStop.leave && p->pcStop.at(v.regs[15] & ~1u)) { p->pcStop.hit = true; return false; }
         p->pcStop.leave = false;
     }
     if (p->codeHooks.count) {
-        if (!p->codeHooks.leave && p->codeHooks.at(cpuGetRegisters(p->cpu)[15] & ~1u)) { p->codeHooks.hit = true; return false; }
+        if (!p->codeHooks.leave && p->codeHooks.at(v.regs[15] & ~1u)) { p->codeHooks.hit = true; return false; }
         p->codeHooks.leave = false;
     }
     const uint64_t step = p->retired;
@@ -3381,7 +3387,7 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
         p->result.gpioEventApplied = true;
     }
     if (p->options.bootstrapPeripherals &&
-        (cpuArm920Waiting(p->cpu) || !p->peripherals.mcuEnabled() || p->peripherals.mcuWakePending() ||
+        (*v.waiting || !p->peripherals.mcuEnabled() || p->peripherals.mcuWakePending() ||
          p->peripherals.systemStopped())) {
         if (!p->chargeDeferred()) { p->clockBoundary(); return false; }
         bool wake = p->peripherals.wakeMcuFromInterrupt();
@@ -3448,23 +3454,24 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
         if (!quiet) {
             p->updateInterrupts();
             if (!deferredCycles && !deferredHclk) {
-                quietMode = cpuArm920ClockMode(p->cpu);
+                quietMode = *v.controlWord >> 30;
                 uint64_t side = 0;
                 quietCycles = p->quietCpuCycles(quietMode, true, false, &side);
                 boardSlack = side > quietCycles ? side - quietCycles : 0;
                 spanCrosses = false;
             }
         }
-        const auto pc = cpuGetRegisters(p->cpu)[15];
-        const auto cpsr = cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR);
-        const auto lr = cpuGetRegisters(p->cpu)[14];
-        const auto sp = cpuGetRegisters(p->cpu)[13];
+        const auto pc = v.regs[15];
+        const auto cpsr = cpuStepCpsr(v);
+        const auto lr = v.regs[14];
+        const auto sp = v.regs[13];
         // With no interrupt taken nothing has changed, so the trace below takes this CPSR.
         stepCpsr = cpsr;
-        if (cpuProcessPendingInterrupts(p->cpu)) {
+        // cpuProcessPendingInterrupts does nothing unless one is due.
+        if (cpuStepInterruptDue(v) && cpuProcessPendingInterrupts(p->cpu)) {
             stepCpsrKnown = false;
-            const auto vector = cpuGetRegisters(p->cpu)[15];
-            const auto mode = cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR) & 31;
+            const auto vector = v.regs[15];
+            const auto mode = cpuStepCpsr(v) & 31;
             if (p->blPrefix) {
                 bool known = false;
                 for (size_t n = 0; n < p->interruptedPrefixCount; ++n) {
@@ -3480,18 +3487,25 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
             const bool fiq = mode == ARM_SR_MODE_FIQ;
             if (fiq) ++p->result.fiqEntries; else ++p->result.irqEntries;
             if (p->options.interruptObserver) p->options.interruptObserver(p->options.interruptContext,
-                {step, pc, cpsr, vector, cpuGetRegisters(p->cpu)[14], fiq, p->peripherals.interruptPending()});
+                {step, pc, cpsr, vector, v.regs[14], fiq, p->peripherals.interruptPending()});
         }
     }
     auto& t = p->result.trace;
-    t = {step, cpuGetRegisters(p->cpu)[15], 0,
-         stepCpsrKnown ? stepCpsr : cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR), 0, cpuIsThumb(p->cpu) ? 2u : 4u};
+    t = {step, v.regs[15], 0, stepCpsrKnown ? stepCpsr : cpuStepCpsr(v), 0, *v.t ? 2u : 4u};
     uint_fast8_t fsr = 0;
     // A fetch that aborts goes to the prefetch abort vector in the step below, outside a Thumb BL pair.
     bool fetchAbort = false;
-    // The step's own fetch below takes this word again; a return before it forgets it.
-    struct DropPrefetch { ArmCpu* cpu; ~DropPrefetch() { cpuDropPrefetch(cpu); } } dropPrefetch{p->cpu};
-    if (!cpuPrefetchInstruction(p->cpu, t.pc, &t.instruction, &fsr)) {
+    // The step's own fetch below takes this word again; a return before it forgets it. An ARM fetch the inline hit
+    // answers hands over its decode too, and the slot's notes keep the word's bootstrapInstructionChecked answer.
+    struct DropPrefetch {
+        ArmCpu* cpu;
+        const bool* held;
+        ~DropPrefetch() { if (*held) cpuDropPrefetch(cpu); }
+    } dropPrefetch{p->cpu, v.prefetchHeld};
+    uint8_t* note = nullptr;
+    uint8_t noteBit = 0;
+    if (t.instructionSize == 4 && cpuArm920PeekStep(p->cpu, t.pc, &t.instruction, &note, &noteBit)) {
+    } else if (!cpuPrefetchInstruction(p->cpu, t.pc, &t.instruction, &fsr)) {
         t.instruction = 0;
         t.fetched = false;
         if (p->failed) return false;
@@ -3506,7 +3520,7 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     }
     if (!fetchAbort && t.instructionSize == 4 && (t.instruction & 0x0f100f10) == 0x0e000f10) {
         const unsigned source = (t.instruction >> 12) & 15;
-        t.operand = source == 15 ? t.pc + 8 : cpuGetRegisters(p->cpu)[source];
+        t.operand = source == 15 ? t.pc + 8 : v.regs[source];
     }
     if (p->observer) p->observer(p->observerContext, t);
     const bool thumb = t.instructionSize == 2;
@@ -3515,17 +3529,21 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     const auto alignmentFaults = [p] { return p->guestExceptions && cpuArm920AlignmentFaults(p->cpu); };
     // bootstrapInstructionChecked, remembered by word where its answer depends on the word alone.
     const auto armChecked = [&] {
+        if (note && (note[0] & noteBit)) return (note[1] & noteBit) != 0;
         const uint32_t i = t.instruction;
         if (bootstrapCheckUsesState(i))
-            return bootstrapInstructionChecked(i, cpuGetRegisters(p->cpu), t.cpsr,
-                                               cpuGetRegExternal(p->cpu, ARM_REG_NUM_SPSR), alignmentFaults());
+            return bootstrapInstructionChecked(i, v.regs, t.cpsr, *v.spsr, alignmentFaults());
         auto& m = checkMemo[(i ^ (i >> 12) ^ (i >> 24)) & (std::size(checkMemo) - 1)];
         if (!m.valid || m.word != i) m = {i, true, bootstrapInstructionChecked(i, nullptr, 0, 0, false)};
+        if (note) {
+            note[0] |= noteBit;
+            note[1] = m.result ? note[1] | noteBit : note[1] & ~noteBit;
+        }
         return m.result;
     };
     const bool refused = !fetchAbort && (p->prefixCapacityExceeded ||
         (p->blPrefix && (!thumb || t.pc != p->blNextPc || (t.instruction & 0xf800) != 0xf800)) ||
-        (thumb ? !bootstrapThumb(t.instruction, cpuGetRegisters(p->cpu), p->blPrefix && t.pc == p->blNextPc,
+        (thumb ? !bootstrapThumb(t.instruction, v.regs, p->blPrefix && t.pc == p->blNextPc,
                                  alignmentFaults()) :
          (t.instruction >> 28 == 15 && !neverExecutedPld(t.instruction)) ||
          (passes && !armChecked())));
@@ -3543,13 +3561,13 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
         p->result.stop = Imx1ProbeStop::unsupportedCp15;
         return false;
     }
-    const auto exceptions = cpuExceptionSequence(p->cpu);
+    const auto exceptions = *v.exceptionSequence;
     // Each probe call retires one instruction. Capture its entry operands;
     // a Fast memory callback need not spill its current register values.
     p->graphicsSampledPin = 32;
     p->graphicsSampleOffset = 0;
     if (!thumb && t.pc == 0x200b9cd4 && t.instruction == 0xe791100c) {
-        const auto* registers = cpuGetRegisters(p->cpu);
+        const auto* registers = v.regs;
         if (registers[0] < 16 && registers[7] == 1 && (registers[12] == 0x4c0 || registers[12] == 0x530)) {
             p->graphicsSampledPin = registers[0];
             p->graphicsSampleOffset = registers[12];
@@ -3557,7 +3575,7 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     }
     Probe::Recent recent;
     if (p->options.diagnosticSnapshot) {
-        const auto* r=cpuGetRegisters(p->cpu);
+        const auto* r=v.regs;
         recent={t.step,t.pc,t.instruction,t.cpsr,r[13],r[14],r[0],r[1],r[2],r[3]};
     }
     const auto cycles = cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(p->cpu, 1);
@@ -3572,16 +3590,16 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
     }
     const bool softwareEntry = softwareInterrupt(t.instruction, thumb) &&
                                (thumb || passes);
-    const bool entered = cpuExceptionSequence(p->cpu) != exceptions;
+    const bool entered = *v.exceptionSequence != exceptions;
     const bool guestTaken = entered && p->guestExceptions &&
                             !(!fetchAbort && !thumb && (t.instruction & 0x0f000f10) == 0x0e000f10) &&
                             guestEntry(p->cpu, t, exceptions, undefined, fetchAbort);
     if ((entered && !guestTaken &&
-         !(softwareEntry && cpuExceptionSequence(p->cpu) == exceptions + 1 &&
-           (cpuGetRegisters(p->cpu)[15] == 8 || cpuGetRegisters(p->cpu)[15] == 0xffff0008) &&
-           cpuGetRegisters(p->cpu)[14] == t.pc + t.instructionSize &&
-           cpuGetRegExternal(p->cpu, ARM_REG_NUM_SPSR) == t.cpsr &&
-           cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR) == ((t.cpsr & ~0xbfu) | 0x93))) ||
+         !(softwareEntry && *v.exceptionSequence == exceptions + 1 &&
+           (v.regs[15] == 8 || v.regs[15] == 0xffff0008) &&
+           v.regs[14] == t.pc + t.instructionSize &&
+           *v.spsr == t.cpsr &&
+           cpuStepCpsr(v) == ((t.cpsr & ~0xbfu) | 0x93))) ||
         ((undefined || fetchAbort) && !guestTaken)) {
         p->result.stop = undefined ? Imx1ProbeStop::unsupportedInstruction :
                          !fetchAbort && !thumb && (t.instruction & 0x0f000f10) == 0x0e000f10 ?
@@ -3602,8 +3620,8 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
          ((t.instruction & 0x0e508000) == 0x08508000));
     // A scheduler can resume another task before returning to the interrupted BL suffix.
     if (contextReturn) {
-        const auto* registers = cpuGetRegisters(p->cpu);
-        const auto cpsr = cpuGetRegExternal(p->cpu, ARM_REG_NUM_CPSR);
+        const auto* registers = v.regs;
+        const auto cpsr = cpuStepCpsr(v);
         for (size_t n = p->interruptedPrefixCount; n > 0; --n) {
             const auto& saved = p->interruptedPrefixes[n - 1];
             if ((t.cpsr & 31) == saved.mode && registers[15] == saved.pc &&
@@ -3616,22 +3634,32 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
         }
     }
     ++p->retired;
-    stepped[step % 3] = {step, t.pc, t.instruction, cycles, uint32_t(p->result.busAccesses - busBefore), lastBusAddress,
-                         !thumb && !entered && !fetchAbort && p->work == workBefore + 1 &&
-                             p->result.cs5WaitClocks == cs5Before && p->result.idleHclk == idleBefore &&
-                             p->result.irqEntries + p->result.fiqEntries == entriesBefore};
-    if (p->options.bootstrapPeripherals && quietCycles && cycles <= quietCycles &&
-        cpuArm920ClockMode(p->cpu) == quietMode) {
+    // skipUartPollStepped passes nothing unless the three records are its load, tst and branch words, so other
+    // words keep only what fails it (and uartPollCandidate) at once.
+    auto& record = stepped[step % 3];
+    const uint32_t w = t.instruction;
+    if ((w & 0xfff00000u) == 0xe5900000u || (w & 0xfff0f000u) == 0xe3100000u || w == 0x0afffffcu || w == 0x1afffffcu)
+        record = {step, t.pc, w, cycles, uint32_t(p->result.busAccesses - busBefore), lastBusAddress,
+                  !thumb && !entered && !fetchAbort && p->work == workBefore + 1 &&
+                      p->result.cs5WaitClocks == cs5Before && p->result.idleHclk == idleBefore &&
+                      p->result.irqEntries + p->result.fiqEntries == entriesBefore};
+    else {
+        record.step = step;
+        record.instruction = w;
+        record.plain = false;
+    }
+    const uint32_t clockMode = *v.controlWord >> 30;
+    if (p->options.bootstrapPeripherals && quietCycles && cycles <= quietCycles && clockMode == quietMode) {
         deferredCycles += cycles;
         quietCycles -= cycles;
     } else if (p->options.bootstrapPeripherals) {
         if (!p->chargeDeferred()) { p->clockBoundary(); return false; }
         // The write that turned the CPU's own clock off ends there. The time after it passes in the wait loop.
-        if (p->peripherals.cpuClockHeld(cpuArm920ClockMode(p->cpu))) return true;
+        if (p->peripherals.cpuClockHeld(clockMode)) return true;
         // An access charged the span so far. When a new span starts here, in the same clock mode and with no bus
         // stall to finish, this instruction's cycles wait in it, which gives the state their own charge would.
         // With a clock boundary pending they are charged below first, so the stop comes with them charged.
-        if (cpuArm920ClockMode(p->cpu) == quietMode && p->graphicsWireStatus == Imx1BootstrapAccess::ok &&
+        if (clockMode == quietMode && p->graphicsWireStatus == Imx1BootstrapAccess::ok &&
             !p->peripherals.systemPllBusStallPending()) {
             uint64_t side = 0;
             const uint64_t span = p->quietCpuCycles(quietMode, true, false, &side);
@@ -3644,14 +3672,14 @@ static bool runStep(Probe* p, uint64_t idleHclkLimit) {
                 return true;
             }
         }
-        const auto graphicsStatus = p->advanceGraphicsCpu(cycles, p->peripherals.cpuReferencePeriod(cpuArm920ClockMode(p->cpu)));
+        const auto graphicsStatus = p->advanceGraphicsCpu(cycles, p->peripherals.cpuReferencePeriod(clockMode));
         if (graphicsStatus != Imx1BootstrapAccess::ok) {
             p->result.stop = Imx1ProbeStop::unsupportedPeripheral;
             p->result.peripheralStatus = graphicsStatus;
             return false;
         }
         if (p->graphicsMemory) p->graphicsFrame.advance(p->cs5Configuration, *p->graphicsMemory, p->peripherals.eimState());
-        p->peripherals.advanceCpuCycles(cycles, cpuArm920ClockMode(p->cpu), p->options.assumeMpllSettled);
+        p->peripherals.advanceCpuCycles(cycles, clockMode, p->options.assumeMpllSettled);
         if (p->clockBoundary()) return false;
     }
     return true;
@@ -3685,6 +3713,7 @@ static void runSlice(Imx1Machine* machine, uint32_t retiredBudget, uint64_t idle
         return;
     }
     p->result.stop = Imx1ProbeStop::budget;
+    p->cpuView = cpuStepView(p->cpu);
     // A round seen in an earlier slice may be from before a state load.
     for (auto& e : stepped) e.step = UINT64_MAX;
     // Crossing starts afresh each slice, so a state load runs as the slice after a save would.
@@ -4587,6 +4616,7 @@ void imx1MachineStop(Imx1Machine* machine) {
     p->peripherals.setI2cObserver(nullptr, nullptr);
     p->peripherals.setI2cBus(nullptr);
     p->options = {};
+    cpuArm920SetCheckWindows(p->cpu, nullptr);
     p->observer = nullptr; p->observerContext = nullptr;
     p->stopped = true;
     // The core lives on, but nothing runs it again: give back the JIT's memory.

@@ -81,6 +81,9 @@ struct Arm920DataCache {
     // with coherent set an access whose 32-byte line is all in RAM goes straight to RAM, as access would after
     // its checks.
     bool ramSupported;
+    // Spans check accepts every range inside (reads and writes), as lo, hi, lo, hi, kept current by the machine;
+    // supported answers those itself. Null for none.
+    const uint32_t* checkWindows;
     bool usesLines() const { return !(lean || coherent); }
     void reset();
     void retag();

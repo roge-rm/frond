@@ -5535,7 +5535,21 @@ static FORCE_INLINE bool cpuPrvArm710FetchRom(ArmCpu* cpu, uint32_t pc, uint32_t
 // inline, with the same checks and changes (a hinted hit becomes the recent line). False sends the fetch to icacheFetch.
 static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct icache *ic, uint32_t pc, uint32_t &instr,
                                              uint32_t &decoded) {
-    if ((pc & 3) || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
+    if (ic->arm920Prefetched) {
+        // cpuArm920PeekStep's hit, taken as icacheFetch would take that prefetch: its word, and the decode and charge
+        // of the slot it came from. Any other prefetch, or one for another fetch, goes to icacheFetch as before.
+        if (!ic->arm920PrefetchDecoded || pc != ic->arm920PrefetchVa || ic->arm920PrefetchSize != 4 ||
+            cpu->privileged != ic->arm920PrefetchPrivileged)
+            return false;
+        ic->arm920Prefetched = false;
+        const auto &line = *ic->arm920PrefetchLine;
+        const unsigned slot = (pc & 31) / 4;
+        instr = ic->arm920PrefetchWord;
+        decoded = line.armExec[slot];
+        ic->lastCost = line.armCost[slot];
+        return true;
+    }
+    if ((pc & 3) || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
         return false;
     const uint32_t mva = pc < 0x02000000u && ic->fcsePid ? pc | *ic->fcsePid : pc;
     const ArmMmu *const mmu = ic->memorySystem.mmu;
@@ -5561,6 +5575,33 @@ static FORCE_INLINE bool cpuPrvArm920FetchHit(const struct ArmCpu *cpu, struct i
     decoded = line.armExec[slot];
     ic->lastCost = line.armCost[slot];
     return true;
+}
+
+bool cpuArm920PeekStep(ArmCpu *cpu, uint32_t va, uint32_t *word, uint8_t **note, uint8_t *bit) {
+    struct icache *const ic = cpu->ic;
+    if (cpu->model != ArmCpuModel::arm920t || cpu->T || ic->arm920Prefetched) return false;
+    uint32_t instr, decoded;
+    if (!cpuPrvArm920FetchHit(cpu, ic, va, instr, decoded)) return false;
+    // The hit's line, found again by its tag (the hit left it the segment's recent line).
+    const uint32_t mva = va < 0x02000000u && ic->fcsePid ? va | *ic->fcsePid : va;
+    auto &line = ic->arm920Lines[(mva >> 5) & 7][ic->arm920Recent[(mva >> 5) & 7] & 63];
+    ic->arm920Prefetched = true;
+    ic->arm920PrefetchDecoded = true;
+    ic->arm920PrefetchVa = va;
+    ic->arm920PrefetchSize = 4;
+    ic->arm920PrefetchPrivileged = cpu->privileged;
+    ic->arm920PrefetchWord = instr;
+    ic->arm920PrefetchLine = &line;
+    *word = instr;
+    *note = line.armNote;
+    *bit = uint8_t(1u << ((mva & 31) / 4));
+    return true;
+}
+
+ArmCpuStepView cpuStepView(ArmCpu *cpu) {
+    return {cpu->regs, &cpu->flags, &cpu->SPSR, &cpu->Q, &cpu->T, &cpu->I, &cpu->F, &cpu->M, cpu->cp15ControlWord,
+            &cpu->arm920Waiting, &cpu->waitingIrqs, &cpu->waitingFiqs, &cpu->exceptionSequence,
+            &cpu->ic->arm920Prefetched};
 }
 
 static FORCE_INLINE bool cpuPrvExactStopAt(const struct ArmCpu *cpu, uint32_t pc) {
@@ -8621,6 +8662,10 @@ void cpuArm920SetMemoryCheck(ArmCpu* cpu, Arm920MemoryCheck check, void* context
     dc->context = context;
     dc->coherent = coherent;
     dc->ramSupported = ramSupported;
+}
+
+void cpuArm920SetCheckWindows(ArmCpu* cpu, const uint32_t* windows) {
+    if (cpu->model == ArmCpuModel::arm920t) cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->checkWindows = windows;
 }
 const Arm920DataGuard* cpuArm920DataGuardAt(ArmCpu* cpu) {
     return cpu->model == ArmCpuModel::arm920t ? &cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard : nullptr;

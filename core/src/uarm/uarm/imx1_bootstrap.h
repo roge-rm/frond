@@ -432,6 +432,9 @@ class Imx1Bootstrap {
     // Instruction reads cannot issue SDRAM commands or consume peripheral state.
     bool instructionRead(uint32_t address, uint32_t size, uint32_t& value) const;
     bool cacheMemoryRange(uint32_t address, uint32_t size, bool write) const;
+    // Each SDRAM bank's span [lo, hi) that cacheMemoryRange accepts every range inside, as lo, hi, lo, hi (0, 0 for
+    // none). Kept wherever a bank's size, control or mode changes; the address holds for the board's life.
+    const uint32_t* cacheRamWindows() const { return cacheWindows; }
     void emitDiagnosticMemory(const ArmDiagnosticSink&) const;
     bool instructionWord(uint32_t address, uint32_t& value) const;
     static const char* registerName(uint32_t address);
@@ -497,6 +500,7 @@ class Imx1Bootstrap {
         a.DoBool(dmaPcmActive);
         for (auto& s : sdram)
             a.Do32(s.control).Fixed32(s.bytes).DoBool(s.controlKnown).DoBool(s.precharged).DoBool(s.modeSet).Do32(s.refreshes);
+        updateCacheWindows();
         reset.state(a); bta.state(a);
         a.Do32(systemStop).Do32(systemStopHclk).Do64(systemStopTick);
         a.Require(systemStop <= stopWaking, "stop mode");
@@ -545,6 +549,7 @@ class Imx1Bootstrap {
             to.control = from.control; to.controlKnown = from.controlKnown;
             to.precharged = from.precharged; to.modeSet = from.modeSet; to.refreshes = from.refreshes;
         }
+        updateCacheWindows();
         other.syncReference();
         syncReference();
         rtc.keepTime(other.rtc);
@@ -692,6 +697,15 @@ class Imx1Bootstrap {
         explicit Sdram(GuestMemory::Allocator<uint8_t> allocator) : ram(allocator) {}
         GuestMemory::Bytes ram;
     } sdram[2];
+    uint32_t cacheWindows[4] = {};
+    void updateCacheWindows() {
+        for (unsigned bank = 0; bank < 2; ++bank) {
+            const auto& s = sdram[bank];
+            const bool plain = s.bytes && (s.control & 0xf0000000) == 0x80000000 && s.modeSet;
+            cacheWindows[2 * bank] = plain ? 0x08000000 + bank * 0x04000000 : 0;
+            cacheWindows[2 * bank + 1] = plain ? cacheWindows[2 * bank] + s.bytes : 0;
+        }
+    }
     Imx1Reset reset;
     Imx1BootstrapAccess sdramControl(unsigned bank, bool write, uint32_t& value);
     Imx1BootstrapAccess sdramAccess(unsigned bank, uint32_t offset, uint32_t size, bool write, uint32_t& value);
@@ -788,7 +802,7 @@ class Imx1Bootstrap {
     static constexpr size_t unsavedBytes = sizeof(RunCache) + sizeof(CardDma) + sizeof(MemoryDma) + 5 * sizeof(void*) +
                                            Imx1Mmcsd::unsavedBytes + sizeof(Imx1Ymf768) + sizeof(uint64_t) +
                                            sizeof(LazyReference) + 2 * sizeof(uint32_t) + Imx1Cgm::unsavedBytes +
-                                           2 * Imx1Uart::unsavedBytes;
+                                           2 * Imx1Uart::unsavedBytes + sizeof(cacheWindows);
 };
 
 #if defined(__GLIBCXX__) && defined(__x86_64__)

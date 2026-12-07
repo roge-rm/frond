@@ -225,6 +225,7 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     line.valid = true;
     ic->arm920Tags[segment][victim] = line.base;
     line.armDecoded = 0;
+    line.armNote[0] = line.armNote[1] = 0;
     line.thumbDecoded = 0;
     ic->arm920Recent[segment] = uint8_t(victim);
     hint = uint8_t(victim);
@@ -245,6 +246,7 @@ bool icacheArm920Prefetch(struct icache* ic, uint32_t va, unsigned size, bool pr
     ic->arm920Prefetched = false;
     if (!icachePrvArm920Fetch(ic, va, size, privileged, fsr, word, &ic->arm920PrefetchLine)) return false;
     ic->arm920Prefetched = true;
+    ic->arm920PrefetchDecoded = false;
     ic->arm920PrefetchVa = va;
     ic->arm920PrefetchSize = uint8_t(size);
     ic->arm920PrefetchPrivileged = privileged;
@@ -319,6 +321,7 @@ void icacheArm920Apply(struct icache* ic, const Arm920SavedState& s) {
             to.valid = from.valid;
             ic->arm920Tags[segment][index] = to.valid ? to.base : 1;
             to.armDecoded = 0;
+            to.armNote[0] = to.armNote[1] = 0;
             to.thumbDecoded = 0;
         }
     ic->arm920Prefetched = false;
@@ -415,7 +418,10 @@ void icacheSetCost(struct icache* ic, bool on, uint8_t core) {
     for (auto& m : ic->arm920DecodedArm) m.valid = false;
     for (auto& m : ic->arm920DecodedThumb) m.valid = false;
     for (auto& segment : ic->arm920Lines)
-        for (auto& line : segment) line.armDecoded = line.thumbDecoded = 0;
+        for (auto& line : segment) {
+            line.armDecoded = line.thumbDecoded = 0;
+            line.armNote[0] = line.armNote[1] = 0;
+        }
     icacheInval(ic);  // lines hold slots charged under the old setting
 }
 

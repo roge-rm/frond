@@ -868,6 +868,7 @@ Imx1AitcPending Imx1Bootstrap::interruptPending() const {
 void Imx1Bootstrap::setRamMiB(uint32_t size) {
     sdram[0].bytes = size == 32 ? 0x02000000 : size == 128 ? 0x04000000 : 0;
     sdram[1].bytes = size == 128 ? 0x04000000 : 0;
+    updateCacheWindows();
 }
 
 bool Imx1Bootstrap::instructionWord(uint32_t address, uint32_t& value) const {
@@ -1550,6 +1551,7 @@ Imx1BootstrapAccess Imx1Bootstrap::sdramControl(unsigned bank, bool write, uint3
     if (mode == 3 && (s.refreshes < 8 || !s.precharged)) return Imx1BootstrapAccess::sequence;
     s.control = value;
     s.controlKnown = true;
+    updateCacheWindows();
     return Imx1BootstrapAccess::ok;
 }
 
@@ -1566,6 +1568,7 @@ Imx1BootstrapAccess Imx1Bootstrap::sdramAccess(unsigned bank, uint32_t offset, u
         else if (mode == 2 && offset == 0 && s.precharged) ++s.refreshes;
         else if (mode == 3 && offset == 0x00111800 && s.refreshes >= 8) s.modeSet = true;
         else return Imx1BootstrapAccess::sequence;
+        updateCacheWindows();
         if (!write) value = 0;  // Command-read data is unspecified, diagnostic value only.
         return Imx1BootstrapAccess::command;
     }

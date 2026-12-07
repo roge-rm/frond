@@ -146,6 +146,36 @@ bool cpuFetchInstruction(ArmCpu*, uint32_t va, uint32_t* word, uint_fast8_t* fsr
 // right after; cpuDropPrefetch forgets it where it doesn't.
 bool cpuPrefetchInstruction(ArmCpu*, uint32_t va, uint32_t* word, uint_fast8_t* fsr);
 void cpuDropPrefetch(ArmCpu*);
+// ARM920T, ARM state: cpuPrefetchInstruction for a fetch the interpreter's inline hit would answer (translation memo,
+// recent or hinted line, slot decoded), with the same change to the recent line. The next cpuCycle's fetch of va
+// in the same mode then takes the word, decode and charge from it. False (nothing changed) when the hit wouldn't
+// answer; the caller prefetches as before. *note is the slot's two note bytes (bits known, bits set) for the
+// caller's own answers about the word, at bit *bit; they are cleared whenever the slot's word or decode is.
+bool cpuArm920PeekStep(ArmCpu*, uint32_t va, uint32_t* word, uint8_t** note, uint8_t* bit);
+// Where the CPU keeps what a machine's step reads every instruction, for reads without a call. The pointers hold
+// for the CPU's life once CP15 is set up.
+struct ArmCpuStepView {
+    uint32_t* regs;
+    const uint32_t* flags;
+    const uint32_t* spsr;
+    const bool *q, *t, *i, *f;
+    const uint8_t* m;
+    const uint32_t* controlWord;
+    const bool* waiting;
+    const uint16_t *waitingIrqs, *waitingFiqs;
+    const uint64_t* exceptionSequence;
+    // Set while a prefetch is held (cpuDropPrefetch does nothing when it's clear).
+    const bool* prefetchHeld;
+};
+ArmCpuStepView cpuStepView(ArmCpu*);
+// cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) through the view.
+static inline uint32_t cpuStepCpsr(const ArmCpuStepView& v) {
+    return *v.flags | (*v.q ? 0x08000000u : 0) | (*v.t ? 0x20u : 0) | (*v.i ? 0x80u : 0) | (*v.f ? 0x40u : 0) | *v.m;
+}
+// Whether cpuProcessPendingInterrupts would take an interrupt now (it does nothing when this is false).
+static inline bool cpuStepInterruptDue(const ArmCpuStepView& v) {
+    return !*v.waiting && ((*v.waitingFiqs && !*v.f) || (*v.waitingIrqs && !*v.i));
+}
 // Host code patches must discard decoded instructions as well as guest cache lines.
 void cpuInvalidateCodeCache(struct ArmCpu *cpu);
 // Drops the JIT's translated code only, when something it was translated with changes.
@@ -381,6 +411,9 @@ void cpuFinishInjectedCall(struct ArmCpu *cpu, T &loader);
 // Diagnostic cache/buffer guards do not report an architectural external abort.
 void cpuArm920SetIcacheIndexCompatibility(ArmCpu*, bool);
 void cpuArm920SetMemoryCheck(ArmCpu*, Arm920MemoryCheck, void*, bool coherent = false, bool ramSupported = false);
+// Spans (lo, hi, lo, hi) the memory check accepts every range inside, reads and writes; empty ones are 0, 0. The
+// machine keeps them current; the data cache answers ranges inside them without the call. Null for none.
+void cpuArm920SetCheckWindows(ArmCpu*, const uint32_t* windows);
 Arm920DataGuard cpuArm920DataGuard(ArmCpu*);
 // Where the ARM920T data cache keeps its guard, for a caller that checks it every step; null on other CPUs.
 const Arm920DataGuard* cpuArm920DataGuardAt(ArmCpu*);

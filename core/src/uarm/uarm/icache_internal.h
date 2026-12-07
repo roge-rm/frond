@@ -81,6 +81,9 @@ struct icache {
         uint16_t thumbDecoded;
         uint32_t words[8];
         uint16_t armCost[8];
+        // A machine's own answers about each ARM slot's word (cpuArm920PeekStep): bits known, bits set. Cleared
+        // with armDecoded. Not saved.
+        uint8_t armNote[2];
         uint32_t armExec[8];
         uint16_t thumbCost[16];
         uint32_t thumbExec[16], thumbInstr[16];
@@ -103,7 +106,9 @@ struct icache {
     } arm920DecodedArm[4096], arm920DecodedThumb[2048];
     // A fetch runStep made just before the step (cpuPrefetchInstruction), answered again by the step's own
     // fetch of the same VA, size and mode with nothing run between. Not saved.
-    bool arm920Prefetched, arm920PrefetchPrivileged;
+    // With arm920PrefetchDecoded the fetch was the inline hit's (cpuArm920PeekStep): the step takes the decode and
+    // charge from arm920PrefetchLine's ARM slot.
+    bool arm920Prefetched, arm920PrefetchPrivileged, arm920PrefetchDecoded;
     uint8_t arm920PrefetchSize;
     uint32_t arm920PrefetchVa, arm920PrefetchWord;
     // The line the prefetched word came from, or null when it came from outside the lines.

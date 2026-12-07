@@ -36,6 +36,10 @@ bool Arm920DataCache::supported(uint32_t pa, uint32_t size, bool write) {
         const ArmMemRegion& ram = mem->regions[REGION_RAM];
         if (size && ram.ub && ram.pa <= pa && uint64_t(pa) + size <= uint64_t(ram.ub)) return true;
     }
+    if (const uint32_t* w = checkWindows) {
+        const uint64_t end = uint64_t(pa) + size;
+        if (size && ((w[0] <= pa && end <= w[1]) || (w[2] <= pa && end <= w[3]))) return true;
+    }
     const bool ok = check ? check(context, pa, size, write) :
         memIsBufferRange(mem, pa, size, write);
     return ok || reject(pa, size, write);
