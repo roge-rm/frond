@@ -261,6 +261,46 @@ namespace {
         cout << "usb power: " << (ipaq->UsbCableAttached() ? "in" : "out") << endl;
     }
 
+    void CmdCfNetwork(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        using Network = SocIpaq210::CfNetwork;
+        if (args.size() > 1) return env.PrintUsage();
+        auto* ipaq = dynamic_cast<SocIpaq210*>(static_cast<commands::Context*>(context)->soc);
+        if (!ipaq) {
+            cout << "cf network: unavailable" << endl;
+            return;
+        }
+        if (!args.empty()) {
+            const auto network = args[0] == "off"      ? optional<Network>(Network::off)
+                                 : args[0] == "ne2000" ? optional<Network>(Network::ne2000)
+                                 : args[0] == "ethernet" ? optional<Network>(Network::ethernet)
+                                                         : nullopt;
+            if (!network) return env.PrintUsage();
+            if (!ipaq->SetCfNetwork(*network)) {
+                cout << "cf network: the CF slot is in use" << endl;
+                return;
+            }
+        }
+        const auto network = ipaq->GetCfNetwork();
+        cout << "cf network: "
+             << (network == Network::ne2000 ? "ne2000" : network == Network::ethernet ? "ethernet" : "off") << endl;
+    }
+
+    void CmdCfCard(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (args.size() > 1 || (!args.empty() && args[0] != "in" && args[0] != "out")) return env.PrintUsage();
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        if (!soc->HasCompactFlashSlot()) {
+            cout << "cf card: unavailable" << endl;
+            return;
+        }
+        if (!args.empty() && args[0] == "out") soc->EjectCompactFlash();
+        if (!args.empty() && args[0] == "in" && !soc->CompactFlashInserted() &&
+            !soc->InsertCompactFlash(frondNative::slotCards().cfProtected)) {
+            cout << "cf card: no card image to insert" << endl;
+            return;
+        }
+        cout << "cf card: " << (soc->CompactFlashInserted() ? "in" : "out") << endl;
+    }
+
     void CmdPowerState(vector<string> args, cli::CommandEnvironment& env, void* context) {
         if (!args.empty()) return env.PrintUsage();
         auto* soc = static_cast<commands::Context*>(context)->soc;
@@ -501,6 +541,20 @@ namespace {
             cout << "failed to write SD image to " << args[0] << endl;
         } else {
             cout << "wrote SD image to " << args[0] << endl;
+        }
+    }
+
+    void CmdSaveCf(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (args.size() != 1) return env.PrintUsage();
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        if (!soc->HasCompactFlashSlot() || !sdCardStore(1).initialized()) {
+            cout << "no CF card image" << endl;
+            return;
+        }
+        if (!frondNative::exportSd(args[0], {}, 1).ok) {
+            cout << "failed to write CF image to " << args[0] << endl;
+        } else {
+            cout << "wrote CF image to " << args[0] << endl;
         }
     }
 
@@ -825,6 +879,12 @@ namespace {
           .cmd = CmdSaveNand},
          {.name = "battery-state", .description = "Show the machine's battery setting.", .cmd = CmdBatteryState},
          {.name = "battery", .usage = "battery <max|level N|host N> [charging|battery]", .description = "Set the machine's battery and external power.", .cmd = CmdBattery},
+         {.name = "cf-network",
+          .usage = "cf-network [off|ne2000|ethernet]",
+          .description = "Show or set the network card in the iPAQ 210 CF slot.",
+          .cmd = CmdCfNetwork},
+         {.name = "cf-card", .usage = "cf-card [in|out]", .description = "Show, insert or eject the CF card.", .cmd = CmdCfCard},
+         {.name = "save-cf", .usage = "save-cf <card image>", .description = "Save the CF card.", .cmd = CmdSaveCf},
          {.name = "usb-power", .usage = "usb-power [in|out]", .description = "Show or set USB power on the iPAQ 210.", .cmd = CmdUsbPower},
          {.name = "power-state", .description = "Show standby and the wake count.", .cmd = CmdPowerState},
          {.name = "serialprinter", .usage = "serialprinter [status|clear|save <absolute path>]",

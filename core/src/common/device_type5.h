@@ -105,7 +105,8 @@ constexpr bool deviceTypeIsSibo5(int deviceType) {
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
-           deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne;
+           deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne ||
+           deviceType == deviceTypeIpaq210;
 }
 
 // A Type II PC Card socket beside the CF slot (modem, Ethernet or a CF adapter).

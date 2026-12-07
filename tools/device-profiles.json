@@ -4016,7 +4016,9 @@
       "original_hz": 624000000,
       "sound": true,
       "storage_slot": "sd",
-      "card_sockets": [],
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [
         {
           "id": 0,

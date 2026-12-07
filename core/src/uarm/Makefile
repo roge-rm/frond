@@ -68,6 +68,7 @@ SOURCE_CXX =		 					\
 	uarm/pxa3xx_Registers.cpp \
 	uarm/pxa3xx_DFC.cpp \
 	uarm/ipaq210_boot.cpp \
+	uarm/ipaq210_cf.cpp \
 	uarm/soc_Ipaq210.cpp \
 	uarm/ipaq210_nand_image.cpp			\
 	uarm/soc_HpLx.cpp \

@@ -8,6 +8,7 @@
 #include "pxa_I2C.h"
 #include "audio_input.h"
 #include "BatteryPower.h"
+#include "ipaq210_cf.h"
 
 struct AudioQueue;
 
@@ -24,6 +25,7 @@ constexpr uint32_t ddrSize = 128 * 1024 * 1024;
 class QuickLogic {
 public:
     bool Attach(ArmMem* memory);
+    CfSocket cf;
     void SetUsbPower(bool present) { usbVbus = present; }
     template <typename T> void SaveLoadUsb(T& state) { state.Do32(usbAhb).Do32(usbDeviceControl); }
     void ResetUsbIdleState() { usbAhb = 0; usbDeviceControl = 2; }

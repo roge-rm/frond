@@ -236,32 +236,6 @@ struct SocHpLx::PcCard {
         0x14, 0,
         0xff,
     };
-    static uint8_t EthernetAttribute(uint32_t offset) {
-        // Socket LP-E identity used by the Windows CE SH-3 miniport.
-        static const auto cis = [] {
-            std::vector<uint8_t> bytes;
-            const auto append = [&bytes](std::initializer_list<uint8_t> values) {
-                bytes.insert(bytes.end(), values);
-            };
-            const auto name = [&bytes](std::string_view value) {
-                bytes.insert(bytes.end(), value.begin(), value.end());
-                bytes.push_back(0);
-            };
-            constexpr std::string_view product = "Low Power Ethernet CF";
-            constexpr std::string_view maker = "Socket Communications, Inc";
-            append({0x01, 2, 0, 0xff, 0x15, uint8_t(product.size() + maker.size() + 5), 4, 1});
-            name(product);
-            name(maker);
-            append({0xff, 0x20, 4, 0x04, 0x01, 0x2e, 0x44, 0x21, 2, 6, 0, 0x22, 8, 4, 6});
-            bytes.insert(bytes.end(), SpitzCfEthernet::mac.begin(), SpitzCfEthernet::mac.end());
-            append({0x1a, 5, 1, 1, 0, 2, 1});
-            // Socket's miniport requests a 32-byte I/O range at 0x300.
-            append({0x1b, 11, 0xc1, 1, 0x18, 0xe5, 0x60, 0x00, 0x03, 0x1f, 0x30, 0xff, 0xff});
-            append({0x14, 0, 0xff});
-            return bytes;
-        }();
-        return !(offset & 1) && offset / 2 < cis.size() ? cis[offset / 2] : 0xff;
-    }
     explicit PcCard(SocHpLx& soc) : soc(soc), uart(&soc, [](void* context) {
         return static_cast<SocHpLx*>(context)->GetTime();
     }) {}
@@ -334,7 +308,7 @@ struct SocHpLx::PcCard {
     void Access(bool attribute, uint32_t offset, bool write, uint8_t* data, unsigned size) {
         if (attribute) {
             if (write || offset & 1) return;
-            if (ethernet) data[0] = EthernetAttribute(offset);
+            if (ethernet) data[0] = SpitzCfEthernet::SocketLpeAttribute(offset);
             else if (offset / 2 < sizeof(modemCis)) data[0] = modemCis[offset / 2];
             return;
         }

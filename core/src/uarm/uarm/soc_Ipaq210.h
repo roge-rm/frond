@@ -3,9 +3,14 @@
 
 #include "SoC.h"
 #include "ipaq210_boot.h"
+#include "sdcard.h"
 #include "soc_PXA3xx.h"
 
+#include <memory>
+#include <string>
+
 struct VSD;
+namespace frondNet { class WifiRouter; }
 
 class SocIpaq210 final : public SoC {
 public:
@@ -51,6 +56,17 @@ public:
     void ResetPendingFrame() override;
     void SetSdWriteProtect(bool on) override;
     std::optional<bool> SdRemovalHandled() override;
+    bool HasCompactFlashSlot() const override { return true; }
+    bool InsertCompactFlash(bool writeProtected) override;
+    void EjectCompactFlash() override;
+    bool CompactFlashInserted() const override;
+    void SetCompactFlashWriteProtect(bool locked) override;
+    void SetCompactFlashSwapOnLoad(bool allow) override { cfSwapOnLoad = allow; }
+    // A network card in the CF socket: the Socket LP-E NE2000 or the Zaurus CF Ethernet card.
+    enum class CfNetwork { off, ne2000, ethernet };
+    bool SetCfNetwork(CfNetwork mode);
+    CfNetwork GetCfNetwork() const;
+    std::string CfNetworkState() const;
 
 protected:
     void OnSetFramebufferDirty() override;
@@ -71,6 +87,9 @@ private:
     static void Resume(void* context, bool deep);
     void Advance(uint64_t cycles, uint64_t phasePerCycle);
     void RestoreCard(bool wasInserted, const char* id);
+    CfAta::Bus CompactFlashBus();
+    void RestoreCompactFlash();
+    void PollCfNetwork();
     template <typename T> void SaveLoadBoard(T& helper);
     static void Schedule(void* context, uint32_t task);
     static uint32_t GuestSeconds(void* context);
@@ -97,6 +116,11 @@ private:
     uint64_t nextInput = 0;
     uint64_t penReleaseAt = 0;
     uint64_t cleanBootKeysUntil = 0;
+    bool cfProtected = false, cfSwapOnLoad = false;
+    uint64_t cfEpoch = 0;
+    char cfCardId[SD_CARD_ID_MAX_LEN + 1]{};
+    std::unique_ptr<frondNet::WifiRouter> cfRouter;
+    uint64_t cfPollAt = 0, cfTx = 0, cfRx = 0;
 };
 
 #endif

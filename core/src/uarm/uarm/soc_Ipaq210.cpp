@@ -1,4 +1,5 @@
 #include "audio_queue.h"
+#include "net/WifiRouter.h"
 #include "pxa_PWM.h"
 #include "soc_Ipaq210.h"
 
@@ -27,7 +28,9 @@ constexpr uint32_t timerHz = 3250000;
 constexpr uint64_t timerUnit = uint64_t{1} << 32;
 constexpr uint32_t frameHz = 64 * 3 * 60;
 constexpr uint32_t uartHz = 102400;
-constexpr unsigned sdDetect = 12;
+// sdhc_navajo.dll reads card detect on GPIO15, low when a card is in, and the lock switch on GPIO102,
+// high when locked.
+constexpr unsigned sdDetect = 15, sdLocked = 102;
 constexpr uint32_t rtcRegister = 0x40900000;
 constexpr uint32_t initialRtc = 1201219200; // eboot build date, UTC
 void debugByte(uint_fast16_t value, void*) {
@@ -197,6 +200,7 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
     ticks += added;
     if (ticks / timerHz != seconds) pxaRtcTick(board->Rtc());
     if (asleep) return;
+    if (cfRouter) PollCfNetwork();
     pxaTimrTick(board->Timer(), added);
     touch.Advance(added, timerHz, pcmEnabled && !pcmSuspended && !externalAudioFence ? audioQueue : nullptr);
     uartPhase += added * uartHz;
@@ -354,6 +358,7 @@ void SocIpaq210::OnSdInsert() {
     vsdReset(card, uint32_t(sectors));
     vsdSetWriteProtect(card, sdProtected);
     pxaMmcInsert(board->Mmc(0), card);
+    board->Registers().SetGpioInput(sdLocked, sdProtected);
     board->Registers().SetGpioInput(sdDetect, false);
     cardInserted = true;
 }
@@ -361,16 +366,135 @@ void SocIpaq210::OnSdInsert() {
 void SocIpaq210::OnSdEject() {
     pxaMmcInsert(board->Mmc(0), nullptr);
     board->Registers().SetGpioInput(sdDetect, true);
+    board->Registers().SetGpioInput(sdLocked, false);
     vsdReset(card, 0);
+    cardInserted = false;
 }
 
 void SocIpaq210::SetSdWriteProtect(bool on) {
     sdProtected = on;
     vsdSetWriteProtect(card, on);
+    if (cardInserted) board->Registers().SetGpioInput(sdLocked, on);
 }
 
 std::optional<bool> SocIpaq210::SdRemovalHandled() {
     return pxaMmcClockStoppedSinceRemoval(board->Mmc(0));
+}
+
+CfAta::Bus SocIpaq210::CompactFlashBus() {
+    return {uint32_t(sdCardStore(1).sectorCount()), !cfProtected, true, this,
+            [](void* context, uint32_t sector, uint8_t* data) {
+                return static_cast<SocIpaq210*>(context)->CompactFlashInserted() && sdCardStore1Read(sector, data);
+            },
+            [](void* context, uint32_t sector, const uint8_t* data) {
+                return static_cast<SocIpaq210*>(context)->CompactFlashInserted() && sdCardStore1Write(sector, data);
+            },
+            [](void* context) {
+                return static_cast<SocIpaq210*>(context)->CompactFlashInserted() && sdCardStore(1).commit();
+            },
+            nullptr};
+}
+
+bool SocIpaq210::InsertCompactFlash(bool writeProtected) {
+    auto& store = sdCardStore(1);
+    const auto sectors = store.sectorCount();
+    if (!sectors || sectors > CfAta::maxSectors) return false;
+    auto& socket = quickLogic.cf;
+    if (socket.Inserted() == ipaq210Boot::CfSocket::Card::storage && !CompactFlashInserted()) socket.Eject();
+    cfProtected = writeProtected;
+    if (!socket.InsertStorage(CompactFlashBus())) return false;
+    cfEpoch = store.epoch();
+    return true;
+}
+
+bool SocIpaq210::CompactFlashInserted() const {
+    return quickLogic.cf.Inserted() == ipaq210Boot::CfSocket::Card::storage && cfEpoch == sdCardStore(1).epoch();
+}
+
+void SocIpaq210::EjectCompactFlash() {
+    if (quickLogic.cf.Inserted() == ipaq210Boot::CfSocket::Card::storage) quickLogic.cf.Eject();
+}
+
+void SocIpaq210::SetCompactFlashWriteProtect(bool locked) {
+    cfProtected = locked;
+    quickLogic.cf.SetWritable(!locked);
+}
+
+bool SocIpaq210::SetCfNetwork(CfNetwork mode) {
+    using Card = ipaq210Boot::CfSocket::Card;
+    auto& socket = quickLogic.cf;
+    const auto attached = GetCfNetwork();
+    if (mode == CfNetwork::off) {
+        if (attached != CfNetwork::off) socket.Eject();
+        socket.SetTransmit(nullptr, nullptr);
+        cfRouter.reset();
+        return true;
+    }
+    if (attached != CfNetwork::off && attached != mode) return false;
+    if (attached == CfNetwork::off && socket.Inserted() != Card::none) return false;
+    if (!cfRouter) {
+        auto router = std::make_unique<frondNet::WifiRouter>();
+        if (!router->Valid()) return false;
+        cfRouter = std::move(router);
+        cfPollAt = cfTx = cfRx = 0;
+    }
+    if (attached == CfNetwork::off &&
+        !socket.InsertEthernet(mode == CfNetwork::ne2000 ? Card::socketLpe : Card::ethernet)) {
+        cfRouter.reset();
+        return false;
+    }
+    socket.SetTransmit([](void* context, const uint8_t* frame, size_t size) {
+        auto& soc = *static_cast<SocIpaq210*>(context);
+        if (!soc.cfRouter) return;
+        ++soc.cfTx;
+        soc.cfRouter->Input(frame, size, soc.GetTime());
+    }, this);
+    return true;
+}
+
+SocIpaq210::CfNetwork SocIpaq210::GetCfNetwork() const {
+    using Card = ipaq210Boot::CfSocket::Card;
+    const auto card = quickLogic.cf.Inserted();
+    return card == Card::socketLpe ? CfNetwork::ne2000 : card == Card::ethernet ? CfNetwork::ethernet : CfNetwork::off;
+}
+
+std::string SocIpaq210::CfNetworkState() const {
+    const auto mode = GetCfNetwork();
+    if (mode == CfNetwork::off) return "off";
+    std::string state = mode == CfNetwork::ne2000 ? "ne2000" : "ethernet";
+    if (!cfRouter) return state + " offline";
+    return state + " tx=" + std::to_string(cfTx) + " rx=" + std::to_string(cfRx);
+}
+
+void SocIpaq210::PollCfNetwork() {
+    const auto now = GetTime();
+    if (now < cfPollAt) return;
+    cfPollAt = now + 1000000;
+    cfRouter->Poll(now);
+    std::vector<uint8_t> frame;
+    for (unsigned i = 0; i < 64 && cfRouter->Receive(frame); ++i)
+        if (quickLogic.cf.Receive(frame.data(), frame.size())) ++cfRx;
+}
+
+void SocIpaq210::RestoreCompactFlash() {
+    using Card = ipaq210Boot::CfSocket::Card;
+    auto& socket = quickLogic.cf;
+    auto& store = sdCardStore(1);
+    const bool storage = socket.SavedCard() == Card::storage;
+    const bool sameCard = store.initialized() && (cfSwapOnLoad || !std::strcmp(cfCardId, store.getId()));
+    if (storage && sameCard && store.sectorCount() && store.sectorCount() <= CfAta::maxSectors) {
+        const auto bus = CompactFlashBus();
+        socket.Restore(&bus);
+        cfEpoch = store.epoch();
+    } else {
+        socket.Restore(nullptr);
+    }
+    if (GetCfNetwork() != CfNetwork::off) {
+        if (!cfRouter) SetCfNetwork(GetCfNetwork());
+    } else {
+        socket.SetTransmit(nullptr, nullptr);
+        cfRouter.reset();
+    }
 }
 
 void SocIpaq210::RestoreCard(bool wasInserted, const char* id) {
@@ -379,7 +503,8 @@ void SocIpaq210::RestoreCard(bool wasInserted, const char* id) {
     cardInserted = wasInserted && sectors && sectors <= UINT32_MAX && !cardSwapped;
     pxaMmcRestoreMemoryCard(board->Mmc(0), cardInserted ? card : nullptr);
     vsdSetWriteProtect(card, sdProtected);
-    if (wasInserted && !cardInserted) board->Registers().SetGpioInput(sdDetect, true);
+    board->Registers().SetGpioInput(sdDetect, !cardInserted);
+    board->Registers().SetGpioInput(sdLocked, cardInserted && sdProtected);
 }
 
 template <typename T>
@@ -399,21 +524,26 @@ void SocIpaq210::Save(T& state) {
     systemStateSave(systemState, state);
     board->Save(state);
     vsdSave(card, state);
-    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 2);
+    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 3);
     if (!chunk) return;
     const char* id = cardInserted ? sdCardGetId() : "";
     std::strncpy(cardId, id, sizeof(cardId) - 1);
     cardId[sizeof(cardId) - 1] = '\0';
+    const char* cfId = CompactFlashInserted() ? sdCardStore(1).getId() : "";
+    std::strncpy(cfCardId, cfId, sizeof(cfCardId) - 1);
+    cfCardId[sizeof(cfCardId) - 1] = '\0';
     SaveChunkHelper helper(*chunk);
     SaveLoadBoard(helper);
     touch.SaveLoadAudio(helper);
     gauge.SaveLoadLevel(helper);
     quickLogic.SaveLoadUsb(helper);
+    quickLogic.cf.SaveLoad(helper);
+    helper.DoBool(cfProtected).DoBuffer(cfCardId, sizeof(cfCardId));
 }
 
 void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     uint32_t version;
-    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 2, "iPAQ 210 board", version);
+    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 3, "iPAQ 210 board", version);
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     SaveLoadBoard(helper);
@@ -426,7 +556,18 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
         gauge.SetLegacyLevel();
         quickLogic.ResetUsbIdleState();
     }
-    if (chunk->HasError() || !touch.AudioTimingValid(timerHz) || timerPhase >= timerUnit || uartPhase >= timerHz || framePhase >= timerHz || cardId[sizeof(cardId) - 1]) {
+    if (version >= 3) {
+        quickLogic.cf.SaveLoad(helper);
+        helper.DoBool(cfProtected).DoBuffer(cfCardId, sizeof(cfCardId));
+    } else {
+        // Older sessions had no CF socket.
+        quickLogic.cf.Eject();
+        quickLogic.cf.Reset();
+        quickLogic.cf.ForgetSavedCard();
+        cfProtected = false;
+        cfCardId[0] = '\0';
+    }
+    if (chunk->HasError() || cfCardId[sizeof(cfCardId) - 1] || !touch.AudioTimingValid(timerHz) || timerPhase >= timerUnit || uartPhase >= timerHz || framePhase >= timerHz || cardId[sizeof(cardId) - 1]) {
         loader.NotifyError();
         return;
     }
@@ -439,6 +580,7 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     if (!loader.HasChunk(ChunkType::vsd)) loader.NotifyError();
     else if (cardInserted && sectors && !std::strcmp(cardId, sdCardGetId())) vsdLoad(card, loader);
     RestoreCard(cardInserted, cardId);
+    RestoreCompactFlash();
     ApplyInputs(false);
     pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
 }
@@ -476,6 +618,8 @@ bool SocIpaq210::Load(size_t size, void* data) {
 void SocIpaq210::Reset() {
     const uint64_t elapsed = ticks, phase = timerPhase;
     const bool inserted = cardInserted;
+    const auto cfNetwork = GetCfNetwork();
+    const bool cfStorage = CompactFlashInserted(), cfLocked = cfProtected;
     struct RtcState {
         PxaRtc* rtc;
         void Save(SavestateProbe<ChunkType>& state) { pxaRtcSave(rtc, state); }
@@ -504,6 +648,9 @@ void SocIpaq210::Reset() {
     ApplyInputs(false);
     jammedKey = keyInvalid;
     if (inserted) SdInsert();
+    // The power-on state has an empty socket; the card stays in it over a reset.
+    if (cfStorage) InsertCompactFlash(cfLocked);
+    else if (cfNetwork != CfNetwork::off) SetCfNetwork(cfNetwork);
 }
 
 void SocIpaq210::HardReset() {
