@@ -351,7 +351,7 @@ void Pxa3xxRegisters::SetExternalWakeInput(bool level, bool reportEdge) {
 }
 
 void Pxa3xxRegisters::ResumeSleep() {
-    const bool deep = powerMode == 6;
+    const bool deep = DeepSleeping();
     powerMode = 0;
     if (deep) {
         // S2/D3 wakes at the boot ROM hand-off with retained SRAM and DDR.
@@ -367,7 +367,7 @@ void Pxa3xxRegisters::SetSystemWake(uint32_t sources) {
     const uint32_t enabled = sources & servicePower[4];  // PWER
     servicePower[5] |= enabled;                        // PWSR
     const uint32_t source = (enabled & 5 ? 1u : 0) | (enabled & (1u << 31));
-    if (powerMode == 6 && enabled) {
+    if (DeepSleeping() && enabled) {
         applicationPower[3] |= source & applicationPower[2];
         ResumeSleep();
     }
@@ -378,7 +378,8 @@ void Pxa3xxRegisters::SetApplicationWake(uint32_t sources) {
     switch (powerMode) {
         case 2: enable = 8; break;
         case 3: enable = 4; break;
-        case 6: enable = 2; break;
+        case 6:
+        case 7: enable = 2; break;
         default: return;
     }
     const uint32_t enabled = sources & applicationPower[enable];
@@ -530,7 +531,8 @@ bool Pxa3xxRegisters::Cp14(ArmCpu* cpu, void* context, bool two, bool read, uint
                 regs.powerMode = mode;
                 if (mode == 2) regs.applicationPower[0] |= 4;
                 if (mode == 3) regs.applicationPower[0] |= 2;
-                if (mode == 6) {
+                // S3 takes the same retained boot path as D3 (ASSUMPTION, no S3 resume evidence).
+                if (mode == 6 || mode == 7) {
                     regs.applicationPower[0] |= rdh | 1;
                     regs.servicePower[1] |= 1;  // PSR[SS2S] selects the retained boot path.
                 }

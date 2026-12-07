@@ -26,7 +26,9 @@ public:
     void SetGpioInput(unsigned pin, bool level);
     bool GpioOutput(unsigned pin) const;
     void SetExternalWakeInput(bool level, bool reportEdge = true);
-    bool Sleeping() const { return powerMode == 2 || powerMode == 3 || powerMode == 6; }
+    bool Sleeping() const { return powerMode == 2 || powerMode == 3 || DeepSleeping(); }
+    // S2/D3 and S3/D4: the core and most peripherals are off, waking goes through the boot ROM.
+    bool DeepSleeping() const { return powerMode == 6 || powerMode == 7; }
     using Resume = void (*)(void*, bool deep);
     void AttachResume(Resume callback, void* context) { resume = callback; resumeContext = context; }
     using GpioLevels = uint32_t (*)(void* context, unsigned bank, uint32_t levels, uint32_t outputs);

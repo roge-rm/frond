@@ -199,7 +199,16 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
     const uint64_t seconds = ticks / timerHz;
     ticks += added;
     if (ticks / timerHz != seconds) pxaRtcTick(board->Rtc());
-    if (asleep) return;
+    // The Mini-LCD keeps counting frames in D1 and D2 and can wake the core; D3 and S3 power it off.
+    framePhase += added * frameHz;
+    const bool frame = framePhase >= timerHz;
+    if (frame) framePhase -= timerHz;
+    if (asleep) {
+        if (frame && !board->Registers().DeepSleeping()) board->Registers().TickMiniLcd();
+        // OSCR0 counts the 13 MHz oscillator, which stops in every standby mode. The 32 kHz channels
+        // (OSCR4-11) aren't modelled; the OAL only uses OSCR0.
+        return;
+    }
     if (cfRouter) PollCfNetwork();
     pxaTimrTick(board->Timer(), added);
     touch.Advance(added, timerHz, pcmEnabled && !pcmSuspended && !externalAudioFence ? audioQueue : nullptr);
@@ -208,9 +217,7 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
         uartPhase -= timerHz;
         for (unsigned i = 0; i < 3; ++i) pxaUartProcess(board->Uart(i));
     }
-    framePhase += added * frameHz;
-    if (framePhase >= timerHz) {
-        framePhase -= timerHz;
+    if (frame) {
         pxaLcdSetFramebufferDirty(board->Lcd());
         pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
         pxaLcdTick(board->Lcd());
@@ -524,7 +531,7 @@ void SocIpaq210::Save(T& state) {
     systemStateSave(systemState, state);
     board->Save(state);
     vsdSave(card, state);
-    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 3);
+    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 4);
     if (!chunk) return;
     const char* id = cardInserted ? sdCardGetId() : "";
     std::strncpy(cardId, id, sizeof(cardId) - 1);
@@ -539,11 +546,12 @@ void SocIpaq210::Save(T& state) {
     quickLogic.SaveLoadUsb(helper);
     quickLogic.cf.SaveLoad(helper);
     helper.DoBool(cfProtected).DoBuffer(cfCardId, sizeof(cfCardId));
+    helper.DoBool(powerKey).Do64(powerReleaseAt);
 }
 
 void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     uint32_t version;
-    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 3, "iPAQ 210 board", version);
+    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 4, "iPAQ 210 board", version);
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     SaveLoadBoard(helper);
@@ -566,6 +574,13 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
         quickLogic.cf.ForgetSavedCard();
         cfProtected = false;
         cfCardId[0] = '\0';
+    }
+    if (version >= 4) {
+        helper.DoBool(powerKey).Do64(powerReleaseAt);
+    } else {
+        // Older sessions kept the key up.
+        powerKey = false;
+        powerReleaseAt = 0;
     }
     if (chunk->HasError() || cfCardId[sizeof(cfCardId) - 1] || !touch.AudioTimingValid(timerHz) || timerPhase >= timerUnit || uartPhase >= timerHz || framePhase >= timerHz || cardId[sizeof(cardId) - 1]) {
         loader.NotifyError();

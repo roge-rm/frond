@@ -293,9 +293,11 @@ void pxaRtcTick(struct PxaRtc *rtc) {
     for (unsigned alarm = 0; alarm < 2; ++alarm) {
         const uint32_t status = 1u << (4 + alarm * 2), enable = status << 1;
         const uint32_t day = rtc->calendarAlarms[2 * alarm], year = rtc->calendarAlarms[2 * alarm + 1];
-        const uint32_t dayMask = (year & 31) ? 0x1ffff : 0x7fffff;
-        if (!(rtc->RTSR & enable) || (rtc->RTSR & status) ||
-            (rtc->calendarTime & dayMask) != (day & dayMask) || rtc->calendarDate != year) continue;
+        // A zero day of month in RYAR compares week of month and day of week from RDAR instead.
+        const bool byDate = year & 31;
+        const uint32_t dayMask = byDate ? 0x1ffff : 0x7fffff, dateMask = byDate ? ~0u : ~31u;
+        if (!(rtc->RTSR & enable) || (rtc->RTSR & status) || (rtc->calendarTime & dayMask) != (day & dayMask) ||
+            (rtc->calendarDate & dateMask) != (year & dateMask)) continue;
         rtc->RTSR |= status;
         if (rtc->wakeCallback) rtc->wakeCallback(rtc->wakeContext);
     }
