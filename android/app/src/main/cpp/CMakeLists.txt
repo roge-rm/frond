@@ -228,6 +228,17 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     target_compile_definitions(benchmark-replay PRIVATE SDL_MAIN_HANDLED)
     target_compile_options(benchmark-replay PRIVATE -O2 -g)
     target_link_libraries(benchmark-replay PRIVATE frondcore SDL2 SDL2_image log)
+    # The Device Emulator and rx1950 runners, for timing those machines' recipes on a device.
+    add_executable(device-emulator-boot "${FROND_DEV}/tools/device-emulator-boot.cpp"
+        "${FROND_DEV}/tools/device-emulator-window.cpp" "${UARM}/native/DeviceControls.cpp")
+    target_include_directories(device-emulator-boot PRIVATE "${FROND_DEV}/tools" "${UARM}/native")
+    target_compile_definitions(device-emulator-boot PRIVATE SDL_MAIN_HANDLED)
+    target_compile_options(device-emulator-boot PRIVATE -O2 -g)
+    target_link_libraries(device-emulator-boot PRIVATE frondcore SDL2 log z)
+    add_executable(rx1950-boot "${FROND_DEV}/tools/rx1950-boot.cpp" "${FROND_REPO}/zodiac-rom/ZodiacRom.cpp")
+    target_include_directories(rx1950-boot PRIVATE "${FROND_DEV}/tools" "${FROND_REPO}/zodiac-rom")
+    target_compile_options(rx1950-boot PRIVATE -O2 -g)
+    target_link_libraries(rx1950-boot PRIVATE frondcore log z)
 endif()
 
 # Cloudpilot's 68k core for DragonBall devices, in its own libmain68k.so and never in libmain.so, as
