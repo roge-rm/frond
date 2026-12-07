@@ -240,6 +240,9 @@ class SocIMX1 : public SoC, public RomPace {
     // Instructions the Fast engine ran in Dynarmic blocks so far.
     uint64_t JitRetired() const { return imx1MachineJitRetired(machine); }
     uint64_t JitRuns() const { return imx1MachineJitRuns(machine); }
+    // Instructions and runs Exact's quiet-span runner took so far.
+    uint64_t ExactRetired() const { return imx1MachineExactRetired(machine); }
+    uint64_t ExactRuns() const { return imx1MachineExactRuns(machine); }
     uint64_t DelaySkips() const { return imx1MachineDelaySkips(machine); }
     uint64_t DelayHaltSkips() const { return imx1MachineDelayHaltSkips(machine); }
     // The pen routine's ASP FIFO wait: skips, rounds and CPU cycles passed (imx1MachineAspPollSkips).

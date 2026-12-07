@@ -152,6 +152,21 @@ void cpuDropPrefetch(ArmCpu*);
 // answer; the caller prefetches as before. *note is the slot's two note bytes (bits known, bits set) for the
 // caller's own answers about the word, at bit *bit; they are cleared whenever the slot's word or decode is.
 bool cpuArm920PeekStep(ArmCpu*, uint32_t va, uint32_t* word, uint8_t** note, uint8_t* bit);
+// cpuArm920RunExact's progress, for the machine's callbacks during the run: instructions finished, their clocks, and
+// the running instruction's pc, word and CPSR flags (cpu->flags) before it ran. After the run they're the last one's.
+// A callback sets stopAfter to end the run after the running instruction.
+struct ArmExactRun {
+    uint32_t count, accBefore, pc, instr, flags;
+    bool stopAfter;
+};
+// Whether cpuArm920RunExact may run the ARM word instr. note is the slot's note bytes (cpuArm920PeekStep), bit its bit;
+// note[2] & bit set means yes without asking again while the slot holds the word.
+typedef bool (*ArmExactCheck)(void* context, uint32_t instr, uint8_t* note, uint8_t bit);
+// Exact (ARM920T, ARM state, no lean pages): runs instructions as cpuCycle(cpu, 1) calls would, one after another,
+// up to budget clocks (the last one may pass it) and count instructions. Returns the clocks; run->count is how many
+// ran (0: nothing ran or changed but the fetch's recent line). See CPU.cpp for where it stops.
+uint32_t cpuArm920RunExact(ArmCpu*, uint32_t budget, uint32_t count, const uint32_t* stops, uint32_t stopCount,
+                           ArmExactCheck check, void* context, ArmExactRun* run);
 // Where the CPU keeps what a machine's step reads every instruction, for reads without a call. The pointers hold
 // for the CPU's life once CP15 is set up.
 struct ArmCpuStepView {

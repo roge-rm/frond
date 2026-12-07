@@ -81,9 +81,9 @@ struct icache {
         uint16_t thumbDecoded;
         uint32_t words[8];
         uint16_t armCost[8];
-        // A machine's own answers about each ARM slot's word (cpuArm920PeekStep): bits known, bits set. Cleared
-        // with armDecoded. Not saved.
-        uint8_t armNote[2];
+        // A machine's own answers about each ARM slot's word (cpuArm920PeekStep): bits known, bits set, and bits
+        // its Exact runner may run without asking (cpuArm920RunExact). Cleared with armDecoded. Not saved.
+        uint8_t armNote[3];
         uint32_t armExec[8];
         uint16_t thumbCost[16];
         uint32_t thumbExec[16], thumbInstr[16];
