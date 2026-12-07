@@ -229,7 +229,7 @@ struct Options {
 void usage() {
     cerr << "usage: frond-68k [--rom] FILE [--device NAME] [--check-rom] [--run-for SECONDS]\n"
             "                 [--framebuffer-output PNG] [--input-replay FILE] [--speed original|1.5x|2x|3x|4x|uncapped]\n"
-            "                 [--contrast 0-100] [--window-scale 1-4] [--hide-buttons] [--no-sound] [--no-rumble] [--audio-output WAV]\n"
+            "                 [--contrast 0-100] [--window-scale 1-8] [--hide-buttons] [--no-sound] [--no-rumble] [--audio-output WAV]\n"
             "                 [--controller-map KEY:BUTTON,...|none]\n"
             "                 [--pa1-trace NEW_CSV (T415 development)]\n"
             "                 [--tone-log] [--serial off|pty|tcp:PORT|unix:PATH|sync|modem|ppp] [--usb off|pty|tcp:PORT|unix:PATH|sync]\n"
@@ -4158,7 +4158,7 @@ bool parseOptions(int argc, char** argv, Options& options) {
             if (!number(0, 100, n) || n != int(n)) return false;
             options.contrast = int(n);
         } else if (arg == "--window-scale") {
-            if (!number(1, 4, n)) return false;
+            if (!number(1, 8, n)) return false;
             options.windowScale = float(n);
         } else if (arg == "--no-sound" || arg == "-q") {
             options.sound = false;

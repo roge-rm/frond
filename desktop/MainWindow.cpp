@@ -2530,7 +2530,7 @@ void MainWindow::refresh() {
                            QFileInfo(runningMachineDir() + "/cards/" + sibo::threeFaxRomFile).isFile();
     serial->setEnabled(editable && caps.serial && !faxFitted);
     serialPort->setEnabled(caps.serial && !faxFitted && serial->currentData() == "tcp"); serialPort->setReadOnly(!editable);
-    if (!frondFirmware::serialAbsent(currentDevice())) serialPort->setVisible(!serial->currentData().toString().startsWith("link:"));
+    if (!frondFirmware::serialAbsent(currentDevice())) serialPort->setVisible(serial->currentData() == "tcp");
     // Windows CE's USB is a network link (RNDIS): on or off, no endpoint.
     const bool usbNetwork = frondFirmware::usbNetwork(currentDevice());
     // Rows the device doesn't take are hidden in the list and disabled, so the wheel and arrow keys skip them too.
@@ -2552,7 +2552,8 @@ void MainWindow::refresh() {
     h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
     usbLabel->setText(h4350 ? tr("USB ActiveSync") : usbNetwork ? tr("USB") : tr("USB HotSync"));
     usbLabel->setToolTip(h4350 ? frondFirmware::hardwareTip(currentDevice(), DeviceHardware5::usb) : QString());
-    if (usbNetwork) usbPort->setVisible(false);
+    // A port field shows only for the mode that uses it.
+    usbPort->setVisible((has(DeviceHardware5::usb) || zaurus) && !usbNetwork && usb->currentData() == "tcp");
     const bool usbSupported = frondFirmware::runs(currentDevice(), DeviceHardware5::usb);
     usb->setEnabled(editable && (zaurus ? running && zaurusUsbDriveKnown && !zaurusUsbDriveAttached : usbSupported));
     usbPort->setEnabled(usbSupported && usb->currentData() == "tcp"); usbPort->setReadOnly(!editable);
@@ -2562,11 +2563,7 @@ void MainWindow::refresh() {
     if (!irSyncAvailable && irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     irda->setEnabled(editable && caps.infrared && !keyboard->isChecked());
     irdaPort->setEnabled(caps.infrared && !keyboard->isChecked() && irda->currentData()=="tcp"); irdaPort->setReadOnly(!editable);
-    if (has(DeviceHardware5::infrared)) irdaPort->setVisible(!irda->currentData().toString().startsWith("link:"));
-    // A port field shows only for the mode that uses it.
-    serialPort->setVisible(serialPort->isVisibleTo(this) && serial->currentData() == "tcp");
-    usbPort->setVisible(usbPort->isVisibleTo(this) && usb->currentData() == "tcp");
-    irdaPort->setVisible(irdaPort->isVisibleTo(this) && irda->currentData() == "tcp");
+    if (has(DeviceHardware5::infrared)) irdaPort->setVisible(irda->currentData() == "tcp");
     bluetooth->setEnabled(editable && caps.bluetooth);
     bluetoothSocket->setEnabled(caps.bluetooth && bluetooth->currentData() == "socket"); bluetoothSocket->setReadOnly(!editable);
     if (has(DeviceHardware5::bluetooth)) bluetoothSocket->setVisible(bluetooth->currentData() == "socket");
@@ -2858,7 +2855,7 @@ void MainWindow::setPanelOpen(bool open) {
             runArea->layout()->invalidate();
             centralWidget()->layout()->invalidate();
             if (layout()) { layout()->invalidate(); layout()->activate(); }
-            if (open) resize(runningRules::windowWidth(baseWidth, true), height());
+            if (open) resize(runningRules::windowWidth(baseWidth, true, panelWidthNow()), height());
             else {
                 // The layout's minimum width settles after the panel is gone.
                 const int target = std::max(1, width() - panelWidthNow());
@@ -2947,7 +2944,7 @@ void MainWindow::placeOverlays() {
     const auto origin = runArea->mapTo(this, QPoint(0, 0));
     runningBar->setGeometry(origin.x(), origin.y(), area.width(), runningBar->height());
     if (panels->current() >= 0) {
-        panels->setGeometry(runningRules::overlayPanel(area, overlayBarShown ? runningBar->height() : 0).translated(origin));
+        panels->setGeometry(runningRules::overlayPanel(area, overlayBarShown ? runningBar->height() : 0, panelWidthNow()).translated(origin));
         raise(panels);
     }
     if (overlayBarShown) raise(runningBar);
@@ -4132,8 +4129,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // Draw a 160-pixel Palm LCD at twice its pixel size at 1×.
     const auto& lcd = frondFirmware::profile(startDevice).frontend;
     const bool lowRes = lcd.width == 160 || (m68k && lcd.height == 160);
-    // The core's window is in device pixels, so the size follows the screen's scale factor; its largest scale is 4.
-    arguments << "--window-scale" << QString::number(std::min(4.0, runningPreferences.scale / (lowRes ? 2.0 : 4.0) * devicePixelRatioF()));
+    // The core's window is in device pixels on X11, so the size follows the screen's scale factor. Windows and macOS windows scale themselves.
+    const double ratio = QGuiApplication::platformName() == QLatin1String("xcb") ? devicePixelRatioF() : 1.0;
+    arguments << "--window-scale" << QString::number(std::min(8.0, runningPreferences.scale / (lowRes ? 2.0 : 4.0) * ratio));
     // The Palm's window follows Frond's window when it is embedded.
     embedWanted = runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED"));
     embedTried = embedded = false;
