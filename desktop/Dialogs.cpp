@@ -811,6 +811,11 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     headphonesIn->setObjectName("headphonesIn");
     soundLayout->addWidget(headphonesIn);
     soundLayout->addWidget(fastAudio);
+    audioNote = new QLabel(sound);
+    audioNote->setObjectName("audioNote");
+    audioNote->setEnabled(false);
+    audioNote->setWordWrap(true);
+    soundLayout->addWidget(audioNote);
     rumble = new QCheckBox(tr("Rumble"), sound);
     rumble->setObjectName("rumble");
     soundLayout->addWidget(rumble);
@@ -1043,8 +1048,8 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     mdeSpeakerphone = new QCheckBox(tr("Speakerphone"), mdeSettings);
     mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & 4);
     mdeForm->addRow(mdeSpeakerphone);
-    for (const auto& item : {qMakePair(tr("Bluetooth"), tr("No Bluetooth controller in the SDK images")),
-                             qMakePair(tr("MMS"), tr("No MMS client in the SDK images"))}) {
+    for (const auto& item : {qMakePair(tr("Bluetooth"), QString::fromLatin1(deviceImageReason5)),
+                             qMakePair(tr("MMS"), QString::fromLatin1(deviceImageReason5))}) {
         auto* label = new QLabel(item.first, mdeSettings);
         label->setToolTip(item.second);
         label->setEnabled(false);
@@ -1108,7 +1113,10 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     directStick->setChecked(prefs.directStick);
     speedLayout->addWidget(directStick);
     connect(engine, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this] { directStick->setEnabled(engine->currentData().toBool()); });
+            [this] {
+                directStick->setEnabled(engine->currentData().toBool());
+                directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
+            });
     layout->addWidget(speedBox);
     peripherals = new QGroupBox(tr("Connections"), this);
     auto* peripheralsLayout = new QGridLayout(peripherals);
@@ -1427,7 +1435,7 @@ void MachineSettings::setMdeImage(const QString& id) {
     updateMdeStorage();
     const bool cellular = image && deviceEmulator::HasCellular(*image);
     mdeCellular->setEnabled(cellular);
-    mdeCellular->setToolTip(cellular ? QString() : tr("This image has no cellular radio driver"));
+    mdeCellular->setToolTip(cellular ? QString() : QString::fromLatin1(deviceImageReason5));
     const bool radio = cellular && mdeCellular->currentData() != "off";
     auto* model = qobject_cast<QStandardItemModel*>(mdeSync->model());
     if (model) model->item(2)->setEnabled(!radio);
@@ -1604,16 +1612,26 @@ void MachineSettings::setDevice(Device device) {
     }
     directStick->setVisible(device != Device::automatic && frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac);
     directStick->setEnabled(engine->currentData().toBool());
+    directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
     speedGroup->setVisible(true);
     const bool soundSupported = device != Device::automatic && frondFirmware::capabilities(device).sound;
     audio->setEnabled(soundSupported);
     audio->setToolTip(soundSupported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         frondFirmware::hardwareReason());
     const bool supported = frondAudio::lowLatencyAvailable(device);
-    fastAudio->setVisible(!m68k && (supported || device == Device::automatic || !frondFirmware::isPsion(device)));
+    const auto board = device == Device::automatic ? DeviceBoard5::none : frondFirmware::profile(device).board;
+    fastAudio->setVisible(!m68k && (supported || device == Device::automatic ||
+        (!frondFirmware::isPsion(device) && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2410Z22)));
     fastAudio->setEnabled(supported);
     fastAudio->setToolTip(supported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         runningRules::notOnDeviceReason());
+    // The reason of a greyed row stays on screen beside it.
+    QStringList greyed;
+    if (device != Device::automatic) {
+        if (!soundSupported) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
+    }
+    audioNote->setText(greyed.join('\n'));
+    audioNote->setVisible(!greyed.isEmpty());
     if (automaticScale && device != Device::automatic) {
         const QSignalBlocker blocked(windowScale);
         windowScale->setValue(fittingScaleQuarters(device, showKeyboard->isChecked(),

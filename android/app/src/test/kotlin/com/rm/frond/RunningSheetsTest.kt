@@ -276,7 +276,7 @@ class RunningSheetsTest {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())
             assertEquals(device.id, device.has(Device.MICROPHONE), AudioRow.MICROPHONE in rows)
-            assertEquals(device.id, !device.listsPresentOnly, AudioRow.AUDIO_PREVIEW in rows)
+            assertEquals(device.id, !device.listsPresentOnly && !device.zodiac && device.id != "palm-z22", AudioRow.AUDIO_PREVIEW in rows)
             assertEquals(device.id, device.id in vibrating, AudioRow.RUMBLE in rows)
         }
     }
@@ -310,7 +310,7 @@ class RunningSheetsTest {
         assertEquals(null, SyncProtocol.forDevice(h4350))
         assertTrue(ConnRow.USB in RunningSheets.connectionRows(h4350, off, false))
         assertFalse(h4350.runs(Device.USB))
-        assertEquals("USB ActiveSync file transfer is unavailable", h4350.reasonFor(Device.USB))
+        assertEquals("Not emulated yet", h4350.reasonFor(Device.USB))
     }
 
     @Test fun zaurusUsbShowsTheActualCableMode() {

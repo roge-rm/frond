@@ -43,6 +43,7 @@ class MachineSettings : public QWidget {
     }
     QSlider* windowScale;
     QLabel* scaleLabel;
+    QLabel* audioNote;
     // Battery: Maximum, Set level or Host battery, its level, and the Charging switch.
     QComboBox* batteryMode;
     QSlider* batteryLevel;

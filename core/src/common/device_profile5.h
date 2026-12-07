@@ -1335,9 +1335,13 @@ inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
     }
     return "";
 }
-// The note or tooltip on a greyed row for a part the device has.
+// The note or tooltip on a greyed row, the same words in the core and both apps. Frond doesn't run the part
+// yet; the device doesn't have it; the firmware image doesn't have it.
 inline constexpr const char* deviceHardwareReason5 = "Not emulated yet";
-inline constexpr const char* h4350UsbReason5 = "USB ActiveSync file transfer is unavailable";
+inline constexpr const char* deviceUnsupportedReason5 = "Not supported yet";  // a Frond feature, not hardware
+inline constexpr const char* deviceAbsentReason5 = "Not on this device";
+inline constexpr const char* deviceImageReason5 = "Not in this image";
+inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 
 // What Frond runs, from the capabilities.
 inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
