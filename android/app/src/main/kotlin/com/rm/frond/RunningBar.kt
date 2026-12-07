@@ -40,6 +40,13 @@ object RunningBar {
     // Auto-hide mode hides the bar after this long without a touch on it.
     const val AUTO_HIDE_MS = 4000L
 
+    // How many optional buttons fit the bar: Back, More and a name of at least 96 dp stay, and `fixed` buttons always show.
+    fun barSlots(widthDp: Int, fixed: Int) = maxOf(0, (widthDp - 96 - 96) / 48 - fixed)
+
+    // The indexes of the buttons that go into More: the lowest ranks first, until at most `slots` stay on the bar.
+    fun overflow(ranks: List<Int>, slots: Int): Set<Int> =
+        ranks.indices.sortedBy { ranks[it] }.take(maxOf(0, ranks.size - slots)).toSet()
+
     fun heightDp(portrait: Boolean) = if (portrait) HEIGHT_DP else LANDSCAPE_HEIGHT_DP
 
     // Whether the bar takes its own space above the Palm: Own space mode, shown, and the Palm keeps minPalmPx.

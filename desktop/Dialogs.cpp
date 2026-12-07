@@ -51,7 +51,14 @@ static QScrollArea* scrolled(QWidget* settings, QDialog* dialog) {
     area->setWidget(settings);
     area->setWidgetResizable(true);
     area->setFrameShape(QFrame::NoFrame);
-    if (const auto* screen = dialog->screen()) dialog->setMaximumHeight(screen->availableGeometry().height());
+    // The area's own hint is small; start from the settings' size and let the screen bound it.
+    area->setMinimumWidth(settings->sizeHint().width() + 24);
+    if (const auto* screen = dialog->screen()) {
+        const auto available = screen->availableGeometry();
+        dialog->setMaximumHeight(available.height());
+        // The settings' full height unless the screen can't hold it with the rows and buttons around it.
+        area->setMinimumHeight(std::max(200, std::min(settings->sizeHint().height(), available.height() - 360)));
+    }
     return area;
 }
 

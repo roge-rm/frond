@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -83,6 +84,8 @@ class RunningBarState {
     var recordKey by mutableStateOf(false)
     var keyboardKey by mutableStateOf(false)
     var menuOpen by mutableStateOf(false)
+    // Bar buttons that don't fit the width and are listed in More instead.
+    var overflow: List<BarOption> = emptyList()
     // The device and model behind the menu; null until the firmware is resolved.
     var device by mutableStateOf<Device?>(null)
     var model by mutableStateOf<RunningModel?>(null)
@@ -106,6 +109,9 @@ class RunningBarState {
     // The core's ActiveSync partnership question is open and not yet answered.
     internal var partnershipQuestion by mutableStateOf(false)
 }
+
+// An optional bar button; `rank` is how late it goes into More (lowest first).
+class BarOption(val label: String, val rank: Int, val enabled: Boolean, val onClick: () -> Unit, val icon: @Composable () -> Unit)
 
 class RunningBarActions(
     val back: () -> Unit,
@@ -174,6 +180,7 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
         },
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
+        BoxWithConstraints { val barWidth = maxWidth
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BarButton(actions.back, button) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
             Column(Modifier.weight(1f)) {
@@ -182,32 +189,41 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val device = state.device
-            if (state.keyboardKey) BarButton(actions.keyboard, button) { Icon(painterResource(R.drawable.ic_keyboard), contentDescription = "Keyboard") }
-            if (device != null) for (sheet in RunningSheets.barSheets(device)) when (sheet) {
-                RunningSheets.Sheet.APPLICATIONS -> BarButton({ actions.openSheet(sheet) }, button) { Icon(painterResource(R.drawable.ic_apps), contentDescription = "Applications") }
-                RunningSheets.Sheet.CARD -> BarButton({ actions.openSheet(sheet) }, button) {
-                    val model = state.model
-                    val icon = if (!device.cardSupported && !device.compactFlash) RunningSheets.CardIcon.IN
-                    // Slot 1, or slot 2 when slot 1 is empty and slot 2 has a card.
-                    else if (model != null && model.twoSlots && model.state == SdCard.State.NONE &&
-                        (model.secondState == SdCard.State.INSERTED || model.secondState == SdCard.State.EJECTED))
-                        RunningSheets.cardIcon(model.secondState, false)
-                    else RunningSheets.cardIcon(model?.state ?: SdCard.State.UNKNOWN, model?.slotShown?.linked != null)
-                    Icon(painterResource(cardIconRes(icon)), contentDescription = "Storage")
+            val syncProtocol = state.syncProtocol?.takeIf { state.syncButton }
+            if (syncProtocol != null) LaunchedEffect(state.model) { state.model?.readCradle() }
+            val syncEnabled = !state.syncStarting && !state.syncRunning && state.model?.busy == null && state.model?.outOfCradle != true
+            // The optional buttons in bar order, with how soon each goes into More when the bar is too narrow (lowest first).
+            val options = buildList {
+                if (state.keyboardKey) add(BarOption("Keyboard", 3, true, actions.keyboard) { Icon(painterResource(R.drawable.ic_keyboard), contentDescription = "Keyboard") })
+                if (device != null) for (sheet in RunningSheets.barSheets(device)) when (sheet) {
+                    RunningSheets.Sheet.APPLICATIONS -> add(BarOption("Applications", 6, true, { actions.openSheet(sheet) }) { Icon(painterResource(R.drawable.ic_apps), contentDescription = "Applications") })
+                    RunningSheets.Sheet.CARD -> add(BarOption("Storage", 5, true, { actions.openSheet(sheet) }) {
+                        val model = state.model
+                        val icon = if (!device.cardSupported && !device.compactFlash) RunningSheets.CardIcon.IN
+                        // Slot 1, or slot 2 when slot 1 is empty and slot 2 has a card.
+                        else if (model != null && model.twoSlots && model.state == SdCard.State.NONE &&
+                            (model.secondState == SdCard.State.INSERTED || model.secondState == SdCard.State.EJECTED))
+                            RunningSheets.cardIcon(model.secondState, false)
+                        else RunningSheets.cardIcon(model?.state ?: SdCard.State.UNKNOWN, model?.slotShown?.linked != null)
+                        Icon(painterResource(cardIconRes(icon)), contentDescription = "Storage")
+                    })
+                    else -> Unit
                 }
-                else -> Unit
+                if (syncProtocol != null) add(BarOption(syncProtocol.label, 2, syncEnabled, actions.startSync) {
+                    Icon(painterResource(if (syncProtocol == SyncProtocol.ACTIVE_SYNC) R.drawable.ic_activesync else R.drawable.ic_hotsync), contentDescription = syncProtocol.label)
+                })
+                if (state.soundKey) add(BarOption(if (state.sound) "Mute" else "Unmute", 1, true, actions.toggleSound) {
+                    Icon(painterResource(if (state.sound) R.drawable.ic_volume_up else R.drawable.ic_volume_off), contentDescription = if (state.sound) "Mute" else "Unmute")
+                })
+                if (device != null && device.rotates) add(BarOption("Rotate", 0, true, { state.model?.rotate() }) {
+                    Icon(painterResource(R.drawable.ic_rotate_device), contentDescription = "Rotate")
+                })
+                if (state.powerKey) add(BarOption("Power", 4, true, actions.power) { Icon(painterResource(R.drawable.ic_power), contentDescription = "Power") })
             }
-            state.syncProtocol?.takeIf { state.syncButton }?.let { protocol ->
-                LaunchedEffect(state.model) { state.model?.readCradle() }
-                IconButton(actions.startSync, Modifier.size(button), enabled = !state.syncStarting && !state.syncRunning && state.model?.busy == null && state.model?.outOfCradle != true) {
-                    Icon(painterResource(if (protocol == SyncProtocol.ACTIVE_SYNC) R.drawable.ic_activesync else R.drawable.ic_hotsync), contentDescription = protocol.label)
-                }
-            }
-            if (state.soundKey) BarButton(actions.toggleSound, button) {
-                Icon(painterResource(if (state.sound) R.drawable.ic_volume_up else R.drawable.ic_volume_off), contentDescription = if (state.sound) "Mute" else "Unmute")
-            }
-            if (device != null && device.rotates) BarButton({ state.model?.rotate() }, button) {
-                Icon(painterResource(R.drawable.ic_rotate_device), contentDescription = "Rotate")
+            val moved = RunningBar.overflow(options.map { it.rank }, RunningBar.barSlots(barWidth.value.toInt(), if (state.recordKey) 1 else 0))
+            state.overflow = options.filterIndexed { i, _ -> i in moved }
+            options.forEachIndexed { i, option ->
+                if (i !in moved) BarButton(option.onClick, button, option.enabled, option.icon)
             }
             if (state.recordKey) IconButton({}, Modifier.size(button).pointerInput(Unit) {
                 // Held down to record: the key is down for as long as the finger is.
@@ -221,18 +237,18 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
                     }
                 }
             }) { Icon(painterResource(R.drawable.ic_mic), contentDescription = "Record") }
-            if (state.powerKey) BarButton(actions.power, button) { Icon(painterResource(R.drawable.ic_power), contentDescription = "Power") }
             Box {
                 BarButton(actions.openMenu, button) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                 Menu(state, actions)
             }
         }
+        }
     }
 }
 
 @Composable
-private fun BarButton(onClick: () -> Unit, size: Dp, content: @Composable () -> Unit) =
-    IconButton(onClick, Modifier.size(size), content = content)
+private fun BarButton(onClick: () -> Unit, size: Dp, enabled: Boolean = true, content: @Composable () -> Unit) =
+    IconButton(onClick, Modifier.size(size), enabled = enabled, content = content)
 
 @Composable
 private fun Menu(state: RunningBarState, actions: RunningBarActions) {
@@ -245,6 +261,9 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
         zaurusUpdateMode = model.zaurusUpdateMode,
     ))
     DropdownMenu(state.menuOpen, { state.menuOpen = false }) {
+        for (option in state.overflow) DropdownMenuItem(text = { Text(option.label) }, enabled = option.enabled,
+            onClick = { state.menuOpen = false; option.onClick() })
+        if (state.overflow.isNotEmpty()) HorizontalDivider()
         var group = rows.first().group
         for (row in rows) {
             if (row.group != group) { HorizontalDivider(); group = row.group }

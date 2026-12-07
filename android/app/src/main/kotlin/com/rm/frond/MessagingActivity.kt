@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -128,7 +129,7 @@ class MessagingActivity : ComponentActivity() {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 } })
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 16.dp)) {
+            Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().padding(horizontal = 16.dp)) {
                 PrimaryTabRow(selectedTabIndex = if (showFaxes) 1 else 0) {
                     Tab(selected = !showFaxes, onClick = { showFaxes = false }, text = { Text("Messages") })
                     Tab(selected = showFaxes, onClick = { showFaxes = true }, text = { Text("Faxes") })

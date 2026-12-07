@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,8 +58,11 @@ fun FirmwareScreen(model: HomeModel) {
     var norUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var nand by rememberSaveable { mutableStateOf<Uri?>(null) }
     // The device picked from the menu, or null to detect it from the firmware.
-    var chosen by remember { mutableStateOf(model.startAfterImport) }
-    var detected by remember { mutableStateOf<Device?>(null) }
+    // Kept as device ids so a rotation doesn't lose them.
+    var chosenId by rememberSaveable { mutableStateOf(model.startAfterImport?.id) }
+    var detectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val chosen = chosenId?.let { Device.byId(it) }
+    val detected = detectedId?.let { Device.byId(it) }
     var choosing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -77,7 +81,7 @@ fun FirmwareScreen(model: HomeModel) {
     // it runs again on the chosen file when the device changes.
     fun loadNor(uri: Uri, forDevice: Device?, any: Boolean = anyFirmware) {
         nor = null
-        detected = null
+        detectedId = null
         error = null
         busy = true
         scope.launch {
@@ -91,15 +95,17 @@ fun FirmwareScreen(model: HomeModel) {
                 return@launch
             }
             nor = uri
-            detected = found
+            detectedId = found?.id
             if (found == null && forDevice == null) error = Firmware.NOT_DETECTED
         }
     }
+    // A rotation can arrive while the copy runs; the file is read again.
+    LaunchedEffect(Unit) { val uri = norUri; if (uri != null && nor == null) loadNor(uri, chosen) }
     val pickNor = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) { norUri = uri; loadNor(uri, chosen) }
     }
     fun changeDevice(d: Device?) {
-        chosen = d
+        chosenId = d?.id
         val uri = norUri
         if (uri != null) loadNor(uri, d) else error = null
     }
