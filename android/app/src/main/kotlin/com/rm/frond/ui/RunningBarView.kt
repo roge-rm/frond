@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -158,9 +160,10 @@ fun RunningBarView(state: RunningBarState, actions: RunningBarActions) {
 
 @Composable
 private fun Bar(state: RunningBarState, actions: RunningBarActions) {
-    val button = if (state.portrait) 40.dp else 36.dp
+    val button = 48.dp
+    val bigFont = LocalDensity.current.fontScale > 1.3f
     Surface(
-        Modifier.fillMaxWidth().height(RunningBar.heightDp(state.portrait).dp).pointerInput(Unit) {
+        Modifier.fillMaxWidth().heightIn(min = RunningBar.heightDp(state.portrait).dp).pointerInput(Unit) {
             // Counts every touch on the bar without taking it from the buttons.
             awaitPointerEventScope {
                 while (true) {
@@ -175,7 +178,7 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
             BarButton(actions.back, button) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
             Column(Modifier.weight(1f)) {
                 Text(state.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(state.syncStatus ?: state.subtitle, style = MaterialTheme.typography.labelSmall,
+                if (!bigFont) Text(state.syncStatus ?: state.subtitle, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val device = state.device

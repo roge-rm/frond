@@ -283,7 +283,7 @@ object Firmware {
     }
 
     private const val H4350_DOC_BYTES = 34_603_008L
-    private const val H4350_DOC_REQUIRED = "Choose the raw DiskOnChip image made by tools/ipaq-h4350-import.py."
+    private const val H4350_DOC_REQUIRED = "Choose the DiskOnChip image you made from HP's SP28375.exe updater. The steps are under HP iPAQ h4350 in Using Frond, at github.com/roge-rm/frond."
     private fun h4350ImageError(image: File): String? = if (image.length() != H4350_DOC_BYTES) {
         H4350_DOC_REQUIRED
     } else H4350FirmwareNative.imageError(image.path).takeIf { it.isNotEmpty() }

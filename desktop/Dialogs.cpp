@@ -44,6 +44,17 @@
 
 using frondFirmware::Device;
 
+// Puts a dialog's long settings in a scroll area so the buttons stay on screen, and keeps the dialog
+// within the screen's height.
+static QScrollArea* scrolled(QWidget* settings, QDialog* dialog) {
+    auto* area = new QScrollArea(dialog);
+    area->setWidget(settings);
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    if (const auto* screen = dialog->screen()) dialog->setMaximumHeight(screen->availableGeometry().height());
+    return area;
+}
+
 FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* parent,
                                const frondSessions::Preferences* initialSettings, bool automaticScale) : QDialog(parent), root(root) {
     setWindowTitle(tr("Import firmware"));
@@ -305,7 +316,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             machineSettings->setMdeImage(mdeChoice->currentData().toString());
         });
         update();
-        layout->addWidget(machineSettings);
+        layout->addWidget(scrolled(machineSettings, this), 1);
     }
     layout->addWidget(buttons);
 }
@@ -1539,7 +1550,7 @@ MachineSettingsDialog::MachineSettingsDialog(Device device, const frondSessions:
     controls = new MachineSettings(prefs, false, this);
     controls->setDevice(device);
     controls->showPeripherals(true);
-    layout->addWidget(controls);
+    layout->addWidget(scrolled(controls, this), 1);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

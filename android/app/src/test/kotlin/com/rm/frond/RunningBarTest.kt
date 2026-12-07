@@ -52,8 +52,9 @@ class RunningBarTest {
         assertEquals(BarMode.AUTO_HIDE, MachineSettings.from(JSONObject().put("barMode", "nonsense")).barMode)
     }
 
-    @Test fun landscapeBarIsShorter() {
-        assertTrue(RunningBar.heightDp(false) < RunningBar.heightDp(true))
+    @Test fun barFitsTouchTargets() {
+        assertTrue(RunningBar.heightDp(false) >= 48)
+        assertTrue(RunningBar.heightDp(true) >= 48)
     }
 
     @Test fun ownSpaceMovesThePalmDownInBothOrientations() {

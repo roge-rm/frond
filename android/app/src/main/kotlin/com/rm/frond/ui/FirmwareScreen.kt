@@ -5,6 +5,8 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,10 +52,10 @@ import kotlinx.coroutines.withContext
 fun FirmwareScreen(model: HomeModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var nor by remember { mutableStateOf<Uri?>(null) }
+    var nor by rememberSaveable { mutableStateOf<Uri?>(null) }
     // The file picked, kept so a device change can check it again.
-    var norUri by remember { mutableStateOf<Uri?>(null) }
-    var nand by remember { mutableStateOf<Uri?>(null) }
+    var norUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var nand by rememberSaveable { mutableStateOf<Uri?>(null) }
     // The device picked from the menu, or null to detect it from the firmware.
     var chosen by remember { mutableStateOf(model.startAfterImport) }
     var detected by remember { mutableStateOf<Device?>(null) }
@@ -67,7 +70,8 @@ fun FirmwareScreen(model: HomeModel) {
     var choosingVariant by remember { mutableStateOf(false) }
     val installed = remember(device, busy) { if (device?.treo650 == true) TreoFirmware.installed(context) else emptyList() }
 
-    DisposableEffect(Unit) { onDispose { Firmware.picked(context).delete() } }
+    // The copy stays across a rotation or other configuration change.
+    DisposableEffect(Unit) { onDispose { if ((context as? android.app.Activity)?.isChangingConfigurations != true) Firmware.picked(context).delete() } }
 
     // Copies the NOR for `forDevice` (the Zodiac update is unpacked only for the Zodiac or when detecting), so
     // it runs again on the chosen file when the device changes.
@@ -125,7 +129,7 @@ fun FirmwareScreen(model: HomeModel) {
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
             val shown = when {
                 chosen != null -> chosen!!.label
                 detected != null -> "${detected!!.label}, from the firmware"

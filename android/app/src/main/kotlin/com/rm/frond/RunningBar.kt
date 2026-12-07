@@ -31,8 +31,8 @@ object RunningBar {
     // Sound shows only on devices that make sound.
     fun soundKey(device: Device) = device.sound
 
-    // Landscape has less height to spare, so its bar is shorter.
-    const val LANDSCAPE_HEIGHT_DP = 40
+    // The buttons are 48 dp in both orientations.
+    const val LANDSCAPE_HEIGHT_DP = 48
 
     // The least height the Palm keeps when the bar takes its own space; with less room the bar overlays.
     const val MIN_PALM_DP = 200
