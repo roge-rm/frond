@@ -546,7 +546,7 @@ private:
     // Frond: whole cache clears, for GetCompileStats. Guest thread only.
     u64 cache_clears = 0;
     bool compile_sync = false;
-    std::unique_ptr<CompileThread> compile_thread;  // last, so its worker stops first
+    std::unique_ptr<CompileThread> compile_thread;  // ~Impl stops its worker first
 };
 
 Jit::Jit(UserConfig conf)
