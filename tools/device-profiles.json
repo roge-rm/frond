@@ -4030,9 +4030,19 @@
               "family": "sdsc",
               "csd_format": "sd-v1",
               "min_bytes": 33554432,
-              "max_bytes": 34359738368,
+              "max_bytes": 2147483648,
               "block_bytes": 512,
               "size_rule": "legacy-profile-aligned-512",
+              "runtime_sizes_bytes": [],
+              "guest_qualified_sizes_bytes": []
+            },
+            {
+              "family": "sdhc",
+              "csd_format": "sd-v2",
+              "min_bytes": 2148007936,
+              "max_bytes": 34359738368,
+              "block_bytes": 512,
+              "size_rule": "sdhc-aligned-512k",
               "runtime_sizes_bytes": [],
               "guest_qualified_sizes_bytes": []
             }

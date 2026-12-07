@@ -1895,7 +1895,7 @@ class DesktopControl {
             const auto progress = sdProgress(job);
             frondNative::SdResult result;
             if (command == "sd-create") {
-                if (path.empty() || path.size() > 4 || path.find_first_not_of("0123456789") != std::string::npos)
+                if (path.empty() || path.size() > 5 || path.find_first_not_of("0123456789") != std::string::npos)
                     return {false, "size", frondNative::sdCreateSizes(device)};
                 result = frondNative::createSdCard(ctx.sessionFolder, device, unsigned(std::stoul(path)), progress);
             } else {

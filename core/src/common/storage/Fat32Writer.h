@@ -25,7 +25,8 @@ struct Node {
 
 struct Geometry {
     uint32_t sectors{}, clusterSectors{}, fatSectors{}, clusters{};
-    static constexpr uint32_t reserved = 32;
+    uint32_t reserved = 32;
+    uint16_t heads = 16;  // the boot sector's CHS heads; 63 sectors per track
     uint32_t dataStart() const { return reserved + 2 * fatSectors; }
 };
 Geometry geometry(uint32_t sectors);
@@ -35,6 +36,9 @@ class Writer {
     // `offset` is the partition's first byte in the image, `sectors` its size, `hidden` its
     // first sector on the disk. `now` stamps folders the archive doesn't list.
     Writer(WriteFn write, uint64_t offset, uint32_t sectors, uint32_t hidden, int64_t now,
+           std::function<void()> poll = {});
+    // A caller's own layout, such as an SD card's; it needs at least 65,525 clusters.
+    Writer(WriteFn write, uint64_t offset, const Geometry& layout, uint32_t hidden, int64_t now,
            std::function<void()> poll = {});
 
     uint32_t beginFile(uint64_t size);

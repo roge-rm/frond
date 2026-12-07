@@ -5,6 +5,9 @@
 #include "device_profile5.h"
 #include "sibo_firmware.h"
 
+// The largest standard-capacity SD card.
+static constexpr uint64_t classicCardBytes = 2048ull << 20;
+
 static const char* cohortName(DeviceCohort5 cohort) {
     switch (cohort) {
         case DeviceCohort5::txNand: return "tx-nor-nand";
@@ -129,18 +132,28 @@ int main() {
             for (auto family : {DeviceCardFamily5::sdsc, DeviceCardFamily5::legacyMmc}) {
                 DeviceCardRule5 rule;
                 if (!deviceProfileCardRule5(p,slot.id,family,rule)) continue;
-                if (!firstFamily) std::cout << ',';
-                firstFamily = false;
-                std::cout << "{\"family\":" << std::quoted(family == DeviceCardFamily5::sdsc ? "sdsc" : "legacy-mmc-spi")
-                          << ",\"csd_format\":" << std::quoted(family == DeviceCardFamily5::sdsc ? "sd-v1" : "mmc-1.2-spec-3.3")
-                          << ",\"min_bytes\":" << rule.minBytes << ",\"max_bytes\":" << rule.maxBytes
-                          << ",\"block_bytes\":512,\"size_rule\":"
-                          << std::quoted(rule.legacyCsd ? "legacy-csd-fixed-512" : "legacy-profile-aligned-512")
-                          << ",\"runtime_sizes_bytes\":[";
-                for (unsigned i=0;i<rule.sizeCount;++i) std::cout << (i ? "," : "") << rule.sizes[i];
-                std::cout << "],\"guest_qualified_sizes_bytes\":[";
-                for (unsigned i=0;i<rule.guestSizeCount;++i) std::cout << (i ? "," : "") << rule.guestSizes[i];
-                std::cout << "]}";
+                // An SDHC slot's sdsc rule runs past 2 GiB: standard-capacity cards (CSD v1) up to
+                // 2 GiB, then high-capacity ones (CSD v2, sizes in 512 KiB units) to the slot's limit.
+                const bool sdhc = family == DeviceCardFamily5::sdsc && deviceProfileTakesSdhc5(p) && rule.maxBytes > classicCardBytes;
+                auto print = [&](const char* name, const char* csd, uint64_t minBytes, uint64_t maxBytes, bool units = false) {
+                    if (!firstFamily) std::cout << ',';
+                    firstFamily = false;
+                    std::cout << "{\"family\":" << std::quoted(name) << ",\"csd_format\":" << std::quoted(csd)
+                              << ",\"min_bytes\":" << minBytes << ",\"max_bytes\":" << maxBytes
+                              << ",\"block_bytes\":512,\"size_rule\":"
+                              << std::quoted(rule.legacyCsd ? "legacy-csd-fixed-512" : units ? "sdhc-aligned-512k" : "legacy-profile-aligned-512")
+                              << ",\"runtime_sizes_bytes\":[";
+                    for (unsigned i=0;i<rule.sizeCount;++i) std::cout << (i ? "," : "") << rule.sizes[i];
+                    std::cout << "],\"guest_qualified_sizes_bytes\":[";
+                    for (unsigned i=0;i<rule.guestSizeCount;++i) std::cout << (i ? "," : "") << rule.guestSizes[i];
+                    std::cout << "]}";
+                };
+                if (family == DeviceCardFamily5::legacyMmc) print("legacy-mmc-spi", "mmc-1.2-spec-3.3", rule.minBytes, rule.maxBytes);
+                else if (!sdhc) print("sdsc", "sd-v1", rule.minBytes, rule.maxBytes);
+                else {
+                    print("sdsc", "sd-v1", rule.minBytes, classicCardBytes);
+                    print("sdhc", "sd-v2", classicCardBytes + (512 << 10), rule.maxBytes, true);
+                }
             }
             std::cout << "]}";
         }

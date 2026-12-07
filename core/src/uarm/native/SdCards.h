@@ -4,6 +4,7 @@
 #include "MachineFolder.h"
 #include "SdCandidate.h"
 #include "SdImage.h"
+#include "SdhcImage.h"
 #include "device_profile5.h"
 #include "md5.h"
 #include "sdcard.h"
@@ -23,14 +24,18 @@ namespace frondNative {
 
 using SdResult = frondSdCandidate::Result;
 
-// Sizes sd-create makes for this device: the SdImage.h layouts within the profile's bounds.
+// Sizes sd-create makes for this device: the SdImage.h FAT16 layouts and, past 2 GiB, the
+// SdhcImage.h FAT32 ones, within the profile's bounds.
 inline bool sdCreateAllowed(int32_t deviceType, unsigned mib) {
-    return frondSd::validCardMib(mib) && deviceProfileSdSizeValid5(deviceType, uint64_t(mib) << 20);
+    return (frondSd::validCardMib(mib) || frondSd::validSdhcMib(mib)) &&
+           deviceProfileSdSizeValid5(deviceType, uint64_t(mib) << 20);
 }
 
 inline std::string sdCreateSizes(int32_t deviceType) {
     std::vector<unsigned> sizes;
     for (unsigned mib : frondSd::cardMibs)
+        if (sdCreateAllowed(deviceType, mib)) sizes.push_back(mib);
+    for (unsigned mib : frondSd::sdhcCardMibs)
         if (sdCreateAllowed(deviceType, mib)) sizes.push_back(mib);
     std::string out = "Choose ";
     for (size_t i = 0; i < sizes.size(); ++i) {
@@ -77,7 +82,7 @@ inline SdResult createSdCard(const std::filesystem::path& folder, int32_t device
         return sdInRam(image, slot);
     }
     if (folder.empty()) return frondSdCandidate::fail("folder", sdNeedsFolder);
-    const auto layout = frondSd::layout(mib);
+    const auto layout = !compactFlash && frondSd::validSdhcMib(mib) ? frondSd::sdhcLayout(mib) : frondSd::layout(mib);
     std::vector<frondSdCandidate::LayoutSector> sectors;
     for (const auto& sector : layout) sectors.push_back({sector.index, sector.bytes.data()});
     frondSdCandidate::Candidate candidate;
