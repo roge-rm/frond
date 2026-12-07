@@ -411,12 +411,12 @@ inline bool openable(const Header& header) {
 // Why a picked file can't be imported; empty when it can.
 inline QString importError(const Header& header) {
     if (!header.readable) return QStringLiteral("Couldn't read that file.");
-    if (header.magic != magic) return QStringLiteral("That isn't a Frond session.");
-    if (header.version > newestVersion) return QStringLiteral("That session is from a newer Frond.");
-    if (header.version < firstNamedVersion) return QStringLiteral("That session is from an older Frond and can't be opened.");
+    if (header.magic != magic) return QStringLiteral("That isn't a Frond machine.");
+    if (header.version > newestVersion) return QStringLiteral("That machine is from a newer Frond.");
+    if (header.version < firstNamedVersion) return QStringLiteral("That machine is from an older Frond and can't be opened.");
     const auto device = frondFirmware::deviceFromId(header.device);
     if (device == frondFirmware::Device::automatic)
-        return QStringLiteral("That session is for a device Frond can't run here yet.");
+        return QStringLiteral("That machine is for a device Frond can't run here yet.");
     return {};
 }
 
@@ -639,7 +639,7 @@ inline bool siboCardJobs(const QString& from, const QString& to, QList<QPair<QSt
 }
 
 inline QString checkImportedSiblings(const QString& dir, const QString& frond, bool swap = false, bool cfSwap = false, bool packedNand = false) {
-    const auto mismatch = QStringLiteral("That session's card files don't match.");
+    const auto mismatch = QStringLiteral("That machine's card files don't match.");
     QFile file(frond);
     if (!file.open(QIODevice::ReadOnly)) return QStringLiteral("Couldn't read that file.");
     const auto head = file.read(8 + 32);
@@ -1241,12 +1241,12 @@ inline QString refusal(const QString& log) {
     const auto lines = log.split('\n');
     for (auto i = lines.size() - 1; i >= 0; --i) {
         if (lines[i].startsWith(remount))
-            return QStringLiteral("Frond couldn't open this session: its card isn't the one it was saved with.");
+            return QStringLiteral("Frond couldn't open this machine: its card isn't the one it was saved with.");
         if (!lines[i].startsWith(prefix)) continue;
         auto reason = lines[i].mid(prefix.size()).trimmed();
         if (reason.startsWith(QStringLiteral("linked card committed history")))
-            reason = QStringLiteral("a card's saved changes are missing or don't match the session");
-        return QStringLiteral("Frond couldn't open this session: %1.").arg(reason);
+            reason = QStringLiteral("a card's saved changes are missing or don't match the machine");
+        return QStringLiteral("Frond couldn't open this machine: %1.").arg(reason);
     }
     return {};
 }
@@ -1361,21 +1361,21 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
                             const CopyProgress& progress = {}, bool packNandFile = false, bool checkedArchive = false) {
     const auto frond = sessionFrondIn(fromDir);
     if (!checkedArchive && frondDanaSession::inspect(frond).wrapped)
-        return QStringLiteral("This session has independent cards. Open it and export a portable folder.");
+        return QStringLiteral("This machine has independent cards. Open it and export a portable folder.");
     const auto id = readHeader(frond).device;
     const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(id));
     const bool hasCf = frondFirmware::hasCompactFlash(id);
     if (zaurus) {
         if (const auto error = checkZaurusCompanions(fromDir, true, frondFirmware::deviceFromId(readHeader(frond).device)); !error.isEmpty()) return error;
     }
-    const QString failed = QStringLiteral("Couldn't save the session.");
+    const QString failed = QStringLiteral("Couldn't save the machine.");
     if (!QDir().mkpath(toDir)) return failed;
     const auto settle = sdSettleOf(fromDir, sessionFrondIn(fromDir));
     const auto nandSettle = sdSettleOf(fromDir, sessionFrondIn(fromDir), true);
     const auto sd2Settle = sdSettleOf(fromDir, frond, false, true);
     const bool cfSwap = hasCf && zaurusCfSwapOf(fromDir).has_value();
     if (hasCf && QFileInfo::exists(fromDir + '/' + zaurusExternalCfSlot) && !cfSwap)
-        return QStringLiteral("The removable CF card state is invalid.");
+        return QStringLiteral("The removable CF card state is invalid. Open the machine, take the card out and save, then try again.");
     const auto cfSettle = hasCf ? sdSettleOf(fromDir, frond, false, false, true) : SdSettle{};
     const QString nandName = QStringLiteral("nand.frondnand");
     QList<QPair<QString, QString>> jobs;  // source, destination
@@ -1454,9 +1454,9 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         const qint64 base = done;
         const auto packed = frondStorage::pack(packFrom.toStdString(), frondStorage::packedPath(plain), MZ_DEFAULT_LEVEL,
                                                [&](uint64_t n, uint64_t) { return watch(base + qint64(n), total); });
-        if (!packed.ok) return packed.code == "cancelled" ? cancelledText() : QStringLiteral("Couldn't export the session.");
+        if (!packed.ok) return packed.code == "cancelled" ? cancelledText() : QStringLiteral("Couldn't export the machine.");
         if (QFileInfo::exists(toDir + '/' + nandName) && !QFile::remove(toDir + '/' + nandName))
-            return QStringLiteral("Couldn't export the session.");
+            return QStringLiteral("Couldn't export the machine.");
     }
     // A card or NAND file the source doesn't have must not stay behind in an existing folder.
     for (const auto* card : {"sd.frondsd", "sd2.frondsd", "ms.frondms", "ms.frondmsp", "nand.frondnand"}) {
@@ -1477,7 +1477,7 @@ inline QString unpackNand(const QString& from, const QString& to, const std::fun
     const auto result = frondStorage::unpack(packed.toStdString(), (to + "/nand.frondnand").toStdString(), nullptr, storageProgress(progress));
     if (!result.ok && result.code == "cancelled") return cancelledText();
     if (!result.ok)
-        return QStringLiteral("The session's NAND file is damaged.");
+        return QStringLiteral("The machine's NAND file is damaged.");
     if (QFileInfo(from).canonicalFilePath() == QFileInfo(to).canonicalFilePath()) QFile::remove(packed);
     return {};
 }
@@ -1519,22 +1519,22 @@ inline QString rename(const QString& folder, const Info& info, const QString& wa
     const auto name = cleanName(wanted);
     if (name.isEmpty()) return QStringLiteral("Type a name.");
     if (name == info.name) return {};
-    if (taken(folder, name)) return QStringLiteral("There is already a session called %1.").arg(name);
+    if (taken(folder, name)) return QStringLiteral("There is already a machine called %1.").arg(name);
     const auto oldDir = machineDirOf(info.path);
     const auto newDir = machineDir(folder, name);
     // Moves the files one by one into a new folder whose lock is taken first, so the session is
     // locked throughout and neither lock file is pulled out from under its QLockFile.
     QLockFile lock(info.path + ".lock");
     lock.setStaleLockTime(0);
-    if (!tryLockSession(lock, info.path)) return QStringLiteral("This session is open in another Frond.");
+    if (!tryLockSession(lock, info.path)) return QStringLiteral("This machine is open in another Frond.");
     const auto oldFrond = QFileInfo(info.path).fileName();
     const auto newFrond = name + ".frond";
-    if (!QDir().mkdir(newDir)) return QStringLiteral("Couldn't rename the session.");
+    if (!QDir().mkdir(newDir)) return QStringLiteral("Couldn't rename the machine.");
     QLockFile newLock(newDir + '/' + newFrond + ".lock");
     newLock.setStaleLockTime(0);
     if (!newLock.tryLock()) {
         QDir().rmdir(newDir);
-        return QStringLiteral("Couldn't rename the session.");
+        return QStringLiteral("Couldn't rename the machine.");
     }
     const auto renamed = [&](const QString& file) {
         for (const auto& suffix : {QString(), QStringLiteral(".new"), QStringLiteral(".settings.json"), QStringLiteral(".work"),
@@ -1559,7 +1559,7 @@ inline QString rename(const QString& folder, const Info& info, const QString& wa
         }
         newLock.unlock();
         QDir().rmdir(newDir);
-        return QStringLiteral("Couldn't rename the session.");
+        return QStringLiteral("Couldn't rename the machine.");
     }
     lock.unlock();
     QDir().rmdir(oldDir);
@@ -1575,7 +1575,7 @@ namespace frondSessions {
 inline QString remove(const Info& info, const CopyProgress& progress = {}) {
     QLockFile lock(info.path + ".lock");
     lock.setStaleLockTime(0);
-    if (!tryLockSession(lock, info.path)) return QStringLiteral("This session is open in another Frond.");
+    if (!tryLockSession(lock, info.path)) return QStringLiteral("This machine is open in another Frond.");
     const auto dir = machineDirOf(info.path);
     if (QFileInfo(dir).isDir() && QFileInfo(dir).fileName() == info.name) {
         // A machine that was never saved can still hold a card put in from Cards.
@@ -1586,15 +1586,15 @@ inline QString remove(const Info& info, const CopyProgress& progress = {}) {
             if (entry.fileName() == own) continue;
             const bool gone = entry.isDir() && !entry.isSymLink() ? QDir(entry.absoluteFilePath()).removeRecursively()
                                                                   : QFile::remove(entry.absoluteFilePath());
-            if (!gone) return QStringLiteral("Couldn't delete the session.");
+            if (!gone) return QStringLiteral("Couldn't delete the machine.");
         }
         lock.unlock();
         QFile::remove(dir + '/' + own);
-        if (!QDir().rmdir(dir) && QFileInfo::exists(dir)) return QStringLiteral("Couldn't delete the session.");
+        if (!QDir().rmdir(dir) && QFileInfo::exists(dir)) return QStringLiteral("Couldn't delete the machine.");
         return {};
     }
     for (const auto& path : {info.path, markerPath(info.path), preferencesPath(info.path), syncIdPath(info.path)})
-        if (QFileInfo::exists(path) && !QFile::remove(path)) return QStringLiteral("Couldn't delete the session.");
+        if (QFileInfo::exists(path) && !QFile::remove(path)) return QStringLiteral("Couldn't delete the machine.");
     return {};
 }
 
@@ -1628,18 +1628,18 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
                          CardChoice choice = CardChoice::copy) {
     const auto dana = frondDanaSession::inspect(info.path);
     if (dana.independent)
-        return QStringLiteral("This session has independent cards. Open it and export a portable folder.");
-    if (info.old) return QStringLiteral("This session was saved by an older Frond.");
+        return QStringLiteral("This machine has independent cards. Open it and export a portable folder.");
+    if (info.old) return QStringLiteral("This machine was saved by an older Frond.");
     QLockFile lock(info.path + ".lock");
     lock.setStaleLockTime(0);
-    if (!tryLockSession(lock, info.path)) return QStringLiteral("This session is open in another Frond.");
+    if (!tryLockSession(lock, info.path)) return QStringLiteral("This machine is open in another Frond.");
     const auto fromDir = machineDirOf(info.path);
     const auto device = frondFirmware::deviceFromId(info.device);
     const bool zaurus = frondFirmware::isZaurus(device), hasCf = frondFirmware::hasCompactFlash(info.device);
     if (zaurus) {
         if (const auto error = checkZaurusCompanions(fromDir, info.saved, frondFirmware::deviceFromId(info.device)); !error.isEmpty()) return error;
     }
-    const QString failed = QStringLiteral("Couldn't duplicate the session.");
+    const QString failed = QStringLiteral("Couldn't duplicate the machine.");
     if (!QDir().mkpath(folder)) return failed;
     const auto library = frondCards::libraryFor(folder);
     if (info.saved)
@@ -1870,7 +1870,7 @@ inline QString adoptImportedCard(const QString& folder, const QString& dir, bool
     QStringList made;
     const auto fail = [&] {
         for (const auto& id : made) QDir(frondCards::entryDir(library, id)).removeRecursively();
-        return QStringLiteral("Couldn't save the session.");
+        return QStringLiteral("Couldn't save the machine.");
     };
     for (int n = 0; n < frondCards::slotCount; ++n) {
         auto slot = frondCards::readSlot(dir, n);
@@ -1894,7 +1894,7 @@ inline QString adoptImportedCard(const QString& folder, const QString& dir, bool
 // the siblings in this archive are eligible to attach when the imported machine starts.
 inline QString checkAndroidCards(const QString& dir, const QString& frond, const frondDanaSession::Header& header,
                                  const CopyProgress& progress) {
-    const auto mismatch = QStringLiteral("That archive's card files don't match the session.");
+    const auto mismatch = QStringLiteral("That archive's card files don't match the machine.");
     if (header.portable || !header.valid) return mismatch;
     const auto* profile = deviceProfileNamed5(header.device.toLatin1().constData());
     if (!profile) return mismatch;
@@ -1932,7 +1932,7 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
     const auto frond = sessionFrondIn(from);
     const auto wrapped = frondDanaSession::inspect(frond);
     if (wrapped.wrapped && archiveName.isEmpty())
-        return QStringLiteral("Importing an independent-card session isn't available yet. Keep its complete portable folder.");
+        return QStringLiteral("Importing an independent-card machine isn't available yet. Keep its complete portable folder.");
     const auto header = readHeader(frond);
     if (const auto error = importError(header); !error.isEmpty()) return error;
     const auto device = frondFirmware::deviceFromId(header.device);
@@ -1941,22 +1941,22 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
     sourceLock.setStaleLockTime(0);
     const bool privateMedia = hasCf || frondFirmware::isSibo(device);
     if (privateMedia && !tryLockSession(sourceLock, frond) && (sourceLock.error() != QLockFile::PermissionError || coreRunning(frond)))
-        return QStringLiteral("That session is open in another Frond.");
+        return QStringLiteral("That machine is open in another Frond.");
     if (zaurus)
         if (const auto error = checkZaurusCompanions(from, true, device); !error.isEmpty()) return error;
-    if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the session.");
+    if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the machine.");
     if (wrapped.wrapped) {
         if (const auto error = checkAndroidCards(from, frond, wrapped, progress); !error.isEmpty()) return error;
     }
     auto base = cleanName(archiveName.isEmpty() ? QFileInfo(from).fileName() : archiveName);
     if (base.isEmpty()) base = frondFirmware::deviceName(device);
     const auto name = reserve(folder, base, header.device);
-    if (name.isEmpty()) return QStringLiteral("Couldn't save the session.");
+    if (name.isEmpty()) return QStringLiteral("Couldn't save the machine.");
     const auto dest = machineDir(folder, name);
     const auto target = filePath(folder, name);
     QLockFile targetLock(target + ".lock");
     targetLock.setStaleLockTime(0);
-    if (privateMedia && !tryLockSession(targetLock, target)) return QStringLiteral("That session is open in another Frond.");
+    if (privateMedia && !tryLockSession(targetLock, target)) return QStringLiteral("That machine is open in another Frond.");
     QFile::remove(markerPath(target));
     // One count for the copy, then the NAND unpack.
     const qint64 packedBytes = QFileInfo::exists(from + "/nand.frondnand") ? 0 : QFileInfo(from + "/nand.frondnand.gz").size();
@@ -1991,10 +1991,10 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
 }
 
 inline QString importArchive(const QString& folder, const QString& from, QString* newName, const CopyProgress& progress) {
-    const auto invalid = QStringLiteral("Couldn't read that Frond session archive.");
-    if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the session.");
+    const auto invalid = QStringLiteral("Couldn't read that Frond machine archive.");
+    if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the machine.");
     QTemporaryDir staged(QFileInfo(folder).absolutePath() + "/.import-XXXXXX");
-    if (!staged.isValid()) return QStringLiteral("Couldn't save the session.");
+    if (!staged.isValid()) return QStringLiteral("Couldn't save the machine.");
     mz_zip_archive zip{};
     if (!mz_zip_reader_init_file(&zip, QFile::encodeName(from).constData(), 0)) return invalid;
     struct Archive { mz_zip_archive& zip; ~Archive() { mz_zip_reader_end(&zip); } } close{zip};
@@ -2070,25 +2070,25 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
     if (QFileInfo(from).isDir()) return importFolder(folder, from, newName, progress);
     if (QFileInfo(from).suffix().compare("zip", Qt::CaseInsensitive) == 0) return importArchive(folder, from, newName, progress);
     if (frondDanaSession::inspect(from).wrapped)
-        return QStringLiteral("Importing an independent-card session isn't available yet. Keep its complete portable folder.");
+        return QStringLiteral("Importing an independent-card machine isn't available yet. Keep its complete portable folder.");
     const auto header = readHeader(from);
     if (const auto error = importError(header); !error.isEmpty()) return error;
     if (frondFirmware::hasCompactFlash(header.device) || frondFirmware::isSibo(frondFirmware::deviceFromId(header.device))) {
         const auto dir = machineDirOf(from);
         if (QFileInfo(sessionFrondIn(dir)).canonicalFilePath() != QFileInfo(from).canonicalFilePath())
-            return QStringLiteral("Choose the session from its complete machine folder.");
+            return QStringLiteral("Choose the machine's complete folder.");
         return importFolder(folder, dir, newName, progress);
     }
-    if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the session.");
+    if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the machine.");
     auto base = cleanName(QFileInfo(from).completeBaseName());
     if (base.isEmpty()) base = frondFirmware::deviceName(frondFirmware::deviceFromId(header.device));
     const auto name = reserve(folder, base, header.device);
-    if (name.isEmpty()) return QStringLiteral("Couldn't save the session.");
+    if (name.isEmpty()) return QStringLiteral("Couldn't save the machine.");
     const auto destDir = machineDir(folder, name);
     const auto target = filePath(folder, name);
     const auto fail = [&] {
         QDir(destDir).removeRecursively();
-        return QStringLiteral("Couldn't save the session.");
+        return QStringLiteral("Couldn't save the machine.");
     };
     QFile::remove(markerPath(target));
     const auto part = target + ".part";
@@ -2121,7 +2121,7 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
     for (const auto& [src, dest] : siblings)
         if (!copyChunked(src, dest, &copied, copyTotal, copyWatch)) {
             QDir(destDir).removeRecursively();
-            return stopped ? cancelledText() : QStringLiteral("Couldn't save the session.");
+            return stopped ? cancelledText() : QStringLiteral("Couldn't save the machine.");
         }
     if (!settle.journal.isEmpty() && !applySdJournalCopy(settle.journal, destDir + '/' + settle.sibling)) return fail();
     if (!nandSettle.journal.isEmpty() && !applySdJournalCopy(nandSettle.journal, destDir + '/' + nandSettle.sibling)) return fail();
@@ -2231,7 +2231,7 @@ inline QString exportTargetError(const QString& dir, bool* existing = nullptr) {
     if (!info.exists() && !info.isSymLink()) return {};
     if (emptyFolder(dir)) return {};
     if (!isMachineFolder(dir))
-        return QStringLiteral("There is already something called %1 there that isn't a Frond session.").arg(info.fileName());
+        return QStringLiteral("There is already something called %1 there that isn't a Frond machine.").arg(info.fileName());
     if (existing) *existing = true;
     return {};
 }
@@ -2306,9 +2306,9 @@ inline QString publishStaged(const QString& staging, const QString& dest) {
     const auto staged = staging + '/' + QFileInfo(dest).fileName();
     const auto name = QFileInfo(dest).fileName();
     std::error_code error;
-    if (emptyFolder(dest) && !QDir().rmdir(dest)) return QStringLiteral("Couldn't save the session.");
+    if (emptyFolder(dest) && !QDir().rmdir(dest)) return QStringLiteral("Couldn't save the machine.");
     if (QFileInfo::exists(dest) || QFileInfo(dest).isSymLink()) {
-        if (!isMachineFolder(dest)) return QStringLiteral("There is already something called %1 there that isn't a Frond session.").arg(name);
+        if (!isMachineFolder(dest)) return QStringLiteral("There is already something called %1 there that isn't a Frond machine.").arg(name);
         const auto old = stagedOriginal(staging, dest);
         std::filesystem::rename(dest.toStdString(), old.toStdString(), error);
         if (error) return QStringLiteral("Couldn't replace %1.").arg(name);
@@ -2316,13 +2316,13 @@ inline QString publishStaged(const QString& staging, const QString& dest) {
         if (error) {
             std::error_code back;
             std::filesystem::rename(old.toStdString(), dest.toStdString(), back);
-            if (back) return QStringLiteral("Couldn't replace %1. The original session is now in %2.").arg(name, QDir::toNativeSeparators(old));
+            if (back) return QStringLiteral("Couldn't replace %1. The original machine is now in %2.").arg(name, QDir::toNativeSeparators(old));
             return QStringLiteral("Couldn't replace %1.").arg(name);
         }
         removeMachineFolder(old);
     } else {
         std::filesystem::rename(staged.toStdString(), dest.toStdString(), error);
-        if (error) return QStringLiteral("Couldn't save the session.");
+        if (error) return QStringLiteral("Couldn't save the machine.");
     }
     removeStaging(staging);
     return {};
@@ -2342,7 +2342,7 @@ inline QString exportDestDir(const QString& to) {
 // thread; `progress` follows the copy and the NAND pack, and false stops it, giving cancelledText().
 inline QString exportFile(const Info& info, const QString& to, const std::function<bool(qint64, qint64)>& progress = {}) {
     if (frondDanaSession::inspect(info.path).wrapped)
-        return QStringLiteral("This session has independent cards. Open it and export a portable folder.");
+        return QStringLiteral("This machine has independent cards. Open it and export a portable folder.");
     const auto destDir = exportDestDir(to);
     const auto destName = QFileInfo(destDir).fileName();
     const auto sourceDir = machineDirOf(info.path);
@@ -2350,15 +2350,15 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     const auto sourceFrond = QFileInfo(info.path).canonicalFilePath();
     const QFileInfo toInfo(to);
     if (toInfo.exists() && !sourceFrond.isEmpty() && toInfo.canonicalFilePath() == sourceFrond)
-        return QStringLiteral("That is the session itself.");
+        return QStringLiteral("That is the machine itself.");
     const QFileInfo destInfo(destDir);
-    if (destInfo.exists() && destInfo.canonicalFilePath() == sourceCanon) return QStringLiteral("That is the session itself.");
+    if (destInfo.exists() && destInfo.canonicalFilePath() == sourceCanon) return QStringLiteral("That is the machine itself.");
     if (const auto error = exportTargetError(destDir); !error.isEmpty()) return error;
     const auto destFrond = sessionFrondIn(destDir);
     if (QFileInfo::exists(destFrond + ".lock") && inUse(destFrond))
-        return QStringLiteral("That session is open in another Frond.");
+        return QStringLiteral("That machine is open in another Frond.");
     QLockFile targetLock(destFrond + ".lock"); targetLock.setStaleLockTime(0);
-    if (isMachineFolder(destDir) && !tryLockSession(targetLock, destFrond)) return QStringLiteral("That session is open in another Frond.");
+    if (isMachineFolder(destDir) && !tryLockSession(targetLock, destFrond)) return QStringLiteral("That machine is open in another Frond.");
     // The session's lock for the copy, so Cards and other windows leave its media alone as they do
     // for a running machine. One held already is a running machine, which they leave alone anyway.
     QLockFile sourceLock(info.path + ".lock");
@@ -2366,10 +2366,10 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     const bool hasCf = frondFirmware::hasCompactFlash(info.device);
     if (!tryLockSession(sourceLock, info.path) && (hasCf || frondFirmware::isSibo(frondFirmware::deviceFromId(info.device))))
         return frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device))
-            ? QStringLiteral("Stop the Zaurus before exporting its session.")
-            : QStringLiteral("Stop the machine before exporting its session.");
+            ? QStringLiteral("Stop the Zaurus before exporting it.")
+            : QStringLiteral("Stop the machine before exporting it.");
     const auto staging = makeStaging(destDir);
-    if (staging.isEmpty()) return QStringLiteral("Couldn't export the session.");
+    if (staging.isEmpty()) return QStringLiteral("Couldn't export the machine.");
     const auto part = staging + '/' + destName;
     if (const auto error = copyPackable(sourceDir, part, destName, progress, true); !error.isEmpty()) {
         removeStaging(staging);
@@ -2402,7 +2402,7 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
         (!QFile::copy(destFrond + ".lock", stagedLock) ||
          (oldNameInStage != stagedLock && !QFile::copy(destFrond + ".lock", oldNameInStage)))) {
         removeStaging(staging);
-        return QStringLiteral("Couldn't lock the exported session.");
+        return QStringLiteral("Couldn't lock the exported machine.");
     }
     if (const auto error = publishStaged(staging, destDir); !error.isEmpty()) {
         removeStaging(staging);

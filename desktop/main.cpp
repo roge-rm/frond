@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
     QCommandLineParser parser;
     parser.setApplicationDescription("Frond Palm OS emulator");
     parser.addHelpOption(); parser.addVersionOption();
-    parser.addPositionalArgument("session", "Open a saved Frond session.", "[session]");
+    parser.addPositionalArgument("session", "Open a saved Frond machine.", "[session]");
     parser.addOption({"core", "Use this emulator executable.", "path"});
     parser.addOption({"core-68k", "Use this emulator executable for 68k devices like the Palm IIIx.", "path"});
     parser.process(app);

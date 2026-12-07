@@ -212,7 +212,7 @@ fun CardEjectDialog(model: RunningModel, files: Boolean, n: Int = 0, onDismiss: 
         title = { Text("Eject the card?") },
         text = { Text(when {
             model.device.zaurus -> "Unmount the card in Qtopia first."
-            files -> "Close any files open on the device first. Frond saves a recovery session before the exchange."
+            files -> "Close any files open on the device first. Frond saves a recovery copy of the machine before the exchange."
             else -> "Close any files open on the device first."
         }) },
         confirmButton = {

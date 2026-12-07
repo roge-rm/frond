@@ -504,12 +504,12 @@ QString FirmwareDialog::prepareZaurus() {
         return create ? tr("Choose a readable Sharp HDD1 archive.") : tr("Choose a readable CF image.");
     if (microdrive && !create && (input.size() <= 0 || input.size() % 512 || input.size() > (qint64(512) << 28)))
         return tr("Choose a raw CF image with 512-byte sectors.");
-    if (!QDir().mkpath(sessions)) return tr("Could not create the session storage directory.");
+    if (!QDir().mkpath(sessions)) return tr("Couldn't create the machine storage folder. Free some space and try again.");
     auto stage = std::make_unique<QTemporaryDir>(sessions + "/.dup-zaurus-XXXXXX");
-    if (!stage->isValid()) return tr("Could not create the session storage directory.");
+    if (!stage->isValid()) return tr("Couldn't create the machine storage folder. Free some space and try again.");
     QLockFile stageLock(stage->path() + ".lock");
     stageLock.setStaleLockTime(0);
-    if (!stageLock.tryLock()) return tr("Could not create the session storage directory.");
+    if (!stageLock.tryLock()) return tr("Another import is still running. Try again when it's done.");
 
     const auto cf = stage->filePath(frondSessions::zaurusCf);
     QProgressDialog progress(create ? tr("Creating the CF image…") : tr("Copying the CF image…"), tr("Cancel"),
@@ -588,7 +588,7 @@ QString FirmwareDialog::prepareSiboAccessories() {
     if (link.isEmpty() && spell.isEmpty() && fax.isEmpty()) return {};
     if (!fax.isEmpty() && machineSettings->values().siboRamKib == 256)
         return tr("3Fax requires at least 512 KiB of RAM.");
-    if (!QDir().mkpath(sessions)) return tr("Could not create the session storage directory.");
+    if (!QDir().mkpath(sessions)) return tr("Couldn't create the machine storage folder. Free some space and try again.");
     auto stage = std::make_unique<QTemporaryDir>(sessions + "/.sibo-setup-XXXXXX");
     if (!stage->isValid()) return tr("Could not stage the SIBO accessory images.");
     if (const auto error = frondSessions::installSiboAccessories(stage->path(), link, spell, fax); !error.isEmpty()) return error;
@@ -749,7 +749,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     windowScale->setToolTip(tr("1× to 2× in 0.25 steps."));
     smoothLcd = new QCheckBox(tr("Smooth pixels"), display);
     smoothLcd->setObjectName("smoothLcd");
-    showMips = new QCheckBox(tr("Show speed"), display);
+    showMips = new QCheckBox(tr("Show CPU speed"), display);
     showMips->setObjectName("showMips");
     contrastLabel = new QLabel(display);
     contrast = new QSlider(Qt::Horizontal, display);
@@ -877,7 +877,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     batteryMode->setObjectName("batteryMode");
     batteryMode->addItem(tr("Maximum"), "max");
     batteryMode->addItem(tr("Set level"), "level");
-    batteryMode->addItem(tr("Host battery"), "host");
+    batteryMode->addItem(tr("Computer battery"), "host");
     batteryMode->setCurrentIndex(std::max(0, batteryMode->findData(prefs.batteryMode)));
     batteryLevelLabel = new QLabel(batteryGroup);
     batteryLevel = new QSlider(Qt::Horizontal, batteryGroup);
@@ -904,7 +904,11 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     batteryShow();
     layout->addWidget(batteryGroup);
     mdeSettings = new QGroupBox(tr("Device Emulator"), this);
-    auto* mdeForm = new QFormLayout(mdeSettings);
+    auto* mdeMainForm = new QFormLayout(mdeSettings);
+    auto* mdeForm = mdeMainForm;
+    // Developer choices (network adapter, ActiveSync, serial ports, cellular) go in this group.
+    auto* mdeAdvanced = new QGroupBox(tr("Advanced"), mdeSettings);
+    auto* mdeAdvancedForm = new QFormLayout(mdeAdvanced);
     mdeImageLabel = new QLabel(mdeSettings);
     mdeForm->addRow(mdeImageLabel);
     const auto choice = [&](const QString& label, const QList<QPair<QString, QString>>& choices,
@@ -925,7 +929,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     // WM5 and WM 6.x Storage; 0 keeps the image's 32 MiB.
     mdeStorage = choice(tr("Storage"), {{"32 MiB", "0"}, {"64 MiB", "64"}, {"128 MiB", "128"}},
                         QString::number(prefs.mdeStorageMib));
-    mdeStorageNote = new QLabel(tr("Only 2 MB of Storage with 64 MiB of RAM"), mdeSettings);
+    mdeStorageNote = new QLabel(tr("Only 2 MiB of storage with 64 MiB of RAM"), mdeSettings);
     mdeForm->addRow(QString(), mdeStorageNote);
     connect(mdeRam, &QComboBox::currentIndexChanged, this, [this] { updateMdeStorage(); });
     // An image with no profile: the screen and keys it gets, set when the machine is made.
@@ -939,18 +943,20 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     mdeBar = choice(tr("Button bar"), {{tr("Phone"), "phone"}, {tr("Four buttons"), "numbered"},
                                        {tr("Four buttons, soft keys below"), "numbered-below"}}, prefs.mdeBar);
     connect(mdeEdition, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
-    mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
-                                                {"NE2000", "ne2000"}}, prefs.mdeNetwork);
+    mdeForm = mdeMainForm;
     mdeFolder = new QLineEdit(prefs.mdeFolder, mdeSettings);
     auto* folderRow = new QHBoxLayout;
     folderRow->addWidget(mdeFolder);
-    auto* chooseFolder = new QPushButton(tr("Choose folder"), mdeSettings);
+    auto* chooseFolder = new QPushButton(tr("Choose folder…"), mdeSettings);
     folderRow->addWidget(chooseFolder);
     mdeForm->addRow(tr("Folder share"), folderRow);
     connect(chooseFolder, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getExistingDirectory(this, tr("Folder share"), mdeFolder->text());
         if (!path.isEmpty()) mdeFolder->setText(path);
     });
+    mdeForm = mdeAdvancedForm;
+    mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
+                                                {"NE2000", "ne2000"}}, prefs.mdeNetwork);
     mdeSync = choice(tr("ActiveSync"), {{tr("Off"), "off"}, {"DMA", "dma"}, {"COM1", "serial"}}, prefs.mdeSync);
     const auto mdeSerial = [&](const QString& label, const QString& value, int port, bool activeSync,
                             QSpinBox*& spin) {
@@ -1033,6 +1039,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     connect(mdeCellularPeer, &QSpinBox::valueChanged, this, [this](int value) {
         if (mdeCellularLocal->value() == value) mdeCellularLocal->setValue(value == 65535 ? 65534 : value + 1);
     });
+    mdeForm = mdeMainForm;
     mdeSpeakerphone = new QCheckBox(tr("Speakerphone"), mdeSettings);
     mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & 4);
     mdeForm->addRow(mdeSpeakerphone);
@@ -1043,6 +1050,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
         label->setEnabled(false);
         mdeForm->addRow(label, new QLabel(item.second, mdeSettings));
     }
+    mdeForm->addRow(mdeAdvanced);
     connect(mdeCellular, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
     // COM1's ActiveSync choice and the ActiveSync row show the same state.
     connect(mdeSync, &QComboBox::currentIndexChanged, this, [this] {
@@ -1087,7 +1095,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     engine = new QComboBox(speedBox);
     engine->setObjectName("engine");
     engine->addItem(tr("Exact"), false);
+    engine->setItemData(0, tr("Matches the real device's timing."), Qt::ToolTipRole);
     engine->addItem(tr("Fast"), true);
+    engine->setItemData(1, tr("Faster; timing can differ a little from the real device."), Qt::ToolTipRole);
     engine->setCurrentIndex(prefs.fastEngine ? 1 : 0);
     engineLabel->setBuddy(engine);
     engineRow->addWidget(engineLabel);
@@ -1219,7 +1229,13 @@ void MachineSettings::showMusic() {
 void fillSpeedBox(QComboBox* box, bool m68k, const QString& name) {
     const QSignalBlocker blocked(box);
     box->clear();
-    for (const auto& choice : frondSessions::speedChoices(m68k)) box->addItem(frondSessions::speedLabel(choice), choice);
+    for (const auto& choice : frondSessions::speedChoices(m68k)) {
+        box->addItem(frondSessions::speedLabel(choice), choice);
+        const auto line = choice == QLatin1String("original") ? QObject::tr("The real device's speed.")
+            : choice == QLatin1String("uncapped") ? QObject::tr("As fast as this computer can go.")
+            : QObject::tr("%1 times the real device's speed.").arg(QString(choice).remove('x'));
+        box->setItemData(box->count() - 1, line, Qt::ToolTipRole);
+    }
     box->setCurrentIndex(std::max(0, box->findData(m68k && name == QLatin1String("8x") ? QStringLiteral("uncapped") : name)));
 }
 
@@ -1625,13 +1641,13 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(tr("Settings"));
     setObjectName("settingsDialog");
     auto* layout = new QVBoxLayout(this);
-    resume = new QCheckBox(tr("Resume last session on startup"), this);
+    resume = new QCheckBox(tr("Resume last machine on startup"), this);
     resume->setObjectName("resume");
     layout->addWidget(resume);
     allowUnsupportedRoms = new QCheckBox(tr("Allow unsupported ROMs"), this);
     allowUnsupportedRoms->setObjectName("allowUnsupportedRoms");
     layout->addWidget(allowUnsupportedRoms);
-    auto* debugger = new QGroupBox(tr("Debugger"), this);
+    auto* debugger = new QGroupBox(tr("Advanced"), this);
     auto* debuggerLayout = new QVBoxLayout(debugger);
     gdbServer = new QCheckBox(tr("gdb server"), debugger);
     gdbServer->setObjectName("gdbServer");

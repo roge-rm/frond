@@ -226,7 +226,7 @@ data class DeviceEmulatorSettings(
         }
         // device_emulator_firmware.cpp CustomScreenSizes.
         val SCREENS = listOf("176x220", "240x240", "240x320", "240x400", "320x240", "320x320", "480x480", "480x640", "480x800", "480x854", "800x480")
-        const val LOW_STORAGE_WARNING = "Only 2 MB of Storage with 64 MiB of RAM"
+        const val LOW_STORAGE_WARNING = "Only 2 MiB of storage with 64 MiB of RAM"
 
         private fun serial(value: String) = MdePorts.formatSerial(MdePorts.parseSerial(value))
 

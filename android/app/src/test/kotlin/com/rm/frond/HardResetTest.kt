@@ -38,7 +38,7 @@ class HardResetTest {
 
     @Test fun saveFirstWithoutASessionErasesNothing() {
         val (error, sent) = run(null, saveFirst = true)
-        assertEquals("There's no session to save.", error)
+        assertEquals("There's no machine to save.", error)
         assertEquals(emptyList<String>(), sent)
     }
 

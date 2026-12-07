@@ -34,9 +34,9 @@ enum class PsionModel(val label: String, val arg: String) {
 
 // CPU engine; arg is the saved name and the core's --engine value. Fast falls back to Exact
 // where the core has no JIT.
-enum class Engine(val label: String, val arg: String) {
-    EXACT("Exact", "exact"),
-    FAST("Fast", "fast"),
+enum class Engine(val label: String, val arg: String, val line: String) {
+    EXACT("Exact", "exact", "Matches the real device's timing."),
+    FAST("Fast", "fast", "Faster; timing can differ a little from the real device."),
 }
 
 // A device's speed; arg is the saved name and both cores' --speed value. Original runs at the real
@@ -50,6 +50,12 @@ enum class CpuSpeed(val label: String, val arg: String) {
     X4("4x", "4x"),
     X8("8x", "8x"),
     UNCAPPED("Uncapped", "uncapped");
+
+    val line: String get() = when (this) {
+        ORIGINAL -> "The real device's speed."
+        UNCAPPED -> "As fast as this phone or tablet can go."
+        else -> "${label.removeSuffix("x")} times the real device's speed."
+    }
 
     companion object {
         // The 68k core has no 8x; its Uncapped is the same speed.

@@ -91,8 +91,10 @@ object RunningBar {
     // The side sheet's width: 360 dp, at most 45% of the screen.
     fun sideSheetWidthDp(screenWidthDp: Int) = minOf(360, screenWidthDp * 45 / 100)
 
-    // The line under the machine's name: the engine on ARM devices, else the device.
-    fun subtitle(device: Device, settings: MachineSettings) = if (device.runs68k) device.label else settings.engine.label
+    // The line under the machine's name: the engine where the device has a choice, else the device's
+    // name when the machine is called something else, else nothing.
+    fun subtitle(device: Device, settings: MachineSettings, machine: String = device.label) =
+        if (device.engineChoice) settings.engine.label else if (machine == device.label) "" else device.label
 
     // Where the hidden bar's handle sits: top centre in portrait, where the Palm starts below it, and the
     // top start corner in landscape, beside the Palm, which is fitted to the height and centred.

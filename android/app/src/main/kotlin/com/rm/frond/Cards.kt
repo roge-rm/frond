@@ -405,7 +405,7 @@ object Cards {
         return card
     }
 
-    const val SAME_DISK = "Cards and sessions have to be on the same disk."
+    const val SAME_DISK = "Cards and machines have to be on the same disk."
     const val IN_FILES = "The card is open in Files. Close it first."
     const val MISMATCH = "The card has an unfinished change that doesn't match it."
 

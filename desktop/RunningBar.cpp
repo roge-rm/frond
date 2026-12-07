@@ -153,7 +153,7 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
         connect(action, &QAction::triggered, this, [this, which] { emit pressed(which); });
         return action;
     };
-    stopAction = button("back", "barStop", tr("Save and Stop"), Button::Stop);
+    stopAction = button("back", "barStop", tr("Save and stop"), Button::Stop);
     nameLabel = new QLabel(this);
     nameLabel->setObjectName("barName");
     auto font = nameLabel->font(); font.setBold(true); nameLabel->setFont(font);
@@ -164,9 +164,9 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     statusLabel->setObjectName("barStatus");
     for (auto* l : {nameLabel, subtitleLabel, statusLabel}) l->setContentsMargins(8, 0, 4, 0);
     addWidget(nameLabel); addWidget(subtitleLabel); addWidget(statusLabel);
-    forceAction = button({}, "barForceStop", tr("Force Stop…"), Button::ForceStop);
+    forceAction = button({}, "barForceStop", tr("Force stop…"), Button::ForceStop);
     forceAction->setIcon(QIcon());
-    forceAction->setText(tr("Force Stop…"));
+    forceAction->setText(tr("Force stop…"));
     forceAction->setVisible(false);
     // The one text button; the toolbar shows it as text.
     static_cast<QToolButton*>(widgetForAction(forceAction))->setToolButtonStyle(Qt::ToolButtonTextOnly);
@@ -272,6 +272,8 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
                 }
             }
             for (auto* item : networkMenu->actions()) item->setChecked(item->data().toString() == row.value);
+            for (const auto& [mode, label] : networks)
+                if (mode == row.value) networkMenu->menuAction()->setText(row.label + QStringLiteral(": ") + label);
         }
     }
     // A 68k device leaves out the rows for hardware it lacks.

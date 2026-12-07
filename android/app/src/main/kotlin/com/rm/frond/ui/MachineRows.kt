@@ -70,10 +70,11 @@ fun MachineSwitchRow(
 
 @Composable
 fun <T> MachineChoiceRow(
-    label: String, value: T, options: List<T>, name: (T) -> String, listStyle: Boolean, onChange: (T) -> Unit,
+    label: String, value: T, options: List<T>, name: (T) -> String, listStyle: Boolean,
+    describe: (T) -> String? = { null }, onChange: (T) -> Unit,
 ) {
     if (!listStyle) {
-        Choice(label, value, options, name, onChange = onChange)
+        Choice(label, value, options, name, describe = describe, onChange = onChange)
         return
     }
     var open by remember { mutableStateOf(false) }
@@ -84,7 +85,15 @@ fun <T> MachineChoiceRow(
             modifier = Modifier.clickableRow { open = true },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            for (o in options) DropdownMenuItem(text = { Text(name(o)) }, onClick = { open = false; onChange(o) })
+            for (o in options) DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(name(o))
+                        describe(o)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                },
+                onClick = { open = false; onChange(o) },
+            )
         }
     }
 }
@@ -109,7 +118,7 @@ fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boo
         MachineChoiceRow("Size", settings.size, ScreenSize.entries, { it.label }, listStyle) { onChange(settings.copy(size = it)) }
     }
     MachineSwitchRow("Smooth pixels", settings.smoothing, listStyle) { onChange(settings.copy(smoothing = it)) }
-    if (!device.runs68k) MachineSwitchRow("Show speed", settings.showMips, listStyle) { onChange(settings.copy(showMips = it)) }
+    if (!device.runs68k) MachineSwitchRow("Show CPU speed", settings.showMips, listStyle) { onChange(settings.copy(showMips = it)) }
     if (device.lcdContrast) MachineContrastRow(settings, listStyle, onChange)
     MachineChoiceRow("Top bar", settings.barMode, BarMode.entries, { it.label }, listStyle) { onChange(settings.copy(barMode = it)) }
     val screenOnly = device.screenOnlyChoice && settings.screenOnly
@@ -175,7 +184,7 @@ fun MachineRecordKeyRow(settings: MachineSettings, listStyle: Boolean, onChange:
 // Exact or Fast, for ARM devices.
 @Composable
 fun MachineEngineRow(settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
-    MachineChoiceRow("Engine", settings.engine, Engine.entries, { it.label }, listStyle) { onChange(settings.copy(engine = it)) }
+    MachineChoiceRow("Engine", settings.engine, Engine.entries, { it.label }, listStyle, { it.line }) { onChange(settings.copy(engine = it)) }
 }
 
 // Zodiac only; the core uses it in Fast only, so it's greyed in Exact.
@@ -262,7 +271,7 @@ private fun MachineBatteryLevelRow(settings: MachineSettings, listStyle: Boolean
 @Composable
 fun MachineSpeedRow(device: Device, settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
     val m68k = device.runs68k
-    MachineChoiceRow("Speed", CpuSpeed.forCore(settings.speed, m68k), CpuSpeed.options(m68k), { it.label }, listStyle) {
+    MachineChoiceRow("Speed", CpuSpeed.forCore(settings.speed, m68k), CpuSpeed.options(m68k), { it.label }, listStyle, { it.line }) {
         onChange(settings.copy(speed = it))
     }
 }

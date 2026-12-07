@@ -25,7 +25,7 @@ fun FrondBenchRows(enabled: Boolean, onInstall: (() -> Unit)?) {
     HorizontalDivider(Modifier.padding(top = 8.dp))
     ListItem(headlineContent = { Text("FrondBench") })
     Row(Modifier.padding(horizontal = 8.dp)) {
-        if (onInstall != null) TextButton(enabled = enabled, onClick = onInstall) { Text("Install on This Device") }
+        if (onInstall != null) TextButton(enabled = enabled, onClick = onInstall) { Text("Install on this device") }
         TextButton(onClick = { save.launch(FrondBench.FILE_NAME) }) { Text("Save FrondBench.prc…") }
     }
 }

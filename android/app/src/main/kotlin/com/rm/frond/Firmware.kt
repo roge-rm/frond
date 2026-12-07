@@ -413,13 +413,13 @@ object Firmware {
     }
 
     private fun checkEpoc(device: Device, rom: File, nand: File?, unsupported: Unsupported? = null): String? {
-        if (!rom.canRead()) return "Couldn't read the ROM image."
-        val kind = try { epocRom(rom) } catch (e: IOException) { return "Couldn't read the ROM image." }
+        if (!rom.canRead()) return "Couldn't read the ROM image. Choose the file again."
+        val kind = try { epocRom(rom) } catch (e: IOException) { return "Couldn't read the ROM image. Choose the file again." }
         return when {
             device.psion5mxPro && kind in listOf(EpocRom.NONE, EpocRom.SERIES_5MX_PRO) && !matches(rom, psionProBootFlash) ->
                 "Choose the Series 5mx Pro v1.09 bootloader."
-            kind == EpocRom.NONE && device.psionSeries5 -> "This file isn't a Psion Series 5 ROM image."
-            kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM image."
+            kind == EpocRom.NONE && device.psionSeries5 -> "This file isn't a Psion Series 5 ROM image. Choose another file."
+            kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM image. Choose another file."
             kind != EpocRom.NONE && kind != EpocRom.SERIES_5_EARLY && kind != EpocRom.SERIES_5MX_PRO && !takesEpocRom(device, kind) && unsupported?.tolerate() == true && nand == null -> null
             !takesEpocRom(device, kind) -> epocChoice(kind)
             nand != null -> "The ${device.label} has no NAND. Leave the NAND image empty."
@@ -773,8 +773,8 @@ object Firmware {
 
     // A 68k device takes one ROM file and no NAND, as in desktop/FirmwareInput.h.
     private fun checkRom68k(device: Device, rom: File, nand: File?, unsupported: Unsupported? = null): String? {
-        if (!rom.canRead()) return "Couldn't read the ROM image."
-        val info = try { inspectRom68k(rom, Device.entries + device) } catch (e: IOException) { return "Couldn't read the ROM image." }
+        if (!rom.canRead()) return "Couldn't read the ROM image. Choose the file again."
+        val info = try { inspectRom68k(rom, Device.entries + device) } catch (e: IOException) { return "Couldn't read the ROM image. Choose the file again." }
         if (!info.hasHeader) return "This file isn't a ${device.label} ROM."
         if (info.device == null) {
             if (unsupported?.tolerate() != true) return "This ROM isn't one the ${device.label} can run."

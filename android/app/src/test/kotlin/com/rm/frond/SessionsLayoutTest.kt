@@ -418,7 +418,7 @@ class SessionsLayoutTest {
     @Test fun v7MissingSiblingIsRefused() {
         val dir = tmp.newFolder("machine")
         val frond = File(dir, "session.frond").also { it.writeBytes(v7WithSd()) }
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         File(dir, "sd.frondsd").writeBytes(tinyFrondsd())
         assertNull(checkImportedSiblings(dir, frond))
     }
@@ -517,10 +517,10 @@ class SessionsLayoutTest {
             // Same size, other shape; then a descriptor whose logical size is another stick's.
             val (otherBlocks, otherPages) = if (pages == 16L) blocks / 2 to 32L else blocks * 2 to 16L
             File(dir, "ms.frondms").writeBytes(frondms(otherBlocks, otherPages, Device.memoryStickPhysicalBytes(mb)))
-            assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+            assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
             File(dir, "ms.frondms").writeBytes(frondms(blocks, pages, Device.memoryStickPhysicalBytes(mb)))
             frond.writeBytes(v8WithMs(mb, 128L shl 20))
-            assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+            assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         }
     }
 
@@ -580,7 +580,7 @@ class SessionsLayoutTest {
         // A NAND whose CRCs don't match its bytes is refused.
         val flipped = nand.copyOf().also { it[5000] = (it[5000].toInt() xor 1).toByte() }
         File(dest, NAND_FILE).writeBytes(flipped)
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dest, File(dest, "session.frond")))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dest, File(dest, "session.frond")))
     }
 
     @Test fun v9NandFile() {
@@ -600,15 +600,15 @@ class SessionsLayoutTest {
         assertNull(checkImportedSiblings(copy, File(copy, "session.frond")))
         // Behind its descriptor, missing, the wrong size or beside a session with no NAND.
         File(dir, "$NAND_FILE.journal-2.full").delete()
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         nand.delete()
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         nand.writeBytes(tinyNand(2, 4096))
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         frond.writeBytes(v8WithSd(3))
         File(dir, "sd.frondsd").writeBytes(tinyFrondsdV2(3))
         nand.writeBytes(tinyNand(2))
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
     }
 
     @Test fun v8SiblingNeedsMatchingGeneration() {
@@ -617,11 +617,11 @@ class SessionsLayoutTest {
         File(dir, "sd.frondsd").writeBytes(tinyFrondsdV2(3))
         assertNull(checkImportedSiblings(dir, frond))
         File(dir, "sd.frondsd").writeBytes(tinyFrondsdV2(2))
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         File(dir, "sd.frondsd").writeBytes(tinyFrondsdV2(3).also { it[64 + 7] = 1 })
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         File(dir, "sd.frondsd").writeBytes(tinyFrondsd())
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         assertFalse(packableName("sd.frondsd.journal-4"))
         assertTrue(ignoredName("sd.frondsd.journal-4"))
         assertFalse(saveTempName("sd.frondsd.journal-4"))
@@ -636,14 +636,14 @@ class SessionsLayoutTest {
         }
         val dir = tmp.newFolder("zodiac2")
         val frond = File(dir, "session.frond").also { it.writeBytes(session) }
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         File(dir, "sd.frondsd").writeBytes(tinyFrondsdV2(3))
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         File(dir, "sd.frondsd").delete()
         File(dir, "sd2.frondsd").writeBytes(tinyFrondsdV2(3))
         assertNull(checkImportedSiblings(dir, frond))
         File(dir, "sd2.frondsd").writeBytes(tinyFrondsdV2(2))
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         assertTrue(packableName("sd2.frondsd"))
         assertTrue(ignoredName("sd2.frondsd.journal-4"))
         assertEquals(3L to 5L, sdCardOf(frond, second = true))

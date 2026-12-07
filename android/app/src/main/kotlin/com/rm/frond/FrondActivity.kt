@@ -575,7 +575,7 @@ open class FrondActivity : SDLActivity() {
             else start.arguments
         } catch (e: Exception) {
             Log.e(TAG, "card start: ${e.message}")
-            startRefused = "Couldn't prepare this session's cards."
+            startRefused = "Couldn't prepare this machine's cards."
             emptyList()
         }
     }
@@ -1409,7 +1409,7 @@ open class FrondActivity : SDLActivity() {
         bar.shown = machineSettings.barShown
         bar.mode = machineSettings.barMode
         bar.name = session?.name ?: device.label
-        bar.subtitle = RunningBar.subtitle(device, machineSettings)
+        bar.subtitle = RunningBar.subtitle(device, machineSettings, bar.name)
         bar.soundKey = RunningBar.soundKey(device)
         bar.sound = sound
         bar.powerKey = RunningBar.powerKey(device)
@@ -2073,7 +2073,7 @@ open class FrondActivity : SDLActivity() {
 
     private fun askQuit(message: String) {
         AlertDialog.Builder(this)
-            .setTitle("Couldn't save the session")
+            .setTitle("Couldn't save the machine")
             .setMessage(message)
             .setPositiveButton("Keep running") { _, _ -> keepRunning() }
             .setNegativeButton("Quit without saving") { _, _ -> Thread(::quit, "FrondQuit").start() }
@@ -2131,7 +2131,7 @@ open class FrondActivity : SDLActivity() {
         // A core that stopped by itself, before anyone asked it to quit, failed to start or crashed.
         if (isFinishing && !quitSent) {
             File(filesDir, START_ERROR).writeText(
-                startRefused ?: if (link.connectedOnce) "The emulator stopped unexpectedly."
+                startRefused ?: if (link.connectedOnce) "The emulator stopped unexpectedly. The emulator log has the details."
                 else CoreLog.refusal(CoreLog.read(this)) ?: "The emulator couldn't start this session.",
             )
         }

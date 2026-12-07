@@ -78,14 +78,14 @@ fun HomeScreen(model: HomeModel) {
     val importSession = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val app = context.applicationContext
-        model.runCopy("Couldn't import the session", "Session imported") { Sessions.import(app, uri) }
+        model.runCopy("Couldn't import the machine", "Machine imported") { Sessions.import(app, uri) }
     }
     val exportSession = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val s = exporting
         exporting = null
         if (uri == null || s == null) return@rememberLauncherForActivityResult
         val app = context.applicationContext
-        model.runCopy("Couldn't export the session", "Session exported", reload = false) { Sessions.export(app, s, uri) }
+        model.runCopy("Couldn't export the machine", "Machine exported", reload = false) { Sessions.export(app, s, uri) }
     }
     // Cleared after the snackbar has shown: clearing it first would leave composition and cancel it.
     val notice = model.notice
@@ -106,7 +106,7 @@ fun HomeScreen(model: HomeModel) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Import session…") }, onClick = {
+                            DropdownMenuItem(text = { Text("Import machine…") }, onClick = {
                                 menu = false
                                 importSession.launch(arrayOf("*/*"))
                             })
@@ -114,7 +114,7 @@ fun HomeScreen(model: HomeModel) {
                                 menu = false
                                 model.openCards()
                             })
-                            DropdownMenuItem(text = { Text("Connections…") }, onClick = {
+                            DropdownMenuItem(text = { Text("Paired Fronds…") }, onClick = {
                                 menu = false
                                 model.openConnections()
                             })
@@ -216,7 +216,7 @@ fun HomeScreen(model: HomeModel) {
         val duplicate: (CardChoice) -> Unit = { choice ->
             duplicating = null
             val app = context.applicationContext
-            model.runCopy("Couldn't duplicate the session", null, cancellable = true) { cancelled -> Sessions.duplicate(app, s, cancelled, choice) }
+            model.runCopy("Couldn't duplicate the machine", null, cancellable = true) { cancelled -> Sessions.duplicate(app, s, cancelled, choice) }
         }
         when {
             choices == null -> Unit
@@ -240,7 +240,7 @@ fun HomeScreen(model: HomeModel) {
                     deleting = null
                     val app = context.applicationContext
                     // Its card goes back to Cards first, which can mean a copy.
-                    model.runCopy("Couldn't delete the session", null, cancellable = true) { cancelled -> Sessions.delete(app, s, cancelled) }
+                    model.runCopy("Couldn't delete the machine", null, cancellable = true) { cancelled -> Sessions.delete(app, s, cancelled) }
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
@@ -280,10 +280,10 @@ private fun SessionRow(
             Box {
                 IconButton(onClick = { onMenu(); menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Edit settings") }, enabled = editable && !s.old, onClick = { menu = false; onEdit(s) })
-                    DropdownMenuItem(text = { Text("Rename") }, enabled = !s.old, onClick = { menu = false; onRename(s) })
+                    DropdownMenuItem(text = { Text("Edit settings…") }, enabled = editable && !s.old, onClick = { menu = false; onEdit(s) })
+                    DropdownMenuItem(text = { Text("Rename…") }, enabled = !s.old, onClick = { menu = false; onRename(s) })
                     DropdownMenuItem(text = { Text("Duplicate") }, enabled = editable && !s.old, onClick = { menu = false; onDuplicate(s) })
-                    DropdownMenuItem(text = { Text("Export") }, enabled = s.saved && !s.old, onClick = { menu = false; onExport(s) })
+                    DropdownMenuItem(text = { Text("Export…") }, enabled = s.saved && !s.old, onClick = { menu = false; onExport(s) })
                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete(s) })
                 }
             }

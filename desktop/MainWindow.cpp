@@ -90,6 +90,22 @@ public:
 };
 
 // frond-68k sits beside the ARM core: out/frond-68k in a build tree, frond-68k-core when installed.
+// A read-only text dialog that scrolls, for help too long for a message box.
+static void showScrollableText(QWidget* parent, const QString& title, const QString& text) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* view = new QPlainTextEdit(&dialog);
+    view->setReadOnly(true);
+    view->setPlainText(text);
+    layout->addWidget(view);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.resize(640, 480);
+    dialog.exec();
+}
+
 static QString siblingCore68k(const QString& core) {
     if (core.isEmpty()) return {};
     const QFileInfo info(core);
@@ -853,7 +869,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     network = new QComboBox(root);
     network->setObjectName("networkMode");
     fillNetworkModes(false);
-    network->setToolTip(tr("Virtual Wi-Fi uses the device's networking stack and a Frond access point. Internet via host forwards a subset of 68k NetLib calls. Changing mode closes connections."));
+    network->setToolTip(tr("Virtual Wi-Fi uses the device's networking stack and a Frond access point. Internet via host passes the device's basic network calls on to this computer. Changing mode closes connections."));
     connect(network, qOverload<int>(&QComboBox::activated), this, [this](int index) {
         send("network-mode", network->itemData(index).toString());
     });
@@ -907,7 +923,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usb->addItem(tr("Terminal (PTY)"), "pty");
     usb->addItem(tr("Wait for a peer"), "tcp");
     usb->addItem(tr("Sync Manager"), "sync");
-    usb->setToolTip(tr("Plugs the device into a host that moves its HotSync bytes to a PTY or TCP port, for pilot-link and the like."));
+    usb->setToolTip(tr("Plugs the device into this computer's HotSync tools through a terminal or network port."));
     usbPort = new QSpinBox(root);
     usbPort->setObjectName("usbPort");
     usbPort->setRange(1, 65535);
@@ -1046,7 +1062,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     smoothToggle = new QCheckBox(tr("Smooth pixels"), root);
     smoothToggle->setObjectName("runningSmooth");
     displayGrid->addWidget(smoothToggle, 3, 0, 1, 3);
-    mipsToggle = new QCheckBox(tr("Show speed"), root);
+    mipsToggle = new QCheckBox(tr("Show CPU speed"), root);
     mipsToggle->setObjectName("runningShowMips");
     displayGrid->addWidget(mipsToggle, 4, 0, 1, 3);
     keyboardShow = new QCheckBox(tr("Show keyboard"), root);
@@ -1110,7 +1126,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     batteryBox->setObjectName("runningBattery");
     batteryBox->addItem(tr("Maximum"), "max");
     batteryBox->addItem(tr("Set level"), "level");
-    batteryBox->addItem(tr("Host battery"), "host");
+    batteryBox->addItem(tr("Computer battery"), "host");
     batteryGrid->addWidget(batteryBox, 0, 1, 1, 2);
     batteryLevelLabel = label({}, 1, batteryGrid);
     batteryLevel = new QSlider(Qt::Horizontal, root);
@@ -1271,9 +1287,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (bluetooth->currentData() == "socket") bluetoothChanged();
     });
 
-    stopButton = new QPushButton(tr("Save and Stop"), root);
+    stopButton = new QPushButton(tr("Save and stop"), root);
     stopButton->setObjectName("stop");
-    forceButton = new QPushButton(tr("Force Stop…"), root);
+    forceButton = new QPushButton(tr("Force stop…"), root);
     forceButton->setObjectName("forceStop");
     forceButton->hide();
     setCentralWidget(outer);
@@ -1297,7 +1313,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(stopButton, &QPushButton::clicked, this, [this] { stop(false); });
     connect(forceButton, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::warning(this, tr("Force Stop"), tr("Stop without saving? Changes since the last save will be lost."),
+        if (QMessageBox::warning(this, tr("Force stop"), tr("Stop without saving? Changes since the last save will be lost."),
                                  QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard) {
             allowClose = closeAfterStop; client.forceStop();
         }
@@ -1313,10 +1329,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (const auto index = network->findData(mode); index >= 0 && network->isEnabled()) { network->setCurrentIndex(index); emit network->activated(index); }
     });
     auto* file = menuBar()->addMenu(tr("&File"));
-    importAction = file->addAction(tr("&Import session…"), this, &MainWindow::importSessionDialog);
+    importAction = file->addAction(tr("&Import machine…"), this, &MainWindow::importSessionDialog);
     importAction->setShortcut(QKeySequence::Open);
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
-    file->addAction(tr("&Connections…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
+    file->addAction(tr("&Paired Fronds…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
     file->addAction(tr("Messaging Centre…"), this, [this] { showMessages(); })->setObjectName("messagingCentreAction");
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
@@ -1326,7 +1342,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* help = menuBar()->addMenu(tr("&Help"));
     helpMenu = help;
     help->addAction(tr("Hardware &keyboard…"), this, [this] {
-        QMessageBox::information(this, tr("Hardware keyboard"),
+        showScrollableText(this, tr("Hardware keyboard"),
             tr("With the device window focused and the infrared keyboard detached:\n\n"
                "Arrow keys: five-way navigation\n"
                "Enter: centre select\n"
@@ -1349,8 +1365,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "On the Geofox One, the number pad is the device's number pad.\n"
                "\n"
                "Shortcuts, in the device window and in this one:\n"
-               "Ctrl+S: Save. Ctrl+Shift+S: Save a copy. Ctrl+W: Save and Stop. Ctrl+I: Install.\n"
-               "Ctrl+1 to Ctrl+4: Applications, Card, Display and Connections panels.\n"
+               "Ctrl+S: Save. Ctrl+Shift+S: Save a copy. Ctrl+W: Save and stop. Ctrl+I: Install.\n"
+               "Ctrl+1 to Ctrl+4: Applications, Storage, Settings and Connections panels.\n"
                "Ctrl+M: Sound on or off. Ctrl+B: Hide or show the bar. Ctrl+L: Emulator log. Ctrl+R: Reset.\n"
                "F12: Screenshot. Ctrl+Q: Quit.\n"
                "With the infrared keyboard attached, the Ctrl keys go to the device and only F12 is a shortcut.\n\n"
@@ -1358,7 +1374,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     help->addAction(tr("&About Frond"), this, [this] {
         QMessageBox box(QMessageBox::NoIcon, tr("About Frond"),
-            tr("<p><b>Frond %1</b><br>A Palm OS emulator.</p>"
+            tr("<p><b>Frond %1</b><br>An emulator for classic handhelds.</p>"
                "<p>Copyright Frond, CloudpilotEmu and uARM authors.<br>"
                "GPL-3.0-or-later, with no warranty.</p>"
                "<p><a href=\"https://github.com/roge-rm/frond\">github.com/roge-rm/frond</a></p>")
@@ -1372,7 +1388,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     help->addSeparator();
     auto* bench = help->addMenu(tr("Frond&Bench"));
     bench->menuAction()->setObjectName("frondBenchMenu");
-    installBenchAction = bench->addAction(tr("&Install on This Device"), this, &MainWindow::installFrondBench);
+    installBenchAction = bench->addAction(tr("&Install on this device"), this, &MainWindow::installFrondBench);
     installBenchAction->setObjectName("installFrondBenchAction");
     saveBenchAction = bench->addAction(tr("&Save FrondBench.prc…"), this, [this] {
         const auto path = QFileDialog::getSaveFileName(this, tr("Save FrondBench.prc"), QDir::home().filePath("FrondBench.prc"), tr("Palm applications (*.prc)"));
@@ -1403,7 +1419,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         fillCamera(); showCamera("pattern");
         busy = false; hardResetAfterSave = false;
         frondSessions::touchWork(sessionPath);
-        notify(tr("Running. Your session will be saved when you close Frond.")); refresh();
+        notify(tr("Running. Machines save automatically on close.")); refresh();
         if (stopping) save();
         else send("device-state");
     });
@@ -1687,7 +1703,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             usbPortStart = false;
             // The Dana's start ends here: Add device's cards go in now.
             if (!startCards.isEmpty() && putInStartCard()) return;
-            notify(tr("Running. Sessions save automatically on close."));
+            notify(tr("Running. Machines save automatically on close."));
             return;
         }
         if (command == "usb-port-state" || (command == "usb-port" && ok)) {
@@ -1729,7 +1745,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 if (send("usb-port-state")) return;
                 usbPortStart = usbPortResync = false;
                 if (!startCards.isEmpty() && putInStartCard()) return;
-                notify(tr("Running. Sessions save automatically on close."));
+                notify(tr("Running. Machines save automatically on close."));
             }
             else if (!busy) notify(QString());
             return;
@@ -2177,7 +2193,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if ((command == "ms-create" || command == "ms-insert" || command == "ms-reinsert" || command == "ms-put-in") && !stopping) { send("ms-protection"); return; }
         // A new machine's cards go in one slot after another once its start replies are in.
         if (!startCards.isEmpty() && command != "save" && putInStartCard()) return;
-        notify(command == "save" ? tr("Saved.") : tr("Running. Sessions save automatically on close."));
+        notify(command == "save" ? tr("Saved.") : tr("Running. Machines save automatically on close."));
         const bool savedWorkingCopy = command == "save" && savingPath == sessionPath;
         if (command == "save") {
             if (savedWorkingCopy) {
@@ -2224,7 +2240,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usbTip = usb->toolTip(); irdaTip=irda->toolTip();
     frondCards::startUp(sessionFolder(), QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/dana-cards"));
     refreshSessions();
-    notify(tr("Ready. Sessions are saved automatically when you close Frond."));
+    notify(tr("Ready. Machines save automatically on close."));
     QTimer::singleShot(0, this, [this] {
         if (startupHandled) return;
         startupHandled = true;
@@ -3492,7 +3508,7 @@ void MainWindow::editSession(const QString& path) {
     const auto info = infoFor(path);
     if (info.old) return;
     QLockFile lock(path + ".lock"); lock.setStaleLockTime(0);
-    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This session is open in another Frond."));
+    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This machine is open in another Frond."));
     frondSessions::Preferences prefs;
     const auto device = frondFirmware::deviceFromId(info.device);
     if (const auto error = loadPreferences(path, device, &prefs); !error.isEmpty()) return failure(error);
@@ -3625,7 +3641,7 @@ void MainWindow::exportSession(const QString& path) {
     if (!info.saved) return;
     const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device));
     if (zaurus && (client.running() || busy)) return;
-    const auto target = outputFile(tr("Export"), tr("Frond sessions (*.frond)"), info.name + ".frond");
+    const auto target = outputFile(tr("Export"), tr("Frond machines (*.frond)"), info.name + ".frond");
     if (target.isEmpty()) return;
     if (!confirmReplace(frondSessions::exportDestDir(target))) return;
     // Copying and packing a T|X takes a couple of seconds, so it runs on a worker behind a progress
@@ -3643,7 +3659,7 @@ void MainWindow::exportSession(const QString& path) {
     if (cardsWindow) cardsWindow->refresh();
     if (error == frondSessions::cancelledText()) return;
     if (!error.isEmpty()) failure(error);
-    else notify(tr("Session exported to %1.").arg(frondSessions::exportDestDir(target)));
+    else notify(tr("Machine exported to %1.").arg(frondSessions::exportDestDir(target)));
 }
 void MainWindow::deleteSession(const QString& path) {
     const auto info = infoFor(path);
@@ -3684,7 +3700,7 @@ QString MainWindow::importSession(const QString& path) {
     QString name;
     const auto folder = sessionFolder();
     // A packed NAND is unpacked and checked on a worker behind a progress dialog.
-    const auto error = runCardJob(this, tr("Importing the session…"), [&](const frondSessions::CopyProgress& progress) {
+    const auto error = runCardJob(this, tr("Importing the machine…"), [&](const frondSessions::CopyProgress& progress) {
         return frondSessions::importFile(folder, path, &name, progress);
     });
     if (error.isEmpty()) refreshSessions(frondSessions::filePath(sessionFolder(), name));
@@ -3697,12 +3713,12 @@ QString MainWindow::importSession(const QString& path) {
 }
 void MainWindow::importSessionDialog() {
     if (client.running()) return;
-    const auto path = QFileDialog::getOpenFileName(this, tr("Import session"), {}, tr("Frond sessions (*.frond *.session *.zip);;All files (*)"));
+    const auto path = QFileDialog::getOpenFileName(this, tr("Import machine"), {}, tr("Frond machines (*.frond *.session *.zip);;All files (*)"));
     if (path.isEmpty()) return;
     const auto error = importSession(path);
     if (error == frondSessions::cancelledText()) return;
     if (!error.isEmpty()) failure(error);
-    else notify(tr("Session imported."));
+    else notify(tr("Machine imported."));
 }
 void MainWindow::showFirmware(frondFirmware::Device device) {
     FirmwareDialog dialog(firmwareRoot(), device, this);
@@ -3737,10 +3753,10 @@ void MainWindow::addDevice() {
     const auto chosenCards = dialog.chosenCards();
     const auto name = frondSessions::reserve(sessionFolder(), frondFirmware::deviceName(device), frondFirmware::deviceId(device));
     if (name.isEmpty())
-        return failure(tr("Could not create the session storage directory."));
+        return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
     const auto path = frondSessions::filePath(sessionFolder(), name);
     QLockFile lock(path + ".lock"); lock.setStaleLockTime(0);
-    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This session is open in another Frond."));
+    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This machine is open in another Frond."));
     if (frondFirmware::isPsionPro(device)) {
         const auto source = dialog.psionBootSource();
         const bool card = dialog.psionBootUsesCard();
@@ -3795,11 +3811,11 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
         if (!error.isEmpty() && error != frondSessions::cancelledText()) failure(error);
         return;
     }
-    if (!QDir().mkpath(sessionFolder())) return failure(tr("Could not create the session storage directory."));
+    if (!QDir().mkpath(sessionFolder())) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
     const auto resolved = frondSessions::locate(sessionFolder(), QFileInfo(path).absoluteFilePath());
     const auto source = QFileInfo(resolved).canonicalFilePath();
     if (source.isEmpty() || !(QFileInfo(source).isFile() || QFileInfo(source).isDir()))
-        return failure(tr("Choose an existing session file."));
+        return failure(tr("Choose an existing machine file."));
     // Compare canonical paths so an XDG data directory symlink does not clone on every resume.
     const auto managedRoot = QFileInfo(sessionFolder()).canonicalFilePath();
     const auto load = QFileInfo(source).isDir() ? frondSessions::sessionFrondIn(source) : source;
@@ -3808,7 +3824,7 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
     if (frondFirmware::isZaurus(device) || frondFirmware::isSibo(device)) {
         if (!source.startsWith(managedRoot + '/')) {
             QString name;
-            const auto error = runCardJob(this, tr("Importing the session…"), [&](const frondSessions::CopyProgress& progress) {
+            const auto error = runCardJob(this, tr("Importing the machine…"), [&](const frondSessions::CopyProgress& progress) {
                 return frondSessions::importFile(managedRoot, source, &name, progress);
             });
             if (!error.isEmpty()) {
@@ -3833,14 +3849,14 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
         // copies or extracts the cards into that folder and runs from there, so the original
         // and the folder around it stay as they were.
         const auto name = frondSessions::reserve(managedRoot, frondFirmware::deviceName(device), frondFirmware::deviceId(device));
-        if (name.isEmpty()) return failure(tr("Could not create the session storage directory."));
+        if (name.isEmpty()) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
         target = frondSessions::filePath(managedRoot, name);
         arguments << "--work-folder" << frondSessions::machineDir(managedRoot, name);
         QFile work(frondSessions::workPath(target));
         if (!work.open(QIODevice::WriteOnly)) {
             QFile::remove(frondSessions::markerPath(target));
             frondSessions::removeMachineFolder(frondSessions::machineDirOf(target));
-            return failure(tr("Could not create the session storage directory."));
+            return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
         }
         reserved = true;
     }
@@ -3870,7 +3886,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     QStringList arguments;
     if (info.saved) {
         const auto source = QFileInfo(info.path).canonicalFilePath();
-        if (source.isEmpty()) return failure(tr("Choose an existing session file."));
+        if (source.isEmpty()) return failure(tr("Choose an existing machine file."));
         arguments << source;
         // A machine added with an unsupported ROM keeps opening it. A Treo session records the flag itself, and the
         // selected firmware variant may not be the session's.
@@ -3910,7 +3926,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
             arguments << "--ram-size" << QString::number(ram);
         }
     }
-    if (!QDir().mkpath(sessionFolder())) return failure(tr("Could not create the session storage directory."));
+    if (!QDir().mkpath(sessionFolder())) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
     const auto folder = frondSessions::machineDirOf(canonicalSession(info.path));
     if (frondFirmware::isPsionPro(device) && !info.saved) {
         const QFileInfo card(folder + '/' + frondSessions::psionProBootCard);
@@ -3934,7 +3950,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     }
     // A new machine runs in its own folder, where cards above 128 MB live until the first save.
     if (!info.saved) {
-        if (!QDir().mkpath(folder)) return failure(tr("Could not create the session storage directory."));
+        if (!QDir().mkpath(folder)) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
         if (QFileInfo(folder).canonicalFilePath() != QFileInfo(sessionFolder()).canonicalFilePath())
             arguments << "--work-folder" << folder;
     }
@@ -3966,12 +3982,12 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     sessionLock->setStaleLockTime(0);
     if (!sessionLock->tryLock()) {
         sessionLock.reset();
-        return failure(tr("This working session is already open, or its lock file could not be created."));
+        return failure(tr("This machine is already open, or its lock file could not be created."));
     }
     // A core left running by a Frond that stopped still holds the session while it saves.
     if (frondSessions::coreRunning(sessionPath)) {
         sessionLock.reset();
-        return failure(tr("The device that last ran this session is still saving it. Try again in a moment."));
+        return failure(tr("The Frond that last ran this machine is still saving it. Try again in a moment."));
     }
     if (!QFileInfo::exists(frondSessions::preferencesPath(target)) && !arguments.isEmpty() &&
         frondSessions::readPreferences(arguments.first(), &runningPreferences, frondFirmware::fastByDefault(startDevice))) {
@@ -4809,7 +4825,7 @@ void MainWindow::usbPortReply(bool switched, const QString& message) {
         savePeripherals();
     }
     if (state.port == "wifi" && printerPanel->port() == "wifi") printerPanel->setLinkReadout(frondPrint::wifiReadout(state));
-    if (switched && !stopping) notify(tr("Running. Sessions save automatically on close."));
+    if (switched && !stopping) notify(tr("Running. Machines save automatically on close."));
 }
 frond::PrintText MainWindow::printerText(const PrintSource& src) const {
     const auto* bytes = reinterpret_cast<const uint8_t*>(src.held.constData());
@@ -4951,7 +4967,7 @@ void MainWindow::save(bool saveAs) {
         return;
     }
     if (frondFirmware::isZaurus(runningDevice)) return;
-    const auto path = outputFile(tr("Save a Copy"), tr("Frond sessions (*.frond)"), deviceLabel() + ".frond");
+    const auto path = outputFile(tr("Save a copy"), tr("Frond machines (*.frond)"), deviceLabel() + ".frond");
     if (path.isEmpty()) return;
     saveCopyTo(path);
 }
@@ -4974,17 +4990,17 @@ void MainWindow::saveCopyTo(const QString& path) {
     const auto dest = frondSessions::exportDestDir(path);
     if (QFileInfo(dest).canonicalFilePath() == QFileInfo(frondSessions::machineDirOf(sessionPath)).canonicalFilePath() &&
         QFileInfo(dest).exists())
-        return failure(tr("That is the session itself."));
+        return failure(tr("That is the machine itself."));
     if (!confirmReplace(dest)) return;
     const auto name = QFileInfo(dest).fileName();
     const auto destFrond = dest + '/' + name + ".frond";
     copyLock = std::make_unique<QLockFile>(destFrond + ".lock"); copyLock->setStaleLockTime(0);
-    if (frondSessions::isMachineFolder(dest) && !frondSessions::tryLockSession(*copyLock, destFrond)) { copyLock.reset(); return failure(tr("This session is open in another Frond.")); }
+    if (frondSessions::isMachineFolder(dest) && !frondSessions::tryLockSession(*copyLock, destFrond)) { copyLock.reset(); return failure(tr("This machine is open in another Frond.")); }
     // The core saves the copy into a staging folder; the working session's files stay as they are.
     copyStaging = frondSessions::makeStaging(dest);
     if (copyStaging.isEmpty() || !QDir().mkdir(copyStaging + '/' + name)) {
         frondSessions::removeStaging(copyStaging); copyStaging.clear(); copyLock.reset();
-        return failure(tr("Couldn't save the session."));
+        return failure(tr("Couldn't save the machine."));
     }
     pendingCopy = dest;
     savingPath = copyStaging + '/' + name + '/' + name + ".frond";
@@ -5000,7 +5016,7 @@ bool MainWindow::confirmReplace(const QString& dest) {
         return false;
     }
     if (!existing) return true;
-    return QMessageBox::question(this, tr("Replace"), tr("Replace the session %1?").arg(QFileInfo(dest).fileName()),
+    return QMessageBox::question(this, tr("Replace"), tr("Replace the machine %1?").arg(QFileInfo(dest).fileName()),
                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes;
 }
 // Asks the core for the RAM databases when the Applications panel is open and the core is free.
@@ -5484,10 +5500,10 @@ void MainWindow::stop(bool closeApp) {
     if (zaurusPcLink->isVisible()) zaurusPcLink->reject();
     if (exchangeDialog) exchangeDialog->reject();
     else if (client.available() && exchangeStage == ExchangeStage::None && zaurusRemoteKey.isEmpty()) save();
-    else notify(tr("Waiting to save the session…"));
+    else notify(tr("Waiting to save the machine…"));
 }
 void MainWindow::askStop(const QString& message) {
-    const auto answer = QMessageBox::warning(this, tr("Session Was Not Saved"),
+    const auto answer = QMessageBox::warning(this, tr("Machine was not saved"),
         message + "\n\n" + tr("Retry saving, keep Frond open, or discard changes?"),
         QMessageBox::Retry | QMessageBox::Cancel | QMessageBox::Discard, QMessageBox::Retry);
     if (answer == QMessageBox::Retry) save();
