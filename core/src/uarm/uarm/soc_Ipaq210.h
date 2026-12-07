@@ -121,6 +121,8 @@ private:
     char cfCardId[SD_CARD_ID_MAX_LEN + 1]{};
     std::unique_ptr<frondNet::WifiRouter> cfRouter;
     uint64_t cfPollAt = 0, cfTx = 0, cfRx = 0;
+    // Host-side only, for the card state: the address in the last DHCP ACK the card received.
+    uint32_t cfLeased = 0;
 };
 
 #endif

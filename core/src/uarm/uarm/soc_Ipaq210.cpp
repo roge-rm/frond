@@ -444,6 +444,7 @@ bool SocIpaq210::SetCfNetwork(CfNetwork mode) {
         if (!router->Valid()) return false;
         cfRouter = std::move(router);
         cfPollAt = cfTx = cfRx = 0;
+        cfLeased = 0;
     }
     if (attached == CfNetwork::off &&
         !socket.InsertEthernet(mode == CfNetwork::ne2000 ? Card::socketLpe : Card::ethernet)) {
@@ -470,7 +471,25 @@ std::string SocIpaq210::CfNetworkState() const {
     if (mode == CfNetwork::off) return "off";
     std::string state = mode == CfNetwork::ne2000 ? "ne2000" : "ethernet";
     if (!cfRouter) return state + " offline";
-    return state + " tx=" + std::to_string(cfTx) + " rx=" + std::to_string(cfRx);
+    state += " tx=" + std::to_string(cfTx) + " rx=" + std::to_string(cfRx);
+    if (cfLeased)
+        state += " lease=" + std::to_string(cfLeased >> 24) + '.' + std::to_string(cfLeased >> 16 & 0xff) + '.' +
+                 std::to_string(cfLeased >> 8 & 0xff) + '.' + std::to_string(cfLeased & 0xff);
+    return state;
+}
+
+// Ethernet, IPv4 with a 20-byte header, UDP 67 to 68, a BOOTP reply with option 53 = 5 (ACK).
+static uint32_t dhcpAckAddress(const std::vector<uint8_t>& frame) {
+    if (frame.size() < 14 + 20 + 8 + 240 || frame[12] != 0x08 || frame[13] != 0 || frame[14] != 0x45 ||
+        frame[23] != 17 || frame[34] != 0 || frame[35] != 67 || frame[36] != 0 || frame[37] != 68 || frame[42] != 2)
+        return 0;
+    for (size_t at = 14 + 20 + 8 + 240; at + 2 < frame.size() && frame[at] != 0xff;) {
+        if (frame[at] == 0) { ++at; continue; }
+        if (frame[at] == 53 && frame[at + 1] == 1 && frame[at + 2] == 5)
+            return uint32_t(frame[58]) << 24 | frame[59] << 16 | frame[60] << 8 | frame[61];
+        at += 2 + frame[at + 1];
+    }
+    return 0;
 }
 
 void SocIpaq210::PollCfNetwork() {
@@ -480,7 +499,10 @@ void SocIpaq210::PollCfNetwork() {
     cfRouter->Poll(now);
     std::vector<uint8_t> frame;
     for (unsigned i = 0; i < 64 && cfRouter->Receive(frame); ++i)
-        if (quickLogic.cf.Receive(frame.data(), frame.size())) ++cfRx;
+        if (quickLogic.cf.Receive(frame.data(), frame.size())) {
+            ++cfRx;
+            if (const uint32_t leased = dhcpAckAddress(frame)) cfLeased = leased;
+        }
 }
 
 void SocIpaq210::RestoreCompactFlash() {

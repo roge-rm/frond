@@ -280,9 +280,7 @@ namespace {
                 return;
             }
         }
-        const auto network = ipaq->GetCfNetwork();
-        cout << "cf network: "
-             << (network == Network::ne2000 ? "ne2000" : network == Network::ethernet ? "ethernet" : "off") << endl;
+        cout << "cf network: " << ipaq->CfNetworkState() << endl;
     }
 
     void CmdCfCard(vector<string> args, cli::CommandEnvironment& env, void* context) {
