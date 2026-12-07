@@ -180,6 +180,7 @@ class MainWindow : public QMainWindow {
     void showMessages(const QString& selected = {}, bool showFaxes = false);
     void failure(const QString& message, const QString& details = {});
     // A status message: beside the name in the bar while a machine runs, else in the status bar.
+    int panelWidthNow() const;
     void notify(const QString& text, int ms = 5000);
     void barChosen(runningRules::Id id);
     void barPressed(RunningBar::Button button);
@@ -277,8 +278,8 @@ class MainWindow : public QMainWindow {
     QComboBox* psionModelBox{nullptr};
     QCheckBox *rumbleToggle{nullptr}, *fastAudioToggle{nullptr};
     QSlider* sizeSlider{nullptr};
-    QComboBox *jogBox{nullptr}, *jogLandscapeBox{nullptr}, *speedBox{nullptr};
-    QLabel *sizeLabel{nullptr}, *jogLabel{nullptr}, *jogLandscapeLabel{nullptr}, *speedLabel{nullptr};
+    QComboBox *jogBox{nullptr}, *jogLandscapeBox{nullptr}, *speedBox{nullptr}, *engineBox{nullptr};
+    QLabel *sizeLabel{nullptr}, *jogLabel{nullptr}, *jogLandscapeLabel{nullptr}, *speedLabel{nullptr}, *engineLabel{nullptr}, *engineNote{nullptr};
     QByteArray listGeometry;    // the list window's geometry while a machine runs
     std::vector<runningRules::Database> knownDatabases;
     bool appsStale{false};      // the Applications list needs a fresh db-list

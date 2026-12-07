@@ -106,13 +106,13 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     setContextMenuPolicy(Qt::PreventContextMenu);
     setToolButtonStyle(Qt::ToolButtonIconOnly);
     setIconSize({20, 20});
-    setFixedHeight(36);
+    setFixedHeight(std::max(36, fontMetrics().height() + 14));
     machineMenu = new QMenu(tr("&Machine"), this);
     machineMenu->setToolTipsVisible(true);
     machineMenu->setObjectName("machineMenu");
     static const std::pair<Id, const char*> names[] = {
         {Id::Hold, "machineHold"}, {Id::Keyboard, "machineKeyboard"}, {Id::Gamepad, "machineGamepad"}, {Id::Microphone, "machineMicrophone"},
-        {Id::Network, "machineNetwork"}, {Id::Phone, "machinePhone"}, {Id::SyncManager, "machineSyncManager"}, {Id::Display, "machineDisplay"}, {Id::Connections, "machineConnections"}, {Id::PcLink, "machinePcLink"},
+        {Id::Network, "machineNetwork"}, {Id::Phone, "machinePhone"}, {Id::SyncManager, "machineSyncManager"}, {Id::Applications, "machineApplications"}, {Id::Storage, "machineStorage"}, {Id::Display, "machineDisplay"}, {Id::Connections, "machineConnections"}, {Id::PcLink, "machinePcLink"},
         {Id::Screenshot, "machineScreenshot"}, {Id::HideBar, "machineHideBar"}, {Id::FullScreen, "machineFullScreen"},
         {Id::Save, "machineSave"}, {Id::SaveCopy, "machineSaveCopy"}, {Id::Log, "machineLog"},
         {Id::Reset, "machineReset"}, {Id::UpdateMode, "machineUpdateMode"}, {Id::HardReset, "machineHardReset"}, {Id::SaveStop, "machineSaveStop"}};
@@ -215,8 +215,8 @@ void RunningBar::setMachine(const QString& name, const QString& subtitle) {
 }
 
 void RunningBar::say(const QString& text, int ms) {
-    // The bar has no room for a long message; the tooltip has all of it.
-    statusLabel->setText(statusLabel->fontMetrics().elidedText(text, Qt::ElideRight, 170));
+    // The bar has no room for a long message; the tooltip has all of it. The width follows the font.
+    statusLabel->setText(statusLabel->fontMetrics().elidedText(text, Qt::ElideRight, statusLabel->fontMetrics().averageCharWidth() * 18));
     statusLabel->setToolTip(text);
     if (ms > 0 && !text.isEmpty()) statusTimer->start(ms);
     else statusTimer->stop();

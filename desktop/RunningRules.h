@@ -91,7 +91,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     return t;
 }
 
-enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
+enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
 
 struct Row {
@@ -155,6 +155,8 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     if (t.hasNetwork) out.push_back({Id::Network, QObject::tr("Network"), std::nullopt, s.network,
                                      ready && t.network && !s.network.isEmpty(), false, 0, t.network ? QString() : hardware});
     if (t.syncManager) out.push_back({Id::SyncManager, QObject::tr("Sync Manager…"), std::nullopt, {}, true, false, 0});
+    if (!t.palmOs || t.guestServices) out.push_back({Id::Applications, QObject::tr("Applications…"), std::nullopt, {}, true, false, 1});
+    out.push_back({Id::Storage, QObject::tr("Storage…"), std::nullopt, {}, ready, false, 1});
     out.push_back({Id::Display, QObject::tr("Settings…"), std::nullopt, {}, true, false, 1});
     if (t.phone) out.push_back({Id::Phone, QObject::tr("Phone…"), std::nullopt,
         !s.phonePowered ? QString() : *s.phonePowered ? QObject::tr("On") : QObject::tr("Off"), ready, false, 1});
@@ -213,6 +215,8 @@ inline std::optional<Id> rowFor(Shortcut what) {
         case Shortcut::Save: return Id::Save;
         case Shortcut::SaveCopy: return Id::SaveCopy;
         case Shortcut::SaveStop: return Id::SaveStop;
+        case Shortcut::Applications: return Id::Applications;
+        case Shortcut::Card: return Id::Storage;
         case Shortcut::Display: return Id::Display;
         case Shortcut::Connections: return Id::Connections;
         case Shortcut::HideBar: return Id::HideBar;
@@ -253,8 +257,8 @@ inline bool revealBar(QPoint pointer, QRect area) {
            pointer.y() < area.top() + edgeRevealPixels;
 }
 // Where the panel goes in full screen: over the right edge, under the bar when that shows.
-inline QRect overlayPanel(QSize area, int barHeight) {
-    return QRect(area.width() - panelWidth, barHeight, panelWidth, std::max(0, area.height() - barHeight));
+inline QRect overlayPanel(QSize area, int barHeight, int width = panelWidth) {
+    return QRect(area.width() - width, barHeight, width, std::max(0, area.height() - barHeight));
 }
 // The keyboard with the Palm embedded. The X server sends keys to the focus window, or to the
 // window under the pointer when that is inside the focus window, so the focus never stays on a
@@ -293,7 +297,7 @@ inline KeyTarget keyTarget(FocusAt at, bool palmWanted, bool menuOpen) {
 }
 
 // Window width for a Palm of `palm` pixels: a panel opens at its right, so the Palm keeps its size.
-inline int windowWidth(int palm, bool panelOpen) { return palm + (panelOpen ? panelWidth : 0); }
+inline int windowWidth(int palm, bool panelOpen, int width = panelWidth) { return palm + (panelOpen ? width : 0); }
 
 // The Palm's size after the Size setting goes from `from` to `to` (quarter steps).
 inline QSize scaledPalm(QSize size, int from, int to) {

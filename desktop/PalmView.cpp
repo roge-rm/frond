@@ -67,14 +67,14 @@ PalmHolder::PalmHolder(QWidget* parent) : QWidget(parent) {
     mips->setAttribute(Qt::WA_NativeWindow);
     mips->setAttribute(Qt::WA_TransparentForMouseEvents);
     mips->setAlignment(Qt::AlignCenter);
-    mips->setStyleSheet("QLabel { color: white; background: rgba(0, 0, 0, 150); padding: 0px 4px; font-size: 10px; }");
+    mips->setStyleSheet("QLabel { color: white; background: rgba(0, 0, 0, 150); padding: 0px 4px; font-size: 8pt; }");
     mips->hide();
     rumble = new QLabel(tr("Rumble"), this);
     rumble->setObjectName("rumbleCue");
     rumble->setAttribute(Qt::WA_NativeWindow);
     rumble->setAttribute(Qt::WA_TransparentForMouseEvents);
     rumble->setAlignment(Qt::AlignCenter);
-    rumble->setStyleSheet("QLabel { color: white; background: rgba(0, 0, 0, 150); padding: 0px 4px; font-size: 10px; }");
+    rumble->setStyleSheet("QLabel { color: white; background: rgba(0, 0, 0, 150); padding: 0px 4px; font-size: 8pt; }");
     rumble->hide();
     qApp->installEventFilter(this);
 }
