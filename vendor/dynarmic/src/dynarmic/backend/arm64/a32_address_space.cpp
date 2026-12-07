@@ -211,7 +211,7 @@ A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
 }
 
 A32AddressSpace::~A32AddressSpace() {
-    compile_thread.reset();  // stops the worker before the code space goes
+    CompileThread::Reset(compile_thread);  // stops the worker before the code space goes
 }
 
 IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
@@ -349,7 +349,7 @@ CodePtr A32AddressSpace::GetOrEmitInPlace(IR::LocationDescriptor descriptor) {
 }
 
 void A32AddressSpace::SetCompileThread(A32::Jit::CompileThread mode) {
-    compile_thread.reset();
+    CompileThread::Reset(compile_thread);
     compile_sync = mode == A32::Jit::CompileThread::Sync;
     if (mode != A32::Jit::CompileThread::Off) {
         compile_thread = std::make_unique<CompileThread>([this](CompileThread::Job& job) { CompileJob(job); });

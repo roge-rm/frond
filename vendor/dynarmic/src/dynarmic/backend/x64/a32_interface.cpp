@@ -68,7 +68,9 @@ struct Jit::Impl {
             , conf(std::move(conf))
             , jit_interface(jit) {}
 
-    ~Impl() = default;
+    // Stops the worker before any member goes (libc++'s unique_ptr destructor clears the
+    // pointer the job in hand reads before deleting).
+    ~Impl() { CompileThread::Reset(compile_thread); }
 
     HaltReason Run() {
         ASSERT(!jit_interface->is_executing);
@@ -248,7 +250,7 @@ private:
 public:
     void SetCompileThread(Jit::CompileThread mode) {
         ASSERT(!jit_interface->is_executing);
-        compile_thread.reset();
+        CompileThread::Reset(compile_thread);
         compile_sync = mode == Jit::CompileThread::Sync;
         if (mode != Jit::CompileThread::Off) {
             compile_thread = std::make_unique<CompileThread>([this](CompileThread::Job& job) { CompileJob(job); });

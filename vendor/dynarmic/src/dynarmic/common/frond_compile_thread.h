@@ -185,6 +185,16 @@ public:
         Stop();
     }
 
+    // Stops the worker, then frees the thread. The job in hand reads the thread through its
+    // owner's pointer, and unique_ptr::reset (and libc++'s destructor) clears that pointer
+    // before deleting, so the worker has to be stopped while the pointer is still set.
+    static void Reset(std::unique_ptr<FrondCompileThread>& thread) {
+        if (thread) {
+            thread->Stop();
+            thread.reset();
+        }
+    }
+
     // Finishes the job in hand and drops the rest. Safe to call more than once.
     void Stop() override {
         std::lock_guard stop_lock{stop_mutex};
