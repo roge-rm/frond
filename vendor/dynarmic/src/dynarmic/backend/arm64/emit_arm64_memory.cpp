@@ -300,19 +300,35 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
         if constexpr (write) {
             // A store: a dirty half (store) or a write buffer entry it joins (join, joinStart[i] at or after
             // its clock runBase - Xticks + pending, with Xticks at most budget). Xscratch2 is free here.
-            oaknut::Label hit;
+            // One that does neither goes to the store thunk (EmitFrondStoreThunk) when there is one, and to
+            // the callbacks when that leaves it.
+            const SharedLabel hit = GenSharedLabel();
+            oaknut::Label* miss = &*fallback;
+            if (ctx.conf.frond_store_thunk && bitsize <= 32) {
+                const SharedLabel thunk_entry = GenSharedLabel();
+                miss = &*thunk_entry;
+                const u32 through = ctx.frond_through;
+                ctx.deferred_emits.emplace_back([&code, &ctx, Xaddr, fallback, hit, thunk_entry, through] {
+                    code.l(*thunk_entry);
+                    code.MOV(Wscratch0, Xaddr.toW());
+                    code.MOV(Xscratch1, through);
+                    EmitRelocation(code, ctx, LinkTarget::FrondStoreThunk);
+                    code.CBNZ(Wscratch0, *fallback);
+                    code.B(*hit);
+                });
+            }
             code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
             code.ADD(Wscratch0, Wscratch0, 1024);
             code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
             code.EOR(Wscratch0, Wscratch0, Xaddr.toW());
             code.CMP(Wscratch0, 15);
-            code.B(LS, hit);
+            code.B(LS, *hit);
             code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
             code.ADD(Wscratch0, Wscratch0, 12320 / 4);
             code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
             code.EOR(Wscratch0, Wscratch0, Xaddr.toW());
             code.CMP(Wscratch0, 15);
-            code.B(HI, *fallback);
+            code.B(HI, *miss);
             code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
             code.ADD(Wscratch0, Wscratch0, 20512 / 8);
             code.LDR(Xscratch0, Xscratch1, Xscratch0, LSL, 3);
@@ -326,11 +342,11 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
             }
             code.LDR(Xscratch2, Xscratch1, 12304);
             code.CMP(Xscratch0, Xscratch2);
-            code.B(LT, *fallback);
+            code.B(LT, *miss);
             code.LDR(Xscratch2, Xscratch1, 12312);
             code.CMP(Xticks, Xscratch2);
             code.B(GT, *fallback);
-            code.l(hit);
+            code.l(*hit);
         } else {
             code.UBFX(Wscratch0, Xaddr.toW(), 5, 10);
             code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);

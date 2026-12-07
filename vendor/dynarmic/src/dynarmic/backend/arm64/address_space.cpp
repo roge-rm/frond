@@ -427,6 +427,9 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
         case LinkTarget::FrondPageGuardExit:
             c.BL(prelude_info.frond_page_guard_exit);
             break;
+        case LinkTarget::FrondStoreThunk:
+            c.BL(prelude_info.frond_store_thunk);
+            break;
         case LinkTarget::ExceptionRaised:
             c.BL(prelude_info.exception_raised);
             break;

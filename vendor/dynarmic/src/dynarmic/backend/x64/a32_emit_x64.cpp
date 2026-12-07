@@ -90,6 +90,7 @@ A32EmitX64::A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_in
         EnablePatchRetirement();
     }
     GenFastmemFallbacks();
+    GenFrondStoreThunk();
     GenTerminalHandlers();
     code.PreludeComplete();
     ClearFastDispatchTable();
@@ -144,6 +145,7 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
 
     RegAlloc reg_alloc{code, gpr_order, any_xmm, block.empty() ? 0u : block.back().GetName()};
     A32EmitContext ctx{conf, reg_alloc, block};
+    ctx.frond_store_thunk = frond_store_thunk;
 
     // Start emitting.
     code.align();

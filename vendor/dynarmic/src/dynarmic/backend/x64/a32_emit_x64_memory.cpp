@@ -132,6 +132,190 @@ void A32EmitX64::GenFastmemFallbacks() {
     }
 }
 
+// Frond: the write buffer store thunk (A32::UserConfig::frond_cost_hint's page, state and index). Called from a
+// store whose hint entries missed, with the address in edi and the block's cycles through the store in esi, it
+// runs the XScale write buffer model's store (Frond's cpuPrvBufferedStore) when the store's page is noted there,
+// is mapped writable, the run joins (runBase is real, cycles left at most budget), the line isn't in the
+// data cache and the store doesn't stall: the store joins an entry or takes one, and the join entries follow,
+// as the callback would leave them. ZF set when it did, clear (nothing changed) for the callback to do it.
+// Keeps every register.
+void A32EmitX64::GenFrondStoreThunk() {
+    if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.page_table) return;
+    code.align();
+    frond_store_thunk = code.getCurr();
+    const Xbyak::Reg64 saved[] = {rax, rbx, rcx, rdx, r8, r9, r10, r11};
+    for (const auto& r : saved) code.push(r);
+    // The stub's two pushes and the return address sit above these.
+    const size_t remaining = sizeof(saved) + 8 + 16 + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining);
+    Xbyak::Label fail, done, buffered, scan, new_entry, no_old;
+
+    code.mov(r8, mcl::bit_cast<u64>(conf.frond_cost_hint));
+    // The page entry: the page, then policy (bits 0-1) and drain (bits 2-11).
+    code.mov(eax, edi);
+    code.shr(eax, 12);
+    code.and_(eax, 1023);
+    code.mov(edx, dword[r8 + rax * 4 + 36896]);
+    code.mov(ecx, edx);
+    code.xor_(ecx, edi);
+    code.shr(ecx, 12);
+    code.jnz(fail, code.T_NEAR);
+    code.mov(eax, edx);
+    code.and_(eax, 3);
+    code.jz(fail, code.T_NEAR);
+    // Mapped writable (page_table_write_protect_bit, page_table_pointer_mask_bits 1).
+    code.mov(ecx, edi);
+    code.shr(ecx, 12);
+    code.mov(r9, qword[r14 + rcx * 8]);
+    code.test(r9b, 1);
+    code.jnz(fail, code.T_NEAR);
+    code.test(r9, r9);
+    code.jz(fail, code.T_NEAR);
+    // now = runBase - cycles left + pending + through, in r10.
+    code.mov(r9, qword[rsp + remaining]);
+    code.cmp(r9, qword[r8 + 12312]);
+    code.jg(fail, code.T_NEAR);
+    code.mov(r10, qword[r8 + 12304]);
+    code.mov(rcx, u64(INT64_MAX / 4));
+    code.cmp(r10, rcx);
+    code.jge(fail, code.T_NEAR);
+    code.sub(r10, r9);
+    code.add(r10, qword[r8 + 12288]);
+    code.mov(ecx, esi);
+    code.add(r10, rcx);
+    code.mov(r9, qword[r8 + 40992]);
+    code.test(r9, r9);
+    code.jz(fail, code.T_NEAR);
+    code.cmp(eax, 1);
+    code.je(buffered, code.T_NEAR);
+    // Write-through or write-back: the line mustn't be in the cache (the way index's candidates, 32 ways).
+    code.mov(r11, qword[r8 + 41000]);
+    code.test(r11, r11);
+    code.jz(fail, code.T_NEAR);
+    code.mov(eax, edi);
+    code.shr(eax, 10);
+    code.mov(ecx, edi);
+    code.shr(ecx, 15);
+    code.xor_(eax, ecx);
+    code.mov(ecx, edi);
+    code.shr(ecx, 21);
+    code.xor_(eax, ecx);
+    code.and_(eax, 31);
+    code.shl(eax, 5);
+    code.mov(ecx, edi);
+    code.shr(ecx, 5);
+    code.and_(ecx, 31);
+    code.or_(eax, ecx);
+    code.mov(r11, qword[r11 + rax * 8]);
+    code.mov(ebx, edi);
+    code.shr(ebx, 5);
+    code.or_(ebx, 0x80000000);
+    code.shl(ecx, 5);
+    code.L(scan);
+    code.test(r11, r11);
+    code.jz(buffered, code.T_NEAR);
+    code.bsf(rax, r11);
+    code.add(eax, ecx);
+    code.mov(eax, dword[r9 + rax * 4]);
+    code.and_(eax, 0x87ffffff);
+    code.cmp(eax, ebx);
+    code.je(fail, code.T_NEAR);
+    code.lea(rax, ptr[r11 - 1]);
+    code.and_(r11, rax);
+    code.jmp(scan);
+
+    // The write buffer: the latest drain start of the slots holding the block in r11, al set if any.
+    code.L(buffered);
+    code.mov(ebx, edi);
+    code.shr(ebx, 4);
+    code.or_(ebx, 0x80000000);
+    code.xor_(r11d, r11d);
+    code.xor_(eax, eax);
+    for (int i = 0; i < 8; i++) {
+        Xbyak::Label next;
+        code.cmp(dword[r9 + 4144 + i * 4], ebx);
+        code.jne(next);
+        code.mov(al, 1);
+        code.mov(rcx, qword[r9 + 4176 + i * 8]);
+        code.cmp(rcx, r11);
+        code.cmova(r11, rcx);
+        code.L(next);
+    }
+    code.test(al, al);
+    code.jz(new_entry, code.T_NEAR);
+    code.cmp(r11, r10);
+    code.jb(new_entry, code.T_NEAR);
+    // Joins a slot that hasn't started draining: only the join entry, when it isn't the block's yet.
+    code.mov(ecx, edi);
+    code.shr(ecx, 4);
+    code.and_(ecx, 2047);
+    code.mov(eax, edi);
+    code.and_(eax, ~15u);
+    code.cmp(dword[r8 + rcx * 4 + 12320], eax);
+    code.je(done, code.T_NEAR);
+    code.mov(dword[r8 + rcx * 4 + 12320], eax);
+    code.mov(qword[r8 + rcx * 8 + 20512], r11);
+    code.jmp(done, code.T_NEAR);
+
+    // Takes the next slot, starting when the bus is free; a stall goes to the callback.
+    code.L(new_entry);
+    code.shr(edx, 2);
+    code.and_(edx, 1023);
+    code.mov(ecx, dword[r9 + 4132]);
+    code.and_(ecx, 7);
+    code.mov(rax, qword[r9 + 4136]);
+    code.cmp(rax, r10);
+    code.cmovb(rax, r10);
+    code.lea(r11, ptr[rax + rdx]);
+    code.shl(edx, 3);
+    code.mov(rsi, r11);
+    code.sub(rsi, r10);
+    code.cmp(rsi, rdx);
+    code.ja(fail, code.T_NEAR);
+    code.mov(edx, dword[r9 + rcx * 4 + 4144]);
+    code.mov(rsi, qword[r9 + rcx * 8 + 4176]);
+    code.mov(qword[r9 + 4136], r11);
+    code.mov(dword[r9 + rcx * 4 + 4144], ebx);
+    code.mov(qword[r9 + rcx * 8 + 4176], rax);
+    code.lea(r11d, ptr[rcx + 1]);
+    code.and_(r11d, 7);
+    code.mov(dword[r9 + 4132], r11d);
+    // The slot's old block loses its join entry when that slot was its latest.
+    code.test(edx, edx);
+    code.jz(no_old);
+    code.shl(edx, 4);
+    code.mov(r11d, edx);
+    code.shr(r11d, 4);
+    code.and_(r11d, 2047);
+    code.cmp(dword[r8 + r11 * 4 + 12320], edx);
+    code.jne(no_old);
+    code.cmp(qword[r8 + r11 * 8 + 20512], rsi);
+    code.jne(no_old);
+    code.lea(edx, ptr[r11 + 1]);
+    code.and_(edx, 2047);
+    code.shl(edx, 4);
+    code.mov(dword[r8 + r11 * 4 + 12320], edx);
+    code.L(no_old);
+    code.mov(ecx, edi);
+    code.shr(ecx, 4);
+    code.and_(ecx, 2047);
+    code.mov(edx, edi);
+    code.and_(edx, ~15u);
+    code.mov(dword[r8 + rcx * 4 + 12320], edx);
+    code.mov(qword[r8 + rcx * 8 + 20512], rax);
+
+    code.L(done);
+    code.xor_(eax, eax);
+    Xbyak::Label out;
+    code.jmp(out);
+    code.L(fail);
+    code.mov(eax, 1);
+    code.test(eax, eax);
+    code.L(out);
+    for (int i = 7; i >= 0; i--) code.pop(saved[i]);
+    code.ret();
+    PerfMapRegister(frond_store_thunk, code.getCurr(), "a32_frond_store_thunk");
+}
+
 // Frond: with the cost hint, the data cache model's clock in a memory callback counts the block's cycles
 // through the accessing instruction, as the interpreter's clock does (Jit::FrondCyclesInBlockNow). The
 // count is noted for the access's lookup (frond_through) and stored around its callback calls.

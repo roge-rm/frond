@@ -43,6 +43,8 @@ struct A32EmitContext final : public EmitContext {
     u32 frond_guard = 0;
     // Frond: a checked block (A32::LocationDescriptor::FrondChecked): callbacks see guard 0.
     bool frond_checked = false;
+    // Frond: the write buffer store thunk (A32EmitX64::GenFrondStoreThunk), null for none.
+    const void* frond_store_thunk = nullptr;
     // Frond: the checked block's entries before its later instructions (EmitA32FrondCheckCycles).
     std::vector<std::pair<IR::LocationDescriptor, CodePtr>> frond_resumes;
 };
@@ -102,6 +104,9 @@ protected:
     std::map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
     std::map<std::tuple<bool, size_t, int, int>, void (*)()> exclusive_write_fallbacks;
     void GenFastmemFallbacks();
+    // Frond: stores the data cache hint sends here run the write buffer model's common case.
+    const void* frond_store_thunk = nullptr;
+    void GenFrondStoreThunk();
 
     const void* terminal_handler_pop_rsb_hint;
     const void* terminal_handler_fast_dispatch_hint = nullptr;

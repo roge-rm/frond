@@ -98,20 +98,42 @@ template<>
             // A store: a dirty half (store) or a write buffer entry it joins (join, joinStart[i] at or after
             // its clock runBase - cycles_remaining + pending, with cycles_remaining at most budget).
             const auto remaining = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
-            Xbyak::Label hit;
+            // A store that neither hits nor joins goes to the store thunk (A32EmitX64::GenFrondStoreThunk) when
+            // there is one, and to the callbacks when that leaves it.
+            const SharedLabel hit = GenSharedLabel();
+            Xbyak::Label* miss = &abort;
+            if (ctx.frond_store_thunk && bitsize <= 32) {
+                const SharedLabel thunk_entry = GenSharedLabel();
+                miss = thunk_entry.get();
+                Xbyak::Label* const fallback = &abort;
+                const u32 through = ctx.frond_through;
+                const void* const thunk = ctx.frond_store_thunk;
+                ctx.deferred_emits.emplace_back([=, &code] {
+                    code.L(*thunk_entry);
+                    code.push(rdi);
+                    code.push(rsi);
+                    code.mov(edi, vaddr.cvt32());
+                    code.mov(esi, through);
+                    code.call(thunk);
+                    code.pop(rsi);
+                    code.pop(rdi);
+                    code.jnz(*fallback, code.T_NEAR);
+                    code.jmp(*hit, code.T_NEAR);
+                });
+            }
             code.shr(t, 2);
             code.and_(t, 0x1ffc);
             code.mov(t, dword[page + t.cvt64() + 1024 * 4]);
             code.xor_(t, vaddr.cvt32());
             code.cmp(t, 15);
-            code.jbe(hit, code.T_NEAR);
+            code.jbe(*hit, code.T_NEAR);
             code.mov(t, vaddr.cvt32());
             code.shr(t, 2);
             code.and_(t, 0x1ffc);
             code.mov(t, dword[page + t.cvt64() + 12320]);
             code.xor_(t, vaddr.cvt32());
             code.cmp(t, 15);
-            code.ja(abort, code.T_NEAR);
+            code.ja(*miss, code.T_NEAR);
             code.mov(t, vaddr.cvt32());
             code.shr(t, 1);
             code.and_(t, 0x3ff8);
@@ -121,11 +143,11 @@ template<>
             // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
             if (ctx.frond_through) code.sub(t.cvt64(), static_cast<u32>(ctx.frond_through));
             code.cmp(t.cvt64(), qword[page + 12304]);
-            code.jl(abort, code.T_NEAR);
+            code.jl(*miss, code.T_NEAR);
             code.mov(t.cvt64(), remaining);
             code.cmp(t.cvt64(), qword[page + 12312]);
             code.jg(abort, code.T_NEAR);
-            code.L(hit);
+            code.L(*hit);
         } else {
             code.shr(t, 3);
             code.and_(t, 0xffc);
