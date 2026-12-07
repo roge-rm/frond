@@ -478,7 +478,7 @@ class HomeModel(private val activity: HomeActivity) {
             } else if (draft.device.zaurus) {
                 addZaurus(draft)
             } else if (firmwareReady[draft.device] != true) {
-                openFirmware(draft.device)
+                alert = "No firmware" to "Choose the ${draft.device.label} firmware first."
             } else if (draft.device.psion5mxPro) {
                 addPsionPro(draft)
             } else if (!draft.siboAccessories.empty) {

@@ -3413,6 +3413,7 @@ void MainWindow::refreshSessions(const QString& select) {
     if (selectRow >= 0) sessionList->setCurrentRow(selectRow);
     sessionList->setVisible(row > 0);
     emptyBox->setVisible(row == 0);
+    addButton->setVisible(row > 0);
     emptyNote->setVisible(row == 0);
     refresh();
 }

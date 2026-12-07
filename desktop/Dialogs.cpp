@@ -399,7 +399,12 @@ QStringList FirmwareDialog::chosenCards() const {
 QString FirmwareDialog::psionBootSource() const { return psionBoot ? psionBoot->text() : QString(); }
 bool FirmwareDialog::psionBootUsesCard() const { return psionBootMode && psionBootMode->currentIndex() == 1; }
 
+void FirmwareDialog::reject() {
+    if (!importing) QDialog::reject();
+}
+
 QString FirmwareDialog::importImages() {
+    if (importing) return frondSessions::cancelledText();
     auto chosen = frondFirmware::deviceFromId(device->currentData().toString());
     if (frondFirmware::isTreo(chosen) && nor->text().isEmpty() && treoChoice->currentIndex() >= 0) {
         const auto error = frondFirmware::selectTreo(root, treoChoice->currentData().toString());
@@ -432,18 +437,25 @@ QString FirmwareDialog::importImages() {
         const auto nandPath = nand->isEnabled() ? nand->text() : QString();
         const bool any = allowUnsupportedRoms();
         bool unsupported = false;
+        // The checks use caches that only one thread may touch, so the dialog takes no input while the worker runs.
+        importing = true;
+        setEnabled(false);
         std::unique_ptr<QThread> worker(QThread::create([&] {
             error = frondFirmware::importImages(root, chosen, norPath, nandPath, &chosen, any, &unsupported);
         }));
         QProgressDialog progress(tr("Copying the firmware…"), QString(), 0, 0, this);
         progress.setWindowModality(Qt::WindowModal);
         progress.setCancelButton(nullptr);
-        progress.setMinimumDuration(400);
+        // A busy bar from the moment the dialog locks.
+        progress.setMinimumDuration(0);
+        progress.show();
         QEventLoop loop;
         connect(worker.get(), &QThread::finished, &loop, &QEventLoop::quit);
         worker->start();
         loop.exec();
         worker->wait();
+        importing = false;
+        setEnabled(true);
         importedUnsupported = unsupported;
     }
     if (!error.isEmpty()) return error;

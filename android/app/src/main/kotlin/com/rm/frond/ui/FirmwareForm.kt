@@ -49,6 +49,8 @@ internal class FirmwareForm(
     private val nandState: MutableState<Uri?>,
     private val chosenIdState: MutableState<String?>,
     private val detectedIdState: MutableState<String?>,
+    private val errorState: MutableState<String?>,
+    private val suggestionIdState: MutableState<String?>,
 ) {
     // The file copied and checked, and the file picked (kept so a device change can check it again).
     var nor by norState
@@ -59,12 +61,12 @@ internal class FirmwareForm(
         private set
     private var chosenId by chosenIdState
     private var detectedId by detectedIdState
-    var error by mutableStateOf<String?>(null)
+    var error by errorState
     var busy by mutableStateOf(false)
         private set
     // A device the firmware looks like when another one is chosen, offered as a button.
-    var suggestion by mutableStateOf<Device?>(null)
-        private set
+    private var suggestionId by suggestionIdState
+    val suggestion: Device? get() = suggestionId?.let { Device.byId(it) }
     var variant by mutableStateOf(TreoFirmware.current(context))
     // Called when the device the form resolves to changes, by choice or detection.
     var onDevice: (Device) -> Unit = {}
@@ -75,14 +77,25 @@ internal class FirmwareForm(
     // "Allow unsupported ROMs": a ROM the detection doesn't recognize is taken once a device is chosen, and the rx1950 takes
     // any NOR of HP's size and keeps the stored one.
     private val anyFirmware: Boolean get() = model.settings.allowUnsupportedRoms
-    val installed: List<TreoFirmware.Variant>
-        get() = if (device?.treo650 == true) TreoFirmware.installed(context) else emptyList()
+    // These read the disk, so they're looked up again only when the device or the copy state changes.
+    private var cacheKey: Pair<String?, Boolean>? = null
+    private var cachedInstalled = emptyList<TreoFirmware.Variant>()
+    private var cachedStoredNor = false
+    private fun refresh() {
+        val key = device?.id to busy
+        if (key == cacheKey) return
+        cacheKey = key
+        val d = device
+        cachedInstalled = if (d?.treo650 == true) TreoFirmware.installed(context) else emptyList()
+        cachedStoredNor = d != null && Firmware.primaryFirmware(context, d).isFile
+    }
+    val installed: List<TreoFirmware.Variant> get() { refresh(); return cachedInstalled }
     // Something is picked that still has to be copied in.
     val hasPicks: Boolean get() = norUri != null || nand != null || (device?.treo650 == true && installed.isNotEmpty())
     val canImport: Boolean get() {
         val d = device ?: return false
         return !busy && (nor != null || (d.treo650 && norUri == null && variant in installed) ||
-            (anyFirmware && d.rx1950 && Firmware.primaryFirmware(context, d).isFile)) &&
+            (anyFirmware && d.rx1950 && run { refresh(); cachedStoredNor })) &&
             (nand != null || !d.hasSecondaryNand || !d.nandRequired)
     }
 
@@ -102,7 +115,7 @@ internal class FirmwareForm(
         nor = null
         detectedId = null
         error = null
-        suggestion = null
+        suggestionId = null
         busy = true
         scope.launch {
             val (failed, found) = withContext(Dispatchers.IO) {
@@ -118,7 +131,7 @@ internal class FirmwareForm(
             detectedId = found?.id
             if (found == null && forDevice == null) error = Firmware.NOT_DETECTED
             else if (forDevice == null && found != null) onDevice(found)
-            else if (forDevice != null && found != null && found != forDevice) suggestion = found
+            else if (forDevice != null && found != null && found != forDevice) suggestionId = found.id
         }
     }
 
@@ -128,7 +141,7 @@ internal class FirmwareForm(
     // null detects the device from the firmware again.
     fun changeDevice(d: Device?) {
         chosenId = d?.id
-        suggestion = null
+        suggestionId = null
         val uri = norUri
         if (uri != null) loadNor(uri, d) else error = null
         if (d != null) onDevice(d)
@@ -172,7 +185,9 @@ internal fun rememberFirmwareForm(model: HomeModel, initial: Device? = null): Fi
     // Kept as device ids so a rotation doesn't lose them.
     val chosen = rememberSaveable { mutableStateOf(initial?.id) }
     val detected = rememberSaveable { mutableStateOf<String?>(null) }
-    val form = remember { FirmwareForm(model, context, scope, nor, norUri, nand, chosen, detected) }
+    val error = rememberSaveable { mutableStateOf<String?>(null) }
+    val suggestion = rememberSaveable { mutableStateOf<String?>(null) }
+    val form = remember { FirmwareForm(model, context, scope, nor, norUri, nand, chosen, detected, error, suggestion) }
     // The copy stays across a rotation or other configuration change.
     DisposableEffect(Unit) { onDispose { if ((context as? android.app.Activity)?.isChangingConfigurations != true) Firmware.picked(context).delete() } }
     // A rotation can arrive while the copy runs; the file is read again.
