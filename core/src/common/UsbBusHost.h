@@ -42,7 +42,8 @@ class UsbBusHost {
         std::function<size_t(uint8_t*, size_t)> receive;         // host to guest
         std::function<size_t()> pending;                         // host to guest bytes waiting
     };
-    enum class Mode { normal, enumerationOnly, storageProbe, zaurusNetwork };
+    enum class Mode { normal, ipaqSerial, enumerationOnly, storageProbe, zaurusNetwork };
+    static bool ByteLink(Mode mode) { return mode == Mode::normal || mode == Mode::ipaqSerial; }
     enum class Phase { detached, waitEnable, connect, reset, enumerate, running, failed };
     static constexpr uint64_t frameNs = 1000000;
     static constexpr uint64_t nakRetryNs = 10000;
@@ -125,6 +126,7 @@ class UsbBusHost {
     void EnumerationStep(Result result);
     bool ParseConfiguration();
     bool SelectEndpoints();
+    bool SelectIpaqSerial();
     bool FindRndis();
     bool SelectZaurusStorage();
     bool SelectZaurusNetwork();

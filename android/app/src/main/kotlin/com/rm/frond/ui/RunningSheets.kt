@@ -25,7 +25,12 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -257,7 +262,7 @@ private fun WindowsCeApplications(model: RunningModel) {
             headlineContent = { Text(name) },
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
-    } else if (!model.device.deviceEmulator) EmptyNote(RunningMenu.NOT_ON_DEVICE)
+    } else if (!model.device.deviceEmulator && !model.device.h4350) EmptyNote(RunningMenu.NOT_ON_DEVICE)
 }
 
 // Launch or export any RAM database by name, picked from the list or typed.
@@ -608,6 +613,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         model.readMicrophone()
         model.readCamera()
         model.readZaurusHardware()
+        model.readH4350BatteryDoor()
         model.readPsionCase()
         model.readZaurusRemote()
     }
@@ -702,6 +708,9 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
             if (device.zaurus)
                 MachineSwitchRow("Battery door locked", model.zaurusDoorLocked == true, true,
                     enabled = model.zaurusDoorLocked != null && model.busy == null, onChange = model::changeZaurusDoor)
+            if (device.h4350)
+                MachineSwitchRow("Battery door open", model.h4350BatteryDoorOpen == true, true,
+                    enabled = model.h4350BatteryDoorOpen != null && model.busy == null, onChange = model::changeH4350BatteryDoor)
         }
         RunningSheets.Group.SPEED -> MachineSpeedRow(device, model.settings, true) { model.changeSettings(it) }
     }
@@ -826,7 +835,8 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                 ConnItem("Serial port", device.serialPort && !model.faxFitted,
                     if (model.faxFitted) "3Fax is fitted" else text) { choosing = LinkKind.SERIAL }
             }
-            ConnRow.USB -> if (device.usbNetwork) ConnItem("USB", device.usb, if (device.usb) (if (model.usbCable) "On" else "Off") else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
+            ConnRow.USB -> if (device.h4350) H4350UsbRow(device)
+                else if (device.usbNetwork) ConnItem("USB", device.usb, if (device.usb) (if (model.usbCable) "On" else "Off") else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
                 else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
@@ -893,6 +903,19 @@ fun cardIconRes(icon: RunningSheets.CardIcon) = when (icon) {
     RunningSheets.CardIcon.OUT -> R.drawable.ic_card_out
     RunningSheets.CardIcon.EJECTED -> R.drawable.ic_card_ejected
     RunningSheets.CardIcon.NONE -> R.drawable.ic_card_none
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun H4350UsbRow(device: Device) {
+    val reason = device.reasonFor(Device.USB).orEmpty()
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(reason) } },
+        state = rememberTooltipState(),
+    ) {
+        ConnItem("USB ActiveSync", false, reason) {}
+    }
 }
 
 @Composable

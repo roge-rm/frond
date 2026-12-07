@@ -27,6 +27,7 @@ using IrHostHooks = SerialHostHooks;
 struct PxaSsp;
 struct PxaGpio;
 class Treo650BootBoard;
+class H4350Board;
 struct PxaAC97;
 struct PxaDma;
 struct MemoryStickController;
@@ -76,6 +77,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint8_t spitzRegulatorVoltage{0};
     void ConfigureSpitzMemoryAndClocks();
     void BootSpitzKernel(bool rtcReset, bool factoryReset = false);
+    void BootH4350Kernel();
+    bool ResumeH4350Kernel();
     // Starts Sharp's NAND loader the way the PROM does, for update mode. False without one.
     bool BootSpitzLoader();
     // Update mode: the next power-on or reset holds OK, and on direct boot starts the NAND loader.
@@ -101,7 +104,10 @@ class SocPXA : public SocGeneric<SocPXA> {
    public:
     SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, const uint32_t romSize,
            uint8_t *nandContent, size_t nandSize, int gdbPort, uint_fast8_t socRev,
-           bool deferSpitzBoot = false, bool spitzFactoryReset = false, bool spitzUpdateMode = false);
+           bool resumeSession = false, bool spitzFactoryReset = false, bool spitzUpdateMode = false,
+           std::unique_ptr<CardBacking> h4350Backing = {});
+
+    void HardReset() override;
 
     // A Zaurus whose NAND has Sharp's loader, maintenance zImage and INITRD.GZ: the next reset
     // starts in update mode (Sharp's Maintenance Menu). False, with nothing asked, for anything else.
@@ -111,8 +117,10 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint32_t ResetCount() const { return resetCount; }
     bool SpitzUpdateModeAvailable();
 
-    bool GuestServicesSupported() const override { return !treoBoard; }
+    bool GuestServicesSupported() const override { return !treoBoard && !h4350Board; }
     Treo650BootBoard* TreoBoard() { return treoBoard.get(); }
+    H4350Board* IpaqH4350Board() { return h4350Board.get(); }
+    PxaUart* IpaqH4350DebugUart() { return h4350Board ? ffUart : nullptr; }
     bool SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
                           std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
                           frondRadio::MessagingCapabilities capabilities);
@@ -151,6 +159,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint32_t *GetPendingFrame(uint32_t &firstDirtyLine, uint32_t &lastDirtyLine) override;
     void ResetPendingFrame() override;
     DeviceType5 GetDeviceType() override;
+    bool InstallsToCard() const override { return h4350Board != nullptr; }
     DisplayMode GetDisplayMode() override;
     void SuspendTimerInterrupts(bool suspendInterrupts) override;
     bool LcdEnabled() override;
@@ -166,6 +175,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool SetPhoneSignal(unsigned signal);
     bool BatterySupported() const override;
     bool SetBattery(const BatteryPower&) override;
+    uint8_t H4350BacklightLevel() const;
+    bool SetH4350BatteryDoor(bool open);
+    bool H4350BatteryDoorOpen() const;
     bool SetSpitzPower(unsigned batteryPercent, bool acConnected, bool batteryDoorLocked);
     bool SetSpitzBatteryDoorLocked(bool locked);
     bool GetSpitzPower(SpitzPowerState&) const;
@@ -224,12 +236,13 @@ class SocPXA : public SocGeneric<SocPXA> {
         const auto type = GetDeviceType();
         if (type == deviceTypeTreo650) return stUart;
         return type == deviceTypeTX || deviceProfileIsE2Board5(type) ||
-               type == deviceTypeTG50 ? ffUart : nullptr;
+               type == deviceTypeTG50 || type == deviceTypeH4350 ? ffUart : nullptr;
     }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
     bool PressHotSync() override;
 
     SerialHostRoute GetSerialRoute();
+    void SetH4350SerialCableAttached(bool attached);
     bool SetSerialHostHooks(const SerialHostHooks* hooks);
     bool SerialEnabled();
 
@@ -243,6 +256,8 @@ class SocPXA : public SocGeneric<SocPXA> {
     UsbDevicePort GetUsbPort() {
         if (GetDeviceType() == deviceTypeTX || GetDeviceType() == deviceTypeZire72 ||
             GetDeviceType() == deviceTypeTreo650) return UsbDevicePort(udc2);
+        if (GetDeviceType() == deviceTypeH4350) return UsbDevicePort(udc1,
+            [](void* context) { return static_cast<SocPXA*>(context)->UsbTestCableAttached(); }, this);
         if(GetDeviceType()==deviceTypeZire31 || deviceProfileIsE2Board5(GetDeviceType()))return UsbDevicePort(udc1);
         if(GetDeviceType()==deviceTypeTG50)return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
@@ -311,6 +326,7 @@ class SocPXA : public SocGeneric<SocPXA> {
    private:
     PxaRtcRetained resetRtc{};
     bool resetHold{false};
+    bool resetH4350BatteryDoorOpen{false};
     void ResumePowerSleep();
     void LoadSleepReset(SavestateLoader<ChunkType>& loader);
     void ResumePowerSleep25x();
@@ -343,7 +359,11 @@ class SocPXA : public SocGeneric<SocPXA> {
    private:
     int HeadphoneDetectPin() const;
     void ApplyHeadphones();
+    void DisarmInput();
+    void FenceInput(bool on);
     std::unique_ptr<Treo650BootBoard> treoBoard;
+    std::unique_ptr<H4350Board> h4350Board;
+    bool h4350DirectBoot{};
     frondNet::SlirpIp* treoNetwork = nullptr;
     void ApplySdWriteProtect(bool inserted);
     void OnSpitzSdPowerChanged();
@@ -376,6 +396,7 @@ class SocPXA : public SocGeneric<SocPXA> {
 
     PxaUart *ffUart{nullptr}, *hwUart{nullptr}, *stUart{nullptr}, *btUart{nullptr};
     PxaUart *irUart{nullptr};  // Board wiring; not session state.
+    bool h4350UsbCableAttached{};
     PxaSsp *ssp[3]{nullptr, nullptr, nullptr};
     PxaGpio *gpio{nullptr};
     PxaAC97 *ac97{nullptr};

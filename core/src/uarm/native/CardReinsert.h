@@ -35,7 +35,9 @@ inline bool guestAsleep(SoC& soc) { return soc.PowerSleeping(); }
 // Runs the guest if an eject is still unseen, at the guest's own clock (100 MHz where it has
 // none), as the removal's handling is CPU bound.
 inline void settleEject(SoC& soc, bool compactFlash = false) {
-    constexpr uint64_t delay = 500000000, limit = 5000000000;
+    constexpr uint64_t limit = 5000000000;
+    // Windows Mobile 2003 retains its FAT cache until Storage Manager drops the old volume.
+    const uint64_t delay = !compactFlash && soc.GetDeviceType() == deviceTypeH4350 ? 3000000000 : 500000000;
     auto& watch = ejectWatch(compactFlash);
     if (!watch.pending) return;
     watch.pending = false;

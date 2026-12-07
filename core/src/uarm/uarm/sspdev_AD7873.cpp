@@ -4,7 +4,6 @@
 #include <string.h>
 #include <stdlib.h>
 #include "cputil.h"
-#include "Tg50Chunks.h"
 #include "Tg50Trace.h"
 #include "savestate/savestateAll.h"
 
@@ -14,6 +13,7 @@ struct Ad7873 {
 
 	struct PxaGpio *gpio;
 	int8_t penIntGpio;
+	bool pipelined15Bit;
 
 	uint16_t prevVal;
 
@@ -31,8 +31,12 @@ static uint_fast16_t ad7873prvSspClientProc(void* userData, uint_fast8_t nBits, 
 	uint16_t ret = ad->prevVal;
 
 
-	//sometimes frame gpio is gpio, sometimes frame. in this system we act like we're always selected
-	if (nBits != 12) {
+	if (ad->pipelined15Bit && nBits == 15) {
+		got >>= 7;
+		if (got == 0x90) got = 0x93;
+		if ((got & 0xfc) == 0xe4) got = 0xe6;
+		if ((got & 0xfc) == 0xa4) got = 0xa6;
+	} else if (nBits != 12 || ad->pipelined15Bit) {
 		TG50_TRACE( "expecting 12-bit format!\n");
 		return 0;
 	}
@@ -67,6 +71,9 @@ static uint_fast16_t ad7873prvSspClientProc(void* userData, uint_fast8_t nBits, 
 			break;
 	}
 
+	// The first six conversion bits finish the command word. The next word starts with the rest.
+	if (ad->pipelined15Bit)
+		return ((ret & 0x3f) << 9) | ((ad->prevVal & 0xfff) >> 6);
 	return ret;
 }
 
@@ -78,7 +85,7 @@ void ad7873Reset(Ad7873 *ad) {
     ad7873Periodic(ad);
 }
 
-struct Ad7873* ad7873Init(struct PxaSsp* ssp, struct PxaGpio* gpio, int8_t penIntGpio /* negative for none */)
+struct Ad7873* ad7873Init(struct PxaSsp* ssp, struct PxaGpio* gpio, int8_t penIntGpio, bool pipelined15Bit)
 {
 	struct Ad7873 *ad = (struct Ad7873*)malloc(sizeof(*ad));
 
@@ -89,6 +96,7 @@ struct Ad7873* ad7873Init(struct PxaSsp* ssp, struct PxaGpio* gpio, int8_t penIn
 
 	ad->gpio = gpio;
 	ad->penIntGpio = penIntGpio;
+	ad->pipelined15Bit = pipelined15Bit;
     ad7873Reset(ad);
 
 	//connect to the SSP
@@ -142,28 +150,34 @@ std::function<void()> ad7873CaptureInput(Ad7873 *ad) {
 template <typename H> static void ad7873State(Ad7873 &state, H &h) {
     h.Do16(state.prevVal).DoBool(state.penDown).Do16(state.penX).Do16(state.penY).Do16(state.vBattAdcVal).Do16(state.vAuxAdcVal);
 }
-template <typename T> void ad7873Save(Ad7873 *ad, T &savestate) {
-    auto *chunk = savestate.GetChunk(tg50TouchChunk, 0);
-    if (!chunk) ERR("cannot allocate TG50 model state");
+template <typename T> void ad7873Save(Ad7873 *ad, T &savestate, ChunkType type) {
+    auto *chunk = savestate.GetChunk(type, 0);
+    if (!chunk) ERR("cannot allocate AD7873 state");
     SaveChunkHelper h(*chunk);
     ad7873State(*ad, h);
 }
-template <typename T> bool ad7873Load(Ad7873 *ad, T &loader, bool preserveInput) {
-    auto *chunk = loader.GetChunkOrFail(tg50TouchChunk, 0, "TG50 ad7873");
+template <typename T> bool ad7873Load(Ad7873 *ad, T &loader, Ad7873LoadInput input, ChunkType type) {
+    auto *chunk = loader.GetChunkOrFail(type, 0, "AD7873");
     if (!chunk) return false;
     auto next = *ad;
     LoadChunkHelper h(*chunk);
     ad7873State(next, h);
     if (chunk->HasError()) { loader.NotifyError(); return false; }
-    if (preserveInput) {
+    if (input == Ad7873LoadInput::keepCurrent) {
         next.penDown = ad->penDown; next.penX = ad->penX; next.penY = ad->penY;
-    } else { next.penDown = false; next.penX = next.penY = -1; }
+    } else if (input == Ad7873LoadInput::release) {
+        next.penDown = false; next.penX = next.penY = -1;
+    }
     *ad = next;
     // Board refreshes output pins after GPIO, IC and all models have loaded.
     return true;
 }
-template void ad7873Save<Savestate<ChunkType>>(Ad7873*, Savestate<ChunkType>&);
-template void ad7873Save<SavestateProbe<ChunkType>>(Ad7873*, SavestateProbe<ChunkType>&);
-template bool ad7873Load<SavestateLoader<ChunkType>>(Ad7873*, SavestateLoader<ChunkType>&, bool);
+template void ad7873Save<Savestate<ChunkType>>(Ad7873*, Savestate<ChunkType>&, ChunkType);
+template void ad7873Save<SavestateProbe<ChunkType>>(Ad7873*, SavestateProbe<ChunkType>&, ChunkType);
+template bool ad7873Load<SavestateLoader<ChunkType>>(Ad7873*, SavestateLoader<ChunkType>&, Ad7873LoadInput, ChunkType);
 
 uint16_t ad7873getVaux(const Ad7873 *ad) { return ad->vAuxAdcVal; }
+
+void ad7873setVauxCount(Ad7873 *ad, uint16_t count) {
+    ad->vAuxAdcVal = count > 4095 ? 4095 : count;
+}

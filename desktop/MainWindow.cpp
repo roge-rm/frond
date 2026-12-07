@@ -379,6 +379,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "cradle-setting") showCradle(ok ? message : QString());
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
         if (command == "psion-case" && ok) showPsionCase(message);
+        if (command == "ipaq-battery-door" && ok) {
+            h4350BatteryDoorState = message;
+            if (batteryKnown) batteryTimer->start(60000);
+            refresh();
+        }
         if (command == "zaurus-update-state") {
             zaurusUpdateState = ok ? message : QStringLiteral("unavailable");
             refresh();
@@ -1107,6 +1112,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     batteryCharging = new QCheckBox(tr("Charging"), root);
     batteryCharging->setObjectName("runningBatteryCharging");
     batteryGrid->addWidget(batteryCharging, 2, 0, 1, 3);
+    h4350BatteryDoor = new QCheckBox(tr("Battery door open"), root);
+    h4350BatteryDoor->setObjectName("h4350BatteryDoor");
+    batteryGrid->addWidget(h4350BatteryDoor, 3, 0, 1, 3);
+    connect(h4350BatteryDoor, &QCheckBox::clicked, this, [this](bool open) {
+        if (!send("ipaq-battery-door", open ? "open" : "closed")) refresh();
+    });
     connect(batteryBox, qOverload<int>(&QComboBox::activated), this, [this] { batteryChanged(); });
     connect(batteryLevel, &QSlider::valueChanged, this, [this] { batteryChanged(); });
     connect(batteryLevel, &QSlider::sliderMoved, this, [this](int value) { batteryLevelLabel->setText(tr("Level: %1").arg(value)); });
@@ -1207,7 +1218,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     this->saveButton = saveButton; saveCopyButton = copyButton; this->logButton = logButton; hardResetButton = hardReset;
         connect(saveButton, &QPushButton::clicked, this, [this] { save(); });
     connect(hardReset, &QPushButton::clicked, this, [this] {
-        QMessageBox box(QMessageBox::Warning, tr("Hard reset"), tr("Erase everything on the %1?").arg(deviceLabel()),
+        QMessageBox box(QMessageBox::Warning, tr("Hard reset"), frondFirmware::isH4350(currentDevice())
+                           ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
+                           : tr("Erase everything on the %1?").arg(deviceLabel()),
                         QMessageBox::NoButton, this);
         auto* erase = box.addButton(tr("Erase"), QMessageBox::DestructiveRole);
         auto* saveFirst = box.addButton(tr("Save first"), QMessageBox::AcceptRole);
@@ -1613,6 +1626,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             else failure(message);
             return;
         }
+        if (command == "ipaq-battery-door") {
+            if (ok) h4350BatteryDoorState = message;
+            else failure(message);
+            refresh();
+            if (stopping) save();
+            return;
+        }
         if (command == "zaurus-lid" || command == "zaurus-battery-door") {
             if (ok) showZaurusHardware(message);
             else failure(message);
@@ -1885,6 +1905,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "hard-reset" && frondFirmware::installsToCard(currentDevice()))
             appsPanel->setDatabases({});
+        if (!stopping && frondFirmware::isH4350(runningDevice) &&
+            (command == "reset" || command == "hard-reset")) {
+            h4350BatteryDoorState.clear();
+            batteryTimer->start(1000);
+            batteryTick();
+        }
         if ((command == "save" || command == "reset" || command == "hard-reset") && !stopping &&
             frondFirmware::profile(runningDevice).frontend.camera) cameraRead = true;
         if ((command == "hold" || command == "reset" || command == "hard-reset") &&
@@ -2297,7 +2323,7 @@ void MainWindow::refresh() {
     cameraBox->setEnabled(enabled && frondFirmware::profile(currentDevice()).frontend.camera);
     soundToggle->setEnabled(enabled && caps.sound);
     soundToggle->setChecked(caps.sound && runningPreferences.audio);
-    const bool headphonesSupported = zaurus || deviceProfileHasPalmBoardInputs5(int(currentDevice()));
+    const bool headphonesSupported = frondFirmware::headphonesSupported(currentDevice());
     const bool remoteAttached = zaurus && zaurusRemoteState == "in";
     const bool remoteKnown = zaurusRemoteState == "in" || zaurusRemoteState == "out";
     const bool jackReady = enabled && zaurusRemoteKey.isEmpty();
@@ -2441,10 +2467,16 @@ void MainWindow::refresh() {
             : usbNetwork ? usbMode == "on" : usbMode == "pty" || usbMode == "tcp" || (usbMode == "sync" && usbSyncAvailable);
         if (!available) usb->setCurrentIndex(usb->findData("off"));
     }
-    usbLabel->setText(usbNetwork ? tr("USB") : tr("USB HotSync"));
+    const bool h4350 = frondFirmware::isH4350(currentDevice());
+    h4350BatteryDoor->setVisible(h4350);
+    h4350BatteryDoor->setEnabled(enabled && !h4350BatteryDoorState.isEmpty());
+    h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
+    usbLabel->setText(h4350 ? tr("USB ActiveSync") : usbNetwork ? tr("USB") : tr("USB HotSync"));
+    usbLabel->setToolTip(h4350 ? frondFirmware::hardwareTip(currentDevice(), DeviceHardware5::usb) : QString());
     if (usbNetwork) usbPort->setVisible(false);
-    usb->setEnabled(editable && (zaurus ? running && zaurusUsbDriveKnown && !zaurusUsbDriveAttached : caps.usb));
-    usbPort->setEnabled(caps.usb && usb->currentData() == "tcp"); usbPort->setReadOnly(!editable);
+    const bool usbSupported = frondFirmware::runs(currentDevice(), DeviceHardware5::usb);
+    usb->setEnabled(editable && (zaurus ? running && zaurusUsbDriveKnown && !zaurusUsbDriveAttached : usbSupported));
+    usbPort->setEnabled(usbSupported && usb->currentData() == "tcp"); usbPort->setReadOnly(!editable);
     // IR HotSync: the HotSync app's IR to a PC/Handheld, on a HotSync device with infrared.
     const bool irSyncAvailable = syncAvailable && protocol == frondDesktopSync::Protocol::hotSync && caps.infrared && irSyncWorks;
     offerMode(irda, "sync", irSyncAvailable);
@@ -2469,7 +2501,7 @@ void MainWindow::refresh() {
     const bool sisInstall = frondFirmware::psionLink(currentDevice());
     const bool folderInstall = frondFirmware::isMde(currentDevice());
     appsPanel->setEnabled(enabled && (guest || traits.cardInstall || zaurus || sisInstall || folderInstall));
-    appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall);
+    appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall && !h4350);
     appsPanel->setPackageQueue(zaurus);
     appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall
                              ? QString() : runningRules::notOnDeviceReason());
@@ -2994,7 +3026,9 @@ void MainWindow::applyBattery() {
 }
 void MainWindow::batteryTick() {
     if (!client.running() || stopping) return;
-    if (!batteryKnown) client.requestBackground("battery-state");
+    if (frondFirmware::isH4350(runningDevice) && h4350BatteryDoorState.isEmpty())
+        client.requestBackground("ipaq-battery-door");
+    else if (!batteryKnown) client.requestBackground("battery-state");
     else if (runningPreferences.batteryMode == "host") readHostBattery();
 }
 // Shows the setting in the controls.
@@ -3965,7 +3999,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << "--serial" << serialArgument();
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
     if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
-    if (caps.usb && usbArgument() != "off") arguments << "--usb" << usbArgument();
+    if (frondFirmware::runs(startDevice, DeviceHardware5::usb) && usbArgument() != "off") arguments << "--usb" << usbArgument();
     if(caps.infrared && irdaArgument()!="off")arguments << "--irda" << irdaArgument();
     // This Frond and connections start off: the hub listens first, then bluetooth-mode points the core at it.
     bluetoothCore = caps.bluetooth && !bluetoothViaHub() ? bluetoothArgument() : QStringLiteral("off");
@@ -3989,13 +4023,13 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         arguments << frondSessions::musicArguments(runningPreferences) << frondSessions::directStickArguments(runningPreferences);
     // Nothing is known about this machine yet; the core's answer to battery-state sets it right.
     batteryKnown = batterySupported = false;
+    h4350BatteryDoorState.clear();
     batteryChargingSupported = true;
     // The core starts, or reopens a saved machine, with the host's level now, not the default until the first read.
     if (runningPreferences.batteryMode == "host") hostBattery = frondBattery::readHost();
     batterySent = batterySpec();
     arguments << "--battery" << batterySent;
-    if (runningPreferences.headphonesIn && (frondFirmware::isZaurus(runningDevice) ||
-                                            deviceProfileHasPalmBoardInputs5(int(runningDevice))))
+    if (runningPreferences.headphonesIn && frondFirmware::headphonesSupported(runningDevice))
         arguments << "--headphones-in";
     const auto sourceSession = !arguments.isEmpty() && !arguments.first().startsWith("--") ? arguments.first() : QString();
     powerSupported = frondAudio::powerButtonSupported(startDevice, sourceSession, frondFirmware::storedPrimaryFirmware(firmwareRoot(), startDevice));

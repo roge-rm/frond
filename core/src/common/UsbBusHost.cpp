@@ -140,7 +140,7 @@ uint64_t UsbBusHost::NextWake() const {
 }
 
 bool UsbBusHost::LinkWaiting() const {
-    if (mode != Mode::normal || phase != Phase::running || !inEndpoint ||
+    if (!ByteLink(mode) || phase != Phase::running || !inEndpoint ||
         inFlight != Token::none || control.active || poked) return false;
     if (rndisMode) return !outPending && rndis->OutPending();
     return (!outPending && link.pending && link.pending()) || (waitSpace && link.sendSpace && link.sendSpace() >= inMps);
@@ -288,6 +288,25 @@ bool UsbBusHost::SelectEndpoints() {
     inMps = endpointMps[0x80 | inEndpoint];
     outMps = endpointMps[outEndpoint];
     return inMps && outMps;
+}
+
+bool UsbBusHost::SelectIpaqSerial() {
+    if (vendor != 0x03f0 || product != 0x1016) return false;
+    const auto& descriptor = configDescriptor;
+    size_t pos = 9;
+    if (pos + 9 > descriptor.size()) return false;
+    const auto* iface = &descriptor[pos];
+    if (iface[0] < 9 || iface[1] != 4 || iface[2] != 0 || iface[3] != 0 ||
+        iface[4] != 2 || iface[5] != 0xff) return false;
+    pos += iface[0];
+    for (unsigned count = 0; count < 2; ++count) {
+        if (pos + 7 > descriptor.size()) return false;
+        const auto* ep = &descriptor[pos];
+        if (ep[0] < 7 || ep[1] != 5 || ep[3] != 2) return false;
+        ((ep[2] & 0x80) ? inEndpoint : outEndpoint) = ep[2] & 15;
+        pos += ep[0];
+    }
+    return inEndpoint && outEndpoint && SelectEndpoints();
 }
 
 // An RNDIS control interface (alternate 0) with an interrupt IN endpoint, then a CDC data interface with
@@ -572,6 +591,12 @@ void UsbBusHost::EnumerationStep(Result result) {
                 Message("usb: Sharp PC Link SAFE network configured");
                 return;
             }
+            if (mode == Mode::ipaqSerial) {
+                if (!SelectIpaqSerial()) return fail("iPAQ USB serial interface");
+                step = 8;
+                // The iPAQ driver starts the direct connection when the host asserts DTR.
+                return StartControl(0x21, 0x22, 1, 0, 0);
+            }
             if (mode != Mode::normal) {
                 phase = Phase::running;
                 attempts = 0;
@@ -640,6 +665,10 @@ void UsbBusHost::EnumerationStep(Result result) {
                         inEndpoint = outEndpoint = d[3 + 2 * i];
                     }
             }
+            break;
+        case 8:
+            if (result != Result::ok) return fail("iPAQ USB serial control lines");
+            portFunction = "ActiveSync";
             break;
     }
     if (!SelectEndpoints()) return Restart("invalid bulk endpoints in port list");
@@ -981,7 +1010,9 @@ void UsbBusHost::FinishTransaction() {
             const R r = addressed ? u.EpOut(inFlightEndpoint, outPacket, outFlightSize) : R::Timeout;
             if (r == R::Ack) {
                 bulkTimeouts = 0;
-                outRequestAt = rndisMode ? now : now + frameNs;
+                // Give the stock iPAQ USB serial driver time to drain its receive buffer.
+                const uint64_t interval = mode == Mode::ipaqSerial ? 8 * frameNs : frameNs;
+                outRequestAt = rndisMode ? now : now + interval;
                 if (ZaurusNetworkActive()) {
                     zaurusSent += outFlightSize;
                     if (zaurusSent == zaurusSend.size()) {
@@ -1034,7 +1065,7 @@ void UsbBusHost::Tick(uint64_t nowNs) {
     if (!present || reconnected) {
         if (phase != Phase::waitEnable) {
             Message(present ? "usb: the device left the bus and came back" : "usb: the device left the bus; waiting");
-            const unsigned pendingSize = outPending && mode == Mode::normal ? outSize : 0;
+            const unsigned pendingSize = outPending && ByteLink(mode) ? outSize : 0;
             Detach();
             outSize = pendingSize;
             outPending = outSize != 0;

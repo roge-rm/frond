@@ -169,7 +169,7 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
 inline QString storedPrimaryFirmware(const QString& root, Device device) {
     if (isTreo(device)) return storedTreoPair(root).first;
     if (isMde(device)) return mdeImagePath(root, mdeImages(root).value(0));
-    return folder(root, device) + (nandBootDevice(device) ? "/boot-nand.bin" : "/nor.bin");
+    return folder(root, device) + (singleNandDevice(device) ? "/boot-nand.bin" : "/nor.bin");
 }
 // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever the setting is on);
 // launches then pass --any-firmware, and it keeps opening with the setting off.
@@ -179,7 +179,7 @@ inline bool storedAnyFirmware(const QString& root, Device device) {
     return QFileInfo(anyFirmwareMarker(root, device)).isFile();
 }
 inline QString storedNand(const QString& root, Device device) {
-    if (nandBootDevice(device)) return {};
+    if (singleNandDevice(device)) return {};
     const auto path = isTreo(device) ? storedTreoPair(root).second : folder(root, device) + "/nand.bin";
     return QFileInfo(path).isFile() ? path : QString();
 }
@@ -283,7 +283,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         QFile file(marker);
         return file.open(QIODevice::WriteOnly);
     };
-    if (nandBootDevice(device)) {
+    if (singleNandDevice(device)) {
         if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
         QFile input(norPath);
         QSaveFile output(nor);
@@ -295,7 +295,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         qint64 count;
         while ((count = input.read(buffer, sizeof(buffer))) > 0)
             if (output.write(buffer, count) != count) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
-        if (count < 0 || output.size() != qint64(profile(device).nandSize) || !output.commit()) {
+        if (count < 0 || output.size() != (isH4350(device) ? qint64(H4350Doc::rawBytes) : qint64(profile(device).nandSize)) || !output.commit()) {
             setMarker(hadMarker);
             return QStringLiteral("Couldn't save the firmware.");
         }

@@ -193,6 +193,9 @@ uint8_t *cpuJitWatchCode(ArmCpu *cpu, uint32_t pa, uint8_t **lines, bool &rom);
 void cpuJitNoteArm920Code(ArmCpu *cpu, uint32_t pa);
 // ARM920T: the MVA of va under the current FCSE PID (va itself for other cores).
 uint32_t cpuJitCodeMva(const ArmCpu *cpu, uint32_t va);
+bool cpuJitXscale(const ArmCpu *cpu);
+void cpuJitForgetTableLines(ArmCpu *cpu);
+void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size);
 // After a store dropped code from a page, its marks become what the JIT's live blocks still hold code
 // from. ARM920T Fast blocks: the page at pa, words a bit per 4-byte word (16 of them; none unmarks the
 // page). Otherwise the RAM page's line flags at hostPage, lines a bit per 64-byte line, after which the

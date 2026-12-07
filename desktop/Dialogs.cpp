@@ -105,7 +105,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
-    const auto images = tr("Firmware images (*.bin *.rom *.zip *.exe *.prc *.nbf *.DBK *.dbk);;All files (*)");
+    const auto images = tr("Firmware images (*.bin *.rom *.zip *.exe *.prc *.nbf *.DBK *.dbk *.raw);;All files (*)");
     auto field = [&](const QString& label, const QString& key, QLabel** labelWidget, const QString& filter) {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit(this);
@@ -169,7 +169,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         auto selected = frondFirmware::deviceFromId(device->currentData().toString());
         if (selected == Device::automatic) {
             const auto detected = frondFirmware::detectPicked(nor->text());
-            if (frondFirmware::isPsion(detected) || detected == Device::z22 || frondFirmware::isTreo(detected) || frondFirmware::isMde(detected)) selected = detected;
+            if (frondFirmware::isPsion(detected) || frondFirmware::singleNandDevice(detected) || frondFirmware::isTreo(detected) || frondFirmware::isMde(detected)) selected = detected;
         }
         const bool treo = frondFirmware::isTreo(selected);
         const bool mde = frondFirmware::isMde(selected);
@@ -201,7 +201,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         form->setRowVisible(treoChoice, !variants.isEmpty());
         const bool zaurus = frondFirmware::isZaurus(selected);
         const bool psionPro = frondFirmware::isPsionPro(selected);
-        const bool bootNand = frondFirmware::nandBootDevice(selected);
+        const bool bootNand = frondFirmware::singleNandDevice(selected);
         const bool none = treo || bootNand || frondFirmware::profile(selected).nandSize == 0;
         form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !frondFirmware::isPsion(selected));
         nand->setEnabled(!none);
@@ -225,6 +225,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                     : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
                                  : mde ? tr("Image file")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
+                                 : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
                                  : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ||
@@ -1176,6 +1177,8 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         const auto fit = treo650WindowFit(keyboard);
         width = fit.width;
         height = fit.height;
+    } else if (frondFirmware::isH4350(device) && !keyboard) {
+        height = display.height + 44;
     } else if (frondFirmware::isHp360lx(device) && !keyboard) {
         // The whole HP strip is its keyboard: hidden, only the screen is left.
         height = display.height;
@@ -1486,7 +1489,7 @@ void MachineSettings::setDevice(Device device) {
         frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(frontend)));
     const bool m68k = frondFirmware::runs68k(device);
     fastAudio->setVisible(!m68k);
-    headphonesIn->setVisible(known && (frondFirmware::isZaurus(device) || deviceProfileHasPalmBoardInputs5(int(device))));
+    headphonesIn->setVisible(known && frondFirmware::headphonesSupported(device));
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     rumble->setVisible(known && frondFirmware::capabilities(device).vibrate);
     showMusic();

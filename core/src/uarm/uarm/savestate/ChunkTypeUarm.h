@@ -56,6 +56,8 @@ enum class ChunkType : uint32_t {
     pxa27xPmuCycleCounter = 0x02d0,
     treo650Board = 0x02e0,
     mt9v111 = 0x02f0,
+    h4350Board = 0x0300,
+    h4350Touch = 0x0301,
 
     pvIc = 0x1000,
     pvTimer = 0x1010,

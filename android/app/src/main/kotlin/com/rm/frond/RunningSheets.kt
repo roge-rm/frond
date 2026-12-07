@@ -164,7 +164,7 @@ object RunningSheets {
         if (device.has(Device.SERIAL)) rows += ConnRow.SERIAL
         if (device.zaurus) rows += ConnRow.ZAURUS_USB
         else if (device.has(Device.USB)) rows += ConnRow.USB
-        if (device.usb && !device.usbNetwork && !device.zaurus && usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
+        if (device.runs(Device.USB) && !device.usbNetwork && !device.zaurus && usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
         if (PrintJob.rowShown(device)) rows += ConnRow.USB_PORT
         if (device.builtInWifi) rows += ConnRow.WIFI_MODULE
         if (debuggerShown) rows += ConnRow.DEBUGGER

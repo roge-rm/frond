@@ -55,7 +55,7 @@ struct VSD {
     bool eraseHaveStart, eraseHaveEnd;
     uint32_t eraseStart, eraseEnd;
 
-    uint8_t initWaitLeft;
+    uint8_t initWaitLeft, initializationPolls;
     uint32_t prevAcmd41Param;
 
     uint8_t curBuf[64];
@@ -108,6 +108,12 @@ bool vsdIsCardBusy(struct VSD *vsd) {
     return true;
 }
 
+bool vsdStopTransfer(VSD* vsd) {
+    if (vsd->state != StateData && vsd->state != StateRcv) return false;
+    vsd->state = StateTran;
+    return true;
+}
+
 static void vsdCardReset(struct VSD *vsd) {
     vsd->acmdShift = false;
     vsd->wideBus = false;
@@ -117,7 +123,7 @@ static void vsdCardReset(struct VSD *vsd) {
     vsd->eraseHaveStart = vsd->eraseHaveEnd = false;
     vsd->state = StateIdle;
     vsd->prevAcmd41Param = 0;
-    vsd->initWaitLeft = 20;
+    vsd->initWaitLeft = vsd->initializationPolls;
     if (vsd->legacyMmc) {
         vsd->haveExpectedNumBlocks = false;
         vsd->numBlocksExpected = 0;
@@ -449,12 +455,10 @@ enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t cmd, uint32_t param,
             break;
 
         case 12:
-            if (vsd->state != StateData && vsd->state != StateRcv)
+            if (!vsdStopTransfer(vsd))
                 replTyp = vsdRejectCmd(vsd, cmd, param, reply, InvalidInCurrentState, false);
-            else {  // we do not go busy ever in here
-                vsd->state = StateTran;
+            else
                 replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, 0);
-            }
             break;
 
         case 13:
@@ -832,6 +836,7 @@ struct VSD *vsdInit(SdSectorR sR, SdSectorW sW, uint32_t nSec, bool supportsLega
         vsd->secR = sR;
         vsd->secW = sW;
         vsd->supportsLegacyMmc = supportsLegacyMmc;
+        vsd->initializationPolls = 20;
 
         vsdReset(vsd, nSec);
     }
@@ -848,6 +853,10 @@ void vsdReset(struct VSD *vsd, uint32_t nSec) {
 }
 
 void vsdSetWriteProtect(struct VSD *vsd, bool on) { vsd->writeProtected = on; }
+
+void vsdSetInitializationPolls(VSD* vsd, uint8_t polls) {
+    vsd->initializationPolls = polls;
+}
 
 void vsdSetLegacyMmc(VSD* vsd, bool enabled) {
     if (!vsd->supportsLegacyMmc || vsd->legacyMmc == enabled) return;

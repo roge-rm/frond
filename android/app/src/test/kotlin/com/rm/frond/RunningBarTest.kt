@@ -24,7 +24,7 @@ class RunningBarTest {
 
     @Test fun recordFollowsTheVoiceKey() {
         val withKey = Device.entries.filter { RunningBar.recordKey(it) }.map { it.id }.toSet()
-        assertEquals(setOf("palm-zire-72", "sony-clie-tg50", "hp-ipaq-rx1950"), withKey)
+        assertEquals(setOf("palm-zire-72", "sony-clie-tg50", "hp-ipaq-h4350", "hp-ipaq-rx1950"), withKey)
         for (device in Device.entries) assertEquals(device.id, device.voiceKey, RunningSheets.AudioRow.RECORD_KEY in RunningSheets.audioRows(device))
     }
 

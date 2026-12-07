@@ -36,7 +36,7 @@ struct PxaI2c {
     } devs[8];
 
     bool waitForAddr;
-    bool latentBusy;
+    bool latentBusy;  // Present in version 0 states written before STOP completed immediately.
 
     template <typename T>
     void DoSaveLoad(T &chunkHelper) {
@@ -110,6 +110,14 @@ static void pxaI2cPrvCrW(struct PxaI2c *i2c, uint32_t val) {
     // irq masking & nonactionable bits update
     i2c->icr = val;
 
+    if (val & 0x4000) {
+        // Unit reset abandons the transfer. Software clears latched ISR events separately.
+        pxaI2cPrvAction(i2c, i2cStop, 0);
+        i2c->isr &= ~0x5;
+        i2c->waitForAddr = false;
+        return;
+    }
+
     if (!(val & 0x40)) return;
 
     if (val & diffBits & 0x01) {
@@ -143,15 +151,15 @@ static void pxaI2cPrvCrW(struct PxaI2c *i2c, uint32_t val) {
         }
         if (val & 2) {
             pxaI2cPrvAction(i2c, i2cStop, 0);
-            i2c->isr &= ~0x1;
-            i2c->latentBusy = true;
+            // The last byte and STOP complete in the same transfer.
+            i2c->isr &= ~0x5;
         }
         i2c->icr &= ~8;
     }
     if (val & 0x10) {
         pxaI2cPrvAction(i2c, i2cStop, 0);
-        i2c->isr &= ~0x1;
-        i2c->latentBusy = true;
+        i2c->isr &= ~0x5;
+        i2c->waitForAddr = false;
     }
 
     pxaI2cPrvRecalcIrq(i2c);
@@ -173,11 +181,6 @@ static bool pxaI2cPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
     pa >>= 1;
 
     if (write) val = *(uint32_t *)buf;
-
-    if (write && i2c->latentBusy) {
-        i2c->isr &= ~4;
-        i2c->latentBusy = false;
-    }
 
     switch (pa) {
         case REG_IDX_IBMR:
@@ -261,6 +264,10 @@ void pxaI2cLoad(struct PxaI2c *i2c, T &loader, uint32_t index) {
 
     LoadChunkHelper helper(*chunk);
     i2c->DoSaveLoad(helper);
+    if (i2c->latentBusy) {
+        i2c->isr &= ~4;
+        i2c->latentBusy = false;
+    }
 }
 
 template void pxaI2cSave<Savestate<ChunkType>>(PxaI2c *i2c, Savestate<ChunkType> &savestate,

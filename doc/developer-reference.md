@@ -452,6 +452,12 @@ The Revo family and the Series 5mx family (`psion-5mx`, `psion-mc218`, `psion-5m
 
 Contacts map title, names, company, job title, web page, notes, both addresses and the phone and e-mail fields. Birthday, the display name and fields Frond doesn't know stay on the Psion. The Agenda maps timed and untimed entries, events, anniversaries, repeats Palm can express (with exceptions), alarms on timed entries, titles and notes, private as secret, and to-dos as tasks with the list as the category. Formatted titles and notes are read as plain text: they stay as they are while the text doesn't change, and are written plain when it does. Entries over several days, repeating to-dos and the like stay on the Psion only. Calendar, Tasks and Contacts each have their own conduit action in the profile.
 
+### HP iPAQ h4350
+
+| Command | Argument | Reply or effect |
+| --- | --- | --- |
+| `ipaq-battery-door` | None to read, `open` or `closed` to set | `battery-door` with the current switch position. It is kept in the session and survives both resets. |
+
 ### Sharp Zaurus
 
 The positional firmware argument accepts a Sharp NAND backup. Use the matching device ID, such as `--device sharp-zaurus-sl-c3100`. For setup and media see [Using Frond](using-frond.md#sharp-zaurus-sl-c3000). These commands use the same replies on desktop and Android.
@@ -887,6 +893,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_JIT_TTB_TAGS` | `0` turns off the Zaurus Fast engine's keeping of each process's user code by translation table. |
 | `FROND_JIT_TTB_GUARD` | `0` makes the Zaurus Fast engine drop user code pages Linux unmaps instead of keeping them behind a page guard. |
 | `FROND_JIT_NO_KEEP` | Any value turns off the ARM920T (Zodiac) Fast engine's keeping of page table word records. |
+| `FROND_JIT_XSCALE_FULL_MAP` | Set to `1` to check all compiled code pages on XScale FCSE mapping checks. |
 | `FROND_JIT_FASTMEM` | Set to `1` on arm64 with 4 KiB pages to let generated code reach guest memory through the reserved arena directly. Off by default. |
 | `FROND_JIT_FASTMEM_VERIFY` | Any value but empty or `0` reserves that arena on any host and checks its mapping against the JIT's page tables, stopping on a mismatch. For tests. |
 | `FROND_PXA270_IRQ_MASK` | Set to `1` to check IRQ and FIQ against their own CPSR masks on PXA270 devices (the ARM920T checks them that way already). Used by the JIT differential test. |
@@ -909,6 +916,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_FRAME_TRACE` | Write a line per frame handed to the window to this file: host time, guest time and the host time the guest's time stands for (the end of the last slice in real time), all in microseconds. |
 | `FROND_ZODIAC_STOP_ON_EXCEPTION` | Stop at a Zodiac CPU exception instead of handing it to the guest. |
 | `FROND_ZODIAC_BT_LOG` | Print Zodiac Bluetooth diagnostics. |
+| `FROND_H4350_BLUETOOTH_TRACE` | Print iPAQ h4350 radio power changes and HCI command opcodes. |
 | `FROND_ACX_TRACE` | rx1950 Wi-Fi trace. Set to `1` for firmware activity or `2` to include register accesses. |
 | `FROND_RX1950_UART_TRACE`, `FROND_RX1950_USB_TRACE`, `FROND_RX1950_RNDIS_TRACE` | Enable rx1950 UART, USB or RNDIS diagnostics. |
 | `FROND_AIRSYNC_TRACE` | Append Windows Mobile AirSync diagnostics to this file. |
@@ -998,6 +1006,9 @@ All in `tools/`. Most take `--help`.
 | `build-bluetooth-provider.py`, `build-bluetooth-opp-peer.py` | Build the BlueZ H4 provider (`btvirt`, also installed by `make deb` as `/usr/lib/frond/btvirt`) and the virtual peer (OPP and SPP test peer, and the Bluetooth phone, installed as `/usr/lib/frond/bluetooth-phone`). |
 | `bluetooth-opp-peer.c`, `bluetooth-dun.cpp`, `bluetooth-hotsync.cpp`, `bluetooth-rfcomm-stream.h`, `bluez-bdaddr.patch`, `bluez-bthost-config.patch`, `bluez-bthost-stream.patch` | Sources and patches for those. |
 | `palm-pppd.sh DEVICE` | Runs slirp (or pppd with `--pppd`) on a 68k Palm's serial PTY or `tcp:PORT`, see 68k Palm serial and PPP. `slirp-select-fix.c` is the shim it preloads. |
+| `frond-legacy-ppp.cpp` | Legacy ActiveSync PPP helper for the h4350. Build with `make out/frond-legacy-ppp` and run through `palm-pppd.sh` with `--rapi-port`. See [ActiveSync](using-frond.md#activesync). |
+| `ipaq-h4350-import.py`, `wince_rom_compression.py` | Inspect HP ROM 1.10.03 ENG and build a staged DiskOnChip image. The compression module decodes the WinCE XIP sections for the firmware checks. See [HP iPAQ h4350](using-frond.md#hp-ipaq-h4350). |
+| `ipaq-h4350-doc.cpp` | Writes the staged DiskOnChip image from the OS and optional IPL and bootloader bytes sent by the importer. |
 | `link-pty.py ENDPOINT` | Puts a PTY in front of a TCP endpoint (`PORT`, `HOST:PORT` or `listen:PORT`) for programs that only open serial devices. `--link PATH`, `--seconds N`. |
 | `link-irda.py FIRST SECOND` | Joins two infrared endpoints. `--seconds N`. |
 | `link-bluetooth.py serve\|join A B` | Carries Bluetooth controller connections over TCP. `--seconds N`. |
@@ -1062,6 +1073,8 @@ settings. `out/frond-sync --folder SYNC files Default` prints the folder for fil
 | `prepare` | Does nothing, kept so older command lines work. |
 | `out/frond` | The core only. |
 | `out/frond-68k` | The 68k Palm runner. |
+| `ipaq-h4350-doc` | The h4350 DiskOnChip writer in `build/out/`, used by `tools/ipaq-h4350-import.py`. |
+| `out/frond-legacy-ppp` | The h4350 legacy ActiveSync PPP helper. |
 | `desktop` | The Qt app, `out/frond-desktop`, and `out/installer-shims` when the MinGW-w64 compilers are installed. |
 | `deb`, `deb-arm64` | Debian packages. The arm64 one is built in Docker. |
 | `appimage`, `appimage-arm64` | AppImages for x86-64 and arm64, built in Docker on Debian 12. They carry mtools in `usr/lib/frond` for SD file exchange. |

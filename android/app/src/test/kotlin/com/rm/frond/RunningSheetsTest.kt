@@ -155,7 +155,7 @@ class RunningSheetsTest {
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650")
         for (device in Device.entries) {
-            val supported = device.id in armPalms
+            val supported = device.id in armPalms || device.h4350
             assertEquals(device.id, supported || device.zaurus, AudioRow.HEADPHONES in RunningSheets.audioRows(device))
             assertEquals(device.id, supported || device.zodiac || device.zaurus, device.sdWriteProtection)
             if (supported) {
@@ -296,6 +296,21 @@ class RunningSheetsTest {
             assertFalse(ConnRow.DEBUGGER in rows)
             assertFalse(ConnRow.USB_RETRY in rows)
         }
+    }
+
+    @Test fun h4350ShowsTheKeyboardAndDisablesUsbActiveSync() {
+        val h4350 = checkNotNull(Device.byId(Device.H4350_ID))
+        assertTrue(h4350 in Device.shown)
+        assertTrue(h4350.keyboardChoice && h4350.installsToCard && h4350.hardResetWorks)
+        assertTrue(h4350.singleNand && !h4350.hasSecondaryNand)
+        assertEquals("DiskOnChip image", h4350.firmwareLabel)
+        assertEquals(Engine.FAST, h4350.defaultEngine)
+        assertTrue(h4350.headphonesSupported && h4350.microphone && h4350.networkWifiOnly)
+        assertTrue(h4350.bluetooth && h4350.serialPort && h4350.infrared)
+        assertEquals(null, SyncProtocol.forDevice(h4350))
+        assertTrue(ConnRow.USB in RunningSheets.connectionRows(h4350, off, false))
+        assertFalse(h4350.runs(Device.USB))
+        assertEquals("USB ActiveSync file transfer is unavailable", h4350.reasonFor(Device.USB))
     }
 
     @Test fun zaurusUsbShowsTheActualCableMode() {

@@ -126,7 +126,7 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
                        bool omap, int debugPort, uint32_t cpuid, uint32_t cacheId,
                        struct PatchDispatch *patchDispatch, struct PacePatch *pacePatch,
                        struct SystemState *systemState, ArmCpuModel model, bool jitSingleStep,
-                       CpuDelayProfile delayProfile = CpuDelayProfile::common);
+                       CpuDelayProfile delayProfile = CpuDelayProfile::common, bool allowJitEnv = true);
 
 using M68kSyscallHandler = bool (*)(void*, ArmCpu*, uint16_t);
 void cpuSetM68kSyscallHandler(ArmCpu* cpu, M68kSyscallHandler handler, void* context);
@@ -344,6 +344,7 @@ void cpuSetAbortLogLimit(struct ArmCpu *cpu, bool limited);
 
 uint16_t cpuGetCPAR(struct ArmCpu *cpu);
 void cpuSetCPAR(struct ArmCpu *cpu, uint16_t cpar);
+void cpuEnableXscaleCparReadAlias(struct ArmCpu* cpu);
 // The iWMMXt unit on coprocessors 0 and 1 (PXA27x), for the Fast engine.
 struct Pxa270wmmx;
 void cpuSetWmmx(struct ArmCpu *cpu, struct Pxa270wmmx *wmmx);
@@ -358,6 +359,7 @@ uint32_t cpuGetSlowPathReason(struct ArmCpu *cpu);
 void cpuSetBreakPaceSyscall(struct ArmCpu *cpu, uint16_t syscall);
 
 struct ArmMmu *cpuGetMMU(struct ArmCpu *cpu);
+void cpuRestoreXscaleMmu(ArmCpu* cpu, uint32_t control, uint32_t ttb, uint32_t domains);
 struct ArmMpu *cpuGetMPU(struct ArmCpu *cpu);
 struct ArmMem *cpuGetMem(struct ArmCpu *cpu);
 
@@ -384,6 +386,7 @@ void cpuUnregisterNativeCallback(ArmCpu*, uint32_t address);
 void cpuClearNativeRuntime(ArmCpu*);
 bool cpuAcquireNativeSession(ArmCpu*);
 bool cpuSetNativePcBreak(ArmCpu*, uint32_t first, uint32_t second);
+void cpuSetJitNativePcBreak(ArmCpu*, bool on);
 bool cpuStartNativeCall(ArmCpu*, uint32_t entry);
 void cpuEndNativeCall(ArmCpu*);
 void cpuSetNativeStackBounds(ArmCpu*, uint32_t lower, uint32_t upper,

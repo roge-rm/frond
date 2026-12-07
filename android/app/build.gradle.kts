@@ -316,6 +316,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val jni = File(projectDir, "src/main/cpp/CardStorageJni.cpp")
     val zaurusJni = File(projectDir, "src/main/cpp/ZaurusCfJni.cpp")
     val treoMessagingJni = File(projectDir, "src/main/cpp/TreoMessagingJni.cpp")
+    val h4350Jni = File(projectDir, "src/main/cpp/H4350FirmwareJni.cpp")
     val common = File(coreSource, "src/common")
     val uarm = File(coreSource, "src/uarm/uarm")
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
@@ -327,6 +328,8 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(jni)
     inputs.file(zaurusJni)
     inputs.file(treoMessagingJni)
+    inputs.file(h4350Jni)
+    inputs.file(File(common, "h4350_firmware.h"))
     inputs.files(messagingSources)
     inputs.dir(File(common, "radio"))
     inputs.file(File(common, "treo650_firmware.h"))
@@ -348,7 +351,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "cc -std=gnu99 -O1 -fPIC -I\"$common\" -c \"$common/sync/SqliteBuild.c\" -o \"$hostStorage/sqlite.o\" && " +
         "c++ -std=c++17 -O1 -g -fPIC -shared -Wall -Wextra -Wno-unused-parameter " +
         "-I\"$jdk/include\" -I\"$jdk/include/linux\" -I\"$common\" -I\"$uarm\" " +
-        "\"$jni\" \"$zaurusJni\" \"$zaurusNand\" $zaurusSources " +
+        "\"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" " +
         messagingSources.joinToString(" ") { "\"$it\"" } + " " +
         "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +

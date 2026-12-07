@@ -15,7 +15,7 @@ struct Pxa255Udc {
     uint32_t reg4{};
     uint8_t ccr{0xa0}, uicr0{0xff}, uicr1{0xff};
     uint8_t cfr{}, sir[2]{}, fnHigh{0x40};
-    uint16_t frame{};
+    uint16_t frame{}, deferredOutIrq{};
     uint8_t csr[16]{};
     struct Fifo { uint8_t data[2][64]{}, size[2]{}, head{}, count{}, fill{}, pos{}; } fifo[16];
     uint8_t rx0[16]{}, tx0[16]{}, rxPos{}, rxSize{}, txSize{};
@@ -40,6 +40,7 @@ struct Pxa255Udc {
         h.DoBuffer(rx0,16).DoBuffer(tx0,16).Do8(rxPos).Do8(rxSize).Do8(txSize)
             .DoBool(ready0).Do8(address).Do8(pendingAddress).Do8(configuration).Do8(remoteWake)
             .Do8(hw).Do8(hwLength).DoBuffer(hwData,2).DoBool(gated);
+        if (version>=2) h.Do16(deferredOutIrq);
     }
 };
 using R=Pxa270UdcHostResult;
@@ -71,7 +72,7 @@ template<unsigned Ep>uint_fast8_t dmaBytes(void* context) {
 }
 // DME delays the packet interrupt until fewer than 32 bytes remain. RPC
 // remains set until software acknowledges it and exposes the next buffer.
-void receiveEvent(Pxa255Udc* u,unsigned ep);
+void receiveEvent(Pxa255Udc* u,unsigned ep,bool newPacket=false);
 void irq(Pxa255Udc* u) {
     refreshDma(u);
     pxaIcInt(u->ic,PXA_I_USB, (u->sir[0]&~u->uicr0) || (u->sir[1]&~u->uicr1) ||
@@ -83,16 +84,20 @@ void event(Pxa255Udc* u,unsigned ep) {
     if(!(mask&(1u<<(ep%8))))u->sir[ep/8]|=1u<<(ep%8);
     irq(u);
 }
-void receiveEvent(Pxa255Udc* u,unsigned ep) {
+void receiveEvent(Pxa255Udc* u,unsigned ep,bool newPacket) {
     const auto& f=u->fifo[ep];
-    if(f.count && (!(u->csr[ep]&8) || f.size[f.head]-f.pos<32))event(u,ep);
+    if(!f.count)return;
+    const uint8_t bit=1u<<(ep%8);
+    // Keep a newly visible packet's interrupt when software clears an earlier one.
+    if(newPacket && (u->sir[ep/8]&bit))u->deferredOutIrq|=1u<<ep;
+    if(!(u->csr[ep]&8) || f.size[f.head]-f.pos<32)event(u,ep);
 }
 void clearPackets(Pxa255Udc* u) {
     for(auto& f:u->fifo)f={};
     std::memset(u->csr,0,sizeof(u->csr));
     u->rxPos=u->rxSize=u->txSize=0;u->ready0=false;u->hw=0;u->gated=false;
     u->address=u->pendingAddress=u->configuration=u->remoteWake=0;
-    u->sir[0]=u->sir[1]=0;
+    u->sir[0]=u->sir[1]=0;u->deferredOutIrq=0;
 }
 void commit(Pxa255Udc::Fifo& f) {
     if(f.count==2)return;
@@ -184,14 +189,24 @@ bool access(void* ctx,uint32_t pa,uint_fast8_t size,bool write,void* buf) {
             } else if(outEp(e)) {
                 const bool wasDma=u->csr[e]&8;
                 u->csr[e]=(u->csr[e]&~0x38)|(value&0x28)|(u->csr[e]&0x10&~value);
-                if(value&2)consume(f);
-                if((value&2) || wasDma!=bool(u->csr[e]&8))receiveEvent(u,e);
+                if(value&2) {
+                    u->deferredOutIrq&=~(1u<<e);
+                    consume(f);
+                }
+                if((value&2) || wasDma!=bool(u->csr[e]&8))receiveEvent(u,e,value&2);
             }
         } else if(!write)value=status(u,e);
     } else if(off==0x50 || off==0x54) {
         auto& mask=off==0x50?u->uicr0:u->uicr1;if(write)mask=value;else value=mask;
     } else if(off==0x58 || off==0x5c) {
-        auto& bits=u->sir[(off-0x58)/4];if(write)bits&=~value;else value=bits;
+        const unsigned bank=(off-0x58)/4;
+        auto& bits=u->sir[bank];
+        if(write) {
+            bits&=~value;
+            const uint16_t pending=u->deferredOutIrq & ((value&255)<<(8*bank));
+            u->deferredOutIrq&=~pending;
+            for(unsigned e:bulkEp)if(pending&(1u<<e))receiveEvent(u,e);
+        } else value=bits;
     } else if(off==0x60) {
         if(write)u->fnHigh=(u->fnHigh&0x80&~value)|(value&0x40);
         else value=u->fnHigh|((u->frame>>8)&7);
@@ -253,6 +268,11 @@ bool pxa255UdcHostReset(Pxa255Udc* u){
     if(!pxa255UdcHostEnabled(u))return false;
     clearPackets(u);u->frame=0;u->ccr|=0x42;irq(u);return true;
 }
+void pxa255UdcHostSuspend(Pxa255Udc* u) {
+    if (!pxa255UdcHostEnabled(u)) return;
+    u->ccr |= 0x08;
+    irq(u);
+}
 bool pxa255UdcHostFrame(Pxa255Udc* u){
     if(!pxa255UdcHostEnabled(u))return false;
     u->frame=(u->frame+1)&2047;u->fnHigh|=0x80;irq(u);return true;
@@ -280,6 +300,7 @@ R pxa255UdcHostSetup(Pxa255Udc* u,const uint8_t s[8]) {
             if((s[1]==9 && (s[0]!=0 || value>3)) || (s[1]==11 && (s[0]!=1 || value)) || length){u->hw=4;return R::Ack;}
             if(s[1]==9)u->configuration=value;
             for(unsigned i=1;i<16;++i){u->fifo[i]={};u->csr[i]=0;}
+            u->deferredOutIrq=0;
             u->hw=2;u->gated=true;
             // Unlike PXA270, these two hardware-decoded requests also reach software.
         }
@@ -315,19 +336,25 @@ R pxa255UdcHostEpOut(Pxa255Udc* u,uint8_t ep,const uint8_t* data,unsigned size) 
     if(u->csr[ep]&0x20)return stall(u,ep);
     auto& f=u->fifo[ep];if(f.count==2)return R::Nak;
     const unsigned tail=(f.head+f.count)&1;if(size)std::memcpy(f.data[tail],data,size);
-    f.size[tail]=size;++f.count;receiveEvent(u,ep);refreshDma(u);return R::Ack;
+    f.size[tail]=size;
+    if(++f.count==1)receiveEvent(u,ep,true);
+    refreshDma(u);
+    return R::Ack;
 }
 template<class T>void pxa255UdcSave(Pxa255Udc* u,T& state){
-    auto* chunk=state.GetChunk(ChunkType::pxa255udc,1);if(!chunk)ERR("cannot allocate UDC state");
-    SaveChunkHelper h(*chunk);u->DoSaveLoad(h,1);
+    auto* chunk=state.GetChunk(ChunkType::pxa255udc,2);if(!chunk)ERR("cannot allocate UDC state");
+    SaveChunkHelper h(*chunk);u->DoSaveLoad(h,2);
 }
 void pxa255UdcLoad(Pxa255Udc* u,SavestateLoader<ChunkType>& loader){
-    uint32_t version;auto* chunk=loader.GetChunkOrFail(ChunkType::pxa255udc,1,"pxa255udc",version);if(!chunk)return;
+    uint32_t version;auto* chunk=loader.GetChunkOrFail(ChunkType::pxa255udc,2,"pxa255udc",version);if(!chunk)return;
     Pxa255Udc restored{};restored.dma=u->dma;restored.ic=u->ic;restored.notify=u->notify;restored.notifyContext=u->notifyContext;restored.enableCount=u->enableCount;restored.clockEnabled=u->clockEnabled;
     LoadChunkHelper h(*chunk);restored.DoSaveLoad(h,version);
     bool valid=!chunk->HasError() && restored.rxPos<=restored.rxSize && restored.rxSize<=16 && restored.txSize<=16 &&
         restored.address<128 && restored.pendingAddress<128 && restored.configuration<=3 && restored.remoteWake<=1 && restored.hw<=5 && restored.hwLength<=2;
     for(auto& f:restored.fifo)valid=valid && f.head<2 && f.count<=2 && f.fill<=64 && f.pos<=64 && f.size[0]<=64 && f.size[1]<=64 && (!f.count || f.pos<=f.size[f.head]);
+    constexpr uint16_t outIrqs=(1u<<2)|(1u<<7)|(1u<<12);
+    valid=valid && !(restored.deferredOutIrq&~outIrqs);
+    for(unsigned e:bulkEp)if(restored.deferredOutIrq&(1u<<e))valid=valid && restored.fifo[e].count;
     if(!valid){loader.NotifyError();return;}
     *u=restored;irq(u);
 }

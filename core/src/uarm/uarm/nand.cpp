@@ -207,14 +207,12 @@ static void nandPrvStoreFailed(struct NAND *nand) {
                         "read-only?); Palm OS sees the write fail\n");
 }
 
-static bool nandPrvBlockErase(struct NAND *nand) {
-    uint32_t addr = nandPrvGetPageAddr(nand, 0);
-
+bool nandEraseRawBlock(struct NAND *nand, uint32_t addr) {
     if (addr >= nandPrvPageCount(nand)) return false;
     addr &= ~((1u << nand->pagesPerBlockLg2) - 1);
     if (!nandPrvEraseBlock(nand, addr)) {
         nandPrvStoreFailed(nand);
-        return true;
+        return false;
     }
 
     const size_t endByte = size_t(addr + (1u << nand->pagesPerBlockLg2)) * nand->bytesPerPage;
@@ -228,26 +226,21 @@ static bool nandPrvBlockErase(struct NAND *nand) {
     return true;
 }
 
-static bool nandPrvPageProgram(struct NAND *nand) {
-    uint32_t i;
-
-    // fprintf(stderr, " NAND PROGRAM PAGE %u (addr %u.%u)\n", nand->pageNo, nand->pageNo /
-    // NAND_PAGES_PER_BLOCK, nand->pageNo % NAND_PAGES_PER_BLOCK);
-
+bool nandProgramRawPage(struct NAND *nand, uint32_t pageNo, const uint8_t *src) {
     // Programming only clears bits, as on the chip.
     uint8_t page[6 * 528];
-    if (nand->bytesPerPage > sizeof(page)) return false;
-    if (!nandPrvReadPage(nand, nand->pageNo, page)) {
+    if (pageNo >= nandPrvPageCount(nand) || nand->bytesPerPage > sizeof(page)) return false;
+    if (!nandPrvReadPage(nand, pageNo, page)) {
         nandPrvStoreFailed(nand);
-        return true;
+        return false;
     }
-    for (i = 0; i < nand->bytesPerPage; i++) page[i] &= nand->pageBuf.buffer[i];
-    if (!nandPrvWritePage(nand, nand->pageNo, page)) {
+    for (uint32_t i = 0; i < nand->bytesPerPage; i++) page[i] &= src[i];
+    if (!nandPrvWritePage(nand, pageNo, page)) {
         nandPrvStoreFailed(nand);
-        return true;
+        return false;
     }
 
-    size_t storagePage = (nand->pageNo * nand->bytesPerPage) / 4224;
+    size_t storagePage = (pageNo * nand->bytesPerPage) / 4224;
     nand->dirtyPages[storagePage >> 5] |= (1u << (storagePage & 0x1f));
     nand->dirty = true;
     nand->writeCnt++;
@@ -316,7 +309,8 @@ bool nandWrite(struct NAND *nand, bool cle, bool ale, uint8_t val) {
                 if (nand->area == K9nandAreaB) nand->area = K9nandAreaA;
                 if (nand->state != K9nandStateEraseAddrRxing || nand->addrBytesRxed != 2)
                     return false;
-                if (!nandPrvBlockErase(nand)) return false;
+                if (!nandEraseRawBlock(nand, nandPrvGetPageAddr(nand, 0)) && !nand->lastOpFailed)
+                    return false;
                 nandPrvBusy(nand, 100);
                 nand->state = K9nandStateReset;
                 nand->addrBytesRxed = 0;
@@ -336,7 +330,9 @@ bool nandWrite(struct NAND *nand, bool cle, bool ale, uint8_t val) {
                 if (nand->state != K9nandStateProgramDataRxing) return false;
                 // fprintf(stderr, "comitting page write for page %u, cur ofst %u\n", nand->pageNo,
                 // nand->pageOfst);
-                if (!nandPrvPageProgram(nand)) return false;
+                if (!nandProgramRawPage(nand, nand->pageNo, nand->pageBuf.buffer) &&
+                    !nand->lastOpFailed)
+                    return false;
                 nandPrvBusy(nand, 10);
                 nand->state = K9nandStateReset;
                 nand->addrBytesRxed = 0;

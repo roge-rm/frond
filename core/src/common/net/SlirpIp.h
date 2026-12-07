@@ -23,6 +23,7 @@ class SlirpIp : public IpNetwork {
     explicit SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> activeSync = {});
     ~SlirpIp() override;
     bool Valid() const;
+    int AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort);
     void EnableZodiacNetSyncWakeup();
     void SetMmsService(std::shared_ptr<frondRadio::MmsService> service, std::string line);
     bool IsMmsPacket(const uint8_t* packet, std::size_t size) const;

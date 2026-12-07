@@ -315,8 +315,11 @@ uint8_t *memWatchRamCode(struct ArmMem *mem, uint32_t pa, void (*written)(void *
     return ram->buf.buffer + offset;
 }
 
-void memForgetRamCode(struct ArmMem *mem) {
+void memForgetRamCode(struct ArmMem *mem, bool tableLines) {
     memForEachRam(mem, [&](const struct ArmMemRegion &, struct ArmRam *ram) {
-        if (ram->codeLines) memset(ram->codeLines, 0, memRamCodeLineCount(ram));
+        if (!ram->codeLines) return;
+        const size_t count = memRamCodeLineCount(ram);
+        const uint8_t keep = tableLines ? uint8_t(~RAM_LINE_TABLE) : RAM_LINE_TABLE;
+        for (size_t i = 0; i < count; ++i) ram->codeLines[i] &= keep;
     });
 }

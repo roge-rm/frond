@@ -77,15 +77,17 @@ struct PxaUart {
     bool bufferedSerialReceive;
     uint32_t disableCount;     // IER[UUE] clears seen, for host peers; never serialized
 
-    bool Paced() const { return (fifoOccupancy || timedByBoard) && baseAddr != PXA_HWUART_BASE; }
+    bool Paced() const { return timedByBoard || (fifoOccupancy && baseAddr != PXA_HWUART_BASE); }
     uint32_t Divisor() const { return (uint32_t(DLH) << 8) | DLL; }
     uint32_t CharacterUnits() const {
         const uint32_t dataBits = 5 + (LCR & 3);
         const uint32_t stopHalfBits = (LCR & 4) ? (dataBits == 5 ? 3 : 4) : 2;
         return Divisor() * (2 * (1 + dataBits + ((LCR & 8) ? 1 : 0)) + stopHalfBits);
     }
-    bool HasModem() const { return Paced() && (baseAddr == PXA_FFUART_BASE || baseAddr == PXA_BTUART_BASE); }
-    // Table 10-25: BTUART has only CTS/RTS; STUART has no modem pins.
+    bool HasModem() const {
+        return Paced() && (baseAddr == PXA_FFUART_BASE || baseAddr == PXA_BTUART_BASE || baseAddr == PXA_HWUART_BASE);
+    }
+    // BTUART and the h4350 HWUART connection have CTS/RTS only.
     uint8_t ModemInputMask() const { return HasModem() ? (baseAddr == PXA_FFUART_BASE ? 0xf0 : 0x10) : 0; }
     uint8_t ModemOutputMask() const { return HasModem() ? (baseAddr == PXA_FFUART_BASE ? 3 : 2) : 0; }
     bool Loopback() const { return Paced() && (MCR & 0x10); }

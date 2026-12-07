@@ -6,13 +6,11 @@
 #include "delay_profile.h"
 #include "xscale_cost.h"
 
-// The ROM busy-wait delays the Fast engine skips (cpuPrvDelaySkip in CPU.cpp). Each pass loads OSCR
-// (base register + 16), compares it with a target and loops while it is at or below it. The TG50's
-// also leaves when OSCR drops below a low bound (r4), for a count that wrapped. A pass changes only
-// the loaded register and the flags. The Treo waits compare elapsed ticks from a saved OSCR.
+// The ROM busy-wait delays the Fast engine skips (cpuPrvDelaySkip in CPU.cpp). Each pass reads OSCR
+// and compares it or its elapsed ticks with a target. The TG50's also checks a low bound (r4).
 // Matched by these instructions, from the head (the load) to the branch back.
 
-enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal };
+enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver };
 constexpr uint8_t kNoLow = 0xff;
 
 struct DelayLoop {
@@ -25,6 +23,9 @@ struct DelayLoop {
     uint8_t start = kNoLow;            // subtract this register from OSCR if present
     bool leavesAtEqual = false;
     CpuDelayProfile only = CpuDelayProfile::common;  // matches only with this profile, common: any
+    uint8_t offset = 16;               // offset from the base register to OSCR
+    uint8_t elapsed = kNoLow;          // separate register for elapsed ticks, if used
+    uint32_t immediate = 0;            // target when no target register is used
 };
 
 // Tungsten E2 at 2009ed2c (Thumb), the E3 at 2002c638 (the same DAL routine): ldr r1, [r2, #16]; cmp r1, r0; bls head.
@@ -44,6 +45,11 @@ constexpr uint32_t kDelayLoopTreoIpl[] = {0xe59e3010, 0xe0433001, 0xe153000c, 0x
 constexpr uint32_t kDelayLoopTreoTpl[] = {0xe5931010, 0xe0411000, 0xe1510002, 0x3afffffb};
 constexpr uint32_t kDelayLoopTreoDal[] = {0x6929, 0x1b09, 0x4281, 0xd9fb};
 
+// h4350 OEMInit at 0x800428b0 compares elapsed ticks with 0x16800.
+// The same register-based delay is in NK, keybddr, battdrvr and touch.
+constexpr uint32_t kDelayLoopH4350Oem[] = {0xe5930000, 0xe0401002, 0xe3510b5a, 0x3afffffb};
+constexpr uint32_t kDelayLoopH4350Driver[] = {0xe5940000, 0xe0401002, 0xe1510003, 0x3afffffb};
+
 constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::e2, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow, kNoLow, false, CpuDelayProfile::e2},
     {DelayLoopKind::tg50, false, kDelayLoopTg50, 5, 1, 6, 0, 4, 2},
@@ -52,7 +58,13 @@ constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::treoIpl, false, kDelayLoopTreoIpl, 4, 3, 14, 12, kNoLow, kNoLow, 1, true},
     {DelayLoopKind::treoTpl, false, kDelayLoopTreoTpl, 4, 1, 3, 2, kNoLow, kNoLow, 0, true},
     {DelayLoopKind::treoDal, true, kDelayLoopTreoDal, 4, 1, 5, 0, kNoLow, kNoLow, 4},
+    {DelayLoopKind::h4350Oem, false, kDelayLoopH4350Oem, 4, 0, 3, kNoLow, kNoLow, kNoLow, 2, true, CpuDelayProfile::h4350, 0, 1, 0x16800},
+    {DelayLoopKind::h4350Driver, false, kDelayLoopH4350Driver, 4, 0, 4, 3, kNoLow, kNoLow, 2, true, CpuDelayProfile::h4350, 0, 1},
 };
+
+inline bool delayIsH4350(const DelayLoop& l) {
+    return l.kind == DelayLoopKind::h4350Oem || l.kind == DelayLoopKind::h4350Driver;
+}
 
 // What a pass that stays in the loop costs, and in *load what its load costs. on: the cost model's
 // table for core, otherwise 1 an instruction.
@@ -74,16 +86,21 @@ inline uint32_t delayValue(const DelayLoop &l, uint32_t oscr, const uint32_t *r)
     return l.start == kNoLow ? oscr : oscr - r[l.start];
 }
 
+inline uint32_t delayTarget(const DelayLoop &l, const uint32_t* r) {
+    return l.target == kNoLow ? l.immediate : r[l.target];
+}
+
 // Whether a pass that loads v stays in the loop. r: the registers.
 inline bool delayStays(const DelayLoop &l, uint32_t v, const uint32_t *r) {
     v = delayValue(l, v, r);
-    return (l.leavesAtEqual ? v < r[l.target] : v <= r[l.target]) && (l.low == kNoLow || v >= r[l.low]);
+    const auto target = delayTarget(l, r);
+    return (l.leavesAtEqual ? v < target : v <= target) && (l.low == kNoLow || v >= r[l.low]);
 }
 
 // The flags after a pass that loaded v and stayed: the last compare's (v against the target, or the
 // low bound on the TG50), as N, Z, C and V in bits 31 to 28.
 inline uint32_t delayFlags(const DelayLoop &l, uint32_t v, const uint32_t *r) {
-    const uint32_t b = r[l.low == kNoLow ? l.target : l.low], d = v - b;
+    const uint32_t b = l.low == kNoLow ? delayTarget(l, r) : r[l.low], d = v - b;
     return (d & 0x80000000u) | (d ? 0 : 0x40000000u) | (v >= b ? 0x20000000u : 0) |
            ((((v ^ b) & (v ^ d)) >> 31) << 28);
 }

@@ -21,6 +21,13 @@ SOURCE_CXX =		 					\
 	uarm/SoC.cpp 						\
 	uarm/spitz_nand.cpp \
 	uarm/spitz_nand_image.cpp \
+	uarm/h4350_board.cpp \
+	uarm/h4350_wifi.cpp \
+	uarm/h4350_bluetooth.cpp \
+	uarm/h4350_sd.cpp \
+	uarm/h4350_doc.cpp \
+	uarm/h4350_doc_ecc.cpp \
+	uarm/h4350_doc_image.cpp \
 	uarm/spitz_pcmcia.cpp \
 	uarm/spitz_cf_ethernet.cpp \
 	uarm/Dcf660w.cpp \

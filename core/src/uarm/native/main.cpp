@@ -106,6 +106,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "hplx_firmware.h"
 #include "sibo_firmware.h"
 #include "soc_Sibo.h"
+#include "h4350_doc.h"
 #include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
 #include "spitz_nand.h"
@@ -548,6 +549,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
         if (hplx || siboSession || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
+        if (profile->detect == DeviceDetect5::h4350Updater) {
+            if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
+                cerr << "HP iPAQ h4350 session requires its DiskOnChip, RAM and saved machine state" << endl;
+                return false;
+            }
+            return true;
+        }
         if (profile->detect == DeviceDetect5::treoUpdater) {
             if (!(treo650Firmware::isIpl(static_cast<const uint8_t*>(nor.data), nor.size) ||
                   (anySession && treo650Firmware::iplLayout(nor.size))) ||
@@ -680,6 +688,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (!anySibo) requestedDevice = siboFirmware->type;
             cerr << "SIBO ROM SHA-256 " << frondSync::Sha256Hex(norOrSessionData.get(), norOrSessionLen) << endl;
             nor = {norOrSessionLen, norOrSessionData.release()};
+            return true;
+        }
+        H4350Doc::ImageLayout h4350Layout;
+        const bool h4350Image = !H4350Doc::InspectImage(norOrSessionData.get(), norOrSessionLen, h4350Layout);
+        if (requestedDevice == deviceTypeH4350 || h4350Image) {
+            if (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeH4350) {
+                cerr << "This DiskOnChip image is for the HP iPAQ h4350" << endl;
+                return false;
+            }
+            if (options.nand) {
+                cerr << "HP iPAQ h4350 takes a single raw DiskOnChip image" << endl;
+                return false;
+            }
+            requestedDevice = deviceTypeH4350;
+            nand = {norOrSessionLen, norOrSessionData.release()};
             return true;
         }
         // --any-firmware takes an IPL of the right size for a named Treo; the DiskOnChip image is still checked.
@@ -866,6 +889,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (!util::ReadFile(options.nand, nandData, nandLen)) return false;
                 if (z22Image(nandData.get(), nandLen)) {
                     cerr << "this NAND is for Palm Z22; give it as the main input file" << endl;
+                    return false;
+                }
+                if (!H4350Doc::InspectImage(nandData.get(), nandLen, h4350Layout)) {
+                    cerr << "This DiskOnChip image is for the HP iPAQ h4350. Use it as the main input file." << endl;
                     return false;
                 }
             } else {
@@ -1056,6 +1083,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasMicrodrive = deviceTypeHasZaurusMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
         const bool treo = deviceType == deviceTypeTreo650;
+        const bool h4350 = deviceType == deviceTypeH4350;
         const auto treoVariant = treo ? treo650Firmware::identifyIpl(static_cast<const uint8_t*>(nor.data), nor.size)
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
@@ -1148,7 +1176,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
-        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde;
+        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if ((!spitz && (options.spitzProm || options.microdrive)) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
@@ -1223,15 +1251,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: palm-z22 (raw NAND, " << nand.size << " bytes)" << endl;
         } else if (siboDevice) {
             cerr << "device: " << deviceName5(deviceType) << " (SIBO ROM, " << nor.size << " bytes)" << endl;
-        } else if (treo) {
-            cerr << "device: palm-treo650 (DiskOnChip, " << nand.size << " bytes)" << endl;
+        } else if (treo || h4350) {
+            cerr << "device: " << deviceName5(deviceType) << " (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (!rx1950 && !spitz && !mde) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!anyRom && !spitz && !revo && !z22 && !treo && !hplx && !siboDevice && !mde && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !hplx && !siboDevice && !mde && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1296,7 +1324,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || treo || hplx))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || treo || h4350 || hplx))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -1335,13 +1363,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                          << e2NorHeaderOffset5 << dec;
             }
             if (firmwareError == DeviceFirmwareError5::nandSize)
-                cerr << ": invalid NAND size; expected " << deviceConfigurationGetNandSize(deviceType) << " bytes";
+                cerr << ": invalid NAND size; expected " << (h4350 ? H4350Doc::rawBytes : deviceConfigurationGetNandSize(deviceType)) << " bytes";
             cerr << endl;
             return false;
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !hplx && !siboDevice && !mde) {
+        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !hplx && !siboDevice && !mde) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -1661,6 +1689,25 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             // On emulated time each Run ends on guest time only, so replayed input lands at the same guest times.
             static_cast<SocRevo*>(soc)->SetHostTimeLimit(!options.emulatedTime);
         } else {
+            std::unique_ptr<CardBacking> h4350Backing;
+            if (h4350) {
+                static_assert(H4350Doc::rawBytes == h4350DiskOnChipBytes5);
+                static_assert(frondSdFile::sideOffset(H4350Doc::dataBytes) == H4350Doc::dataBytes);
+                if (nandMedia) {
+                    h4350Backing = frondNand::openFile(std::filesystem::path(sessionFolder) / frondMachine::nandSibling, nand.size);
+                    if (!h4350Backing) {
+                        cerr << "session DiskOnChip file is missing or unreadable" << endl;
+                        return false;
+                    }
+                }
+                H4350Doc::ImageLayout layout;
+                const auto* error = h4350Backing ? H4350Doc::InspectStoredImage(*h4350Backing, layout)
+                    : H4350Doc::InspectImage(static_cast<const uint8_t*>(nand.data), nand.size, layout);
+                if (error) {
+                    cerr << error << endl;
+                    return false;
+                }
+            }
             if (!cpuSetFastEngine(fastEngine)) cerr << "the Fast engine isn't built in here, running Exact" << endl;
             soc = (board == DeviceBoard5::paravirtual)
                 ? static_cast<SoC*>(new SocPV(ramSize, nor.data, nor.size, *displayMode, gdbPort))
@@ -1668,7 +1715,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                reinterpret_cast<uint8_t*>(nand.data), nand.size,
                                                gdbPort, pxa270 ? 2 : deviceGetSocRev(),
                                                sessionDevice != deviceTypeInvalid, options.spitzFactoryReset,
-                                               options.spitzUpdateMode));
+                                               options.spitzUpdateMode, std::move(h4350Backing)));
+            if (h4350) cpuSetAbortLogLimit(soc->GetCpu(), true);
             if (options.spitzUpdateMode && !static_cast<SocPXA*>(soc)->SpitzUpdateModeAvailable()) {
                 cerr << "This NAND has no update mode (MAINTE.BIN, the maintenance zImage and INITRD.GZ). "
                         "Copy it from a DBK of the same model with frond --zaurus-maintenance." << endl;
@@ -1713,11 +1761,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 nandSetDataRelease(chip, [](void* p) { free(p); });
             else
                 nandSetDataRelease(chip, [](void* p) { delete[] static_cast<uint8_t*>(p); });
-            if (nandMedia && !frondNand::attachFile(chip, sessionFolder, *nandMedia)) {
+            if (nandMedia && !h4350 && !frondNand::attachFile(chip, sessionFolder, *nandMedia)) {
                 cerr << "session NAND file is missing or unreadable" << endl;
                 return false;
             }
-            if (sessionDevice != deviceTypeInvalid && nandRawBytes(chip) == palmZ22NandBytes5 &&
+            if (sessionDevice != deviceTypeInvalid && !h4350 && nandRawBytes(chip) == palmZ22NandBytes5 &&
                 z22Image(chip) != z22 && !(z22 && anyRom)) {
                 cerr << "session NAND does not match its device profile" << endl;
                 return false;
@@ -1738,9 +1786,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "RAM size mismatch" << endl;
             return false;
         }
-        if ((sessionDevice == deviceTypeTX || deviceTypeIsZaurus5(sessionDevice)) &&
+        if ((sessionDevice == deviceTypeTX || sessionDevice == deviceTypeH4350 || deviceTypeIsZaurus5(sessionDevice)) &&
             (memory.size != soc->GetMemoryData().size || !savestate.size)) {
-            cerr << (sessionDevice == deviceTypeTX ? "TX" : "Spitz")
+            cerr << deviceProfile5(sessionDevice)->displayName
                  << " session requires complete RAM and CPU/peripheral state" << endl;
             return false;
         }
@@ -2039,7 +2087,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.sibo = options.workaboutSerial == "laser" ?
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
         if (mde) controlView.deviceEmulator = mdeSoc->Skin();
-        if (revo || treo || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
         controlView.bare = !display.buttons;
@@ -2271,13 +2319,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (psion) commandContext.wprtPrinter = &pcPrinter;
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (soc->GetDeviceType() == DeviceType5::deviceTypeTX || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
-            soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || soc->GetDeviceType() == DeviceType5::deviceTypeTG50) {
+            soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || soc->GetDeviceType() == DeviceType5::deviceTypeTG50 ||
+            soc->GetDeviceType() == DeviceType5::deviceTypeH4350) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
         }
         commandContext.serialPort = soc->SerialHostPort();
         const bool serialFree = !sibo || !sibo->HasThreeFax();
         if (serialFree && serialConfig.kind != HostSerial::Kind::off) {
+            if (h4350 && serialConfig.kind == HostSerial::Kind::syncManager) {
+                cerr << "--serial on the h4350 takes off, pty, tcp:PORT or unix:PATH" << endl;
+                return false;
+            }
             if (!capabilities.serial) {
                 cerr << "--serial is not available on this device" << endl;
                 return false;
@@ -2352,7 +2405,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const auto& path=*options.bluetooth;
             if (!capabilities.bluetooth ||
                 (path!="off" && (!frondPosix::IsAbsolutePath(path) || path.find(char(0))!=string::npos))) {
-                cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a TX, E2, Zire 72, Treo 650, TG50 or Zodiac" << endl;return false;
+                cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a device with Bluetooth" << endl;return false;
             }
             if (!soc->SetBluetooth(path=="off"?string():path,commandContext.bluetoothError)) {
                 cerr << "bluetooth: " << commandContext.bluetoothError << endl;return false;
@@ -2377,7 +2430,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         } else if (usbCable || usbConfig.kind != HostSerial::Kind::off) {
             if (!capabilities.usb) {
-                cerr << "--usb needs a Palm TX, Tungsten E2, Zire 72, Treo 650, TG50, Zodiac or iPAQ rx1950" << endl;
+                cerr << "--usb is not available on this device" << endl;
                 return false;
             }
             const bool network = UsbHostBridge::NetworkLink(soc);
@@ -2655,6 +2708,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (soc->GamepadHold()) buttons |= deviceKeyBit(keyIdPadHold);
                 DeviceStick stick = sdlEventHandler.Stick();
                 stick.lamp = attention.Shown().ledColour;
+                if (h4350 && attention.Shown().led) stick.lamp |= 4;
                 stick.lampShown = ledColours != 0;
                 if (deviceType == deviceTypeTreo650)
                     stick.keyboardLit = static_cast<SocPXA*>(soc)->TreoKeyboardLight();
@@ -2824,6 +2878,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (hasMicrophone) microphone.Service(soc->MicrophoneDemand());
                 if (hasCamera) camera.Service();
                 serial.Service();
+                if (h4350) static_cast<SocPXA*>(soc)->SetH4350SerialCableAttached(serial.Connected());
                 modem.Service();
                 printer.Service();
                 pcPrinter.Service();
@@ -3094,7 +3149,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo || treo || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+                    if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
@@ -3397,7 +3452,7 @@ int main(int argc, char** argv) {
         .help("save the unrotated LCD framebuffer as PNG at the end of --run-for");
 
     program.add_argument("--headphones-in")
-        .help("start with headphones plugged in on a supported ARM Palm")
+        .help("start with headphones plugged in on a supported device")
         .default_value(false).implicit_value(true);
 
     program.add_argument("--any-firmware")

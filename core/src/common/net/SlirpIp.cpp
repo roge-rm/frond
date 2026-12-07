@@ -10,6 +10,7 @@
 #include <arpa/inet.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <deque>
 #include <set>
@@ -198,6 +199,15 @@ SlirpIp::SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> active)
 SlirpIp::~SlirpIp() = default;
 
 bool SlirpIp::Valid() const { return impl->slirp; }
+
+int SlirpIp::AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort) {
+    if (!Valid()) return EINVAL;
+    const in_addr host{htonl(INADDR_LOOPBACK)};
+    const in_addr guest{htonl(guestAddress)};
+    errno = 0;
+    if (slirp_add_hostfwd(impl->slirp, false, host, hostPort, guest, guestPort) == 0) return 0;
+    return errno ? errno : EIO;
+}
 
 void SlirpIp::SetMmsService(std::shared_ptr<frondRadio::MmsService> service, std::string line) {
     mmsService = std::move(service);

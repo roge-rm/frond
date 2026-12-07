@@ -17,7 +17,7 @@ object Firmware {
                 DeviceEmulator.installed(directory).firstOrNull()?.let { File(directory, "${it.id}.bin") }
                     ?: File(directory, "nor.bin")
             }
-            else -> File(folder(context, device), if (device.nandBoot) "boot-nand.bin" else "nor.bin")
+            else -> File(folder(context, device), if (device.singleNand) "boot-nand.bin" else "nor.bin")
         }
     fun nand(context: Context, device: Device) = if (device.treo650) TreoFirmware.pair(context).second else File(folder(context, device), "nand.bin")
     // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever
@@ -48,7 +48,7 @@ object Firmware {
     internal fun ready(device: Device, primary: File, secondary: File, anyFirmware: Boolean = false): Boolean {
         if (device.treo650) return TreoFirmware.valid(primary, secondary, anyFirmware)
         if (device.rx1950) return primary.length() == RX1950_CEBL.bytes && rx1950SizeFits(secondary.length())
-        val nand = secondary.takeIf { !device.nandBoot && it.isFile }
+        val nand = secondary.takeIf { !device.singleNand && it.isFile }
         return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
             check(device, primary, nand, unsupported = Unsupported(anyFirmware)) == null
     }
@@ -282,6 +282,12 @@ object Firmware {
         } catch (_: IOException) { false }
     }
 
+    private const val H4350_DOC_BYTES = 34_603_008L
+    private const val H4350_DOC_REQUIRED = "Choose the raw DiskOnChip image made by tools/ipaq-h4350-import.py."
+    private fun h4350ImageError(image: File): String? = if (image.length() != H4350_DOC_BYTES) {
+        H4350_DOC_REQUIRED
+    } else H4350FirmwareNative.imageError(image.path).takeIf { it.isNotEmpty() }
+
     fun detect(nor: File): Device? {
         if (DeviceEmulator.identify(nor, other = true) != null) return Device.byId(DeviceEmulator.ID)
         if (siboFirmware.values.any { it.bytes == nor.length() }) {
@@ -291,6 +297,7 @@ object Firmware {
         if (TreoFirmware.updater(nor)) return Device.byId("palm-treo650")
         if (hp360lxRom(nor)) return Device.shown.firstOrNull { it.hp360lx }
         if (z22Nand(nor)) return Device.byId("palm-z22")
+        if (h4350ImageError(nor) == null) return Device.byId(Device.H4350_ID)
         when (val kind = try { epocRom(nor) } catch (e: IOException) { return null }) {
             EpocRom.REVO -> return Device.byId(EPOC_REVO)
             EpocRom.SIXTEEN -> return Device.byId(EPOC_618C)
@@ -594,6 +601,7 @@ object Firmware {
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
         if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
+        else if (device?.h4350 == true) H4350_DOC_REQUIRED
         else if (device?.nandBoot == true) "Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."
         else NOT_DETECTED
 
@@ -661,7 +669,12 @@ object Firmware {
                 "Choose a supported Microsoft Device Emulator image."
             else -> null
         }
+        if (device.h4350) {
+            if (nand != null) return "The HP iPAQ h4350 takes one DiskOnChip image."
+            return h4350ImageError(nor)
+        }
         val bootNand = z22Nand(nor)
+        if (!bootNand && h4350ImageError(nor) == null) return "This is an HP iPAQ h4350 DiskOnChip image. Choose HP iPAQ h4350."
         // An unsupported ROM still needs the size (and for SIBO the reset jump) of the chosen device's own.
         if (device.nandBoot || bootNand) return when {
             !device.nandBoot -> "This is a Palm Z22 NAND image. Choose Palm Z22."
@@ -670,6 +683,7 @@ object Firmware {
             else -> null
         }
         if (nand != null && z22Nand(nand)) return "This NAND image is for the Palm Z22."
+        if (nand != null && h4350ImageError(nand) == null) return "This DiskOnChip image is for the HP iPAQ h4350."
         val sibo = if (siboFirmware.values.any { it.bytes == nor.length() }) {
             val hash = sha256(nor)
             siboFirmware.entries.firstOrNull { it.value.bytes == nor.length() && it.value.sha256 == hash }?.key

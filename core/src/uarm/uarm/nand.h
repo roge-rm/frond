@@ -65,6 +65,9 @@ uint32_t nandGetWriteCnt(struct NAND *nand);
 uint64_t nandRawBytes(struct NAND *nand);
 uint32_t nandPageBytes(struct NAND *nand);
 bool nandReadRawPage(struct NAND *nand, uint32_t page, uint8_t *dest);
+// Immediate operations for controllers that translate their own flash bus cycles.
+bool nandProgramRawPage(struct NAND *nand, uint32_t page, const uint8_t *src);
+bool nandEraseRawBlock(struct NAND *nand, uint32_t page);
 // Programs one raw page (main then spare) directly, as a test standing in for the guest.
 bool nandWriteRawPage(struct NAND *nand, uint32_t page, const uint8_t *src);
 // Reads nand.frondnand's stored bytes (main bytes of each page, zeros to sideOffset, then spare

@@ -12,6 +12,8 @@
 #include "device.h"
 #include "deviceSonyTG50.h"
 #include "CsrBcspRadio.h"
+#include "h4350_bluetooth.h"
+#include "h4350_board.h"
 #include "device_type5.h"
 #include "device_profile5.h"
 #include "pxa_battery.h"
@@ -149,6 +151,7 @@ struct Device {
     struct WM9712L *wm9712L;
     struct DirectNAND *nand;
     struct Bcm2035 *bcm2035;
+    H4350Bluetooth* h4350Bluetooth;
     struct PxaGpio *gpio;
     struct Ov9640 *ov9640;
     struct Mt9v111 *mt9v111;
@@ -293,15 +296,18 @@ static std::array<uint8_t, 6> deviceNewBluetoothAddress() {
 static void deviceApplyBluetoothAddress(Device *dev) {
     if (dev->bluetoothAddress == std::array<uint8_t, 6>{}) return;
     if (dev->tg50) tg50BoardBluetooth(dev->tg50)->SetAddress(dev->bluetoothAddress);
+    else if (dev->h4350Bluetooth) dev->h4350Bluetooth->SetAddress(dev->bluetoothAddress);
     else bcm2035SetAddress(dev->bcm2035, dev->bluetoothAddress);
 }
 
-static bool deviceHasBluetooth(Device *dev) { return dev->tg50 || dev->bcm2035; }
+static bool deviceHasBluetooth(Device *dev) { return dev->tg50 || dev->bcm2035 || dev->h4350Bluetooth; }
 
 // The guest may have programmed its own address since it was last read.
 static void deviceSyncBluetoothAddress(Device *dev) {
     std::array<uint8_t, 6> current{};
-    if (dev->tg50 ? tg50BoardBluetooth(dev->tg50)->Address(current) : bcm2035Address(dev->bcm2035, current))
+    const bool known = dev->h4350Bluetooth ? dev->h4350Bluetooth->Address(current)
+        : dev->tg50 ? tg50BoardBluetooth(dev->tg50)->Address(current) : bcm2035Address(dev->bcm2035, current);
+    if (known)
         dev->bluetoothAddress = current;
 }
 
@@ -459,6 +465,8 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
     struct Reschedule deviceReschedule = {.rescheduleCb = devicePrvReschedule, .ctx = dev};
 
     dev->reschedule = reschedule;
+
+    if (type == deviceTypeH4350) return dev;
 
     if (treoBoot) {
         dev->treoBoot = true;
@@ -855,7 +863,7 @@ void deviceSetAudioQueue(struct Device *dev, struct AudioQueue *audioQueue) {
 bool deviceI2sConnected() { return false; }
 
 void deviceSetSdCardInserted(struct Device *dev, bool inserted) {
-    if (dev->tg50) return;
+    if (dev->tg50 || dev->type == deviceTypeH4350) return;
     // The Treo bootloader tests GPLR3 bit 17 for an empty slot.
     const unsigned pin = dev->treoBoot ? 113 : dev->spitzNand ? 9 :
                          (dev->type == deviceTypeTX || dev->type == deviceTypeZire72 ? 14 : 10);
@@ -1002,7 +1010,7 @@ void deviceSave(struct Device *dev, T &savestate) {
         helper.Do32(dev->noRamMarker);
     }
     if(dev->wifi)dev->wifi->Save(savestate);
-    wm9712Lsave(dev->wm9712L, savestate);
+    if (dev->wm9712L) wm9712Lsave(dev->wm9712L, savestate);
     if (dev->ov9640) ov9640Save(dev->ov9640, savestate);
     if (dev->mt9v111) mt9v111Save(dev->mt9v111, savestate);
     if (dev->qci) pxaQciSave(dev->qci, savestate);
@@ -1011,6 +1019,13 @@ void deviceSave(struct Device *dev, T &savestate) {
 }
 
 std::function<void()> deviceCaptureInput(struct Device *dev) {
+    if (dev->h4350Bluetooth) {
+        const auto address = dev->bluetoothAddress;
+        return [dev, address] {
+            dev->bluetoothAddress = address;
+            dev->h4350Bluetooth->SetAddress(address);
+        };
+    }
     if (dev->tg50) return tg50BoardCaptureInput(dev->tg50);
     if (dev->spitzNand) {
         const auto x = dev->spitzTouchX, y = dev->spitzTouchY;
@@ -1024,8 +1039,9 @@ std::function<void()> deviceCaptureInput(struct Device *dev) {
             pxaGpioSetState(dev->gpio, spitzPenIrq, !down);
         };
     }
-    auto touch=wm9712CaptureInput(dev->wm9712L);auto radio=bcm2035CaptureInput(dev->bcm2035);
-    return [touch,radio]{touch();if(radio)radio();};
+    auto touch = dev->wm9712L ? wm9712CaptureInput(dev->wm9712L) : std::function<void()>{};
+    auto radio = bcm2035CaptureInput(dev->bcm2035);
+    return [touch, radio] { if (touch) touch(); if (radio) radio(); };
 }
 
 template <typename T>
@@ -1113,7 +1129,7 @@ void deviceLoad(struct Device *dev, T &loader, bool preserveInput) {
         return;
     }
     if(dev->wifi)dev->wifi->Load(loader);
-    wm9712Load(dev->wm9712L, loader, preserveInput);
+    if (dev->wm9712L) wm9712Load(dev->wm9712L, loader, preserveInput);
     if (dev->ov9640 && !ov9640Load(dev->ov9640, loader)) return;
     if (dev->mt9v111 && !mt9v111Load(dev->mt9v111, loader)) return;
     if (dev->qci && !pxaQciLoad(dev->qci, loader)) return;
@@ -1136,6 +1152,11 @@ void deviceAttachTreoRadio(Device* dev, frondRadio::GsmModem* radio) {
     wm9712LSetTreoRadio(dev->wm9712L, radio);
 }
 
+void deviceAttachH4350Bluetooth(Device* dev, H4350Board& board, PxaUart* uart, GetEmuTime clock) {
+    dev->h4350Bluetooth = new H4350Bluetooth(uart, clock);
+    board.AttachBluetooth(*dev->h4350Bluetooth);
+}
+
 void deviceAttachTreoBluetooth(Device* dev, Treo650BootBoard& board, GetEmuTime clock) {
     dev->bcm2035 = bcm2035Init(clock, nullptr, true);
     board.ConnectBluetooth(dev->bcm2035);
@@ -1147,17 +1168,40 @@ bool deviceSetBluetooth(Device* dev,const std::string& path,std::string& error){
         dev->bluetoothAddress=deviceNewBluetoothAddress();deviceApplyBluetoothAddress(dev);
     }
     if(dev->tg50)return tg50BoardBluetooth(dev->tg50)->SetBackend(path,error);
+    if (dev->h4350Bluetooth) return dev->h4350Bluetooth->SetBackend(path, error);
     if(!dev->bcm2035){error="No Bluetooth controller on this board.";return false;}
     return bcm2035SetBackend(dev->bcm2035,path,error);
 }
-std::string deviceBluetoothState(Device* dev){if(dev->tg50){return tg50BoardBluetooth(dev->tg50)->State();}return bcm2035BackendState(dev->bcm2035);}
-void deviceBeginBluetoothCheckpoint(Device* dev){if(dev->tg50){tg50BoardBluetooth(dev->tg50)->BeginCheckpoint();return;}bcm2035BeginCheckpoint(dev->bcm2035);}
-void deviceEndBluetoothCheckpoint(Device* dev,bool sleeping){if(dev->tg50){tg50BoardBluetooth(dev->tg50)->EndCheckpoint(sleeping);return;}bcm2035EndCheckpoint(dev->bcm2035,sleeping);}
+std::string deviceBluetoothState(Device* dev) {
+    if (dev->h4350Bluetooth) return dev->h4350Bluetooth->State();
+    if (dev->tg50) return tg50BoardBluetooth(dev->tg50)->State();
+    return bcm2035BackendState(dev->bcm2035);
+}
+void deviceBeginBluetoothCheckpoint(Device* dev) {
+    if (dev->h4350Bluetooth) dev->h4350Bluetooth->BeginCheckpoint();
+    else if (dev->tg50) tg50BoardBluetooth(dev->tg50)->BeginCheckpoint();
+    else bcm2035BeginCheckpoint(dev->bcm2035);
+}
+void deviceEndBluetoothCheckpoint(Device* dev, bool sleeping) {
+    if (dev->h4350Bluetooth) dev->h4350Bluetooth->EndCheckpoint(sleeping);
+    else if (dev->tg50) tg50BoardBluetooth(dev->tg50)->EndCheckpoint(sleeping);
+    else bcm2035EndCheckpoint(dev->bcm2035, sleeping);
+}
 void deviceServiceBluetoothReset(Device* dev){if(dev->tg50)tg50BoardBluetooth(dev->tg50)->ServiceReset();}
-void deviceSuspendBluetooth(Device* dev){if(dev->tg50){tg50BoardBluetooth(dev->tg50)->Suspend();return;}bcm2035Suspend(dev->bcm2035);}
+void deviceSuspendBluetooth(Device* dev) {
+    if (dev->h4350Bluetooth) dev->h4350Bluetooth->Suspend();
+    else if (dev->tg50) tg50BoardBluetooth(dev->tg50)->Suspend();
+    else bcm2035Suspend(dev->bcm2035);
+}
 void deviceBluetoothPinsChanged(Device* dev){if(dev->tg50){tg50BoardBluetooth(dev->tg50)->PinsChanged();return;}bcm2035PowerChanged(dev->bcm2035);}
-void deviceBluetoothStateReplaced(Device* dev){if(dev->tg50){tg50BoardBluetooth(dev->tg50)->Reset();return;}bcm2035Suspend(dev->bcm2035);}
+void deviceBluetoothStateReplaced(Device* dev) {
+    if (dev->h4350Bluetooth) dev->h4350Bluetooth->Suspend();
+    else if (dev->tg50) tg50BoardBluetooth(dev->tg50)->Reset();
+    else bcm2035Suspend(dev->bcm2035);
+}
 void deviceStopBluetooth(Device* dev){
+    delete dev->h4350Bluetooth;
+    dev->h4350Bluetooth = nullptr;
     if(dev->tg50){tg50BoardBluetooth(dev->tg50)->Reset();return;}
     if(!dev->bcm2035)return;
     if (!dev->treoBoot) {
@@ -1185,7 +1229,7 @@ void deviceDestroy(Device *dev) {
         mt9v111Destroy(dev->mt9v111);
     } else if (dev->tg50) {
         tg50BoardDestroy(dev->tg50);
-    } else {
+    } else if (dev->type != deviceTypeH4350) {
         return;
     }
     free(dev);

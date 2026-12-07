@@ -70,7 +70,7 @@ inline CardInstallResult installToSdCard(SoC& soc, const std::filesystem::path& 
         if (startCab && cabFile(source)) {
             in.clear();
             in.seekg(0);
-            if (in) autorun = stageWinCeAutorun(fat, read, int64_t(size));
+            if (in) autorun = stageWinCeAutorun(fat, read, int64_t(size), soc.GetDeviceType() == deviceTypeH4350);
         }
     } catch (const std::exception& e) {
         result = {false, "card", e.what()};

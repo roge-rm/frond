@@ -19,7 +19,7 @@
 enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, right, select, power, tasks, notes,
                                media, music, phone, memo, graffiti, back, legend, stick, action, function,
                                trigger, bluetooth, inbox, start, ok, wireless, taskSwitch, today,
-                               calendarGrid, menu, phoneEnd, rotate, contextMenu, close };
+                               calendarGrid, menu, phoneEnd, rotate, contextMenu, close, record };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
@@ -713,8 +713,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // switcher), the outer ones higher, round a chrome five-way in a chrome band, their lower
     // halves on the navy deck, then the thumb keyboard: ten columns on a 45-unit pitch in four
     // rows 44 units apart, each row sagging 24 units in the middle. Hiding the keyboard leaves
-    // the row and drops the deck. The keyboard keys take placeholder ids from the keyboard range
-    // until a board maps them.
+    // the row and drops the deck.
     static const DeviceButton h4350[] = {
         {keyIdHard1, {54,26,40,40}, "Calendar", DeviceControlIcon::calendarGrid},
         {keyIdHard2, {124,32,40,40}, "Contacts", DeviceControlIcon::contacts},
@@ -725,6 +724,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdLeft, {196,38,22,24}, "Left", DeviceControlIcon::left},
         {keyIdRight, {262,38,22,24}, "Right", DeviceControlIcon::right},
         {keyIdSelect, {220,36,40,28}, "Select", DeviceControlIcon::select},
+        {keyIdVoice, {10,24,24,30}, "Record", DeviceControlIcon::record},
         {h4350Key(0), {19,88,34,32}, "Q", DeviceControlIcon::legend, 0, kb},
         {h4350Key(1), {64,97,34,32}, "W", DeviceControlIcon::legend, 0, kb},
         {h4350Key(2), {109,105,34,32}, "E", DeviceControlIcon::legend, 0, kb},

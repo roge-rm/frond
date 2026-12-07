@@ -13,6 +13,8 @@ constexpr uint16_t protocolPap = 0xc023;
 constexpr uint16_t protocolIpcp = 0x8021;
 // Configure-Request resend time and tries (RFC 1661's defaults).
 constexpr uint64_t restartTime = 3 * second;
+// The h4350's USB peer can retry twice at three-second intervals before its first IPv4 packet.
+constexpr uint64_t usbIpcpAckWindow = 2 * restartTime + second;
 constexpr unsigned maxConfigure = 10;
 // A frame longer than this (a 1500-byte MRU plus header and FCS) is dropped.
 constexpr size_t frameLimit = 1600;
@@ -266,7 +268,14 @@ void PppServer::Packet(uint16_t protocol, const std::vector<uint8_t>& packet, ui
     } else if (protocol == protocolIpcp) {
         if (phase == Phase::Network) Ipcp(packet, now);
     } else if (protocol == protocolIp) {
-        if (phase == Phase::Network && IpcpOpen()) network.Input(packet.data(), packet.size(), now);
+        if (phase != Phase::Network || !IpcpOpen()) return;
+        if (options.legacyActiveSyncUsb && !ipcp.peerTraffic && packet.size() >= 20 &&
+            packet[0] >> 4 == 4 && Get32(packet.data() + 12) == frondNet::guestAddress) {
+            const size_t header = 4 * (packet[0] & 15);
+            const size_t length = (size_t(packet[2]) << 8) | packet[3];
+            ipcp.peerTraffic = header >= 20 && length >= header && length <= packet.size();
+        }
+        network.Input(packet.data(), packet.size(), now);
     } else {
         std::vector<uint8_t> data{uint8_t(protocol >> 8), uint8_t(protocol)};
         data.insert(data.end(), packet.begin(), packet.begin() + long(std::min<size_t>(packet.size(), 1400)));
@@ -296,8 +305,8 @@ void PppServer::IpcpRequest(uint64_t now) {
 
 void PppServer::LcpOpened(uint64_t now) {
     sendAccm = guestAccm;
-    sendPfc = guestPfc;
-    sendAcfc = guestAcfc;
+    sendPfc = guestPfc && !options.legacyActiveSync;
+    sendAcfc = guestAcfc && !options.legacyActiveSync;
     if (askAuth && !authenticated) {
         phase = Phase::Authenticate;
         return;
@@ -435,6 +444,17 @@ void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
     const std::vector<uint8_t> data(packet.begin() + 4, packet.begin() + long(length));
     switch (code) {
         case ConfigureRequest: {
+            const bool repeated = options.legacyActiveSync && ipcp.ackedTheirs &&
+                id == ipcp.peerId && data == ipcp.peerOptions;
+            if (repeated && (IpcpOpen() || options.legacyActiveSyncUsb)) {
+                // IPv4 from the guest confirms delivery of the first ACK. A duplicate ACK makes WM2003 restart IPCP.
+                if (!options.legacyActiveSyncUsb ||
+                    (!ipcp.peerTraffic && now - ipcp.peerAckAt >= usbIpcpAckWindow)) {
+                    ipcp.peerAckAt = now;
+                    Control(protocolIpcp, ConfigureAck, id, data);
+                }
+                return;
+            }
             if (IpcpOpen()) {
                 ipcp.Reset();
                 OpenNetwork(now);
@@ -458,6 +478,11 @@ void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
                 Control(protocolIpcp, ConfigureNak, id, nak);
             } else {
                 ipcp.ackedTheirs = true;
+                if (options.legacyActiveSync) {
+                    ipcp.peerId = id;
+                    ipcp.peerAckAt = now;
+                    ipcp.peerOptions = data;
+                }
                 Control(protocolIpcp, ConfigureAck, id, data);
             }
             break;

@@ -25,6 +25,7 @@ void pxa255UdcLoad(Pxa255Udc*, SavestateLoader<ChunkType>&);
 // Clock changes stop transfers without discarding endpoint state.
 void pxa255UdcSetClockEnabled(Pxa255Udc*, bool enabled, bool refresh = true);
 bool pxa255UdcHostReset(Pxa255Udc*);
+void pxa255UdcHostSuspend(Pxa255Udc*);
 bool pxa255UdcHostFrame(Pxa255Udc*);
 bool pxa255UdcHostEnabled(const Pxa255Udc*);
 bool pxa255UdcHostListening(const Pxa255Udc*);

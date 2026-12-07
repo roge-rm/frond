@@ -407,6 +407,39 @@ inline TreoHostKey treoHostKey(const SDL_Keysym& event) {
     }
 }
 
+inline KeyId h4350HostKey(const SDL_Keysym& event) {
+    constexpr int letters[]{10, 25, 23, 12, 2, 13, 14, 15, 7, 16, 17, 18, 27,
+                            26, 8, 9, 0, 3, 11, 4, 6, 24, 1, 22, 5, 21};
+    if (event.sym >= SDLK_a && event.sym <= SDLK_z)
+        return h4350Key(letters[event.sym - SDLK_a]);
+    if (event.sym == SDLK_QUESTION || (event.scancode == SDL_SCANCODE_SLASH && (event.mod & KMOD_SHIFT)))
+        return h4350Key(37);
+    switch (event.scancode) {
+        case SDL_SCANCODE_BACKSPACE: return h4350Key(19);
+        case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return h4350Key(20);
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return h4350Key(29);
+        case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return h4350Key(30);
+        case SDL_SCANCODE_TAB: return h4350Key(31);
+        case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_MENU: return h4350Key(32);
+        case SDL_SCANCODE_SPACE: return h4350Key(34);
+        case SDL_SCANCODE_PERIOD: case SDL_SCANCODE_KP_PERIOD: return h4350Key(35);
+        case SDL_SCANCODE_COMMA: return h4350Key(36);
+        case SDL_SCANCODE_APOSTROPHE: return h4350Key(38);
+        default: return keyInvalid;
+    }
+}
+
+// The blue legends for the host's digits and slash.
+inline KeyId h4350HostFunctionKey(SDL_Scancode scan) {
+    constexpr int digits[]{6, 7, 8, 16, 17, 18, 26, 27, 28, 36};
+    if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0)
+        return h4350Key(digits[scan - SDL_SCANCODE_1]);
+    if (scan >= SDL_SCANCODE_KP_1 && scan <= SDL_SCANCODE_KP_0)
+        return h4350Key(digits[scan - SDL_SCANCODE_KP_1]);
+    if (scan == SDL_SCANCODE_SLASH || scan == SDL_SCANCODE_KP_DIVIDE) return h4350Key(9);
+    return keyInvalid;
+}
+
 inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {
     if (profile.style != DeviceControlStyle::tg50) return keyInvalid;
     switch (scan) {

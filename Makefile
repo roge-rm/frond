@@ -109,6 +109,23 @@ out/frond-sync: $(COMMON_LIB) core/src/common/sync/SyncTool.cpp
 	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Wno-unused-parameter -Icore/src/common/sync core/src/common/sync/SyncTool.cpp \
 		$(COMMON_LIB) -lpthread -o out/frond-sync$(EXE_SUFFIX)
 
+# The h4350's legacy ActiveSync PPP helper, run through tools/palm-pppd.sh --rapi-port.
+out/frond-legacy-ppp: $(COMMON_NET_LIB) $(COMMON_LIB) tools/frond-legacy-ppp.cpp
+	mkdir -p out
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Icore/src/common tools/frond-legacy-ppp.cpp \
+		$(COMMON_NET_LIB) $(COMMON_LIB) -lpthread $(shell pkg-config --libs slirp) -o $@
+
+# The h4350 DiskOnChip writer that tools/ipaq-h4350-import.py runs.
+H4350_DOC_DIR = core/src/uarm/uarm
+H4350_DOC_IMAGE = $(H4350_DOC_DIR)/h4350_doc_image.cpp $(H4350_DOC_DIR)/h4350_doc_ecc.cpp
+H4350_DOC_FLAGS = -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -I$(H4350_DOC_DIR) -Icore/src/common
+
+.PHONY: ipaq-h4350-doc
+ipaq-h4350-doc: $(OBJ_ROOT)/ipaq-h4350-doc
+$(OBJ_ROOT)/ipaq-h4350-doc: tools/ipaq-h4350-doc.cpp $(H4350_DOC_IMAGE) $(H4350_DOC_DIR)/h4350_doc.h core/src/common/h4350_firmware.h
+	mkdir -p $(OBJ_ROOT)
+	$(CXX) $(H4350_DOC_FLAGS) tools/ipaq-h4350-doc.cpp $(H4350_DOC_IMAGE) -o $@
+
 .PHONY: out/frond
 
 # Empties OBJ_ROOT and out/ and leaves them in place, as either can be a link. The rest of build/

@@ -25,6 +25,9 @@ class PppServer : public ModemLine {
         // Ask the guest to log in with PAP during LCP.
         bool askPap = false;
         uint64_t ipcpStartDelayNs = 0;
+        // Keep full PPP headers and acknowledge repeated IPCP options for the legacy cable peer.
+        bool legacyActiveSync = false;
+        bool legacyActiveSyncUsb = false;
     };
     enum class Phase { Idle, Login, Establish, Authenticate, Network, Terminating, Down };
 
@@ -55,6 +58,10 @@ class PppServer : public ModemLine {
         uint8_t id{0};
         unsigned tries{0};
         uint64_t retryAt{0};
+        uint8_t peerId{};
+        uint64_t peerAckAt{};
+        bool peerTraffic{};
+        std::vector<uint8_t> peerOptions;
         void Reset() { *this = Negotiation{}; }
     };
 

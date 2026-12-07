@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <vector>
 #include "device_profile5.h"
+#include "h4350_firmware.h"
 #include "treo650_firmware.h"
 #include "hplx_firmware.h"
 #include "sibo_firmware.h"
@@ -82,6 +83,8 @@ inline QString mdeOtherImage(QFile& file) {
     return QString::fromStdString(deviceEmulator::OtherImageId(bytes, data.size()));
 }
 
+inline constexpr Device h4350Device = static_cast<Device>(deviceTypeH4350);
+inline bool isH4350(Device device) { return device == h4350Device; }
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
@@ -135,6 +138,8 @@ inline bool nandBootDevice(Device device) {
     return device != Device::automatic && profile(device).detect == DeviceDetect5::nandBoot;
 }
 
+inline bool singleNandDevice(Device device) { return nandBootDevice(device) || isH4350(device); }
+
 inline QString deviceName(Device device) { return QString::fromUtf8(profile(device).displayName); }
 inline bool isZodiac(Device device) {
     return device != Device::automatic && profile(device).board == DeviceBoard5::imx1Zodiac;
@@ -158,6 +163,7 @@ inline bool runs(Device device, DeviceHardware5 part) { return deviceProfileRuns
 inline QString hardwareReason() { return QString::fromLatin1(deviceHardwareReason5); }
 // The tooltip of a part's row: the reason when it's greyed, else tip.
 inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& tip = {}) {
+    if (isH4350(device) && part == DeviceHardware5::usb) return QString::fromLatin1(h4350UsbReason5);
     return has(device, part) && !runs(device, part) ? hardwareReason() : tip;
 }
 // Palm's infrared keyboard. The Dana, Treo, Psion, HP 360LX and Zaurus use their built-in keyboards.
@@ -185,7 +191,7 @@ inline bool palmOs(Device device) {
 }
 // Windows CE installs through the SD card.
 inline bool installsToCard(Device device) {
-    return device != Device::automatic && profile(device).board == DeviceBoard5::s3c2442Rx1950;
+    return isH4350(device) || (device != Device::automatic && profile(device).board == DeviceBoard5::s3c2442Rx1950);
 }
 // A Psion (EPOC): installs .sis files and reaches its C: drive over the PLP link.
 inline bool isPsion(Device device) {
@@ -196,6 +202,9 @@ inline bool screenOnlyChoice(Device device) { return isSibo(device) || (isPsion(
 inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && capabilities(device).serial; }
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
+inline bool headphonesSupported(Device device) {
+    return isH4350(device) || isZaurus(device) || deviceProfileHasPalmBoardInputs5(int(device));
+}
 // Windows CE hard reset: a clean boot with the user store wiped (rx1950) or the RAM cleared (HP 360LX).
 inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device) || isMde(device); }
 // The infrared phone links on the HP 360LX but its infrared dial-up isn't checked, so the choice is greyed.
@@ -205,7 +214,7 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
 inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
@@ -330,6 +339,15 @@ inline Header norHeader(QFile& nor) {
     return Header::other;
 }
 
+inline QString h4350ImageError(QFile& file) {
+    H4350Doc::ImageLayout layout;
+    const auto* error = H4350Doc::InspectLayout(file.size(), [&](unsigned page, auto& data) {
+        return file.seek(qint64(page) * H4350Doc::pageBytes) &&
+               file.read(reinterpret_cast<char*>(data.data()), data.size()) == qint64(data.size());
+    }, layout);
+    return error ? QString::fromLatin1(error) : QString();
+}
+
 inline bool z22Nand(QFile& file) {
     return palmZ22NandImage5(file.size(), [&](size_t at, uint8_t* bytes, size_t count) {
         return file.seek(at) && file.read(reinterpret_cast<char*>(bytes), count) == qint64(count);
@@ -439,6 +457,7 @@ inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
     if (mdeImage(nor) || !mdeOtherImage(nor).isEmpty()) return mdeDevice;
+    if (pickerOffers(deviceTypeH4350) && h4350ImageError(nor).isEmpty()) return h4350Device;
     if (deviceProfile5(deviceTypePalmZ22)->frontend.available && z22Nand(nor)) return Device::z22;
     if (const auto sibo = siboRom(nor); sibo != deviceTypeInvalid && pickerOffers(sibo)) return static_cast<Device>(sibo);
     if (pickerOffers(deviceTypeHp360lx) && hp360lxRom(nor)) return static_cast<Device>(deviceTypeHp360lx);
@@ -499,6 +518,17 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         if (!nandPath.isEmpty()) return QStringLiteral("Microsoft Device Emulator takes one image.");
         if (resolved) *resolved = mdeDevice;
         return {};
+    }
+    if (isH4350(chosen) || nor.size() == qint64(H4350Doc::rawBytes)) {
+        const auto error = h4350ImageError(nor);
+        if (isH4350(chosen) && !error.isEmpty()) return error;
+        if (error.isEmpty()) {
+            if (chosen != Device::automatic && !isH4350(chosen))
+                return QStringLiteral("This is an HP iPAQ h4350 DiskOnChip image. Choose HP iPAQ h4350.");
+            if (!nandPath.isEmpty()) return QStringLiteral("The HP iPAQ h4350 takes one DiskOnChip image.");
+            if (resolved) *resolved = h4350Device;
+            return {};
+        }
     }
     const bool bootNand = z22Nand(nor);
     if (bootNand || nandBootDevice(chosen)) {
@@ -625,6 +655,8 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                                         : QStringLiteral("Choose a readable NAND file, or leave it empty.");
     }
     if (nandGiven && z22Nand(nand)) return QStringLiteral("This NAND image is for the Palm Z22.");
+    if (nandGiven && h4350ImageError(nand).isEmpty())
+        return QStringLiteral("This DiskOnChip image is for the HP iPAQ h4350.");
     if (deviceProfileValidateFirmware5(profile->deviceType, nor.size(), nandGiven ? nand.size() : profile->nandSize,
                                        false, nandGiven, info.variant) != DeviceFirmwareError5::none)
         return device == Device::tx ? QStringLiteral("Choose a 16 MiB NOR image and a 132 MiB raw NAND image for the Palm TX.")

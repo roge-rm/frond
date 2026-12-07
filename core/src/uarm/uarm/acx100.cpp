@@ -9,7 +9,8 @@ namespace {
     // Registers (byte offsets in the chip's window).
     enum : uint32_t {
         regSoftReset = 0x00, regRegAddress = 0x04, regRegData = 0x08, regMemAddress = 0x14, regMemData = 0x18,
-        regMemControl = 0x1c, regEndianControl = 0x20, regIntTrigger = 0x7c, regIrqMask = 0x98, regIrqStatus = 0xa4,
+        regMemControl = 0x1c, regEndianControl = 0x20, regIdentification = 0x24, regIntTrigger = 0x7c,
+        regIrqMask = 0x98, regIrqStatus = 0xa4,
         regIrqAck = 0xac, regTime = 0x204, regEepromControl = 0x250, regEepromAddress = 0x254, regEepromData = 0x258,
         regPhyAddress = 0x268, regPhyData = 0x26c, regPhyControl = 0x270, regCommandMailbox = 0x2a4,
         regInfoMailbox = 0x2a8, regEepromStart = 0x2d0, regEcpuControl = 0x2d8, regChipId = 0x900,
@@ -43,8 +44,6 @@ namespace {
     constexpr uint64_t bootNs = 1000000;
     // ASSUMPTION "ACX100 scan channels": a scan visits channels 1 to 11, chan_duration TU each (100 TU when the
     // driver gives none).
-    constexpr unsigned scanFirst = 1, scanLast = 11;
-    constexpr uint64_t tuNs = 1024000;
     // The station address the firmware reports (locally administered, "FrACX").
     const uint8_t defaultMac[6] = {0x02, 0x46, 0x72, 0x41, 0x43, 0x58};
     uint32_t le32(const std::vector<uint8_t>& b, size_t at) {
@@ -59,7 +58,7 @@ namespace {
     }
 }
 
-Acx100::Acx100() : memory(memoryBytes) {
+Acx100::Acx100(Board board) : board(board), memory(memoryBytes) {
     std::memcpy(stationMac, defaultMac, 6);
     reset();
 }
@@ -180,6 +179,8 @@ uint32_t Acx100::reg(uint32_t offset, uint64_t now) {
         case regMemAddress: return memAddress;
         case regMemControl: return memControl;
         case regEndianControl: return endianControl;
+        // The h4350 socket driver checks these values before it reads the CIS.
+        case regIdentification: return board == Board::h4350 ? 0x01030505 : miscRegs[offset >> 2];
         case regIntTrigger: return 0;
         case regIrqMask: return irqMask;
         case regIrqStatus: return irqStatus;
@@ -187,8 +188,8 @@ uint32_t Acx100::reg(uint32_t offset, uint64_t now) {
         case regTime: return uint32_t(now / 1000);
         case regEepromControl: return eepromControl;
         case regEepromAddress: return eepromAddress;
-        // ASSUMPTION "ACX100 EEPROM blank": every EEPROM byte reads 0 (the driver only reads byte 3).
-        case regEepromData: return 0;
+        // The h4350 socket driver expects EEPROM version 2. Other bytes read as zero.
+        case regEepromData: return board == Board::h4350 && eepromAddress == 0 ? 2 : 0;
         case regPhyAddress: return phyAddress;
         case regPhyData: return phyData;
         case regPhyControl: return phyControl;
@@ -512,7 +513,7 @@ bool Acx100::airReceive(const uint8_t* frame, size_t size, unsigned onChannel, u
     std::vector<uint32_t> chain;
     for (uint32_t i = 0; i < rxBlocks && chain.size() < need; ++i)
         if (!rxBlockUsed[i]) chain.push_back(rxPool + i * blockSize);
-    if (chain.size() < need) {
+    if (chain.empty() || chain.size() < need) {
         ++rxDropped;
         log("RX pool full");
         return false;
@@ -555,8 +556,8 @@ bool Acx100::airReceive(const uint8_t* frame, size_t size, unsigned onChannel, u
 void Acx100::startScan(const std::vector<uint8_t>& p, uint64_t now) {
     const uint16_t count = le16(p, 0), duration = le16(p, 8);
     scanActive = !(p[7] & 1);
-    scanDwell = (duration && duration < 1000 ? duration : 100) * tuNs;
-    scanLeft = (count == 0 ? 1 : std::min<uint16_t>(count, 4)) * (scanLast - scanFirst + 1);
+    scanDwell = (duration && duration <= maxScanDwellTu ? duration : 100) * tuNs;
+    scanLeft = (count == 0 ? 1 : std::min<uint16_t>(count, maxScanRounds)) * (scanLast - scanFirst + 1);
     scanChannelBefore = channel;
     scanning = true;
     scanChannel = 0;

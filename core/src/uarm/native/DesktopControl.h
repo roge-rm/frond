@@ -1148,7 +1148,7 @@ class DesktopControl {
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "zaurus-lid" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
             if (auto* device = dynamic_cast<deviceEmulator::Soc*>(ctx.soc)) {
                 if (device->PowerSleeping()) return {false, "asleep", "Windows Mobile is asleep."};
@@ -1255,6 +1255,17 @@ class DesktopControl {
         if (command == "power-state") {
             return {true, "power", std::string(ctx.soc->PowerSleeping() ? "asleep" : "awake") +
                                        " wakes=" + std::to_string(ctx.soc->PowerWakes())};
+        }
+        if (command == "ipaq-battery-door") {
+            if (ctx.soc->GetDeviceType() != deviceTypeH4350)
+                return {false, "unsupported", "This device has no iPAQ battery door control."};
+            auto& ipaq = *static_cast<SocPXA*>(ctx.soc);
+            if (!path.empty()) {
+                if (path != "open" && path != "closed")
+                    return {false, "argument", "Use open or closed."};
+                ipaq.SetH4350BatteryDoor(path == "open");
+            }
+            return {true, "battery-door", ipaq.H4350BatteryDoorOpen() ? "open" : "closed"};
         }
         const auto& caps = capabilities(ctx);
         if (!caps.serial && command == "serial-mode")
@@ -1418,6 +1429,8 @@ class DesktopControl {
             return {true, "sync", "Starting ActiveSync over USB."};
         }
         if (command == "sync-start") {
+            if (ctx.soc->GetDeviceType() == deviceTypeH4350)
+                return {false, "unsupported", "Use a SynCE connection for the h4350."};
             if (UsbHostBridge::NetworkLink(ctx.soc)) return {false, "unsupported", "Use activesync-start on Windows Mobile."};
             // Puts the HotSync port on the sync manager (USB where the device has it, else serial)
             // unless one already is, then presses HotSync as the cradle button does.
@@ -1673,6 +1686,8 @@ class DesktopControl {
                 return {false, "unsupported", "Use a serial endpoint with plptools for Remote Link."};
             if (dynamic_cast<SocS3C2442*>(ctx.soc) && config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use activesync-start serial."};
+            if (ctx.soc->GetDeviceType() == deviceTypeH4350 && config.kind == HostSerial::Kind::syncManager)
+                return {false, "argument", "Use a PTY, TCP or Unix endpoint for the h4350's serial ActiveSync."};
             if (ctx.modem) ctx.modem->Stop();
             if (ctx.serialPrinter) ctx.serialPrinter->Stop();
             if (ctx.wprtPrinter) ctx.wprtPrinter->Stop();
@@ -2128,9 +2143,10 @@ class DesktopControl {
             std::string error;
             const auto device = ctx.soc->GetDeviceType();
             const bool jogControls = device == deviceTypeTG50 || deviceTypeIsPsionEpoc5(device);
-            if (!parseDisplayChange(path, jogControls || device == deviceTypeHp360lx || device == deviceTypeTreo650 ||
-                                    device == deviceTypeMicrosoftDeviceEmulator || deviceTypeIsSibo5(device), jogControls,
-                                    change, error))
+            const bool keyboard = jogControls || device == deviceTypeHp360lx || device == deviceTypeTreo650 ||
+                                  device == deviceTypeMicrosoftDeviceEmulator || deviceTypeIsSibo5(device) ||
+                                  device == deviceTypeH4350;
+            if (!parseDisplayChange(path, keyboard, jogControls, change, error))
                 return {false, "argument", error};
             ctx.changeDisplay(change);
             return {true, "display", "queued"};

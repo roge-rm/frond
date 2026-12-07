@@ -23,6 +23,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::spitzNand: return "spitz-nand";
         case DeviceCohort5::epoc: return "epoc-rom";
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
+        case DeviceCohort5::h4350DiskOnChip: return "h4350-diskonchip";
         case DeviceCohort5::hplxRom: return "hplx-rom";
         case DeviceCohort5::siboRom: return "sibo-rom";
         case DeviceCohort5::deviceEmulator: return "device-emulator";
@@ -82,6 +83,7 @@ int main() {
                       : p.support == DeviceSupport5::zire72Desktop ? "zire72-desktop"
                       : p.support == DeviceSupport5::experimentalDesktop ? "experimental-desktop"
                       : p.support == DeviceSupport5::deviceEmulatorDesktop ? "device-emulator-desktop"
+                      : p.support == DeviceSupport5::desktop ? "desktop"
                       : p.support == DeviceSupport5::staged ? "staged"
                       : p.support == DeviceSupport5::reserved ? "reserved" : "inherited-unverified")
                   << "\",\"nor_bytes\":";

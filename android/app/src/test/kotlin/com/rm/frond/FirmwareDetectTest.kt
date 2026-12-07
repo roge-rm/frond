@@ -51,6 +51,51 @@ class FirmwareDetectTest {
         assertEquals("sprint", keep.readText())
     }
 
+    @Test fun h4350TakesOneRawDiskOnChipImage() {
+        val device = checkNotNull(Device.byId(Device.H4350_ID))
+        val flash = tmp.newFile("h4350.raw")
+        val secondary = File(tmp.root, "nand.bin")
+        val geometry = 1056L * 32
+        val first = 8
+        val last = 100
+        val xip = first * geometry + 2 * 1056 + 0x40
+        RandomAccessFile(flash, "rw").use { image ->
+            fun put(at: Long, bytes: ByteArray) { image.seek(at); image.write(bytes) }
+            fun word(at: Long, value: Int) {
+                put(at, ByteArray(4) { (value ushr (8 * it)).toByte() })
+            }
+            image.setLength(34_603_008)
+            put(0, ByteArray(1024) { 0xff.toByte() })
+            val header = 3 * geometry
+            put(header, "BNAND".toByteArray())
+            word(header + 12, 1)
+            word(header + 16, 2)
+            word(header + 64, last - first + 1)
+            word(header + 68, first)
+            word(header + 72, last)
+            word(header + 76, 0x40000000)
+            val mbr = first * geometry
+            put(mbr + 450, byteArrayOf(0x21))
+            word(mbr + 454, 4)
+            word(mbr + 458, 0x180000 / 512)
+            put(mbr + 510, byteArrayOf(0x55, 0xaa.toByte()))
+            put(xip, "ECEC".toByteArray())
+        }
+        assertEquals(device, Firmware.detect(flash))
+        assertNull(Firmware.check(device, flash, null))
+        assertTrue(Firmware.ready(device, flash, secondary))
+        assertEquals("The HP iPAQ h4350 takes one DiskOnChip image.", Firmware.check(device, flash, flash))
+        assertEquals("This is an HP iPAQ h4350 DiskOnChip image. Choose HP iPAQ h4350.", Firmware.check(Device.E2, flash, null))
+        assertEquals("This DiskOnChip image is for the HP iPAQ h4350.", Firmware.check(Device.E2, secondary, flash))
+        RandomAccessFile(flash, "rw").use { image ->
+            image.seek(xip)
+            image.write("junk".toByteArray())
+        }
+        assertNull(Firmware.detect(flash))
+        assertEquals("Missing h4350 kernel XIP signature", Firmware.check(device, flash, null))
+        assertFalse(Firmware.ready(device, flash, secondary))
+    }
+
     @Test fun palmZ22TakesOneRawNandImage() {
         val device = checkNotNull(Device.byId("palm-z22"))
         assertEquals("NAND image", device.firmwareLabel)

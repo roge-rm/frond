@@ -10,7 +10,7 @@
 static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
     return {
         [soc, mode] {
-            return mode != UsbBusHost::Mode::normal ? UsbDevicePort(soc->GetUsbController()) : soc->GetUsbPort();
+            return UsbBusHost::ByteLink(mode) ? soc->GetUsbPort() : UsbDevicePort(soc->GetUsbController());
         },
         [soc](bool attached) { soc->SetUsbTestCable(attached); },
         [soc] { return soc->UsbTestCableAttached(); },
@@ -31,7 +31,12 @@ bool UsbHostBridge::Start(SocPXA* soc, const Config& config, std::string& error)
         error = "The game controller is attached; detach it first.";
         return false;
     }
-    return Start(PxaBackend(soc, UsbBusHost::Mode::normal), config, error);
+    const auto mode = soc->GetDeviceType() == deviceTypeH4350 ? UsbBusHost::Mode::ipaqSerial : UsbBusHost::Mode::normal;
+    if (mode == UsbBusHost::Mode::ipaqSerial && config.kind == HostSerial::Kind::syncManager) {
+        error = "Use a PTY, TCP or Unix endpoint for the h4350's USB ActiveSync.";
+        return false;
+    }
+    return Start(PxaBackend(soc, mode), config, error);
 }
 
 bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string& error) {

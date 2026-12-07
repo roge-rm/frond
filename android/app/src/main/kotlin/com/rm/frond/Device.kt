@@ -121,14 +121,18 @@ data class Device internal constructor(
     fun has(part: String) = part in hardwarePresent
     fun runs(part: String) = part in hardwareSupported
     // The note on a greyed row for a part the device has, or null when it works or isn't there.
-    fun reasonFor(part: String): String? = if (has(part) && !runs(part)) HARDWARE_REASON else null
+    fun reasonFor(part: String): String? = when {
+        h4350 && part == USB -> "USB ActiveSync file transfer is unavailable"
+        has(part) && !runs(part) -> HARDWARE_REASON
+        else -> null
+    }
     // Palm OS device profiles use the core’s Palm guest services.
     val palmOs: Boolean get() = os == "palm-os"
     // Windows CE installs through the SD card.
-    val installsToCard: Boolean get() = rx1950
+    val installsToCard: Boolean get() = rx1950 || h4350
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo
-    val hardResetWorks: Boolean get() = palmOs || rx1950 || epoc || sibo || hp360lx || deviceEmulator
+    val hardResetWorks: Boolean get() = palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator
     // The HP 360LX links to the infrared phone but its infrared dial-up isn't checked: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && hp360lx) "Infrared dial-up isn't checked on this device" else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -158,7 +162,7 @@ data class Device internal constructor(
     // Lists only the hardware it has; the others grey out what isn't done yet.
     val listsPresentOnly: Boolean get() = runs68k || epoc || sibo
     // A drawn keyboard the Show keyboard setting hides.
-    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc || sibo || hp360lx || deviceEmulator || phoneRadio
+    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc || sibo || hp360lx || deviceEmulator || phoneRadio || h4350
     val phoneRadio: Boolean get() = treo650
     val screenOnlyChoice: Boolean get() = sibo || epoc && compactFlash
     // The name in the Add device and Import firmware lists.
@@ -179,8 +183,8 @@ data class Device internal constructor(
     val networkSupported: Boolean get() = runs(NETWORK)
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
-    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || id == "palm-treo650"
-    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650
+    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350
+    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || h4350
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
     // A 68k grey LCD has a contrast setting; a colour one is shown as the guest draws it.
@@ -193,10 +197,12 @@ data class Device internal constructor(
     val cardLabel: String get() = if (storageSlot == "memory-stick") "Memory Stick" else "SD card"
     val treo650: Boolean get() = id == "palm-treo650"
     val nandBoot: Boolean get() = detectKind == 5
+    val singleNand: Boolean get() = nandBoot || h4350
     val hasNand: Boolean get() = nandSize > 0
-    val hasSecondaryNand: Boolean get() = hasNand && !nandBoot && !treo650
+    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650
     val firmwareLabel: String get() = when {
         treo650 -> "Firmware updater (ZIP or EXE)"
+        h4350 -> "DiskOnChip image"
         nandBoot -> "NAND image"
         psion5mxPro -> "Bootloader image (v1.09)"
         deviceEmulator -> "Image file"
@@ -221,6 +227,7 @@ data class Device internal constructor(
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID
+    val h4350: Boolean get() = id == H4350_ID
     val hp360lx: Boolean get() = id == HP360LX_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
@@ -239,7 +246,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || deviceEmulator || id == "palm-treo650"
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || singleNand || deviceEmulator || treo650
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })
@@ -263,6 +270,7 @@ data class Device internal constructor(
         const val HARDWARE_REASON = "Not emulated yet"
         const val ZODIAC_ID = "tapwave-zodiac-2"
         const val RX1950_ID = "hp-ipaq-rx1950"
+        const val H4350_ID = "hp-ipaq-h4350"
         const val HP360LX_ID = "hp-360lx"
         const val ZAURUS_ID = "sharp-zaurus-sl-c3000"
         const val ZAURUS_C1000_ID = "sharp-zaurus-sl-c1000"

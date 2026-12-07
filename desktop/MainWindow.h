@@ -399,6 +399,8 @@ class MainWindow : public QMainWindow {
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};
     QCheckBox* zaurusBatteryDoor{nullptr};
+    QCheckBox* h4350BatteryDoor{};
+    QString h4350BatteryDoorState;
     QCheckBox* zaurusRemoteToggle{};
     QWidget* zaurusRemoteKeys{};
     QTimer* zaurusRemoteRelease{};

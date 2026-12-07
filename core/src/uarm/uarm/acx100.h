@@ -39,7 +39,8 @@ class Acx100 {
         irqScan = 0x2000, irqStarted = 0x4000,
     };
 
-    Acx100();
+    enum class Board { rx1950, h4350 };
+    explicit Acx100(Board board = Board::rx1950);
     // Power on or the reset line: registers to their reset values, the CPU halted, memory cleared.
     void reset();
     // Bus accesses at an offset in the chip's window, 2 or 4 bytes; now is guest nanoseconds.
@@ -79,11 +80,17 @@ class Acx100 {
         a.DoVector(memory, memoryBytes);
         a.Require(memory.size() == memoryBytes, "ACX100 memory");
         a.Do32(rxRingStart).Do32(rxNext).Do32(txRingStart).Do32(txNext).Do32(blockSize).Do32(rxPool).Do32(rxBlocks);
+        a.Require(blockSize <= UINT16_MAX, "ACX100 block size");
         a.DoVector(rxBlockUsed, 4096);
         a.Require(rxBlockUsed.size() == rxBlocks, "ACX100 RX blocks");
         a.Do32(channel).DoBool(rxOn).DoBool(txOn).DoBool(joined).DoBuffer(bssid, 6);
         a.DoBool(scanning).Do32(scanChannel).Do32(scanLeft).Do64(scanStepAt).Do64(scanDwell).Do32(scanChannelBefore);
         a.DoBool(scanActive).Do32(rxHeaderExtra);
+        a.Require(!scanning || (scanChannel >= scanFirst && scanChannel <= scanLast &&
+                                scanLeft <= maxScanRounds * (scanLast - scanFirst + 1) &&
+                                scanDwell >= tuNs && scanDwell <= maxScanDwellTu * tuNs &&
+                                scanDwell % tuNs == 0), "ACX100 active scan");
+        a.Require(rxHeaderExtra == 0 || rxHeaderExtra == 4, "ACX100 RX header");
         a.Do64(commands).Do64(txFrames).Do64(rxFrames).Do64(rxDropped);
         std::vector<uint8_t> flat = flattenSettings();
         a.DoVector(flat, 1u << 18);
@@ -94,6 +101,9 @@ class Acx100 {
    private:
     // Registers that only hold what's written.
     static constexpr unsigned miscCount = 0x1000 / 4;
+    static constexpr unsigned scanFirst = 1, scanLast = 11, maxScanRounds = 4, maxScanDwellTu = 999;
+    static constexpr uint64_t tuNs = 1024000;
+    Board board;
     uint32_t miscRegs[miscCount];
     std::vector<uint8_t> memory;
     bool started = false, booting = false;

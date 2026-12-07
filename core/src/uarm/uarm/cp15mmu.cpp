@@ -47,6 +47,7 @@ struct ArmCP15MMU {
     bool arm920Bootstrap;
     bool arm710;
     bool arm920IcacheIndexCompatibility;
+    bool xscaleCparReadAlias;
     Arm920DataCache dataCache;
 
     template <typename T>
@@ -460,7 +461,8 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             goto success;
 
         case 8:  // TLB ops
-            mmuTlbFlush(cp15->mmu);
+            if (cp15->xscale) mmuTlbInvalidate(cp15->mmu);
+            else mmuTlbFlush(cp15->mmu);
             // dcacheFlushPermInfo(cp15->dc);
             goto success;
 
@@ -517,7 +519,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             break;
 
         case 15:
-            if (cp15->xscale && op2 == 0 && CRm == 1) {  // CPAR on xscale
+            if (cp15->xscale && op2 == 0 && (CRm == 1 || (read && CRm == 0 && cp15->xscaleCparReadAlias))) {
                 if (read)
                     val = cpuGetCPAR(cp15->cpu);
                 else
@@ -602,6 +604,8 @@ struct ArmCP15MMU* cp15MMUInit(struct ArmCpu* cpu, struct ArmMmu* mmu, struct ic
 
     return cp15;
 }
+
+void cp15MMUEnableXscaleCparReadAlias(ArmCP15MMU* cp15) { cp15->xscaleCparReadAlias = true; }
 
 bool cp15MMUAlignmentEnabled(const struct ArmCP15MMU* cp15) {
     return (cp15->control & 2) != 0;

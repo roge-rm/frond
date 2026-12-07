@@ -272,7 +272,7 @@ void SoC::SetPcmSuspended(bool pcmSuspended) {
     OnSetPcmSuspended();
 }
 
-Buffer SoC::GetRomData() { return {.size = romGetSize(rom), .data = romGetData(rom)}; }
+Buffer SoC::GetRomData() { return rom ? Buffer{romGetSize(rom), romGetData(rom)} : Buffer{}; }
 
 struct Buffer SoC::GetNandData() { return nand ? nandGetData(nand) : Buffer{0, nullptr}; }
 

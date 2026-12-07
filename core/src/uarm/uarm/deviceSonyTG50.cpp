@@ -317,7 +317,7 @@ template <typename T> bool tg50BoardLoad(Tg50Board *board, T &loader, bool prese
         }
     }
     if (!tg50ucLoad(board->uc, loader, preserveInput) ||
-        !ad7873Load(board->touch, loader, preserveInput) ||
+        !ad7873Load(board->touch, loader, preserveInput ? Ad7873LoadInput::keepCurrent : Ad7873LoadInput::release) ||
         !ak4534Load(board->codec, loader, preserveInput) ||
         !an32502aLoad(board->pmic, loader, preserveInput) ||
         !(board->restoringReset ? (msCtrlrReset(board->ms),true) : msCtrlrLoad(board->ms, loader, preserveInput))) return false;

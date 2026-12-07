@@ -92,6 +92,19 @@ namespace {
         static_cast<commands::Context*>(context)->audioDriver.Start();
     }
 
+    void CmdNetworkMode(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        const auto* profile = deviceProfile5(soc.GetDeviceType());
+        if (!profile || !profile->capabilities.wifiOnlyNetwork) {
+            cout << "This device has no built-in Virtual Wi-Fi." << endl;
+            return;
+        }
+        if (args.size() > 1 || (args.size() == 1 && args[0] != "disabled" && args[0] != "wireless"))
+            return env.PrintUsage();
+        if (!args.empty()) soc.networkSimulation.SetMode(args[0]);
+        cout << "network: " << soc.networkSimulation.GetModeName() << endl;
+    }
+
     void CmdDisableAudio(vector<string> args, cli::CommandEnvironment& env, void* context) {
         static_cast<commands::Context*>(context)->audioDriver.Pause();
     }
@@ -805,6 +818,8 @@ namespace {
           .usage = "input-replay <file>",
           .description = "Load pen/key/snapshot events relative to now.",
           .cmd = CmdInputReplay},
+         {.name = "network-mode", .usage = "network-mode [disabled|wireless]",
+          .description = "Show or set the Virtual Wi-Fi mode.", .cmd = CmdNetworkMode},
          {.name = "save-nand",
           .usage = "save-nand <new NAND image>",
           .description = "Export the current raw NAND, including spare bytes.",

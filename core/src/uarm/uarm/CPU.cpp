@@ -53,7 +53,6 @@
 #define unlikely(x) __builtin_expect((x), 0)
 #define likely(x) __builtin_expect((x), 1)
 
-#define NO_SUPPORT_FCSE
 #define NO_STRICT_CPU
 #define NO_TRACE_PACE
 
@@ -300,7 +299,8 @@ struct ArmCpu {
     // various other cpu config options
     uint32_t vectorBase;  // address of vector base
 
-    uint32_t pid;  // for fcse
+    bool xscale;
+    uint32_t pid;  // for FCSE
 
     // Undefined instruction exceptions taken, and the last one's pc and instruction, for machines that
     // stop on them (cpuUndefinedTaken).
@@ -384,6 +384,7 @@ struct ArmCpu {
     uint32_t earlyAudioFrom[2]{};
     uint16_t breakPaceSyscall;
     uint32_t nativePc[2];
+    bool jitNativePcBreak;
     struct { uint32_t address; NativeCallback callback; void* context; } nativeCallbacks[8];
     uint8_t nativeCallDepth;
     bool nativeSessionActive;
@@ -718,10 +719,10 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
 
 // A host TLB hit's charge, from the page's info stored when the entry was filled.
 template <int size, bool write>
-static FORCE_INLINE void cpuPrvCostHostHit(struct ArmCpu *cpu, uint32_t va) {
+static FORCE_INLINE void cpuPrvCostHostHit(struct ArmCpu *cpu, uint32_t va, uint32_t mva) {
     const uint8_t info = cpu->hostTlbInfo[write][(va >> 12) & (HOST_TLB_SIZE - 1)];
-    cpuPrvCostAccess(cpu, va, info, write);
-    if constexpr (size == 8) cpuPrvCostAccess(cpu, va + 4, info, write);
+    cpuPrvCostAccess(cpu, mva, info, write);
+    if constexpr (size == 8) cpuPrvCostAccess(cpu, mva + 4, info, write);
 }
 
 // The ARM710T's charge for a fetch, load or store at va: cacheable with the page's C (info bit 0) and the
@@ -1034,9 +1035,17 @@ static void cpuPrvException(struct ArmCpu *cpu, uint32_t vector_pc, uint32_t lr,
     cpu->regs[REG_NO_PC] = vector_pc;
 }
 
-// The ARM920T's FCSE: a VA below 32 MB is moved to VA | PID, the MVA its caches, TLB and FAR use.
+// FCSE moves a VA below 32 MB to VA | PID, the MVA the caches, TLB and FAR use.
 static FORCE_INLINE uint32_t cpuPrvMva(const struct ArmCpu *cpu, uint32_t va) {
     return va < 0x02000000u ? va | cpu->pid : va;
+}
+
+static FORCE_INLINE uint32_t cpuPrvXscaleMva(const ArmCpu *cpu, uint32_t va) {
+    return cpu->xscale ? cpuPrvMva(cpu, va) : va;
+}
+
+static FORCE_INLINE bool cpuPrvHasFcse(const ArmCpu *cpu) {
+    return cpu->xscale || cpu->model == ArmCpuModel::arm920t;
 }
 
 // input addr is VA not MVA
@@ -1056,8 +1065,8 @@ static void cpuPrvHandleMemErr(struct ArmCpu *cpu, uint32_t addr, bool write, bo
                         ARM_SR_MODE_UND | ARM_SR_I);
         return;
     }
-    // FAR gets the MVA. Only the ARM920T path has the FCSE.
     if (cpuPrvArm920<kind>(cpu)) addr = cpuPrvMva(cpu, addr);
+    else addr = cpuPrvXscaleMva(cpu, addr);
 
     // The ARM710T keeps FSR and FAR for data aborts only.
     if (cpu->memorySystemKind == ARM_MEMORY_SYSTEM_MMU &&
@@ -1368,7 +1377,7 @@ static __attribute__((noinline)) void cpuPrvHostTlbFill(struct ArmCpu *cpu, uint
                                             bool privileged, uint8_t info) {
     const struct ArmMmu *mmu = cpu->memorySystem.mmu;
     if (mmu->transTablPA != MMU_DISABLED_TTP) {
-        if (mmu->tlb[va >> 12].gen != mmu->gen) return;
+        if (mmu->tlb[cpuPrvXscaleMva(cpu, va) >> 12].gen != mmu->gen) return;
     } else if (mmu->staleOn) {
         return;  // the stale D-cache window: every access goes through mmuStaleTranslate
     }
@@ -1413,7 +1422,7 @@ static __attribute__((noinline)) void cpuPrvJitFill(struct ArmCpu *cpu, uint32_t
                                                    bool privileged, uint8_t info) {
     const struct ArmMmu *mmu = cpu->memorySystem.mmu;
     if (mmu->transTablPA != MMU_DISABLED_TTP) {
-        if (mmu->tlb[va >> 12].gen != mmu->gen) return;
+        if (mmu->tlb[cpuPrvXscaleMva(cpu, va) >> 12].gen != mmu->gen) return;
     } else if (mmu->staleOn) {
         return;
     }
@@ -1679,8 +1688,11 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         }
     }
 
-    // The ARM920T's FCSE: the TLB and the D-cache model below are keyed by MVA.
-    if constexpr (arm920) vaddr = cpuPrvMva(cpu, vaddr);
+    // The host TLB stays keyed by VA. The guest TLB and cache model see the MVA.
+    uint32_t mva = vaddr;
+    if constexpr (arm920) mva = cpuPrvMva(cpu, vaddr);
+    else if constexpr (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && !arm710)
+        mva = cpuPrvXscaleMva(cpu, vaddr);
 
     // Only the ARM710T's Fast engine shares the host TLB with the lean data path.
     if constexpr (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && size <= 8) {
@@ -1690,7 +1702,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         if constexpr (write) {
             const struct HostTlbEntry &e = hostTlb.write[(vaddr >> 12) & (HOST_TLB_SIZE - 1)];
             if (likely(e.key == hostTlbKey(hostTlb.gen, vaddr, priviledged))) {
-                if (cpu->costMemory) cpuPrvCostHostHit<size, true>(cpu, vaddr);
+                if (cpu->costMemory) cpuPrvCostHostHit<size, true>(cpu, vaddr, mva);
                 if constexpr (arm710)
                     if (cpu->arm710Cost)
                         cpuPrvArm710CostAccess(cpu, vaddr, cpu->hostTlbInfo[1][(vaddr >> 12) & (HOST_TLB_SIZE - 1)], true);
@@ -1699,7 +1711,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         } else {
             const struct HostTlbEntry &e = hostTlb.read[(vaddr >> 12) & (HOST_TLB_SIZE - 1)];
             if (likely(e.key == hostTlbKey(hostTlb.gen, vaddr, priviledged))) {
-                if (cpu->costMemory) cpuPrvCostHostHit<size, false>(cpu, vaddr);
+                if (cpu->costMemory) cpuPrvCostHostHit<size, false>(cpu, vaddr, mva);
                 if constexpr (arm710)
                     if (cpu->arm710Cost)
                         cpuPrvArm710CostAccess(cpu, vaddr, cpu->hostTlbInfo[0][(vaddr >> 12) & (HOST_TLB_SIZE - 1)], false);
@@ -1715,7 +1727,7 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
     uint8_t costInfo = 0;
     if constexpr (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU) {
         MMUTranslateResult translateResult =
-            mmuTranslateCached<write, true>(cpu->memorySystem.mmu, vaddr, priviledged);
+            mmuTranslateCached<write, true>(cpu->memorySystem.mmu, mva, priviledged);
 
         if (!MMU_TRANSLATE_RESULT_OK(translateResult)) {
             if (fsrP) *fsrP = MMU_TRANSLATE_RESULT_FSR(translateResult);
@@ -1729,8 +1741,8 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         // Before the access, so a device read sees its own charge.
         if constexpr (!arm920) {
             if (cpu->costMemory) {
-                cpuPrvCostAccess(cpu, vaddr, costInfo, write);
-                if constexpr (size == 8) cpuPrvCostAccess(cpu, vaddr + 4, costInfo, write);
+                cpuPrvCostAccess(cpu, mva, costInfo, write);
+                if constexpr (size == 8) cpuPrvCostAccess(cpu, mva + 4, costInfo, write);
             }
         }
         if constexpr (arm710) {
@@ -1754,9 +1766,9 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
                   uint64_t(line) + 32 <= uint64_t(ram.ub))) {
                 const auto ctl = *cpu->cp15ControlWord;
                 if constexpr (!write && size <= 4) {
-                    if ((ctl & 4) && dc->readRecent<size>(vaddr, translateResult, buf)) return true;
+                    if ((ctl & 4) && dc->readRecent<size>(mva, translateResult, buf)) return true;
                 }
-                const auto result = dc->access(vaddr, translateResult, size, write, buf, ctl & 4, ctl & 0x4000);
+                const auto result = dc->access(mva, translateResult, size, write, buf, ctl & 4, ctl & 0x4000);
                 if (result == Arm920DataResult::ok) return true;
                 if (result == Arm920DataResult::unsupported) { if (fsrP) *fsrP = 0; return false; }
             }
@@ -2457,6 +2469,7 @@ static void cpuPrvPeepholeCharge(struct ArmCpu *cpu, uint32_t instr, const uint3
         [cpu](uint32_t va, bool store) {
             if constexpr (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU) {
                 if (!cpu->costMemory) return;
+                va = cpuPrvXscaleMva(cpu, va);
                 const MMUTranslateResult r =
                     store ? mmuTranslateCached<true, true>(cpu->memorySystem.mmu, va, cpu->privileged)
                           : mmuTranslateCached<false, true>(cpu->memorySystem.mmu, va, cpu->privileged);
@@ -4832,7 +4845,7 @@ static void initStatic() {
 }
 
 #ifdef FROND_DYNARMIC
-static bool cpuPrvJitWanted(ArmCpuModel model);
+static bool cpuPrvJitWanted(ArmCpuModel model, bool allowEnvironment);
 static void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest);
 static const uint8_t *cpuPrvJitWatchFetch(void *ctx, uint32_t pa);
 #endif
@@ -4849,7 +4862,7 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
                        bool omap, int debugPort, uint32_t cpuid, uint32_t cacheId,
                        struct PatchDispatch *patchDispatch, struct PacePatch *pacePatch,
                        struct SystemState *systemState, ArmCpuModel model, bool jitSingleStep,
-                       CpuDelayProfile delayProfile) {
+                       CpuDelayProfile delayProfile, bool allowJitEnv) {
     if (model == ArmCpuModel::arm920t && (xscale || omap || memorySystemKind != ARM_MEMORY_SYSTEM_MMU))
         ERR("ARM920T bootstrap requires the non-XScale MMU");
     if (cpuModelIsArm710(model) && (xscale || omap || memorySystemKind != ARM_MEMORY_SYSTEM_MMU))
@@ -4862,6 +4875,7 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 
     memset(cpu, 0, sizeof(*cpu));
     cpu->model = model;
+    cpu->xscale = xscale;
     cpu->delayProfile = delayProfile;
     cpu->paceCost = 20;  // cost model off: 20 per PACE op (cpuSetCostModel)
 
@@ -4902,7 +4916,7 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
     cpuReset(cpu, pc);
 
 #ifdef FROND_DYNARMIC
-    if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && cpuPrvJitWanted(model)) {
+    if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && cpuPrvJitWanted(model, allowJitEnv)) {
         cpu->jit = jitCreate(cpu, jitSingleStep);
         icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
         icacheSetFetchWatch(cpu->ic, cpuPrvJitWatchFetch, cpu);
@@ -4948,9 +4962,13 @@ bool cpuAcquireNativeSession(ArmCpu* cpu) {
     cpu->nativeSessionActive=true; return true;
 }
 
+void cpuSetJitNativePcBreak(ArmCpu* cpu, bool on) { cpu->jitNativePcBreak = on; }
+
 bool cpuSetNativePcBreak(ArmCpu* cpu, uint32_t first, uint32_t second) {
     if (cpu->nativeCallDepth || (first && !(first & 1) && (first & 3)) ||
         (second && !(second & 1) && (second & 3))) return false;
+    if (cpu->jitNativePcBreak && (cpu->nativePc[0] != first || cpu->nativePc[1] != second))
+        cpuDropTranslatedCode(cpu);
     cpu->nativePc[0] = first; cpu->nativePc[1] = second;
     cpuClearSlowPath(cpu, SLOW_PATH_REASON_NATIVE_PC);
     return true;
@@ -4992,7 +5010,7 @@ void cpuEndNativeCall(ArmCpu* cpu) {
 // span discontiguous physical pages. MMIO is never read as a side effect.
 static bool nativeSegment(ArmCpu* cpu, uint32_t address, uint32_t size, bool write, uint32_t& pa, bool inspect = false, bool privileged = true) {
     if (cpu->memorySystemKind != ARM_MEMORY_SYSTEM_MMU) return false;
-    if (cpu->model == ArmCpuModel::arm920t) address = cpuPrvMva(cpu, address);
+    if (cpuPrvHasFcse(cpu)) address = cpuPrvMva(cpu, address);
     // Inspected reads skip the permission check so the debugger sees every mapped page.
     auto t = inspect ? (write ? mmuTranslateInspectAccess(cpu->memorySystem.mmu,address,privileged,true) :
                                 mmuTranslateInspect(cpu->memorySystem.mmu,address,false)) :
@@ -5081,8 +5099,9 @@ bool cpuSetNativeScratch(ArmCpu* cpu, uint32_t base, void* data, uint32_t size) 
         (base & 0xfff) || !size || (size & 0xfff) || size > 0x40000 ||
         uint64_t(base) + size > 0xffff0000ull) return false;
     for (uint32_t offset = 0; offset < size; offset += 0x400) {
-        if (MMU_TRANSLATE_RESULT_OK(mmuTranslate(cpu->memorySystem.mmu, base + offset, true, false)) ||
-            MMU_TRANSLATE_RESULT_OK(mmuTranslate(cpu->memorySystem.mmu, base + offset, true, true))) return false;
+        const uint32_t mva = cpuPrvXscaleMva(cpu, base + offset);
+        if (MMU_TRANSLATE_RESULT_OK(mmuTranslate(cpu->memorySystem.mmu, mva, true, false)) ||
+            MMU_TRANSLATE_RESULT_OK(mmuTranslate(cpu->memorySystem.mmu, mva, true, true))) return false;
     }
     cpu->nativeScratchBase = base; cpu->nativeScratchSize = size;
     cpu->nativeScratchData = static_cast<uint8_t*>(data);
@@ -5696,11 +5715,12 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             if (unlikely(cpu->exactStopCount) && acc && cpuPrvExactStopAt(cpu, pc)) break;
         cpu->curInstrPC = pc;
 
-        const struct icacheline *line = ic->cache + calculateIndex(pc);
-        uint32_t offset = calculateLineIndex(pc);
+        const uint32_t mva = cpuPrvXscaleMva(cpu, pc);
+        const struct icacheline *line = ic->cache + calculateIndex(mva);
+        uint32_t offset = calculateLineIndex(mva);
         uint32_t cached = line->decoded[offset >> 1];
         if (unlikely(alwaysFetch || (pc & (size - 1)) || line->revision != ic->revision ||
-                     line->tag != calculateTag(pc) || (cached & DECODED_BITS) != kind ||
+                     line->tag != calculateTag(mva) || (cached & DECODED_BITS) != kind ||
                      line->fetchKey != icacheFetchKey(ic, cpu->privileged))) {
             uint32_t instr = 0, decoded = 0;
             if constexpr (armKindIsArm920(memorySystemKind) && size == 4) {
@@ -5719,7 +5739,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             acc += 1;
             cycleAcc = acc;
             const bool fetched = fastRom ? cpuPrvArm710FetchRom(cpu, pc, cycleAcc, &fsr, instr, decoded)
-                                         : icacheFetch<memorySystemKind, size, false>(ic, pc, cpu->privileged,
+                                         : icacheFetch<memorySystemKind, size, false>(ic, mva, cpu->privileged,
                                                                                        &fsr, instr, decoded);
             if (!fetched) {
                 cpuPrvHandleMemErr<memorySystemKind>(cpu, pc, false, true, fsr);
@@ -5792,12 +5812,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleThumb(struct ArmCpu *cpu, uint32_t cy
         acc += 1;
         cycleAcc = acc;
 
-        // FCSE
-#ifdef SUPPORT_FCSE
-        if (fetchPc < 0x02000000UL) fetchPc |= cpu->pid;
-#endif
-
-        const uint32_t pc = cpu->curInstrPC;
+        const uint32_t pc = cpuPrvXscaleMva(cpu, cpu->curInstrPC);
         if constexpr (armKindIsV4T(memorySystemKind)) {
             ok = icacheFetch<memorySystemKind, 2, injected>(ic, pc, cpu->privileged, &fsr, translatedInstr, decoded);
             cost = ic->lastCost;
@@ -5876,12 +5891,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
         acc += 1;
         cycleAcc = acc;
 
-        // FCSE
-#ifdef SUPPORT_FCSE
-        if (fetchPc < 0x02000000UL) fetchPc |= cpu->pid;
-#endif
-
-        const uint32_t pc = cpu->curInstrPC;
+        const uint32_t pc = cpuPrvXscaleMva(cpu, cpu->curInstrPC);
         if constexpr (armKindIsV4T(memorySystemKind)) {
             ok = icacheFetch<memorySystemKind, 4, injected>(ic, pc, cpu->privileged, &fsr, instr, decoded);
             cost = ic->lastCost;
@@ -6570,10 +6580,7 @@ static inline uint64_t cpuPrvJitPageGen(const ArmCpu *cpu) {
     return (uint64_t(t.epoch) << 32) | uint32_t(t.gen + t.gains);
 }
 
-// The io tables are keyed by the raw va, so they assume no FCSE PID remap.
-#ifndef NO_SUPPORT_FCSE
-#error "cpuPrvJitIo keys on the raw va; add the FCSE PID before the lookup"
-#endif
+// The I/O table keys, like the host TLB's, are raw VAs invalidated on a PID change.
 template <bool write>
 static FORCE_INLINE int cpuPrvJitIo(ArmCpu *cpu, uint32_t va, unsigned size, void *buf, bool *ok, uint64_t gen) {
     if ((va & (size - 1)) || cpu->nativeCallDepth || cpuPrvFastBlocksModel(cpu)) return 0;
@@ -6588,8 +6595,9 @@ static FORCE_INLINE int cpuPrvJitIo(ArmCpu *cpu, uint32_t va, unsigned size, voi
         const cost::Region region = cost::pxaRegion(pa);
         if (cost::regionCached(region)) return 0;
         const uint8_t info = cpuPrvCostInfo(false, false, false, region);
-        cpuPrvCostAccess(cpu, va, info, write);
-        if (size == 8) cpuPrvCostAccess(cpu, va + 4, info, write);
+        const uint32_t mva = cpuPrvXscaleMva(cpu, va);
+        cpuPrvCostAccess(cpu, mva, info, write);
+        if (size == 8) cpuPrvCostAccess(cpu, mva + 4, info, write);
     }
     *ok = e.aF(e.uD, pa, size, write, buf);
     return cpuPrvJitPageGen(cpu) == gen ? 1 : 2;
@@ -6739,11 +6747,19 @@ static bool cpuPrvJitFetchMva(ArmCpu *cpu, uint32_t mva, uint32_t *word) {
 }
 
 bool cpuJitFetchMva(ArmCpu *cpu, uint32_t mva, uint32_t *word) {
+    if (cpu->xscale) {
+        const MMUTranslateResult r = mmuTranslateCached<false>(cpu->memorySystem.mmu, mva & ~3u, cpu->privileged);
+        if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
+        const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r);
+        return memIsMemory(cpu->mem, pa, 4) && memInstructionFetch<4>(cpu->mem, pa, word);
+    }
     if (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks) return false;
     return cpuPrvJitFetchMva(cpu, mva & ~3u, word);
 }
 
 bool cpuJitFetchPa(ArmCpu *cpu, uint32_t pa, uint32_t *word) {
+    if (cpu->xscale)
+        return memIsMemory(cpu->mem, pa & ~3u, 4) && memInstructionFetch<4>(cpu->mem, pa & ~3u, word);
     if (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage) return false;
     bool counted;
     const uint8_t *page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
@@ -6764,7 +6780,7 @@ bool cpuJitFetch(ArmCpu *cpu, uint32_t va, uint32_t *word) {
         memcpy(word, page + (va & 0xfffu), 4);
         return true;
     }
-    const MMUTranslateResult r = mmuTranslateCached<false>(cpu->memorySystem.mmu, va, cpu->privileged);
+    const MMUTranslateResult r = mmuTranslateCached<false>(cpu->memorySystem.mmu, cpuPrvXscaleMva(cpu, va), cpu->privileged);
     if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
     if (cpu->jitMemoryOnly && !memIsMemory(cpu->mem, MMU_TRANSLATE_RESULT_PA(r), 4)) {
         cpu->jitRefused = true;
@@ -6796,6 +6812,11 @@ bool cpuJitCodePa(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access) {
 static const uint8_t *cpuPrvTableWord(void *ctx, uint32_t pa) {
     ArmCpu *cpu = (ArmCpu *)ctx;
     bool counted;
+    if (cpu->xscale) {
+        const auto *ram = (const ArmRam *)cpu->mem->regions[REGION_RAM].uD;
+        if (!ram || pa < ram->adr || uint64_t(pa) + 4 > uint64_t(ram->adr) + ram->sz) return nullptr;
+        return ram->buf.buffer + (pa - ram->adr);
+    }
     const uint8_t *page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
     return page ? page + (pa & 0xffcu) : nullptr;
 }
@@ -6812,7 +6833,8 @@ uint32_t cpuJitWatchedFills(ArmCpu *cpu, const uint32_t **pages) {
 
 bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, MmuCodeWalkMemo *memo) {
     // The ARM710A checks live mappings and does not keep a page table walk memo.
-    if (cpu->model == ArmCpuModel::arm7100 || !cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage)
+    if (!cpu->xscale &&
+        (cpu->model == ArmCpuModel::arm7100 || !cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage))
         return cpuJitCodePa(cpu, va, pa, access);
     const MMUTranslateResult r =
         mmuTranslateCodeAccessMemo(cpu->memorySystem.mmu, va, access, memo, cpuPrvTableWord, cpu);
@@ -6826,7 +6848,7 @@ bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, 
 
 int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool write, const uint8_t **words,
                     uint32_t *pas) {
-    if (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage) return -1;
+    if (!cpu->xscale && (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage)) return -1;
     ArmMmu *mmu = cpu->memorySystem.mmu;
     if (mmuGetTTP(mmu) == MMU_DISABLED_TTP) return 0;
     MmuCodeWalkMemo memo;
@@ -6841,7 +6863,8 @@ int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool writ
         (tlbAccess != access || tlbPa != (MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu)))
         return -1;
     bool counted;
-    const uint8_t *page = cpu->leanPage(cpu->leanContext, MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu, false, &counted);
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu;
+    const uint8_t *page = cpu->xscale ? cpuPrvTableWord(cpu, pa) : cpu->leanPage(cpu->leanContext, pa, false, &counted);
     if (page != hostPage) return -1;
     int n = 0;
     for (uint8_t i = 0; i < memo.n; i++) {
@@ -6872,15 +6895,26 @@ static void cpuPrvJitCodeWritten(void *ctx, uint8_t *page, uint8_t *flags, uint3
     ArmCpu *cpu = (ArmCpu *)ctx;
     cpuPrvIdleForget(cpu, page);
     icacheDropFetchedHost(cpu->ic, page + offset, size);
+    if (cpu->jit && cpu->xscale) {
+        const auto *ram = (const ArmRam *)cpu->mem->regions[REGION_RAM].uD;
+        if (ram && uintptr_t(page) - uintptr_t(ram->buf.buffer) < ram->sz) {
+            const uint32_t pa = ram->adr + uint32_t(page - ram->buf.buffer) + offset;
+            jitTableWordsWritten(cpu->jit, pa, size);
+        }
+    }
     if (cpu->jit && jitCodeWritten(cpu->jit, page, offset, size)) return;
-    memset(flags, 0, 0x1000 >> 6);
+    for (unsigned i = 0; i < (0x1000 >> 6); i++) flags[i] &= RAM_LINE_TABLE;
     icacheWatchFetchBuffers(cpu->ic);
 }
 
 void cpuJitSetCodeLines(ArmCpu *cpu, uint8_t *hostPage, uint8_t *flags, uint64_t lines) {
-    for (unsigned i = 0; i < (0x1000 >> 6); i++) flags[i] = (lines >> i) & 1;
+    bool protectedPage = false;
+    for (unsigned i = 0; i < (0x1000 >> 6); i++) {
+        flags[i] = (flags[i] & RAM_LINE_TABLE) | ((lines >> i) & 1);
+        protectedPage |= flags[i] != 0;
+    }
     // A flag set here may be on a line no compile flagged since the page was last made writable.
-    if (lines) jitWriteProtectPage(cpu->jit, hostPage);
+    if (protectedPage) jitWriteProtectPage(cpu->jit, hostPage);
     cpuPrvIdleForget(cpu, hostPage);
     icacheWatchFetchBuffers(cpu->ic);
 }
@@ -6938,6 +6972,16 @@ uint8_t *cpuJitWatchCode(ArmCpu *cpu, uint32_t pa, uint8_t **lines, bool &rom) {
 }
 
 bool cpuJitWatchTableWord(ArmCpu *cpu, uint32_t pa) {
+    if (cpu->xscale) {
+        if (!cpuPrvTableWord(cpu, pa)) return false;
+        uint8_t *lines;
+        uint8_t *page = memWatchRamCode(cpu->mem, pa, cpuPrvJitCodeWritten, cpu, &lines);
+        if (!page) return false;
+        uint8_t &flag = lines[(pa & 0xfffu) >> 6];
+        if (!flag) jitWriteProtectPage(cpu->jit, page);
+        flag |= RAM_LINE_TABLE;
+        return true;
+    }
     if (!cpu->jitCode) return false;
     pa = cpuPrvArm920FoldPa(cpu, pa);
     // A newly marked page loses its host TLB entries, so its stores come through cpuPrvArm920Stored.
@@ -6955,9 +6999,15 @@ void cpuJitForgetCode(ArmCpu *cpu) {
     // The code lines' flags go, so stores to an idle loop's lines would no longer be seen.
     cpuPrvIdleForget(cpu);
     if (cpu->jitCode) cpu->jitCode->clear();
-    memForgetRamCode(cpu->mem);
+    memForgetRamCode(cpu->mem, false);
     icacheWatchFetchBuffers(cpu->ic);
 }
+
+void cpuJitForgetTableLines(ArmCpu *cpu) {
+    if (cpu->xscale) memForgetRamCode(cpu->mem, true);
+}
+
+bool cpuJitXscale(const ArmCpu *cpu) { return cpu->xscale; }
 
 uint32_t cpuJitMapGen(ArmCpu *cpu) { return mmuFlushCount(cpu->memorySystem.mmu); }
 
@@ -6973,7 +7023,7 @@ void cpuJitSoftFlushes(ArmCpu *cpu, uint32_t *epoch, uint32_t *pid, uint32_t *tl
 }
 
 int cpuJitPageClientAccess(ArmCpu *cpu, uint32_t va, bool privileged) {
-    if (cpu->model == ArmCpuModel::arm920t) va = cpuPrvMva(cpu, va);
+    if (cpuPrvHasFcse(cpu)) va = cpuPrvMva(cpu, va);
     return mmuPageClientAccess(cpu->memorySystem.mmu, va, privileged);
 }
 
@@ -7197,7 +7247,7 @@ static bool cpuPrvIdleWatch(ArmCpu *cpu, ArmCpu::IdleMatch &m, uint32_t va, uint
     const struct ArmMemRegion &rom = cpu->mem->regions[REGION_ROM];
     for (uint32_t at = va, end = va + size; at < end;) {
         const uint32_t next = std::min(end, (at & ~0xfffu) + 0x1000);
-        const MMUTranslateResult r = mmuTranslateCached<false>(cpu->memorySystem.mmu, at, cpu->privileged);
+        const MMUTranslateResult r = mmuTranslateCached<false>(cpu->memorySystem.mmu, cpuPrvXscaleMva(cpu, at), cpu->privileged);
         if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
         const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r);
         if (rom.ub && rom.uD && pa >= rom.pa && pa - rom.pa + (next - at) <= rom.ub - rom.pa) {
@@ -7382,10 +7432,14 @@ void cpuSetDelayTimer(ArmCpu *cpu, uint32_t oscrPa, bool (*peek)(void *, uint32_
 }
 
 static bool cpuPrvDelayCodeAt(ArmCpu *cpu, uint32_t va, const DelayLoop &l) {
+    const bool h4350 = cpu->delayProfile == CpuDelayProfile::h4350;
     for (uint32_t i = 0; i < l.count; ++i) {
         const uint32_t at = va + (l.thumb ? 2 : 4) * i;
         uint32_t w;
-        if (!cpuJitFetch(cpu, at, &w)) return false;
+        // WinCE may remap a previously matched loop to MMIO.
+        const bool fetched = h4350 ? cpuJitFetchMva(cpu, cpuPrvXscaleMva(cpu, at), &w)
+                                  : cpuJitFetch(cpu, at, &w);
+        if (!fetched) return false;
         if (l.thumb) w = (at & 2) ? w >> 16 : w & 0xffff;
         if (w != l.code[i]) return false;
     }
@@ -7402,6 +7456,8 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
     }
     return word == kDelayLoopTg50[0] || word == kDelayLoopZire72[0] ||
            (word == kDelayLoopZire31[0] && cpu->delayProfile == CpuDelayProfile::zire31) ||
+           (cpu->delayProfile == CpuDelayProfile::h4350 &&
+            (word == kDelayLoopH4350Oem[0] || word == kDelayLoopH4350Driver[0])) ||
            (treo && (word == kDelayLoopTreoIpl[0] || word == kDelayLoopTreoTpl[0]));
 }
 
@@ -7424,13 +7480,15 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
     for (auto &m : cpu->delayMatch)
         if (m.pc == pc && m.delay->thumb == thumb && m.mapGen == mapGen && m.permContext == perm &&
             m.privileged == cpu->privileged) {
+            // WinCE can edit a slot mapping without flushing an uncached translation.
+            if (cpu->delayProfile == CpuDelayProfile::h4350 && !cpuPrvDelayCodeAt(cpu, pc, *m.delay)) continue;
             if (match) *match = &m;
             return m.delay;
         }
     for (const DelayLoop &l : kDelayLoops) {
         if (l.thumb != thumb) continue;
         if (l.only != CpuDelayProfile::common && l.only != cpu->delayProfile) continue;
-        if (l.start != kNoLow &&
+        if (!delayIsH4350(l) && l.start != kNoLow &&
             (cpu->delayProfile != CpuDelayProfile::treo650 || !cpuPrvPollSkipOn))
             continue;
         if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;
@@ -7473,9 +7531,9 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     ArmCpu::IdleMatch *match;
     const DelayLoop *l = cpuPrvDelayLoopAt(cpu, pc, cpu->T, &match);
     if (!l) return 0;
-    const uint32_t va = r[l->base] + 16;
+    const uint32_t va = r[l->base] + l->offset;
     if (va & 3) return 0;
-    const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, va, cpu->privileged);
+    const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, cpuPrvXscaleMva(cpu, va), cpu->privileged);
     if (!MMU_TRANSLATE_RESULT_OK(t) || MMU_TRANSLATE_RESULT_PA(t) != cpu->delayOscrPa) return 0;
     const bool on = cpu->ic->costOn;
     const cost::Core core = cost::Core(cpu->costCore);
@@ -7520,7 +7578,8 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     cpu->delayPeek(cpu->delayPeekContext, now + (passes - 1) * pass, &last);
     const uint32_t value = delayValue(*l, last, r);
     cpu->flags = delayFlags(*l, value, r);
-    r[l->value] = value;
+    r[l->value] = l->elapsed == kNoLow ? value : last;
+    if (l->elapsed != kNoLow) r[l->elapsed] = value;
     cpuPrvDelaySkips++;
     cpuPrvDelaySkipCycles += uint64_t(passes) * pass;
     return passes * pass;
@@ -7631,7 +7690,7 @@ static uint32_t cpuPrvVsyncWaitSkip(ArmCpu *cpu, const PollLoop &l, ArmCpu::Idle
     const uint32_t va[5] = {r[4], r[14] + 8, r[12] + 16, r[1] + 16, r[1]};
     uint32_t charges = 0;
     for (int i = 0; i < 5; i++) {
-        const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, va[i], cpu->privileged);
+        const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, cpuPrvXscaleMva(cpu, va[i]), cpu->privileged);
         if (!MMU_TRANSLATE_RESULT_OK(t) || MMU_TRANSLATE_RESULT_PA(t) != kPa[i]) return 0;
         if (cpu->costMemory) charges += cpu->regionCharge[cost::pxaRegion(kPa[i])][0];
     }
@@ -7678,7 +7737,7 @@ static uint32_t cpuPrvPollSkip(ArmCpu *cpu, uint32_t left) {
         return cpuPrvVsyncWaitSkip(cpu, *l, match, left);
     const uint32_t va = r[l->base] + l->offset;
     if (va & 3) return 0;
-    const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, va, cpu->privileged);
+    const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, cpuPrvXscaleMva(cpu, va), cpu->privileged);
     if (!MMU_TRANSLATE_RESULT_OK(t)) return 0;
     const uint32_t pa = MMU_TRANSLATE_RESULT_PA(t);
     uint32_t v;
@@ -7721,6 +7780,10 @@ static bool cpuPrvArm7100JitPlain(uint32_t word) {
 }
 
 bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
+    const uint32_t address = pc | uint32_t(thumb);
+    if (unlikely(cpu->jitNativePcBreak && cpu->nativePc[0])) {
+        if (address == cpu->nativePc[0] || (address && address == cpu->nativePc[1])) return false;
+    }
     // A code hook's pc goes to the step.
     if (unlikely(cpu->codeHookCount) && cpuPrvCodeHookAt(cpu, pc)) return false;
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu)) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
@@ -7759,7 +7822,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
             (cpu->model == ArmCpuModel::arm710t ? jitCp15SlotWord710(word) : jitCp15SlotWord920(word))) {
             // As below, a fetch buffer word other than memory's stays with the interpreter.
             uint32_t buffered;
-            return !(icacheBufferedWord(cpu->ic, pc & ~3u, &buffered) && buffered != word);
+            return !(icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word);
         }
         if (!thumb) {
             // ARM920T and ARM710T word stores use PC+12; the JIT uses the ARMv5 PC+8 value.
@@ -7831,7 +7894,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // words than memory, like the patched PACE entry a session restores while its RAM has
     // the original, so those instructions go to the interpreter.
     uint32_t buffered;
-    if (icacheBufferedWord(cpu->ic, pc & ~3u, &buffered) && buffered != word) return false;
+    if (icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word) return false;
     if (!thumb) {
         // The ARM710T runs EPOC, which has no Palm OS syscall dispatch: those loads are plain there.
         if (cpu->model == ArmCpuModel::arm710t && (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
@@ -7852,7 +7915,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
             w = word;
         } else {
             if (!cpuJitFetch(cpu, next, &w)) return false;
-            if (icacheBufferedWord(cpu->ic, next, &buffered) && buffered != w) return false;
+            if (icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, next), &buffered) && buffered != w) return false;
         }
         const uint16_t s = (next & 2) ? w >> 16 : w & 0xffff;
         if (!(s >= 0xf800 || ((s >> 11) == 0x1d && !(s & 1)))) return false;
@@ -7881,11 +7944,11 @@ static void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
 // FROND_JIT overrides the engine for the PXA and OMAP cores. The ARM920T's per-instruction JIT is its
 // machine's own choice (imx1MachineCreate's fast): with FROND_JIT=1 the Zodiac's Fast engine would find
 // it in place and run without its Fast blocks (cpuArm920SetJit).
-static bool cpuPrvJitWanted(ArmCpuModel model) {
+static bool cpuPrvJitWanted(ArmCpuModel model, bool allowEnvironment) {
     if (model == ArmCpuModel::arm920t) return cpuPrvFastEngine;
     // The ARM710T's Fast engine is its machine's own (WindermereMachine::setFastEngine), with its block JIT.
     if (cpuModelIsArm710(model)) return false;
-    const char *v = getenv("FROND_JIT");
+    const char *v = allowEnvironment ? getenv("FROND_JIT") : nullptr;
     if (v && *v) return strcmp(v, "0") != 0;
     return cpuPrvFastEngine;
 }
@@ -7895,6 +7958,7 @@ static bool cpuPrvJitWanted(ArmCpuModel model) {
 // (FROND_JIT_ABORT: the JIT already ran it up to its failed access).
 template <int memorySystemKind>
 static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const FrondJitAbort *abort = nullptr) {
+    if (!abort && unlikely(cpu->jitNativePcBreak && cpu->nativePc[0]) && nativeHook(cpu, false)) return;
     const uint32_t pc = cpu->regs[REG_NO_PC];
     cpu->curInstrPC = pc;
     acc += 1;
@@ -7902,8 +7966,9 @@ static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
     uint32_t instr = 0, decoded = 0;
     uint_fast8_t fsr;
     const uint32_t size = cpu->T ? 2 : 4;
-    const bool ok = cpu->T ? icacheFetch<memorySystemKind, 2, false>(cpu->ic, pc, cpu->privileged, &fsr, instr, decoded)
-                           : icacheFetch<memorySystemKind, 4, false>(cpu->ic, pc, cpu->privileged, &fsr, instr, decoded);
+    const uint32_t mva = cpuPrvXscaleMva(cpu, pc);
+    const bool ok = cpu->T ? icacheFetch<memorySystemKind, 2, false>(cpu->ic, mva, cpu->privileged, &fsr, instr, decoded)
+                           : icacheFetch<memorySystemKind, 4, false>(cpu->ic, mva, cpu->privileged, &fsr, instr, decoded);
     // The JIT fetched this instruction before its access, so a fetch that fails now (the
     // access changed the mapping) doesn't stop the abort.
     if (!ok && !abort) {
@@ -7928,6 +7993,7 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     // that reached the loop's head, as one run without the skip would (see cpuPrvIdleSkip).
     uint32_t held = 0;
     bool holding = false;
+    const bool allowSkips = !cpu->nativePc[0];
 
     while (acc < cycles) {
         if (armKindIsArm920(memorySystemKind) && icacheArm920ContinuationPending(cpu->ic)) {
@@ -7975,7 +8041,7 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         cpu->T = !!(cpsr & ARM_SR_T);
         // An idle loop's head: all but its last pass in the budget go at once, then the head
         // goes to the interpreter below as usual.
-        if (stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
+        if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
             (cpu->regs[REG_NO_PC] == cpu->idleHeads[0] || cpu->regs[REG_NO_PC] == cpu->idleHeads[1])) {
             if (!holding) held = runStart;
             cpu->cyclesInProgress = &held;
@@ -7989,11 +8055,11 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         if (!holding) cpu->cyclesInProgress = &acc;
         // An OSCR delay loop's head: the passes before the one that leaves go at once (cpuPrvDelaySkip),
         // then the head goes to the interpreter below as usual.
-        if (stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
+        if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
             (cpu->regs[REG_NO_PC] == cpu->delayHeads[0] || cpu->regs[REG_NO_PC] == cpu->delayHeads[1]))
             acc += cpuPrvDelaySkip(cpu, cycles - acc);
         // A GPIO level poll's head: the same (cpuPrvPollSkip).
-        if (stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
+        if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
             (cpu->regs[REG_NO_PC] == cpu->pollHeads[0] || cpu->regs[REG_NO_PC] == cpu->pollHeads[1]))
             acc += cpuPrvPollSkip(cpu, cycles - acc);
         if (stop == FROND_JIT_FAULT && !faultReported) {
@@ -8283,7 +8349,7 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
     // nativePc is only set by RunToNativePc around a whole run, so it holds for this batch.
 #ifdef FROND_DYNARMIC
     if (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && cpu->jit && !cpu->jitLoopOnly && !injected && !cpu->debugStub &&
-        !cpu->nativePc[0] && !cpu->slowPath)
+        (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath)
         return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
 #endif
     if (!injected && !cpu->debugStub && !cpu->nativePc[0]) {
@@ -8434,9 +8500,25 @@ void cpuCoprocessorRegister(struct ArmCpu *cpu, uint8_t cpNum, struct ArmCoproce
     cpu->coproc[cpNum] = *coproc;
 }
 
+void cpuRestoreXscaleMmu(ArmCpu* cpu, uint32_t control, uint32_t ttb, uint32_t domains) {
+    const auto& cp15 = cpu->coproc[15];
+    const uint32_t savedR0 = cpu->regs[0];
+    const uint32_t registers[] = {control, ttb, domains};
+    for (unsigned reg = 3; reg > 0; --reg) {
+        cpu->regs[0] = registers[reg - 1];
+        cp15.regXfer(cpu, cp15.userData, false, false, 0, 0, reg, 0, 0);
+    }
+    cpu->regs[0] = savedR0;
+    // The loader synchronises the new translation before branching to the OAL.
+    cp15MMUCycle(cpu->cp15.cp15mmu);
+    cp15MMUCycle(cpu->cp15.cp15mmu);
+}
+
 void cpuSetVectorAddr(struct ArmCpu *cpu, uint32_t adr) { cpu->vectorBase = adr; }
 
 uint16_t cpuGetCPAR(struct ArmCpu *cpu) { return cpu->CPAR; }
+
+void cpuEnableXscaleCparReadAlias(ArmCpu* cpu) { cp15MMUEnableXscaleCparReadAlias(cpu->cp15.cp15mmu); }
 
 // Fast code is tagged with the iWMMXt permission bits of CPAR.
 void cpuSetCPAR(struct ArmCpu *cpu, uint16_t cpar) {
@@ -8474,15 +8556,21 @@ void cpuWakeup(struct ArmCpu *cpu) {
 }
 
 void cpuSetPid(struct ArmCpu *cpu, uint32_t pid) {
-    // The ARM920T Fast engine's lean host TLB and its JIT's page table are keyed by VA: a change flushes
-    // them, so none outlives the address space it was filled in. Decode lines are by MVA and stay; Fast
-    // blocks are keyed by PID (jitRun).
-    if (cpu->model == ArmCpuModel::arm920t && pid != cpu->pid) hostTlbFlushPid(&cpu->mem->hostTlb);
+    // The host TLB and JIT data page table are keyed by VA. Decode lines are keyed by MVA.
+    if (cpuPrvHasFcse(cpu) && pid != cpu->pid) {
+        hostTlbFlushPid(&cpu->mem->hostTlb);
+        if (cpu->xscale) {
+            ++cpu->ic->epoch;  // End any interpreter run within the previous MVA line.
+#ifdef FROND_DYNARMIC
+            cpuPrvIdleForget(cpu);
+#endif
+        }
+    }
     cpu->pid = pid;
 }
 
 uint32_t cpuJitCodeMva(const struct ArmCpu *cpu, uint32_t va) {
-    return cpu->model == ArmCpuModel::arm920t ? cpuPrvMva(cpu, va) : va;
+    return cpuPrvHasFcse(cpu) ? cpuPrvMva(cpu, va) : va;
 }
 
 uint32_t cpuGetPid(struct ArmCpu *cpu) { return cpu->pid; }

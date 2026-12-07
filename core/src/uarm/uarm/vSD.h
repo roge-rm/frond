@@ -29,6 +29,7 @@ typedef bool (*SdSectorW)(uint32_t secNum, const void *buf);
 
 struct VSD *vsdInit(SdSectorR, SdSectorW, uint32_t nSec, bool supportsLegacyMmc = false);
 void vsdReset(struct VSD *vsd, uint32_t nSec);
+void vsdSetInitializationPolls(VSD* vsd, uint8_t polls);
 void vsdSetWriteProtect(struct VSD *vsd, bool on);
 void vsdSetLegacyMmc(VSD* vsd, bool enabled);
 bool vsdLegacyMmc(const VSD* vsd);
@@ -42,6 +43,7 @@ void vsdPowerOff(struct VSD *vsd);
 enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t command, uint32_t param,
                             void *replyOut /* should be big enough for any reply */);
 bool vsdIsCardBusy(struct VSD *vsd);
+bool vsdStopTransfer(VSD* vsd);
 enum SdDataReplyType vsdDataXferBlockToCard(struct VSD *vsd, const void *data, uint32_t blockSz);
 enum SdDataReplyType vsdDataXferBlockFromCard(struct VSD *vsd, void *data, uint32_t blockSz);
 

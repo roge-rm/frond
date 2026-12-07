@@ -1,7 +1,7 @@
 #ifndef FROND_UDA1380_H
 #define FROND_UDA1380_H
 
-// The NXP UDA1380 codec on the rx1950's IIC bus (address 0x1a) and IIS, as wavedev.dll drives it. Registers
+// The NXP UDA1380 codec on the iPAQ rx1950 and h4350. Registers
 // are 16 bits, written as a register byte then the value's high and low bytes, the register stepping on for
 // each further pair; reads give the same pairs. What the model uses:
 //   0x02 power: PON_HP (bit 13) the headphone driver, PON_DAC (10), PON_ADCL (2) and PON_ADCR (0)
@@ -47,8 +47,12 @@ class Uda1380 : public S3cIicDevice {
             high = byte;
             phase = valueLow;
         } else if (phase == valueLow) {
-            set(pointer, uint16_t(high << 8 | byte));
             ++writes;
+            if (pointer == 0x7f) {
+                reset();
+                return;
+            }
+            set(pointer, uint16_t(high << 8 | byte));
             pointer = (pointer + 1) & 0x7f;
             phase = valueHigh;
         }
@@ -93,6 +97,7 @@ class Uda1380 : public S3cIicDevice {
     }
 
     uint64_t writes = 0;
+    bool stateValid() const { return pointer < 0x80 && phase <= reading; }
     template <class A> void state(A& a) {
         a.DoBuffer16(regs, 0x80).Do8(pointer).Do8(phase).Do8(high).DoBool(readHigh).Do64(writes);
     }

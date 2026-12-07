@@ -180,6 +180,7 @@ class RunningModel(
                 readZaurusUsbDrive()
                 loadUsbCable()
                 readZaurusHardware()
+                readH4350BatteryDoor()
                 readZaurusRemote()
                 readKeyboard()
                 readHold()
@@ -1696,6 +1697,31 @@ class RunningModel(
 
     var zaurusLid by mutableStateOf<String?>(null)
         private set
+    var h4350BatteryDoorOpen by mutableStateOf<Boolean?>(null)
+        private set
+
+    private fun showH4350BatteryDoor(reply: ControlLink.Reply) {
+        h4350BatteryDoorOpen = if (reply.ok) when (reply.message) {
+            "open" -> true
+            "closed" -> false
+            else -> null
+        } else null
+    }
+
+    fun readH4350BatteryDoor() {
+        val l = link ?: return
+        if (!device.h4350 || waitingForGdb) return
+        activity.lifecycleScope.launch {
+            showH4350BatteryDoor(withContext(Dispatchers.IO) { l.request("ipaq-battery-door", timeoutSeconds = 5) })
+        }
+    }
+
+    fun changeH4350BatteryDoor(open: Boolean) = device("Moving battery door", "Couldn't move the battery door", false) { l ->
+        val reply = l.request("ipaq-battery-door", if (open) "open" else "closed", timeoutSeconds = 5)
+        activity.runOnUiThread { showH4350BatteryDoor(reply) }
+        if (reply.ok) null else reply.message
+    }
+
     var zaurusDoorLocked by mutableStateOf<Boolean?>(null)
         private set
 

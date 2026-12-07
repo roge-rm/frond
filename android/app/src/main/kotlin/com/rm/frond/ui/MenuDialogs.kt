@@ -96,7 +96,10 @@ fun HardResetDialog(device: Device, onDismiss: () -> Unit, onHardReset: (saveFir
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Hard reset") },
-        text = { Text("Erase everything on the ${device.label}?") },
+        text = {
+            Text(if (device.h4350) "Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept."
+                 else "Erase everything on the ${device.label}?")
+        },
         confirmButton = {
             Row {
                 TextButton(onClick = { onHardReset(true) }) { Text("Save first") }

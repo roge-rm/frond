@@ -94,7 +94,7 @@ UsbHostBridge::UsbHostBridge() : impl(std::make_unique<Impl>()) {}
 UsbHostBridge::~UsbHostBridge() { Stop(); }
 
 bool UsbHostBridge::Start(Backend soc, const Config& config, std::string& error) {
-    const bool probe = soc.mode != UsbBusHost::Mode::normal;
+    const bool probe = !UsbBusHost::ByteLink(soc.mode);
     const bool cable = impl->cableRequest || probe;
     impl->cableRequest = false;
     if (cable && !probe && config.kind != HostSerial::Kind::off && !soc.ethernetOut) {
@@ -237,7 +237,8 @@ std::string UsbHostBridge::Describe() const {
     if (impl->cableOnly) {
         const char* mode = "on ";
         switch (impl->soc.mode) {
-            case UsbBusHost::Mode::normal: break;
+            case UsbBusHost::Mode::normal:
+            case UsbBusHost::Mode::ipaqSerial: break;
             case UsbBusHost::Mode::enumerationOnly: mode = "probe "; break;
             case UsbBusHost::Mode::storageProbe: mode = "storage-probe "; break;
             case UsbBusHost::Mode::zaurusNetwork: mode = "pc-link "; break;

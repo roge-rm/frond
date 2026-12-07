@@ -22,6 +22,7 @@ class BluetoothBackend {
     // A Write_BD_ADDR from the guest (the T|X's factory address, the Zire's own) becomes it.
     void SetAddress(const std::array<uint8_t,6>& value){localAddress=value;hasAddress=true;}
     bool Address(std::array<uint8_t,6>& value) const {value=localAddress;return hasAddress;}
+    void ClearAddress() {localAddress={};hasAddress=false;}
     void Close();
     bool Connected() const {return fd!=-1;}
     bool Write(const uint8_t* data,size_t size);

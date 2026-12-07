@@ -556,6 +556,7 @@ struct Snapshot final : public A32::CodeSnapshot {
 struct Env final : public A32::UserCallbacks {
     ArmCpu *cpu = nullptr;
     bool arm920 = false;
+    bool fcse = false;
     // ARM920T: lineBound for the probe's single-step diagnostic mode, blocks ended at each 32-byte line.
     // Otherwise (Fast blocks) code pages are watched by physical page and 64-byte line through the lean
     // path's stores (jitCodeWrittenPa), so the guest's I-cache invalidations change nothing.
@@ -760,6 +761,7 @@ struct Env final : public A32::UserCallbacks {
         uint8_t *lines;  // RAM code flags for the page, null for ROM and unwatched pages
         uint32_t access;
         bool arm710Rom = false;
+        bool trackable = true;
         bool suspended = false;  // kept behind its PID tag's page guard
         bool stale = false;  // suspended, and its blocks from before were read from another physical page
         bool noted = false;  // suspended, and code was noted from it since: blocks at its MVA may be live
@@ -837,9 +839,9 @@ struct Env final : public A32::UserCallbacks {
     template <typename F>
     void PcPages(uint32_t page, F f) const {
         f(page);
-        if (arm920 && page >= 0x2000 && pidTags && pidTags[page >> 13]) f(page & 0x1fff);
+        if (fcse && page >= 0x2000 && pidTags[page >> 13]) f(page & 0x1fff);
     }
-    uint32_t CodePageOf(uint32_t va) const { return (arm920 ? cpuJitCodeMva(cpu, va) : va) >> 12; }
+    uint32_t CodePageOf(uint32_t va) const { return (fcse ? cpuJitCodeMva(cpu, va) : va) >> 12; }
 
     uint32_t CodePa(uint32_t page, uint32_t &access) {
         uint32_t pa;
@@ -851,6 +853,8 @@ struct Env final : public A32::UserCallbacks {
     uint32_t CodePa(uint32_t page, CodePage &c, uint32_t &access) {
         uint32_t pa;
         const uint32_t r = cpuJitCodePaMemo(cpu, page << 12, &pa, &access, &c.walk) ? pa >> 12 : ~0u;
+        if (fcse && !arm920)
+            c.trackable = r != ~0u && (access == MMU_ACCESS_ANY || c.walk.tlb || c.walk.n);
         if (watchTables) {
             if (c.walk.walks != c.watched) WatchWalk(page, c);
             if (c.walk.tlb || !c.walk.n) {
@@ -967,6 +971,10 @@ struct Env final : public A32::UserCallbacks {
         accessPages[access]++;
         stats.codePages++;
         if (watchTables) Recheck(page, it->second);
+        if (fcse && !arm920 && pa != ~0u) {
+            uint32_t currentAccess;
+            CodePa(PageOf(page), it->second, currentAccess);
+        }
         if (arm920 && !lineBound && host) {
             // A newly watched RAM page may have dropped the lean TLB; empty the page table now, as code
             // can run straight on after this compile. The probe's single-step mode (lineBound) has no lean
@@ -980,6 +988,15 @@ struct Env final : public A32::UserCallbacks {
             unwatched.push_back(page);
         }
         return it;
+    }
+
+    // An uncached XScale translation must have table words we can watch for edits.
+    bool TrackableCode(uint32_t mva) {
+        if (!fcse || arm920) return true;
+        const uint32_t page = mva >> 12;
+        auto it = code.find(page);
+        if (it == code.end()) it = NotePage(page);
+        return it->second.pa != ~0u && it->second.trackable;
     }
 
     // New code from a suspended page (from 32 MB up, or another PID's below): if the page is mapped to
@@ -1146,6 +1163,10 @@ struct Env final : public A32::UserCallbacks {
         uint32_t access;
         const uint32_t pa = CodePa(PageOf(page), c, access);
         const bool same = pa == c.pa && access == c.access;
+        if (!c.trackable && pa != ~0u) {
+            moved.push_back(page);
+            return;
+        }
         if (ttbTags) {
             // Unmapped: suspended (or left so). Back as it was: its blocks run again. Elsewhere, or stale (blocks
             // from another physical page, NoteSuspended): dropped.
@@ -1164,7 +1185,7 @@ struct Env final : public A32::UserCallbacks {
             return;
         }
         const uint32_t slot = page >> 13;
-        if (arm920 && !lineBound && pidTags && slot && slot != cpuGetPid(cpu) >> 25 && pidTags[slot]) {
+        if (fcse && !lineBound && slot && slot != cpuGetPid(cpu) >> 25 && pidTags[slot]) {
             stats.suspends++;
             Suspend(page, c);
             c.noted = false;
@@ -1300,8 +1321,17 @@ struct Env final : public A32::UserCallbacks {
     // everything has to be checked instead (MMU off, the first check or a TTB change).
     template <typename F>
     bool CheckWatched(F &check) {
-        watchTables = arm920 && !lineBound;
+        watchTables = (arm920 || fcse) && !lineBound;
         if (!watchTables) return false;
+        static const bool fullXscaleChecks = [] {
+            const char *value = std::getenv("FROND_JIT_XSCALE_FULL_MAP");
+            return value && std::strcmp(value, "1") == 0;
+        }();
+        // CodePa puts walks without a host watch in recheck.
+        if (fcse && !arm920 && fullXscaleChecks) {
+            tablesWritten = false;
+            return false;
+        }
         const uint32_t ttb = cpuJitTtb(cpu);
         if (ttb != checkedTtb || ttb == MMU_DISABLED_TTP) {
             checkedTtb = ttb;
@@ -1420,7 +1450,7 @@ struct Env final : public A32::UserCallbacks {
             stats.guardAbsent++;
             return false;
         }
-        if (!c.stale && pa == c.pa && access == c.access) {
+        if (c.trackable && !c.stale && pa == c.pa && access == c.access) {
             c.suspended = false;
             GuardByte(tag, vaPage) = 0;
             stats.resumes++;
@@ -2119,10 +2149,10 @@ struct Env final : public A32::UserCallbacks {
             uint8_t *host = cpuJitWritePage(cpu, va);
             if (host && !(uintptr_t(host) & 1)) {
                 stats.writeMaps++;
-                if (!entry) NoteFilled(page, host, true);
-                else NoteWritable(page, host);
                 SetPage(page, host);
                 writable[host].push_back(page);
+                if (!entry) NoteFilled(page, host, true);
+                else NoteWritable(page, host);
             }
         }
         AfterIo();
@@ -2149,7 +2179,8 @@ struct Env final : public A32::UserCallbacks {
         if (!AccessPcSplit(startBlocks, startsBlock, pc, ir)) return false;
         uint32_t word = 0;
         const bool ok = CodeReadHook(thumb, arm920, pc, ir, [&](uint32_t at, uint32_t &w) {
-            const bool plain = cpuJitFetch(cpu, at & ~3u, &w) && cpuJitPlain(cpu, at, w, thumb);
+            const bool plain = cpuJitFetch(cpu, at & ~3u, &w) && cpuJitPlain(cpu, at, w, thumb) &&
+                               TrackableCode(CodePageOf(at) << 12);
             if (plain && pc == A32::LocationDescriptor{ir.block.Location()}.PC()) blocks++;
             word = w;
             return plain;
@@ -2215,7 +2246,7 @@ struct Env final : public A32::UserCallbacks {
         s->arm920 = arm920;
         s->pageBound = cpuGetModel(cpu) == ArmCpuModel::arm7100;
         s->startBlocks = arm920 && cpuJitAccessPcsStartBlocks(cpu);
-        s->pid = arm920 ? cpuGetPid(cpu) : 0;
+        s->pid = fcse ? cpuGetPid(cpu) : 0;
         s->codeKey = codeKey;
         if (stats.on) s->ttb = cpuJitTtb(cpu);
         if (stats.on && stats.profileReuse) {
@@ -2225,7 +2256,7 @@ struct Env final : public A32::UserCallbacks {
         }
         s->model = model;
         s->base = pc & ~3u;
-        const bool mapped = arm920 && pidTags && s->pid && pc < 0x02000000u;
+        const bool mapped = fcse && s->pid && pc < 0x02000000u;
         auto word = [&](uint32_t va) {
             const uint32_t i = (va - s->base) >> 2;
             while (s->words.size() <= i) {
@@ -2248,7 +2279,7 @@ struct Env final : public A32::UserCallbacks {
             if (s->pageBound && (at >> 12) != (pc >> 12)) break;
             const uint32_t i = word(at);
             const uint32_t w = s->words[i];
-            const bool plain = s->fetched[i] && cpuJitPlain(cpu, at, w, thumb);
+            const bool plain = s->fetched[i] && cpuJitPlain(cpu, at, w, thumb) && TrackableCode(CodePageOf(at) << 12);
             // A marked pc that starts its block ends the snapshot before it unless it's the first.
             const bool marked = arm920 && cpuJitAccessPcMarked(cpu, at);
             if (marked && s->startBlocks && at != pc) {
@@ -2315,14 +2346,15 @@ struct Env final : public A32::UserCallbacks {
         // Fetched under another PID below 32 MB: the words are checked again at their MVA, which reads the
         // same under every PID. The block keeps the tag it was queued under, that PID's, so it only runs
         // there. PID 0's slot 0 has no MVA of its own. Code from 32 MB up reads the same under every PID.
-        const bool otherPid = arm920 && s.pid != cpuGetPid(cpu) && s.base < 0x02000000u;
+        const bool otherPid = fcse && s.pid != cpuGetPid(cpu) && s.base < 0x02000000u;
         if (otherPid && !s.pid) return false;
         for (size_t i = 0; i < s.words.size(); i++) {
             if (!s.read[i]) continue;
             uint32_t w = 0;
             const uint32_t va = s.base + uint32_t(i) * 4;
             const bool inSlot = otherPid && va < 0x02000000u;
-            const uint32_t mva = va | s.pid;
+            const uint32_t mva = inSlot ? va | s.pid : CodePageOf(va) << 12;
+            if (!TrackableCode(mva)) return false;
             bool ok = inSlot ? cpuJitFetchMva(cpu, mva, &w) : cpuJitFetch(cpu, va, &w);
             if (!ok && inSlot && s.fetched[i]) ok = FetchUnmapped(s, va, mva, &w);
             const bool fetchChanged = ok != bool(s.fetched[i]);
@@ -2901,6 +2933,8 @@ struct FrondJit {
     unsigned queuedBranches = 1;
     bool singleStep = false;  // ARM920T probe diagnostic: one instruction per check, blocks end at each line
     bool ttbTags = false;  // jitSetTtbTags, for the user level
+    bool xscaleFcse = false;
+    uint8_t fcseCpar = 0;
     A32::Jit::CompileThread mode{};
     unsigned ahead = 0;
     FrondJitAbort abort{};  // the last run's, for FROND_JIT_ABORT
@@ -2970,7 +3004,7 @@ void jitSetTtbTags(FrondJit *j, bool on) {
     if (v && *v) on = strcmp(v, "0") != 0;
     j->ttbTags = on;
     Level *l = j->level[0].get();
-    if (!l || l->env.arm920 || j->singleStep || l->env.ttbTags == on) return;
+    if (!l || l->env.arm920 || l->env.fcse || j->singleStep || l->env.ttbTags == on) return;
     jitPrvEach(j, [](Env &e) { e.ClearCode(); });
     // The user level is made again: its page guard is part of its dynarmic config.
     if (stats.on) {
@@ -3067,8 +3101,10 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.callbacks = &e;
     // The ARM710 boards use ARMv4T blocks and the lean path's pages, with PID 0.
     e.arm920 = jitPrvFastBlocksModel(j->cpu);
+    e.fcse = cpuGetModel(j->cpu) == ArmCpuModel::arm920t || j->xscaleFcse;
     e.lineBound = e.arm920 && j->singleStep;
-    e.keepOn = e.arm920 && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
+    e.keepOn = (e.arm920 || e.fcse) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
+    e.watchTables = j->xscaleFcse;
     conf.arch_version = e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
     const bool arm7100 = e.arm7100 = cpuGetModel(j->cpu) == ArmCpuModel::arm7100;
     // The ARM710A accounts for the fetches after one block.
@@ -3110,8 +3146,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         conf.frond_compiled_tails = compiledTails;
     }
     conf.max_unchecked_instructions = j->maxUnchecked;
-    conf.frond_mixed_block_keys = e.arm920 && cpuArm920JitMixedBlockKeys(j->cpu);
-    if (e.arm920 && !e.lineBound) {
+    conf.frond_mixed_block_keys = j->xscaleFcse || (e.arm920 && cpuArm920JitMixedBlockKeys(j->cpu));
+    if ((e.arm920 || e.fcse) && !e.lineBound) {
         if (!j->fillWatch) {
             j->fillWatch = std::make_unique<uint8_t[]>(size_t(1) << 20);
             cpuJitSetFillWatch(j->cpu, j->fillWatch.get());
@@ -3124,7 +3160,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         e.guardBase = e.guard.data();
     }
     // The Zaurus user level (jitSetTtbTags). FROND_JIT_TTB_GUARD=0 drops unmapped pages instead.
-    e.ttbTags = !privileged && j->ttbTags && !e.arm920 && !j->singleStep;
+    e.ttbTags = !privileged && j->ttbTags && !e.arm920 && !e.fcse && !j->singleStep;
     static const bool ttbGuardOn = [] {
         const char *v = getenv("FROND_JIT_TTB_GUARD");
         return !v || strcmp(v, "0") != 0;
@@ -3283,8 +3319,9 @@ void jitInvalidate(FrondJit *j, uint32_t va, uint32_t size) {
                 if ((va ^ (va + size - 1)) >> 25) e.jit->ClearCache();
                 else e.jit->InvalidateCacheRange(va & 0x01ffffffu, size);
             }
-        } else if (!e.arm920 && !e.unwatched.empty())
+        } else if (!e.arm920 && !e.unwatched.empty()) {
             e.DropUnwatched(va >> 12, uint32_t((uint64_t(va) + size - 1) >> 12));
+        }
     });
 }
 
@@ -3304,6 +3341,7 @@ void jitGuestInvalidateAll(FrondJit *j, uint32_t pc) {
 // level's code relies on too.
 void jitClear(FrondJit *j) {
     jitPrvEach(j, [](Env &e) { e.Clear(); });
+    if (j->xscaleFcse) cpuJitForgetTableLines(j->cpu);
 }
 
 void jitCparWritten(bool changed) {
@@ -3343,6 +3381,15 @@ bool jitCodeWritten(FrondJit *j, uint8_t *hostPage, uint32_t offset, uint32_t si
     if (dropped && std::find(j->remaskHost.begin(), j->remaskHost.end(), hostPage) == j->remaskHost.end())
         j->remaskHost.push_back(hostPage);
     return known;
+}
+
+void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size) {
+    if (!j->xscaleFcse) return;
+    jitPrvEach(j, [&](Env &e) {
+        e.TableWordsWritten(pa >> 12, pa & 0xfffu, size, nullptr);
+        e.KeepWordsWritten(pa >> 12, pa & 0xfffu, size, nullptr);
+        if (e.inRun && e.TablesMoved()) e.jit->HaltExecution(kCold);
+    });
 }
 
 uint64_t jitKeepStoreDrops() { return stats.keepStoreDrops; }
@@ -3405,7 +3452,7 @@ void jitWriteProtectPage(FrondJit *j, uint8_t *hostPage) {
     jitPrvEach(j, [&](Env &e) { e.ProtectHost(hostPage); });
 }
 
-// ARM920T Fast blocks: the tag for the CPU's PID, so its blocks are found and linked only under that PID.
+// The CPU's PID tag, so its blocks are found and linked only under that PID.
 // The PID only changes between runs (MCR c13 isn't a p15 slot word). Once every tag is taken, both levels
 // drop their code and tags start over.
 static uint8_t jitPrvPidTag(FrondJit *j) {
@@ -3417,6 +3464,7 @@ static uint8_t jitPrvPidTag(FrondJit *j) {
             j->nextTag = 1;
             j->tagRestarts++;
             jitPrvEach(j, [](Env &level) { level.ClearCode(); });
+            if (j->xscaleFcse) cpuJitForgetTableLines(j->cpu);
         }
         tag = j->pidTags[index] = j->nextTag++;
     }
@@ -3430,9 +3478,37 @@ static void jitPrvSetTag(Env &e, A32::Jit &jit, uint8_t tag) {
     jit.SetFpscr(jitPrvTagFpscr(tag));
 }
 
+// XScale guests that use FCSE switch to PID-tagged blocks at their first nonzero PID.
+static void jitPrvEnableXscaleFcse(FrondJit *j) {
+    uint64_t blocks, instructions;
+    jitExecutionCounts(j, &blocks, &instructions);
+    jitClear(j);
+    if (stats.on) {
+        std::lock_guard<std::mutex> lock(stats.jitsMutex);
+        for (auto &l : j->level) {
+            if (!l) continue;
+            stats.AddCompiled(*l->jit);
+            std::erase(stats.jits, l->jit.get());
+        }
+    }
+    for (auto &l : j->level) l.reset();
+    j->xscaleFcse = true;
+    jitPrvMakeLevel(j, true);
+    jitSetExecutionCounts(j, blocks, instructions);
+}
+
 // Runs the JIT for the CPU's current privilege level. A privilege change in generated code
 // ends the run as if the budget ran out, and the next run goes to the other level.
 static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t cycles, int &stop, bool &retry) {
+    if (!j->xscaleFcse && cpuGetPid(j->cpu) && cpuJitXscale(j->cpu)) jitPrvEnableXscaleFcse(j);
+    if (j->xscaleFcse && cpuJitWmmx(j->cpu)) {
+        const uint8_t cpar = cpuGetCPAR(j->cpu) & 3;
+        if (cpar != j->fcseCpar) {
+            jitPrvEach(j, [](Env &level) { level.ClearCode(); });
+            cpuJitForgetTableLines(j->cpu);
+            j->fcseCpar = cpar;
+        }
+    }
     const bool privileged = cpuJitPrivileged(j->cpu);
     Level *l = j->level[privileged].get();
     if (!l) l = jitPrvMakeLevel(j, privileged);
@@ -3458,7 +3534,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     // CPAR changes between runs. Blocks compiled with iWMMXt enabled can only
     // be reached with the same permissions.
     uint8_t tag = 0;
-    if (e.arm920) tag = jitPrvPidTag(j);
+    if (e.fcse) tag = jitPrvPidTag(j);
     else if (e.ttbTags) tag = e.TtbTag(cpuJitTtb(j->cpu), cpuJitWmmx(j->cpu) ? cpuGetCPAR(j->cpu) & 3 : 0);
     else if (cpuJitWmmx(j->cpu)) tag = cpuGetCPAR(j->cpu) & 3;
     e.codeKey = e.ttbTags ? uint32_t(tag) << 20 : 0;

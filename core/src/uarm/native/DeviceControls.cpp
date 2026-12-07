@@ -245,6 +245,9 @@ float iconDistance(DeviceControlIcon icon, float x, float y) {
             for(float gx:{-4.5f,-1.5f,1.5f,4.5f})line(gx,-6,gx,6);
             for(float gy:{-3.f,0.f,3.f})line(-7.5f,gy,7.5f,gy);
             break;
+        case DeviceControlIcon::record:
+            d=std::hypot(x,y)-3.4f;
+            break;
         default: break;
     }
     return d;
@@ -3167,7 +3170,8 @@ const Rgb ipaqBackground{18,19,22};
 // scales it for strips with more units per pixel.
 void paintLedLamp(Canvas& canvas, float lx, float ly, uint8_t colour, float size) {
     const bool green=colour&1,red=colour&2;
-    const Rgb lamp=green && red ? Rgb{255,170,40} : green ? Rgb{80,232,110} : red ? Rgb{255,72,60} : Rgb{34,35,39};
+    const Rgb lamp=colour == 4 ? Rgb{70,150,255} : green && red ? Rgb{255,170,40} :
+                   green ? Rgb{80,232,110} : red ? Rgb{255,72,60} : Rgb{34,35,39};
     const float k=size;
     if(colour) canvas.paint(lx-8*k,ly-8*k,lx+8*k,ly+8*k,[&](float x,float y) {
         return clamp01(1-std::hypot(x-lx,y-ly)/(7*k))*0.4f;
@@ -3231,7 +3235,8 @@ void paintIpaqRoundKey(Canvas& canvas, const SDL_Rect& hit, bool held, DeviceCon
     canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
         return canvas.edge(std::fabs(dk(x,y)+1)-0.4f)*(held ? 0.1f : 0.5f)*clamp01((cy-y)/dome);
     },[](float,float,Rgb) {return Rgb{128,132,142};});
-    const Rgb ink=chrome ? (held ? Rgb{50,52,58} : Rgb{20,22,26}) : held ? Rgb{96,99,106} : Rgb{206,209,216};
+    const Rgb ink=icon==DeviceControlIcon::record ? Rgb{158,23,36} :
+                  chrome ? (held ? Rgb{50,52,58} : Rgb{20,22,26}) : held ? Rgb{96,99,106} : Rgb{206,209,216};
     const float k=iconScale,reach=11*k,icy=cy+sink;
     canvas.paint(cx-reach,icy-reach,cx+reach,icy+reach,[&](float x,float y) {
         return canvas.edge(iconDistance(icon,(x-cx)/k,(y-icy)/k)*k-0.6f*k);
@@ -6635,6 +6640,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     }
     if (stick.lampShown) {
         switch (profile.style) {
+            case DeviceControlStyle::h4350:
+                paintLedLamp(canvas, (width * u - profile.width) / 2.f + 30, 12, stick.lamp & 4, 1);
+                paintLedLamp(canvas, (width * u + profile.width) / 2.f - 30, 12, stick.lamp & 3, 1);
+                break;
             case DeviceControlStyle::m500:
             case DeviceControlStyle::m505:
             case DeviceControlStyle::m515:
