@@ -629,8 +629,13 @@ static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, uint32_t va, cost::P
 
 // The XScale's lookups go through the way index (the same ways as the full search, so the same results).
 static FORCE_INLINE auto cpuPrvCacheIndex(struct ArmCpu* cpu) {
+#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
+    (defined(__aarch64__) && defined(__ANDROID__))
     const cost::Core core = cost::Core(cpu->costCore);
     return core == cost::Core::pxa25x || core == cost::Core::pxa27x ? &cpu->dcacheIndex : nullptr;
+#else
+    return static_cast<cost::CacheWayIndex*>(nullptr);
+#endif
 }
 
 static FORCE_INLINE uint32_t cpuPrvEvictedLine(uint32_t l) { return (l & cost::kLineAddressMask) << 5; }
