@@ -5633,7 +5633,9 @@ uint32_t cpuArm920RunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, const u
         if (stop) break;
         uint32_t instr, decoded;
         icache::Arm920Line *line = nullptr;
-        if (!cpuPrvArm920FetchHit(cpu, ic, pc, instr, decoded, &line)) break;
+        if (!cpuPrvArm920FetchHit(cpu, ic, pc, instr, decoded, &line) &&
+            !icacheArm920FetchHeld(ic, pc, cpu->privileged, &instr, &decoded, &line))
+            break;
         const uint32_t mva = pc < 0x02000000u && ic->fcsePid ? pc | *ic->fcsePid : pc;
         const uint8_t bit = uint8_t(1u << ((mva & 31) / 4));
         if (!(line->armNote[2] & bit) && !check(context, instr, line->armNote, bit)) break;
