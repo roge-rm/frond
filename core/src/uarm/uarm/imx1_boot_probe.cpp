@@ -3849,6 +3849,7 @@ static bool runExact(Probe* p, uint64_t most, const uint32_t* stops, uint32_t st
                                               uint32_t(std::min<uint64_t>(most, UINT32_MAX / 2)), stops, stopCount,
                                               exactCheck, p, &run);
     p->exact.run = nullptr;
+    // clocks is dropped: jitHint.pending is 0 between batches, so a run adds nothing the step doesn't charge.
     if (!run.count) return true;
     ran = run.count;
     ++exactRuns;
@@ -3895,7 +3896,8 @@ static void runSlice(Imx1Machine* machine, uint32_t retiredBudget, uint64_t idle
         // Exact: UART status polls pass at once (skipUartPollStepped). Not with an observer, which sees every step.
         const bool pollSkip = !p->fastEngine && p->options.bootstrapPeripherals && !p->observer &&
                               !p->options.diagnosticSnapshot && !p->options.busObserver;
-        // The stops runExact leaves to the step: pc stops, code hooks and the graphics sample's pc.
+        // The stops runExact leaves to the step: pc stops, code hooks and the graphics sample's pc. Built once per
+        // slice, as pc stops and code hooks only change between slices.
         uint32_t stops[imx1MachineMaximumPcStops + imx1MachineMaximumCodeHooks + 1];
         uint32_t stopCount = 0;
         const bool runnerOn = pollSkip && exactRunner && !p->options.cs5ConfigurationObserver &&
