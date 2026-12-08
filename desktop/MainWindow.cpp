@@ -1091,11 +1091,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     displayGrid->addWidget(siboKeys, 11, 0, 1, 3);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
-    sizeSlider = new QSlider(Qt::Horizontal, root);
+    sizeSlider = new SizeBox(root);
     sizeSlider->setObjectName("runningSize");
-    sizeSlider->setRange(4, 8);
-    sizeSlider->setPageStep(1);
-    sizeSlider->setTracking(false);
     displayGrid->addWidget(sizeSlider, 2, 1, 1, 2);
     smoothToggle = new QCheckBox(tr("Smooth pixels"), root);
     smoothToggle->setObjectName("runningSmooth");
@@ -1211,7 +1208,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         applyBattery();
     });
     for (auto* w : std::initializer_list<QWidget*>{sizeSlider, smoothToggle, mipsToggle, keyboardShow, screenOnlyToggle, jogBox, jogLandscapeBox, speedBox}) runningButtons << w;
-    connect(sizeSlider, &QSlider::valueChanged, this, [this](int value) { liveDisplay("size"); (void)value; });
+    connect(sizeSlider, &QComboBox::currentIndexChanged, this, [this] { liveDisplay("size"); });
     connect(smoothToggle, &QCheckBox::clicked, this, [this] { liveDisplay("smooth"); });
     connect(mipsToggle, &QCheckBox::clicked, this, [this] { liveDisplay("mips"); });
     connect(keyboardShow, &QCheckBox::clicked, this, [this] { liveDisplay("keyboard"); });
@@ -3142,8 +3139,7 @@ void MainWindow::sendButtons() {
 void MainWindow::liveDisplay(const QString& what) {
     if (what.isEmpty() || !client.available()) {
         const QSignalBlocker a(sizeSlider), b(smoothToggle), m(mipsToggle), c(keyboardShow), d(jogBox), e(speedBox), f(jogLandscapeBox);
-        if (!sizeSlider->isSliderDown()) sizeSlider->setValue(runningPreferences.scale);
-        sizeLabel->setText(tr("Size: %1×").arg(sizeSlider->value() / 4.0));
+        sizeSlider->setValue(runningPreferences.scale);
         smoothToggle->setChecked(runningPreferences.smooth);
         mipsToggle->setChecked(runningPreferences.showMips);
         updateMips();
@@ -3187,23 +3183,42 @@ void MainWindow::liveDisplay(const QString& what) {
         command = "speed"; argument = frondSessions::speedName(prefs);
     }
     if (const auto error = frondSessions::writePreferences(sessionPath, prefs); !error.isEmpty()) { liveDisplay({}); return failure(error); }
-    const int oldScale = runningPreferences.scale;
+    const int oldScale = resolvedScale;
+    const auto before = runningPreferences;
     runningPreferences = prefs;
     if (what == "size") {
         // The core follows the window, so the window is what changes size.
-        if (embedded && !isMaximized() && !isFullScreen() && oldScale != prefs.scale) {
-            const auto now = palmHolder->size(), next = runningRules::scaledPalm(now, oldScale, prefs.scale);
-            resize(width() + next.width() - now.width(), height() + next.height() - now.height());
+        const int next = sizeQuartersFor(prefs, currentDevice());
+        if (embedded && !isMaximized() && !isFullScreen() && oldScale != next) {
+            const auto now = palmHolder->size(), target = runningRules::scaledPalm(now, oldScale, next);
+            resize(width() + target.width() - now.width(), height() + target.height() - now.height());
         }
-        sizeLabel->setText(tr("Size: %1×").arg(prefs.scale / 4.0));
+        resolvedScale = next;
         return;
     }
     if (what == "screenOnly") {
         sendButtons();
         refresh();
+        followLayout(oldScale, before);
         return;
     }
     send(command, argument);
+    if (what == "keyboard" || what == "jog") followLayout(oldScale, before);
+}
+// Fit and Whole steps follow the machine's layout: a new layout takes the window to the size the choice gives it.
+void MainWindow::followLayout(int oldQuarters, const frondSessions::Preferences& before) {
+    if (runningPreferences.scale >= 4) return;
+    const auto device = currentDevice();
+    const int next = sizeQuartersFor(runningPreferences, device);
+    resolvedScale = next;
+    if (!embedded || isMaximized() || isFullScreen() || (next == oldQuarters && before.showKeyboard == runningPreferences.showKeyboard &&
+            before.jogControls == runningPreferences.jogControls && before.screenOnly == runningPreferences.screenOnly)) return;
+    const auto size = deviceWindowSize(device, runningPreferences.showKeyboard, runningPreferences.jogControls, runningPreferences.screenOnly);
+    const QSize target(size.width() * next / 4, size.height() * next / 4), now = palmHolder->size();
+    resize(width() + target.width() - now.width(), height() + target.height() - now.height());
+}
+int MainWindow::sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const {
+    return sizeChoiceQuarters(prefs.scale, device, prefs.showKeyboard, prefs.jogControls, prefs.screenOnly);
 }
 // The Battery setting as the core's text. Host mode uses the last host reading; it never reads the host here.
 QString MainWindow::batterySpec() const {
@@ -3686,7 +3701,7 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
 frondSessions::Preferences MainWindow::defaultPreferences(frondFirmware::Device device) const {
     const frondSessions::Preferences fresh;
     const auto scale = fittingScaleQuarters(device, fresh.showKeyboard, fresh.jogControls);
-    frondSessions::Preferences prefs{std::clamp(settings.value("windowScale", scale).toInt(), 4, 8),
+    frondSessions::Preferences prefs{frondSessions::sizeChoice(settings.value("windowScale", frondSessions::sizeFloor(scale)).toInt()),
             settings.value("smoothLcd", false).toBool(), settings.value("audio", true).toBool(),
             settings.value("fastAudio", false).toBool()};
     // A new machine starts with its peripherals off.
@@ -4482,7 +4497,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     const bool lowRes = lcd.width == 160 || (m68k && lcd.height == 160);
     // The core's window is in device pixels on X11, so the size follows the screen's scale factor. Windows and macOS windows scale themselves.
     const double ratio = QGuiApplication::platformName() == QLatin1String("xcb") ? devicePixelRatioF() : 1.0;
-    arguments << "--window-scale" << QString::number(std::min(8.0, runningPreferences.scale / (lowRes ? 2.0 : 4.0) * ratio));
+    resolvedScale = sizeQuartersFor(runningPreferences, startDevice);
+    arguments << "--window-scale" << QString::number(std::min(8.0, resolvedScale / (lowRes ? 2.0 : 4.0) * ratio));
     // The Palm's window follows Frond's window when it is embedded.
     embedWanted = runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED"));
     embedTried = embedded = false;

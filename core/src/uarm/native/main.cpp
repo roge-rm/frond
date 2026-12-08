@@ -145,6 +145,7 @@ struct Options {
     // Where the jog controls go in landscape with the game controller; unset is beside.
     optional<JogLandscape> jogLandscape;
     WindowFit windowFit;
+    float windowFixedScale;
     // --window-hidden: the desktop embeds the window and maps it, or asks for window-show.
     bool windowHidden;
     uint32_t windowBackground;
@@ -2058,6 +2059,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         bool spitzPortrait = spitzSwivelled;
         int guestTurns = 0;
 
+        fixedWindowScale() = options.windowFixedScale;
         float scale = options.windowScale.value_or(options.smallWindow ? 1.f : 0.f);
 
         const JogPlacement jog = options.hideJogControls ? JogPlacement::hidden
@@ -3580,26 +3582,18 @@ int main(int argc, char** argv) {
         .implicit_value(true);
 
     program.add_argument("--window-scale")
-        .help("window scale: 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5 or 4; default: largest up to 2 that fits")
+        .help("window scale, 1 to 8; default: largest up to 2 that fits")
         .action([](const string& value) {
-            if (value == "1") return 1.f;
-            if (value == "1.25") return 1.25f;
-            if (value == "1.5") return 1.5f;
-            if (value == "1.75") return 1.75f;
-            if (value == "2") return 2.f;
-            // The desktop doubles its scale for 160-pixel screens.
-            if (value == "2.5") return 2.5f;
-            if (value == "3") return 3.f;
-            if (value == "3.5") return 3.5f;
-            if (value == "4") return 4.f;
-            throw runtime_error("invalid window scale: " + value);
+            float scale;
+            if (!parseWindowScale(value, scale)) throw runtime_error("invalid window scale: " + value);
+            return scale;
         });
     program.add_argument("--window-fit")
-        .help("fit the device to a resizable window: fit, whole or fill")
+        .help("fit the device to a resizable window: fit, whole, fill or fixed:SCALE")
         .action([](const string& value) {
-            WindowFit fit;
-            if (!parseWindowFit(value, fit)) throw runtime_error("invalid window fit: " + value);
-            return fit;
+            WindowFitArgument argument;
+            if (!parseWindowFit(value, argument.fit, &argument.fixedScale)) throw runtime_error("invalid window fit: " + value);
+            return argument;
         });
     program.add_argument("--window-background")
         .help("colour around a fitted device as RRGGBB; default: 000000")
@@ -3839,7 +3833,8 @@ int main(int argc, char** argv) {
                        .hideJogControls = program.get<bool>("--hide-jog-controls"),
                        .jogPlacement = program.present<JogPlacement>("--jog-controls"),
                        .jogLandscape = program.present<JogLandscape>("--jog-controls-landscape"),
-                       .windowFit = program.present<WindowFit>("--window-fit").value_or(WindowFit::none),
+                       .windowFit = program.present<WindowFitArgument>("--window-fit").value_or(WindowFitArgument{}).fit,
+                       .windowFixedScale = program.present<WindowFitArgument>("--window-fit").value_or(WindowFitArgument{}).fixedScale,
                        .windowHidden = program.get<bool>("--window-hidden"),
                        .windowBackground = program.present<uint32_t>("--window-background").value_or(0),
                        .displayMode = program.present<DisplayMode>("--display"),

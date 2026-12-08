@@ -5,6 +5,7 @@
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "SessionStore.h"
+#include "SizeBox.h"
 #include "ControlsEditor.h"
 #include <QWidget>
 class QCheckBox;
@@ -17,6 +18,10 @@ class QGroupBox;
 class QScrollArea;
 class DanaViewControls;
 
+// The device's size in the window's pixels at 1x: its layout with the keyboard, jog controls and screen-only choices.
+QSize deviceWindowSize(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false);
+// The window scale in quarter steps for a Size choice (Fit and Whole steps look at the screen).
+int sizeChoiceQuarters(int size, frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false);
 // Window scale in quarters that fits the screen, from the layout the core draws for the device.
 int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false);
 
@@ -44,7 +49,7 @@ class MachineSettings : public QWidget {
         firmwareRoot = root;
         setMdeImage(mdeImage);
     }
-    QSlider* windowScale;
+    SizeBox* windowScale;
     QLabel* scaleLabel;
     QLabel* audioNote;
     // Battery: Maximum, Set level or Host battery, its level, and the Charging switch.

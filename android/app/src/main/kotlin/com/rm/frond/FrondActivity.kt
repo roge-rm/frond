@@ -275,7 +275,7 @@ open class FrondActivity : SDLActivity() {
         sound = launchDevice().sound && settings.sound
         display = machineSettings.displayArgument(
             tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
-            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(),
+            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(), lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         requestedOrientation = orientationRequest()
         midiOutId = midiOutDevice()
@@ -478,7 +478,7 @@ open class FrondActivity : SDLActivity() {
         arguments += machineSettings.arguments(
             soundSupported = device.sound, tg50Controls = device.keyboardChoice, jogControls = device.jogControls,
             gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
-            touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported,
+            touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported, lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         if (launchDevice().isDana()) {
             arguments += listOf("--dana-view", machineSettings.danaView.argument() + " " + currentDanaEnvironment())
@@ -1285,7 +1285,7 @@ open class FrondActivity : SDLActivity() {
         }
         val wanted = saved.displayArgument(
             tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
-            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = touchHidden,
+            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = touchHidden, lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         if (wanted == display) return
         display = wanted

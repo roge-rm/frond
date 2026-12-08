@@ -217,6 +217,7 @@ struct Options {
     optional<string> saveOnDisconnect;
     // A fitted window (Android, or --window-fit) places the device by WindowLayout in the background colour.
     WindowFit fit{WindowFit::none};
+    float fixedScale{1.f};
     // --window-hidden: the desktop embeds the window and maps it, or asks for window-show.
     bool windowHidden{false};
     uint32_t windowBackground{0};
@@ -237,7 +238,7 @@ void usage() {
             "                 [--sync-folder DIR] [--sync-profile NAME] [--sync-machine KEY] [--sync-user NAME] [--sync-network]\n"
             "                 [--gdb PORT] [--smooth-lcd] [--desktop-socket PATH] [--save-on-disconnect FILE]\n"
             "                 [--dana-view \"keyboard=auto zoom=2 pointer=touch\"]\n"
-            "                 [--window-fit fit|whole|fill] [--window-hidden] [--window-background RRGGBB] [--audio-period FRAMES]\n"
+            "                 [--window-fit fit|whole|fill|fixed:SCALE] [--window-hidden] [--window-background RRGGBB] [--audio-period FRAMES]\n"
             "                 [--battery \"max|level N|host N [charging|battery]\"] (default max charging)\n"
             "FILE is a ROM or a saved session. --run-for runs headless for that many guest seconds.\n"
             "The desktop's ARM-only options are taken and ignored."
@@ -1052,6 +1053,7 @@ class Runner {
         soundOn = options.sound && profile.capabilities.sound;
         smooth = options.smooth;
         fit = options.fit;
+        fixedWindowScale() = options.fixedScale;
         if (deviceControls(profile.art).sideTabWidth > 0)
             view = deviceControlView(false, options.jog.value_or(JogPlacement::screen));
         view.bare = options.hideButtons && profile.art != DeviceArt::none;
@@ -3118,6 +3120,7 @@ class Runner {
         optional<int> contrast;
         optional<bool> smoothing;
         optional<WindowFit> fitting;
+        float fittingScale = 1.f;
         optional<JogPlacement> jogging;
         optional<bool> buttons;
         while (words >> word) {
@@ -3131,7 +3134,7 @@ class Runner {
                 smoothing = value == "on";
             } else if (name == "buttons" && (value == "on" || value == "off")) {
                 buttons = value == "on";
-            } else if (WindowFit parsed; name == "fit" && parseWindowFit(value, parsed)) {
+            } else if (WindowFit parsed; name == "fit" && parseWindowFit(value, parsed, &fittingScale)) {
                 fitting = parsed;
             } else if (equals != string::npos && name == "jog" && deviceControls(profile->art).sideTabWidth > 0) {
                 JogPlacement placement;
@@ -3177,8 +3180,10 @@ class Runner {
             Layout();
         }
         // Only a window opened fitted can change how it fits; a fixed-scale window stays as it is.
-        if (fitting && fit != WindowFit::none && *fitting != fit) {
+        if (fitting && fit != WindowFit::none &&
+            (*fitting != fit || (*fitting == WindowFit::fixed && fittingScale != fixedWindowScale()))) {
             fit = *fitting;
+            if (fit == WindowFit::fixed) fixedWindowScale() = fittingScale;
             Layout();
         }
         return true;
@@ -4238,7 +4243,7 @@ bool parseOptions(int argc, char** argv, Options& options) {
             options.smooth = true;
         } else if (arg == "--window-fit") {
             const char* v = value();
-            if (!v || !parseWindowFit(v, options.fit)) return false;
+            if (!v || !parseWindowFit(v, options.fit, &options.fixedScale)) return false;
         } else if (arg == "--window-hidden") {
             options.windowHidden = true;
         } else if (arg == "--window-background") {

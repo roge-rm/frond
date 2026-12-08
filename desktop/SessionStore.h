@@ -20,6 +20,7 @@
 #include <QStringList>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <zlib.h>
@@ -117,9 +118,50 @@ inline bool touchHidden(const QString& machine, const QString& app, bool control
     return mode == QLatin1String("hide") || (mode == QLatin1String("controller") && controllerConnected);
 }
 
+// The Size choices of the window: Fit and Whole steps size it to the screen, the rest are quarter steps (1x, 1.5x, 2x, 3x).
+constexpr int sizeFit = 0, sizeWhole = 1;
+constexpr int sizeFixed[] = {4, 6, 8, 12};
+inline bool sizeValid(int size) { return size == sizeFit || size == sizeWhole || (size >= 4 && size <= 12); }
+// A saved size on a choice: the nearest fixed one, the larger on a tie. Values out of range go to the nearest end.
+inline int sizeChoice(int size) {
+    if (size == sizeFit || size == sizeWhole) return size;
+    int best = sizeFixed[0];
+    for (const int choice : sizeFixed)
+        if (std::abs(choice - size) <= std::abs(best - size)) best = choice;
+    return best;
+}
+// The largest fixed choice up to a size, at least 1x: a new machine's default must fit the screen.
+inline int sizeFloor(int size) {
+    int best = sizeFixed[0];
+    for (const int choice : sizeFixed)
+        if (choice <= size) best = choice;
+    return best;
+}
+// Saved as "scale", which older builds read as 4 to 8, and "sizeMode" for the choices they don't have.
+inline QString sizeModeName(int size) {
+    return size == sizeFit ? QStringLiteral("fit") : size == sizeWhole ? QStringLiteral("whole") : size == 12 ? QStringLiteral("3x") : QString();
+}
+inline int sizeFromMode(const QString& mode, int scale) {
+    return mode == QLatin1String("fit") ? sizeFit : mode == QLatin1String("whole") ? sizeWhole : mode == QLatin1String("3x") ? 12 : sizeChoice(scale);
+}
+inline void sizeToJson(QJsonObject& object, int size) {
+    object.insert("scale", size >= 4 && size <= 8 ? size : 8);
+    if (const auto mode = sizeModeName(size); !mode.isEmpty()) object.insert("sizeMode", mode);
+}
+// The window scale in quarter steps for a Size choice: Fit takes the largest quarter step and Whole steps the largest
+// whole multiple that fits `available`, a device of width x height pixels plus the window's frame; at least 1x.
+inline int sizeQuarters(int size, int width, int height, int availableWidth, int availableHeight) {
+    if (size >= 4) return size;
+    const int step = size == sizeWhole ? 4 : 1;
+    int best = 4;
+    for (int quarters = 4 + step; quarters <= 64; quarters += step)
+        if (double(width) * quarters / 4 <= availableWidth && double(height) * quarters / 4 <= availableHeight) best = quarters;
+    return best;
+}
+
 // Host preferences stay beside the guest file, including before its first save.
 struct Preferences {
-    int scale{4};  // quarter steps
+    int scale{4};  // sizeFit, sizeWhole or quarter steps
     bool smooth{false}, audio{true}, fastAudio{false}, microphone{false};
     bool showKeyboard{true};
     // New machines put the jog controls left of the keyboard.
@@ -262,8 +304,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     if (object.value("version").toInt() != 1 || !object.value("scale").isDouble() ||
         !object.value("smooth").isBool() || !object.value("audio").isBool() || !object.value("fastAudio").isBool()) return false;
     const auto scale = object.value("scale").toInt();
-    if (scale < 4 || scale > 8) return false;
-    *result = {scale, object.value("smooth").toBool(), object.value("audio").toBool(), object.value("fastAudio").toBool(), object.value("microphone").toBool(false),
+    if (!sizeValid(scale) && (scale < 1 || scale > 16)) return false;
+    *result = {sizeFromMode(object.value("sizeMode").toString(), scale), object.value("smooth").toBool(), object.value("audio").toBool(), object.value("fastAudio").toBool(), object.value("microphone").toBool(false),
                object.value("showKeyboard").toBool(true), readJogControls(object),
                object.contains("engine") ? object.value("engine").toString() == QLatin1String("fast") : defaultFast,
                std::clamp(object.value("contrast").toInt(50), 0, 100),
@@ -338,12 +380,13 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
 // The caller holds the session lock, or has just reserved a new machine.
 inline QString writePreferences(const QString& path, const Preferences& prefs) {
     QSaveFile file(preferencesPath(path));
-    QJsonObject object{{"version", 1}, {"scale", std::clamp(prefs.scale, 4, 8)},
+    QJsonObject object{{"version", 1},
                              {"smooth", prefs.smooth}, {"audio", prefs.audio}, {"fastAudio", prefs.fastAudio}, {"microphone", prefs.microphone},
                              {"showKeyboard", prefs.showKeyboard}, {"jogControls", jogControlsName(prefs.jogControls)},
                              {"showJogControls", prefs.jogControls != JogControls::hidden},
                              {"jogControlsLandscape", jogLandscapeName(prefs.jogLandscape)},
                              {"engine", prefs.fastEngine ? "fast" : "exact"}, {"speed", prefs.uncapped ? "uncapped" : "original"}};
+    sizeToJson(object, prefs.scale);
     if (!prefs.uncapped && validMultiplier(prefs.multiplier)) object.insert("speedMultiplier", prefs.multiplier);
     if (!prefs.barShown) object.insert("barShown", false);
     if (prefs.showMips) object.insert("showMips", true);
