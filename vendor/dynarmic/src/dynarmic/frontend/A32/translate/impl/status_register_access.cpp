@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: 0BSD
  */
 
+#include <optional>
+
+#include <mcl/bit/bit_count.hpp>
 #include <mcl/bit/bit_field.hpp>
 #include <mcl/bit/rotate.hpp>
 
@@ -122,6 +125,59 @@ bool TranslatorVisitor::frond_PSR(u32 instruction, bool& should_continue) {
         if (ArmConditionPassed(cond)) {
             ir.SetRegister(d, ir.CoprocGetOneWord(coproc, false, 0, CoprocReg::C0, CoprocReg::C0, 0));
         }
+        return true;
+    }
+
+    // LDM with PC and the S bit: exception return. The other registers load in the current mode as
+    // LDMHelper's do, lowest first, with the base set after the last access, so a transfer that faults
+    // leaves the base for the interpreter. The PC word then goes to the slot as MOVS PC's target does.
+    if ((instruction & 0x0E508000) == 0x08508000) {
+        const auto n = static_cast<Reg>((instruction >> 16) & 0xF);
+        const bool W = mcl::bit::get_bit<21>(instruction);
+        const bool P = mcl::bit::get_bit<24>(instruction);
+        const bool U = mcl::bit::get_bit<23>(instruction);
+        const u32 list = instruction & 0xFFFF;
+        if (n == Reg::PC || (W && mcl::bit::get_bit(static_cast<size_t>(n), list))) {
+            return false;
+        }
+        should_continue = true;
+        if (!ArmConditionPassed(cond)) {
+            return true;
+        }
+        const u32 bytes = u32(mcl::bit::count_ones(list) * 4);
+        const IR::U32 base = ir.GetRegister(n);
+        IR::U32 address = base;
+        if (U && P) {
+            address = ir.Add(base, ir.Imm32(4));
+        } else if (!U) {
+            address = ir.Sub(base, ir.Imm32(P ? bytes : bytes - 4));
+        }
+        const IR::U32 writeback = U ? IR::U32{ir.Add(base, ir.Imm32(bytes))} : IR::U32{ir.Sub(base, ir.Imm32(bytes))};
+        std::optional<IR::U32> base_data;
+        std::optional<IR::U32> pc_data;
+        for (size_t i = 0; i <= 15; i++) {
+            if (!mcl::bit::get_bit(i, list)) {
+                continue;
+            }
+            const auto data = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+            if (i == 15) {
+                pc_data = data;
+            } else if (static_cast<Reg>(i) == n) {
+                base_data = data;
+            } else {
+                ir.SetRegister(static_cast<Reg>(i), data);
+            }
+            address = ir.Add(address, ir.Imm32(4));
+        }
+        if (base_data) {
+            ir.SetRegister(n, *base_data);
+        }
+        if (W) {
+            ir.SetRegister(n, writeback);
+        }
+        ir.CoprocSendTwoWords(coproc, false, 2, CoprocReg::C0, *pc_data, ir.Imm32(0));
+        ir.SetTerm(IR::Term::FastDispatchHint{});
+        should_continue = false;
         return true;
     }
 

@@ -35,6 +35,10 @@ bool icacheArm920Prefetch(struct icache*, uint32_t va, unsigned size, bool privi
 void icacheArm920DropPrefetch(struct icache*);
 bool icacheArm920Fetch(struct icache*, uint32_t va, unsigned size, bool privileged,
                        uint_fast8_t* fsr, uint32_t* instruction);
+// ARM920T Fast (lean word set): the fault status the next icacheArm920Fetch of va would fail with, worked out
+// without its effects, or 0 when it would answer, or when that can't be told without them (a prefetch or
+// continuation waiting).
+uint_fast8_t icacheArm920FetchFault(struct icache* ic, uint32_t va, unsigned size, bool privileged);
 bool icacheArm920Word(struct icache* ic, uint32_t va, bool privileged,
                       uint_fast8_t* fsr, uint32_t* word);
 // DDI0151C 3.9: two prefetched ARM instructions can retain the old MMU mapping.

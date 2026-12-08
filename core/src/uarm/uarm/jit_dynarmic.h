@@ -53,6 +53,9 @@ void jitExecutionCounts(const FrondJit* jit, uint64_t* blocks, uint64_t* instruc
 void jitSetExecutionCounts(FrondJit* jit, uint64_t blocks, uint64_t instructions);
 void jitDestroy(FrondJit *jit);
 const FrondJitAbort &jitLastAbort(const FrondJit *jit);
+// The first access the last run refused without a fault status (an ARM920T lean path exit), or null. The run
+// stopped at its instruction (FROND_JIT_INTERPRET) without running it.
+const FrondJitAbort *jitLastRefused(const FrondJit *jit);
 // Runs up to about cycles clocks, each instruction charged its cost model cost (1 with the model
 // off, 1 when its condition fails). Returns the clocks run, at most
 // cycles - 1 + jitMaxUnchecked(jit) x the largest instruction cost for cycles >= 1.
@@ -82,6 +85,13 @@ uint32_t jitRanInstructionsNow(const FrondJit *jit);
 uint64_t jitDomainCalls();
 // MSR CPSRs the in-place check sent to the interpreter, in every JIT so far (tests).
 uint64_t jitPsrInterprets();
+// ARM920T kernel words run in generated code (cpuJitKernelOps), all JITs: MSR CPSRs the in-place check turned
+// down, and FCSE PID writes and TLB invalidates (tests).
+void jitKernelCalls(uint64_t *psr, uint64_t *cp15);
+// ARM920T data and prefetch aborts the CPU took right after a run instead of leaving them to the step
+// (cpuArm920RunJit), all JITs: noted by the CPU, read by tests.
+void jitNoteAbortTaken(bool fetch);
+void jitAbortsTaken(uint64_t *data, uint64_t *fetch);
 // Runs that left a block at a failed access (a guest abort or a refused access), all JITs.
 uint64_t jitFaultExits();
 // Blocks translated so far, every JIT in the process.
@@ -246,6 +256,8 @@ uint32_t *cpuJitInterruptMaskWord(ArmCpu *cpu);
 // MOVS PC or SUBS PC: CPSR = SPSR in any mode and PC = target, as in the interpreter.
 uint32_t cpuJitExceptionReturn(ArmCpu *cpu, uint32_t *regs, uint32_t cpsr, uint32_t target);
 bool cpuJitPrivileged(ArmCpu *cpu);
+// Whether the CPU's Fast blocks take the kernel words (jitCp15KernelWord920, exception returns, LDM^ with PC).
+bool cpuJitKernelOps(const ArmCpu *cpu);
 // The iWMMXt unit, or null on a CPU without one.
 Pxa270wmmx *cpuJitWmmx(ArmCpu *cpu);
 // For tests: jitWmmxCompiles on the CPU's JIT, false without one.
@@ -308,6 +320,16 @@ inline bool jitCp15SlotWord920(uint32_t w) {
     if ((w & 0x0fff0f1f) != 0x0e070f15) return false;
     const uint32_t op2 = (w >> 5) & 7;
     return op2 == 0 || op2 == 2;
+}
+
+// ARM920T Fast blocks without a cost model (cpuJitKernelOps): MCR p15, 0, Rd, c13, c0, 0 (FCSE PID) and the c8
+// TLB invalidates the ARM920T takes (all: c5, c6 or c7 with op2 0; one entry: c5 or c6 with op2 1). Each ends
+// the run after it, so the next run starts under the new PID or mappings.
+inline bool jitCp15KernelWord920(uint32_t w) {
+    if ((w & 0x0fff0fff) == 0x0e0d0f10) return true;
+    if ((w & 0x0fff0f10) != 0x0e080f10) return false;
+    const uint32_t crm = w & 15, op2 = (w >> 5) & 7;
+    return (op2 == 0 && crm >= 5 && crm <= 7) || (op2 == 1 && (crm == 5 || crm == 6));
 }
 
 // The ARM710T's p15 slot: the ARM920T's words less the ones its coprocessor 15 makes undefined but the
