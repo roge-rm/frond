@@ -216,6 +216,7 @@ class MainWindow : public QMainWindow {
     void showOverlayBar(bool on);
     void placeOverlays();
     bool barFloats() const;
+    bool edgeReveals() const;
     void setBarFloating(bool on);
     void setPanelOpen(bool open);
     void liveDisplay(const QString& what);
@@ -280,11 +281,13 @@ class MainWindow : public QMainWindow {
     bool barFloating{false};
     // Touch controls: a game controller is plugged in (the core's controller event), and the device's
     // on-screen buttons, keyboards and jog panels are hidden by the Touch controls choice now.
-    bool controllerConnected{false}, touchHiddenNow{false};
+    // buttonsHiddenSent is what the core has, so a buttons= the busy core missed goes later.
+    bool controllerConnected{false}, touchHiddenNow{false}, buttonsHiddenSent{false};
     bool buttonsHidden() const { return runningPreferences.screenOnly || touchHiddenNow; }
     QString appTouchControls() const;
     // Works out whether the touch controls are hidden and tells the core when that changes.
     void applyTouchControls();
+    void sendButtons();
     bool fullScreenWasMaximized{false};
     QSize fullScreenReturnSize;  // the window's size to go back to, without a panel
     bool embedWanted{false}, embedTried{false}, embedded{false};

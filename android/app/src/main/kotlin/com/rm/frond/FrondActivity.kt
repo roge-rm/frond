@@ -661,17 +661,34 @@ open class FrondActivity : SDLActivity() {
     // The machine's own Touch controls, else the app's.
     private fun touchMode() = machineSettings.touchControls ?: settings.touchControls
 
-    // The menu's Touch controls: shows or hides them for this machine from now on.
+    // The menu's Touch controls: shows or hides them for this machine from now on, once that is saved. A machine
+    // not saved yet changes the app's setting instead.
     private fun toggleTouchControls() {
         val mode = if (touchHidden) TouchControls.SHOW else TouchControls.HIDE
-        machineSettings = machineSettings.copy(touchControls = mode)
-        applyTouchOverlay()
-        val id = machineId ?: Sessions.forPath(this, sessionPath)?.id ?: return
+        val id = machineId ?: Sessions.forPath(this, sessionPath)?.id
+        if (id == null) {
+            settings = settings.copy(touchControls = mode)
+            Settings.save(this, Settings.load(this).copy(touchControls = mode))
+            machineSettings = machineSettings.copy(touchControls = null)
+            applyTouchOverlay()
+            return
+        }
         Thread({
-            try {
+            val saved = try {
                 Sessions.updateSettings(applicationContext, id) { it.copy(touchControls = mode) }
+                true
             } catch (e: Exception) {
                 Log.w(TAG, "touch controls setting: ${e.message}")
+                false
+            }
+            runOnUiThread {
+                if (leaving) return@runOnUiThread
+                if (!saved) {
+                    android.widget.Toast.makeText(this, "Couldn't save the setting", android.widget.Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                machineSettings = machineSettings.copy(touchControls = mode)
+                applyTouchOverlay()
             }
         }, "FrondTouchSetting").apply { isDaemon = true }.start()
     }

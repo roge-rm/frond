@@ -3857,6 +3857,10 @@ class Runner {
                     controllers.Remove(event.cdevice.which, [this](KeyId key, bool down) { Key(key, down); });
                     ControllerPresence();
                     break;
+                // SDL reports an unopened controller's removal only as a joystick.
+                case SDL_JOYDEVICEREMOVED:
+                    ControllerPresence();
+                    break;
                 case SDL_CONTROLLERAXISMOTION: {
                     PadReading& pad = controllers.Pad(event.caxis.which);
                     const int16_t value = event.caxis.value;
@@ -4419,9 +4423,10 @@ int main(int argc, char** argv) {
         return 1;
     }
     // Game controllers are for the desktop, which runs without them if SDL can't start them; on
-    // Android the app maps them to keys itself.
+    // Android the app maps them to keys itself. The desktop also needs them for the controller event
+    // (Touch controls), so they start there even on a device with no controller keys.
 #ifndef __ANDROID__
-    if (options.runFor <= 0 && !options.checkOnly && !controllerPalmKeys(*profile).empty() &&
+    if (options.runFor <= 0 && !options.checkOnly && (!controllerPalmKeys(*profile).empty() || options.desktopSocket) &&
         SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
         cerr << "no game controllers: " << SDL_GetError() << endl;
 #endif

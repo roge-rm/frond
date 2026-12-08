@@ -231,7 +231,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     edgeTimer = new QTimer(this);
     edgeTimer->setInterval(15);
     connect(edgeTimer, &QTimer::timeout, this, [this] {
-        if (!barFloats() || overlayBarShown || !runningBar->barShown()) { edgeTimer->stop(); return; }
+        if (!barFloats() || overlayBarShown || !edgeReveals()) { edgeTimer->stop(); return; }
         const bool reveal = fullScreenOn
             ? runningRules::revealBar(QCursor::pos(), QRect(runArea->mapToGlobal(QPoint(0, 0)), runArea->size()))
             : barHandle->isVisible() && QRect(barHandle->mapToGlobal(QPoint(0, 0)), barHandle->size()).contains(QCursor::pos());
@@ -1562,6 +1562,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (serialQueued && client.running() && !stopping && client.available()) { serialQueued = false; send("serial-mode", serialArgument()); }
         if (!controllerMapUnsent.isEmpty() && client.running() && !stopping && client.available() &&
             send("controller-map", controllerMapUnsent)) controllerMapUnsent.clear();
+        sendButtons();
         sendAppActive();
     }); });
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
@@ -2867,6 +2868,7 @@ void MainWindow::refresh() {
     state.updateKnown = !zaurusUpdateState.isEmpty();
     state.barShown = runningBar->barShown();
     state.touchHidden = touchHiddenNow;
+    state.screenOnly = runningPreferences.screenOnly;
     state.embedded = embedded;
     state.fullScreen = fullScreenOn;
     QList<QPair<QString, QString>> modes;
@@ -2885,7 +2887,7 @@ void MainWindow::refresh() {
                            protocol == frondDesktopSync::Protocol::psion ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
                               syncAvailable && !syncRunning && enabled && !outOfCradle());
-    if (barFloats()) showOverlayBar(overlayBarShown && runningBar->barShown());
+    if (barFloats()) showOverlayBar(overlayBarShown && (fullScreenOn || runningBar->barShown()));
     else runningBar->setVisible(running && runningBar->barShown());
 }
 // The panel's width: 300 px at the usual font, wider for a larger one.
@@ -2997,11 +2999,15 @@ void MainWindow::showOverlayBar(bool on) {
     overlayBarShown = on;
     runningBar->setVisible(on);
     if (on) edgeTimer->stop();
-    else if (barFloats() && runningBar->barShown()) edgeTimer->start();
+    else if (barFloats() && edgeReveals()) edgeTimer->start();
     placeOverlays();
 }
 bool MainWindow::barFloats() const {
     return fullScreenOn || barFloating;
+}
+// The pointer brings the floating bar back: in full screen always, in a window while the bar isn't hidden.
+bool MainWindow::edgeReveals() const {
+    return fullScreenOn || runningBar->barShown();
 }
 // Auto-hide with the Palm embedded in a window: the bar leaves the tool bar area and floats over the
 // Palm's top edge as its own native window, like in full screen; the handle above the Palm brings it back.
@@ -3112,9 +3118,6 @@ void MainWindow::embedReply(bool ok, const QString& message) {
     }
     refresh();
 }
-// What follows the device name: the first state questions, in the order the window needs them.
-// A display setting changed in the panel: kept in the machine settings, then sent to the core. With
-// nothing named it only shows the settings in the controls.
 QString MainWindow::appTouchControls() const {
     const auto value = settings.value("touchControls", "controller").toString();
     return frondSessions::touchControlsValid(value) ? value : QStringLiteral("controller");
@@ -3123,9 +3126,19 @@ void MainWindow::applyTouchControls() {
     const bool hidden = frondSessions::touchHidden(runningPreferences.touchControls, appTouchControls(), controllerConnected);
     if (hidden == touchHiddenNow) return;
     touchHiddenNow = hidden;
-    if (client.running() && !stopping) send("display", QStringLiteral("buttons=") + (buttonsHidden() ? "off" : "on"));
+    sendButtons();
     refresh();
 }
+// Sends buttons= when the wanted state differs from what the core has. A busy core gets it once the
+// current request is done (the result handler calls this again).
+void MainWindow::sendButtons() {
+    const bool hidden = buttonsHidden();
+    if (hidden == buttonsHiddenSent || !client.running() || stopping || !client.available()) return;
+    if (send("display", QStringLiteral("buttons=") + (hidden ? "off" : "on"))) buttonsHiddenSent = hidden;
+}
+// What follows the device name: the first state questions, in the order the window needs them.
+// A display setting changed in the panel: kept in the machine settings, then sent to the core. With
+// nothing named it only shows the settings in the controls.
 void MainWindow::liveDisplay(const QString& what) {
     if (what.isEmpty() || !client.available()) {
         const QSignalBlocker a(sizeSlider), b(smoothToggle), m(mipsToggle), c(keyboardShow), d(jogBox), e(speedBox), f(jogLandscapeBox);
@@ -3161,7 +3174,7 @@ void MainWindow::liveDisplay(const QString& what) {
         return;
     }
     else if (what == "keyboard") { prefs.showKeyboard = keyboardShow->isChecked(); argument = "keyboard=" + onOff(prefs.showKeyboard); }
-    else if (what == "screenOnly") { prefs.screenOnly = screenOnlyToggle->isChecked(); argument = "buttons=" + onOff(!(prefs.screenOnly || touchHiddenNow)); }
+    else if (what == "screenOnly") prefs.screenOnly = screenOnlyToggle->isChecked();
     else if (what == "rumble") { prefs.rumble = rumbleToggle->isChecked(); command = "rumble"; argument = onOff(prefs.rumble); }
     else if (what == "jog") {
         prefs.jogControls = frondSessions::JogControls(jogBox->currentData().toInt());
@@ -3183,6 +3196,11 @@ void MainWindow::liveDisplay(const QString& what) {
             resize(width() + next.width() - now.width(), height() + next.height() - now.height());
         }
         sizeLabel->setText(tr("Size: %1×").arg(prefs.scale / 4.0));
+        return;
+    }
+    if (what == "screenOnly") {
+        sendButtons();
+        refresh();
         return;
     }
     send(command, argument);
@@ -3423,6 +3441,7 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::Connections: panels->open(3); break;
         case Id::Screenshot: screenshot(); break;
         case Id::TouchControls: {
+            if (runningPreferences.screenOnly) break;
             // The quick toggle sets this machine's own choice: Show while hidden, else Hide.
             auto prefs = runningPreferences;
             prefs.touchControls = touchHiddenNow ? QStringLiteral("show") : QStringLiteral("hide");
@@ -4475,6 +4494,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     controllerConnected = false;
     touchHiddenNow = frondSessions::touchHidden(runningPreferences.touchControls, appTouchControls(), false);
     if (buttonsHidden()) arguments << "--hide-buttons";
+    buttonsHiddenSent = buttonsHidden();
     runningBar->setBarShown(runningPreferences.barShown);
     if (runningPreferences.smooth) arguments << "--smooth-lcd";
     if (m68k) {
