@@ -446,7 +446,7 @@ open class FrondActivity : SDLActivity() {
             if (device.psionSeries5) arguments += listOf("--ram-size", machineSettings.series5RamMib.toString())
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
-            if (!device.singleNand && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (!device.singleNand && !device.ipaq210 && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psion5mxPro && machineFolder != null) arguments += PsionProImages.arguments(machineFolder)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
             if (File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
@@ -1520,7 +1520,7 @@ open class FrondActivity : SDLActivity() {
         model.readCard()
         if (model.device.zaurus) {
             model.loadUsbCable()
-            model.readZaurusUsbDrive()
+            model.readUsbHost()
             model.readZaurusUpdateMode()
         }
     }
@@ -2149,6 +2149,7 @@ open class FrondActivity : SDLActivity() {
         zodiacMidi?.close()
         rumble?.stop()
         menuModel?.printSources?.forEach(PrintJobs::close)
+        menuModel?.closeIpaqPrint()
         stopCameraFeed()
         menuModel?.pcLink?.dispose()
         barOwner?.destroy()

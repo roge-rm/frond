@@ -141,7 +141,9 @@ void NewCardDialog::fillSizes() {
     const auto k = kind();
     sizes->clear();
     int preferred = -1;
-    for (int size : frondCards::sizesFor(k)) {
+    // SDHC sizes only for a machine that takes SDHC; the drawer offers them for any machine.
+    const bool sdhc = device == frondFirmware::Device::automatic || deviceProfileTakesSdhc5(frondFirmware::profile(device));
+    for (int size : frondCards::sizesFor(k, sdhc)) {
         bool tooBig = false;
         const bool fits = device == frondFirmware::Device::automatic || frondCards::deviceTakes(device, k, size, &tooBig);
         // A size the machine doesn't take for another reason isn't offered.
@@ -204,7 +206,7 @@ void FolderCardDialog::fillSizes() {
     sizes->clear();
     const auto k = kind();
     int preferred = -1;
-    for (int size : frondCards::sizesFor(k)) {
+    for (int size : frondCards::sizesFor(k, false)) {
         const bool fits = frondFolderCard::fits(plan, unsigned(size));
         sizes->addItem(frondCards::sizeLabel(size) + (fits ? QString() : tr(" · Too small")), size);
         grey(sizes, sizes->count() - 1, fits);
@@ -610,7 +612,7 @@ QString importCardFolder(QWidget* parent, const QString& sessions, QString* id, 
     bool any = false;
     for (const auto& kind : frondCards::folderKinds())
         if (device == frondFirmware::Device::automatic || frondCards::deviceTakesKind(device, kind, slot))
-            for (int size : frondCards::sizesFor(kind)) any = any || frondFolderCard::fits(plan, unsigned(size));
+            for (int size : frondCards::sizesFor(kind, false)) any = any || frondFolderCard::fits(plan, unsigned(size));
     if (!any) return QObject::tr("The folder is too big for a card.");
     FolderCardDialog dialog(sessions, folder, plan, parent, device, slot);
     if (dialog.exec() != QDialog::Accepted) return QStringLiteral("Cancelled.");

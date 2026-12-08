@@ -313,7 +313,7 @@ class HomeModel(private val activity: HomeActivity) {
                         putExtra(FrondActivity.EXTRA_NAND, flash.path)
                     } else if (!device.zaurus && !device.deviceEmulator) {
                         putExtra(FrondActivity.EXTRA_NOR, Firmware.primaryFirmware(activity, device).path)
-                        putExtra(FrondActivity.EXTRA_NAND, Firmware.nand(activity, device).path)
+                        if (!device.ipaq210) putExtra(FrondActivity.EXTRA_NAND, Firmware.nand(activity, device).path)
                     }
                     HomeWork.startCards.remove(session.id)?.let { putExtra(FrondActivity.EXTRA_START_CARDS, it.toTypedArray()) }
                 },

@@ -105,7 +105,7 @@
 
 struct PxaDma;
 
-struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, struct PxaIc* ic);
+struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, struct PxaIc* ic, bool pxa3xx = false);
 void pxaDmaPeriodic(struct PxaDma* dma);
 void pxaDmaExternalReq(struct PxaDma* dma, uint_fast8_t chNum,
                        bool requested);  // request a transfer burst

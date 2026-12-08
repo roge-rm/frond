@@ -13,7 +13,7 @@
 #include "pace_patch.h"
 
 struct ArmCpu;
-enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100 };
+enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, pxa310 };
 
 constexpr uint32_t arm7100CpuId = 0x41047100;
 ArmCpuModel cpuGetModel(const ArmCpu* cpu);

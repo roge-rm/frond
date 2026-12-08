@@ -16,7 +16,7 @@ class QTabWidget;
 
 namespace frondDesktopSync {
 enum class Protocol { none, hotSync, activeSync, psion };
-// HotSync on a Palm OS device over USB, serial or infrared, ActiveSync on the rx1950, the
+// HotSync on a Palm OS device over USB, serial or infrared, ActiveSync on supported iPAQs, the
 // Psion's Contacts and Agenda over its PLP link (psion-sync) on a Revo.
 Protocol protocol(frondFirmware::Device device);
 // HotSync over the serial or USB cradle, started with the HotSync button.

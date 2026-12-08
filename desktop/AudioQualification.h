@@ -128,7 +128,8 @@ inline bool lowLatencyAvailable(frondFirmware::Device device) {
     if (board == DeviceBoard5::imx1Zodiac || board == DeviceBoard5::s3c2410Z22) return false;
     const auto caps = frondFirmware::capabilities(device);
     return caps.sound && (deviceProfileRunnerEligible5(int(device)) || board == DeviceBoard5::s3c2442Rx1950 ||
-                          board == DeviceBoard5::pxa270Spitz || board == DeviceBoard5::pxa255H4350);
+                          board == DeviceBoard5::pxa270Spitz || board == DeviceBoard5::pxa255H4350 ||
+                          board == DeviceBoard5::pxa310Ipaq210);
 }
 inline QString lowLatencyOption(frondFirmware::Device device, const QString& session, const QString& nor) {
     if (!lowLatencyAvailable(device)) return {};

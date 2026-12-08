@@ -30,6 +30,7 @@
 #include "jit_fastmem_arena.h"
 #include "MMU.h"
 #include "pxa270_WMMX.h"
+#include "pxa3xx_WMMX.h"
 #include "xscale_cost.h"
 #include "dynarmic/frontend/A32/a32_ir_emitter.h"
 #include "dynarmic/interface/A32/a32.h"
@@ -337,7 +338,8 @@ constexpr HaltReason kStepped = HaltReason::UserDefined8;
 // mode one can be undone and handed to the interpreter, which raises the undefined
 // instruction, and the budget is checked right after it, as after an interpreted one.
 inline bool Cp15Slot(uint32_t w, bool arm920) {
-    return arm920 ? jitCp15SlotWord920(w) || jitCp15KernelWord920(w) : jitCp15SlotWord(w);
+    // cpuJitPlain checks the CPU model before admitting the PXA310 words.
+    return arm920 ? jitCp15SlotWord920(w) || jitCp15KernelWord920(w) : jitCp15SlotWord(w) || jitCp15SlotWord310(w);
 }
 
 // The p15 slot's instructions end their block (Cp15Slot).
@@ -2326,8 +2328,10 @@ struct Env final : public A32::UserCallbacks {
         if (Guarded(pc)) return nullptr;
         cpuJitMemoryOnly(cpu, true);
         auto s = SnapshotCode(pc, thumb, whole);
-        cpuJitMemoryOnly(cpu, false);
-        if (cpuJitRefused(cpu)) return nullptr;
+        const bool refused = cpuJitRefused(cpu);
+        // The PXA310 also requires watchable code outside lookahead.
+        cpuJitMemoryOnly(cpu, cpuGetModel(cpu) == ArmCpuModel::pxa310);
+        if (refused) return nullptr;
         return s;
     }
 
@@ -2872,7 +2876,12 @@ struct Cp15Coprocessor final : public A32::Coprocessor {
     }
     CallbackOrAccessOneWord CompileSendOneWord(bool two, unsigned opc1, A32::CoprocReg crn, A32::CoprocReg crm,
                                                unsigned opc2) override {
-        if (two || opc1 || cp15Pc == ~0u) return std::monostate{};
+        if (two || cp15Pc == ~0u) return std::monostate{};
+        if (cpuGetModel(env->cpu) == ArmCpuModel::pxa310 &&
+            (jitCp15SlotWord310(cp15Word) ||
+             (crn == A32::CoprocReg::C7 && crm == A32::CoprocReg::C5 && opc2 == 1)))
+            return Callback{&Env::Cp15Xfer, env->Cp15Current()};
+        if (opc1) return std::monostate{};
         if (crn == A32::CoprocReg::C3) return Callback{&Env::Cp15Write, env->Cp15Current()};
         if (env->arm920 && jitCp15KernelWord920(cp15Word)) return Callback{&Env::Cp15Kernel, env->Cp15Current()};
         if (crn == A32::CoprocReg::C7 && crm == A32::CoprocReg::C5 && opc2 == 1)
@@ -2934,7 +2943,9 @@ struct WmmxCoprocessor final : public A32::Coprocessor {
     std::optional<Callback> CompileInternalOperation(bool two, unsigned opc1, A32::CoprocReg CRd, A32::CoprocReg CRn,
                                                      A32::CoprocReg CRm, unsigned opc2) override {
         const uint32_t w = Word(0x0e000000 | (opc1 << 20) | (R(CRn) << 16) | (R(CRd) << 12) | (opc2 << 5) | R(CRm));
-        if (two || !cpuJitWmmx(env->cpu) || !pxa270wmmxJitValid(w)) return std::nullopt;
+        const bool valid = cpuGetModel(env->cpu) == ArmCpuModel::pxa310 ?
+            pxa3xxWmmxJitValid(w) : pxa270wmmxJitValid(w);
+        if (two || !cpuJitWmmx(env->cpu) || !valid) return std::nullopt;
         return Callback{&Env::WmmxCdp, Op(w, opc1, R(CRd), R(CRn), R(CRm), opc2)};
     }
     CallbackOrAccessOneWord CompileSendOneWord(bool two, unsigned opc1, A32::CoprocReg CRn, A32::CoprocReg CRm,
@@ -3044,9 +3055,11 @@ static constexpr uint32_t kMaxUnchecked = 64;
 // measuring and tests, 1 compiles everything at once.
 static constexpr uint32_t kHot = 4;
 
-static uint32_t jitPrvHot() {
+static uint32_t jitPrvHot(ArmCpuModel model, bool singleStep) {
     const char *v = getenv("FROND_JIT_HOT");
     if (v && *v) return std::max<uint32_t>(1, uint32_t(strtoul(v, nullptr, 10)));
+    // On the iPAQ 210, PID changes often discard blocks before they're reused.
+    if (model == ArmCpuModel::pxa310 && !singleStep) return 32;
     return kHot;
 }
 
@@ -3195,7 +3208,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         conf.frond_fastmem_defer_faults = true;
     }
 #endif
-    e.hinted = jitPrvCostHint;
+    e.hinted = jitPrvCostHint && cpuGetModel(j->cpu) != ArmCpuModel::pxa310;
     // Without the hint every access comes to the callbacks; the hint's charge and block position fields
     // still serve the deadline checks.
     conf.frond_cost_hint = cpuJitCostHint(j->cpu);
@@ -3291,7 +3304,7 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep) {
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
     if (branches && (strcmp(branches, "2") == 0 || strcmp(branches, "4") == 0))
         j->queuedBranches = unsigned(branches[0] - '0');
-    j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot();
+    j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot(cpuGetModel(cpu), singleStep);
     j->mode = jitPrvCompileThread();
     j->ahead = cpuGetModel(cpu) == ArmCpuModel::arm7100 ? 0 : jitPrvAhead(j->mode);
     jitPrvMakeLevel(j, true);
@@ -3398,7 +3411,16 @@ void jitGuestInvalidateAll(FrondJit *j, uint32_t pc) {
     stats.invalAll++;
     if (stats.on) {
         auto &st = stats.invalAllPc[pc];
-        if (!st.first++) cpuJitFetch(j->cpu, pc & ~3u, &st.second);
+        if (!st.first++) {
+            uint32_t va = pc & ~3u;
+            if (cpuGetModel(j->cpu) == ArmCpuModel::pxa310) {
+                // A PID write can leave this PC in the old context. Inspect it without filling the TLB.
+                if (va < 0x02000000u && mmuIsOn(cpuGetMMU(j->cpu))) va |= cpuGetPid(j->cpu);
+                cpuInspectRead(j->cpu, va, &st.second, sizeof(st.second));
+            } else {
+                cpuJitFetch(j->cpu, va, &st.second);
+            }
+        }
     }
     jitPrvEach(j, [](Env &e) {
         if (e.lineBound) e.jit->ClearCache();
@@ -3411,6 +3433,18 @@ void jitGuestInvalidateAll(FrondJit *j, uint32_t pc) {
 void jitClear(FrondJit *j) {
     jitPrvEach(j, [](Env &e) { e.Clear(); });
     if (j->xscaleFcse) cpuJitForgetTableLines(j->cpu);
+}
+
+Pxa310JitSlicePolicy jitPxa310SlicePolicy() {
+    const auto setting = [](const char *name, uint8_t fallback) {
+        const char *value = getenv(name);
+        if (!value || !*value) return fallback;
+        char *end;
+        const unsigned long number = strtoul(value, &end, 10);
+        return *end || number > UINT8_MAX ? fallback : uint8_t(number);
+    };
+    return {setting("FROND_PXA310_JIT_SHORT", 20), setting("FROND_PXA310_JIT_COLD", 1),
+            setting("FROND_PXA310_JIT_BACKOFF", 128)};
 }
 
 void jitCparWritten(bool changed) {

@@ -100,6 +100,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "timeutil.h"
 #include "soc_PalmZ22.h"
 #include "soc_S3C2442.h"
+#include "soc_Ipaq210.h"
 #include "DeviceEmulatorSoc.h"
 #include "soc_Revo.h"
 #include "soc_HpLx.h"
@@ -109,6 +110,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "h4350_doc.h"
 #include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
+#include "ipaq210_nand_image.h"
 #include "spitz_nand.h"
 #include "spitz_font_rom.h"
 #include "CPU.h"
@@ -161,7 +163,7 @@ struct Options {
     bool testPalmWifi;
     optional<string> saveOnDisconnect;
     optional<string> workFolder;
-    optional<string> serial;
+    optional<string> serial, ipaqUart;
     optional<string> acornSpell, threeLinkRom, threeFaxRom;
     optional<string> workaboutSerial;
     bool workaboutNicd;
@@ -427,6 +429,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Device Emulator session requires its image and saved board state" << endl;
             return false;
         }
+        const bool ipaq210 = sessionDevice == deviceTypeIpaq210;
+        if (ipaq210 && (!contents.nor.empty() || !contents.nand.empty() ||
+                        contents.memory.size() != ipaq210Boot::ddrSize || contents.ramSize != ipaq210Boot::ddrSize ||
+                        contents.displayMode != int(DisplayMode::mode_480x640) || contents.savestate.empty() ||
+                        std::count_if(contents.media.begin(), contents.media.end(), [](const auto& media) {
+                            return media.kind == frondMachine::kindNand && media.physicalSize == ipaq210Nand::flashBytes;
+                        }) != 1)) {
+            cerr << "HP iPAQ 210 session requires its NAND file, 128 MiB RAM and complete machine state" << endl;
+            return false;
+        }
         const bool siboSession = deviceTypeIsSibo5(sessionDevice);
         if (siboSession) {
             const auto* firmware = sibo::detectFirmware(contents.nor.data(), contents.nor.size());
@@ -527,6 +539,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         for (const auto& media : contents.media) {
             if (media.kind != frondMachine::kindCf) continue;
             if (!deviceTypeHasCompactFlash5(profile->deviceType) || options.compactFlash ||
+                !frondSdFile::validClassicSize(media.physicalSize) ||
                 !frondNative::attachFolderMedia(contents, folder, frondMachine::kindCf)) {
                 cerr << "session CF card is unsupported, missing or unreadable" << endl;
                 return false;
@@ -549,7 +562,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (hplx || siboSession || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
+        if (hplx || siboSession || ipaq210 || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
                 cerr << "HP iPAQ h4350 session requires its DiskOnChip, RAM and saved machine state" << endl;
@@ -650,6 +663,36 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cerr << "invalid session image" << endl;
             return false;
+        }
+        const auto* image = norOrSessionData.get();
+        const bool ipaqUpdate = norOrSessionLen == ipaq210Nand::imageBytes &&
+            std::memcmp(image, "\x01\x01\x03\x00", 4) == 0 &&
+            std::memcmp(image + 4, "HMIT", 4) == 0;
+        if (requestedDevice == deviceTypeIpaq210 || ipaqUpdate) {
+            if (requestedDevice != deviceTypeInvalid && requestedDevice != deviceTypeIpaq210) {
+                cerr << "The iPAQ 210 update does not match the selected device" << endl;
+                return false;
+            }
+            if (options.nand) {
+                cerr << "Give HPImage.bin as the main input file for the iPAQ 210" << endl;
+                return false;
+            }
+            const bool allowOther = options.anyFirmware && requestedDevice == deviceTypeIpaq210;
+            vector<uint8_t> flash;
+            string why;
+            if (!ipaq210NandImage(image, norOrSessionLen, flash, why)) {
+                cerr << "HP iPAQ 210: " << why << endl;
+                return false;
+            }
+            if (!allowOther && frondSync::Sha256Hex(image, norOrSessionLen) != ipaq210Nand::firmwareSha256) {
+                cerr << "HPImage.bin does not match the tested HP update" << endl;
+                return false;
+            }
+            requestedDevice = deviceTypeIpaq210;
+            auto data = make_unique<uint8_t[]>(flash.size());
+            memcpy(data.get(), flash.data(), flash.size());
+            nand = {flash.size(), data.release()};
+            return true;
         }
         const bool mdeCandidate = deviceEmulator::IsImageCandidate(norOrSessionData.get(), norOrSessionLen, norOrSessionLen);
         if (requestedDevice == deviceTypeMicrosoftDeviceEmulator ||
@@ -1016,7 +1059,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             storageWriteCheck = std::move(check);
         }
         HostSerial::Config usbConfig;
-        // on: the cable in with no endpoint, for a device whose USB is a network link (the rx1950's RNDIS).
+        // on plugs in the cable for a device with a USB network link.
         const bool usbCable = options.usb && *options.usb == "on";
         if (options.usb && !usbCable && !HostSerial::Parse(*options.usb, usbConfig)) {
             cerr << "--usb must be off, on, pty, tcp:PORT (PORT 0..65535), unix:PATH or sync" << endl;
@@ -1089,6 +1132,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
         const bool hplx = deviceType == deviceTypeHp360lx;
+        const bool ipaq210 = deviceType == deviceTypeIpaq210;
+        if (options.ipaqUart && (!ipaq210 ||
+            (*options.ipaqUart != "btuart" && *options.ipaqUart != "stuart") ||
+            serialConfig.kind == HostSerial::Kind::off || serialConfig.kind == HostSerial::Kind::syncManager)) {
+            cerr << "--ipaq-uart selects btuart or stuart on the iPAQ 210 with --serial pty, tcp:PORT or unix:PATH" << endl;
+            return false;
+        }
         const bool siboDevice = deviceTypeIsSibo5(deviceType);
         const bool mde = deviceType == deviceTypeMicrosoftDeviceEmulator;
         const deviceEmulator::ImageProfile* mdeImage = nullptr;
@@ -1177,7 +1227,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
-        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350;
+        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || ipaq210;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if ((!spitz && (options.spitzProm || options.microdrive)) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
@@ -1198,7 +1248,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              deviceProfile5(deviceType)->detect != DeviceDetect5::norSize);
-        const bool identityFailed = !spitz && (
+        const bool identityFailed = !spitz && !ipaq210 && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -1226,7 +1276,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool sizeDetected = deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize;
         const bool rx1950 = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::s3c2442Rx1950;
         // The desktop passes saved serial settings; unsupported devices skip them.
-        if (options.desktopSocket && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->capabilities.serial))
+        if (options.desktopSocket && !options.ipaqUart &&
+            !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->capabilities.serial))
             serialConfig = HostSerial::Config{};
         if (options.experimentalFastAudio) {
             const auto digest=md5(static_cast<uint8_t*>(nor.data),nor.size);
@@ -1256,11 +1307,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: " << deviceName5(deviceType) << " (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
+        } else if (ipaq210) {
+            cerr << "device: hp-ipaq-210 (raw NAND, " << nand.size << " bytes)" << endl;
         } else if (!rx1950 && !spitz && !mde) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !hplx && !siboDevice && !mde && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !hplx && !siboDevice && !mde && !ipaq210 && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1325,7 +1378,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || spitz || revo || z22 || treo || h4350 || hplx))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || hplx))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -1347,7 +1400,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         auto firmwareError = deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
-            sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22, romInfo.GetFirmwareVariant());
+            sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || ipaq210, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
                                                             sessionDevice != deviceTypeInvalid,
@@ -1370,7 +1423,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !hplx && !siboDevice && !mde) {
+        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !hplx && !siboDevice && !mde && !ipaq210) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -1527,6 +1580,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             // With a SoundFont or a MIDI out taking the events, the hooks don't print them.
             if (options.musicHooks || options.musicSoundFont || options.musicMidiOut)
                 static_cast<SocIMX1*>(soc)->SetMusicHooks(true, !options.musicSoundFont && !options.musicMidiOut);
+        } else if (board == DeviceBoard5::pxa310Ipaq210) {
+            if (options.gdbPort || options.experimentalFastAudio) {
+                cerr << "--gdb and --fast-audio are not available on the iPAQ 210" << endl;
+                return false;
+            }
+            if (!cpuSetFastEngine(fastEngine)) cerr << "the Fast engine isn't built in here, running Exact" << endl;
+            string why;
+            soc = SocIpaq210::Create(static_cast<uint8_t*>(nand.data), nand.size, why);
+            if (!soc) {
+                cerr << "HP iPAQ 210: " << why << endl;
+                return false;
+            }
         } else if (board == DeviceBoard5::s3c2442Rx1950) {
             // Low-latency audio is --low-latency-queue only: the --fast-audio preview is for Palm OS firmware.
             if (options.gdbPort || options.experimentalFastAudio) {
@@ -1731,7 +1796,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         // A Treo made with --any-firmware (the apps' "Other" firmware) records the flag even with a stock IPL, and has
         // no messaging; the apps read the same record from the session.
-        const bool anyFirmwareRecorded = (anyRom && (identityFailed || sessionAnyFirmware || (treo && sessionDevice == deviceTypeInvalid))) ||
+        const bool anyFirmwareRecorded = (anyRom && (identityFailed || sessionAnyFirmware || ((treo || ipaq210) && sessionDevice == deviceTypeInvalid))) ||
                                          (mdeImage && mdeImage->os == deviceEmulator::Os::custom);
         if (treo && anyFirmwareRecorded && options.messagingFolder)
             cerr << "Palm Treo 650: messaging is off on other firmware" << endl;
@@ -2013,6 +2078,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             // sees the slot empty first.
             sdInsertPending = sdCardInitialized();
         } else if (auto* rx = dynamic_cast<SocS3C2442*>(soc); rx && rx->CardSwappedOnLoad()) {
+            sdInsertPending = sdCardInitialized();
+        } else if (auto* device = dynamic_cast<SocIpaq210*>(soc); device && device->CardSwappedOnLoad()) {
             sdInsertPending = sdCardInitialized();
         } else if (soc->SdInserted()) {
             if (!soc->SdRemount()) {
@@ -2327,13 +2394,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
         }
         commandContext.serialPort = soc->SerialHostPort();
+        if (options.ipaqUart)
+            commandContext.serialUart = static_cast<SocIpaq210*>(soc)->DebugUart(*options.ipaqUart == "stuart");
         const bool serialFree = !sibo || !sibo->HasThreeFax();
         if (serialFree && serialConfig.kind != HostSerial::Kind::off) {
             if (h4350 && serialConfig.kind == HostSerial::Kind::syncManager) {
                 cerr << "--serial on the h4350 takes off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
-            if (!capabilities.serial) {
+            if (!capabilities.serial && !options.ipaqUart) {
                 cerr << "--serial is not available on this device" << endl;
                 return false;
             }
@@ -2436,9 +2505,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             const bool network = UsbHostBridge::NetworkLink(soc);
-            if (network != usbCable) {
-                cerr << (network ? "--usb on the rx1950 takes on or off: its USB is a network link with no endpoint"
-                                 : "--usb on is only for the rx1950; use pty, tcp:PORT or unix:PATH") << endl;
+            if (ipaq210 && usbConfig.kind == HostSerial::Kind::syncManager) {
+                cerr << "iPAQ 210 USB takes --usb on, off, pty, tcp:PORT or unix:PATH" << endl;
+                return false;
+            }
+            if (network != usbCable && !ipaq210) {
+                cerr << (network ? "This USB network link takes --usb on or off"
+                                 : "This USB link takes --usb off, pty, tcp:PORT, unix:PATH or sync") << endl;
                 return false;
             }
             if (usbCable ? !usb.StartCable(soc, commandContext.usbError) : !usb.Start(soc, usbConfig, commandContext.usbError))
@@ -3697,6 +3770,10 @@ int main(int argc, char** argv) {
               "(printer for raw serial, plp-printer for Printer via PC). Default off")
         .metavar("<off|pty|tcp:PORT|unix:PATH|sync|modem|printer|plp-printer>");
 
+    program.add_argument("--ipaq-uart")
+        .help("select an internal iPAQ 210 UART for a developer --serial endpoint")
+        .metavar("<btuart|stuart>");
+
     program.add_argument("--3link-rom")
         .help("mount a 128 KiB accessory ROM in the SIBO 3-Link for this run")
         .metavar("<image>");
@@ -3745,8 +3822,8 @@ int main(int argc, char** argv) {
 
     program.add_argument("--usb")
         .help("connect the TX USB HotSync port to a host PTY (pty) or a TCP listener on 127.0.0.1 "
-              "(tcp:PORT, one client at a time) through a built-in USB host; on puts the rx1950's cable in, "
-              "its RNDIS link going to the host network; default off")
+              "(tcp:PORT, one client at a time) through a built-in USB host; on plugs in an iPAQ's USB network link. "
+              "The iPAQ 210 USB serial mode also takes pty, tcp:PORT or unix:PATH. Default off.")
         .metavar("<off|on|pty|tcp:PORT|unix:PATH|sync>");
 
     program.add_argument("--zaurus-usb-probe")
@@ -3850,6 +3927,7 @@ int main(int argc, char** argv) {
                        .saveOnDisconnect = program.present("--save-on-disconnect"),
                        .workFolder = program.present("--work-folder"),
                        .serial = program.present("--serial"),
+                       .ipaqUart = program.present("--ipaq-uart"),
                        .acornSpell = program.present("--acorn-spell"),
                        .threeLinkRom = program.present("--3link-rom"),
                        .threeFaxRom = program.present("--3fax-rom"),

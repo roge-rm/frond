@@ -156,7 +156,7 @@ class RunningSheetsTest {
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650")
         for (device in Device.entries) {
-            val supported = device.id in armPalms || device.h4350
+            val supported = device.id in armPalms || device.h4350 || device.ipaq210
             assertEquals(device.id, supported || device.zaurus, AudioRow.HEADPHONES in RunningSheets.audioRows(device))
             assertEquals(device.id, supported || device.zodiac || device.zaurus, device.sdWriteProtection)
             if (supported) {
@@ -286,6 +286,7 @@ class RunningSheetsTest {
             assertEquals(device.id, !device.serialAbsent, ConnRow.SERIAL in rows)
             assertEquals(device.id, !device.zaurus && device.has(Device.USB), ConnRow.USB in rows)
             assertEquals(device.id, device.zaurus, ConnRow.ZAURUS_USB in rows)
+            assertEquals(device.id, device.has(Device.USB_HOST), ConnRow.USB_HOST in rows)
             assertEquals(device.id, device.has(Device.BLUETOOTH), ConnRow.BLUETOOTH in rows)
             assertEquals(device.id, device.usbPrinter || device.usbWifi, ConnRow.USB_PORT in rows)
             assertEquals(device.id, device.builtInWifi, ConnRow.WIFI_MODULE in rows)

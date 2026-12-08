@@ -446,7 +446,7 @@ static void pxaLcdUpdatePalette(struct PxaLcd *lcd, int32_t len) {
         if (dirty) *entry_mapped = unpack_rgb16(*entry);
     }
 
-    if (dirty) lcd->soc->SetFramebufferDirty();
+    if (dirty && lcd->soc) lcd->soc->SetFramebufferDirty();
 }
 
 static void pxaLcdPrvScreenDataPixel(struct PxaLcd *lcd, uint32_t color) {
@@ -693,9 +693,9 @@ static void pxaLcdPrvTrackFramebuffer(struct PxaLcd *lcd, bool shaped) {
     if (shaped || lcd->framebufferSize == panelBytes) {
         lcd->framebufferDirty = true;
         lcd->framebufferTrackingActive =
-            lcd->soc->SetFramebuffer(lcd->framebufferBase, lcd->framebufferSize);
+            lcd->soc && lcd->soc->SetFramebuffer(lcd->framebufferBase, lcd->framebufferSize);
     } else {
-        lcd->soc->SetFramebuffer(0, 0);
+        if (lcd->soc) lcd->soc->SetFramebuffer(0, 0);
         lcd->framebufferDirty = true;
         lcd->framebufferTrackingActive = false;
     }
@@ -807,7 +807,7 @@ static void pxaLcdPrvScreenDataDma(struct PxaLcd *lcd, uint32_t addr /*PA*/, uin
     }
 
     lcd->framebufferDirty = false;
-    lcd->soc->ClearFramebufferDirty();
+    if (lcd->soc) lcd->soc->ClearFramebufferDirty();
 }
 
 static void pxaLcdPrvTick(struct PxaLcd *lcd) {
@@ -1040,6 +1040,13 @@ struct PxaLcd *pxaLcdInit(struct ArmMem *physMem, class SoC *soc, struct PxaIc *
     return lcd;
 }
 
+void pxaLcdDestroy(ArmMem* memory, PxaLcd* lcd) {
+    memRegionRemove(memory, PXA_LCD_BASE, PXA_LCD_SIZE, lcd);
+    free(lcd->front_buffer);
+    free(lcd->back_buffer);
+    free(lcd);
+}
+
 void pxaLcdResetPaletteBuffer(struct PxaLcd *lcd) {
     memset(lcd->paletteBuffer.buffer, 0, PALETTE_SIZE);
     memoryBufferMarkRangeDirty(&lcd->paletteBuffer, 0, PALETTE_SIZE);
@@ -1085,9 +1092,9 @@ void pxaLcdLoad(struct PxaLcd *lcd, T &loader) {
 
     if (lcd->framebufferTrackingActive) {
         lcd->framebufferTrackingActive =
-            lcd->soc->SetFramebuffer(lcd->framebufferBase, lcd->framebufferSize);
+            lcd->soc && lcd->soc->SetFramebuffer(lcd->framebufferBase, lcd->framebufferSize);
     } else {
-        lcd->soc->SetFramebuffer(0, 0);
+        if (lcd->soc) lcd->soc->SetFramebuffer(0, 0);
     }
 }
 

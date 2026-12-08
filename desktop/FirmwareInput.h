@@ -2,6 +2,7 @@
 #define FROND_FIRMWARE_INPUT_H
 
 #include "../core/src/common/device_emulator_firmware.h"
+#include "../core/src/uarm/uarm/ipaq210_nand_image.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -58,6 +59,14 @@ inline bool isGeofox(Device device) { return int(device) == deviceTypeGeofoxOne;
 inline bool isSibo(Device device) { return deviceTypeIsSibo5(int(device)); }
 inline constexpr Device mdeDevice = static_cast<Device>(deviceTypeMicrosoftDeviceEmulator);
 inline bool isMde(Device device) { return device == mdeDevice; }
+inline constexpr Device ipaq210Device = static_cast<Device>(deviceTypeIpaq210);
+inline bool isIpaq210(Device device) { return device == ipaq210Device; }
+inline constexpr DeviceFirmwareFile5 ipaq210Update{
+    "HPImage.bin", ipaq210Nand::imageBytes, ipaq210Nand::firmwareSha256, 0};
+inline bool ipaq210UpdateCandidate(QFile& file) {
+    return file.size() == qint64(ipaq210Update.bytes) && file.seek(0) &&
+           file.peek(8) == QByteArray("\x01\x01\x03\x00HMIT", 8);
+}
 
 inline const deviceEmulator::ImageProfile* mdeImage(QFile& file) {
     if (!file.seek(0)) return nullptr;
@@ -150,7 +159,8 @@ inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
-           board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) && !isSibo(device) && !isMde(device);
+           board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
+           !isSibo(device) && !isMde(device) && !isIpaq210(device);
 }
 
 // Which settings a device supports, from the device table.
@@ -191,7 +201,7 @@ inline bool palmOs(Device device) {
 }
 // Windows CE installs through the SD card.
 inline bool installsToCard(Device device) {
-    return isH4350(device) || (device != Device::automatic && profile(device).board == DeviceBoard5::s3c2442Rx1950);
+    return isH4350(device) || (device != Device::automatic && (profile(device).board == DeviceBoard5::s3c2442Rx1950 || isIpaq210(device)));
 }
 // A Psion (EPOC): installs .sis files and reaches its C: drive over the PLP link.
 inline bool isPsion(Device device) {
@@ -205,9 +215,9 @@ inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return isH4350(device) || isZaurus(device) || deviceProfileHasPalmBoardInputs5(int(device));
+    return isH4350(device) || isIpaq210(device) || isZaurus(device) || deviceProfileHasPalmBoardInputs5(int(device));
 }
-// Windows CE hard reset: a clean boot with the user store wiped (rx1950) or the RAM cleared (HP 360LX).
+// Windows CE hard reset clears RAM or starts the stock clean boot.
 inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device) || isMde(device); }
 // The infrared phone links on the HP 360LX but its infrared dial-up isn't checked, so the choice is greyed.
 inline bool irPhoneUnchecked(Device device) { return isHp360lx(device); }
@@ -216,7 +226,7 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
 inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
@@ -257,7 +267,7 @@ inline QString validatePsionProBoot(const QString& path, bool cardImage) {
         return QStringLiteral("Choose an intact Series 5mx Pro 1.05 (319) OS image.");
     }
     QFile file(path);
-    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) || !frondSdFile::validPayloadSize(file.size()))
+    if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly) || !frondSdFile::validClassicSize(file.size()))
         return QStringLiteral("Choose a raw CompactFlash image with 512-byte sectors, up to 2 GiB.");
     const auto header = file.peek(7);
     if (header == "FRONDCF" || header == "FRONDSD")
@@ -458,6 +468,7 @@ inline bool siboLayout(Device device, QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (pickerOffers(deviceTypeIpaq210) && ipaq210UpdateCandidate(nor)) return ipaq210Device;
     if (mdeImage(nor) || !mdeOtherImage(nor).isEmpty()) return mdeDevice;
     if (pickerOffers(deviceTypeH4350) && h4350ImageError(nor).isEmpty()) return h4350Device;
     if (deviceProfile5(deviceTypePalmZ22)->frontend.available && z22Nand(nor)) return Device::z22;
@@ -509,7 +520,23 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly))
         return isPsionPro(chosen) ? QStringLiteral("Choose the Series 5mx Pro v1.09 bootloader image.")
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
+                 : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    const bool hpUpdate = ipaq210UpdateCandidate(nor);
+    if (hpUpdate || isIpaq210(chosen)) {
+        if (chosen != Device::automatic && !isIpaq210(chosen))
+            return QStringLiteral("This is an HP iPAQ 210 update. Choose HP iPAQ 210.");
+        if (!hpUpdate) {
+            if (nor.peek(6) == QByteArray("Rar!\x1a\x07", 6))
+                return QStringLiteral("Extract HPImage.bin from the iPAQ 210 firmware archive first.");
+            return QStringLiteral("Choose HPImage.bin from the HP iPAQ 210 firmware archive.");
+        }
+        if (!firmwareFileMatches(norPath, ipaq210Update))
+            return QStringLiteral("HPImage.bin doesn't match the supported HP iPAQ 210 update.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The HP iPAQ 210 takes one firmware image.");
+        if (resolved) *resolved = ipaq210Device;
+        return {};
+    }
     const auto* mde = mdeImage(nor);
     const bool otherMde = !mde && !mdeOtherImage(nor).isEmpty();
     if (mde || otherMde || isMde(chosen)) {

@@ -16,6 +16,7 @@ void pxaRtcSetHostTimed(PxaRtc* rtc, bool hostTimed);
 bool pxaRtcHostTimed(const PxaRtc* rtc);
 // Moves a writable counter on by `seconds`, as for a session closed that long.
 void pxaRtcForward(PxaRtc* rtc, uint64_t seconds);
+void pxaRtcEnableCalendar(PxaRtc* rtc);
 void pxaRtcSetWakeCallback(PxaRtc* rtc, void (*callback)(void*), void* context);
 void pxaRtcRefreshInterrupts(PxaRtc* rtc);
 

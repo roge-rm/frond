@@ -42,6 +42,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | **Windows Mobile, ARM** | | | | | | | | |
 | HP iPAQ h4350 | Windows Mobile 2003 | 240×320 colour | SD | yes | yes | yes | virtual Wi-Fi | ActiveSync via native USB or serial |
 | HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
+| [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
 | [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 5 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
@@ -70,6 +71,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 - The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
 - The iPAQ h4350 runs Windows Mobile 2003 from a DiskOnChip image built from HP's updater. It installs CABs from its SD card. See [HP iPAQ h4350](#hp-ipaq-h4350).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](#activesync).
+- The iPAQ 210 runs Windows Mobile 6 from HP's stock update. It installs CABs from its SD card and syncs over USB ActiveSync. See [HP iPAQ 210](#hp-ipaq-210).
 - The Microsoft Device Emulator runs Microsoft's SDK images, Pocket PC 2003 SE and Windows Mobile 5 to 6.5.3. A host folder is its Storage Card, it syncs with ActiveSync over DMA or COM1, and the phone images can call and text. See [Microsoft Device Emulator](#microsoft-device-emulator).
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](#hp-360lx).
 - The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](#psion-sibo).
@@ -83,7 +85,8 @@ What each device has, and what isn't done yet, is in [Availability and limits](#
 Each device you run is a machine on the Devices list (Home on Android). For devices with a recognisable NOR image, Frond can pick the model for you. Frond never changes your original firmware.
 
 - **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add machine** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals. Importing a different file over a device's stored firmware asks first. **Stored firmware…** (File menu on Linux) lists what is stored with Remove, which asks first and lists the machines of that device. Saved machines still start; new machines of that device need the firmware again.
-- The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The h4350 and rx1950 start with Windows Mobile's screen alignment, then its setup; to calibrate again later use Settings, System, Screen.
+- On the iPAQ 210, pick the extracted stock `HPImage.bin` as the firmware image. See [HP iPAQ 210](#hp-ipaq-210).
+- The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The iPAQs start with Windows Mobile's screen alignment, then their setup; to calibrate again later use Settings, System, Screen.
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device (left out when the machine still has its name), when it was saved and its size in MB, with the date, time and number in your locale's format. On Linux, Delete and F2 on the list delete and rename the selected machine, Ctrl+N adds one, and Enter or a double-click starts it. Delete asks first and says the saved state and settings go. "Saved by an older Frond" rows can only be deleted.
 - **Export settings…** and **Import settings…** are in the File menu (the ⋮ menu on Android) for the app's settings and every machine's, and in a machine's row menu for that machine alone. Export asks whether to put everything in one file, or make one file for the app and one for each machine. Import lists what it will change and asks before applying it, and leaves out anything it can't use (a machine that isn't set up here, one that is open, one of a different device). A machine's file only goes onto a machine of the same device. The file is JSON and both apps read it. The window size, the peripheral choices and the controls are each app's own, so those only carry between the same app. Firmware, cards, saved machines, folders, SoundFont and MIDI choices and connections to other Fronds are never in it.
@@ -142,6 +145,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
 | HP iPAQ h4350 | [HP ROM 1.10.03 ENG](#hp-ipaq-h4350) | one staged DiskOnChip image made from the updater |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
+| HP iPAQ 210 | `HPImage.bin` extracted from HP's stock Windows Mobile 6 update (56,365,056 bytes) | included in `HPImage.bin` |
 | Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](#microsoft-device-emulator) | built in the machine |
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
 | Psion Series 3, Acorn Pocket Book | 512 KiB stock SIBO ROM for the chosen model | none |
@@ -195,6 +199,16 @@ In **Add machine → HP iPAQ h4350**, pick the generated file as **DiskOnChip im
 Save the machine to keep iPAQ File Store and the RAM files. With **Reset**, both survive. **Hard reset** starts setup again and keeps the contents of iPAQ File Store.
 
 To use Wi-Fi, select **Virtual Wi-Fi** in Frond, then open **Start → iPAQ Wireless** in the guest and turn on WLAN. Choose **The Internet** and **Connect** when it finds the Frond access point. Services on the host are at `10.0.2.2` from the guest. Use **Bluetooth Manager** in Windows Mobile for Bluetooth discovery and serial links.
+
+### HP iPAQ 210
+
+Choose **Add machine → HP iPAQ 210** and pick `HPImage.bin` from HP's stock Windows Mobile 6 update. Extract the file from the archive first. Frond builds the internal NAND from that one file. The first start can take several minutes. Follow the screen alignment prompts. Close Tips if it opens.
+
+Save the machine to keep its RAM and internal storage. An exported machine includes its NAND, settings and cards. **Reset…** restarts Windows Mobile. **Hard reset** asks Windows Mobile to start a clean boot, which can erase programs, files and settings.
+
+Under **Connections**, turn on **Virtual Wi-Fi** and join **Frond** in Windows Mobile. Turn on **Bluetooth** to beam to another machine. Under **USB**, choose **ActiveSync cable** to attach the virtual USB network cable. Click **ActiveSync** in the bar to sync with the machine's Sync Manager profile. In the guest's **USB to PC** settings, clear **Enable advanced network functionality** before using a serial route for the USB cable.
+
+Under **USB dock**, choose a read-only flash drive image, keyboard, mouse or printer. Set the dock to **Off** before changing accessories. For a flash drive, open **Hard Disk** in Windows Mobile's File Explorer. **Save print output…** writes the bytes sent by the guest's printer driver. See [Storage cards](#storage-cards) for SD and CompactFlash.
 
 ### Microsoft Device Emulator
 
@@ -338,7 +352,7 @@ Under Applications (the Linux panel or the Android sheet):
 
 Close Palm dialogs first if an install or export can't get through.
 
-On the h4350 and rx1950, **Install…** copies files to the top folder of the SD card. With one CAB selected, Windows Mobile opens its installer when the card goes back in. Accept the publisher prompt on the emulated screen and finish the install there. If the installer does not open, or you picked several files, open Storage Card in File Explorer and tap the CAB. On the rx1950, **Refresh** in Applications reads the installed programs over ActiveSync. Use Files under Storage to copy files off the card.
+On the iPAQs, **Install…** copies files to the top folder of a FAT16 SD card. With one CAB selected, Windows Mobile opens its installer when the card goes back in. Accept the publisher prompt on the emulated screen and finish the install there. If the installer does not open, or you picked several files, open Storage Card in File Explorer and tap the CAB. On the rx1950 and iPAQ 210, **Refresh** in Applications reads the installed programs over ActiveSync. Use Files under Storage to copy files off the card.
 
 ### FrondBench
 
@@ -411,7 +425,7 @@ Anything else the FM chip plays outside the games' MIDI music isn't heard with S
 
 Off by default. On the T|X, E2, E3 and Zire 72 with their qualified firmware, it plays one open 44.1 kHz stereo stream with less delay, for music apps like SunVox, and goes back to normal audio when your computer or phone can't keep up, which can pause the sound for a moment. Anything else, like several streams or other formats, uses normal audio.
 
-On the Zire 31, Treo 650, TG50, h4350, rx1950 and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
+On the Zire 31, Treo 650, TG50, iPAQs and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
 
 ## Buttons, keys and controllers
 
@@ -498,6 +512,8 @@ Panning is manual.
 
 The T|X, Treo 650, E2, E3, Zire 31, Zire 72, h4350 and rx1950 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50 and CLIÉ T415 a Memory Stick. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
+The iPAQ 210 takes SD, SDHC and CompactFlash. Its 4, 8, 16 and 32 GB SDHC choices make FAT32 cards. Use the guest to work with files on FAT32. A Socket Low Power Ethernet adapter can go in the CompactFlash slot when it is empty.
+
 While a machine runs, Storage (the bar button, Ctrl+2 on Linux) lists its card slot, where the device has one, and Internal, the device's own databases on Palm OS. Each has Files…, the same file manager, see [Files](#files).
 
 | | T\|X | E2 / E3 / Zire 31 | Zire 72 | TG50 |
@@ -509,7 +525,7 @@ While a machine runs, Storage (the bar button, Ctrl+2 on Linux) lists its card s
 
 On the TG50 Sony Launcher runs apps from the card's Card category.
 
-SDHC isn't supported, so 2 GB is the top. A new 2 GB card is 1886 MB, like a real one, and Palm OS formats it. New cards are blank, so let Palm OS format them. On the TG50 a blank stick gets Palm OS's Unrecognized Format prompt, and a Pro stick needs a saved machine.
+For the Palm OS devices in this table, 2 GB is the top. A new 2 GB card is 1886 MB, like a real one, and Palm OS formats it. New cards are blank, so let Palm OS format them. On the TG50 a blank stick gets Palm OS's Unrecognized Format prompt, and a Pro stick needs a saved machine.
 
 ### Zodiac and 68k Palm cards
 
@@ -835,7 +851,7 @@ Use Frond CSV to keep all fields and data when exporting records. Contacts also 
 
 #### Queue applications from an installer
 
-In Sync Manager, open **Install queue** and choose **Queue files…** on desktop or **Queue install** on Android. Pick a Palm database, a Windows Mobile CAB, a ZIP or a Windows installer with an embedded CAB. For an archive or installer, choose the files for your device. Some Windows installers contain CABs for several processors. The rx1950 uses ARM. ZIP files can contain other ZIP files or Windows installers. On desktop, install 7-Zip to open 7z and RAR archives and unpack installers it supports. On Linux and macOS, unshield adds InstallShield cabinets and msiinfo from msitools lets Frond read the file names inside MSI cabinets. Keep external MSI cabinets beside the MSI. Install innoextract to unpack supported Inno Setup installers on desktop. On Linux, 7-Zip also prepares the InstallShield setup bundled in older WinZip installers before running it through Wine.
+In Sync Manager, open **Install queue** and choose **Queue files…** on desktop or **Queue install** on Android. Pick a Palm database, a Windows Mobile CAB, a ZIP or a Windows installer with an embedded CAB. For an archive or installer, choose the files for your device. Some Windows installers contain CABs for several processors. Both iPAQs use ARM. ZIP files can contain other ZIP files or Windows installers. On desktop, install 7-Zip to open 7z and RAR archives and unpack installers it supports. On Linux and macOS, unshield adds InstallShield cabinets and msiinfo from msitools lets Frond read the file names inside MSI cabinets. Keep external MSI cabinets beside the MSI. Install innoextract to unpack supported Inno Setup installers on desktop. On Linux, 7-Zip also prepares the InstallShield setup bundled in older WinZip installers before running it through Wine.
 
 On desktop, **Run Windows installer…** opens an EXE or MSI that expects Palm Desktop or ActiveSync. Choose which one it expects and finish its setup, then pick the files it hands over. If a Palm installer leaves a background app running, close any remaining installer windows and click **Finish** in Frond. On Linux this needs Wine and the Windows shims beside Frond. `make desktop` builds the shims into `out/installer-shims` when the MinGW-w64 C++ compiler is installed, and the deb and AppImage carry them. When something is missing, the button stays grey and its tooltip and a line under the Install queue say what (Wine, wineserver or the helpers). **Queue files…** on a setup program with no install files inside points you to this button. If a Palm installer registers a conduit, Frond keeps it with the selected sync profile and runs it during HotSync. On Linux, that profile keeps the Wine files the conduit needs. If several Palm users sync to the profile, choose one for the installer’s desktop files. Clear **Run Palm conduits** in **Install queue** to skip them for the profile. Retry an interrupted Palm installer in the same profile. Frond pauses that profile’s conduits on Linux and all profiles in that sync folder on Windows until the installer finishes. If Frond offers **Finish**, close the installer’s remaining windows before choosing it. On Windows, some installers, such as Documents To Go and SimCity 2000, only finish when Frond runs as administrator. Otherwise choose **Extract files**.
 
@@ -979,20 +995,21 @@ What each device has, beyond the [Devices](#devices) table. The Zodiac and the D
 | Hold | | | | | | | yes | | | | | Silent switch |
 | Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD |
 
-| | h4350 | rx1950 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes |
-| Low-latency audio | shorter queue | shorter queue | | shorter queue | | | | | | |
-| Microphone | yes | yes | yes | yes | | | yes | yes | | yes |
-| Network | Virtual Wi-Fi | Virtual Wi-Fi | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |
-| USB HotSync | not offered | ActiveSync | | PC Link | | | | | | |
-| ActiveSync over DMA | | | yes | | | | | | | |
-| Infrared beaming | yes | yes | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |
-| Mobile phone (infrared) | | | | yes | | yes | yes | yes | yes | yes |
-| Dial-up modem | | | | | yes | yes | yes | yes | yes | yes |
-| Card | SD | SD | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card |
-| Bluetooth | yes | | | | | | | | | |
+| | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes |
+| Low-latency audio | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |
+| Microphone | yes | yes | yes | yes | yes | | | yes | yes | | yes |
+| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |
+| USB HotSync | not offered | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |
+| ActiveSync over DMA | | | | yes | | | | | | | |
+| Infrared beaming | yes | yes | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |
+| Mobile phone (infrared) | | | | | yes | | yes | yes | yes | yes | yes |
+| Dial-up modem | | | | | | yes | yes | yes | yes | yes | yes |
+| Card | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card |
+| Bluetooth | yes | | OPP | | | | | | | | |
+| USB dock | | | flash drive, keyboard, mouse, printer | | | | | | | | |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 
@@ -1031,7 +1048,7 @@ The AlphaSmart Dana has the wide screen, the built-in keyboard, sound, infrared 
 
 The HP iPAQ rx1950 runs Windows Mobile 5, with sound, the microphone and an SD card. Its Wi-Fi joins Frond's access point in the Virtual Wi-Fi network mode, and infrared beams files to another rx1950 or a Palm OS device. It connects to Sync Manager over USB or the serial cable. On Linux, it can also use SynCE. See [ActiveSync](#activesync). It has no Bluetooth, same as the real one. The installed program list isn't done yet.
 
-Microphone (Zire 72, TG50, h4350 and rx1950) is off each time it starts. Turn it on under Microphone in the ⋮ menu (Android) or the Machine menu (Linux) while the machine runs. Android asks for permission the first time and arms it when you return to the device. Saving, file work, stopping, reset, sleep and leaving the app turn it off again. On Linux, hiding the device window does too.
+Microphone (Zire 72, TG50 and the iPAQs) is off each time it starts. Turn it on under Microphone in the ⋮ menu (Android) or the Machine menu (Linux) while the machine runs. Android asks for permission the first time and arms it when you return to the device. Saving, file work, stopping, reset, sleep and leaving the app turn it off again. On Linux, hiding the device window does too.
 
 ### Psion SIBO
 

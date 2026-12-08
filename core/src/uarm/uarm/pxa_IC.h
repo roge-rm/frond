@@ -53,6 +53,9 @@ struct PxaIc *pxaIcInit(struct ArmCpu *cpu, struct ArmMem *physMem, class SoC *s
                         uint_fast8_t socRev);
 
 void pxaIcInt(struct PxaIc *ic, uint_fast8_t intNum, bool raise);
+// PXA3xx application idle wake, independent of application D-state wake sources.
+void pxaIcSetWakeCallback(PxaIc* ic, void (*wake)(void*), void* context);
+bool pxaIcIdleWakePending(const PxaIc* ic);
 // ICPR (the first pending register) as a read would give it, without changing anything.
 uint32_t pxaIcPeekPending(const struct PxaIc *ic);
 

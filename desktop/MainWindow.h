@@ -113,6 +113,7 @@ class MainWindow : public QMainWindow {
     bool storageSupported() const;
     // The core command for a card operation in slot `n`, or in cardSlot.
     QString cardCommand(const char* operation, int n) const;
+    const char* cfNetworkCommand() const;
     QString cardCommand(const char* operation) const { return cardCommand(operation, cardSlot); }
     void beginExchange(int n = 0);
     void exchangeResult(bool ok, const QString& message);
@@ -376,6 +377,10 @@ class MainWindow : public QMainWindow {
     QLabel* irdaState;
     QLabel* serialState;
     QLabel* usbState;
+    QWidget* ipaqUsbHostPanel;
+    QComboBox* ipaqUsbHost;
+    QPushButton *ipaqUsbHostImage, *ipaqUsbHostSave;
+    QString ipaqUsbHostState;
     PrinterPanel* printerPanel;
     QTimer* appsRetryTimer{nullptr};   // re-lists a sleeping Palm every 2 s while the Applications panel shows it
     QTimer* printerTimer;

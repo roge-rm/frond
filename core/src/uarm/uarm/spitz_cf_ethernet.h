@@ -14,6 +14,8 @@ class SpitzCfEthernet {
     explicit SpitzCfEthernet(bool deviceEmulator) : deviceEmulator(deviceEmulator) {}
 
     static uint8_t Attribute(uint32_t offset);
+    // The Socket Low Power Ethernet CF identity, which the Windows CE NE2000 miniports take.
+    static uint8_t SocketLpeAttribute(uint32_t offset);
     void Reset();
     void Access(uint32_t port, bool write, uint8_t* data, unsigned size,
                 Transmit transmit, void* context);
