@@ -113,7 +113,7 @@ object RunningSheets {
     fun displayRows(device: Device): List<DisplayRow> {
         val rows = mutableListOf(DisplayRow.SIZE, DisplayRow.SMOOTH)
         if (device.lcdContrast) rows += DisplayRow.CONTRAST
-        if (device.screenOnlyChoice) rows += DisplayRow.SCREEN_ONLY
+        rows += DisplayRow.SCREEN_ONLY
         if (device.keyboardChoice) rows += DisplayRow.SHOW_KEYBOARD
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED
@@ -141,7 +141,7 @@ object RunningSheets {
         else -> "waiting for Remote link"
     }
 
-    enum class ConnRow { BEAM, BLUETOOTH, SERIAL, USB, ZAURUS_USB, USB_RETRY, USB_PORT, WIFI_MODULE, DEBUGGER, CRADLE, HOTSYNC }
+    enum class ConnRow { BEAM, BLUETOOTH, SERIAL, USB, ZAURUS_USB, USB_HOST, USB_RETRY, USB_PORT, WIFI_MODULE, DEBUGGER, CRADLE, HOTSYNC }
 
     enum class ZaurusUsbMode(val arg: String, val label: String) {
         OFF("off", "Off"),
@@ -166,7 +166,9 @@ object RunningSheets {
         if (device.has(Device.SERIAL)) rows += ConnRow.SERIAL
         if (device.zaurus) rows += ConnRow.ZAURUS_USB
         else if (device.has(Device.USB)) rows += ConnRow.USB
-        if (device.runs(Device.USB) && !device.usbNetwork && !device.zaurus && usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
+        if (device.has(Device.USB_HOST)) rows += ConnRow.USB_HOST
+        if (device.runs(Device.USB) && (!device.usbNetwork || device.ipaq210) && !device.zaurus &&
+            usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
         if (PrintJob.rowShown(device)) rows += ConnRow.USB_PORT
         if (device.builtInWifi) rows += ConnRow.WIFI_MODULE
         if (debuggerShown) rows += ConnRow.DEBUGGER

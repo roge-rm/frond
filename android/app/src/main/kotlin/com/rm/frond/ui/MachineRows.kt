@@ -29,6 +29,7 @@ import com.rm.frond.CpuSpeed
 import com.rm.frond.Device
 import com.rm.frond.Engine
 import com.rm.frond.BarMode
+import com.rm.frond.TouchControls
 import com.rm.frond.BatteryInfo
 import com.rm.frond.BatteryMode
 import com.rm.frond.JogControls
@@ -121,10 +122,10 @@ fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boo
     if (!device.runs68k) MachineSwitchRow("Show CPU speed", settings.showMips, listStyle) { onChange(settings.copy(showMips = it)) }
     if (device.lcdContrast) MachineContrastRow(settings, listStyle, onChange)
     MachineChoiceRow("Top bar", settings.barMode, BarMode.entries, { it.label }, listStyle) { onChange(settings.copy(barMode = it)) }
-    val screenOnly = device.screenOnlyChoice && settings.screenOnly
-    if (device.screenOnlyChoice) {
-        MachineSwitchRow("Screen only", screenOnly, listStyle) { onChange(settings.copy(screenOnly = it)) }
-    }
+    val screenOnly = settings.screenOnly
+    MachineSwitchRow("Screen only", screenOnly, listStyle) { onChange(settings.copy(screenOnly = it)) }
+    MachineChoiceRow("Touch controls", settings.touchControls, listOf<TouchControls?>(null) + TouchControls.entries,
+        { it?.label ?: "App setting" }, listStyle) { onChange(settings.copy(touchControls = it)) }
     if (device.keyboardChoice) {
         MachineSwitchRow("Show keyboard", settings.showKeyboard, listStyle, enabled = !screenOnly,
             reason = "Off while Screen only is on") {

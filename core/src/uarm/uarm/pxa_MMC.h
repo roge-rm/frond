@@ -12,7 +12,10 @@
 struct PxaMmc;
 class SdioCard;
 
-struct PxaMmc* pxaMmcInit(struct ArmMem* physMem, struct PxaIc* ic, struct PxaDma* dma, bool wordFifo = false);
+struct PxaMmc* pxaMmcInit(struct ArmMem* physMem, struct PxaIc* ic, struct PxaDma* dma, bool wordFifo = false,
+                          uint32_t base = 0x41100000, uint_fast8_t irq = PXA_I_MMC,
+                          uint_fast8_t dmaReceive = DMA_CMR_MMC_RX, uint_fast8_t dmaTransmit = DMA_CMR_MMC_TX,
+                          bool pxa3xx = false);
 
 void pxaMmcInsert(struct PxaMmc* mmc, struct VSD* vsd);  // NULL also acceptable
 // Reconnect a memory card from board state without changing the restored FIFO or IRQs.
@@ -32,9 +35,9 @@ void pxaMmcSetSdioIrq(PxaMmc* mmc, PxaMmcSdioIrq irq, void* context);
 bool pxaMmcClockStoppedSinceRemoval(struct PxaMmc* mmc);
 
 template <typename T>
-void pxaMmcSave(struct PxaMmc* mmc, T& savestate);
+void pxaMmcSave(struct PxaMmc* mmc, T& savestate, uint32_t index = 0);
 
 template <typename T>
-void pxaMmcLoad(struct PxaMmc* mmc, T& loader);
+void pxaMmcLoad(struct PxaMmc* mmc, T& loader, uint32_t index = 0);
 
 #endif

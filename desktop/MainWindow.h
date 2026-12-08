@@ -14,6 +14,8 @@
 #include "SdExchange.h"
 #include "FirmwareInput.h"
 #include "SessionStore.h"
+#include "SizeBox.h"
+#include "ControlsEditor.h"
 #include "LinkClient.h"
 #include "RunningBar.h"
 #include "RunningPanels.h"
@@ -80,8 +82,17 @@ class MainWindow : public QMainWindow {
     void addDevice();
     bool ensureFirmware(frondFirmware::Device device);
     void importSessionDialog();
+    // Settings export and import: the app's and each machine's, in the file SettingsFile.h describes.
+    void exportSettings();
+    void importSettingsDialog();
+    void exportMachineSettings(const QString& path);
+    void importMachineSettings(const QString& path);
+    QJsonObject appSettingsObject() const;
+    void applyAppSettings(const QJsonObject& object);
+    QList<ControlsSource> controlsSources(const QString& excludePath, frondFirmware::Device device);
     void showFirmware(frondFirmware::Device device = frondFirmware::Device::automatic);
     void refreshSessions(const QString& select = {});
+    void updateRowColours();
     void renameSession(const QString& path);
     void duplicateSession(const QString& path);
     void editSession(const QString& path);
@@ -102,6 +113,7 @@ class MainWindow : public QMainWindow {
     bool storageSupported() const;
     // The core command for a card operation in slot `n`, or in cardSlot.
     QString cardCommand(const char* operation, int n) const;
+    const char* cfNetworkCommand() const;
     QString cardCommand(const char* operation) const { return cardCommand(operation, cardSlot); }
     void beginExchange(int n = 0);
     void exchangeResult(bool ok, const QString& message);
@@ -205,6 +217,9 @@ class MainWindow : public QMainWindow {
     void leaveFullScreen();
     void showOverlayBar(bool on);
     void placeOverlays();
+    bool barFloats() const;
+    bool edgeReveals() const;
+    void setBarFloating(bool on);
     void setPanelOpen(bool open);
     void liveDisplay(const QString& what);
     void updateMips();
@@ -245,6 +260,10 @@ class MainWindow : public QMainWindow {
     void showDevice(const QString& id);
     QString deviceLabel() const;
     frondFirmware::Device currentDevice() const;
+    // The window scale in quarter steps of the Size choice in prefs; resolvedScale is what the running window uses.
+    int sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const;
+    void followLayout(int oldQuarters, const frondSessions::Preferences& before);
+    int resolvedScale{4};
     QString outputFile(const QString& title, const QString& filter, const QString& defaultName);
     DesktopClient client;
     DanaViewController danaView{client, this};
@@ -264,6 +283,17 @@ class MainWindow : public QMainWindow {
     QTimer* overlayTimer{nullptr};     // hides the bar 3 s after the pointer leaves it
     QTimer* edgeTimer{nullptr};        // watches for the pointer at the top edge while the bar is hidden
     bool fullScreenOn{false}, overlayBarShown{false};
+    // Top bar Auto-hide with the Palm embedded in a window: the bar floats over it (setBarFloating).
+    bool barFloating{false};
+    // Touch controls: a game controller is plugged in (the core's controller event), and the device's
+    // on-screen buttons, keyboards and jog panels are hidden by the Touch controls choice now.
+    // buttonsHiddenSent is what the core has, so a buttons= the busy core missed goes later.
+    bool controllerConnected{false}, touchHiddenNow{false}, buttonsHiddenSent{false};
+    bool buttonsHidden() const { return runningPreferences.screenOnly || touchHiddenNow; }
+    QString appTouchControls() const;
+    // Works out whether the touch controls are hidden and tells the core when that changes.
+    void applyTouchControls();
+    void sendButtons();
     bool fullScreenWasMaximized{false};
     QSize fullScreenReturnSize;  // the window's size to go back to, without a panel
     bool embedWanted{false}, embedTried{false}, embedded{false};
@@ -277,7 +307,7 @@ class MainWindow : public QMainWindow {
     QLabel* psionModelLabel{nullptr};
     QComboBox* psionModelBox{nullptr};
     QCheckBox *rumbleToggle{nullptr}, *fastAudioToggle{nullptr};
-    QSlider* sizeSlider{nullptr};
+    SizeBox* sizeSlider{nullptr};
     QComboBox *jogBox{nullptr}, *jogLandscapeBox{nullptr}, *speedBox{nullptr}, *engineBox{nullptr};
     QLabel *sizeLabel{nullptr}, *jogLabel{nullptr}, *jogLandscapeLabel{nullptr}, *speedLabel{nullptr}, *engineLabel{nullptr}, *engineNote{nullptr};
     QByteArray listGeometry;    // the list window's geometry while a machine runs
@@ -347,6 +377,10 @@ class MainWindow : public QMainWindow {
     QLabel* irdaState;
     QLabel* serialState;
     QLabel* usbState;
+    QWidget* ipaqUsbHostPanel;
+    QComboBox* ipaqUsbHost;
+    QPushButton *ipaqUsbHostImage, *ipaqUsbHostSave;
+    QString ipaqUsbHostState;
     PrinterPanel* printerPanel;
     QTimer* appsRetryTimer{nullptr};   // re-lists a sleeping Palm every 2 s while the Applications panel shows it
     QTimer* printerTimer;

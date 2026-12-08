@@ -4,6 +4,7 @@
 #include "MachineFolder.h"
 #include "SdCandidate.h"
 #include "SdImage.h"
+#include "SdhcImage.h"
 #include "device_profile5.h"
 #include "md5.h"
 #include "sdcard.h"
@@ -23,14 +24,18 @@ namespace frondNative {
 
 using SdResult = frondSdCandidate::Result;
 
-// Sizes sd-create makes for this device: the SdImage.h layouts within the profile's bounds.
+// Sizes sd-create makes for this device: the SdImage.h FAT16 layouts and, past 2 GiB, the
+// SdhcImage.h FAT32 ones, within the profile's bounds.
 inline bool sdCreateAllowed(int32_t deviceType, unsigned mib) {
-    return frondSd::validCardMib(mib) && deviceProfileSdSizeValid5(deviceType, uint64_t(mib) << 20);
+    return (frondSd::validCardMib(mib) || frondSd::validSdhcMib(mib)) &&
+           deviceProfileSdSizeValid5(deviceType, uint64_t(mib) << 20);
 }
 
 inline std::string sdCreateSizes(int32_t deviceType) {
     std::vector<unsigned> sizes;
     for (unsigned mib : frondSd::cardMibs)
+        if (sdCreateAllowed(deviceType, mib)) sizes.push_back(mib);
+    for (unsigned mib : frondSd::sdhcCardMibs)
         if (sdCreateAllowed(deviceType, mib)) sizes.push_back(mib);
     std::string out = "Choose ";
     for (size_t i = 0; i < sizes.size(); ++i) {
@@ -47,9 +52,11 @@ inline bool sdImageFits(int32_t deviceType, uint64_t bytes) {
 
 inline std::string sdImageSizes(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
-    const uint64_t most = std::min<uint64_t>(profile ? profile->sdMax : frondSdFile::maxPayloadBytes,
-                                             frondSdFile::maxPayloadBytes);
-    return "Use a raw SD image of 32 to " + std::to_string(most >> 20) + " MiB, aligned to 512 bytes.";
+    const bool sdhc = profile && deviceProfileTakesSdhc5(*profile);
+    const uint64_t most = std::min<uint64_t>(profile ? profile->sdMax : frondSdFile::classicMaxBytes,
+                                             sdhc ? frondSdFile::maxPayloadBytes : frondSdFile::classicMaxBytes);
+    return "Use a raw SD image of 32 to " + std::to_string(most >> 20) + " MiB, aligned to 512 bytes" +
+           (sdhc ? ", and to 512 KiB past 2048 MiB." : ".");
 }
 
 inline SdResult sdInRam(std::vector<uint8_t>& image, unsigned slot = 0) {
@@ -77,7 +84,7 @@ inline SdResult createSdCard(const std::filesystem::path& folder, int32_t device
         return sdInRam(image, slot);
     }
     if (folder.empty()) return frondSdCandidate::fail("folder", sdNeedsFolder);
-    const auto layout = frondSd::layout(mib);
+    const auto layout = !compactFlash && frondSd::validSdhcMib(mib) ? frondSd::sdhcLayout(mib) : frondSd::layout(mib);
     std::vector<frondSdCandidate::LayoutSector> sectors;
     for (const auto& sector : layout) sectors.push_back({sector.index, sector.bytes.data()});
     frondSdCandidate::Candidate candidate;
@@ -96,7 +103,7 @@ inline SdResult loadSdImage(const std::filesystem::path& folder, int32_t deviceT
     if (::stat(source.c_str(), &st) < 0 || !S_ISREG(st.st_mode))
         return frondSdCandidate::fail("read", "Could not read the card image.");
     const uint64_t bytes = uint64_t(st.st_size);
-    if (!(compactFlash ? frondSdFile::validPayloadSize(bytes) : sdImageFits(deviceType, bytes))) return frondSdCandidate::fail("size", "sd card image has bad size");
+    if (!(compactFlash ? frondSdFile::validClassicSize(bytes) : sdImageFits(deviceType, bytes))) return frondSdCandidate::fail("size", "sd card image has bad size");
     if (bytes <= frondSdCandidate::ramMaxBytes && (!compactFlash || folder.empty())) {
         std::vector<uint8_t> image;
         if (!frondMachine::readBytes(source, image) || image.size() != bytes)

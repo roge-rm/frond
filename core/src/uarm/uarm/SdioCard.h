@@ -12,6 +12,8 @@ class SdioFunctions {
     virtual bool Read(unsigned function, uint32_t address, uint8_t& value) = 0;
     virtual bool Write(unsigned function, uint32_t address, uint8_t value) = 0;
     virtual void Reset() = 0;
+    virtual void FinishTransfer(unsigned function, bool write) {}
+    virtual void AbortTransfer() {}
 
    protected:
     ~SdioFunctions() = default;

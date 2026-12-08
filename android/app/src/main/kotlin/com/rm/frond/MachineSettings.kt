@@ -74,6 +74,15 @@ enum class MusicOutput(val label: String, val arg: String) {
     MIDI("MIDI device", "midi"),
 }
 
+// When the on-screen controls show. Hidden covers the bar handle, keyboard button, jog panels and drawn keyboards.
+enum class TouchControls(val label: String, val arg: String) {
+    SHOW("Show", "show"), HIDE("Hide", "hide"), CONTROLLER("Hide with a controller", "controller");
+
+    companion object {
+        fun fromArg(arg: String?): TouchControls? = entries.firstOrNull { it.arg == arg }
+    }
+}
+
 // Android: whether the bar over the running machine hides by itself over the Palm or takes its own space.
 // arg is the saved name.
 enum class BarMode(val label: String, val arg: String) {
@@ -136,6 +145,8 @@ data class MachineSettings(
     // Android: whether the bar over the running machine shows.
     val barShown: Boolean = true,
     val barMode: BarMode = BarMode.AUTO_HIDE,
+    // Touch controls for this machine, null for the app setting.
+    val touchControls: TouchControls? = null,
     // Infrared: off, phone (the core's own mobile phone), printer (an IrDA printer), or link:<id> for a connection (InfraredChoice). Applied at every start.
     val infrared: String = InfraredChoice.OFF,
     // Serial: off, a connection, a snap-on modem or Sync Manager.
@@ -187,6 +198,7 @@ data class MachineSettings(
         .put("engine", engine.arg).put("speed", speed.arg).put("barShown", barShown).put("barMode", barMode.arg).put("infrared", infrared).put("serial", serial).put("bluetooth", bluetooth).put("danaView", danaView.json()).put("usbPort", usbPort).put("usbPrinter", usbPort == UsbPort.PRINTER).put("wifiModule", wifiModule).put("rumble", rumble).also { if (contrastSet) it.put("contrast", contrast); gamepad?.let { on -> it.put("gamepad", on) }
         // Saved only when not the default.
         if (screenOnly) it.put("screenOnly", true)
+        touchControls?.let { t -> it.put("touchControls", t.arg) }
         if (batteryMode != BatteryMode.MAX) it.put("batteryMode", batteryMode.arg)
         if (batteryLevel != DEFAULT_BATTERY_LEVEL) it.put("batteryLevel", batteryLevel)
         if (!batteryCharging) it.put("batteryCharging", false)
@@ -213,14 +225,14 @@ data class MachineSettings(
     // tg50Controls: Show keyboard and the jog controls; jogControls: the jog controls on their own.
     fun arguments(soundSupported: Boolean = true, tg50Controls: Boolean = false, m68k: Boolean = false, colourLcd: Boolean = false,
                   jogControls: Boolean = tg50Controls, gamepadSupported: Boolean = false, touchHidden: Boolean = false,
-                  headphonesSupported: Boolean = false, screenOnlySupported: Boolean = false): List<String> = buildList {
-        addAll(listOf("--window-fit", this@MachineSettings.size.arg))
+                  headphonesSupported: Boolean = false, lowRes: Boolean = false, density: Int = 1): List<String> = buildList {
+        addAll(listOf("--window-fit", this@MachineSettings.size.arg(lowRes, density)))
         if (gamepadSupported) this@MachineSettings.gamepad?.let { addAll(listOf("--gamepad", if (it) "on" else "off")) }
         if (smoothing) add("--smooth-lcd")
         if (tg50Controls && !showKeyboard) add("--hide-keyboard")
         if (jogControls) addAll(listOf("--jog-controls", if (touchHidden) JogControls.HIDDEN.arg else this@MachineSettings.jogControls.arg))
         if (gamepadSupported) addAll(listOf("--jog-controls-landscape", if (touchHidden) JogLandscape.HIDDEN.arg else jogLandscape.arg))
-        if (touchHidden || screenOnlySupported && screenOnly) add("--hide-buttons")
+        if (touchHidden || screenOnly) add("--hide-buttons")
         if (!soundSupported || !sound) add("--no-sound")
         if (headphonesSupported && headphonesIn) add("--headphones-in")
         if (m68k) {
@@ -270,13 +282,13 @@ data class MachineSettings(
     // The core's display command argument, for changing these while it runs.
     fun displayArgument(tg50Controls: Boolean = false, m68k: Boolean = false, colourLcd: Boolean = false,
                         jogControls: Boolean = tg50Controls, gamepadSupported: Boolean = false, touchHidden: Boolean = false,
-                        screenOnlySupported: Boolean = false): String = buildString {
-        append("fit=${this@MachineSettings.size.arg} smooth=${if (smoothing) "on" else "off"}")
+                        lowRes: Boolean = false, density: Int = 1): String = buildString {
+        append("fit=${this@MachineSettings.size.arg(lowRes, density)} smooth=${if (smoothing) "on" else "off"}")
         if (tg50Controls) append(" keyboard=${if (showKeyboard) "on" else "off"}")
         if (jogControls) append(" jog=${if (touchHidden) JogControls.HIDDEN.arg else this@MachineSettings.jogControls.arg}")
         if (gamepadSupported) append(" jog-landscape=${if (touchHidden) JogLandscape.HIDDEN.arg else jogLandscape.arg}")
         if (m68k && !colourLcd) append(" contrast=$contrast")
-        append(" buttons=${if (touchHidden || screenOnlySupported && screenOnly) "off" else "on"}")
+        append(" buttons=${if (touchHidden || screenOnly) "off" else "on"}")
     }
 
     // The pad state the core reports, as the setting, so a session loaded with its own state starts
@@ -293,7 +305,6 @@ data class MachineSettings(
     fun forDevice(from: Device, to: Device): MachineSettings =
         copy(
             engine = if (engine == from.defaultEngine) to.defaultEngine else engine,
-            screenOnly = screenOnly && to.screenOnlyChoice,
             workaboutSerial = workaboutSerialFor(to),
             serial = when {
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
@@ -340,6 +351,7 @@ data class MachineSettings(
                 speed = CpuSpeed.entries.firstOrNull { it.arg == json.optString("speed") } ?: fallback.speed,
                 barShown = json.optBoolean("barShown", fallback.barShown),
                 barMode = BarMode.entries.firstOrNull { it.arg == json.optString("barMode") } ?: fallback.barMode,
+                touchControls = if (json.has("touchControls")) TouchControls.fromArg(json.optString("touchControls")) else fallback.touchControls,
                 infrared = InfraredChoice.normaliseInfrared(json.optString("infrared", fallback.infrared)),
                 serial = InfraredChoice.normaliseSerial(json.optString("serial", fallback.serial)),
                 bluetooth = BluetoothChoice.normalise(json.optString("bluetooth", fallback.bluetooth)),

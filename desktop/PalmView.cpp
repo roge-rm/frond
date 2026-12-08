@@ -218,6 +218,7 @@ BarHandle::BarHandle(QWidget* parent) : QWidget(parent) {
     setFixedHeight(runningRules::handleHeight);
     setCursor(Qt::PointingHandCursor);
     setToolTip(tr("Show bar (Ctrl+B)"));
+    setAccessibleName(tr("Show bar"));
 }
 
 void BarHandle::paintEvent(QPaintEvent*) {

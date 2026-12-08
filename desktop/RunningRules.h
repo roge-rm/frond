@@ -86,13 +86,11 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.pcLink = frondFirmware::isZaurus(device);
 #endif
     t.updateMode = frondFirmware::isZaurus(device);
-    t.keyboardChoice = t.phone || device == frondFirmware::deviceFromId("sony-clie-tg50") ||
-                       frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device) || frondFirmware::isMde(device) ||
-                       frondFirmware::isH4350(device);
+    t.keyboardChoice = deviceKeyboardChoice5(int(device));
     return t;
 }
 
-enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
+enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, TouchControls, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
 
 struct Row {
@@ -129,6 +127,10 @@ struct State {
     bool updateAvailable{false}, updateKnown{false};
     bool barShown{true};
     bool embedded{false}, fullScreen{false};  // full screen is only offered with the Palm embedded
+    // The device's on-screen buttons, keyboards and jog panels are hidden (Touch controls).
+    bool touchHidden{false};
+    // Screen only already leaves the touch controls out, so the Touch controls row is greyed.
+    bool screenOnly{false};
 };
 
 inline QString microphoneValue(const QString& state) {
@@ -164,6 +166,9 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     out.push_back({Id::Connections, QObject::tr("Connections…"), std::nullopt, {}, true, false, 1});
     if (t.pcLink) out.push_back({Id::PcLink, QObject::tr("PC Link…"), std::nullopt, s.pcLinkUse, ready && s.pcLinkUse.isEmpty(), false, 1});
     out.push_back({Id::Screenshot, QObject::tr("Screenshot"), std::nullopt, {}, ready, false, 1});
+    out.push_back({Id::TouchControls, QObject::tr("Touch controls"), std::nullopt,
+                   s.touchHidden || s.screenOnly ? QObject::tr("Hidden") : QObject::tr("Shown"), !s.screenOnly, false, 2,
+                   s.screenOnly ? QObject::tr("Off while Screen only is on") : QString()});
     out.push_back({Id::HideBar, s.barShown ? QObject::tr("Hide bar") : QObject::tr("Show bar"), std::nullopt, {}, true, false, 2});
     out.push_back({Id::FullScreen, s.fullScreen ? QObject::tr("Leave full screen") : QObject::tr("Full screen"), std::nullopt, {},
                    s.embedded, false, 2});

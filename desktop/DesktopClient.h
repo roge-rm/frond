@@ -45,6 +45,8 @@ class DesktopClient : public QObject {
     void bluetoothState(const QString& state);
     // The Zodiac's rumble is on and no game controller plays it.
     void rumbleState(bool on);
+    // A game controller is plugged in (true) or none is (false), as the core sees them.
+    void controllerState(bool connected);
     // The guest's LED and vibrate motor, "led=green vibrate=1" (AttentionState.h). The core draws the LED in
     // the button bar, so nothing has to act on it.
     void attentionState(const QString& state);

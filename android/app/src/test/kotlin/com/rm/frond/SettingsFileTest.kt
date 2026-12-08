@@ -1,0 +1,130 @@
+package com.rm.frond
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class SettingsFileTest {
+    private val changed = MachineSettings(
+        size = ScreenSize.WHOLE, smoothing = true, sound = false, engine = Engine.FAST, speed = CpuSpeed.X2,
+        contrast = 70, contrastSet = true, barShown = false, barMode = BarMode.OWN_SPACE,
+        batteryMode = BatteryMode.LEVEL, batteryLevel = 40, batteryCharging = false, showKeyboard = false,
+        jogControls = JogControls.HIDDEN, serial = InfraredChoice.PPP,
+    )
+
+    @Test
+    fun machineRoundTrip() {
+        val map = ControllerMap.defaults(Device.TX).assign(PalmButton.APP2, android.view.KeyEvent.KEYCODE_BUTTON_B).encode()
+        val text = SettingsFile.fileText(null, listOf(SettingsFile.machineEntry("Tungsten", Device.TX.id, changed, map)))
+        val parsed = SettingsFile.parse(text)
+        assertNull(parsed.error)
+        val entry = parsed.machines.single()
+        assertNull(SettingsFile.refuse(entry, Device.TX))
+        val got = SettingsFile.applyMachine(MachineSettings.defaults(Device.TX), entry, Device.TX)
+        assertEquals(SettingsFile.sharedMachine(changed).toString(), SettingsFile.sharedMachine(got).toString())
+        assertEquals(ScreenSize.WHOLE, got.size)
+        assertEquals(BarMode.OWN_SPACE, got.barMode)
+        assertEquals(InfraredChoice.PPP, got.serial)
+        assertEquals(map, SettingsFile.controllerMapOf(entry, Device.TX))
+        assertTrue(SettingsFile.machineChanges(got, got).isEmpty())
+        assertTrue(SettingsFile.machineChanges(MachineSettings.defaults(Device.TX), got).isNotEmpty())
+    }
+
+    @Test
+    fun anotherDeviceIsRefused() {
+        val entry = SettingsFile.machineEntry("Tungsten", Device.TX.id, changed, null)
+        val why = SettingsFile.refuse(entry, Device.E2)
+        assertNotNull(why)
+        assertTrue(why!!, why.contains(Device.TX.label))
+    }
+
+    @Test
+    fun hostSpecificChoicesAreNotExported() {
+        val m = changed.copy(infrared = "link:abc", serial = "tcp:2000", soundFont = "/x/a.sf2", musicOutput = MusicOutput.SOUNDFONT,
+            deviceEmulatorSettings = DeviceEmulatorSettings(image = "wm6", folder = "/home/me", ram = 128))
+        val text = SettingsFile.fileText(null, listOf(SettingsFile.machineEntry("A", Device.TX.id, m, null)))
+        for (leak in listOf("link:abc", "tcp:2000", "a.sf2", "/home/me", "wm6")) assertFalse(leak, text.contains(leak))
+        val mde = changed.copy(deviceEmulatorSettings = DeviceEmulatorSettings(ram = 128, com1 = "unix:/run/x", com2 = "pty", com3 = "tcp:2000",
+            infrared = "linked:2001:peer", cellular = "link:abc"))
+        val shared = SettingsFile.sharedMachine(mde).getJSONObject("deviceEmulator")
+        for (key in listOf("com1", "com2", "com3", "infrared", "cellular")) assertEquals(key, "off", shared.getString(key))
+        assertEquals(128, shared.getInt("ram"))
+    }
+
+    @Test
+    fun badFilesAreRefused() {
+        assertNotNull(SettingsFile.parse("not json").error)
+        assertNotNull(SettingsFile.parse("{\"hello\":1}").error)
+        assertNotNull(SettingsFile.parse("{\"frondSettings\":99,\"app\":{\"resume\":true}}").error)
+        assertNotNull(SettingsFile.parse("{\"frondSettings\":1}").error)
+    }
+
+    @Test
+    fun appSettingsRoundTripAndUnknownKeys() {
+        val before = Settings(resume = true, debuggerPort = 2159)
+        val file = JSONObject("{\"resume\":false,\"allowUnsupportedRoms\":true,\"debugger\":true,\"debuggerPort\":2200,\"somethingNew\":5," +
+            "\"android\":{\"immersive\":false}}")
+        val after = SettingsFile.applyApp(before, file)
+        assertFalse(after.resume)
+        assertTrue(after.allowUnsupportedRoms)
+        assertTrue(after.debugger)
+        assertEquals(2200, after.debuggerPort)
+        assertFalse(after.immersive)
+        assertEquals(SettingsFile.appObject(after).toString(), SettingsFile.appObject(SettingsFile.applyApp(before, SettingsFile.appObject(after))).toString())
+        assertTrue(SettingsFile.appChanges(after, SettingsFile.appObject(after)).isEmpty())
+        assertEquals(2159, SettingsFile.applyApp(before, JSONObject("{\"debuggerPort\":99999}")).debuggerPort)
+    }
+
+    // The same file the desktop test reads.
+    @Test
+    fun sampleFromTheDesktopReadsHere() {
+        val text = javaClass.getResource("/com/rm/frond/settings-export-sample.json")!!.readText()
+        val parsed = SettingsFile.parse(text)
+        assertNull(parsed.error)
+        val entry = parsed.machines.single()
+        assertEquals("Tungsten", entry.getString("name"))
+        assertNull(SettingsFile.refuse(entry, Device.TX))
+        val got = SettingsFile.applyMachine(MachineSettings.defaults(Device.TX), entry, Device.TX)
+        assertTrue(got.smoothing)
+        assertFalse(got.sound)
+        assertEquals(Engine.FAST, got.engine)
+        assertEquals(CpuSpeed.X2, got.speed)
+        assertEquals(70, got.contrast)
+        assertFalse(got.barShown)
+        assertEquals(BatteryMode.LEVEL, got.batteryMode)
+        assertEquals(40, got.batteryLevel)
+        assertFalse(got.batteryCharging)
+        assertEquals(ScreenSize.WHOLE, got.size)
+        assertEquals(BarMode.OWN_SPACE, got.barMode)
+        // The desktop part's map text is not Android's.
+        assertNull(SettingsFile.controllerMapOf(entry, Device.TX))
+        val app = SettingsFile.applyApp(Settings(resume = true), parsed.app)
+        assertFalse(app.resume)
+        assertEquals(2200, app.debuggerPort)
+        assertFalse(app.immersive)
+    }
+
+    private fun canon(value: Any?): String = when (value) {
+        is JSONObject -> value.keys().asSequence().sorted().joinToString(",", "{", "}") { "\"$it\":" + canon(value.get(it)) }
+        else -> value.toString()
+    }
+
+    private fun resource(name: String) = javaClass.getResource("/com/rm/frond/$name")!!.readText()
+
+    // The file this writes is committed for the desktop test to read; the desktop's file is read here. Either writer
+    // changing its output fails the other side's test until the fixture is made again (FROND_WRITE_FIXTURES=<folder>).
+    @Test
+    fun writerMatchesFixtureAndReadsTheDesktops() {
+        val entry = SettingsFile.machineEntry("Tungsten", Device.TX.id, changed, null)
+        val written = SettingsFile.fileText(SettingsFile.appObject(Settings(resume = false, allowUnsupportedRoms = true, debugger = true, debuggerPort = 2200)), listOf(entry))
+        System.getenv("FROND_WRITE_FIXTURES")?.let { java.io.File(it, "settings-from-android.json").writeText(written) }
+        assertEquals(canon(JSONObject(resource("settings-from-android.json"))), canon(JSONObject(written)))
+        val parsed = SettingsFile.parse(resource("settings-from-desktop.json"))
+        assertNull(parsed.error)
+        val got = SettingsFile.applyMachine(MachineSettings.defaults(Device.TX), parsed.machines.single(), Device.TX)
+        assertEquals(canon(SettingsFile.sharedMachine(changed)), canon(SettingsFile.sharedMachine(got)))
+        val app = SettingsFile.applyApp(Settings(resume = true), parsed.app)
+        assertFalse(app.resume)
+        assertEquals(2200, app.debuggerPort)
+    }
+}

@@ -28,13 +28,13 @@ Geometry geometry(uint32_t sectors) {
     while (sectors / g.clusterSectors > (1u << 21) && g.clusterSectors < 128) g.clusterSectors *= 2;
     // The smallest FAT that holds every cluster the rest of the space makes.
     auto fits = [&](uint32_t fatSectors) {
-        if (uint64_t(Geometry::reserved) + 2ull * fatSectors >= sectors) return false;
-        const uint32_t clusters = (sectors - Geometry::reserved - 2 * fatSectors) / g.clusterSectors;
+        if (uint64_t(g.reserved) + 2ull * fatSectors >= sectors) return false;
+        const uint32_t clusters = (sectors - g.reserved - 2 * fatSectors) / g.clusterSectors;
         return (uint64_t(clusters) + 2) * 4 <= uint64_t(fatSectors) * sectorBytes;
     };
     uint32_t f = 1;
     while (!fits(f)) {
-        const uint32_t clusters = (sectors - Geometry::reserved - std::min(sectors - Geometry::reserved, 2 * f)) / g.clusterSectors;
+        const uint32_t clusters = (sectors - g.reserved - std::min(sectors - g.reserved, 2 * f)) / g.clusterSectors;
         const uint32_t need = uint32_t(((uint64_t(clusters) + 2) * 4 + sectorBytes - 1) / sectorBytes);
         f = std::max(f + 1, need);
     }
@@ -54,6 +54,20 @@ Writer::Writer(WriteFn write, uint64_t offset, uint32_t sectors, uint32_t hidden
     fat_[0] = 0x0ffffff8;
     fat_[1] = endOfChain;
     fat_[2] = endOfChain;  // the root's first cluster
+}
+
+Writer::Writer(WriteFn write, uint64_t offset, const Geometry& layout, uint32_t hidden, int64_t now,
+               std::function<void()> poll)
+    : write_(std::move(write)), offset_(offset), hidden_(hidden), now_(now), poll_(std::move(poll)), geo_(layout) {
+    if (geo_.clusters < 65525 || geo_.reserved < 8 || !geo_.clusterSectors ||
+        uint64_t(geo_.clusters + 2) * 4 > uint64_t(geo_.fatSectors) * sectorBytes ||
+        uint64_t(geo_.dataStart()) + uint64_t(geo_.clusters) * geo_.clusterSectors > geo_.sectors)
+        throw Error("The FAT32 layout is out of range.");
+    clusterBytes_ = geo_.clusterSectors * sectorBytes;
+    fat_.assign(3, 0);
+    fat_[0] = 0x0ffffff8;
+    fat_[1] = endOfChain;
+    fat_[2] = endOfChain;
 }
 
 void Writer::full() const { throw Error("The archive doesn't fit in the hdd3 partition."); }
@@ -241,7 +255,7 @@ void Writer::finish(const std::vector<Node>& nodes) {
         for (size_t k = 0; k < sectorBytes / 4 && first + k < fat_.size(); ++k)
             fat::put32(sector.data() + 4 * k, fat_[first + k]);
         for (uint32_t copy = 0; copy < 2; ++copy)
-            write_(offset_ + (uint64_t(Geometry::reserved) + uint64_t(copy) * geo_.fatSectors + s) * sectorBytes,
+            write_(offset_ + (uint64_t(geo_.reserved) + uint64_t(copy) * geo_.fatSectors + s) * sectorBytes,
                    sector.data(), sectorBytes);
         if (poll_ && s % 1024 == 0) poll_();
     }
@@ -253,11 +267,11 @@ void Writer::finish(const std::vector<Node>& nodes) {
     memcpy(boot + 3, "MSWIN4.1", 8);
     fat::put16(boot + 11, sectorBytes);
     boot[13] = uint8_t(geo_.clusterSectors);
-    fat::put16(boot + 14, Geometry::reserved);
+    fat::put16(boot + 14, uint16_t(geo_.reserved));
     boot[16] = 2;
     boot[21] = 0xf8;
     fat::put16(boot + 24, 63);
-    fat::put16(boot + 26, 16);
+    fat::put16(boot + 26, geo_.heads);
     fat::put32(boot + 28, hidden_);
     fat::put32(boot + 32, geo_.sectors);
     fat::put32(boot + 36, geo_.fatSectors);

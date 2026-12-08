@@ -20,6 +20,7 @@
 #include <QStringList>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <zlib.h>
@@ -102,9 +103,65 @@ inline JogLandscape readJogLandscape(const QJsonObject& object) {
     return JogLandscape::beside;
 }
 
+// The Touch controls values, as Android saves them; empty (follow the app setting) is valid for a machine.
+inline bool touchControlsValid(const QString& value) {
+    return value == QLatin1String("show") || value == QLatin1String("hide") || value == QLatin1String("controller");
+}
+inline QString touchControlsLabel(const QString& value) {
+    return value == QLatin1String("show") ? QCoreApplication::translate("TouchControls", "Show")
+         : value == QLatin1String("hide") ? QCoreApplication::translate("TouchControls", "Hide")
+         : QCoreApplication::translate("TouchControls", "Hide with a controller");
+}
+// Whether the touch controls are hidden now, for the machine's choice (or the app's when it has none).
+inline bool touchHidden(const QString& machine, const QString& app, bool controllerConnected) {
+    const auto mode = touchControlsValid(machine) ? machine : touchControlsValid(app) ? app : QStringLiteral("controller");
+    return mode == QLatin1String("hide") || (mode == QLatin1String("controller") && controllerConnected);
+}
+
+// The Size choices of the window: Fit and Whole steps size it to the screen, the rest are quarter steps (1x, 1.5x, 2x, 3x).
+constexpr int sizeFit = 0, sizeWhole = 1;
+constexpr int sizeFixed[] = {4, 6, 8, 12};
+inline bool sizeValid(int size) { return size == sizeFit || size == sizeWhole || (size >= 4 && size <= 12); }
+// A saved size on a choice: the nearest fixed one, the larger on a tie. Values out of range go to the nearest end.
+inline int sizeChoice(int size) {
+    if (size == sizeFit || size == sizeWhole) return size;
+    int best = sizeFixed[0];
+    for (const int choice : sizeFixed)
+        if (std::abs(choice - size) <= std::abs(best - size)) best = choice;
+    return best;
+}
+// The largest fixed choice up to a size, at least 1x: a new machine's default must fit the screen.
+inline int sizeFloor(int size) {
+    int best = sizeFixed[0];
+    for (const int choice : sizeFixed)
+        if (choice <= size) best = choice;
+    return best;
+}
+// Saved as "scale", which older builds read as 4 to 8, and "sizeMode" for the choices they don't have.
+inline QString sizeModeName(int size) {
+    return size == sizeFit ? QStringLiteral("fit") : size == sizeWhole ? QStringLiteral("whole") : size == 12 ? QStringLiteral("3x") : QString();
+}
+inline int sizeFromMode(const QString& mode, int scale) {
+    return mode == QLatin1String("fit") ? sizeFit : mode == QLatin1String("whole") ? sizeWhole : mode == QLatin1String("3x") ? 12 : sizeChoice(scale);
+}
+inline void sizeToJson(QJsonObject& object, int size) {
+    object.insert("scale", size >= 4 && size <= 8 ? size : 8);
+    if (const auto mode = sizeModeName(size); !mode.isEmpty()) object.insert("sizeMode", mode);
+}
+// The window scale in quarter steps for a Size choice: Fit takes the largest quarter step and Whole steps the largest
+// whole multiple that fits `available`, a device of width x height pixels plus the window's frame; at least 1x.
+inline int sizeQuarters(int size, int width, int height, int availableWidth, int availableHeight) {
+    if (size >= 4) return size;
+    const int step = size == sizeWhole ? 4 : 1;
+    int best = 4;
+    for (int quarters = 4 + step; quarters <= 64; quarters += step)
+        if (double(width) * quarters / 4 <= availableWidth && double(height) * quarters / 4 <= availableHeight) best = quarters;
+    return best;
+}
+
 // Host preferences stay beside the guest file, including before its first save.
 struct Preferences {
-    int scale{4};  // quarter steps
+    int scale{4};  // sizeFit, sizeWhole or quarter steps
     bool smooth{false}, audio{true}, fastAudio{false}, microphone{false};
     bool showKeyboard{true};
     // New machines put the jog controls left of the keyboard.
@@ -149,7 +206,14 @@ struct Preferences {
     frondDana::Preferences danaView;
     // ARM devices: a MIPS readout in the corner of the Palm.
     bool showMips{false};
+    // Only the screen (and a Palm's silkscreen): no case, button bar or on-screen keys. Every device.
     bool screenOnly{false};
+    // Touch controls for this machine: empty follows the app setting, else show, hide or controller
+    // (hidden while a game controller is plugged in).
+    QString touchControls;
+    // Where the Palm is embedded: the bar floats over it and hides by itself (autohide) or has its own
+    // space above it (space), Android's values. Settings saved before the choice existed read as space.
+    QString barMode{"autohide"};
     // Zodiac: rumble on game controllers, or a tag in the window without one.
     bool rumble{true};
     // Zodiac in Fast: the ROM takes each stick sample as it is (the core's --direct-stick).
@@ -240,8 +304,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     if (object.value("version").toInt() != 1 || !object.value("scale").isDouble() ||
         !object.value("smooth").isBool() || !object.value("audio").isBool() || !object.value("fastAudio").isBool()) return false;
     const auto scale = object.value("scale").toInt();
-    if (scale < 4 || scale > 8) return false;
-    *result = {scale, object.value("smooth").toBool(), object.value("audio").toBool(), object.value("fastAudio").toBool(), object.value("microphone").toBool(false),
+    if (!sizeValid(scale) && (scale < 1 || scale > 16)) return false;
+    *result = {sizeFromMode(object.value("sizeMode").toString(), scale), object.value("smooth").toBool(), object.value("audio").toBool(), object.value("fastAudio").toBool(), object.value("microphone").toBool(false),
                object.value("showKeyboard").toBool(true), readJogControls(object),
                object.contains("engine") ? object.value("engine").toString() == QLatin1String("fast") : defaultFast,
                std::clamp(object.value("contrast").toInt(50), 0, 100),
@@ -251,6 +315,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->barShown = object.value("barShown").toBool(true);
     result->showMips = object.value("showMips").toBool(false);
     result->screenOnly = object.value("screenOnly").toBool(false);
+    if (const auto touch = object.value("touchControls").toString(); touchControlsValid(touch)) result->touchControls = touch;
+    result->barMode = object.value("barMode").toString() == QLatin1String("autohide") ? QStringLiteral("autohide") : QStringLiteral("space");
     if (const auto mode = object.value("batteryMode").toString(); mode == "level" || mode == "host") result->batteryMode = mode;
     result->batteryLevel = std::clamp(object.value("batteryLevel").toInt(100), 0, 100);
     result->batteryCharging = object.value("batteryCharging").toBool(true);
@@ -307,21 +373,26 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
         result->peripheralsSet = true;
     }
     if (object.value("danaView").isObject()) frondDana::fromJson(object.value("danaView").toObject(), &result->danaView);
+    // Settings from before the Dana view was saved keep the defaults they had then.
+    else result->danaView = frondDana::legacyPreferences();
     return true;
 }
 // The caller holds the session lock, or has just reserved a new machine.
 inline QString writePreferences(const QString& path, const Preferences& prefs) {
     QSaveFile file(preferencesPath(path));
-    QJsonObject object{{"version", 1}, {"scale", std::clamp(prefs.scale, 4, 8)},
+    QJsonObject object{{"version", 1},
                              {"smooth", prefs.smooth}, {"audio", prefs.audio}, {"fastAudio", prefs.fastAudio}, {"microphone", prefs.microphone},
                              {"showKeyboard", prefs.showKeyboard}, {"jogControls", jogControlsName(prefs.jogControls)},
                              {"showJogControls", prefs.jogControls != JogControls::hidden},
                              {"jogControlsLandscape", jogLandscapeName(prefs.jogLandscape)},
                              {"engine", prefs.fastEngine ? "fast" : "exact"}, {"speed", prefs.uncapped ? "uncapped" : "original"}};
+    sizeToJson(object, prefs.scale);
     if (!prefs.uncapped && validMultiplier(prefs.multiplier)) object.insert("speedMultiplier", prefs.multiplier);
     if (!prefs.barShown) object.insert("barShown", false);
     if (prefs.showMips) object.insert("showMips", true);
     if (prefs.screenOnly) object.insert("screenOnly", true);
+    if (!prefs.touchControls.isEmpty()) object.insert("touchControls", prefs.touchControls);
+    object.insert("barMode", prefs.barMode == QLatin1String("space") ? "space" : "autohide");
     if (prefs.batteryMode != "max") object.insert("batteryMode", prefs.batteryMode);
     if (prefs.batteryLevel != 100) object.insert("batteryLevel", std::clamp(prefs.batteryLevel, 0, 100));
     if (!prefs.batteryCharging) object.insert("batteryCharging", false);
@@ -694,9 +765,9 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
                 for (quint64 mb : {4, 8, 16, 32, 64, 128}) known |= logical == mb << 20 && physical == mb * 2048 * 521;
                 if (name != QLatin1String("ms.frondms") || !known) return mismatch;
             } else if (kind == 4 && version == 9) {
-                // Internal NAND: 528-byte units of 512 main and 16 spare bytes, up to 256 MiB.
+                // Internal NAND: 528-byte units of 512 main and 16 spare bytes.
                 if (nand || name != QLatin1String("nand.frondnand") || !physical || physical % 528 ||
-                    physical > (quint64(256) << 20) || logical != physical / 33 * 32)
+                    physical > frondSdFile::maxNandRawBytes || logical != physical / 33 * 32)
                     return mismatch;
                 nand = Card{kind, physical, generation};
                 continue;

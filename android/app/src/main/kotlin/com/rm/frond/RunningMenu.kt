@@ -5,7 +5,7 @@ import com.rm.frond.RunningSheets.ZaurusUsbMode
 // The rows of the running bar's menu for a device, and their states. Hardware the device doesn't have isn't listed;
 // a row that can't be used says why in its note.
 object RunningMenu {
-    enum class Id { HOLD, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
+    enum class Id { HOLD, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, TOUCH_CONTROLS, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
 
     // value is the state shown at the row's end; group sets where the dividers go.
     data class Row(
@@ -34,6 +34,7 @@ object RunningMenu {
         val zaurusUsbDriveAttached: Boolean? = null,
         // The Zaurus NAND has Sharp's update mode; null until the core says.
         val zaurusUpdateMode: Boolean? = null,
+        val touchHidden: Boolean = false,
     )
 
     fun rows(device: Device, s: State): List<Row> {
@@ -65,6 +66,7 @@ object RunningMenu {
                 enabled = !s.busy && ZaurusUsbMode.portFree(s.zaurusUsbCable, s.zaurusUsbDriveAttached), group = 1)
         }
         rows += Row(Id.SCREENSHOT, "Screenshot", group = 1)
+        rows += Row(Id.TOUCH_CONTROLS, "Touch controls", if (s.touchHidden) "Hidden" else "Shown", group = 2)
         rows += Row(Id.HIDE_BAR, "Hide bar", group = 2)
         rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.zaurus, group = 2, note = if (device.zaurus) NOT_ON_DEVICE else null)
         rows += Row(Id.LOG, "Emulator log…", group = 2)

@@ -82,8 +82,12 @@ class RunningBarState {
     var soundKey by mutableStateOf(false)
     var powerKey by mutableStateOf(false)
     var recordKey by mutableStateOf(false)
+    // The record key is down, from a hold or from a TalkBack click.
+    var recording by mutableStateOf(false)
     var keyboardKey by mutableStateOf(false)
     var menuOpen by mutableStateOf(false)
+    // The touch controls are hidden (Touch controls in the menu).
+    var touchHidden by mutableStateOf(false)
     // Bar buttons that don't fit the width and are listed in More instead.
     var overflow: List<BarOption> = emptyList()
     // The device and model behind the menu; null until the firmware is resolved.
@@ -225,14 +229,23 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
             options.forEachIndexed { i, option ->
                 if (i !in moved) BarButton(option.onClick, button, option.enabled, option.icon)
             }
-            if (state.recordKey) IconButton({}, Modifier.size(button).pointerInput(Unit) {
+            // Switch access and TalkBack can't hold, so a click on the button toggles recording.
+            if (state.recordKey) IconButton({}, Modifier.size(button).semantics(mergeDescendants = true) {
+                onClick(label = if (state.recording) "Stop recording" else "Record") {
+                    state.recording = !state.recording
+                    actions.record(state.recording)
+                    true
+                }
+            }.pointerInput(Unit) {
                 // Held down to record: the key is down for as long as the finger is.
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    state.recording = true
                     actions.record(true)
                     try {
                         do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed })
                     } finally {
+                        state.recording = false
                         actions.record(false)
                     }
                 }
@@ -258,7 +271,7 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
         hold = model.hold, keyboard = model.keyboard, phonePowered = model.phone?.powered, beamOff = !model.beam.active,
         gamepad = model.gamepad, microphone = model.microphone, network = model.network, busy = model.busy != null,
         zaurusUsbCable = model.zaurusUsbCable, zaurusUsbDriveAttached = model.zaurusUsbDriveAttached,
-        zaurusUpdateMode = model.zaurusUpdateMode,
+        zaurusUpdateMode = model.zaurusUpdateMode, touchHidden = state.touchHidden,
     ))
     DropdownMenu(state.menuOpen, { state.menuOpen = false }) {
         for (option in state.overflow) DropdownMenuItem(text = { Text(option.label) }, enabled = option.enabled,

@@ -218,6 +218,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -331,6 +332,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": [
@@ -455,6 +457,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -536,6 +539,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -643,6 +647,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -757,6 +762,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -846,6 +852,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -961,6 +968,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -1073,6 +1081,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": true,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -1160,6 +1169,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": true,
       "firmware_variants": []
@@ -1247,6 +1257,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": false,
       "firmware_variants": []
@@ -1332,6 +1343,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -1417,6 +1429,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -1507,6 +1520,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": true,
       "firmware_variants": []
@@ -1597,6 +1611,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": true,
       "firmware_variants": []
@@ -1687,6 +1702,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": true,
       "firmware_variants": []
@@ -1777,6 +1793,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": true,
       "firmware_variants": []
@@ -1867,6 +1884,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": true,
       "firmware_variants": []
@@ -1957,6 +1975,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2046,6 +2065,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2135,6 +2155,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2224,6 +2245,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2313,6 +2335,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2441,6 +2464,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2569,6 +2593,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2697,6 +2722,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2787,6 +2813,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": true,
       "direct_ppp": true,
       "firmware_variants": []
@@ -2915,6 +2942,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -3043,6 +3071,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -3171,6 +3200,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -3299,6 +3329,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -3457,6 +3488,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -3615,6 +3647,7 @@
       "built_in_wifi": true,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -3742,6 +3775,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -3869,6 +3903,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -3976,6 +4011,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": true,
       "firmware_variants": []
@@ -3983,52 +4019,96 @@
     {
       "name": "hp-ipaq-210",
       "display_name": "HP iPAQ 210",
-      "group": "",
-      "released": 0,
-      "cohort": "reserved",
-      "status": "reserved",
+      "group": "HP",
+      "released": 200801,
+      "cohort": "ipaq210-nand",
+      "status": "experimental-desktop",
       "nor_bytes": null,
-      "raw_nand_bytes": 0,
-      "ram_min_bytes": 0,
-      "ram_max_bytes": 0,
+      "raw_nand_bytes": 276824064,
+      "ram_min_bytes": 134217728,
+      "ram_max_bytes": 134217728,
       "default_display_mode": 11,
-      "display_mode_mask": 0,
-      "explicit_raw_nand": false,
+      "display_mode_mask": 2048,
+      "explicit_raw_nand": true,
       "runner_eligible": false,
       "runs_68k": false,
       "hot_sync_button": false,
-      "voice_key": false,
+      "voice_key": true,
       "pending_usb": "",
-      "hardware_present": [],
-      "hardware_supported": [],
+      "hardware_present": [
+        "network",
+        "usb",
+        "bluetooth",
+        "microphone",
+        "compact-flash",
+        "usb-host"
+      ],
+      "hardware_supported": [
+        "network",
+        "usb",
+        "bluetooth",
+        "microphone",
+        "compact-flash",
+        "usb-host"
+      ],
       "colour_lcd": false,
-      "os": "palm-os",
-      "cpu_hz": 0,
-      "original_hz": 100000000,
-      "sound": false,
-      "storage_slot": "none",
-      "card_sockets": [],
-      "storage_slots": [],
-      "device_type": -1,
-      "detect": 2,
+      "os": "windows-ce",
+      "cpu_hz": 624000000,
+      "original_hz": 624000000,
+      "sound": true,
+      "storage_slot": "sd",
+      "card_sockets": [
+        "compact-flash"
+      ],
+      "storage_slots": [
+        {
+          "id": 0,
+          "label": 1,
+          "kind": "sd",
+          "media_families": [
+            {
+              "family": "sdsc",
+              "csd_format": "sd-v1",
+              "min_bytes": 33554432,
+              "max_bytes": 2147483648,
+              "block_bytes": 512,
+              "size_rule": "legacy-profile-aligned-512",
+              "runtime_sizes_bytes": [],
+              "guest_qualified_sizes_bytes": []
+            },
+            {
+              "family": "sdhc",
+              "csd_format": "sd-v2",
+              "min_bytes": 2148007936,
+              "max_bytes": 34359738368,
+              "block_bytes": 512,
+              "size_rule": "sdhc-aligned-512k",
+              "runtime_sizes_bytes": [],
+              "guest_qualified_sizes_bytes": []
+            }
+          ]
+        }
+      ],
+      "device_type": 62,
+      "detect": 11,
       "company_id": 0,
       "hal_id": 0,
       "nor_layout": 0,
       "header_offset": 0,
       "big_card_offset": 0,
-      "sd_min_bytes": 512,
-      "sd_max_bytes": 18446744073709551615,
+      "sd_min_bytes": 33554432,
+      "sd_max_bytes": 34359738368,
       "ms_sizes_mb": [],
       "ms_pro_max_mb": 0,
-      "available": false,
-      "setup": "",
-      "launcher": "",
-      "width": 0,
-      "height": 0,
+      "available": true,
+      "setup": "ipaq210",
+      "launcher": "ipaq210",
+      "width": 480,
+      "height": 640,
       "silkscreen_height": 0,
-      "strip_height": 0,
-      "app_names": "",
-      "buttons": "",
+      "strip_height": 176,
+      "app_names": "Calendar|Start|OK|Messaging",
+      "buttons": "app1|app2|app3|app4|up|down|left|right|centre|power|voice",
       "memory_stick_supported": false,
       "hold_present": false,
       "hold_supported": false,
@@ -4039,24 +4119,25 @@
       "menu_x": -1,
       "menu_y": -1,
       "rotating_status_bar": false,
-      "sd_slot": false,
+      "sd_slot": true,
       "camera": false,
       "fast_audio_md5": "",
-      "network": false,
-      "microphone": false,
+      "network": true,
+      "microphone": true,
       "vibrate": false,
       "serial": false,
       "keyboard": false,
-      "usb": false,
+      "usb": true,
       "infrared": false,
-      "bluetooth": false,
+      "bluetooth": true,
       "modem": false,
       "ir_phone": false,
       "usb_printer": false,
       "usb_wifi": false,
       "built_in_wifi": false,
-      "wifi_only_network": false,
+      "wifi_only_network": true,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4169,6 +4250,7 @@
       "built_in_wifi": false,
       "wifi_only_network": true,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4278,6 +4360,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4387,6 +4470,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4496,6 +4580,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4605,6 +4690,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4692,6 +4778,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4779,6 +4866,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4866,6 +4954,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -4951,6 +5040,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5036,6 +5126,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5123,6 +5214,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5210,6 +5302,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5299,6 +5392,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5388,6 +5482,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5475,6 +5570,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5560,6 +5656,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5647,6 +5744,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5738,6 +5836,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5827,6 +5926,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -5918,6 +6018,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -6009,6 +6110,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -6100,6 +6202,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -6191,6 +6294,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -6304,6 +6408,7 @@
       "built_in_wifi": false,
       "wifi_only_network": true,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -6394,6 +6499,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []
@@ -6479,6 +6585,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
+      "keyboard_choice": true,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []

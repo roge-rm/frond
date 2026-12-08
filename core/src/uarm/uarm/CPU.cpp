@@ -43,6 +43,7 @@
 #include "arm710_cost.h"
 #include "peephole_cost.h"
 #include "pxa270_WMMX.h"
+#include "pxa3xx_WMMX.h"
 #include "savestate/savestateAll.h"
 #include "system_state.h"
 
@@ -366,6 +367,13 @@ struct ArmCpu {
     // to the next taken branch rather than start the JIT mid-block (a new block, often cold).
     uint32_t jitResumePc;
     bool jitResume;
+#ifdef FROND_DYNARMIC
+    // Host-only state for choosing between translated and interpreter slices on PXA310.
+    Pxa310JitSlicePolicy pxa310JitPolicy;
+    uint8_t pxa310ColdSlices, pxa310InterpreterSlices;
+    bool pxa310PidFlushPending;
+    uint64_t pxa310LastPidClock, pxa310InterpretUntil;
+#endif
     // The idle loops matched at those heads and their pass costs (cpuPrvIdleLoopAt). Host only, never saved.
     struct IdleMatch {
         uint32_t pc;  // 0: empty
@@ -2106,6 +2114,11 @@ bool cpuPrefetchInstruction(ArmCpu *cpu, uint32_t va, uint32_t* word, uint_fast8
 
 void cpuDropPrefetch(ArmCpu *cpu) {
     if (cpu->model == ArmCpuModel::arm920t) icacheArm920DropPrefetch(cpu->ic);
+    if (cpu->model == ArmCpuModel::pxa310) {
+        cpu->ic->nextFetchBuffer = 0;
+        for (auto& buffer : cpu->ic->fetchBuffers) buffer.base = 0xffffffff;
+        ++cpu->ic->epoch;
+    }
 }
 
 void cpuInvalidateCodeCache(struct ArmCpu *cpu) { icacheInval(cpu->ic); }
@@ -2254,7 +2267,8 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
 #ifdef FROND_DYNARMIC
     fast = cpu->jit && !cpu->jitLoopOnly;
 #endif
-    const bool hint = cpu->costMemory && fast;
+    // The PXA310 data-cache tags use MVA. Generated loads carry VA.
+    const bool hint = cpu->costMemory && fast && cpu->model != ArmCpuModel::pxa310;
     if (hint && !cpu->costJitHint) cpuPrvHintClear(cpu);
     cpu->costJitHint = hint;
 }
@@ -5044,6 +5058,10 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
             mmuReset(cpu->memorySystem.mmu);
             if (cpu->model == ArmCpuModel::arm920t) cp15MMUConfigureArm920Bootstrap(cpu->cp15.cp15mmu);
             if (cpuModelIsArm710(cpu->model)) cp15MMUConfigureArm710(cpu->cp15.cp15mmu);
+            if (cpu->model == ArmCpuModel::pxa310) {
+                cpu->T = false;
+                cp15MMUResetPxa310(cpu->cp15.cp15mmu);
+            }
             break;
 
         case ARM_MEMORY_SYSTEM_MPU:
@@ -5111,7 +5129,8 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
     if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
         cpu->memorySystem.mmu = mmuInit(mem, xscale);
         cpu->ic = icacheInit(mem, cpu->memorySystem.mmu);
-        icacheArm920SetFcsePid(cpu->ic, &cpu->pid);
+        if (model == ArmCpuModel::arm920t || model == ArmCpuModel::pxa310)
+            icacheSetFcsePid(cpu->ic, &cpu->pid);
         cpu->cp15.cp15mmu =
             cp15MMUInit(cpu, cpu->memorySystem.mmu, cpu->ic, cpuid, cacheId, xscale, omap);
         cpu->arm920DataCache = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
@@ -5141,6 +5160,7 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 
 #ifdef FROND_DYNARMIC
     if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && cpuPrvJitWanted(model, allowJitEnv)) {
+        if (model == ArmCpuModel::pxa310 && !jitSingleStep) cpu->pxa310JitPolicy = jitPxa310SlicePolicy();
         cpu->jit = jitCreate(cpu, jitSingleStep);
         icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
         icacheSetFetchWatch(cpu->ic, cpuPrvJitWatchFetch, cpu);
@@ -7340,7 +7360,7 @@ bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value) {
     const uint8_t rd = (word >> 12) & 15;
     const uint32_t saved = cpu->regs[rd];
     cpu->regs[rd] = *value;
-    const bool ok = cp.regXfer && cp.regXfer(cpu, cp.userData, false, !!(word & (1u << 20)), 0, rd,
+    const bool ok = cp.regXfer && cp.regXfer(cpu, cp.userData, false, !!(word & (1u << 20)), (word >> 21) & 7, rd,
                                              (word >> 16) & 15, word & 15, (word >> 5) & 7);
     *value = cpu->regs[rd];
     cpu->regs[rd] = saved;
@@ -8179,7 +8199,9 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // never go to the JIT (cpuPrvJitPlainArm), so they're turned down before any other
     // check, and so is everything with cond NV there. iWMMXt (cp0 and cp1) also needs the
     // unit and its CPAR bit. SWI goes on to cpuPrvJitPlainArm.
-    if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word)) {
+    const bool pxa310 = cpu->model == ArmCpuModel::pxa310;
+    const bool pxa310Cp15 = pxa310 && (word >> 28) != 15 && jitCp15SlotWord310(word);
+    if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word) && !pxa310Cp15) {
         const uint32_t cp = (word >> 8) & 15;
         if ((word & 0x0f000000) == 0x0f000000) {
             if ((word >> 28) == 15) return false;
@@ -8193,6 +8215,9 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     uint32_t buffered;
     if (icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word) return false;
     if (!thumb) {
+        if (pxa310Cp15) return ((word >> 12) & 15) != 15;
+        if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
+            return pxa3xxWmmxJitValid(word);
         // The ARM710T runs EPOC, which has no Palm OS syscall dispatch: those loads are plain there.
         if (cpu->model == ArmCpuModel::arm710t && (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
             return cpuPrvJitPlainArm(word, false, false);
@@ -8234,8 +8259,13 @@ static void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
         jitInvalidate(cpu->jit, va, size);
     else if (guest)
         jitGuestInvalidateAll(cpu->jit, cpu->curInstrPC);
-    else
+    else {
+        cpu->pxa310ColdSlices = 0;
+        cpu->pxa310InterpreterSlices = 0;
+        cpu->pxa310PidFlushPending = false;
+        cpu->pxa310LastPidClock = cpu->pxa310InterpretUntil = 0;
         jitClear(cpu->jit);
+    }
 }
 
 // FROND_JIT overrides the engine for the PXA and OMAP cores. The ARM920T's per-instruction JIT is its
@@ -8284,6 +8314,7 @@ static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
 template <int memorySystemKind>
 static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t acc = 0;
+    uint32_t translated = 0;
     CycleProgress progress(cpu, &acc);
     static bool faultReported = false;
     // An idle skip and the run after it show peripherals the time at the start of the run
@@ -8327,8 +8358,14 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         const uint32_t runStart = acc;
         const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
                              cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
+        if (unlikely(cpu->pxa310PidFlushPending)) {
+            cpu->pxa310PidFlushPending = false;
+            jitClear(cpu->jit);
+        }
         cpu->costInJitRun = true;
-        acc += jitRun(cpu->jit, cpu->regs, cpsr, cycles - acc, stop);
+        const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, cycles - acc, stop);
+        translated += ran;
+        acc += ran;
         cpu->costInJitRun = false;
         // The run's memory charges (Fast at Original).
         acc += cpu->jitHint.pending;
@@ -8410,6 +8447,16 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         }
     }
 
+    const auto &policy = cpu->pxa310JitPolicy;
+    if (policy.coldSlices && policy.interpreterSlices) {
+        // After a cold stretch, run through the interpreter before trying translated code again.
+        if (!acc || translated > (acc >> 2)) {
+            cpu->pxa310ColdSlices = 0;
+        } else if (++cpu->pxa310ColdSlices == policy.coldSlices) {
+            cpu->pxa310ColdSlices = 0;
+            cpu->pxa310InterpreterSlices = policy.interpreterSlices;
+        }
+    }
     return acc;
 }
 
@@ -8696,8 +8743,13 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
     // nativePc is only set by RunToNativePc around a whole run, so it holds for this batch.
 #ifdef FROND_DYNARMIC
     if (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && cpu->jit && !cpu->jitLoopOnly && !injected && !cpu->debugStub &&
-        (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath)
-        return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
+        (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath) {
+        if (cycles > cpu->pxa310JitPolicy.shortBudget && !cpu->pxa310InterpreterSlices &&
+            cpu->costClock >= cpu->pxa310InterpretUntil)
+            return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
+        if (cpu->pxa310InterpreterSlices) --cpu->pxa310InterpreterSlices;
+        cpu->jitResume = false;
+    }
 #endif
     if (!injected && !cpu->debugStub && !cpu->nativePc[0]) {
         if constexpr (armKindIsArm710(memorySystemKind)) {
@@ -8912,6 +8964,30 @@ void cpuSetPid(struct ArmCpu *cpu, uint32_t pid) {
             cpuPrvIdleForget(cpu);
 #endif
         }
+    }
+    if (cpu->model == ArmCpuModel::pxa310 && pid != cpu->pid) {
+        // A PID write runs in the interpreter.
+#ifdef FROND_DYNARMIC
+        if (cpu->jit) {
+            cpu->pid = pid;
+            if (cpu->pxa310JitPolicy.shortBudget ||
+                (cpu->pxa310JitPolicy.coldSlices && cpu->pxa310JitPolicy.interpreterSlices)) {
+                // PID writes run in the interpreter. Clear translated code before it runs again.
+                cpu->pxa310PidFlushPending = true;
+                // Rapid PID switches discard translations before they can be reused.
+                constexpr uint64_t retryClocks = 65536;
+                const uint64_t now = cpuCoreCycles(cpu);
+                if (cpu->pxa310LastPidClock && now - cpu->pxa310LastPidClock < retryClocks)
+                    cpu->pxa310InterpretUntil = now + retryClocks;
+                cpu->pxa310LastPidClock = now;
+                icacheInvalGuest(cpu->ic);
+            } else {
+                icacheInval(cpu->ic);
+            }
+            return;
+        }
+#endif
+        icacheInvalGuest(cpu->ic);
     }
     cpu->pid = pid;
 }

@@ -18,6 +18,7 @@ class CardChoicesTest {
     private val tx = Device.TX
     private val e2 = Device.E2
     private val tg50 = Device.byId("sony-clie-tg50")!!
+    private val ipaq210 = Device.byId("hp-ipaq-210")!!
 
     @Before fun setUp() {
         sessions = File(tmp.newFolder("files"), "sessions").apply { mkdirs() }
@@ -35,8 +36,8 @@ class CardChoicesTest {
     }
 
     // A library card of `mib` MiB (MB for a classic stick), in the drawer or in `holder`.
-    private fun card(name: String, kind: String = "sd", mib: Int = 64, holder: File? = null): Cards.Card {
-        val bytes = if (kind == "ms") Device.memoryStickPhysicalBytes(mib) / 521 * 512 else mib.toLong() shl 20
+    private fun card(name: String, kind: String = "sd", mib: Int = 64, holder: File? = null, logicalBytes: Long? = null): Cards.Card {
+        val bytes = logicalBytes ?: if (kind == "ms") Device.memoryStickPhysicalBytes(mib) / 521 * 512 else mib.toLong() shl 20
         val card = Cards.Card(Cards.newId(), name, kind, Cards.now(), holder?.name, bytes, Cards.newIdentity(), false)
         val dir = Cards.entryDir(library, card.id).apply { mkdirs() }
         assertTrue(Cards.writeCard(dir, card))
@@ -62,12 +63,22 @@ class CardChoicesTest {
 
     @Test fun sizesGoSmallestToLargest() {
         val labels = { kind: String, device: Device? -> CardChoices.sizeOptions(kind, device).map { it.label } }
-        assertEquals(listOf("32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1 GB", "2 GB"), labels("sd", null))
+        assertEquals(listOf("32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1 GB", "2 GB", "4 GB", "8 GB", "16 GB", "32 GB"), labels("sd", null))
         assertEquals(listOf("4 MB", "8 MB", "16 MB", "32 MB", "64 MB", "128 MB"), labels("ms", null))
         assertEquals(listOf("256 MB", "512 MB", "1 GB", "2 GB"), labels("ms-pro", null))
         // Classic sticks come before Pro in the type list, so the stick sizes run on into Pro.
         assertEquals(listOf(4, 8, 16, 32, 64, 128, 256, 512, 1024, 1886),
             CardChoices.kindsFor(tg50).flatMap { k -> CardChoices.sizeOptions(k, tg50).map { it.size } })
+    }
+
+    @Test fun sdhcNewCardsAreOfferedOnlyByTheIpaq210() {
+        val highCapacity = listOf(4096, 8192, 16384, 30436)
+        assertEquals(Device.SD_SIZES + highCapacity, ipaq210.sdSizes)
+        assertEquals(highCapacity, CardChoices.sizeOptions("sd", ipaq210).takeLast(4).filter { it.enabled }.map { it.size })
+        assertEquals("32 GB", CardChoices.sizeOptions("sd", ipaq210).last().label)
+        assertEquals("32 GB", CardChoices.sizeText(card("Large", mib = 30436)))
+        assertTrue((Device.entries - ipaq210).all { device -> highCapacity.none { CardChoices.fits(device, "sd", it) } })
+        assertEquals(Device.SD_SIZES, CardChoices.sizesFor("sd", highCapacity = false))
     }
 
     @Test fun tooBigSizesAreGreyedForTheMachine() {
@@ -97,6 +108,20 @@ class CardChoicesTest {
         assertEquals(listOf("sd", "ms-pro"), CardChoices.imageKinds(none, 256L shl 20))
         assertEquals(emptyList<String>(), CardChoices.imageKinds(none, (16L shl 20)))
         assertEquals(emptyList<String>(), CardChoices.imageKinds(none, (64L shl 20) + 1))
+    }
+
+    @Test fun sdhcImportsRequireTheIpaqAndWhole512KibUnits() {
+        val raw = ByteArray(8)
+        val twoGib = 2L shl 30
+        val unit = 512L shl 10
+        val limit = ipaq210.sdMax
+        assertEquals(limit, CardChoices.maxImageBytes)
+        assertEquals(listOf("sd"), CardChoices.imageKinds(raw, twoGib, listOf(ipaq210)))
+        assertEquals(listOf("sd"), CardChoices.imageKinds(raw, twoGib + unit))
+        assertEquals(listOf("sd"), CardChoices.imageKinds(raw, limit))
+        assertEquals(emptyList<String>(), CardChoices.imageKinds(raw, twoGib + unit, Device.entries - ipaq210))
+        assertEquals(emptyList<String>(), CardChoices.imageKinds(raw, twoGib + 512))
+        assertEquals(emptyList<String>(), CardChoices.imageKinds(raw, limit + unit))
     }
 
     // A raw logical classic stick image, as CloudpilotEmu or a PC sees the stick: user blocks of
@@ -166,6 +191,18 @@ class CardChoicesTest {
         assertNull(CardChoices.pickerStart(choices, choices[1].id))
         // The TG50 sees only sticks.
         assertEquals(listOf("No card", "Stick · 16 MB"), CardChoices.pickerChoices(sessions, machine("Clie", tg50), tg50).map { it.text })
+    }
+
+    @Test fun libraryAndRunningPickerCheckActualSdhcBytes() {
+        val image = card("Large", logicalBytes = (2L shl 30) + (512L shl 10))
+        val invalid = card("Odd", logicalBytes = (2L shl 30) + 512)
+        val ipaq = machine("iPAQ", ipaq210)
+        val palm = machine("Palm", tx)
+        assertTrue(CardChoices.pickerChoices(sessions, ipaq, ipaq210).single { it.id == image.id }.enabled)
+        assertFalse(CardChoices.pickerChoices(sessions, palm, tx).single { it.id == image.id }.enabled)
+        assertTrue(CardChoices.pickerChoices(sessions, ipaq, ipaq210).none { it.id == invalid.id })
+        assertEquals(listOf("", image.id), CardChoices.startCardChoices(sessions, ipaq210, 0).map { it.first })
+        assertEquals(listOf(""), CardChoices.startCardChoices(sessions, tx, 0).map { it.first })
     }
 
     // ---- Link dialog ----

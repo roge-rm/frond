@@ -230,6 +230,23 @@ class MachineSettingsTest {
         }
     }
 
+    @Test fun fixedSizesGoToTheCoreAsFixedScales() {
+        assertEquals("fixed:1.5", ScreenSize.X1_5.arg())
+        assertEquals("fixed:3", ScreenSize.X1_5.arg(lowRes = true))
+        assertEquals("fixed:2", ScreenSize.X2.arg())
+        assertEquals("fixed:4.5", ScreenSize.X1_5.arg(density = 3))
+        assertEquals("fixed:12", ScreenSize.X2.arg(lowRes = true, density = 3))
+        assertEquals(3, wholeDensity(2.6f)); assertEquals(1, wholeDensity(0.75f)); assertEquals(2, wholeDensity(2.25f))
+        assertEquals("fit=fixed:3 smooth=off buttons=on", MachineSettings(ScreenSize.X3).displayArgument())
+        assertEquals("fit=fixed:2 smooth=off buttons=on", MachineSettings(ScreenSize.X1).displayArgument(lowRes = true))
+        assertEquals(listOf("--window-fit", "fixed:1.5"), MachineSettings(ScreenSize.X1_5).arguments().take(2))
+        assertEquals("fit", ScreenSize.FIT.arg())
+        assertEquals("whole", ScreenSize.WHOLE.arg())
+        assertEquals("fill", ScreenSize.FILL.arg())
+        assertEquals(listOf("Fit", "Whole steps", "1×", "1.5×", "2×", "3×", "Fill"), ScreenSize.entries.map { it.label })
+        assertEquals(ScreenSize.X1_5, MachineSettings.from(JSONObject().put("size", "X1_5"), MachineSettings()).size)
+    }
+
     @Test fun displayArgumentMatchesLaunchArguments() {
         assertEquals("fit=fit smooth=off buttons=on", MachineSettings().displayArgument())
         assertEquals("fit=whole smooth=on buttons=on", MachineSettings(ScreenSize.WHOLE, smoothing = true).displayArgument())
@@ -249,17 +266,15 @@ class MachineSettingsTest {
         assertEquals(screen, restored)
         assertFalse(settings(metadata("old", old)).screenOnly)
         assertEquals(listOf("--window-fit", "fit", "--hide-keyboard", "--hide-buttons"),
-            restored.arguments(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls,
-                screenOnlySupported = fiveMx.screenOnlyChoice))
+            restored.arguments(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls))
         assertEquals("fit=fit smooth=off keyboard=off buttons=off",
-            restored.displayArgument(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls,
-                screenOnlySupported = fiveMx.screenOnlyChoice))
+            restored.displayArgument(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls))
         assertEquals("fit=fit smooth=off keyboard=off buttons=on",
             restored.copy(screenOnly = false).displayArgument(tg50Controls = fiveMx.keyboardChoice,
-                jogControls = fiveMx.jogControls, screenOnlySupported = fiveMx.screenOnlyChoice))
-        assertTrue(restored.copy(screenOnly = false).displayArgument(touchHidden = true, screenOnlySupported = true).endsWith("buttons=off"))
-        assertFalse("--hide-buttons" in restored.arguments(screenOnlySupported = Device.TX.screenOnlyChoice))
-        assertFalse(restored.forDevice(fiveMx, Device.TX).screenOnly)
+                jogControls = fiveMx.jogControls))
+        assertTrue(restored.copy(screenOnly = false).displayArgument(touchHidden = true).endsWith("buttons=off"))
+        assertTrue("--hide-buttons" in restored.arguments())
+        assertTrue(restored.forDevice(fiveMx, Device.TX).screenOnly)
     }
 
     @Test fun launchArgumentsFollowThisMachineAfterReload() {

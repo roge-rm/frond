@@ -66,8 +66,12 @@ object RunningBar {
     }
 
     // The on-screen controls (the bar, its handle, the keyboard button and the core's jog panels) go away
-    // while the setting is on and a controller is connected.
-    fun touchHidden(setting: Boolean, controllerConnected: Boolean) = setting && controllerConnected
+    // with Hide, and with Hide with a controller while one is connected.
+    fun touchHidden(mode: TouchControls, controllerConnected: Boolean) = when (mode) {
+        TouchControls.SHOW -> false
+        TouchControls.HIDE -> true
+        TouchControls.CONTROLLER -> controllerConnected
+    }
 
     enum class BackAction { CLOSE_SHEET, CLOSE_MENU, SHOW_BAR, HIDE_BAR, LEAVE }
 

@@ -6,11 +6,24 @@ import android.content.SharedPreferences
 import java.io.File
 import android.content.pm.ActivityInfo
 
-// How the device fills the phone screen. arg is the core's --window-fit value.
-enum class ScreenSize(val label: String, val arg: String) {
+// The screen's density to the nearest whole step, at least 1.
+fun wholeDensity(density: Float): Int = Math.round(density).coerceAtLeast(1)
+
+// How the device fills the phone screen. The core's --window-fit value is arg(); a fixed size is drawn at
+// that many pixels per device pixel (twice that on a 160-pixel screen, as on the desktop), centred, and
+// the core brings it down to Fit when it doesn't fit the view.
+enum class ScreenSize(val label: String, private val mode: String, private val scale: Double = 0.0) {
     FIT("Fit", "fit"),
     WHOLE("Whole steps", "whole"),
-    FILL("Fill", "fill"),
+    X1("1×", "fixed", 1.0),
+    X1_5("1.5×", "fixed", 1.5),
+    X2("2×", "fixed", 2.0),
+    X3("3×", "fixed", 3.0),
+    FILL("Fill", "fill");
+
+    // density is the screen's whole-step density (see wholeDensity), so 1× is one dp per device pixel as the desktop's 1× is one logical pixel.
+    fun arg(lowRes: Boolean = false, density: Int = 1): String =
+        if (mode == "fixed") "fixed:${(scale * density * (if (lowRes) 2 else 1)).toString().removeSuffix(".0")}" else mode
 }
 
 // PROGRAM follows the Zodiac's display orientation or the Zaurus's swivel switch. On other devices it follows the phone.
@@ -39,8 +52,8 @@ data class Settings(
     val sound: Boolean = true,
     // Hides the status and navigation bars while a machine runs.
     val immersive: Boolean = true,
-    // Hides the on-screen controls while a game controller is connected.
-    val hideTouchWithController: Boolean = false,
+    // When the on-screen controls show: a machine can override it.
+    val touchControls: TouchControls = TouchControls.CONTROLLER,
     // The core's gdb server, relayed by DebugLink on debuggerPort. The Palm waits for gdb before it runs.
     val debugger: Boolean = false,
     val debuggerPort: Int = DebugLink.DEFAULT_PORT,
@@ -58,7 +71,7 @@ data class Settings(
         .putExtra(EXTRA_ORIENTATION, orientation.name)
         .putExtra(EXTRA_SOUND, sound)
         .putExtra(EXTRA_IMMERSIVE, immersive)
-        .putExtra(EXTRA_HIDE_TOUCH, hideTouchWithController)
+        .putExtra(EXTRA_TOUCH, touchControls.name)
         .putExtra(EXTRA_DEBUGGER, debugger)
         .putExtra(EXTRA_DEBUGGER_PORT, debuggerPort)
         .putExtra(EXTRA_DEBUGGER_NETWORK, debuggerNetwork)
@@ -70,7 +83,8 @@ data class Settings(
         private const val EXTRA_ORIENTATION = "orientation"
         private const val EXTRA_SOUND = "sound"
         private const val EXTRA_IMMERSIVE = "immersive"
-        private const val EXTRA_HIDE_TOUCH = "hideTouchWithController"
+        private const val EXTRA_TOUCH = "touchControls"
+        private const val LEGACY_HIDE_TOUCH = "hideTouchWithController"
         private const val EXTRA_FAST_AUDIO = "fastAudio"
         private const val FAST_AUDIO_PREFIX = "fastAudio."
         private const val FAST_AUDIO_MIGRATED = "fastAudioPerDevice"
@@ -92,7 +106,7 @@ data class Settings(
                 orientation = enumOr(p.getString(EXTRA_ORIENTATION, null), Orientation.PROGRAM),
                 sound = p.getBoolean(EXTRA_SOUND, true),
                 immersive = p.getBoolean(EXTRA_IMMERSIVE, true),
-                hideTouchWithController = p.getBoolean(EXTRA_HIDE_TOUCH, false),
+                touchControls = enumOr(p.getString(EXTRA_TOUCH, null), TouchControls.CONTROLLER),
                 debugger = p.getBoolean(EXTRA_DEBUGGER, false),
                 debuggerPort = NetRelay.port(p.getInt(EXTRA_DEBUGGER_PORT, DebugLink.DEFAULT_PORT).toString()) ?: DebugLink.DEFAULT_PORT,
                 debuggerNetwork = p.getBoolean(EXTRA_DEBUGGER_NETWORK, false),
@@ -140,7 +154,8 @@ data class Settings(
             context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
                 .putString(EXTRA_ORIENTATION, settings.orientation.name)
                 .putBoolean(EXTRA_IMMERSIVE, settings.immersive)
-                .putBoolean(EXTRA_HIDE_TOUCH, settings.hideTouchWithController)
+                .putString(EXTRA_TOUCH, settings.touchControls.name)
+                .remove(LEGACY_HIDE_TOUCH)
                 .putBoolean(EXTRA_DEBUGGER, settings.debugger)
                 .putInt(EXTRA_DEBUGGER_PORT, settings.debuggerPort)
                 .putBoolean(EXTRA_DEBUGGER_NETWORK, settings.debuggerNetwork)
@@ -160,7 +175,7 @@ data class Settings(
                 orientation = enumOr(extras.getString(EXTRA_ORIENTATION), saved.orientation),
                 sound = extras.getBoolean(EXTRA_SOUND, saved.sound),
                 immersive = extras.getBoolean(EXTRA_IMMERSIVE, saved.immersive),
-                hideTouchWithController = extras.getBoolean(EXTRA_HIDE_TOUCH, saved.hideTouchWithController),
+                touchControls = enumOr(extras.getString(EXTRA_TOUCH), saved.touchControls),
                 debugger = extras.getBoolean(EXTRA_DEBUGGER, saved.debugger),
                 debuggerPort = extras.getInt(EXTRA_DEBUGGER_PORT, saved.debuggerPort),
                 debuggerNetwork = extras.getBoolean(EXTRA_DEBUGGER_NETWORK, saved.debuggerNetwork),

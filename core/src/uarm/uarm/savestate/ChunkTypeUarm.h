@@ -59,6 +59,12 @@ enum class ChunkType : uint32_t {
     h4350Board = 0x0300,
     h4350Touch = 0x0301,
 
+    ipaq210Machine = 0x0300,
+    pxa3xxRegisters = 0x0310,
+    pxa3xxDfc = 0x0320,
+    pxa3xxMemory = 0x0330,
+    ipaq210Board = 0x0340,
+
     pvIc = 0x1000,
     pvTimer = 0x1010,
     pvDisplay = 0x1020,
@@ -84,6 +90,7 @@ enum class ChunkType : uint32_t {
     xscaleDcache = 0x100e0,
     costDataCache = 0x100f0,
     palmSdioWifi = 0x10100,
+    libertasSdio = 0x10110,
 };
 
 inline ChunkType operator+(ChunkType chunkType, uint32_t index) {

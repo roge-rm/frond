@@ -12,6 +12,8 @@
 #include "ShortcutKeys.h"
 #include "IrKeyboardMapping.h"
 #include "BuiltInKeyboardMapping.h"
+#include "pxa270_OHCI.h"
+#include "soc_Ipaq210.h"
 #include "soc_Revo.h"
 
 namespace {
@@ -256,6 +258,7 @@ void SdlEventHandler::FollowGamepadAttach() {
 }
 
 void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
+    if (soc->GetDeviceType() == deviceTypeIpaq210 && RouteIpaqUsbInput(polled)) return;
     SDL_Event event = polled;
     {
         switch (event.type) {
@@ -589,6 +592,38 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
         }
     }
+}
+
+bool SdlEventHandler::RouteIpaqUsbInput(const SDL_Event& event) {
+    auto& dock = static_cast<SocIpaq210*>(soc)->UsbDock();
+    const auto accessory = dock.AttachedAccessory();
+    using Accessory = Pxa270Ohci::Accessory;
+    if (accessory == Accessory::keyboard && (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
+        !(event.key.keysym.mod & KMOD_RESERVED)) {
+        const auto scan = event.key.keysym.scancode;
+        // SDL scancodes for the boot keyboard's supported keys are the USB HID usages.
+        if (scan < 4 || (scan > 0x65 && (scan < 0xe0 || scan > 0xe7))) return false;
+        if (!event.key.repeat) dock.KeyboardKey(uint8_t(scan), event.type == SDL_KEYDOWN);
+        return true;
+    }
+    if (accessory != Accessory::mouse) {
+        usbMouseButtons = 0;
+        return false;
+    }
+    if (event.type == SDL_MOUSEMOTION && event.motion.which != SDL_TOUCH_MOUSEID) {
+        dock.Mouse(usbMouseButtons, std::clamp(event.motion.xrel, -127, 127),
+                   std::clamp(event.motion.yrel, -127, 127));
+        return true;
+    }
+    if ((event.type != SDL_MOUSEBUTTONDOWN && event.type != SDL_MOUSEBUTTONUP) ||
+        event.button.which == SDL_TOUCH_MOUSEID) return false;
+    const uint8_t bit = event.button.button == SDL_BUTTON_LEFT ? 1
+        : event.button.button == SDL_BUTTON_RIGHT ? 2
+        : event.button.button == SDL_BUTTON_MIDDLE ? 4 : 0;
+    if (event.type == SDL_MOUSEBUTTONDOWN) usbMouseButtons |= bit;
+    else usbMouseButtons &= ~bit;
+    if (bit) dock.Mouse(usbMouseButtons, 0, 0);
+    return true;
 }
 
 bool SdlEventHandler::RedrawRequested() const { return redrawRequested; }
@@ -960,6 +995,12 @@ void SdlEventHandler::ReleaseInputs(bool keepTimedHolds) {
     ReleaseFingers();
     ReleasePointer();
     soc->ReleaseKeyboard();
+    if (soc->GetDeviceType() == deviceTypeIpaq210) {
+        auto& dock = static_cast<SocIpaq210*>(soc)->UsbDock();
+        dock.ReleaseKeyboard();
+        if (usbMouseButtons) dock.Mouse(0, 0, 0);
+        usbMouseButtons = 0;
+    }
     stickKeys = 0;
     // The controllers' buttons are let go with the built-in holds below. Their sticks are only
     // taken off the device: the axes stay, so a stick still pushed is back when focus returns.

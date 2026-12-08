@@ -2,6 +2,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QInputDialog>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -51,6 +52,32 @@ ControlsDialog::ControlsDialog(const DeviceProfile5& profile, const ControllerMa
     layout->addWidget(buttons);
     fill();
     resize(460, 520);
+}
+
+void ControlsDialog::setCopySources(const QList<ControlsSource>& list) {
+    sources = list;
+    if (sources.isEmpty() || findChild<QPushButton*>("controlsCopy")) return;
+    auto* buttons = findChild<QDialogButtonBox*>();
+    auto* copy = buttons->addButton(tr("Copy from…"), QDialogButtonBox::ActionRole);
+    copy->setObjectName("controlsCopy");
+    connect(copy, &QPushButton::clicked, this, [this] {
+        stopCapture();
+        QStringList names;
+        for (const auto& source : sources) names << source.name;
+        bool ok = false;
+        const auto name = QInputDialog::getItem(this, tr("Copy from"), tr("Copy the controls of"), names, 0, false, &ok);
+        if (!ok) return;
+        const auto at = names.indexOf(name);
+        if (at < 0) return;
+        copyFrom(sources.at(at));
+    });
+}
+
+void ControlsDialog::copyFrom(const ControlsSource& source) {
+    current = source.map;
+    defaulted = source.defaults;
+    fill();
+    emit changed(current, defaulted);
 }
 
 ControlsDialog::~ControlsDialog() { stopCapture(); }

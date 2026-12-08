@@ -7,13 +7,21 @@
 
 namespace frondDana {
 struct Preferences {
-    QString keyboard{"hidden"}, zoom{"2"}, pointer{"touch"};
+    // The same defaults as Android: Automatic (hidden while a keyboard is attached, which the desktop always has) and Fit.
+    QString keyboard{"auto"}, zoom{"fit"}, pointer{"touch"};
     double panX{0}, panY{0};
     bool operator==(const Preferences& b) const {
         return keyboard == b.keyboard && zoom == b.zoom && pointer == b.pointer && panX == b.panX && panY == b.panY;
     }
     bool operator!=(const Preferences& b) const { return !(*this == b); }
 };
+// The defaults before they matched Android's, for settings saved without a Dana view.
+inline Preferences legacyPreferences() {
+    Preferences p;
+    p.keyboard = QStringLiteral("hidden");
+    p.zoom = QStringLiteral("2");
+    return p;
+}
 inline bool keyboardValid(const QString& value) { return QStringList{"auto", "compact", "full", "hidden"}.contains(value); }
 inline bool zoomValid(const QString& value) { return QStringList{"fit", "1", "1.5", "2", "3"}.contains(value); }
 inline bool panValid(double value, double maximum) { return std::isfinite(value) && value >= 0 && value <= maximum; }

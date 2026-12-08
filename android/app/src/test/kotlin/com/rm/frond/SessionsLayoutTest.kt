@@ -36,7 +36,7 @@ class SessionsLayoutTest {
         assertTrue(Device.byId("psion-3a")!!.sibo)
         val pocketBook = Device.byId("acorn-pocket-book-2")!!
         assertEquals(Engine.EXACT, pocketBook.defaultEngine)
-        assertTrue(pocketBook.hardResetWorks && pocketBook.screenOnlyChoice && pocketBook.serialPrinter)
+        assertTrue(pocketBook.hardResetWorks && pocketBook.serialPrinter)
         assertEquals(listOf(RunningSheets.Sheet.CARD), RunningSheets.barSheets(pocketBook))
     }
 
@@ -576,7 +576,7 @@ class SessionsLayoutTest {
         assertFalse(File(capped, NAND_FILE).exists())
         assertFalse(File(capped, ".$NAND_FILE.tmp-unzip").exists())
         assertTrue(unzipPackable(ByteArrayInputStream(zipOf(gz)), tmp.newFolder("exact"), nand.size.toLong()))
-        assertEquals(64L + (257L shl 20) + 4L * 257, NAND_FILE_MAX_BYTES)
+        assertEquals(64L + (265L shl 20) + 4L * 265, NAND_FILE_MAX_BYTES)
         // A NAND whose CRCs don't match its bytes is refused.
         val flipped = nand.copyOf().also { it[5000] = (it[5000].toInt() xor 1).toByte() }
         File(dest, NAND_FILE).writeBytes(flipped)

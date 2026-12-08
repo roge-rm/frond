@@ -88,7 +88,7 @@ class FolderCardTest {
     private fun <T> reading(card: java.io.File, use: (FatImage) -> T): T = CardFile.open(card, false).use { c -> FatImage.over(c).use(use) }
 
     @Test fun theSmallestSizeThatFitsIsChosen() {
-        val sizes = CardChoices.sizesFor("sd")
+        val sizes = CardChoices.sizesFor("sd", highCapacity = false)
         val small = FolderCard.measure(tree())
         assertNull(small.problem)
         assertEquals(5, small.files)

@@ -36,7 +36,10 @@ bool SdioCard::IrqAsserted() const {
     return selected && (interruptEnable & 1) && (interruptEnable & pending & enabled);
 }
 
-void SdioCard::AbortTransfer() { transfer = {}; }
+void SdioCard::AbortTransfer() {
+    if (transfer.blocks) functions.AbortTransfer();
+    transfer = {};
+}
 
 bool SdioCard::StateValid() const {
     if ((enabled & ~functionMask) || (interruptEnable & ~(functionMask | 1)) ||
@@ -222,7 +225,7 @@ SdDataReplyType SdioCard::ReadBlock(void* data, uint32_t length) {
         }
         transfer.address += transfer.increment;
     }
-    --transfer.blocks;
+    if (--transfer.blocks == 0) functions.FinishTransfer(transfer.function, false);
     return SdDataOk;
 }
 
@@ -239,6 +242,6 @@ SdDataReplyType SdioCard::WriteBlock(const void* data, uint32_t length) {
         if (!transfer.blocks) return SdDataErrWrongCurrentState;
         transfer.address += transfer.increment;
     }
-    --transfer.blocks;
+    if (--transfer.blocks == 0) functions.FinishTransfer(transfer.function, true);
     return SdDataOk;
 }

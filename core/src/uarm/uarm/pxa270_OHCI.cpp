@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -11,6 +12,7 @@
 #include <utility>
 
 #include "mem.h"
+#include "UsbRawPrinter.h"
 #include "storage/Io.h"
 #include "savestate/ChunkTypeUarm.h"
 #include "savestate/Savestate.h"
@@ -351,6 +353,182 @@ struct Pxa270Ohci::UsbDrive : DriveProtocol {
     }
 };
 
+namespace {
+constexpr uint8_t keyboardDescriptor[] = {
+    0x05,1,0x09,6,0xa1,1,0x05,7,0x19,0xe0,0x29,0xe7,0x15,0,0x25,1,0x75,1,0x95,8,0x81,2,
+    0x75,8,0x95,1,0x81,1,0x05,8,0x19,1,0x29,5,0x75,1,0x95,5,0x91,2,0x75,3,0x95,1,0x91,1,
+    0x05,7,0x19,0,0x29,0x65,0x15,0,0x25,0x65,0x75,8,0x95,6,0x81,0,0xc0
+};
+constexpr uint8_t mouseDescriptor[] = {
+    0x05,1,0x09,2,0xa1,1,0x09,1,0xa1,0,0x05,9,0x19,1,0x29,3,0x15,0,0x25,1,0x95,3,0x75,1,
+    0x81,2,0x95,1,0x75,5,0x81,1,0x05,1,0x09,0x30,0x09,0x31,0x15,0x81,0x25,0x7f,0x75,8,0x95,2,
+    0x81,6,0xc0,0xc0
+};
+
+struct PrinterPacket {
+    unsigned address, endpoint, direction;
+    bool toggle, lowSpeed;
+    unsigned requested;
+    std::vector<uint8_t> bytes;
+};
+struct PrinterReply {
+    enum class Result { ack, nak, stall, noAnswer } result;
+    bool toggle;
+    std::vector<uint8_t> bytes;
+};
+}
+
+struct Pxa270Ohci::UsbAccessory {
+    using Report = std::array<uint8_t, 8>;
+    explicit UsbAccessory(Accessory value) : type(value) { printer.keepCollecting(type == Accessory::printer); }
+    bool IsKeyboard() const { return type == Accessory::keyboard; }
+    unsigned ReportSize() const { return IsKeyboard() ? 8 : 3; }
+    unsigned Address() const { return type == Accessory::printer ? printer.bus().address : address; }
+    unsigned Configuration() const { return type == Accessory::printer ? printer.bus().configuration : config; }
+
+    void Reset() {
+        if (type == Accessory::printer) printer.cancel();
+        address = config = pendingAddress = pendingConfig = idle = 0;
+        protocol = 1;
+        phase = Phase::idle;
+        report = {};
+        keyboardInput = {};
+        reports.clear();
+    }
+
+    bool Queue(Report value) {
+        if (!config || reports.size() >= 64) return false;
+        reports.push_back(value);
+        return true;
+    }
+
+    void QueueKeyboardInput() {
+        // Keyboard reports describe the whole held state. Keep the newest state if the guest falls behind.
+        if (config && !Queue(keyboardInput)) reports.back() = keyboardInput;
+    }
+
+    int Setup(const uint8_t* data, unsigned length) {
+        if (length != 8) return stall;
+        const unsigned kind = data[0], request = data[1], value = le16(data + 2);
+        const unsigned index = le16(data + 4), expected = le16(data + 6);
+        pendingAddress = address;
+        pendingConfig = config;
+        phase = Phase::idle;
+        const auto reply = [&](const uint8_t* bytes, unsigned size) {
+            const auto count = std::min(size, expected);
+            response.assign(bytes, bytes + count);
+            readAt = 0;
+            zero = count < expected && count % 8 == 0;
+            phase = count || zero ? Phase::dataIn : Phase::statusOut;
+            return 8;
+        };
+        const bool reportEndpoint = index == 0x81 && ((kind == 0x82 && request == 0) ||
+                                                     (kind == 2 && request == 1));
+        if (index && !reportEndpoint) return stall;
+        const auto* reportDescriptor = IsKeyboard() ? keyboardDescriptor : mouseDescriptor;
+        const uint8_t reportLength = IsKeyboard() ? sizeof(keyboardDescriptor) : sizeof(mouseDescriptor);
+        const uint8_t descriptors[] = {
+            9, 2, 34, 0, 1, 1, 0, 0x80, 10,
+            9, 4, 0, 0, 1, 3, 1, uint8_t(IsKeyboard() ? 1 : 2), 0,
+            9, 0x21, 0x11, 1, 0, 1, 0x22, reportLength, 0,
+            7, 5, 0x81, 3, uint8_t(ReportSize()), 0, 10
+        };
+        if (request == 6) {
+            if (kind == 0x80 && value == 0x100) {
+                const uint8_t device[] = {18, 1, 0x10, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1};
+                return reply(device, sizeof(device));
+            }
+            if (kind == 0x80 && value == 0x200) return reply(descriptors, sizeof(descriptors));
+            if (kind == 0x81 && value == 0x2100) return reply(descriptors + 18, 9);
+            if (kind == 0x81 && value == 0x2200) return reply(reportDescriptor, reportLength);
+        }
+        if (request == 0 && (kind == 0x80 || kind == 0x81 || kind == 0x82)) {
+            const uint8_t status[] = {0, 0};
+            return reply(status, sizeof(status));
+        }
+        if (kind == 0x80 && request == 8) return reply(&config, 1);
+        if (kind == 0x81 && request == 10) {
+            const uint8_t setting = 0;
+            return reply(&setting, 1);
+        }
+        if (kind == 0xa1 && request == 1 && value == 0x100) return reply(report.data(), ReportSize());
+        if (kind == 0xa1 && request == 2) return reply(&idle, 1);
+        if (kind == 0xa1 && request == 3) return reply(&protocol, 1);
+        if (kind == 0x21 && request == 9 && value == 0x200 && expected == 1 && IsKeyboard()) {
+            phase = Phase::dataOut;
+            return 8;
+        }
+        if (expected) return stall;
+        if (kind == 0 && request == 5 && value < 128) pendingAddress = value;
+        else if (kind == 0 && request == 9 && value <= 1) pendingConfig = value;
+        else if (kind == 0x21 && request == 10 && !(value & 0xff)) idle = value >> 8;
+        else if (kind == 0x21 && request == 11 && value <= 1) protocol = value;
+        else if (kind == 1 && request == 11 && !value) {}
+        else if (kind == 2 && request == 1 && index == 0x81 && !value) {}
+        else return stall;
+        phase = Phase::statusIn;
+        return 8;
+    }
+
+    int Transfer(unsigned deviceAddress, unsigned endpoint, unsigned pid, bool toggle, uint8_t* bytes,
+                 unsigned size) {
+        if (type == Accessory::printer) {
+            PrinterPacket packet{deviceAddress, endpoint, pid, toggle, false, size, {}};
+            if (pid < 2) packet.bytes.assign(bytes, bytes + size);
+            const auto reply = printer.packet<PrinterReply>(packet);
+            using Result = PrinterReply::Result;
+            if (reply.result == Result::nak) return nak;
+            if (reply.result == Result::stall) return stall;
+            if (reply.result == Result::noAnswer) return noResponse;
+            if (pid != 2) return size;
+            std::copy(reply.bytes.begin(), reply.bytes.end(), bytes);
+            return reply.bytes.size();
+        }
+        if (deviceAddress != address) return noResponse;
+        if (endpoint) {
+            if (!config || endpoint != 1 || pid != 2 || size < ReportSize()) return stall;
+            if (reports.empty()) return nak;
+            report = reports.front();
+            reports.pop_front();
+            std::copy_n(report.begin(), ReportSize(), bytes);
+            if (!IsKeyboard()) report[1] = report[2] = 0;
+            return ReportSize();
+        }
+        if (pid == 0) return Setup(bytes, size);
+        if (pid == 2 && phase == Phase::dataIn) {
+            const unsigned count = std::min(size, unsigned(response.size() - readAt));
+            if (count) {
+                std::copy_n(response.begin() + readAt, count, bytes);
+                readAt += count;
+            } else if (!std::exchange(zero, false)) return nak;
+            if (readAt == response.size() && !zero) phase = Phase::statusOut;
+            return count;
+        }
+        if (pid == 1 && phase == Phase::dataOut && size == 1) {
+            phase = Phase::statusIn;
+            return size;
+        }
+        if (pid == 2 && phase == Phase::statusIn && !size) {
+            address = pendingAddress;
+            if (config != pendingConfig) { reports.clear(); report = {}; keyboardInput = {}; }
+            config = pendingConfig;
+        } else if (pid != 1 || phase != Phase::statusOut || size) return stall;
+        phase = Phase::idle;
+        return 0;
+    }
+
+    const Accessory type;
+    UsbRawPrinter printer{16 * 1024 * 1024};
+    enum class Phase { idle, dataIn, dataOut, statusIn, statusOut };
+    Phase phase = Phase::idle;
+    Report report{}, keyboardInput{};
+    std::deque<Report> reports;
+    std::vector<uint8_t> response;
+    unsigned readAt = 0;
+    uint8_t address = 0, config = 0, pendingAddress = 0, pendingConfig = 0, idle = 0, protocol = 1;
+    bool zero = false;
+};
+
 Pxa270Ohci::Pxa270Ohci(ArmMem* memory, std::function<void(bool)> irq,
                        std::function<void()> reschedule)
     : memory(memory), irq(std::move(irq)), reschedule(std::move(reschedule)) {
@@ -362,7 +540,7 @@ Pxa270Ohci::Pxa270Ohci(ArmMem* memory, std::function<void(bool)> irq,
 Pxa270Ohci::~Pxa270Ohci() = default;
 
 bool Pxa270Ohci::OpenDrive(const std::string& path) {
-    if (drive) return false;
+    if (Attached()) return false;
     auto candidate = std::make_unique<UsbDrive>();
     if (!candidate->Open(path)) return false;
     drive = std::move(candidate);
@@ -372,8 +550,68 @@ bool Pxa270Ohci::OpenDrive(const std::string& path) {
     return true;
 }
 
+bool Pxa270Ohci::AttachAccessory(Accessory type) {
+    if (Attached()) return false;
+    accessory = std::make_unique<UsbAccessory>(type);
+    setupPackets = sectorsRead = 0;
+    SyncPort();
+    return true;
+}
+
+std::optional<Pxa270Ohci::Accessory> Pxa270Ohci::AttachedAccessory() const {
+    if (!accessory) return std::nullopt;
+    return accessory->type;
+}
+
+bool Pxa270Ohci::Keyboard(uint8_t modifiers, uint8_t usage) {
+    return accessory && accessory->IsKeyboard() && usage <= 0x65 &&
+           accessory->Queue({modifiers, 0, usage, 0, 0, 0, 0, 0});
+}
+
+void Pxa270Ohci::KeyboardKey(uint8_t usage, bool down) {
+    if (!accessory || !accessory->IsKeyboard()) return;
+    auto& state = accessory->keyboardInput;
+    if (usage >= 0xe0 && usage <= 0xe7) {
+        const uint8_t bit = 1u << (usage - 0xe0);
+        if (down) state[0] |= bit;
+        else state[0] &= ~bit;
+    } else if (usage >= 4 && usage <= 0x65) {
+        auto held = std::find(state.begin() + 2, state.end(), usage);
+        if (down && held == state.end()) {
+            const auto slot = std::find(state.begin() + 2, state.end(), 0);
+            if (slot != state.end()) *slot = usage;
+        } else if (!down && held != state.end()) *held = 0;
+    } else return;
+    accessory->QueueKeyboardInput();
+}
+
+void Pxa270Ohci::ReleaseKeyboard() {
+    if (!accessory || !accessory->IsKeyboard() || accessory->keyboardInput == UsbAccessory::Report{}) return;
+    accessory->keyboardInput = {};
+    accessory->QueueKeyboardInput();
+}
+
+bool Pxa270Ohci::Mouse(uint8_t buttons, int8_t dx, int8_t dy) {
+    if (!accessory || accessory->type != Accessory::mouse || buttons > 7 ||
+        dx == INT8_MIN || dy == INT8_MIN || !accessory->config) return false;
+    UsbAccessory::Report report{buttons, uint8_t(dx), uint8_t(dy)};
+    if (!accessory->Queue(report)) {
+        // Keep the latest button state if the guest falls behind on motion reports.
+        auto& last = accessory->reports.back();
+        last = {buttons, uint8_t(std::clamp(int(int8_t(last[1])) + dx, -127, 127)),
+                uint8_t(std::clamp(int(int8_t(last[2])) + dy, -127, 127))};
+    }
+    return true;
+}
+
+bool Pxa270Ohci::FinishPrint(RawPrintJob::Output output, void* context) {
+    return accessory && accessory->type == Accessory::printer && accessory->printer.size() &&
+           accessory->printer.finish(output, context, true) == RawPrintJob::State::published;
+}
+
 void Pxa270Ohci::Eject() {
     drive.reset();
+    accessory.reset();
     SyncPort();
 }
 
@@ -396,10 +634,20 @@ uint64_t Pxa270Ohci::Wake() const {
 }
 
 std::string Pxa270Ohci::Diagnostics() const {
-    if (!drive) return "off";
-    return "drive port=" + std::to_string(registers[port2]) + " address=" + std::to_string(drive->address) +
-           " config=" + std::to_string(drive->configuration) + " setups=" + std::to_string(setupPackets) +
-           " sectors=" + std::to_string(sectorsRead);
+    if (!Attached()) return "off";
+    std::string common = " port=" + std::to_string(registers[port2]) +
+           " address=" + std::to_string(drive ? drive->address : accessory->Address()) +
+           " config=" + std::to_string(drive ? drive->configuration : accessory->Configuration()) +
+           " setups=" + std::to_string(setupPackets);
+    if (drive) return "drive" + common + " sectors=" + std::to_string(sectorsRead);
+    if (accessory->IsKeyboard()) return "keyboard" + common;
+    if (accessory->type == Accessory::mouse) return "mouse" + common;
+    return "printer" + common + " bytes=" + std::to_string(accessory->printer.size());
+}
+
+void Pxa270Ohci::ResetMedia() {
+    if (drive) drive->Reset();
+    if (accessory) accessory->Reset();
 }
 
 void Pxa270Ohci::Reset() {
@@ -415,7 +663,7 @@ void Pxa270Ohci::Reset() {
 
 void Pxa270Ohci::SyncPort() {
     auto& port = registers[port2];
-    const bool present = drive && portPowered && (port & portPower);
+    const bool present = Attached() && portPowered && (port & portPower);
     if (present == bool(port & connected)) return;
     port |= connectChange;
     if (present) port |= connected;
@@ -423,7 +671,7 @@ void Pxa270Ohci::SyncPort() {
         if (port & enabled) port |= enableChange;
         port &= ~(connected | enabled | portSuspend | portReset);
         portResetAt = 0;
-        if (drive) drive->Reset();
+        ResetMedia();
     }
     registers[interrupt] |= rootChange;
     SyncIrq();
@@ -592,9 +840,14 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
             if (start && !length) return false;
             if (pid < 2 && !Transfer(start, end, packet, count, false)) return false;
             const auto port = registers[port2];
-            const int result = drive && (port & (enabled | portSuspend | portReset)) == enabled
-                ? drive->Packet(ep[0] & 0x7f, ep[0] >> 7 & 15, pid, packet, count, sectorsRead)
-                : noResponse;
+            const unsigned tdToggle = td[0] >> 24 & 3;
+            const bool toggle = tdToggle & 2 ? tdToggle & 1 : ep[2] & 2;
+            int result = noResponse;
+            if ((port & (enabled | portSuspend | portReset)) == enabled) {
+                const unsigned address = ep[0] & 0x7f, endpoint = ep[0] >> 7 & 15;
+                if (drive) result = drive->Packet(address, endpoint, pid, packet, count, sectorsRead);
+                else if (accessory) result = accessory->Transfer(address, endpoint, pid, toggle, packet, count);
+            }
             if (result == nak) break;
             if (result == 8 && pid == 0) ++setupPackets;
             if (result > 0 && pid == 2 && !Transfer(start, end, packet, result, true)) return false;
@@ -604,8 +857,7 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
                     td[1] = (end & ~0xfffu) + unsigned(result) - (0x1000 - (start & 0xfff));
                 else td[1] += result;
             }
-            const unsigned toggle = td[0] >> 24 & 3;
-            const uint32_t carry = toggle & 2 ? ((toggle & 1) ^ 1) << 1 : (ep[2] ^ 2) & 2;
+            const uint32_t carry = toggle ? 0 : 2;
             unsigned condition = 0;
             if (result == stall) condition = 4;
             else if (result == noResponse) condition = 5;
@@ -694,7 +946,7 @@ void Pxa270Ohci::Tick(uint64_t time) {
         portResetAt = 0;
         if (registers[port2] & connected) {
             registers[port2] = (registers[port2] & ~(portReset | portSuspend)) | enabled | resetChange;
-            if (drive) drive->Reset();
+            ResetMedia();
             registers[interrupt] |= rootChange;
         }
     }
@@ -708,7 +960,7 @@ void Pxa270Ohci::Tick(uint64_t time) {
 void Pxa270Ohci::MediaStateReplaced() {
     // A mounted host file never comes from a savestate. Replace its bus session on load.
     const bool wasAttached = registers[port2] & connected;
-    if (drive) drive->Reset();
+    ResetMedia();
     registers[port2] &= ~(connected | enabled | portSuspend | portReset);
     portResetAt = 0;
     if (wasAttached) {

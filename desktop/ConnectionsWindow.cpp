@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpressionValidator>
+#include <QShortcut>
 #include <QVBoxLayout>
 #include "LinkClient.h"
 
@@ -119,6 +120,15 @@ ConnectionsWindow::ConnectionsWindow(LinkClient* link, QWidget* parent) : QDialo
     list->setObjectName("connectionList");
     list->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(list, 2);
+    // The row actions are also in the right-click menu.
+    auto* rowButtons = new QHBoxLayout;
+    renameRow = new QPushButton(tr("Rename…"), this); renameRow->setObjectName("renameConnectionButton");
+    addressRow = new QPushButton(tr("Address…"), this); addressRow->setObjectName("connectionAddressButton");
+    radioRow = new QPushButton(tr("Bluetooth radio…"), this); radioRow->setObjectName("bluetoothRadioButton");
+    forgetRow = new QPushButton(tr("Forget"), this); forgetRow->setObjectName("forgetConnectionButton");
+    for (auto* b : {renameRow, addressRow, radioRow, forgetRow}) { b->setEnabled(false); rowButtons->addWidget(b); }
+    rowButtons->addStretch();
+    layout->addLayout(rowButtons);
     layout->addWidget(heading(tr("Nearby")));
     nearbyList = new QListWidget(this);
     nearbyList->setObjectName("nearbyList");
@@ -142,6 +152,23 @@ ConnectionsWindow::ConnectionsWindow(LinkClient* link, QWidget* parent) : QDialo
 
     connect(client, &LinkClient::message, this, &ConnectionsWindow::message);
     connect(list, &QListWidget::customContextMenuRequested, this, &ConnectionsWindow::rowMenu);
+    connect(list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
+        const bool on = item && item->data(Qt::UserRole).toString() != "local";
+        for (auto* b : {renameRow, addressRow, radioRow, forgetRow}) b->setEnabled(on);
+    });
+    connect(renameRow, &QPushButton::clicked, this, [this] { runRowAction("renameConnection"); });
+    connect(addressRow, &QPushButton::clicked, this, [this] { runRowAction("connectionAddress"); });
+    connect(forgetRow, &QPushButton::clicked, this, [this] { runRowAction("forgetConnection"); });
+    connect(radioRow, &QPushButton::clicked, this, [this] {
+        auto* item = list->currentItem();
+        if (!item || item->data(Qt::UserRole).toString() == "local") return;
+        QMenu menu(this);
+        fillMenu(menu, item);
+        if (auto* radio = menu.findChild<QMenu*>("bluetoothRadio")) radio->exec(radioRow->mapToGlobal(radioRow->rect().bottomLeft()));
+    });
+    auto* forgetKey = new QShortcut(QKeySequence(Qt::Key_Delete), list);
+    forgetKey->setContext(Qt::WidgetShortcut);
+    connect(forgetKey, &QShortcut::activated, this, [this] { runRowAction("forgetConnection"); });
     connect(nearbyList, &QListWidget::currentRowChanged, this, [this](int r) { pairButton->setEnabled(r >= 0); });
     connect(nearbyList, &QListWidget::itemActivated, pairButton, &QPushButton::click);
     connect(pairButton, &QPushButton::clicked, this, [this] {
@@ -261,8 +288,22 @@ void ConnectionsWindow::message(const QJsonObject& m) {
 void ConnectionsWindow::rowMenu(const QPoint& at) {
     auto* item = list->itemAt(at);
     if (!item || item->data(Qt::UserRole).toString() == "local") return;
-    const auto id = item->data(Qt::UserRole).toString(), name = item->data(Qt::UserRole + 1).toString();
     QMenu menu(this);
+    fillMenu(menu, item);
+    menu.exec(list->viewport()->mapToGlobal(at));
+}
+
+// Runs one of the row's actions by name, from the buttons under the list and the Delete key.
+void ConnectionsWindow::runRowAction(const char* objectName) {
+    auto* item = list->currentItem();
+    if (!item || item->data(Qt::UserRole).toString() == "local") return;
+    QMenu menu(this);
+    fillMenu(menu, item);
+    if (auto* action = menu.findChild<QAction*>(objectName)) action->trigger();
+}
+
+void ConnectionsWindow::fillMenu(QMenu& menu, QListWidgetItem* item) {
+    const auto id = item->data(Qt::UserRole).toString(), name = item->data(Qt::UserRole + 1).toString();
     menu.setObjectName("connectionMenu");
     menu.addAction(tr("Rename…"), this, [this, id, name] {
         bool ok = false;
@@ -294,7 +335,6 @@ void ConnectionsWindow::rowMenu(const QPoint& at) {
         box.exec();
         if (box.clickedButton() == forget) client->send({{"op", "forget"}, {"id", id}});
     })->setObjectName("forgetConnection");
-    menu.exec(list->viewport()->mapToGlobal(at));
 }
 
 void ConnectionsWindow::startPair(const QJsonObject& op, const QString& name) {

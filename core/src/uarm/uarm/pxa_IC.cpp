@@ -14,7 +14,7 @@
 #define PXA_IC_BASE 0x40D00000UL
 #define PXA_IC_SIZE 0x00010000UL
 
-#define SAVESTATE_VERSION 0
+#define SAVESTATE_VERSION 1
 
 struct PxaIc {
     struct ArmCpu *cpu;
@@ -25,14 +25,16 @@ struct PxaIc {
     uint32_t ICPR[2];  // Pending registers
     uint32_t ICCR;     // Control Register
 
-    uint8_t prio[40];
+    uint8_t prio[56];
 
-    bool wasIrq, wasFiq, gen2;
+    bool wasIrq, wasFiq, gen2, pxa3xx;
+    void (*wake)(void*);
+    void* wakeContext;
 
     template <typename T>
-    void DoSaveLoad(T &chunkHelper) {
+    void DoSaveLoad(T &chunkHelper, uint32_t version) {
         chunkHelper.Do32(ICCR)
-            .DoBuffer(prio, sizeof(prio))
+            .DoBuffer(prio, version >= 1 ? sizeof(prio) : 40)
             .Do(typename T::BoolPack() << wasIrq << wasFiq);
 
         for (size_t i = 0; i < 2; i++) chunkHelper.Do32(ICMR[i]).Do32(ICLR[i]).Do32(ICPR[i]);
@@ -66,19 +68,21 @@ static uint32_t pxaIcPrvCalcHighestPrio(struct PxaIc *ic) {
         activeFiq[i] = ic->ICPR[i] & ic->ICMR[i] & ic->ICLR[i];
     }
 
-    for (i = 0; i < 40; i++) {
+    if (ic->pxa3xx) ret = 0;
+    const uint32_t idMask = ic->pxa3xx ? 0x3f : 0x1f;
+    for (i = 0; i < (ic->pxa3xx ? 56 : 40); i++) {
         if (ic->prio[i] & 0x80) {
             uint_fast8_t periph = ic->prio[i] & 0x3f;
 
             if (!(ret & 0x80000000ul) && ((activeIrq[periph / 32] >> (periph % 32)) & 1)) {
                 ret |= 0x80000000ul;
-                ret &= ~0x001f0000ul;
+                ret &= ~(idMask << 16);
                 ret |= ((uint32_t)periph) << 16;
             }
 
             if (!(ret & 0x8000) && ((activeFiq[periph / 32] >> (periph % 32)) & 1)) {
                 ret |= 0x8000;
-                ret &= ~0x001f;
+                ret &= ~idMask;
                 ret |= periph;
             }
         }
@@ -191,6 +195,9 @@ static bool pxaIcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, b
                 val = pxaIcPrvCalcHighestPrio(ic);
             break;
 
+        case 0xd0 / 4 ... 0x10c / 4:
+            if (!ic->pxa3xx) return false;
+            [[fallthrough]];
         case 0xb0 / 4 ... 0xcc / 4:
             pa -= 0xb0 / 4;
             pa += 0x98 / 4;
@@ -314,7 +321,8 @@ struct PxaIc *pxaIcInit(struct ArmCpu *cpu, struct ArmMem *physMem, class SoC *s
 
     ic->cpu = cpu;
     ic->soc = soc;
-    ic->gen2 = socRev == 2;
+    ic->gen2 = socRev >= 2;
+    ic->pxa3xx = socRev == 3;
 
     if (!memRegionAdd(physMem, PXA_IC_BASE, PXA_IC_SIZE, pxaIcPrvMemAccessF, ic))
         ERR("cannot add IC to MEM\n");
@@ -324,11 +332,22 @@ struct PxaIc *pxaIcInit(struct ArmCpu *cpu, struct ArmMem *physMem, class SoC *s
     return ic;
 }
 
+void pxaIcSetWakeCallback(PxaIc* ic, void (*wake)(void*), void* context) {
+    ic->wake = wake;
+    ic->wakeContext = context;
+}
+
+bool pxaIcIdleWakePending(const PxaIc* ic) {
+    return (ic->ICPR[0] & ((ic->ICCR & 1) ? ic->ICMR[0] : ~0u)) ||
+           (ic->ICPR[1] & ((ic->ICCR & 1) ? ic->ICMR[1] : ~0u));
+}
+
 uint32_t pxaIcPeekPending(const struct PxaIc *ic) { return ic->ICPR[0]; }
 
 void pxaIcInt(struct PxaIc *ic, uint_fast8_t intNum,
               bool raise)  // interrupt caused by emulated hardware
 {
+    if (intNum >= 64) return;
     const uint_fast8_t i = intNum / 32;
     const uint32_t mask = (1UL << (intNum % 32));
 
@@ -337,7 +356,10 @@ void pxaIcInt(struct PxaIc *ic, uint_fast8_t intNum,
     if (raise) {
         ic->ICPR[i] |= mask;
 
-        if ((ic->ICCR & 0x01) == 0 || (ic->ICMR[i] & mask)) ic->soc->Wakeup(intNum);
+        if (!(ic->ICCR & 1) || (ic->ICMR[i] & mask)) {
+            if (ic->wake) ic->wake(ic->wakeContext);
+            else if (ic->soc) ic->soc->Wakeup(intNum);
+        }
     } else
         ic->ICPR[i] &= ~mask;
 
@@ -346,20 +368,22 @@ void pxaIcInt(struct PxaIc *ic, uint_fast8_t intNum,
 
 template <typename T>
 void pxaIcSave(PxaIc *ic, T &savestate) {
-    auto chunk = savestate.GetChunk(ChunkType::pxaIc, SAVESTATE_VERSION);
+    const uint32_t version = ic->pxa3xx ? SAVESTATE_VERSION : 0;
+    auto chunk = savestate.GetChunk(ChunkType::pxaIc, version);
     if (!chunk) ERR("unable to allocate chunk");
 
     SaveChunkHelper helper(*chunk);
-    ic->DoSaveLoad(helper);
+    ic->DoSaveLoad(helper, version);
 }
 
 template <typename T>
 void pxaIcLoad(PxaIc *ic, T &loader) {
-    auto chunk = loader.GetChunkOrFail(ChunkType::pxaIc, SAVESTATE_VERSION, "pxaIc");
+    uint32_t version;
+    auto chunk = loader.GetChunkOrFail(ChunkType::pxaIc, ic->pxa3xx ? SAVESTATE_VERSION : 0, "pxaIc", version);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
-    ic->DoSaveLoad(helper);
+    ic->DoSaveLoad(helper, version);
 }
 
 template void pxaIcSave<Savestate<ChunkType>>(PxaIc *ic, Savestate<ChunkType> &savestate);
