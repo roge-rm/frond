@@ -2,15 +2,20 @@
 #define FROND_SOC_IPAQ210_H
 
 #include "SoC.h"
+#include "UsbHostHooks.h"
 #include "ipaq210_boot.h"
 #include "sdcard.h"
 #include "soc_PXA3xx.h"
 
 #include <memory>
 #include <string>
+#include <array>
 
 struct VSD;
-namespace frondNet { class WifiRouter; }
+class LibertasSdio;
+class Bcm2045;
+namespace frondNet { class DesktopLink; class WifiRouter; }
+namespace frondSync { class ActiveSyncSession; }
 
 class SocIpaq210 final : public SoC {
 public:
@@ -28,6 +33,24 @@ public:
     bool SetHeadphones(bool in) override;
     void SetUsbCable(bool attached);
     bool UsbCableAttached() const { return usb; }
+    bool SetUsbDock(const std::string& device);
+    Pxa270Ohci& UsbDock() const { return *board->UsbHost(); }
+    std::string UsbDockState() const;
+    PxaUart* DebugUart(bool standard) const;
+    bool UsbHostIoPaused() const { return usbCheckpoints || PowerSleeping(); }
+    UsbDevicePort GetUsbPort() { return quickLogic.usb.Port(); }
+    void SetUsbHostHooks(const UsbHostHooks* hooks);
+    void KickUsbHost() { usbHostAt = 0; }
+    void BeginSerialCheckpoint() override;
+    void EndSerialCheckpoint() override;
+    bool SetBluetooth(const std::string& path, std::string& error) override;
+    std::string BluetoothState() override;
+    std::shared_ptr<frondSync::ActiveSyncSession> StartActiveSync(bool listApplications = false);
+    bool ActiveSyncRunning() const;
+    void StopActiveSync();
+    void UsbEthernetOut(const uint8_t* frame, size_t size, uint64_t now);
+    void UsbEthernetPoll(uint64_t now, const uint8_t* mac, uint32_t link);
+    bool UsbEthernetIn(std::vector<uint8_t>& frame);
     bool PowerSleeping() const override;
     uint8_t BacklightLevel() const;
     uint64_t PowerWakes() const override { return powerWakes; }
@@ -90,12 +113,20 @@ private:
     CfAta::Bus CompactFlashBus();
     bool RestoreCompactFlash();
     void PollCfNetwork();
-    template <typename T> void SaveLoadBoard(T& helper);
+    void PollWifi();
+    bool BluetoothPowered() const;
+    void TickUsbHost();
+    void ServiceUsbDock(bool asleep);
+    void ReplaceUsbHost();
+    template <typename T> void SaveLoadBoard(T& helper, bool legacyUsb);
     static void Schedule(void* context, uint32_t task);
     static uint32_t GuestSeconds(void* context);
     static uint32_t GpioLevels(void* context, unsigned bank, uint32_t levels, uint32_t outputs);
 
     std::unique_ptr<SocPxa3xx> board;
+    std::unique_ptr<LibertasSdio> wifi;
+    std::unique_ptr<Bcm2045> bluetooth;
+    std::array<uint8_t, 6> bluetoothAddress{};
     ipaq210Boot::Da9034 pmic;
     ipaq210Boot::QuickLogic quickLogic;
     ipaq210Boot::Wm9713 touch;
@@ -110,10 +141,14 @@ private:
     bool headphones = false, usb = false, powerKey = false;
     bool externalAudioFence = false, sleepingAudio = false;
     uint64_t powerWakes = 0, powerReleaseAt = 0;
+    std::array<uint64_t, 12> matrixReleaseAt{};
     bool dmaPending = false, sspPending = false;
     uint64_t ticks = 0, timerPhase = 0;
     uint32_t uartPhase = 0, framePhase = 0;
     uint64_t nextInput = 0;
+    uint64_t wifiPollAt = 0;
+    uint64_t bluetoothPollAt = 0;
+    bool wifiPowered = false;
     uint64_t penReleaseAt = 0;
     uint64_t cleanBootKeysUntil = 0;
     bool cfProtected = false, cfSwapOnLoad = false;
@@ -123,6 +158,13 @@ private:
     uint64_t cfPollAt = 0, cfTx = 0, cfRx = 0;
     // Host-side only, for the card state: the address in the last DHCP ACK the card received.
     uint32_t cfLeased = 0;
+    UsbHostHooks usbHostHooks{};
+    unsigned usbCheckpoints = 0;
+    uint64_t usbHostAt = UINT64_MAX;
+    uint64_t usbDockPollAt = 0;
+    uint32_t usbDesktopLink = 0;
+    std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
+    std::unique_ptr<frondNet::DesktopLink> usbDesktop;
 };
 
 #endif

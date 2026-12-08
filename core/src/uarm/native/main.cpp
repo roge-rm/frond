@@ -155,7 +155,7 @@ struct Options {
     bool testPalmWifi;
     optional<string> saveOnDisconnect;
     optional<string> workFolder;
-    optional<string> serial;
+    optional<string> serial, ipaqUart;
     optional<string> acornSpell, threeLinkRom, threeFaxRom;
     optional<string> workaboutSerial;
     bool workaboutNicd;
@@ -1001,7 +1001,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             storageWriteCheck = std::move(check);
         }
         HostSerial::Config usbConfig;
-        // on: the cable in with no endpoint, for a device whose USB is a network link (the rx1950's RNDIS).
+        // on plugs in the cable for a device with a USB network link.
         const bool usbCable = options.usb && *options.usb == "on";
         if (options.usb && !usbCable && !HostSerial::Parse(*options.usb, usbConfig)) {
             cerr << "--usb must be off, on, pty, tcp:PORT (PORT 0..65535), unix:PATH or sync" << endl;
@@ -1074,6 +1074,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
         const bool hplx = deviceType == deviceTypeHp360lx;
         const bool ipaq210 = deviceType == deviceTypeIpaq210;
+        if (options.ipaqUart && (!ipaq210 ||
+            (*options.ipaqUart != "btuart" && *options.ipaqUart != "stuart") ||
+            serialConfig.kind == HostSerial::Kind::off || serialConfig.kind == HostSerial::Kind::syncManager)) {
+            cerr << "--ipaq-uart selects btuart or stuart on the iPAQ 210 with --serial pty, tcp:PORT or unix:PATH" << endl;
+            return false;
+        }
         const bool siboDevice = deviceTypeIsSibo5(deviceType);
         const bool mde = deviceType == deviceTypeMicrosoftDeviceEmulator;
         const deviceEmulator::ImageProfile* mdeImage = nullptr;
@@ -1172,7 +1178,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool sizeDetected = deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize;
         const bool rx1950 = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::s3c2442Rx1950;
         // The desktop passes saved serial settings; unsupported devices skip them.
-        if (options.desktopSocket && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->capabilities.serial))
+        if (options.desktopSocket && !options.ipaqUart &&
+            !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->capabilities.serial))
             serialConfig = HostSerial::Config{};
         if (options.experimentalFastAudio) {
             const auto digest=md5(static_cast<uint8_t*>(nor.data),nor.size);
@@ -2248,9 +2255,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
         }
         commandContext.serialPort = soc->SerialHostPort();
+        if (options.ipaqUart)
+            commandContext.serialUart = static_cast<SocIpaq210*>(soc)->DebugUart(*options.ipaqUart == "stuart");
         const bool serialFree = !sibo || !sibo->HasThreeFax();
         if (serialFree && serialConfig.kind != HostSerial::Kind::off) {
-            if (!capabilities.serial) {
+            if (!capabilities.serial && !options.ipaqUart) {
                 cerr << "--serial is not available on this device" << endl;
                 return false;
             }
@@ -2324,7 +2333,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const auto& path=*options.bluetooth;
             if (!capabilities.bluetooth ||
                 (path!="off" && (!frondPosix::IsAbsolutePath(path) || path.find(char(0))!=string::npos))) {
-                cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a TX, E2, Zire 72, Treo 650, TG50 or Zodiac" << endl;return false;
+                cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a device with supported Bluetooth" << endl;return false;
             }
             if (!soc->SetBluetooth(path=="off"?string():path,commandContext.bluetoothError)) {
                 cerr << "bluetooth: " << commandContext.bluetoothError << endl;return false;
@@ -2349,13 +2358,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         } else if (usbCable || usbConfig.kind != HostSerial::Kind::off) {
             if (!capabilities.usb) {
-                cerr << "--usb needs a Palm TX, Tungsten E2, Zire 72, Treo 650, TG50, Zodiac or iPAQ rx1950" << endl;
+                cerr << "--usb is unavailable for this device" << endl;
                 return false;
             }
             const bool network = UsbHostBridge::NetworkLink(soc);
-            if (network != usbCable) {
-                cerr << (network ? "--usb on the rx1950 takes on or off: its USB is a network link with no endpoint"
-                                 : "--usb on is only for the rx1950; use pty, tcp:PORT or unix:PATH") << endl;
+            if (ipaq210 && usbConfig.kind == HostSerial::Kind::syncManager) {
+                cerr << "iPAQ 210 USB takes --usb on, off, pty, tcp:PORT or unix:PATH" << endl;
+                return false;
+            }
+            if (network != usbCable && !ipaq210) {
+                cerr << (network ? "This USB network link takes --usb on or off"
+                                 : "This USB link takes --usb off, pty, tcp:PORT, unix:PATH or sync") << endl;
                 return false;
             }
             if (usbCable ? !usb.StartCable(soc, commandContext.usbError) : !usb.Start(soc, usbConfig, commandContext.usbError))
@@ -3615,6 +3628,10 @@ int main(int argc, char** argv) {
               "(printer for raw serial, plp-printer for Printer via PC). Default off")
         .metavar("<off|pty|tcp:PORT|unix:PATH|sync|modem|printer|plp-printer>");
 
+    program.add_argument("--ipaq-uart")
+        .help("select an internal iPAQ 210 UART for a developer --serial endpoint")
+        .metavar("<btuart|stuart>");
+
     program.add_argument("--3link-rom")
         .help("mount a 128 KiB accessory ROM in the SIBO 3-Link for this run")
         .metavar("<image>");
@@ -3663,8 +3680,8 @@ int main(int argc, char** argv) {
 
     program.add_argument("--usb")
         .help("connect the TX USB HotSync port to a host PTY (pty) or a TCP listener on 127.0.0.1 "
-              "(tcp:PORT, one client at a time) through a built-in USB host; on puts the rx1950's cable in, "
-              "its RNDIS link going to the host network; default off")
+              "(tcp:PORT, one client at a time) through a built-in USB host; on plugs in an iPAQ's USB network link. "
+              "The iPAQ 210 USB serial mode also takes pty, tcp:PORT or unix:PATH. Default off.")
         .metavar("<off|on|pty|tcp:PORT|unix:PATH|sync>");
 
     program.add_argument("--zaurus-usb-probe")
@@ -3767,6 +3784,7 @@ int main(int argc, char** argv) {
                        .saveOnDisconnect = program.present("--save-on-disconnect"),
                        .workFolder = program.present("--work-folder"),
                        .serial = program.present("--serial"),
+                       .ipaqUart = program.present("--ipaq-uart"),
                        .acornSpell = program.present("--acorn-spell"),
                        .threeLinkRom = program.present("--3link-rom"),
                        .threeFaxRom = program.present("--3fax-rom"),

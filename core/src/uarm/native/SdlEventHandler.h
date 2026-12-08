@@ -102,6 +102,7 @@ class SdlEventHandler {
     // Losing focus keeps the timed Power holds (a desktop toolbar click takes focus); going to
     // the background or quitting lets go of them too.
     void ReleaseInputs(bool keepTimedHolds = false);
+    bool RouteIpaqUsbInput(const SDL_Event& event);
     void ReleaseTimedPower();
     bool OnScreen(int x, int y) const;
     SDL_Rect ScreenRect() const;
@@ -152,6 +153,7 @@ class SdlEventHandler {
     std::array<uint8_t,128> codeHolds{};
     std::array<bool,keyIdCount> hardKeys{};
     std::array<KeyId,512> builtInHeld{};
+    uint8_t usbMouseButtons{0};
     std::bitset<512> treoOptionHeld;
     std::array<unsigned,keyIdCount> builtInHolds{};
     struct Finger {

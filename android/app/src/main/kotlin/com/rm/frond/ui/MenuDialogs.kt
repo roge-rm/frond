@@ -96,11 +96,12 @@ fun HardResetDialog(device: Device, onDismiss: () -> Unit, onHardReset: (saveFir
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Hard reset") },
-        text = { Text("Erase everything on the ${device.label}?") },
+        text = { Text(if (device.ipaq210) "Start a clean boot? Windows Mobile may erase installed programs and files."
+                      else "Erase everything on the ${device.label}?") },
         confirmButton = {
             Row {
                 TextButton(onClick = { onHardReset(true) }) { Text("Save first") }
-                TextButton(onClick = { onHardReset(false) }) { Text("Erase") }
+                TextButton(onClick = { onHardReset(false) }) { Text(if (device.ipaq210) "Clean boot" else "Erase") }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

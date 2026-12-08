@@ -121,15 +121,14 @@ inline bool qualified(frondFirmware::Device device, const QString& session, cons
         if (int(variant.deviceType) == int(device) && md5 == variant.fastAudioNorMd5) return true;
     return false;
 }
-// ARM devices use the preview on qualified firmware, otherwise the queue limits only. The rx1950 has
-// no qualified firmware, so it always gets the queue limits.
+// ARM devices use the preview on qualified firmware and the queue limits on other firmware.
 inline bool lowLatencyAvailable(frondFirmware::Device device) {
     if (device == frondFirmware::Device::automatic) return false;
     const auto board = frondFirmware::profile(device).board;
     if (board == DeviceBoard5::imx1Zodiac || board == DeviceBoard5::s3c2410Z22) return false;
     const auto caps = frondFirmware::capabilities(device);
     return caps.sound && (deviceProfileRunnerEligible5(int(device)) || board == DeviceBoard5::s3c2442Rx1950 ||
-                          board == DeviceBoard5::pxa270Spitz);
+                          board == DeviceBoard5::pxa270Spitz || board == DeviceBoard5::pxa310Ipaq210);
 }
 inline QString lowLatencyOption(frondFirmware::Device device, const QString& session, const QString& nor) {
     if (!lowLatencyAvailable(device)) return {};

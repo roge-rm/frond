@@ -20,6 +20,7 @@
 #include "FileUtil.h"
 #include "SoC.h"
 #include "RawPrintFile.h"
+#include "pxa270_OHCI.h"
 #include "soc_Sibo.h"
 #include "soc_Ipaq210.h"
 #include "app_launcher.h"
@@ -261,6 +262,43 @@ namespace {
         cout << "usb power: " << (ipaq->UsbCableAttached() ? "in" : "out") << endl;
     }
 
+    void CmdIpaqUsbHost(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto* ipaq = dynamic_cast<SocIpaq210*>(static_cast<commands::Context*>(context)->soc);
+        if (!ipaq) {
+            cout << "iPAQ USB host: unavailable" << endl;
+            return;
+        }
+        if (args.size() <= 1) {
+            if (!args.empty() && !ipaq->SetUsbDock(args[0])) {
+                cout << "iPAQ USB host: could not attach device" << endl;
+                return;
+            }
+            cout << "iPAQ USB host: " << ipaq->UsbDockState() << endl;
+        } else if (ipaq->UsbHostIoPaused()) {
+            cout << "iPAQ USB host: paused" << endl;
+        } else if (args[0] == "save" && args.size() == 2) {
+            RawPrintFile output(args[1]);
+            const bool saved = ipaq->UsbDock().FinishPrint(RawPrintFile::Output, &output);
+            cout << "iPAQ USB host: " << (saved ? "saved" : output.error.empty() ? "no print job" : output.error) << endl;
+        } else {
+            const auto parse = [](const string& arg, int low, int high, int& value) {
+                const auto end = arg.data() + arg.size();
+                const auto result = from_chars(arg.data(), end, value);
+                return result.ec == errc{} && result.ptr == end && value >= low && value <= high;
+            };
+            int first, second, third;
+            bool queued = false;
+            if (args[0] == "key" && args.size() == 3 && parse(args[1], 0, 255, first) &&
+                parse(args[2], 0, 101, second)) {
+                queued = ipaq->UsbDock().Keyboard(first, second);
+            } else if (args[0] == "move" && args.size() == 4 && parse(args[1], 0, 7, first) &&
+                       parse(args[2], -127, 127, second) && parse(args[3], -127, 127, third)) {
+                queued = ipaq->UsbDock().Mouse(first, second, third);
+            } else return env.PrintUsage();
+            cout << "iPAQ USB host: " << (queued ? "queued" : "device not ready") << endl;
+        }
+    }
+
     void CmdCfNetwork(vector<string> args, cli::CommandEnvironment& env, void* context) {
         using Network = SocIpaq210::CfNetwork;
         if (args.size() > 1) return env.PrintUsage();
@@ -281,6 +319,19 @@ namespace {
             }
         }
         cout << "cf network: " << ipaq->CfNetworkState() << endl;
+    }
+
+    void CmdIpaqWifi(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (args.size() > 1 || (!args.empty() && args[0] != "on" && args[0] != "off"))
+            return env.PrintUsage();
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        if (soc->GetDeviceType() != deviceTypeIpaq210) {
+            cout << "iPAQ Wi-Fi: unavailable" << endl;
+            return;
+        }
+        auto& network = soc->networkSimulation;
+        if (!args.empty()) network.SetMode(args[0] == "on" ? "wireless" : "disabled");
+        cout << "iPAQ Wi-Fi: " << (network.GetMode() == NetworkSimulation::wireless ? "on" : "off") << endl;
     }
 
     void CmdCfCard(vector<string> args, cli::CommandEnvironment& env, void* context) {
@@ -881,6 +932,14 @@ namespace {
           .usage = "cf-network [off|ne2000|ethernet]",
           .description = "Show or set the network card in the iPAQ 210 CF slot.",
           .cmd = CmdCfNetwork},
+         {.name = "ipaq-wifi",
+          .usage = "ipaq-wifi [off|on]",
+          .description = "Show or set the virtual Wi-Fi access point for the iPAQ 210.",
+          .cmd = CmdIpaqWifi},
+         {.name = "ipaq-usb-host",
+          .usage = "ipaq-usb-host [off|keyboard|mouse|printer|image|key MODIFIERS USAGE|move BUTTONS DX DY|save PATH]",
+          .description = "Manage the iPAQ 210 dock's USB device, enter HID reports or save raw print output.",
+          .cmd = CmdIpaqUsbHost},
          {.name = "cf-card", .usage = "cf-card [in|out]", .description = "Show, insert or eject the CF card.", .cmd = CmdCfCard},
          {.name = "save-cf", .usage = "save-cf <card image>", .description = "Save the CF card.", .cmd = CmdSaveCf},
          {.name = "usb-power", .usage = "usb-power [in|out]", .description = "Show or set USB power on the iPAQ 210.", .cmd = CmdUsbPower},

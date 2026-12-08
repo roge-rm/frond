@@ -169,10 +169,12 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         auto selected = frondFirmware::deviceFromId(device->currentData().toString());
         if (selected == Device::automatic) {
             const auto detected = frondFirmware::detectPicked(nor->text());
-            if (frondFirmware::isPsion(detected) || detected == Device::z22 || frondFirmware::isTreo(detected) || frondFirmware::isMde(detected)) selected = detected;
+            if (frondFirmware::isPsion(detected) || detected == Device::z22 || frondFirmware::isTreo(detected) ||
+                frondFirmware::isMde(detected) || frondFirmware::isIpaq210(detected)) selected = detected;
         }
         const bool treo = frondFirmware::isTreo(selected);
         const bool mde = frondFirmware::isMde(selected);
+        const bool ipaq210 = frondFirmware::isIpaq210(selected);
         const auto id = mdeChoice->currentData().toString();
         mdeChoice->clear();
         if (mde) {
@@ -202,8 +204,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool zaurus = frondFirmware::isZaurus(selected);
         const bool psionPro = frondFirmware::isPsionPro(selected);
         const bool bootNand = frondFirmware::nandBootDevice(selected);
-        const bool none = treo || bootNand || frondFirmware::profile(selected).nandSize == 0;
-        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !frondFirmware::isPsion(selected));
+        const bool none = treo || bootNand || ipaq210 || frondFirmware::profile(selected).nandSize == 0;
+        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !frondFirmware::isPsion(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
         // A Zaurus lists its NAND backup, the CF rows, then the CS0 dump; other devices list the firmware image first.
@@ -224,6 +226,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         norLabel->setText(zaurus ? (c3000 && create ? tr("CS0 font source (optional)")
                                     : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
                                  : mde ? tr("Image file")
+                                 : ipaq210 ? tr("Firmware image (HPImage.bin)")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
@@ -242,7 +245,10 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             form->setRowVisible(psionBootMode, psionPro);
             form->setRowVisible(psionBootLabel, psionPro);
             psionBootLabel->setText(psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
-            nor->setPlaceholderText(psionPro && frondFirmware::ready(this->root, selected) ? tr("Use imported bootloader") : QString());
+            QString storedImage;
+            if ((psionPro || ipaq210) && frondFirmware::ready(this->root, selected))
+                storedImage = ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
+            nor->setPlaceholderText(storedImage);
         }
         if (cfMode) {
             form->setRowVisible(cfMode, microdrive);
@@ -362,6 +368,10 @@ QString FirmwareDialog::importImages() {
     }
     const auto detected = chosen == Device::automatic ? frondFirmware::detectDevice(nor->text()) : chosen;
     if (frondFirmware::isMde(detected) && nor->text().isEmpty() && mdeChoice->currentIndex() >= 0) {
+        stored = detected;
+        return {};
+    }
+    if (frondFirmware::isIpaq210(detected) && machineSettings && nor->text().isEmpty() && frondFirmware::ready(root, detected)) {
         stored = detected;
         return {};
     }
@@ -1265,7 +1275,8 @@ void MachineSettings::setDevice(Device device) {
     const auto& frontend = frondFirmware::profile(device).frontend;
     showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device) || frondFirmware::isMde(device));
     const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris ||
-                               frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx || frondFirmware::isSibo(device);
+                               frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx ||
+                               frondFirmware::isIpaq210(device) || frondFirmware::isSibo(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     screenOnly->setVisible(frondFirmware::screenOnlyChoice(device));
     showKeyboard->setDisabled(frondFirmware::screenOnlyChoice(device) && screenOnly->isChecked());
@@ -1315,7 +1326,8 @@ void MachineSettings::setDevice(Device device) {
         frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(frontend)));
     const bool m68k = frondFirmware::runs68k(device);
     fastAudio->setVisible(!m68k);
-    headphonesIn->setVisible(known && (frondFirmware::isZaurus(device) || deviceProfileHasPalmBoardInputs5(int(device))));
+    headphonesIn->setVisible(known && (frondFirmware::isZaurus(device) || frondFirmware::isIpaq210(device) ||
+                                       deviceProfileHasPalmBoardInputs5(int(device))));
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     rumble->setVisible(known && frondFirmware::capabilities(device).vibrate);
     showMusic();

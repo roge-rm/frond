@@ -103,7 +103,7 @@ fun FolderCardDialog(library: File, draft: CardsModel.FolderDraft, onDismiss: ()
     val kinds = remember { FolderCard.kinds() }
     var kind by remember { mutableStateOf(kinds.firstOrNull() ?: "sd") }
     val options = remember(kind) {
-        CardChoices.sizesFor(kind).map { size ->
+        CardChoices.sizesFor(kind, highCapacity = false).map { size ->
             val fits = FolderCard.fits(draft.plan, size)
             CardChoices.SizeOption(size, Device.sizeLabel(size) + if (fits) "" else " · Too small", fits)
         }

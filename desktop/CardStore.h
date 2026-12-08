@@ -5,6 +5,7 @@
 #include "SessionStore.h"
 #include "FolderCard.h"
 #include "CardStorage.h"
+#include "SdhcImage.h"
 #ifndef FROND_CARD_STORE_H
 #define FROND_CARD_STORE_H
 
@@ -1151,7 +1152,10 @@ inline QString kindName(const QString& kind) {
 }
 inline QString takeKind(const Card& card) { return card.kind == "sd" && card.type == "mmc" ? QStringLiteral("mmc") : card.kind; }
 inline QString toolKind(const QString& kind) { return kind == "ms-pro" ? QStringLiteral("mspro") : kind; }
-inline QString sizeLabel(int size) { return size >= 1024 ? QStringLiteral("%1 GB").arg((size + 512) / 1024) : QStringLiteral("%1 MB").arg(size); }
+inline QString sizeLabel(int size) {
+    if (size == 30436) return QStringLiteral("32 GB");
+    return size >= 1024 ? QStringLiteral("%1 GB").arg((size + 512) / 1024) : QStringLiteral("%1 MB").arg(size);
+}
 // A card's size in the units above, from its logical bytes. A classic stick's bytes are a little
 // off its nominal MB, so it snaps to the nearest size there is.
 inline int sizeOf(const QString& kind, qint64 bytes) {
@@ -1202,7 +1206,7 @@ inline bool deviceTakes(frondFirmware::Device device, const QString& kind, int s
         big = bytes > (kind == "mmc" ? quint64(256) << 20 : p.sdMax);
     } else if (kind == "sd") {
         const auto bytes = quint64(size) << 20;
-        fits = bytes >= p.sdMin && bytes <= p.sdMax;
+        fits = deviceProfileSdSizeValid5(p.deviceType, bytes);
         big = bytes > p.sdMax;
     } else if (kind == "ms") {
         fits = p.msSizes & uint32_t(size);
@@ -1215,10 +1219,12 @@ inline bool deviceTakes(frondFirmware::Device device, const QString& kind, int s
     return fits;
 }
 // Sizes some device takes, smallest first.
-inline QList<int> sizesFor(const QString& kind) {
+inline QList<int> sizesFor(const QString& kind, bool includeSdhc = true) {
     QList<int> all = kind == "sd" || kind == "mmc" ? QList<int>{32, 64, 128, 256, 512, 1024, 1886}
                      : kind == "ms"                ? QList<int>{4, 8, 16, 32, 64, 128}
                                                    : QList<int>{256, 512, 1024, 1886};
+    if (kind == "sd" && includeSdhc)
+        for (unsigned size : frondSd::sdhcCardMibs) all << int(size);
     QList<int> result;
     for (int size : all)
         if (std::any_of(frondFirmware::devices.cbegin(), frondFirmware::devices.cend(),
@@ -1391,12 +1397,13 @@ inline QStringList imageKinds(const QString& path) {
     for (const auto* kind : {"sd", "ms-pro"}) {
         const QString k = QLatin1String(kind);
         if (k == "ms-pro" && (bytes % (1 << 20) || !QList<int>{256, 512, 1024, 1886}.contains(int(bytes >> 20)))) continue;
-        if (k == "sd" && (bytes < (qint64(32) << 20) || bytes > (qint64(1886) << 20))) continue;
+        if (k == "sd" && bytes < (qint64(32) << 20)) continue;
         if (std::any_of(frondFirmware::devices.cbegin(), frondFirmware::devices.cend(), [&](frondFirmware::Device d) {
                 if (!deviceTakesKind(d, k)) return false;
                 if (k == "sd") {
                     const auto& p = frondFirmware::profile(d);
-                    return quint64(bytes) >= p.sdMin && quint64(bytes) <= p.sdMax;
+                    return (bytes <= (qint64(1886) << 20) || deviceProfileTakesSdhc5(p)) &&
+                           deviceProfileSdSizeValid5(p.deviceType, quint64(bytes));
                 }
                 return deviceTakes(d, k, int(bytes >> 20));
             }))
@@ -1446,7 +1453,7 @@ inline QString importFolderCard(const QString& sessions, const QString& folder, 
     const auto wanted = name.trimmed();
     if (wanted.isEmpty()) return QStringLiteral("Give the card a name.");
     if (freeCardName(library, wanted) != wanted) return QStringLiteral("There's already a card called %1.").arg(wanted);
-    if (!folderKinds().contains(kind) || !sizesFor(kind).contains(size)) return QStringLiteral("Choose an SD card or Memory Stick Pro size.");
+    if (!folderKinds().contains(kind) || !sizesFor(kind, false).contains(size)) return QStringLiteral("Choose an SD card or Memory Stick Pro size.");
     if (!QFileInfo(folder).isDir()) return QStringLiteral("Couldn't read the folder.");
     // Phases of the progress bar: the new card file 0 to 20%, the files 20 to 100%.
     constexpr qint64 whole = 1000;

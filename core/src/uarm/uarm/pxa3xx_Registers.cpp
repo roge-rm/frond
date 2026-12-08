@@ -160,6 +160,37 @@ bool Pxa3xxRegisters::Transfer(uint32_t address, bool write, uint32_t& value) {
                 valueRegister(usbIrqEnable[offset / 4 - 1], write, value);
             } else if (offset == 0x0c || offset == 0x10 || (offset >= 0x100 && offset < 0x140)) {
                 if (!write) value = 0;
+            } else if (offset == 0x20) {
+                // U2DOTGCR has no negotiated HNP or pending synchronous-mode switch.
+                if (write && (value & 2)) {
+                    usbUlpiConfig[0] |= 0x40;
+                    usbUlpiConfig[1] &= ~7;
+                }
+                valueRegister(usbOtgControl, write, value, 0x8000003d);
+            } else if (offset == 0x24) {
+                valueRegister(usbOtgIrqEnable, write, value, 0x00037f7f);
+            } else if (offset == 0x28) {
+                if (!write) value = 0;  // No interrupt edge from the idle ULPI transceiver.
+            } else if (offset == 0x2c) {
+                if (write) return false;
+                const auto modes = usbUlpiConfig[1];
+                value = (usbUlpiConfig[0] & 0x40 ? 0u : 1u << 31) |
+                        ((modes & 1u) << 30) | ((modes & 2u) << 28) | ((modes & 4u) << 26);
+            } else if (offset == 0x30) {
+                if (write) {
+                    usbUlpiAccess = value & 0x013fff00;  // RUN clears at the end of the PHY access.
+                    const unsigned reg = value >> 16 & 0x3f;
+                    if ((value & (1u << 25)) && reg >= 4 && reg < 22) {
+                        auto& config = usbUlpiConfig[(reg - 4) / 3];
+                        const uint8_t byte = value >> 8;
+                        if (value & (1u << 24)) usbUlpiAccess |= config;
+                        else if ((reg - 4) % 3 == 0) config = byte;
+                        else if ((reg - 4) % 3 == 1) config |= byte;
+                        else config &= ~byte;
+                    }
+                } else value = usbUlpiAccess;
+            } else if (offset == 0x34) {
+                valueRegister(usbHostPortControl, write, value, 0x367);
             } else if (offset >= 0x404 && offset < 0x444) {
                 valueRegister(usbEndpointConfig[(offset - 0x404) / 4], write, value);
             } else if (offset >= 0x504 && offset < 0x544) {
@@ -580,19 +611,28 @@ void Pxa3xxRegisters::DoSaveLoad(T& state) {
 
 template <typename T>
 void Pxa3xxRegisters::Save(T& state) {
-    SaveChunkHelper helper(*state.GetChunk(ChunkType::pxa3xxRegisters, 2));
+    SaveChunkHelper helper(*state.GetChunk(ChunkType::pxa3xxRegisters, 3));
     DoSaveLoad(helper);
-    helper.Do32(wtmControl);
+    helper.Do32(wtmControl).Do32(usbOtgControl).Do32(usbOtgIrqEnable)
+        .Do32(usbUlpiAccess).Do32(usbHostPortControl).DoBuffer(usbUlpiConfig.data(), usbUlpiConfig.size());
 }
 
 void Pxa3xxRegisters::Load(SavestateLoader<ChunkType>& loader) {
     uint32_t version;
-    auto* chunk = loader.GetChunkOrFail(ChunkType::pxa3xxRegisters, 2, "PXA310 registers", version);
+    auto* chunk = loader.GetChunkOrFail(ChunkType::pxa3xxRegisters, 3, "PXA310 registers", version);
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
     DoSaveLoad(helper);
     if (version >= 2) helper.Do32(wtmControl);
     else wtmControl = 0;
+    if (version >= 3)
+        helper.Do32(usbOtgControl).Do32(usbOtgIrqEnable)
+            .Do32(usbUlpiAccess).Do32(usbHostPortControl).DoBuffer(usbUlpiConfig.data(), usbUlpiConfig.size());
+    else {
+        usbOtgControl = usbOtgIrqEnable = usbUlpiAccess = usbHostPortControl = 0;
+        usbUlpiConfig.fill(0);
+        usbUlpiConfig[0] = 0x41;
+    }
     if (!CoreClockHz() || cycleDividerPhase > 63) loader.NotifyError();
 }
 template void Pxa3xxRegisters::Save(Savestate<ChunkType>&);

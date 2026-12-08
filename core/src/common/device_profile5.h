@@ -515,10 +515,10 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     // The iPAQ 210 boots from its 256 MiB NAND, with spare, and has 128 MiB DDR.
     {deviceTypeIpaq210, "hp-ipaq-210", "HP iPAQ 210", DeviceGroup5::hp, 200801, DeviceCohort5::ipaq210Nand,
      DeviceSupport5::experimentalDesktop, DeviceDetect5::ipaq210Update, 0, 0, DeviceBoard5::pxa310Ipaq210,
-     DeviceArt::hpIpaq210, {false, false, false, false, false, false, false, true, true, false, false, false, false, false, false, 3}, 0, 2112u * 64 * 2048, 128u << 20, 128u << 20, DisplayMode::mode_480x640, 1u << 11, true,
+     DeviceArt::hpIpaq210, {true, false, false, true, false, false, true, true, true, false, false, false, false, false, false, 3, false, true}, 0, 2112u * 64 * 2048, 128u << 20, 128u << 20, DisplayMode::mode_480x640, 1u << 11, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 32ull << 30,
-     {false, "ipaq210", 480, 640, 0, 176, "Calendar|Start|OK|Messaging",
-      "app1|app2|app3|app4|up|down|left|right|centre", -1, -1, -1, -1, false, true, false, "", "ipaq210"},
+     {true, "ipaq210", 480, 640, 0, 176, "Calendar|Start|OK|Messaging",
+      "app1|app2|app3|app4|up|down|left|right|centre|power|voice", -1, -1, -1, -1, false, true, false, "", "ipaq210"},
      0, 0, 624000000},
     // HP iPAQ rx1950 (Windows Mobile 5): a Samsung S3C2442 (ARM920T) at 300 MHz, 32 MB of SDRAM, 64 MB of NAND,
     // a 240x320 colour panel, an SD slot (cards up to 2 GB, no SDHC in WM5), 802.11b Wi-Fi, IrDA, USB (device),
@@ -858,9 +858,10 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
                        (profile->board == DeviceBoard5::vz328 && !deviceTypeIsDana5(deviceType)));
 }
 
-// A voice or record key: the Zire 72 and TG50 voice key, the rx1950 record button (keyIdVoice).
+// The voice or record button (keyIdVoice).
 inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
-    return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 || deviceType == deviceTypeRx1950;
+    return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 || deviceType == deviceTypeRx1950 ||
+           deviceType == deviceTypeIpaq210;
 }
 
 // A connector the device has that Frond doesn't run yet, named as the frontends grey it out; empty for none.
@@ -1342,7 +1343,8 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
            bit(caps.microphone, DeviceHardware5::microphone) | bit(p.frontend.camera, DeviceHardware5::camera) |
            bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard) |
-           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::compactFlash);
+           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::compactFlash) |
+           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::usbHost);
 }
 
 // What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
@@ -1354,9 +1356,6 @@ inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
            deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType);
 }
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
-    if (p.deviceType == deviceTypeIpaq210)
-        return uint32_t(DeviceHardware5::network) | uint32_t(DeviceHardware5::usb) |
-               uint32_t(DeviceHardware5::bluetooth) | uint32_t(DeviceHardware5::usbHost);
     uint32_t pending = 0;
     if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::infraredKeyboard);

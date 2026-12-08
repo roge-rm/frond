@@ -1,9 +1,13 @@
 #include "audio_queue.h"
 #include "net/WifiRouter.h"
+#include "net/DesktopLink.h"
+#include "sync/ActiveSync.h"
 #include "pxa_PWM.h"
 #include "soc_Ipaq210.h"
 
 #include "CPU.h"
+#include "Bcm2045.h"
+#include "LibertasSdio.h"
 #include "MMU.h"
 #include "RAM.h"
 #include "pace_patch.h"
@@ -14,6 +18,8 @@
 #include "pxa_SSP.h"
 #include "pxa_TIMR.h"
 #include "pxa_UART.h"
+#include "pxa270_KPC.h"
+#include "pxa270_OHCI.h"
 #include "savestate/savestateAll.h"
 #include "system_state.h"
 #include "vSD.h"
@@ -31,8 +37,22 @@ constexpr uint32_t uartHz = 102400;
 // sdhc_navajo.dll reads card detect on GPIO15, low when a card is in, and the lock switch on GPIO102,
 // high when locked.
 constexpr unsigned sdDetect = 15, sdLocked = 102;
+// The Navajo MMC2 driver enables the radio on GPIO4/99 and releases reset on GPIO103.
+constexpr unsigned wifiEnable = 4, wifiPower = 99, wifiResetN = 103;
+// bt_pwrmgr.dll enables the radio on GPIO53/71/124 and pulses active-low reset on GPIO114.
+constexpr unsigned bluetoothEnable[] = {53, 71, 124}, bluetoothResetN = 114;
+// ohci2.dll selects port 2 when the dock detects a host cable.
+constexpr unsigned usbDockDetect = 9, usbDockEnable = 8, usbDockPower = 10, usbDockClock = 2;
 constexpr uint32_t rtcRegister = 0x40900000;
 constexpr uint32_t initialRtc = 1201219200; // eboot build date, UTC
+// Stock PXA keypad wiring, in row order. Power is wired to the PMIC.
+constexpr std::array<KeyId, 12> matrixKeys{
+    keyInvalid, keyInvalid, keyIdVoice,
+    keyIdHard3, keyIdHard4, keyIdLeft,
+    keyIdHard1, keyIdUp, keyIdRight,
+    keyIdHard2, keyIdDown, keyIdSelect,
+};
+
 void debugByte(uint_fast16_t value, void*) {
     if (value <= UINT8_MAX) std::fputc(value, stderr);
 }
@@ -80,13 +100,16 @@ SocIpaq210* SocIpaq210::Create(uint8_t* flash, size_t size, std::string& error) 
     self.ApplyInputs(false);
     self.board->Registers().SetGpioInput(sdDetect, true);
     self.board->Registers().AttachGpioLevels(GpioLevels, &self);
+    self.wifi = std::make_unique<LibertasSdio>(self.networkSimulation);
+    self.bluetooth = std::make_unique<Bcm2045>();
+    self.bluetooth->Attach(self.board->Uart(0));
     self.card = vsdInit(sdCardRead, sdCardWrite, 0);
     if (!self.card) {
         error = "could not initialise the iPAQ 210 SD slot";
         return nullptr;
     }
     if (std::getenv("FROND_IPAQ210_UART"))
-        for (unsigned i = 0; i < 3; ++i)
+        for (unsigned i = 1; i < 3; ++i)
             pxaUartSetFuncs(self.board->Uart(i), nullptr, debugByte, nullptr, nullptr, nullptr);
     pxaRtcUseGuestClock(self.board->Rtc(), GuestSeconds, &self);
     uint32_t time = initialRtc;
@@ -203,6 +226,8 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
     framePhase += added * frameHz;
     const bool frame = framePhase >= timerHz;
     if (frame) framePhase -= timerHz;
+    if (usbHostAt <= ticks && !usbCheckpoints && (!asleep || !usb)) TickUsbHost();
+    if (ticks >= usbDockPollAt && !usbCheckpoints) ServiceUsbDock(asleep);
     if (asleep) {
         if (frame && !board->Registers().DeepSleeping()) board->Registers().TickMiniLcd();
         // OSCR0 counts the 13 MHz oscillator, which stops in every standby mode. The 32 kHz channels
@@ -210,6 +235,11 @@ void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle) {
         return;
     }
     if (cfRouter) PollCfNetwork();
+    if (ticks >= wifiPollAt) PollWifi();
+    if (!usbCheckpoints && ticks >= bluetoothPollAt) {
+        bluetoothPollAt = ticks + timerHz / 1000;
+        bluetooth->Poll(BluetoothPowered(), GetTime());
+    }
     pxaTimrTick(board->Timer(), added);
     touch.Advance(added, timerHz, pcmEnabled && !pcmSuspended && !externalAudioFence ? audioQueue : nullptr);
     uartPhase += added * uartHz;
@@ -234,6 +264,15 @@ void SocIpaq210::PumpInput() {
     while (keyEventQueue->GetSize()) {
         const auto event = keyEventQueue->Peek();
         if (event.key == keyIdPower && !event.keyDown && powerKey && now < powerReleaseAt) break;
+        if (event.key != keyIdPower && event.key != keyInvalid) {
+            const auto cell = std::find(matrixKeys.begin(), matrixKeys.end(), event.key);
+            if (cell != matrixKeys.end()) {
+                const size_t index = cell - matrixKeys.begin();
+                if (!event.keyDown && now < matrixReleaseAt[index]) break;
+                if (event.keyDown) matrixReleaseAt[index] = now + timerHz / 20;
+                pxaKpcMatrixKeyChange(board->Keypad(), index / 3, index % 3, event.keyDown);
+            }
+        }
         keyEventQueue->Pop();
         if (event.key != keyIdPower || event.keyDown == powerKey) continue;
         powerKey = event.keyDown;
@@ -269,7 +308,7 @@ void SocIpaq210::ApplyInputs(bool reportEdges) {
     auto& registers = board->Registers();
     const bool ac = battery.ExternalPower();
     pmic.SetInputs(ac, usb, powerKey, reportEdges);
-    quickLogic.SetUsbPower(usb);
+    quickLogic.usb.SetVbus(usb);
     gauge.SetPower(battery, usb);
     touch.SetHeadphones(headphones);
     // Adapter detect is active low, QuickLogic VBUS is active high.
@@ -278,6 +317,7 @@ void SocIpaq210::ApplyInputs(bool reportEdges) {
     registers.SetGpioInput(105, external && battery.Percent() == 100);
     registers.SetGpioInput(106, external && battery.Percent() < 100);
     registers.SetGpioInput(18, usb);
+    registers.SetGpioInput(usbDockDetect, !board->UsbHost()->Attached());
 }
 
 bool SocIpaq210::SetBattery(const BatteryPower& value) {
@@ -291,8 +331,95 @@ bool SocIpaq210::SetBattery(const BatteryPower& value) {
     return true;
 }
 
+void SocIpaq210::SetUsbHostHooks(const UsbHostHooks* hooks) {
+    usbHostHooks = hooks ? *hooks : UsbHostHooks{};
+    usbHostAt = usbHostHooks.tick ? 0 : UINT64_MAX;
+}
+
+void SocIpaq210::TickUsbHost() {
+    if (!usbHostHooks.tick) {
+        usbHostAt = UINT64_MAX;
+        return;
+    }
+    const uint64_t now = GetTime();
+    if (usbHostHooks.wake(usbHostHooks.context) <= now) usbHostHooks.tick(usbHostHooks.context, now);
+    const uint64_t next = usbHostHooks.wake(usbHostHooks.context);
+    usbHostAt = next == UINT64_MAX ? next : uint64_t((__uint128_t(next) * timerHz + 999999999) / 1000000000);
+}
+
+bool SocIpaq210::SetUsbDock(const std::string& device) {
+    if (usbCheckpoints) return false;
+    auto& host = *board->UsbHost();
+    using Accessory = Pxa270Ohci::Accessory;
+    if (device == "off") host.Eject();
+    else if (device == "keyboard") { if (!host.AttachAccessory(Accessory::keyboard)) return false; }
+    else if (device == "mouse") { if (!host.AttachAccessory(Accessory::mouse)) return false; }
+    else if (device == "printer") { if (!host.AttachAccessory(Accessory::printer)) return false; }
+    else if (!host.OpenDrive(device)) return false;
+    board->Registers().SetGpioInput(usbDockDetect, !host.Attached());
+    ServiceUsbDock(PowerSleeping());
+    return true;
+}
+
+std::string SocIpaq210::UsbDockState() const { return board->UsbHost()->Diagnostics(); }
+
+PxaUart* SocIpaq210::DebugUart(bool standard) const {
+    auto* port = board->Uart(standard ? 2 : 1);
+    pxaUartEnableHostEndpoint(port);
+    return port;
+}
+
+void SocIpaq210::ServiceUsbDock(bool asleep) {
+    auto& host = *board->UsbHost();
+    const auto& registers = board->Registers();
+    const auto now = GetTime();
+    host.SetBus(!asleep && registers.ClockEnabled(usbDockClock),
+                registers.GpioOutput(usbDockEnable) && registers.GpioOutput(usbDockPower), now);
+    if (host.Wake() <= now) host.Tick(now);
+    usbDockPollAt = ticks + timerHz / 1000;
+}
+
+void SocIpaq210::ReplaceUsbHost() {
+    if (!networkSimulation.Frozen()) StopActiveSync();
+    if (usbHostHooks.replaced) usbHostHooks.replaced(usbHostHooks.context);
+    usbHostAt = usbHostHooks.tick ? 0 : UINT64_MAX;
+}
+
+std::shared_ptr<frondSync::ActiveSyncSession> SocIpaq210::StartActiveSync(bool listApplications) {
+    StopActiveSync();
+    activeSync = std::make_shared<frondSync::ActiveSyncSession>(false, listApplications);
+    activeSync->Start();
+    return activeSync;
+}
+
+bool SocIpaq210::ActiveSyncRunning() const { return activeSync && activeSync->Running(); }
+
+void SocIpaq210::StopActiveSync() {
+    usbDesktop.reset();
+    activeSync.reset();
+}
+
+void SocIpaq210::UsbEthernetOut(const uint8_t* frame, size_t size, uint64_t now) {
+    if (usbDesktop && !networkSimulation.Frozen()) usbDesktop->Input(frame, size, now);
+}
+
+void SocIpaq210::UsbEthernetPoll(uint64_t now, const uint8_t* mac, uint32_t link) {
+    if (networkSimulation.Frozen()) return;
+    if (!usbDesktop || link != usbDesktopLink) {
+        usbDesktop = std::make_unique<frondNet::DesktopLink>(
+            mac, frondNet::DesktopLink::connectPort, activeSync);
+        usbDesktopLink = link;
+    }
+    usbDesktop->Poll(now);
+}
+
+bool SocIpaq210::UsbEthernetIn(std::vector<uint8_t>& frame) {
+    return usbDesktop && !networkSimulation.Frozen() && usbDesktop->Receive(frame);
+}
+
 void SocIpaq210::SetUsbCable(bool attached) {
     if (usb == attached) return;
+    if (!attached) StopActiveSync();
     usb = attached;
     ApplyInputs(true);
     if (attached) {
@@ -505,6 +632,50 @@ void SocIpaq210::PollCfNetwork() {
         }
 }
 
+void SocIpaq210::PollWifi() {
+    wifiPollAt = ticks + timerHz / 1000;
+    const auto& pins = board->Registers();
+    const bool powered = pins.GpioOutput(wifiEnable) && pins.GpioOutput(wifiPower) &&
+                         pins.GpioOutput(wifiResetN);
+    if (powered != wifiPowered) {
+        wifiPowered = powered;
+        pxaMmcInsertSdio(board->Mmc(1), powered ? &wifi->Card() : nullptr);
+        if (!powered) wifi->Card().Reset();
+    }
+    if (powered) {
+        wifi->Poll(GetTime());
+        pxaMmcSdioIrqChanged(board->Mmc(1));
+    }
+}
+
+bool SocIpaq210::BluetoothPowered() const {
+    const auto& pins = board->Registers();
+    return pins.GpioOutput(bluetoothResetN) &&
+           std::all_of(std::begin(bluetoothEnable), std::end(bluetoothEnable),
+                       [&](unsigned pin) { return pins.GpioOutput(pin); });
+}
+
+bool SocIpaq210::SetBluetooth(const std::string& path, std::string& error) {
+    if (usbCheckpoints) {
+        error = "Bluetooth cannot change during temporary guest work.";
+        return false;
+    }
+    return bluetooth->SetBackend(path, bluetoothAddress, error);
+}
+
+std::string SocIpaq210::BluetoothState() { return bluetooth->State(); }
+
+void SocIpaq210::BeginSerialCheckpoint() {
+    ++usbCheckpoints;
+    for (unsigned i = 0; i < 3; ++i) pxaUartBeginCheckpoint(board->Uart(i));
+}
+
+void SocIpaq210::EndSerialCheckpoint() {
+    if (!usbCheckpoints) return;
+    --usbCheckpoints;
+    for (unsigned i = 0; i < 3; ++i) pxaUartEndCheckpoint(board->Uart(i));
+}
+
 // False when the saved ATA state doesn't fit the card it goes back on; the load is refused.
 bool SocIpaq210::RestoreCompactFlash() {
     using Card = ipaq210Boot::CfSocket::Card;
@@ -540,11 +711,11 @@ void SocIpaq210::RestoreCard(bool wasInserted, const char* id) {
 }
 
 template <typename T>
-void SocIpaq210::SaveLoadBoard(T& state) {
+void SocIpaq210::SaveLoadBoard(T& state, bool legacyUsb) {
     state.Do64(ticks).Do64(timerPhase).Do32(uartPhase).Do32(framePhase).Do64(nextInput)
         .Do64(penReleaseAt).Do64(cleanBootKeysUntil).DoBool(penDown).DoBool(dmaPending).DoBool(sspPending)
         .DoBool(cardInserted).DoBuffer(cardId, sizeof(cardId));
-    quickLogic.SaveLoad(state);
+    quickLogic.SaveLoad(state, legacyUsb);
     touch.SaveLoad(state);
     gauge.SaveLoad(state);
     pmic.SaveLoad(state);
@@ -556,7 +727,9 @@ void SocIpaq210::Save(T& state) {
     systemStateSave(systemState, state);
     board->Save(state);
     vsdSave(card, state);
-    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 5);
+    wifi->Save(state);
+    networkSimulation.Save(state);
+    auto* chunk = state.GetChunk(ChunkType::ipaq210Machine, 9);
     if (!chunk) return;
     const char* id = cardInserted ? sdCardGetId() : "";
     std::strncpy(cardId, id, sizeof(cardId) - 1);
@@ -565,30 +738,34 @@ void SocIpaq210::Save(T& state) {
     std::strncpy(cfCardId, cfId, sizeof(cfCardId) - 1);
     cfCardId[sizeof(cfCardId) - 1] = '\0';
     SaveChunkHelper helper(*chunk);
-    SaveLoadBoard(helper);
+    SaveLoadBoard(helper, false);
     touch.SaveLoadAudio(helper);
     gauge.SaveLoadLevel(helper);
-    quickLogic.SaveLoadUsb(helper);
+    quickLogic.usb.SaveLoadLegacy(helper);
     quickLogic.cf.SaveLoad(helper);
     helper.DoBool(cfProtected).DoBuffer(cfCardId, sizeof(cfCardId));
     helper.DoBool(powerKey).Do64(powerReleaseAt);
     quickLogic.SaveLoadInterrupts(helper);
+    quickLogic.usb.SaveLoad(helper);
+    quickLogic.usb.SaveLoadCable(helper);
+    helper.Do64(wifiPollAt).DoBool(wifiPowered);
+    helper.DoBuffer(bluetoothAddress.data(), bluetoothAddress.size());
 }
 
 void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     uint32_t version;
-    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 5, "iPAQ 210 board", version);
+    auto* chunk = loader.GetChunkOrFail(ChunkType::ipaq210Machine, 9, "iPAQ 210 board", version);
     if (!chunk) return;
     LoadChunkHelper helper(*chunk);
-    SaveLoadBoard(helper);
+    if (version < 6) quickLogic.usb.Reset();
+    SaveLoadBoard(helper, version < 6);
     if (version >= 2) {
         touch.SaveLoadAudio(helper);
         gauge.SaveLoadLevel(helper);
-        quickLogic.SaveLoadUsb(helper);
+        quickLogic.usb.SaveLoadLegacy(helper);
     } else {
         touch.ClearAudioTiming();
         gauge.SetLegacyLevel();
-        quickLogic.ResetUsbIdleState();
     }
     if (version >= 3) {
         quickLogic.cf.SaveLoad(helper);
@@ -612,11 +789,23 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
         quickLogic.SaveLoadInterrupts(helper);
         quickLogic.UpdateIrq();
     } else quickLogic.ResetInterrupts();  // Older sessions had no QuickLogic interrupt line.
-    if (chunk->HasError() || cfCardId[sizeof(cfCardId) - 1] || !touch.AudioTimingValid(timerHz) || timerPhase >= timerUnit || uartPhase >= timerHz || framePhase >= timerHz || cardId[sizeof(cardId) - 1]) {
+    if (version >= 6) quickLogic.usb.SaveLoad(helper);
+    if (version >= 7) quickLogic.usb.SaveLoadCable(helper);
+    if (version >= 8) helper.Do64(wifiPollAt).DoBool(wifiPowered);
+    else {
+        wifiPollAt = ticks;
+        wifiPowered = false;
+    }
+    if (version >= 9) helper.DoBuffer(bluetoothAddress.data(), bluetoothAddress.size());
+    if (chunk->HasError() || !quickLogic.usb.StateValid() || cfCardId[sizeof(cfCardId) - 1] || !touch.AudioTimingValid(timerHz) || timerPhase >= timerUnit || uartPhase >= timerHz || framePhase >= timerHz || cardId[sizeof(cardId) - 1]) {
         loader.NotifyError();
         return;
     }
     board->Load(loader);
+    if (version >= 8 && !loader.HasChunk(ChunkType::libertasSdio)) loader.NotifyError();
+    else wifi->Load(loader);
+    pxaMmcRestoreSdio(board->Mmc(1), wifiPowered ? &wifi->Card() : nullptr);
+    networkSimulation.Load(loader);
     systemStateLoad(systemState, loader);
     // Device loads can update IRQ levels. Restore the CPU's sampled levels last.
     cpuLoad(cpu, loader);
@@ -630,6 +819,7 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
         return;
     }
     ApplyInputs(false);
+    quickLogic.UpdateIrq();
     pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
 }
 
@@ -640,34 +830,61 @@ bool SocIpaq210::Load(size_t size, void* data) {
     Savestate<ChunkType> original;
     if (!original.Save(*this)) return false;
     SavestateLoader<ChunkType> loader;
+    NetworkSimulation::Checkpoint preserveHost(networkSimulation);
+    auto restoreUsbDock = board->UsbHost()->CaptureDriveState();
+    for (unsigned i = 1; i < 3; ++i) pxaUartSuspendExternal(board->Uart(i));
     const bool swapped = cardSwapped;
+    const auto radioAddress = bluetoothAddress;
     if (!loader.Load(data, size, *this)) {
+        for (unsigned i = 1; i < 3; ++i) {
+            pxaUartResumeExternal(board->Uart(i), true);
+            pxaUartBeginCheckpoint(board->Uart(i));
+        }
         SavestateLoader<ChunkType> rollback;
         if (!rollback.Load(original.GetBuffer(), original.GetSize(), *this))
             std::fputs("iPAQ 210: could not restore state after a refused load\n", stderr);
         cardSwapped = swapped;
+        restoreUsbDock();
+        for (unsigned i = 1; i < 3; ++i) pxaUartEndCheckpoint(board->Uart(i), false);
         return false;
     }
+    for (unsigned i = 1; i < 3; ++i) pxaUartResumeExternal(board->Uart(i), false);
+    preserveHost.Finish();
     if (!RestoringCheckpoint()) {
         touch.SetInput(nullptr);
         if (audioQueue) audioQueueClear(audioQueue);
         powerKey = false;
         board->Registers().SetExternalWakeInput(false, false);
+        matrixReleaseAt.fill(0);
+        for (size_t index = 0; index < matrixKeys.size(); ++index)
+            pxaKpcMatrixKeyChange(board->Keypad(), index / 3, index % 3, false);
         ApplyInputs(false);
         keyEventQueue->Clear();
         penEventQueue->Clear();
         if (penDown) touch.SetPen(0, 0, false);
         penDown = false;
         jammedKey = keyInvalid;
+        ReplaceUsbHost();
+        board->UsbHost()->Eject();
+        board->UsbHost()->MediaStateReplaced();
+        board->Registers().SetGpioInput(usbDockDetect, true);
+        usbDockPollAt = ticks;
+        wifi->DropHost();
+        wifiPollAt = ticks;
+        if (bluetoothAddress == Bcm2045::Address{}) bluetoothAddress = radioAddress;
+        bluetooth->StateReplaced(BluetoothPowered(), bluetoothAddress);
+        bluetoothPollAt = ticks;
     }
     return true;
 }
 
 void SocIpaq210::Reset() {
     const uint64_t elapsed = ticks, phase = timerPhase;
+    const std::string networkMode = networkSimulation.GetModeName();
     const bool inserted = cardInserted;
     const auto cfNetwork = GetCfNetwork();
     const bool cfStorage = CompactFlashInserted(), cfLocked = cfProtected;
+    const auto radioAddress = bluetoothAddress;
     struct RtcState {
         PxaRtc* rtc;
         void Save(SavestateProbe<ChunkType>& state) { pxaRtcSave(rtc, state); }
@@ -682,6 +899,12 @@ void SocIpaq210::Reset() {
         return;
     }
     ticks = nextInput = elapsed;
+    wifiPollAt = ticks;
+    bluetoothPollAt = ticks;
+    bluetoothAddress = radioAddress;
+    bluetooth->StateReplaced(BluetoothPowered(), bluetoothAddress);
+    networkSimulation.SetMode(networkMode);
+    wifi->DropHost();
     timerPhase = phase;
     SavestateLoader<ChunkType> rtcLoader;
     if (!rtcLoader.Load(clockState.GetBuffer(), clockState.GetSize(), clock))
@@ -692,9 +915,13 @@ void SocIpaq210::Reset() {
     touch.SetInput(nullptr);
     if (audioQueue) audioQueueClear(audioQueue);
     powerKey = false;
+    matrixReleaseAt.fill(0);
     board->Registers().SetExternalWakeInput(false, false);
     ApplyInputs(false);
     jammedKey = keyInvalid;
+    ReplaceUsbHost();
+    board->UsbHost()->MediaStateReplaced();
+    usbDockPollAt = ticks;
     if (inserted) SdInsert();
     // The power-on state has an empty socket; the card stays in it over a reset.
     if (cfStorage) InsertCompactFlash(cfLocked);

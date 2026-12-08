@@ -47,6 +47,7 @@ struct PxaDma {
     uint32_t dalgn, dpcsr;
     uint32_t DINT;
     struct PxaDmaChannel channels[32];
+    uint32_t runningChannels;  // rebuilt from channel status on load
     bool pxa3xx;
     uint8_t CMR[102];  // channel map registers	[  we store lower 8 bits only :-)  ]
     struct PxaDmaPeripheral peripherals[102];  // wiring by request line, never serialized
@@ -89,14 +90,6 @@ static void pxaDmaPrvChannelIrqRecalc(struct PxaDma* dma, uint_fast8_t channel) 
     pxaIcInt(dma->ic, PXA_I_DMA, !!dma->DINT);
 }
 
-static void pxaDmaPrvChannelStop(struct PxaDma* dma, struct PxaDmaChannel* ch) {
-    ch->dsAddrWriten = false;
-    ch->dtAddrWriten = false;
-    ch->dcmdAddrWritten = false;
-    ch->CSR &= ~0x80000000ul;
-    ch->CSR |= 0x08;
-}
-
 static bool pxaDmaPrvChannelRunningByCsrVal(uint32_t csr) {
     // previously was !(ch->CSR & 8)
 
@@ -105,6 +98,27 @@ static bool pxaDmaPrvChannelRunningByCsrVal(uint32_t csr) {
 
 static bool pxaDmaPrvChannelRunning(struct PxaDma* dma, struct PxaDmaChannel* ch) {
     return pxaDmaPrvChannelRunningByCsrVal(ch->CSR);
+}
+
+static bool pxaDmaPrvChannelHasWork(const PxaDmaChannel& ch) {
+    return pxaDmaPrvChannelRunningByCsrVal(ch.CSR) &&
+           ((ch.CSR & 0x100) || !(ch.CR & 0x30000000u) || !(ch.CR & 0x1fff));
+}
+
+static void pxaDmaPrvSetChannelStatus(PxaDma* dma, PxaDmaChannel* ch, uint32_t status) {
+    ch->CSR = status;
+    const uint32_t bit = uint32_t{1} << (ch - dma->channels);
+    if (pxaDmaPrvChannelRunningByCsrVal(status))
+        dma->runningChannels |= bit;
+    else
+        dma->runningChannels &= ~bit;
+}
+
+static void pxaDmaPrvChannelStop(struct PxaDma* dma, struct PxaDmaChannel* ch) {
+    ch->dsAddrWriten = false;
+    ch->dtAddrWriten = false;
+    ch->dcmdAddrWritten = false;
+    pxaDmaPrvSetChannelStatus(dma, ch, (ch->CSR & ~uint32_t{0x80000000}) | 0x08);
 }
 
 static void pxaDmaPrvChannelDescrFetch(
@@ -295,10 +309,12 @@ static bool pxaDmaPrvChannelDoBurst(
     // End of receive (figure 5-9): stop, jump to the next descriptor or keep waiting.
     if (fromPeripheral && peripheral->endOfReceive && peripheral->endOfReceive(peripheral->ctx)) {
         ch->CSR |= 0x200;
-        if (!(ch->CSR & 0x40000000ul) && (ch->CR & 0x1fff)) {
-            if (ch->CSR & 0x04000000ul) {
+        if (ch->CR & 0x1fff) {
+            const bool descriptorFetch = !(ch->CSR & 0x40000000ul);
+            // PXA3xx completes a no-descriptor peripheral receive on EOR (Vol. I, table 120).
+            if (descriptorFetch ? (ch->CSR & 0x04000000ul) != 0 : dma->pxa3xx) {
                 pxaDmaPrvChannelStop(dma, ch);
-            } else if (ch->CSR & 0x08000000ul) {
+            } else if (descriptorFetch && (ch->CSR & 0x08000000ul)) {
                 if (ch->DAR & 1)
                     pxaDmaPrvChannelStop(dma, ch);
                 else
@@ -383,6 +399,7 @@ static bool pxaDmaPrvChannelRegWrite(struct PxaDma* dma, uint_fast8_t channel, u
     struct PxaDmaChannel* ch = &dma->channels[channel];
     bool checkForStart = false, maybeStart = false;
     uint32_t prevCsr = ch->CSR;
+    const bool waiting = dma->pxa3xx && pxaDmaPrvChannelRunningByCsrVal(prevCsr) && !pxaDmaPrvChannelHasWork(*ch);
 
     if (reg == REG_DAR) {
         // fprintf(stderr, "DAR[%d] set to 0x%08x\n", channel, val);
@@ -417,7 +434,7 @@ static bool pxaDmaPrvChannelRegWrite(struct PxaDma* dma, uint_fast8_t channel, u
         // fprintf(stderr, "csr %u write 0x%08x->0x%08x (via write of 0x%08x) \n", channel, prevCsr,
         // newVal, val);
 
-        ch->CSR = newVal;
+        pxaDmaPrvSetChannelStatus(dma, ch, newVal);
 
         pxaDmaPrvChannelMaybeStart(dma, &dma->channels[channel], prevCsr);
 
@@ -436,11 +453,13 @@ static bool pxaDmaPrvChannelRegWrite(struct PxaDma* dma, uint_fast8_t channel, u
         maybeStart = true;
 
     if (maybeStart) {
-        ch->CSR &= ~0x08;
+        pxaDmaPrvSetChannelStatus(dma, ch, ch->CSR & ~uint32_t{0x08});
         // fprintf(stderr, "maybe start 0x%08x -> 0x%08x\n", prevCsr, ch->CSR);
         pxaDmaPrvChannelMaybeStart(dma, ch, prevCsr);
     }
 
+    if (waiting && pxaDmaPrvChannelHasWork(*ch))
+        dma->reschedule.rescheduleCb(dma->reschedule.ctx, RESCHEDULE_TASK_DMA);
     return true;
 }
 
@@ -487,6 +506,9 @@ void pxaDmaExternalReq(struct PxaDma* dma, uint_fast8_t chNum, bool requested) {
         else if (!(dma->channels[ch].CSR & 0x100)) {  // already pending? do nothing
 
             dma->channels[ch].CSR |= 0x100;  // req pend
+            // On PXA3xx the CPU can batch while a channel waits for this request.
+            if (dma->pxa3xx && pxaDmaPrvChannelRunning(dma, dma->channels + ch))
+                dma->reschedule.rescheduleCb(dma->reschedule.ctx, RESCHEDULE_TASK_DMA);
         }
     }
 }
@@ -508,9 +530,13 @@ static void pxaDmaPrvRefreshRequest(PxaDma* dma, unsigned line) {
 }
 
 void pxaDmaPeriodic(struct PxaDma* dma) {
-    uint32_t i;
-
-    for (i = 0; i < 32; i++) pxaDmaPrvChannelActIfNeeded(dma, i);
+    uint32_t visited = 0;
+    // A transfer can write DMA registers. Recheck later channels in order after each transfer.
+    while (const uint32_t running = dma->runningChannels & ~visited) {
+        const unsigned channel = __builtin_ctz(running);
+        visited = UINT32_MAX >> (31 - channel);
+        pxaDmaPrvChannelActIfNeeded(dma, channel);
+    }
 }
 
 static bool pxaDmaPrvMemAccessF(void* userData, uint32_t pa, uint_fast8_t size, bool write,
@@ -665,10 +691,9 @@ struct PxaDma* pxaDmaInit(struct ArmMem* physMem, struct Reschedule reschedule, 
 }
 
 bool pxaDmaTaskRequired(struct PxaDma* dma) {
-    for (int i = 0; i < 32; i++) {
-        if (pxaDmaPrvChannelRunning(dma, dma->channels + i)) return true;
-    }
-
+    if (!dma->pxa3xx) return dma->runningChannels != 0;
+    for (uint32_t running = dma->runningChannels; running; running &= running - 1)
+        if (pxaDmaPrvChannelHasWork(dma->channels[__builtin_ctz(running)])) return true;
     return false;
 }
 
@@ -690,6 +715,7 @@ void pxaDmaLoad(PxaDma* dma, T& loader) {
 
     LoadChunkHelper helper(*chunk);
     dma->DoSaveLoad(helper, version);
+    for (auto& channel : dma->channels) pxaDmaPrvSetChannelStatus(dma, &channel, channel.CSR);
 }
 
 template void pxaDmaSave<Savestate<ChunkType>>(PxaDma* dma, Savestate<ChunkType>& savestate);

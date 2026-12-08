@@ -5,17 +5,11 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "LibertasFirmware.h"
 #include "cputil.h"
 namespace {
-uint16_t le16(const std::vector<uint8_t>& b, size_t at) {
-    return at + 1 < b.size() ? uint16_t(b[at]) | uint16_t(b[at + 1]) << 8 : 0;
-}
-void put16(std::vector<uint8_t>& b, size_t at, uint16_t value) {
-    if (at + 1 >= b.size()) b.resize(at + 2);
-    b[at] = value;
-    b[at + 1] = value >> 8;
-}
-const uint8_t mac[] = {0x02, 0x46, 0x72, 0x6f, 0x6e, 0x64};
+using libertas::le16;
+using libertas::put16;
 }  // namespace
 // Palm's bus library maps CompactFlash I/O/attribute space here and uses
 // GPIO94/108 for power, GPIO106 for reset, and active-low GPIO116 for IRQ.
@@ -122,93 +116,14 @@ void LibertasCF::Command() {
             fprintf(stderr, "%02x%s", command[i], i % 16 == 15 ? "\n" : " ");
         fprintf(stderr, "\n");
     }
-    response = command;
-    put16(response, 0, id | 0x8000);
-    put16(response, 6, 0);
-    if (id == 3) {
-        response.resize(46);
-        std::fill(response.begin() + 8, response.end(), 0);
-        put16(response, 8, 1);
-        put16(response, 10, 4);
-        put16(response, 12, 16);
-        put16(response, 14, 32);
-        std::copy(mac, mac + 6, response.begin() + 16);
-        put16(response, 22, 0x1000);
-        put16(response, 24, 1);
-        response[26] = 102;
-        response[27] = 0;
-        response[28] = 4;
-        response[29] = 0;
-        put16(response, 42, 0x303);
-    } else if (id == 6) {
-        bool matches = command.size() >= 15 && command[8] != 2 &&
-                       network->GetMode() == NetworkSimulation::wireless;
-        if (command.size() >= 15) {
-            bool anyZero = true, anyBroadcast = true;
-            for (unsigned i = 0; i < 6; ++i) {
-                anyZero &= command[9 + i] == 0;
-                anyBroadcast &= command[9 + i] == 255;
-            }
-            if (!anyZero && !anyBroadcast) {
-                for (unsigned i = 0; i < 6; ++i)
-                    matches &= command[9 + i] == (i == 5 ? 0x65 : mac[i]);
-            }
-            for (size_t at = 15; at + 4 <= command.size();) {
-                const auto type = le16(command, at), length = le16(command, at + 2);
-                at += 4;
-                if (length > command.size() - at) {
-                    matches = false;
-                    break;
-                }
-                if (type == 0 && length)
-                    matches &= length == 5 && !memcmp(command.data() + at, "Frond", 5);
-                if (type == 0x101 && length) {
-                    bool channel = false;
-                    for (size_t i = 0; i + 7 <= length; i += 7) channel |= command[at + i + 1] == 6;
-                    matches &= channel && length % 7 == 0;
-                }
-                at += length;
-            }
-        }
-        std::vector<uint8_t> desc(21, 0);
-        std::copy(mac, mac + 6, desc.begin() + 2);
-        desc[7] = 0x65;
-        desc[8] = 35;
-        put16(desc, 17, 100);
-        put16(desc, 19, 1);
-        const uint8_t ies[] = {0, 5,    'F',  'r',  'o',  'n', 'd', 1,
-                               4, 0x82, 0x84, 0x8b, 0x96, 3,   1,   6};
-        desc.insert(desc.end(), ies, ies + sizeof(ies));
-        put16(desc, 0, desc.size() - 2);
-        response.resize(11);
-        put16(response, 8, matches ? desc.size() : 0);
-        response[10] = matches ? 1 : 0;
-        if (matches) response.insert(response.end(), desc.begin(), desc.end());
-    } else if (id == 0x4d) {
-        response.resize(16);
-        std::copy(mac, mac + 6, response.begin() + 10);
-    } else if (id == 0x12 || id == 0x50) {
-        response.resize(14);
-        std::fill(response.begin() + 8, response.end(), 0);
-        put16(response, 0, 0x8012);
-        if (network->GetMode() == NetworkSimulation::wireless) {
-            put16(response, 12, 1);
-            associated = true;
-            if (!router) router = std::make_unique<frondNet::WifiRouter>();
-        } else {
-            // Out of range the join times out: status 2 is the pre-v9 firmware's
-            // "timer expired waiting for the AP".
-            put16(response, 10, 2);
-            associated = false;
-        }
-    }
+    response = libertas::Reply(command, network->GetMode() == NetworkSimulation::wireless, associated);
+    if ((id == 0x12 || id == 0x50) && associated && !router)
+        router = std::make_unique<frondNet::WifiRouter>();
     if (id == 0x24 || id == 0x26) {
-        associated = false;
         if (!network->Frozen()) router.reset();
         rx.clear();
         rxPosition = 0;
     }
-    put16(response, 2, response.size());
     // The CF response length includes eight trailing transport bytes, which
     // Palm's driver (like Libertas) subtracts before parsing the command.
     response.resize(response.size() + 8, 0);
@@ -229,7 +144,7 @@ void LibertasCF::Send() {
     }
     if (!network->Frozen() && associated && tx.size() >= 24 &&
         network->GetMode() == NetworkSimulation::wireless) {
-        const uint32_t offset = le16(tx, 8) | (uint32_t(le16(tx, 10)) << 16);
+        const uint32_t offset = libertas::le32(tx, 8);
         const uint16_t length = le16(tx, 12);
         if (offset >= 24 && length >= 14 && length <= 1518 && offset <= tx.size() &&
             length <= tx.size() - offset) {
@@ -254,21 +169,7 @@ void LibertasCF::Poll() {
         if (trace)
             fprintf(stderr, "WIFI RX %zu bytes ethertype=%02x%02x\n", bytes.size(), bytes[12],
                     bytes[13]);
-        std::vector<uint8_t> packet(20, 0);
-        put16(packet, 0, 1);
-        packet[2] = 50;
-        packet[6] = 4;
-        put16(packet, 4, bytes.size() + 8);
-        put16(packet, 8, 20);
-        packet.insert(packet.end(), bytes.begin(), bytes.begin() + 12);
-        const auto payloadLength = bytes.size() - 6;
-        packet.push_back(payloadLength >> 8);
-        packet.push_back(payloadLength);
-        // This firmware's receive path strips LLC/SNAP unconditionally.
-        const uint8_t llc[] = {0xaa, 0xaa, 3, 0, 0, 0};
-        packet.insert(packet.end(), llc, llc + 6);
-        packet.insert(packet.end(), bytes.begin() + 12, bytes.end());
-        rx.push_back(std::move(packet));
+        rx.push_back(libertas::ReceiveFrame(bytes));
     }
     // Palm masks the GPIO edge while it handles a frame. Keep the next frame queued
     // until the driver can latch its interrupt.

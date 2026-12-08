@@ -290,6 +290,7 @@ class RunningSheetsTest {
             assertEquals(device.id, !device.serialAbsent, ConnRow.SERIAL in rows)
             assertEquals(device.id, !device.zaurus && device.has(Device.USB), ConnRow.USB in rows)
             assertEquals(device.id, device.zaurus, ConnRow.ZAURUS_USB in rows)
+            assertEquals(device.id, device.has(Device.USB_HOST), ConnRow.USB_HOST in rows)
             assertEquals(device.id, device.has(Device.BLUETOOTH), ConnRow.BLUETOOTH in rows)
             assertEquals(device.id, device.usbPrinter || device.usbWifi, ConnRow.USB_PORT in rows)
             assertEquals(device.id, device.builtInWifi, ConnRow.WIFI_MODULE in rows)

@@ -77,6 +77,9 @@ private:
     std::array<uint32_t, 17> dmc{};
     uint32_t usbDmaControl = 0;
     uint32_t usbControl = 0;
+    uint32_t usbOtgControl = 0, usbOtgIrqEnable = 0;
+    uint32_t usbUlpiAccess = 0, usbHostPortControl = 0;
+    std::array<uint8_t, 6> usbUlpiConfig{{0x41}};
     uint32_t debugControl = 0;
     std::array<uint32_t, 2> usbIrqEnable{};
     std::array<uint32_t, 16> usbEndpointConfig{};

@@ -442,7 +442,8 @@ static bool pxaMmcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
         case 2:
             if (write) {
                 val &= 7;
-                if (val == 7) {
+                // PXA3xx uses 111 for the 26 MHz clock (Vol. II, Table 84).
+                if (val == 7 && !mmc->pxa3xx) {
                     ret = false;
                     break;
                 }

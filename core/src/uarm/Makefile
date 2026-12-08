@@ -68,6 +68,7 @@ SOURCE_CXX =		 					\
 	uarm/pxa3xx_Registers.cpp \
 	uarm/pxa3xx_DFC.cpp \
 	uarm/ipaq210_boot.cpp \
+	uarm/ipaq210_usb.cpp \
 	uarm/ipaq210_cf.cpp \
 	uarm/soc_Ipaq210.cpp \
 	uarm/ipaq210_nand_image.cpp			\
@@ -176,6 +177,8 @@ SOURCE_CXX =		 					\
 	uarm/db_list.cpp					\
 	uarm/db_backup.cpp					\
 	uarm/LibertasCF.cpp \
+	uarm/LibertasSdio.cpp \
+	uarm/Bcm2045.cpp \
 	uarm/HostNetwork.cpp			\
 	uarm/HostNetworkWin.cpp			\
 	uarm/HostSerial.cpp			\

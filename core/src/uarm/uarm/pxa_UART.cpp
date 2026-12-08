@@ -75,6 +75,7 @@ struct PxaUart {
         uint8_t modemInputs;
     } suspended;
     bool bufferedSerialReceive;
+    bool hostEndpoint;  // native debug wiring, never serialized
     uint32_t disableCount;     // IER[UUE] clears seen, for host peers; never serialized
 
     bool Paced() const { return (fifoOccupancy || timedByBoard) && baseAddr != PXA_HWUART_BASE; }
@@ -592,7 +593,11 @@ void pxaUartResync(PxaUart* uart) {
 }
 
 bool pxaUartSetModemInputs(PxaUart* uart, uint8_t asserted) {
-    if (!uart->HasModem() || uart->ioCheckpoints || uart->detaching || (asserted & ~uart->ModemInputMask())) return false;
+    if (uart->ioCheckpoints || uart->detaching) return false;
+    if (uart->hostEndpoint) {
+        if (!uart->HasModem()) return true;
+        asserted &= uart->ModemInputMask();
+    } else if (!uart->HasModem() || (asserted & ~uart->ModemInputMask())) return false;
     uart->modemInputs = asserted;
     pxaUartResync(uart);
     uart->reschedule.rescheduleCb(uart->reschedule.ctx, RESCHEDULE_TASK_UART);
@@ -688,7 +693,8 @@ void pxaUartResumeExternal(PxaUart* uart, bool keep) {
 bool pxaUartAttachExternal(PxaUart* uart, PxaUartReadF readF, PxaUartWriteF writeF,
                           PxaUartClientIsActive activeF, PxaUartClientTick tickF,
                           PxaUartClientDetach detachF, void* context) {
-    if (!uart->HasModem() || uart->baseAddr != PXA_FFUART_BASE || !detachF ||
+    const bool available = uart->hostEndpoint || (uart->HasModem() && uart->baseAddr == PXA_FFUART_BASE);
+    if (!available || !detachF ||
         uart->ioCheckpoints || uart->detaching || uart->externalClient || uart->Loopback() ||
         !(uart->LSR & UART_LSR_TEMT) || (uart->LSR & UART_LSR_DR)) return false;
     pxaUartSetFuncs(uart, readF, writeF, activeF, tickF, context);
@@ -697,6 +703,11 @@ bool pxaUartAttachExternal(PxaUart* uart, PxaUartReadF readF, PxaUartWriteF writ
     uart->modemInputs = 0; // explicit peer readiness, never saved CTS from an older peer
     pxaUartResync(uart);
     return true;
+}
+
+void pxaUartEnableHostEndpoint(PxaUart* uart) {
+    if (uart->Paced() && (uart->baseAddr == PXA_BTUART_BASE || uart->baseAddr == PXA_STUART_BASE))
+        uart->hostEndpoint = true;
 }
 
 static unsigned pxaUartPrvTriggerLevel(const PxaUart* uart) {

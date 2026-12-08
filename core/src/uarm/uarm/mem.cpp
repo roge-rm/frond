@@ -164,7 +164,15 @@ bool memIsBufferRange(ArmMem* mem, uint32_t addr, uint32_t size, bool write) {
     const auto contains = [&](const ArmMemRegion& r) {
         return r.ub && r.pa <= addr && end <= r.ub;
     };
-    return contains(mem->regions[REGION_RAM]) || (!write && contains(mem->regions[REGION_ROM]));
+    const auto& ram = mem->regions[REGION_RAM];
+    if (contains(ram) || (!write && contains(mem->regions[REGION_ROM]))) return true;
+    if (!ram.ub || !ram.uD) return false;
+    // Secondary mappings of the same RAM backing are also DMA buffers.
+    for (unsigned i = REGION_BASE; i < NUM_MEM_REGIONS; ++i) {
+        const auto& region = mem->regions[i];
+        if (contains(region)) return memIsRamMirror(region, ram);
+    }
+    return false;
 }
 
 template <int size, bool write>
@@ -316,7 +324,15 @@ uint8_t *memWatchRamCode(struct ArmMem *mem, uint32_t pa, void (*written)(void *
 }
 
 void memForgetRamCode(struct ArmMem *mem) {
+    uint8_t *cleared = nullptr;
+    size_t clearedBytes = 0;
     memForEachRam(mem, [&](const struct ArmMemRegion &, struct ArmRam *ram) {
-        if (ram->codeLines) memset(ram->codeLines, 0, memRamCodeLineCount(ram));
+        if (!ram->codeLines) return;
+        const size_t bytes = memRamCodeLineCount(ram);
+        // A RAM bank's aliases share its code flags.
+        if (ram->codeLines == cleared && bytes <= clearedBytes) return;
+        memset(ram->codeLines, 0, bytes);
+        cleared = ram->codeLines;
+        clearedBytes = bytes;
     });
 }

@@ -201,7 +201,7 @@ void FolderCardDialog::fillSizes() {
     sizes->clear();
     const auto k = kind();
     int preferred = -1;
-    for (int size : frondCards::sizesFor(k)) {
+    for (int size : frondCards::sizesFor(k, false)) {
         const bool fits = frondFolderCard::fits(plan, unsigned(size));
         sizes->addItem(frondCards::sizeLabel(size) + (fits ? QString() : tr(" · Too small")), size);
         grey(sizes, sizes->count() - 1, fits);
@@ -576,7 +576,7 @@ void CardsWindow::importFolder() {
     if (!plan.problem.isEmpty()) return failed(plan.problem);
     bool any = false;
     for (const auto& kind : frondCards::folderKinds())
-        for (int size : frondCards::sizesFor(kind)) any = any || frondFolderCard::fits(plan, unsigned(size));
+        for (int size : frondCards::sizesFor(kind, false)) any = any || frondFolderCard::fits(plan, unsigned(size));
     if (!any) return failed(tr("The folder is too big for a card."));
     FolderCardDialog dialog(sessions, folder, plan, this);
     if (dialog.exec() != QDialog::Accepted) return;

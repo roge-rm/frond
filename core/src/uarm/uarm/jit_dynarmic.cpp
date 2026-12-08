@@ -2954,9 +2954,11 @@ static constexpr uint32_t kMaxUnchecked = 64;
 // measuring and tests, 1 compiles everything at once.
 static constexpr uint32_t kHot = 4;
 
-static uint32_t jitPrvHot() {
+static uint32_t jitPrvHot(ArmCpuModel model, bool singleStep) {
     const char *v = getenv("FROND_JIT_HOT");
     if (v && *v) return std::max<uint32_t>(1, uint32_t(strtoul(v, nullptr, 10)));
+    // On the iPAQ 210, PID changes often discard blocks before they're reused.
+    if (model == ArmCpuModel::pxa310 && !singleStep) return 32;
     return kHot;
 }
 
@@ -3199,7 +3201,7 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep) {
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
     if (branches && (strcmp(branches, "2") == 0 || strcmp(branches, "4") == 0))
         j->queuedBranches = unsigned(branches[0] - '0');
-    j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot();
+    j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot(cpuGetModel(cpu), singleStep);
     j->mode = jitPrvCompileThread();
     j->ahead = cpuGetModel(cpu) == ArmCpuModel::arm7100 ? 0 : jitPrvAhead(j->mode);
     jitPrvMakeLevel(j, true);
@@ -3305,7 +3307,16 @@ void jitGuestInvalidateAll(FrondJit *j, uint32_t pc) {
     stats.invalAll++;
     if (stats.on) {
         auto &st = stats.invalAllPc[pc];
-        if (!st.first++) cpuJitFetch(j->cpu, pc & ~3u, &st.second);
+        if (!st.first++) {
+            uint32_t va = pc & ~3u;
+            if (cpuGetModel(j->cpu) == ArmCpuModel::pxa310) {
+                // A PID write can leave this PC in the old context. Inspect it without filling the TLB.
+                if (va < 0x02000000u && mmuIsOn(cpuGetMMU(j->cpu))) va |= cpuGetPid(j->cpu);
+                cpuInspectRead(j->cpu, va, &st.second, sizeof(st.second));
+            } else {
+                cpuJitFetch(j->cpu, va, &st.second);
+            }
+        }
     }
     jitPrvEach(j, [](Env &e) {
         if (e.lineBound) e.jit->ClearCache();
@@ -3317,6 +3328,18 @@ void jitGuestInvalidateAll(FrondJit *j, uint32_t pc) {
 // level's code relies on too.
 void jitClear(FrondJit *j) {
     jitPrvEach(j, [](Env &e) { e.Clear(); });
+}
+
+Pxa310JitSlicePolicy jitPxa310SlicePolicy() {
+    const auto setting = [](const char *name, uint8_t fallback) {
+        const char *value = getenv(name);
+        if (!value || !*value) return fallback;
+        char *end;
+        const unsigned long number = strtoul(value, &end, 10);
+        return *end || number > UINT8_MAX ? fallback : uint8_t(number);
+    };
+    return {setting("FROND_PXA310_JIT_SHORT", 20), setting("FROND_PXA310_JIT_COLD", 1),
+            setting("FROND_PXA310_JIT_BACKOFF", 128)};
 }
 
 void jitCparWritten(bool changed) {

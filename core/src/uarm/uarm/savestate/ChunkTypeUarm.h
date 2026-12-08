@@ -88,6 +88,7 @@ enum class ChunkType : uint32_t {
     xscaleDcache = 0x100e0,
     costDataCache = 0x100f0,
     palmSdioWifi = 0x10100,
+    libertasSdio = 0x10110,
 };
 
 inline ChunkType operator+(ChunkType chunkType, uint32_t index) {

@@ -9,6 +9,7 @@
 #include "audio_input.h"
 #include "BatteryPower.h"
 #include "ipaq210_cf.h"
+#include "ipaq210_usb.h"
 
 struct AudioQueue;
 
@@ -26,16 +27,15 @@ class QuickLogic {
 public:
     bool Attach(ArmMem* memory, Pxa3xxRegisters& registers);
     CfSocket cf;
+    QuickLogicUsb usb;
     // The OAL demultiplexes the chip's interrupt line (GPIO113, active low) through the enable register at
     // +8 and the status at +0xc. Status bit 28 is the CF card's IREQ (SYSINTR 0x28, IRQ 0xdb).
     template <typename T> void SaveLoadInterrupts(T& state) { state.Do32(interruptEnable); }
     void ResetInterrupts() { interruptEnable = 0; UpdateIrq(); }
     void UpdateIrq();
-    void SetUsbPower(bool present) { usbVbus = present; }
-    template <typename T> void SaveLoadUsb(T& state) { state.Do32(usbAhb).Do32(usbDeviceControl); }
-    void ResetUsbIdleState() { usbAhb = 0; usbDeviceControl = 2; }
-    template <typename T> void SaveLoad(T& state) {
-        state.Do32(control).Do32(usbPower).Do32(usbControl).Do32(usbEndpointControl).Do32(peripheralClocks);
+    template <typename T> void SaveLoad(T& state, bool legacyUsb) {
+        state.Do32(control).Do32(usbPower);
+        usb.SaveLoadPower(state, legacyUsb);
     }
 
 private:
@@ -43,13 +43,8 @@ private:
 
     uint32_t control = 0;
     uint32_t usbPower = 0;
-    uint32_t usbControl = 0;
-    uint32_t usbEndpointControl = 0;
-    uint32_t peripheralClocks = 0;
-    uint32_t usbAhb = 0;
-    uint32_t usbDeviceControl = 2;
     uint32_t interruptEnable = 0;
-    bool usbVbus = false;
+    uint32_t InterruptStatus() const;
     Pxa3xxRegisters* registers = nullptr;
 };
 

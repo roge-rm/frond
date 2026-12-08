@@ -1,5 +1,6 @@
 #include "UsbHostBridge.h"
 #include "soc_PXA.h"
+#include "soc_Ipaq210.h"
 #include "soc_IMX1.h"
 #include "soc_S3C2442.h"
 #include "soc_PalmZ22.h"
@@ -128,6 +129,24 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
         };
         return Start(std::move(backend), config, error);
     }
+    if (auto* ipaq = dynamic_cast<SocIpaq210*>(soc)) {
+        Backend backend{
+            [ipaq] { return ipaq->GetUsbPort(); },
+            [ipaq](bool attached) { ipaq->SetUsbCable(attached); },
+            [ipaq] { return ipaq->UsbCableAttached(); },
+            [] { return false; },
+            [ipaq] { return ipaq->UsbHostIoPaused(); },
+            [ipaq] { return ipaq->GetTime(); },
+            [ipaq] { ipaq->KickUsbHost(); },
+            [ipaq](const UsbHostHooks* hooks) { ipaq->SetUsbHostHooks(hooks); },
+            [] { return true; },
+            [ipaq](const uint8_t* frame, size_t size, uint64_t now) { ipaq->UsbEthernetOut(frame, size, now); },
+            [ipaq](uint64_t now, const uint8_t* mac, uint32_t link) { ipaq->UsbEthernetPoll(now, mac, link); },
+            [ipaq](std::vector<uint8_t>& frame) { return ipaq->UsbEthernetIn(frame); },
+            {}
+        };
+        return Start(std::move(backend), config, error);
+    }
     if (auto* z22 = dynamic_cast<SocPalmZ22*>(soc)) {
         Backend backend{
             [z22] { return z22->GetUsbPort(); },
@@ -161,7 +180,9 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
     };
     return Start(std::move(backend), config, error);
 }
-bool UsbHostBridge::NetworkLink(SoC* soc) { return dynamic_cast<SocS3C2442*>(soc) != nullptr; }
+bool UsbHostBridge::NetworkLink(SoC* soc) {
+    return dynamic_cast<SocS3C2442*>(soc) || dynamic_cast<SocIpaq210*>(soc);
+}
 bool UsbHostBridge::StartCable(SoC* soc, std::string& error) {
     if (!NetworkLink(soc)) {
         error = "This device's USB needs a pty, tcp or unix endpoint.";

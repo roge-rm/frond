@@ -34,12 +34,14 @@ data class CardFamily(
     fun accepts(bytes: Long): Boolean {
         if (bytes <= 0 || bytes % 512 != 0L || bytes !in minBytes..maxBytes ||
             (runtimeSizes.isNotEmpty() && bytes !in runtimeSizes)) return false
+        if (sizeRule == "sdhc-aligned-512k") return bytes % (512L shl 10) == 0L
         if (sizeRule != "legacy-csd-fixed-512") return true
         val blocks = bytes / 512
         val mult = (0..7).firstOrNull { (blocks shr (it + 2)) < 0x1000 } ?: return false
         return blocks >= 4 && ((blocks shr (mult + 2)) shl (mult + 2)) == blocks
     }
-    val sizes: List<Int> get() = if (isStick) runtimeSizes.map { (it shr 20).toInt() } else Device.SD_SIZES.filter { accepts(it.toLong() shl 20) }
+    val sizes: List<Int> get() = if (isStick) runtimeSizes.map { (it shr 20).toInt() }
+        else (if (family == "sdhc") Device.SDHC_SIZES else Device.SD_SIZES).filter { accepts(it.toLong() shl 20) }
 }
 
 data class StorageSlot(val id: Int, val label: Int, val kind: String, val families: List<CardFamily> = emptyList()) {
@@ -125,10 +127,10 @@ data class Device internal constructor(
     // Palm OS device profiles use the core’s Palm guest services.
     val palmOs: Boolean get() = os == "palm-os"
     // Windows CE installs through the SD card.
-    val installsToCard: Boolean get() = rx1950
+    val installsToCard: Boolean get() = rx1950 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo
-    val hardResetWorks: Boolean get() = palmOs || rx1950 || epoc || sibo || hp360lx || deviceEmulator
+    val hardResetWorks: Boolean get() = palmOs || rx1950 || ipaq210 || epoc || sibo || hp360lx || deviceEmulator
     // The HP 360LX links to the infrared phone but its infrared dial-up isn't checked: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && hp360lx) "Infrared dial-up isn't checked on this device" else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -179,8 +181,8 @@ data class Device internal constructor(
     val networkSupported: Boolean get() = runs(NETWORK)
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
-    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || id == "palm-treo650"
-    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650
+    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || ipaq210
+    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || ipaq210
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
     // A 68k grey LCD has a contrast setting; a colour one is shown as the guest draws it.
@@ -194,8 +196,9 @@ data class Device internal constructor(
     val treo650: Boolean get() = id == "palm-treo650"
     val nandBoot: Boolean get() = detectKind == 5
     val hasNand: Boolean get() = nandSize > 0
-    val hasSecondaryNand: Boolean get() = hasNand && !nandBoot && !treo650
+    val hasSecondaryNand: Boolean get() = hasNand && !nandBoot && !treo650 && !ipaq210
     val firmwareLabel: String get() = when {
+        ipaq210 -> "HPImage.bin"
         treo650 -> "Firmware updater (ZIP or EXE)"
         nandBoot -> "NAND image"
         psion5mxPro -> "Bootloader image (v1.09)"
@@ -208,38 +211,41 @@ data class Device internal constructor(
     // sound has neither.
     val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator
     val coreFlags: List<String> get() = listOf("--device", id)
-    // New SD card sizes in MiB, 32 MB to the device's largest card. "2 GB" is 1886 MiB like a real 2 GB card.
+    internal fun sdhcFamily(n: Int = 0): CardFamily? =
+        storageSlots.getOrNull(n)?.families?.firstOrNull { it.family == "sdhc" }
+    // New SD card sizes in MiB. The largest size uses the capacity of a real card.
     val sdSizes: List<Int> get() = if (!sdSlot) emptyList() else
-        storageSlots.firstOrNull()?.families?.firstOrNull { it.family == "sdsc" }?.sizes
-            ?: SD_SIZES.filter { (it.toLong() shl 20) in sdMin..sdMax }
+        (storageSlots.firstOrNull()?.families?.firstOrNull { it.family == "sdsc" }?.sizes
+            ?: SD_SIZES.filter { (it.toLong() shl 20) in sdMin..sdMax }) + sdhcFamily()?.sizes.orEmpty()
     val appNames: List<String> get() = appNamesText.split('|')
     // The Tapwave Zodiac: a landscape screen, an engine of its own that runs best on Fast, and an
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = !zodiac && !rx1950 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator
+    val gdbServer: Boolean get() = !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID
+    val ipaq210: Boolean get() = cohort == "ipaq210-nand"
     val hp360lx: Boolean get() = id == HP360LX_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
     val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)
-    val externalPower: Boolean get() = psionWithRecorder || osaris || geofox || hp360lx || sibo
+    val externalPower: Boolean get() = psionWithRecorder || osaris || geofox || hp360lx || sibo || ipaq210
     val compactFlashLabel: String get() = if (geofox) "PC Card" else "CompactFlash"
     val osaris: Boolean get() = id == OSARIS_ID
     val psionSeries5: Boolean get() = id == PSION_SERIES_5_ID
     val psionWithRecorder: Boolean get() = psionSeries5 || psion5mxFamily
     val psion5mxFamily: Boolean get() = isPsion5mxFamily(id)
     val psion5mxPro: Boolean get() = id == PSION_5MX_PRO_ID
-    val compactFlash: Boolean get() = zaurus || psionWithRecorder || osaris || geofox || hp360lx
+    val compactFlash: Boolean get() = zaurus || psionWithRecorder || osaris || geofox || hp360lx || runs(COMPACT_FLASH)
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT
     // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || deviceEmulator || id == "palm-treo650"
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || nandBoot || deviceEmulator || ipaq210 || id == "palm-treo650"
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })
@@ -250,6 +256,7 @@ data class Device internal constructor(
 
     companion object {
         val SD_SIZES = listOf(32, 64, 128, 256, 512, 1024, 1886)
+        internal val SDHC_SIZES = listOf(4096, 8192, 16384, 30436)
         // deviceHardwareName5 and deviceHardwareReason5 in the core.
         const val NETWORK = "network"
         const val INFRARED_KEYBOARD = "infrared-keyboard"
@@ -260,6 +267,8 @@ data class Device internal constructor(
         const val MICROPHONE = "microphone"
         const val CAMERA = "camera"
         const val SERIAL_KEYBOARD = "serial-keyboard"
+        const val COMPACT_FLASH = "compact-flash"
+        const val USB_HOST = "usb-host"
         const val HARDWARE_REASON = "Not emulated yet"
         const val ZODIAC_ID = "tapwave-zodiac-2"
         const val RX1950_ID = "hp-ipaq-rx1950"

@@ -6,6 +6,7 @@
 #include "MemoryStickImage.h"
 #include "SdCandidate.h"
 #include "SdImage.h"
+#include "SdhcImage.h"
 #include "SessionIo.h"
 #include "device_profile5.h"
 #include "storage/Settle.h"
@@ -92,6 +93,8 @@ inline std::string sizeList(Kind kind) {
     auto add = [&](unsigned value) { out += (out.empty() ? "" : ", ") + std::to_string(value); };
     if (kind == Kind::sd) {
         for (unsigned mib : frondSd::cardMibs)
+            if (sdBytesTaken(uint64_t(mib) << 20)) add(mib);
+        for (unsigned mib : frondSd::sdhcCardMibs)
             if (sdBytesTaken(uint64_t(mib) << 20)) add(mib);
         return out + " MiB";
     }
@@ -193,14 +196,15 @@ inline Result make(Kind kind, unsigned size, const std::filesystem::path& dest, 
         if (auto space = checkSpace(dest, msFileBytes(*geometry)); !space.ok) return space;
         return writeMs(dest, frondMs::blank(*geometry), run);
     }
-    const bool taken = kind == Kind::sd ? frondSd::validCardMib(size) && sdBytesTaken(uint64_t(size) << 20)
+    const bool sdhc = kind == Kind::sd && frondSd::validSdhcMib(size);
+    const bool taken = kind == Kind::sd ? (frondSd::validCardMib(size) || sdhc) && sdBytesTaken(uint64_t(size) << 20)
                                         : msProMibTaken(size);
     if (!taken)
         return fail("size", std::string("Choose ") + (kind == Kind::sd ? "an SD card" : "a Memory Stick Pro") + " of " +
                                 sizeList(kind) + ".");
     const uint64_t bytes = uint64_t(size) << 20;
     if (auto space = checkSpace(dest, sdFileBytes(bytes)); !space.ok) return space;
-    const auto layout = frondSd::layout(size);
+    const auto layout = sdhc ? frondSd::sdhcLayout(size) : frondSd::layout(size);
     size_t next = 0;
     return writeSd(dest, bytes, run, [&](uint64_t off, uint64_t n, uint8_t* out) {
         std::memset(out, 0, size_t(n));

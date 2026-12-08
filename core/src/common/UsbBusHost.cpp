@@ -290,6 +290,26 @@ bool UsbBusHost::SelectEndpoints() {
     return inMps && outMps;
 }
 
+bool UsbBusHost::SelectIpaqSerial() {
+    if (configDescriptor[4] != 1) return false;
+    uint8_t bulkIn = 0, bulkOut = 0;
+    for (uint8_t endpoint = 1; endpoint < 16; ++endpoint) {
+        if (endpointMps[0x80 | endpoint]) {
+            if (bulkIn) return false;
+            bulkIn = endpoint;
+        }
+        if (endpointMps[endpoint]) {
+            if (bulkOut) return false;
+            bulkOut = endpoint;
+        }
+    }
+    if (!bulkIn || !bulkOut) return false;
+    inEndpoint = bulkIn;
+    outEndpoint = bulkOut;
+    portFunction = "serial";
+    return true;
+}
+
 // An RNDIS control interface (alternate 0) with an interrupt IN endpoint, then a CDC data interface with
 // bulk IN and OUT.
 bool UsbBusHost::FindRndis() {
@@ -608,6 +628,11 @@ void UsbBusHost::EnumerationStep(Result result) {
                         std::to_string(outEndpoint) + " interrupt " + std::to_string(intEndpoint));
                 return;
             }
+            if (vendor == 0x03f0 && product == 0x1016) {
+                if (!SelectIpaqSerial()) return fail("HP USB serial configuration");
+                step = 8;
+                return StartControl(0x21, 0x22, 1, 0, 0);  // Assert DTR to start the guest's serial handshake.
+            }
             step = 6;
             // GET_EXT_CONNECTION_INFORMATION, as pilot-link and the Linux visor driver ask.
             return StartControl(0xc2, 4, 0, 0, 20);
@@ -640,6 +665,9 @@ void UsbBusHost::EnumerationStep(Result result) {
                         inEndpoint = outEndpoint = d[3 + 2 * i];
                     }
             }
+            break;
+        case 8:
+            if (result != Result::ok) return fail("HP USB serial line state");
             break;
     }
     if (!SelectEndpoints()) return Restart("invalid bulk endpoints in port list");

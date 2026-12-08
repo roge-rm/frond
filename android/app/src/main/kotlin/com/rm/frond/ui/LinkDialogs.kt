@@ -344,6 +344,23 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
                 onDismiss()
                 ZaurusUsbMode.fromState(it)?.let(model::changeZaurusUsbCable)
             }
+        } else if (model.device.ipaq210) {
+            var serial by remember { mutableStateOf(false) }
+            if (serial) {
+                RelayDialog("USB serial", listOf("Off", "Wait for a peer", "Connect to an address"), UsbLink,
+                    model.usb.mode, onDismiss) { onDismiss(); model.changeUsb(it) }
+            } else {
+                val current = when {
+                    model.usbCable -> "on"
+                    model.usb.mode != BeamMode.Off -> "serial"
+                    else -> "off"
+                }
+                ConnectionChoiceDialog("USB", current, onDismiss,
+                    listOf("off" to "Off", "on" to "ActiveSync cable", "serial" to "Serial connection…")) {
+                    if (it == "serial") serial = true
+                    else { onDismiss(); model.changeUsbCable(it == "on") }
+                }
+            }
         } else if (model.device.usbNetwork)
             ConnectionChoiceDialog("USB", if (model.usbCable) "on" else "off", onDismiss, listOf("off" to "Off", "on" to "On")) {
                 onDismiss(); model.changeUsbCable(it == "on")

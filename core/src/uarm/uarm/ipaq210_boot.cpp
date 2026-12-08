@@ -37,12 +37,14 @@ bool copyBootImage(ArmMem* memory, ReadPage readPage, unsigned page, uint32_t ad
 
 namespace {
 constexpr unsigned quickLogicIrqPin = 113;
-constexpr uint32_t cfIrq = 1u << 28, interruptSources = 0xf0000180;
+constexpr uint32_t cfIrq = 1u << 28, usbIrq = 1u << 8, interruptSources = 0xf0000180;
 }
 
 bool ipaq210Boot::QuickLogic::Attach(ArmMem* memory, Pxa3xxRegisters& board) {
     registers = &board;
-    cf.SetIrqChanged([](void* context) { static_cast<QuickLogic*>(context)->UpdateIrq(); }, this);
+    const auto changed = [](void* context) { static_cast<QuickLogic*>(context)->UpdateIrq(); };
+    cf.SetIrqChanged(changed, this);
+    usb.Attach(changed, this);
     UpdateIrq();
     // QLPowerManager and QLUSB20FN map the first two windows; pcc_quicklogic.dll maps the CF socket's.
     return memRegionAdd(memory, 0, 0x20, Access, this) &&
@@ -53,24 +55,17 @@ bool ipaq210Boot::QuickLogic::Attach(ArmMem* memory, Pxa3xxRegisters& board) {
 
 bool ipaq210Boot::QuickLogic::Access(void* context, uint32_t address, uint_fast8_t size, bool write, void* buffer) {
     auto& chip = *static_cast<QuickLogic*>(context);
+    if (address >= 0x40000) return chip.usb.Access(address - 0x40000, size, write, buffer);
     if ((size != 1 && size != 2 && size != 4) || address % size) return false;
     uint32_t* reg = nullptr;
     uint32_t mask = 0, fixed = 0;
     switch (address & ~3u) {
         case 0: fixed = 0x10042; break;  // pcc_quicklogic.dll refuses the socket without this ID.
         case 8: reg = &chip.interruptEnable; mask = interruptSources; break;
-        case 0xc: fixed = chip.cf.CardIrq() ? cfIrq : 0; break;
+        case 0xc: fixed = chip.InterruptStatus(); break;
         case 0x10: reg = &chip.control; mask = 0x20000; break;
         case 0x18: reg = &chip.usbPower; mask = 0x10; break;
-        case 0x40000: fixed = 1u << 16 | (chip.usbVbus ? 1u << 19 : 0); break; // GOTGCTL
-        case 0x40008: reg = &chip.usbAhb; mask = 0x1ff; break;
-        case 0x40010: fixed = 1u << 31; break;  // AHB idle, reset and flush commands complete.
-        case 0x40014: reg = &chip.usbControl; mask = 0x80; break;
-        case 0x40040: fixed = 0x4f542000; break;  // Synopsys OTG 2.x ID.
-        case 0x40804: reg = &chip.usbDeviceControl; mask = 3; break;
-        case 0x40440: reg = &chip.usbEndpointControl; mask = 0x1080; break;
-        case 0x40e00: reg = &chip.peripheralClocks; mask = 3; break;
-        default: break;  // No card, USB attachment or pending interrupt.
+        default: break;
     }
     const unsigned shift = (address & 3) * 8;
     if (write && reg) {
@@ -86,10 +81,12 @@ bool ipaq210Boot::QuickLogic::Access(void* context, uint32_t address, uint_fast8
     return true;
 }
 
+uint32_t ipaq210Boot::QuickLogic::InterruptStatus() const {
+    return (cf.CardIrq() ? cfIrq : 0) | (usb.Irq() ? usbIrq : 0);
+}
+
 void ipaq210Boot::QuickLogic::UpdateIrq() {
-    if (!registers) return;
-    const uint32_t status = cf.CardIrq() ? cfIrq : 0;
-    registers->SetGpioInput(quickLogicIrqPin, !(status & interruptEnable));
+    if (registers) registers->SetGpioInput(quickLogicIrqPin, !(InterruptStatus() & interruptEnable));
 }
 
 bool ipaq210Boot::MapBoard(ArmMem* memory, SocPxa3xx& soc, QuickLogic& quickLogic) {
@@ -186,7 +183,8 @@ bool ipaq210Boot::Wm9713::Write(void* context, uint32_t address, uint16_t value)
 
 void ipaq210Boot::Wm9713::SetHeadphones(bool in) {
     headphones = in;
-    soc->Registers().SetGpioInput(9, in);
+    // The stock AudioPath driver reads headset detect on GPIO95.
+    soc->Registers().SetGpioInput(95, in);
 }
 
 void ipaq210Boot::Wm9713::SetInput(const AudioInputSource* source) {

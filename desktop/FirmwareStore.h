@@ -137,6 +137,7 @@ inline QStringList mdeImages(const QString& root) {
 inline QString storedPrimaryFirmware(const QString& root, Device device) {
     if (isTreo(device)) return storedTreoPair(root).first;
     if (isMde(device)) return mdeImagePath(root, mdeImages(root).value(0));
+    if (isIpaq210(device)) return folder(root, device) + '/' + QLatin1String(ipaq210Update.name);
     return folder(root, device) + (nandBootDevice(device) ? "/boot-nand.bin" : "/nor.bin");
 }
 // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever the setting is on);
@@ -147,7 +148,7 @@ inline bool storedAnyFirmware(const QString& root, Device device) {
     return QFileInfo(anyFirmwareMarker(root, device)).isFile();
 }
 inline QString storedNand(const QString& root, Device device) {
-    if (nandBootDevice(device)) return {};
+    if (nandBootDevice(device) || isIpaq210(device)) return {};
     const auto path = isTreo(device) ? storedTreoPair(root).second : folder(root, device) + "/nand.bin";
     return QFileInfo(path).isFile() ? path : QString();
 }
@@ -248,7 +249,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         QFile file(marker);
         return file.open(QIODevice::WriteOnly);
     };
-    if (nandBootDevice(device)) {
+    if (nandBootDevice(device) || isIpaq210(device)) {
         if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
         QFile input(norPath);
         QSaveFile output(nor);
@@ -260,7 +261,8 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         qint64 count;
         while ((count = input.read(buffer, sizeof(buffer))) > 0)
             if (output.write(buffer, count) != count) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
-        if (count < 0 || output.size() != qint64(profile(device).nandSize) || !output.commit()) {
+        const auto expected = isIpaq210(device) ? ipaq210Update.bytes : profile(device).nandSize;
+        if (count < 0 || output.size() != qint64(expected) || !output.commit()) {
             setMarker(hadMarker);
             return QStringLiteral("Couldn't save the firmware.");
         }

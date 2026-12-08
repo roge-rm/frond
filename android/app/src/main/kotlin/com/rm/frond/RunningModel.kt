@@ -101,7 +101,9 @@ class RunningModel(
                 try {
                     val modemIn = device.geofox && saved.inserted &&
                         link?.request("geofox-modem-state", timeoutSeconds = 10)?.message?.startsWith("modem ") == true
-                    s = c.restoreCompactFlash(s, if (modemIn) saved.copy(inserted = false) else saved)
+                    val networkIn = device.ipaq210 && saved.inserted &&
+                        link?.request(cfNetworkCommand, timeoutSeconds = 5)?.let { it.ok && it.message != "off" } == true
+                    s = c.restoreCompactFlash(s, if (modemIn || networkIn) saved.copy(inserted = false) else saved)
                 } catch (e: Exception) {
                     startPutInError = "Couldn't restore the removable CF card" to SdCard.message(e)
                     return SdCard.State.UNKNOWN
@@ -176,8 +178,8 @@ class RunningModel(
                 waitingForGdb = false
                 readCard()
                 readZaurusSdFamily()
-                readZaurusCfNetwork()
-                readZaurusUsbDrive()
+                readCfNetworkCard()
+                readUsbHost()
                 loadUsbCable()
                 readZaurusHardware()
                 readZaurusRemote()
@@ -716,7 +718,7 @@ class RunningModel(
 
     fun refreshInstalledPrograms() {
         val control = link ?: return
-        if (!device.rx1950 || readingInstalledPrograms || waitingForGdb || busy != null) return
+        if ((!device.rx1950 && !device.ipaq210) || readingInstalledPrograms || waitingForGdb || busy != null) return
         readingInstalledPrograms = true
         installedProgramsNote = null
         activity.lifecycleScope.launch {
@@ -1298,8 +1300,11 @@ class RunningModel(
         if (reply.ok) null else reply.message
     }
 
-    fun changeUsb(mode: BeamMode) = device("Changing USB HotSync", "Couldn't change USB HotSync", false) { l ->
-        UsbLink.set(activity.applicationContext, l, mode)
+    fun changeUsb(mode: BeamMode) {
+        val label = if (device.ipaq210) "USB serial" else "USB HotSync"
+        device("Changing $label", "Couldn't change $label", false) { l ->
+            UsbLink.set(activity.applicationContext, l, mode)
+        }
     }
 
     // Windows CE: the USB cable in or out (usb-mode on or off), with the host network behind its RNDIS link.
@@ -1334,7 +1339,10 @@ class RunningModel(
 
     fun changeUsbCable(on: Boolean) = device("Changing USB", "Couldn't change USB", false) { l ->
         val reply = l.request("usb-mode", if (on) "on" else "off", timeoutSeconds = 30)
-        if (reply.ok) activity.runOnUiThread { usbCable = reply.message.startsWith("on") }
+        if (reply.ok) {
+            if (device.ipaq210) UsbLink.stop()
+            activity.runOnUiThread { usbCable = reply.message.startsWith("on") }
+        }
         if (reply.ok) null else reply.message
     }
 
@@ -1499,22 +1507,26 @@ class RunningModel(
         if (reply.ok) null else reply.message
     }
 
-    var zaurusCfNetwork by mutableStateOf<String?>(null)
+    var cfNetworkCard by mutableStateOf<String?>(null)
         private set
+    private val cfNetworkCommand get() = if (device.ipaq210) "ipaq-cf-network" else "zaurus-cf-network"
 
-    fun readZaurusCfNetwork() {
+    fun readCfNetworkCard() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb) return
+        if ((!device.zaurus && !device.ipaq210) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            val reply = withContext(Dispatchers.IO) { l.request("zaurus-cf-network", timeoutSeconds = 5) }
-            if (reply.ok) zaurusCfNetwork = reply.message
+            val reply = withContext(Dispatchers.IO) { l.request(cfNetworkCommand, timeoutSeconds = 5) }
+            if (reply.ok) cfNetworkCard = reply.message
         }
     }
 
-    fun changeZaurusCfNetwork(mode: String) =
+    fun changeCfNetworkCard(mode: String) =
         device("Changing CF card", "Couldn't change the CF card", false) { l ->
-            val reply = l.request("zaurus-cf-network", mode, timeoutSeconds = 5)
-            if (reply.ok) activity.runOnUiThread { zaurusCfNetwork = reply.message }
+            val reply = l.request(cfNetworkCommand, mode, timeoutSeconds = 30)
+            if (reply.ok) activity.runOnUiThread {
+                cfNetworkCard = reply.message
+                if (device.ipaq210) readCard()
+            }
             if (reply.ok) null else reply.message
         }
 
@@ -1537,9 +1549,21 @@ class RunningModel(
     var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(null)
         private set
 
+    var ipaqUsbDock by mutableStateOf<String?>(null)
+        private set
+    private val usbHostCommand get() = if (device.ipaq210) "ipaq-usb-host" else "zaurus-usb-host"
+    private var ipaqPrintFile by mutableStateOf<File?>(null)
+    val ipaqPrintReady get() = ipaqPrintFile != null ||
+        (ipaqUsbDock?.substringAfter(" bytes=", "0")?.toLongOrNull() ?: 0) > 0
+
     @Volatile private var usbCopyInput: java.io.InputStream? = null
 
-    private fun showZaurusUsbDrive(reply: ControlLink.Reply) {
+    private fun showUsbHost(reply: ControlLink.Reply) {
+        if (device.ipaq210) {
+            if (reply.ok) ipaqUsbDock = reply.message
+            else if (reply.code == "timeout" || reply.code == "closed") ipaqUsbDock = null
+            return
+        }
         if (reply.code == "timeout" || reply.code == "closed") zaurusUsbDriveAttached = null
         else if (reply.ok) zaurusUsbDriveAttached = when {
             reply.message == "off" -> false
@@ -1548,15 +1572,58 @@ class RunningModel(
         }
     }
 
-    fun readZaurusUsbDrive() {
+    fun readUsbHost() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb) return
+        if ((!device.zaurus && !device.ipaq210) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            showZaurusUsbDrive(withContext(Dispatchers.IO) { l.request("zaurus-usb-host", timeoutSeconds = 5) })
+            showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }
     }
 
-    fun insertZaurusUsbDrive(uri: Uri) {
+    fun changeIpaqUsbDock(choice: String) =
+        device("Changing USB dock", "Couldn't change the USB dock", false) { l ->
+            val reply = l.request(usbHostCommand, choice, timeoutSeconds = 5)
+            activity.runOnUiThread { showUsbHost(reply) }
+            if (reply.ok) null else reply.message
+        }
+
+    fun saveIpaqPrint(uri: Uri) {
+        val held = ipaqPrintFile
+        device("Saving print output", "Couldn't save print output", false) { l ->
+            val file = held ?: try {
+                val dir = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "ipaq-print-").toFile()
+                File(dir, "print.prn")
+            } catch (_: java.io.IOException) {
+                return@device "Couldn't prepare a local copy."
+            }
+            if (held == null) {
+                val reply = l.request("ipaq-usb-print", file.canonicalPath, timeoutSeconds = 30)
+                if (!reply.ok) {
+                    file.parentFile?.deleteRecursively()
+                    return@device reply.message
+                }
+                activity.runOnUiThread { showUsbHost(reply) }
+            }
+            val saved = try {
+                val out = activity.contentResolver.openOutputStream(uri, "wt")
+                out != null && out.use { stream -> file.inputStream().use { it.copyTo(stream) }; true }
+            } catch (_: java.io.IOException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (saved) file.parentFile?.deleteRecursively()
+            activity.runOnUiThread { ipaqPrintFile = if (saved) null else file }
+            if (saved) null else "Couldn't write to that file."
+        }
+    }
+
+    fun closeIpaqPrint() {
+        ipaqPrintFile?.parentFile?.deleteRecursively()
+        ipaqPrintFile = null
+    }
+
+    fun insertUsbDrive(uri: Uri) {
         val l = link ?: return
         if (busy != null || waiting()) return
         val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1569,7 +1636,7 @@ class RunningModel(
                 val reply = copyAndAttachUsbDrive(l, uri, cancel)
                 if (reply == null) note = "Cancelled"
                 else {
-                    showZaurusUsbDrive(reply)
+                    showUsbHost(reply)
                     if (!reply.ok) alert = "Couldn't insert the USB flash drive" to reply.message
                 }
             } finally {
@@ -1587,7 +1654,7 @@ class RunningModel(
             val fail = { message: String -> ControlLink.Reply(false, "image", message) }
             val limit = minOf(activity.cacheDir.usableSpace, 0xffffffffL * 512)
             val image = try {
-                File.createTempFile("zaurus-usb-", ".img", activity.cacheDir)
+                File.createTempFile("usb-host-", ".img", activity.cacheDir)
             } catch (_: java.io.IOException) {
                 return@withContext fail("Couldn't create a local copy of the image.")
             }
@@ -1599,7 +1666,7 @@ class RunningModel(
                 usbCopyInput = null
                 if (!copied) return@withContext fail("Couldn't copy the image into the available space.")
                 withContext(Dispatchers.Main.immediate) { canCancelFiles = false }
-                if (cancelled()) null else l.request("zaurus-usb-host", image.absolutePath, timeoutSeconds = 15)
+                if (cancelled()) null else l.request(usbHostCommand, image.absolutePath, timeoutSeconds = 15)
             } catch (_: java.io.IOException) {
                 if (cancelled()) null else fail("Couldn't read that disk image.")
             } catch (_: SecurityException) {
@@ -1611,9 +1678,9 @@ class RunningModel(
             }
         }
 
-    fun ejectZaurusUsbDrive() = device("Ejecting USB flash drive", "Couldn't eject the USB flash drive", false) { l ->
-        val reply = l.request("zaurus-usb-host", "off", timeoutSeconds = 5)
-        activity.runOnUiThread { showZaurusUsbDrive(reply) }
+    fun ejectUsbDrive() = device("Ejecting USB flash drive", "Couldn't eject the USB flash drive", false) { l ->
+        val reply = l.request(usbHostCommand, "off", timeoutSeconds = 5)
+        activity.runOnUiThread { showUsbHost(reply) }
         if (reply.ok) null else reply.message
     }
 
@@ -1765,12 +1832,12 @@ class RunningModel(
     // Presses the cradle's HotSync button and goes back to the Palm.
     fun hotSync() = device("Starting HotSync", "Couldn't start HotSync", true) { send(it, "hotsync") }
 
-    // Erases the Palm, after saving the running session when saveFirst is set.
+    // Saves the running session first when requested.
     fun hardReset(saveFirst: Boolean) = device(if (saveFirst) "Saving" else "Resetting", "Couldn't hard reset", true) { l ->
         runHardReset(FrondActivity.running?.session, saveFirst, onSaved = { FrondActivity.running?.savedMachine() }) { command, argument ->
             l.request(command, argument, timeoutSeconds = if (command == "save") 120 else 30)
         }.also { error ->
-            if (error == null && device.rx1950) activity.runOnUiThread {
+            if (error == null && (device.rx1950 || device.ipaq210)) activity.runOnUiThread {
                 installedPrograms = emptyList()
                 readingInstalledPrograms = false
                 installedProgramsNote = "Installed programs haven’t been read"
