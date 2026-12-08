@@ -7914,6 +7914,32 @@ static bool cpuPrvArm7100JitPlain(uint32_t word) {
     return dest != 15;
 }
 
+// ARM920T Fast blocks without a cost model (every instruction 1 clock): the kernel's exception returns, FCSE PID
+// writes and TLB invalidates run in generated code (cpuPrvJitKernelWord). FROND_JIT_KERNEL_OPS=0 turns it off.
+static bool cpuPrvJitKernelOps(const ArmCpu *cpu) {
+    static const bool on = [] {
+        const char *v = getenv("FROND_JIT_KERNEL_OPS");
+        return !v || strcmp(v, "0") != 0;
+    }();
+    return on && cpu->model == ArmCpuModel::arm920t && cpu->jitBlocks && !cpu->ic->costOn && !cpu->costMemory;
+}
+
+bool cpuJitKernelOps(const ArmCpu *cpu) { return cpuPrvJitKernelOps(cpu); }
+
+// The words cpuPrvJitKernelOps lets in: MOVS PC, Rm and SUBS PC, Rn, #imm with any register, LDM with PC and the
+// S bit (an exception return through the JIT's psr slot, a plain LDM in USR and SYS mode), and MCR p15 c13 (FCSE
+// PID) and the c8 TLB invalidates the ARM920T's coprocessor 15 takes (the JIT's p15 slot, jitCp15KernelWord920).
+static bool cpuPrvJitKernelWord(uint32_t word) {
+    if ((word >> 28) == 15) return false;
+    if ((word & 0x0ffffff0) == 0x01b0f000) return (word & 15) != 15;
+    if ((word & 0x0ff0f000) == 0x0250f000) return ((word >> 16) & 15) != 15;
+    if ((word & 0x0e508000) == 0x08508000) {
+        const uint32_t rn = (word >> 16) & 15;
+        return rn != 15 && !((word & (1u << 21)) && (word & (1u << rn)));
+    }
+    return jitCp15KernelWord920(word) && ((word >> 12) & 15) != 15;
+}
+
 bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     const uint32_t address = pc | uint32_t(thumb);
     if (unlikely(cpu->jitNativePcBreak && cpu->nativePc[0])) {
@@ -7956,6 +7982,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         if (cpu->jitBlocks && !thumb && !dacr && ((word >> 12) & 15) != 15 && (word >> 28) != 15 &&
             (cpu->model == ArmCpuModel::arm710t ? jitCp15SlotWord710(word) : jitCp15SlotWord920(word))) {
             // As below, a fetch buffer word other than memory's stays with the interpreter.
+            uint32_t buffered;
+            return !(icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word);
+        }
+        if (!thumb && cpuPrvJitKernelWord(word) && cpuPrvJitKernelOps(cpu)) {
             uint32_t buffered;
             return !(icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word);
         }
@@ -8315,6 +8345,49 @@ bool cpuArm920StepSkipAllowed(const ArmCpu *cpu) {
            !icacheArm920ContinuationPending(cpu->ic);
 }
 
+// An ARM load or store with one data access and no base writeback: LDR, STR, LDRB and STRB, and the halfword and
+// signed byte forms, with P set and W clear. Not SWP, LDRT/STRT or the doubleword forms.
+static bool cpuPrvJitSingleAccess(uint32_t w) {
+    if ((w >> 28) == 15) return false;
+    if ((w & 0x0c000000) == 0x04000000) return (w & 0x01200000) == 0x01000000 && (w & 0x02000010) != 0x02000010;
+    if ((w & 0x0e000090) == 0x00000090 && (w & 0x60) && (w & 0x01200000) == 0x01000000)
+        return (w & 0x00100000) || (w & 0x60) == 0x20;
+    return false;
+}
+
+// ARM920T Fast blocks (cpuJitKernelOps): a run that stopped at an instruction whose step only takes an abort, a
+// single access load or store (cpuPrvJitSingleAccess) whose refused access the MMU faults, or one whose fetch
+// faults, has it taken here by the same interpreter call the board's step makes. Nothing in that instruction
+// reaches a device, so it needn't wait for the board. Its clocks, or 0 when it was left to the board.
+static uint32_t cpuPrvArm920JitAbort(ArmCpu *cpu) {
+    if (cpu->model != ArmCpuModel::arm920t || !cpuArm920StepSkipAllowed(cpu) ||
+        cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active)
+        return 0;
+    const uint32_t pc = cpu->regs[REG_NO_PC];
+    // The board stops at a code hook before stepping it.
+    if (cpuArm920CodeHookAt(cpu, pc)) return 0;
+    bool fetch;
+    uint32_t word;
+    if (const FrondJitAbort *a = jitLastRefused(cpu->jit)) {
+        if (cpu->T || a->size > 4 || (a->addr & (a->size - 1)) || !cpuJitFetch(cpu, pc, &word) ||
+            !cpuPrvJitSingleAccess(word))
+            return 0;
+        const uint32_t mva = cpuPrvMva(cpu, a->addr);
+        ArmMmu *mmu = cpu->memorySystem.mmu;
+        const MMUTranslateResult r = a->write ? mmuTranslateCached<true, true>(mmu, mva, cpu->privileged)
+                                              : mmuTranslateCached<false, true>(mmu, mva, cpu->privileged);
+        if (MMU_TRANSLATE_RESULT_OK(r)) return 0;
+        fetch = false;
+    } else {
+        if (cpuJitFetch(cpu, pc, &word) || !icacheArm920FetchFault(cpu->ic, pc, cpu->T ? 2 : 4, cpu->privileged))
+            return 0;
+        fetch = true;
+    }
+    const uint32_t ran = cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(cpu, 1);
+    if (ran) jitNoteAbortTaken(fetch);
+    return ran;
+}
+
 uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span, uint32_t *instructions) {
     *stop = arm920JitExit;
     if (instructions) *instructions = 0;
@@ -8354,13 +8427,20 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
         cpu->leanDone = 0;
         cpu->leanBudget = span ? span : budget;
     }
-    if (instructions) *instructions = done;
     *stop = jitStop == FROND_JIT_BUDGET ? arm920JitBudget :
             jitStop == FROND_JIT_HALT   ? arm920JitHalt :
             jitStop == FROND_JIT_COLD   ? arm920JitCold : arm920JitExit;
     cpu->leanRun = false;
     cpu->leanJit = false;
     cpu->leanExit = false;
+    // An abort the step would take goes now, and the board goes on as after a run that used its budget.
+    if (jitStop == FROND_JIT_INTERPRET && cpuPrvJitKernelOps(cpu))
+        if (const uint32_t clocks = cpuPrvArm920JitAbort(cpu)) {
+            ran += clocks;
+            done += 1;
+            *stop = arm920JitBudget;
+        }
+    if (instructions) *instructions = done;
     return ran;
 }
 

@@ -63,6 +63,8 @@ struct Stats {
     uint64_t psr = 0;  // MSR CPSR and MOVS PC calls from generated code
     uint64_t psrInterpret = 0;  // MSR CPSRs the in-place check sent to the interpreter
     uint64_t cp15 = 0, cp15User = 0;  // MRC and MCR p15 c3 and c7 c5 1 calls, and those in user mode
+    uint64_t psrInPlace = 0, cp15Kernel = 0;  // ARM920T kernel words (cpuJitKernelOps): MSR CPSRs, PID and TLB MCRs
+    uint64_t abortData = 0, abortFetch = 0;  // ARM920T aborts the CPU took right after a run (jitNoteAbortTaken)
     struct InvalLineProfile {
         uint64_t calls = 0, samples = 0, ns = 0, sameLine = 0, clockNs = 0;
         uint32_t lastLine = 0, random = 0x9e3779b9, untilSample = 1;
@@ -190,13 +192,16 @@ struct Stats {
         fprintf(stderr,
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
-                "cp15User %llu icacheLine %llu privSwitches %llu swi %llu msrCpsrInterpret %llu\n",
+                "cp15User %llu icacheLine %llu privSwitches %llu swi %llu msrCpsrInterpret %llu msrCpsrInPlace %llu "
+                "cp15Kernel %llu abortData %llu abortFetch %llu\n",
                 (unsigned long long)codePages, (unsigned long long)unwatched, (unsigned long long)pagesWritten,
                 (unsigned long long)mapChecks, (unsigned long long)mapChanged, (unsigned long long)unwatchedDropped,
                 (unsigned long long)fetchDropped,
                 (unsigned long long)psr, (unsigned long long)writeMaps, (unsigned long long)writeProtects,
                 (unsigned long long)cp15, (unsigned long long)cp15User, (unsigned long long)icacheLine,
-                (unsigned long long)privSwitches, (unsigned long long)swi, (unsigned long long)psrInterpret);
+                (unsigned long long)privSwitches, (unsigned long long)swi, (unsigned long long)psrInterpret,
+                (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)abortData,
+                (unsigned long long)abortFetch);
         for (unsigned level = 0; level < 2; ++level) {
             const auto &m = mapping[level];
             fprintf(stderr, "jit: mapping profile %s same-table %llu new-table %llu pages %llu moved %llu "
@@ -324,11 +329,16 @@ constexpr HaltReason kSwi = HaltReason::UserDefined6;
 // (A32::UserConfig::frond_deadline_halt): a block that doesn't fit ends the run at its start, and a
 // callback whose charges pass the deadline before the block's last instruction ends it after its own.
 constexpr HaltReason kDeadline = HaltReason::UserDefined7;
+// A p15 slot FCSE PID write or TLB invalidate (jitCp15KernelWord920) ran: the run ends after its block, as at the
+// budget, so the next one starts under the new PID tag and checks the mappings.
+constexpr HaltReason kStepped = HaltReason::UserDefined8;
 
 // The instructions the p15 slot runs (jitCp15SlotWord). Each ends its block, so a user
 // mode one can be undone and handed to the interpreter, which raises the undefined
 // instruction, and the budget is checked right after it, as after an interpreted one.
-inline bool Cp15Slot(uint32_t w, bool arm920) { return arm920 ? jitCp15SlotWord920(w) : jitCp15SlotWord(w); }
+inline bool Cp15Slot(uint32_t w, bool arm920) {
+    return arm920 ? jitCp15SlotWord920(w) || jitCp15KernelWord920(w) : jitCp15SlotWord(w);
+}
 
 // The p15 slot's instructions end their block (Cp15Slot).
 // Translation and emission of a block run back to back on one thread (the guest thread or
@@ -1944,6 +1954,8 @@ struct Env final : public A32::UserCallbacks {
         if (fsr && !dataAbort.set) {
             stats.aborts++;
             dataAbort = {true, {va, uint8_t(fsr), uint8_t(size), write}};
+        } else if (!fsr && !refused.set && !dataAbort.set) {
+            refused = {true, {va, 0, uint8_t(size), write}};
         }
         if (stats.on) stats.faultAccess[va | uint64_t(size) << 32 | uint64_t(write) << 40]++;
         Fault();
@@ -2439,12 +2451,14 @@ struct Env final : public A32::UserCallbacks {
     void MemoryWrite32(A32::VAddr va, std::uint32_t v) override { MemoryWrite(va, v); }
     void MemoryWrite64(A32::VAddr va, std::uint64_t v) override { MemoryWrite(va, v); }
 
-    // An in-place MSR CPSR that couldn't run in place (psrInterpret set) has had its tick
-    // counted, so it's taken back for the interpreter's.
-    uint32_t psrInterpret = 0;
+    // An in-place MSR CPSR that couldn't run in place (psrInterpret set, to its field mask << 1 | 1) has had its
+    // tick counted, so it's taken back for the interpreter's. psrValue is the value it would write.
+    uint32_t psrInterpret = 0, psrValue = 0;
     void InterpreterFallback(A32::VAddr pc, size_t) override {
         if (psrInterpret) {
+            const uint32_t mask = psrInterpret >> 1;
             psrInterpret = 0;
+            if (PsrInPlace(pc, mask, psrValue)) return;
             stats.psrInterpret++;
             psrInterprets.fetch_add(1, std::memory_order_relaxed);
             undo = TicksAt(pc, jit->Cpsr() & 0x20);
@@ -2467,6 +2481,20 @@ struct Env final : public A32::UserCallbacks {
         // Its block didn't count it (the fork's frond_interpreted); the interpreter charges it.
         jit->HaltExecution(kInterpret);
     }
+    // ARM920T kernel words (cpuJitKernelOps): an MSR CPSR the in-place check turned down (a mode change, or an
+    // interrupt waiting) runs through cpuJitSetCpsr as SetCpsr does, with its tick already counted. The run goes
+    // on at the next instruction unless the privilege changed or an interrupt is now unmasked (AfterPsr).
+    bool PsrInPlace(uint32_t pc, uint32_t mask, uint32_t value) {
+        if (!arm920 || (jit->Cpsr() & 0x20) || !cpuJitKernelOps(cpu)) return false;
+        stats.psr++;
+        stats.psrInPlace++;
+        const uint32_t cpsr = cpuJitSetCpsr(cpu, jit->Regs().data(), jit->Cpsr(), mask, value);
+        jit->Regs()[15] = pc + 4;
+        jit->SetCpsr(cpsr);
+        AfterPsr();
+        return true;
+    }
+
     // SWI (not the semihosting ones, cpuJitPlain): PC is past it. The run ends at the
     // vector, so the next one starts there in the right privilege level's JIT with the
     // budget and slow path checked, as after an interpreted SWI. An ARM920T SWI from a
@@ -2537,6 +2565,24 @@ struct Env final : public A32::UserCallbacks {
         return 0;
     }
 
+    // LDM with PC and the S bit (frond_PSR). With an SPSR: CPSR = SPSR, then the loaded PC loses bit 0 in Thumb
+    // and bits 1:0 in ARM, as the interpreter does. In USR and SYS mode the S bit means nothing there, so it is a
+    // plain ARMv4T LDM: bits 1:0 cleared, CPSR left as it was.
+    static std::uint64_t LdmReturn(void *arg, std::uint32_t target, std::uint32_t) {
+        Env &e = *static_cast<Env *>(arg);
+        const uint32_t mode = e.jit->Cpsr() & 0x1f;
+        if (mode == 0x10 || mode == 0x1f) {
+            e.jit->Regs()[15] = target & ~3u;
+            return 0;
+        }
+        stats.psr++;
+        const uint32_t cpsr = cpuJitExceptionReturn(e.cpu, e.jit->Regs().data(), e.jit->Cpsr(), target);
+        e.jit->Regs()[15] = target & ((cpsr & 0x20) ? ~1u : ~3u);
+        e.jit->SetCpsr(cpsr);
+        e.AfterPsr();
+        return 0;
+    }
+
     struct Cp15Op {
         Env *env;
         uint32_t pc, rd, word;
@@ -2578,6 +2624,21 @@ struct Env final : public A32::UserCallbacks {
         cpuJitSetDomain(e.cpu, value);
         e.CheckGen();
         e.AfterIo();
+        return 0;
+    }
+
+    // FCSE PID write or TLB invalidate (jitCp15KernelWord920) through the interpreter's coprocessor handler. The
+    // run ends after this block (kStepped), so the next one picks up the PID tag and mapping changes.
+    static std::uint64_t Cp15Kernel(void *arg, std::uint32_t value, std::uint32_t) {
+        const Cp15Op &op = *static_cast<Cp15Op *>(arg);
+        Env &e = *op.env;
+        stats.cp15++;
+        stats.cp15Kernel++;
+        if (!cpuJitPrivileged(e.cpu) || !cpuJitCp15Xfer(e.cpu, op.word, &value)) {
+            e.Cp15User(op.pc);
+            return 0;
+        }
+        e.jit->HaltExecution(kStepped);
         return 0;
     }
 
@@ -2707,6 +2768,8 @@ struct Env final : public A32::UserCallbacks {
         bool set = false;
         FrondJitAbort fault{};
     } dataAbort;
+    // The first access the run refused without a fault status (the ARM920T's lean path), for jitLastRefused.
+    Abort refused;
     struct WmmxXfer {
         Env *env;
         bool cp1, N, store;
@@ -2770,13 +2833,15 @@ struct PsrCoprocessor final : public A32::Coprocessor {
     CallbackOrAccessOneWord CompileSendOneWord(bool, unsigned opc, A32::CoprocReg, A32::CoprocReg, unsigned) override {
         if (opc == 2) return cpuJitInterruptMaskWord(env->cpu);
         if (opc == 3) return cpuJitAccessPcSlot(env->cpu);
-        if (opc == 5) return &env->psrInterpret;
         return std::monostate{};
     }
-    // opc 0: MSR CPSR, opc 1: MSR SPSR (written whole, mask ignored), opc 2: MOVS PC.
+    // opc 0: MSR CPSR, opc 1: MSR SPSR (written whole, mask ignored), opc 2: MOVS PC, opc 3: LDM^ with PC,
+    // opc 5: an in-place MSR CPSR's interpreter flag and value (psrInterpret).
     CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned opc, A32::CoprocReg) override {
         if (opc == 0) return Callback{&Env::SetCpsr, env};
         if (opc == 2) return Callback{&Env::ExceptionReturn, env};
+        if (opc == 3) return Callback{&Env::LdmReturn, env};
+        if (opc == 5) return std::array<std::uint32_t *, 2>{&env->psrInterpret, &env->psrValue};
         return std::array<std::uint32_t *, 2>{cpuJitSpsr(env->cpu), &ignored};
     }
     // opc1 0: MRS SPSR. 1 and 2: the waiting interrupts and the I and F bytes, for an
@@ -2809,6 +2874,7 @@ struct Cp15Coprocessor final : public A32::Coprocessor {
                                                unsigned opc2) override {
         if (two || opc1 || cp15Pc == ~0u) return std::monostate{};
         if (crn == A32::CoprocReg::C3) return Callback{&Env::Cp15Write, env->Cp15Current()};
+        if (env->arm920 && jitCp15KernelWord920(cp15Word)) return Callback{&Env::Cp15Kernel, env->Cp15Current()};
         if (crn == A32::CoprocReg::C7 && crm == A32::CoprocReg::C5 && opc2 == 1)
             return Callback{&Env::Cp15InvalLine, env->Cp15Current()};
         if (crn == A32::CoprocReg::C7) {
@@ -2938,6 +3004,7 @@ struct FrondJit {
     A32::Jit::CompileThread mode{};
     unsigned ahead = 0;
     FrondJitAbort abort{};  // the last run's, for FROND_JIT_ABORT
+    FrondJitAbort refused{};  // the last run's refused access, size 0 for none (jitLastRefused)
     const Env *running = nullptr;  // the level jitRun is in, for jitRanNow
     // Pages a store dropped code from, whose line flags are worked out again before the next run
     // (jitPrvRemask): physical pages (ARM920T Fast blocks) and host pages.
@@ -2958,6 +3025,8 @@ struct FrondJit {
 
 
 const FrondJitAbort &jitLastAbort(const FrondJit *j) { return j->abort; }
+
+const FrondJitAbort *jitLastRefused(const FrondJit *j) { return j->refused.size ? &j->refused : nullptr; }
 
 template <typename F>
 void jitPrvEach(FrondJit *j, F f) {
@@ -3581,6 +3650,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.ran = 0;
     e.undo = 0;
     e.dataAbort.set = false;
+    e.refused.set = false;
     e.guardExitPage = ~0u;
     j->running = &e;
     e.queuedExit = false;
@@ -3593,7 +3663,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     if (e.verifyArena) jitPrvEach(j, [](Env &level) { level.VerifyArena(); });
 #endif
-    jit.ClearHalt(kInterpret | kSlowPath | kFault | kCold | kPrivilege | kSwi | kDeadline);
+    jit.ClearHalt(kInterpret | kSlowPath | kFault | kCold | kPrivilege | kSwi | kDeadline | kStepped);
     if (e.rewindPc != ~0u) {
         jit.Regs()[15] = e.rewindPc;
         e.rewindPc = ~0u;
@@ -3614,6 +3684,8 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     }
     if (Has(hr, kInterpret)) stats.interpret++;
     if (Has(hr, kSlowPath)) stats.halt++;
+    j->refused = e.refused.set && !e.dataAbort.set ? e.refused.fault : FrondJitAbort{};
+    e.refused.set = false;
     if (e.dataAbort.set) {
         j->abort = e.dataAbort.fault;
         e.dataAbort.set = false;
@@ -3658,6 +3730,18 @@ unsigned jitPidTags(const FrondJit *j, uint64_t *restarts) {
 }
 
 uint64_t jitFaultExits() { return stats.fault; }
+
+void jitNoteAbortTaken(bool fetch) { (fetch ? stats.abortFetch : stats.abortData)++; }
+
+void jitAbortsTaken(uint64_t *data, uint64_t *fetch) {
+    *data = stats.abortData;
+    *fetch = stats.abortFetch;
+}
+
+void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
+    *psr = stats.psrInPlace;
+    *cp15 = stats.cp15Kernel;
+}
 
 uint64_t jitTranslated() { return stats.translated.load(); }
 

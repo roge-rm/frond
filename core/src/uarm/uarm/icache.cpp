@@ -241,6 +241,23 @@ bool icacheArm920Fetch(struct icache* ic, uint32_t va, unsigned size, bool privi
     return icachePrvArm920Fetch(ic, va, size, privileged, fsr, word, &from);
 }
 
+uint_fast8_t icacheArm920FetchFault(struct icache* ic, uint32_t va, unsigned size, bool privileged) {
+    if (!ic->arm920LeanWord || ic->arm920Prefetched || ic->arm920ContinuationCount || (size != 2 && size != 4) ||
+        (va & (size - 1)))
+        return 0;
+    if (va < 0x02000000u && ic->fcsePid) va |= *ic->fcsePid;
+    // The lean word (cpuPrvLeanStepWord) answers from a decode line held for this mode without a translation.
+    const struct icacheline* line = ic->cache + calculateIndex(va);
+    if (line->revision == ic->revision && line->tag == calculateTag(va) &&
+        line->fetchKey == icacheFetchKey(ic, privileged))
+        return 0;
+    uint_fast8_t fsr = 0;
+    uint32_t pa;
+    bool cacheable;
+    if (icachePrvTranslateV4T<true>(ic, va, privileged, &fsr, pa, cacheable)) return 0;
+    return fsr;
+}
+
 bool icacheArm920Prefetch(struct icache* ic, uint32_t va, unsigned size, bool privileged,
                           uint_fast8_t* fsr, uint32_t* word) {
     ic->arm920Prefetched = false;
