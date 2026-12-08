@@ -3515,7 +3515,7 @@ class Runner {
         }
         // A jog panel beside the screen or the buttons is drawn straight on the window, after the strip
         // so the strip's texture can't cover the part beside the buttons.
-        if (deviceHasSidebar(controls)) drawDeviceSidebar(renderer, controls, lcd.Width(), InputHeight(), s, pressed, view, artState);
+        if (controls.sideTabWidth > 0) drawDeviceSidebar(renderer, controls, lcd.Width(), InputHeight(), s, pressed, view);
         if (fitted && deviceTexture) {
             SDL_SetRenderTarget(renderer, nullptr);
             SDL_RenderSetViewport(renderer, nullptr);

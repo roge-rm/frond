@@ -73,10 +73,6 @@ struct DeviceControlProfile {
     // The side tab is on the keyboard's half (the NX70V's): with the keyboard shown it sits left of
     // the keyboard in every placement, so nothing is beside the LCD.
     bool sideTabOnBase{false};
-    // Strip units of body either side of the screen (the TH55's, UX's and VZ90's), drawn on the
-    // sidebar canvases beside it and added to the window's width on both sides. The strip is then
-    // the body's whole width, the screen starting screenMargin units in.
-    int screenMargin{0};
     // First strip row of the keyboard when rows follow it (the UX's front keys); -1 for a keyboard
     // at the strip's foot. Hiding it closes the gap.
     int keyboardTop{-1};
@@ -1037,113 +1033,107 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile nx70vProfile{320,330,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::nx70v,0.5f,1,0,214,clieJogTab(-236,208),clieJogWidth,
                                                    0,0,0,0,true};
-    // CLIE PEG-UX50 and UX40 open, at real proportions measured off a photo from above (2 units a
-    // pixel of the 480x320 screen): the graphite lid's frame either side of the screen and below
-    // it, then the pearl base as wide as the lid. Its deck carries the 50 round keys in five
-    // rows, then the front edge has the Jog Dial (a wheel rolled up and down, pressed in),
-    // BACK, Web, CLIE Mail and Date Book. Capture/REC is on the right of the hinge on the real
-    // one and goes in the app's top bar.
+    // CLIE PEG-UX50 and UX40: the pearl keyboard deck at real proportions measured off a photo
+    // from above, scaled to the screen's width. The 50 round keys in five rows, then the front
+    // edge's Jog Dial (a wheel rolled up and down, pressed in), BACK, Web, CLIE Mail and Date Book.
+    // Capture/REC is on the hinge on the real one and goes in the app's top bar.
     static const DeviceButton ux50[] = {
-        {keyIdJogUp, {141,500,69,15}, "Jog up", DeviceControlIcon::up, 2},
-        {keyIdJogPress, {141,515,69,16}, "Jog press", DeviceControlIcon::select, 2, DeviceControlSection::main, {141,500,69,46}},
-        {keyIdJogDown, {141,531,69,15}, "Jog down", DeviceControlIcon::down, 2},
-        {keyIdBack, {248,508,53,33}, "Back", DeviceControlIcon::back, 6},
-        {keyIdHard1, {327,508,74,33}, "Web", DeviceControlIcon::web, 6},
-        {keyIdHard2, {416,508,74,33}, "CLIE Mail", DeviceControlIcon::inbox, 6},
-        {keyIdHard3, {504,508,74,33}, "Date Book", DeviceControlIcon::calendar, 6},
-        {uxKey(0), {41,102,44,40}, "1", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(1), {95,102,44,40}, "2", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(2), {152,102,44,40}, "3", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(3), {208,102,44,40}, "4", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(4), {264,102,44,40}, "5", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(5), {320,102,44,40}, "6", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(6), {376,102,44,40}, "7", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(7), {435,102,44,40}, "8", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(8), {493,102,44,40}, "9", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(9), {550,102,44,40}, "0", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(10), {609,102,50,40}, "Backspace", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(11), {44,177,48,42}, "Q", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(12), {103,177,48,42}, "W", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(13), {163,177,48,42}, "E", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(14), {225,177,48,42}, "R", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(15), {286,177,48,42}, "T", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(16), {349,177,48,42}, "Y", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(17), {412,177,48,42}, "U", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(18), {473,177,48,42}, "I", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(19), {538,177,48,42}, "O", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(20), {602,177,48,42}, "P", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(21), {27,250,48,42}, "@", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(22), {87,250,48,42}, "A", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(23), {146,250,48,42}, "S", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(24), {209,250,48,42}, "D", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(25), {270,250,48,42}, "F", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(26), {332,250,48,42}, "G", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(27), {395,250,48,42}, "H", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(28), {458,250,48,42}, "J", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(29), {522,250,48,42}, "K", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(30), {585,250,48,42}, "L", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(31), {38,325,54,42}, "Shift", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(32), {115,325,48,42}, "Z", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(33), {176,325,48,42}, "X", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(34), {237,325,48,42}, "C", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(35), {301,325,48,42}, "V", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(36), {363,325,48,42}, "B", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(37), {425,325,48,42}, "N", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(38), {488,325,48,42}, "M", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(39), {550,325,48,42}, "Page up", DeviceControlIcon::legend, 21.0f, kb},
-        {uxKey(40), {613,315,52,62}, "Enter", DeviceControlIcon::legend, 26.0f, kb},
-        {uxKey(41), {38,401,46,40}, "Ctrl", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(42), {100,401,46,40}, "Tab", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(43), {166,401,46,40}, "Blue shift", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(44), {235,401,118,40}, "Space", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(45), {370,401,46,40}, "Comma", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(46), {432,401,46,40}, "Full stop", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(47), {494,401,46,40}, "Left", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(48), {551,401,46,40}, "Page down", DeviceControlIcon::legend, 20.0f, kb},
-        {uxKey(49), {609,401,46,40}, "Right", DeviceControlIcon::legend, 20.0f, kb},
+        {keyIdJogUp, {128,412,69,15}, "Jog up", DeviceControlIcon::up, 2},
+        {keyIdJogPress, {128,427,69,16}, "Jog press", DeviceControlIcon::select, 2, DeviceControlSection::main, {128,412,69,46}},
+        {keyIdJogDown, {128,443,69,15}, "Jog down", DeviceControlIcon::down, 2},
+        {keyIdBack, {235,420,53,33}, "Back", DeviceControlIcon::back, 6},
+        {keyIdHard1, {314,420,74,33}, "Web", DeviceControlIcon::web, 6},
+        {keyIdHard2, {403,420,74,33}, "CLIE Mail", DeviceControlIcon::inbox, 6},
+        {keyIdHard3, {491,420,74,33}, "Date Book", DeviceControlIcon::calendar, 6},
+        {uxKey(0), {28,14,44,40}, "1", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(1), {82,14,44,40}, "2", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(2), {139,14,44,40}, "3", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(3), {195,14,44,40}, "4", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(4), {251,14,44,40}, "5", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(5), {307,14,44,40}, "6", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(6), {363,14,44,40}, "7", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(7), {422,14,44,40}, "8", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(8), {480,14,44,40}, "9", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(9), {537,14,44,40}, "0", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(10), {596,14,50,40}, "Backspace", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(11), {31,89,48,42}, "Q", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(12), {90,89,48,42}, "W", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(13), {150,89,48,42}, "E", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(14), {212,89,48,42}, "R", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(15), {273,89,48,42}, "T", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(16), {336,89,48,42}, "Y", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(17), {399,89,48,42}, "U", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(18), {460,89,48,42}, "I", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(19), {525,89,48,42}, "O", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(20), {589,89,48,42}, "P", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(21), {14,162,48,42}, "@", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(22), {74,162,48,42}, "A", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(23), {133,162,48,42}, "S", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(24), {196,162,48,42}, "D", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(25), {257,162,48,42}, "F", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(26), {319,162,48,42}, "G", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(27), {382,162,48,42}, "H", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(28), {445,162,48,42}, "J", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(29), {509,162,48,42}, "K", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(30), {572,162,48,42}, "L", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(31), {25,237,54,42}, "Shift", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(32), {102,237,48,42}, "Z", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(33), {163,237,48,42}, "X", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(34), {224,237,48,42}, "C", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(35), {288,237,48,42}, "V", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(36), {350,237,48,42}, "B", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(37), {412,237,48,42}, "N", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(38), {475,237,48,42}, "M", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(39), {537,237,48,42}, "Page up", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(40), {600,227,52,62}, "Enter", DeviceControlIcon::legend, 26.0f, kb},
+        {uxKey(41), {25,313,46,40}, "Ctrl", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(42), {87,313,46,40}, "Tab", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(43), {153,313,46,40}, "Blue shift", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(44), {222,313,118,40}, "Space", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(45), {357,313,46,40}, "Comma", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(46), {419,313,46,40}, "Full stop", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(47), {481,313,46,40}, "Left", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(48), {538,313,46,40}, "Page down", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(49), {596,313,46,40}, "Right", DeviceControlIcon::legend, 20.0f, kb},
     };
-    static const DeviceControlProfile ux50Profile{704,552,ux50,std::size(ux50),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::ux50,0.3f,1,0,412,{0,0,0,0},0,
-                                                  0,0,0,0,false,112,60};
+    static const DeviceControlProfile ux50Profile{666,466,ux50,std::size(ux50),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::ux50,0.3f,1,0,384,{0,0,0,0},0,
+                                                  0,0,0,0,false,0};
     // The UX40 has the same front; it differs at the hinge (no camera), which isn't drawn.
-    static const DeviceControlProfile ux40Profile{704,552,ux50,std::size(ux50),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::ux40,0.3f,1,0,412,{0,0,0,0},0,
-                                                  0,0,0,0,false,112,60};
-    // CLIE PEG-TH55 at real proportions (1 unit a pixel of the 320x480 screen), measured off
-    // Sony's front view: the black body, a dark gunmetal plate with a thin silver line round the
-    // screen's glass, the dark chin, and the four small square keys along the bottom edge with
-    // their icons on them: Date Book, CLIE Memo, Data (データ活用) and CLIE Organizer. The Jog
-    // Dial, BACK and the left and right keys are on the back: the jog and BACK are the shared
-    // side tab beside the screen's upper half, left and right aren't in the bar.
+    static const DeviceControlProfile ux40Profile{666,466,ux50,std::size(ux50),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::ux40,0.3f,1,0,384,{0,0,0,0},0,
+                                                  0,0,0,0,false,0};
+    // CLIE PEG-TH55 (1 unit a pixel of the 320x480 screen), like the T415: the charcoal strip
+    // under the LCD with four small square keys set into it, their icons on them: Date Book, CLIE
+    // Memo, Data (データ活用) and CLIE Organizer. The Jog Dial, BACK and the left and right keys
+    // are on the back: the jog and BACK are the shared side tab beside the screen's upper half,
+    // left and right aren't in the bar.
     static const DeviceButton th55[] = {
-        {keyIdHard1, {92,110,36,30}, "Date Book", DeviceControlIcon::calendar, 4},
-        {keyIdHard2, {164,110,36,30}, "CLIE Memo", DeviceControlIcon::notes, 4},
-        {keyIdHard3, {236,110,36,30}, "データ活用", DeviceControlIcon::tasks, 4},
-        {keyIdHard4, {308,110,36,30}, "CLIE Organizer", DeviceControlIcon::memo, 4},
+        {keyIdHard1, {34,12,36,30}, "Date Book", DeviceControlIcon::calendar, 4},
+        {keyIdHard2, {106,12,36,30}, "CLIE Memo", DeviceControlIcon::notes, 4},
+        {keyIdHard3, {178,12,36,30}, "データ活用", DeviceControlIcon::tasks, 4},
+        {keyIdHard4, {250,12,36,30}, "CLIE Organizer", DeviceControlIcon::memo, 4},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
     };
-    static const DeviceControlProfile th55Profile{436,150,th55,std::size(th55),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::th55,0.3f,1,0,0,clieJogTab(-424,208),clieJogWidth,
-                                                  0,0,0,0,false,58};
-    // CLIE PEG-VZ90 at real proportions measured off Sony's front view (1 unit a pixel of the
-    // 480x320 OLED): the black brushed bezel with a speaker grille either side of the screen and
-    // its band below, then the silver panel: Movie, Music, a small BACK, the disc jog, a small
+    static const DeviceControlProfile th55Profile{320,54,th55,std::size(th55),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::th55,0.3f,1,0,0,clieJogTab(-424,208),clieJogWidth};
+    // CLIE PEG-VZ90: the silver panel under the OLED at real proportions measured off Sony's
+    // front view, scaled to the screen's width: Movie, Music, a small BACK, the disc jog, a small
     // Data key (データ活用), Photo and CLIE Organizer, each mark printed over its key. The disc
     // turns (deviceDialSteps); its halves are jog up and down round the hub, jog press.
     static const DeviceButton vz90[] = {
-        {keyIdHard1, {21,173,71,25}, "Movie", DeviceControlIcon::media, 12.5f},
-        {keyIdHard2, {113,173,71,25}, "Music", DeviceControlIcon::music, 12.5f},
-        {keyIdBack, {203,176,37,20}, "Back", DeviceControlIcon::back, 10},
-        {keyIdJogPress, {292,166,40,40}, "Jog press", DeviceControlIcon::select, 20},
-        {keyIdJogUp, {246,120,132,66}, "Jog up", DeviceControlIcon::up, 66, DeviceControlSection::main, {246,120,132,132}},
-        {keyIdJogDown, {246,186,132,66}, "Jog down", DeviceControlIcon::down, 66, DeviceControlSection::main, {246,120,132,132}},
-        {keyIdHard3, {384,176,37,20}, "データ活用", DeviceControlIcon::tasks, 10},
-        {keyIdHard4, {440,173,71,25}, "Photo", DeviceControlIcon::media, 12.5f},
-        {keyIdHome, {532,173,71,25}, "CLIE Organizer", DeviceControlIcon::memo, 12.5f},
+        {keyIdHard1, {21,75,71,25}, "Movie", DeviceControlIcon::media, 12.5f},
+        {keyIdHard2, {113,75,71,25}, "Music", DeviceControlIcon::music, 12.5f},
+        {keyIdBack, {203,78,37,20}, "Back", DeviceControlIcon::back, 10},
+        {keyIdJogPress, {292,68,40,40}, "Jog press", DeviceControlIcon::select, 20},
+        {keyIdJogUp, {246,22,132,66}, "Jog up", DeviceControlIcon::up, 66, DeviceControlSection::main, {246,22,132,132}},
+        {keyIdJogDown, {246,88,132,66}, "Jog down", DeviceControlIcon::down, 66, DeviceControlSection::main, {246,22,132,132}},
+        {keyIdHard3, {384,78,37,20}, "データ活用", DeviceControlIcon::tasks, 10},
+        {keyIdHard4, {440,75,71,25}, "Photo", DeviceControlIcon::media, 12.5f},
+        {keyIdHome, {532,75,71,25}, "CLIE Organizer", DeviceControlIcon::memo, 12.5f},
     };
-    static const DeviceControlProfile vz90Profile{624,257,vz90,std::size(vz90),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::vz90,0.5f,1,0,0,{0,0,0,0},0,
-                                                  0,0,0,0,false,72};
+    static const DeviceControlProfile vz90Profile{624,166,vz90,std::size(vz90),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::vz90,0.5f,1};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
     switch(art) {
         case DeviceArt::tx: return txProfile;
@@ -1229,10 +1219,6 @@ inline int deviceControlsUnits(const DeviceControlProfile& profile, const Device
     if(deviceControlsAround(profile,view) || deviceControlsBare(profile,view))return 0;
     return view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
 }
-// Something is drawn beside the screen: a side tab, panels or the body's margins.
-inline bool deviceHasSidebar(const DeviceControlProfile& profile) {
-    return profile.sideTabWidth>0 || profile.panelWidth>0 || profile.screenMargin>0;
-}
 inline int deviceKeyboardTop(const DeviceControlProfile& profile) {
     return profile.keyboardTop>=0 ? profile.keyboardTop : profile.height-profile.keyboardHeight;
 }
@@ -1278,12 +1264,11 @@ inline int deviceScreenTop(const DeviceControlProfile& profile, const DeviceCont
 inline int deviceScreenLeft(const DeviceControlProfile& profile, const DeviceControlView& view={}) {
     if(deviceControlsAround(profile,view))
         return (profile.panelWidth+(deviceJogLandscape(profile,view)==JogLandscape::beside ? profile.sideTabWidth : 0))/profile.unit;
-    return profile.screenMargin/profile.unit+
-           (view.sideTab && !deviceSideTabBelowScreen(profile,view) && !deviceSideTabBesideButtons(profile,view)
-                ? profile.sideTabWidth/profile.unit : 0);
+    return view.sideTab && !deviceSideTabBelowScreen(profile,view) && !deviceSideTabBesideButtons(profile,view)
+               ? profile.sideTabWidth/profile.unit : 0;
 }
 inline int deviceControlsWidth(const DeviceControlProfile& profile, int screenWidth, const DeviceControlView& view={}) {
-    return screenWidth+deviceScreenLeft(profile,view)+profile.screenMargin/profile.unit+
+    return screenWidth+deviceScreenLeft(profile,view)+
            (deviceControlsAround(profile,view) ? profile.panelWidth/profile.unit : 0);
 }
 // Top and bottom of the side tab's keys, in side tab units.
@@ -1297,11 +1282,12 @@ inline std::pair<int,int> deviceSideTabKeys(const DeviceControlProfile& profile)
     }
     return {top,bottom};
 }
-// Strips scaled to the screen's width: the Zodiac's, and the Device Emulator's, whose skins
-// grow with the screen.
+// Strips scaled to the screen's width: the Zodiac's, the Device Emulator's, whose skins grow
+// with the screen, and the UX's and VZ90's, drawn at real proportions wider than the screen.
 inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
     return profile.style==DeviceControlStyle::zodiac || profile.style==DeviceControlStyle::deviceEmulator ||
-           profile.style==DeviceControlStyle::deviceEmulatorSmartphone;
+           profile.style==DeviceControlStyle::deviceEmulatorSmartphone || profile.style==DeviceControlStyle::ux50 ||
+           profile.style==DeviceControlStyle::ux40 || profile.style==DeviceControlStyle::vz90;
 }
 // Strip units to window pixels: x=left+sx*scale, y=screenHeight+top+sy*scale; the Zodiac's strip is
 // scaled to the screen's width so it fits at 90 and 270 too. Side tab units map
