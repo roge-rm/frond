@@ -230,6 +230,20 @@ class MachineSettingsTest {
         }
     }
 
+    @Test fun fixedSizesGoToTheCoreAsFixedScales() {
+        assertEquals("fixed:1.5", ScreenSize.X1_5.arg())
+        assertEquals("fixed:3", ScreenSize.X1_5.arg(lowRes = true))
+        assertEquals("fixed:2", ScreenSize.X2.arg())
+        assertEquals("fit=fixed:3 smooth=off buttons=on", MachineSettings(ScreenSize.X3).displayArgument())
+        assertEquals("fit=fixed:2 smooth=off buttons=on", MachineSettings(ScreenSize.X1).displayArgument(lowRes = true))
+        assertEquals(listOf("--window-fit", "fixed:1.5"), MachineSettings(ScreenSize.X1_5).arguments().take(2))
+        assertEquals("fit", ScreenSize.FIT.arg())
+        assertEquals("whole", ScreenSize.WHOLE.arg())
+        assertEquals("fill", ScreenSize.FILL.arg())
+        assertEquals(listOf("Fit", "Whole steps", "1×", "1.5×", "2×", "3×", "Fill"), ScreenSize.entries.map { it.label })
+        assertEquals(ScreenSize.X1_5, MachineSettings.from(JSONObject().put("size", "X1_5"), MachineSettings()).size)
+    }
+
     @Test fun displayArgumentMatchesLaunchArguments() {
         assertEquals("fit=fit smooth=off buttons=on", MachineSettings().displayArgument())
         assertEquals("fit=whole smooth=on buttons=on", MachineSettings(ScreenSize.WHOLE, smoothing = true).displayArgument())

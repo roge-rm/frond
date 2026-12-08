@@ -225,8 +225,8 @@ data class MachineSettings(
     // tg50Controls: Show keyboard and the jog controls; jogControls: the jog controls on their own.
     fun arguments(soundSupported: Boolean = true, tg50Controls: Boolean = false, m68k: Boolean = false, colourLcd: Boolean = false,
                   jogControls: Boolean = tg50Controls, gamepadSupported: Boolean = false, touchHidden: Boolean = false,
-                  headphonesSupported: Boolean = false): List<String> = buildList {
-        addAll(listOf("--window-fit", this@MachineSettings.size.arg))
+                  headphonesSupported: Boolean = false, lowRes: Boolean = false): List<String> = buildList {
+        addAll(listOf("--window-fit", this@MachineSettings.size.arg(lowRes)))
         if (gamepadSupported) this@MachineSettings.gamepad?.let { addAll(listOf("--gamepad", if (it) "on" else "off")) }
         if (smoothing) add("--smooth-lcd")
         if (tg50Controls && !showKeyboard) add("--hide-keyboard")
@@ -281,8 +281,9 @@ data class MachineSettings(
 
     // The core's display command argument, for changing these while it runs.
     fun displayArgument(tg50Controls: Boolean = false, m68k: Boolean = false, colourLcd: Boolean = false,
-                        jogControls: Boolean = tg50Controls, gamepadSupported: Boolean = false, touchHidden: Boolean = false): String = buildString {
-        append("fit=${this@MachineSettings.size.arg} smooth=${if (smoothing) "on" else "off"}")
+                        jogControls: Boolean = tg50Controls, gamepadSupported: Boolean = false, touchHidden: Boolean = false,
+                        lowRes: Boolean = false): String = buildString {
+        append("fit=${this@MachineSettings.size.arg(lowRes)} smooth=${if (smoothing) "on" else "off"}")
         if (tg50Controls) append(" keyboard=${if (showKeyboard) "on" else "off"}")
         if (jogControls) append(" jog=${if (touchHidden) JogControls.HIDDEN.arg else this@MachineSettings.jogControls.arg}")
         if (gamepadSupported) append(" jog-landscape=${if (touchHidden) JogLandscape.HIDDEN.arg else jogLandscape.arg}")

@@ -6,11 +6,20 @@ import android.content.SharedPreferences
 import java.io.File
 import android.content.pm.ActivityInfo
 
-// How the device fills the phone screen. arg is the core's --window-fit value.
-enum class ScreenSize(val label: String, val arg: String) {
+// How the device fills the phone screen. The core's --window-fit value is arg(); a fixed size is drawn at
+// that many pixels per device pixel (twice that on a 160-pixel screen, as on the desktop), centred, and
+// the core brings it down to Fit when it doesn't fit the view.
+enum class ScreenSize(val label: String, private val mode: String, private val scale: Double = 0.0) {
     FIT("Fit", "fit"),
     WHOLE("Whole steps", "whole"),
-    FILL("Fill", "fill"),
+    X1("1×", "fixed", 1.0),
+    X1_5("1.5×", "fixed", 1.5),
+    X2("2×", "fixed", 2.0),
+    X3("3×", "fixed", 3.0),
+    FILL("Fill", "fill");
+
+    fun arg(lowRes: Boolean = false): String =
+        if (mode == "fixed") "fixed:${(if (lowRes) scale * 2 else scale).toString().removeSuffix(".0")}" else mode
 }
 
 // PROGRAM follows the Zodiac's display orientation or the Zaurus's swivel switch. On other devices it follows the phone.

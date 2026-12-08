@@ -3595,7 +3595,7 @@ int main(int argc, char** argv) {
             throw runtime_error("invalid window scale: " + value);
         });
     program.add_argument("--window-fit")
-        .help("fit the device to a resizable window: fit, whole or fill")
+        .help("fit the device to a resizable window: fit, whole, fill or fixed:SCALE")
         .action([](const string& value) {
             WindowFit fit;
             if (!parseWindowFit(value, fit)) throw runtime_error("invalid window fit: " + value);

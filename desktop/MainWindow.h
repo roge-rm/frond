@@ -14,6 +14,7 @@
 #include "SdExchange.h"
 #include "FirmwareInput.h"
 #include "SessionStore.h"
+#include "SizeBox.h"
 #include "ControlsEditor.h"
 #include "LinkClient.h"
 #include "RunningBar.h"
@@ -258,6 +259,10 @@ class MainWindow : public QMainWindow {
     void showDevice(const QString& id);
     QString deviceLabel() const;
     frondFirmware::Device currentDevice() const;
+    // The window scale in quarter steps of the Size choice in prefs; resolvedScale is what the running window uses.
+    int sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const;
+    void followLayout(int oldQuarters, const frondSessions::Preferences& before);
+    int resolvedScale{4};
     QString outputFile(const QString& title, const QString& filter, const QString& defaultName);
     DesktopClient client;
     DanaViewController danaView{client, this};
@@ -301,7 +306,7 @@ class MainWindow : public QMainWindow {
     QLabel* psionModelLabel{nullptr};
     QComboBox* psionModelBox{nullptr};
     QCheckBox *rumbleToggle{nullptr}, *fastAudioToggle{nullptr};
-    QSlider* sizeSlider{nullptr};
+    SizeBox* sizeSlider{nullptr};
     QComboBox *jogBox{nullptr}, *jogLandscapeBox{nullptr}, *speedBox{nullptr}, *engineBox{nullptr};
     QLabel *sizeLabel{nullptr}, *jogLabel{nullptr}, *jogLandscapeLabel{nullptr}, *speedLabel{nullptr}, *engineLabel{nullptr}, *engineNote{nullptr};
     QByteArray listGeometry;    // the list window's geometry while a machine runs

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include "Dialogs.h"
+#include "SizeBox.h"
 #include "../core/src/uarm/native/SiboWindowFit.h"
 #include "FirmwareStore.h"
 #include "CardStore.h"
@@ -831,12 +832,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     auto* displayLayout = new QVBoxLayout(display);
     displayLayout->addLayout(modelRow);
     scaleLabel = new QLabel(display);
-    windowScale = new QSlider(Qt::Horizontal, display);
+    windowScale = new SizeBox(display);
     windowScale->setObjectName("windowScale");
-    windowScale->setRange(4, 8);
-    windowScale->setTickInterval(1);
-    windowScale->setTickPosition(QSlider::TicksBelow);
-    windowScale->setToolTip(tr("1× to 2× in 0.25 steps."));
+    scaleLabel->setText(tr("Size"));
     smoothLcd = new QCheckBox(tr("Smooth pixels"), display);
     smoothLcd->setObjectName("smoothLcd");
     showMips = new QCheckBox(tr("Show CPU speed"), display);
@@ -1314,11 +1312,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     fastAudio->setChecked(prefs.fastAudio);
     headphonesIn->setChecked(prefs.headphonesIn);
     rumble->setChecked(prefs.rumble);
-    connect(windowScale, &QSlider::valueChanged, this, [this](int value) {
-        this->automaticScale = false;
-        scaleLabel->setText(tr("Size: %1×").arg(value / 4.0));
-    });
-    scaleLabel->setText(tr("Size: %1×").arg(windowScale->value() / 4.0));
+    connect(windowScale, &QComboBox::currentIndexChanged, this, [this] { this->automaticScale = false; });
 }
 
 // Music output and its file or port, on the Zodiac only. The ports are listed the first time MIDI device shows.
@@ -1372,7 +1366,7 @@ void fillSpeedBox(QComboBox* box, bool m68k, const QString& name) {
     box->setCurrentIndex(std::max(0, box->findData(m68k && name == QLatin1String("8x") ? QStringLiteral("uncapped") : name)));
 }
 
-int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly) {
+QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly) {
     const auto& display = frondFirmware::profile(device).frontend;
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
     if (screenOnly) {
@@ -1424,9 +1418,23 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
     }
     // Draw a 160-pixel Palm LCD at twice its pixel size at 1×.
     if (display.width == 160) width *= 2, height *= 2;
+    return {width, height};
+}
+
+int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly) {
+    const auto size = deviceWindowSize(device, keyboard, jog, screenOnly);
     const auto* screen = QGuiApplication::primaryScreen();
     const auto available = screen ? screen->availableGeometry().size() : QSize();
-    return int(4 * fittingWindowScale(width, height, available.width(), available.height()));
+    return int(4 * fittingWindowScale(size.width(), size.height(), available.width(), available.height()));
+}
+
+int sizeChoiceQuarters(int size, Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly) {
+    if (size >= 4) return size;
+    const auto device_ = deviceWindowSize(device, keyboard, jog, screenOnly);
+    const auto* screen = QGuiApplication::primaryScreen();
+    const auto available = screen ? screen->availableGeometry().size() : QSize();
+    // Room for the window's frame and the running bar.
+    return frondSessions::sizeQuarters(size, device_.width(), device_.height(), available.width() - 16, available.height() - 96);
 }
 
 frondSessions::Preferences MachineSettings::values() const {
@@ -1774,7 +1782,6 @@ void MachineSettings::setDevice(Device device) {
         const QSignalBlocker blocked(windowScale);
         windowScale->setValue(fittingScaleQuarters(device, showKeyboard->isChecked(),
             frondSessions::JogControls(jogControls->currentData().toInt()), screenOnly->isChecked()));
-        scaleLabel->setText(tr("Size: %1×").arg(windowScale->value() / 4.0));
     }
 }
 

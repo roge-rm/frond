@@ -237,7 +237,7 @@ void usage() {
             "                 [--sync-folder DIR] [--sync-profile NAME] [--sync-machine KEY] [--sync-user NAME] [--sync-network]\n"
             "                 [--gdb PORT] [--smooth-lcd] [--desktop-socket PATH] [--save-on-disconnect FILE]\n"
             "                 [--dana-view \"keyboard=auto zoom=2 pointer=touch\"]\n"
-            "                 [--window-fit fit|whole|fill] [--window-hidden] [--window-background RRGGBB] [--audio-period FRAMES]\n"
+            "                 [--window-fit fit|whole|fill|fixed:SCALE] [--window-hidden] [--window-background RRGGBB] [--audio-period FRAMES]\n"
             "                 [--battery \"max|level N|host N [charging|battery]\"] (default max charging)\n"
             "FILE is a ROM or a saved session. --run-for runs headless for that many guest seconds.\n"
             "The desktop's ARM-only options are taken and ignored."

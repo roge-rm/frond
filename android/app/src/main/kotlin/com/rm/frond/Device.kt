@@ -172,6 +172,8 @@ data class Device internal constructor(
     val infraredKeyboard: Boolean get() = runs(INFRARED_KEYBOARD)
     // A CLIE with the jog side tab gets the Jog controls choice; with a silkscreen it has no
     // keyboard, so the keyboard choice puts them beside the silkscreen and buttons.
+    // A 160-pixel screen is drawn at twice its pixel size at 1×.
+    val lowRes: Boolean get() = width == 160
     val jogControls: Boolean get() = sideTabWidth > 0
     val jogBesideButtons: Boolean get() = sideTabWidth > 0 && silkscreenHeight > 0
     private val pxaPalm: Boolean get() = when (id) {

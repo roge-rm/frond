@@ -53,7 +53,7 @@ struct DisplaySettings {
     }
 };
 
-// Parses "fit=none|fit|whole|fill smooth=on|off keyboard=on|off jog=hidden|screen|keyboard
+// Parses "fit=none|fit|whole|fill|fixed:SCALE smooth=on|off keyboard=on|off jog=hidden|screen|keyboard
 // jog-landscape=hidden|beside|under|over buttons=on|off", each field optional but at least one given. keyboard
 // and jog settings are only accepted on devices with those controls.
 inline bool parseDisplayChange(const std::string& text, bool keyboardControls, bool jogControls,

@@ -3,12 +3,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 // How a resizable window holds the device. none keeps the fixed window scale in the
 // top left; fit keeps the device's shape at the largest size that fits; whole uses the
-// largest whole multiple that fits; fill stretches the device to the whole window.
-enum class WindowFit { none, fit, whole, fill };
+// largest whole multiple that fits; fill stretches the device to the whole window; fixed draws it at
+// fixedWindowScale() device pixels per pixel (never larger than fit would), centred.
+enum class WindowFit { none, fit, whole, fill, fixed };
+
+// The scale of WindowFit::fixed, set when "fixed:<scale>" is parsed. One window per process.
+inline float& fixedWindowScale() {
+    static float scale = 1.f;
+    return scale;
+}
 
 // Where the device sits in the window, in window coordinates.
 struct WindowLayout {
@@ -20,7 +28,13 @@ inline bool parseWindowFit(const std::string& value, WindowFit& fit) {
     if (value == "fit") fit = WindowFit::fit;
     else if (value == "whole") fit = WindowFit::whole;
     else if (value == "fill") fit = WindowFit::fill;
-    else return false;
+    else if (value.rfind("fixed:", 0) == 0) {
+        char* end = nullptr;
+        const float scale = std::strtof(value.c_str() + 6, &end);
+        if (end == value.c_str() + 6 || *end || !(scale >= 0.25f && scale <= 16.f)) return false;
+        fixedWindowScale() = scale;
+        fit = WindowFit::fixed;
+    } else return false;
     return true;
 }
 
@@ -48,8 +62,9 @@ inline WindowLayout fitWindowLayout(WindowFit fit, int deviceWidth, int deviceHe
         layout.scaleY = scaleY;
     } else {
         float scale = std::min(scaleX, scaleY);
-        // A window smaller than the device falls back to fitting.
+        // A window smaller than the device falls back to fitting; a fixed scale too big for the window is clamped to fit.
         if (fit == WindowFit::whole && scale >= 1) scale = std::floor(scale);
+        if (fit == WindowFit::fixed) scale = std::min(scale, fixedWindowScale());
         layout.scaleX = layout.scaleY = scale;
     }
     layout.width = std::min(windowWidth, int(std::lround(deviceWidth * layout.scaleX)));

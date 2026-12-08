@@ -65,7 +65,7 @@ inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
 
 // What only this app reads: the window size, the bar and the peripheral choices, as each app names its own.
 inline QJsonObject desktopExtras(const frondSessions::Preferences& p) {
-    QJsonObject o{{"scale", std::clamp(p.scale, 4, 8)}, {"barMode", p.barMode}};
+    QJsonObject o{{"scale", frondSessions::sizeValid(p.scale) ? p.scale : 4}, {"barMode", p.barMode}};
     if (p.peripheralsSet)
         for (auto [key, value] : {std::pair<const char*, const QString*>{"infrared", &p.infrared}, {"serial", &p.serial},
                                   {"usb", &p.usb}, {"bluetooth", &p.bluetooth}})
@@ -164,7 +164,7 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
     if (const auto touch = s.value("touchControls").toString(); touch == "app" || touchControlsValid(touch))
         p.touchControls = touch == "app" ? QString() : touch;
     if (const auto mode = extra.value("barMode").toString(); mode == "autohide" || mode == "space") p.barMode = mode;
-    if (extra.value("scale").isDouble() && extra.value("scale").toInt() >= 4 && extra.value("scale").toInt() <= 8) p.scale = extra.value("scale").toInt();
+    if (extra.value("scale").isDouble() && extra.value("scale").toInt() >= 0 && extra.value("scale").toInt() <= 16) p.scale = frondSessions::sizeChoice(extra.value("scale").toInt());
     if (const auto d = s.value("deviceEmulator").toObject(); !d.isEmpty()) {
         auto text = [&](const char* key, std::initializer_list<const char*> names, QString& to) {
             const auto value = d.value(key).toString();
