@@ -149,7 +149,7 @@ class MachineSettingsDialog : public QDialog {
 };
 
 // Lists the stored firmware under 'root' and removes what the user picks.
-void showStoredFirmware(QWidget* parent, const QString& root);
+void showStoredFirmware(QWidget* parent, const QString& root, const QString& sessionsFolder);
 
 // Copies firmware images into the firmware folder under 'root'.
 class QFormLayout;

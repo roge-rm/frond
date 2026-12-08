@@ -82,6 +82,8 @@ class RunningBarState {
     var soundKey by mutableStateOf(false)
     var powerKey by mutableStateOf(false)
     var recordKey by mutableStateOf(false)
+    // The record key is down, from a hold or from a TalkBack click.
+    var recording by mutableStateOf(false)
     var keyboardKey by mutableStateOf(false)
     var menuOpen by mutableStateOf(false)
     // Bar buttons that don't fit the width and are listed in More instead.
@@ -226,21 +228,22 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
                 if (i !in moved) BarButton(option.onClick, button, option.enabled, option.icon)
             }
             // Switch access and TalkBack can't hold, so a click on the button toggles recording.
-            var recordToggled by remember { mutableStateOf(false) }
             if (state.recordKey) IconButton({}, Modifier.size(button).semantics(mergeDescendants = true) {
-                onClick(label = if (recordToggled) "Stop recording" else "Record") {
-                    recordToggled = !recordToggled
-                    actions.record(recordToggled)
+                onClick(label = if (state.recording) "Stop recording" else "Record") {
+                    state.recording = !state.recording
+                    actions.record(state.recording)
                     true
                 }
             }.pointerInput(Unit) {
                 // Held down to record: the key is down for as long as the finger is.
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    state.recording = true
                     actions.record(true)
                     try {
                         do { val event = awaitPointerEvent() } while (event.changes.any { it.pressed })
                     } finally {
+                        state.recording = false
                         actions.record(false)
                     }
                 }

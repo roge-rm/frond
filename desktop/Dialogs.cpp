@@ -408,8 +408,8 @@ void FirmwareDialog::reject() {
 }
 
 // The firmware stored for each device, with Remove. Machines of a device can't start without its firmware.
-void showStoredFirmware(QWidget* parent, const QString& root) {
-    struct Entry { QString label; std::function<void()> remove; };
+void showStoredFirmware(QWidget* parent, const QString& root, const QString& sessionsFolder) {
+    struct Entry { QString label; std::function<void()> remove; Device device{}; };
     QDialog dialog(parent);
     dialog.setWindowTitle(QObject::tr("Stored firmware"));
     dialog.setObjectName("storedFirmwareDialog");
@@ -430,6 +430,8 @@ void showStoredFirmware(QWidget* parent, const QString& root) {
         entries.clear();
         list->clear();
         for (auto d : frondFirmware::devices) {
+            const auto before = entries.size();
+            struct Tag { std::vector<Entry>& all; size_t from; Device device; ~Tag() { for (auto i = from; i < all.size(); ++i) all[i].device = device; } } tag{entries, before, d};
             if (frondFirmware::isMde(d)) {
                 for (const auto& id : frondFirmware::mdeImages(root))
                     entries.push_back({frondFirmware::deviceName(d) + QStringLiteral(" · ") + frondFirmware::mdeImageLabel(root, id),
@@ -437,12 +439,15 @@ void showStoredFirmware(QWidget* parent, const QString& root) {
             } else if (frondFirmware::isTreo(d)) {
                 for (const auto& variant : frondFirmware::treoInstalled(root))
                     entries.push_back({frondFirmware::deviceName(d) + QStringLiteral(" · ") + variant, [root, variant] {
-                        QDir(frondFirmware::treoVariantFolder(root, variant)).removeRecursively();
+                        for (const char* file : {"/nor.bin", "/nand.bin"}) QFile::remove(frondFirmware::treoVariantFolder(root, variant) + file);
                         if (frondFirmware::treoSelected(root) == variant || frondFirmware::treoSelected(root).isEmpty())
                             if (const auto left = frondFirmware::treoInstalled(root); !left.isEmpty()) frondFirmware::selectTreo(root, left.first());
                     }});
             } else if (frondFirmware::ready(root, d)) {
-                entries.push_back({frondFirmware::deviceName(d), [root, d] { QDir(frondFirmware::folder(root, d)).removeRecursively(); }});
+                entries.push_back({frondFirmware::deviceName(d), [root, d] {
+                    // Only the images go; the any-firmware mark stays for the machines added with it.
+                    for (const char* file : {"/nor.bin", "/nand.bin", "/boot-nand.bin"}) QFile::remove(frondFirmware::folder(root, d) + file);
+                }});
             }
         }
         for (const auto& e : entries) list->addItem(e.label);
@@ -455,9 +460,12 @@ void showStoredFirmware(QWidget* parent, const QString& root) {
     QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
         const int row = list->currentRow();
         if (row < 0 || row >= int(entries.size())) return;
-        if (!confirmVerb(&dialog, QObject::tr("Remove firmware"),
-                         QObject::tr("Remove the %1 firmware? Machines of this device can't start until you import it again.").arg(entries[row].label),
-                         QObject::tr("Remove"))) return;
+        QStringList users;
+        for (const auto& info : frondSessions::list(sessionsFolder))
+            if (info.device == frondFirmware::deviceId(entries[row].device)) users << info.name;
+        auto text = QObject::tr("Remove the %1 firmware? Saved machines still start. New machines of this device need the firmware again.").arg(entries[row].label);
+        if (!users.isEmpty()) text += QStringLiteral("\n\n") + QObject::tr("Machines of this device: %1").arg(users.join(QStringLiteral(", ")));
+        if (!confirmVerb(&dialog, QObject::tr("Remove firmware"), text, QObject::tr("Remove"))) return;
         entries[row].remove();
         fill();
     });
@@ -497,8 +505,13 @@ QString FirmwareDialog::importImages() {
         }
     }
     // Importing over firmware that's already stored with a different file asks first.
-    if (!nor->text().isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic && !frondFirmware::isMde(detected) &&
-        frondFirmware::ready(root, detected) && !sameContents(nor->text(), frondFirmware::storedPrimaryFirmware(root, detected)) &&
+    // Treo variants add side by side and an MDE image is stored by its own id, so only a device with one NOR is compared; the
+    // Zodiac's update is compared by the ROM it holds.
+    QTemporaryDir compareScratch;
+    const auto compareNor = (!nor->text().isEmpty() && frondFirmware::isZodiac(detected)) ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
+    if (!nor->text().isEmpty() && !compareNor.isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic &&
+        !frondFirmware::isMde(detected) && !frondFirmware::isTreo(detected) &&
+        frondFirmware::ready(root, detected) && !sameContents(compareNor, frondFirmware::storedPrimaryFirmware(root, detected)) &&
         !confirmVerb(this, tr("Replace firmware"), tr("The %1 firmware is already stored. Replace it with this file?").arg(frondFirmware::deviceName(detected)), tr("Replace")))
         return frondSessions::cancelledText();
     QString error;
@@ -1481,6 +1494,8 @@ void MachineSettings::setNewMachine() {
 void MachineSettings::addToConnections(QWidget* widget) {
     auto* grid = qobject_cast<QGridLayout*>(peripherals->layout());
     widget->setParent(peripherals);
+    // Connections shows for a device with no rows of its own (the Device Emulator) when it holds this button.
+    peripherals->setVisible(true);
     grid->addWidget(widget, grid->rowCount(), 0, 1, 3, Qt::AlignLeft);
 }
 void MachineSettings::offerSync(bool serialSync, bool infraredSync) {

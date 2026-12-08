@@ -1390,7 +1390,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     file->addAction(tr("Messaging Centre…"), this, [this] { showMessages(); })->setObjectName("messagingCentreAction");
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
-    file->addAction(tr("S&tored firmware…"), this, [this] { showStoredFirmware(this, firmwareRoot()); })->setObjectName("storedFirmware");
+    file->addAction(tr("S&tored firmware…"), this, [this] { showStoredFirmware(this, firmwareRoot(), sessionFolder()); })->setObjectName("storedFirmware");
     file->addAction(tr("&Settings…"), this, [this] { settingsDialog->exec(); });
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -3491,10 +3491,10 @@ void MainWindow::refreshSessions(const QString& select) {
         // The device is left out when the machine is still called that.
         if (!label.isEmpty() && label != info.name) parts << label;
         if (info.old) parts << tr("Saved by an older Frond");
-        else if (info.saved) parts << tr("Saved %1").arg(QLocale().toString(info.when, QStringLiteral("MMM d, h:mm AP")))
-                                   << tr("%1 MB").arg(QString::number(info.size / 1e6, 'f', 1));
+        else if (info.saved) parts << tr("Saved %1").arg(QLocale().toString(info.when, QLocale::ShortFormat))
+                                   << tr("%1 MB").arg(QLocale().toString(info.size / 1e6, 'f', 1));
         else parts << tr("Not saved");
-        // "<device> · Saved <date> · <size>", the same as the Android list
+        // "<device> · Saved <date> · <size>", the date, time and number in the locale's format, as on Android
         const auto detail = parts.join(QString::fromUtf8(" · "));
         auto* item = new QListWidgetItem(sessionList);
         item->setData(Qt::UserRole, info.path);

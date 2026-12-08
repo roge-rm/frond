@@ -49,8 +49,14 @@ fun FirmwareScreen(model: HomeModel) {
     val picked = form.device
     val importIt = { form.import { d, _ -> model.firmwareImported(d) } }
     toRemove?.let { d ->
-        DestructiveConfirm("Remove the ${d.label} firmware?", "Machines of this device can't start until you import it again.", "Remove", { removing = null }) {
-            Firmware.folder(context, d).deleteRecursively()
+        val users = model.sessions.filter { it.device == d }.map { it.name }
+        val text = "Saved machines still start. New machines of this device need the firmware again." +
+            (if (d.treo650) " All the Treo 650 firmware variants are removed." else "") +
+            (if (users.isNotEmpty()) "\n\nMachines of this device: ${users.joinToString(", ")}" else "")
+        DestructiveConfirm("Remove the ${d.label} firmware?", text, "Remove", { removing = null }) {
+            // Only the images go; the any-firmware mark and the Treo's variant choice stay for the machines added with them.
+            val folder = Firmware.folder(context, d)
+            folder.walkTopDown().maxDepth(2).filter { it.isFile && it.name.endsWith(".bin") }.forEach { it.delete() }
             changes++
             model.reload()
         }
@@ -73,7 +79,7 @@ fun FirmwareScreen(model: HomeModel) {
             Button(
                 enabled = form.canImport,
                 shape = MaterialTheme.shapes.small,
-                onClick = { if (picked != null && form.norUri != null && Firmware.ready(context, picked)) replacing = true else importIt() },
+                onClick = { if (picked != null && form.norUri != null && replacesStored(context, picked)) replacing = true else importIt() },
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) { Text(if (form.busy) "Copying" else "Import") }
             if (form.busy) Progress()
@@ -81,8 +87,29 @@ fun FirmwareScreen(model: HomeModel) {
             if (storedDevices.isEmpty()) Text("No firmware stored", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             for (d in storedDevices) ListItem(
                 headlineContent = { Text(d.label) },
-                trailingContent = { TextButton(onClick = { removing = d.id }) { Text("Remove") } },
+                trailingContent = { TextButton(enabled = !form.busy, onClick = { removing = d.id }) { Text("Remove") } },
             )
+        }
+    }
+}
+
+// True when the picked file would replace different stored firmware. A Treo adds a variant and a Device Emulator
+// image is stored by its own id, so neither asks.
+private fun replacesStored(context: android.content.Context, device: Device): Boolean {
+    if (device.treo650 || device.deviceEmulator || !Firmware.ready(context, device)) return false
+    val picked = Firmware.picked(context)
+    val stored = Firmware.primaryFirmware(context, device)
+    if (!picked.isFile || !stored.isFile || picked.length() != stored.length()) return picked.isFile
+    val x = ByteArray(1 shl 20)
+    val y = ByteArray(1 shl 20)
+    picked.inputStream().use { a ->
+        stored.inputStream().use { b ->
+            while (true) {
+                val n = a.readNBytes(x, 0, x.size)
+                val m = b.readNBytes(y, 0, y.size)
+                if (n != m || !java.util.Arrays.equals(x, 0, n, y, 0, n)) return true
+                if (n < x.size) return false
+            }
         }
     }
 }
