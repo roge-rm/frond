@@ -312,6 +312,7 @@ On Android the controls sit in a bar along the top of the running machine. Taps 
 - Applications, Storage, Display and Connections open as a sheet over the bottom of the screen, or at the side in landscape, so the screen stays in view. Tap outside it or press back to close it. Files… opens full screen.
 - Display is one list with Display, Audio, Game controller, Battery and Speed headings (Rotate is in Display). Engine in Speed is greyed: it applies at the next start. Connections has infrared, Bluetooth, serial, USB HotSync, the Dana's USB port and Wi-Fi, the debugger and HotSync.
 - Hide bar leaves a small handle at the top edge. Tap it or swipe down on it to bring the bar back. Whether the bar shows is remembered for each machine. In landscape the bar is shorter.
+- ⋮ → Touch controls hides or shows the bar, its handle, the keyboard button, the jog panels and the drawn keyboards for this machine. With them hidden, Back shows the bar and Back again hides it.
 - Top bar (in Edit settings and the Display sheet) is Auto-hide or Own space. Auto-hide puts the bar over the screen and hides it after a few seconds without a touch. Own space moves the screen down to leave room for it, in portrait and landscape. With little room left, the bar goes over the Palm instead.
 
 ### Linux bar and panels
@@ -361,11 +362,12 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 |---|---|
 | Size (Linux) | 1× to 2× in quarter steps. It starts at the largest that fits the screen. |
 | Size (Android) | Fit, Whole steps or Fill. |
-| Top bar (Android) | Auto-hide or Own space. See above. |
+| Top bar | Auto-hide or Own space. See above. On Linux it is there when the device is inside Frond's window: Auto-hide puts the bar over the device, it comes back when the pointer touches its strip. New machines start on Auto-hide. |
 | Smooth pixels | Softens the LCD. Pixels are sharp by default. |
 | Show CPU speed | Not on the 68k Palms and Dana. Shows the clock in MHz the emulated device is running at (the Zodiac shows million instructions a second), in a small box at the bottom right of the screen, updated every second. Where the device can't be embedded in the window (Wayland, Windows, macOS) it follows the engine under the machine name instead, like "Fast · 312 MHz". Off by default. It is in the Display panel too and is saved with the machine. |
-| Screen only | SIBO models, Series 5 and 5mx families, Osaris and Geofox One. Hides the frame and its controls and scales the LCD into the available space. |
-| Show keyboard | Treo 650, TG50, iPAQ h4350, HP 360LX and the Psions. It draws the keyboard under the screen on the Treo 650, the h4350, the HP 360LX and the Psions. |
+| Screen only | Every device. Hides the frame, the button bar and its controls and scales the LCD into the available space. The Palm OS devices keep the Graffiti area. |
+| Touch controls | Show, Hide or Hide with a controller (the default), set in the app settings and overridden per machine. Hidden takes away the on-screen buttons, jog panels and drawn keyboards, and on Android the bar and the keyboard button. Touch controls in the Machine menu (⋮ on Android) switches it for the machine. |
+| Show keyboard | Treo 650, TG50, iPAQ h4350, HP 360LX, Device Emulator and the Psions. It draws the keyboard under the screen. Off while Screen only is on. |
 | Jog controls, Jog in landscape | TG50 only. Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
 | Low-latency audio | Less delay between a tap and the sound. See below. |
@@ -375,7 +377,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the Zaurus at 416 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
 | Engine | Exact or Fast. See [Engines](#engines). New machines start on Fast. The 68k Palms, the Danas and the HP 360LX only run Exact, so it never shows there. |
 
-Android also has Settings in the home menu: Orientation (follow the phone, portrait or landscape), the controller keys, and under Advanced the gdb server and its port.
+Android also has Settings in the home menu: Orientation (follow the phone, portrait or landscape), Touch controls, the controller keys, and under Advanced the gdb server and its port. On Linux Touch controls is in Settings.
 
 The button bars and silkscreens are drawn at the chosen size. The E3 uses the E2 button bar, with its input area drawn by Palm OS.
 
@@ -458,8 +460,8 @@ panning. The machine keeps your zoom and position when the window changes size.
 
 The keyboard choices are Automatic, Compact, Full Dana and Hidden. Automatic
 uses the compact keyboard in a narrow window, the full keyboard when it fits,
-and hides it when a physical keyboard is detected. Desktop starts with the
-onscreen keyboard hidden. Full Dana remains available as a manual choice.
+and hides it when a physical keyboard is detected. New machines start on Automatic
+and Fit on both apps. Full Dana remains available as a manual choice.
 
 On the compact keyboard, use the symbols page for punctuation and Fn for Dana's
 app and function keys. Tap a modifier once for the next key, again to hold it,
