@@ -86,6 +86,7 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The h4350 and rx1950 start with Windows Mobile's screen alignment, then its setup; to calibrate again later use Settings, System, Screen.
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device, when it was saved and its size. "Saved by an older Frond" rows can only be deleted.
+- **Export settings…** and **Import settings…** are in the File menu (the ⋮ menu on Android) for the app's settings and every machine's, and in a machine's row menu for that machine alone. Export asks whether to put everything in one file, or make one file for the app and one for each machine. Import lists what it will change and asks before applying it, and leaves out anything it can't use (a machine that isn't set up here, one that is open, one of a different device). A machine's file only goes onto a machine of the same device. The file is JSON and both apps read it. The window size, the peripheral choices and the controls are each app's own, so those only carry between the same app. Firmware, cards, saved machines, folders, SoundFont and MIDI choices and connections to other Fronds are never in it.
 - **Hard reset** clears user data from the device. **Save first** in its prompt saves the machine before erasing. The T|X, E2, E3, Palm Z22, TG50, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31 erases at once and starts at Welcome. The Zire 72 erases at once and starts at calibration. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
@@ -412,6 +413,8 @@ Off by default. On the T|X, E2, E3 and Zire 72 with their qualified firmware, it
 On the Zire 31, Treo 650, TG50, h4350, rx1950 and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
 
 ## Buttons, keys and controllers
+
+In a machine's Controls, **Copy from…** takes the controls of another machine of the same device.
 
 Click or tap the buttons under the screen and the silkscreen areas. Click and hold to hold a button, and chords of different buttons work. Holds are released when the window loses focus.
 

@@ -1,0 +1,34 @@
+{
+  "frondSettings": 1,
+  "app": {
+    "resume": false,
+    "allowUnsupportedRoms": true,
+    "debugger": true,
+    "debuggerPort": 2200,
+    "debuggerNetwork": false,
+    "android": { "immersive": false },
+    "desktop": { "something": 1 }
+  },
+  "machines": [
+    {
+      "name": "Tungsten",
+      "device": "palm-tx",
+      "settings": {
+        "smoothing": true,
+        "sound": false,
+        "engine": "fast",
+        "speed": "2x",
+        "contrast": 70,
+        "barShown": false,
+        "batteryMode": "level",
+        "batteryLevel": 40,
+        "batteryCharging": false,
+        "infrared": "off",
+        "futureKey": "ignored"
+      },
+      "desktop": { "scale": 6, "controllerMap": "a:app2,dpup:up" },
+      "android": { "size": "WHOLE", "barMode": "space" }
+    }
+  ],
+  "futureTopLevel": 1
+}

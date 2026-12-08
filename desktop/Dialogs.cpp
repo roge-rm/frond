@@ -873,6 +873,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
             controllerPrefs.controllerMapSet = !defaults;
             controllerPrefs.controllerMap = defaults ? QString() : QString::fromStdString(map.encode());
         });
+        dialog.setCopySources(controlsSources);
         dialog.exec();
     });
     layout->addWidget(controllerGroup);

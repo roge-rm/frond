@@ -8,6 +8,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +45,8 @@ import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +66,7 @@ import com.rm.frond.Cards
 import com.rm.frond.Device
 import com.rm.frond.HomeModel
 import com.rm.frond.Session
+import com.rm.frond.SettingsTransfer
 import com.rm.frond.Sessions
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,6 +93,48 @@ fun HomeScreen(model: HomeModel) {
         val app = context.applicationContext
         model.runCopy("Couldn't export the machine", "Machine exported", reload = false) { Sessions.export(app, s, uri) }
     }
+    // Settings export and import. The machine a row's export or import is for is kept while the file picker is open.
+    val scope = rememberCoroutineScope()
+    var askExport by remember { mutableStateOf(false) }
+    var settingsFor by remember { mutableStateOf<Session?>(null) }
+    var plan by remember { mutableStateOf<SettingsTransfer.Plan?>(null) }
+    val app = context.applicationContext
+    fun fail(text: String) { model.alert = "Settings" to text }
+    fun writeJob(done: String, work: () -> Unit) {
+        scope.launch {
+            val error = withContext(Dispatchers.IO) { try { work(); null } catch (e: Exception) { "Couldn't write the settings." } }
+            if (error != null) fail(error) else model.notice = done
+        }
+    }
+    val exportAllFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) writeJob("Settings exported") { SettingsTransfer.write(app, uri, SettingsTransfer.allText(app)) }
+    }
+    val exportTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) writeJob("Settings exported") { SettingsTransfer.writeFolder(app, uri) }
+    }
+    val exportMachineFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val s = settingsFor
+        settingsFor = null
+        if (uri != null && s != null) writeJob("Settings exported") { SettingsTransfer.write(app, uri, SettingsTransfer.machineText(app, s) ?: throw java.io.IOException()) }
+    }
+    fun planFrom(uri: android.net.Uri, make: (String) -> Pair<String?, SettingsTransfer.Plan?>) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try { make(SettingsTransfer.read(app, uri)) } catch (e: Exception) { "Couldn't read that file." to null }
+            }
+            result.first?.let { fail(it); return@launch }
+            val found = result.second ?: return@launch
+            if (!found.changed) model.alert = "Import settings" to ("Nothing to change.\n\n" + found.lines.joinToString("\n")) else plan = found
+        }
+    }
+    val importAllFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) planFrom(uri) { SettingsTransfer.planAll(app, it) }
+    }
+    val importMachineFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val s = settingsFor
+        settingsFor = null
+        if (uri != null && s != null) planFrom(uri) { SettingsTransfer.planMachine(app, s, it) }
+    }
     // Cleared after the snackbar has shown: clearing it first would leave composition and cancel it.
     val notice = model.notice
     LaunchedEffect(notice) {
@@ -109,6 +157,14 @@ fun HomeScreen(model: HomeModel) {
                             DropdownMenuItem(text = { Text("Import machine…") }, onClick = {
                                 menu = false
                                 importSession.launch(arrayOf("*/*"))
+                            })
+                            DropdownMenuItem(text = { Text("Export settings…") }, enabled = !busy && !model.running, onClick = {
+                                menu = false
+                                askExport = true
+                            })
+                            DropdownMenuItem(text = { Text("Import settings…") }, enabled = !busy && !model.running, onClick = {
+                                menu = false
+                                importAllFile.launch(arrayOf("*/*"))
                             })
                             DropdownMenuItem(text = { Text("Cards…") }, onClick = {
                                 menu = false
@@ -159,7 +215,13 @@ fun HomeScreen(model: HomeModel) {
             items(model.sessions, key = { it.id }) { s ->
                 SessionRow(s, onMenu = { model.refreshRunning() }, editable = !busy && !model.running, onEdit = { model.edit(it) }, onOpen = { model.start(s) }, onRename = { renaming = it }, onDuplicate = {
                     duplicating = it
-                }, onDelete = { deleting = it }, onExport = {
+                }, onDelete = { deleting = it }, onExportSettings = {
+                    settingsFor = it
+                    exportMachineFile.launch(SettingsTransfer.fileName(it.name))
+                }, onImportSettings = {
+                    settingsFor = it
+                    importMachineFile.launch(arrayOf("*/*"))
+                }, onExport = {
                     exporting = it
                     exportSession.launch("${it.name}.zip")
                 })
@@ -170,6 +232,38 @@ fun HomeScreen(model: HomeModel) {
     }
 
     CopyingDialog(model)
+    if (askExport) {
+        AlertDialog(
+            onDismissRequest = { askExport = false },
+            title = { Text("Export settings") },
+            text = { Text("Put everything in one file, or make one file for the app and one for each machine?") },
+            confirmButton = { TextButton(onClick = { askExport = false; exportAllFile.launch("Frond settings.json") }) { Text("One file") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { askExport = false }) { Text("Cancel") }
+                    TextButton(onClick = { askExport = false; exportTree.launch(null) }) { Text("Separate files") }
+                }
+            },
+        )
+    }
+    plan?.let { p ->
+        AlertDialog(
+            onDismissRequest = { plan = null },
+            title = { Text("These settings will change") },
+            text = { Text(p.lines.joinToString("\n"), Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = {
+                TextButton(onClick = {
+                    plan = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { p.apply() }
+                        model.reload()
+                        model.notice = "Settings imported"
+                    }
+                }) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { plan = null }) { Text("Cancel") } },
+        )
+    }
     model.alert?.let { (title, text) ->
         AlertDialog(
             onDismissRequest = { model.alert = null },
@@ -260,6 +354,8 @@ private fun SessionRow(
     onDuplicate: (Session) -> Unit,
     onDelete: (Session) -> Unit,
     onExport: (Session) -> Unit,
+    onExportSettings: (Session) -> Unit,
+    onImportSettings: (Session) -> Unit,
 ) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -284,6 +380,8 @@ private fun SessionRow(
                     DropdownMenuItem(text = { Text("Rename…") }, enabled = !s.old, onClick = { menu = false; onRename(s) })
                     DropdownMenuItem(text = { Text("Duplicate") }, enabled = editable && !s.old, onClick = { menu = false; onDuplicate(s) })
                     DropdownMenuItem(text = { Text("Export…") }, enabled = s.saved && !s.old, onClick = { menu = false; onExport(s) })
+                    DropdownMenuItem(text = { Text("Export settings…") }, enabled = editable && !s.old, onClick = { menu = false; onExportSettings(s) })
+                    DropdownMenuItem(text = { Text("Import settings…") }, enabled = editable && !s.old, onClick = { menu = false; onImportSettings(s) })
                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete(s) })
                 }
             }

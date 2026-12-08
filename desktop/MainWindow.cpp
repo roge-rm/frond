@@ -29,6 +29,8 @@
 #include <QPainter>
 #include <QAction>
 #include "ControlsEditor.h"
+#include "SettingsFile.h"
+#include <QInputDialog>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -66,6 +68,7 @@
 #include <QInputDialog>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QJsonArray>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
@@ -1365,6 +1368,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* file = menuBar()->addMenu(tr("&File"));
     importAction = file->addAction(tr("&Import machine…"), this, &MainWindow::importSessionDialog);
     importAction->setShortcut(QKeySequence::Open);
+    file->addAction(tr("Export settings…"), this, &MainWindow::exportSettings)->setObjectName("exportSettingsAction");
+    file->addAction(tr("Import settings…"), this, &MainWindow::importSettingsDialog)->setObjectName("importSettingsAction");
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
     file->addAction(tr("&Paired Fronds…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
     file->addAction(tr("Messaging Centre…"), this, [this] { showMessages(); })->setObjectName("messagingCentreAction");
@@ -3529,6 +3534,13 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
     auto* exportAction = menu->addAction(tr("Export…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportSession(path); }); });
     exportAction->setObjectName("exportSession");
     exportAction->setEnabled(info.saved && !info.old && (!zaurus || (!client.running() && !busy && !frondSessions::inUse(path))));
+    const bool settingsFree = !info.old && !client.running() && !busy && !frondSessions::inUse(path);
+    auto* exportSettingsAction = menu->addAction(tr("Export settings…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportMachineSettings(path); }); });
+    exportSettingsAction->setObjectName("exportMachineSettings");
+    exportSettingsAction->setEnabled(settingsFree);
+    auto* importSettingsAction = menu->addAction(tr("Import settings…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { importMachineSettings(path); }); });
+    importSettingsAction->setObjectName("importMachineSettings");
+    importSettingsAction->setEnabled(settingsFree);
     auto* remove = menu->addAction(tr("Delete"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { deleteSession(path); }); });
     remove->setObjectName("deleteSession");
     return menu;
@@ -3596,6 +3608,7 @@ void MainWindow::editSession(const QString& path) {
         if (const auto* image = frondAudio::sessionMdeImage(info.path)) prefs.mdeImage = QString::fromLatin1(image->id);
     }
     MachineSettingsDialog dialog(device, prefs, this);
+    dialog.controls->controlsSources = controlsSources(path, device);
     dialog.controls->setFirmwareRoot(firmwareRoot());
     if (sibo::supportsThreeFax(int(device)) &&
         QFileInfo(frondSessions::machineDirOf(path) + "/cards/" + sibo::threeFaxRomFile).isFile()) {
@@ -3799,6 +3812,170 @@ void MainWindow::importSessionDialog() {
     if (error == frondSessions::cancelledText()) return;
     if (!error.isEmpty()) failure(error);
     else notify(tr("Machine imported."));
+}
+// The other machines of this device, with the controller map each has.
+QList<ControlsSource> MainWindow::controlsSources(const QString& excludePath, frondFirmware::Device device) {
+    QList<ControlsSource> sources;
+    const auto& profile = frondFirmware::profile(device);
+    for (const auto& info : frondSessions::list(sessionFolder())) {
+        if (info.old || info.path == excludePath || frondFirmware::deviceFromId(info.device) != device) continue;
+        frondSessions::Preferences prefs;
+        if (!frondSessions::readPreferences(info.path, &prefs, frondFirmware::fastByDefault(device))) continue;
+        sources.append({info.name, controllerMapFor(prefs, profile), !prefs.controllerMapSet});
+    }
+    return sources;
+}
+QJsonObject MainWindow::appSettingsObject() const {
+    return frondSettingsFile::appObject(settings.value("resume", true).toBool(), settings.value("allowUnsupportedRoms", false).toBool(),
+                                        settings.value("gdbServer", false).toBool(), settings.value("gdbPort", 2159).toInt(),
+                                        settings.value("gdbNetwork", false).toBool());
+}
+void MainWindow::applyAppSettings(const QJsonObject& object) {
+    // The dialog's boxes write the settings as they change.
+    settingsDialog->resume->setChecked(object.value("resume").toBool());
+    settingsDialog->allowUnsupportedRoms->setChecked(object.value("allowUnsupportedRoms").toBool());
+    settingsDialog->gdbServer->setChecked(object.value("debugger").toBool());
+    settingsDialog->gdbPort->setValue(object.value("debuggerPort").toInt());
+    settingsDialog->gdbNetwork->setChecked(object.value("debuggerNetwork").toBool());
+}
+// Asks whether the settings go in one file or in one for the app and one for each machine.
+void MainWindow::exportSettings() {
+    QMessageBox ask(QMessageBox::Question, tr("Export settings"), tr("Put everything in one file, or make one file for the app and one for each machine?"), QMessageBox::NoButton, this);
+    auto* one = ask.addButton(tr("One file"), QMessageBox::AcceptRole);
+    auto* separate = ask.addButton(tr("Separate files"), QMessageBox::AcceptRole);
+    ask.addButton(QMessageBox::Cancel);
+    ask.exec();
+    if (ask.clickedButton() != one && ask.clickedButton() != separate) return;
+    QJsonArray machines;
+    QList<QPair<QString, QJsonObject>> entries;
+    for (const auto& info : frondSessions::list(sessionFolder())) {
+        if (info.old) continue;
+        const auto device = frondFirmware::deviceFromId(info.device);
+        frondSessions::Preferences prefs;
+        if (device == frondFirmware::Device::automatic || !frondSessions::readPreferences(info.path, &prefs, frondFirmware::fastByDefault(device))) continue;
+        const auto entry = frondSettingsFile::machineEntry(info.name, info.device, prefs);
+        machines.append(entry);
+        entries.append({info.name, entry});
+    }
+    auto write = [&](const QString& file, const QByteArray& bytes) {
+        QSaveFile out(file);
+        if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) {
+            failure(tr("Couldn't write %1.").arg(QFileInfo(file).fileName()));
+            return false;
+        }
+        return true;
+    };
+    if (ask.clickedButton() == one) {
+        const auto file = QFileDialog::getSaveFileName(this, tr("Export settings"), QDir::homePath() + "/Frond settings.json", tr("Frond settings (*.json)"));
+        if (file.isEmpty()) return;
+        if (write(file, frondSettingsFile::fileBytes(appSettingsObject(), machines))) notify(tr("Settings exported."));
+        return;
+    }
+    const auto folder = QFileDialog::getExistingDirectory(this, tr("Export settings to a folder"), QDir::homePath());
+    if (folder.isEmpty()) return;
+    if (!write(folder + "/Frond app settings.json", frondSettingsFile::fileBytes(appSettingsObject(), {}))) return;
+    for (const auto& [name, entry] : entries)
+        if (!write(folder + '/' + frondSessions::cleanName(name) + " settings.json", frondSettingsFile::fileBytes({}, QJsonArray{entry}))) return;
+    notify(tr("Settings exported."));
+}
+// Shows what a file would change and applies it once confirmed. Machines are matched by name; one for another device or
+// one that is open is left out and the box says so.
+void MainWindow::importSettingsDialog() {
+    if (client.running() || busy) return;
+    const auto file = QFileDialog::getOpenFileName(this, tr("Import settings"), {}, tr("Frond settings (*.json);;All files (*)"));
+    if (file.isEmpty()) return;
+    QFile in(file);
+    if (!in.open(QIODevice::ReadOnly)) return failure(tr("Couldn't read that file."));
+    const auto parsed = frondSettingsFile::parse(in.read(8 << 20));
+    if (!parsed.error.isEmpty()) return failure(parsed.error);
+    QStringList lines;
+    const auto app = parsed.app.isEmpty() ? QJsonObject() : frondSettingsFile::appApply(appSettingsObject(), parsed.app);
+    if (!parsed.app.isEmpty()) {
+        const auto changes = frondSettingsFile::appChanges(appSettingsObject(), parsed.app);
+        lines << tr("App settings") + (changes.isEmpty() ? tr(": no changes") : QString());
+        for (const auto& line : changes) lines << "    " + line;
+    }
+    struct Job { QString path; frondFirmware::Device device; frondSessions::Preferences prefs; };
+    QList<Job> jobs;
+    for (const auto& value : parsed.machines) {
+        const auto entry = value.toObject();
+        const auto name = entry.value("name").toString();
+        const auto infos = frondSessions::list(sessionFolder());
+        const auto found = std::find_if(infos.begin(), infos.end(), [&](const frondSessions::Info& i) { return !i.old && i.name == name; });
+        if (found == infos.end()) { lines << tr("%1: not set up here, left out").arg(name); continue; }
+        const auto device = frondFirmware::deviceFromId(found->device);
+        if (const auto why = frondSettingsFile::refuse(entry, device); !why.isEmpty()) { lines << tr("%1: left out. %2").arg(name, why); continue; }
+        if (frondSessions::inUse(found->path)) { lines << tr("%1: open in another Frond, left out").arg(name); continue; }
+        frondSessions::Preferences before;
+        if (!frondSessions::readPreferences(found->path, &before, frondFirmware::fastByDefault(device))) { lines << tr("%1: couldn't read its settings, left out").arg(name); continue; }
+        const auto after = frondSettingsFile::applyMachine(before, entry, device);
+        const auto changes = frondSettingsFile::machineChanges(before, after);
+        lines << name + (changes.isEmpty() ? tr(": no changes") : QString());
+        for (const auto& line : changes) lines << "    " + line;
+        if (!changes.isEmpty()) jobs.append({found->path, device, after});
+    }
+    const bool appChanged = !parsed.app.isEmpty() && !frondSettingsFile::appChanges(appSettingsObject(), parsed.app).isEmpty();
+    if (jobs.isEmpty() && !appChanged) {
+        QMessageBox::information(this, tr("Import settings"), tr("Nothing to change.") + "\n\n" + lines.join('\n'));
+        return;
+    }
+    if (QMessageBox::question(this, tr("Import settings"), tr("These settings will change:") + "\n\n" + lines.join('\n'),
+                              QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (appChanged) applyAppSettings(app);
+    for (const auto& job : jobs) {
+        QLockFile lock(job.path + ".lock"); lock.setStaleLockTime(0);
+        if (!frondSessions::tryLockSession(lock, job.path)) { failure(tr("This machine is open in another Frond.")); continue; }
+        if (const auto error = frondSessions::writePreferences(job.path, job.prefs); !error.isEmpty()) failure(error);
+    }
+    refreshSessions();
+    notify(tr("Settings imported."));
+}
+void MainWindow::exportMachineSettings(const QString& path) {
+    const auto info = infoFor(path);
+    const auto device = frondFirmware::deviceFromId(info.device);
+    if (info.old || device == frondFirmware::Device::automatic) return;
+    frondSessions::Preferences prefs;
+    if (!frondSessions::readPreferences(path, &prefs, frondFirmware::fastByDefault(device))) return failure(tr("Couldn't read the machine settings."));
+    const auto file = QFileDialog::getSaveFileName(this, tr("Export settings"), QDir::homePath() + '/' + frondSessions::cleanName(info.name) + " settings.json",
+                                                   tr("Frond settings (*.json)"));
+    if (file.isEmpty()) return;
+    const auto bytes = frondSettingsFile::fileBytes({}, QJsonArray{frondSettingsFile::machineEntry(info.name, info.device, prefs)});
+    QSaveFile out(file);
+    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) return failure(tr("Couldn't write %1.").arg(QFileInfo(file).fileName()));
+    notify(tr("Settings exported."));
+}
+// One machine's settings and controls from a file, which must be for the same device.
+void MainWindow::importMachineSettings(const QString& path) {
+    if (client.running() || busy) return;
+    const auto info = infoFor(path);
+    const auto device = frondFirmware::deviceFromId(info.device);
+    if (info.old || device == frondFirmware::Device::automatic) return;
+    const auto file = QFileDialog::getOpenFileName(this, tr("Import settings"), {}, tr("Frond settings (*.json);;All files (*)"));
+    if (file.isEmpty()) return;
+    QFile in(file);
+    if (!in.open(QIODevice::ReadOnly)) return failure(tr("Couldn't read that file."));
+    const auto parsed = frondSettingsFile::parse(in.read(8 << 20));
+    if (!parsed.error.isEmpty()) return failure(parsed.error);
+    if (parsed.machines.isEmpty()) return failure(tr("That file has no machine settings in it."));
+    // The entry with this machine's name, else the only one.
+    QJsonObject entry;
+    for (const auto& value : parsed.machines) if (value.toObject().value("name").toString() == info.name) entry = value.toObject();
+    if (entry.isEmpty()) {
+        if (parsed.machines.size() != 1) return failure(tr("That file has settings for several machines and none named %1.").arg(info.name));
+        entry = parsed.machines.first().toObject();
+    }
+    if (const auto why = frondSettingsFile::refuse(entry, device); !why.isEmpty()) return failure(why);
+    QLockFile lock(path + ".lock"); lock.setStaleLockTime(0);
+    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This machine is open in another Frond."));
+    frondSessions::Preferences before;
+    if (!frondSessions::readPreferences(path, &before, frondFirmware::fastByDefault(device))) return failure(tr("Couldn't read the machine settings."));
+    const auto after = frondSettingsFile::applyMachine(before, entry, device);
+    const auto changes = frondSettingsFile::machineChanges(before, after);
+    if (changes.isEmpty()) return (void)QMessageBox::information(this, tr("Import settings"), tr("Nothing to change."));
+    if (QMessageBox::question(this, tr("Import settings"), tr("These settings of %1 will change:").arg(info.name) + "\n\n" + changes.join('\n'),
+                              QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (const auto error = frondSessions::writePreferences(path, after); !error.isEmpty()) return failure(error);
+    notify(tr("Settings imported."));
 }
 void MainWindow::showFirmware(frondFirmware::Device device) {
     FirmwareDialog dialog(firmwareRoot(), device, this);
@@ -4577,6 +4754,7 @@ void MainWindow::showControls() {
         controllerMapUnsent = QString::fromStdString(map.encode());
         if (!stopping && client.available() && send("controller-map", controllerMapUnsent)) controllerMapUnsent.clear();
     });
+    dialog.setCopySources(controlsSources(sessionPath, runningDevice));
     dialog.exec();
 }
 void MainWindow::showSyncManager() {

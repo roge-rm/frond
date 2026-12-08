@@ -5,6 +5,7 @@
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "SessionStore.h"
+#include "ControlsEditor.h"
 #include <QWidget>
 class QCheckBox;
 class QComboBox;
@@ -34,6 +35,8 @@ class QPushButton;
 class MachineSettings : public QWidget {
     Q_OBJECT
  public:
+    // Other machines of this device, for Copy from… in the controls.
+    QList<ControlsSource> controlsSources;
     MachineSettings(const frondSessions::Preferences& prefs, bool automaticScale, QWidget* parent = nullptr);
     frondSessions::Preferences values() const;
     void setDevice(frondFirmware::Device device);
