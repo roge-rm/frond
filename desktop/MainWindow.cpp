@@ -2764,7 +2764,7 @@ void MainWindow::refresh() {
     // A frond-68k card still linked from where an older Frond kept it (it couldn't be moved into
     // Cards) can be ejected, put back and exported, but not changed or opened in Files.
     const auto oldPlace = [&](int n) { return m68k && running && present(n) && frondCards::cardFileIn(runningMachineDir(), n).isEmpty(); };
-    if (oldPlace(0)) { for (auto* b : {cardPick, sdExchange}) b->setEnabled(false); sdUnlink->setVisible(false); }
+    if (oldPlace(0)) { for (auto* b : {cardPick, sdExchange, sdImport}) b->setEnabled(false); sdUnlink->setVisible(false); }
     // Slot 2, as slot 1 above.
     const bool known2 = sd2Known && running && second;
     storage2Heading->setVisible(second);
@@ -2801,7 +2801,7 @@ void MainWindow::refresh() {
     sd2Unlink->setVisible(second && known2 && !slot2.link.isEmpty());
     sd2Unlink->setEnabled(enabled);
     for (auto* b : {card2Pick, sd2Import, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, linked2Insert}) b->setEnabled(enabled && second);
-    if (oldPlace(1)) { for (auto* b : {card2Pick, sd2Exchange}) b->setEnabled(false); sd2Unlink->setVisible(false); }
+    if (oldPlace(1)) { for (auto* b : {card2Pick, sd2Exchange, sd2Import}) b->setEnabled(false); sd2Unlink->setVisible(false); }
     // frond-68k's stick takes its protection from Cards when it goes in.
     cardReadOnly->setVisible((memoryStick || sdWriteProtection) && supported && known && cardPresent && !m68k);
     cardReadOnly->setEnabled(enabled && protectionKnown && !cardInserted);
@@ -5272,9 +5272,12 @@ void MainWindow::palmBackupListed(bool ok, const QString& message, const std::ve
     if (!job.restore) {
         if (all.empty()) { refresh(); return failure(tr("There are no databases to back up.")); }
         const auto name = tr("Palm backup %1").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"));
-        const auto target = QDir(job.folder).filePath(name);
+        // A new folder: one that exists already gets " 2" and so on.
+        auto target = QDir(job.folder).filePath(name);
+        for (int n = 2; QFileInfo::exists(target); ++n) target = QDir(job.folder).filePath(name + QStringLiteral(" %1").arg(n));
         if (!QDir().mkpath(target)) { refresh(); return failure(tr("Couldn't make the folder %1.").arg(target)); }
-        palmBackup.listText = runningRules::backupList(all);
+        palmBackup.all = all;
+        palmBackup.done.clear();
         palmBackup.target = target;
         internalJob.temp = std::make_shared<QTemporaryDir>();
         QList<QPair<QString, QString>> commands;
@@ -5285,7 +5288,10 @@ void MainWindow::palmBackupListed(bool ok, const QString& message, const std::ve
     }
     const auto files = runningRules::backupFiles(QDir(job.folder).entryList(QDir::Files));
     if (files.isEmpty()) { refresh(); return failure(tr("That folder has no PRC or PDB files.")); }
-    auto plan = runningRules::restorePlan(files, all);
+    auto plan = runningRules::restorePlan(files, [&](const QString& f) {
+        QFile file(QDir(job.folder).filePath(f));
+        return file.open(QIODevice::ReadOnly) ? runningRules::headerName(file.read(32)) : QString();
+    }, all);
     if (!plan.present.isEmpty()) {
         QMessageBox box(QMessageBox::Question, tr("Restore"),
                         tr("%1 of %2 databases are already on this machine. Replace them with the backup's?").arg(plan.present.size()).arg(files.size()),
@@ -5351,8 +5357,12 @@ void MainWindow::internalNext() {
 }
 void MainWindow::internalReply(bool ok, const QString& message, bool cancelled) {
     if (cancelled) internalJob.queue.clear();
-    if (ok) internalJob.done++;
-    else {
+    if (ok) {
+        internalJob.done++;
+        if (internalJob.kind == "backup")
+            for (const auto& d : palmBackup.all)
+                if (d.name == internalJob.current) { palmBackup.done.push_back(d); break; }
+    } else {
         internalJob.failed << internalJob.current + ": " + message;
         if (internalJob.kind == "export" || internalJob.kind == "backup") internalJob.zips.removeLast();
     }
@@ -5365,18 +5375,36 @@ void MainWindow::internalDone() {
     QString message;
     if (job.kind == "export" || job.kind == "backup") {
         int files = 0;
-        for (const auto& zip : job.zips) {
-            QString error;
-            const int n = frondCardFiles::unzipInto(zip, job.folder, &error);
-            if (n < 0) job.failed << error;
-            else files += n;
-        }
-        message = files == 1 ? tr("1 file copied") : tr("%1 files copied").arg(files);
         if (job.kind == "backup") {
+            // Each database unpacks on its own, then goes into the folder under a name not used yet.
+            QSet<QString> taken;
+            std::vector<std::pair<runningRules::Database, QString>> written;
+            for (int i = 0; i < job.zips.size() && i < int(palmBackup.done.size()); ++i) {
+                const auto scratch = QDir(job.folder).filePath(QStringLiteral(".unpack"));
+                QDir(scratch).removeRecursively();
+                QString error;
+                if (frondCardFiles::unzipInto(job.zips[i], scratch, &error) < 0) { job.failed << error; continue; }
+                for (const auto& f : QDir(scratch).entryList(QDir::Files, QDir::Name)) {
+                    const auto name = runningRules::uniqueFile(f, &taken);
+                    if (QFile::rename(QDir(scratch).filePath(f), QDir(job.folder).filePath(name))) {
+                        written.emplace_back(palmBackup.done[i], name);
+                        files++;
+                    } else job.failed << tr("Couldn't write %1.").arg(name);
+                }
+                QDir(scratch).removeRecursively();
+            }
             QFile list(QDir(job.folder).filePath(runningRules::backupListName()));
-            if (!list.open(QIODevice::WriteOnly) || list.write(palmBackup.listText.toUtf8()) < 0)
+            if (!list.open(QIODevice::WriteOnly) || list.write(runningRules::backupList(written).toUtf8()) < 0)
                 job.failed << tr("Couldn't write %1.").arg(runningRules::backupListName());
             message = tr("Backed up %1 files to %2").arg(files).arg(job.folder);
+        } else {
+            for (const auto& zip : job.zips) {
+                QString error;
+                const int n = frondCardFiles::unzipInto(zip, job.folder, &error);
+                if (n < 0) job.failed << error;
+                else files += n;
+            }
+            message = files == 1 ? tr("1 file copied") : tr("%1 files copied").arg(files);
         }
     } else if (job.kind == "restore") {
         message = tr("%1 restored").arg(job.done);
@@ -5982,7 +6010,7 @@ CardsWindow* MainWindow::showCards() {
 void MainWindow::importIntoSlot(int n) {
     if (!client.available() || busy || stopping || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None) return;
     QString id;
-    const auto error = importCardImage(this, sessionFolder(), runningDevice, &id);
+    const auto error = importCardImage(this, sessionFolder(), runningDevice, &id, n);
     if (cardsWindow) cardsWindow->refresh();
     if (!error.isEmpty()) {
         if (error != "Cancelled.") failure(error);
@@ -5993,6 +6021,8 @@ void MainWindow::importIntoSlot(int n) {
 void MainWindow::pickCard(int n, const QString& start) {
     if (!client.available() || busy || stopping || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None) return;
     const auto dir = runningMachineDir();
+    // A card kept where an older Frond left it can't be changed from here.
+    if (present(n) && frondCards::cardFileIn(dir, n).isEmpty() && frondFirmware::runs68k(runningDevice)) return;
     const auto slot = frondCards::readSlot(dir, n);
     const auto current = present(n) ? slot.card : QString();
     CardPickerDialog dialog(sessionFolder(), dir, runningDevice, current, this, n, start);

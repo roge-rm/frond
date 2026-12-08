@@ -256,7 +256,8 @@ fun CardPickerDialogs(model: RunningModel) {
         ChoiceDialog("Import card image", kinds, { com.rm.frond.Cards.kindName(it) }, "Import", onDismiss = { model.importImageAs(null) }) { model.importImageAs(it) }
     }
     model.pickerFolder?.let { draft ->
-        FolderCardDialog(com.rm.frond.Cards.libraryFor(com.rm.frond.Sessions.folder(context)), draft, onDismiss = { model.pickerFolder = null }) { name, kind, size ->
+        FolderCardDialog(com.rm.frond.Cards.libraryFor(com.rm.frond.Sessions.folder(context)), draft, onDismiss = { model.pickerFolder = null },
+            device = model.device, slot = model.cardSlot) { name, kind, size ->
             model.makeFromFolder(draft, name, kind, size)
         }
     }

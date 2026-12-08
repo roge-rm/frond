@@ -310,7 +310,8 @@ class MainWindow : public QMainWindow {
     // Back up… and Restore… on a Palm: waiting for the database list, then what the job needs afterwards.
     struct PalmBackup {
         bool active{false}, restore{false};
-        QString folder, target, listText;
+        QString folder, target;
+        std::vector<runningRules::Database> all, done;  // the machine's databases, and those exported so far
         QStringList skipped;
     } palmBackup;
     QPushButton *palmBackupButton{nullptr}, *palmRestoreButton{nullptr};

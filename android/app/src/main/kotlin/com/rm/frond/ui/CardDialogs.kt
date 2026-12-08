@@ -101,8 +101,9 @@ fun NewCardDialog(library: File, device: Device?, onDismiss: () -> Unit, onMake:
 // Import folder as card: Name, Type and Size. Sizes the folder doesn't fit are greyed "Too small";
 // the default is the smallest it fits. Classic Memory Sticks aren't offered.
 @Composable
-fun FolderCardDialog(library: File, draft: CardsModel.FolderDraft, onDismiss: () -> Unit, onMake: (name: String, kind: String, size: Int) -> Unit) {
-    val kinds = remember { FolderCard.kinds() }
+fun FolderCardDialog(library: File, draft: CardsModel.FolderDraft, onDismiss: () -> Unit, device: Device? = null, slot: Int = 0,
+                     onMake: (name: String, kind: String, size: Int) -> Unit) {
+    val kinds = remember { FolderCard.kinds().filter { device == null || CardChoices.deviceTakesKind(device, it, slot) } }
     var kind by remember { mutableStateOf(kinds.firstOrNull() ?: "sd") }
     val options = remember(kind) {
         CardChoices.sizesFor(kind).map { size ->

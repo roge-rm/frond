@@ -578,8 +578,8 @@ class HomeActivity : ComponentActivity() {
         // A card open in Files stays open across a recreate and closes when the screen really goes.
         if (isFinishing && !isChangingConfigurations) {
             CardImageFiles.current?.close()
-            // The next open from the launcher resumes again.
-            HomeWork.resumeHandled = false
+            // The next open from the launcher resumes again. The Cards-only screen isn't that Home.
+            if (!model.cardsOnly) HomeWork.resumeHandled = false
         }
         super.onDestroy()
     }
@@ -693,6 +693,8 @@ class HomeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // The Home in front is the one that starts machines; a Cards-only screen over it hands it back on Back.
+        HomeWork.model = model
         model.reload()
         processWatch?.cancel()
         // Home can resume before the emulator process has finished exiting.

@@ -155,7 +155,8 @@ void NewCardDialog::fillSizes() {
     if (preferred >= 0) sizes->setCurrentIndex(preferred);
     if (!nameEdited) name->setText(frondCards::freeCardName(frondCards::libraryFor(sessions), frondCards::kindName(k)));
 }
-FolderCardDialog::FolderCardDialog(const QString& sessions, const QString& folder, const frondFolderCard::Plan& plan, QWidget* parent)
+FolderCardDialog::FolderCardDialog(const QString& sessions, const QString& folder, const frondFolderCard::Plan& plan, QWidget* parent,
+                                   frondFirmware::Device device, int slot)
     : QDialog(parent), sessions(sessions), plan(plan) {
     setWindowTitle(tr("Import folder as card"));
     setObjectName("folderCardDialog");
@@ -166,7 +167,8 @@ FolderCardDialog::FolderCardDialog(const QString& sessions, const QString& folde
     type->setObjectName("cardType");
     sizes = new QComboBox(this);
     sizes->setObjectName("cardSize");
-    for (const auto& kind : frondCards::folderKinds()) type->addItem(frondCards::kindName(kind), kind);
+    for (const auto& kind : frondCards::folderKinds())
+        if (device == frondFirmware::Device::automatic || frondCards::deviceTakesKind(device, kind, slot)) type->addItem(frondCards::kindName(kind), kind);
     auto* summary = new QLabel(tr("%1: %2 in %3 files").arg(QFileInfo(folder).fileName(),
                                                            frondCards::sizeLabel(qMax(1, int((plan.bytes + (1 << 20) - 1) >> 20))),
                                                            QString::number(plan.files)), this);
@@ -321,12 +323,12 @@ CardPickerDialog::CardPickerDialog(const QString& sessions, const QString& machi
     };
     connect(importImage, &QPushButton::clicked, this, [this, imported] {
         QString id;
-        const auto error = importCardImage(this, this->sessions, this->device, &id);
+        const auto error = importCardImage(this, this->sessions, this->device, &id, this->slot);
         imported(error, id);
     });
     connect(importFolder, &QPushButton::clicked, this, [this, imported] {
         QString id;
-        const auto error = importCardFolder(this, this->sessions, &id);
+        const auto error = importCardFolder(this, this->sessions, &id, this->device, this->slot);
         imported(error, id);
     });
     connect(linkCards, &QPushButton::clicked, this, [this] {
@@ -573,13 +575,13 @@ void CardsWindow::newCard() {
 }
 // An image picked from disk into the drawer. `device` limits the types to what it takes; automatic
 // offers all. Returns an error, "Cancelled." when the user backed out, or empty with the new card's id.
-QString importCardImage(QWidget* parent, const QString& sessions, frondFirmware::Device device, QString* id) {
+QString importCardImage(QWidget* parent, const QString& sessions, frondFirmware::Device device, QString* id, int slot) {
     const auto path = QFileDialog::getOpenFileName(parent, QObject::tr("Import card image"), {},
                                                    QObject::tr("Card images (*.img *.bin *.frondms);;All files (*)"));
     if (path.isEmpty()) return QStringLiteral("Cancelled.");
     auto kinds = frondCards::imageKinds(path);
     if (device != frondFirmware::Device::automatic)
-        kinds.erase(std::remove_if(kinds.begin(), kinds.end(), [&](const QString& k) { return !frondCards::deviceTakesKind(device, k); }), kinds.end());
+        kinds.erase(std::remove_if(kinds.begin(), kinds.end(), [&](const QString& k) { return !frondCards::deviceTakesKind(device, k, slot); }), kinds.end());
     if (kinds.isEmpty())
         return device == frondFirmware::Device::automatic ? QObject::tr("No device here takes a card like that.")
                                                           : QObject::tr("This machine doesn't take a card like that.");
@@ -597,7 +599,7 @@ QString importCardImage(QWidget* parent, const QString& sessions, frondFirmware:
     });
 }
 // A folder picked from disk built into a new card in the drawer; the results are as for importCardImage.
-QString importCardFolder(QWidget* parent, const QString& sessions, QString* id) {
+QString importCardFolder(QWidget* parent, const QString& sessions, QString* id, frondFirmware::Device device, int slot) {
     const auto folder = QFileDialog::getExistingDirectory(parent, QObject::tr("Import folder as card"));
     if (folder.isEmpty()) return QStringLiteral("Cancelled.");
     QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -606,9 +608,10 @@ QString importCardFolder(QWidget* parent, const QString& sessions, QString* id) 
     if (!plan.problem.isEmpty()) return plan.problem;
     bool any = false;
     for (const auto& kind : frondCards::folderKinds())
-        for (int size : frondCards::sizesFor(kind)) any = any || frondFolderCard::fits(plan, unsigned(size));
+        if (device == frondFirmware::Device::automatic || frondCards::deviceTakesKind(device, kind, slot))
+            for (int size : frondCards::sizesFor(kind)) any = any || frondFolderCard::fits(plan, unsigned(size));
     if (!any) return QObject::tr("The folder is too big for a card.");
-    FolderCardDialog dialog(sessions, folder, plan, parent);
+    FolderCardDialog dialog(sessions, folder, plan, parent, device, slot);
     if (dialog.exec() != QDialog::Accepted) return QStringLiteral("Cancelled.");
     const auto name = dialog.name->text(), kind = dialog.kind();
     const int size = dialog.size();
@@ -621,7 +624,7 @@ void CardsWindow::importImage() {
     afterChange(this);
 }
 void CardsWindow::importFolder() {
-    failed(importCardFolder(this, sessions, nullptr));
+    failed(importCardFolder(this, sessions, nullptr, frondFirmware::Device::automatic, 0));
     afterChange(this);
 }
 void CardsWindow::renameCard(const QString& id) {

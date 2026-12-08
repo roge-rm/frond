@@ -575,7 +575,7 @@ class RunningModel(
             canCancelFiles = false
             cancellingFiles = false
             when (error) {
-                null -> if (pickerKinds == null) openPicker(made)
+                null -> pendingImage?.let { pickerKinds = it.kinds } ?: openPicker(made)
                 COPY_CANCELLED -> note = "Cancelled"
                 else -> alert = failTitle to error
             }
@@ -593,12 +593,14 @@ class RunningModel(
     // Import image… in the picker: the image goes into Cards as a new card of a type this slot takes, then
     // the picker shows it chosen. A raw SD or Pro image is read in place; a classic stick and a document that
     // isn't a plain file go through a private copy. Asks for the type when more than one fits.
-    private class PendingImage(val base: String, val from: android.net.Uri, val fd: android.os.ParcelFileDescriptor?, val temp: File?)
+    private class PendingImage(val base: String, val from: android.net.Uri, val fd: android.os.ParcelFileDescriptor?, val temp: File?, val kinds: List<String>)
     private var pendingImage: PendingImage? = null
     var pickerKinds by mutableStateOf<List<String>?>(null)
     var pickerFolder by mutableStateOf<CardsModel.FolderDraft?>(null)
 
     fun importImage(from: android.net.Uri) {
+        if (busy != null) return
+        pendingImage = null
         val resolver = activity.contentResolver
         cardJob("Reading the image", "Couldn't import the image") { cancelled, progress, made ->
             val base = (CardImageIO.displayName(resolver, from) ?: "").substringBeforeLast('.')
@@ -611,8 +613,7 @@ class RunningModel(
             val kinds = CardChoices.imageKinds(head, size, listOf(device))
             if (kinds.isEmpty()) { direct.close(); return@cardJob "This machine doesn't take a card like that." }
             if (kinds.size > 1) {
-                pendingImage = PendingImage(base, from, direct, null)
-                activity.runOnUiThread { pickerKinds = kinds }
+                pendingImage = PendingImage(base, from, direct, null, kinds)
                 return@cardJob null
             }
             if (kinds.first() == "ms") { direct.close(); return@cardJob copyAndImport(from, base, null, cancelled, progress, made) }
@@ -629,8 +630,7 @@ class RunningModel(
         val kinds = chosen?.let { listOf(it) } ?: CardChoices.imageKinds(head, temp.length(), listOf(device))
         if (kinds.isEmpty()) { temp.delete(); return "This machine doesn't take a card like that." }
         if (kinds.size > 1) {
-            pendingImage = PendingImage(base, from, null, temp)
-            activity.runOnUiThread { pickerKinds = kinds }
+            pendingImage = PendingImage(base, from, null, temp, kinds)
             return null
         }
         return try { Cards.importCard(sessions, temp, kinds.first(), base, cancelled, progress, made) } finally { temp.delete() }
@@ -666,7 +666,7 @@ class RunningModel(
                     null
                 }
             }
-            val sizes = FolderCard.kinds().flatMap { kind -> CardChoices.sizesFor(kind) }
+            val sizes = FolderCard.kinds().filter { CardChoices.deviceTakesKind(device, it, cardSlot) }.flatMap { kind -> CardChoices.sizesFor(kind) }
             when {
                 draft == null -> alert = "Import folder" to "Couldn't read the folder."
                 draft.plan.problem != null -> alert = "Import folder" to draft.plan.problem
@@ -2049,14 +2049,24 @@ class RunningModel(
                     if (all.isEmpty()) return@withContext "There are no databases to back up."
                     folder = PalmBackup.folderName(name, stamp)
                     val target = DocumentHost.root(activity.contentResolver, tree).folder(folder)
+                    val taken = mutableSetOf(PalmBackup.LIST.lowercase())
+                    val written = mutableListOf<Pair<PalmDatabases.Info, String>>()
                     for (db in all) {
                         try {
-                            d.exported(db.name) { zip -> files += zip.inputStream().use { InternalFiles.unzip(it) { n -> target.file(n) } } }
+                            val mine = mutableListOf<Pair<PalmDatabases.Info, String>>()
+                            d.exported(db.name) { zip ->
+                                files += zip.inputStream().use { InternalFiles.unzip(it) { n ->
+                                    val unique = PalmBackup.uniqueFile(n, taken)
+                                    mine += db to unique
+                                    target.file(unique)
+                                } }
+                            }
+                            written += mine
                         } catch (e: Exception) {
                             failed += "${db.name}: ${(e as? PalmDatabases.Failed)?.message ?: "Couldn't write the file."}"
                         }
                     }
-                    target.file(PalmBackup.LIST).use { it.write(PalmBackup.list(all).toByteArray()) }
+                    target.file(PalmBackup.LIST).use { it.write(PalmBackup.list(written).toByteArray()) }
                     null
                 } catch (e: Exception) {
                     (e as? PalmDatabases.Failed)?.message ?: "Couldn't write the backup."
@@ -2082,7 +2092,7 @@ class RunningModel(
                 try {
                     val found = PalmBackup.read(activity.contentResolver, tree)
                     if (found.isEmpty()) return@withContext "That folder has no PRC or PDB files."
-                    val plan = PalmBackup.plan(found.keys.toList(), d.list(wake = true))
+                    val plan = PalmBackup.plan(found.keys.toList(), PalmBackup.namesOf(found), d.list(wake = true))
                     ask = RestoreAsk(tree, found.size, plan.present)
                     null
                 } catch (e: Exception) {
