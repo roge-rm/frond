@@ -23,7 +23,7 @@ enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, ri
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
-                                deviceEmulator, deviceEmulatorSmartphone };
+                                deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -73,6 +73,9 @@ struct DeviceControlProfile {
     // The side tab is on the keyboard's half (the NX70V's): with the keyboard shown it sits left of
     // the keyboard in every placement, so nothing is beside the LCD.
     bool sideTabOnBase{false};
+    // First strip row of the keyboard when rows follow it (the UX's front keys); -1 for a keyboard
+    // at the strip's foot. Hiding it closes the gap.
+    int keyboardTop{-1};
 };
 // The CLIÉ Jog Dial and Back, the same on every Sony device: a side tab clieJogWidth units wide
 // with the jog up, press and down keys and Back at fixed places from its top. A device gives only
@@ -205,6 +208,8 @@ class DeviceKeyMask {
 struct DeviceStick {
     float x{0}, y{0};
     bool held{false};
+    // The disc jog's turn in radians, clockwise, for drawing its ring (deviceDialSteps).
+    float dial{0};
     // The power LED's colour bits (AttentionState::ledColour), carried
     // here so a change redraws the strip like a stick move.
     uint8_t lamp{0};
@@ -212,7 +217,7 @@ struct DeviceStick {
     int revoIcon{-1};
     bool keyboardLit{false};
     bool operator==(const DeviceStick& o) const {
-        return x==o.x && y==o.y && held==o.held && lamp==o.lamp && lampShown==o.lampShown &&
+        return x==o.x && y==o.y && held==o.held && dial==o.dial && lamp==o.lamp && lampShown==o.lampShown &&
                revoIcon==o.revoIcon && keyboardLit==o.keyboardLit;
     }
     bool operator!=(const DeviceStick& o) const {return !(*this==o);}
@@ -232,6 +237,10 @@ constexpr KeyId h4350Key(int n) { return KeyId(keyIdKeyboard + n); }
 // maps them.
 constexpr KeyId nx70vKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int nx70vKeyCount=42;
+// CLIE UX50 and UX40 thumb keyboard key n, 0-49 from the top left. They are more than the keyboard
+// id range holds, so they take the Geofox's range, free on a CLIE, until a board maps them.
+constexpr KeyId uxKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int uxKeyCount=50;
 // The PEGA-GC10 game controller's keys.
 constexpr bool clieGamepadKey(KeyId key) { return key>=keyIdPadUp && key<=keyIdPadHold; }
 constexpr int deviceEmulatorKeypadTop=220;
@@ -1024,6 +1033,107 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile nx70vProfile{320,330,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::nx70v,0.5f,1,0,214,clieJogTab(-236,208),clieJogWidth,
                                                    0,0,0,0,true};
+    // CLIE PEG-UX50 and UX40: the pearl keyboard deck at real proportions measured off a photo
+    // from above, scaled to the screen's width. The 50 round keys in five rows, then the front
+    // edge's Jog Dial (a wheel rolled up and down, pressed in), BACK, Web, CLIE Mail and Date Book.
+    // Capture/REC is on the hinge on the real one and goes in the app's top bar.
+    static const DeviceButton ux50[] = {
+        {keyIdJogUp, {128,412,69,15}, "Jog up", DeviceControlIcon::up, 2},
+        {keyIdJogPress, {128,427,69,16}, "Jog press", DeviceControlIcon::select, 2, DeviceControlSection::main, {128,412,69,46}},
+        {keyIdJogDown, {128,443,69,15}, "Jog down", DeviceControlIcon::down, 2},
+        {keyIdBack, {235,420,53,33}, "Back", DeviceControlIcon::back, 6},
+        {keyIdHard1, {314,420,74,33}, "Web", DeviceControlIcon::web, 6},
+        {keyIdHard2, {403,420,74,33}, "CLIE Mail", DeviceControlIcon::inbox, 6},
+        {keyIdHard3, {491,420,74,33}, "Date Book", DeviceControlIcon::calendar, 6},
+        {uxKey(0), {28,14,44,40}, "1", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(1), {82,14,44,40}, "2", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(2), {139,14,44,40}, "3", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(3), {195,14,44,40}, "4", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(4), {251,14,44,40}, "5", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(5), {307,14,44,40}, "6", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(6), {363,14,44,40}, "7", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(7), {422,14,44,40}, "8", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(8), {480,14,44,40}, "9", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(9), {537,14,44,40}, "0", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(10), {596,14,50,40}, "Backspace", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(11), {31,89,48,42}, "Q", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(12), {90,89,48,42}, "W", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(13), {150,89,48,42}, "E", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(14), {212,89,48,42}, "R", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(15), {273,89,48,42}, "T", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(16), {336,89,48,42}, "Y", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(17), {399,89,48,42}, "U", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(18), {460,89,48,42}, "I", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(19), {525,89,48,42}, "O", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(20), {589,89,48,42}, "P", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(21), {14,162,48,42}, "@", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(22), {74,162,48,42}, "A", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(23), {133,162,48,42}, "S", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(24), {196,162,48,42}, "D", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(25), {257,162,48,42}, "F", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(26), {319,162,48,42}, "G", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(27), {382,162,48,42}, "H", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(28), {445,162,48,42}, "J", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(29), {509,162,48,42}, "K", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(30), {572,162,48,42}, "L", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(31), {25,237,54,42}, "Shift", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(32), {102,237,48,42}, "Z", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(33), {163,237,48,42}, "X", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(34), {224,237,48,42}, "C", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(35), {288,237,48,42}, "V", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(36), {350,237,48,42}, "B", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(37), {412,237,48,42}, "N", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(38), {475,237,48,42}, "M", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(39), {537,237,48,42}, "Page up", DeviceControlIcon::legend, 21.0f, kb},
+        {uxKey(40), {600,227,52,62}, "Enter", DeviceControlIcon::legend, 26.0f, kb},
+        {uxKey(41), {25,313,46,40}, "Ctrl", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(42), {87,313,46,40}, "Tab", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(43), {153,313,46,40}, "Blue shift", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(44), {222,313,118,40}, "Space", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(45), {357,313,46,40}, "Comma", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(46), {419,313,46,40}, "Full stop", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(47), {481,313,46,40}, "Left", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(48), {538,313,46,40}, "Page down", DeviceControlIcon::legend, 20.0f, kb},
+        {uxKey(49), {596,313,46,40}, "Right", DeviceControlIcon::legend, 20.0f, kb},
+    };
+    static const DeviceControlProfile ux50Profile{666,466,ux50,std::size(ux50),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::ux50,0.3f,1,0,384,{0,0,0,0},0,
+                                                  0,0,0,0,false,0};
+    // The UX40 has the same front; it differs at the hinge (no camera), which isn't drawn.
+    static const DeviceControlProfile ux40Profile{666,466,ux50,std::size(ux50),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::ux40,0.3f,1,0,384,{0,0,0,0},0,
+                                                  0,0,0,0,false,0};
+    // CLIE PEG-TH55 (1 unit a pixel of the 320x480 screen), like the T415: the charcoal strip
+    // under the LCD with four small square keys set into it, their icons on them: Date Book, CLIE
+    // Memo, Data (データ活用) and CLIE Organizer. The Jog Dial, BACK and the left and right keys
+    // are on the back: the jog and BACK are the shared side tab beside the screen's upper half,
+    // left and right aren't in the bar.
+    static const DeviceButton th55[] = {
+        {keyIdHard1, {34,12,36,30}, "Date Book", DeviceControlIcon::calendar, 4},
+        {keyIdHard2, {106,12,36,30}, "CLIE Memo", DeviceControlIcon::notes, 4},
+        {keyIdHard3, {178,12,36,30}, "データ活用", DeviceControlIcon::tasks, 4},
+        {keyIdHard4, {250,12,36,30}, "CLIE Organizer", DeviceControlIcon::memo, 4},
+        clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
+    };
+    static const DeviceControlProfile th55Profile{320,54,th55,std::size(th55),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::th55,0.3f,1,0,0,clieJogTab(-424,208),clieJogWidth};
+    // CLIE PEG-VZ90: the silver panel under the OLED at real proportions measured off Sony's
+    // front view, scaled to the screen's width: Movie, Music, a small BACK, the disc jog, a small
+    // Data key (データ活用), Photo and CLIE Organizer, each mark printed over its key. The disc
+    // turns (deviceDialSteps); its halves are jog up and down round the hub, jog press.
+    static const DeviceButton vz90[] = {
+        {keyIdHard1, {21,75,71,25}, "Movie", DeviceControlIcon::media, 12.5f},
+        {keyIdHard2, {113,75,71,25}, "Music", DeviceControlIcon::music, 12.5f},
+        {keyIdBack, {203,78,37,20}, "Back", DeviceControlIcon::back, 10},
+        {keyIdJogPress, {292,68,40,40}, "Jog press", DeviceControlIcon::select, 20},
+        {keyIdJogUp, {246,22,132,66}, "Jog up", DeviceControlIcon::up, 66, DeviceControlSection::main, {246,22,132,132}},
+        {keyIdJogDown, {246,88,132,66}, "Jog down", DeviceControlIcon::down, 66, DeviceControlSection::main, {246,22,132,132}},
+        {keyIdHard3, {384,78,37,20}, "データ活用", DeviceControlIcon::tasks, 10},
+        {keyIdHard4, {440,75,71,25}, "Photo", DeviceControlIcon::media, 12.5f},
+        {keyIdHome, {532,75,71,25}, "CLIE Organizer", DeviceControlIcon::memo, 12.5f},
+    };
+    static const DeviceControlProfile vz90Profile{624,166,vz90,std::size(vz90),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::vz90,0.5f,1};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
     switch(art) {
         case DeviceArt::tx: return txProfile;
@@ -1058,6 +1168,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::t615c: return t615cProfile;
         case DeviceArt::n710c: return n710cProfile;
         case DeviceArt::nx70v: return nx70vProfile;
+        case DeviceArt::ux50: return ux50Profile;
+        case DeviceArt::ux40: return ux40Profile;
+        case DeviceArt::th55: return th55Profile;
+        case DeviceArt::vz90: return vz90Profile;
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -1104,6 +1218,18 @@ inline bool deviceControlsBare(const DeviceControlProfile&, const DeviceControlV
 inline int deviceControlsUnits(const DeviceControlProfile& profile, const DeviceControlView& view) {
     if(deviceControlsAround(profile,view) || deviceControlsBare(profile,view))return 0;
     return view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
+}
+inline int deviceKeyboardTop(const DeviceControlProfile& profile) {
+    return profile.keyboardTop>=0 ? profile.keyboardTop : profile.height-profile.keyboardHeight;
+}
+// A strip row as shown, from its authored row: with the keyboard hidden the rows after it move up.
+inline int deviceShownRow(const DeviceControlProfile& profile, const DeviceControlView& view, int y) {
+    return !view.keyboard && profile.keyboardHeight>0 && y>=deviceKeyboardTop(profile)+profile.keyboardHeight
+               ? y-profile.keyboardHeight : y;
+}
+// The authored row of a shown strip row.
+inline float deviceAuthoredRow(const DeviceControlProfile& profile, const DeviceControlView& view, float y) {
+    return !view.keyboard && profile.keyboardHeight>0 && y>=deviceKeyboardTop(profile) ? y+profile.keyboardHeight : y;
 }
 // The TG50 profile with the game controller, which has grips for the around arrangement.
 inline bool deviceGamepadProfile(const DeviceControlProfile& profile) {
@@ -1156,11 +1282,17 @@ inline std::pair<int,int> deviceSideTabKeys(const DeviceControlProfile& profile)
     }
     return {top,bottom};
 }
-// Strips scaled to the screen's width: the Zodiac's, and the Device Emulator's, whose skins
-// grow with the screen.
+// Strips scaled to the screen's width: the Zodiac's, the Device Emulator's, whose skins grow
+// with the screen, and the UX's and VZ90's, drawn at real proportions wider than the screen.
 inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
     return profile.style==DeviceControlStyle::zodiac || profile.style==DeviceControlStyle::deviceEmulator ||
-           profile.style==DeviceControlStyle::deviceEmulatorSmartphone;
+           profile.style==DeviceControlStyle::deviceEmulatorSmartphone || profile.style==DeviceControlStyle::ux50 ||
+           profile.style==DeviceControlStyle::ux40 || profile.style==DeviceControlStyle::vz90;
+}
+// Strips scaled to the window's width: every device with a side tab (the CLIEs'), so with the tab
+// beside the screen the strip and keyboard span the tab's column and the screen together.
+inline bool deviceControlsSpanWindow(const DeviceControlProfile& profile) {
+    return profile.style==DeviceControlStyle::tg50 || profile.sideTabWidth>0;
 }
 // Strip units to window pixels: x=left+sx*scale, y=screenHeight+top+sy*scale; the Zodiac's strip is
 // scaled to the screen's width so it fits at 90 and 270 too. Side tab units map
@@ -1178,18 +1310,18 @@ struct DeviceControlTransform {
         : scale(deviceControlsFitWidth(profile) ? float(screenWidth)/profile.width
                 : deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? float(screenWidth-profile.sideTabWidth/profile.unit)/profile.width
-                : profile.style==DeviceControlStyle::tg50 ? float(deviceControlsWidth(profile,screenWidth,view))/profile.width
+                : deviceControlsSpanWindow(profile) ? float(deviceControlsWidth(profile,screenWidth,view))/profile.width
                 : 1.f/profile.unit),
           left(deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? float(profile.sideTabWidth/profile.unit)
-                : profile.style==DeviceControlStyle::tg50 ? 0.f
+                : deviceControlsSpanWindow(profile) ? 0.f
                 : deviceControlsFitWidth(profile) ? float(deviceScreenLeft(profile,view))
                 : deviceScreenLeft(profile,view)+float((screenWidth*profile.unit-profile.width)/2)/profile.unit),
           top(deviceSideTabBesideButtons(profile,view)
                     ? int(std::lround(profile.silkscreenHeight*scale))-profile.silkscreenHeight/profile.unit : 0),
           sidebarLeft(deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? float(profile.sideTabWidth/profile.unit)
-                    : deviceScreenLeft(profile,view)+(profile.style==DeviceControlStyle::tg50 ? 0
+                    : deviceScreenLeft(profile,view)+(deviceControlsSpanWindow(profile) ? 0
                     : (screenWidth*profile.unit-profile.width)/2/profile.unit)),
           // Below the LCD the tab's keys are centred on a whole pixel: on the strip's height left of
           // the keyboard, on the silkscreen's and strip's together beside the buttons.
@@ -1299,11 +1431,12 @@ inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
         r.x=r.x/profile.unit+offset.x;r.y=r.y/profile.unit+offset.y;r.w/=profile.unit;r.h/=profile.unit;
         return r;
     }
-    if(profile.style!=DeviceControlStyle::tg50 && !deviceControlsFitWidth(profile) &&
+    if(!deviceControlsSpanWindow(profile) && !deviceControlsFitWidth(profile) &&
        !deviceSideTabBesideButtons(profile,view) && !deviceSideTabBelowScreen(profile,view)) {
         const int u=profile.unit;
         auto r=button.bounds;
         r.x=(r.x+(screenWidth*u-profile.width)/2)/u+deviceScreenLeft(profile,view);
+        if(button.section!=DeviceControlSection::sideTab)r.y=deviceShownRow(profile,view,r.y);
         r.y=r.y/u+screenHeight;r.w/=u;r.h/=u;
         return r;
     }
@@ -1312,7 +1445,8 @@ inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
     const float scale=sidebar ? 1.f/profile.unit : transform.scale;
     const float left=sidebar ? transform.sidebarLeft : transform.left;
     const int top=screenHeight+(sidebar ? transform.sidebarTop : transform.top);
-    const auto& r=button.bounds;
+    auto r=button.bounds;
+    if(!sidebar)r.y=deviceShownRow(profile,view,r.y);
     const int x=int(std::lround(left+r.x*scale)),y=int(std::lround(top+r.y*scale));
     return {x,y,int(std::lround(left+(r.x+r.w)*scale))-x,
                 int(std::lround(top+(r.y+r.h)*scale))-y};
@@ -1373,7 +1507,8 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
     if(deviceControlsBare(profile,view))return keyInvalid;
     // Integer window points hit-test at their pixel centre, in strip units.
     const DeviceControlTransform transform(profile,screenWidth,view);
-    const float sx=(x+0.5f-transform.left)/transform.scale,sy=(y-screenHeight-transform.top+0.5f)/transform.scale;
+    const float sx=(x+0.5f-transform.left)/transform.scale,
+                sy=deviceAuthoredRow(profile,view,(y-screenHeight-transform.top+0.5f)/transform.scale);
     const auto part=deviceNavigatorAt(profile,sx,sy);
     if(part!=keyInvalid)return part;
     KeyId hit=keyInvalid;
@@ -1451,6 +1586,57 @@ inline DeviceStick deviceStickAt(const SDL_Rect& well, float x, float y) {
     const float length=std::hypot(dx,dy);
     if(length>1) {dx/=length;dy/=length;}
     return {dx,dy,true};
+}
+// A disc jog that turns, like the VZ90's: its jog up and down keys are the disc's upper and lower
+// halves (bounds a half, shape the whole disc) round jog press, the hub. A tap on a half sends
+// that key and the hub presses. A drag round the ring turns it one notch per deviceDialNotch,
+// clockwise as jog down and anticlockwise as jog up. Frontends:
+//   - deviceDialRect gives the disc in window pixels (w 0 for none) and deviceDialRing whether a
+//     press is on its ring, outside the hub.
+//   - A press on the ring sends nothing yet. Let go before deviceDialDragged: tap the key
+//     deviceControlAt gives for the press point. Once dragged: keep the angle from
+//     deviceDialAngle at the press, and on each move send one jog down (positive) or jog up
+//     (negative) press and release per step deviceDialSteps returns.
+//   - Add each step's deviceDialNotch to DeviceStick::dial (radians) to turn the drawn ring.
+constexpr float deviceDialNotch=0.5235988f;  // 30 degrees, 12 notches a turn
+inline bool deviceDialButton(const DeviceButton& b) {
+    return (b.key==keyIdJogUp || b.key==keyIdJogDown) && b.shape.w>0 && b.shape.w==b.shape.h;
+}
+inline SDL_Rect deviceDialRect(const DeviceControlProfile& profile, int screenWidth, int screenHeight,
+                               const DeviceControlView& view={}) {
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(!deviceDialButton(b) || !deviceControlShown(b,view))continue;
+        DeviceButton disc=b;
+        disc.bounds=b.shape;
+        return deviceButtonRect(profile,disc,screenWidth,screenHeight,view);
+    }
+    return {0,0,0,0};
+}
+// The hub's radius as a fraction of the disc's.
+constexpr float deviceDialHub=0.3f;
+inline bool deviceDialRing(const SDL_Rect& disc, float x, float y) {
+    if(disc.w<=0)return false;
+    const float d=std::hypot(x-disc.x-disc.w*0.5f,y-disc.y-disc.h*0.5f);
+    return d<=disc.w*0.5f && d>disc.w*0.5f*deviceDialHub;
+}
+inline float deviceDialAngle(const SDL_Rect& disc, float x, float y) {
+    return std::atan2(y-disc.y-disc.h*0.5f,x-disc.x-disc.w*0.5f);
+}
+// True once a press on the ring has moved far enough round it to be a turn rather than a tap.
+inline bool deviceDialDragged(const SDL_Rect& disc, float x0, float y0, float x, float y) {
+    return std::hypot(x-x0,y-y0)>std::max(3.f,disc.w*0.08f);
+}
+// Whole notches turned from angle to the point, clockwise positive; angle moves on by them, so
+// the part of a notch not yet turned carries to the next move.
+inline int deviceDialSteps(const SDL_Rect& disc, float& angle, float x, float y) {
+    const float pi=3.14159265f;
+    float turn=deviceDialAngle(disc,x,y)-angle;
+    while(turn>pi)turn-=2*pi;
+    while(turn<-pi)turn+=2*pi;
+    const int steps=int(turn/deviceDialNotch);
+    angle+=steps*deviceDialNotch;
+    return steps;
 }
 // Around in a landscape or square window, or with no window, below in a portrait one.
 inline DeviceControlView deviceControlViewForWindow(const DeviceControlProfile& profile, DeviceControlView view,
