@@ -331,7 +331,12 @@ class HomeModel(private val activity: HomeActivity) {
     }
 
     fun addMachine() {
-        if (!copying && !emulatorRunning()) Device.shown.first().let { machineDraft = MachineDraft(it, MachineSettings.defaults(it)) }
+        if (copying) return
+        if (emulatorRunning()) {
+            alert = "A machine is running" to "Close it before adding a machine."
+            return
+        }
+        Device.shown.first().let { machineDraft = MachineDraft(it, MachineSettings.defaults(it)) }
     }
 
     fun cancelMachine() {

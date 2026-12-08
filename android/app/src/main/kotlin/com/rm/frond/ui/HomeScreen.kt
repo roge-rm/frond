@@ -1,7 +1,6 @@
 package com.rm.frond.ui
 
 import android.text.format.DateUtils
-import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -22,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,10 +77,14 @@ fun HomeScreen(model: HomeModel) {
     val snackbar = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
     var busy by model::copying
-    var renaming by remember { mutableStateOf<Session?>(null) }
-    var deleting by remember { mutableStateOf<Session?>(null) }
+    // The dialogs keep the machine's id so they survive a rotation.
+    var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf<Session?>(null) }
-    var duplicating by remember { mutableStateOf<Session?>(null) }
+    var duplicatingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val renaming = model.sessions.firstOrNull { it.id == renamingId }
+    val deleting = model.sessions.firstOrNull { it.id == deletingId }
+    val duplicating = model.sessions.firstOrNull { it.id == duplicatingId }
 
     val importSession = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -214,9 +218,9 @@ fun HomeScreen(model: HomeModel) {
         LazyColumn(Modifier.padding(padding).fillMaxSize()) {
             item(key = "header") { Header("Machines", Modifier.padding(start = 16.dp, top = 8.dp)) }
             items(model.sessions, key = { it.id }) { s ->
-                SessionRow(s, onMenu = { model.refreshRunning() }, editable = !busy && !model.running, onEdit = { model.edit(it) }, onOpen = { model.start(s) }, onRename = { renaming = it }, onDuplicate = {
-                    duplicating = it
-                }, onDelete = { deleting = it }, onExportSettings = {
+                SessionRow(s, onMenu = { model.refreshRunning() }, editable = !busy && !model.running, onEdit = { model.edit(it) }, onOpen = { model.start(s) }, onRename = { renamingId = it.id }, onDuplicate = {
+                    duplicatingId = it.id
+                }, onDelete = { deletingId = it.id }, onExportSettings = {
                     settingsForId = it.id
                     exportMachineFile.launch(SettingsTransfer.fileName(it.name))
                 }, onImportSettings = {
@@ -278,9 +282,9 @@ fun HomeScreen(model: HomeModel) {
     }
     renaming?.let { s ->
         // Starts with the whole name selected, so typing replaces it.
-        var name by remember(s.id) { mutableStateOf(TextFieldValue(s.name, TextRange(0, s.name.length))) }
+        var name by rememberSaveable(s.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(s.name, TextRange(0, s.name.length))) }
         AlertDialog(
-            onDismissRequest = { renaming = null },
+            onDismissRequest = { renamingId = null },
             title = { Text("Rename") },
             text = {
                 val focus = remember { FocusRequester() }
@@ -290,11 +294,11 @@ fun HomeScreen(model: HomeModel) {
             confirmButton = {
                 TextButton(onClick = {
                     Sessions.rename(context, s, name.text)
-                    renaming = null
+                    renamingId = null
                     model.reload()
                 }) { Text("Rename") }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { renamingId = null }) { Text("Cancel") } },
         )
     }
     duplicating?.let { s ->
@@ -312,7 +316,7 @@ fun HomeScreen(model: HomeModel) {
             }
         }.value
         val duplicate: (CardChoice) -> Unit = { choice ->
-            duplicating = null
+            duplicatingId = null
             val app = context.applicationContext
             model.runCopy("Couldn't duplicate the machine", null, cancellable = true) { cancelled -> Sessions.duplicate(app, s, cancelled, choice) }
         }
@@ -320,7 +324,7 @@ fun HomeScreen(model: HomeModel) {
             choices == null -> Unit
             choices.isEmpty() -> LaunchedEffect(s.id) { duplicate(CardChoice.COPY) }
             else -> ChoiceDialog("Duplicate ${s.name}", choices, { CardChoices.choiceLabel(it) }, "Duplicate",
-                onDismiss = { duplicating = null }, note = {
+                onDismiss = { duplicatingId = null }, note = {
                     CardChoices.duplicateClause(it, names?.first ?: "its card", names?.second ?: "a copy of its card", s.name)
                 }, onChoose = duplicate)
         }
@@ -330,18 +334,18 @@ fun HomeScreen(model: HomeModel) {
             value = withContext(Dispatchers.IO) { CardChoices.deleteClause(Sessions.folder(context), s.folder) }
         }.value
         AlertDialog(
-            onDismissRequest = { deleting = null },
+            onDismissRequest = { deletingId = null },
             title = { Text("Delete ${s.name}?") },
-            text = if (clause != null) ({ Text(clause) }) else null,
+            text = { Text("Its saved state and settings are deleted." + (clause?.let { " $it" } ?: "")) },
             confirmButton = {
-                TextButton(onClick = {
-                    deleting = null
+                TextButton(colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error), onClick = {
+                    deletingId = null
                     val app = context.applicationContext
                     // Its card goes back to Cards first, which can mean a copy.
                     model.runCopy("Couldn't delete the machine", null, cancellable = true) { cancelled -> Sessions.delete(app, s, cancelled) }
                 }) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { deletingId = null }) { Text("Cancel") } },
         )
     }
 
@@ -363,15 +367,17 @@ private fun SessionRow(
 ) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    // The device is left out when the machine is still called that.
+    val device = s.device?.label?.takeIf { it != s.name }
     val detail = if (s.old) {
-        listOfNotNull(s.device?.label, "Saved by an older Frond").joinToString(" · ")
+        listOfNotNull(device, "Saved by an older Frond").joinToString(" · ")
     } else if (s.saved) {
         val at = DateUtils.formatDateTime(
             context, s.savedAt,
             DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
         )
-        "${s.device?.label} · Saved $at · ${Formatter.formatShortFileSize(context, s.size)}"
-    } else "${s.device?.label} · Not saved"
+        listOfNotNull(device, "Saved $at", String.format(java.util.Locale.getDefault(), "%.1f MB", s.size / 1_000_000.0)).joinToString(" · ")
+    } else listOfNotNull(device, "Not saved").joinToString(" · ")
     ListItem(
         headlineContent = { Text(s.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis) },

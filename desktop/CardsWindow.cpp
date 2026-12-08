@@ -490,6 +490,7 @@ void CardsWindow::refresh() {
         auto* more = new QPushButton(QString::fromUtf8("…"), line);
         more->setObjectName("cardMenu");
         more->setToolTip(tr("More"));
+        more->setAccessibleName(tr("More actions for %1").arg(r.card.name));
         more->setFixedWidth(32);
         more->setMenu(menuFor(r.card.id, more));
         box->addWidget(more);

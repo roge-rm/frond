@@ -1848,7 +1848,7 @@ open class FrondActivity : SDLActivity() {
             setTextColor(Color.WHITE)
             textSize = 16f
             gravity = Gravity.CENTER
-            setPadding(48, 24, 48, 24)
+            setPadding(dp(24), dp(12), dp(24), dp(12))
             setBackgroundColor(Color.argb(0xCC, 0x0B, 0x0C, 0x11))
             visibility = View.GONE
         }
@@ -1917,6 +1917,8 @@ open class FrondActivity : SDLActivity() {
     // The core is still waiting for its first gdb and hasn't run the Palm.
     val waitingForGdb: Boolean get() = gdbBlocksLink && debugPort != null && !link.connectedOnce
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
     // A small note over the emulator while back saves the session.
     private fun addSavingNote() {
         val layout = SDLActivity.getContentView() as? RelativeLayout ?: return
@@ -1925,7 +1927,7 @@ open class FrondActivity : SDLActivity() {
             setTextColor(Color.WHITE)
             textSize = 18f
             gravity = Gravity.CENTER
-            setPadding(48, 24, 48, 24)
+            setPadding(dp(24), dp(12), dp(24), dp(12))
             setBackgroundColor(Color.argb(0xCC, 0x0B, 0x0C, 0x11))
             visibility = View.GONE
         }
@@ -1942,7 +1944,7 @@ open class FrondActivity : SDLActivity() {
         val note = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 10f
-            setPadding(8, 2, 8, 2)
+            setPadding(dp(4), dp(1), dp(4), dp(1))
             setBackgroundColor(Color.argb(0x99, 0x00, 0x00, 0x00))
             visibility = View.GONE
         }

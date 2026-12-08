@@ -199,6 +199,7 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     more->setIcon(frondIcons::icon("more"));
     more->setIconSize({20, 20});
     more->setToolTip(tr("Machine"));
+    more->setAccessibleName(tr("Machine menu"));
     more->setPopupMode(QToolButton::InstantPopup);
     more->setMenu(machineMenu);
     more->setStyleSheet("QToolButton::menu-indicator { image: none; }");

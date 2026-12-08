@@ -159,6 +159,8 @@ fun PrinterPrompt(printers: List<PrintJobs>, top: Dp, show: () -> Unit) {
 private fun PrinterChoices(printer: PrintJobs, held: PrintJobs.Held, saveRaw: () -> Unit) {
     val activity = LocalContext.current.activity()
     val pages = held.pages
+    var confirming by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (confirming) DestructiveConfirm("Discard the print job?", "It isn't printed or saved.", "Discard", { confirming = false }) { printer.discard() }
     Dialog({ printer.choosing = false }, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(24.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Column {
@@ -180,7 +182,7 @@ private fun PrinterChoices(printer: PrintJobs, held: PrintJobs.Held, saveRaw: ()
                 ListItem(
                     headlineContent = { Text("Discard", color = MaterialTheme.colorScheme.error) },
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickableRow { printer.discard() },
+                    modifier = Modifier.clickableRow { confirming = true },
                 )
             }
         }

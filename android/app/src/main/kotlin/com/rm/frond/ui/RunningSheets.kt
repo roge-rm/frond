@@ -787,7 +787,9 @@ private fun ZaurusAudioJack(model: RunningModel) {
 // The controller keys for each Palm button. The session sends the next controller key to the editor while a button waits for one.
 @Composable
 private fun ControlsSheet(editor: ControlsEditor) {
-    TextButton({ editor.reset() }, Modifier.padding(horizontal = 8.dp)) { Text("Reset to defaults") }
+    var confirming by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (confirming) DestructiveConfirm("Reset the controls?", "The buttons go back to their defaults.", "Reset", { confirming = false }) { editor.reset() }
+    TextButton({ confirming = true }, Modifier.padding(horizontal = 8.dp)) { Text("Reset to defaults") }
     Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) { ControllerButtons(editor) }
 }
 

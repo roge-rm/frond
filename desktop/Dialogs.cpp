@@ -14,7 +14,11 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include "Confirm.h"
 #include <QFormLayout>
+#include <QListWidget>
+#include <functional>
+#include <vector>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -403,6 +407,77 @@ void FirmwareDialog::reject() {
     if (!importing) QDialog::reject();
 }
 
+// The firmware stored for each device, with Remove. Machines of a device can't start without its firmware.
+void showStoredFirmware(QWidget* parent, const QString& root, const QString& sessionsFolder) {
+    struct Entry { QString label; std::function<void()> remove; Device device{}; };
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QObject::tr("Stored firmware"));
+    dialog.setObjectName("storedFirmwareDialog");
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* list = new QListWidget(&dialog);
+    list->setObjectName("storedFirmwareList");
+    auto* empty = new QLabel(QObject::tr("No firmware stored"), &dialog);
+    auto* remove = new QPushButton(QObject::tr("Remove"), &dialog);
+    remove->setObjectName("removeFirmware");
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(list, 1);
+    layout->addWidget(empty);
+    layout->addWidget(remove, 0, Qt::AlignLeft);
+    layout->addWidget(buttons);
+    std::vector<Entry> entries;
+    auto fill = [&] {
+        entries.clear();
+        list->clear();
+        for (auto d : frondFirmware::devices) {
+            const auto before = entries.size();
+            struct Tag { std::vector<Entry>& all; size_t from; Device device; ~Tag() { for (auto i = from; i < all.size(); ++i) all[i].device = device; } } tag{entries, before, d};
+            if (frondFirmware::isMde(d)) {
+                for (const auto& id : frondFirmware::mdeImages(root))
+                    entries.push_back({frondFirmware::deviceName(d) + QStringLiteral(" · ") + frondFirmware::mdeImageLabel(root, id),
+                                       [root, id] { QFile::remove(frondFirmware::mdeImagePath(root, id)); }});
+            } else if (frondFirmware::isTreo(d)) {
+                for (const auto& variant : frondFirmware::treoInstalled(root))
+                    entries.push_back({frondFirmware::deviceName(d) + QStringLiteral(" · ") + variant, [root, variant] {
+                        for (const char* file : {"/nor.bin", "/nand.bin"}) QFile::remove(frondFirmware::treoVariantFolder(root, variant) + file);
+                        if (frondFirmware::treoSelected(root) == variant || frondFirmware::treoSelected(root).isEmpty())
+                            if (const auto left = frondFirmware::treoInstalled(root); !left.isEmpty()) frondFirmware::selectTreo(root, left.first());
+                    }});
+            } else if (frondFirmware::ready(root, d)) {
+                entries.push_back({frondFirmware::deviceName(d), [root, d] {
+                    // Only the images go; the any-firmware mark stays for the machines added with it.
+                    for (const char* file : {"/nor.bin", "/nand.bin", "/boot-nand.bin"}) QFile::remove(frondFirmware::folder(root, d) + file);
+                }});
+            }
+        }
+        for (const auto& e : entries) list->addItem(e.label);
+        if (list->count()) list->setCurrentRow(0);
+        empty->setVisible(entries.empty());
+        list->setVisible(!entries.empty());
+        remove->setEnabled(!entries.empty());
+    };
+    fill();
+    QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+        const int row = list->currentRow();
+        if (row < 0 || row >= int(entries.size())) return;
+        QStringList users;
+        for (const auto& info : frondSessions::list(sessionsFolder))
+            if (info.device == frondFirmware::deviceId(entries[row].device)) users << info.name;
+        auto text = QObject::tr("Remove the %1 firmware? Saved machines still start. New machines of this device need the firmware again.").arg(entries[row].label);
+        if (!users.isEmpty()) text += QStringLiteral("\n\n") + QObject::tr("Machines of this device: %1").arg(users.join(QStringLiteral(", ")));
+        if (!confirmVerb(&dialog, QObject::tr("Remove firmware"), text, QObject::tr("Remove"))) return;
+        entries[row].remove();
+        fill();
+    });
+    dialog.exec();
+}
+
+static bool sameContents(const QString& a, const QString& b) {
+    QFile x(a), y(b);
+    if (!x.open(QIODevice::ReadOnly) || !y.open(QIODevice::ReadOnly) || x.size() != y.size()) return false;
+    while (!x.atEnd()) if (x.read(1 << 20) != y.read(1 << 20)) return false;
+    return true;
+}
 QString FirmwareDialog::importImages() {
     if (importing) return frondSessions::cancelledText();
     auto chosen = frondFirmware::deviceFromId(device->currentData().toString());
@@ -429,6 +504,16 @@ QString FirmwareDialog::importImages() {
             return {};
         }
     }
+    // Importing over firmware that's already stored with a different file asks first.
+    // Treo variants add side by side and an MDE image is stored by its own id, so only a device with one NOR is compared; the
+    // Zodiac's update is compared by the ROM it holds.
+    QTemporaryDir compareScratch;
+    const auto compareNor = (!nor->text().isEmpty() && frondFirmware::isZodiac(detected)) ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
+    if (!nor->text().isEmpty() && !compareNor.isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic &&
+        !frondFirmware::isMde(detected) && !frondFirmware::isTreo(detected) &&
+        frondFirmware::ready(root, detected) && !sameContents(compareNor, frondFirmware::storedPrimaryFirmware(root, detected)) &&
+        !confirmVerb(this, tr("Replace firmware"), tr("The %1 firmware is already stored. Replace it with this file?").arg(frondFirmware::deviceName(detected)), tr("Replace")))
+        return frondSessions::cancelledText();
     QString error;
     if (frondFirmware::isZaurus(chosen)) error = prepareZaurus();
     else {
@@ -719,7 +804,12 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     geofoxKeyboardLabel->setBuddy(geofoxKeyboard);
     modelRow->addWidget(geofoxKeyboardLabel);
     modelRow->addWidget(geofoxKeyboard, 1);
-    layout->addLayout(ramRow);
+    // RAM sits in its own group, shown only for the devices that have a RAM choice.
+    deviceGroup = new QGroupBox(tr("Device"), this);
+    auto* deviceLayout = new QVBoxLayout(deviceGroup);
+    deviceLayout->addLayout(ramRow);
+    deviceGroup->setVisible(false);
+    layout->addWidget(deviceGroup);
     workaboutSettings = new QWidget(this);
     auto* workaboutForm = new QFormLayout(workaboutSettings);
     workaboutForm->setContentsMargins(0, 0, 0, 0);
@@ -1118,6 +1208,12 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
                 directStick->setEnabled(engine->currentData().toBool());
                 directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
             });
+    {
+        // Speed and Engine start at the same x.
+        const int labelWidth = std::max(speedLabel->sizeHint().width(), engineLabel->sizeHint().width());
+        speedLabel->setMinimumWidth(labelWidth);
+        engineLabel->setMinimumWidth(labelWidth);
+    }
     layout->addWidget(speedBox);
     peripherals = new QGroupBox(tr("Connections"), this);
     auto* peripheralsLayout = new QGridLayout(peripherals);
@@ -1395,6 +1491,13 @@ void MachineSettings::setNewMachine() {
     connect(engine, &QComboBox::activated, this, [this] { automaticEngine = false; });
     setDevice(device);
 }
+void MachineSettings::addToConnections(QWidget* widget) {
+    auto* grid = qobject_cast<QGridLayout*>(peripherals->layout());
+    widget->setParent(peripherals);
+    // Connections shows for a device with no rows of its own (the Device Emulator) when it holds this button.
+    peripherals->setVisible(true);
+    grid->addWidget(widget, grid->rowCount(), 0, 1, 3, Qt::AlignLeft);
+}
 void MachineSettings::offerSync(bool serialSync, bool infraredSync) {
     const auto offer = [](QComboBox* combo, bool on, const QString& saved, QStringList after) {
         int at = combo->findData("sync");
@@ -1501,7 +1604,7 @@ void MachineSettings::setDevice(Device device) {
     const bool hasInfrared = known && frondFirmware::capabilities(device).infrared;
     const bool hasSerial = known && frondFirmware::capabilities(device).serial && !frondFirmware::serialAbsent(device);
     const bool hasBluetooth = known && frondFirmware::capabilities(device).bluetooth;
-    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth);
+    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || peripherals->findChild<QPushButton*>("machineSyncSettings"));
     for (QWidget* w : {static_cast<QWidget*>(bluetoothLabel), static_cast<QWidget*>(bluetooth)}) w->setVisible(hasBluetooth);
     bluetoothSocket->setVisible(hasBluetooth && bluetooth->currentData() == "socket");
     for (QWidget* w : {static_cast<QWidget*>(infraredLabel), static_cast<QWidget*>(infrared)}) w->setVisible(hasInfrared);
@@ -1579,6 +1682,7 @@ void MachineSettings::setDevice(Device device) {
     geofoxRam->setVisible(newMachine && frondFirmware::isGeofox(device));
     geofoxKeyboardLabel->setVisible(frondFirmware::isGeofox(device));
     geofoxKeyboard->setVisible(frondFirmware::isGeofox(device));
+    deviceGroup->setVisible(newMachine && (frondFirmware::isSibo(device) || series5Setup || osarisSetup || frondFirmware::isGeofox(device)));
     psionModelLabel->setVisible(revoPlus);
     psionModel->setVisible(revoPlus);
     jogControlsLabel->setVisible(frondSessions::jogControlsShown(frontend));

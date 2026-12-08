@@ -91,6 +91,7 @@ class MainWindow : public QMainWindow {
     QList<ControlsSource> controlsSources(const QString& excludePath, frondFirmware::Device device);
     void showFirmware(frondFirmware::Device device = frondFirmware::Device::automatic);
     void refreshSessions(const QString& select = {});
+    void updateRowColours();
     void renameSession(const QString& path);
     void duplicateSession(const QString& path);
     void editSession(const QString& path);
