@@ -1433,8 +1433,9 @@ int sizeChoiceQuarters(int size, Device device, bool keyboard, frondSessions::Jo
     const auto device_ = deviceWindowSize(device, keyboard, jog, screenOnly);
     const auto* screen = QGuiApplication::primaryScreen();
     const auto available = screen ? screen->availableGeometry().size() : QSize();
-    // Room for the window's frame and the running bar.
-    return frondSessions::sizeQuarters(size, device_.width(), device_.height(), available.width() - 16, available.height() - 96);
+    // Room for the window's frame, the running bar and a panel opened at the right.
+    const int panel = std::max(runningRules::panelWidth, QFontMetrics(QGuiApplication::font()).averageCharWidth() * 42);
+    return frondSessions::sizeQuarters(size, device_.width(), device_.height(), available.width() - 16 - panel, available.height() - 96);
 }
 
 frondSessions::Preferences MachineSettings::values() const {
@@ -1780,8 +1781,8 @@ void MachineSettings::setDevice(Device device) {
     audioNote->setVisible(!greyed.isEmpty());
     if (automaticScale && device != Device::automatic) {
         const QSignalBlocker blocked(windowScale);
-        windowScale->setValue(fittingScaleQuarters(device, showKeyboard->isChecked(),
-            frondSessions::JogControls(jogControls->currentData().toInt()), screenOnly->isChecked()));
+        windowScale->setValue(frondSessions::sizeFloor(fittingScaleQuarters(device, showKeyboard->isChecked(),
+            frondSessions::JogControls(jogControls->currentData().toInt()), screenOnly->isChecked())));
     }
 }
 

@@ -6,6 +6,9 @@ import android.content.SharedPreferences
 import java.io.File
 import android.content.pm.ActivityInfo
 
+// The screen's density to the nearest whole step, at least 1.
+fun wholeDensity(density: Float): Int = Math.round(density).coerceAtLeast(1)
+
 // How the device fills the phone screen. The core's --window-fit value is arg(); a fixed size is drawn at
 // that many pixels per device pixel (twice that on a 160-pixel screen, as on the desktop), centred, and
 // the core brings it down to Fit when it doesn't fit the view.
@@ -18,8 +21,9 @@ enum class ScreenSize(val label: String, private val mode: String, private val s
     X3("3×", "fixed", 3.0),
     FILL("Fill", "fill");
 
-    fun arg(lowRes: Boolean = false): String =
-        if (mode == "fixed") "fixed:${(if (lowRes) scale * 2 else scale).toString().removeSuffix(".0")}" else mode
+    // density is the screen's whole-step density (see wholeDensity), so 1× is one dp per device pixel as the desktop's 1× is one logical pixel.
+    fun arg(lowRes: Boolean = false, density: Int = 1): String =
+        if (mode == "fixed") "fixed:${(scale * density * (if (lowRes) 2 else 1)).toString().removeSuffix(".0")}" else mode
 }
 
 // PROGRAM follows the Zodiac's display orientation or the Zaurus's swivel switch. On other devices it follows the phone.

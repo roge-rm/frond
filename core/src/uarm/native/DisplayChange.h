@@ -11,6 +11,8 @@
 // left unset keep their current value.
 struct DisplayChange {
     std::optional<WindowFit> fit;
+    // With fit fixed.
+    std::optional<float> fixedScale;
     std::optional<bool> smooth;
     std::optional<bool> keyboard;
     std::optional<JogPlacement> jog;
@@ -23,6 +25,7 @@ struct DisplayChange {
     // Later fields win.
     void Merge(const DisplayChange& later) {
         if (later.fit) fit = later.fit;
+        if (later.fixedScale) fixedScale = later.fixedScale;
         if (later.smooth) smooth = later.smooth;
         if (later.keyboard) keyboard = later.keyboard;
         if (later.jog) jog = later.jog;
@@ -44,6 +47,7 @@ struct DisplaySettings {
 
     void Apply(const DisplayChange& change) {
         if (change.fit) fit = *change.fit;
+        if (change.fixedScale) fixedWindowScale() = *change.fixedScale;
         if (change.smooth) smooth = *change.smooth;
         if (change.keyboard) keyboard = *change.keyboard;
         if (change.jog) jog = *change.jog;
@@ -75,9 +79,13 @@ inline bool parseDisplayChange(const std::string& text, bool keyboardControls, b
         bool ok = equals != std::string::npos;
         if (ok && name == "fit") {
             WindowFit fit;
+            float scale = 0;
             if (value == "none") fit = WindowFit::none;
-            else ok = parseWindowFit(value, fit);
-            if (ok) change.fit = fit;
+            else ok = parseWindowFit(value, fit, &scale);
+            if (ok) {
+                change.fit = fit;
+                if (fit == WindowFit::fixed) change.fixedScale = scale;
+            }
         } else if (ok && name == "smooth") {
             ok = onOff(value, change.smooth);
         } else if (ok && name == "buttons") {

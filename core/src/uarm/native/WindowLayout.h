@@ -12,7 +12,7 @@
 // fixedWindowScale() device pixels per pixel (never larger than fit would), centred.
 enum class WindowFit { none, fit, whole, fill, fixed };
 
-// The scale of WindowFit::fixed, set when "fixed:<scale>" is parsed. One window per process.
+// The scale of WindowFit::fixed. One window per process; it is set where the fit is applied (at start, and by the thread that lays the window out).
 inline float& fixedWindowScale() {
     static float scale = 1.f;
     return scale;
@@ -24,15 +24,22 @@ struct WindowLayout {
     int x{0}, y{0}, width{0}, height{0};
 };
 
-inline bool parseWindowFit(const std::string& value, WindowFit& fit) {
+// A parsed --window-fit.
+struct WindowFitArgument {
+    WindowFit fit{WindowFit::none};
+    float fixedScale{1.f};
+};
+
+// Parses a fit; "fixed:<scale>" needs fixedScale to put the scale in, and leaves fixedWindowScale() alone.
+inline bool parseWindowFit(const std::string& value, WindowFit& fit, float* fixedScale = nullptr) {
     if (value == "fit") fit = WindowFit::fit;
     else if (value == "whole") fit = WindowFit::whole;
     else if (value == "fill") fit = WindowFit::fill;
-    else if (value.rfind("fixed:", 0) == 0) {
+    else if (value.rfind("fixed:", 0) == 0 && fixedScale) {
         char* end = nullptr;
         const float scale = std::strtof(value.c_str() + 6, &end);
         if (end == value.c_str() + 6 || *end || !(scale >= 0.25f && scale <= 16.f)) return false;
-        fixedWindowScale() = scale;
+        *fixedScale = scale;
         fit = WindowFit::fixed;
     } else return false;
     return true;

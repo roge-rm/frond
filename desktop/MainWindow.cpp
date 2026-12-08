@@ -3701,7 +3701,7 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
 frondSessions::Preferences MainWindow::defaultPreferences(frondFirmware::Device device) const {
     const frondSessions::Preferences fresh;
     const auto scale = fittingScaleQuarters(device, fresh.showKeyboard, fresh.jogControls);
-    frondSessions::Preferences prefs{frondSessions::sizeChoice(settings.value("windowScale", scale).toInt()),
+    frondSessions::Preferences prefs{frondSessions::sizeChoice(settings.value("windowScale", frondSessions::sizeFloor(scale)).toInt()),
             settings.value("smoothLcd", false).toBool(), settings.value("audio", true).toBool(),
             settings.value("fastAudio", false).toBool()};
     // A new machine starts with its peripherals off.
