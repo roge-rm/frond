@@ -221,17 +221,21 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     overlayTimer->setSingleShot(true);
     overlayTimer->setInterval(runningRules::fullScreenHideMs);
     connect(overlayTimer, &QTimer::timeout, this, [this] {
-        if (!fullScreenOn) return;
-        if (runningRules::barStaysInFullScreen(runningBar->underMouse(), QApplication::activePopupWidget() != nullptr, panels->current() >= 0))
+        if (!barFloats()) return;
+        if (runningRules::barStaysInFullScreen(runningBar->underMouse(), QApplication::activePopupWidget() != nullptr,
+                                               fullScreenOn && panels->current() >= 0))
             overlayTimer->start();
         else showOverlayBar(false);
     });
-    // The pointer over the Palm only reaches the core, so the top edge is watched here.
+    // The pointer over the Palm only reaches the core, so the top edge (in a window, the handle) is watched here.
     edgeTimer = new QTimer(this);
     edgeTimer->setInterval(15);
     connect(edgeTimer, &QTimer::timeout, this, [this] {
-        if (!fullScreenOn || overlayBarShown) { edgeTimer->stop(); return; }
-        if (runningRules::revealBar(QCursor::pos(), QRect(runArea->mapToGlobal(QPoint(0, 0)), runArea->size()))) {
+        if (!barFloats() || overlayBarShown || !runningBar->barShown()) { edgeTimer->stop(); return; }
+        const bool reveal = fullScreenOn
+            ? runningRules::revealBar(QCursor::pos(), QRect(runArea->mapToGlobal(QPoint(0, 0)), runArea->size()))
+            : barHandle->isVisible() && QRect(barHandle->mapToGlobal(QPoint(0, 0)), barHandle->size()).contains(QCursor::pos());
+        if (reveal) {
             showOverlayBar(true);
             overlayTimer->start();
         }
@@ -248,6 +252,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     settingsDialog->resume->setChecked(settings.value("resume", true).toBool());
     connect(settingsDialog->resume, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("resume", enabled); });
     settingsDialog->allowUnsupportedRoms->setChecked(settings.value("allowUnsupportedRoms", false).toBool());
+    settingsDialog->touchControls->setCurrentIndex(std::max(0, settingsDialog->touchControls->findData(appTouchControls())));
+    connect(settingsDialog->touchControls, &QComboBox::currentIndexChanged, this, [this] {
+        settings.setValue("touchControls", settingsDialog->touchControls->currentData().toString());
+        applyTouchControls();
+    });
     connect(settingsDialog->allowUnsupportedRoms, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("allowUnsupportedRoms", enabled); });
     settingsDialog->gdbServer->setChecked(settings.value("gdbServer", false).toBool());
     settingsDialog->gdbPort->setValue(settings.value("gdbPort", 2159).toInt());
@@ -1540,6 +1549,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::usbState, this, [this](const QString& state) { showUsb(state); });
     connect(&client, &DesktopClient::syncState, this, &MainWindow::showSyncStatus);
     connect(&client, &DesktopClient::bluetoothState, this, &MainWindow::showBluetooth);
+    connect(&client, &DesktopClient::controllerState, this, [this](bool connected) {
+        controllerConnected = connected;
+        applyTouchControls();
+    });
     connect(&client, &DesktopClient::rumbleState, this, [this](bool on) { rumbleCue = on; palmHolder->setRumble(on && runningPreferences.rumble); });
     connect(&client,&DesktopClient::infraredState,this,[this](const QString& state){showIrda(state);});
     // A Bluetooth switch waiting for the core to be free goes once the current request is done.
@@ -2334,7 +2347,8 @@ void MainWindow::refresh() {
     home->setVisible(!running);
     runArea->setVisible(running);
     palmHolder->setVisible(running && embedded);
-    barHandle->setVisible(running && !runningBar->barShown() && !fullScreenOn);
+    // Auto-hide keeps the handle in a window, so the Palm doesn't move as the bar comes and goes.
+    barHandle->setVisible(running && !fullScreenOn && !touchHiddenNow && (!runningBar->barShown() || barFloats()));
     statusBar()->setVisible(!running);
     if (running != machineMenuShown) {
         machineMenuShown = running;
@@ -2345,6 +2359,12 @@ void MainWindow::refresh() {
             appsStale = true;
         } else {
             leaveFullScreen();
+            if (barFloating) {
+                barFloating = false;
+                overlayTimer->stop();
+                edgeTimer->stop();
+                addToolBar(Qt::TopToolBarArea, runningBar);
+            }
             menuBar()->removeAction(runningBar->menu()->menuAction());
             runningBar->setBarShown(true);
             panels->open(-1);
@@ -2486,10 +2506,12 @@ void MainWindow::refresh() {
     shown(!m68k, {mipsToggle});
     shown(embedded, {sizeLabel, sizeSlider});
     shown(runningRules::traitsFor(currentDevice()).keyboardChoice, {keyboardShow});
-    shown(frondFirmware::screenOnlyChoice(currentDevice()), {screenOnlyToggle});
-    keyboardShow->setEnabled(enabled && !(frondFirmware::screenOnlyChoice(currentDevice()) && runningPreferences.screenOnly));
-    keyboardShow->setText(frondFirmware::screenOnlyChoice(currentDevice()) && runningPreferences.screenOnly ?
-                          tr("Show keyboard (Off while Screen only is on)") : tr("Show keyboard"));
+    shown(true, {screenOnlyToggle});
+    // Screen only and hidden touch controls leave out the keyboard.
+    const auto bareReason = runningPreferences.screenOnly ? tr("Off while Screen only is on")
+                          : touchHiddenNow ? tr("Off while the touch controls are hidden") : QString();
+    keyboardShow->setEnabled(enabled && bareReason.isEmpty());
+    keyboardShow->setText(bareReason.isEmpty() ? tr("Show keyboard") : tr("Show keyboard (%1)").arg(bareReason));
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
     shown(caps.vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
@@ -2844,6 +2866,7 @@ void MainWindow::refresh() {
     state.updateAvailable = zaurusUpdateState == "available";
     state.updateKnown = !zaurusUpdateState.isEmpty();
     state.barShown = runningBar->barShown();
+    state.touchHidden = touchHiddenNow;
     state.embedded = embedded;
     state.fullScreen = fullScreenOn;
     QList<QPair<QString, QString>> modes;
@@ -2862,7 +2885,7 @@ void MainWindow::refresh() {
                            protocol == frondDesktopSync::Protocol::psion ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
                               syncAvailable && !syncRunning && enabled && !outOfCradle());
-    if (fullScreenOn) showOverlayBar(overlayBarShown);
+    if (barFloats()) showOverlayBar(overlayBarShown && runningBar->barShown());
     else runningBar->setVisible(running && runningBar->barShown());
 }
 // The panel's width: 300 px at the usual font, wider for a larger one.
@@ -2958,7 +2981,8 @@ void MainWindow::leaveFullScreen() {
     panels->setParent(runArea);
     bodyLayout->addWidget(panels);
     panels->setVisible(panels->current() >= 0);
-    addToolBar(Qt::TopToolBarArea, runningBar);
+    if (!barFloating) addToolBar(Qt::TopToolBarArea, runningBar);
+    else overlayTimer->start();
     menuBar()->show();
     if (fullScreenWasMaximized) showMaximized();
     else {
@@ -2973,17 +2997,46 @@ void MainWindow::showOverlayBar(bool on) {
     overlayBarShown = on;
     runningBar->setVisible(on);
     if (on) edgeTimer->stop();
-    else if (fullScreenOn) edgeTimer->start();
+    else if (barFloats() && runningBar->barShown()) edgeTimer->start();
+    placeOverlays();
+}
+bool MainWindow::barFloats() const {
+    return fullScreenOn || barFloating;
+}
+// Auto-hide with the Palm embedded in a window: the bar leaves the tool bar area and floats over the
+// Palm's top edge as its own native window, like in full screen; the handle above the Palm brings it back.
+void MainWindow::setBarFloating(bool on) {
+    if (on == barFloating) return;
+    barFloating = on;
+    if (fullScreenOn) return;
+    if (on) {
+        removeToolBar(runningBar);
+        runningBar->setParent(this);
+        runningBar->setAttribute(Qt::WA_NativeWindow);
+        runningBar->setAutoFillBackground(true);
+        overlayBarShown = runningBar->barShown();
+        overlayTimer->start();
+    } else {
+        overlayTimer->stop();
+        edgeTimer->stop();
+        addToolBar(Qt::TopToolBarArea, runningBar);
+    }
+    refresh();
     placeOverlays();
 }
 void MainWindow::placeOverlays() {
-    if (!fullScreenOn) return;
+    if (!barFloats()) return;
     // Each is its own X window, so the raise goes to the window; the Palm's goes first.
     const auto raise = [](QWidget* w) { if (w->windowHandle()) w->windowHandle()->raise(); else w->raise(); };
     palmHolder->raisePalm();
     const auto area = runArea->size();
     const auto origin = runArea->mapTo(this, QPoint(0, 0));
-    runningBar->setGeometry(origin.x(), origin.y(), area.width(), runningBar->height());
+    // In a window the bar spans the Palm only; the panel beside it stays clear.
+    runningBar->setGeometry(origin.x(), origin.y(), fullScreenOn ? area.width() : palmHolder->width(), runningBar->height());
+    if (!fullScreenOn) {
+        if (overlayBarShown) raise(runningBar);
+        return;
+    }
     if (panels->current() >= 0) {
         panels->setGeometry(runningRules::overlayPanel(area, overlayBarShown ? runningBar->height() : 0, panelWidthNow()).translated(origin));
         raise(panels);
@@ -2991,7 +3044,7 @@ void MainWindow::placeOverlays() {
     if (overlayBarShown) raise(runningBar);
 }
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
-    if (fullScreenOn) {
+    if (barFloats()) {
         if (watched == runningBar && event->type() == QEvent::Enter) overlayTimer->stop();
         else if (watched == runningBar && event->type() == QEvent::Leave) overlayTimer->start();
         else if (watched == runArea && event->type() == QEvent::Resize) QTimer::singleShot(0, this, &MainWindow::placeOverlays);
@@ -3002,10 +3055,17 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 void MainWindow::setBarShown(bool shown) {
     if (shown == runningBar->barShown()) return;
     runningBar->setBarShown(shown);
-    barHandle->setVisible(client.running() && !shown);
     runningPreferences.barShown = shown;
     if (!sessionPath.isEmpty() && client.running())
         if (const auto error = frondSessions::writePreferences(sessionPath, runningPreferences); !error.isEmpty()) failure(error);
+    if (barFloats()) {
+        // Floating, the bar takes no room: the handle brings it back.
+        showOverlayBar(shown);
+        if (shown) overlayTimer->start();
+        refresh();
+        return;
+    }
+    barHandle->setVisible(client.running() && !shown && !touchHiddenNow);
     if (embedded && !isMaximized() && !isFullScreen()) {
         const int change = runningBar->height() - runningRules::handleHeight;
         resize(width(), height() + (shown ? change : -change));
@@ -3017,7 +3077,7 @@ void MainWindow::setBarShown(bool shown) {
 // frond-68k can't change that live and has no rotation.
 void MainWindow::afterEmbedding() {
     if (!embedded && !stopping && !frondFirmware::runs68k(runningDevice) &&
-        !frondFirmware::screenOnlyChoice(runningDevice) && send("display", "fit=none")) {
+        !frondFirmware::caseFitsWindow(runningDevice) && send("display", "fit=none")) {
         fitOffPending = true;
         return;
     }
@@ -3040,6 +3100,7 @@ void MainWindow::embedReply(bool ok, const QString& message) {
     panels->setMinimumHeight(0);
     panels->setFixedWidth(panelWidthNow());
     palmHolder->show();
+    setBarFloating(runningPreferences.barMode == QLatin1String("autohide"));
     if (fullScreenOn && frondFirmware::isDana(runningDevice)) send("keyboard-grab", "on");
     if (!isMaximized() && !isFullScreen()) {
         if (layout()) layout()->activate();
@@ -3054,6 +3115,17 @@ void MainWindow::embedReply(bool ok, const QString& message) {
 // What follows the device name: the first state questions, in the order the window needs them.
 // A display setting changed in the panel: kept in the machine settings, then sent to the core. With
 // nothing named it only shows the settings in the controls.
+QString MainWindow::appTouchControls() const {
+    const auto value = settings.value("touchControls", "controller").toString();
+    return frondSessions::touchControlsValid(value) ? value : QStringLiteral("controller");
+}
+void MainWindow::applyTouchControls() {
+    const bool hidden = frondSessions::touchHidden(runningPreferences.touchControls, appTouchControls(), controllerConnected);
+    if (hidden == touchHiddenNow) return;
+    touchHiddenNow = hidden;
+    if (client.running() && !stopping) send("display", QStringLiteral("buttons=") + (buttonsHidden() ? "off" : "on"));
+    refresh();
+}
 void MainWindow::liveDisplay(const QString& what) {
     if (what.isEmpty() || !client.available()) {
         const QSignalBlocker a(sizeSlider), b(smoothToggle), m(mipsToggle), c(keyboardShow), d(jogBox), e(speedBox), f(jogLandscapeBox);
@@ -3089,7 +3161,7 @@ void MainWindow::liveDisplay(const QString& what) {
         return;
     }
     else if (what == "keyboard") { prefs.showKeyboard = keyboardShow->isChecked(); argument = "keyboard=" + onOff(prefs.showKeyboard); }
-    else if (what == "screenOnly") { prefs.screenOnly = screenOnlyToggle->isChecked(); argument = "buttons=" + onOff(!prefs.screenOnly); }
+    else if (what == "screenOnly") { prefs.screenOnly = screenOnlyToggle->isChecked(); argument = "buttons=" + onOff(!(prefs.screenOnly || touchHiddenNow)); }
     else if (what == "rumble") { prefs.rumble = rumbleToggle->isChecked(); command = "rumble"; argument = onOff(prefs.rumble); }
     else if (what == "jog") {
         prefs.jogControls = frondSessions::JogControls(jogBox->currentData().toInt());
@@ -3350,6 +3422,15 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::Phone: pollPhone(); panels->open(3); break;
         case Id::Connections: panels->open(3); break;
         case Id::Screenshot: screenshot(); break;
+        case Id::TouchControls: {
+            // The quick toggle sets this machine's own choice: Show while hidden, else Hide.
+            auto prefs = runningPreferences;
+            prefs.touchControls = touchHiddenNow ? QStringLiteral("show") : QStringLiteral("hide");
+            if (const auto error = frondSessions::writePreferences(sessionPath, prefs); !error.isEmpty()) return failure(error);
+            runningPreferences = prefs;
+            applyTouchControls();
+            break;
+        }
         case Id::HideBar: setBarShown(!runningBar->barShown()); break;
         case Id::Save: saveButton->click(); break;
         case Id::SaveCopy: saveCopyButton->click(); break;
@@ -3864,7 +3945,7 @@ QList<ControlsSource> MainWindow::controlsSources(const QString& excludePath, fr
 QJsonObject MainWindow::appSettingsObject() const {
     return frondSettingsFile::appObject(settings.value("resume", true).toBool(), settings.value("allowUnsupportedRoms", false).toBool(),
                                         settings.value("gdbServer", false).toBool(), settings.value("gdbPort", 2159).toInt(),
-                                        settings.value("gdbNetwork", false).toBool());
+                                        settings.value("gdbNetwork", false).toBool(), appTouchControls());
 }
 void MainWindow::applyAppSettings(const QJsonObject& object) {
     // The dialog's boxes write the settings as they change.
@@ -3873,6 +3954,7 @@ void MainWindow::applyAppSettings(const QJsonObject& object) {
     settingsDialog->gdbServer->setChecked(object.value("debugger").toBool());
     settingsDialog->gdbPort->setValue(object.value("debuggerPort").toInt());
     settingsDialog->gdbNetwork->setChecked(object.value("debuggerNetwork").toBool());
+    settingsDialog->touchControls->setCurrentIndex(std::max(0, settingsDialog->touchControls->findData(object.value("touchControls").toString())));
 }
 // Asks whether the settings go in one file or in one for the app and one for each machine.
 void MainWindow::exportSettings() {
@@ -4386,10 +4468,13 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     embedWanted = runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED"));
     embedTried = embedded = false;
     // fit, so the Palm takes the window's size at the quarter steps too; whole would floor 1.25x to 1x.
-    const bool screenOnlyChoice = frondFirmware::screenOnlyChoice(startDevice);
-    if (embedWanted || screenOnlyChoice) arguments << "--window-fit" << "fit";
+    const bool caseFits = frondFirmware::caseFitsWindow(startDevice);
+    if (embedWanted || caseFits) arguments << "--window-fit" << "fit";
     if (embedWanted) arguments << "--window-hidden";
-    if (screenOnlyChoice && runningPreferences.screenOnly) arguments << "--hide-buttons";
+    // A controller already plugged in is only known once the core says, which then hides them.
+    controllerConnected = false;
+    touchHiddenNow = frondSessions::touchHidden(runningPreferences.touchControls, appTouchControls(), false);
+    if (buttonsHidden()) arguments << "--hide-buttons";
     runningBar->setBarShown(runningPreferences.barShown);
     if (runningPreferences.smooth) arguments << "--smooth-lcd";
     if (m68k) {

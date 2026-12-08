@@ -108,7 +108,7 @@ void DesktopClient::receive() {
             // An event name from a newer core is skipped; a known one that is malformed or out of order fails.
             static const QList<QByteArray> knownEvents{"ready", "close", "shortcut", "pointer-press", "microphone", "camera", "serial", "usb",
                                                        "infrared", "bluetooth", "dana-view", "card", "rumble", "sd-progress", "attention", "sync",
-                                                       "winmo-apps", "winmo-apps-error"};
+                                                       "winmo-apps", "winmo-apps-error", "controller"};
             if (!knownEvents.contains(fields[2])) continue;
             if (fields[2] == "ready" && !ready) { ready = true; deadline.stop(); emit started(); }
             else if (fields[2] == "close" && ready) emit closeRequested();
@@ -153,6 +153,10 @@ void DesktopClient::receive() {
             else if (fields[2] == "card" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit cardState(QString::fromUtf8(QByteArray::fromHex(fields[3])));
+            // A game controller plugged in or the last one taken out; it can come before ready.
+            else if (fields[2] == "controller" && fields[3].size() % 2 == 0 &&
+                     QByteArray::fromHex(fields[3]).toHex() == fields[3])
+                emit controllerState(QString::fromUtf8(QByteArray::fromHex(fields[3])) == "on");
             else if (fields[2] == "rumble" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit rumbleState(QString::fromUtf8(QByteArray::fromHex(fields[3])) == "on");

@@ -853,7 +853,27 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     screenOnly = new QCheckBox(tr("Screen only"), display);
     screenOnly->setObjectName("screenOnly");
     screenOnly->setChecked(prefs.screenOnly);
-    connect(screenOnly, &QCheckBox::toggled, this, [this](bool screen) { showKeyboard->setDisabled(screen); });
+    connect(screenOnly, &QCheckBox::toggled, this, [this](bool screen) {
+        showKeyboard->setDisabled(screen);
+    });
+    touchControlsLabel = new QLabel(tr("Touch controls"), display);
+    touchControls = new QComboBox(display);
+    touchControls->setObjectName("touchControls");
+    touchControls->addItem(tr("App setting"), QString());
+    for (const auto* value : {"show", "hide", "controller"})
+        touchControls->addItem(frondSessions::touchControlsLabel(QString::fromLatin1(value)), QString::fromLatin1(value));
+    touchControls->setCurrentIndex(std::max(0, touchControls->findData(prefs.touchControls)));
+    touchControlsLabel->setBuddy(touchControls);
+    barModeLabel = new QLabel(tr("Top bar"), display);
+    barMode = new QComboBox(display);
+    barMode->setObjectName("barMode");
+    barMode->addItem(tr("Auto-hide"), "autohide");
+    barMode->addItem(tr("Own space"), "space");
+    barMode->setCurrentIndex(std::max(0, barMode->findData(prefs.barMode)));
+    barModeLabel->setBuddy(barMode);
+    // The bar only floats over the Palm where the Palm sits in Frond's window.
+    for (QWidget* w : {static_cast<QWidget*>(barModeLabel), static_cast<QWidget*>(barMode)})
+        w->setVisible(runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED")));
     jogControlsLabel = new QLabel(tr("Jog controls"), display);
     jogControls = new QComboBox(display);
     jogControls->setObjectName("jogControls");
@@ -879,6 +899,14 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     displayLayout->addWidget(showMips);
     displayLayout->addWidget(contrastLabel);
     displayLayout->addWidget(contrast);
+    auto* barModeRow = new QHBoxLayout;
+    barModeRow->addWidget(barModeLabel);
+    barModeRow->addWidget(barMode, 1);
+    displayLayout->addLayout(barModeRow);
+    auto* touchRow = new QHBoxLayout;
+    touchRow->addWidget(touchControlsLabel);
+    touchRow->addWidget(touchControls, 1);
+    displayLayout->addLayout(touchRow);
     displayLayout->addWidget(screenOnly);
     displayLayout->addWidget(showKeyboard);
     auto* jogRow = new QHBoxLayout;
@@ -1344,10 +1372,15 @@ void fillSpeedBox(QComboBox* box, bool m68k, const QString& name) {
     box->setCurrentIndex(std::max(0, box->findData(m68k && name == QLatin1String("8x") ? QStringLiteral("uncapped") : name)));
 }
 
-int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControls jog) {
+int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly) {
     const auto& display = frondFirmware::profile(device).frontend;
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
-    if (frondFirmware::isZaurus(device)) {
+    if (screenOnly) {
+        // Only the LCD and a Palm's silkscreen; the Zaurus clamshell shows its panel turned a quarter.
+        width = display.width;
+        height = display.height + display.silkscreenHeight;
+        if (frondFirmware::isZaurus(device)) std::swap(width, height);
+    } else if (frondFirmware::isZaurus(device)) {
         // The clamshell with its keyboard, as the core lays it out.
         const auto fit = zaurusWindowFit(keyboard);
         width = fit.width;
@@ -1445,6 +1478,8 @@ frondSessions::Preferences MachineSettings::values() const {
     }
     prefs.showKeyboard = showKeyboard->isChecked();
     prefs.screenOnly = screenOnly->isChecked();
+    prefs.touchControls = touchControls->currentData().toString();
+    prefs.barMode = barMode->currentData().toString();
     if (device == frondFirmware::deviceFromId("psion-revo-plus")) prefs.mako = psionModel->currentData() == "mako";
     if (newMachine && frondFirmware::isSibo(device)) prefs.siboRamKib = siboRam->currentData().toInt();
     if (deviceTypeIsWorkabout5(int(device))) {
@@ -1637,14 +1672,12 @@ void MachineSettings::setDevice(Device device) {
     const bool dana = frondFirmware::isDana(device);
     danaView->setVisible(dana);
     windowScale->setVisible(!dana); scaleLabel->setVisible(!dana);
-    const bool tg50 = device == frondFirmware::deviceFromId("sony-clie-tg50");
     const auto& frontend = frondFirmware::profile(device).frontend;
-    showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device) || frondFirmware::isMde(device));
+    showKeyboard->setVisible(deviceKeyboardChoice5(int(device)));
     const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris ||
                                frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx || frondFirmware::isSibo(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
-    screenOnly->setVisible(frondFirmware::screenOnlyChoice(device));
-    showKeyboard->setDisabled(frondFirmware::screenOnlyChoice(device) && screenOnly->isChecked());
+    showKeyboard->setDisabled(screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
     mdeScroll->setVisible(frondFirmware::isMde(device));
     mdeRam->setEnabled(newMachine);
@@ -1740,7 +1773,7 @@ void MachineSettings::setDevice(Device device) {
     if (automaticScale && device != Device::automatic) {
         const QSignalBlocker blocked(windowScale);
         windowScale->setValue(fittingScaleQuarters(device, showKeyboard->isChecked(),
-            frondSessions::JogControls(jogControls->currentData().toInt())));
+            frondSessions::JogControls(jogControls->currentData().toInt()), screenOnly->isChecked()));
         scaleLabel->setText(tr("Size: %1×").arg(windowScale->value() / 4.0));
     }
 }
@@ -1770,6 +1803,16 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     allowUnsupportedRoms = new QCheckBox(tr("Allow unsupported ROMs"), this);
     allowUnsupportedRoms->setObjectName("allowUnsupportedRoms");
     layout->addWidget(allowUnsupportedRoms);
+    auto* touchRow = new QHBoxLayout;
+    auto* touchLabel = new QLabel(tr("Touch controls"), this);
+    touchControls = new QComboBox(this);
+    touchControls->setObjectName("appTouchControls");
+    for (const auto* value : {"show", "hide", "controller"})
+        touchControls->addItem(frondSessions::touchControlsLabel(QString::fromLatin1(value)), QString::fromLatin1(value));
+    touchLabel->setBuddy(touchControls);
+    touchRow->addWidget(touchLabel);
+    touchRow->addWidget(touchControls, 1);
+    layout->addLayout(touchRow);
     auto* debugger = new QGroupBox(tr("Advanced"), this);
     auto* debuggerLayout = new QVBoxLayout(debugger);
     gdbServer = new QCheckBox(tr("gdb server"), debugger);

@@ -102,6 +102,21 @@ inline JogLandscape readJogLandscape(const QJsonObject& object) {
     return JogLandscape::beside;
 }
 
+// The Touch controls values, as Android saves them; empty (follow the app setting) is valid for a machine.
+inline bool touchControlsValid(const QString& value) {
+    return value == QLatin1String("show") || value == QLatin1String("hide") || value == QLatin1String("controller");
+}
+inline QString touchControlsLabel(const QString& value) {
+    return value == QLatin1String("show") ? QCoreApplication::translate("TouchControls", "Show")
+         : value == QLatin1String("hide") ? QCoreApplication::translate("TouchControls", "Hide")
+         : QCoreApplication::translate("TouchControls", "Hide with a controller");
+}
+// Whether the touch controls are hidden now, for the machine's choice (or the app's when it has none).
+inline bool touchHidden(const QString& machine, const QString& app, bool controllerConnected) {
+    const auto mode = touchControlsValid(machine) ? machine : touchControlsValid(app) ? app : QStringLiteral("controller");
+    return mode == QLatin1String("hide") || (mode == QLatin1String("controller") && controllerConnected);
+}
+
 // Host preferences stay beside the guest file, including before its first save.
 struct Preferences {
     int scale{4};  // quarter steps
@@ -149,7 +164,14 @@ struct Preferences {
     frondDana::Preferences danaView;
     // ARM devices: a MIPS readout in the corner of the Palm.
     bool showMips{false};
+    // Only the screen (and a Palm's silkscreen): no case, button bar or on-screen keys. Every device.
     bool screenOnly{false};
+    // Touch controls for this machine: empty follows the app setting, else show, hide or controller
+    // (hidden while a game controller is plugged in).
+    QString touchControls;
+    // Where the Palm is embedded: the bar floats over it and hides by itself (autohide) or has its own
+    // space above it (space), Android's values. Settings saved before the choice existed read as space.
+    QString barMode{"autohide"};
     // Zodiac: rumble on game controllers, or a tag in the window without one.
     bool rumble{true};
     // Zodiac in Fast: the ROM takes each stick sample as it is (the core's --direct-stick).
@@ -251,6 +273,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->barShown = object.value("barShown").toBool(true);
     result->showMips = object.value("showMips").toBool(false);
     result->screenOnly = object.value("screenOnly").toBool(false);
+    if (const auto touch = object.value("touchControls").toString(); touchControlsValid(touch)) result->touchControls = touch;
+    result->barMode = object.value("barMode").toString() == QLatin1String("autohide") ? QStringLiteral("autohide") : QStringLiteral("space");
     if (const auto mode = object.value("batteryMode").toString(); mode == "level" || mode == "host") result->batteryMode = mode;
     result->batteryLevel = std::clamp(object.value("batteryLevel").toInt(100), 0, 100);
     result->batteryCharging = object.value("batteryCharging").toBool(true);
@@ -307,6 +331,8 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
         result->peripheralsSet = true;
     }
     if (object.value("danaView").isObject()) frondDana::fromJson(object.value("danaView").toObject(), &result->danaView);
+    // Settings from before the Dana view was saved keep the defaults they had then.
+    else result->danaView = frondDana::legacyPreferences();
     return true;
 }
 // The caller holds the session lock, or has just reserved a new machine.
@@ -322,6 +348,8 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (!prefs.barShown) object.insert("barShown", false);
     if (prefs.showMips) object.insert("showMips", true);
     if (prefs.screenOnly) object.insert("screenOnly", true);
+    if (!prefs.touchControls.isEmpty()) object.insert("touchControls", prefs.touchControls);
+    object.insert("barMode", prefs.barMode == QLatin1String("space") ? "space" : "autohide");
     if (prefs.batteryMode != "max") object.insert("batteryMode", prefs.batteryMode);
     if (prefs.batteryLevel != 100) object.insert("batteryLevel", std::clamp(prefs.batteryLevel, 0, 100));
     if (!prefs.batteryCharging) object.insert("batteryCharging", false);

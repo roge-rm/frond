@@ -18,7 +18,7 @@ class QScrollArea;
 class DanaViewControls;
 
 // Window scale in quarters that fits the screen, from the layout the core draws for the device.
-int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog);
+int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false);
 
 // Fills a speed combo with the choices for the device family (data is the core's name), keeping name selected.
 void fillSpeedBox(QComboBox* box, bool m68k, const QString& name);
@@ -52,6 +52,9 @@ class MachineSettings : public QWidget {
     QSlider* batteryLevel;
     QCheckBox* batteryCharging;
     QCheckBox *smoothLcd, *showMips, *audio, *headphonesIn, *fastAudio, *rumble, *showKeyboard, *screenOnly;
+    // Touch controls: App setting (empty), Show, Hide or Hide with a controller. Top bar where the Palm is embedded.
+    QComboBox *touchControls, *barMode;
+    QLabel *touchControlsLabel, *barModeLabel;
     // Psion Revo Plus: Revo Plus or Diamond Mako.
     QComboBox* psionModel;
     QLabel* psionModelLabel;
@@ -212,6 +215,8 @@ class SettingsDialog : public QDialog {
     explicit SettingsDialog(QWidget* parent = nullptr);
     QCheckBox* resume;
     QCheckBox* allowUnsupportedRoms;
+    // Show, Hide or Hide with a controller, for machines without their own choice.
+    QComboBox* touchControls;
     QCheckBox* gdbServer;
     QSpinBox* gdbPort;
     QCheckBox* gdbNetwork;

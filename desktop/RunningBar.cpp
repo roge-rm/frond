@@ -113,7 +113,7 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     static const std::pair<Id, const char*> names[] = {
         {Id::Hold, "machineHold"}, {Id::Keyboard, "machineKeyboard"}, {Id::Gamepad, "machineGamepad"}, {Id::Microphone, "machineMicrophone"},
         {Id::Network, "machineNetwork"}, {Id::Phone, "machinePhone"}, {Id::SyncManager, "machineSyncManager"}, {Id::Applications, "machineApplications"}, {Id::Storage, "machineStorage"}, {Id::Display, "machineDisplay"}, {Id::Connections, "machineConnections"}, {Id::PcLink, "machinePcLink"},
-        {Id::Screenshot, "machineScreenshot"}, {Id::HideBar, "machineHideBar"}, {Id::FullScreen, "machineFullScreen"},
+        {Id::Screenshot, "machineScreenshot"}, {Id::TouchControls, "machineTouchControls"}, {Id::HideBar, "machineHideBar"}, {Id::FullScreen, "machineFullScreen"},
         {Id::Save, "machineSave"}, {Id::SaveCopy, "machineSaveCopy"}, {Id::Log, "machineLog"},
         {Id::Reset, "machineReset"}, {Id::UpdateMode, "machineUpdateMode"}, {Id::HardReset, "machineHardReset"}, {Id::SaveStop, "machineSaveStop"}};
     int group = 0;
@@ -254,7 +254,7 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
         auto* action = actions[row.id];
         action->setVisible(true);
         // A greyed row shows its reason in place of the key.
-        const auto suffix = !row.enabled && !row.reason.isEmpty() ? row.reason : row.id == Id::Phone ? row.value : keyText[row.id];
+        const auto suffix = !row.enabled && !row.reason.isEmpty() ? row.reason : row.id == Id::Phone || row.id == Id::TouchControls ? row.value : keyText[row.id];
         action->setText(suffix.isEmpty() ? row.label : row.label + '\t' + suffix);
         action->setEnabled(row.enabled);
         if (row.on) action->setChecked(*row.on);
