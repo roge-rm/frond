@@ -16,6 +16,7 @@
 #include <cstring>
 #include <atomic>
 #include <iostream>
+#include <memory>
 #include <unordered_map>
 
 #include "CPEndian.h"
@@ -136,10 +137,19 @@ struct Arm920CodeMap {
     uint64_t *words[kGroups] = {};
     std::vector<uint16_t> groups;  // groups with page bits set since the last clear, each once
     uint64_t listed[kGroups / 64] = {};
+    // The JIT's map only: each page's store word mask for generated code (cpuJitStoreWords), these words and the
+    // lean map's lines as words. A group's masks are made when one of its pages is first asked for and kept up to
+    // date from then on (cpuPrvStoreWordsSync).
+    uint64_t *store[kGroups] = {};
+    // Store word masks for pages with subpages that take no stores (cpuJitStoreWords), the page's store mask with
+    // those subpages' words set too. One per physical page and set of allowed subpages, kept until the map goes.
+    struct Subpaged { uint32_t pa, allowed; uint64_t mask[16]; };
+    std::vector<std::unique_ptr<Subpaged>> subpaged;
 
     ~Arm920CodeMap() {
         for (uint64_t *l : lines) delete[] l;
         for (uint64_t *w : words) delete[] w;
+        for (uint64_t *m : store) delete[] m;
     }
     bool page(uint32_t pa) const { return (pages[pa >> 18] >> ((pa >> 12) & 63)) & 1; }
     // Marks the line holding pa in a marked page.
@@ -479,6 +489,9 @@ struct ArmCpu {
     // is, with their host page and physical page (cpuJitCodePageWrite). A store there that meets no code goes
     // straight to the page. The epoch too, as a wrapped generation empties the host TLB but not these.
     struct { uint64_t key; uint8_t *host; uint32_t pa, epoch; bool counted; } jitCodeWrite[16];
+    // Fast blocks: RAM pages whose 1 KB subpages don't all take stores in this mode (WinCE's KData page), keyed
+    // as jitCodeWrite, with the subpages that do (bit q for subpage q). cpuJitStoreWords gives these a mask too.
+    struct { uint64_t key; uint8_t *host; uint32_t pa, epoch, allowed; } jitSubpageWrite[16];
 #endif
 
     template <typename T>
@@ -1627,6 +1640,65 @@ static inline uint32_t cpuPrvArm920FoldPa(const ArmCpu *cpu, uint32_t pa) {
     return pa;
 }
 
+#ifdef FROND_DYNARMIC
+// The store word mask of the page at pa (folded) worked out again from both code maps, where its group has masks.
+static void cpuPrvStoreWordsOf(const ArmCpu *cpu, uint32_t pa, uint64_t *m) {
+    const Arm920CodeMap *const j = cpu->jitCode;
+    const uint32_t at = ((pa >> 12) & 63) * 16;
+    const uint64_t *const w = j->page(pa) ? j->words[pa >> 18] : nullptr;
+    for (unsigned i = 0; i < 16; i++) m[i] = w ? w[at + i] : 0;
+    const Arm920CodeMap *const l = cpu->leanCode;
+    if (!l || !l->page(pa)) return;
+    for (uint64_t lines = l->lines[pa >> 18][(pa >> 12) & 63]; lines; lines &= lines - 1) {
+        const unsigned line = unsigned(__builtin_ctzll(lines));
+        m[line >> 2] |= uint64_t(0xffff) << ((line & 3) * 16);
+    }
+}
+
+static void cpuPrvSubpagedSync(const ArmCpu *cpu, Arm920CodeMap::Subpaged &s) {
+    cpuPrvStoreWordsOf(cpu, s.pa, s.mask);
+    for (uint32_t q = 0; q < 4; q++)
+        if (!(s.allowed & (1u << q))) for (uint32_t i = 0; i < 4; i++) s.mask[q * 4 + i] = ~uint64_t(0);
+}
+
+static void cpuPrvStoreWordsSync(ArmCpu *cpu, uint32_t pa) {
+    Arm920CodeMap *const j = cpu->jitCode;
+    if (!j) return;
+    for (auto &s : j->subpaged)
+        if ((s->pa ^ pa) < 0x1000) cpuPrvSubpagedSync(cpu, *s);
+    if (!j->store[pa >> 18]) return;
+    cpuPrvStoreWordsOf(cpu, pa, j->store[pa >> 18] + ((pa >> 12) & 63) * 16);
+}
+
+// The same for every page of the groups in list.
+static void cpuPrvStoreWordsSyncGroups(ArmCpu *cpu, const std::vector<uint16_t> &list) {
+    for (uint16_t g : list)
+        for (uint32_t p = 0; p < 64; p++) cpuPrvStoreWordsSync(cpu, (uint32_t(g) << 18) | (p << 12));
+}
+
+// A word newly marked in the JIT's map at pa (folded).
+static void cpuPrvStoreWordsNote(ArmCpu *cpu, uint32_t pa) {
+    if (uint64_t *m = cpu->jitCode->store[pa >> 18]) m[((pa >> 12) & 63) * 16 + ((pa >> 8) & 15)] |= uint64_t(1) << ((pa >> 2) & 63);
+    for (auto &s : cpu->jitCode->subpaged)
+        if ((s->pa ^ pa) < 0x1000) s->mask[(pa >> 8) & 15] |= uint64_t(1) << ((pa >> 2) & 63);
+}
+#endif
+
+// Empties a code map (the lean one, or the JIT's), keeping the store word masks in step.
+static void cpuPrvCodeMapClear(ArmCpu *cpu, Arm920CodeMap *map) {
+#ifdef FROND_DYNARMIC
+    if (cpu->jitCode) {
+        static thread_local std::vector<uint16_t> list;
+        list = map->groups;
+        map->clear();
+        cpuPrvStoreWordsSyncGroups(cpu, list);
+        for (auto &s : cpu->jitCode->subpaged) cpuPrvSubpagedSync(cpu, *s);
+        return;
+    }
+#endif
+    map->clear();
+}
+
 // A store to [pa, pa + size), inside one page. Translated code is dropped by block: those whose code the
 // store overlaps, in the virtual pages translated from pa. Decoded code isn't tied to the physical pages
 // it came from, so a store to any of its lines drops it all. A store to other lines of those pages drops
@@ -1640,7 +1712,7 @@ static void cpuPrvArm920Stored(ArmCpu *cpu, uint32_t pa, uint32_t size, const vo
         jitCodeWrittenPa(cpu->jit, pa, size, data);
 #endif
     if (!cpu->leanCode || likely(!cpu->leanCode->page(pa)) || !cpu->leanCode->hit(pa, size)) return;
-    cpu->leanCode->clear();
+    cpuPrvCodeMapClear(cpu, cpu->leanCode);
     icacheArm920DropDecoded(cpu->ic);
     ++cpu->leanCodeDrops;
 }
@@ -1771,6 +1843,23 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
         }
 #endif
     }
+#ifdef FROND_DYNARMIC
+    // A page the TLB doesn't hold whose subpages don't all take stores gets its stores noted with the subpages
+    // that do, so generated code can store to those words directly (cpuJitStoreWords).
+    else if (write && cpu->leanJit && !(uintptr_t(page) & 1) && mmu->transTablPA != MMU_DISABLED_TTP &&
+             mmu->tlb[mva >> 12].gen != mmu->gen) {
+        const struct HostTlb &t = cpu->mem->hostTlb;
+        auto &e = cpu->jitSubpageWrite[(va >> 12) & 15];
+        const uint64_t key = hostTlbKey(t.gen, va, privileged);
+        if (e.key != key || e.epoch != t.epoch || e.host != page) {
+            e.key = key;
+            e.host = page;
+            e.pa = MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu;
+            e.epoch = t.epoch;
+            e.allowed = mmuPageWriteSubpages(mmu, mva, privileged, e.pa);
+        }
+    }
+#endif
     return true;
 }
 
@@ -6287,6 +6376,9 @@ static FORCE_INLINE void cpuPrvLeanDecodeSlot(struct icache *ic, struct icacheli
 static void cpuPrvLeanNoteCode(struct ArmCpu *cpu, uint32_t pa) {
     pa = cpuPrvArm920FoldPa(cpu, pa);
     if (cpu->leanCode->note(pa)) hostTlbFlush(&cpu->mem->hostTlb);
+#ifdef FROND_DYNARMIC
+    cpuPrvStoreWordsSync(cpu, pa);
+#endif
 }
 
 // Fills the decode cache line for va from the host page at pa, as the ARM920T I-cache would fill its line.
@@ -6512,7 +6604,7 @@ void cpuArm920LeanReset(ArmCpu *cpu) {
         for (auto &line : segment) dc->clean(line);
     dc->invalidate();
     icacheInval(cpu->ic);
-    if (cpu->leanCode) cpu->leanCode->clear();
+    if (cpu->leanCode) cpuPrvCodeMapClear(cpu, cpu->leanCode);
     hostTlbFlush(&cpu->mem->hostTlb);
 }
 
@@ -6783,6 +6875,7 @@ int cpuJitLeanDeviceWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t valu
 // An ARM920T Fast blocks store to a RAM page holding code that an earlier store took through the lean slow path:
 // when it meets no translated or decoded code it is written straight to the page, as that path would, and true is
 // returned. False leaves it to cpuJitWrite. The entry holds while the host TLB generation and privilege do.
+
 bool cpuJitCodePageWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value) {
     if (!cpu->leanRun || !cpu->leanJit || cpu->nativeCallDepth || size > 4 || (va & (size - 1))) return false;
     auto &e = cpu->jitCodeWrite[(va >> 12) & 15];
@@ -6802,6 +6895,35 @@ bool cpuJitCodePageWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value
     memcpy(e.host + (va & 0xfffu), &value, size);
     cpu->leanBus += e.counted;
     return true;
+}
+
+const uint64_t *cpuJitStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host) {
+    if (!cpu->jitCode || !host) return nullptr;
+    const auto &e = cpu->jitCodeWrite[(va >> 12) & 15];
+    const struct HostTlb &t = cpu->mem->hostTlb;
+    const uint64_t key = hostTlbKey(t.gen, va, cpu->privileged);
+    if (e.key != key || e.epoch != t.epoch || e.host != host) {
+        const auto &s = cpu->jitSubpageWrite[(va >> 12) & 15];
+        if (s.key != key || s.epoch != t.epoch || s.host != host || !s.allowed) return nullptr;
+        const uint32_t pa = cpuPrvArm920FoldPa(cpu, s.pa);
+        auto &list = cpu->jitCode->subpaged;
+        for (auto &m : list)
+            if (m->pa == pa && m->allowed == s.allowed) return m->mask;
+        // A handful in practice; past this the pages go through the callback as before.
+        if (list.size() >= 64) return nullptr;
+        list.push_back(std::make_unique<Arm920CodeMap::Subpaged>());
+        list.back()->pa = pa;
+        list.back()->allowed = s.allowed;
+        cpuPrvSubpagedSync(cpu, *list.back());
+        return list.back()->mask;
+    }
+    const uint32_t pa = cpuPrvArm920FoldPa(cpu, e.pa);
+    uint64_t *&m = cpu->jitCode->store[pa >> 18];
+    if (!m) {
+        m = new uint64_t[64 * 16]();
+        for (uint32_t p = 0; p < 64; p++) cpuPrvStoreWordsSync(cpu, (pa & ~0x3ffffu) | (p << 12));
+    }
+    return m + ((pa >> 12) & 63) * 16;
 }
 
 bool cpuJitWrite(ArmCpu *cpu, uint32_t va, unsigned size, const void *buf, uint_fast8_t *fsr) {
@@ -7061,6 +7183,7 @@ void cpuJitSetArm920CodeWords(ArmCpu *cpu, uint32_t pa, const uint64_t *words) {
     for (unsigned i = 0; i < 16; i++) any |= words[i];
     if (any) cpu->jitCode->setWords(pa, words);
     else cpu->jitCode->clearPage(pa);
+    cpuPrvStoreWordsSync(cpu, pa);
 }
 
 // Fast only. The fetch buffers keep a line's old words until the guest invalidates, as an
@@ -7122,18 +7245,22 @@ bool cpuJitWatchTableWord(ArmCpu *cpu, uint32_t pa) {
     // A newly marked page loses its host TLB entries, so its stores come through cpuPrvArm920Stored.
     if (cpu->jitCode->note(pa, false)) hostTlbFlush(&cpu->mem->hostTlb);
     cpu->jitCode->noteWord(pa);
+    cpuPrvStoreWordsNote(cpu, pa);
     return true;
 }
 
 void cpuJitNoteArm920Code(ArmCpu *cpu, uint32_t pa) {
     pa = cpuPrvArm920FoldPa(cpu, pa);
-    if (cpu->jitCode && cpu->jitCode->page(pa)) cpu->jitCode->noteWord(pa);
+    if (cpu->jitCode && cpu->jitCode->page(pa)) {
+        cpu->jitCode->noteWord(pa);
+        cpuPrvStoreWordsNote(cpu, pa);
+    }
 }
 
 void cpuJitForgetCode(ArmCpu *cpu) {
     // The code lines' flags go, so stores to an idle loop's lines would no longer be seen.
     cpuPrvIdleForget(cpu);
-    if (cpu->jitCode) cpu->jitCode->clear();
+    if (cpu->jitCode) cpuPrvCodeMapClear(cpu, cpu->jitCode);
     memForgetRamCode(cpu->mem, false);
     icacheWatchFetchBuffers(cpu->ic);
 }

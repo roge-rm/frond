@@ -50,6 +50,7 @@ MMUTranslateResult mmuTranslateInspectAccess(ArmMmu*, uint32_t, bool privileged,
 // subpage allows the access and maps to the same physical 4 KB page with the same C and B. Walks the tables
 // without caching anything.
 bool mmuPageWhollyAllowed(ArmMmu*, uint32_t va, bool privileged, bool write);
+uint32_t mmuPageWriteSubpages(ArmMmu*, uint32_t va, bool privileged, uint32_t pa);
 
 // The translation of a code address for the JIT's code map (as mmuTranslateInspect), and in
 // access its 4K page's domain and the AP of each 1K subpage, for mmuAccessReadable:

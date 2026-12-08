@@ -137,8 +137,59 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const 
     return target;
 }
 
+// Frond: with A32::UserConfig::frond_write_words (split page tables, no fastmem), an aligned store of bitsize
+// bits at most 32 to a page whose word mask is set and has the store's word clear is made to the read table's
+// host page and returns; anything else goes on to the callback with every register as it was.
+static void EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserConfig* conf, size_t bitsize) {
+    using namespace oaknut::util;
+    if (!conf || !conf->frond_write_words || !conf->frond_read_page_table || !conf->frond_write_page_table ||
+        conf->fastmem_pointer || bitsize > 32) {
+        return;
+    }
+    oaknut::Label slow, slow_popped, l_words, start;
+    code.B(start);
+    code.align(8);
+    code.l(l_words);
+    code.dx(mcl::bit_cast<u64>(conf->frond_write_words));
+    code.l(start);
+    if (bitsize > 8) {
+        code.TST(Wscratch0, static_cast<u32>(bitsize / 8 - 1));
+        code.B(NE, slow_popped);
+    }
+    code.STP(X0, X1, SP, PRE_INDEXED, -16);
+    code.UBFX(X0, Xscratch0, 12, 20);
+    code.LDR(X1, l_words);
+    code.LDR(X1, X1, X0, LSL, 3);
+    code.CBZ(X1, slow);
+    code.UBFX(X0, Xscratch0, 8, 4);
+    code.LDR(X1, X1, X0, LSL, 3);
+    code.LSR(X0, Xscratch0, 2);
+    code.LSR(X1, X1, X0);
+    code.TBNZ(X1, 0, slow);
+    code.UBFX(X0, Xscratch0, 12, 20);
+    code.LDR(X1, Xpagetable, X0, LSL, 3);
+    code.CBZ(X1, slow);
+    switch (bitsize) {
+    case 8:
+        code.STRB(Wscratch1, X1, Xscratch0);
+        break;
+    case 16:
+        code.STRH(Wscratch1, X1, Xscratch0);
+        break;
+    default:
+        code.STR(Wscratch1, X1, Xscratch0);
+        break;
+    }
+    code.LDP(X0, X1, SP, POST_INDEXED, 16);
+    code.RET();
+    code.l(slow);
+    code.LDP(X0, X1, SP, POST_INDEXED, 16);
+    code.l(slow_popped);
+}
+
 template<auto mfp, typename T>
-static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks) {
+static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks,
+                                            const A32::UserConfig* frond = nullptr, size_t bitsize = 0) {
     using namespace oaknut::util;
 
     const auto info = Devirtualize<mfp>(this_);
@@ -148,6 +199,7 @@ static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this
     constexpr u64 save_regs = ABI_CALLER_SAVE;
 
     void* target = code.xptr<void*>();
+    EmitFrondWriteWords(code, frond, bitsize);
     ABI_PushRegisters(code, save_regs, 0);
     // Frond: Xticks for Jit::TicksRemainingNow, through X0 before it takes this.
     code.LDR(X0, l_ticks);
@@ -752,9 +804,9 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.write_memory_16 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now);
     prelude_info.write_memory_32 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now);
     prelude_info.write_memory_64 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite64>(code, conf.callbacks, &ticks_now);
-    prelude_info.wrapped_write_memory_8 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, &ticks_now);
-    prelude_info.wrapped_write_memory_16 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now);
-    prelude_info.wrapped_write_memory_32 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now);
+    prelude_info.wrapped_write_memory_8 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, &ticks_now, &conf, 8);
+    prelude_info.wrapped_write_memory_16 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now, &conf, 16);
+    prelude_info.wrapped_write_memory_32 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now, &conf, 32);
     prelude_info.wrapped_write_memory_64 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite64>(code, conf.callbacks, &ticks_now);
     prelude_info.exclusive_write_memory_8 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive8, u8>(code, conf);
     prelude_info.exclusive_write_memory_16 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive16, u16>(code, conf);

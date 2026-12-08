@@ -517,6 +517,18 @@ bool mmuPageWhollyAllowed(struct ArmMmu *mmu, uint32_t va, bool privileged, bool
     return true;
 }
 
+// Of va's four 1 KB subpages, those (bit q for subpage q) a store is allowed to in this mode, at pa's page
+// plus q KB. For a page whose subpages have different APs, which the TLB doesn't hold as one.
+uint32_t mmuPageWriteSubpages(struct ArmMmu *mmu, uint32_t va, bool privileged, uint32_t pa) {
+    if (mmu->transTablPA == MMU_DISABLED_TTP) return 15;
+    uint32_t allowed = 0;
+    for (uint32_t q = 0; q < 4; q++) {
+        const MMUTranslateResult r = translateAndCache(mmu, (va & ~0xfffu) + (q << 10), privileged, true, true);
+        if (MMU_TRANSLATE_RESULT_OK(r) && MMU_TRANSLATE_RESULT_PA(r) == (pa & ~0xfffu) + (q << 10)) allowed |= 1u << q;
+    }
+    return allowed;
+}
+
 bool mmuAccessReadable(struct ArmMmu *mmu, uint32_t access, bool privileged) {
     if (access == MMU_ACCESS_ANY) return true;
     const uint32_t domain = (access >> 8) & 15;

@@ -92,6 +92,9 @@ void jitKernelCalls(uint64_t *psr, uint64_t *cp15);
 // (cpuArm920RunJit), all JITs: noted by the CPU, read by tests.
 void jitNoteAbortTaken(bool fetch);
 void jitAbortsTaken(uint64_t *data, uint64_t *fetch);
+// ARM920T code page entries given their store word mask (frond_write_words), the store callbacks and the stores
+// that dropped translated code, all JITs (tests).
+void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops);
 // Runs that left a block at a failed access (a guest abort or a refused access), all JITs.
 uint64_t jitFaultExits();
 // Blocks translated so far, every JIT in the process.
@@ -154,6 +157,12 @@ int cpuJitIoWrite(ArmCpu *cpu, uint32_t va, unsigned size, const void *buf, bool
 // with no fault), 0 for cpuJitWrite. ranNow is jitRanNow's count.
 int cpuJitLeanDeviceWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value, uint32_t ranNow);
 bool cpuJitCodePageWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value);
+// ARM920T Fast blocks: right after cpuJitCodePageWrite took a store at va, the store word mask (16 u64, a bit per
+// 4-byte word) of its RAM page, when host is that page: the words translated code or the lean path's decoded lines
+// came from and the page table words the JIT watches, kept up to date in place while the JIT lives. Also right after
+// a store through the slow path to a page whose 1 KB subpages don't all take stores in this mode, with those subpages'
+// words set too. Null otherwise.
+const uint64_t *cpuJitStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host);
 bool cpuJitFetch(ArmCpu *cpu, uint32_t va, uint32_t *word);
 // ARM920T Fast blocks: as cpuJitFetch, at an MVA (no FCSE relocation). False on other cores.
 bool cpuJitFetchMva(ArmCpu *cpu, uint32_t mva, uint32_t *word);

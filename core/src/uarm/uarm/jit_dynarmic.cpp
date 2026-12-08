@@ -41,6 +41,7 @@ namespace {
 
 using namespace Dynarmic;
 using PageTable = std::array<std::uint8_t *, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>;
+using WordTable = std::array<const std::uint64_t *, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
 static_assert(JitFastmemArena::pageCount == A32::UserConfig::NUM_PAGE_TABLE_ENTRIES);
 #endif
@@ -132,6 +133,7 @@ struct Stats {
     // Pages mapped for direct stores, and pages sent back to the callbacks by
     // jitWriteProtect or a code flag.
     uint64_t writeMaps = 0, writeProtects = 0;
+    uint64_t wordMaps = 0;  // read-only code page entries given their store word mask (frond_write_words)
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     JitFastmemArenaStats arena;
 #endif
@@ -193,7 +195,7 @@ struct Stats {
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
                 "cp15User %llu icacheLine %llu privSwitches %llu swi %llu msrCpsrInterpret %llu msrCpsrInPlace %llu "
-                "cp15Kernel %llu abortData %llu abortFetch %llu\n",
+                "cp15Kernel %llu abortData %llu abortFetch %llu wordMaps %llu\n",
                 (unsigned long long)codePages, (unsigned long long)unwatched, (unsigned long long)pagesWritten,
                 (unsigned long long)mapChecks, (unsigned long long)mapChanged, (unsigned long long)unwatchedDropped,
                 (unsigned long long)fetchDropped,
@@ -201,7 +203,7 @@ struct Stats {
                 (unsigned long long)cp15, (unsigned long long)cp15User, (unsigned long long)icacheLine,
                 (unsigned long long)privSwitches, (unsigned long long)swi, (unsigned long long)psrInterpret,
                 (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)abortData,
-                (unsigned long long)abortFetch);
+                (unsigned long long)abortFetch, (unsigned long long)wordMaps);
         for (unsigned level = 0; level < 2; ++level) {
             const auto &m = mapping[level];
             fprintf(stderr, "jit: mapping profile %s same-table %llu new-table %llu pages %llu moved %llu "
@@ -686,6 +688,14 @@ struct Env final : public A32::UserCallbacks {
 
     static uint8_t *ReadOnly(uint8_t *host) { return (uint8_t *)(uintptr_t(host) | 1); }
 
+    // ARM920T Fast blocks (the fork's frond_write_words): a read-only entry of a RAM page holding code may also point
+    // at the CPU's store word mask for its physical page (cpuJitStoreWords), and generated code then stores to the
+    // words the mask leaves clear itself, as cpuJitCodePageWrite would. Set by Write once the MMU allowed a store
+    // there in this mode (MapStoreWords), cleared with every change of the page's entry (SetPage) and when the
+    // domain loses its write rights (CheckDomain). Null for other cores, the single-step JIT and with
+    // FROND_JIT_NO_STORE_WORDS=1.
+    WordTable *writeWords = nullptr;
+
 #ifdef __aarch64__
     // arm64 generated code reads these instead (the fork's frond_read_page_table and frond_write_page_table):
     // the host page less the guest page for loads, and for stores where the entry is writable, null otherwise.
@@ -694,6 +704,7 @@ struct Env final : public A32::UserCallbacks {
     // Every page table entry is set here, which keeps the split tables and the arena in step.
     void SetPage(uint32_t page, uint8_t *entry) {
         (*pages)[page] = entry;
+        if (writeWords) (*writeWords)[page] = nullptr;
 #ifdef __aarch64__
         const uintptr_t host = uintptr_t(entry) & ~uintptr_t(1), offset = uintptr_t(page) << 12;
         (*readPages)[page] = entry ? (uint8_t *)(host - offset) : nullptr;
@@ -1889,6 +1900,7 @@ struct Env final : public A32::UserCallbacks {
             const unsigned access = bits == 3 ? 3 : bits == 1 ? f.client : 0;
             uint8_t *const entry = (*pages)[f.page];
             const bool writableEntry = entry && !(uintptr_t(entry) & 1);
+            if (writeWords && !(access & 2)) (*writeWords)[f.page] = nullptr;
             if (!(access & 1) || (writableEntry && !(access & 2))) {
                 if (writableEntry) {
                     const auto it = writable.find(entry);
@@ -2122,6 +2134,7 @@ struct Env final : public A32::UserCallbacks {
                     return;
                 }
                 if (!memoryCost && cpuJitCodePageWrite(cpu, va, sizeof(T), uint32_t(v))) {
+                    if (writeWords && !(*writeWords)[va >> 12]) MapStoreWords(va);
                     AfterIo();
                     return;
                 }
@@ -2165,9 +2178,28 @@ struct Env final : public A32::UserCallbacks {
                 writable[host].push_back(page);
                 if (!entry) NoteFilled(page, host, true);
                 else NoteWritable(page, host);
+            } else if (entry && writeWords && !memoryCost && !(*writeWords)[page]) {
+                // A page with subpages that take no stores keeps its read-only entry and may get a mask.
+                MapStoreWords(va);
             }
         }
         AfterIo();
+    }
+
+    // A store to a code page that cpuJitCodePageWrite took, or to a page with subpages that take no stores: the MMU
+    // allows stores there in this mode, so the page's read-only entry, when it has one for the same host page,
+    // gets the page's store word mask. Its words are noted
+    // again for the store (NoteWritable), as for an entry made writable.
+    void MapStoreWords(uint32_t va) {
+        const uint32_t page = va >> 12;
+        uint8_t *const entry = (*pages)[page];
+        if (!entry || !(uintptr_t(entry) & 1)) return;
+        uint8_t *const host = (uint8_t *)(uintptr_t(entry) & ~uintptr_t(1));
+        const uint64_t *const words = cpuJitStoreWords(cpu, va, host);
+        if (!words) return;
+        NoteWritable(page, host);
+        (*writeWords)[page] = words;
+        stats.wordMaps++;
     }
 
     std::optional<std::uint32_t> MemoryReadCode(A32::VAddr va) override {
@@ -2976,6 +3008,7 @@ struct WmmxCoprocessor final : public A32::Coprocessor {
 struct Level {
     Env env;
     PageTable *pages = nullptr;
+    WordTable *writeWords = nullptr;
 #ifdef __aarch64__
     PageTable *readPages = nullptr, *writePages = nullptr;
 #endif
@@ -2984,6 +3017,7 @@ struct Level {
     ~Level() {
         jit.reset();
         free(pages);
+        free(writeWords);
 #ifdef __aarch64__
         free(readPages);
         free(writePages);
@@ -3174,6 +3208,16 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.lineBound = e.arm920 && j->singleStep;
     e.keepOn = (e.arm920 || e.fcse) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
     e.watchTables = j->xscaleFcse;
+    static const bool noStoreWords = [] {
+        const char *v = getenv("FROND_JIT_NO_STORE_WORDS");
+        return v && *v && std::strcmp(v, "0");
+    }();
+    if (e.arm920 && !e.lineBound && !noStoreWords) {
+        l->writeWords = static_cast<WordTable *>(calloc(1, sizeof(WordTable)));
+        if (!l->writeWords) abort();
+        e.writeWords = l->writeWords;
+        conf.frond_write_words = l->writeWords->data();
+    }
     conf.arch_version = e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
     const bool arm7100 = e.arm7100 = cpuGetModel(j->cpu) == ArmCpuModel::arm7100;
     // The ARM710A accounts for the fetches after one block.
@@ -3736,6 +3780,12 @@ void jitNoteAbortTaken(bool fetch) { (fetch ? stats.abortFetch : stats.abortData
 void jitAbortsTaken(uint64_t *data, uint64_t *fetch) {
     *data = stats.abortData;
     *fetch = stats.abortFetch;
+}
+
+void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops) {
+    *maps = stats.wordMaps;
+    *writes = stats.writes;
+    *codeDrops = stats.pagesWritten;
 }
 
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
