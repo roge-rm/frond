@@ -14,6 +14,7 @@
 #include "SdExchange.h"
 #include "FirmwareInput.h"
 #include "SessionStore.h"
+#include "ControlsEditor.h"
 #include "LinkClient.h"
 #include "RunningBar.h"
 #include "RunningPanels.h"
@@ -80,6 +81,14 @@ class MainWindow : public QMainWindow {
     void addDevice();
     bool ensureFirmware(frondFirmware::Device device);
     void importSessionDialog();
+    // Settings export and import: the app's and each machine's, in the file SettingsFile.h describes.
+    void exportSettings();
+    void importSettingsDialog();
+    void exportMachineSettings(const QString& path);
+    void importMachineSettings(const QString& path);
+    QJsonObject appSettingsObject() const;
+    void applyAppSettings(const QJsonObject& object);
+    QList<ControlsSource> controlsSources(const QString& excludePath, frondFirmware::Device device);
     void showFirmware(frondFirmware::Device device = frondFirmware::Device::automatic);
     void refreshSessions(const QString& select = {});
     void renameSession(const QString& path);
