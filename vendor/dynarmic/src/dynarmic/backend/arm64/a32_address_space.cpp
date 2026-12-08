@@ -139,13 +139,15 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const 
 
 // Frond: with A32::UserConfig::frond_write_words (split page tables, no fastmem), an aligned store of bitsize
 // bits at most 32 to a page whose word mask is set and has the store's word clear is made to the read table's
-// host page and returns; anything else goes on to the callback with every register as it was.
-static void EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserConfig* conf, size_t bitsize) {
+// host page and returns; anything else goes on to the callback with every register as it was. Returns its size,
+// padded to 16 bytes with BRK before the slow path's LDP so the rest of the prelude lies as it would without it.
+static size_t EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserConfig* conf, size_t bitsize) {
     using namespace oaknut::util;
     if (!conf || !conf->frond_write_words || !conf->frond_read_page_table || !conf->frond_write_page_table ||
         conf->fastmem_pointer || bitsize > 32) {
-        return;
+        return 0;
     }
+    const std::ptrdiff_t begin = code.offset();
     oaknut::Label slow, slow_popped, l_words, start;
     code.B(start);
     code.align(8);
@@ -182,14 +184,21 @@ static void EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserConf
     }
     code.LDP(X0, X1, SP, POST_INDEXED, 16);
     code.RET();
+    // The slow path's LDP is one 4-byte instruction.
+    while ((code.offset() - begin + 4) % 16)
+        code.BRK(0);
     code.l(slow);
     code.LDP(X0, X1, SP, POST_INDEXED, 16);
     code.l(slow_popped);
+    const size_t bytes = static_cast<size_t>(code.offset() - begin);
+    ASSERT(bytes % 16 == 0);
+    return bytes;
 }
 
 template<auto mfp, typename T>
 static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks,
-                                            const A32::UserConfig* frond = nullptr, size_t bitsize = 0) {
+                                            const A32::UserConfig* frond = nullptr, size_t bitsize = 0,
+                                            size_t* frond_bytes = nullptr) {
     using namespace oaknut::util;
 
     const auto info = Devirtualize<mfp>(this_);
@@ -199,7 +208,9 @@ static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this
     constexpr u64 save_regs = ABI_CALLER_SAVE;
 
     void* target = code.xptr<void*>();
-    EmitFrondWriteWords(code, frond, bitsize);
+    const size_t words_bytes = EmitFrondWriteWords(code, frond, bitsize);
+    if (frond_bytes)
+        *frond_bytes += words_bytes;
     ABI_PushRegisters(code, save_regs, 0);
     // Frond: Xticks for Jit::TicksRemainingNow, through X0 before it takes this.
     code.LDR(X0, l_ticks);
@@ -255,7 +266,7 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
 }
 
 A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
-        : AddressSpace(conf.code_cache_size, conf.fastmem_pointer.has_value(), conf.frond_cost_hint ? conf.code_cache_size / 2 : 0)
+        : AddressSpace(conf.code_cache_size, conf.fastmem_pointer.has_value(), conf.frond_cost_hint || conf.frond_write_words ? conf.code_cache_size / 2 : 0)
         , conf(conf) {
     block_entries = decltype(block_entries)(0, IR::BlockKeyHash{conf.frond_mixed_block_keys});
     EmitPrelude();
@@ -804,9 +815,9 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.write_memory_16 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now);
     prelude_info.write_memory_32 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now);
     prelude_info.write_memory_64 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite64>(code, conf.callbacks, &ticks_now);
-    prelude_info.wrapped_write_memory_8 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, &ticks_now, &conf, 8);
-    prelude_info.wrapped_write_memory_16 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now, &conf, 16);
-    prelude_info.wrapped_write_memory_32 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now, &conf, 32);
+    prelude_info.wrapped_write_memory_8 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, &ticks_now, &conf, 8, &frond_prelude_extra);
+    prelude_info.wrapped_write_memory_16 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now, &conf, 16, &frond_prelude_extra);
+    prelude_info.wrapped_write_memory_32 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now, &conf, 32, &frond_prelude_extra);
     prelude_info.wrapped_write_memory_64 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite64>(code, conf.callbacks, &ticks_now);
     prelude_info.exclusive_write_memory_8 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive8, u8>(code, conf);
     prelude_info.exclusive_write_memory_16 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive16, u16>(code, conf);
@@ -826,9 +837,9 @@ void A32AddressSpace::EmitPrelude() {
         if (code.offset() != before) {
             while ((code.offset() - before) % 16)
                 code.BRK(0);
-            frond_prelude_extra = static_cast<size_t>(code.offset() - before);
-            frond_extra = frond_prelude_extra;
+            frond_prelude_extra += static_cast<size_t>(code.offset() - before);
         }
+        frond_extra = frond_prelude_extra;
     }
 
     oaknut::Label return_from_run_code, l_return_to_dispatcher, l_fast_dispatch_table;

@@ -26,7 +26,7 @@ namespace Dynarmic::Backend::Arm64 {
 
 class AddressSpace {
 public:
-    // Frond: slack is room beyond code_cache_size for the store thunk's code (frond_extra).
+    // Frond: slack is room beyond code_cache_size for the store thunk's and store word masks' code (frond_extra).
     AddressSpace(size_t code_cache_size, bool fastmem, size_t slack = 0);
     virtual ~AddressSpace();
 
@@ -113,7 +113,8 @@ protected:
     const size_t code_cache_size;
     // Frond: the buffer's size, code_cache_size plus the slack.
     const size_t frond_buffer_size;
-    // Frond: the store thunk's code (its prelude part, frond_prelude_extra, and each block's calls) is left out of
+    // Frond: the store thunk's code (its prelude part, frond_prelude_extra, and each block's calls) and the store
+    // word masks' code in the write trampolines (also in frond_prelude_extra) are left out of
     // GetRemainingSize, so the cache fills and clears at the same point as without the thunk: Fast's counts
     // follow those clears.
     size_t frond_prelude_extra = 0;

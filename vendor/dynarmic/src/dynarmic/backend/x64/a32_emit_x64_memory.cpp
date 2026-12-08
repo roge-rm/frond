@@ -76,7 +76,8 @@ void A32EmitX64::GenFastmemFallbacks() {
                     write_fallbacks[std::make_tuple(ordered, bitsize, vaddr_idx, value_idx)] = code.getCurr<void (*)()>();
                     if (conf.frond_write_words && conf.page_table && !conf.fastmem_pointer && !ordered && bitsize <= 32 &&
                         vaddr_idx != 14 && value_idx != 14) {
-                        EmitFrondWriteWords(bitsize, vaddr_idx, value_idx);
+                        // Left out of the cache's space like the store thunk, so the cache clears where it would without it.
+                        code.FrondPreludeExtra(EmitFrondWriteWords(bitsize, vaddr_idx, value_idx));
                     }
                     ABI_PushCallerSaveRegistersAndAdjustStack(code);
                     if (vaddr_idx == code.ABI_PARAM3.getIdx() && value_idx == code.ABI_PARAM2.getIdx()) {
@@ -139,7 +140,10 @@ void A32EmitX64::GenFastmemFallbacks() {
 // Frond: a write fallback's first part with A32::UserConfig::frond_write_words. An aligned store to a page whose
 // word mask is set and has the store's word clear is made to the page table's host page (bit 0, the write protect
 // bit, masked off) and returns; anything else falls through to the callback with every register as it was.
-void A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_idx) {
+// Returns its size, padded to 16 bytes with int3 before the slow path's pops so the rest of the fallback lies as
+// it would without it.
+size_t A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_idx) {
+    const u8* const start = code.getCurr<const u8*>();
     int picks[2], n = 0;
     for (int idx : {0, 1, 2, 3}) {
         if (n < 2 && idx != vaddr_idx && idx != value_idx) picks[n++] = idx;
@@ -184,10 +188,17 @@ void A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_id
     code.pop(b);
     code.pop(a);
     code.ret();
+    // The slow path's two pops take one byte each (a and b are rax to rbx).
+    constexpr size_t tail = 2;
+    while ((static_cast<size_t>(code.getCurr<const u8*>() - start) + tail) % 16)
+        code.int3();
     code.L(slow);
     code.pop(b);
     code.pop(a);
     code.L(slow_popped);
+    const size_t bytes = static_cast<size_t>(code.getCurr<const u8*>() - start);
+    ASSERT(bytes % 16 == 0);
+    return bytes;
 }
 
 // Frond: the write buffer store thunk (A32::UserConfig::frond_cost_hint's page, state and index). Called from a
