@@ -7001,12 +7001,13 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     // The canvas is in strip units, scale/unit device pixels each; the side tab widens it.
     const int u=profile.unit;
     const DeviceControlTransform transform(profile,width,view);
-    const bool tg50=profile.style==DeviceControlStyle::tg50;
-    // The TG50 and Zodiac strips, and any strip with its side tab left of the keyboard, scale to the
-    // window; the canvas stays in strip units.
-    const bool scaled=tg50 || deviceControlsFitWidth(profile) || deviceSideTabBelowScreen(profile,view);
     // Beside the buttons the strip is drawn at its scale right of the side tab, from screenHeight+top.
     const bool beside=deviceSideTabBesideButtons(profile,view);
+    // Strips with a side tab (spanning the tab's column and the screen when it's beside the
+    // screen), the Zodiac's and any strip with its side tab left of the keyboard scale to the
+    // window; the canvas stays in strip units.
+    const bool scaled=(deviceControlsSpanWindow(profile) && !beside) || deviceControlsFitWidth(profile) ||
+                      deviceSideTabBelowScreen(profile,view);
     Canvas canvas(scaled || beside ? profile.width : deviceControlsWidth(profile,width,view)*u,
                   deviceControlsUnits(profile,view),scale*transform.scale);
     // Allocate the same integer device rectangle as the cached renderer target.
@@ -7061,12 +7062,12 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::pilotPersonal:
         case DeviceControlStyle::pilotEarly: paintPilotControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::t415:
-        case DeviceControlStyle::t615c: paintT415Controls(canvas,profile,beside ? profile.width : width*u,pressed,false,beside);break;
-        case DeviceControlStyle::n710c: paintN710cControls(canvas,profile,beside ? profile.width : width*u,pressed,false,beside);break;
+        case DeviceControlStyle::t615c: paintT415Controls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,false,beside);break;
+        case DeviceControlStyle::n710c: paintN710cControls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,false,beside);break;
         case DeviceControlStyle::nx70v: paintNx70vControls(canvas,profile,pressed,view,transform);break;
         case DeviceControlStyle::ux50:
         case DeviceControlStyle::ux40: paintUxControls(canvas,profile,pressed,view);break;
-        case DeviceControlStyle::th55: paintTh55Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::th55: paintTh55Controls(canvas,profile,scaled ? profile.width : width*u,pressed);break;
         case DeviceControlStyle::vz90: paintVz90Controls(canvas,profile,pressed,stick.dial);break;
         default: paintTxControls(canvas,profile,width*u,pressed);
     }
@@ -7089,7 +7090,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
                 break;
             case DeviceControlStyle::t415:
             case DeviceControlStyle::t615c:
-                paintLedLamp(canvas, (beside ? profile.width : width * u) - 16.f, 24, stick.lamp, 1);
+                paintLedLamp(canvas, (beside || scaled ? profile.width : width * u) - 16.f, 24, stick.lamp, 1);
                 break;
             default: break;
         }

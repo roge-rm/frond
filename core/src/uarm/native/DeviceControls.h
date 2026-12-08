@@ -1289,6 +1289,11 @@ inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
            profile.style==DeviceControlStyle::deviceEmulatorSmartphone || profile.style==DeviceControlStyle::ux50 ||
            profile.style==DeviceControlStyle::ux40 || profile.style==DeviceControlStyle::vz90;
 }
+// Strips scaled to the window's width: every device with a side tab (the CLIEs'), so with the tab
+// beside the screen the strip and keyboard span the tab's column and the screen together.
+inline bool deviceControlsSpanWindow(const DeviceControlProfile& profile) {
+    return profile.style==DeviceControlStyle::tg50 || profile.sideTabWidth>0;
+}
 // Strip units to window pixels: x=left+sx*scale, y=screenHeight+top+sy*scale; the Zodiac's strip is
 // scaled to the screen's width so it fits at 90 and 270 too. Side tab units map
 // 1:unit from (sidebarLeft, screenHeight+sidebarTop). screenHeight is the LCD's height plus the
@@ -1305,18 +1310,18 @@ struct DeviceControlTransform {
         : scale(deviceControlsFitWidth(profile) ? float(screenWidth)/profile.width
                 : deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? float(screenWidth-profile.sideTabWidth/profile.unit)/profile.width
-                : profile.style==DeviceControlStyle::tg50 ? float(deviceControlsWidth(profile,screenWidth,view))/profile.width
+                : deviceControlsSpanWindow(profile) ? float(deviceControlsWidth(profile,screenWidth,view))/profile.width
                 : 1.f/profile.unit),
           left(deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? float(profile.sideTabWidth/profile.unit)
-                : profile.style==DeviceControlStyle::tg50 ? 0.f
+                : deviceControlsSpanWindow(profile) ? 0.f
                 : deviceControlsFitWidth(profile) ? float(deviceScreenLeft(profile,view))
                 : deviceScreenLeft(profile,view)+float((screenWidth*profile.unit-profile.width)/2)/profile.unit),
           top(deviceSideTabBesideButtons(profile,view)
                     ? int(std::lround(profile.silkscreenHeight*scale))-profile.silkscreenHeight/profile.unit : 0),
           sidebarLeft(deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? float(profile.sideTabWidth/profile.unit)
-                    : deviceScreenLeft(profile,view)+(profile.style==DeviceControlStyle::tg50 ? 0
+                    : deviceScreenLeft(profile,view)+(deviceControlsSpanWindow(profile) ? 0
                     : (screenWidth*profile.unit-profile.width)/2/profile.unit)),
           // Below the LCD the tab's keys are centred on a whole pixel: on the strip's height left of
           // the keyboard, on the silkscreen's and strip's together beside the buttons.
@@ -1426,7 +1431,7 @@ inline SDL_Rect deviceButtonRect(const DeviceControlProfile& profile,
         r.x=r.x/profile.unit+offset.x;r.y=r.y/profile.unit+offset.y;r.w/=profile.unit;r.h/=profile.unit;
         return r;
     }
-    if(profile.style!=DeviceControlStyle::tg50 && !deviceControlsFitWidth(profile) &&
+    if(!deviceControlsSpanWindow(profile) && !deviceControlsFitWidth(profile) &&
        !deviceSideTabBesideButtons(profile,view) && !deviceSideTabBelowScreen(profile,view)) {
         const int u=profile.unit;
         auto r=button.bounds;
