@@ -215,6 +215,9 @@ class MainWindow : public QMainWindow {
     void leaveFullScreen();
     void showOverlayBar(bool on);
     void placeOverlays();
+    bool barFloats() const;
+    bool edgeReveals() const;
+    void setBarFloating(bool on);
     void setPanelOpen(bool open);
     void liveDisplay(const QString& what);
     void updateMips();
@@ -274,6 +277,17 @@ class MainWindow : public QMainWindow {
     QTimer* overlayTimer{nullptr};     // hides the bar 3 s after the pointer leaves it
     QTimer* edgeTimer{nullptr};        // watches for the pointer at the top edge while the bar is hidden
     bool fullScreenOn{false}, overlayBarShown{false};
+    // Top bar Auto-hide with the Palm embedded in a window: the bar floats over it (setBarFloating).
+    bool barFloating{false};
+    // Touch controls: a game controller is plugged in (the core's controller event), and the device's
+    // on-screen buttons, keyboards and jog panels are hidden by the Touch controls choice now.
+    // buttonsHiddenSent is what the core has, so a buttons= the busy core missed goes later.
+    bool controllerConnected{false}, touchHiddenNow{false}, buttonsHiddenSent{false};
+    bool buttonsHidden() const { return runningPreferences.screenOnly || touchHiddenNow; }
+    QString appTouchControls() const;
+    // Works out whether the touch controls are hidden and tells the core when that changes.
+    void applyTouchControls();
+    void sendButtons();
     bool fullScreenWasMaximized{false};
     QSize fullScreenReturnSize;  // the window's size to go back to, without a panel
     bool embedWanted{false}, embedTried{false}, embedded{false};

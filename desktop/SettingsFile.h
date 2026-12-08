@@ -3,7 +3,7 @@
 
 // The settings export file both apps read and write: JSON, "frondSettings" is the format version.
 //   { "frondSettings": 1,
-//     "app": { "resume", "allowUnsupportedRoms", "debugger", "debuggerPort", "debuggerNetwork",
+//     "app": { "resume", "allowUnsupportedRoms", "debugger", "debuggerPort", "debuggerNetwork", "touchControls",
 //              "desktop": {...}, "android": {...} },
 //     "machines": [ { "name", "device" (the device id), "settings": {shared keys},
 //                     "desktop": {...}, "android": {...} } ] }
@@ -26,9 +26,10 @@ constexpr int formatVersion = 1;
 // A peripheral choice that means the same on another computer: not a port number, socket or connection.
 inline bool portable(const QString& value) { return !value.contains(':') && value != QLatin1String("pty"); }
 
-inline QJsonObject appObject(bool resume, bool allowUnsupportedRoms, bool debugger, int debuggerPort, bool debuggerNetwork) {
+inline QJsonObject appObject(bool resume, bool allowUnsupportedRoms, bool debugger, int debuggerPort, bool debuggerNetwork,
+                             const QString& touchControls = QStringLiteral("controller")) {
     return {{"resume", resume}, {"allowUnsupportedRoms", allowUnsupportedRoms}, {"debugger", debugger},
-            {"debuggerPort", debuggerPort}, {"debuggerNetwork", debuggerNetwork}};
+            {"debuggerPort", debuggerPort}, {"debuggerNetwork", debuggerNetwork}, {"touchControls", touchControls}};
 }
 
 // The keys both apps share, from one machine's settings.
@@ -36,6 +37,7 @@ inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
     using namespace frondSessions;
     QJsonObject o{{"smoothing", p.smooth}, {"sound", p.audio}, {"fastAudio", p.fastAudio}, {"microphone", p.microphone},
                   {"showKeyboard", p.showKeyboard}, {"screenOnly", p.screenOnly},
+                  {"touchControls", p.touchControls.isEmpty() ? QStringLiteral("app") : p.touchControls},
                   {"jogControls", jogControlsName(p.jogControls)}, {"jogControlsLandscape", jogLandscapeName(p.jogLandscape)},
                   {"engine", p.fastEngine ? "fast" : "exact"}, {"speed", speedName(p)},
                   {"barShown", p.barShown}, {"showMips", p.showMips}, {"rumble", p.rumble}, {"directStick", p.directStick},
@@ -61,9 +63,9 @@ inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
     return o;
 }
 
-// What only this app reads: the window size and the peripheral choices, as each app names its own.
+// What only this app reads: the window size, the bar and the peripheral choices, as each app names its own.
 inline QJsonObject desktopExtras(const frondSessions::Preferences& p) {
-    QJsonObject o{{"scale", std::clamp(p.scale, 4, 8)}};
+    QJsonObject o{{"scale", std::clamp(p.scale, 4, 8)}, {"barMode", p.barMode}};
     if (p.peripheralsSet)
         for (auto [key, value] : {std::pair<const char*, const QString*>{"infrared", &p.infrared}, {"serial", &p.serial},
                                   {"usb", &p.usb}, {"bluetooth", &p.bluetooth}})
@@ -159,6 +161,9 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
     for (auto [key, to] : {std::pair<const char*, QString*>{"infrared", &p.infrared}, {"serial", &p.serial}, {"usb", &p.usb},
                            {"bluetooth", &p.bluetooth}})
         if (extra.value(key).isString() && portable(extra.value(key).toString())) { *to = extra.value(key).toString(); p.peripheralsSet = true; }
+    if (const auto touch = s.value("touchControls").toString(); touch == "app" || touchControlsValid(touch))
+        p.touchControls = touch == "app" ? QString() : touch;
+    if (const auto mode = extra.value("barMode").toString(); mode == "autohide" || mode == "space") p.barMode = mode;
     if (extra.value("scale").isDouble() && extra.value("scale").toInt() >= 4 && extra.value("scale").toInt() <= 8) p.scale = extra.value("scale").toInt();
     if (const auto d = s.value("deviceEmulator").toObject(); !d.isEmpty()) {
         auto text = [&](const char* key, std::initializer_list<const char*> names, QString& to) {
@@ -188,7 +193,7 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
 inline QString labelFor(const QString& key) {
     static const QMap<QString, QString> labels{
         {"smoothing", "Smooth screen"}, {"sound", "Sound"}, {"fastAudio", "Low-latency audio"}, {"microphone", "Microphone"},
-        {"showKeyboard", "Show keyboard"}, {"screenOnly", "Screen only"}, {"jogControls", "Jog controls"},
+        {"showKeyboard", "Show keyboard"}, {"screenOnly", "Screen only"}, {"touchControls", "Touch controls"}, {"barMode", "Top bar"}, {"jogControls", "Jog controls"},
         {"jogControlsLandscape", "Jog controls in landscape"}, {"engine", "Engine"}, {"speed", "Speed"},
         {"contrast", "Contrast"}, {"barShown", "Bar"}, {"showMips", "CPU speed readout"}, {"rumble", "Rumble"},
         {"directStick", "Direct stick"}, {"headphonesIn", "Headphones"}, {"batteryMode", "Battery"},
@@ -255,6 +260,7 @@ inline QJsonObject appApply(const QJsonObject& before, const QJsonObject& file) 
         const auto value = file.value(key);
         if (value.type() == before.value(key).type() && !value.isUndefined()) after.insert(key, value);
     }
+    if (!frondSessions::touchControlsValid(after.value("touchControls").toString())) after.insert("touchControls", before.value("touchControls"));
     if (after.value("debuggerPort").toInt() < 1 || after.value("debuggerPort").toInt() > 65535) after.insert("debuggerPort", before.value("debuggerPort"));
     return after;
 }

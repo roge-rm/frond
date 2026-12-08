@@ -11,20 +11,20 @@ DanaViewControls::DanaViewControls(QWidget* parent) : QWidget(parent) {
     keyboard = new QComboBox(this); keyboard->setObjectName("danaKeyboard");
     keyboard->addItem(tr("Automatic"), "auto");
     keyboard->addItem(tr("Compact"), "compact");
-    keyboard->addItem(tr("Full Dana keyboard"), "full");
+    keyboard->addItem(tr("Full Dana"), "full");
     keyboard->addItem(tr("Hidden"), "hidden");
     zoom = new QComboBox(this); zoom->setObjectName("danaZoom");
     zoom->addItem(tr("Fit"), "fit");
     for (const auto& value : {"1", "1.5", "2", "3"}) zoom->addItem(QString::fromLatin1(value) + QChar(0x00d7), value);
     pointer = new QComboBox(this); pointer->setObjectName("danaPointer");
-    pointer->addItem(tr("Touch screen"), "touch"); pointer->addItem(tr("Pan screen"), "pan");
+    pointer->addItem(tr("Touch"), "touch"); pointer->addItem(tr("Pan"), "pan");
     panX = new QDoubleSpinBox(this); panX->setObjectName("danaPanX");
     panY = new QDoubleSpinBox(this); panY->setObjectName("danaPanY");
     for (auto* spin : {panX, panY}) { spin->setDecimals(3); spin->setKeyboardTracking(false); }
     panX->setRange(0, 560); panY->setRange(0, 160);
-    layout->addRow(tr("Onscreen keyboard"), keyboard);
+    layout->addRow(tr("Keyboard"), keyboard);
     layout->addRow(tr("Screen zoom"), zoom);
-    layout->addRow(tr("Pointer"), pointer);
+    layout->addRow(tr("Screen pointer"), pointer);
     layout->addRow(tr("Horizontal pan (pixels)"), panX);
     layout->addRow(tr("Vertical pan (pixels)"), panY);
     connect(keyboard, &QComboBox::currentIndexChanged, this, [this] { current.keyboard = keyboard->currentData().toString(); emit changed(); });

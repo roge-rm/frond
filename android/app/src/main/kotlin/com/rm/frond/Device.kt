@@ -95,6 +95,8 @@ data class Device internal constructor(
     val wifiOnlyNetwork: Boolean = false,
     // Takes the CLIE game controller (PEGA-GC10) on its interface connector, run by the core.
     val clieGamepad: Boolean = false,
+    // A drawn keyboard the Show keyboard setting hides (core deviceKeyboardChoice5).
+    val keyboardChoice: Boolean = false,
     // The Palm Portable Keyboard on the serial port (the serial choice "keyboard"), run by the core.
     val serialKeyboard: Boolean = false,
     // The ROM has the Net Library, so the serial port offers Direct PPP.
@@ -161,10 +163,7 @@ data class Device internal constructor(
     val serialPrinter: Boolean get() = serialPort && (epoc || sibo || hp360lx)
     // Lists only the hardware it has; the others grey out what isn't done yet.
     val listsPresentOnly: Boolean get() = runs68k || epoc || sibo
-    // A drawn keyboard the Show keyboard setting hides.
-    val keyboardChoice: Boolean get() = id == "sony-clie-tg50" || epoc || sibo || hp360lx || deviceEmulator || phoneRadio || h4350
     val phoneRadio: Boolean get() = treo650
-    val screenOnlyChoice: Boolean get() = sibo || epoc && compactFlash
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
 

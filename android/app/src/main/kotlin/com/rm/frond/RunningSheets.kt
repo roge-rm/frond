@@ -113,7 +113,7 @@ object RunningSheets {
     fun displayRows(device: Device): List<DisplayRow> {
         val rows = mutableListOf(DisplayRow.SIZE, DisplayRow.SMOOTH)
         if (device.lcdContrast) rows += DisplayRow.CONTRAST
-        if (device.screenOnlyChoice) rows += DisplayRow.SCREEN_ONLY
+        rows += DisplayRow.SCREEN_ONLY
         if (device.keyboardChoice) rows += DisplayRow.SHOW_KEYBOARD
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED

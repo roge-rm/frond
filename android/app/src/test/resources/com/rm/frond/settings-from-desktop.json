@@ -4,12 +4,14 @@
         "debugger": true,
         "debuggerNetwork": false,
         "debuggerPort": 2200,
-        "resume": false
+        "resume": false,
+        "touchControls": "controller"
     },
     "frondSettings": 1,
     "machines": [
         {
             "desktop": {
+                "barMode": "autohide",
                 "controllerMap": "a:app2,dpup:up",
                 "scale": 6
             },
@@ -41,6 +43,7 @@
                 "smoothing": true,
                 "sound": false,
                 "speed": "2x",
+                "touchControls": "app",
                 "usbPort": "off",
                 "wifiModule": true,
                 "workaboutNicd": false,

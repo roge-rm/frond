@@ -86,6 +86,8 @@ class RunningBarState {
     var recording by mutableStateOf(false)
     var keyboardKey by mutableStateOf(false)
     var menuOpen by mutableStateOf(false)
+    // The touch controls are hidden (Touch controls in the menu).
+    var touchHidden by mutableStateOf(false)
     // Bar buttons that don't fit the width and are listed in More instead.
     var overflow: List<BarOption> = emptyList()
     // The device and model behind the menu; null until the firmware is resolved.
@@ -269,7 +271,7 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
         hold = model.hold, keyboard = model.keyboard, phonePowered = model.phone?.powered, beamOff = !model.beam.active,
         gamepad = model.gamepad, microphone = model.microphone, network = model.network, busy = model.busy != null,
         zaurusUsbCable = model.zaurusUsbCable, zaurusUsbDriveAttached = model.zaurusUsbDriveAttached,
-        zaurusUpdateMode = model.zaurusUpdateMode,
+        zaurusUpdateMode = model.zaurusUpdateMode, touchHidden = state.touchHidden,
     ))
     DropdownMenu(state.menuOpen, { state.menuOpen = false }) {
         for (option in state.overflow) DropdownMenuItem(text = { Text(option.label) }, enabled = option.enabled,

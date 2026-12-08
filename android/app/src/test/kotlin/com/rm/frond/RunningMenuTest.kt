@@ -26,7 +26,7 @@ class RunningMenuTest {
 
     @Test fun everyDeviceGetsTheFixedRowsInOrder() {
         val fixed = listOf(
-            RunningMenu.Id.DISPLAY, RunningMenu.Id.CONNECTIONS, RunningMenu.Id.SCREENSHOT, RunningMenu.Id.HIDE_BAR,
+            RunningMenu.Id.DISPLAY, RunningMenu.Id.CONNECTIONS, RunningMenu.Id.SCREENSHOT, RunningMenu.Id.TOUCH_CONTROLS, RunningMenu.Id.HIDE_BAR,
             RunningMenu.Id.SAVE_COPY, RunningMenu.Id.LOG, RunningMenu.Id.RESET, RunningMenu.Id.HARD_RESET,
         )
         for (device in Device.entries) {

@@ -132,6 +132,12 @@ class DesktopControl {
         event("usb", state);
     }
 
+    // "controller on" once a game controller is plugged in, "off" once none is; the launcher can hide
+    // its touch controls by it.
+    void controllerChanged(bool connected) {
+        if (connected == lastController) return;
+        lastController = connected; event("controller", connected ? "on" : "off");
+    }
     // A cue event for the window: "on" while the guest's rumble is on and no game controller can play it.
     void rumbleChanged(bool cue) {
         if (cue == lastRumbleCue) return;
@@ -286,6 +292,7 @@ class DesktopControl {
     bool flush() { return channel.Flush(); }
 
     bool lastRumbleCue{false};
+    bool lastController{false};
     AttentionState lastAttention{};
     bool attentionSent{false};
     std::string lastMicrophone, lastCamera, lastSerial, lastUsb, lastInfrared, lastBluetooth, lastSync;

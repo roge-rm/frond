@@ -31,6 +31,8 @@ class HostControllers {
     void SetRumble(bool on) { rumbleWanted.store(on, std::memory_order_relaxed); }
     // Any thread: an open controller can rumble, as of the last Service.
     bool CanRumble() const { return canRumble.load(std::memory_order_relaxed); }
+    // Any thread: a game controller is plugged in, open or not, as of the last scan.
+    bool Connected() const { return connected.load(std::memory_order_relaxed); }
 
     // SDL thread, after each event pump: applies the requests. nowUsec is host time.
     void Service(uint64_t nowUsec) {
@@ -86,6 +88,9 @@ class HostControllers {
             SDL_GameControllerClose(open[i]);
             open.erase(open.begin() + long(i));
         }
+        bool any = false;
+        for (int i = 0; i < SDL_NumJoysticks() && !any; ++i) any = SDL_IsGameController(i);
+        connected.store(any, std::memory_order_relaxed);
         if (!wanted.load(std::memory_order_relaxed)) return;
         for (int i = 0; i < SDL_NumJoysticks(); ++i) {
             if (!SDL_IsGameController(i) || SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i))) continue;
@@ -94,7 +99,7 @@ class HostControllers {
     }
 
     const std::thread::id sdlThread;
-    std::atomic<bool> wanted{false}, scan{false}, rumbleWanted{false}, canRumble{false};
+    std::atomic<bool> wanted{false}, scan{true}, rumbleWanted{false}, canRumble{false}, connected{false};
     // SDL thread only.
     std::vector<SDL_GameController*> open;
     bool rumbling{false};

@@ -127,10 +127,11 @@ class RunningBarTest {
         assertFalse(RunningBar.isGameController(pad, false, external = false))
     }
 
-    @Test fun touchControlsGoOnlyWithTheSettingAndAController() {
-        assertTrue(RunningBar.touchHidden(true, true))
-        assertFalse(RunningBar.touchHidden(true, false))
-        assertFalse(RunningBar.touchHidden(false, true))
+    @Test fun touchControlsFollowTheSetting() {
+        assertTrue(RunningBar.touchHidden(TouchControls.CONTROLLER, true))
+        assertFalse(RunningBar.touchHidden(TouchControls.CONTROLLER, false))
+        assertFalse(RunningBar.touchHidden(TouchControls.SHOW, true))
+        assertTrue(RunningBar.touchHidden(TouchControls.HIDE, false))
         assertEquals(0, RunningBar.surfaceTopMargin(BarMode.OWN_SPACE, true, 100, 800, 200, 96, touchHidden = true))
         assertEquals("fit=fit smooth=off jog=hidden jog-landscape=hidden buttons=off",
             MachineSettings().displayArgument(jogControls = true, gamepadSupported = true, touchHidden = true))

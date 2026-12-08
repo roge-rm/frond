@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 // The settings export file both apps read and write: JSON, "frondSettings" is the format version.
 //   { "frondSettings": 1,
-//     "app": { "resume", "allowUnsupportedRoms", "debugger", "debuggerPort", "debuggerNetwork",
+//     "app": { "resume", "allowUnsupportedRoms", "debugger", "debuggerPort", "debuggerNetwork", "touchControls",
 //              "desktop": {...}, "android": {...} },
 //     "machines": [ { "name", "device" (the device id), "settings": {shared keys},
 //                     "desktop": {...}, "android": {...} } ] }
@@ -23,9 +23,8 @@ object SettingsFile {
     fun appObject(settings: Settings): JSONObject = JSONObject()
         .put("resume", settings.resume).put("allowUnsupportedRoms", settings.allowUnsupportedRoms)
         .put("debugger", settings.debugger).put("debuggerPort", settings.debuggerPort)
-        .put("debuggerNetwork", settings.debuggerNetwork)
-        .put("android", JSONObject().put("orientation", settings.orientation.name)
-            .put("immersive", settings.immersive).put("hideTouchWithController", settings.hideTouchWithController))
+        .put("debuggerNetwork", settings.debuggerNetwork).put("touchControls", settings.touchControls.arg)
+        .put("android", JSONObject().put("orientation", settings.orientation.name).put("immersive", settings.immersive))
 
     // The settings with what the file gives put on top; keys that are missing or not valid stay.
     fun applyApp(settings: Settings, file: JSONObject): Settings {
@@ -39,7 +38,7 @@ object SettingsFile {
             debuggerNetwork = file.optBoolean("debuggerNetwork", settings.debuggerNetwork),
             orientation = Orientation.entries.firstOrNull { it.name == mine.optString("orientation") } ?: settings.orientation,
             immersive = mine.optBoolean("immersive", settings.immersive),
-            hideTouchWithController = mine.optBoolean("hideTouchWithController", settings.hideTouchWithController),
+            touchControls = TouchControls.fromArg(file.optString("touchControls")) ?: settings.touchControls,
         )
     }
 
@@ -47,6 +46,7 @@ object SettingsFile {
     fun sharedMachine(m: MachineSettings): JSONObject {
         val o = JSONObject().put("smoothing", m.smoothing).put("sound", m.sound).put("fastAudio", m.fastAudio)
             .put("microphone", m.microphone).put("showKeyboard", m.showKeyboard).put("screenOnly", m.screenOnly)
+            .put("touchControls", m.touchControls?.arg ?: "app")
             .put("jogControls", m.jogControls.arg).put("jogControlsLandscape", m.jogLandscape.arg)
             .put("engine", m.engine.arg).put("speed", m.speed.arg).put("barShown", m.barShown).put("showMips", m.showMips)
             .put("rumble", m.rumble).put("directStick", m.directStick).put("headphonesIn", m.headphonesIn)
@@ -127,6 +127,7 @@ object SettingsFile {
             smoothing = bool("smoothing", m.smoothing), sound = bool("sound", m.sound), fastAudio = bool("fastAudio", m.fastAudio),
             microphone = bool("microphone", m.microphone), showKeyboard = bool("showKeyboard", m.showKeyboard),
             screenOnly = bool("screenOnly", m.screenOnly),
+            touchControls = when (val t = s.optString("touchControls")) { "app" -> null; else -> TouchControls.fromArg(t) ?: m.touchControls },
             jogControls = JogControls.entries.firstOrNull { it.arg == s.optString("jogControls") } ?: m.jogControls,
             jogLandscape = JogLandscape.entries.firstOrNull { it.arg == s.optString("jogControlsLandscape") } ?: m.jogLandscape,
             engine = engine,
@@ -170,7 +171,7 @@ object SettingsFile {
 
     private val labels = mapOf(
         "smoothing" to "Smooth screen", "sound" to "Sound", "fastAudio" to "Low-latency audio", "microphone" to "Microphone",
-        "showKeyboard" to "Show keyboard", "screenOnly" to "Screen only", "jogControls" to "Jog controls",
+        "showKeyboard" to "Show keyboard", "screenOnly" to "Screen only", "touchControls" to "Touch controls", "jogControls" to "Jog controls",
         "jogControlsLandscape" to "Jog controls in landscape", "engine" to "Engine", "speed" to "Speed", "contrast" to "Contrast",
         "barShown" to "Bar", "showMips" to "CPU speed readout", "rumble" to "Rumble", "directStick" to "Direct stick",
         "headphonesIn" to "Headphones", "batteryMode" to "Battery", "batteryLevel" to "Battery level", "batteryCharging" to "Charging",
@@ -179,7 +180,7 @@ object SettingsFile {
         "size" to "Screen size", "barMode" to "Top bar", "resume" to "Resume last machine on startup",
         "allowUnsupportedRoms" to "Allow unsupported ROMs", "debugger" to "Debugger", "debuggerPort" to "Debugger port",
         "debuggerNetwork" to "Debugger on the network", "orientation" to "Orientation", "immersive" to "Hide system bars",
-        "hideTouchWithController" to "Hide touch controls with a controller", "recordKey" to "Record key",
+        "recordKey" to "Record key",
         "deviceEmulator" to "Device Emulator", "com1" to "COM1", "com2" to "COM2", "com3" to "COM3",
     )
 

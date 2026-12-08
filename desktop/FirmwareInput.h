@@ -198,7 +198,9 @@ inline bool isPsion(Device device) {
     return deviceTypeIsPsionEpoc5(int(device)) || isSibo(device);
 }
 inline bool psionCaseSwitch(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && !isGeofox(device); }
-inline bool screenOnlyChoice(Device device) { return isSibo(device) || (isPsion(device) && hasCompactFlash(device)); }
+// Devices drawn as a whole case (SIBO and the Psions with CF): the core always fits them to its window,
+// so Screen only scales the LCD into the same space.
+inline bool caseFitsWindow(Device device) { return isSibo(device) || (isPsion(device) && hasCompactFlash(device)); }
 inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && capabilities(device).serial; }
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }

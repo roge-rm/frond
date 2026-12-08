@@ -249,17 +249,15 @@ class MachineSettingsTest {
         assertEquals(screen, restored)
         assertFalse(settings(metadata("old", old)).screenOnly)
         assertEquals(listOf("--window-fit", "fit", "--hide-keyboard", "--hide-buttons"),
-            restored.arguments(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls,
-                screenOnlySupported = fiveMx.screenOnlyChoice))
+            restored.arguments(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls))
         assertEquals("fit=fit smooth=off keyboard=off buttons=off",
-            restored.displayArgument(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls,
-                screenOnlySupported = fiveMx.screenOnlyChoice))
+            restored.displayArgument(tg50Controls = fiveMx.keyboardChoice, jogControls = fiveMx.jogControls))
         assertEquals("fit=fit smooth=off keyboard=off buttons=on",
             restored.copy(screenOnly = false).displayArgument(tg50Controls = fiveMx.keyboardChoice,
-                jogControls = fiveMx.jogControls, screenOnlySupported = fiveMx.screenOnlyChoice))
-        assertTrue(restored.copy(screenOnly = false).displayArgument(touchHidden = true, screenOnlySupported = true).endsWith("buttons=off"))
-        assertFalse("--hide-buttons" in restored.arguments(screenOnlySupported = Device.TX.screenOnlyChoice))
-        assertFalse(restored.forDevice(fiveMx, Device.TX).screenOnly)
+                jogControls = fiveMx.jogControls))
+        assertTrue(restored.copy(screenOnly = false).displayArgument(touchHidden = true).endsWith("buttons=off"))
+        assertTrue("--hide-buttons" in restored.arguments())
+        assertTrue(restored.forDevice(fiveMx, Device.TX).screenOnly)
     }
 
     @Test fun launchArgumentsFollowThisMachineAfterReload() {

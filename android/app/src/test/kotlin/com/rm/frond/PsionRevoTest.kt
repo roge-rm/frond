@@ -296,7 +296,7 @@ class PsionRevoTest {
         }
         assertEquals(geofox, Firmware.detect(rom))
         assertNull(Firmware.check(geofox, rom, null))
-        assertTrue(geofox.compactFlash && geofox.screenOnlyChoice && geofox.microphone)
+        assertTrue(geofox.compactFlash && geofox.microphone)
         assertEquals("This is a Geofox One ROM image. Choose Geofox One.", Firmware.check(revo, rom, null))
         RandomAccessFile(rom, "rw").use { le32(it, 0xcc, 1L) }
         assertNull(Firmware.detect(rom))
@@ -318,7 +318,7 @@ class PsionRevoTest {
         }
         assertEquals(osaris, Firmware.detect(rom))
         assertNull(Firmware.check(osaris, rom, null))
-        assertTrue(osaris.compactFlash && osaris.screenOnlyChoice && !osaris.psionWithRecorder)
+        assertTrue(osaris.compactFlash && !osaris.psionWithRecorder)
         assertEquals("This is an Oregon Osaris ROM image. Choose Oregon Osaris.", Firmware.check(revo, rom, null))
         RandomAccessFile(rom, "rw").use { le32(it, 0xcc, 0x51001710L) }
         assertNull(Firmware.detect(rom))

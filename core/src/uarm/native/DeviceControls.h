@@ -1076,7 +1076,7 @@ inline const DeviceControlProfile& deviceControls(DeviceType5 device, const Devi
         ? deviceEmulatorControls(view.deviceEmulator->kind,view.deviceEmulator->screenWidth,view.deviceEmulator->screenHeight,
                                  view.deviceEmulator->bar)
         : deviceControls(art,view.gamepad);
-    if(view.bare && profile.style!=DeviceControlStyle::tg50)return deviceControls(DeviceArt::none,false);
+    if(view.bare)return deviceControls(DeviceArt::none,false);
     return profile;
 }
 inline bool deviceControlShown(const DeviceButton& button, const DeviceControlView& view) {
@@ -1095,10 +1095,10 @@ inline bool deviceControlShown(const DeviceButton& button, const DeviceControlVi
 inline bool deviceControlsAround(const DeviceControlProfile& profile, const DeviceControlView& view) {
     return profile.panelWidth>0 && view.arrangement==DeviceControlArrangement::around;
 }
-// The bar is left out: nothing of it is drawn, sized or hit. Callers pass the empty profile from
-// deviceControls(type, view) when bare. The TG50 keeps its keyboard.
-inline bool deviceControlsBare(const DeviceControlProfile& profile, const DeviceControlView& view) {
-    return view.bare && profile.style!=DeviceControlStyle::tg50;
+// The bar is left out (Screen only, or the touch controls hidden): nothing of it is drawn, sized
+// or hit, the TG50's keyboard included. Callers pass the empty profile from deviceControls(type, view) when bare.
+inline bool deviceControlsBare(const DeviceControlProfile&, const DeviceControlView& view) {
+    return view.bare;
 }
 // Visible lower controls keep their authored aspect ratio across the full TG50 body.
 inline int deviceControlsUnits(const DeviceControlProfile& profile, const DeviceControlView& view) {
