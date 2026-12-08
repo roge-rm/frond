@@ -8,7 +8,8 @@ import org.json.JSONObject
 // Reads and writes the settings export file (SettingsFile) for the app and for the added machines.
 object SettingsTransfer {
     // What importing a file would change; `lines` is what the confirmation shows, `apply` does it.
-    class Plan(val lines: List<String>, val changed: Boolean, val apply: () -> Unit)
+    // `apply` returns one line per part that failed, empty when all went in.
+    class Plan(val lines: List<String>, val changed: Boolean, val apply: () -> List<String>)
 
     private fun mapText(context: Context, s: Session): String? = Sessions.controllerMap(context, s.id) { null }
 
@@ -59,6 +60,7 @@ object SettingsTransfer {
     }
 
     private fun machineLines(context: Context, s: Session, entry: JSONObject): Pair<List<String>, (() -> Unit)?> {
+        // `s` is the machine's current state; the action writes it again under the metadata lock.
         val device = s.device!!
         SettingsFile.refuse(entry, device)?.let { return listOf("${s.name}: left out. $it") to null }
         val afterSettings = SettingsFile.applyMachine(s.settings, entry, device)
@@ -84,24 +86,30 @@ object SettingsTransfer {
         val parsed = SettingsFile.parse(text)
         parsed.error?.let { return it to null }
         val lines = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (parsed.app.length() > 0) {
             val current = Settings.load(context)
             val changes = SettingsFile.appChanges(current, parsed.app)
             lines += "App settings" + if (changes.isEmpty()) ": no changes" else ""
             lines += changes.map { "    $it" }
-            if (changes.isNotEmpty()) actions += { Settings.save(context, SettingsFile.applyApp(Settings.load(context), parsed.app)) }
+            if (changes.isNotEmpty()) actions += "App settings" to { Settings.save(context, SettingsFile.applyApp(Settings.load(context), parsed.app)) }
         }
         val sessions = Sessions.list(context)
+        val used = mutableSetOf<String>()
         for (entry in parsed.machines) {
             val name = entry.optString("name")
-            val s = sessions.firstOrNull { !it.old && it.device != null && it.name == name }
-            if (s == null) { lines += "$name: not set up here, left out"; continue }
+            val named = sessions.filter { !it.old && it.device != null && it.name == name }
+            if (named.isEmpty()) { lines += "$name: not set up here, left out"; continue }
+            if (named.size > 1) { lines += "$name: more than one machine has this name, left out"; continue }
+            val s = named.single()
+            if (!used.add(s.id)) { lines += "$name: already given settings from this file, left out"; continue }
             val (text2, action) = machineLines(context, s, entry)
             lines += text2
-            action?.let { actions += it }
+            action?.let { actions += name to it }
         }
-        return null to Plan(lines, actions.isNotEmpty()) { actions.forEach { it() } }
+        return null to Plan(lines, actions.isNotEmpty()) {
+            actions.mapNotNull { (what, action) -> try { action(); null } catch (e: Exception) { "$what: couldn't be saved" } }
+        }
     }
 
     // One machine's settings from a file for the same device.
@@ -115,6 +123,8 @@ object SettingsTransfer {
         val device = s.device ?: return "This machine can't be changed." to null
         SettingsFile.refuse(entry, device)?.let { return it to null }
         val (lines, action) = machineLines(context, s, entry)
-        return null to Plan(lines.drop(1), action != null) { action?.invoke() }
+        return null to Plan(lines.drop(1), action != null) {
+            try { action?.invoke(); emptyList() } catch (e: Exception) { listOf("${s.name}: couldn't be saved") }
+        }
     }
 }

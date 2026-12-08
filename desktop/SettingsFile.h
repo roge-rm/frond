@@ -50,9 +50,11 @@ inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
                      p.mdeCellular != "off" || p.mdeSync != "off" || p.mdeCom1 != "off" || p.mdeCom2 != "off" ||
                      p.mdeCom3 != "off" || p.mdeInfrared != "off" || p.mdeAudioRoute;
     if (mde) {
+        // Ports can name a path, port number or connection; those go out as off.
+        auto port = [](const QString& value) { return portable(value) ? value : QStringLiteral("off"); };
         QJsonObject d{{"ram", p.mdeRamMib}, {"storage", p.mdeStorageMib}, {"network", p.mdeNetwork}, {"sync", p.mdeSync},
-                      {"com1", p.mdeCom1}, {"com2", p.mdeCom2}, {"com3", p.mdeCom3}, {"infrared", p.mdeInfrared},
-                      {"cellular", p.mdeCellular}, {"audioRoute", p.mdeAudioRoute}, {"screen", p.mdeScreen},
+                      {"com1", port(p.mdeCom1)}, {"com2", port(p.mdeCom2)}, {"com3", port(p.mdeCom3)}, {"infrared", port(p.mdeInfrared)},
+                      {"cellular", port(p.mdeCellular)}, {"audioRoute", p.mdeAudioRoute}, {"screen", p.mdeScreen},
                       {"edition", p.mdeEdition}, {"bar", p.mdeBar}};
         o.insert("deviceEmulator", d);
     }
@@ -152,14 +154,8 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
     if (s.value("batteryLevel").isDouble()) p.batteryLevel = std::clamp(s.value("batteryLevel").toInt(), 0, 100);
     oneOf("usbPort", {"off", "printer", "wifi"}, p.usbPort);
     if (const auto name = s.value("psionModel").toString(); name == "mako" || name == "revo-plus") p.mako = name == "mako";
-    choice("series5RamMib", {4, 8}, p.series5RamMib);
-    choice("siboRamKib", {0, 128, 256, 512, 1024, 2048}, p.siboRamKib);
-    choice("osarisRamMib", {4, 8, 16}, p.osarisRamMib);
-    choice("geofoxRamMib", {4, 16}, p.geofoxRamMib);
-    if (const auto name = s.value("workaboutSerial").toString(); name.isEmpty() || name == "dock" || name == "a" || name == "b" || name == "laser")
-        if (s.contains("workaboutSerial")) p.workaboutSerial = name;
-    if (const auto name = s.value("geofoxKeyboard").toString(); name.isEmpty() || name == "uk" || name == "us")
-        if (s.contains("geofoxKeyboard")) p.geofoxKeyboard = name;
+    // The RAM sizes, the Workabout connector, the Geofox keyboard and the Device Emulator's RAM, Storage, screen and keys are set
+    // when a machine is added and can't be changed after, so an import leaves them.
     for (auto [key, to] : {std::pair<const char*, QString*>{"infrared", &p.infrared}, {"serial", &p.serial}, {"usb", &p.usb},
                            {"bluetooth", &p.bluetooth}})
         if (extra.value(key).isString() && portable(extra.value(key).toString())) { *to = extra.value(key).toString(); p.peripheralsSet = true; }
@@ -169,17 +165,13 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
             const auto value = d.value(key).toString();
             for (auto* name : names) if (value == QLatin1String(name)) { to = value; return; }
         };
-        if (const int ram = d.value("ram").toInt(); ram == 0 || ram == 64 || ram == 128 || ram == 256) p.mdeRamMib = ram;
-        if (const int storage = d.value("storage").toInt(); storage == 0 || storage == 64 || storage == 128) p.mdeStorageMib = storage;
         if (d.value("audioRoute").isDouble()) p.mdeAudioRoute = std::clamp(d.value("audioRoute").toInt(), 0, 7);
         text("network", {"off", "ne2000", "cs8900"}, p.mdeNetwork);
         text("sync", {"off", "dma", "serial"}, p.mdeSync);
         text("bar", {"phone", "numbered", "numbered-below"}, p.mdeBar);
-        text("edition", {"", "pocketpc", "smartphone"}, p.mdeEdition);
         for (auto [key, to] : {std::pair<const char*, QString*>{"com1", &p.mdeCom1}, {"com2", &p.mdeCom2}, {"com3", &p.mdeCom3},
                                {"infrared", &p.mdeInfrared}, {"cellular", &p.mdeCellular}})
             if (d.value(key).isString() && portable(d.value(key).toString())) *to = d.value(key).toString();
-        if (d.value("screen").isString()) p.mdeScreen = d.value("screen").toString();
     }
     // The control map, kept only as far as the device has those buttons.
     // A desktop part without a map means the device's defaults; a file with no desktop part leaves the controls alone.
@@ -202,10 +194,18 @@ inline QString labelFor(const QString& key) {
         {"directStick", "Direct stick"}, {"headphonesIn", "Headphones"}, {"batteryMode", "Battery"},
         {"batteryLevel", "Battery level"}, {"batteryCharging", "Charging"}, {"infrared", "Infrared"}, {"serial", "Serial port"},
         {"bluetooth", "Bluetooth"}, {"usbPort", "USB port"}, {"wifiModule", "Wi-Fi module"}, {"psionModel", "Model"},
-        {"gamepad", "Game controller"}, {"controllerMap", "Controls"}, {"scale", "Size"}, {"usb", "USB"},
+        {"gamepad", "Game controller"}, {"deviceEmulator", "Device Emulator"}, {"com1", "COM1"}, {"com2", "COM2"}, {"com3", "COM3"},
+        {"usbPort", "USB port"}, {"audioRoute", "Audio route"}, {"wifiModule", "Wi-Fi module"}, {"batteryCharging", "Charging"}, {"controllerMap", "Controls"}, {"scale", "Size"}, {"usb", "USB"},
         {"resume", "Resume last machine on startup"}, {"allowUnsupportedRoms", "Allow unsupported ROMs"},
         {"debugger", "Debugger"}, {"debuggerPort", "Debugger port"}, {"debuggerNetwork", "Debugger on the network"}};
-    return labels.value(key, key);
+    if (labels.contains(key)) return labels.value(key);
+    // Any other key as words: "audioRoute" is "Audio route".
+    QString words;
+    for (const auto ch : key) {
+        if (ch.isUpper() && !words.isEmpty()) words += ' ';
+        words += words.isEmpty() ? ch.toUpper() : ch.toLower();
+    }
+    return words;
 }
 inline QString valueText(const QJsonValue& value) {
     if (value.isBool()) return value.toBool() ? QStringLiteral("on") : QStringLiteral("off");
@@ -215,15 +215,26 @@ inline QString valueText(const QJsonValue& value) {
     return value.toString();
 }
 
-// "Label: old to new" for each key that differs between two objects.
-inline QStringList changes(const QJsonObject& before, const QJsonObject& after) {
+// "Label: old to new" for each key that differs between two objects; nested objects (Device Emulator) by their own keys.
+inline QStringList changes(const QJsonObject& before, const QJsonObject& after, const QString& prefix = {}) {
     QStringList lines;
     QStringList keys = after.keys();
     for (const auto& key : before.keys()) if (!keys.contains(key)) keys << key;
     keys.sort();
-    for (const auto& key : keys)
-        if (before.value(key) != after.value(key))
-            lines << QStringLiteral("%1: %2 to %3").arg(labelFor(key), valueText(before.value(key)), valueText(after.value(key)));
+    for (const auto& key : keys) {
+        const auto was = before.value(key), now = after.value(key);
+        if (was == now) continue;
+        if (was.isObject() || now.isObject()) {
+            lines << changes(was.toObject(), now.toObject(), prefix + labelFor(key) + ' ');
+            continue;
+        }
+        // An object missing on one side is all defaults.
+        const bool plain = was.isUndefined() || now.isUndefined();
+        const auto present = was.isUndefined() ? now : was;
+        if (plain && !prefix.isEmpty() && (present.toString() == "off" || present.toString() == "phone" || present.toString().isEmpty() ||
+                                           (present.isDouble() && present.toInt() == 0))) continue;
+        lines << QStringLiteral("%1%2: %3 to %4").arg(prefix, labelFor(key), valueText(was), valueText(now));
+    }
     return lines;
 }
 

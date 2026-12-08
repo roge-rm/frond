@@ -3873,6 +3873,15 @@ void MainWindow::exportSettings() {
     }
     const auto folder = QFileDialog::getExistingDirectory(this, tr("Export settings to a folder"), QDir::homePath());
     if (folder.isEmpty()) return;
+    QStringList existing;
+    if (QFileInfo::exists(folder + "/Frond app settings.json")) existing << "Frond app settings.json";
+    for (const auto& [name, entry] : entries) {
+        const auto file = frondSessions::cleanName(name) + " settings.json";
+        if (QFileInfo::exists(folder + '/' + file)) existing << file;
+    }
+    if (!existing.isEmpty() &&
+        QMessageBox::question(this, tr("Export settings"), tr("These files are already there. Replace them?") + "\n\n" + existing.join('\n'),
+                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
     if (!write(folder + "/Frond app settings.json", frondSettingsFile::fileBytes(appSettingsObject(), {}))) return;
     for (const auto& [name, entry] : entries)
         if (!write(folder + '/' + frondSessions::cleanName(name) + " settings.json", frondSettingsFile::fileBytes({}, QJsonArray{entry}))) return;
@@ -3881,7 +3890,7 @@ void MainWindow::exportSettings() {
 // Shows what a file would change and applies it once confirmed. Machines are matched by name; one for another device or
 // one that is open is left out and the box says so.
 void MainWindow::importSettingsDialog() {
-    if (client.running() || busy) return;
+    if (client.running() || busy) return failure(tr("Stop the running machine first."));
     const auto file = QFileDialog::getOpenFileName(this, tr("Import settings"), {}, tr("Frond settings (*.json);;All files (*)"));
     if (file.isEmpty()) return;
     QFile in(file);
@@ -3897,12 +3906,18 @@ void MainWindow::importSettingsDialog() {
     }
     struct Job { QString path; frondFirmware::Device device; frondSessions::Preferences prefs; };
     QList<Job> jobs;
+    QSet<QString> usedPaths;
     for (const auto& value : parsed.machines) {
         const auto entry = value.toObject();
         const auto name = entry.value("name").toString();
         const auto infos = frondSessions::list(sessionFolder());
         const auto found = std::find_if(infos.begin(), infos.end(), [&](const frondSessions::Info& i) { return !i.old && i.name == name; });
         if (found == infos.end()) { lines << tr("%1: not set up here, left out").arg(name); continue; }
+        if (std::count_if(infos.begin(), infos.end(), [&](const frondSessions::Info& i) { return !i.old && i.name == name; }) > 1) {
+            lines << tr("%1: more than one machine has this name, left out").arg(name); continue;
+        }
+        if (usedPaths.contains(found->path)) { lines << tr("%1: already given settings from this file, left out").arg(name); continue; }
+        usedPaths.insert(found->path);
         const auto device = frondFirmware::deviceFromId(found->device);
         if (const auto why = frondSettingsFile::refuse(entry, device); !why.isEmpty()) { lines << tr("%1: left out. %2").arg(name, why); continue; }
         if (frondSessions::inUse(found->path)) { lines << tr("%1: open in another Frond, left out").arg(name); continue; }
@@ -3922,13 +3937,15 @@ void MainWindow::importSettingsDialog() {
     if (QMessageBox::question(this, tr("Import settings"), tr("These settings will change:") + "\n\n" + lines.join('\n'),
                               QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
     if (appChanged) applyAppSettings(app);
+    QStringList failed;
     for (const auto& job : jobs) {
         QLockFile lock(job.path + ".lock"); lock.setStaleLockTime(0);
-        if (!frondSessions::tryLockSession(lock, job.path)) { failure(tr("This machine is open in another Frond.")); continue; }
-        if (const auto error = frondSessions::writePreferences(job.path, job.prefs); !error.isEmpty()) failure(error);
+        if (!frondSessions::tryLockSession(lock, job.path)) { failed << tr("%1: open in another Frond").arg(infoFor(job.path).name); continue; }
+        if (const auto error = frondSessions::writePreferences(job.path, job.prefs); !error.isEmpty()) failed << infoFor(job.path).name + ": " + error;
     }
     refreshSessions();
-    notify(tr("Settings imported."));
+    if (failed.isEmpty()) notify(tr("Settings imported."));
+    else failure(tr("Some machines weren't changed."), failed.join('\n'));
 }
 void MainWindow::exportMachineSettings(const QString& path) {
     const auto info = infoFor(path);
@@ -3946,7 +3963,7 @@ void MainWindow::exportMachineSettings(const QString& path) {
 }
 // One machine's settings and controls from a file, which must be for the same device.
 void MainWindow::importMachineSettings(const QString& path) {
-    if (client.running() || busy) return;
+    if (client.running() || busy) return failure(tr("Stop the running machine first."));
     const auto info = infoFor(path);
     const auto device = frondFirmware::deviceFromId(info.device);
     if (info.old || device == frondFirmware::Device::automatic) return;

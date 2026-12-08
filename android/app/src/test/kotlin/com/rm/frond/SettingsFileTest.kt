@@ -44,6 +44,11 @@ class SettingsFileTest {
             deviceEmulatorSettings = DeviceEmulatorSettings(image = "wm6", folder = "/home/me", ram = 128))
         val text = SettingsFile.fileText(null, listOf(SettingsFile.machineEntry("A", Device.TX.id, m, null)))
         for (leak in listOf("link:abc", "tcp:2000", "a.sf2", "/home/me", "wm6")) assertFalse(leak, text.contains(leak))
+        val mde = changed.copy(deviceEmulatorSettings = DeviceEmulatorSettings(ram = 128, com1 = "unix:/run/x", com2 = "pty", com3 = "tcp:2000",
+            infrared = "linked:2001:peer", cellular = "link:abc"))
+        val shared = SettingsFile.sharedMachine(mde).getJSONObject("deviceEmulator")
+        for (key in listOf("com1", "com2", "com3", "infrared", "cellular")) assertEquals(key, "off", shared.getString(key))
+        assertEquals(128, shared.getInt("ram"))
     }
 
     @Test
@@ -97,5 +102,29 @@ class SettingsFileTest {
         assertFalse(app.resume)
         assertEquals(2200, app.debuggerPort)
         assertFalse(app.immersive)
+    }
+
+    private fun canon(value: Any?): String = when (value) {
+        is JSONObject -> value.keys().asSequence().sorted().joinToString(",", "{", "}") { "\"$it\":" + canon(value.get(it)) }
+        else -> value.toString()
+    }
+
+    private fun resource(name: String) = javaClass.getResource("/com/rm/frond/$name")!!.readText()
+
+    // The file this writes is committed for the desktop test to read; the desktop's file is read here. Either writer
+    // changing its output fails the other side's test until the fixture is made again (FROND_WRITE_FIXTURES=<folder>).
+    @Test
+    fun writerMatchesFixtureAndReadsTheDesktops() {
+        val entry = SettingsFile.machineEntry("Tungsten", Device.TX.id, changed, null)
+        val written = SettingsFile.fileText(SettingsFile.appObject(Settings(resume = false, allowUnsupportedRoms = true, debugger = true, debuggerPort = 2200)), listOf(entry))
+        System.getenv("FROND_WRITE_FIXTURES")?.let { java.io.File(it, "settings-from-android.json").writeText(written) }
+        assertEquals(canon(JSONObject(resource("settings-from-android.json"))), canon(JSONObject(written)))
+        val parsed = SettingsFile.parse(resource("settings-from-desktop.json"))
+        assertNull(parsed.error)
+        val got = SettingsFile.applyMachine(MachineSettings.defaults(Device.TX), parsed.machines.single(), Device.TX)
+        assertEquals(canon(SettingsFile.sharedMachine(changed)), canon(SettingsFile.sharedMachine(got)))
+        val app = SettingsFile.applyApp(Settings(resume = true), parsed.app)
+        assertFalse(app.resume)
+        assertEquals(2200, app.debuggerPort)
     }
 }

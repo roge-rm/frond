@@ -1,0 +1,57 @@
+{
+  "app": {
+    "resume": false,
+    "allowUnsupportedRoms": true,
+    "debuggerNetwork": false,
+    "debuggerPort": 2200,
+    "debugger": true,
+    "android": {
+      "orientation": "PROGRAM",
+      "immersive": true,
+      "hideTouchWithController": false
+    }
+  },
+  "machines": [{
+    "settings": {
+      "headphonesIn": false,
+      "barShown": false,
+      "siboRamKib": 0,
+      "workaboutNicd": false,
+      "geofoxKeyboard": "",
+      "batteryMode": "level",
+      "sound": false,
+      "speed": "2x",
+      "geofoxRamMib": 16,
+      "engine": "fast",
+      "smoothing": true,
+      "microphone": false,
+      "batteryLevel": 40,
+      "jogControlsLandscape": "beside",
+      "usbPort": "off",
+      "fastAudio": false,
+      "screenOnly": false,
+      "workaboutSerial": "",
+      "osarisRamMib": 8,
+      "wifiModule": true,
+      "directStick": true,
+      "psionModel": "revo-plus",
+      "showMips": false,
+      "series5RamMib": 8,
+      "contrast": 70,
+      "showKeyboard": false,
+      "jogControls": "hidden",
+      "rumble": true,
+      "batteryCharging": false
+    },
+    "android": {
+      "size": "WHOLE",
+      "bluetooth": "off",
+      "barMode": "space",
+      "serial": "ppp",
+      "infrared": "off"
+    },
+    "name": "Tungsten",
+    "device": "palm-tx"
+  }],
+  "frondSettings": 1
+}

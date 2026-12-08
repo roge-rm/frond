@@ -46,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,7 +97,7 @@ fun HomeScreen(model: HomeModel) {
     // Settings export and import. The machine a row's export or import is for is kept while the file picker is open.
     val scope = rememberCoroutineScope()
     var askExport by remember { mutableStateOf(false) }
-    var settingsFor by remember { mutableStateOf<Session?>(null) }
+    var settingsForId by rememberSaveable { mutableStateOf<String?>(null) }
     var plan by remember { mutableStateOf<SettingsTransfer.Plan?>(null) }
     val app = context.applicationContext
     fun fail(text: String) { model.alert = "Settings" to text }
@@ -113,8 +114,8 @@ fun HomeScreen(model: HomeModel) {
         if (uri != null) writeJob("Settings exported") { SettingsTransfer.writeFolder(app, uri) }
     }
     val exportMachineFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val s = settingsFor
-        settingsFor = null
+        val s = model.sessions.firstOrNull { it.id == settingsForId }
+        settingsForId = null
         if (uri != null && s != null) writeJob("Settings exported") { SettingsTransfer.write(app, uri, SettingsTransfer.machineText(app, s) ?: throw java.io.IOException()) }
     }
     fun planFrom(uri: android.net.Uri, make: (String) -> Pair<String?, SettingsTransfer.Plan?>) {
@@ -131,8 +132,8 @@ fun HomeScreen(model: HomeModel) {
         if (uri != null) planFrom(uri) { SettingsTransfer.planAll(app, it) }
     }
     val importMachineFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val s = settingsFor
-        settingsFor = null
+        val s = model.sessions.firstOrNull { it.id == settingsForId }
+        settingsForId = null
         if (uri != null && s != null) planFrom(uri) { SettingsTransfer.planMachine(app, s, it) }
     }
     // Cleared after the snackbar has shown: clearing it first would leave composition and cancel it.
@@ -216,10 +217,10 @@ fun HomeScreen(model: HomeModel) {
                 SessionRow(s, onMenu = { model.refreshRunning() }, editable = !busy && !model.running, onEdit = { model.edit(it) }, onOpen = { model.start(s) }, onRename = { renaming = it }, onDuplicate = {
                     duplicating = it
                 }, onDelete = { deleting = it }, onExportSettings = {
-                    settingsFor = it
+                    settingsForId = it.id
                     exportMachineFile.launch(SettingsTransfer.fileName(it.name))
                 }, onImportSettings = {
-                    settingsFor = it
+                    settingsForId = it.id
                     importMachineFile.launch(arrayOf("*/*"))
                 }, onExport = {
                     exporting = it
@@ -255,9 +256,12 @@ fun HomeScreen(model: HomeModel) {
                 TextButton(onClick = {
                     plan = null
                     scope.launch {
-                        withContext(Dispatchers.IO) { p.apply() }
+                        val failed = withContext(Dispatchers.IO) {
+                            try { p.apply() } catch (e: Exception) { listOf("Couldn't save the settings.") }
+                        }
                         model.reload()
-                        model.notice = "Settings imported"
+                        if (failed.isEmpty()) model.notice = "Settings imported"
+                        else model.alert = "Some settings weren't saved" to failed.joinToString("\n")
                     }
                 }) { Text("Apply") }
             },

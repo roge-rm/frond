@@ -59,9 +59,11 @@ object SettingsFile {
         m.gamepad?.let { o.put("gamepad", it) }
         val d = m.deviceEmulatorSettings
         if (d != DeviceEmulatorSettings()) {
+            // Ports can name a path, port number or connection; those go out as off.
+            fun port(value: String) = if (portable(value)) value else "off"
             o.put("deviceEmulator", JSONObject().put("ram", d.ram).put("storage", d.storage).put("network", d.network)
-                .put("sync", d.sync).put("com1", d.com1).put("com2", d.com2).put("com3", d.com3).put("infrared", d.infrared)
-                .put("cellular", d.cellular).put("audioRoute", d.audioRoute).put("screen", d.screen)
+                .put("sync", d.sync).put("com1", port(d.com1)).put("com2", port(d.com2)).put("com3", port(d.com3)).put("infrared", port(d.infrared))
+                .put("cellular", port(d.cellular)).put("audioRoute", d.audioRoute).put("screen", d.screen)
                 .put("edition", d.edition).put("bar", d.bar))
         }
         return o
@@ -110,6 +112,8 @@ object SettingsFile {
         return "Those settings are for a $theirs. This machine is a ${device.label}."
     }
 
+    // The RAM sizes, the Workabout connector, the Geofox keyboard and the Device Emulator's RAM, Storage, screen and keys are set
+    // when a machine is added and can't be changed after, so an import leaves them.
     // The entry's settings put on top of m. Keys that are missing or not valid leave m's value; the device drops what it lacks.
     fun applyMachine(m: MachineSettings, entry: JSONObject, device: Device): MachineSettings {
         val s = entry.optJSONObject("settings") ?: JSONObject()
@@ -135,12 +139,6 @@ object SettingsFile {
             usbPort = text("usbPort", listOf(UsbPort.OFF, UsbPort.PRINTER, UsbPort.WIFI), m.usbPort),
             wifiModule = bool("wifiModule", m.wifiModule), workaboutNicd = bool("workaboutNicd", m.workaboutNicd),
             psionModel = PsionModel.entries.firstOrNull { it.arg == s.optString("psionModel") } ?: m.psionModel,
-            series5RamMib = int("series5RamMib", listOf(4, 8), m.series5RamMib),
-            siboRamKib = int("siboRamKib", listOf(0, 128, 256, 512, 1024, 2048), m.siboRamKib),
-            osarisRamMib = int("osarisRamMib", listOf(4, 8, 16), m.osarisRamMib),
-            geofoxRamMib = int("geofoxRamMib", listOf(4, 16), m.geofoxRamMib),
-            workaboutSerial = if (s.has("workaboutSerial")) text("workaboutSerial", listOf("", "dock", "a", "b", "laser"), m.workaboutSerial) else m.workaboutSerial,
-            geofoxKeyboard = if (s.has("geofoxKeyboard")) text("geofoxKeyboard", listOf("", "uk", "us"), m.geofoxKeyboard) else m.geofoxKeyboard,
             gamepad = if (s.opt("gamepad") is Boolean) s.getBoolean("gamepad") else m.gamepad,
             size = ScreenSize.entries.firstOrNull { it.name == mine.optString("size") } ?: m.size,
             barMode = BarMode.entries.firstOrNull { it.arg == mine.optString("barMode") } ?: m.barMode,
@@ -150,12 +148,16 @@ object SettingsFile {
         )
         if (s.opt("contrast") is Number) applied = applied.copy(contrast = s.getInt("contrast").coerceIn(0, 100), contrastSet = true)
         s.optJSONObject("deviceEmulator")?.let { d ->
-            // The image and the shared folder stay this machine's own.
             val now = applied.deviceEmulatorSettings
-            val merged = JSONObject(now.json().toString())
-            for (key in listOf("ram", "storage", "network", "sync", "audioRoute", "screen", "edition", "bar", "com1", "com2", "com3", "infrared", "cellular"))
-                if (d.has(key) && (d.opt(key) !is String || portable(d.getString(key)))) merged.put(key, d.get(key))
-            applied = applied.copy(deviceEmulatorSettings = DeviceEmulatorSettings.from(merged))
+            fun port(key: String, old: String) = d.optString(key).takeIf { d.opt(key) is String && portable(it) } ?: old
+            fun pick(key: String, allowed: List<String>, old: String) = d.optString(key).takeIf { d.opt(key) is String && it in allowed } ?: old
+            applied = applied.copy(deviceEmulatorSettings = DeviceEmulatorSettings.from(now.json()
+                .put("network", pick("network", listOf("off", "ne2000", "cs8900"), now.network))
+                .put("sync", pick("sync", listOf("off", "dma", "serial"), now.sync))
+                .put("bar", pick("bar", DeviceEmulatorSettings.BARS, now.bar))
+                .put("audioRoute", if (d.opt("audioRoute") is Number) d.getInt("audioRoute").coerceIn(0, 7) else now.audioRoute)
+                .put("com1", port("com1", now.com1)).put("com2", port("com2", now.com2)).put("com3", port("com3", now.com3))
+                .put("infrared", port("infrared", now.infrared)).put("cellular", port("cellular", now.cellular))))
         }
         return applied.forDevice(device)
     }
@@ -178,7 +180,13 @@ object SettingsFile {
         "allowUnsupportedRoms" to "Allow unsupported ROMs", "debugger" to "Debugger", "debuggerPort" to "Debugger port",
         "debuggerNetwork" to "Debugger on the network", "orientation" to "Orientation", "immersive" to "Hide system bars",
         "hideTouchWithController" to "Hide touch controls with a controller", "recordKey" to "Record key",
+        "deviceEmulator" to "Device Emulator", "com1" to "COM1", "com2" to "COM2", "com3" to "COM3",
     )
+
+    // Any key without a label as words: "audioRoute" is "Audio route".
+    private fun label(key: String): String = labels[key] ?: key.fold("") { words, ch ->
+        if (ch.isUpperCase() && words.isNotEmpty()) "$words ${ch.lowercaseChar()}" else if (words.isEmpty()) ch.uppercaseChar().toString() else words + ch
+    }
 
     private fun valueText(value: Any?): String = when (value) {
         null -> "not set"
@@ -187,11 +195,24 @@ object SettingsFile {
         else -> value.toString()
     }
 
-    // "Label: old to new" for each key that differs between two objects.
-    fun changes(before: JSONObject, after: JSONObject): List<String> {
+    // "Label: old to new" for each key that differs between two objects; nested objects (Device Emulator) by their own keys.
+    fun changes(before: JSONObject, after: JSONObject, prefix: String = ""): List<String> {
         val keys = (before.keys().asSequence() + after.keys().asSequence()).toSortedSet()
-        return keys.filter { before.opt(it)?.toString() != after.opt(it)?.toString() }
-            .map { "${labels[it] ?: it}: ${valueText(before.opt(it))} to ${valueText(after.opt(it))}" }
+        val lines = mutableListOf<String>()
+        for (key in keys) {
+            val was = before.opt(key)
+            val now = after.opt(key)
+            if (was?.toString() == now?.toString()) continue
+            if (was is JSONObject || now is JSONObject) {
+                lines += changes(was as? JSONObject ?: JSONObject(), now as? JSONObject ?: JSONObject(), prefix + label(key) + " ")
+                continue
+            }
+            // An object missing on one side is all defaults.
+            val present = was ?: now
+            if (prefix.isNotEmpty() && (was == null || now == null) && (present == "off" || present == "phone" || present == "" || present == 0)) continue
+            lines += "$prefix${label(key)}: ${valueText(was)} to ${valueText(now)}"
+        }
+        return lines
     }
 
     // The map is left out; the caller says whether the controls changed.
