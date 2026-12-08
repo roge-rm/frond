@@ -211,6 +211,11 @@ struct Arm920CodeMap {
 // instruction (as cpuPrvCostAccess's now, with runBase the run's base clock plus its budget), so generated
 // code checks that too, with the ticks left at most budget. halted is set once a callback has ended the run for its charges (at the next link):
 // from then on hits needn't go to the callbacks for that.
+// page[VA[21:12]] is the page (va & ~0xfff) with its policy in bits 0-1 (1 buffered, 2 write-through, 3
+// write-back) and its write buffer drain in bits 2-11 when an XScale store there went to the write buffer: the
+// generated store thunk then runs cpuPrvBufferedStore itself for stores that touch no line and don't stall.
+// state, lines and index point at the data cache model (DataCacheState, its line array and CacheWayIndex,
+// null without one).
 struct CostJitHint {
     uint32_t load[1024];
     uint32_t store[2048];
@@ -222,12 +227,25 @@ struct CostJitHint {
     int64_t budget;
     uint32_t join[2048];
     uint64_t joinStart[2048];
+    uint32_t page[1024];
+    cost::DataCacheState *state;
+    const cost::CacheWayIndex *index;
+    uint64_t thunkHits;  // stores the thunk took, never reset (cpuJitStoreThunkHits)
 };
 static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, pending) == 3072 * 4 &&
               offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, inBlock) == 12300 &&
               offsetof(CostJitHint, runBase) == 12304 &&
               offsetof(CostJitHint, budget) == 12312 && offsetof(CostJitHint, join) == 12320 &&
-              offsetof(CostJitHint, joinStart) == 20512);
+              offsetof(CostJitHint, joinStart) == 20512 && offsetof(CostJitHint, page) == 36896 &&
+              offsetof(CostJitHint, state) == 40992 && offsetof(CostJitHint, index) == 41000 &&
+              offsetof(CostJitHint, thunkHits) == 41008);
+// The data cache model fields the store thunk reads and writes (A32::UserConfig::frond_cost_hint).
+static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCacheState, bufferNext) == 4132 &&
+              offsetof(cost::DataCacheState, busFreeAt) == 4136 && offsetof(cost::DataCacheState, bufferBlock) == 4144 &&
+              offsetof(cost::DataCacheState, bufferStart) == 4176 && cost::kWriteBufferSlots == 8 &&
+              offsetof(cost::CacheWayIndex, candidates) == 0 && cost::CacheWayIndex::kBuckets == 1024);
+static_assert(uint8_t(cost::Policy::buffered) == 1 && uint8_t(cost::Policy::writeThrough) == 2 &&
+              uint8_t(cost::Policy::writeBack) == 3);
 
 struct ArmCpu {
     uint64_t exceptionSequence;
@@ -534,8 +552,14 @@ static void cpuPrvJoinClear(struct ArmCpu *cpu) {
     for (uint32_t i = 0; i < 2048; i++) cpu->jitHint.join[i] = ((i + 1) & 2047) << 4;
 }
 
+// Empties the store thunk's pages (an entry holds the next index's page).
+static void cpuPrvHintPagesClear(struct ArmCpu *cpu) {
+    for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.page[i] = ((i + 1) & 1023) << 12;
+}
+
 static void cpuPrvHintClear(struct ArmCpu *cpu) {
     for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.load[i] = ((i + 1) & 1023) << 5;
+    cpuPrvHintPagesClear(cpu);
     for (uint32_t i = 0; i < 2048; i++) cpu->jitHint.store[i] = ((i + 1) & 2047) << 4;
     cpuPrvJoinClear(cpu);
     cpu->jitHint.pad = 0;
@@ -640,6 +664,8 @@ static FORCE_INLINE auto cpuPrvCacheIndex(struct ArmCpu* cpu) {
 
 static FORCE_INLINE uint32_t cpuPrvEvictedLine(uint32_t l) { return (l & cost::kLineAddressMask) << 5; }
 
+uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu) { return cpu->jitHint.thunkHits; }
+
 void cpuCostHintClear(struct ArmCpu *cpu) {
     if (cpu->costJitHint) cpuPrvHintClear(cpu);
 }
@@ -678,6 +704,16 @@ static FORCE_INLINE uint64_t cpuPrvCostNow(struct ArmCpu *cpu) {
 static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p,
                                                  uint32_t drain) {
     cost::DataCacheState &s = cpu->dcache;
+    // The store thunk's page entry (CostJitHint::page), XScale only (its write buffer is 8 deep).
+    if (cpu->costJitHint && (core == cost::Core::pxa25x || core == cost::Core::pxa27x) && drain < 1024) {
+        const uint32_t entry = (va & ~0xfffu) | drain << 2 | uint32_t(p);
+        uint32_t &slot = cpu->jitHint.page[(va >> 12) & 1023];
+        if (slot != entry) {
+            slot = entry;
+            cpu->jitHint.state = &s;
+            cpu->jitHint.index = cpuPrvCacheIndex(cpu);
+        }
+    }
     if (p != cost::Policy::buffered) {
         const cost::CacheGeometry &g = cost::cacheGeometry(core);
         const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
@@ -2094,6 +2130,8 @@ void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uin
     cpu->cacheCosts[0] = cost::cacheCosts(core, cost::sdram, c, cpu->costSdram16);
     cpu->cacheCosts[1] = cost::cacheCosts(core, cost::sram, c);
     cpu->cacheCosts[2] = cost::cacheCosts(core, cost::flash, c);
+    // The store thunk's pages hold the drains.
+    if (cpu->costJitHint) cpuPrvHintPagesClear(cpu);
 }
 
 void cpuSetCostSdramWidth(struct ArmCpu *cpu, bool sdram16) {

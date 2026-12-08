@@ -292,6 +292,8 @@ void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins);
 void cpuJitCostHalted(struct ArmCpu *cpu);
 // Empties the hint (a TLB flush, the page table cleared or the control register's C bit changed).
 void cpuCostHintClear(struct ArmCpu *cpu);
+// Stores Fast's write buffer store thunk took (CostJitHint::thunkHits).
+uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
 void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uint32_t memoryKHz);
 // The SDRAM bus width the data cache charges use: 16 bits (MDCNFG DWID0 set) or 32.

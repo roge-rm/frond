@@ -52,6 +52,13 @@ public:
     void ClearCache();
     /// Calculates how much space is remaining to use.
     size_t SpaceRemaining() const;
+    /// Frond: the code the store thunk adds (its prelude part and each block's stubs, in multiples of 16 so
+    /// every alignment falls as it would without them) is left out of SpaceRemaining, so the cache fills and
+    /// clears at the same point as without the thunk: Fast's counts follow those clears. frond_logical_size
+    /// is the cache size SpaceRemaining counts against (0: the whole buffer, as upstream).
+    size_t frond_logical_size = 0;
+    void FrondPreludeExtra(size_t bytes) { frond_prelude_extra += bytes; frond_extra += bytes; }
+    void FrondExtra(size_t bytes) { frond_extra += bytes; }
     /// Ensure at least codesize bytes of code cache memory are committed at the current code_ptr.
     void EnsureMemoryCommitted(size_t codesize);
 
@@ -192,6 +199,8 @@ private:
 
     bool prelude_complete = false;
     CodePtr code_begin = nullptr;
+    size_t frond_prelude_extra = 0;
+    size_t frond_extra = 0;
 
 #ifdef _WIN32
     size_t committed_size = 0;

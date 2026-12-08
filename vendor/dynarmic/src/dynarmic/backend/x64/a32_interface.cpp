@@ -62,11 +62,22 @@ static Optimization::PolyfillOptions GenPolyfillOptions(const BlockOfCode& code)
 
 struct Jit::Impl {
     Impl(Jit* jit, A32::UserConfig conf)
-            : block_of_code(GenRunCodeCallbacks(conf.callbacks, &GetCurrentBlockThunk, this, conf), JitStateInfo{jit_state}, conf.code_cache_size, GenRCP(conf))
+            : block_of_code(GenRunCodeCallbacks(conf.callbacks, &GetCurrentBlockThunk, this, conf), JitStateInfo{jit_state}, FrondCodeBuffer(conf), GenRCP(conf))
             , emitter(block_of_code, conf, jit)
             , polyfill_options(GenPolyfillOptions(block_of_code))
             , conf(std::move(conf))
-            , jit_interface(jit) {}
+            , jit_interface(jit) {
+        // Frond: the store thunk's code is left out of the space the cache fills (BlockOfCode::frond_logical_size).
+        if (this->conf.frond_cost_hint) {
+            block_of_code.frond_logical_size = this->conf.code_cache_size;
+            space_remaining.store(block_of_code.SpaceRemaining(), std::memory_order_release);
+        }
+    }
+
+    // Frond: with the cost hint, room for the store thunk's calls beyond code_cache_size.
+    static size_t FrondCodeBuffer(const A32::UserConfig& conf) {
+        return conf.code_cache_size + (conf.frond_cost_hint ? conf.code_cache_size / 2 : 0);
+    }
 
     // Stops the worker before any member goes (libc++'s unique_ptr destructor clears the
     // pointer the job in hand reads before deleting).
