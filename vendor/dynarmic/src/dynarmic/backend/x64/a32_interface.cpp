@@ -68,8 +68,10 @@ struct Jit::Impl {
             , conf(std::move(conf))
             , jit_interface(jit) {
         // Frond: the store thunk's code is left out of the space the cache fills (BlockOfCode::frond_logical_size).
-        if (this->conf.frond_cost_hint)
+        if (this->conf.frond_cost_hint) {
             block_of_code.frond_logical_size = this->conf.code_cache_size;
+            space_remaining.store(block_of_code.SpaceRemaining(), std::memory_order_release);
+        }
     }
 
     // Frond: with the cost hint, room for the store thunk's calls beyond code_cache_size.

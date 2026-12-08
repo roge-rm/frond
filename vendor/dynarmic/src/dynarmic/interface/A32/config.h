@@ -263,7 +263,8 @@ struct UserConfig {
     /// starts (u64) at 4176); 41000, a pointer to its way index (1024 u64 candidate masks) or null. The thunk
     /// runs an XScale write buffer store there (32 x 32 lines, 8 slots) when the page matches and is writable,
     /// the store's clock is as above with the cycles left at most budget, its line isn't cached and it
-    /// doesn't stall, and updates the join entries as the callback would.
+    /// doesn't stall, and updates the join entries as the callback would. Each store it takes adds one to the u64 at
+    /// 41008.
     /// Needs enable_cycle_counting. x64 and arm64.
     const std::uint32_t* frond_cost_hint = nullptr;
     const bool* frond_cost_hint_on = nullptr;

@@ -711,6 +711,12 @@ static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserCon
     code.STR(X6, X1, X2, LSL, 3);
 
     code.l(done);
+    // thunkHits
+    code.MOV(X1, 41008);
+    code.ADD(X1, X8, X1);
+    code.LDR(X0, X1);
+    code.ADD(X0, X0, 1);
+    code.STR(X0, X1);
     code.MOV(W16, WZR);
     code.B(out);
     code.l(fail);

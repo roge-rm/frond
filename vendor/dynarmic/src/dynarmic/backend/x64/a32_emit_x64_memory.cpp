@@ -304,6 +304,7 @@ void A32EmitX64::GenFrondStoreThunk() {
     code.mov(qword[r8 + rcx * 8 + 20512], rax);
 
     code.L(done);
+    code.inc(qword[r8 + 41008]);  // thunkHits
     code.xor_(eax, eax);
     Xbyak::Label out;
     code.jmp(out);

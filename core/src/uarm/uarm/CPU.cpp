@@ -230,13 +230,15 @@ struct CostJitHint {
     uint32_t page[1024];
     cost::DataCacheState *state;
     const cost::CacheWayIndex *index;
+    uint64_t thunkHits;  // stores the thunk took, never reset (cpuJitStoreThunkHits)
 };
 static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, pending) == 3072 * 4 &&
               offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, inBlock) == 12300 &&
               offsetof(CostJitHint, runBase) == 12304 &&
               offsetof(CostJitHint, budget) == 12312 && offsetof(CostJitHint, join) == 12320 &&
               offsetof(CostJitHint, joinStart) == 20512 && offsetof(CostJitHint, page) == 36896 &&
-              offsetof(CostJitHint, state) == 40992 && offsetof(CostJitHint, index) == 41000);
+              offsetof(CostJitHint, state) == 40992 && offsetof(CostJitHint, index) == 41000 &&
+              offsetof(CostJitHint, thunkHits) == 41008);
 // The data cache model fields the store thunk reads and writes (A32::UserConfig::frond_cost_hint).
 static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCacheState, bufferNext) == 4132 &&
               offsetof(cost::DataCacheState, busFreeAt) == 4136 && offsetof(cost::DataCacheState, bufferBlock) == 4144 &&
@@ -661,6 +663,8 @@ static FORCE_INLINE auto cpuPrvCacheIndex(struct ArmCpu* cpu) {
 }
 
 static FORCE_INLINE uint32_t cpuPrvEvictedLine(uint32_t l) { return (l & cost::kLineAddressMask) << 5; }
+
+uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu) { return cpu->jitHint.thunkHits; }
 
 void cpuCostHintClear(struct ArmCpu *cpu) {
     if (cpu->costJitHint) cpuPrvHintClear(cpu);
