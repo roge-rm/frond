@@ -130,7 +130,8 @@ bool TranslatorVisitor::frond_PSR(u32 instruction, bool& should_continue) {
 
     // LDM with PC and the S bit: exception return. The other registers load in the current mode as
     // LDMHelper's do, lowest first, with the base set after the last access, so a transfer that faults
-    // leaves the base for the interpreter. The PC word then goes to the slot as MOVS PC's target does.
+    // leaves the base for the interpreter. The PC word then goes to the slot (opc 3), which restores the SPSR
+    // and masks the PC by the new T bit, or in USR and SYS mode, with no SPSR, loads it as a plain LDM does.
     if ((instruction & 0x0E508000) == 0x08508000) {
         const auto n = static_cast<Reg>((instruction >> 16) & 0xF);
         const bool W = mcl::bit::get_bit<21>(instruction);
@@ -175,7 +176,7 @@ bool TranslatorVisitor::frond_PSR(u32 instruction, bool& should_continue) {
         if (W) {
             ir.SetRegister(n, writeback);
         }
-        ir.CoprocSendTwoWords(coproc, false, 2, CoprocReg::C0, *pc_data, ir.Imm32(0));
+        ir.CoprocSendTwoWords(coproc, false, 3, CoprocReg::C0, *pc_data, ir.Imm32(0));
         ir.SetTerm(IR::Term::FastDispatchHint{});
         should_continue = false;
         return true;
@@ -240,7 +241,8 @@ bool TranslatorVisitor::frond_PSR(u32 instruction, bool& should_continue) {
                                        ir.LogicalShiftLeft(ir.And(cpsr, ir.Imm32(0x40)), ir.Imm8(18)));
         const IR::U32 bytes_take = ir.AndNot(ir.And(ir.Eor(word, if_bytes), ir.Imm32(0xFFFF0000)), keep);
         ir.CoprocSendOneWord(coproc, false, 2, CoprocReg::C0, CoprocReg::C0, 0, ir.Eor(word, bytes_take));
-        ir.CoprocSendOneWord(coproc, false, 5, CoprocReg::C0, CoprocReg::C0, 0, ir.And(keep, ir.Imm32(1)));
+        // Nonzero when the write goes to the interpreter: the field mask and the value, for the slot's owner.
+        ir.CoprocSendTwoWords(coproc, false, 5, CoprocReg::C0, ir.And(keep, ir.Imm32(1 | mask << 1)), value);
         ir.SetCheckBit(ir.IsZero(bad));
         ir.SetTerm(IR::Term::CheckBit{IR::Term::LinkBlock{ir.current_location.AdvancePC(4)},
                                       IR::Term::Interpret{ir.current_location}});

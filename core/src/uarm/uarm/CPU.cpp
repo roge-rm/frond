@@ -7927,8 +7927,8 @@ static bool cpuPrvJitKernelOps(const ArmCpu *cpu) {
 bool cpuJitKernelOps(const ArmCpu *cpu) { return cpuPrvJitKernelOps(cpu); }
 
 // The words cpuPrvJitKernelOps lets in: MOVS PC, Rm and SUBS PC, Rn, #imm with any register, LDM with PC and the
-// S bit (an exception return through the JIT's psr slot), and MCR p15 c13 (FCSE PID) and the c8 TLB invalidates
-// the ARM920T's coprocessor 15 takes (the JIT's p15 slot, jitCp15KernelWord920).
+// S bit (an exception return through the JIT's psr slot, a plain LDM in USR and SYS mode), and MCR p15 c13 (FCSE
+// PID) and the c8 TLB invalidates the ARM920T's coprocessor 15 takes (the JIT's p15 slot, jitCp15KernelWord920).
 static bool cpuPrvJitKernelWord(uint32_t word) {
     if ((word >> 28) == 15) return false;
     if ((word & 0x0ffffff0) == 0x01b0f000) return (word & 15) != 15;
@@ -8364,6 +8364,8 @@ static uint32_t cpuPrvArm920JitAbort(ArmCpu *cpu) {
         cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active)
         return 0;
     const uint32_t pc = cpu->regs[REG_NO_PC];
+    // The board stops at a code hook before stepping it.
+    if (cpuArm920CodeHookAt(cpu, pc)) return 0;
     bool fetch;
     uint32_t word;
     if (const FrondJitAbort *a = jitLastRefused(cpu->jit)) {

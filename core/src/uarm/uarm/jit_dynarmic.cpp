@@ -2451,13 +2451,14 @@ struct Env final : public A32::UserCallbacks {
     void MemoryWrite32(A32::VAddr va, std::uint32_t v) override { MemoryWrite(va, v); }
     void MemoryWrite64(A32::VAddr va, std::uint64_t v) override { MemoryWrite(va, v); }
 
-    // An in-place MSR CPSR that couldn't run in place (psrInterpret set) has had its tick
-    // counted, so it's taken back for the interpreter's.
-    uint32_t psrInterpret = 0;
+    // An in-place MSR CPSR that couldn't run in place (psrInterpret set, to its field mask << 1 | 1) has had its
+    // tick counted, so it's taken back for the interpreter's. psrValue is the value it would write.
+    uint32_t psrInterpret = 0, psrValue = 0;
     void InterpreterFallback(A32::VAddr pc, size_t) override {
         if (psrInterpret) {
+            const uint32_t mask = psrInterpret >> 1;
             psrInterpret = 0;
-            if (PsrInPlace(pc)) return;
+            if (PsrInPlace(pc, mask, psrValue)) return;
             stats.psrInterpret++;
             psrInterprets.fetch_add(1, std::memory_order_relaxed);
             undo = TicksAt(pc, jit->Cpsr() & 0x20);
@@ -2483,22 +2484,11 @@ struct Env final : public A32::UserCallbacks {
     // ARM920T kernel words (cpuJitKernelOps): an MSR CPSR the in-place check turned down (a mode change, or an
     // interrupt waiting) runs through cpuJitSetCpsr as SetCpsr does, with its tick already counted. The run goes
     // on at the next instruction unless the privilege changed or an interrupt is now unmasked (AfterPsr).
-    bool PsrInPlace(uint32_t pc) {
+    bool PsrInPlace(uint32_t pc, uint32_t mask, uint32_t value) {
         if (!arm920 || (jit->Cpsr() & 0x20) || !cpuJitKernelOps(cpu)) return false;
-        uint32_t w;
-        if (!cpuJitFetch(cpu, pc & ~3u, &w)) return false;
-        uint32_t value;
-        if ((w & 0x0ff0f000) == 0x0320f000) {
-            const unsigned rot = ((w >> 8) & 15) * 2;
-            value = rot ? ((w & 0xff) >> rot) | ((w & 0xff) << (32 - rot)) : w & 0xff;
-        } else if ((w & 0x0ff0fff0) == 0x0120f000 && (w & 15) != 15) {
-            value = jit->Regs()[w & 15];
-        } else {
-            return false;
-        }
         stats.psr++;
         stats.psrInPlace++;
-        const uint32_t cpsr = cpuJitSetCpsr(cpu, jit->Regs().data(), jit->Cpsr(), (w >> 16) & 15, value);
+        const uint32_t cpsr = cpuJitSetCpsr(cpu, jit->Regs().data(), jit->Cpsr(), mask, value);
         jit->Regs()[15] = pc + 4;
         jit->SetCpsr(cpsr);
         AfterPsr();
@@ -2570,6 +2560,24 @@ struct Env final : public A32::UserCallbacks {
         Env &e = *static_cast<Env *>(arg);
         stats.psr++;
         const uint32_t cpsr = cpuJitExceptionReturn(e.cpu, e.jit->Regs().data(), e.jit->Cpsr(), target);
+        e.jit->SetCpsr(cpsr);
+        e.AfterPsr();
+        return 0;
+    }
+
+    // LDM with PC and the S bit (frond_PSR). With an SPSR: CPSR = SPSR, then the loaded PC loses bit 0 in Thumb
+    // and bits 1:0 in ARM, as the interpreter does. In USR and SYS mode the S bit means nothing there, so it is a
+    // plain ARMv4T LDM: bits 1:0 cleared, CPSR left as it was.
+    static std::uint64_t LdmReturn(void *arg, std::uint32_t target, std::uint32_t) {
+        Env &e = *static_cast<Env *>(arg);
+        const uint32_t mode = e.jit->Cpsr() & 0x1f;
+        if (mode == 0x10 || mode == 0x1f) {
+            e.jit->Regs()[15] = target & ~3u;
+            return 0;
+        }
+        stats.psr++;
+        const uint32_t cpsr = cpuJitExceptionReturn(e.cpu, e.jit->Regs().data(), e.jit->Cpsr(), target);
+        e.jit->Regs()[15] = target & ((cpsr & 0x20) ? ~1u : ~3u);
         e.jit->SetCpsr(cpsr);
         e.AfterPsr();
         return 0;
@@ -2825,13 +2833,15 @@ struct PsrCoprocessor final : public A32::Coprocessor {
     CallbackOrAccessOneWord CompileSendOneWord(bool, unsigned opc, A32::CoprocReg, A32::CoprocReg, unsigned) override {
         if (opc == 2) return cpuJitInterruptMaskWord(env->cpu);
         if (opc == 3) return cpuJitAccessPcSlot(env->cpu);
-        if (opc == 5) return &env->psrInterpret;
         return std::monostate{};
     }
-    // opc 0: MSR CPSR, opc 1: MSR SPSR (written whole, mask ignored), opc 2: MOVS PC.
+    // opc 0: MSR CPSR, opc 1: MSR SPSR (written whole, mask ignored), opc 2: MOVS PC, opc 3: LDM^ with PC,
+    // opc 5: an in-place MSR CPSR's interpreter flag and value (psrInterpret).
     CallbackOrAccessTwoWords CompileSendTwoWords(bool, unsigned opc, A32::CoprocReg) override {
         if (opc == 0) return Callback{&Env::SetCpsr, env};
         if (opc == 2) return Callback{&Env::ExceptionReturn, env};
+        if (opc == 3) return Callback{&Env::LdmReturn, env};
+        if (opc == 5) return std::array<std::uint32_t *, 2>{&env->psrInterpret, &env->psrValue};
         return std::array<std::uint32_t *, 2>{cpuJitSpsr(env->cpu), &ignored};
     }
     // opc1 0: MRS SPSR. 1 and 2: the waiting interrupts and the I and F bytes, for an
