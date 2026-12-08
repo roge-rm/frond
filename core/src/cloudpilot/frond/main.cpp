@@ -1055,12 +1055,13 @@ class Runner {
         if (deviceControls(profile.art).sideTabWidth > 0)
             view = deviceControlView(false, options.jog.value_or(JogPlacement::screen));
         view.bare = options.hideButtons && profile.art != DeviceArt::none;
+        danaBare = options.hideButtons;
         if(deviceTypeIsDana5(profile.deviceType)) {
 #ifndef __ANDROID__
             danaView.keyboard="hidden";danaView.physical=true;
 #endif
             if(options.danaView) {string error;danaView.Parse(*options.danaView,error);}
-            danaLayout=DanaViewLayout::Make(1120,572,danaView);
+            danaLayout=DanaViewLayout::Make(1120,572,DanaViewShown());
         }
         desktopMode = bool(options.desktopSocket);
         // The session owns the transports; they live as long as the process.
@@ -3159,6 +3160,13 @@ class Runner {
             smooth = *smoothing;
             if (lcdTexture) SDL_SetTextureScaleMode(lcdTexture, smooth ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
         }
+        if (buttons && deviceTypeIsDana5(profile->deviceType) && danaBare == *buttons) {
+            danaBare = !*buttons;
+            CancelDanaPointers();
+            if (renderer) Layout();
+            else danaLayout = DanaViewLayout::Make(1120, 572, DanaViewShown());
+            NotifyDanaView();
+        }
         const bool bare = buttons ? !*buttons : view.bare;
         if (jogging || (bare != view.bare && profile->art != DeviceArt::none)) {
             if (jogging) view = deviceControlView(false, *jogging);
@@ -3378,7 +3386,7 @@ class Runner {
         pixelsY = windowHeight > 0 ? float(outputHeight) / windowHeight : 1;
         if(deviceTypeIsDana5(profile->deviceType)) {
             CancelDanaPointers();
-            danaLayout=DanaViewLayout::Make(outputWidth,outputHeight,danaView);
+            danaLayout=DanaViewLayout::Make(outputWidth,outputHeight,DanaViewShown());
             if(controlsTexture)SDL_DestroyTexture(controlsTexture);
             controlsTexture=nullptr;controlsDirty=true;
             NotifyDanaView();
@@ -3586,6 +3594,11 @@ class Runner {
         danaScreen.Cancel([this](const auto& batch){return ApplyDanaScreen(batch);});
         SDL_CaptureMouse(SDL_FALSE);
     }
+    DanaViewState DanaViewShown() const {
+        auto shown=danaView;
+        if(danaBare)shown.keyboard="hidden";
+        return shown;
+    }
     string DanaViewDescription() const {return danaView.Describe(danaLayout.resolved);}
     void NotifyDanaView() {
         if(desktop)StateChanged("dana-view",lastDanaView,DanaViewDescription());
@@ -3595,7 +3608,7 @@ class Runner {
         if(!next.Parse(argument,error))return false;
         CancelDanaPointers();danaView=next;
         if(renderer)Layout();
-        else danaLayout=DanaViewLayout::Make(1120,572,danaView);
+        else danaLayout=DanaViewLayout::Make(1120,572,DanaViewShown());
         NotifyDanaView();return true;
     }
     void DrawDana() {
@@ -3718,7 +3731,7 @@ class Runner {
                     danaView.panX=std::clamp(danaLayout.panX+(pointer.x-x)/danaLayout.scale,0.,560.);
                     danaView.panY=std::clamp(danaLayout.panY+(pointer.y-y)/danaLayout.scale,0.,160.);
                     int w=0,h=0;SDL_GetRendererOutputSize(renderer,&w,&h);
-                    danaLayout=DanaViewLayout::Make(w,h,danaView);NotifyDanaView();
+                    danaLayout=DanaViewLayout::Make(w,h,DanaViewShown());NotifyDanaView();
                 } else if(pointer.pen&&!up) {
                     int gx=0,gy=0;
                     if(danaLayout.GuestPoint(x,y,gx,gy))gSession->QueuePenEvent(PenEvent::down(gx,gy));else release=true;
@@ -3779,6 +3792,13 @@ class Runner {
         controllers.SetMap(text, [this](KeyId key, bool down) { Key(key, down); });
         OpenControllers();
     }
+    // "controller on" to the launcher once a game controller is plugged in, "off" once none is.
+    void ControllerPresence() {
+        if (!desktop || !SDL_WasInit(SDL_INIT_GAMECONTROLLER)) return;
+        bool any = false;
+        for (int i = 0; i < SDL_NumJoysticks() && !any; ++i) any = SDL_IsGameController(i);
+        StateChanged("controller", lastController, any ? "on" : "off");
+    }
     // Opens the controllers already connected once the map has keys; SDL then reports their events.
     void OpenControllers() {
         if (!controllers.Wanted() || !SDL_WasInit(SDL_INIT_GAMECONTROLLER)) return;
@@ -3829,11 +3849,13 @@ class Runner {
                     if (controllers.Wanted() &&
                         !SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(event.cdevice.which)))
                         SDL_GameControllerOpen(event.cdevice.which);
+                    ControllerPresence();
                     break;
                 case SDL_CONTROLLERDEVICEREMOVED:
                     if (auto* controller = SDL_GameControllerFromInstanceID(event.cdevice.which))
                         SDL_GameControllerClose(controller);
                     controllers.Remove(event.cdevice.which, [this](KeyId key, bool down) { Key(key, down); });
+                    ControllerPresence();
                     break;
                 case SDL_CONTROLLERAXISMOTION: {
                     PadReading& pad = controllers.Pad(event.caxis.which);
@@ -4050,10 +4072,13 @@ class Runner {
     Controllers68k controllers{*profile};
     DanaInput5 danaInput;
     DanaViewState danaView;
+    // Screen only (--hide-buttons, display buttons=off): the Dana's on-screen keyboard is left out too.
+    bool danaBare{false};
     DanaViewLayout danaLayout;
     DanaScreenKeys danaScreen;
     DanaKeysHeld danaShown;
     string lastDanaView;
+    string lastController;
     bool danaPen{false};
     struct DanaPointer {int key;bool pen,pan;double x,y;};
     map<pair<int64_t,int64_t>,DanaPointer> danaPointers;

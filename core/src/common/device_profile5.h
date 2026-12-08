@@ -782,6 +782,13 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
     return deviceTypeIsWindermere5(deviceType) || deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne;
 }
 
+// A drawn keyboard (or keypad) the Show keyboard setting hides: the one device list both apps use.
+inline bool deviceKeyboardChoice5(int32_t deviceType) {
+    return deviceType == deviceTypeTG50 || deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 ||
+           deviceType == deviceTypeHp360lx || deviceType == deviceTypeMicrosoftDeviceEmulator ||
+           deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType);
+}
+
 // Identify the Z22 by the IPL and SPL on the statically mapped boot pages. The user store
 // can change independently of these reads. Offsets include 16 spare bytes per page.
 // The boot signatures end at 0x14a10 + 8; an image shorter than that has no header to check.

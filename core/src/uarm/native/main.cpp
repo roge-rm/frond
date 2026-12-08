@@ -3048,6 +3048,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 if (desktop) desktop->usbChanged(commandContext);
                 if (desktop) desktop->infraredChanged(commandContext);
                 if (desktop) desktop->bluetoothChanged(commandContext);
+                if (desktop) desktop->controllerChanged(hostControllers.Connected());
                 if (desktop && (psionPro || deviceType == deviceTypePsionSeries5 ||
                                 deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne))
                     desktop->psionKeyboardChanged(*static_cast<SocRevo*>(soc));
