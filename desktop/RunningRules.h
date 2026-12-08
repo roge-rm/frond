@@ -3,6 +3,7 @@
 #include <QRect>
 #include <QRegularExpression>
 #include <QSize>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <algorithm>
@@ -460,6 +461,55 @@ inline std::vector<Database> dataOf(const std::vector<Database>& all, const Data
     std::vector<Database> out;
     for (const auto& d : all) if (d.creator == app.creator && d.name != app.name) out.push_back(d);
     return out;
+}
+
+// A Palm backup folder: every RAM database as its .prc or .pdb, and this list beside them, a line
+// of the file, type, creator and name (tab separated) after a first line that names it. Only the
+// databases that were exported are listed, each with the file it was written as.
+inline QString backupListName() { return QStringLiteral("frond-palm-backup.txt"); }
+inline QString backupList(const std::vector<std::pair<Database, QString>>& written) {
+    QString out = QStringLiteral("Frond Palm backup\n");
+    for (const auto& [d, file] : written) out += file + '\t' + d.type + '\t' + d.creator + '\t' + d.name + '\n';
+    return out;
+}
+// A file name not used yet in `taken` (compared ignoring case), with " (2)" and so on before the extension.
+inline QString uniqueFile(const QString& name, QSet<QString>* taken) {
+    QString out = name;
+    const int dot = name.lastIndexOf('.');
+    for (int n = 2; taken->contains(out.toLower()); ++n)
+        out = dot > 0 ? name.left(dot) + QStringLiteral(" (%1)").arg(n) + name.mid(dot) : name + QStringLiteral(" (%1)").arg(n);
+    taken->insert(out.toLower());
+    return out;
+}
+// The database name in a PRC or PDB header: the first 32 bytes, up to the first zero.
+inline QString headerName(const QByteArray& head) {
+    const auto name = head.left(32);
+    const int end = name.indexOf('\0');
+    return QString::fromLatin1(end < 0 ? name : name.left(end));
+}
+// The files of a backup folder that Restore takes: .prc, .pdb and .pqa, by name.
+inline QStringList backupFiles(const QStringList& names) {
+    QStringList out;
+    for (const auto& n : names) {
+        const auto lower = n.toLower();
+        if (lower.endsWith(QLatin1String(".prc")) || lower.endsWith(QLatin1String(".pdb")) || lower.endsWith(QLatin1String(".pqa")))
+            out << n;
+    }
+    out.sort(Qt::CaseInsensitive);
+    return out;
+}
+// Which of the backup's files hold a database that is on the machine already, by the name in the
+// file's header (`nameOf` reads it).
+struct RestorePlan {
+    QStringList fresh, present;
+};
+template <class NameOf>
+inline RestorePlan restorePlan(const QStringList& files, NameOf nameOf, const std::vector<Database>& onMachine) {
+    QSet<QString> have;
+    for (const auto& d : onMachine) have.insert(d.name);
+    RestorePlan plan;
+    for (const auto& f : files) (have.contains(nameOf(f)) ? plan.present : plan.fresh) << f;
+    return plan;
 }
 
 }  // namespace runningRules

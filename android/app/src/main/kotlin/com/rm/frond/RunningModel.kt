@@ -552,20 +552,20 @@ class RunningModel(
         if (shown.linkedHolder == null && selectSlot(n)) changeCard(id)
     }
 
-    // A new card from the picker, made on a worker with progress and Cancel, then selected.
-    fun makeCard(cardName: String, kind: String, size: Int) {
-        pickerMaking = false
+    // Card work from the picker on a worker with progress and Cancel; the picker comes back with the new card chosen.
+    private fun cardJob(label: String, failTitle: String,
+                        work: (cancelled: () -> Boolean, progress: (Long, Long) -> Unit, made: (String) -> Unit) -> String?) {
         if (busy != null) return
         val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
         cardCancel = cancel
         canCancelFiles = true
         cancellingFiles = false
-        busy = "Making the card"
+        busy = label
         progress = null
         activity.lifecycleScope.launch {
             var made: String? = null
             val error = withContext(Dispatchers.IO) {
-                Cards.makeCard(sessions, cardName, kind, size, { cancel.get() }, { done, total ->
+                work({ cancel.get() }, { done, total ->
                     if (total > 0) activity.runOnUiThread { if (busy != null) progress = done.toFloat() / total }
                 }) { made = it }
             }
@@ -575,10 +575,111 @@ class RunningModel(
             canCancelFiles = false
             cancellingFiles = false
             when (error) {
-                null -> openPicker(made)
+                null -> pendingImage?.let { pickerKinds = it.kinds } ?: openPicker(made)
                 COPY_CANCELLED -> note = "Cancelled"
-                else -> alert = "Couldn't make the card" to error
+                else -> alert = failTitle to error
             }
+        }
+    }
+
+    // A new card from the picker, made on a worker with progress and Cancel, then selected.
+    fun makeCard(cardName: String, kind: String, size: Int) {
+        pickerMaking = false
+        cardJob("Making the card", "Couldn't make the card") { cancelled, progress, made ->
+            Cards.makeCard(sessions, cardName, kind, size, cancelled, progress, made)
+        }
+    }
+
+    // Import image… in the picker: the image goes into Cards as a new card of a type this slot takes, then
+    // the picker shows it chosen. A raw SD or Pro image is read in place; a classic stick and a document that
+    // isn't a plain file go through a private copy. Asks for the type when more than one fits.
+    private class PendingImage(val base: String, val from: android.net.Uri, val fd: android.os.ParcelFileDescriptor?, val temp: File?, val kinds: List<String>)
+    private var pendingImage: PendingImage? = null
+    var pickerKinds by mutableStateOf<List<String>?>(null)
+    var pickerFolder by mutableStateOf<CardsModel.FolderDraft?>(null)
+
+    fun importImage(from: android.net.Uri) {
+        if (busy != null) return
+        pendingImage = null
+        val resolver = activity.contentResolver
+        cardJob("Reading the image", "Couldn't import the image") { cancelled, progress, made ->
+            val base = (CardImageIO.displayName(resolver, from) ?: "").substringBeforeLast('.')
+            val direct = CardImageIO.openRegular(resolver, from)
+            if (direct == null) return@cardJob copyAndImport(from, base, null, cancelled, progress, made)
+            val size = direct.statSize
+            val head = ByteArray(8)
+            if (size < 0 || size > CardImageIO.MAX_BYTES) { direct.close(); return@cardJob CardImageIO.NO_FIT }
+            if (!CardImageIO.readHead(direct, head)) { direct.close(); return@cardJob "Couldn't read the image." }
+            val kinds = CardChoices.imageKinds(head, size, listOf(device))
+            if (kinds.isEmpty()) { direct.close(); return@cardJob "This machine doesn't take a card like that." }
+            if (kinds.size > 1) {
+                pendingImage = PendingImage(base, from, direct, null, kinds)
+                return@cardJob null
+            }
+            if (kinds.first() == "ms") { direct.close(); return@cardJob copyAndImport(from, base, null, cancelled, progress, made) }
+            direct.use { Cards.importCard(sessions, File("/proc/self/fd/${it.fd}"), kinds.first(), base, cancelled, progress, made, fd = it.fd) }
+        }
+    }
+
+    private fun copyAndImport(from: android.net.Uri, base: String, chosen: String?, cancelled: () -> Boolean,
+                              progress: (Long, Long) -> Unit, made: (String) -> Unit): String? {
+        val temp = File(activity.cacheDir, "card-import.img")
+        CardImageIO.copyTo(activity.contentResolver, from, temp, cancelled, progress)?.let { return it }
+        val head = ByteArray(8)
+        temp.inputStream().use { it.read(head) }
+        val kinds = chosen?.let { listOf(it) } ?: CardChoices.imageKinds(head, temp.length(), listOf(device))
+        if (kinds.isEmpty()) { temp.delete(); return "This machine doesn't take a card like that." }
+        if (kinds.size > 1) {
+            pendingImage = PendingImage(base, from, null, temp, kinds)
+            return null
+        }
+        return try { Cards.importCard(sessions, temp, kinds.first(), base, cancelled, progress, made) } finally { temp.delete() }
+    }
+
+    // The type picked for an image that fits more than one; null drops it.
+    fun importImageAs(kind: String?) {
+        pickerKinds = null
+        val pending = pendingImage ?: return
+        pendingImage = null
+        if (kind == null) { pending.fd?.close(); pending.temp?.delete(); return }
+        cardJob("Importing the image", "Couldn't import the image") { cancelled, progress, made ->
+            val fd = pending.fd
+            val temp = pending.temp
+            when {
+                fd != null && kind == "ms" -> { fd.close(); copyAndImport(pending.from, pending.base, kind, cancelled, progress, made) }
+                fd != null -> fd.use { Cards.importCard(sessions, File("/proc/self/fd/${it.fd}"), kind, pending.base, cancelled, progress, made, fd = it.fd) }
+                temp != null -> try { Cards.importCard(sessions, temp, kind, pending.base, cancelled, progress, made) } finally { temp.delete() }
+                else -> "Couldn't read the image."
+            }
+        }
+    }
+
+    // Import folder… in the picker: measures the picked folder, then asks for the card's name, type and size.
+    fun importFolder(tree: android.net.Uri) {
+        if (busy != null) return
+        activity.lifecycleScope.launch {
+            val draft = withContext(Dispatchers.IO) {
+                try {
+                    val root = FolderCard.Document.root(activity.contentResolver, tree)
+                    CardsModel.FolderDraft(root, FolderCard.measure(root))
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            val sizes = FolderCard.kinds().filter { CardChoices.deviceTakesKind(device, it, cardSlot) }.flatMap { kind -> CardChoices.sizesFor(kind) }
+            when {
+                draft == null -> alert = "Import folder" to "Couldn't read the folder."
+                draft.plan.problem != null -> alert = "Import folder" to draft.plan.problem
+                sizes.none { FolderCard.fits(draft.plan, it) } -> alert = "Import folder" to "The folder is too big for a card."
+                else -> pickerFolder = draft
+            }
+        }
+    }
+
+    fun makeFromFolder(draft: CardsModel.FolderDraft, cardName: String, kind: String, size: Int) {
+        pickerFolder = null
+        cardJob("Building the card", "Couldn't build the card") { cancelled, progress, made ->
+            Cards.importFolderCard(sessions, draft.root, cardName, kind, size, cancelled, progress, made)
         }
     }
 
@@ -1926,6 +2027,117 @@ class RunningModel(
         val p = psion ?: return
         if (busy != null || waiting() || p.path != null) return
         p.show()
+    }
+
+    // Back up… and Restore… for a Palm's RAM databases, in a picked folder.
+    val canBackUp: Boolean get() = databases != null && device.palmOs && !device.treo650
+
+    class RestoreAsk(val tree: android.net.Uri, val files: Int, val present: List<String>)
+    var restoreAsk by mutableStateOf<RestoreAsk?>(null)
+
+    fun backUpDatabases(tree: android.net.Uri, stamp: String) {
+        val d = databases ?: return
+        if (busy != null || waiting()) return
+        busy = "Backing up"
+        activity.lifecycleScope.launch {
+            val failed = mutableListOf<String>()
+            var files = 0
+            var folder = ""
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    val all = d.list(wake = true)
+                    if (all.isEmpty()) return@withContext "There are no databases to back up."
+                    folder = PalmBackup.folderName(name, stamp)
+                    val target = DocumentHost.root(activity.contentResolver, tree).folder(folder)
+                    val taken = mutableSetOf(PalmBackup.LIST.lowercase())
+                    val written = mutableListOf<Pair<PalmDatabases.Info, String>>()
+                    for (db in all) {
+                        try {
+                            val mine = mutableListOf<Pair<PalmDatabases.Info, String>>()
+                            d.exported(db.name) { zip ->
+                                files += zip.inputStream().use { InternalFiles.unzip(it) { n ->
+                                    val unique = PalmBackup.uniqueFile(n, taken)
+                                    mine += db to unique
+                                    target.file(unique)
+                                } }
+                            }
+                            written += mine
+                        } catch (e: Exception) {
+                            failed += "${db.name}: ${(e as? PalmDatabases.Failed)?.message ?: "Couldn't write the file."}"
+                        }
+                    }
+                    target.file(PalmBackup.LIST).use { it.write(PalmBackup.list(written).toByteArray()) }
+                    null
+                } catch (e: Exception) {
+                    (e as? PalmDatabases.Failed)?.message ?: "Couldn't write the backup."
+                }
+            }
+            busy = null
+            when {
+                error != null -> alert = "Couldn't back up" to error
+                failed.isNotEmpty() -> alert = "Back up" to "Backed up $files files to $folder.\n\nNot backed up:\n" + failed.joinToString("\n")
+                else -> note = "Backed up $files files to $folder"
+            }
+        }
+    }
+
+    // Reads the folder and the machine's list; asks first when some of the databases are on the machine already.
+    fun restoreDatabases(tree: android.net.Uri) {
+        val d = databases ?: return
+        if (busy != null || waiting()) return
+        busy = "Reading the backup"
+        activity.lifecycleScope.launch {
+            var ask: RestoreAsk? = null
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    val found = PalmBackup.read(activity.contentResolver, tree)
+                    if (found.isEmpty()) return@withContext "That folder has no PRC or PDB files."
+                    val plan = PalmBackup.plan(found.keys.toList(), PalmBackup.namesOf(found), d.list(wake = true))
+                    ask = RestoreAsk(tree, found.size, plan.present)
+                    null
+                } catch (e: Exception) {
+                    (e as? PalmDatabases.Failed)?.message ?: "Couldn't read the folder."
+                }
+            }
+            busy = null
+            if (error != null) alert = "Couldn't restore" to error
+            else ask?.let { if (it.present.isEmpty()) restoreRun(it, false) else restoreAsk = it }
+        }
+    }
+
+    // `replace` installs over the databases already there; otherwise they are left alone and listed.
+    fun restoreRun(ask: RestoreAsk, replace: Boolean) {
+        restoreAsk = null
+        val d = databases ?: return
+        if (busy != null || waiting()) return
+        busy = "Restoring"
+        activity.lifecycleScope.launch {
+            var result: InstallBatch.Result? = null
+            var installed = 0
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    val found = PalmBackup.read(activity.contentResolver, ask.tree)
+                    val names = found.keys.filter { replace || it !in ask.present }
+                    result = InstallBatch.run(names, { it }, { n, total ->
+                        if (total > 1) activity.runOnUiThread { busy = "Restoring $n of $total" }
+                    }) { n -> d.install(open = { found[n]?.invoke() }); installed++ }
+                    null
+                } catch (e: Exception) {
+                    "Couldn't read the folder."
+                }
+            }
+            busy = null
+            val failures = result?.failures.orEmpty()
+            val left = if (replace) emptyList() else ask.present
+            if (error != null) alert = "Couldn't restore" to error
+            else if (failures.isEmpty() && left.isEmpty()) note = if (installed == 1) "1 database restored" else "$installed databases restored"
+            else alert = "Restore" to buildString {
+                append(if (installed == 1) "1 database restored." else "$installed databases restored.")
+                if (left.isNotEmpty()) append("\n\nLeft alone, already on the machine:\n" + left.joinToString("\n"))
+                if (failures.isNotEmpty()) append("\n\nNot restored:\n" + failures.joinToString("\n") { (n, why) -> "$n: $why" })
+            }
+            loadApps()
+        }
     }
 
     fun openInternal() {

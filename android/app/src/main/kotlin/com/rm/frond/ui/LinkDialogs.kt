@@ -231,9 +231,17 @@ fun CardEjectDialog(model: RunningModel, files: Boolean, n: Int = 0, onDismiss: 
 @Composable
 fun CardPickerDialogs(model: RunningModel) {
     val context = LocalContext.current
+    val pickImage = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.importImage(uri)
+    }
+    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) model.importFolder(uri)
+    }
     model.picker?.let { p ->
-        if (!model.pickerMaking && model.pickerLinking == null && !model.confirmingChange && model.busy == null) {
+        if (!model.pickerMaking && model.pickerLinking == null && !model.confirmingChange && model.busy == null &&
+            model.pickerKinds == null && model.pickerFolder == null) {
             CardPickerDialog(p.title, p.choices, p.selected, onSelect = { model.pick(it) }, onNewCard = { model.pickerMaking = true },
+                onImportImage = { pickImage.launch(arrayOf("*/*")) }, onImportFolder = { pickFolder.launch(null) },
                 onLink = { model.startPickerLink() }, onDismiss = { model.picker = null }, onOk = { model.pickerOk() })
         }
     }
@@ -243,6 +251,15 @@ fun CardPickerDialogs(model: RunningModel) {
     }
     model.pickerLinking?.let { (card, options) ->
         LinkCardsDialog(card.name, options, onDismiss = { model.pickerLinking = null }) { model.linkFromPicker(card, it) }
+    }
+    model.pickerKinds?.let { kinds ->
+        ChoiceDialog("Import card image", kinds, { com.rm.frond.Cards.kindName(it) }, "Import", onDismiss = { model.importImageAs(null) }) { model.importImageAs(it) }
+    }
+    model.pickerFolder?.let { draft ->
+        FolderCardDialog(com.rm.frond.Cards.libraryFor(com.rm.frond.Sessions.folder(context)), draft, onDismiss = { model.pickerFolder = null },
+            device = model.device, slot = model.cardSlot) { name, kind, size ->
+            model.makeFromFolder(draft, name, kind, size)
+        }
     }
     if (model.confirmingChange) {
         AlertDialog(

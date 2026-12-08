@@ -40,7 +40,8 @@ class NewCardDialog : public QDialog {
 class FolderCardDialog : public QDialog {
     Q_OBJECT
  public:
-    FolderCardDialog(const QString& sessions, const QString& folder, const frondFolderCard::Plan& plan, QWidget* parent = nullptr);
+    FolderCardDialog(const QString& sessions, const QString& folder, const frondFolderCard::Plan& plan, QWidget* parent = nullptr,
+                     frondFirmware::Device device = frondFirmware::Device::automatic, int slot = 0);
     QString kind() const;
     int size() const;
     QLineEdit* name;
@@ -62,16 +63,23 @@ class LinkDialog : public QDialog {
     QListWidget* machines;
 };
 
+// An image or a folder picked from disk becomes a new card in the drawer. `device` limits the types to
+// what it takes (automatic: all). Returns an error, "Cancelled." when the user backed out, or empty
+// with the new card's id in `id`.
+QString importCardImage(QWidget* parent, const QString& sessions, frondFirmware::Device device, QString* id, int slot = 0);
+QString importCardFolder(QWidget* parent, const QString& sessions, QString* id,
+                         frondFirmware::Device device = frondFirmware::Device::automatic, int slot = 0);
+
 // "SD card for Palm TX": No card or a card from the drawer for the running machine's slot.
 class CardPickerDialog : public QDialog {
     Q_OBJECT
  public:
     // `slot` is 1 for a two-slot machine's second slot.
     CardPickerDialog(const QString& sessions, const QString& machineDir, frondFirmware::Device device, const QString& current,
-                     QWidget* parent = nullptr, int slot = 0);
+                     QWidget* parent = nullptr, int slot = 0, const QString& start = {});
     QString chosen() const;  // card id, empty for No card
     void fill(const QString& select);
-    QPushButton *newCard, *linkCards;
+    QPushButton *newCard, *importImage, *importFolder, *linkCards;
  private:
     QString sessions, machineDir, current;
     frondFirmware::Device device;

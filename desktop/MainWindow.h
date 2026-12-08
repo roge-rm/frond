@@ -307,6 +307,16 @@ class MainWindow : public QMainWindow {
         int done{0};
         std::shared_ptr<QTemporaryDir> temp;
     } internalJob;
+    // Back up… and Restore… on a Palm: waiting for the database list, then what the job needs afterwards.
+    struct PalmBackup {
+        bool active{false}, restore{false};
+        QString folder, target;
+        std::vector<runningRules::Database> all, done;  // the machine's databases, and those exported so far
+        QStringList skipped;
+    } palmBackup;
+    QPushButton *palmBackupButton{nullptr}, *palmRestoreButton{nullptr};
+    void palmBackupStart(bool restore);
+    void palmBackupListed(bool ok, const QString& message, const std::vector<runningRules::Database>& all);
     QPushButton *saveButton{nullptr}, *saveCopyButton{nullptr}, *logButton{nullptr}, *resetButton{nullptr}, *hardResetButton{nullptr};
     QMenu* helpMenu{nullptr};
     bool machineMenuShown{false};
@@ -375,7 +385,7 @@ class MainWindow : public QMainWindow {
     QAction* installBenchAction = nullptr;
     QAction* saveBenchAction = nullptr;
     std::unique_ptr<QTemporaryDir> benchDir;  // holds the PRC the core installs from
-    QPushButton *cardPick, *sdEject, *sdReinsert, *sdExport, *sdExchange, *sdRetry, *sdUnlink, *linkedInsert;
+    QPushButton *cardPick, *sdImport, *sd2Import, *sdEject, *sdReinsert, *sdExport, *sdExchange, *sdRetry, *sdUnlink, *linkedInsert;
     QLabel* linkedState;
     // The second SD slot (the Zodiac's): the same row as the first.
     QPushButton *card2Pick, *sd2Eject, *sd2Reinsert, *sd2Export, *sd2Exchange, *sd2Retry, *sd2Unlink, *linked2Insert;
@@ -540,7 +550,8 @@ class MainWindow : public QMainWindow {
     void sendPartnershipAnswer();
     QString runningMachineDir() const;
     QString runningCardName(int n = 0) const;
-    void pickCard(int n = 0);
+    void pickCard(int n = 0, const QString& start = {});
+    void importIntoSlot(int n);
     void changeCard(const QString& in);
     bool confirmEject(bool zaurus);
     void putInCard(const QString& in);

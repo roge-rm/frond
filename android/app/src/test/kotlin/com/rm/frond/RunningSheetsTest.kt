@@ -88,9 +88,10 @@ class RunningSheetsTest {
         fun rows(state: SdCard.State, linked: Boolean = false, free: Boolean = false) = RunningSheets.cardRows(sd, state, linked, free)
         assertEquals(listOf(CardRow.SLOT, CardRow.FILES, CardRow.EJECT), rows(SdCard.State.INSERTED))
         assertEquals(listOf(CardRow.SLOT, CardRow.INSERT, CardRow.FILES, CardRow.EXPORT_IMAGE), rows(SdCard.State.EJECTED))
-        assertEquals(listOf(CardRow.SLOT), rows(SdCard.State.NONE))
-        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED), rows(SdCard.State.NONE, linked = true))
-        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.INSERT_LINKED), rows(SdCard.State.NONE, linked = true, free = true))
+        assertEquals(listOf(CardRow.SLOT, CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE), rows(SdCard.State.NONE))
+        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE), rows(SdCard.State.NONE, linked = true))
+        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.INSERT_LINKED, CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE),
+            rows(SdCard.State.NONE, linked = true, free = true))
         assertEquals(listOf(CardRow.SLOT, CardRow.TRY_AGAIN), rows(SdCard.State.UNKNOWN))
         assertFalse(CardRow.WRITE_PROTECT in rows(SdCard.State.EJECTED))
     }
@@ -99,7 +100,7 @@ class RunningSheetsTest {
         val sd = Device.entries.first { it.sdSlot && !it.memoryStick && !it.sdWriteProtection }
         fun rows(state: SdCard.State, unlinkable: Boolean = true, linked: Boolean = false) =
             RunningSheets.cardRows(sd, state, linked, false, unlinkable = unlinkable)
-        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.UNLINK), rows(SdCard.State.NONE, linked = true))
+        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE, CardRow.UNLINK), rows(SdCard.State.NONE, linked = true))
         assertEquals(listOf(CardRow.SLOT, CardRow.FILES, CardRow.EJECT, CardRow.UNLINK), rows(SdCard.State.INSERTED))
         assertEquals(listOf(CardRow.SLOT, CardRow.INSERT, CardRow.FILES, CardRow.EXPORT_IMAGE, CardRow.UNLINK), rows(SdCard.State.EJECTED))
         assertFalse(CardRow.UNLINK in rows(SdCard.State.INSERTED, unlinkable = false))

@@ -53,7 +53,7 @@ object RunningSheets {
         SdCard.State.UNKNOWN -> CardIcon.NONE
     }
 
-    enum class CardRow { SLOT, LINKED, INSERT_LINKED, FILES, EJECT, INSERT, EXPORT_IMAGE, CREATE_CF, IMPORT_CF_IMAGE, TRY_AGAIN, WRITE_PROTECT, INSERT_PALM_WIFI, EJECT_PALM_WIFI, UNLINK }
+    enum class CardRow { SLOT, LINKED, INSERT_LINKED, FILES, EJECT, INSERT, EXPORT_IMAGE, CREATE_CF, IMPORT_CF_IMAGE, TRY_AGAIN, WRITE_PROTECT, INSERT_PALM_WIFI, EJECT_PALM_WIFI, UNLINK, INSERT_CARD, IMPORT_IMAGE }
 
     // linked: the empty slot has a linked card; linkedFree: that card can go in now.
     // `n` is the slot: 1 for the second SD slot. `oldPlace`: a frond-68k card not in Cards yet,
@@ -67,6 +67,8 @@ object RunningSheets {
             rows += CardRow.LINKED
             if (linkedFree) rows += CardRow.INSERT_LINKED
         }
+        // An empty slot says how to fill it: choose or make a card, or bring in an image.
+        if (state == SdCard.State.NONE && !cf && !oldPlace) rows += listOf(CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE)
         when (state) {
             SdCard.State.INSERTED -> rows += listOf(CardRow.FILES, CardRow.EJECT)
             SdCard.State.EJECTED -> {
