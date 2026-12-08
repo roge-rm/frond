@@ -7103,6 +7103,11 @@ bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, 
     return true;
 }
 
+uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo) {
+    if (!MMU_TRANSLATE_RESULT_OK(memo->result)) return ~0u;
+    return cpuPrvArm920FoldPa(cpu, MMU_TRANSLATE_RESULT_PA(memo->result)) >> 12;
+}
+
 int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool write, const uint8_t **words,
                     uint32_t *pas) {
     if (!cpu->xscale && (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage)) return -1;

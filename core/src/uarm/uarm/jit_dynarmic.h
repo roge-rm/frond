@@ -138,6 +138,9 @@ uint64_t jitMapDrops();
 // PXA270 TTB tags taken back from the least recently run TTB (jitSetTtbTags).
 uint64_t jitTtbEvicts();
 uint64_t jitPageResumes();
+// ARM920T FCSE page guard exits, and parked pages resumed without one (by the store that put their entry back or
+// their PID's return), all JITs (tests).
+void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes);
 // Sends stores to the RAM pages in [host, host + size) back through the callbacks.
 void jitWriteProtect(FrondJit *jit, const uint8_t *host, uint32_t size);
 // The same for the one RAM page at hostPage, after a line of it was flagged.
@@ -187,6 +190,8 @@ bool cpuJitCodePa(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access);
 // Fast blocks, so a walk over unchanged tables is a compare.
 struct MmuCodeWalkMemo;
 bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, MmuCodeWalkMemo *memo);
+// The physical page (pa >> 12) memo's walk found, folded as cpuJitCodePaMemo gives it, or ~0u for a fault.
+uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo);
 // The translation table base the MMU walks now (MMU_DISABLED_TTP with the MMU off).
 uint32_t cpuJitTtb(ArmCpu *cpu);
 // mmuTlbLive of the CPU's MMU.
