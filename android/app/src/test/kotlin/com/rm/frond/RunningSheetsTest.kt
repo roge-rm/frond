@@ -242,14 +242,9 @@ class RunningSheetsTest {
             assertFalse(device.id, DisplayRow.PSION_CASE in RunningSheets.displayRows(device))
     }
 
-    @Test fun fiveMxOffersScreenOnlyInDisplaySettings() {
-        val fiveMx = Device.byId("psion-5mx")!!
-        val revo = Device.byId("psion-revo")!!
-        val zaurus = Device.byId(Device.ZAURUS_ID)!!
-        assertTrue(DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(fiveMx))
-        assertTrue(fiveMx in Device.shown)
-        for (device in listOf(revo, zaurus, Device.TX))
-            assertFalse(device.id, DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(device))
+    @Test fun everyDeviceOffersScreenOnlyInDisplaySettings() {
+        for (device in Device.entries)
+            assertTrue(device.id, DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(device))
     }
 
     @Test fun fiveMxUsesThePsionServicesInSavedMachines() {

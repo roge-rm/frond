@@ -7,9 +7,9 @@
     "debugger": true,
     "android": {
       "orientation": "PROGRAM",
-      "immersive": true,
-      "hideTouchWithController": false
-    }
+      "immersive": true
+    },
+    "touchControls": "controller"
   },
   "machines": [{
     "settings": {
@@ -40,6 +40,7 @@
       "contrast": 70,
       "showKeyboard": false,
       "jogControls": "hidden",
+      "touchControls": "app",
       "rumble": true,
       "batteryCharging": false
     },

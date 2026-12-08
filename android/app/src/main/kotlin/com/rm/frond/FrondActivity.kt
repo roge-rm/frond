@@ -276,7 +276,6 @@ open class FrondActivity : SDLActivity() {
         display = machineSettings.displayArgument(
             tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
             m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(),
-            screenOnlySupported = device.screenOnlyChoice,
         )
         requestedOrientation = orientationRequest()
         midiOutId = midiOutDevice()
@@ -480,7 +479,6 @@ open class FrondActivity : SDLActivity() {
             soundSupported = device.sound, tg50Controls = device.keyboardChoice, jogControls = device.jogControls,
             gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
             touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported,
-            screenOnlySupported = device.screenOnlyChoice,
         )
         if (launchDevice().isDana()) {
             arguments += listOf("--dana-view", machineSettings.danaView.argument() + " " + currentDanaEnvironment())
@@ -658,14 +656,42 @@ open class FrondActivity : SDLActivity() {
     }
 
     // The touch controls start hidden when a controller is already connected, so the art doesn't flash.
-    private fun launchTouchHidden() = RunningBar.touchHidden(settings.hideTouchWithController, controllerConnected())
+    private fun launchTouchHidden() = RunningBar.touchHidden(touchMode(), controllerConnected())
+
+    // The machine's own Touch controls, else the app's.
+    private fun touchMode() = machineSettings.touchControls ?: settings.touchControls
+
+    // The menu's Touch controls: shows or hides them for this machine from now on.
+    private fun toggleTouchControls() {
+        val mode = if (touchHidden) TouchControls.SHOW else TouchControls.HIDE
+        machineSettings = machineSettings.copy(touchControls = mode)
+        applyTouchOverlay()
+        val id = machineId ?: Sessions.forPath(this, sessionPath)?.id ?: return
+        Thread({
+            try {
+                Sessions.updateSettings(applicationContext, id) { it.copy(touchControls = mode) }
+            } catch (e: Exception) {
+                Log.w(TAG, "touch controls setting: ${e.message}")
+            }
+        }, "FrondTouchSetting").apply { isDaemon = true }.start()
+    }
+
+    // Once per install: how to reach the bar with the touch controls hidden.
+    private fun backHint() {
+        val p = getSharedPreferences(HINTS, MODE_PRIVATE)
+        if (p.getBoolean(BACK_HINT, false)) return
+        p.edit().putBoolean(BACK_HINT, true).apply()
+        android.widget.Toast.makeText(this, "Press Back to show the bar", android.widget.Toast.LENGTH_LONG).show()
+    }
 
     // Hides or brings back the bar, the keyboard button and the core's jog panels as controllers come and go.
     private fun applyTouchOverlay() {
-        val hidden = RunningBar.touchHidden(settings.hideTouchWithController, controllerConnected())
+        val hidden = RunningBar.touchHidden(touchMode(), controllerConnected())
         if (hidden == touchHidden) return
         if (barPeek) peekBar(false)
         touchHidden = hidden
+        bar.touchHidden = hidden
+        if (hidden) backHint()
         if (!leaving) barView?.visibility = if (hidden && menuModel?.pcLink == null) View.GONE else View.VISIBLE
         syncCorner()
         updateSurfaceMargin()
@@ -1243,7 +1269,6 @@ open class FrondActivity : SDLActivity() {
         val wanted = saved.displayArgument(
             tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
             m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = touchHidden,
-            screenOnlySupported = device.screenOnlyChoice,
         )
         if (wanted == display) return
         display = wanted
@@ -1506,6 +1531,7 @@ open class FrondActivity : SDLActivity() {
                 layoutBar()
             }
             RunningMenu.Id.SCREENSHOT -> takeScreenshot()
+            RunningMenu.Id.TOUCH_CONTROLS -> toggleTouchControls()
             RunningMenu.Id.HIDE_BAR -> setBarShown(false)
             RunningMenu.Id.SAVE_COPY -> saveCopy(model)
             RunningMenu.Id.LOG -> model.showLog()
@@ -2172,6 +2198,8 @@ open class FrondActivity : SDLActivity() {
         // The running machine's .run.lock, held until the process ends.
         @Volatile private var runLock: Cards.RunLock? = null
         const val TAG = "Frond"
+        private const val HINTS = "hints"
+        private const val BACK_HINT = "backShowsBar"
         const val EXTRA_SESSION = "session"
         private const val REQUEST_MICROPHONE = 41
         private const val REQUEST_LOCAL_NETWORK = 43

@@ -36,7 +36,7 @@ class SessionsLayoutTest {
         assertTrue(Device.byId("psion-3a")!!.sibo)
         val pocketBook = Device.byId("acorn-pocket-book-2")!!
         assertEquals(Engine.EXACT, pocketBook.defaultEngine)
-        assertTrue(pocketBook.hardResetWorks && pocketBook.screenOnlyChoice && pocketBook.serialPrinter)
+        assertTrue(pocketBook.hardResetWorks && pocketBook.serialPrinter)
         assertEquals(listOf(RunningSheets.Sheet.CARD), RunningSheets.barSheets(pocketBook))
     }
 
