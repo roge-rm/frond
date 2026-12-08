@@ -225,7 +225,15 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
             options.forEachIndexed { i, option ->
                 if (i !in moved) BarButton(option.onClick, button, option.enabled, option.icon)
             }
-            if (state.recordKey) IconButton({}, Modifier.size(button).pointerInput(Unit) {
+            // Switch access and TalkBack can't hold, so a click on the button toggles recording.
+            var recordToggled by remember { mutableStateOf(false) }
+            if (state.recordKey) IconButton({}, Modifier.size(button).semantics(mergeDescendants = true) {
+                onClick(label = if (recordToggled) "Stop recording" else "Record") {
+                    recordToggled = !recordToggled
+                    actions.record(recordToggled)
+                    true
+                }
+            }.pointerInput(Unit) {
                 // Held down to record: the key is down for as long as the finger is.
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)

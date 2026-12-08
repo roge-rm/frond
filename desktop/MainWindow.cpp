@@ -79,6 +79,7 @@
 #include <QtPrintSupport/QPrintDialog>
 #include <QtPrintSupport/QPrinter>
 #include <QVBoxLayout>
+#include "Confirm.h"
 #include "LinkedCards.h"
 #include <functional>
 
@@ -172,7 +173,21 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(addButton, &QPushButton::clicked, this, &MainWindow::addDevice);
     connect(startButton, &QPushButton::clicked, this, &MainWindow::start);
     connect(sessionList, &QListWidget::itemActivated, this, [this] { start(); });
-    connect(sessionList, &QListWidget::currentItemChanged, this, [this] { refresh(); });
+    connect(sessionList, &QListWidget::currentItemChanged, this, [this] { updateRowColours(); refresh(); });
+    // Keys on the list: Delete and F2 act on the selected machine, Ctrl+N adds one.
+    auto listKey = [this](const QKeySequence& keys, auto action) {
+        auto* shortcut = new QShortcut(keys, sessionList);
+        shortcut->setContext(Qt::WidgetShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, action] {
+            const auto path = sessionFile();
+            if (!path.isEmpty()) QTimer::singleShot(0, this, [this, path, action] { action(path); });
+        });
+    };
+    listKey(QKeySequence(Qt::Key_Delete), [this](const QString& path) { deleteSession(path); });
+    listKey(QKeySequence(Qt::Key_F2), [this](const QString& path) { if (!infoFor(path).old) renameSession(path); });
+    auto* newMachine = new QShortcut(QKeySequence(QKeySequence::New), sessionList);
+    newMachine->setContext(Qt::WidgetShortcut);
+    connect(newMachine, &QShortcut::activated, this, [this] { addDevice(); });
     connect(sessionList, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
         if (auto* item = sessionList->itemAt(at)) {
             sessionList->setCurrentItem(item);
@@ -1253,7 +1268,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(pair, &QPushButton::clicked, this, &MainWindow::showConnections);
     connect(hotSyncButton, &QPushButton::clicked, this, [this] { send("hotsync"); });
     connect(reset, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel())) == QMessageBox::Yes) send("reset");
+        if (confirmVerb(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel()), tr("Reset"))) send("reset");
     });
     connect(soundToggle, &QCheckBox::clicked, this, [this](bool enabled) {
         if (!frondFirmware::capabilities(runningDevice).sound) return;
@@ -1375,6 +1390,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     file->addAction(tr("Messaging Centre…"), this, [this] { showMessages(); })->setObjectName("messagingCentreAction");
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
+    file->addAction(tr("S&tored firmware…"), this, [this] { showStoredFirmware(this, firmwareRoot()); })->setObjectName("storedFirmware");
     file->addAction(tr("&Settings…"), this, [this] { settingsDialog->exec(); });
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -3472,12 +3488,13 @@ void MainWindow::refreshSessions(const QString& select) {
         }
         const auto label = info.old && device == frondFirmware::Device::automatic ? QString() : frondFirmware::deviceName(device);
         QStringList parts;
-        if (!label.isEmpty()) parts << label;
+        // The device is left out when the machine is still called that.
+        if (!label.isEmpty() && label != info.name) parts << label;
         if (info.old) parts << tr("Saved by an older Frond");
-        else if (info.saved) parts << tr("Saved %1").arg(QLocale().toString(info.when, QLocale::ShortFormat))
-                                   << QLocale().formattedDataSize(info.size);
+        else if (info.saved) parts << tr("Saved %1").arg(QLocale().toString(info.when, QStringLiteral("MMM d, h:mm AP")))
+                                   << tr("%1 MB").arg(QString::number(info.size / 1e6, 'f', 1));
         else parts << tr("Not saved");
-        // "<device> · Saved <date> · <size>"
+        // "<device> · Saved <date> · <size>", the same as the Android list
         const auto detail = parts.join(QString::fromUtf8(" · "));
         auto* item = new QListWidgetItem(sessionList);
         item->setData(Qt::UserRole, info.path);
@@ -3502,6 +3519,7 @@ void MainWindow::refreshSessions(const QString& select) {
         auto* more = new QPushButton(QString::fromUtf8("…"), line);
         more->setObjectName("rowMenu");
         more->setToolTip(tr("More"));
+        more->setAccessibleName(tr("More actions for %1").arg(info.name));
         more->setFixedWidth(32);
         more->setMenu(rowMenu(info.path, more));
         box->addWidget(more);
@@ -3512,11 +3530,31 @@ void MainWindow::refreshSessions(const QString& select) {
     }
     if (selectRow < 0 && row > 0) selectRow = 0;
     if (selectRow >= 0) sessionList->setCurrentRow(selectRow);
+    updateRowColours();
     sessionList->setVisible(row > 0);
     emptyBox->setVisible(row == 0);
     addButton->setVisible(row > 0);
     emptyNote->setVisible(row == 0);
     refresh();
+}
+// The selected row's text takes the highlighted-text colour so it reads on the selection colour; the others are dim.
+void MainWindow::updateRowColours() {
+    for (int i = 0; i < sessionList->count(); ++i) {
+        auto* item = sessionList->item(i);
+        auto* line = sessionList->itemWidget(item);
+        if (!line || item->data(Qt::UserRole + 1).toBool()) continue;
+        const bool selected = item == sessionList->currentItem();
+        for (auto* label : line->findChildren<QLabel*>()) {
+            if (label->objectName() == "sessionName" && !selected) label->setPalette(QPalette());
+            else if (label->objectName() == "sessionDetail" && !selected) frondDimText::apply(label);
+            else if (selected && (label->objectName() == "sessionName" || label->objectName() == "sessionDetail")) {
+                auto palette = label->palette();
+                for (auto group : {QPalette::Active, QPalette::Inactive})
+                    palette.setColor(group, QPalette::WindowText, sessionList->palette().color(group, QPalette::HighlightedText));
+                label->setPalette(palette);
+            }
+        }
+    }
 }
 // Rename, Export and Delete for one session; each action looks the session up again when used.
 QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
@@ -3623,8 +3661,7 @@ void MainWindow::editSession(const QString& path) {
     if (frondDesktopSync::available(frondDesktopSync::protocol(device))) {
         auto* sync = new QPushButton(tr("Sync settings…"), &dialog);
         sync->setObjectName("machineSyncSettings");
-        auto* layout = qobject_cast<QVBoxLayout*>(dialog.layout());
-        layout->insertWidget(layout->count() - 1, sync, 0, Qt::AlignLeft);
+        dialog.controls->addToConnections(sync);
         connect(sync, &QPushButton::clicked, &dialog, [this, path, &dialog] { editSyncSettings(path, &dialog); });
     }
     if (dialog.exec() != QDialog::Accepted) return;
@@ -3757,7 +3794,7 @@ void MainWindow::exportSession(const QString& path) {
 void MainWindow::deleteSession(const QString& path) {
     const auto info = infoFor(path);
     // A card in the machine goes back to Cards; the dialog says so.
-    QString question = tr("Delete %1?").arg(info.name);
+    QString question = tr("Delete %1?").arg(info.name) + ' ' + tr("Its saved state and settings are deleted.");
     if (frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device)) &&
         QFileInfo::exists(frondSessions::machineDirOf(path) + '/' + frondSessions::zaurusExternalCf)) {
         question += ' ' + tr("Its external CF image will also be deleted.");
@@ -3778,8 +3815,7 @@ void MainWindow::deleteSession(const QString& path) {
         else if (version == 6 && frondCards::v6HasCard(info.path))
             question += ' ' + tr("Its card stays in Cards.");
     }
-    if (QMessageBox::question(this, tr("Delete"), question,
-                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    if (!confirmVerb(this, tr("Delete"), question, tr("Delete"))) return;
     const auto last = canonicalSession(path);
     const auto error = runCardJob(this, tr("Deleting %1…").arg(info.name), [&](const frondSessions::CopyProgress& progress) {
         return frondSessions::remove(info, progress);

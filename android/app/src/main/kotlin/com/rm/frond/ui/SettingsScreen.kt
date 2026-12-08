@@ -139,6 +139,8 @@ private fun DebuggerPort(port: Int, allowNetwork: Boolean, onChange: (Int) -> Un
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ControlsScreen(model: HomeModel, editor: ControlsEditor) {
+    var confirming by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (confirming) DestructiveConfirm("Reset the controls?", "The buttons go back to their defaults.", "Reset", { confirming = false }) { editor.reset() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -148,7 +150,7 @@ private fun ControlsScreen(model: HomeModel, editor: ControlsEditor) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                actions = { TextButton(onClick = { editor.reset() }) { Text("Reset to defaults") } },
+                actions = { TextButton(onClick = { confirming = true }) { Text("Reset to defaults") } },
             )
         },
     ) { padding ->

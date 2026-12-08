@@ -117,6 +117,8 @@ class MachineSettings : public QWidget {
     void showPeripherals(bool shown);
     // Sync Manager (data "sync") on the serial and infrared pickers, where the main window offers it.
     void offerSync(bool serialSync, bool infraredSync);
+    // Puts a button under the Connections rows.
+    void addToConnections(QWidget* widget);
     // A new machine: the Engine follows the chosen device's default until it is changed by hand.
     void setNewMachine();
  private:
@@ -126,6 +128,7 @@ class MachineSettings : public QWidget {
     bool midiPortsListed{false};
     void showMusic();
     QLabel *contrastLabel, *engineLabel, *speedLabel, *infraredLabel, *serialLabel, *bluetoothLabel;
+    QGroupBox* deviceGroup;
     QGroupBox* peripherals;
     bool peripheralsShown{false};
     frondFirmware::Device device{frondFirmware::Device::automatic};
@@ -144,6 +147,9 @@ class MachineSettingsDialog : public QDialog {
     MachineSettingsDialog(frondFirmware::Device device, const frondSessions::Preferences& prefs, QWidget* parent = nullptr);
     MachineSettings* controls;
 };
+
+// Lists the stored firmware under 'root' and removes what the user picks.
+void showStoredFirmware(QWidget* parent, const QString& root);
 
 // Copies firmware images into the firmware folder under 'root'.
 class QFormLayout;
