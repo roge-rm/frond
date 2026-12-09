@@ -139,8 +139,6 @@ bool jitCodeWritten(FrondJit *jit, uint8_t *hostPage, uint32_t offset, uint32_t 
 void jitCodeWrittenPa(FrondJit *jit, uint32_t pa, uint32_t size, const void *data = nullptr);
 // Stores that changed a table word a kept page entry's walk read, over every JIT so far.
 uint64_t jitKeepStoreDrops();
-// Page table entries put back after a table word got its old value again (Env::RestoreShelved).
-uint64_t jitKeepRestores();
 // Code pages dropped for a changed mapping, over every JIT so far.
 uint64_t jitMapDrops();
 // PXA270 TTB tags taken back from the least recently run TTB (jitSetTtbTags).
@@ -254,14 +252,9 @@ void cpuJitSoftFlushes(ArmCpu *cpu, uint32_t *epoch, uint32_t *pid, uint32_t *tl
 constexpr int kJitPageWords = 4;
 int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool write, const uint8_t **words,
                     uint32_t *pas);
-// The same for the page at mva (an MVA already) with privileged's permissions.
-int cpuJitMvaPageWords(ArmCpu *cpu, uint32_t mva, const uint8_t *hostPage, bool write, bool privileged,
-                       const uint8_t **words, uint32_t *pas);
 // The MMU TLB entry for va: domain << 2 and what it allows while its domain is a client
 // (mmuPageClientAccess). -1 if the TLB doesn't hold va.
 int cpuJitPageClientAccess(ArmCpu *cpu, uint32_t va, bool privileged);
-// The same for an MVA.
-int cpuJitMvaClientAccess(ArmCpu *cpu, uint32_t mva, bool privileged);
 bool cpuJitSlowPath(ArmCpu *cpu);
 // Where that flag is kept, for the CPU's life.
 const uint32_t *cpuJitSlowPathSlot(ArmCpu *cpu);

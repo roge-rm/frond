@@ -7686,18 +7686,14 @@ uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo) {
 
 int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool write, const uint8_t **words,
                     uint32_t *pas) {
-    return cpuJitMvaPageWords(cpu, cpuPrvMva(cpu, va), hostPage, write, cpu->privileged, words, pas);
-}
-
-int cpuJitMvaPageWords(ArmCpu *cpu, uint32_t mva, const uint8_t *hostPage, bool write, bool privileged,
-                       const uint8_t **words, uint32_t *pas) {
     if (!cpu->xscale && (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage)) return -1;
     ArmMmu *mmu = cpu->memorySystem.mmu;
     if (mmuGetTTP(mmu) == MMU_DISABLED_TTP) return 0;
     MmuCodeWalkMemo memo;
     uint32_t access;
+    const uint32_t mva = cpuPrvMva(cpu, va);
     const MMUTranslateResult r = mmuWalkPageMemo(mmu, mva, &access, &memo, cpuPrvTableWord, cpu);
-    if (!MMU_TRANSLATE_RESULT_OK(r) || memo.n == 0xff || !mmuAccessWhollyAllows(mmu, access, privileged, write))
+    if (!MMU_TRANSLATE_RESULT_OK(r) || memo.n == 0xff || !mmuAccessWhollyAllows(mmu, access, cpu->privileged, write))
         return -1;
     // The entry is listed by the TLB entry's domain and AP (cpuJitPageClientAccess), so those have to be the walk's.
     uint32_t tlbAccess, tlbPa;
@@ -7872,10 +7868,6 @@ void cpuJitSoftFlushes(ArmCpu *cpu, uint32_t *epoch, uint32_t *pid, uint32_t *tl
 int cpuJitPageClientAccess(ArmCpu *cpu, uint32_t va, bool privileged) {
     if (cpuPrvHasFcse(cpu)) va = cpuPrvMva(cpu, va);
     return mmuPageClientAccess(cpu->memorySystem.mmu, va, privileged);
-}
-
-int cpuJitMvaClientAccess(ArmCpu *cpu, uint32_t mva, bool privileged) {
-    return mmuPageClientAccess(cpu->memorySystem.mmu, mva, privileged);
 }
 
 bool cpuJitSlowPath(ArmCpu *cpu) { return cpu->slowPath != 0; }
