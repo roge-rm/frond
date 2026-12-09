@@ -2173,10 +2173,10 @@ inline void Imx1GraphicsCommands::undo(const Undo& u) {
     refused = u.refused;
 }
 // Stats over every worker, printed with FROND_ZODIAC_GFX_STATS once the process exits and every worker has gone:
-// jobs, drains that waited and for how long, fence hits that waited for part of the queue or passed, pushes that found the ring full, wakes, the workers' time on jobs.
+// jobs, drains that waited and for how long, pushes that found the ring full, wakes, the workers' time on jobs.
 // Constant initialised and trivially destroyed, so a worker owned by a static can use it at any point.
 struct Imx1GraphicsWorkerStats {
-    std::atomic<uint64_t> jobs{0}, waits{0}, waitNs{0}, fullWaits{0}, wakes{0}, partWaits{0}, passes{0};
+    std::atomic<uint64_t> jobs{0}, waits{0}, waitNs{0}, fullWaits{0}, wakes{0};
     alignas(64) std::atomic<uint64_t> busyNs{0};
     std::atomic<uint32_t> live{0};
     std::atomic<bool> registered{false}, exiting{false}, printed{false};
@@ -2202,10 +2202,9 @@ inline void Imx1GraphicsWorkerStats::atExit() {
 }
 inline void Imx1GraphicsWorkerStats::print() {
     if (printed.exchange(true, std::memory_order_acq_rel)) return;
-    std::fprintf(stderr, "zodiac gfx thread: %llu jobs, %llu drains waited %.1f ms, %llu partial, %llu passed, %llu full waits, "
-                 "%llu wakes, worker ran %.1f ms\n", (unsigned long long)jobs.load(), (unsigned long long)waits.load(),
-                 waitNs.load() / 1e6, (unsigned long long)partWaits.load(), (unsigned long long)passes.load(),
-                 (unsigned long long)fullWaits.load(), (unsigned long long)wakes.load(),
+    std::fprintf(stderr, "zodiac gfx thread: %llu jobs, %llu drains waited %.1f ms, %llu full waits, %llu wakes, "
+                 "worker ran %.1f ms\n", (unsigned long long)jobs.load(), (unsigned long long)waits.load(),
+                 waitNs.load() / 1e6, (unsigned long long)fullWaits.load(), (unsigned long long)wakes.load(),
                  busyNs.load() / 1e6);
 }
 // Fast only: a host thread that runs the pixel work of the fills fastFill and fastTransform take, in queue order.
@@ -2265,34 +2264,6 @@ class Imx1GraphicsWorker final : public Imx1GraphicsFence {
         }
         collect();
     }
-    // The access meets the bounding ranges: waits only up to the last queued job whose own destination or source
-    // range meets it. Jobs after that one touch none of its bytes, so it can go on while they run.
-    void drainFor(unsigned bank, uint64_t first, uint64_t end) override {
-        uint64_t j = pushed;
-        while (j > applied) {
-            const Span& s = spans[--j % capacity];
-            if ((s.bank == bank && first < s.end && end > s.first) ||
-                (s.sourceBank == bank && first < s.sourceEnd && end > s.sourceFirst)) {
-                if (j + 1 == pushed) {
-                    drain();
-                    return;
-                }
-                imx1GraphicsWorkerStats.partWaits.fetch_add(1, std::memory_order_relaxed);
-                publish();
-                if (tail.load(std::memory_order_acquire) <= j) {
-                    const auto started = std::chrono::steady_clock::now();
-                    imx1GraphicsWorkerStats.waits.fetch_add(1, std::memory_order_relaxed);
-                    wakeWorker();
-                    for (unsigned i = 1; tail.load(std::memory_order_acquire) <= j; ++i) spin(i);
-                    imx1GraphicsWorkerStats.waitNs.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now() - started).count()), std::memory_order_relaxed);
-                }
-                collect();
-                return;
-            }
-        }
-        imx1GraphicsWorkerStats.passes.fetch_add(1, std::memory_order_relaxed);
-    }
     // Jobs queued and jobs the worker has run, for tests.
     uint64_t jobs() const { return pushed; }
     uint64_t finished() const { return tail.load(std::memory_order_acquire); }
@@ -2335,7 +2306,6 @@ class Imx1GraphicsWorker final : public Imx1GraphicsFence {
         addRange(bank, first, end);
         if (sourceEnd > sourceFirst) addRange(sourceBank, sourceFirst, sourceEnd);
         slotBanks[pushed % capacity] = uint8_t(bank);
-        spans[pushed % capacity] = {first, end, sourceFirst, sourceEnd, uint8_t(bank), uint8_t(sourceEnd > sourceFirst ? sourceBank : 0xff)};
         ++pushed;
         stagedPixels += pixels;
         if (pushed - published >= publishJobs || stagedPixels >= publishPixels) publish();
@@ -2436,12 +2406,6 @@ class Imx1GraphicsWorker final : public Imx1GraphicsFence {
     }
     std::vector<Job> slots;
     std::vector<Result> results;
-    // Each slot's destination and source bank ranges, for drainFor (emu thread only).
-    struct Span {
-        uint64_t first = 0, end = 0, sourceFirst = 0, sourceEnd = 0;
-        uint8_t bank = 0, sourceBank = 0;
-    };
-    std::array<Span, capacity> spans{};
     // Each slot's destination bank, for its noteWrites (emu thread only).
     std::array<uint8_t, capacity> slotBanks{};
     Imx1GraphicsMemory* memory = nullptr;
