@@ -656,9 +656,9 @@ struct Env final : public A32::UserCallbacks {
     std::vector<uint32_t> recordAt;
     std::vector<uint32_t> scratchKeepPages;
     bool keepOn = false;  // ARM920T Fast blocks without the memory cost model (its hint is cleared with the table)
-    // ARM920T Fast blocks under the FCSE (the fork's frond_fcse_mva): the page table, store word masks and filled
-    // lists are kept by MVA, so a PID change leaves every entry. Generated code reads the PID at mvaPid, set before
-    // each run and at a PID write in one.
+    // ARM920T Fast blocks and XScale ones under the FCSE (the fork's frond_fcse_mva): the page table, store word
+    // masks and filled lists are kept by MVA, so a PID change leaves every entry. Generated code reads the PID at
+    // mvaPid, set before each run and at a PID write in one (the XScale's PID writes end the run).
     bool mva = false;
     uint32_t *mvaPid = nullptr;
     uint32_t Mva(uint32_t va) const { return mva && va < 0x02000000u ? va | cpuGetPid(cpu) : va; }
@@ -3506,8 +3506,10 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         if (!e.ttbGuard) abort();
         e.guardBase = e.ttbGuard.get();
     }
-    // ARM920T Fast blocks for a guest that uses FCSE PIDs (cpuArm920SetJitFcseMva) keep the page table by MVA
-    // (FROND_JIT_NO_MVA=1: by VA, dropping the low entries at each PID change). Not with fastmem, whose arena is by VA.
+    // ARM920T Fast blocks and XScale ones in FCSE mode, for a guest that uses FCSE PIDs (cpuArm920SetJitFcseMva),
+    // keep the page table by MVA (FROND_JIT_NO_MVA=1: by VA, dropping the low entries at each PID change). On the
+    // XScale the cost hint's entries are MVAs, so generated code compares those too. Not with fastmem, whose arena
+    // is by VA.
     static const bool noMva = [] {
         const char *v = getenv("FROND_JIT_NO_MVA");
         return v && *v && std::strcmp(v, "0");
@@ -3516,7 +3518,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
 #if defined(FROND_GUEST_MEMORY_PLATFORM) && defined(__aarch64__)
     fastmemOn = e.fastmemConfigured;
 #endif
-    e.mva = e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t && cpuArm920JitFcseMva(j->cpu) && !e.lineBound && !fastmemOn && !noMva;
+    e.mva = ((e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t) || j->xscaleFcse) &&
+            cpuArm920JitFcseMva(j->cpu) && !e.lineBound && !fastmemOn && !noMva;
     conf.frond_fcse_mva = e.mva;
     if (e.guardBase) {
         conf.frond_page_guard = e.guardBase;
