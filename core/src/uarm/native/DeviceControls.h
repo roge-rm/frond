@@ -24,7 +24,9 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
                                 deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90,
-                                visorGraphite, visorIce, visorBlue, visorOrange, visorGreen };
+                                visorGraphite, visorIce, visorBlue, visorOrange, visorGreen,
+                                visorPlatinum, visorPrism, visorNeoBlue, visorNeoSmoke, visorNeoRed, visorPro,
+                                visorEdgeSilver, visorEdgeBlue, visorEdgeRed };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -373,15 +375,17 @@ inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kin
     return profiles[3*int(kind)+width];
 }
 // Handspring Visor body colours. The Visor and Visor Solo came in graphite only, the Visor Deluxe
-// in all five translucent ones.
-enum class VisorColour { graphite, ice, blue, orange, green };
+// in the first five translucent ones, the Neo in translucent blue, smoke and red. The Platinum,
+// Prism and Pro have one painted colour each.
+enum class VisorColour { graphite, ice, blue, orange, green, platinum, prism, neoBlue, neoSmoke, neoRed, pro };
 constexpr VisorColour visorDeluxeDefaultColour=VisorColour::green;
+constexpr VisorColour visorNeoDefaultColour=VisorColour::neoBlue;
 // The Visor body under its 160-wide screen, 2 units per pixel, the whole body's width drawn at 0.78
-// of the real size so its rounded lower corners show: four round silver app keys (Date Book,
-// Address, To Do, Memo Pad) in a straight row, each pair in a shallow trough, and the two
-// half-dome scroll keys between them with a ridge of body between, over a flat chin, and the small
-// dark oval power key set into the body's left edge, level with Date Book. Each app key hits its
-// whole pocket.
+// of the real size so its rounded lower corners show: four round app keys (Date Book, Address,
+// To Do, Memo Pad) in a straight row, each pair in a shallow trough, and the two half-dome scroll
+// keys between them with a ridge of body between, over a flat chin, and the small dark oval power
+// key set into the body's left edge, level with Date Book. The Prism has its power key on the
+// right edge. Each app key hits its whole pocket.
 inline const DeviceControlProfile& visorControls(VisorColour colour) {
     static const DeviceButton keys[] = {
         {keyIdHard1, {35,41,38,38}, "Date Book", DeviceControlIcon::calendar},
@@ -392,12 +396,48 @@ inline const DeviceControlProfile& visorControls(VisorColour colour) {
         {keyIdDown, {141,66,38,21}, "Down", DeviceControlIcon::down, 8},
         {keyIdPower, {0,44,16,32}, "Power", DeviceControlIcon::power, 8},
     };
+    static const DeviceButton prismKeys[] = {
+        {keyIdHard1, {35,41,38,38}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {89,41,38,38}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {193,41,38,38}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {247,41,38,38}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {141,33,38,21}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {141,66,38,21}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {304,44,16,32}, "Power", DeviceControlIcon::power, 8},
+    };
+    auto body=[](const DeviceButton* k, DeviceControlStyle style) {
+        return DeviceControlProfile{320,124,k,7,{0,0,0,0},0,{0,0,0,0},style,0.5f,2};
+    };
     static const DeviceControlProfile profiles[] = {
-        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorGraphite,0.5f,2},
-        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorIce,0.5f,2},
-        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorBlue,0.5f,2},
-        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorOrange,0.5f,2},
-        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorGreen,0.5f,2},
+        body(keys,DeviceControlStyle::visorGraphite),body(keys,DeviceControlStyle::visorIce),
+        body(keys,DeviceControlStyle::visorBlue),body(keys,DeviceControlStyle::visorOrange),
+        body(keys,DeviceControlStyle::visorGreen),body(keys,DeviceControlStyle::visorPlatinum),
+        body(prismKeys,DeviceControlStyle::visorPrism),body(keys,DeviceControlStyle::visorNeoBlue),
+        body(keys,DeviceControlStyle::visorNeoSmoke),body(keys,DeviceControlStyle::visorNeoRed),
+        body(keys,DeviceControlStyle::visorPro),
+    };
+    return profiles[int(colour)];
+}
+// Visor Edge anodised colours.
+enum class VisorEdgeColour { silver, blue, red };
+constexpr VisorEdgeColour visorEdgeDefaultColour=VisorEdgeColour::silver;
+// The Visor Edge's flat metal face under the screen, 2 units per pixel, the whole face's width
+// drawn at the Visor's scale: four round satin metal app keys in round wells and, between them, a
+// tall rounded well holding one capsule with Up and Down domes, its top level with the app keys'.
+// The power key is on the top edge, so it isn't drawn. Each key hits its whole well.
+inline const DeviceControlProfile& visorEdgeControls(VisorEdgeColour colour) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {33,40,40,40}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {87,40,40,40}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {193,40,40,40}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {247,40,40,40}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {141,38,38,39}, "Up", DeviceControlIcon::up, 19, DeviceControlSection::main, {141,38,38,78}},
+        {keyIdDown, {141,77,38,39}, "Down", DeviceControlIcon::down, 19, DeviceControlSection::main, {141,38,38,78}},
+    };
+    static const DeviceControlProfile profiles[] = {
+        {320,132,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeSilver,0.5f,2},
+        {320,132,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeBlue,0.5f,2},
+        {320,132,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeRed,0.5f,2},
     };
     return profiles[int(colour)];
 }
@@ -1207,6 +1247,11 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::visor:
         case DeviceArt::visorSolo: return visorControls(VisorColour::graphite);
         case DeviceArt::visorDeluxe: return visorControls(visorDeluxeDefaultColour);
+        case DeviceArt::visorPlatinum: return visorControls(VisorColour::platinum);
+        case DeviceArt::visorPrism: return visorControls(VisorColour::prism);
+        case DeviceArt::visorNeo: return visorControls(visorNeoDefaultColour);
+        case DeviceArt::visorPro: return visorControls(VisorColour::pro);
+        case DeviceArt::visorEdge: return visorEdgeControls(visorEdgeDefaultColour);
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -2235,7 +2280,7 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 // rectangles only place the artwork.
 enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
-enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor };
+enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism };
 struct SilkscreenButton {
     SDL_Rect bounds;
     const char* label;
@@ -2454,6 +2499,11 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     };
     static const DeviceSilkscreen visorSilkscreen{320,120,visor,std::size(visor),{54,8,124,112},{178,8,88,112},
                                                   SilkscreenStyle::visor,2};
+    // The Platinum, Neo, Pro and Edge ROMs carry the same table as resource 19000; the Neo, Pro and
+    // Edge add variants with the cells moved by a pixel or two. The Prism's ROM has only that table
+    // and its glass is the same print in a bluer grey on a cooler panel.
+    static const DeviceSilkscreen visorPrismSilkscreen{320,120,visor,std::size(visor),{54,8,124,112},{178,8,88,112},
+                                                       SilkscreenStyle::visorPrism,2};
     static const DeviceSilkscreen none{0,0,nullptr,0,{0,0,0,0},{0,0,0,0}};
     switch(art) {
         case DeviceArt::e2: return e2Silkscreen;
@@ -2476,7 +2526,10 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::pilot5000: return pilotEarlySilkscreen;
         case DeviceArt::t615c: return t615cSilkscreen;
         case DeviceArt::n710c: return n710cSilkscreen;
-        case DeviceArt::visor: case DeviceArt::visorDeluxe: case DeviceArt::visorSolo: return visorSilkscreen;
+        case DeviceArt::visor: case DeviceArt::visorDeluxe: case DeviceArt::visorSolo:
+        case DeviceArt::visorPlatinum: case DeviceArt::visorNeo: case DeviceArt::visorPro:
+        case DeviceArt::visorEdge: return visorSilkscreen;
+        case DeviceArt::visorPrism: return visorPrismSilkscreen;
         default: return none;
     }
 }
