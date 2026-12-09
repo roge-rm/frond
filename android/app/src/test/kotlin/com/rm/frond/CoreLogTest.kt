@@ -35,7 +35,7 @@ class CoreLogTest {
     @Test
     fun sessionRefusalIsTheMainText() {
         assertEquals(
-            "Frond couldn't open this session: device alphasmart-dana doesn't match.",
+            "Frond couldn't open this machine: device alphasmart-dana doesn't match.",
             CoreLog.refusal("session refused: device alphasmart-dana doesn't match\n"),
         )
     }

@@ -6,6 +6,7 @@
 #include "MemoryStickImage.h"
 #include "SdCandidate.h"
 #include "SdImage.h"
+#include "SdhcImage.h"
 #include "SessionIo.h"
 #include "device_profile5.h"
 #include "storage/Settle.h"
@@ -61,13 +62,14 @@ inline bool parseKind(const std::string& text, Kind& kind) {
 
 inline const char* kindName(Kind kind) { return kind == Kind::sd ? "sd" : kind == Kind::ms ? "ms" : "mspro"; }
 
-// Sizes some device takes: SD within the bounds of the profiles with an SD slot (and the largest
-// card Frond makes), Pro up to the largest msProMaxMib, classic sticks from the union of msSizes.
+// Sizes some device takes: SD within the bounds of the profiles with an SD slot (past 2 GiB only
+// SDHC slots, in 512 KiB units), Pro up to the largest msProMaxMib, classic sticks from the union of msSizes.
 inline bool sdBytesTaken(uint64_t bytes) {
     if (!frondSdFile::validPayloadSize(bytes)) return false;
     for (const auto& profile : deviceProfiles5)
         if (profile.frontend.sdSlot && profile.board != DeviceBoard5::none && bytes >= profile.sdMin &&
-            bytes <= profile.sdMax)
+            bytes <= profile.sdMax &&
+            (bytes <= frondSdFile::classicMaxBytes || (deviceProfileTakesSdhc5(profile) && bytes % (512ull << 10) == 0)))
             return true;
     return false;
 }
@@ -91,6 +93,8 @@ inline std::string sizeList(Kind kind) {
     auto add = [&](unsigned value) { out += (out.empty() ? "" : ", ") + std::to_string(value); };
     if (kind == Kind::sd) {
         for (unsigned mib : frondSd::cardMibs)
+            if (sdBytesTaken(uint64_t(mib) << 20)) add(mib);
+        for (unsigned mib : frondSd::sdhcCardMibs)
             if (sdBytesTaken(uint64_t(mib) << 20)) add(mib);
         return out + " MiB";
     }
@@ -192,14 +196,15 @@ inline Result make(Kind kind, unsigned size, const std::filesystem::path& dest, 
         if (auto space = checkSpace(dest, msFileBytes(*geometry)); !space.ok) return space;
         return writeMs(dest, frondMs::blank(*geometry), run);
     }
-    const bool taken = kind == Kind::sd ? frondSd::validCardMib(size) && sdBytesTaken(uint64_t(size) << 20)
+    const bool sdhc = kind == Kind::sd && frondSd::validSdhcMib(size);
+    const bool taken = kind == Kind::sd ? (frondSd::validCardMib(size) || sdhc) && sdBytesTaken(uint64_t(size) << 20)
                                         : msProMibTaken(size);
     if (!taken)
         return fail("size", std::string("Choose ") + (kind == Kind::sd ? "an SD card" : "a Memory Stick Pro") + " of " +
                                 sizeList(kind) + ".");
     const uint64_t bytes = uint64_t(size) << 20;
     if (auto space = checkSpace(dest, sdFileBytes(bytes)); !space.ok) return space;
-    const auto layout = frondSd::layout(size);
+    const auto layout = sdhc ? frondSd::sdhcLayout(size) : frondSd::layout(size);
     size_t next = 0;
     return writeSd(dest, bytes, run, [&](uint64_t off, uint64_t n, uint8_t* out) {
         std::memset(out, 0, size_t(n));

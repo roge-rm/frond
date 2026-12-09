@@ -23,8 +23,9 @@ class UsbRawPrinter {
     }
     RawPrintJob::State state() const { return job.state(); }
     size_t size() const { return job.size(); }
-    RawPrintJob::State finish(RawPrintJob::Output out, void* context) {
-        auto result=job.finish(out, context);
+    RawPrintJob::State finish(RawPrintJob::Output out, void* context, bool retryRejected = false) {
+        auto result=retryRejected ? job.finishOrKeep(out, context) : job.finish(out, context);
+        if (retryRejected && result == RawPrintJob::State::rejected) return result;
         haveByte=false;
         if(keep) job.begin();
         return result;

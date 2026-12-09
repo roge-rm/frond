@@ -26,7 +26,7 @@ void icacheConfigureSa1100(struct icache* ic, ArmCpu* cpu);
 void icacheArm920Control(struct icache* ic, bool enabled, bool roundRobin);
 // Fast: fetches go to word first and the model keeps no lines; null for Exact.
 // The CPU's FCSE PID, which the ARM920T's fetches add to VAs below 32 MB.
-void icacheArm920SetFcsePid(struct icache* ic, const uint32_t* pid);
+void icacheSetFcsePid(struct icache* ic, const uint32_t* pid);
 void icacheArm920SetLeanWord(struct icache* ic, bool (*word)(void*, uint32_t, unsigned, bool, uint32_t*), void* ctx);
 // Drops every line of the decode cache.
 void icacheArm920DropDecoded(struct icache* ic);
@@ -36,6 +36,10 @@ bool icacheArm920Prefetch(struct icache*, uint32_t va, unsigned size, bool privi
 void icacheArm920DropPrefetch(struct icache*);
 bool icacheArm920Fetch(struct icache*, uint32_t va, unsigned size, bool privileged,
                        uint_fast8_t* fsr, uint32_t* instruction);
+// ARM920T Fast (lean word set): the fault status the next icacheArm920Fetch of va would fail with, worked out
+// without its effects, or 0 when it would answer, or when that can't be told without them (a prefetch or
+// continuation waiting).
+uint_fast8_t icacheArm920FetchFault(struct icache* ic, uint32_t va, unsigned size, bool privileged);
 bool icacheArm920Word(struct icache* ic, uint32_t va, bool privileged,
                       uint_fast8_t* fsr, uint32_t* word);
 // DDI0151C 3.9: two prefetched ARM instructions can retain the old MMU mapping.

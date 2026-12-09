@@ -13,7 +13,7 @@
 #include "pace_patch.h"
 
 struct ArmCpu;
-enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100 };
+enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100, pxa310 };
 
 constexpr uint32_t arm7100CpuId = 0x41047100;
 constexpr uint32_t sa1100CpuId = 0x4401a11b;
@@ -305,6 +305,8 @@ bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa);
 using Sa1100ReadCf = unsigned (*)(void* context, uint16_t* words, unsigned count);
 void cpuSa1100SetCfRead(ArmCpu* cpu, Sa1100ReadCf read, void* context);
 void cpuCostHintClear(struct ArmCpu *cpu);
+// Stores Fast's write buffer store thunk took (CostJitHint::thunkHits).
+uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
 void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uint32_t memoryKHz);
 // The SDRAM bus width the data cache charges use: 16 bits (MDCNFG DWID0 set) or 32.

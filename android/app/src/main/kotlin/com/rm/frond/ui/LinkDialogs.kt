@@ -212,7 +212,7 @@ fun CardEjectDialog(model: RunningModel, files: Boolean, n: Int = 0, onDismiss: 
         title = { Text("Eject the card?") },
         text = { Text(when {
             model.device.zaurus -> "Unmount the card in Qtopia first."
-            files -> "Close any files open on the device first. Frond saves a recovery session before the exchange."
+            files -> "Close any files open on the device first. Frond saves a recovery copy of the machine before the exchange."
             else -> "Close any files open on the device first."
         }) },
         confirmButton = {
@@ -231,9 +231,17 @@ fun CardEjectDialog(model: RunningModel, files: Boolean, n: Int = 0, onDismiss: 
 @Composable
 fun CardPickerDialogs(model: RunningModel) {
     val context = LocalContext.current
+    val pickImage = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.importImage(uri)
+    }
+    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) model.importFolder(uri)
+    }
     model.picker?.let { p ->
-        if (!model.pickerMaking && model.pickerLinking == null && !model.confirmingChange && model.busy == null) {
+        if (!model.pickerMaking && model.pickerLinking == null && !model.confirmingChange && model.busy == null &&
+            model.pickerKinds == null && model.pickerFolder == null) {
             CardPickerDialog(p.title, p.choices, p.selected, onSelect = { model.pick(it) }, onNewCard = { model.pickerMaking = true },
+                onImportImage = { pickImage.launch(arrayOf("*/*")) }, onImportFolder = { pickFolder.launch(null) },
                 onLink = { model.startPickerLink() }, onDismiss = { model.picker = null }, onOk = { model.pickerOk() })
         }
     }
@@ -243,6 +251,15 @@ fun CardPickerDialogs(model: RunningModel) {
     }
     model.pickerLinking?.let { (card, options) ->
         LinkCardsDialog(card.name, options, onDismiss = { model.pickerLinking = null }) { model.linkFromPicker(card, it) }
+    }
+    model.pickerKinds?.let { kinds ->
+        ChoiceDialog("Import card image", kinds, { com.rm.frond.Cards.kindName(it) }, "Import", onDismiss = { model.importImageAs(null) }) { model.importImageAs(it) }
+    }
+    model.pickerFolder?.let { draft ->
+        FolderCardDialog(com.rm.frond.Cards.libraryFor(com.rm.frond.Sessions.folder(context)), draft, onDismiss = { model.pickerFolder = null },
+            device = model.device, slot = model.cardSlot) { name, kind, size ->
+            model.makeFromFolder(draft, name, kind, size)
+        }
     }
     if (model.confirmingChange) {
         AlertDialog(
@@ -343,6 +360,23 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             ConnectionChoiceDialog("USB cable", current.arg, onDismiss, ZaurusUsbMode.choices()) {
                 onDismiss()
                 ZaurusUsbMode.fromState(it)?.let(model::changeZaurusUsbCable)
+            }
+        } else if (model.device.ipaq210) {
+            var serial by remember { mutableStateOf(false) }
+            if (serial) {
+                RelayDialog("USB serial", listOf("Off", "Wait for a peer", "Connect to an address"), UsbLink,
+                    model.usb.mode, onDismiss) { onDismiss(); model.changeUsb(it) }
+            } else {
+                val current = when {
+                    model.usbCable -> "on"
+                    model.usb.mode != BeamMode.Off -> "serial"
+                    else -> "off"
+                }
+                ConnectionChoiceDialog("USB", current, onDismiss,
+                    listOf("off" to "Off", "on" to "ActiveSync cable", "serial" to "Serial connection…")) {
+                    if (it == "serial") serial = true
+                    else { onDismiss(); model.changeUsbCable(it == "on") }
+                }
             }
         } else if (model.device.usbNetwork)
             ConnectionChoiceDialog("USB", if (model.usbCable) "on" else "off", onDismiss, listOf("off" to "Off", "on" to "On")) {

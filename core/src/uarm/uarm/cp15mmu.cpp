@@ -14,6 +14,7 @@
 #include "sa1100_cost.h"
 #include "jit_dynarmic.h"
 #include "mem_internal.h"
+#include "pxa3xx_Registers.h"
 #include "savestate/savestateAll.h"
 
 #define SAVESTATE_VERSION 1
@@ -250,7 +251,17 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
 
     if (!read) val = cpuGetRegExternal(cpu, Rx);
 
+    if (cp15->cpuid == pxa310CpuId && !two && op1 == 1 && !read && CRn == 7 &&
+        (CRm == 7 || CRm == 11 || CRm == 15)) {
+        cpuCostCacheOp(cpu, CRm, op2, val);
+        return true;
+    }
+
     if (op1 != 0 || two) goto fail;  // CP15 only accessed with MCR/MRC with op1 == 0
+    if (cp15->cpuid == pxa310CpuId && !read && CRn == 7 && CRm == 5 && op2 == 4) {
+        cpuDropPrefetch(cpu);
+        return true;
+    }
 
     if (cp15->sa1100) return sa1100RegXfer(cp15, read, Rx, CRn, CRm, op2, val);
 
@@ -608,6 +619,11 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
                 icacheInvalAddr(
                     cp15->ic,
                     val);  // invalidate {icache(5) or both i and dcache(7)} line, given VA
+                if (cp15->cpuid == pxa310CpuId) {
+                    // The operand is an MVA. The Exact fetch cache also has a low VA tag.
+                    const uint32_t pid = cpuGetPid(cpu);
+                    if (pid && (val & 0xfe000000u) == pid) icacheInvalAddr(cp15->ic, val & 0x01ffffffu);
+                }
                 if (CRm == 7) {
                     // dcacheInvalAddr(cp15->dc, val);
                 }
@@ -632,6 +648,8 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
                 // dcacheAllocAddr(cp15->dc, val);
             } else if (CRm == 5 && op2 == 6) {  /* flush btb = nothing */
             } else if (CRm == 0 && op2 == 4) {  /* idle = nothing */
+            } else if (cp15->cpuid == pxa310CpuId && !read && CRm == 14 && op2 == 1) {
+                // Exact writes through to RAM and cpuCostCacheOp has invalidated the tracked line.
             } else if (CRm == 14 && op2 == 2) { /* clean and inval d-cache line */
             } else if (CRm == 10 && op2 == 0) { /* clean entire d-cache - omap can do this */
             } else if (CRm == 10 && op2 == 2) { /* clean d-cache line */
@@ -827,6 +845,21 @@ void cp15MMUConfigureSa1100(ArmCP15MMU* cp15) {
     icacheConfigureSa1100(cp15->ic, cp15->cpu);
     mmuSetArm710(cp15->mmu);  // StrongARM also has no fine page tables.
     cpuArm920EnableWait(cp15->cpu);
+}
+
+void cp15MMUResetPxa310(struct ArmCP15MMU* cp15) {
+    cp15->control = 0x00004072;
+    cp15->mmuSwitchCy = 0;
+    cp15->ttb = 0;
+    cp15->FSR = cp15->FAR = cp15->IFSR = 0;
+    cp15->CPAR = cp15->ACP = 0;
+    cpuSetCPAR(cp15->cpu, 0);
+    cpuClearSlowPath(cp15->cpu, SLOW_PATH_REASON_CP15);
+    cpuSetVectorAddr(cp15->cpu, 0);
+    cpuSetPid(cp15->cpu, 0);
+    mmuSetDomainCfg(cp15->mmu, 0);
+    mmuSetS(cp15->mmu, false);
+    mmuSetR(cp15->mmu, false);
 }
 
 void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15) {

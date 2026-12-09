@@ -5,6 +5,8 @@
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "SessionStore.h"
+#include "SizeBox.h"
+#include "ControlsEditor.h"
 #include <QWidget>
 class QCheckBox;
 class QComboBox;
@@ -16,8 +18,16 @@ class QGroupBox;
 class QScrollArea;
 class DanaViewControls;
 
+// The device's size in the window's pixels at 1x: its layout with the keyboard, jog controls and screen-only choices,
+// and for the netPad its case orientation.
+QSize deviceWindowSize(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
+                       bool portrait = false);
+// The window scale in quarter steps for a Size choice (Fit and Whole steps look at the screen).
+int sizeChoiceQuarters(int size, frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
+                       bool portrait = false);
 // Window scale in quarters that fits the screen, from the layout the core draws for the device.
-int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool portrait = false);
+int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
+                         bool portrait = false);
 
 // Fills a speed combo with the choices for the device family (data is the core's name), keeping name selected.
 void fillSpeedBox(QComboBox* box, bool m68k, const QString& name);
@@ -34,6 +44,8 @@ class QPushButton;
 class MachineSettings : public QWidget {
     Q_OBJECT
  public:
+    // Other machines of this device, for Copy from… in the controls.
+    QList<ControlsSource> controlsSources;
     MachineSettings(const frondSessions::Preferences& prefs, bool automaticScale, QWidget* parent = nullptr);
     frondSessions::Preferences values() const;
     void setDevice(frondFirmware::Device device);
@@ -41,13 +53,17 @@ class MachineSettings : public QWidget {
         firmwareRoot = root;
         setMdeImage(mdeImage);
     }
-    QSlider* windowScale;
+    SizeBox* windowScale;
     QLabel* scaleLabel;
+    QLabel* audioNote;
     // Battery: Maximum, Set level or Host battery, its level, and the Charging switch.
     QComboBox* batteryMode;
     QSlider* batteryLevel;
     QCheckBox* batteryCharging;
     QCheckBox *smoothLcd, *showMips, *audio, *headphonesIn, *fastAudio, *rumble, *showKeyboard, *screenOnly;
+    // Touch controls: App setting (empty), Show, Hide or Hide with a controller. Top bar where the Palm is embedded.
+    QComboBox *touchControls, *barMode;
+    QLabel *touchControlsLabel, *barModeLabel;
     // Psion Revo Plus: Revo Plus or Diamond Mako.
     QComboBox* psionModel;
     QLabel* psionModelLabel;
@@ -117,6 +133,8 @@ class MachineSettings : public QWidget {
     void showPeripherals(bool shown);
     // Sync Manager (data "sync") on the serial and infrared pickers, where the main window offers it.
     void offerSync(bool serialSync, bool infraredSync);
+    // Puts a button under the Connections rows.
+    void addToConnections(QWidget* widget);
     // A new machine: the Engine follows the chosen device's default until it is changed by hand.
     void setNewMachine();
  private:
@@ -126,6 +144,7 @@ class MachineSettings : public QWidget {
     bool midiPortsListed{false};
     void showMusic();
     QLabel *contrastLabel, *engineLabel, *speedLabel, *infraredLabel, *serialLabel, *bluetoothLabel;
+    QGroupBox* deviceGroup;
     QGroupBox* peripherals;
     bool peripheralsShown{false};
     frondFirmware::Device device{frondFirmware::Device::automatic};
@@ -145,6 +164,9 @@ class MachineSettingsDialog : public QDialog {
     MachineSettings* controls;
 };
 
+// Lists the stored firmware under 'root' and removes what the user picks.
+void showStoredFirmware(QWidget* parent, const QString& root, const QString& sessionsFolder);
+
 // Copies firmware images into the firmware folder under 'root'.
 class QFormLayout;
 class FirmwareDialog : public QDialog {
@@ -155,6 +177,8 @@ class FirmwareDialog : public QDialog {
     MachineSettings* machineSettings{nullptr};
     // Validates and copies; returns an error message, or empty once the images are stored.
     QString importImages();
+    // Ignored while the copy runs, so the machine isn't added after a cancel.
+    void reject() override;
     QComboBox* mdeChoice;
     QComboBox* treoChoice = nullptr;
     frondFirmware::Device imported() const { return stored; }
@@ -196,6 +220,7 @@ class FirmwareDialog : public QDialog {
     // The "Allow unsupported ROMs" setting; importedUnsupported says the last import needed it.
     static bool allowUnsupportedRoms() { return QSettings().value("allowUnsupportedRoms", false).toBool(); }
     bool importedUnsupported{false};
+    bool importing{false};
     frondFirmware::Device stored{frondFirmware::Device::automatic};
 };
 
@@ -206,6 +231,8 @@ class SettingsDialog : public QDialog {
     explicit SettingsDialog(QWidget* parent = nullptr);
     QCheckBox* resume;
     QCheckBox* allowUnsupportedRoms;
+    // Show, Hide or Hide with a controller, for machines without their own choice.
+    QComboBox* touchControls;
     QCheckBox* gdbServer;
     QSpinBox* gdbPort;
     QCheckBox* gdbNetwork;

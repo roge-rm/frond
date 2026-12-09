@@ -275,8 +275,7 @@ open class FrondActivity : SDLActivity() {
         sound = launchDevice().sound && settings.sound
         display = machineSettings.displayArgument(
             tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
-            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(),
-            screenOnlySupported = device.screenOnlyChoice,
+            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(), lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         requestedOrientation = orientationRequest()
         midiOutId = midiOutDevice()
@@ -448,7 +447,7 @@ open class FrondActivity : SDLActivity() {
             arguments += machineSettings.strongArmArguments(device)
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
-            if (!device.singleNand && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (!device.singleNand && !device.ipaq210 && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psionBootFiles && machineFolder != null) arguments += PsionProImages.arguments(machineFolder, device.netBook)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
             if (File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
@@ -480,8 +479,7 @@ open class FrondActivity : SDLActivity() {
         arguments += machineSettings.arguments(
             soundSupported = device.sound, tg50Controls = device.keyboardChoice, jogControls = device.jogControls,
             gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
-            touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported,
-            screenOnlySupported = device.screenOnlyChoice,
+            touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported, lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         if (launchDevice().isDana()) {
             arguments += listOf("--dana-view", machineSettings.danaView.argument() + " " + currentDanaEnvironment())
@@ -576,7 +574,7 @@ open class FrondActivity : SDLActivity() {
             else start.arguments
         } catch (e: Exception) {
             Log.e(TAG, "card start: ${e.message}")
-            startRefused = "Couldn't prepare this session's cards."
+            startRefused = "Couldn't prepare this machine's cards."
             emptyList()
         }
     }
@@ -659,14 +657,59 @@ open class FrondActivity : SDLActivity() {
     }
 
     // The touch controls start hidden when a controller is already connected, so the art doesn't flash.
-    private fun launchTouchHidden() = RunningBar.touchHidden(settings.hideTouchWithController, controllerConnected())
+    private fun launchTouchHidden() = RunningBar.touchHidden(touchMode(), controllerConnected())
+
+    // The machine's own Touch controls, else the app's.
+    private fun touchMode() = machineSettings.touchControls ?: settings.touchControls
+
+    // The menu's Touch controls: shows or hides them for this machine from now on, once that is saved. A machine
+    // not saved yet changes the app's setting instead.
+    private fun toggleTouchControls() {
+        val mode = if (touchHidden) TouchControls.SHOW else TouchControls.HIDE
+        val id = machineId ?: Sessions.forPath(this, sessionPath)?.id
+        if (id == null) {
+            settings = settings.copy(touchControls = mode)
+            Settings.save(this, Settings.load(this).copy(touchControls = mode))
+            machineSettings = machineSettings.copy(touchControls = null)
+            applyTouchOverlay()
+            return
+        }
+        Thread({
+            val saved = try {
+                Sessions.updateSettings(applicationContext, id) { it.copy(touchControls = mode) }
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "touch controls setting: ${e.message}")
+                false
+            }
+            runOnUiThread {
+                if (leaving) return@runOnUiThread
+                if (!saved) {
+                    android.widget.Toast.makeText(this, "Couldn't save the setting", android.widget.Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                machineSettings = machineSettings.copy(touchControls = mode)
+                applyTouchOverlay()
+            }
+        }, "FrondTouchSetting").apply { isDaemon = true }.start()
+    }
+
+    // Once per install: how to reach the bar with the touch controls hidden.
+    private fun backHint() {
+        val p = getSharedPreferences(HINTS, MODE_PRIVATE)
+        if (p.getBoolean(BACK_HINT, false)) return
+        p.edit().putBoolean(BACK_HINT, true).apply()
+        android.widget.Toast.makeText(this, "Press Back to show the bar", android.widget.Toast.LENGTH_LONG).show()
+    }
 
     // Hides or brings back the bar, the keyboard button and the core's jog panels as controllers come and go.
     private fun applyTouchOverlay() {
-        val hidden = RunningBar.touchHidden(settings.hideTouchWithController, controllerConnected())
+        val hidden = RunningBar.touchHidden(touchMode(), controllerConnected())
         if (hidden == touchHidden) return
         if (barPeek) peekBar(false)
         touchHidden = hidden
+        bar.touchHidden = hidden
+        if (hidden) backHint()
         if (!leaving) barView?.visibility = if (hidden && menuModel?.pcLink == null) View.GONE else View.VISIBLE
         syncCorner()
         updateSurfaceMargin()
@@ -1245,8 +1288,7 @@ open class FrondActivity : SDLActivity() {
         }
         val wanted = saved.displayArgument(
             tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
-            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = touchHidden,
-            screenOnlySupported = device.screenOnlyChoice,
+            m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = touchHidden, lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         if (wanted == display) return
         display = wanted
@@ -1418,7 +1460,7 @@ open class FrondActivity : SDLActivity() {
         bar.shown = machineSettings.barShown
         bar.mode = machineSettings.barMode
         bar.name = session?.name ?: device.label
-        bar.subtitle = RunningBar.subtitle(device, machineSettings)
+        bar.subtitle = RunningBar.subtitle(device, machineSettings, bar.name)
         bar.soundKey = RunningBar.soundKey(device)
         bar.sound = sound
         bar.powerKey = RunningBar.powerKey(device)
@@ -1487,7 +1529,7 @@ open class FrondActivity : SDLActivity() {
         model.readCard()
         if (model.device.zaurus) {
             model.loadUsbCable()
-            model.readZaurusUsbDrive()
+            model.readUsbHost()
             model.readZaurusUpdateMode()
         }
     }
@@ -1515,6 +1557,7 @@ open class FrondActivity : SDLActivity() {
                 layoutBar()
             }
             RunningMenu.Id.SCREENSHOT -> takeScreenshot()
+            RunningMenu.Id.TOUCH_CONTROLS -> toggleTouchControls()
             RunningMenu.Id.HIDE_BAR -> setBarShown(false)
             RunningMenu.Id.SAVE_COPY -> saveCopy(model)
             RunningMenu.Id.LOG -> model.showLog()
@@ -1857,7 +1900,7 @@ open class FrondActivity : SDLActivity() {
             setTextColor(Color.WHITE)
             textSize = 16f
             gravity = Gravity.CENTER
-            setPadding(48, 24, 48, 24)
+            setPadding(dp(24), dp(12), dp(24), dp(12))
             setBackgroundColor(Color.argb(0xCC, 0x0B, 0x0C, 0x11))
             visibility = View.GONE
         }
@@ -1926,6 +1969,8 @@ open class FrondActivity : SDLActivity() {
     // The core is still waiting for its first gdb and hasn't run the Palm.
     val waitingForGdb: Boolean get() = gdbBlocksLink && debugPort != null && !link.connectedOnce
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
     // A small note over the emulator while back saves the session.
     private fun addSavingNote() {
         val layout = SDLActivity.getContentView() as? RelativeLayout ?: return
@@ -1934,7 +1979,7 @@ open class FrondActivity : SDLActivity() {
             setTextColor(Color.WHITE)
             textSize = 18f
             gravity = Gravity.CENTER
-            setPadding(48, 24, 48, 24)
+            setPadding(dp(24), dp(12), dp(24), dp(12))
             setBackgroundColor(Color.argb(0xCC, 0x0B, 0x0C, 0x11))
             visibility = View.GONE
         }
@@ -1951,7 +1996,7 @@ open class FrondActivity : SDLActivity() {
         val note = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 10f
-            setPadding(8, 2, 8, 2)
+            setPadding(dp(4), dp(1), dp(4), dp(1))
             setBackgroundColor(Color.argb(0x99, 0x00, 0x00, 0x00))
             visibility = View.GONE
         }
@@ -2082,7 +2127,7 @@ open class FrondActivity : SDLActivity() {
 
     private fun askQuit(message: String) {
         AlertDialog.Builder(this)
-            .setTitle("Couldn't save the session")
+            .setTitle("Couldn't save the machine")
             .setMessage(message)
             .setPositiveButton("Keep running") { _, _ -> keepRunning() }
             .setNegativeButton("Quit without saving") { _, _ -> Thread(::quit, "FrondQuit").start() }
@@ -2113,6 +2158,7 @@ open class FrondActivity : SDLActivity() {
         zodiacMidi?.close()
         rumble?.stop()
         menuModel?.printSources?.forEach(PrintJobs::close)
+        menuModel?.closeIpaqPrint()
         stopCameraFeed()
         menuModel?.pcLink?.dispose()
         barOwner?.destroy()
@@ -2140,7 +2186,7 @@ open class FrondActivity : SDLActivity() {
         // A core that stopped by itself, before anyone asked it to quit, failed to start or crashed.
         if (isFinishing && !quitSent) {
             File(filesDir, START_ERROR).writeText(
-                startRefused ?: if (link.connectedOnce) "The emulator stopped unexpectedly."
+                startRefused ?: if (link.connectedOnce) "The emulator stopped unexpectedly. The emulator log has the details."
                 else CoreLog.refusal(CoreLog.read(this)) ?: "The emulator couldn't start this session.",
             )
         }
@@ -2179,6 +2225,8 @@ open class FrondActivity : SDLActivity() {
         // The running machine's .run.lock, held until the process ends.
         @Volatile private var runLock: Cards.RunLock? = null
         const val TAG = "Frond"
+        private const val HINTS = "hints"
+        private const val BACK_HINT = "backShowsBar"
         const val EXTRA_SESSION = "session"
         private const val REQUEST_MICROPHONE = 41
         private const val REQUEST_LOCAL_NETWORK = 43

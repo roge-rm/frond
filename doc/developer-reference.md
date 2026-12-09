@@ -46,12 +46,13 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--zaurus-factory-reset` | Initialise the guest home partition and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200. Use working copies. |
 | `--zaurus-update-mode` | Start a Zaurus with OK held, into Sharp's Maintenance Menu. |
 | `--boot-nand FILE` | Cold boot from a Palm Z22 NAND dump. |
-| `--cf FILE` | A raw 512-byte-sector CompactFlash image for a device with a CF slot. A Series 5mx Pro boot card needs `SYS$ROM.BIN` in its FAT root. A netBook boot card uses `OS.IMG`. |
+| `--cf FILE` | A raw 512-byte-sector card image for the external CompactFlash slot on the iPAQ 210, Zaurus, Series 5mx family, Series 7 and netBook. A Series 5mx Pro boot card needs `SYS$ROM.BIN` in its FAT root. A netBook boot card uses `OS.IMG`. |
 | `--pc-card FILE` | A raw ATA image for the separate PC Card slot on the Series 7 or netBook. |
-| `--psion-os FILE` | With a Series 5mx Pro v1.09 bootloader and a work folder, create a 32 MiB FAT16 boot card from the German or patched English 319 OS image. With netBook v11 boot flash, use the UK 450 `OS.IMG` or `nb_450uk.zip` and optionally add `--cf` to start with a copy of a raw card. |
+| `--psion-os FILE` | With a Series 5mx Pro v1.09 bootloader and a work folder, create a 32 MiB FAT16 boot card from the German or patched English 319 OS image. Supply one boot source. With netBook v11 boot flash, use the UK 450 `OS.IMG` or `nb_450uk.zip` and optionally add `--cf` to start with a copy of a raw card. |
 | `--netpad-panel reflective\|transflective` | The panel for a new netPad. |
 | `--netpad-orientation landscape\|portrait` | The case orientation for a new netPad. Set the screen orientation in EPOC. |
 | `--cf-protected` | Write-protect the external CF card. |
+| `--ipaq-uart btuart\|stuart` | Route an iPAQ 210 diagnostic UART to the endpoint in `--serial`. |
 | `--mde-network off\|ne2000\|cs8900` | Device Emulator: the network adapter. |
 | `--mde-folder FOLDER` | Device Emulator: a host folder shared as the Storage Card. |
 | `--mde-com1 ENDPOINT`, `--mde-com2 ENDPOINT`, `--mde-com3 ENDPOINT` | Device Emulator: the serial ports, each `off`, `pty`, `tcp:PORT` or `unix:PATH`. |
@@ -238,7 +239,9 @@ Files writes a stick as the driver does:
 
 ### Internal NAND
 
-The T|X, E2 and E3 keep their NAND in `nand.frondnand`: the 512 main bytes of each 528-byte unit in page order as the payload, then the 16 spare bytes of each in the side region (a 2112-byte T|X page is 2048 main and 64 spare, the same split). A NAND is at most 256 MiB raw. Saves journal it like a card, and settle and verify take it. It can't be opened in Files: databases go in and out through Internal. `--nand` and `save-nand` keep the raw 528-byte unit format.
+The T|X, E2 and E3 keep their NAND in `nand.frondnand`: the 512 main bytes of each 528-byte unit in page order as the payload, then the 16 spare bytes of each in the side region (a 2112-byte T|X page is 2048 main and 64 spare, the same split). Saves journal it like a card, and settle and verify take it. It can't be opened in Files: databases go in and out through Internal. `--nand` and `save-nand` keep the raw page format.
+
+The iPAQ 210 keeps its 256 MiB NAND in the same container with 2048 main bytes and 64 spare bytes per page, for 264 MiB raw. To cold boot, pass `HPImage.bin` as the firmware argument. To reopen, pass the machine folder or the `.frond` file with its NAND beside it.
 
 ### Session media
 
@@ -284,6 +287,11 @@ The core reads these from the terminal and from `--script`. A command with no ar
 | `mic-tone HZ\|off` | Feed a test sine wave to the microphone or remove the test source. |
 | `pcm-capture PATH\|off` | Write raw 44.1 kHz stereo PCM from the board, or stop and print a summary. |
 | `mount IMAGE` | Insert an SD card image. The built-in help says "Unmount SD card." |
+| `cf-card`, `save-cf` | Show the CompactFlash card or pass `in` or `out` to change the slot. Pass an output image path to `save-cf`. |
+| `cf-network` | Read the iPAQ 210 CF adapter or pass `off`, `ne2000` or `ethernet`. Eject CF storage first. |
+| `ipaq-wifi` | Read the iPAQ 210 virtual Wi-Fi state or pass `on` or `off`. |
+| `ipaq-usb-host` | Read the USB dock or pass `off`, `keyboard`, `mouse`, `printer` or a raw flash drive image path. Use `key MODIFIERS USAGE` or `move BUTTONS DX DY` to send HID input, or `save PATH` to write raw printer output. |
+| `usb-power` | Read iPAQ 210 USB cable power or pass `in` or `out`. |
 | `sd-take-out`, `ms-take-out` | Leave the ejected card or stick settled in the machine folder's card file and empty the slot. Prints its identity and `protected` or `writable`. |
 | `sd-put-in IDENTITY [protected\|writable]`, `ms-put-in ...` | Insert the card file in the machine folder as a new card with that identity. |
 | `sd2-take-out`, `sd2-put-in IDENTITY [protected\|writable]` | The same for the Zodiac's second SD slot. |
@@ -348,6 +356,7 @@ Error codes seen across commands: `argument`, `unsupported` (the device lacks it
 | `pointer-press` | The time in ms of a mouse button 1 to 3 press in the Palm's X11 window, so the app can focus the embedded window with it. Both cores send it, on X11 only. |
 | `winmo-apps`, `winmo-apps-error` | The reply to `winmo-apps`: the programs Windows Mobile has installed as the XML its Remove Programs query returns, or the error text. |
 | `serial`, `usb`, `infrared`, `bluetooth`, `microphone`, `camera` | The new state, sent when it changes, for example a peer connecting or the camera going back to the pattern. |
+| `controller` | `on` or `off`, sent when the first host game controller is connected or the last one goes, so the app can hide the touch controls. |
 
 ### State and guest commands
 
@@ -443,6 +452,14 @@ The Zire 72 camera starts on the test pattern each run and goes back to it on a 
 | `netpad-display` | | Panel type and case orientation. |
 | `psion-power` | | `button`: press the netPad On/Off button for 120 ms. |
 | `scan-barcode` | Text to scan | `done`: send a barcode to the scanner on a scanner-equipped netPad or Workabout. |
+
+### HP iPAQ 210
+
+| Command | Argument | Reply |
+| --- | --- | --- |
+| `ipaq-cf-network` | None to read, `ne2000`, `ethernet` or `off` | Adapter state. Eject the card in the CompactFlash slot before changing its type. |
+| `ipaq-usb-host` | None to read, an absolute read-only flash drive image path, `keyboard`, `mouse`, `printer` or `off` | USB dock state. |
+| `ipaq-usb-print` | An absolute output path | Save the printer's raw output and return the USB dock state. |
 
 ### Psion PLP
 
@@ -934,6 +951,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_H4350_BLUETOOTH_TRACE` | Print iPAQ h4350 radio power changes and HCI command opcodes. |
 | `FROND_ACX_TRACE` | rx1950 Wi-Fi trace. Set to `1` for firmware activity or `2` to include register accesses. |
 | `FROND_RX1950_UART_TRACE`, `FROND_RX1950_USB_TRACE`, `FROND_RX1950_RNDIS_TRACE` | Enable rx1950 UART, USB or RNDIS diagnostics. |
+| `FROND_IPAQ210_UART`, `FROND_IPAQ210_BT_LOG`, `FROND_IPAQ210_CF_TRACE` | Enable iPAQ 210 UART output, Bluetooth tracing or CompactFlash tracing. |
 | `FROND_AIRSYNC_TRACE` | Append Windows Mobile AirSync diagnostics to this file. |
 | `APPDATA`, `XDG_DATA_HOME` | Sync Manager looks under `APPDATA/Frond/sync` on Windows or `XDG_DATA_HOME/frond/sync` on Linux. |
 | `FROND_IDLE_SKIP` | `0` turns off the Fast engine's skip of the PalmOS 5 kernel idle wait loop (Zire 72 and T\|X), for measuring. |

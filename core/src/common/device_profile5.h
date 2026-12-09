@@ -19,24 +19,25 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update };
 // Which board model runs it. ez328 and vz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
-                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, sa1100Series7, sa1110NetPad };
+                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
+                          sa1110NetPad };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
                        treo650, zire31, pilotProfessional,
                        t615c, n710c, nx70v,
                        revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx, sibo,
-                       deviceEmulator };
+                       deviceEmulator, ux50, ux40, th55, vz90 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -513,10 +514,14 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "up|down|app1|app2|app3|app4|jog-up|jog-down|jog-press|back", -1, -1, -1, -1, false, false, false, "", "iiix-hires",
       DeviceStorageSlot5::memoryStick, 0, false, false, 38, true},
      4 | 8 | 16 | 32 | 64 | 128, 0, 33161216},
-    // Windows Mobile iPAQs: button bar art only, no Windows CE core yet.
-    {deviceTypeInvalid, "hp-ipaq-210", "HP iPAQ 210", DeviceGroup5::none, 0, DeviceCohort5::reserved, DeviceSupport5::reserved,
-     DeviceDetect5::none, 0, 0, DeviceBoard5::none, DeviceArt::hpIpaq210, {},
-     0, 0, 0, 0, DisplayMode::mode_480x640, 0, false},
+    // The iPAQ 210 boots from its 256 MiB NAND, with spare, and has 128 MiB DDR.
+    {deviceTypeIpaq210, "hp-ipaq-210", "HP iPAQ 210", DeviceGroup5::hp, 200801, DeviceCohort5::ipaq210Nand,
+     DeviceSupport5::experimentalDesktop, DeviceDetect5::ipaq210Update, 0, 0, DeviceBoard5::pxa310Ipaq210,
+     DeviceArt::hpIpaq210, {true, false, false, true, false, false, true, true, true, false, false, false, false, false, false, 3, false, true}, 0, 2112u * 64 * 2048, 128u << 20, 128u << 20, DisplayMode::mode_480x640, 1u << 11, true,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 32ull << 30,
+     {true, "ipaq210", 480, 640, 0, 176, "Calendar|Start|OK|Messaging",
+      "app1|app2|app3|app4|up|down|left|right|centre|power|voice", -1, -1, -1, -1, false, true, false, "", "ipaq210"},
+     0, 0, 624000000},
     // HP iPAQ rx1950 (Windows Mobile 5): a Samsung S3C2442 (ARM920T) at 300 MHz, 32 MB of SDRAM, 64 MB of NAND,
     // a 240x320 colour panel, an SD slot (cards up to 2 GB, no SDHC in WM5), 802.11b Wi-Fi, IrDA, USB (device),
     // serial on the connector and sound with a microphone (a UDA1380 codec). Wi-Fi (an ACX100) reaches the Frond
@@ -809,6 +814,13 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
     return deviceTypeIsWindermere5(deviceType) || deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne || deviceTypeIsPsionStrongArm5(deviceType);
 }
 
+// A drawn keyboard (or keypad) the Show keyboard setting hides: the one device list both apps use.
+inline bool deviceKeyboardChoice5(int32_t deviceType) {
+    return deviceType == deviceTypeTG50 || deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 ||
+           deviceType == deviceTypeHp360lx || deviceType == deviceTypeMicrosoftDeviceEmulator ||
+           deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType);
+}
+
 // Identify the Z22 by the IPL and SPL on the statically mapped boot pages. The user store
 // can change independently of these reads. Offsets include 16 spare bytes per page.
 // The boot signatures end at 0x14a10 + 8; an image shorter than that has no header to check.
@@ -901,7 +913,7 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
 // Boards with a button wired to keyIdVoice.
 inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
     return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 ||
-           deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350;
+           deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350 || deviceType == deviceTypeIpaq210;
 }
 
 // The disabled USB entry in Connections. The Dana computer port and the remaining
@@ -1375,7 +1387,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::s3c2442Rx1950 &&
            profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
            profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9 &&
-           profile->board != DeviceBoard5::s3c2410DeviceEmulator;
+           profile->board != DeviceBoard5::s3c2410DeviceEmulator && profile->board != DeviceBoard5::pxa310Ipaq210;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -1384,8 +1396,9 @@ enum class DeviceOs5 { palmOs, windowsCe, linuxOs, epoc };
 inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (profile.board == DeviceBoard5::pxa270Spitz) return DeviceOs5::linuxOs;
     if (deviceTypeIsPsionEpoc5(profile.deviceType) || deviceTypeIsSibo5(profile.deviceType)) return DeviceOs5::epoc;
-    if (profile.board == DeviceBoard5::s3c2442Rx1950 || profile.board == DeviceBoard5::sh7707HpLx ||
-        profile.board == DeviceBoard5::s3c2410DeviceEmulator || profile.board == DeviceBoard5::pxa255H4350)
+    if (profile.board == DeviceBoard5::pxa310Ipaq210 || profile.board == DeviceBoard5::s3c2442Rx1950 ||
+        profile.board == DeviceBoard5::sh7707HpLx || profile.board == DeviceBoard5::s3c2410DeviceEmulator ||
+        profile.board == DeviceBoard5::pxa255H4350)
         return DeviceOs5::windowsCe;
     return DeviceOs5::palmOs;
 }
@@ -1415,11 +1428,13 @@ enum class DeviceHardware5 : uint32_t {
     microphone = 1u << 6,
     camera = 1u << 7,
     serialKeyboard = 1u << 8,   // the Palm Portable Keyboard, a serial port choice
+    compactFlash = 1u << 9,
+    usbHost = 1u << 10,
 };
 inline constexpr DeviceHardware5 deviceHardwareAll5[] = {
     DeviceHardware5::network, DeviceHardware5::infraredKeyboard, DeviceHardware5::serial, DeviceHardware5::usb,
     DeviceHardware5::infrared, DeviceHardware5::bluetooth, DeviceHardware5::microphone, DeviceHardware5::camera,
-    DeviceHardware5::serialKeyboard};
+    DeviceHardware5::serialKeyboard, DeviceHardware5::compactFlash, DeviceHardware5::usbHost};
 inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
     switch (part) {
         case DeviceHardware5::network: return "network";
@@ -1431,12 +1446,18 @@ inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
         case DeviceHardware5::microphone: return "microphone";
         case DeviceHardware5::camera: return "camera";
         case DeviceHardware5::serialKeyboard: return "serial-keyboard";
+        case DeviceHardware5::compactFlash: return "compact-flash";
+        case DeviceHardware5::usbHost: return "usb-host";
     }
     return "";
 }
-// The note or tooltip on a greyed row for a part the device has.
+// The note or tooltip on a greyed row, the same words in the core and both apps. Frond doesn't run the part
+// yet; the device doesn't have it; the firmware image doesn't have it.
 inline constexpr const char* deviceHardwareReason5 = "Not emulated yet";
-inline constexpr const char* h4350UsbReason5 = "USB ActiveSync file transfer is unavailable";
+inline constexpr const char* deviceUnsupportedReason5 = "Not supported yet";  // a Frond feature, not hardware
+inline constexpr const char* deviceAbsentReason5 = "Not on this device";
+inline constexpr const char* deviceImageReason5 = "Not in this image";
+inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 
 // What Frond runs, from the capabilities.
 inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
@@ -1452,7 +1473,9 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(caps.usb && p.deviceType != deviceTypeH4350, DeviceHardware5::usb) |
            bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
            bit(caps.microphone, DeviceHardware5::microphone) | bit(p.frontend.camera, DeviceHardware5::camera) |
-           bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard);
+           bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard) |
+           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::compactFlash) |
+           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::usbHost);
 }
 
 // What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
@@ -1575,13 +1598,18 @@ inline bool deviceProfileCardSizeValid5(int32_t type, DeviceCardSlot5 slot,
     return !rule.legacyCsd || legacyCardLayout(bytes/512,mult,size);
 }
 
-// Raw SD image sizes the CLI takes. Bounds are the largest standard-capacity card each device is
-// believed to read; the E2 stays at 1 GiB, and its minimum stays 512 bytes so old sessions load.
+// Slots that take SDHC cards, past 2 GiB.
+inline bool deviceProfileTakesSdhc5(const DeviceProfile5& p) { return p.board == DeviceBoard5::pxa310Ipaq210; }
+// Raw SD image sizes the CLI takes. Bounds are the largest card each device is believed to read,
+// standard capacity up to 2 GiB unless the slot takes SDHC; the E2 stays at 1 GiB, and its minimum
+// stays 512 bytes so old sessions load. With no profile the bound is 2 GiB. Past 2 GiB a card is
+// SDHC, whose CSD gives its size in 512 KiB units, so the size must be a whole number of them.
 inline bool deviceProfileSdSizeValid5(int32_t deviceType, uint64_t bytes) {
     if (!bytes || bytes % 512) return false;
     const auto* profile = deviceProfile5(deviceType);
     if (profile && deviceProfileStorageSlot5(*profile) == DeviceStorageSlot5::mmc)
         return deviceProfileCardSizeValid5(deviceType, DeviceCardSlot5::sd0, DeviceCardFamily5::legacyMmc, bytes);
+    if (bytes > (2048ull << 20) && (!(profile && deviceProfileTakesSdhc5(*profile)) || bytes % (512ull << 10))) return false;
     if (profile && deviceProfileLinkedCards5(*profile))
         return deviceProfileCardSizeValid5(deviceType,DeviceCardSlot5::sd0,DeviceCardFamily5::sdsc,bytes);
     return !profile || (bytes >= profile->sdMin && bytes <= profile->sdMax);
@@ -1640,7 +1668,7 @@ inline DeviceFirmwareError5 deviceProfileValidateNorLayout5(int32_t deviceType, 
 // Bounds for readers that hash a NOR before matching its firmware fingerprint.
 inline bool deviceProfileNorSizeSupported5(int32_t deviceType, uint64_t bytes) {
     const auto* profile = deviceProfile5(deviceType);
-    if (!profile || !bytes || profile->detect == DeviceDetect5::nandBoot) return false;
+    if (!profile || !bytes || (profile->detect == DeviceDetect5::nandBoot || profile->detect == DeviceDetect5::ipaq210Update)) return false;
     if (!profile->norSize || bytes == profile->norSize) return true;
     for (const auto& v : deviceFirmwareVariants5)
         if (int32_t(v.deviceType) == deviceType && v.norSize == bytes) return true;
@@ -1662,7 +1690,7 @@ inline DeviceFirmwareError5 deviceProfileValidateFirmware5(
         if (norSize != 0) return DeviceFirmwareError5::norSize;
         return nandSize == h4350DiskOnChipBytes5 ? DeviceFirmwareError5::none : DeviceFirmwareError5::nandSize;
     }
-    if (profile->detect == DeviceDetect5::nandBoot) {
+    if (profile->detect == DeviceDetect5::nandBoot || profile->detect == DeviceDetect5::ipaq210Update) {
         if (norSize != 0) return DeviceFirmwareError5::norSize;
     } else if (norSize == 0 || (norSizeChecked && norSize != profile->norSize && !variantSize)) {
         return DeviceFirmwareError5::norSize;

@@ -171,6 +171,7 @@ inline void dataCacheReset(DataCacheState& s, Core core, Directory index = nullp
     }
 }
 
+// A power of two: slots go round with a mask.
 constexpr unsigned writeBufferDepth(Core core) { return core == Core::arm920t ? 4 : 8; }
 
 namespace detail {
@@ -270,6 +271,57 @@ inline void bufferStore(DataCacheState& s, Core core, uint32_t va, uint64_t now,
 }
 
 }  // namespace detail
+
+// A store at core clock now that goes to the write buffer and touches no line (a buffered page, or a
+// write-back page without write allocate whose line isn't in the cache): dataCacheAccess's bufferStore and
+// then cacheStall in one, with the same state and stall, drain being CacheCosts::buffered. held has a bit for
+// each slot that held the store's block before it. A store that joined an entry changes nothing; one that
+// didn't took slot, which held oldBlock (0 for none or a write-back) from oldStart.
+struct BufferedStore {
+    uint32_t stall = 0;
+    unsigned held = 0;
+    bool joined = false;
+    unsigned slot = 0;
+    uint32_t oldBlock = 0;
+    uint64_t oldStart = 0;
+};
+
+inline BufferedStore writeBufferStore(DataCacheState& s, Core core, uint32_t va, uint64_t now, uint32_t drain) {
+    BufferedStore r;
+    const uint32_t block = ((va >> 4) & 0x0fffffffu) | (1u << 31);
+    const unsigned depth = writeBufferDepth(core), mask = depth - 1;
+#if defined(__SSE2__)
+    const __m128i b = _mm_set1_epi32(int(block));
+    const __m128i lo = _mm_cmpeq_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(s.bufferBlock)), b);
+    const __m128i hi = _mm_cmpeq_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(s.bufferBlock + 4)), b);
+    r.held = unsigned(_mm_movemask_ps(_mm_castsi128_ps(lo))) | unsigned(_mm_movemask_ps(_mm_castsi128_ps(hi))) << 4;
+#elif defined(__aarch64__)
+    const uint32x4_t b = vdupq_n_u32(block);
+    const uint32x4_t bits = {1, 2, 4, 8};
+    r.held = vaddvq_u32(vandq_u32(vceqq_u32(vld1q_u32(s.bufferBlock), b), bits)) |
+             vaddvq_u32(vandq_u32(vceqq_u32(vld1q_u32(s.bufferBlock + 4), b), bits)) << 4;
+#else
+    for (unsigned i = 0; i < kWriteBufferSlots; i++) r.held |= unsigned(s.bufferBlock[i] == block) << i;
+#endif
+    r.held &= (1u << depth) - 1;
+    for (unsigned m = r.held; m; m &= m - 1)
+        if (s.bufferStart[__builtin_ctz(m)] >= now) {
+            r.joined = true;
+            return r;
+        }
+    // writeBufferStall and bufferQueue for one entry.
+    r.slot = s.bufferNext & mask;
+    r.oldBlock = s.bufferBlock[r.slot];
+    r.oldStart = s.bufferStart[r.slot];
+    const uint64_t start = s.busFreeAt > now ? s.busFreeAt : now, end = start + drain;
+    const uint64_t limit = uint64_t(depth) * drain;
+    r.stall = end - now > limit ? uint32_t(end - now - limit) : 0;
+    s.busFreeAt = end;
+    s.bufferBlock[r.slot] = block;
+    s.bufferStart[r.slot] = start;
+    s.bufferNext = (r.slot + 1) & mask;
+    return r;
+}
 
 // One load or store at va (any size up to 8, never crossing a line) at core clock now (the cycle count at
 // the access, charges so far included, as cacheStall takes it). roundRobin is the ARM920T's RR bit (the
@@ -563,10 +615,10 @@ namespace detail {
 // 0 for a write-back (no store joins it).
 inline void bufferQueue(DataCacheState& s, unsigned depth, uint32_t block, const uint64_t* starts, unsigned n) {
     for (unsigned i = 0; i < n; i++) {
-        const unsigned slot = s.bufferNext % depth;
+        const unsigned slot = s.bufferNext & (depth - 1);
         s.bufferBlock[slot] = block;
         s.bufferStart[slot] = starts[i];
-        s.bufferNext = (slot + 1) % depth;
+        s.bufferNext = (slot + 1) & (depth - 1);
     }
 }
 

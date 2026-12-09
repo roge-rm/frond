@@ -179,7 +179,7 @@ class HomeModel(private val activity: HomeActivity) {
         Firmware.recover(activity)
         // A recovery session left by an SD exchange that never finished, once the emulator is gone.
         if (!emulatorRunning()) Sessions.adoptRecovery(activity)?.let {
-            alert = "Exchange didn't finish" to "The session from before the SD card exchange is here as \"$it\"."
+            alert = "Exchange didn't finish" to "The machine from before the SD card exchange is here as \"$it\"."
         }
         refreshRunning()
         sessions = Sessions.list(activity)
@@ -203,9 +203,13 @@ class HomeModel(private val activity: HomeActivity) {
         connections = null
     }
 
+    // Opened from a running machine's Storage sheet: Back leaves Frond's home screen too.
+    var cardsOnly = false
+
     fun closeCards() {
         CardImageFiles.current?.takeIf { it.isOpen }?.close()
         cards = null
+        if (cardsOnly) activity.finish()
     }
 
     // Starts a session. With an emulator process still listed it brings a shown emulator forward,
@@ -229,14 +233,14 @@ class HomeModel(private val activity: HomeActivity) {
                     EmulatorStart.Action.BRING_FORWARD -> { m.bringEmulatorForward(dryRun = false); return@start }
                     EmulatorStart.Action.WAIT -> if (toldModel !== m) {
                         toldModel = m
-                        m.notice = "Waiting for the last session to close"
+                        m.notice = "Waiting for the last machine to close"
                     }
                     EmulatorStart.Action.END_STALE -> {
                         ended = true
                         m.endEmulatorProcesses()
                     }
                     EmulatorStart.Action.GIVE_UP -> {
-                        m.alert = "Couldn't start" to "The last session's emulator is still running. Force stop Frond in Android's app settings and try again."
+                        m.alert = "Couldn't start" to "The last machine's emulator is still running. Force stop Frond in Android's app settings and try again."
                         return@start
                     }
                 }
@@ -248,7 +252,7 @@ class HomeModel(private val activity: HomeActivity) {
     // Home has gone to the background for good: nothing is started from there.
     fun cancelStart() {
         HomeWork.starts.cancel()
-        if (notice == "Waiting for the last session to close") notice = null
+        if (notice == "Waiting for the last machine to close") notice = null
     }
 
     // Brings a task with an emulator activity on top to the front. With dryRun it only says
@@ -278,7 +282,7 @@ class HomeModel(private val activity: HomeActivity) {
         val session = Sessions.read(activity, requested.id) ?: return
         val device = session.device
         if (session.old || device == null) {
-            alert = "Saved by an older Frond" to "This session was saved by an older Frond and can't be loaded."
+            alert = "Saved by an older Frond" to "This machine was saved by an older Frond and can't be loaded. Open it in that Frond, or add the machine again."
             return
         }
         if (device.zaurus) {
@@ -310,7 +314,7 @@ class HomeModel(private val activity: HomeActivity) {
                         putExtra(FrondActivity.EXTRA_NAND, flash.path)
                     } else if (!device.zaurus && !device.deviceEmulator) {
                         putExtra(FrondActivity.EXTRA_NOR, Firmware.primaryFirmware(activity, device).path)
-                        putExtra(FrondActivity.EXTRA_NAND, Firmware.nand(activity, device).path)
+                        if (!device.ipaq210) putExtra(FrondActivity.EXTRA_NAND, Firmware.nand(activity, device).path)
                     }
                     HomeWork.startCards.remove(session.id)?.let { putExtra(FrondActivity.EXTRA_START_CARDS, it.toTypedArray()) }
                 },
@@ -328,7 +332,12 @@ class HomeModel(private val activity: HomeActivity) {
     }
 
     fun addMachine() {
-        if (!copying && !emulatorRunning()) Device.shown.first().let { machineDraft = MachineDraft(it, MachineSettings.defaults(it)) }
+        if (copying) return
+        if (emulatorRunning()) {
+            alert = "A machine is running" to "Close it before adding a machine."
+            return
+        }
+        Device.shown.first().let { machineDraft = MachineDraft(it, MachineSettings.defaults(it)) }
     }
 
     fun cancelMachine() {
@@ -480,7 +489,7 @@ class HomeModel(private val activity: HomeActivity) {
             } else if (draft.device.zaurus) {
                 addZaurus(draft)
             } else if (firmwareReady[draft.device] != true) {
-                openFirmware(draft.device)
+                alert = "No firmware" to "Choose the ${draft.device.label} firmware first."
             } else if (draft.device.psionBootFiles) {
                 addPsionBoot(draft)
             } else if (!draft.siboAccessories.empty) {
@@ -510,7 +519,7 @@ class HomeModel(private val activity: HomeActivity) {
                 start(session)
             }
         } catch (e: Exception) {
-            alert = "Couldn't save settings" to "Couldn't write the machine settings."
+            alert = "Couldn't save settings" to "Couldn't write the machine settings. Free some space and try again."
         }
     }
 
@@ -563,6 +572,11 @@ class HomeModel(private val activity: HomeActivity) {
 }
 
 class HomeActivity : ComponentActivity() {
+    companion object {
+        // Set by the running machine's Cards… row: the Cards screen alone.
+        const val EXTRA_CARDS_ONLY = "cardsOnly"
+    }
+
     private val model = HomeModel(this)
     private var processWatch: Job? = null
 
@@ -571,8 +585,8 @@ class HomeActivity : ComponentActivity() {
         // A card open in Files stays open across a recreate and closes when the screen really goes.
         if (isFinishing && !isChangingConfigurations) {
             CardImageFiles.current?.close()
-            // The next open from the launcher resumes again.
-            HomeWork.resumeHandled = false
+            // The next open from the launcher resumes again. The Cards-only screen isn't that Home.
+            if (!model.cardsOnly) HomeWork.resumeHandled = false
         }
         super.onDestroy()
     }
@@ -581,6 +595,10 @@ class HomeActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         HomeWork.model = model
         model.restore(savedInstanceState)
+        if (intent?.getBooleanExtra(EXTRA_CARDS_ONLY, false) == true) {
+            model.cardsOnly = true
+            model.openCards()
+        }
         // A card still open in Files from before a recreate: its view comes back.
         if (CardImageFiles.current?.isOpen == true) model.openCards()
         // Cards: stale copies go and existing machines' cards move in. Machines running elsewhere wait.
@@ -682,6 +700,8 @@ class HomeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // The Home in front is the one that starts machines; a Cards-only screen over it hands it back on Back.
+        HomeWork.model = model
         model.reload()
         processWatch?.cancel()
         // Home can resume before the emulator process has finished exiting.

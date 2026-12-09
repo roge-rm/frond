@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,7 +91,7 @@ private class SyncWork(private val scope: CoroutineScope) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Couldn't complete the sync manager operation."
+                error = e.message ?: "Couldn't complete the sync. Try again."
             } finally {
                 pending--
             }
@@ -266,7 +269,7 @@ internal fun SyncDeviceDialog(
                 // A Psion syncs Agenda through Calendar and Tasks.
                 if ((palm || psion) && assigned != 0L && start == null) SyncKind.entries.filter { palm || it != SyncKind.MEMOS }.forEach { kind ->
                     if (kind == SyncKind.CONTACTS && !hasContacts) {
-                        Text("Contacts · Unavailable on this device")
+                        Text("Contacts · ${com.rm.frond.Device.ABSENT_REASON}")
                         return@forEach
                     }
                     val action = actions.optString(kind.wire, "sync")
@@ -469,7 +472,9 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Sync Manager") }, navigationIcon = {
-            TextButton(onClick = onClose) { Text("Back") }
+            androidx.compose.material3.IconButton(onClick = onClose) {
+                androidx.compose.material3.Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
         })
     }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -482,7 +487,7 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
                         Choice("Show", section, sections, { it.label }) { if (!work.busy) { section = it; notice = null } }
                         val kind = section.kind
                         if (kind != null) {
-                            Row {
+                            androidx.compose.foundation.layout.FlowRow {
                                 TextButton(enabled = !work.busy, onClick = { editing = JSONObject() }) { Text("Add") }
                                 TextButton(enabled = !work.busy, onClick = {
                                     importRequest = JSONObject().put("profile", selected.id).put("kind", kind.name).toString()
@@ -500,11 +505,9 @@ internal fun SyncManagerScreen(machines: List<Session>, refresh: Int = 0, protoc
                                 }) { Text(if (kind == SyncKind.CONTACTS) "vCard" else "iCalendar") }
                             }
                         }
-                        if (kind != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(showPrivate, { showPrivate = it })
-                            Text("Show private")
-                            Checkbox(showArchived, { showArchived = it })
-                            Text("Show archived")
+                        if (kind != null) {
+                            LabelledCheck("Show private", showPrivate) { showPrivate = it }
+                            LabelledCheck("Show archived", showArchived) { showArchived = it }
                         }
                         if (section == SyncSection.INSTALLS) TextButton(enabled = !work.busy, onClick = { installFor = "" }) { Text("Queue install") }
                     }
@@ -734,16 +737,9 @@ private fun SyncRecordEditor(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 OutlinedTextField(category, { category = it }, label = { Text("Category") }, singleLine = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(secret, { secret = it })
-                    Text("Private")
-                    Checkbox(archived, { archived = it })
-                    Text("Archived")
-                }
-                if (kind == SyncKind.TASKS) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(complete, { complete = it })
-                    Text("Completed")
-                }
+                LabelledCheck("Private", secret) { secret = it }
+                LabelledCheck("Archived", archived) { archived = it }
+                if (kind == SyncKind.TASKS) LabelledCheck("Completed", complete) { complete = it }
                 known.forEach { (key, label) ->
                     OutlinedTextField(fields.getValue(key), { fields[key] = it }, modifier = Modifier.fillMaxWidth(),
                         label = { Text(label) }, singleLine = key !in listOf("text", "note", "street", "street2", "street3"))
@@ -797,4 +793,16 @@ private fun validateFields(kind: SyncKind, fields: Map<String, String>): String?
     val priority = fields["priority"]?.takeIf(String::isNotEmpty)
     if (priority != null && (priority.toIntOrNull() ?: -1) !in 0..127) return "Enter a priority from 0 to 127."
     return null
+}
+
+// A checkbox whose label is part of the tap target.
+@Composable
+private fun LabelledCheck(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked, null)
+        Text(label, Modifier.padding(start = 8.dp))
+    }
 }

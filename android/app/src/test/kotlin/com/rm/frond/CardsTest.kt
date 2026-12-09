@@ -469,7 +469,7 @@ class CardsTest {
         File(dir, "ms.frondms").writeBytes(stick(4, 3))
         assertNull(checkImportedSiblings(dir, frond))
         File(dir, "ms.frondms").writeBytes(stick(4, 2))
-        assertEquals("That session's card files don't match.", checkImportedSiblings(dir, frond))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(dir, frond))
         // With swap, the stick is checked against its own header.
         assertNull(checkImportedSiblings(dir, frond, swap = true))
         File(dir, "ms.frondms").writeBytes(stick(8, 0))
@@ -479,7 +479,7 @@ class CardsTest {
         val sd = tmp.newFolder("sd")
         File(sd, "session.frond").writeBytes(frond("palm-tx", listOf(Media(generation = 4))))
         File(sd, "sd.frondsd").writeBytes(sdCard(9))
-        assertEquals("That session's card files don't match.", checkImportedSiblings(sd, File(sd, "session.frond")))
+        assertEquals("That machine's card files don't match.", checkImportedSiblings(sd, File(sd, "session.frond")))
         assertNull(checkImportedSiblings(sd, File(sd, "session.frond"), swap = true))
         File(sd, "sd.frondsd").delete()
         assertNull(checkImportedSiblings(sd, File(sd, "session.frond"), swap = true))

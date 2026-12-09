@@ -29,11 +29,14 @@
 #include <QPainter>
 #include <QAction>
 #include "ControlsEditor.h"
+#include "SettingsFile.h"
+#include <QInputDialog>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
+#include <QClipboard>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -65,6 +68,7 @@
 #include <QInputDialog>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QJsonArray>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
@@ -75,6 +79,7 @@
 #include <QtPrintSupport/QPrintDialog>
 #include <QtPrintSupport/QPrinter>
 #include <QVBoxLayout>
+#include "Confirm.h"
 #include "LinkedCards.h"
 #include <functional>
 
@@ -90,6 +95,22 @@ public:
 };
 
 // frond-68k sits beside the ARM core: out/frond-68k in a build tree, frond-68k-core when installed.
+// A read-only text dialog that scrolls, for help too long for a message box.
+static void showScrollableText(QWidget* parent, const QString& title, const QString& text) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* view = new QPlainTextEdit(&dialog);
+    view->setReadOnly(true);
+    view->setPlainText(text);
+    layout->addWidget(view);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.resize(640, 480);
+    dialog.exec();
+}
+
 static QString siblingCore68k(const QString& core) {
     if (core.isEmpty()) return {};
     const QFileInfo info(core);
@@ -115,7 +136,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     home->setObjectName("home");
     auto* homeLayout = new QVBoxLayout(home);
     homeLayout->setContentsMargins(0, 0, 0, 0);
-    auto* title = new QLabel(tr("Devices"), home);
+    auto* title = new QLabel(tr("Machines"), home);
     auto titleFont = title->font();
     titleFont.setPointSizeF(titleFont.pointSizeF() * 1.4); titleFont.setBold(true);
     title->setFont(titleFont);
@@ -127,12 +148,22 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     sessionList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     sessionList->setMinimumHeight(260);
     homeLayout->addWidget(sessionList, 1);
-    emptyNote = new QLabel(tr("No devices yet. Click Add device to set one up."), home);
+    // The first step sits under the heading, where the list will be.
+    emptyBox = new QWidget(home);
+    auto* emptyLayout = new QVBoxLayout(emptyBox);
+    emptyLayout->setContentsMargins(0, 0, 0, 0);
+    emptyNote = new QLabel(tr("No machines yet. Add one to get started."), emptyBox);
     emptyNote->setObjectName("emptyNote");
     emptyNote->setWordWrap(true);
-    homeLayout->addWidget(emptyNote);
+    emptyLayout->addWidget(emptyNote);
+    auto* emptyAdd = new QPushButton(tr("Add machine"), emptyBox);
+    emptyAdd->setObjectName("addDeviceEmpty");
+    emptyLayout->addWidget(emptyAdd, 0, Qt::AlignLeft);
+    emptyLayout->addStretch(1);
+    connect(emptyAdd, &QPushButton::clicked, this, &MainWindow::addDevice);
+    homeLayout->addWidget(emptyBox, 1);
     auto* homeButtons = new QHBoxLayout;
-    addButton = new QPushButton(tr("Add device"), home);
+    addButton = new QPushButton(tr("Add machine"), home);
     addButton->setObjectName("addDevice");
     startButton = new QPushButton(tr("Start"), home);
     startButton->setObjectName("start"); startButton->setDefault(true);
@@ -142,7 +173,21 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(addButton, &QPushButton::clicked, this, &MainWindow::addDevice);
     connect(startButton, &QPushButton::clicked, this, &MainWindow::start);
     connect(sessionList, &QListWidget::itemActivated, this, [this] { start(); });
-    connect(sessionList, &QListWidget::currentItemChanged, this, [this] { refresh(); });
+    connect(sessionList, &QListWidget::currentItemChanged, this, [this] { updateRowColours(); refresh(); });
+    // Keys on the list: Delete and F2 act on the selected machine, Ctrl+N adds one.
+    auto listKey = [this](const QKeySequence& keys, auto action) {
+        auto* shortcut = new QShortcut(keys, sessionList);
+        shortcut->setContext(Qt::WidgetShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, action] {
+            const auto path = sessionFile();
+            if (!path.isEmpty()) QTimer::singleShot(0, this, [this, path, action] { action(path); });
+        });
+    };
+    listKey(QKeySequence(Qt::Key_Delete), [this](const QString& path) { deleteSession(path); });
+    listKey(QKeySequence(Qt::Key_F2), [this](const QString& path) { if (!infoFor(path).old) renameSession(path); });
+    auto* newMachine = new QShortcut(QKeySequence(QKeySequence::New), sessionList);
+    newMachine->setContext(Qt::WidgetShortcut);
+    connect(newMachine, &QShortcut::activated, this, [this] { addDevice(); });
     connect(sessionList, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
         if (auto* item = sessionList->itemAt(at)) {
             sessionList->setCurrentItem(item);
@@ -176,17 +221,21 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     overlayTimer->setSingleShot(true);
     overlayTimer->setInterval(runningRules::fullScreenHideMs);
     connect(overlayTimer, &QTimer::timeout, this, [this] {
-        if (!fullScreenOn) return;
-        if (runningRules::barStaysInFullScreen(runningBar->underMouse(), QApplication::activePopupWidget() != nullptr, panels->current() >= 0))
+        if (!barFloats()) return;
+        if (runningRules::barStaysInFullScreen(runningBar->underMouse(), QApplication::activePopupWidget() != nullptr,
+                                               fullScreenOn && panels->current() >= 0))
             overlayTimer->start();
         else showOverlayBar(false);
     });
-    // The pointer over the Palm only reaches the core, so the top edge is watched here.
+    // The pointer over the Palm only reaches the core, so the top edge (in a window, the handle) is watched here.
     edgeTimer = new QTimer(this);
     edgeTimer->setInterval(15);
     connect(edgeTimer, &QTimer::timeout, this, [this] {
-        if (!fullScreenOn || overlayBarShown) { edgeTimer->stop(); return; }
-        if (runningRules::revealBar(QCursor::pos(), QRect(runArea->mapToGlobal(QPoint(0, 0)), runArea->size()))) {
+        if (!barFloats() || overlayBarShown || !edgeReveals()) { edgeTimer->stop(); return; }
+        const bool reveal = fullScreenOn
+            ? runningRules::revealBar(QCursor::pos(), QRect(runArea->mapToGlobal(QPoint(0, 0)), runArea->size()))
+            : barHandle->isVisible() && QRect(barHandle->mapToGlobal(QPoint(0, 0)), barHandle->size()).contains(QCursor::pos());
+        if (reveal) {
             showOverlayBar(true);
             overlayTimer->start();
         }
@@ -203,6 +252,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     settingsDialog->resume->setChecked(settings.value("resume", true).toBool());
     connect(settingsDialog->resume, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("resume", enabled); });
     settingsDialog->allowUnsupportedRoms->setChecked(settings.value("allowUnsupportedRoms", false).toBool());
+    settingsDialog->touchControls->setCurrentIndex(std::max(0, settingsDialog->touchControls->findData(appTouchControls())));
+    connect(settingsDialog->touchControls, &QComboBox::currentIndexChanged, this, [this] {
+        settings.setValue("touchControls", settingsDialog->touchControls->currentData().toString());
+        applyTouchControls();
+    });
     connect(settingsDialog->allowUnsupportedRoms, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("allowUnsupportedRoms", enabled); });
     settingsDialog->gdbServer->setChecked(settings.value("gdbServer", false).toBool());
     settingsDialog->gdbPort->setValue(settings.value("gdbPort", 2159).toInt());
@@ -365,6 +419,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     // A switch between apps waiting for the background slot goes once it's free.
     connect(&client, &DesktopClient::backgroundResult, this, [this] { QTimer::singleShot(0, this, [this] { sendAppActive(); sendVoiceKey(); sendPartnershipAnswer(); }); });
     connect(&client, &DesktopClient::backgroundResult, this, [this](const QString& command, bool ok, const QString& message) {
+        if (command == "ipaq-usb-host") {
+            if (ok && !stopping && ipaqUsbHostState != message) {
+                ipaqUsbHostState = message;
+                refresh();
+            }
+            return;
+        }
         if (command == "speed-state" && runningPreferences.showMips) {
             palmHolder->setMips(ok ? message : QString());
             const auto figure = ok ? runningRules::speedFigure(message) : QString();
@@ -417,6 +478,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
             client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
                                      : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
+        if (int(runningDevice) == deviceTypeIpaq210 && client.available() && !stopping &&
+            (ipaqUsbHostState.isEmpty() || ipaqUsbHostState.startsWith("printer ")))
+            client.requestBackground("ipaq-usb-host");
     });
     printerTimer->start(1000);
     phoneGroup = new QGroupBox(tr("Phone"), root);
@@ -487,7 +551,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     sdExport = button(tr("Export image"), "sdExport", true);
     sdRetry = button(tr("Try again"), "sdRetry", true);
     sdUnlink = button(tr("Unlink"), "sdUnlink", true);
-    for (auto* b : {sdReinsert, sdExchange, sdEject, sdExport, sdRetry, sdUnlink}) cardRow->addWidget(b);
+    sdImport = button(tr("Import image…"), "sdImport", true);
+    for (auto* b : {sdImport, sdReinsert, sdExchange, sdEject, sdExport, sdRetry, sdUnlink}) cardRow->addWidget(b);
     cardLayout->addLayout(cardRow);
     palmWifiCard = button(tr("Insert Palm Wi-Fi Card"), "palmWifiCard", true);
     cardLayout->addWidget(palmWifiCard);
@@ -536,7 +601,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     sd2Export = button(tr("Export image"), "sd2Export", true);
     sd2Retry = button(tr("Try again"), "sd2Retry", true);
     sd2Unlink = button(tr("Unlink"), "sd2Unlink", true);
-    for (auto* b : {sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, sd2Unlink}) card2Row->addWidget(b);
+    sd2Import = button(tr("Import image…"), "sd2Import", true);
+    for (auto* b : {sd2Import, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, sd2Unlink}) card2Row->addWidget(b);
     cardLayout->addLayout(card2Row);
     auto* linked2Row = new QHBoxLayout;
     linked2State = new QLabel(root);
@@ -550,6 +616,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(card2ReadOnly, &QCheckBox::clicked, this, [this](bool on) { send("sd2-read-only", on ? "on" : "off"); });
     for (int n : {0, 1}) {
         connect(n ? card2Pick : cardPick, &QPushButton::clicked, this, [this, n] { pickCard(n); });
+        connect(n ? sd2Import : sdImport, &QPushButton::clicked, this, [this, n] { importIntoSlot(n); });
         connect(n ? linked2Insert : linkedInsert, &QPushButton::clicked, this, [this, n] {
             if (busy || cardMove.stage != CardMove::None || exchangeStage != ExchangeStage::None) return;
             const auto slot = frondCards::readSlot(runningMachineDir(), n);
@@ -632,10 +699,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusCfNetworkEject = button(tr("Eject network card"), "zaurusCfNetworkEject", true);
     for (auto* row : {zaurusEthernet, zaurusWifi, zaurusCfReconnect, zaurusCfNetworkEject})
         cfLayout->addWidget(row);
-    connect(zaurusEthernet, &QPushButton::clicked, this, [this] { send("zaurus-cf-network", "ethernet"); });
+    connect(zaurusEthernet, &QPushButton::clicked, this, [this] {
+        send(cfNetworkCommand(), frondFirmware::isIpaq210(runningDevice) ? "ne2000" : "ethernet");
+    });
     connect(zaurusWifi, &QPushButton::clicked, this, [this] { send("zaurus-cf-network", "wifi"); });
-    connect(zaurusCfReconnect, &QPushButton::clicked, this, [this] { send("zaurus-cf-network", zaurusCfNetwork); });
-    connect(zaurusCfNetworkEject, &QPushButton::clicked, this, [this] { send("zaurus-cf-network", "off"); });
+    connect(zaurusCfReconnect, &QPushButton::clicked, this, [this] { send(cfNetworkCommand(), zaurusCfNetwork); });
+    connect(zaurusCfNetworkEject, &QPushButton::clicked, this, [this] { send(cfNetworkCommand(), "off"); });
     cfCreate = button(tr("New card…"), "cfCreate", true);
     zaurusCfAttach = button(tr("Import image…"), "cfAttach", true);
     zaurusCfReinsert = button(tr("Insert"), "cfReinsert", true);
@@ -686,8 +755,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("geofox-modem-state");
             return;
         }
-        send(frondFirmware::isZaurus(runningDevice) && zaurusCfNetwork.isEmpty() && zaurusCfKnown
-             ? "zaurus-cf-network" : "cf-state");
+        const bool networkSlot = frondFirmware::isZaurus(runningDevice) || frondFirmware::isIpaq210(runningDevice);
+        send(networkSlot && zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state");
     });
     connect(zaurusCfProtect, &QCheckBox::clicked, this, [this](bool enabled) { send("cf-protect", enabled ? "on" : "off"); });
 
@@ -709,6 +778,42 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(zaurusUsbDriveEject, &QPushButton::clicked, this, [this] { send("zaurus-usb-host", "off"); });
     connect(zaurusUsbDriveRetry, &QPushButton::clicked, this, [this] { send("zaurus-usb-host"); });
+
+    ipaqUsbHostPanel = new QWidget(root);
+    auto* dockLayout = new QFormLayout(ipaqUsbHostPanel);
+    dockLayout->setContentsMargins(0, 0, 0, 0);
+    ipaqUsbHost = new QComboBox(ipaqUsbHostPanel);
+    ipaqUsbHost->addItem(tr("Off"), "off");
+    ipaqUsbHost->addItem(tr("USB flash drive"), "drive");
+    ipaqUsbHost->addItem(tr("Keyboard"), "keyboard");
+    ipaqUsbHost->addItem(tr("Mouse"), "mouse");
+    ipaqUsbHost->addItem(tr("Printer"), "printer");
+    dockLayout->addRow(tr("USB dock"), ipaqUsbHost);
+    ipaqUsbHostImage = button(tr("Insert flash drive image…"), "ipaqUsbHostImage", true);
+    ipaqUsbHostSave = button(tr("Save print output…"), "ipaqUsbHostSave", true);
+    dockLayout->addRow(ipaqUsbHostImage);
+    dockLayout->addRow(ipaqUsbHostSave);
+    connectionsLayout->addWidget(ipaqUsbHostPanel);
+    connect(ipaqUsbHost, qOverload<int>(&QComboBox::activated), this, [this](int index) {
+        const auto choice = ipaqUsbHost->itemData(index).toString();
+        const auto current = ipaqUsbHostState.section(' ', 0, 0);
+        ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(current));
+        if (choice == current) return;
+        if (choice == "drive") ipaqUsbHostImage->click();
+        else send("ipaq-usb-host", choice);
+    });
+    connect(ipaqUsbHostImage, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("Insert a USB flash drive image"), {},
+                                                       tr("Disk images (*.img);;All files (*)"));
+        if (!path.isEmpty()) send("ipaq-usb-host", path);
+    });
+    connect(ipaqUsbHostSave, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getSaveFileName(this, tr("Save print output"), "print.prn",
+                                                       tr("Print output (*.prn);;All files (*)"), nullptr,
+                                                       QFileDialog::DontConfirmOverwrite);
+        if (QFileInfo::exists(path)) return failure(tr("Choose a new file name for the print output."));
+        if (!path.isEmpty()) send("ipaq-usb-print", path);
+    });
 
     portableExport = button(tr("Export portable folder…"), "portableExport", true);
     cardLayout->addWidget(portableExport);
@@ -734,6 +839,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     cardLayout->addWidget(psionRestoreButton);
     connect(psionBackupButton, &QPushButton::clicked, this, [this] { psionBackup(false); });
     connect(psionRestoreButton, &QPushButton::clicked, this, [this] { psionBackup(true); });
+    // A Palm's RAM databases back up to a new folder of PRC and PDB files and restore from one.
+    palmBackupButton = button(tr("Back up…"), "palmBackup", true);
+    palmRestoreButton = button(tr("Restore…"), "palmRestore", true);
+    cardLayout->addWidget(palmBackupButton);
+    cardLayout->addWidget(palmRestoreButton);
+    connect(palmBackupButton, &QPushButton::clicked, this, [this] { palmBackupStart(false); });
+    connect(palmRestoreButton, &QPushButton::clicked, this, [this] { palmBackupStart(true); });
     zaurusPcLink = new ZaurusPcLinkDialog(client, this);
     cardLayout->addStretch();
     connect(internalButton, &QPushButton::clicked, this, &MainWindow::openInternal);
@@ -870,15 +982,15 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     camera->beforePopup = [this] { fillCamera(); };
     cameraBox = camera;
     cameraBox->setObjectName("camera");
-    cameraLabel = label(tr("Camera"), 9, displayGrid); displayGrid->addWidget(cameraBox, 9, 1, 1, 2);
+    cameraLabel = label(tr("Camera"), 12, displayGrid); displayGrid->addWidget(cameraBox, 12, 1, 1, 2);
     cameraState = new QLabel(root); cameraState->setObjectName("cameraState"); cameraState->setWordWrap(true);
-    displayGrid->addWidget(cameraState, 10, 1, 1, 2);
+    displayGrid->addWidget(cameraState, 13, 1, 1, 2);
     fillCamera();
     connect(cameraBox, qOverload<int>(&QComboBox::activated), this, [this](int index) { chooseCamera(index); });
     network = new QComboBox(root);
     network->setObjectName("networkMode");
     fillNetworkModes(false);
-    network->setToolTip(tr("Virtual Wi-Fi uses the device's networking stack and a Frond access point. Internet via host forwards a subset of 68k NetLib calls. Changing mode closes connections."));
+    network->setToolTip(tr("Virtual Wi-Fi uses the device's networking stack and a Frond access point. Internet via host passes the device's basic network calls on to this computer. Changing mode closes connections."));
     connect(network, qOverload<int>(&QComboBox::activated), this, [this](int index) {
         send("network-mode", network->itemData(index).toString());
     });
@@ -899,11 +1011,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     serialPort->setRange(1, 65535);
     serialPort->setPrefix(tr("Port "));
     loadSerialSettings();
-    serialLabel = label(tr("Serial port"), 4, grid); grid->addLayout(stack(serial, serialPort), 4, 1, 1, 2);
+    serialLabel = label(tr("Serial port"), 10, grid); grid->addLayout(stack(serial, serialPort), 10, 1, 1, 2);
     serialState = new QLabel(root);
     serialState->setObjectName("serialState");
     serialState->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    grid->addWidget(serialState, 5, 1, 1, 2);
+    grid->addWidget(serialState, 11, 1, 1, 2);
     // While running, the choice is saved only once the core has opened it.
     auto serialChanged = [this] {
         if (client.running()) {
@@ -932,17 +1044,17 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usb->addItem(tr("Terminal (PTY)"), "pty");
     usb->addItem(tr("Wait for a peer"), "tcp");
     usb->addItem(tr("Sync Manager"), "sync");
-    usb->setToolTip(tr("Plugs the device into a host that moves its HotSync bytes to a PTY or TCP port, for pilot-link and the like."));
+    usb->setToolTip(tr("Plugs the device into this computer's HotSync tools through a terminal or network port."));
     usbPort = new QSpinBox(root);
     usbPort->setObjectName("usbPort");
     usbPort->setRange(1, 65535);
     usbPort->setPrefix(tr("Port "));
     loadUsbSettings();
-    usbLabel = label(tr("USB HotSync"), 6, grid); grid->addLayout(stack(usb, usbPort), 6, 1, 1, 2);
+    usbLabel = label(tr("USB HotSync"), 12, grid); grid->addLayout(stack(usb, usbPort), 12, 1, 1, 2);
     usbState = new QLabel(root);
     usbState->setObjectName("usbState");
     usbState->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    grid->addWidget(usbState, 7, 1, 1, 2);
+    grid->addWidget(usbState, 13, 1, 1, 2);
     auto usbChanged = [this] {
         if (client.running()) {
             if (client.available()) send("usb-mode", usbArgument());
@@ -964,9 +1076,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     irda->setToolTip(tr("Pick a connection to beam to another Frond. Pair them in File > Connections."));
     irdaPort=new QSpinBox(root);irdaPort->setObjectName("irdaPort");
     irdaPort->setRange(1,65535);irdaPort->setPrefix(tr("Port "));loadIrdaSettings();
-    irdaLabel = label(tr("Infrared beaming"), 8, grid); grid->addLayout(stack(irda, irdaPort), 8, 1, 1, 2);
+    irdaLabel = label(tr("Infrared beaming"), 5, grid); grid->addLayout(stack(irda, irdaPort), 5, 1, 1, 2);
     irdaState=new QLabel(root);irdaState->setObjectName("irdaState");
-    irdaState->setTextInteractionFlags(Qt::TextSelectableByMouse);grid->addWidget(irdaState, 9, 1, 1, 2);
+    irdaState->setTextInteractionFlags(Qt::TextSelectableByMouse);grid->addWidget(irdaState, 6, 1, 1, 2);
     auto irdaChanged=[this] {
         if(client.running()){
             if (!leavePrinterOk()) { const QSignalBlocker blocked(irda); irda->setCurrentIndex(std::max(0, irda->findData("printer"))); return; }
@@ -989,13 +1101,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     bluetoothSocket->setObjectName("bluetoothSocket");
     bluetoothSocket->setPlaceholderText(tr("Absolute controller socket path"));
     loadBluetoothSettings();
-    bluetoothLabel = label(tr("Bluetooth"), 10, grid); grid->addWidget(bluetooth, 10, 1, 1, 2); grid->addWidget(bluetoothSocket, 11, 0, 1, 3);
+    bluetoothLabel = label(tr("Bluetooth"), 7, grid); grid->addWidget(bluetooth, 7, 1, 1, 2); grid->addWidget(bluetoothSocket, 8, 0, 1, 3);
     bluetoothState = new QLabel(root); bluetoothState->setObjectName("bluetoothState");
     bluetoothState->setWordWrap(true); bluetoothState->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    grid->addWidget(bluetoothState, 12, 1, 1, 2);
+    grid->addWidget(bluetoothState, 9, 1, 1, 2);
     syncSettingsButton = new QPushButton(tr("Sync settings…"), root);
     syncSettingsButton->setObjectName("runningSyncSettings");
-    grid->addWidget(syncSettingsButton, 13, 0, 1, 3);
+    grid->addWidget(syncSettingsButton, 4, 0, 1, 3);
     connect(syncSettingsButton, &QPushButton::clicked, this, [this] { editSyncSettings(sessionPath, this); });
     grid->setColumnStretch(1, 1);
     grid->setColumnMinimumWidth(2, 110);
@@ -1034,7 +1146,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         hpKeyLayout->addWidget(control);
         connect(control, &QPushButton::clicked, this, [this, key] { send("hp-panel-key", key.second); });
     }
-    displayGrid->addWidget(hpPanelKeys, 9, 0, 1, 3);
+    displayGrid->addWidget(hpPanelKeys, 10, 0, 1, 3);
     siboKeys = new QWidget(root);
     auto* siboKeyLayout = new QVBoxLayout(siboKeys);
     siboKeyLayout->setContentsMargins(0, 0, 0, 0);
@@ -1063,48 +1175,57 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     netPadPower->setObjectName("netPadPower");
     siboKeyLayout->addWidget(netPadPower);
     connect(netPadPower, &QPushButton::clicked, this, [this] { send("psion-power"); });
-    displayGrid->addWidget(siboKeys, 10, 0, 1, 3);
+    displayGrid->addWidget(siboKeys, 11, 0, 1, 3);
     netPadDisplay = new QLabel(root);
     netPadDisplay->setObjectName("netPadDisplay");
-    displayGrid->addWidget(netPadDisplay, 12, 0, 1, 3);
+    displayGrid->addWidget(netPadDisplay, 16, 0, 1, 3);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
-    sizeSlider = new QSlider(Qt::Horizontal, root);
+    sizeSlider = new SizeBox(root);
     sizeSlider->setObjectName("runningSize");
-    sizeSlider->setRange(4, 8);
-    sizeSlider->setPageStep(1);
-    sizeSlider->setTracking(false);
     displayGrid->addWidget(sizeSlider, 2, 1, 1, 2);
     smoothToggle = new QCheckBox(tr("Smooth pixels"), root);
     smoothToggle->setObjectName("runningSmooth");
     displayGrid->addWidget(smoothToggle, 3, 0, 1, 3);
-    mipsToggle = new QCheckBox(tr("Show speed"), root);
+    mipsToggle = new QCheckBox(tr("Show CPU speed"), root);
     mipsToggle->setObjectName("runningShowMips");
     displayGrid->addWidget(mipsToggle, 4, 0, 1, 3);
     keyboardShow = new QCheckBox(tr("Show keyboard"), root);
     keyboardShow->setObjectName("runningShowKeyboard");
-    displayGrid->addWidget(keyboardShow, 6, 0, 1, 3);
+    displayGrid->addWidget(keyboardShow, 7, 0, 1, 3);
     screenOnlyToggle = new QCheckBox(tr("Screen only"), root);
     screenOnlyToggle->setObjectName("runningScreenOnly");
-    displayGrid->addWidget(screenOnlyToggle, 5, 0, 1, 3);
-    jogLabel = label(tr("Jog controls"), 7, displayGrid);
+    displayGrid->addWidget(screenOnlyToggle, 6, 0, 1, 3);
+    jogLabel = label(tr("Jog controls"), 8, displayGrid);
     jogBox = new QComboBox(root);
     jogBox->setObjectName("runningJogControls");
     for (auto jog : {frondSessions::JogControls::hidden, frondSessions::JogControls::screen, frondSessions::JogControls::keyboard})
         jogBox->addItem(frondSessions::jogControlsLabel(jog, false), int(jog));
-    displayGrid->addWidget(jogBox, 7, 1, 1, 2);
-    jogLandscapeLabel = label(tr("Jog in landscape"), 8, displayGrid);
+    displayGrid->addWidget(jogBox, 8, 1, 1, 2);
+    jogLandscapeLabel = label(tr("Jog in landscape"), 9, displayGrid);
     jogLandscapeBox = new QComboBox(root);
     jogLandscapeBox->setObjectName("runningJogLandscape");
     for (auto jog : {frondSessions::JogLandscape::hidden, frondSessions::JogLandscape::beside,
                      frondSessions::JogLandscape::under, frondSessions::JogLandscape::over})
         jogLandscapeBox->addItem(frondSessions::jogLandscapeLabel(jog), int(jog));
-    displayGrid->addWidget(jogLandscapeBox, 8, 1, 1, 2);
+    displayGrid->addWidget(jogLandscapeBox, 9, 1, 1, 2);
     speedLabel = label(tr("Speed"), 0, speedGrid);
     speedBox = new QComboBox(root);
     speedBox->setObjectName("runningSpeed");
     fillSpeedBox(speedBox, false, "original");
     speedGrid->addWidget(speedBox, 0, 1, 1, 2);
+    // The engine is chosen when the machine starts; here it only shows which one is running.
+    engineLabel = label(tr("Engine"), 1, speedGrid);
+    engineBox = new QComboBox(root);
+    engineBox->setObjectName("runningEngine");
+    engineBox->addItem(tr("Exact"), false);
+    engineBox->addItem(tr("Fast"), true);
+    engineBox->setEnabled(false);
+    speedGrid->addWidget(engineBox, 1, 1, 1, 2);
+    engineNote = new QLabel(tr("Applies at next start"), root);
+    engineNote->setObjectName("runningEngineNote");
+    engineNote->setEnabled(false);
+    speedGrid->addWidget(engineNote, 2, 1, 1, 2);
     psionModelLabel = label(tr("Model"), 0, displayGrid);
     psionModelBox = new QComboBox(root);
     psionModelBox->setObjectName("runningPsionModel");
@@ -1119,6 +1240,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     fastAudioToggle->setObjectName("runningFastAudio");
     fastAudioToggle->setToolTip(tr("Applies at next start"));
     audioGrid->addWidget(fastAudioToggle, 6, 0, 1, 3);
+    audioNote = new QLabel(root);
+    audioNote->setObjectName("runningAudioNote");
+    audioNote->setEnabled(false);
+    audioNote->setWordWrap(true);
+    audioGrid->addWidget(audioNote, 8, 0, 1, 3);
     for (auto* w : std::initializer_list<QWidget*>{psionModelBox, rumbleToggle, fastAudioToggle}) runningButtons << w;
     // These only change the machine's settings; the core reads them when it starts.
     auto savedSetting = [this](auto change) {
@@ -1142,7 +1268,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     batteryBox->setObjectName("runningBattery");
     batteryBox->addItem(tr("Maximum"), "max");
     batteryBox->addItem(tr("Set level"), "level");
-    batteryBox->addItem(tr("Host battery"), "host");
+    batteryBox->addItem(tr("Computer battery"), "host");
     batteryGrid->addWidget(batteryBox, 0, 1, 1, 2);
     batteryLevelLabel = label({}, 1, batteryGrid);
     batteryLevel = new QSlider(Qt::Horizontal, root);
@@ -1172,7 +1298,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         applyBattery();
     });
     for (auto* w : std::initializer_list<QWidget*>{sizeSlider, smoothToggle, mipsToggle, keyboardShow, screenOnlyToggle, jogBox, jogLandscapeBox, speedBox}) runningButtons << w;
-    connect(sizeSlider, &QSlider::valueChanged, this, [this](int value) { liveDisplay("size"); (void)value; });
+    connect(sizeSlider, &QComboBox::currentIndexChanged, this, [this] { liveDisplay("size"); });
     connect(smoothToggle, &QCheckBox::clicked, this, [this] { liveDisplay("smooth"); });
     connect(mipsToggle, &QCheckBox::clicked, this, [this] { liveDisplay("mips"); });
     connect(keyboardShow, &QCheckBox::clicked, this, [this] { liveDisplay("keyboard"); });
@@ -1201,10 +1327,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusLid->addItem(tr("Fold to portrait"), "folded");
     zaurusLid->setCurrentIndex(-1);
     zaurusLidLabel->setBuddy(zaurusLid);
-    displayGrid->addWidget(zaurusLidLabel, 11, 0);
-    displayGrid->addWidget(zaurusLid, 11, 1, 1, 2);
+    displayGrid->addWidget(zaurusLidLabel, 14, 0);
+    displayGrid->addWidget(zaurusLid, 14, 1, 1, 2);
     psionCaseButton = button(tr("Close case"), "psionCase");
-    displayGrid->addWidget(psionCaseButton, 11, 0, 1, 3);
+    displayGrid->addWidget(psionCaseButton, 15, 0, 1, 3);
     connect(psionCaseButton, &QPushButton::clicked, this, [this] {
         send("psion-case", psionCase == "open" ? "closed" : "open");
     });
@@ -1238,7 +1364,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(pair, &QPushButton::clicked, this, &MainWindow::showConnections);
     connect(hotSyncButton, &QPushButton::clicked, this, [this] { send("hotsync"); });
     connect(reset, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel())) == QMessageBox::Yes) send("reset");
+        if (confirmVerb(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel()), tr("Reset"))) send("reset");
     });
     connect(soundToggle, &QCheckBox::clicked, this, [this](bool enabled) {
         if (!frondFirmware::capabilities(runningDevice).sound) return;
@@ -1260,11 +1386,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     this->saveButton = saveButton; saveCopyButton = copyButton; this->logButton = logButton; hardResetButton = hardReset;
         connect(saveButton, &QPushButton::clicked, this, [this] { save(); });
     connect(hardReset, &QPushButton::clicked, this, [this] {
-        QMessageBox box(QMessageBox::Warning, tr("Hard reset"), frondFirmware::isH4350(currentDevice())
-                           ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
-                           : tr("Erase everything on the %1?").arg(deviceLabel()),
-                        QMessageBox::NoButton, this);
-        auto* erase = box.addButton(tr("Erase"), QMessageBox::DestructiveRole);
+        const bool cleanBoot = frondFirmware::isIpaq210(currentDevice());
+        const auto message = cleanBoot ? tr("Start a clean boot? Windows Mobile may erase installed programs and files.")
+                             : frondFirmware::isH4350(currentDevice())
+                                 ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
+                                 : tr("Erase everything on the %1?").arg(deviceLabel());
+        QMessageBox box(QMessageBox::Warning, tr("Hard reset"), message, QMessageBox::NoButton, this);
+        auto* erase = box.addButton(cleanBoot ? tr("Clean boot") : tr("Erase"), QMessageBox::DestructiveRole);
         auto* saveFirst = box.addButton(tr("Save first"), QMessageBox::AcceptRole);
         box.setDefaultButton(box.addButton(QMessageBox::Cancel));
         box.exec();
@@ -1281,6 +1409,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* logLayout = new QVBoxLayout(logDialog);
     log = new QPlainTextEdit(logDialog); log->setObjectName("logText"); log->setReadOnly(true); log->setMaximumBlockCount(1000);
     logLayout->addWidget(log);
+    auto* logButtons = new QDialogButtonBox(QDialogButtonBox::Close, logDialog);
+    auto* logCopy = logButtons->addButton(tr("Copy all"), QDialogButtonBox::ActionRole);
+    logCopy->setObjectName("logCopy");
+    connect(logCopy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(log->toPlainText()); });
+    connect(logButtons, &QDialogButtonBox::rejected, logDialog, &QDialog::close);
+    logLayout->addWidget(logButtons);
     connect(logButton, &QPushButton::clicked, logDialog, &QWidget::show);
     // This Frond and connections: the hub listens for the core first, then the core is pointed at it.
     auto bluetoothChanged = [this] {
@@ -1303,9 +1437,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (bluetooth->currentData() == "socket") bluetoothChanged();
     });
 
-    stopButton = new QPushButton(tr("Save and Stop"), root);
+    stopButton = new QPushButton(tr("Save and stop"), root);
     stopButton->setObjectName("stop");
-    forceButton = new QPushButton(tr("Force Stop…"), root);
+    forceButton = new QPushButton(tr("Force stop…"), root);
     forceButton->setObjectName("forceStop");
     forceButton->hide();
     setCentralWidget(outer);
@@ -1329,7 +1463,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(stopButton, &QPushButton::clicked, this, [this] { stop(false); });
     connect(forceButton, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::warning(this, tr("Force Stop"), tr("Stop without saving? Changes since the last save will be lost."),
+        if (QMessageBox::warning(this, tr("Force stop"), tr("Stop without saving? Changes since the last save will be lost."),
                                  QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard) {
             allowClose = closeAfterStop; client.forceStop();
         }
@@ -1345,20 +1479,23 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (const auto index = network->findData(mode); index >= 0 && network->isEnabled()) { network->setCurrentIndex(index); emit network->activated(index); }
     });
     auto* file = menuBar()->addMenu(tr("&File"));
-    importAction = file->addAction(tr("&Import session…"), this, &MainWindow::importSessionDialog);
+    importAction = file->addAction(tr("&Import machine…"), this, &MainWindow::importSessionDialog);
     importAction->setShortcut(QKeySequence::Open);
+    file->addAction(tr("Export settings…"), this, &MainWindow::exportSettings)->setObjectName("exportSettingsAction");
+    file->addAction(tr("Import settings…"), this, &MainWindow::importSettingsDialog)->setObjectName("importSettingsAction");
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
-    file->addAction(tr("&Connections…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
+    file->addAction(tr("&Paired Fronds…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
     file->addAction(tr("Messaging Centre…"), this, [this] { showMessages(); })->setObjectName("messagingCentreAction");
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
+    file->addAction(tr("S&tored firmware…"), this, [this] { showStoredFirmware(this, firmwareRoot(), sessionFolder()); })->setObjectName("storedFirmware");
     file->addAction(tr("&Settings…"), this, [this] { settingsDialog->exec(); });
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
     auto* help = menuBar()->addMenu(tr("&Help"));
     helpMenu = help;
     help->addAction(tr("Hardware &keyboard…"), this, [this] {
-        QMessageBox::information(this, tr("Hardware keyboard"),
+        showScrollableText(this, tr("Hardware keyboard"),
             tr("With the device window focused and the infrared keyboard detached:\n\n"
                "Arrow keys: five-way navigation\n"
                "Enter: centre select\n"
@@ -1381,8 +1518,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "On the Geofox One, the number pad is the device's number pad.\n"
                "\n"
                "Shortcuts, in the device window and in this one:\n"
-               "Ctrl+S: Save. Ctrl+Shift+S: Save a copy. Ctrl+W: Save and Stop. Ctrl+I: Install.\n"
-               "Ctrl+1 to Ctrl+4: Applications, Card, Display and Connections panels.\n"
+               "Ctrl+S: Save. Ctrl+Shift+S: Save a copy. Ctrl+W: Save and stop. Ctrl+I: Install.\n"
+               "Ctrl+1 to Ctrl+4: Applications, Storage, Settings and Connections panels.\n"
                "Ctrl+M: Sound on or off. Ctrl+B: Hide or show the bar. Ctrl+L: Emulator log. Ctrl+R: Reset.\n"
                "F12: Screenshot. Ctrl+Q: Quit.\n"
                "With the infrared keyboard attached, the Ctrl keys go to the device and only F12 is a shortcut.\n\n"
@@ -1390,7 +1527,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     help->addAction(tr("&About Frond"), this, [this] {
         QMessageBox box(QMessageBox::NoIcon, tr("About Frond"),
-            tr("<p><b>Frond %1</b><br>A Palm OS emulator.</p>"
+            tr("<p><b>Frond %1</b><br>An emulator for classic handhelds.</p>"
                "<p>Copyright Frond, CloudpilotEmu and uARM authors.<br>"
                "GPL-3.0-or-later, with no warranty.</p>"
                "<p><a href=\"https://github.com/roge-rm/frond\">github.com/roge-rm/frond</a></p>")
@@ -1404,7 +1541,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     help->addSeparator();
     auto* bench = help->addMenu(tr("Frond&Bench"));
     bench->menuAction()->setObjectName("frondBenchMenu");
-    installBenchAction = bench->addAction(tr("&Install on This Device"), this, &MainWindow::installFrondBench);
+    installBenchAction = bench->addAction(tr("&Install on this device"), this, &MainWindow::installFrondBench);
     installBenchAction->setObjectName("installFrondBenchAction");
     saveBenchAction = bench->addAction(tr("&Save FrondBench.prc…"), this, [this] {
         const auto path = QFileDialog::getSaveFileName(this, tr("Save FrondBench.prc"), QDir::home().filePath("FrondBench.prc"), tr("Palm applications (*.prc)"));
@@ -1435,7 +1572,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         fillCamera(); showCamera("pattern");
         busy = false; hardResetAfterSave = false;
         frondSessions::touchWork(sessionPath);
-        notify(tr("Running. Your session will be saved when you close Frond.")); refresh();
+        notify(tr("Running. Machines save automatically on close.")); refresh();
         if (stopping) save();
         else send("device-state");
     });
@@ -1477,6 +1614,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         netPadDisplay->clear();
         geofoxModemState.clear();
         zaurusUsbDriveKnown = zaurusUsbDriveAttached = zaurusUsbDriveStartup = false;
+        ipaqUsbHostState.clear();
         zaurusSdFamily->setCurrentIndex(-1);
         card2Present = card2Inserted = sd2Known = secondStartPending = firstStartPending = false; cardSlot = 0; startCards.clear(); runningDevice = frondFirmware::Device::tx;
         copyLock.reset(); savingPath.clear();
@@ -1506,6 +1644,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::usbState, this, [this](const QString& state) { showUsb(state); });
     connect(&client, &DesktopClient::syncState, this, &MainWindow::showSyncStatus);
     connect(&client, &DesktopClient::bluetoothState, this, &MainWindow::showBluetooth);
+    connect(&client, &DesktopClient::controllerState, this, [this](bool connected) {
+        controllerConnected = connected;
+        applyTouchControls();
+    });
     connect(&client, &DesktopClient::rumbleState, this, [this](bool on) { rumbleCue = on; palmHolder->setRumble(on && runningPreferences.rumble); });
     connect(&client,&DesktopClient::infraredState,this,[this](const QString& state){showIrda(state);});
     // A Bluetooth switch waiting for the core to be free goes once the current request is done.
@@ -1515,6 +1657,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (serialQueued && client.running() && !stopping && client.available()) { serialQueued = false; send("serial-mode", serialArgument()); }
         if (!controllerMapUnsent.isEmpty() && client.running() && !stopping && client.available() &&
             send("controller-map", controllerMapUnsent)) controllerMapUnsent.clear();
+        sendButtons();
         sendAppActive();
     }); });
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
@@ -1685,6 +1828,17 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
+        if (command == "ipaq-cf-network") {
+            const auto previous = zaurusCfNetwork;
+            if (ok) {
+                zaurusCfNetwork = message.section(' ', 0, 0);
+                zaurusCfNetworkStatus = message.section(' ', 1, 1);
+            } else if (!stopping) failure(message);
+            refresh();
+            if (!stopping && (!zaurusCfKnown || (zaurusCfNetwork == "off" && previous != "off")))
+                send("cf-state");
+            return;
+        }
         if (command == "zaurus-usb-host") {
             if (ok) {
                 zaurusUsbDriveKnown = message == "off" || message.startsWith("drive ");
@@ -1695,6 +1849,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 zaurusUsbDriveStartup = false;
                 if (!stopping) send("network-state");
             }
+            return;
+        }
+        if (command == "ipaq-usb-host" || command == "ipaq-usb-print") {
+            if (ok) ipaqUsbHostState = message;
+            else if (!stopping) failure(message);
+            refresh();
             return;
         }
         if (command == "zaurus-remote-key" && !zaurusRemoteKey.isEmpty())
@@ -1755,7 +1915,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             usbPortStart = false;
             // The Dana's start ends here: Add device's cards go in now.
             if (!startCards.isEmpty() && putInStartCard()) return;
-            notify(tr("Running. Sessions save automatically on close."));
+            notify(tr("Running. Machines save automatically on close."));
             return;
         }
         if (command == "usb-port-state" || (command == "usb-port" && ok)) {
@@ -1797,7 +1957,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 if (send("usb-port-state")) return;
                 usbPortStart = usbPortResync = false;
                 if (!startCards.isEmpty() && putInStartCard()) return;
-                notify(tr("Running. Sessions save automatically on close."));
+                notify(tr("Running. Machines save automatically on close."));
             }
             else if (!busy) notify(QString());
             return;
@@ -2007,6 +2167,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             zaurusUpdateState.clear();
             send("zaurus-cf-network");
         }
+        if (!stopping && frondFirmware::isIpaq210(runningDevice) &&
+            (command == "reset" || command == "hard-reset"))
+            send(cfNetworkCommand());
         // frond-68k's state replies go on with the card's key and flags: the first word says it.
         const auto word = message.section(' ', 0, 0);
         if (command == "sd-state" || command == "ms-state") {
@@ -2075,7 +2238,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (cardMove.stage != CardMove::None && continueCardMove(command, message)) return;
         if (exchangeStage != ExchangeStage::None) { exchangeResult(true, message); return; }
         if (command.startsWith("cf-")) refresh();
-        if (command == "cf-state" && !stopping && (!frondFirmware::isZaurus(runningDevice) || zaurusCfNetwork == "off")) {
+        const bool cfNetworkSlot = frondFirmware::isZaurus(runningDevice) || frondFirmware::isIpaq210(runningDevice);
+        if (command == "cf-state" && !stopping && (!cfNetworkSlot || zaurusCfNetwork == "off")) {
             const auto dir = runningMachineDir();
             if (const auto slot = frondSessions::zaurusCfSwapOf(dir)) {
                 const bool insert = slot->inserted && geofoxModemState != "modem";
@@ -2215,8 +2379,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
         }
         if ((command == "sd-state" || command == "ms-state" || protectedStart || firstDone) && !stopping) {
-            if (frondFirmware::isZaurus(runningDevice) && !zaurusCfKnown &&
-                send(zaurusCfNetwork.isEmpty() ? "zaurus-cf-network" : "cf-state")) return;
+            if (cfNetworkSlot && !zaurusCfKnown &&
+                send(zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state")) return;
             if (deviceTypeIsPsionThera5(int(runningDevice)) && !zaurusCfKnown && send("cf-state")) return;
             send(command == "ms-state" && cardPresent && !m68k ? "ms-protection" : "network-state"); return;
         }
@@ -2246,7 +2410,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if ((command == "ms-create" || command == "ms-insert" || command == "ms-reinsert" || command == "ms-put-in") && !stopping) { send("ms-protection"); return; }
         // A new machine's cards go in one slot after another once its start replies are in.
         if (!startCards.isEmpty() && command != "save" && putInStartCard()) return;
-        notify(command == "save" ? tr("Saved.") : tr("Running. Sessions save automatically on close."));
+        notify(command == "save" ? tr("Saved.") : tr("Running. Machines save automatically on close."));
         const bool savedWorkingCopy = command == "save" && savingPath == sessionPath;
         if (command == "save") {
             if (savedWorkingCopy) {
@@ -2293,7 +2457,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     usbTip = usb->toolTip(); irdaTip=irda->toolTip();
     frondCards::startUp(sessionFolder(), QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/dana-cards"));
     refreshSessions();
-    notify(tr("Ready. Sessions are saved automatically when you close Frond."));
+    notify(tr("Ready. Machines save automatically on close."));
     QTimer::singleShot(0, this, [this] {
         if (startupHandled) return;
         startupHandled = true;
@@ -2332,7 +2496,8 @@ void MainWindow::refresh() {
     home->setVisible(!running);
     runArea->setVisible(running);
     palmHolder->setVisible(running && embedded);
-    barHandle->setVisible(running && !runningBar->barShown() && !fullScreenOn);
+    // Auto-hide keeps the handle in a window, so the Palm doesn't move as the bar comes and goes.
+    barHandle->setVisible(running && !fullScreenOn && !touchHiddenNow && (!runningBar->barShown() || barFloats()));
     statusBar()->setVisible(!running);
     if (running != machineMenuShown) {
         machineMenuShown = running;
@@ -2343,6 +2508,12 @@ void MainWindow::refresh() {
             appsStale = true;
         } else {
             leaveFullScreen();
+            if (barFloating) {
+                barFloating = false;
+                overlayTimer->stop();
+                edgeTimer->stop();
+                addToolBar(Qt::TopToolBarArea, runningBar);
+            }
             menuBar()->removeAction(runningBar->menu()->menuAction());
             runningBar->setBarShown(true);
             panels->open(-1);
@@ -2357,6 +2528,22 @@ void MainWindow::refresh() {
             listGeometry.clear();
         }
         if (running) fitWindow();
+    }
+    // A part the device has that Frond doesn't run yet shows its reason, dim, where its state reads; a real state replaces it.
+    {
+        const auto dev = currentDevice();
+        const auto reasonOn = [&](QLabel* state, DeviceHardware5 hw) {
+            const QString reason = frondFirmware::has(dev, hw) && !frondFirmware::runs(dev, hw) ? frondFirmware::hardwareTip(dev, hw) : QString();
+            const QString shownReason = state->property("greyReason").toString();
+            if (!reason.isEmpty() && state->text().isEmpty()) {
+                state->setText(reason); state->setProperty("greyReason", reason); state->setEnabled(false);
+            } else if (!shownReason.isEmpty() && (reason != shownReason || state->text() != shownReason)) {
+                if (state->text() == shownReason) state->clear();
+                state->setProperty("greyReason", QString()); state->setEnabled(true);
+            }
+        };
+        reasonOn(serialState, DeviceHardware5::serial); reasonOn(usbState, DeviceHardware5::usb);
+        reasonOn(irdaState, DeviceHardware5::infrared); reasonOn(bluetoothState, DeviceHardware5::bluetooth);
     }
     for (auto* state : {serialState, usbState, irdaState, bluetoothState, microphoneState, cameraState}) state->setVisible(!state->text().isEmpty());
     setWindowTitle(running && !sessionPath.isEmpty() ? QFileInfo(sessionPath).completeBaseName() : tr("Frond"));
@@ -2422,6 +2609,7 @@ void MainWindow::refresh() {
     part(network, DeviceHardware5::network, networkTip); part(keyboard, DeviceHardware5::infraredKeyboard, keyboardTip);
     part(serial, DeviceHardware5::serial, serialTip); part(serialPort, DeviceHardware5::serial, {});
     const bool zaurus = frondFirmware::isZaurus(currentDevice());
+    const bool ipaq210 = int(currentDevice()) == deviceTypeIpaq210;
     part(usb, DeviceHardware5::usb, frondFirmware::usbNetwork(currentDevice()) ? QString() : usbTip); part(usbPort, DeviceHardware5::usb, {});
     part(irda, DeviceHardware5::infrared, infraredKeyboard && keyboard->isChecked() ? runningRules::keyboardOnReason() : irdaTip);
     part(irdaPort, DeviceHardware5::infrared, {});
@@ -2448,7 +2636,6 @@ void MainWindow::refresh() {
     showBattery();
     const bool m68k = frondFirmware::runs68k(currentDevice());
     const auto rowTraits = runningRules::traitsFor(currentDevice());
-    const bool listsPresentOnly = rowTraits.listsPresentOnly;
     const auto has = [&](DeviceHardware5 hw) { return frondFirmware::has(currentDevice(), hw); };
     phoneGroup->setVisible(running && rowTraits.phone);
     phonePower->setChecked(phonePowerTarget.value_or(phonePowered.value_or(false)));
@@ -2500,20 +2687,36 @@ void MainWindow::refresh() {
     shown(!m68k, {mipsToggle});
     shown(embedded, {sizeLabel, sizeSlider});
     shown(runningRules::traitsFor(currentDevice()).keyboardChoice, {keyboardShow});
-    shown(frondFirmware::screenOnlyChoice(currentDevice()), {screenOnlyToggle});
-    keyboardShow->setEnabled(enabled && !(frondFirmware::screenOnlyChoice(currentDevice()) && runningPreferences.screenOnly));
+    shown(true, {screenOnlyToggle});
+    // Screen only and hidden touch controls leave out the keyboard.
+    const auto bareReason = runningPreferences.screenOnly ? tr("Off while Screen only is on")
+                          : touchHiddenNow ? tr("Off while the touch controls are hidden") : QString();
+    keyboardShow->setEnabled(enabled && bareReason.isEmpty());
+    keyboardShow->setText(bareReason.isEmpty() ? tr("Show keyboard") : tr("Show keyboard (%1)").arg(bareReason));
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
     shown(caps.vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
-    shown(!listsPresentOnly || frondAudio::lowLatencyAvailable(currentDevice()), {fastAudioToggle});
+    {
+        const auto board = frondFirmware::profile(currentDevice()).board;
+        shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
+              (!rowTraits.listsPresentOnly && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2410Z22), {fastAudioToggle});
+    }
     fastAudioToggle->setEnabled(enabled && frondAudio::lowLatencyAvailable(currentDevice()));
     fastAudioToggle->setToolTip(frondAudio::lowLatencyAvailable(currentDevice()) ? QString() : runningRules::notOnDeviceReason());
+    {
+        QStringList greyed;
+        if (!caps.sound) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
+        audioNote->setText(greyed.join('\n'));
+        audioNote->setVisible(!greyed.isEmpty());
+    }
     const auto& jogFrontend = frondFirmware::profile(currentDevice()).frontend;
     shown(frondSessions::jogControlsShown(jogFrontend), {jogLabel, jogBox});
     shown(frondSessions::jogLandscapeShown(jogFrontend), {jogLandscapeLabel, jogLandscapeBox});
     jogBox->setItemText(jogBox->findData(int(frondSessions::JogControls::keyboard)),
         frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(jogFrontend)));
     shown(true, {speedLabel, speedBox});
+    shown(frondFirmware::engineChoice(currentDevice()), {engineLabel, engineBox, engineNote});
+    engineBox->setCurrentIndex(runningPreferences.fastEngine ? 1 : 0);
     // Refilled only when the device family changes, so an open list isn't rebuilt by a later refresh.
     if (speedBox->count() != frondSessions::speedChoices(m68k).size())
         fillSpeedBox(speedBox, m68k, frondSessions::speedName(runningPreferences));
@@ -2561,20 +2764,22 @@ void MainWindow::refresh() {
                            QFileInfo(runningMachineDir() + "/cards/" + sibo::threeFaxRomFile).isFile();
     serial->setEnabled(editable && caps.serial && !faxFitted);
     serialPort->setEnabled(caps.serial && !faxFitted && serial->currentData() == "tcp"); serialPort->setReadOnly(!editable);
-    if (!frondFirmware::serialAbsent(currentDevice())) serialPort->setVisible(!serial->currentData().toString().startsWith("link:"));
+    if (!frondFirmware::serialAbsent(currentDevice())) serialPort->setVisible(serial->currentData() == "tcp");
     // Windows CE's USB is a network link (RNDIS): on or off, no endpoint.
     const bool usbNetwork = frondFirmware::usbNetwork(currentDevice());
     // Rows the device doesn't take are hidden in the list and disabled, so the wheel and arrow keys skip them too.
     offerMode(usb, "on", usbNetwork && !zaurus);
-    offerMode(usb, "pty", !usbNetwork);
-    offerMode(usb, "tcp", !usbNetwork);
+    offerMode(usb, "pty", !usbNetwork || ipaq210);
+    offerMode(usb, "tcp", !usbNetwork || ipaq210);
     offerMode(usb, "sync", usbSyncAvailable);
     offerMode(usb, "storage-probe", zaurus);
     offerMode(usb, "pc-link", zaurus);
     const auto usbMode = usb->currentData().toString();
     if (usbMode != "off") {
         const bool available = zaurus ? usbMode == "storage-probe" || usbMode == "pc-link"
-            : usbNetwork ? usbMode == "on" : usbMode == "pty" || usbMode == "tcp" || (usbMode == "sync" && usbSyncAvailable);
+            : (usbNetwork && usbMode == "on") ||
+              ((!usbNetwork || ipaq210) && (usbMode == "pty" || usbMode == "tcp")) ||
+              (usbMode == "sync" && usbSyncAvailable);
         if (!available) usb->setCurrentIndex(usb->findData("off"));
     }
     const bool h4350 = frondFirmware::isH4350(currentDevice());
@@ -2583,7 +2788,9 @@ void MainWindow::refresh() {
     h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
     usbLabel->setText(h4350 ? tr("USB ActiveSync") : usbNetwork ? tr("USB") : tr("USB HotSync"));
     usbLabel->setToolTip(h4350 ? frondFirmware::hardwareTip(currentDevice(), DeviceHardware5::usb) : QString());
-    if (usbNetwork) usbPort->setVisible(false);
+    usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
+    // A port field shows only for the mode that uses it.
+    usbPort->setVisible((has(DeviceHardware5::usb) || zaurus) && (!usbNetwork || ipaq210) && usb->currentData() == "tcp");
     const bool usbSupported = frondFirmware::runs(currentDevice(), DeviceHardware5::usb);
     usb->setEnabled(editable && (zaurus ? running && zaurusUsbDriveKnown && !zaurusUsbDriveAttached : usbSupported));
     usbPort->setEnabled(usbSupported && usb->currentData() == "tcp"); usbPort->setReadOnly(!editable);
@@ -2593,7 +2800,7 @@ void MainWindow::refresh() {
     if (!irSyncAvailable && irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     irda->setEnabled(editable && caps.infrared && !keyboard->isChecked());
     irdaPort->setEnabled(caps.infrared && !keyboard->isChecked() && irda->currentData()=="tcp"); irdaPort->setReadOnly(!editable);
-    if (has(DeviceHardware5::infrared)) irdaPort->setVisible(!irda->currentData().toString().startsWith("link:"));
+    if (has(DeviceHardware5::infrared)) irdaPort->setVisible(irda->currentData() == "tcp");
     bluetooth->setEnabled(editable && caps.bluetooth);
     bluetoothSocket->setEnabled(caps.bluetooth && bluetooth->currentData() == "socket"); bluetoothSocket->setReadOnly(!editable);
     if (has(DeviceHardware5::bluetooth)) bluetoothSocket->setVisible(bluetooth->currentData() == "socket");
@@ -2622,12 +2829,19 @@ void MainWindow::refresh() {
     internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());
-    internalHeading->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
-    internalButton->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && !zaurus && (!psion || sisInstall));
+    internalHeading->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && !ipaq210 &&
+                               (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
+    internalButton->setVisible(!frondFirmware::isTreo(currentDevice()) && !hp && !ipaq210 && !zaurus && (!psion || sisInstall));
     psionBackupButton->setVisible(sisInstall);
     psionRestoreButton->setVisible(sisInstall);
     psionBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
+    const bool palmBackups = frondFirmware::palmOs(currentDevice()) && frondFirmware::guestServices(currentDevice()) &&
+                             !frondFirmware::isTreo(currentDevice());
+    palmBackupButton->setVisible(palmBackups);
+    palmRestoreButton->setVisible(palmBackups);
+    palmBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active && !palmBackup.active);
+    palmRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active && !palmBackup.active);
     zaurusUsbDrivePanel->setVisible(zaurus);
     zaurusUsbDrivePanel->setEnabled(enabled);
     zaurusUsbDriveState->setText(!zaurusUsbDriveKnown ? tr("Not known") :
@@ -2636,6 +2850,16 @@ void MainWindow::refresh() {
     zaurusUsbDriveInsert->setVisible(zaurusUsbDriveKnown && !zaurusUsbDriveAttached);
     zaurusUsbDriveInsert->setEnabled(!zaurusUsbCableAttached);
     zaurusUsbDriveEject->setVisible(zaurusUsbDriveKnown && zaurusUsbDriveAttached);
+    ipaqUsbHostPanel->setVisible(ipaq210);
+    const auto dock = ipaqUsbHostState.section(' ', 0, 0);
+    ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(dock));
+    ipaqUsbHost->setEnabled(enabled && !dock.isEmpty());
+    for (const auto* choice : {"drive", "keyboard", "mouse", "printer"})
+        offerMode(ipaqUsbHost, choice, dock == "off" || dock == choice);
+    ipaqUsbHostImage->setVisible(dock == "off");
+    ipaqUsbHostImage->setEnabled(enabled);
+    ipaqUsbHostSave->setVisible(dock == "printer");
+    ipaqUsbHostSave->setEnabled(enabled && ipaqUsbHostState.section("bytes=", 1).toULongLong() > 0);
     const bool geofox = frondFirmware::isGeofox(currentDevice());
     cfHeading->setText(geofox ? tr("PC Card") : tr("CompactFlash"));
     const bool geofoxModemIn = geofox && geofoxModemState == "modem";
@@ -2698,20 +2922,23 @@ void MainWindow::refresh() {
         hpPcEthernet->setChecked(ethernet);
         hpPcEthernet->setEnabled(enabled && socketKnown && !adapter && !modem);
     }
-    const bool cfNetworkAttached = zaurusCfNetwork == "ethernet" || zaurusCfNetwork == "wifi";
-    const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!zaurus || zaurusCfNetwork == "off") &&
+    const bool cfNetworkSlot = zaurus || ipaq210;
+    const bool cfNetworkAttached = !zaurusCfNetwork.isEmpty() && zaurusCfNetwork != "off";
+    const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!cfNetworkSlot || zaurusCfNetwork == "off") &&
                             (!geofox || geofoxModemState == "off");
-    zaurusEthernet->setVisible(zaurus && cfSlotFree);
+    zaurusEthernet->setVisible(cfNetworkSlot && cfSlotFree);
+    zaurusEthernet->setText(ipaq210 ? tr("Insert Socket Low Power Ethernet") : tr("Insert Billionton BIL-10BT Ethernet"));
     zaurusWifi->setVisible(zaurus && cfSlotFree);
     zaurusCfNetworkEject->setVisible(cfNetworkAttached);
     zaurusCfReconnect->setVisible(cfNetworkAttached && zaurusCfNetworkStatus == "offline");
     zaurusCfState->setText(geofoxModemIn ? tr("Modem inserted") :
-                           zaurusCfNetwork == "ethernet" ? tr("Billionton BIL-10BT Ethernet") :
+                           zaurusCfNetwork == "ne2000" ? tr("Socket Low Power Ethernet") :
+                           zaurusCfNetwork == "ethernet" ? ipaq210 ? tr("CF Ethernet") : tr("Billionton BIL-10BT Ethernet") :
                            zaurusCfNetwork == "wifi" ? tr("D-Link DCF-660W Wi-Fi") :
                            !zaurusCfKnown ? tr("Not known") : !zaurusCfPresent ? tr("No card")
                            : zaurusCfInserted ? tr("Inserted") : tr("Ejected"));
     zaurusCfRetry->setVisible(!zaurusCfKnown || (geofox && geofoxModemState.isEmpty()) ||
-                             (zaurus && zaurusCfNetwork.isEmpty()) ||
+                             (cfNetworkSlot && zaurusCfNetwork.isEmpty()) ||
                              (zaurusCfPresent && !zaurusCfProtectKnown));
     zaurusCfAttach->setText(zaurusCfPresent ? tr("Replace image…") : tr("Import image…"));
     cfCreate->setVisible(cfSlotFree);
@@ -2745,8 +2972,10 @@ void MainWindow::refresh() {
     const bool sdWriteProtection = deviceProfileSdWriteProtection5(int(runningDevice));
     sdRetry->setVisible(!known || ((memoryStick || sdWriteProtection) && cardPresent && !protectionKnown));
     cardPick->setVisible(known && (!pcCard || (!cardInserted && pcSlotFree)));
-    cardPick->setText(known ? runningCardName() : tr("No card"));
+    const auto pickedName = known ? runningCardName() : QString();
+    cardPick->setText(pickedName.isEmpty() || pickedName == tr("No card") ? tr("Insert card…") : pickedName);
     if (pcCard && cardPresent && !cardInserted && !pcSlotFree) sdReinsert->hide();
+    sdImport->setVisible(known && !cardPresent && supported);
     // A linked card held by another machine, or free to go in.
     const auto slot = running ? frondCards::readSlot(runningMachineDir()) : frondCards::Slot{};
     QString linkedText;
@@ -2769,7 +2998,7 @@ void MainWindow::refresh() {
     linkedInsert->setVisible(linkedFree && supported);
     sdUnlink->setVisible(known && !slot.link.isEmpty() && supported);
     sdUnlink->setEnabled(enabled);
-    for (auto* b : {cardPick, sdReinsert, sdExchange, sdEject, sdExport, sdRetry, linkedInsert}) {
+    for (auto* b : {cardPick, sdImport, sdReinsert, sdExchange, sdEject, sdExport, sdRetry, linkedInsert}) {
         if (!supported) b->setVisible(false);
         b->setEnabled(enabled && supported);
     }
@@ -2777,13 +3006,13 @@ void MainWindow::refresh() {
     if (palmWifiInserted) {
         sdStatus->hide();
         linkedState->hide();
-        for (auto* b : {cardPick, sdReinsert, sdExchange, sdEject, sdExport, sdRetry, linkedInsert})
+        for (auto* b : {cardPick, sdImport, sdReinsert, sdExchange, sdEject, sdExport, sdRetry, linkedInsert})
             b->hide();
     }
     // A frond-68k card still linked from where an older Frond kept it (it couldn't be moved into
     // Cards) can be ejected, put back and exported, but not changed or opened in Files.
     const auto oldPlace = [&](int n) { return m68k && running && present(n) && frondCards::cardFileIn(runningMachineDir(), n).isEmpty(); };
-    if (oldPlace(0)) { for (auto* b : {cardPick, sdExchange}) b->setEnabled(false); sdUnlink->setVisible(false); }
+    if (oldPlace(0)) { for (auto* b : {cardPick, sdExchange, sdImport}) b->setEnabled(false); sdUnlink->setVisible(false); }
     // Slot 2, as slot 1 above.
     const bool known2 = sd2Known && running && second;
     storage2Heading->setVisible(second);
@@ -2795,7 +3024,9 @@ void MainWindow::refresh() {
     sd2Export->setVisible(second && known2 && card2Present && !card2Inserted);
     sd2Retry->setVisible(second && (!known2 || (zodiac && card2Present && !protection2Known)));
     card2Pick->setVisible(second && known2);
-    card2Pick->setText(known2 ? runningCardName(1) : tr("No card"));
+    const auto picked2Name = known2 ? runningCardName(1) : QString();
+    card2Pick->setText(picked2Name.isEmpty() || picked2Name == tr("No card") ? tr("Insert card…") : picked2Name);
+    sd2Import->setVisible(second && known2 && !card2Present);
     const auto slot2 = running && second ? frondCards::readSlot(runningMachineDir(), 1) : frondCards::Slot{};
     QString linked2Text;
     bool linked2Free = false;
@@ -2817,8 +3048,8 @@ void MainWindow::refresh() {
     linked2Insert->setVisible(second && linked2Free);
     sd2Unlink->setVisible(second && known2 && !slot2.link.isEmpty());
     sd2Unlink->setEnabled(enabled);
-    for (auto* b : {card2Pick, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, linked2Insert}) b->setEnabled(enabled && second);
-    if (oldPlace(1)) { for (auto* b : {card2Pick, sd2Exchange}) b->setEnabled(false); sd2Unlink->setVisible(false); }
+    for (auto* b : {card2Pick, sd2Import, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, linked2Insert}) b->setEnabled(enabled && second);
+    if (oldPlace(1)) { for (auto* b : {card2Pick, sd2Exchange, sd2Import}) b->setEnabled(false); sd2Unlink->setVisible(false); }
     // frond-68k's stick takes its protection from Cards when it goes in.
     cardReadOnly->setVisible((memoryStick || sdWriteProtection) && supported && known && cardPresent && !m68k);
     cardReadOnly->setEnabled(enabled && protectionKnown && !cardInserted);
@@ -2840,6 +3071,8 @@ void MainWindow::refresh() {
     state.updateAvailable = zaurusUpdateState == "available";
     state.updateKnown = !zaurusUpdateState.isEmpty();
     state.barShown = runningBar->barShown();
+    state.touchHidden = touchHiddenNow;
+    state.screenOnly = runningPreferences.screenOnly;
     state.embedded = embedded;
     state.fullScreen = fullScreenOn;
     QList<QPair<QString, QString>> modes;
@@ -2858,9 +3091,11 @@ void MainWindow::refresh() {
                            protocol == frondDesktopSync::Protocol::psion ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
                               syncAvailable && !syncRunning && enabled && !outOfCradle());
-    if (fullScreenOn) showOverlayBar(overlayBarShown);
+    if (barFloats()) showOverlayBar(overlayBarShown && (fullScreenOn || runningBar->barShown()));
     else runningBar->setVisible(running && runningBar->barShown());
 }
+// The panel's width: 300 px at the usual font, wider for a larger one.
+int MainWindow::panelWidthNow() const { return std::max(runningRules::panelWidth, fontMetrics().averageCharWidth() * 42); }
 void MainWindow::notify(const QString& text, int ms) {
     if (client.running()) runningBar->say(text, ms);
     else statusBar()->showMessage(text);
@@ -2882,7 +3117,7 @@ void MainWindow::setPanelOpen(bool open) {
     const bool changed = open != panelWasOpen;
     panelWasOpen = open;
     if (embedded) {
-        panels->setFixedWidth(runningRules::panelWidth);
+        panels->setFixedWidth(panelWidthNow());
         // Showing the panel can already stretch the window to the layout's minimum, so opening
         // starts from the width the window had without it.
         if (changed && client.running() && !isMaximized() && !isFullScreen()) {
@@ -2890,10 +3125,10 @@ void MainWindow::setPanelOpen(bool open) {
             runArea->layout()->invalidate();
             centralWidget()->layout()->invalidate();
             if (layout()) { layout()->invalidate(); layout()->activate(); }
-            if (open) resize(runningRules::windowWidth(baseWidth, true), height());
+            if (open) resize(runningRules::windowWidth(baseWidth, true, panelWidthNow()), height());
             else {
                 // The layout's minimum width settles after the panel is gone.
-                const int target = std::max(1, width() - runningRules::panelWidth);
+                const int target = std::max(1, width() - panelWidthNow());
                 QTimer::singleShot(0, this, [this, target] {
                     if (client.running() && embedded && !panelWasOpen && !isMaximized() && !isFullScreen()) resize(target, height());
                 });
@@ -2952,7 +3187,8 @@ void MainWindow::leaveFullScreen() {
     panels->setParent(runArea);
     bodyLayout->addWidget(panels);
     panels->setVisible(panels->current() >= 0);
-    addToolBar(Qt::TopToolBarArea, runningBar);
+    if (!barFloating) addToolBar(Qt::TopToolBarArea, runningBar);
+    else overlayTimer->start();
     menuBar()->show();
     if (fullScreenWasMaximized) showMaximized();
     else {
@@ -2967,25 +3203,58 @@ void MainWindow::showOverlayBar(bool on) {
     overlayBarShown = on;
     runningBar->setVisible(on);
     if (on) edgeTimer->stop();
-    else if (fullScreenOn) edgeTimer->start();
+    else if (barFloats() && edgeReveals()) edgeTimer->start();
+    placeOverlays();
+}
+bool MainWindow::barFloats() const {
+    return fullScreenOn || barFloating;
+}
+// The pointer brings the floating bar back: in full screen always, in a window while the bar isn't hidden.
+bool MainWindow::edgeReveals() const {
+    return fullScreenOn || runningBar->barShown();
+}
+// Auto-hide with the Palm embedded in a window: the bar leaves the tool bar area and floats over the
+// Palm's top edge as its own native window, like in full screen; the handle above the Palm brings it back.
+void MainWindow::setBarFloating(bool on) {
+    if (on == barFloating) return;
+    barFloating = on;
+    if (fullScreenOn) return;
+    if (on) {
+        removeToolBar(runningBar);
+        runningBar->setParent(this);
+        runningBar->setAttribute(Qt::WA_NativeWindow);
+        runningBar->setAutoFillBackground(true);
+        overlayBarShown = runningBar->barShown();
+        overlayTimer->start();
+    } else {
+        overlayTimer->stop();
+        edgeTimer->stop();
+        addToolBar(Qt::TopToolBarArea, runningBar);
+    }
+    refresh();
     placeOverlays();
 }
 void MainWindow::placeOverlays() {
-    if (!fullScreenOn) return;
+    if (!barFloats()) return;
     // Each is its own X window, so the raise goes to the window; the Palm's goes first.
     const auto raise = [](QWidget* w) { if (w->windowHandle()) w->windowHandle()->raise(); else w->raise(); };
     palmHolder->raisePalm();
     const auto area = runArea->size();
     const auto origin = runArea->mapTo(this, QPoint(0, 0));
-    runningBar->setGeometry(origin.x(), origin.y(), area.width(), runningBar->height());
+    // In a window the bar spans the Palm only; the panel beside it stays clear.
+    runningBar->setGeometry(origin.x(), origin.y(), fullScreenOn ? area.width() : palmHolder->width(), runningBar->height());
+    if (!fullScreenOn) {
+        if (overlayBarShown) raise(runningBar);
+        return;
+    }
     if (panels->current() >= 0) {
-        panels->setGeometry(runningRules::overlayPanel(area, overlayBarShown ? runningBar->height() : 0).translated(origin));
+        panels->setGeometry(runningRules::overlayPanel(area, overlayBarShown ? runningBar->height() : 0, panelWidthNow()).translated(origin));
         raise(panels);
     }
     if (overlayBarShown) raise(runningBar);
 }
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
-    if (fullScreenOn) {
+    if (barFloats()) {
         if (watched == runningBar && event->type() == QEvent::Enter) overlayTimer->stop();
         else if (watched == runningBar && event->type() == QEvent::Leave) overlayTimer->start();
         else if (watched == runArea && event->type() == QEvent::Resize) QTimer::singleShot(0, this, &MainWindow::placeOverlays);
@@ -2996,10 +3265,17 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 void MainWindow::setBarShown(bool shown) {
     if (shown == runningBar->barShown()) return;
     runningBar->setBarShown(shown);
-    barHandle->setVisible(client.running() && !shown);
     runningPreferences.barShown = shown;
     if (!sessionPath.isEmpty() && client.running())
         if (const auto error = frondSessions::writePreferences(sessionPath, runningPreferences); !error.isEmpty()) failure(error);
+    if (barFloats()) {
+        // Floating, the bar takes no room: the handle brings it back.
+        showOverlayBar(shown);
+        if (shown) overlayTimer->start();
+        refresh();
+        return;
+    }
+    barHandle->setVisible(client.running() && !shown && !touchHiddenNow);
     if (embedded && !isMaximized() && !isFullScreen()) {
         const int change = runningBar->height() - runningRules::handleHeight;
         resize(width(), height() + (shown ? change : -change));
@@ -3011,7 +3287,7 @@ void MainWindow::setBarShown(bool shown) {
 // frond-68k can't change that live and has no rotation.
 void MainWindow::afterEmbedding() {
     if (!embedded && !stopping && !frondFirmware::runs68k(runningDevice) &&
-        !frondFirmware::screenOnlyChoice(runningDevice) && send("display", "fit=none")) {
+        !frondFirmware::caseFitsWindow(runningDevice) && send("display", "fit=none")) {
         fitOffPending = true;
         return;
     }
@@ -3032,8 +3308,9 @@ void MainWindow::embedReply(bool ok, const QString& message) {
         return;
     }
     panels->setMinimumHeight(0);
-    panels->setFixedWidth(runningRules::panelWidth);
+    panels->setFixedWidth(panelWidthNow());
     palmHolder->show();
+    setBarFloating(runningPreferences.barMode == QLatin1String("autohide"));
     if (fullScreenOn && frondFirmware::isDana(runningDevice)) send("keyboard-grab", "on");
     if (!isMaximized() && !isFullScreen()) {
         if (layout()) layout()->activate();
@@ -3045,14 +3322,31 @@ void MainWindow::embedReply(bool ok, const QString& message) {
     }
     refresh();
 }
+QString MainWindow::appTouchControls() const {
+    const auto value = settings.value("touchControls", "controller").toString();
+    return frondSessions::touchControlsValid(value) ? value : QStringLiteral("controller");
+}
+void MainWindow::applyTouchControls() {
+    const bool hidden = frondSessions::touchHidden(runningPreferences.touchControls, appTouchControls(), controllerConnected);
+    if (hidden == touchHiddenNow) return;
+    touchHiddenNow = hidden;
+    sendButtons();
+    refresh();
+}
+// Sends buttons= when the wanted state differs from what the core has. A busy core gets it once the
+// current request is done (the result handler calls this again).
+void MainWindow::sendButtons() {
+    const bool hidden = buttonsHidden();
+    if (hidden == buttonsHiddenSent || !client.running() || stopping || !client.available()) return;
+    if (send("display", QStringLiteral("buttons=") + (hidden ? "off" : "on"))) buttonsHiddenSent = hidden;
+}
 // What follows the device name: the first state questions, in the order the window needs them.
 // A display setting changed in the panel: kept in the machine settings, then sent to the core. With
 // nothing named it only shows the settings in the controls.
 void MainWindow::liveDisplay(const QString& what) {
     if (what.isEmpty() || !client.available()) {
         const QSignalBlocker a(sizeSlider), b(smoothToggle), m(mipsToggle), c(keyboardShow), d(jogBox), e(speedBox), f(jogLandscapeBox);
-        if (!sizeSlider->isSliderDown()) sizeSlider->setValue(runningPreferences.scale);
-        sizeLabel->setText(tr("Size: %1×").arg(sizeSlider->value() / 4.0));
+        sizeSlider->setValue(runningPreferences.scale);
         smoothToggle->setChecked(runningPreferences.smooth);
         mipsToggle->setChecked(runningPreferences.showMips);
         updateMips();
@@ -3083,7 +3377,7 @@ void MainWindow::liveDisplay(const QString& what) {
         return;
     }
     else if (what == "keyboard") { prefs.showKeyboard = keyboardShow->isChecked(); argument = "keyboard=" + onOff(prefs.showKeyboard); }
-    else if (what == "screenOnly") { prefs.screenOnly = screenOnlyToggle->isChecked(); argument = "buttons=" + onOff(!prefs.screenOnly); }
+    else if (what == "screenOnly") prefs.screenOnly = screenOnlyToggle->isChecked();
     else if (what == "rumble") { prefs.rumble = rumbleToggle->isChecked(); command = "rumble"; argument = onOff(prefs.rumble); }
     else if (what == "jog") {
         prefs.jogControls = frondSessions::JogControls(jogBox->currentData().toInt());
@@ -3096,18 +3390,43 @@ void MainWindow::liveDisplay(const QString& what) {
         command = "speed"; argument = frondSessions::speedName(prefs);
     }
     if (const auto error = frondSessions::writePreferences(sessionPath, prefs); !error.isEmpty()) { liveDisplay({}); return failure(error); }
-    const int oldScale = runningPreferences.scale;
+    const int oldScale = resolvedScale;
+    const auto before = runningPreferences;
     runningPreferences = prefs;
     if (what == "size") {
         // The core follows the window, so the window is what changes size.
-        if (embedded && !isMaximized() && !isFullScreen() && oldScale != prefs.scale) {
-            const auto now = palmHolder->size(), next = runningRules::scaledPalm(now, oldScale, prefs.scale);
-            resize(width() + next.width() - now.width(), height() + next.height() - now.height());
+        const int next = sizeQuartersFor(prefs, currentDevice());
+        if (embedded && !isMaximized() && !isFullScreen() && oldScale != next) {
+            const auto now = palmHolder->size(), target = runningRules::scaledPalm(now, oldScale, next);
+            resize(width() + target.width() - now.width(), height() + target.height() - now.height());
         }
-        sizeLabel->setText(tr("Size: %1×").arg(prefs.scale / 4.0));
+        resolvedScale = next;
+        return;
+    }
+    if (what == "screenOnly") {
+        sendButtons();
+        refresh();
+        followLayout(oldScale, before);
         return;
     }
     send(command, argument);
+    if (what == "keyboard" || what == "jog") followLayout(oldScale, before);
+}
+// Fit and Whole steps follow the machine's layout: a new layout takes the window to the size the choice gives it.
+void MainWindow::followLayout(int oldQuarters, const frondSessions::Preferences& before) {
+    if (runningPreferences.scale >= 4) return;
+    const auto device = currentDevice();
+    const int next = sizeQuartersFor(runningPreferences, device);
+    resolvedScale = next;
+    if (!embedded || isMaximized() || isFullScreen() || (next == oldQuarters && before.showKeyboard == runningPreferences.showKeyboard &&
+            before.jogControls == runningPreferences.jogControls && before.screenOnly == runningPreferences.screenOnly)) return;
+    const auto size = deviceWindowSize(device, runningPreferences.showKeyboard, runningPreferences.jogControls, runningPreferences.screenOnly,
+                                       runningPreferences.netPadPortrait);
+    const QSize target(size.width() * next / 4, size.height() * next / 4), now = palmHolder->size();
+    resize(width() + target.width() - now.width(), height() + target.height() - now.height());
+}
+int MainWindow::sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const {
+    return sizeChoiceQuarters(prefs.scale, device, prefs.showKeyboard, prefs.jogControls, prefs.screenOnly, prefs.netPadPortrait);
 }
 // The Battery setting as the core's text. Host mode uses the last host reading; it never reads the host here.
 QString MainWindow::batterySpec() const {
@@ -3158,7 +3477,8 @@ void MainWindow::showBattery() {
     batteryCharging->setChecked(runningPreferences.batteryCharging);
     const int device = int(runningDevice);
     const bool externalPower = deviceTypeIsPsion5mxFamily5(device) || device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris ||
-                               device == deviceTypeGeofoxOne || device == deviceTypeHp360lx || deviceTypeIsSibo5(device);
+                               device == deviceTypeGeofoxOne || device == deviceTypeHp360lx || device == deviceTypeIpaq210 ||
+                               deviceTypeIsSibo5(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
@@ -3167,6 +3487,8 @@ void MainWindow::showBattery() {
     const bool on = client.available() && batteryKnown && batterySupported;
     for (QWidget* w : {static_cast<QWidget*>(batteryBox), static_cast<QWidget*>(batteryLevel)}) w->setEnabled(on);
     batteryCharging->setEnabled(on && batteryChargingSupported);
+    batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
+    if (on && !batteryChargingSupported) batteryCharging->setText(batteryCharging->text() + QStringLiteral(" (%1)").arg(frondFirmware::hardwareReason()));
 }
 // The speed readout: polled once a second while it is on, for an ARM device that is up and idle.
 // The reply starts "312.00 MHz, limit ...".
@@ -3336,10 +3658,22 @@ void MainWindow::barChosen(runningRules::Id id) {
             if (gamepadState == "attached" || gamepadState == "detached") send("gamepad", gamepadState == "attached" ? "off" : "on");
             break;
         case Id::Microphone: microphoneToggle->click(); break;
+        case Id::Applications: togglePanel(0); break;
+        case Id::Storage: togglePanel(1); break;
         case Id::Display: panels->open(2); break;
         case Id::Phone: pollPhone(); panels->open(3); break;
         case Id::Connections: panels->open(3); break;
         case Id::Screenshot: screenshot(); break;
+        case Id::TouchControls: {
+            if (runningPreferences.screenOnly) break;
+            // The quick toggle sets this machine's own choice: Show while hidden, else Hide.
+            auto prefs = runningPreferences;
+            prefs.touchControls = touchHiddenNow ? QStringLiteral("show") : QStringLiteral("hide");
+            if (const auto error = frondSessions::writePreferences(sessionPath, prefs); !error.isEmpty()) return failure(error);
+            runningPreferences = prefs;
+            applyTouchControls();
+            break;
+        }
         case Id::HideBar: setBarShown(!runningBar->barShown()); break;
         case Id::Save: saveButton->click(); break;
         case Id::SaveCopy: saveCopyButton->click(); break;
@@ -3478,12 +3812,13 @@ void MainWindow::refreshSessions(const QString& select) {
         }
         const auto label = info.old && device == frondFirmware::Device::automatic ? QString() : frondFirmware::deviceName(device);
         QStringList parts;
-        if (!label.isEmpty()) parts << label;
+        // The device is left out when the machine is still called that.
+        if (!label.isEmpty() && label != info.name) parts << label;
         if (info.old) parts << tr("Saved by an older Frond");
         else if (info.saved) parts << tr("Saved %1").arg(QLocale().toString(info.when, QLocale::ShortFormat))
-                                   << QLocale().formattedDataSize(info.size);
+                                   << tr("%1 MB").arg(QLocale().toString(info.size / 1e6, 'f', 1));
         else parts << tr("Not saved");
-        // "<device> · Saved <date> · <size>"
+        // "<device> · Saved <date> · <size>", the date, time and number in the locale's format, as on Android
         const auto detail = parts.join(QString::fromUtf8(" · "));
         auto* item = new QListWidgetItem(sessionList);
         item->setData(Qt::UserRole, info.path);
@@ -3508,6 +3843,7 @@ void MainWindow::refreshSessions(const QString& select) {
         auto* more = new QPushButton(QString::fromUtf8("…"), line);
         more->setObjectName("rowMenu");
         more->setToolTip(tr("More"));
+        more->setAccessibleName(tr("More actions for %1").arg(info.name));
         more->setFixedWidth(32);
         more->setMenu(rowMenu(info.path, more));
         box->addWidget(more);
@@ -3518,9 +3854,31 @@ void MainWindow::refreshSessions(const QString& select) {
     }
     if (selectRow < 0 && row > 0) selectRow = 0;
     if (selectRow >= 0) sessionList->setCurrentRow(selectRow);
+    updateRowColours();
     sessionList->setVisible(row > 0);
+    emptyBox->setVisible(row == 0);
+    addButton->setVisible(row > 0);
     emptyNote->setVisible(row == 0);
     refresh();
+}
+// The selected row's text takes the highlighted-text colour so it reads on the selection colour; the others are dim.
+void MainWindow::updateRowColours() {
+    for (int i = 0; i < sessionList->count(); ++i) {
+        auto* item = sessionList->item(i);
+        auto* line = sessionList->itemWidget(item);
+        if (!line || item->data(Qt::UserRole + 1).toBool()) continue;
+        const bool selected = item == sessionList->currentItem();
+        for (auto* label : line->findChildren<QLabel*>()) {
+            if (label->objectName() == "sessionName" && !selected) label->setPalette(QPalette());
+            else if (label->objectName() == "sessionDetail" && !selected) frondDimText::apply(label);
+            else if (selected && (label->objectName() == "sessionName" || label->objectName() == "sessionDetail")) {
+                auto palette = label->palette();
+                for (auto group : {QPalette::Active, QPalette::Inactive})
+                    palette.setColor(group, QPalette::WindowText, sessionList->palette().color(group, QPalette::HighlightedText));
+                label->setPalette(palette);
+            }
+        }
+    }
 }
 // Rename, Export and Delete for one session; each action looks the session up again when used.
 QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
@@ -3538,14 +3896,21 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
     auto* exportAction = menu->addAction(tr("Export…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportSession(path); }); });
     exportAction->setObjectName("exportSession");
     exportAction->setEnabled(info.saved && !info.old && (!zaurus || (!client.running() && !busy && !frondSessions::inUse(path))));
+    const bool settingsFree = !info.old && !client.running() && !busy && !frondSessions::inUse(path);
+    auto* exportSettingsAction = menu->addAction(tr("Export settings…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportMachineSettings(path); }); });
+    exportSettingsAction->setObjectName("exportMachineSettings");
+    exportSettingsAction->setEnabled(settingsFree);
+    auto* importSettingsAction = menu->addAction(tr("Import settings…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { importMachineSettings(path); }); });
+    importSettingsAction->setObjectName("importMachineSettings");
+    importSettingsAction->setEnabled(settingsFree);
     auto* remove = menu->addAction(tr("Delete"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { deleteSession(path); }); });
     remove->setObjectName("deleteSession");
     return menu;
 }
 frondSessions::Preferences MainWindow::defaultPreferences(frondFirmware::Device device) const {
     const frondSessions::Preferences fresh;
-    const auto scale = fittingScaleQuarters(device, fresh.showKeyboard, fresh.jogControls);
-    frondSessions::Preferences prefs{std::clamp(settings.value("windowScale", scale).toInt(), 4, 8),
+    const auto scale = fittingScaleQuarters(device, fresh.showKeyboard, fresh.jogControls, false, fresh.netPadPortrait);
+    frondSessions::Preferences prefs{frondSessions::sizeChoice(settings.value("windowScale", frondSessions::sizeFloor(scale)).toInt()),
             settings.value("smoothLcd", false).toBool(), settings.value("audio", true).toBool(),
             settings.value("fastAudio", false).toBool()};
     // A new machine starts with its peripherals off.
@@ -3597,7 +3962,7 @@ void MainWindow::editSession(const QString& path) {
     const auto info = infoFor(path);
     if (info.old) return;
     QLockFile lock(path + ".lock"); lock.setStaleLockTime(0);
-    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This session is open in another Frond."));
+    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This machine is open in another Frond."));
     frondSessions::Preferences prefs;
     const auto device = frondFirmware::deviceFromId(info.device);
     if (const auto error = loadPreferences(path, device, &prefs); !error.isEmpty()) return failure(error);
@@ -3605,6 +3970,7 @@ void MainWindow::editSession(const QString& path) {
         if (const auto* image = frondAudio::sessionMdeImage(info.path)) prefs.mdeImage = QString::fromLatin1(image->id);
     }
     MachineSettingsDialog dialog(device, prefs, this);
+    dialog.controls->controlsSources = controlsSources(path, device);
     dialog.controls->setFirmwareRoot(firmwareRoot());
     if (sibo::supportsThreeFax(int(device)) &&
         QFileInfo(frondSessions::machineDirOf(path) + "/cards/" + sibo::threeFaxRomFile).isFile()) {
@@ -3619,8 +3985,7 @@ void MainWindow::editSession(const QString& path) {
     if (frondDesktopSync::available(frondDesktopSync::protocol(device))) {
         auto* sync = new QPushButton(tr("Sync settings…"), &dialog);
         sync->setObjectName("machineSyncSettings");
-        auto* layout = qobject_cast<QVBoxLayout*>(dialog.layout());
-        layout->insertWidget(layout->count() - 1, sync, 0, Qt::AlignLeft);
+        dialog.controls->addToConnections(sync);
         connect(sync, &QPushButton::clicked, &dialog, [this, path, &dialog] { editSyncSettings(path, &dialog); });
     }
     if (dialog.exec() != QDialog::Accepted) return;
@@ -3730,7 +4095,7 @@ void MainWindow::exportSession(const QString& path) {
     if (!info.saved) return;
     const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device));
     if (zaurus && (client.running() || busy)) return;
-    const auto target = outputFile(tr("Export"), tr("Frond sessions (*.frond)"), info.name + ".frond");
+    const auto target = outputFile(tr("Export"), tr("Frond machines (*.frond)"), info.name + ".frond");
     if (target.isEmpty()) return;
     if (!confirmReplace(frondSessions::exportDestDir(target))) return;
     // Copying and packing a T|X takes a couple of seconds, so it runs on a worker behind a progress
@@ -3748,12 +4113,12 @@ void MainWindow::exportSession(const QString& path) {
     if (cardsWindow) cardsWindow->refresh();
     if (error == frondSessions::cancelledText()) return;
     if (!error.isEmpty()) failure(error);
-    else notify(tr("Session exported to %1.").arg(frondSessions::exportDestDir(target)));
+    else notify(tr("Machine exported to %1.").arg(frondSessions::exportDestDir(target)));
 }
 void MainWindow::deleteSession(const QString& path) {
     const auto info = infoFor(path);
     // A card in the machine goes back to Cards; the dialog says so.
-    QString question = tr("Delete %1?").arg(info.name);
+    QString question = tr("Delete %1?").arg(info.name) + ' ' + tr("Its saved state and settings are deleted.");
     if (frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device)) &&
         QFileInfo::exists(frondSessions::machineDirOf(path) + '/' + frondSessions::zaurusExternalCf)) {
         question += ' ' + tr("Its external CF image will also be deleted.");
@@ -3774,8 +4139,7 @@ void MainWindow::deleteSession(const QString& path) {
         else if (version == 6 && frondCards::v6HasCard(info.path))
             question += ' ' + tr("Its card stays in Cards.");
     }
-    if (QMessageBox::question(this, tr("Delete"), question,
-                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    if (!confirmVerb(this, tr("Delete"), question, tr("Delete"))) return;
     const auto last = canonicalSession(path);
     const auto error = runCardJob(this, tr("Deleting %1…").arg(info.name), [&](const frondSessions::CopyProgress& progress) {
         return frondSessions::remove(info, progress);
@@ -3789,7 +4153,7 @@ QString MainWindow::importSession(const QString& path) {
     QString name;
     const auto folder = sessionFolder();
     // A packed NAND is unpacked and checked on a worker behind a progress dialog.
-    const auto error = runCardJob(this, tr("Importing the session…"), [&](const frondSessions::CopyProgress& progress) {
+    const auto error = runCardJob(this, tr("Importing the machine…"), [&](const frondSessions::CopyProgress& progress) {
         return frondSessions::importFile(folder, path, &name, progress);
     });
     if (error.isEmpty()) refreshSessions(frondSessions::filePath(sessionFolder(), name));
@@ -3802,12 +4166,194 @@ QString MainWindow::importSession(const QString& path) {
 }
 void MainWindow::importSessionDialog() {
     if (client.running()) return;
-    const auto path = QFileDialog::getOpenFileName(this, tr("Import session"), {}, tr("Frond sessions (*.frond *.session *.zip);;All files (*)"));
+    const auto path = QFileDialog::getOpenFileName(this, tr("Import machine"), {}, tr("Frond machines (*.frond *.session *.zip);;All files (*)"));
     if (path.isEmpty()) return;
     const auto error = importSession(path);
     if (error == frondSessions::cancelledText()) return;
     if (!error.isEmpty()) failure(error);
-    else notify(tr("Session imported."));
+    else notify(tr("Machine imported."));
+}
+// The other machines of this device, with the controller map each has.
+QList<ControlsSource> MainWindow::controlsSources(const QString& excludePath, frondFirmware::Device device) {
+    QList<ControlsSource> sources;
+    const auto& profile = frondFirmware::profile(device);
+    for (const auto& info : frondSessions::list(sessionFolder())) {
+        if (info.old || info.path == excludePath || frondFirmware::deviceFromId(info.device) != device) continue;
+        frondSessions::Preferences prefs;
+        if (!frondSessions::readPreferences(info.path, &prefs, frondFirmware::fastByDefault(device))) continue;
+        sources.append({info.name, controllerMapFor(prefs, profile), !prefs.controllerMapSet});
+    }
+    return sources;
+}
+QJsonObject MainWindow::appSettingsObject() const {
+    return frondSettingsFile::appObject(settings.value("resume", true).toBool(), settings.value("allowUnsupportedRoms", false).toBool(),
+                                        settings.value("gdbServer", false).toBool(), settings.value("gdbPort", 2159).toInt(),
+                                        settings.value("gdbNetwork", false).toBool(), appTouchControls());
+}
+void MainWindow::applyAppSettings(const QJsonObject& object) {
+    // The dialog's boxes write the settings as they change.
+    settingsDialog->resume->setChecked(object.value("resume").toBool());
+    settingsDialog->allowUnsupportedRoms->setChecked(object.value("allowUnsupportedRoms").toBool());
+    settingsDialog->gdbServer->setChecked(object.value("debugger").toBool());
+    settingsDialog->gdbPort->setValue(object.value("debuggerPort").toInt());
+    settingsDialog->gdbNetwork->setChecked(object.value("debuggerNetwork").toBool());
+    settingsDialog->touchControls->setCurrentIndex(std::max(0, settingsDialog->touchControls->findData(object.value("touchControls").toString())));
+}
+// Asks whether the settings go in one file or in one for the app and one for each machine.
+void MainWindow::exportSettings() {
+    QMessageBox ask(QMessageBox::Question, tr("Export settings"), tr("Put everything in one file, or make one file for the app and one for each machine?"), QMessageBox::NoButton, this);
+    auto* one = ask.addButton(tr("One file"), QMessageBox::AcceptRole);
+    auto* separate = ask.addButton(tr("Separate files"), QMessageBox::AcceptRole);
+    ask.addButton(QMessageBox::Cancel);
+    ask.exec();
+    if (ask.clickedButton() != one && ask.clickedButton() != separate) return;
+    QJsonArray machines;
+    QList<QPair<QString, QJsonObject>> entries;
+    for (const auto& info : frondSessions::list(sessionFolder())) {
+        if (info.old) continue;
+        const auto device = frondFirmware::deviceFromId(info.device);
+        frondSessions::Preferences prefs;
+        if (device == frondFirmware::Device::automatic || !frondSessions::readPreferences(info.path, &prefs, frondFirmware::fastByDefault(device))) continue;
+        const auto entry = frondSettingsFile::machineEntry(info.name, info.device, prefs);
+        machines.append(entry);
+        entries.append({info.name, entry});
+    }
+    auto write = [&](const QString& file, const QByteArray& bytes) {
+        QSaveFile out(file);
+        if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) {
+            failure(tr("Couldn't write %1.").arg(QFileInfo(file).fileName()));
+            return false;
+        }
+        return true;
+    };
+    if (ask.clickedButton() == one) {
+        const auto file = QFileDialog::getSaveFileName(this, tr("Export settings"), QDir::homePath() + "/Frond settings.json", tr("Frond settings (*.json)"));
+        if (file.isEmpty()) return;
+        if (write(file, frondSettingsFile::fileBytes(appSettingsObject(), machines))) notify(tr("Settings exported."));
+        return;
+    }
+    const auto folder = QFileDialog::getExistingDirectory(this, tr("Export settings to a folder"), QDir::homePath());
+    if (folder.isEmpty()) return;
+    QStringList existing;
+    if (QFileInfo::exists(folder + "/Frond app settings.json")) existing << "Frond app settings.json";
+    for (const auto& [name, entry] : entries) {
+        const auto file = frondSessions::cleanName(name) + " settings.json";
+        if (QFileInfo::exists(folder + '/' + file)) existing << file;
+    }
+    if (!existing.isEmpty() &&
+        QMessageBox::question(this, tr("Export settings"), tr("These files are already there. Replace them?") + "\n\n" + existing.join('\n'),
+                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    if (!write(folder + "/Frond app settings.json", frondSettingsFile::fileBytes(appSettingsObject(), {}))) return;
+    for (const auto& [name, entry] : entries)
+        if (!write(folder + '/' + frondSessions::cleanName(name) + " settings.json", frondSettingsFile::fileBytes({}, QJsonArray{entry}))) return;
+    notify(tr("Settings exported."));
+}
+// Shows what a file would change and applies it once confirmed. Machines are matched by name; one for another device or
+// one that is open is left out and the box says so.
+void MainWindow::importSettingsDialog() {
+    if (client.running() || busy) return failure(tr("Stop the running machine first."));
+    const auto file = QFileDialog::getOpenFileName(this, tr("Import settings"), {}, tr("Frond settings (*.json);;All files (*)"));
+    if (file.isEmpty()) return;
+    QFile in(file);
+    if (!in.open(QIODevice::ReadOnly)) return failure(tr("Couldn't read that file."));
+    const auto parsed = frondSettingsFile::parse(in.read(8 << 20));
+    if (!parsed.error.isEmpty()) return failure(parsed.error);
+    QStringList lines;
+    const auto app = parsed.app.isEmpty() ? QJsonObject() : frondSettingsFile::appApply(appSettingsObject(), parsed.app);
+    if (!parsed.app.isEmpty()) {
+        const auto changes = frondSettingsFile::appChanges(appSettingsObject(), parsed.app);
+        lines << tr("App settings") + (changes.isEmpty() ? tr(": no changes") : QString());
+        for (const auto& line : changes) lines << "    " + line;
+    }
+    struct Job { QString path; frondFirmware::Device device; frondSessions::Preferences prefs; };
+    QList<Job> jobs;
+    QSet<QString> usedPaths;
+    for (const auto& value : parsed.machines) {
+        const auto entry = value.toObject();
+        const auto name = entry.value("name").toString();
+        const auto infos = frondSessions::list(sessionFolder());
+        const auto found = std::find_if(infos.begin(), infos.end(), [&](const frondSessions::Info& i) { return !i.old && i.name == name; });
+        if (found == infos.end()) { lines << tr("%1: not set up here, left out").arg(name); continue; }
+        if (std::count_if(infos.begin(), infos.end(), [&](const frondSessions::Info& i) { return !i.old && i.name == name; }) > 1) {
+            lines << tr("%1: more than one machine has this name, left out").arg(name); continue;
+        }
+        if (usedPaths.contains(found->path)) { lines << tr("%1: already given settings from this file, left out").arg(name); continue; }
+        usedPaths.insert(found->path);
+        const auto device = frondFirmware::deviceFromId(found->device);
+        if (const auto why = frondSettingsFile::refuse(entry, device); !why.isEmpty()) { lines << tr("%1: left out. %2").arg(name, why); continue; }
+        if (frondSessions::inUse(found->path)) { lines << tr("%1: open in another Frond, left out").arg(name); continue; }
+        frondSessions::Preferences before;
+        if (!frondSessions::readPreferences(found->path, &before, frondFirmware::fastByDefault(device))) { lines << tr("%1: couldn't read its settings, left out").arg(name); continue; }
+        const auto after = frondSettingsFile::applyMachine(before, entry, device);
+        const auto changes = frondSettingsFile::machineChanges(before, after);
+        lines << name + (changes.isEmpty() ? tr(": no changes") : QString());
+        for (const auto& line : changes) lines << "    " + line;
+        if (!changes.isEmpty()) jobs.append({found->path, device, after});
+    }
+    const bool appChanged = !parsed.app.isEmpty() && !frondSettingsFile::appChanges(appSettingsObject(), parsed.app).isEmpty();
+    if (jobs.isEmpty() && !appChanged) {
+        QMessageBox::information(this, tr("Import settings"), tr("Nothing to change.") + "\n\n" + lines.join('\n'));
+        return;
+    }
+    if (QMessageBox::question(this, tr("Import settings"), tr("These settings will change:") + "\n\n" + lines.join('\n'),
+                              QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (appChanged) applyAppSettings(app);
+    QStringList failed;
+    for (const auto& job : jobs) {
+        QLockFile lock(job.path + ".lock"); lock.setStaleLockTime(0);
+        if (!frondSessions::tryLockSession(lock, job.path)) { failed << tr("%1: open in another Frond").arg(infoFor(job.path).name); continue; }
+        if (const auto error = frondSessions::writePreferences(job.path, job.prefs); !error.isEmpty()) failed << infoFor(job.path).name + ": " + error;
+    }
+    refreshSessions();
+    if (failed.isEmpty()) notify(tr("Settings imported."));
+    else failure(tr("Some machines weren't changed."), failed.join('\n'));
+}
+void MainWindow::exportMachineSettings(const QString& path) {
+    const auto info = infoFor(path);
+    const auto device = frondFirmware::deviceFromId(info.device);
+    if (info.old || device == frondFirmware::Device::automatic) return;
+    frondSessions::Preferences prefs;
+    if (!frondSessions::readPreferences(path, &prefs, frondFirmware::fastByDefault(device))) return failure(tr("Couldn't read the machine settings."));
+    const auto file = QFileDialog::getSaveFileName(this, tr("Export settings"), QDir::homePath() + '/' + frondSessions::cleanName(info.name) + " settings.json",
+                                                   tr("Frond settings (*.json)"));
+    if (file.isEmpty()) return;
+    const auto bytes = frondSettingsFile::fileBytes({}, QJsonArray{frondSettingsFile::machineEntry(info.name, info.device, prefs)});
+    QSaveFile out(file);
+    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) return failure(tr("Couldn't write %1.").arg(QFileInfo(file).fileName()));
+    notify(tr("Settings exported."));
+}
+// One machine's settings and controls from a file, which must be for the same device.
+void MainWindow::importMachineSettings(const QString& path) {
+    if (client.running() || busy) return failure(tr("Stop the running machine first."));
+    const auto info = infoFor(path);
+    const auto device = frondFirmware::deviceFromId(info.device);
+    if (info.old || device == frondFirmware::Device::automatic) return;
+    const auto file = QFileDialog::getOpenFileName(this, tr("Import settings"), {}, tr("Frond settings (*.json);;All files (*)"));
+    if (file.isEmpty()) return;
+    QFile in(file);
+    if (!in.open(QIODevice::ReadOnly)) return failure(tr("Couldn't read that file."));
+    const auto parsed = frondSettingsFile::parse(in.read(8 << 20));
+    if (!parsed.error.isEmpty()) return failure(parsed.error);
+    if (parsed.machines.isEmpty()) return failure(tr("That file has no machine settings in it."));
+    // The entry with this machine's name, else the only one.
+    QJsonObject entry;
+    for (const auto& value : parsed.machines) if (value.toObject().value("name").toString() == info.name) entry = value.toObject();
+    if (entry.isEmpty()) {
+        if (parsed.machines.size() != 1) return failure(tr("That file has settings for several machines and none named %1.").arg(info.name));
+        entry = parsed.machines.first().toObject();
+    }
+    if (const auto why = frondSettingsFile::refuse(entry, device); !why.isEmpty()) return failure(why);
+    QLockFile lock(path + ".lock"); lock.setStaleLockTime(0);
+    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This machine is open in another Frond."));
+    frondSessions::Preferences before;
+    if (!frondSessions::readPreferences(path, &before, frondFirmware::fastByDefault(device))) return failure(tr("Couldn't read the machine settings."));
+    const auto after = frondSettingsFile::applyMachine(before, entry, device);
+    const auto changes = frondSettingsFile::machineChanges(before, after);
+    if (changes.isEmpty()) return (void)QMessageBox::information(this, tr("Import settings"), tr("Nothing to change."));
+    if (QMessageBox::question(this, tr("Import settings"), tr("These settings of %1 will change:").arg(info.name) + "\n\n" + changes.join('\n'),
+                              QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (const auto error = frondSessions::writePreferences(path, after); !error.isEmpty()) return failure(error);
+    notify(tr("Settings imported."));
 }
 void MainWindow::showFirmware(frondFirmware::Device device) {
     FirmwareDialog dialog(firmwareRoot(), device, this);
@@ -3842,10 +4388,10 @@ void MainWindow::addDevice() {
     const auto chosenCards = dialog.chosenCards();
     const auto name = frondSessions::reserve(sessionFolder(), frondFirmware::deviceName(device), frondFirmware::deviceId(device));
     if (name.isEmpty())
-        return failure(tr("Could not create the session storage directory."));
+        return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
     const auto path = frondSessions::filePath(sessionFolder(), name);
     QLockFile lock(path + ".lock"); lock.setStaleLockTime(0);
-    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This session is open in another Frond."));
+    if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This machine is open in another Frond."));
     if (frondFirmware::psionBootSetup(device)) {
         const bool netBook = frondFirmware::isNetBook(device);
         const auto dir = frondSessions::machineDirOf(path);
@@ -3906,11 +4452,11 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
         if (!error.isEmpty() && error != frondSessions::cancelledText()) failure(error);
         return;
     }
-    if (!QDir().mkpath(sessionFolder())) return failure(tr("Could not create the session storage directory."));
+    if (!QDir().mkpath(sessionFolder())) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
     const auto resolved = frondSessions::locate(sessionFolder(), QFileInfo(path).absoluteFilePath());
     const auto source = QFileInfo(resolved).canonicalFilePath();
     if (source.isEmpty() || !(QFileInfo(source).isFile() || QFileInfo(source).isDir()))
-        return failure(tr("Choose an existing session file."));
+        return failure(tr("Choose an existing machine file."));
     // Compare canonical paths so an XDG data directory symlink does not clone on every resume.
     const auto managedRoot = QFileInfo(sessionFolder()).canonicalFilePath();
     const auto load = QFileInfo(source).isDir() ? frondSessions::sessionFrondIn(source) : source;
@@ -3919,7 +4465,7 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
     if (frondFirmware::isZaurus(device) || frondFirmware::isSibo(device)) {
         if (!source.startsWith(managedRoot + '/')) {
             QString name;
-            const auto error = runCardJob(this, tr("Importing the session…"), [&](const frondSessions::CopyProgress& progress) {
+            const auto error = runCardJob(this, tr("Importing the machine…"), [&](const frondSessions::CopyProgress& progress) {
                 return frondSessions::importFile(managedRoot, source, &name, progress);
             });
             if (!error.isEmpty()) {
@@ -3944,14 +4490,14 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
         // copies or extracts the cards into that folder and runs from there, so the original
         // and the folder around it stay as they were.
         const auto name = frondSessions::reserve(managedRoot, frondFirmware::deviceName(device), frondFirmware::deviceId(device));
-        if (name.isEmpty()) return failure(tr("Could not create the session storage directory."));
+        if (name.isEmpty()) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
         target = frondSessions::filePath(managedRoot, name);
         arguments << "--work-folder" << frondSessions::machineDir(managedRoot, name);
         QFile work(frondSessions::workPath(target));
         if (!work.open(QIODevice::WriteOnly)) {
             QFile::remove(frondSessions::markerPath(target));
             frondSessions::removeMachineFolder(frondSessions::machineDirOf(target));
-            return failure(tr("Could not create the session storage directory."));
+            return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
         }
         reserved = true;
     }
@@ -3981,7 +4527,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     QStringList arguments;
     if (info.saved) {
         const auto source = QFileInfo(info.path).canonicalFilePath();
-        if (source.isEmpty()) return failure(tr("Choose an existing session file."));
+        if (source.isEmpty()) return failure(tr("Choose an existing machine file."));
         arguments << source;
         // A machine added with an unsupported ROM keeps opening it. A Treo session records the flag itself, and the
         // selected firmware variant may not be the session's.
@@ -4031,7 +4577,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
             arguments << "--ram-size" << QString::number(ram);
         }
     }
-    if (!QDir().mkpath(sessionFolder())) return failure(tr("Could not create the session storage directory."));
+    if (!QDir().mkpath(sessionFolder())) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
     const auto folder = frondSessions::machineDirOf(canonicalSession(info.path));
     if (frondFirmware::psionBootSetup(device) && !info.saved) {
         const bool netBook = frondFirmware::isNetBook(device);
@@ -4059,7 +4605,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     }
     // A new machine runs in its own folder, where cards above 128 MB live until the first save.
     if (!info.saved) {
-        if (!QDir().mkpath(folder)) return failure(tr("Could not create the session storage directory."));
+        if (!QDir().mkpath(folder)) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
         if (QFileInfo(folder).canonicalFilePath() != QFileInfo(sessionFolder()).canonicalFilePath())
             arguments << "--work-folder" << folder;
     }
@@ -4091,12 +4637,12 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     sessionLock->setStaleLockTime(0);
     if (!sessionLock->tryLock()) {
         sessionLock.reset();
-        return failure(tr("This working session is already open, or its lock file could not be created."));
+        return failure(tr("This machine is already open, or its lock file could not be created."));
     }
     // A core left running by a Frond that stopped still holds the session while it saves.
     if (frondSessions::coreRunning(sessionPath)) {
         sessionLock.reset();
-        return failure(tr("The device that last ran this session is still saving it. Try again in a moment."));
+        return failure(tr("The Frond that last ran this machine is still saving it. Try again in a moment."));
     }
     if (!QFileInfo::exists(frondSessions::preferencesPath(target)) && !arguments.isEmpty() &&
         frondSessions::readPreferences(arguments.first(), &runningPreferences, frondFirmware::fastByDefault(startDevice))) {
@@ -4178,15 +4724,22 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // Draw a 160-pixel Palm LCD at twice its pixel size at 1×.
     const auto& lcd = frondFirmware::profile(startDevice).frontend;
     const bool lowRes = lcd.width == 160 || (m68k && lcd.height == 160);
-    arguments << "--window-scale" << QString::number(runningPreferences.scale / (lowRes ? 2.0 : 4.0));
+    // The core's window is in device pixels on X11, so the size follows the screen's scale factor. Windows and macOS windows scale themselves.
+    const double ratio = QGuiApplication::platformName() == QLatin1String("xcb") ? devicePixelRatioF() : 1.0;
+    resolvedScale = sizeQuartersFor(runningPreferences, startDevice);
+    arguments << "--window-scale" << QString::number(std::min(8.0, resolvedScale / (lowRes ? 2.0 : 4.0) * ratio));
     // The Palm's window follows Frond's window when it is embedded.
     embedWanted = runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED"));
     embedTried = embedded = false;
     // fit, so the Palm takes the window's size at the quarter steps too; whole would floor 1.25x to 1x.
-    const bool screenOnlyChoice = frondFirmware::screenOnlyChoice(startDevice);
-    if (embedWanted || screenOnlyChoice) arguments << "--window-fit" << "fit";
+    const bool caseFits = frondFirmware::caseFitsWindow(startDevice);
+    if (embedWanted || caseFits) arguments << "--window-fit" << "fit";
     if (embedWanted) arguments << "--window-hidden";
-    if (screenOnlyChoice && runningPreferences.screenOnly) arguments << "--hide-buttons";
+    // A controller already plugged in is only known once the core says, which then hides them.
+    controllerConnected = false;
+    touchHiddenNow = frondSessions::touchHidden(runningPreferences.touchControls, appTouchControls(), false);
+    if (buttonsHidden()) arguments << "--hide-buttons";
+    buttonsHiddenSent = buttonsHidden();
     runningBar->setBarShown(runningPreferences.barShown);
     if (runningPreferences.smooth) arguments << "--smooth-lcd";
     if (m68k) {
@@ -4604,6 +5157,7 @@ void MainWindow::showControls() {
         controllerMapUnsent = QString::fromStdString(map.encode());
         if (!stopping && client.available() && send("controller-map", controllerMapUnsent)) controllerMapUnsent.clear();
     });
+    dialog.setCopySources(controlsSources(sessionPath, runningDevice));
     dialog.exec();
 }
 void MainWindow::showSyncManager() {
@@ -4652,7 +5206,7 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
                                        frondDesktopSync::cradleHotSync(device) &&
                                            deviceProfileNetworkHotSync5(frondFirmware::profile(device)),
                                        int(device) != deviceTypePsionSeries5 && int(device) != deviceTypeOregonOsaris && !frondFirmware::isGeofox(device),
-                                       frondFirmware::isMde(device))) return false;
+                                       frondFirmware::isMde(device) || int(device) == deviceTypeIpaq210)) return false;
     if (syncWindow) syncWindow->refresh();
     if (client.available() && frondFirmware::capabilities(runningDevice).modem && frondFirmware::runs68k(runningDevice)) send("modem-sync", modemSyncArgument());
     if (client.running()) attachBluetooth();
@@ -4948,7 +5502,7 @@ void MainWindow::usbPortReply(bool switched, const QString& message) {
         savePeripherals();
     }
     if (state.port == "wifi" && printerPanel->port() == "wifi") printerPanel->setLinkReadout(frondPrint::wifiReadout(state));
-    if (switched && !stopping) notify(tr("Running. Sessions save automatically on close."));
+    if (switched && !stopping) notify(tr("Running. Machines save automatically on close."));
 }
 frond::PrintText MainWindow::printerText(const PrintSource& src) const {
     const auto* bytes = reinterpret_cast<const uint8_t*>(src.held.constData());
@@ -5090,7 +5644,7 @@ void MainWindow::save(bool saveAs) {
         return;
     }
     if (frondFirmware::isZaurus(runningDevice)) return;
-    const auto path = outputFile(tr("Save a Copy"), tr("Frond sessions (*.frond)"), deviceLabel() + ".frond");
+    const auto path = outputFile(tr("Save a copy"), tr("Frond machines (*.frond)"), deviceLabel() + ".frond");
     if (path.isEmpty()) return;
     saveCopyTo(path);
 }
@@ -5113,17 +5667,17 @@ void MainWindow::saveCopyTo(const QString& path) {
     const auto dest = frondSessions::exportDestDir(path);
     if (QFileInfo(dest).canonicalFilePath() == QFileInfo(frondSessions::machineDirOf(sessionPath)).canonicalFilePath() &&
         QFileInfo(dest).exists())
-        return failure(tr("That is the session itself."));
+        return failure(tr("That is the machine itself."));
     if (!confirmReplace(dest)) return;
     const auto name = QFileInfo(dest).fileName();
     const auto destFrond = dest + '/' + name + ".frond";
     copyLock = std::make_unique<QLockFile>(destFrond + ".lock"); copyLock->setStaleLockTime(0);
-    if (frondSessions::isMachineFolder(dest) && !frondSessions::tryLockSession(*copyLock, destFrond)) { copyLock.reset(); return failure(tr("This session is open in another Frond.")); }
+    if (frondSessions::isMachineFolder(dest) && !frondSessions::tryLockSession(*copyLock, destFrond)) { copyLock.reset(); return failure(tr("This machine is open in another Frond.")); }
     // The core saves the copy into a staging folder; the working session's files stay as they are.
     copyStaging = frondSessions::makeStaging(dest);
     if (copyStaging.isEmpty() || !QDir().mkdir(copyStaging + '/' + name)) {
         frondSessions::removeStaging(copyStaging); copyStaging.clear(); copyLock.reset();
-        return failure(tr("Couldn't save the session."));
+        return failure(tr("Couldn't save the machine."));
     }
     pendingCopy = dest;
     savingPath = copyStaging + '/' + name + '/' + name + ".frond";
@@ -5139,7 +5693,7 @@ bool MainWindow::confirmReplace(const QString& dest) {
         return false;
     }
     if (!existing) return true;
-    return QMessageBox::question(this, tr("Replace"), tr("Replace the session %1?").arg(QFileInfo(dest).fileName()),
+    return QMessageBox::question(this, tr("Replace"), tr("Replace the machine %1?").arg(QFileInfo(dest).fileName()),
                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes;
 }
 // Asks the core for the RAM databases when the Applications panel is open and the core is free.
@@ -5157,6 +5711,7 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
         else notify(QString());
     }
     if (deleteApp.active && deleteApp.lookup) { deleteLookup(ok, message, all); return; }
+    if (palmBackup.active) { palmBackupListed(ok, message, all); return; }
     if (internalFiles) {
         // A failed list keeps the last one and says why; it isn't asked for again until the next change.
         internalFiles->setDatabases(ok ? all : knownDatabases);
@@ -5291,6 +5846,72 @@ void MainWindow::psionBackup(bool restore) {
         return;
     send(restore ? "psion-restore" : "psion-backup", folder);
 }
+// Back up… and Restore… on a Palm: pick the folder, then read the machine's database list, which
+// decides what is exported or installed.
+void MainWindow::palmBackupStart(bool restore) {
+    if (!client.available() || busy || stopping || internalJob.active || palmBackup.active || deleteApp.active ||
+        exchangeStage != ExchangeStage::None || installTotal > 0)
+        return;
+    const auto folder = QFileDialog::getExistingDirectory(this, restore ? tr("Restore from a backup folder") : tr("Back up to a folder"));
+    if (folder.isEmpty()) return;
+    palmBackup = {};
+    palmBackup.active = true;
+    palmBackup.restore = restore;
+    palmBackup.folder = folder;
+    if (!send("db-list", "wake")) palmBackup = {};
+}
+void MainWindow::palmBackupListed(bool ok, const QString& message, const std::vector<runningRules::Database>& all) {
+    const auto job = palmBackup;
+    palmBackup = {};
+    if (!ok) { refresh(); return failure(message); }
+    if (!job.restore) {
+        if (all.empty()) { refresh(); return failure(tr("There are no databases to back up.")); }
+        const auto name = tr("Palm backup %1").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HHmmss"));
+        // A new folder: one that exists already gets " 2" and so on.
+        auto target = QDir(job.folder).filePath(name);
+        for (int n = 2; QFileInfo::exists(target); ++n) target = QDir(job.folder).filePath(name + QStringLiteral(" %1").arg(n));
+        if (!QDir().mkpath(target)) { refresh(); return failure(tr("Couldn't make the folder %1.").arg(target)); }
+        palmBackup.all = all;
+        palmBackup.done.clear();
+        palmBackup.target = target;
+        internalJob.temp = std::make_shared<QTemporaryDir>();
+        QList<QPair<QString, QString>> commands;
+        for (size_t i = 0; i < all.size(); ++i)
+            commands << qMakePair(QStringLiteral("export-db"), internalJob.temp->filePath(QString::number(i) + ".zip") + "\n" + all[i].name);
+        startInternal("backup", commands, target);
+        return;
+    }
+    const auto files = runningRules::backupFiles(QDir(job.folder).entryList(QDir::Files));
+    if (files.isEmpty()) { refresh(); return failure(tr("That folder has no PRC or PDB files.")); }
+    auto plan = runningRules::restorePlan(files, [&](const QString& f) {
+        QFile file(QDir(job.folder).filePath(f));
+        return file.open(QIODevice::ReadOnly) ? runningRules::headerName(file.read(32)) : QString();
+    }, all);
+    if (!plan.present.isEmpty()) {
+        QMessageBox box(QMessageBox::Question, tr("Restore"),
+                        tr("%1 of %2 databases are already on this machine. Replace them with the backup's?").arg(plan.present.size()).arg(files.size()),
+                        QMessageBox::NoButton, this);
+        box.setObjectName("palmRestoreAsk");
+        auto* skip = box.addButton(tr("Skip them"), QMessageBox::NoRole);
+        auto* replace = box.addButton(tr("Replace them"), QMessageBox::YesRole);
+        auto* cancel = box.addButton(tr("Cancel"), QMessageBox::RejectRole);
+        box.setDefaultButton(skip);
+        box.setEscapeButton(cancel);
+        box.exec();
+        if (box.clickedButton() == cancel || !box.clickedButton()) { refresh(); return; }
+        if (box.clickedButton() == replace) { plan.fresh = files; plan.present.clear(); }
+    }
+    palmBackup.skipped = plan.present;
+    QList<QPair<QString, QString>> commands;
+    for (const auto& f : plan.fresh) commands << qMakePair(QStringLiteral("install"), QDir(job.folder).filePath(f));
+    if (commands.isEmpty()) {
+        const auto skipped = palmBackup.skipped;
+        palmBackup = {};
+        refresh();
+        return notify(tr("Nothing to restore: %1 already on this machine.").arg(skipped.join(", ")), 10000);
+    }
+    startInternal("restore", commands);
+}
 // Asks for db-list for the Internal window (psion-files for a Psion's C: drive) once the core is free.
 void MainWindow::listInternal() {
     if (!internalListWanted || !internalFiles || !client.available() || busy || stopping || internalJob.active ||
@@ -5331,10 +5952,14 @@ void MainWindow::internalNext() {
 }
 void MainWindow::internalReply(bool ok, const QString& message, bool cancelled) {
     if (cancelled) internalJob.queue.clear();
-    if (ok) internalJob.done++;
-    else {
+    if (ok) {
+        internalJob.done++;
+        if (internalJob.kind == "backup")
+            for (const auto& d : palmBackup.all)
+                if (d.name == internalJob.current) { palmBackup.done.push_back(d); break; }
+    } else {
         internalJob.failed << internalJob.current + ": " + message;
-        if (internalJob.kind == "export") internalJob.zips.removeLast();
+        if (internalJob.kind == "export" || internalJob.kind == "backup") internalJob.zips.removeLast();
     }
     internalNext();
 }
@@ -5343,15 +5968,41 @@ void MainWindow::internalDone() {
     internalJob = {};
     appsStale = true;
     QString message;
-    if (job.kind == "export") {
+    if (job.kind == "export" || job.kind == "backup") {
         int files = 0;
-        for (const auto& zip : job.zips) {
-            QString error;
-            const int n = frondCardFiles::unzipInto(zip, job.folder, &error);
-            if (n < 0) job.failed << error;
-            else files += n;
+        if (job.kind == "backup") {
+            // Each database unpacks on its own, then goes into the folder under a name not used yet.
+            QSet<QString> taken;
+            std::vector<std::pair<runningRules::Database, QString>> written;
+            for (int i = 0; i < job.zips.size() && i < int(palmBackup.done.size()); ++i) {
+                const auto scratch = QDir(job.folder).filePath(QStringLiteral(".unpack"));
+                QDir(scratch).removeRecursively();
+                QString error;
+                if (frondCardFiles::unzipInto(job.zips[i], scratch, &error) < 0) { job.failed << error; continue; }
+                for (const auto& f : QDir(scratch).entryList(QDir::Files, QDir::Name)) {
+                    const auto name = runningRules::uniqueFile(f, &taken);
+                    if (QFile::rename(QDir(scratch).filePath(f), QDir(job.folder).filePath(name))) {
+                        written.emplace_back(palmBackup.done[i], name);
+                        files++;
+                    } else job.failed << tr("Couldn't write %1.").arg(name);
+                }
+                QDir(scratch).removeRecursively();
+            }
+            QFile list(QDir(job.folder).filePath(runningRules::backupListName()));
+            if (!list.open(QIODevice::WriteOnly) || list.write(runningRules::backupList(written).toUtf8()) < 0)
+                job.failed << tr("Couldn't write %1.").arg(runningRules::backupListName());
+            message = tr("Backed up %1 files to %2").arg(files).arg(job.folder);
+        } else {
+            for (const auto& zip : job.zips) {
+                QString error;
+                const int n = frondCardFiles::unzipInto(zip, job.folder, &error);
+                if (n < 0) job.failed << error;
+                else files += n;
+            }
+            message = files == 1 ? tr("1 file copied") : tr("%1 files copied").arg(files);
         }
-        message = files == 1 ? tr("1 file copied") : tr("%1 files copied").arg(files);
+    } else if (job.kind == "restore") {
+        message = tr("%1 restored").arg(job.done);
     } else if (job.kind == "install" || job.kind == "add") {
         message = tr("%1 added").arg(job.done);
     } else if (job.kind == "get") {
@@ -5362,6 +6013,22 @@ void MainWindow::internalDone() {
         message = job.done == 1 ? tr("1 deleted") : tr("%1 deleted").arg(job.done);
     }
     job.temp.reset();
+    if (job.kind == "backup" || job.kind == "restore") {
+        const auto skipped = palmBackup.skipped;
+        palmBackup = {};
+        QStringList lines{message};
+        if (!skipped.isEmpty()) lines << tr("Left alone, already on the machine: %1").arg(skipped.join(", "));
+        if (!job.failed.isEmpty()) lines << (job.kind == "backup" ? tr("Not backed up:") : tr("Not restored:")) << job.failed;
+        if (job.failed.isEmpty() && skipped.isEmpty()) notify(message, 10000);
+        else {
+            QMessageBox box(job.failed.isEmpty() ? QMessageBox::Information : QMessageBox::Warning,
+                            job.kind == "backup" ? tr("Back up") : tr("Restore"), lines.join('\n'), QMessageBox::Ok, this);
+            box.setObjectName("palmBackupResult");
+            box.exec();
+        }
+        refresh();
+        return;
+    }
     if (!job.failed.isEmpty())
         QMessageBox::warning(internalFiles ? static_cast<QWidget*>(internalFiles) : this,
                              job.kind == "install" || job.kind == "add" ? tr("Couldn't add the files")
@@ -5623,10 +6290,10 @@ void MainWindow::stop(bool closeApp) {
     if (zaurusPcLink->isVisible()) zaurusPcLink->reject();
     if (exchangeDialog) exchangeDialog->reject();
     else if (client.available() && exchangeStage == ExchangeStage::None && zaurusRemoteKey.isEmpty()) save();
-    else notify(tr("Waiting to save the session…"));
+    else notify(tr("Waiting to save the machine…"));
 }
 void MainWindow::askStop(const QString& message) {
-    const auto answer = QMessageBox::warning(this, tr("Session Was Not Saved"),
+    const auto answer = QMessageBox::warning(this, tr("Machine was not saved"),
         message + "\n\n" + tr("Retry saving, keep Frond open, or discard changes?"),
         QMessageBox::Retry | QMessageBox::Cancel | QMessageBox::Discard, QMessageBox::Retry);
     if (answer == QMessageBox::Retry) save();
@@ -5718,6 +6385,9 @@ QString MainWindow::cardCommand(const char* operation, int n) const {
         else if (op == "put-in") op = QStringLiteral("attach");
     }
     return (n ? QStringLiteral("sd2-") : memoryStick() ? QStringLiteral("ms-") : QStringLiteral("sd-")) + op;
+}
+const char* MainWindow::cfNetworkCommand() const {
+    return frondFirmware::isIpaq210(runningDevice) ? "ipaq-cf-network" : "zaurus-cf-network";
 }
 QString MainWindow::putInArgument(int n, const QString& identity, bool protect, bool inserted) const {
     if (frondFirmware::runs68k(currentDevice())) return frondCards::attachArgument(sessionFolder(), runningMachineDir(), n);
@@ -5937,7 +6607,19 @@ CardsWindow* MainWindow::showCards() {
     cardsWindow->activateWindow();
     return cardsWindow;
 }
-void MainWindow::pickCard(int n) {
+// Import image… beside an empty slot: the image goes into Cards, then the picker opens with it chosen.
+void MainWindow::importIntoSlot(int n) {
+    if (!client.available() || busy || stopping || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None) return;
+    QString id;
+    const auto error = importCardImage(this, sessionFolder(), runningDevice, &id, n);
+    if (cardsWindow) cardsWindow->refresh();
+    if (!error.isEmpty()) {
+        if (error != "Cancelled.") failure(error);
+        return;
+    }
+    pickCard(n, id);
+}
+void MainWindow::pickCard(int n, const QString& start) {
     if (!client.available() || busy || stopping || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None) return;
     if (!n && deviceTypeIsPsionThera5(int(runningDevice))) {
         if (cardInserted || psionPcModemState == "modem" || netBookEthernetState == "ethernet" ||
@@ -5955,9 +6637,11 @@ void MainWindow::pickCard(int n) {
         if (chosen != choose) return;
     }
     const auto dir = runningMachineDir();
+    // A card kept where an older Frond left it can't be changed from here.
+    if (present(n) && frondCards::cardFileIn(dir, n).isEmpty() && frondFirmware::runs68k(runningDevice)) return;
     const auto slot = frondCards::readSlot(dir, n);
     const auto current = present(n) ? slot.card : QString();
-    CardPickerDialog dialog(sessionFolder(), dir, runningDevice, current, this, n);
+    CardPickerDialog dialog(sessionFolder(), dir, runningDevice, current, this, n, start);
     if (dialog.exec() != QDialog::Accepted) return;
     if (cardsWindow) cardsWindow->refresh();
     if (!client.available() || busy || stopping || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None) return;
@@ -5972,7 +6656,8 @@ void MainWindow::placeInternalGroup(bool psion) {
     psionDriveFirst = psion;
     int at = psion ? storageLayout->indexOf(zaurusCfPanel) : storageLayout->count() - 1;
     for (QWidget* w : {static_cast<QWidget*>(internalHeading), static_cast<QWidget*>(internalButton),
-                       static_cast<QWidget*>(psionBackupButton), static_cast<QWidget*>(psionRestoreButton)}) {
+                       static_cast<QWidget*>(psionBackupButton), static_cast<QWidget*>(psionRestoreButton),
+                       static_cast<QWidget*>(palmBackupButton), static_cast<QWidget*>(palmRestoreButton)}) {
         storageLayout->removeWidget(w);
         if (!psion) --at;
         storageLayout->insertWidget(at++, w);

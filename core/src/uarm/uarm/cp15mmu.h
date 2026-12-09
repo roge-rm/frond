@@ -32,6 +32,7 @@ void cp15MMUEnableXscaleCparReadAlias(struct ArmCP15MMU* cp15);
 void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15);
 void cp15MMUConfigureSa1100(struct ArmCP15MMU* cp15);
 bool cp15MmuSa1100ReadBuffer(const ArmCP15MMU*, uint32_t mva, unsigned size, void* out, uint_fast8_t& fsr);
+void cp15MMUResetPxa310(struct ArmCP15MMU* cp15);
 
 template <typename T>
 void cp15MMUSave(struct ArmCP15MMU* cp15, T& savestate);

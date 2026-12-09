@@ -423,7 +423,7 @@ object Cards {
         return card
     }
 
-    const val SAME_DISK = "Cards and sessions have to be on the same disk."
+    const val SAME_DISK = "Cards and machines have to be on the same disk."
     const val IN_FILES = "The card is open in Files. Close it first."
     const val MISMATCH = "The card has an unfinished change that doesn't match it."
 
@@ -1166,7 +1166,7 @@ object Cards {
         val wanted = name.trim()
         if (wanted.isEmpty()) return "Give the card a name."
         if (freeCardName(library, wanted) != wanted) return "There's already a card called $wanted."
-        if (kind !in FolderCard.kinds() || size !in CardChoices.sizesFor(kind)) return "Choose an SD card or Memory Stick Pro size."
+        if (kind !in FolderCard.kinds() || size !in CardChoices.sizesFor(kind, highCapacity = false)) return "Choose an SD card or Memory Stick Pro size."
         val plan = FolderCard.measure(root, cancelled)
         plan.problem?.let { return it }
         if (!FolderCard.fits(plan, size)) return "The folder doesn't fit on a ${Device.sizeLabel(size)} card."
@@ -1366,9 +1366,22 @@ object Cards {
             device.storageSlots.firstOrNull()?.families?.any { it.family == "ata" && it.accepts(size.toLong() shl 20) } == true)
         kind == "mmc" || kind == "pc-card" -> false
         n != 0 && kind != "sd" -> false
-        kind == "sd" -> device.sdSlot && (size.toLong() shl 20) in device.sdMin..device.sdMax
+        kind == "sd" -> sdBytesFit(device, size.toLong() shl 20, n)
         kind == "ms" -> device.memoryStick && size in device.msSizes
         else -> device.memoryStick && size >= 256 && size <= device.msProMax
+    }
+
+    internal fun sdBytesFit(device: Device, bytes: Long, n: Int = 0): Boolean {
+        if (!device.sdSlot || !hasSlot(device, n) || bytes <= 0 || bytes % 512 != 0L ||
+            bytes !in device.sdMin..device.sdMax) return false
+        if (bytes > (2048L shl 20)) return device.sdhcFamily(n)?.accepts(bytes) == true
+        return !device.runs68k || linkedFamily(device, "sd", n)?.accepts(bytes) == true
+    }
+
+    internal fun deviceTakes(device: Device, card: Card, n: Int): Boolean {
+        val kind = takeKind(card)
+        return if (kind == "sd") sdBytesFit(device, card.bytes, n)
+        else deviceTakes(device, kind, sizeOf(card.kind, card.bytes), n)
     }
 
     // A card's size in the units above, from its logical bytes. A classic stick snaps to the nearest size.
@@ -1410,7 +1423,7 @@ object Cards {
                 if (!own && machineLock == null) { error = "${machineName(dir)} is running. Stop it first."; continue }
                 machineLock.use {
                     val next = if (want) {
-                        if (!deviceTakes(device, takeKind(card), sizeOf(card.kind, card.bytes), n)) return@use
+                        if (!deviceTakes(device, card, n)) return@use
                         if (cardFileIn(dir, n) != null && slot.card != id) return@use
                         if (slot.link != null) moved?.add(machineName(dir))
                         slot.copy(present = true, link = id)

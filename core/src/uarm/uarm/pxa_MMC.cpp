@@ -12,7 +12,6 @@
 #include "savestate/savestateAll.h"
 #include "sd_log_limit.h"
 
-#define PXA_MMC_BASE 0x41100000UL
 #define PXA_MMC_SIZE 0x00001000UL
 
 #define SAVESTATE_VERSION 2
@@ -31,6 +30,8 @@ struct PxaMmc {
 
     struct PxaDma *dma;
     struct PxaIc *ic;
+    uint32_t base;
+    uint_fast8_t irq, dmaReceive, dmaTransmit;
 
     uint32_t arg;
     uint16_t stat, readTo, blkLen, numBlks, iMask, iReg;
@@ -43,6 +44,7 @@ struct PxaMmc {
     SdioCard *sdio;
     PxaMmcSdioIrq sdioIrq;
     void* sdioIrqContext;
+    bool pxa3xx;
     bool wordFifo;  // PXA27x transfers 1/2/4 bytes per FIFO access; PXA25x uses the low byte.
     // The guest stopped the clock since the card was taken out (pxaMmcClockStoppedSinceRemoval). Not saved.
     bool stoppedSinceRemoval;
@@ -107,7 +109,7 @@ static void pxaMmcPrvIrqUpdate(struct PxaMmc *mmc) {
     // dma masks fifo irqs
     if (mmc->cmdat & 0x80) irqs &= ~0x60;
 
-    pxaIcInt(mmc->ic, PXA_I_MMC, !!irqs);
+    pxaIcInt(mmc->ic, mmc->irq, !!irqs);
 }
 
 static void pxaMmcPrvRecalcIregAndFifo(struct PxaMmc *mmc) {
@@ -142,8 +144,8 @@ static void pxaMmcPrvRecalcIregAndFifo(struct PxaMmc *mmc) {
     }
 
     if (mmc->cmdat & 0x80) {
-        pxaDmaExternalReq(mmc->dma, DMA_CMR_MMC_RX, !!(mmc->iReg & 0x20));
-        pxaDmaExternalReq(mmc->dma, DMA_CMR_MMC_TX, !!(mmc->iReg & 0x40));
+        pxaDmaExternalReq(mmc->dma, mmc->dmaReceive, !!(mmc->iReg & 0x20));
+        pxaDmaExternalReq(mmc->dma, mmc->dmaTransmit, !!(mmc->iReg & 0x40));
     }
 
     pxaMmcPrvIrqUpdate(mmc);
@@ -383,24 +385,28 @@ static bool pxaMmcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
     uint32_t val = 0;
     bool ret = true;
 
-    const bool packedFifo = mmc->wordFifo && (pa == PXA_MMC_BASE + 0x40 || pa == PXA_MMC_BASE + 0x44);
+    const bool packedFifo = mmc->wordFifo && (pa == mmc->base + 0x40 || pa == mmc->base + 0x44);
     if (size != 4 && !(packedFifo && (size == 1 || size == 2))) {
         fprintf(stderr, "%s: Unexpected %s of %u bytes to 0x%08lx\n", __func__,
                 write ? "write" : "read", size, (unsigned long)pa);
         return false;
     }
 
-    pa = (pa - PXA_MMC_BASE) >> 2;
+    pa = (pa - mmc->base) >> 2;
 
     // if (write)
-    //	fprintf(stderr, "MMC 0x%08x->[0x%08x]\n", *(uint32_t*)buf, (unsigned)(PXA_MMC_BASE + 4 *
+    //	fprintf(stderr, "MMC 0x%08x->[0x%08x]\n", *(uint32_t*)buf, (unsigned)(mmc->base + 4 *
     // pa));
 
     if (write) memcpy(&val, buf, size);
 
     switch (pa) {
         case 0:
-            if (!write) return false;
+            // PXA3xx MMC_STRPCL start and stop bits auto-clear.
+            if (!write) {
+                ret = mmc->pxa3xx;
+                break;
+            }
             switch (val & 3) {
                 case 0:  // do nothing
                     break;
@@ -436,7 +442,8 @@ static bool pxaMmcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
         case 2:
             if (write) {
                 val &= 7;
-                if (val == 7) {
+                // PXA3xx uses 111 for the 26 MHz clock (Vol. II, Table 84).
+                if (val == 7 && !mmc->pxa3xx) {
                     ret = false;
                     break;
                 }
@@ -462,8 +469,8 @@ static bool pxaMmcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
                     mmc->dataXferOngoing = false;
                     mmc->fifoBytes = mmc->fifoOfst = 0;
                     mmc->iReg &= ~0x60;
-                    pxaDmaExternalReq(mmc->dma, DMA_CMR_MMC_RX, false);
-                    pxaDmaExternalReq(mmc->dma, DMA_CMR_MMC_TX, false);
+                    pxaDmaExternalReq(mmc->dma, mmc->dmaReceive, false);
+                    pxaDmaExternalReq(mmc->dma, mmc->dmaTransmit, false);
                 }
                 mmc->cmdat = val & (mmc->wordFifo ? (CMDAT_SDIO_INT_EN | CMDAT_SD_4DAT | 0xff) : 0xff);
                 mmc->stat &= 0x100;
@@ -594,22 +601,29 @@ static bool pxaMmcPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
         if (!write) memcpy(buf, &val, size);
 
         //	if (!write)
-        //		fprintf(stderr, "MMC [0x%08x] -> 0x%08x\n", (unsigned)(PXA_MMC_BASE + 4 *
+        //		fprintf(stderr, "MMC [0x%08x] -> 0x%08x\n", (unsigned)(mmc->base + 4 *
         // pa), val);
     }
 
     return ret;
 }
 
-struct PxaMmc *pxaMmcInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDma *dma, bool wordFifo) {
+struct PxaMmc *pxaMmcInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDma *dma, bool wordFifo,
+                         uint32_t base, uint_fast8_t irq, uint_fast8_t dmaReceive, uint_fast8_t dmaTransmit,
+                         bool pxa3xx) {
     struct PxaMmc *mmc = (struct PxaMmc *)malloc(sizeof(*mmc));
 
     if (!mmc) ERR("cannot alloc MMC");
 
     memset(mmc, 0, sizeof(*mmc));
 
+    mmc->pxa3xx = pxa3xx;
     mmc->wordFifo = wordFifo;
     mmc->ic = ic;
+    mmc->base = base;
+    mmc->irq = irq;
+    mmc->dmaReceive = dmaReceive;
+    mmc->dmaTransmit = dmaTransmit;
     mmc->dma = dma;
     mmc->iMask = wordFifo ? I_MASK_PXA27X : 0x7f;
     mmc->cmdat = 0x80;
@@ -618,7 +632,7 @@ struct PxaMmc *pxaMmcInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDm
     mmc->stat = 0x40;
     pxaMmcPrvRecalcIregAndFifo(mmc);
 
-    if (!memRegionAdd(physMem, PXA_MMC_BASE, PXA_MMC_SIZE, pxaMmcPrvMemAccessF, mmc))
+    if (!memRegionAdd(physMem, mmc->base, PXA_MMC_SIZE, pxaMmcPrvMemAccessF, mmc))
         ERR("cannot add MMC to MEM\n");
 
     return mmc;
@@ -644,8 +658,8 @@ void pxaMmcInsert(struct PxaMmc *mmc, struct VSD *vsd) {
         mmc->fifoBytes = mmc->fifoOfst = mmc->numBlks = 0;
         mmc->stat = (mmc->stat & ~0xc0) | 0x1000;
         mmc->iReg &= ~0x60;
-        pxaDmaExternalReq(mmc->dma, DMA_CMR_MMC_RX, false);
-        pxaDmaExternalReq(mmc->dma, DMA_CMR_MMC_TX, false);
+        pxaDmaExternalReq(mmc->dma, mmc->dmaReceive, false);
+        pxaDmaExternalReq(mmc->dma, mmc->dmaTransmit, false);
         pxaMmcPrvRecalcIregAndFifo(mmc);
     }
     // Reconnecting restored state is not a new transfer or physical card edge.
@@ -675,8 +689,8 @@ void pxaMmcSetSdioIrq(PxaMmc* mmc, PxaMmcSdioIrq irq, void* context) {
 }
 
 template <typename T>
-void pxaMmcSave(struct PxaMmc *mmc, T &savestate) {
-    auto chunk = savestate.GetChunk(ChunkType::pxaMmc, SAVESTATE_VERSION);
+void pxaMmcSave(struct PxaMmc *mmc, T &savestate, uint32_t index) {
+    auto chunk = savestate.GetChunk(ChunkType::pxaMmc + index, SAVESTATE_VERSION);
     if (!chunk) ERR("unable to allocate chunk");
 
     SaveChunkHelper helper(*chunk);
@@ -684,9 +698,9 @@ void pxaMmcSave(struct PxaMmc *mmc, T &savestate) {
 }
 
 template <typename T>
-void pxaMmcLoad(struct PxaMmc *mmc, T &loader) {
+void pxaMmcLoad(struct PxaMmc *mmc, T &loader, uint32_t index) {
     uint32_t version;
-    auto chunk = loader.GetChunkOrFail(ChunkType::pxaMmc, SAVESTATE_VERSION, "pxa mmc", version);
+    auto chunk = loader.GetChunkOrFail(ChunkType::pxaMmc + index, SAVESTATE_VERSION, "pxa mmc", version);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
@@ -702,8 +716,8 @@ void pxaMmcLoad(struct PxaMmc *mmc, T &loader) {
         loader.NotifyError();
 }
 
-template void pxaMmcSave<Savestate<ChunkType>>(PxaMmc *mmc, Savestate<ChunkType> &savestate);
+template void pxaMmcSave<Savestate<ChunkType>>(PxaMmc *mmc, Savestate<ChunkType> &savestate, uint32_t index);
 template void pxaMmcSave<SavestateProbe<ChunkType>>(PxaMmc *mmc,
-                                                    SavestateProbe<ChunkType> &savestate);
+                                                    SavestateProbe<ChunkType> &savestate, uint32_t index);
 template void pxaMmcLoad<SavestateLoader<ChunkType>>(PxaMmc *mmc,
-                                                     SavestateLoader<ChunkType> &loader);
+                                                     SavestateLoader<ChunkType> &loader, uint32_t index);

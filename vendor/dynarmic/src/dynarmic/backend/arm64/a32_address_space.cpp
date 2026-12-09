@@ -137,8 +137,68 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const 
     return target;
 }
 
+// Frond: with A32::UserConfig::frond_write_words (split page tables, no fastmem), an aligned store of bitsize
+// bits at most 32 to a page whose word mask is set and has the store's word clear is made to the read table's
+// host page and returns; anything else goes on to the callback with every register as it was. Returns its size,
+// padded to 16 bytes with BRK before the slow path's LDP so the rest of the prelude lies as it would without it.
+static size_t EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserConfig* conf, size_t bitsize) {
+    using namespace oaknut::util;
+    if (!conf || !conf->frond_write_words || !conf->frond_read_page_table || !conf->frond_write_page_table ||
+        conf->fastmem_pointer || bitsize > 32) {
+        return 0;
+    }
+    const std::ptrdiff_t begin = code.offset();
+    oaknut::Label slow, slow_popped, l_words, start;
+    code.B(start);
+    code.align(8);
+    code.l(l_words);
+    code.dx(mcl::bit_cast<u64>(conf->frond_write_words));
+    code.l(start);
+    if (bitsize > 8) {
+        code.TST(Wscratch0, static_cast<u32>(bitsize / 8 - 1));
+        code.B(NE, slow_popped);
+    }
+    code.STP(X0, X1, SP, PRE_INDEXED, -16);
+    code.UBFX(X0, Xscratch0, 12, 20);
+    code.LDR(X1, l_words);
+    code.LDR(X1, X1, X0, LSL, 3);
+    code.CBZ(X1, slow);
+    code.UBFX(X0, Xscratch0, 8, 4);
+    code.LDR(X1, X1, X0, LSL, 3);
+    code.LSR(X0, Xscratch0, 2);
+    code.LSR(X1, X1, X0);
+    code.TBNZ(X1, 0, slow);
+    code.UBFX(X0, Xscratch0, 12, 20);
+    code.LDR(X1, Xpagetable, X0, LSL, 3);
+    code.CBZ(X1, slow);
+    switch (bitsize) {
+    case 8:
+        code.STRB(Wscratch1, X1, Xscratch0);
+        break;
+    case 16:
+        code.STRH(Wscratch1, X1, Xscratch0);
+        break;
+    default:
+        code.STR(Wscratch1, X1, Xscratch0);
+        break;
+    }
+    code.LDP(X0, X1, SP, POST_INDEXED, 16);
+    code.RET();
+    // The slow path's LDP is one 4-byte instruction.
+    while ((code.offset() - begin + 4) % 16)
+        code.BRK(0);
+    code.l(slow);
+    code.LDP(X0, X1, SP, POST_INDEXED, 16);
+    code.l(slow_popped);
+    const size_t bytes = static_cast<size_t>(code.offset() - begin);
+    ASSERT(bytes % 16 == 0);
+    return bytes;
+}
+
 template<auto mfp, typename T>
-static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks) {
+static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks,
+                                            const A32::UserConfig* frond = nullptr, size_t bitsize = 0,
+                                            size_t* frond_bytes = nullptr) {
     using namespace oaknut::util;
 
     const auto info = Devirtualize<mfp>(this_);
@@ -148,6 +208,9 @@ static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this
     constexpr u64 save_regs = ABI_CALLER_SAVE;
 
     void* target = code.xptr<void*>();
+    const size_t words_bytes = EmitFrondWriteWords(code, frond, bitsize);
+    if (frond_bytes)
+        *frond_bytes += words_bytes;
     ABI_PushRegisters(code, save_regs, 0);
     // Frond: Xticks for Jit::TicksRemainingNow, through X0 before it takes this.
     code.LDR(X0, l_ticks);
@@ -203,7 +266,7 @@ static void* EmitExclusiveWriteCallTrampoline(oaknut::CodeGenerator& code, const
 }
 
 A32AddressSpace::A32AddressSpace(const A32::UserConfig& conf)
-        : AddressSpace(conf.code_cache_size, conf.fastmem_pointer.has_value())
+        : AddressSpace(conf.code_cache_size, conf.fastmem_pointer.has_value(), conf.frond_cost_hint || conf.frond_write_words ? conf.code_cache_size / 2 : 0)
         , conf(conf) {
     block_entries = decltype(block_entries)(0, IR::BlockKeyHash{conf.frond_mixed_block_keys});
     EmitPrelude();
@@ -544,6 +607,193 @@ void A32AddressSpace::InstallCompiled(bool wait) {
 #endif
 }
 
+// Frond: the write buffer store thunk (A32::UserConfig::frond_cost_hint's page, state and index). Called with
+// BL from a store whose hint entries missed, with the address in W16 and the block's cycles through the
+// store in X17, it runs the XScale write buffer model's store (Frond's cpuPrvBufferedStore) when the store's
+// page is noted there, is mapped writable (frond_write_page_table), the run joins (runBase is real, Xticks at
+// most budget), the line isn't in the data cache and the store doesn't stall: the store joins an entry or
+// takes one, and the join entries follow, as the callback would leave them. Returns W16 0 when it did, 1
+// (nothing changed) for the callback to do it. Keeps every register but X16 and X17.
+static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserConfig& conf) {
+    using namespace oaknut::util;
+    if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.frond_write_page_table) return nullptr;
+
+    void* target = code.xptr<void*>();
+    oaknut::Label fail, done, out, buffered, scan, new_entry, no_old;
+    code.STP(X0, X1, SP, PRE_INDEXED, -80);
+    code.STP(X2, X3, SP, 16);
+    code.STP(X4, X5, SP, 32);
+    code.STP(X6, X7, SP, 48);
+    code.STP(X8, X9, SP, 64);
+
+    code.MOV(X8, mcl::bit_cast<u64>(conf.frond_cost_hint));
+    // The page entry: the page, then policy (bits 0-1) and drain (bits 2-11), in W3.
+    code.UBFX(W0, W16, 12, 10);
+    code.MOV(X1, 36896);
+    code.ADD(X1, X8, X1);
+    code.LDR(W3, X1, X0, LSL, 2);
+    code.EOR(W1, W3, W16);
+    code.LSR(W1, W1, 12);
+    code.CBNZ(W1, fail);
+    code.AND(W2, W3, 3);
+    code.CBZ(W2, fail);
+    // Mapped writable.
+    code.LSR(W0, W16, 12);
+    code.MOV(X1, mcl::bit_cast<u64>(conf.frond_write_page_table));
+    code.LDR(X1, X1, X0, LSL, 3);
+    code.CBZ(X1, fail);
+    // now = runBase - cycles left + pending + through, in X4.
+    code.LDR(X1, X8, 12312);
+    code.CMP(Xticks, X1);
+    code.B(GT, fail);
+    code.LDR(X4, X8, 12304);
+    code.MOV(X1, u64(INT64_MAX / 4));
+    code.CMP(X4, X1);
+    code.B(GE, fail);
+    code.SUB(X4, X4, Xticks);
+    code.LDR(X1, X8, 12288);
+    code.ADD(X4, X4, X1);
+    code.ADD(X4, X4, X17);
+    // The data cache state in X5.
+    code.MOV(X1, 40992);
+    code.ADD(X1, X8, X1);
+    code.LDR(X5, X1);
+    code.CBZ(X5, fail);
+    code.CMP(W2, 1);
+    code.B(EQ, buffered);
+    // Write-through or write-back: the line mustn't be in the cache (the way index's candidates, 32 ways).
+    code.MOV(X1, 41000);
+    code.ADD(X1, X8, X1);
+    code.LDR(X6, X1);
+    code.CBZ(X6, fail);
+    code.LSR(W0, W16, 10);
+    code.EOR(W0, W0, W16, LSR, 15);
+    code.EOR(W0, W0, W16, LSR, 21);
+    code.UBFX(W1, W16, 5, 5);
+    code.UBFIZ(W0, W0, 5, 5);
+    code.ORR(W0, W0, W1);
+    code.LDR(X6, X6, X0, LSL, 3);
+    code.LSR(W7, W16, 5);
+    code.ORR(W7, W7, 0x80000000);
+    code.LSL(W1, W1, 5);
+    code.MOV(W9, 0x87ffffff);
+    code.l(scan);
+    code.CBZ(X6, buffered);
+    code.RBIT(X0, X6);
+    code.CLZ(X0, X0);
+    code.ADD(W0, W0, W1);
+    code.LDR(W0, X5, X0, LSL, 2);
+    code.AND(W0, W0, W9);
+    code.CMP(W0, W7);
+    code.B(EQ, fail);
+    code.SUB(X0, X6, 1);
+    code.AND(X6, X6, X0);
+    code.B(scan);
+
+    // The write buffer: slot blocks in X0, starts in X1, the latest drain start of the slots holding the
+    // block in X6, W9 set if any.
+    code.l(buffered);
+    code.LSR(W7, W16, 4);
+    code.ORR(W7, W7, 0x80000000);
+    code.MOV(X0, 4144);
+    code.ADD(X0, X5, X0);
+    code.MOV(X1, 4176);
+    code.ADD(X1, X5, X1);
+    code.MOV(X6, XZR);
+    code.MOV(W9, WZR);
+    for (int i = 0; i < 8; i++) {
+        oaknut::Label next;
+        code.LDR(W2, X0, i * 4);
+        code.CMP(W2, W7);
+        code.B(NE, next);
+        code.MOV(W9, 1);
+        code.LDR(X2, X1, i * 8);
+        code.CMP(X2, X6);
+        code.CSEL(X6, X2, X6, HI);
+        code.l(next);
+    }
+    code.CBZ(W9, new_entry);
+    code.CMP(X6, X4);
+    code.B(LO, new_entry);
+    // Joins a slot that hasn't started draining: only the join entry, when it isn't the block's yet.
+    code.UBFX(W0, W16, 4, 11);
+    code.AND(W2, W16, 0xfffffff0);
+    code.MOV(X1, 12320);
+    code.ADD(X1, X8, X1);
+    code.LDR(W9, X1, X0, LSL, 2);
+    code.CMP(W9, W2);
+    code.B(EQ, done);
+    code.STR(W2, X1, X0, LSL, 2);
+    code.MOV(X1, 20512);
+    code.ADD(X1, X8, X1);
+    code.STR(X6, X1, X0, LSL, 3);
+    code.B(done);
+
+    // Takes the next slot, starting when the bus is free; a stall goes to the callback.
+    code.l(new_entry);
+    code.UBFX(W3, W3, 2, 10);
+    code.LDR(W2, X5, 4132);
+    code.AND(W2, W2, 7);
+    code.LDR(X6, X5, 4136);
+    code.CMP(X6, X4);
+    code.CSEL(X6, X6, X4, HI);
+    code.ADD(X9, X6, X3);
+    code.SUB(X17, X9, X4);
+    code.CMP(X17, X3, LSL, 3);
+    code.B(HI, fail);
+    code.LDR(W17, X0, X2, LSL, 2);
+    code.LDR(X3, X1, X2, LSL, 3);
+    code.STR(X9, X5, 4136);
+    code.STR(W7, X0, X2, LSL, 2);
+    code.STR(X6, X1, X2, LSL, 3);
+    code.ADD(W2, W2, 1);
+    code.AND(W2, W2, 7);
+    code.STR(W2, X5, 4132);
+    code.MOV(X0, 12320);
+    code.ADD(X0, X8, X0);
+    code.MOV(X1, 20512);
+    code.ADD(X1, X8, X1);
+    // The slot's old block loses its join entry when that slot was its latest.
+    code.CBZ(W17, no_old);
+    code.LSL(W17, W17, 4);
+    code.UBFX(W2, W17, 4, 11);
+    code.LDR(W9, X0, X2, LSL, 2);
+    code.CMP(W9, W17);
+    code.B(NE, no_old);
+    code.LDR(X9, X1, X2, LSL, 3);
+    code.CMP(X9, X3);
+    code.B(NE, no_old);
+    code.ADD(W9, W2, 1);
+    code.AND(W9, W9, 2047);
+    code.LSL(W9, W9, 4);
+    code.STR(W9, X0, X2, LSL, 2);
+    code.l(no_old);
+    code.UBFX(W2, W16, 4, 11);
+    code.AND(W9, W16, 0xfffffff0);
+    code.STR(W9, X0, X2, LSL, 2);
+    code.STR(X6, X1, X2, LSL, 3);
+
+    code.l(done);
+    // thunkHits
+    code.MOV(X1, 41008);
+    code.ADD(X1, X8, X1);
+    code.LDR(X0, X1);
+    code.ADD(X0, X0, 1);
+    code.STR(X0, X1);
+    code.MOV(W16, WZR);
+    code.B(out);
+    code.l(fail);
+    code.MOV(W16, 1);
+    code.l(out);
+    code.LDP(X8, X9, SP, 64);
+    code.LDP(X6, X7, SP, 48);
+    code.LDP(X4, X5, SP, 32);
+    code.LDP(X2, X3, SP, 16);
+    code.LDP(X0, X1, SP, POST_INDEXED, 80);
+    code.RET();
+    return target;
+}
+
 void A32AddressSpace::EmitPrelude() {
     using namespace oaknut::util;
 
@@ -565,9 +815,9 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.write_memory_16 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now);
     prelude_info.write_memory_32 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now);
     prelude_info.write_memory_64 = EmitReadCallTrampoline<&A32::UserCallbacks::MemoryWrite64>(code, conf.callbacks, &ticks_now);
-    prelude_info.wrapped_write_memory_8 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, &ticks_now);
-    prelude_info.wrapped_write_memory_16 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now);
-    prelude_info.wrapped_write_memory_32 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now);
+    prelude_info.wrapped_write_memory_8 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, &ticks_now, &conf, 8, &frond_prelude_extra);
+    prelude_info.wrapped_write_memory_16 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now, &conf, 16, &frond_prelude_extra);
+    prelude_info.wrapped_write_memory_32 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now, &conf, 32, &frond_prelude_extra);
     prelude_info.wrapped_write_memory_64 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite64>(code, conf.callbacks, &ticks_now);
     prelude_info.exclusive_write_memory_8 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive8, u8>(code, conf);
     prelude_info.exclusive_write_memory_16 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive16, u16>(code, conf);
@@ -580,6 +830,17 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.isb_raised = EmitCallTrampoline<&A32::UserCallbacks::InstructionSynchronizationBarrierRaised>(code, conf.callbacks);
     prelude_info.add_ticks = EmitCallTrampoline<&A32::UserCallbacks::AddTicks>(code, conf.callbacks);
     prelude_info.get_ticks_remaining = EmitCallTrampoline<&A32::UserCallbacks::GetTicksRemaining>(code, conf.callbacks);
+    {
+        // Padded to 16 bytes so the prelude's later alignments fall as they would without it.
+        const std::ptrdiff_t before = code.offset();
+        prelude_info.frond_store_thunk = EmitFrondStoreThunk(code, conf);
+        if (code.offset() != before) {
+            while ((code.offset() - before) % 16)
+                code.BRK(0);
+            frond_prelude_extra += static_cast<size_t>(code.offset() - before);
+        }
+        frond_extra = frond_prelude_extra;
+    }
 
     oaknut::Label return_from_run_code, l_return_to_dispatcher, l_fast_dispatch_table;
 
@@ -812,6 +1073,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .frond_cost_hint = conf.frond_cost_hint,
         .frond_cost_hint_entries = conf.frond_cost_hint_entries,
         .frond_cost_hint_on = conf.frond_cost_hint_on,
+        .frond_store_thunk = prelude_info.frond_store_thunk != nullptr,
         .frond_ticks_now = &ticks_now,
         .frond_split_page_tables = conf.frond_read_page_table && conf.frond_write_page_table,
         .frond_split_write_table = conf.fastmem_pointer ? mcl::bit_cast<u64>(conf.frond_write_page_table) : 0,

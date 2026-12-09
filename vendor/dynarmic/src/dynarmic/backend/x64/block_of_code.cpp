@@ -260,6 +260,7 @@ void BlockOfCode::DisableWriting() {
 void BlockOfCode::ClearCache() {
     ASSERT(prelude_complete);
     SetCodePtr(code_begin);
+    frond_extra = frond_prelude_extra;
 }
 
 size_t BlockOfCode::SpaceRemaining() const {
@@ -267,7 +268,11 @@ size_t BlockOfCode::SpaceRemaining() const {
     const u8* current_ptr = getCurr<const u8*>();
     if (current_ptr >= &top_[maxSize_])
         return 0;
-    return &top_[maxSize_] - current_ptr;
+    const size_t physical = &top_[maxSize_] - current_ptr;
+    if (!frond_logical_size)
+        return physical;
+    const size_t used = static_cast<size_t>(current_ptr - top_) - frond_extra;
+    return used >= frond_logical_size ? 0 : std::min(physical, frond_logical_size - used);
 }
 
 void BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {

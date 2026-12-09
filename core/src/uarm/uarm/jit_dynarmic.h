@@ -53,6 +53,9 @@ void jitExecutionCounts(const FrondJit* jit, uint64_t* blocks, uint64_t* instruc
 void jitSetExecutionCounts(FrondJit* jit, uint64_t blocks, uint64_t instructions);
 void jitDestroy(FrondJit *jit);
 const FrondJitAbort &jitLastAbort(const FrondJit *jit);
+// The first access the last run refused without a fault status (an ARM920T lean path exit), or null. The run
+// stopped at its instruction (FROND_JIT_INTERPRET) without running it.
+const FrondJitAbort *jitLastRefused(const FrondJit *jit);
 // Runs up to about cycles clocks, each instruction charged its cost model cost (1 with the model
 // off, 1 when its condition fails). Returns the clocks run, at most
 // cycles - 1 + jitMaxUnchecked(jit) x the largest instruction cost for cycles >= 1.
@@ -82,6 +85,16 @@ uint32_t jitRanInstructionsNow(const FrondJit *jit);
 uint64_t jitDomainCalls();
 // MSR CPSRs the in-place check sent to the interpreter, in every JIT so far (tests).
 uint64_t jitPsrInterprets();
+// ARM920T kernel words run in generated code (cpuJitKernelOps), all JITs: MSR CPSRs the in-place check turned
+// down, and FCSE PID writes and TLB invalidates (tests).
+void jitKernelCalls(uint64_t *psr, uint64_t *cp15);
+// ARM920T data and prefetch aborts the CPU took right after a run instead of leaving them to the step
+// (cpuArm920RunJit), all JITs: noted by the CPU, read by tests.
+void jitNoteAbortTaken(bool fetch);
+void jitAbortsTaken(uint64_t *data, uint64_t *fetch);
+// ARM920T code page entries given their store word mask (frond_write_words), the store callbacks and the stores
+// that dropped translated code, all JITs (tests).
+void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops);
 // Runs that left a block at a failed access (a guest abort or a refused access), all JITs.
 uint64_t jitFaultExits();
 // Blocks translated so far, every JIT in the process.
@@ -105,6 +118,12 @@ void jitInvalidate(FrondJit *jit, uint32_t va, uint32_t size);
 void jitGuestInvalidateAll(FrondJit *jit, uint32_t pc);
 // Host side changes (reset, session load, PACE and peephole patching): drops everything.
 void jitClear(FrondJit *jit);
+struct Pxa310JitSlicePolicy {
+    uint8_t shortBudget;
+    uint8_t coldSlices;
+    uint8_t interpreterSlices;
+};
+Pxa310JitSlicePolicy jitPxa310SlicePolicy();
 // Count CPAR writes and changes to iWMMXt permissions.
 void jitCparWritten(bool changed);
 // For tests: whether the iWMMXt slot gives a callback for the ARM word (CDP, MCR, MRC, MCRR,
@@ -125,6 +144,9 @@ uint64_t jitMapDrops();
 // PXA270 TTB tags taken back from the least recently run TTB (jitSetTtbTags).
 uint64_t jitTtbEvicts();
 uint64_t jitPageResumes();
+// ARM920T FCSE page guard exits, and parked pages resumed without one (by the store that put their entry back or
+// their PID's return), all JITs (tests).
+void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes);
 // Sends stores to the RAM pages in [host, host + size) back through the callbacks.
 void jitWriteProtect(FrondJit *jit, const uint8_t *host, uint32_t size);
 // The same for the one RAM page at hostPage, after a line of it was flagged.
@@ -144,6 +166,12 @@ int cpuJitIoWrite(ArmCpu *cpu, uint32_t va, unsigned size, const void *buf, bool
 // with no fault), 0 for cpuJitWrite. ranNow is jitRanNow's count.
 int cpuJitLeanDeviceWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value, uint32_t ranNow);
 bool cpuJitCodePageWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value);
+// ARM920T Fast blocks: right after cpuJitCodePageWrite took a store at va, the store word mask (16 u64, a bit per
+// 4-byte word) of its RAM page, when host is that page: the words translated code or the lean path's decoded lines
+// came from and the page table words the JIT watches, kept up to date in place while the JIT lives. Also right after
+// a store through the slow path to a page whose 1 KB subpages don't all take stores in this mode, with those subpages'
+// words set too. Null otherwise.
+const uint64_t *cpuJitStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host);
 bool cpuJitFetch(ArmCpu *cpu, uint32_t va, uint32_t *word);
 // ARM920T Fast blocks: as cpuJitFetch, at an MVA (no FCSE relocation). False on other cores.
 bool cpuJitFetchMva(ArmCpu *cpu, uint32_t mva, uint32_t *word);
@@ -168,6 +196,8 @@ bool cpuJitCodePa(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access);
 // Fast blocks, so a walk over unchanged tables is a compare.
 struct MmuCodeWalkMemo;
 bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, MmuCodeWalkMemo *memo);
+// The physical page (pa >> 12) memo's walk found, folded as cpuJitCodePaMemo gives it, or ~0u for a fault.
+uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo);
 // The translation table base the MMU walks now (MMU_DISABLED_TTP with the MMU off).
 uint32_t cpuJitTtb(ArmCpu *cpu);
 // mmuTlbLive of the CPU's MMU.
@@ -246,6 +276,8 @@ uint32_t *cpuJitInterruptMaskWord(ArmCpu *cpu);
 // MOVS PC or SUBS PC: CPSR = SPSR in any mode and PC = target, as in the interpreter.
 uint32_t cpuJitExceptionReturn(ArmCpu *cpu, uint32_t *regs, uint32_t cpsr, uint32_t target);
 bool cpuJitPrivileged(ArmCpu *cpu);
+// Whether the CPU's Fast blocks take the kernel words (jitCp15KernelWord920, exception returns, LDM^ with PC).
+bool cpuJitKernelOps(const ArmCpu *cpu);
 // The iWMMXt unit, or null on a CPU without one.
 Pxa270wmmx *cpuJitWmmx(ArmCpu *cpu);
 // For tests: jitWmmxCompiles on the CPU's JIT, false without one.
@@ -294,6 +326,15 @@ inline bool jitCp15SlotWord(uint32_t w) {
     return false;
 }
 
+// XScale3 auxiliary control and cache operations in addition to the shared PXA slot.
+inline bool jitCp15SlotWord310(uint32_t w) {
+    if ((w & 0x0fef0fff) == 0x0e010f30) return true;  // auxiliary control
+    if ((w & 0x0fff0fff) == 0x0e070f3e) return true;  // clean and invalidate D-cache line
+    if ((w & 0x0fff0f10) != 0x0e270f10) return false;
+    const uint32_t crm = w & 15;
+    return crm == 7 || crm == 11 || crm == 15;
+}
+
 // The ARM920T's p15 slot in Fast blocks: jitCp15SlotWord's words, MRC of c5, c6 and c13 (fault status,
 // fault address, FCSE PID: an abort handler's reads), MCR c7, c14, 1 (clean and invalidate D-cache line,
 // through the handler as c7, c10, 1 is), and MCR c7, c5, 0 and c7, c5, 2 (I-cache invalidate, all and by
@@ -308,6 +349,16 @@ inline bool jitCp15SlotWord920(uint32_t w) {
     if ((w & 0x0fff0f1f) != 0x0e070f15) return false;
     const uint32_t op2 = (w >> 5) & 7;
     return op2 == 0 || op2 == 2;
+}
+
+// ARM920T Fast blocks without a cost model (cpuJitKernelOps): MCR p15, 0, Rd, c13, c0, 0 (FCSE PID) and the c8
+// TLB invalidates the ARM920T takes (all: c5, c6 or c7 with op2 0; one entry: c5 or c6 with op2 1). Each ends
+// the run after it, so the next run starts under the new PID or mappings.
+inline bool jitCp15KernelWord920(uint32_t w) {
+    if ((w & 0x0fff0fff) == 0x0e0d0f10) return true;
+    if ((w & 0x0fff0f10) != 0x0e080f10) return false;
+    const uint32_t crm = w & 15, op2 = (w >> 5) & 7;
+    return (op2 == 0 && crm >= 5 && crm <= 7) || (op2 == 1 && (crm == 5 || crm == 6));
 }
 
 // The ARM710T's p15 slot: the ARM920T's words less the ones its coprocessor 15 makes undefined but the

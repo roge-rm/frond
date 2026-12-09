@@ -6,8 +6,9 @@
 #include <vector>
 
 namespace frondSd {
-constexpr size_t minBytes = size_t(32) << 20, maxBytes = size_t(2048) << 20;
-inline bool validSize(size_t size) { return size >= minBytes && size <= maxBytes && size % 512 == 0; }
+// Raw images up to an SDHC card's 32 GiB; the device profile sets each slot's own limit.
+constexpr uint64_t minBytes = uint64_t(32) << 20, maxBytes = uint64_t(32) << 30;
+inline bool validSize(uint64_t size) { return size >= minBytes && size <= maxBytes && size % 512 == 0; }
 inline void put16(uint8_t* p, uint16_t value) { p[0] = value; p[1] = value >> 8; }
 inline void put32(uint8_t* p, uint32_t value) { put16(p, value); put16(p + 2, value >> 16); }
 // Classic SD, DOS partition table and FAT16; no host filesystem mount is needed.

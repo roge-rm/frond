@@ -6,6 +6,8 @@
 
 #include "pxa270_WMMX.h"
 
+#include "pxa3xx_WMMX.h"
+
 #include <cstdlib>
 #include <cstring>
 
@@ -28,6 +30,7 @@ struct Pxa270wmmx {
     union REG64 wR[16];
     uint32_t wCGR[4], wCASF;  // wCASF: an NZCV nibble per lane
     uint8_t wCon, wCSSF;
+    bool mmx2;
 
     template <typename T>
     void DoSaveLoad(T &h) {
@@ -387,9 +390,23 @@ bool cdp1(Pxa270wmmx *w, unsigned op1, unsigned op2, unsigned d, unsigned n, uns
         case 5:
             return addSub(w, true, op1, d, n, m);
 
-        case 6: {  // WACCB, WACCH, WACCW: the unsigned sum of wRn's lanes
-            const unsigned bits = sizeBits(op1 >> 2);
-            if (!bits || (op1 & 3) || m) return false;
+        case 6: {
+            const unsigned bits = sizeBits(op1 >> 2), variant = op1 & 3;
+            if (!bits) return false;
+            if (w->mmx2 && (variant == 1 || (variant == 2 && !m))) {
+                // WABSDIFF uses unsigned lanes. WABS takes the magnitude of each signed lane.
+                uint64_t result = 0;
+                for (unsigned i = 0; i < 64 / bits; ++i) {
+                    const int64_t delta = variant == 1
+                        ? int64_t(lane(a, bits, i)) - int64_t(lane(b, bits, i))
+                        : slane(a, bits, i);
+                    setLane(result, bits, i, uint64_t(delta < 0 ? -delta : delta));
+                }
+                setRegNZ(w, d, result, bits);
+                return true;
+            }
+            if (variant || m) return false;
+            // WACC sums the unsigned lanes of wRn.
             uint64_t sum = 0;
             for (unsigned i = 0; i < 64 / bits; i++) sum += lane(a, bits, i);
             setReg(w, d, sum);
@@ -753,12 +770,12 @@ bool pxa270wmmxTransfer(Pxa270wmmx *w, struct ArmCpu *cpu, bool cp1, bool N, boo
 
 // Whether a false return depends only on the encoding (never on register values), so
 // running the instruction on scratch state answers for any state.
-bool pxa270wmmxJitValid(uint32_t i) {
+static bool wmmxJitValid(uint32_t i, bool mmx2) {
     const uint32_t cp = (i >> 8) & 15;
     if ((i >> 28) == 15 || cp > 1) return false;
     const bool cp1 = cp;
-    Pxa270wmmx scratch;
-    memset(&scratch, 0, sizeof(scratch));
+    Pxa270wmmx scratch{};
+    scratch.mmx2 = mmx2;
     if ((i & 0x0f000010) == 0x0e000000)  // CDP
         return pxa270wmmxCdp(&scratch, cp1, (i >> 20) & 15, (i >> 12) & 15, (i >> 16) & 15, i & 15, (i >> 5) & 7);
     if ((i & 0x0f000010) == 0x0e000010) {  // MCR, MRC
@@ -784,10 +801,19 @@ bool pxa270wmmxJitValid(uint32_t i) {
     return false;
 }
 
-struct Pxa270wmmx *pxa270wmmxInit(struct ArmCpu *cpu) {
+bool pxa270wmmxJitValid(uint32_t word) {
+    return wmmxJitValid(word, false);
+}
+
+bool pxa3xxWmmxJitValid(uint32_t word) {
+    return wmmxJitValid(word, true);
+}
+
+static Pxa270wmmx* initWmmx(ArmCpu* cpu, bool mmx2) {
     struct Pxa270wmmx *wmmx = (struct Pxa270wmmx *)malloc(sizeof(*wmmx));
     if (!wmmx) ERR("cannot alloc WMMX");
     memset(wmmx, 0, sizeof(*wmmx));
+    wmmx->mmx2 = mmx2;
 
     struct ArmCoprocessor cp0 = {
         .regXfer = regXfer0,
@@ -808,6 +834,14 @@ struct Pxa270wmmx *pxa270wmmxInit(struct ArmCpu *cpu) {
     cpuSetWmmx(cpu, wmmx);
 
     return wmmx;
+}
+
+Pxa270wmmx* pxa270wmmxInit(ArmCpu* cpu) {
+    return initWmmx(cpu, false);
+}
+
+Pxa270wmmx* pxa3xxWmmxInit(ArmCpu* cpu) {
+    return initWmmx(cpu, true);
 }
 
 template <typename T>

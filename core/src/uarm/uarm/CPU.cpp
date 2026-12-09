@@ -16,6 +16,7 @@
 #include <cstring>
 #include <atomic>
 #include <iostream>
+#include <memory>
 #include <unordered_map>
 
 #include "CPEndian.h"
@@ -43,6 +44,7 @@
 #include "sa1100_cost.h"
 #include "peephole_cost.h"
 #include "pxa270_WMMX.h"
+#include "pxa3xx_WMMX.h"
 #include "savestate/savestateAll.h"
 #include "system_state.h"
 
@@ -137,10 +139,19 @@ struct Arm920CodeMap {
     uint64_t *words[kGroups] = {};
     std::vector<uint16_t> groups;  // groups with page bits set since the last clear, each once
     uint64_t listed[kGroups / 64] = {};
+    // The JIT's map only: each page's store word mask for generated code (cpuJitStoreWords), these words and the
+    // lean map's lines as words. A group's masks are made when one of its pages is first asked for and kept up to
+    // date from then on (cpuPrvStoreWordsSync).
+    uint64_t *store[kGroups] = {};
+    // Store word masks for pages with subpages that take no stores (cpuJitStoreWords), the page's store mask with
+    // those subpages' words set too. One per physical page and set of allowed subpages, kept until the map goes.
+    struct Subpaged { uint32_t pa, allowed; uint64_t mask[16]; };
+    std::vector<std::unique_ptr<Subpaged>> subpaged;
 
     ~Arm920CodeMap() {
         for (uint64_t *l : lines) delete[] l;
         for (uint64_t *w : words) delete[] w;
+        for (uint64_t *m : store) delete[] m;
     }
     bool page(uint32_t pa) const { return (pages[pa >> 18] >> ((pa >> 12) & 63)) & 1; }
     // Marks the line holding pa in a marked page.
@@ -212,6 +223,11 @@ struct Arm920CodeMap {
 // instruction (as cpuPrvCostAccess's now, with runBase the run's base clock plus its budget), so generated
 // code checks that too, with the ticks left at most budget. halted is set once a callback has ended the run for its charges (at the next link):
 // from then on hits needn't go to the callbacks for that.
+// page[VA[21:12]] is the page (va & ~0xfff) with its policy in bits 0-1 (1 buffered, 2 write-through, 3
+// write-back) and its write buffer drain in bits 2-11 when an XScale store there went to the write buffer: the
+// generated store thunk then runs cpuPrvBufferedStore itself for stores that touch no line and don't stall.
+// state, lines and index point at the data cache model (DataCacheState, its line array and CacheWayIndex,
+// null without one).
 struct CostJitHint {
     uint32_t load[1024];
     uint32_t store[2048];
@@ -223,12 +239,25 @@ struct CostJitHint {
     int64_t budget;
     uint32_t join[2048];
     uint64_t joinStart[2048];
+    uint32_t page[1024];
+    cost::DataCacheState *state;
+    const cost::CacheWayIndex *index;
+    uint64_t thunkHits;  // stores the thunk took, never reset (cpuJitStoreThunkHits)
 };
 static_assert(offsetof(CostJitHint, store) == 1024 * 4 && offsetof(CostJitHint, pending) == 3072 * 4 &&
               offsetof(CostJitHint, halted) == 12296 && offsetof(CostJitHint, inBlock) == 12300 &&
               offsetof(CostJitHint, runBase) == 12304 &&
               offsetof(CostJitHint, budget) == 12312 && offsetof(CostJitHint, join) == 12320 &&
-              offsetof(CostJitHint, joinStart) == 20512);
+              offsetof(CostJitHint, joinStart) == 20512 && offsetof(CostJitHint, page) == 36896 &&
+              offsetof(CostJitHint, state) == 40992 && offsetof(CostJitHint, index) == 41000 &&
+              offsetof(CostJitHint, thunkHits) == 41008);
+// The data cache model fields the store thunk reads and writes (A32::UserConfig::frond_cost_hint).
+static_assert(offsetof(cost::DataCacheState, line) == 0 && offsetof(cost::DataCacheState, bufferNext) == 4132 &&
+              offsetof(cost::DataCacheState, busFreeAt) == 4136 && offsetof(cost::DataCacheState, bufferBlock) == 4144 &&
+              offsetof(cost::DataCacheState, bufferStart) == 4176 && cost::kWriteBufferSlots == 8 &&
+              offsetof(cost::CacheWayIndex, candidates) == 0 && cost::CacheWayIndex::kBuckets == 1024);
+static_assert(uint8_t(cost::Policy::buffered) == 1 && uint8_t(cost::Policy::writeThrough) == 2 &&
+              uint8_t(cost::Policy::writeBack) == 3);
 
 struct ArmCpu {
     uint64_t exceptionSequence;
@@ -339,6 +368,13 @@ struct ArmCpu {
     // to the next taken branch rather than start the JIT mid-block (a new block, often cold).
     uint32_t jitResumePc;
     bool jitResume;
+#ifdef FROND_DYNARMIC
+    // Host-only state for choosing between translated and interpreter slices on PXA310.
+    Pxa310JitSlicePolicy pxa310JitPolicy;
+    uint8_t pxa310ColdSlices, pxa310InterpreterSlices;
+    bool pxa310PidFlushPending;
+    uint64_t pxa310LastPidClock, pxa310InterpretUntil;
+#endif
     // The idle loops matched at those heads and their pass costs (cpuPrvIdleLoopAt). Host only, never saved.
     struct IdleMatch {
         uint32_t pc;  // 0: empty
@@ -466,6 +502,9 @@ struct ArmCpu {
     // is, with their host page and physical page (cpuJitCodePageWrite). A store there that meets no code goes
     // straight to the page. The epoch too, as a wrapped generation empties the host TLB but not these.
     struct { uint64_t key; uint8_t *host; uint32_t pa, epoch; bool counted; } jitCodeWrite[16];
+    // Fast blocks: RAM pages whose 1 KB subpages don't all take stores in this mode (WinCE's KData page), keyed
+    // as jitCodeWrite, with the subpages that do (bit q for subpage q). cpuJitStoreWords gives these a mask too.
+    struct { uint64_t key; uint8_t *host; uint32_t pa, epoch, allowed; } jitSubpageWrite[16];
 #endif
 
     template <typename T>
@@ -542,8 +581,14 @@ static void cpuPrvJoinClear(struct ArmCpu *cpu) {
     for (uint32_t i = 0; i < 2048; i++) cpu->jitHint.join[i] = ((i + 1) & 2047) << 4;
 }
 
+// Empties the store thunk's pages (an entry holds the next index's page).
+static void cpuPrvHintPagesClear(struct ArmCpu *cpu) {
+    for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.page[i] = ((i + 1) & 1023) << 12;
+}
+
 static void cpuPrvHintClear(struct ArmCpu *cpu) {
     for (uint32_t i = 0; i < 1024; i++) cpu->jitHint.load[i] = ((i + 1) & 1023) << 5;
+    cpuPrvHintPagesClear(cpu);
     for (uint32_t i = 0; i < 2048; i++) cpu->jitHint.store[i] = ((i + 1) & 2047) << 4;
     cpuPrvJoinClear(cpu);
     cpu->jitHint.pad = 0;
@@ -566,7 +611,7 @@ static void cpuPrvJoinNote(struct ArmCpu *cpu, cost::Core core, uint32_t block, 
     const unsigned depth = cost::writeBufferDepth(core);
     if (queued) {
         cpu->jitHint.join[i] = block;
-        cpu->jitHint.joinStart[i] = cpu->dcache.bufferStart[(cpu->dcache.bufferNext + depth - 1) % depth];
+        cpu->jitHint.joinStart[i] = cpu->dcache.bufferStart[(cpu->dcache.bufferNext + depth - 1) & (depth - 1)];
         return;
     }
     if (cpu->jitHint.join[i] == block) return;
@@ -591,7 +636,7 @@ static uint32_t cpuPrvCacheStall(struct ArmCpu *cpu, cost::Core core, const cost
         const unsigned depth = cost::writeBufferDepth(core);
         const unsigned n = std::min<unsigned>(e.writebacks + e.buffered, depth);
         for (unsigned q = 0; q < n; q++) {
-            const unsigned slot = (cpu->dcache.bufferNext + q) % depth;
+            const unsigned slot = (cpu->dcache.bufferNext + q) & (depth - 1);
             const uint32_t b = cpu->dcache.bufferBlock[slot];
             if (!b) continue;
             const uint32_t block = b << 4, i = (block >> 4) & 2047;
@@ -635,16 +680,20 @@ static FORCE_INLINE void cpuPrvHintNote(struct ArmCpu *cpu, uint32_t va, cost::P
     if (l & cost::kLineDirtyHigh) cpu->jitHint.store[((line + 16) >> 4) & 2047] = line + 16;
 }
 
-static FORCE_INLINE auto cpuPrvCacheIndex([[maybe_unused]] struct ArmCpu* cpu) {
+// The XScale's lookups go through the way index (the same ways as the full search, so the same results).
+static FORCE_INLINE auto cpuPrvCacheIndex(struct ArmCpu* cpu) {
 #if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
     (defined(__aarch64__) && defined(__ANDROID__))
-    return cost::Core(cpu->costCore) == cost::Core::pxa27x ? &cpu->dcacheIndex : nullptr;
+    const cost::Core core = cost::Core(cpu->costCore);
+    return core == cost::Core::pxa25x || core == cost::Core::pxa27x ? &cpu->dcacheIndex : nullptr;
 #else
-    return nullptr;
+    return static_cast<cost::CacheWayIndex*>(nullptr);
 #endif
 }
 
 static FORCE_INLINE uint32_t cpuPrvEvictedLine(uint32_t l) { return (l & cost::kLineAddressMask) << 5; }
+
+uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu) { return cpu->jitHint.thunkHits; }
 
 void cpuCostHintClear(struct ArmCpu *cpu) {
     if (cpu->costJitHint) cpuPrvHintClear(cpu);
@@ -666,6 +715,103 @@ void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
 }
 
 void cpuJitCostHalted(struct ArmCpu *cpu) { cpu->jitHint.halted = 1; }
+
+// The data cache model's core clock for an access now, as cacheStall takes it.
+static FORCE_INLINE uint64_t cpuPrvCostNow(struct ArmCpu *cpu) {
+    uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
+#ifdef FROND_DYNARMIC
+    if (cpu->costInJitRun) now += jitRanThroughNow(cpu->jit);
+#endif
+    return now;
+}
+
+// A store that goes to the write buffer: on a buffered or write-through page, or on a write-back page
+// whose line isn't in the cache (the hinted way already missed there). dataCacheAccess, cpuPrvCacheStall and
+// cpuPrvJoinNote in one, with the same state, charge and hint as those: a write-back store that finds its
+// line in another way is a hit, a write-through one notes a line it finds and still goes to the buffer, where
+// the store joins an entry or takes one. Returns the charge.
+static FORCE_INLINE uint32_t cpuPrvBufferedStore(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p,
+                                                 uint32_t drain) {
+    cost::DataCacheState &s = cpu->dcache;
+    // The store thunk's page entry (CostJitHint::page), XScale only (its write buffer is 8 deep).
+    if (cpu->costJitHint && (core == cost::Core::pxa25x || core == cost::Core::pxa27x) && drain < 1024) {
+        const uint32_t entry = (va & ~0xfffu) | drain << 2 | uint32_t(p);
+        uint32_t &slot = cpu->jitHint.page[(va >> 12) & 1023];
+        if (slot != entry) {
+            slot = entry;
+            cpu->jitHint.state = &s;
+            cpu->jitHint.index = cpuPrvCacheIndex(cpu);
+        }
+    }
+    if (p != cost::Policy::buffered) {
+        const cost::CacheGeometry &g = cost::cacheGeometry(core);
+        const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
+        const unsigned hinted = cpu->dcacheHint[set] & (g.ways - 1);
+        const int way = p == cost::Policy::writeThrough && cpuPrvLineMatches(s.line[set * g.ways + hinted], va)
+                            ? int(hinted) : cost::detail::findWay(s, g, va, cpuPrvCacheIndex(cpu));
+        if (way >= 0) {
+            cpu->dcacheHint[set] = uint8_t(way);
+            uint32_t &line = s.line[set * g.ways + unsigned(way)];
+            if (p == cost::Policy::writeBack) {
+                line |= (va & 16) ? cost::kLineDirtyHigh : cost::kLineDirtyLow;
+                if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, line);
+                return 0;
+            }
+            if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, line);
+        }
+    }
+    const cost::BufferedStore r = cost::writeBufferStore(s, core, va, cpuPrvCostNow(cpu), drain);
+    if (!cpu->costJitHint) return r.stall;
+    const uint32_t block = va & ~15u, j = (block >> 4) & 2047;
+    CostJitHint &h = cpu->jitHint;
+    if (r.joined) {
+        // cpuPrvJoinNote(false): the latest start of the block's slots.
+        if (h.join[j] == block) return r.stall;
+        uint64_t latest = 0;
+        for (unsigned m = r.held; m; m &= m - 1) latest = std::max(latest, s.bufferStart[__builtin_ctz(m)]);
+        h.join[j] = block;
+        h.joinStart[j] = latest;
+        return r.stall;
+    }
+    // cpuPrvCacheStall's drop of the join entry for the block the slot held, then cpuPrvJoinNote(true).
+    if (r.oldBlock) {
+        const uint32_t old = r.oldBlock << 4, i = (old >> 4) & 2047;
+        if (h.join[i] == old && h.joinStart[i] == r.oldStart) cpuPrvJoinDrop(cpu, old);
+    }
+    h.join[j] = block;
+    h.joinStart[j] = s.bufferStart[r.slot];
+    return r.stall;
+}
+
+// A load on a cached page whose hinted way missed: dataCacheAccess and cpuPrvCacheStall as the general path
+// runs them, without its branches. A line in another way is a hit; otherwise the set's victim is written back
+// if dirty and the line filled. Returns the charge.
+static FORCE_INLINE uint32_t cpuPrvCachedLoad(struct ArmCpu *cpu, cost::Core core, uint32_t va, cost::Policy p,
+                                              const cost::CacheCosts &k) {
+    cost::DataCacheState &s = cpu->dcache;
+    const cost::CacheGeometry &g = cost::cacheGeometry(core);
+    const unsigned set = (va >> 5) & ((1u << g.setBits) - 1);
+    uint32_t *base = s.line + set * g.ways;
+    auto *index = cpuPrvCacheIndex(cpu);
+    const int way = cost::detail::findWay(s, g, va, index);
+    if (way >= 0) {
+        cpu->dcacheHint[set] = uint8_t(way);
+        if (cpu->costJitHint) cpuPrvHintNote(cpu, va, p, base[way]);
+        return 0;
+    }
+    cost::CacheEvents e;
+    uint32_t &line = cost::detail::allocate(s, g, va, true, e, index);
+    cpu->dcacheHint[set] = uint8_t(&line - base);
+    e.fills = 1;
+    if (cpu->costJitHint) {
+        if (e.evicted) cpuPrvHintDrop(cpu, cpuPrvEvictedLine(e.evicted), true);
+        cpuPrvHintNote(cpu, va, p, line);
+        // A filled line turns its blocks' stores into hits.
+        cpuPrvJoinDrop(cpu, va & ~31u);
+        cpuPrvJoinDrop(cpu, (va & ~31u) + 16);
+    }
+    return cpuPrvCacheStall(cpu, core, e, k, cpuPrvCostNow(cpu));
+}
 
 // One load or store's charge: the data cache model's for SDRAM, SRAM and flash, the region charge for the
 // rest. info is the page's (cpuPrvCostInfo). Only inside a batch: accesses from outside one (host reads,
@@ -691,10 +837,22 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
                 return;
             }
         }
-        uint64_t now = cpu->costClock + *cpu->cyclesInProgress + cpu->jitHint.pending;
-#ifdef FROND_DYNARMIC
-        if (cpu->costInJitRun) now += jitRanThroughNow(cpu->jit);
-#endif
+        // Everything but a write-allocate store miss takes a shorter path that gives the same results.
+        const cost::CacheCosts &k = cpu->cacheCosts[region == cost::sram ? 1 : region == cost::flash ? 2 : 0];
+        if (!cost::policyCached(p)) {
+            if (write && p == cost::Policy::buffered) charge = cpuPrvBufferedStore(cpu, core, va, p, k.buffered);
+            else
+                charge = cost::fillStall(cpu->dcache.busFreeAt, cpuPrvCostNow(cpu),
+                                         write ? k.uncachedStore : k.uncachedLoad);
+            if (!cpu->modePace) cpu->jitHint.pending += charge;
+            return;
+        }
+        if (!write || p != cost::Policy::writeBackAllocate) {
+            charge = write ? cpuPrvBufferedStore(cpu, core, va, p, k.buffered) : cpuPrvCachedLoad(cpu, core, va, p, k);
+            if (!cpu->modePace) cpu->jitHint.pending += charge;
+            return;
+        }
+        const uint64_t now = cpuPrvCostNow(cpu);
         const cost::CacheEvents e = cost::dataCacheAccessHinted(cpu->dcache, core, va, p, write, now, cpu->dcacheHint,
                                                                  true, cpuPrvCacheIndex(cpu));
         if (cpu->costJitHint) {
@@ -718,8 +876,7 @@ static __attribute__((noinline)) void cpuPrvCostAccess(struct ArmCpu *cpu, uint3
             if (buffer) cpuPrvJoinNote(cpu, core, va & ~15u, false);
             return;
         }
-        const unsigned k = region == cost::sram ? 1 : region == cost::flash ? 2 : 0;
-        charge = cpuPrvCacheStall(cpu, core, e, cpu->cacheCosts[k], now);
+        charge = cpuPrvCacheStall(cpu, core, e, k, now);
         if (buffer) cpuPrvJoinNote(cpu, core, va & ~15u, e.buffered);
     }
     if (!cpu->modePace) cpu->jitHint.pending += charge;
@@ -1553,6 +1710,65 @@ static inline uint32_t cpuPrvArm920FoldPa(const ArmCpu *cpu, uint32_t pa) {
     return pa;
 }
 
+#ifdef FROND_DYNARMIC
+// The store word mask of the page at pa (folded) worked out again from both code maps, where its group has masks.
+static void cpuPrvStoreWordsOf(const ArmCpu *cpu, uint32_t pa, uint64_t *m) {
+    const Arm920CodeMap *const j = cpu->jitCode;
+    const uint32_t at = ((pa >> 12) & 63) * 16;
+    const uint64_t *const w = j->page(pa) ? j->words[pa >> 18] : nullptr;
+    for (unsigned i = 0; i < 16; i++) m[i] = w ? w[at + i] : 0;
+    const Arm920CodeMap *const l = cpu->leanCode;
+    if (!l || !l->page(pa)) return;
+    for (uint64_t lines = l->lines[pa >> 18][(pa >> 12) & 63]; lines; lines &= lines - 1) {
+        const unsigned line = unsigned(__builtin_ctzll(lines));
+        m[line >> 2] |= uint64_t(0xffff) << ((line & 3) * 16);
+    }
+}
+
+static void cpuPrvSubpagedSync(const ArmCpu *cpu, Arm920CodeMap::Subpaged &s) {
+    cpuPrvStoreWordsOf(cpu, s.pa, s.mask);
+    for (uint32_t q = 0; q < 4; q++)
+        if (!(s.allowed & (1u << q))) for (uint32_t i = 0; i < 4; i++) s.mask[q * 4 + i] = ~uint64_t(0);
+}
+
+static void cpuPrvStoreWordsSync(ArmCpu *cpu, uint32_t pa) {
+    Arm920CodeMap *const j = cpu->jitCode;
+    if (!j) return;
+    for (auto &s : j->subpaged)
+        if ((s->pa ^ pa) < 0x1000) cpuPrvSubpagedSync(cpu, *s);
+    if (!j->store[pa >> 18]) return;
+    cpuPrvStoreWordsOf(cpu, pa, j->store[pa >> 18] + ((pa >> 12) & 63) * 16);
+}
+
+// The same for every page of the groups in list.
+static void cpuPrvStoreWordsSyncGroups(ArmCpu *cpu, const std::vector<uint16_t> &list) {
+    for (uint16_t g : list)
+        for (uint32_t p = 0; p < 64; p++) cpuPrvStoreWordsSync(cpu, (uint32_t(g) << 18) | (p << 12));
+}
+
+// A word newly marked in the JIT's map at pa (folded).
+static void cpuPrvStoreWordsNote(ArmCpu *cpu, uint32_t pa) {
+    if (uint64_t *m = cpu->jitCode->store[pa >> 18]) m[((pa >> 12) & 63) * 16 + ((pa >> 8) & 15)] |= uint64_t(1) << ((pa >> 2) & 63);
+    for (auto &s : cpu->jitCode->subpaged)
+        if ((s->pa ^ pa) < 0x1000) s->mask[(pa >> 8) & 15] |= uint64_t(1) << ((pa >> 2) & 63);
+}
+#endif
+
+// Empties a code map (the lean one, or the JIT's), keeping the store word masks in step.
+static void cpuPrvCodeMapClear(ArmCpu *cpu, Arm920CodeMap *map) {
+#ifdef FROND_DYNARMIC
+    if (cpu->jitCode) {
+        static thread_local std::vector<uint16_t> list;
+        list = map->groups;
+        map->clear();
+        cpuPrvStoreWordsSyncGroups(cpu, list);
+        for (auto &s : cpu->jitCode->subpaged) cpuPrvSubpagedSync(cpu, *s);
+        return;
+    }
+#endif
+    map->clear();
+}
+
 // A store to [pa, pa + size), inside one page. Translated code is dropped by block: those whose code the
 // store overlaps, in the virtual pages translated from pa. Decoded code isn't tied to the physical pages
 // it came from, so a store to any of its lines drops it all. A store to other lines of those pages drops
@@ -1566,7 +1782,7 @@ static void cpuPrvArm920Stored(ArmCpu *cpu, uint32_t pa, uint32_t size, const vo
         jitCodeWrittenPa(cpu->jit, pa, size, data);
 #endif
     if (!cpu->leanCode || likely(!cpu->leanCode->page(pa)) || !cpu->leanCode->hit(pa, size)) return;
-    cpu->leanCode->clear();
+    cpuPrvCodeMapClear(cpu, cpu->leanCode);
     icacheArm920DropDecoded(cpu->ic);
     ++cpu->leanCodeDrops;
 }
@@ -1697,6 +1913,23 @@ static __attribute__((noinline)) bool cpuPrvLeanMemOpSlow(struct ArmCpu *cpu, vo
         }
 #endif
     }
+#ifdef FROND_DYNARMIC
+    // A page the TLB doesn't hold whose subpages don't all take stores gets its stores noted with the subpages
+    // that do, so generated code can store to those words directly (cpuJitStoreWords).
+    else if (write && cpu->leanJit && !(uintptr_t(page) & 1) && mmu->transTablPA != MMU_DISABLED_TTP &&
+             mmu->tlb[mva >> 12].gen != mmu->gen) {
+        const struct HostTlb &t = cpu->mem->hostTlb;
+        auto &e = cpu->jitSubpageWrite[(va >> 12) & 15];
+        const uint64_t key = hostTlbKey(t.gen, va, privileged);
+        if (e.key != key || e.epoch != t.epoch || e.host != page) {
+            e.key = key;
+            e.host = page;
+            e.pa = MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu;
+            e.epoch = t.epoch;
+            e.allowed = mmuPageWriteSubpages(mmu, mva, privileged, e.pa);
+        }
+    }
+#endif
     return true;
 }
 
@@ -1997,6 +2230,11 @@ bool cpuPrefetchInstruction(ArmCpu *cpu, uint32_t va, uint32_t* word, uint_fast8
 
 void cpuDropPrefetch(ArmCpu *cpu) {
     if (cpu->model == ArmCpuModel::arm920t) icacheArm920DropPrefetch(cpu->ic);
+    if (cpu->model == ArmCpuModel::pxa310) {
+        cpu->ic->nextFetchBuffer = 0;
+        for (auto& buffer : cpu->ic->fetchBuffers) buffer.base = 0xffffffff;
+        ++cpu->ic->epoch;
+    }
 }
 
 void cpuInvalidateCodeCache(struct ArmCpu *cpu) { icacheInval(cpu->ic); }
@@ -2110,6 +2348,8 @@ void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uin
     cpu->cacheCosts[0] = cost::cacheCosts(core, cost::sdram, c, cpu->costSdram16);
     cpu->cacheCosts[1] = cost::cacheCosts(core, cost::sram, c);
     cpu->cacheCosts[2] = cost::cacheCosts(core, cost::flash, c);
+    // The store thunk's pages hold the drains.
+    if (cpu->costJitHint) cpuPrvHintPagesClear(cpu);
 }
 
 void cpuSetCostSdramWidth(struct ArmCpu *cpu, bool sdram16) {
@@ -2143,7 +2383,8 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
 #ifdef FROND_DYNARMIC
     fast = cpu->jit && !cpu->jitLoopOnly;
 #endif
-    const bool hint = cpu->costMemory && fast;
+    // The PXA310 data-cache tags use MVA. Generated loads carry VA.
+    const bool hint = cpu->costMemory && fast && cpu->model != ArmCpuModel::pxa310;
     if (hint && !cpu->costJitHint) cpuPrvHintClear(cpu);
     cpu->costJitHint = hint;
 }
@@ -2253,10 +2494,7 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
         return;
     }
     cost::dataCacheLoadBytes(cpu->dcache, bytes, version);
-#if (defined(__x86_64__) && defined(__linux__) && !defined(__ANDROID__)) || \
-    (defined(__aarch64__) && defined(__ANDROID__))
     if (auto* index = cpuPrvCacheIndex(cpu)) index->rebuild(cpu->dcache, cost::Core(cpu->costCore));
-#endif
     cpu->costClock = clock;
 }
 
@@ -5065,6 +5303,10 @@ void cpuReset(struct ArmCpu *cpu, uint32_t pc) {
             if (cpu->model == ArmCpuModel::arm920t) cp15MMUConfigureArm920Bootstrap(cpu->cp15.cp15mmu);
             if (cpuModelIsArm710(cpu->model)) cp15MMUConfigureArm710(cpu->cp15.cp15mmu);
             if (cpu->model == ArmCpuModel::sa1100) cp15MMUConfigureSa1100(cpu->cp15.cp15mmu);
+            if (cpu->model == ArmCpuModel::pxa310) {
+                cpu->T = false;
+                cp15MMUResetPxa310(cpu->cp15.cp15mmu);
+            }
             break;
 
         case ARM_MEMORY_SYSTEM_MPU:
@@ -5132,7 +5374,8 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
     if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
         cpu->memorySystem.mmu = mmuInit(mem, xscale);
         cpu->ic = icacheInit(mem, cpu->memorySystem.mmu);
-        icacheArm920SetFcsePid(cpu->ic, &cpu->pid);
+        if (model == ArmCpuModel::arm920t || model == ArmCpuModel::sa1100 || model == ArmCpuModel::pxa310)
+            icacheSetFcsePid(cpu->ic, &cpu->pid);
         cpu->cp15.cp15mmu =
             cp15MMUInit(cpu, cpu->memorySystem.mmu, cpu->ic, cpuid, cacheId, xscale, omap);
         cpu->arm920DataCache = cp15MMUArm920DataCache(cpu->cp15.cp15mmu);
@@ -5163,6 +5406,7 @@ struct ArmCpu *cpuInit(uint32_t pc, struct ArmMem *mem, uint8_t memorySystemKind
 
 #ifdef FROND_DYNARMIC
     if (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && cpuPrvJitWanted(model, allowJitEnv)) {
+        if (model == ArmCpuModel::pxa310 && !jitSingleStep) cpu->pxa310JitPolicy = jitPxa310SlicePolicy();
         cpu->jit = jitCreate(cpu, jitSingleStep);
         icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
         icacheSetFetchWatch(cpu->ic, cpuPrvJitWatchFetch, cpu);
@@ -6671,6 +6915,9 @@ static FORCE_INLINE void cpuPrvLeanDecodeSlot(struct icache *ic, struct icacheli
 static void cpuPrvLeanNoteCode(struct ArmCpu *cpu, uint32_t pa) {
     pa = cpuPrvArm920FoldPa(cpu, pa);
     if (cpu->leanCode->note(pa)) hostTlbFlush(&cpu->mem->hostTlb);
+#ifdef FROND_DYNARMIC
+    cpuPrvStoreWordsSync(cpu, pa);
+#endif
 }
 
 // Fills the decode cache line for va from the host page at pa, as the ARM920T I-cache would fill its line.
@@ -6899,7 +7146,7 @@ void cpuArm920LeanReset(ArmCpu *cpu) {
         for (auto &line : segment) dc->clean(line);
     dc->invalidate();
     icacheInval(cpu->ic);
-    if (cpu->leanCode) cpu->leanCode->clear();
+    if (cpu->leanCode) cpuPrvCodeMapClear(cpu, cpu->leanCode);
     hostTlbFlush(&cpu->mem->hostTlb);
 }
 
@@ -7182,6 +7429,7 @@ int cpuJitLeanDeviceWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t valu
 // An ARM920T Fast blocks store to a RAM page holding code that an earlier store took through the lean slow path:
 // when it meets no translated or decoded code it is written straight to the page, as that path would, and true is
 // returned. False leaves it to cpuJitWrite. The entry holds while the host TLB generation and privilege do.
+
 bool cpuJitCodePageWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value) {
     if (!cpu->leanRun || !cpu->leanJit || cpu->nativeCallDepth || size > 4 || (va & (size - 1))) return false;
     auto &e = cpu->jitCodeWrite[(va >> 12) & 15];
@@ -7201,6 +7449,35 @@ bool cpuJitCodePageWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t value
     memcpy(e.host + (va & 0xfffu), &value, size);
     cpu->leanBus += e.counted;
     return true;
+}
+
+const uint64_t *cpuJitStoreWords(ArmCpu *cpu, uint32_t va, const uint8_t *host) {
+    if (!cpu->jitCode || !host) return nullptr;
+    const auto &e = cpu->jitCodeWrite[(va >> 12) & 15];
+    const struct HostTlb &t = cpu->mem->hostTlb;
+    const uint64_t key = hostTlbKey(t.gen, va, cpu->privileged);
+    if (e.key != key || e.epoch != t.epoch || e.host != host) {
+        const auto &s = cpu->jitSubpageWrite[(va >> 12) & 15];
+        if (s.key != key || s.epoch != t.epoch || s.host != host || !s.allowed) return nullptr;
+        const uint32_t pa = cpuPrvArm920FoldPa(cpu, s.pa);
+        auto &list = cpu->jitCode->subpaged;
+        for (auto &m : list)
+            if (m->pa == pa && m->allowed == s.allowed) return m->mask;
+        // A handful in practice; past this the pages go through the callback as before.
+        if (list.size() >= 64) return nullptr;
+        list.push_back(std::make_unique<Arm920CodeMap::Subpaged>());
+        list.back()->pa = pa;
+        list.back()->allowed = s.allowed;
+        cpuPrvSubpagedSync(cpu, *list.back());
+        return list.back()->mask;
+    }
+    const uint32_t pa = cpuPrvArm920FoldPa(cpu, e.pa);
+    uint64_t *&m = cpu->jitCode->store[pa >> 18];
+    if (!m) {
+        m = new uint64_t[64 * 16]();
+        for (uint32_t p = 0; p < 64; p++) cpuPrvStoreWordsSync(cpu, (pa & ~0x3ffffu) | (p << 12));
+    }
+    return m + ((pa >> 12) & 63) * 16;
 }
 
 bool cpuJitWrite(ArmCpu *cpu, uint32_t va, unsigned size, const void *buf, uint_fast8_t *fsr) {
@@ -7381,6 +7658,11 @@ bool cpuJitCodePaMemo(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access, 
     return true;
 }
 
+uint32_t cpuJitMemoPage(ArmCpu *cpu, const MmuCodeWalkMemo *memo) {
+    if (!MMU_TRANSLATE_RESULT_OK(memo->result)) return ~0u;
+    return cpuPrvArm920FoldPa(cpu, MMU_TRANSLATE_RESULT_PA(memo->result)) >> 12;
+}
+
 int cpuJitPageWords(ArmCpu *cpu, uint32_t va, const uint8_t *hostPage, bool write, const uint8_t **words,
                     uint32_t *pas) {
     if (!cpu->xscale && (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage)) return -1;
@@ -7461,6 +7743,7 @@ void cpuJitSetArm920CodeWords(ArmCpu *cpu, uint32_t pa, const uint64_t *words) {
     for (unsigned i = 0; i < 16; i++) any |= words[i];
     if (any) cpu->jitCode->setWords(pa, words);
     else cpu->jitCode->clearPage(pa);
+    cpuPrvStoreWordsSync(cpu, pa);
 }
 
 // Fast only. The fetch buffers keep a line's old words until the guest invalidates, as an
@@ -7522,18 +7805,22 @@ bool cpuJitWatchTableWord(ArmCpu *cpu, uint32_t pa) {
     // A newly marked page loses its host TLB entries, so its stores come through cpuPrvArm920Stored.
     if (cpu->jitCode->note(pa, false)) hostTlbFlush(&cpu->mem->hostTlb);
     cpu->jitCode->noteWord(pa);
+    cpuPrvStoreWordsNote(cpu, pa);
     return true;
 }
 
 void cpuJitNoteArm920Code(ArmCpu *cpu, uint32_t pa) {
     pa = cpuPrvArm920FoldPa(cpu, pa);
-    if (cpu->jitCode && cpu->jitCode->page(pa)) cpu->jitCode->noteWord(pa);
+    if (cpu->jitCode && cpu->jitCode->page(pa)) {
+        cpu->jitCode->noteWord(pa);
+        cpuPrvStoreWordsNote(cpu, pa);
+    }
 }
 
 void cpuJitForgetCode(ArmCpu *cpu) {
     // The code lines' flags go, so stores to an idle loop's lines would no longer be seen.
     cpuPrvIdleForget(cpu);
-    if (cpu->jitCode) cpu->jitCode->clear();
+    if (cpu->jitCode) cpuPrvCodeMapClear(cpu, cpu->jitCode);
     memForgetRamCode(cpu->mem, false);
     icacheWatchFetchBuffers(cpu->ic);
 }
@@ -7608,7 +7895,7 @@ bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value) {
     const uint8_t rd = (word >> 12) & 15;
     const uint32_t saved = cpu->regs[rd];
     cpu->regs[rd] = *value;
-    const bool ok = cp.regXfer && cp.regXfer(cpu, cp.userData, false, !!(word & (1u << 20)), 0, rd,
+    const bool ok = cp.regXfer && cp.regXfer(cpu, cp.userData, false, !!(word & (1u << 20)), (word >> 21) & 7, rd,
                                              (word >> 16) & 15, word & 15, (word >> 5) & 7);
     *value = cpu->regs[rd];
     cpu->regs[rd] = saved;
@@ -8314,6 +8601,32 @@ static bool cpuPrvArm7100JitPlain(uint32_t word) {
     return dest != 15;
 }
 
+// ARM920T Fast blocks without a cost model (every instruction 1 clock): the kernel's exception returns, FCSE PID
+// writes and TLB invalidates run in generated code (cpuPrvJitKernelWord). FROND_JIT_KERNEL_OPS=0 turns it off.
+static bool cpuPrvJitKernelOps(const ArmCpu *cpu) {
+    static const bool on = [] {
+        const char *v = getenv("FROND_JIT_KERNEL_OPS");
+        return !v || strcmp(v, "0") != 0;
+    }();
+    return on && cpu->model == ArmCpuModel::arm920t && cpu->jitBlocks && !cpu->ic->costOn && !cpu->costMemory;
+}
+
+bool cpuJitKernelOps(const ArmCpu *cpu) { return cpuPrvJitKernelOps(cpu); }
+
+// The words cpuPrvJitKernelOps lets in: MOVS PC, Rm and SUBS PC, Rn, #imm with any register, LDM with PC and the
+// S bit (an exception return through the JIT's psr slot, a plain LDM in USR and SYS mode), and MCR p15 c13 (FCSE
+// PID) and the c8 TLB invalidates the ARM920T's coprocessor 15 takes (the JIT's p15 slot, jitCp15KernelWord920).
+static bool cpuPrvJitKernelWord(uint32_t word) {
+    if ((word >> 28) == 15) return false;
+    if ((word & 0x0ffffff0) == 0x01b0f000) return (word & 15) != 15;
+    if ((word & 0x0ff0f000) == 0x0250f000) return ((word >> 16) & 15) != 15;
+    if ((word & 0x0e508000) == 0x08508000) {
+        const uint32_t rn = (word >> 16) & 15;
+        return rn != 15 && !((word & (1u << 21)) && (word & (1u << rn)));
+    }
+    return jitCp15KernelWord920(word) && ((word >> 12) & 15) != 15;
+}
+
 bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     const uint32_t address = pc | uint32_t(thumb);
     if (unlikely(cpu->jitNativePcBreak && cpu->nativePc[0])) {
@@ -8356,6 +8669,10 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         if (cpu->jitBlocks && !thumb && !dacr && ((word >> 12) & 15) != 15 && (word >> 28) != 15 &&
             (cpu->model == ArmCpuModel::arm710t ? jitCp15SlotWord710(word) : jitCp15SlotWord920(word))) {
             // As below, a fetch buffer word other than memory's stays with the interpreter.
+            uint32_t buffered;
+            return !(icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word);
+        }
+        if (!thumb && cpuPrvJitKernelWord(word) && cpuPrvJitKernelOps(cpu)) {
             uint32_t buffered;
             return !(icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word);
         }
@@ -8417,7 +8734,9 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // never go to the JIT (cpuPrvJitPlainArm), so they're turned down before any other
     // check, and so is everything with cond NV there. iWMMXt (cp0 and cp1) also needs the
     // unit and its CPAR bit. SWI goes on to cpuPrvJitPlainArm.
-    if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word)) {
+    const bool pxa310 = cpu->model == ArmCpuModel::pxa310;
+    const bool pxa310Cp15 = pxa310 && (word >> 28) != 15 && jitCp15SlotWord310(word);
+    if (!thumb && (word & 0x0c000000) == 0x0c000000 && !jitCp15SlotWord(word) && !pxa310Cp15) {
         const uint32_t cp = (word >> 8) & 15;
         if ((word & 0x0f000000) == 0x0f000000) {
             if ((word >> 28) == 15) return false;
@@ -8431,6 +8750,9 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     uint32_t buffered;
     if (icacheBufferedWord(cpu->ic, cpuPrvXscaleMva(cpu, pc & ~3u), &buffered) && buffered != word) return false;
     if (!thumb) {
+        if (pxa310Cp15) return ((word >> 12) & 15) != 15;
+        if (pxa310 && (word & 0x0f000010) == 0x0e000000 && ((word >> 8) & 14) == 0)
+            return pxa3xxWmmxJitValid(word);
         // The ARM710T runs EPOC, which has no Palm OS syscall dispatch: those loads are plain there.
         if (cpu->model == ArmCpuModel::arm710t && (cpuPrvJitLdrWord(word, 9, 12) || cpuPrvJitLdrWord(word, 12, 15)))
             return cpuPrvJitPlainArm(word, false, false);
@@ -8472,8 +8794,13 @@ static void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
         jitInvalidate(cpu->jit, va, size);
     else if (guest)
         jitGuestInvalidateAll(cpu->jit, cpu->curInstrPC);
-    else
+    else {
+        cpu->pxa310ColdSlices = 0;
+        cpu->pxa310InterpreterSlices = 0;
+        cpu->pxa310PidFlushPending = false;
+        cpu->pxa310LastPidClock = cpu->pxa310InterpretUntil = 0;
         jitClear(cpu->jit);
+    }
 }
 
 // FROND_JIT overrides the engine for the PXA and OMAP cores. The ARM920T's per-instruction JIT is its
@@ -8522,6 +8849,7 @@ static void cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
 template <int memorySystemKind>
 static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t acc = 0;
+    uint32_t translated = 0;
     CycleProgress progress(cpu, &acc);
     static bool faultReported = false;
     // An idle skip and the run after it show peripherals the time at the start of the run
@@ -8565,8 +8893,14 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         const uint32_t runStart = acc;
         const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
                              cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
+        if (unlikely(cpu->pxa310PidFlushPending)) {
+            cpu->pxa310PidFlushPending = false;
+            jitClear(cpu->jit);
+        }
         cpu->costInJitRun = true;
-        acc += jitRun(cpu->jit, cpu->regs, cpsr, cycles - acc, stop);
+        const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, cycles - acc, stop);
+        translated += ran;
+        acc += ran;
         cpu->costInJitRun = false;
         // The run's memory charges (Fast at Original).
         acc += cpu->jitHint.pending;
@@ -8648,6 +8982,16 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         }
     }
 
+    const auto &policy = cpu->pxa310JitPolicy;
+    if (policy.coldSlices && policy.interpreterSlices) {
+        // After a cold stretch, run through the interpreter before trying translated code again.
+        if (!acc || translated > (acc >> 2)) {
+            cpu->pxa310ColdSlices = 0;
+        } else if (++cpu->pxa310ColdSlices == policy.coldSlices) {
+            cpu->pxa310ColdSlices = 0;
+            cpu->pxa310InterpreterSlices = policy.interpreterSlices;
+        }
+    }
     return acc;
 }
 
@@ -8748,6 +9092,49 @@ static bool cpuPrvSa1100JitRomHit(ArmCpu* cpu) {
     return page && !counted && std::memcmp(page + offset, line.words, sizeof(line.words)) == 0;
 }
 
+// An ARM load or store with one data access and no base writeback: LDR, STR, LDRB and STRB, and the halfword and
+// signed byte forms, with P set and W clear. Not SWP, LDRT/STRT or the doubleword forms.
+static bool cpuPrvJitSingleAccess(uint32_t w) {
+    if ((w >> 28) == 15) return false;
+    if ((w & 0x0c000000) == 0x04000000) return (w & 0x01200000) == 0x01000000 && (w & 0x02000010) != 0x02000010;
+    if ((w & 0x0e000090) == 0x00000090 && (w & 0x60) && (w & 0x01200000) == 0x01000000)
+        return (w & 0x00100000) || (w & 0x60) == 0x20;
+    return false;
+}
+
+// ARM920T Fast blocks (cpuJitKernelOps): a run that stopped at an instruction whose step only takes an abort, a
+// single access load or store (cpuPrvJitSingleAccess) whose refused access the MMU faults, or one whose fetch
+// faults, has it taken here by the same interpreter call the board's step makes. Nothing in that instruction
+// reaches a device, so it needn't wait for the board. Its clocks, or 0 when it was left to the board.
+static uint32_t cpuPrvArm920JitAbort(ArmCpu *cpu) {
+    if (cpu->model != ArmCpuModel::arm920t || !cpuArm920StepSkipAllowed(cpu) ||
+        cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active)
+        return 0;
+    const uint32_t pc = cpu->regs[REG_NO_PC];
+    // The board stops at a code hook before stepping it.
+    if (cpuArm920CodeHookAt(cpu, pc)) return 0;
+    bool fetch;
+    uint32_t word;
+    if (const FrondJitAbort *a = jitLastRefused(cpu->jit)) {
+        if (cpu->T || a->size > 4 || (a->addr & (a->size - 1)) || !cpuJitFetch(cpu, pc, &word) ||
+            !cpuPrvJitSingleAccess(word))
+            return 0;
+        const uint32_t mva = cpuPrvMva(cpu, a->addr);
+        ArmMmu *mmu = cpu->memorySystem.mmu;
+        const MMUTranslateResult r = a->write ? mmuTranslateCached<true, true>(mmu, mva, cpu->privileged)
+                                              : mmuTranslateCached<false, true>(mmu, mva, cpu->privileged);
+        if (MMU_TRANSLATE_RESULT_OK(r)) return 0;
+        fetch = false;
+    } else {
+        if (cpuJitFetch(cpu, pc, &word) || !icacheArm920FetchFault(cpu->ic, pc, cpu->T ? 2 : 4, cpu->privileged))
+            return 0;
+        fetch = true;
+    }
+    const uint32_t ran = cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(cpu, 1);
+    if (ran) jitNoteAbortTaken(fetch);
+    return ran;
+}
+
 uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span, uint32_t *instructions) {
     *stop = arm920JitExit;
     if (instructions) *instructions = 0;
@@ -8794,7 +9181,6 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
         cpu->leanDone = 0;
         cpu->leanBudget = span ? span : budget;
     }
-    if (instructions) *instructions = done;
     if (strongArm) {
         if (strongArmCached) ran = done * cpuPrvSlotCharge(cpu, 1);
         else if (done && cpuSa1100FetchClocks(cpu)) cpu->sa1100FullClock = cpu->sa1100ClockSwitch;
@@ -8806,6 +9192,14 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
     cpu->leanRun = false;
     cpu->leanJit = false;
     cpu->leanExit = false;
+    // An abort the step would take goes now, and the board goes on as after a run that used its budget.
+    if (jitStop == FROND_JIT_INTERPRET && cpuPrvJitKernelOps(cpu))
+        if (const uint32_t clocks = cpuPrvArm920JitAbort(cpu)) {
+            ran += clocks;
+            done += 1;
+            *stop = arm920JitBudget;
+        }
+    if (instructions) *instructions = done;
     return ran;
 }
 
@@ -8929,8 +9323,13 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
     // nativePc is only set by RunToNativePc around a whole run, so it holds for this batch.
 #ifdef FROND_DYNARMIC
     if (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && cpu->jit && !cpu->jitLoopOnly && !injected && !cpu->debugStub &&
-        (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath)
-        return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
+        (!cpu->nativePc[0] || cpu->jitNativePcBreak) && !cpu->slowPath) {
+        if (cycles > cpu->pxa310JitPolicy.shortBudget && !cpu->pxa310InterpreterSlices &&
+            cpu->costClock >= cpu->pxa310InterpretUntil)
+            return cpuPrvCycleJit<memorySystemKind>(cpu, cycles);
+        if (cpu->pxa310InterpreterSlices) --cpu->pxa310InterpreterSlices;
+        cpu->jitResume = false;
+    }
 #endif
     if (!injected && !cpu->debugStub && !cpu->nativePc[0]) {
         if constexpr (armKindIsArm710(memorySystemKind)) {
@@ -9151,6 +9550,30 @@ void cpuSetPid(struct ArmCpu *cpu, uint32_t pid) {
             cpuPrvIdleForget(cpu);
 #endif
         }
+    }
+    if (cpu->model == ArmCpuModel::pxa310 && pid != cpu->pid) {
+        // A PID write runs in the interpreter.
+#ifdef FROND_DYNARMIC
+        if (cpu->jit) {
+            cpu->pid = pid;
+            if (cpu->pxa310JitPolicy.shortBudget ||
+                (cpu->pxa310JitPolicy.coldSlices && cpu->pxa310JitPolicy.interpreterSlices)) {
+                // PID writes run in the interpreter. Clear translated code before it runs again.
+                cpu->pxa310PidFlushPending = true;
+                // Rapid PID switches discard translations before they can be reused.
+                constexpr uint64_t retryClocks = 65536;
+                const uint64_t now = cpuCoreCycles(cpu);
+                if (cpu->pxa310LastPidClock && now - cpu->pxa310LastPidClock < retryClocks)
+                    cpu->pxa310InterpretUntil = now + retryClocks;
+                cpu->pxa310LastPidClock = now;
+                icacheInvalGuest(cpu->ic);
+            } else {
+                icacheInval(cpu->ic);
+            }
+            return;
+        }
+#endif
+        icacheInvalGuest(cpu->ic);
     }
     cpu->pid = pid;
 }

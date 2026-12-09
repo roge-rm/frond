@@ -34,6 +34,8 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.rm.frond.BatteryInfo
+import com.rm.frond.BeamMode
 import com.rm.frond.Device
 import com.rm.frond.RunningMenu
 import com.rm.frond.FrondActivity
@@ -136,7 +139,7 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     Row(Modifier.padding(horizontal = 8.dp)) {
         TextButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text("Install…") }
         TextButton(onClick = { exportName = null; save.launch("Palm databases.zip") }) { Text("Export all…") }
-        TextButton(onClick = { model.askName("other") }) { Text("Other…") }
+        TextButton(onClick = { model.askName("other") }) { Text("Other databases…") }
     }
     val apps = model.apps
     if (apps == null) Progress()
@@ -144,7 +147,6 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     for (app in apps.orEmpty()) {
         ListItem(
             headlineContent = { Text(app.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = { Text(app.creator) },
             trailingContent = {
                 Row {
                     for (action in RunningSheets.appActions) when (action) {
@@ -163,7 +165,6 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-    FrondBenchRows(enabled = model.canInstallFrondBench, onInstall = { model.installFrondBench() })
     deleting?.let { name ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -239,7 +240,7 @@ private fun PsionStorage(model: RunningModel, files: PsionFiles) {
     }
 }
 
-// Windows CE installs from the guest card. The rx1950 can read its program list over ActiveSync.
+// Windows CE installs from the guest card. The iPAQs can read their program lists over ActiveSync.
 @Composable
 private fun WindowsCeApplications(model: RunningModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> model.install(uris) }
@@ -250,12 +251,12 @@ private fun WindowsCeApplications(model: RunningModel) {
         TextButton(enabled = (model.device.installsToCard || model.device.deviceEmulator) && model.busy == null, onClick = {
             if (model.device.deviceEmulator) pickCab.launch(arrayOf("*/*")) else pick.launch(arrayOf("*/*"))
         }) { Text("Install…") }
-        if (model.device.rx1950) TextButton(
+        if (model.device.rx1950 || model.device.ipaq210) TextButton(
             enabled = !model.readingInstalledPrograms && model.busy == null,
             onClick = model::refreshInstalledPrograms,
         ) { Text("Refresh") }
     }
-    if (model.device.rx1950) {
+    if (model.device.rx1950 || model.device.ipaq210) {
         if (model.readingInstalledPrograms) Progress()
         model.installedProgramsNote?.let { EmptyNote(it) }
         for (name in model.installedPrograms) ListItem(
@@ -343,8 +344,8 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
         model.readGeofoxModem()
         model.readHpCards()
         model.readZaurusSdFamily()
-        model.readZaurusCfNetwork()
-        model.readZaurusUsbDrive()
+        model.readCfNetworkCard()
+        model.readUsbHost()
         if (model.device.zaurus) model.loadUsbCable()
     }
     if (model.device.psionSeries7Family) {
@@ -363,6 +364,12 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
         return
     }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
+    if (model.device.cardSupported) {
+        val context = LocalContext.current
+        SheetAction("Cards…", R.drawable.ic_folder) {
+            context.startActivity(android.content.Intent(context, com.rm.frond.HomeActivity::class.java).putExtra(com.rm.frond.HomeActivity.EXTRA_CARDS_ONLY, true))
+        }
+    }
     if (model.device.linkedCards && !model.device.memoryStick) {
         val savePortable = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             if (uri != null) model.exportPortable(uri)
@@ -371,25 +378,56 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     }
     if (model.device.zaurus) {
         val pickUsb = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) model.insertZaurusUsbDrive(uri)
+            if (uri != null) model.insertUsbDrive(uri)
         }
         Header("USB flash drive", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         when (model.zaurusUsbDriveAttached) {
             true -> {
                 ListItem(headlineContent = { Text("Read-only") },
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent))
-                SheetAction("Eject USB drive", enabled = model.busy == null) { model.ejectZaurusUsbDrive() }
+                SheetAction("Eject USB drive", enabled = model.busy == null) { model.ejectUsbDrive() }
             }
             false -> when (model.zaurusUsbCable) {
                 ZaurusUsbMode.OFF -> SheetAction("Insert image…", enabled = model.busy == null) { pickUsb.launch(arrayOf("*/*")) }
                 null -> SheetAction("Refresh USB cable", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.loadUsbCable() }
                 else -> ConnItem("Insert image…", false, "Disconnect the USB cable first") { }
             }
-            null -> SheetAction("Try again", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readZaurusUsbDrive() }
+            null -> SheetAction("Try again", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readUsbHost() }
         }
-    } else if (!model.device.epoc && !model.device.hp360lx && !model.device.treo650) {
+    } else if (!model.device.epoc && !model.device.hp360lx && !model.device.treo650 && !model.device.ipaq210) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
+        if (model.canBackUp) PalmBackupRows(model)
+    }
+}
+
+// Palm Internal: Back up… into a new folder of a picked folder, Restore… from one. Restore asks before it
+// replaces databases that are on the machine already.
+@Composable
+private fun PalmBackupRows(model: RunningModel) {
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) model.backUpDatabases(tree, java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date()))
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) model.restoreDatabases(tree)
+    }
+    val free = model.busy == null
+    SheetAction("Back up…", enabled = free) { backup.launch(null) }
+    SheetAction("Restore…", enabled = free) { restore.launch(null) }
+    model.restoreAsk?.let { ask ->
+        val n = ask.present.size
+        AlertDialog(
+            onDismissRequest = { model.restoreAsk = null },
+            title = { Text("Restore") },
+            text = { Text("${if (n == 1) "1 of ${ask.files} databases is" else "$n of ${ask.files} databases are"} already on this machine. Replace ${if (n == 1) "it" else "them"} with the backup's?") },
+            confirmButton = { TextButton(onClick = { model.restoreRun(ask, true) }) { Text("Replace", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { model.restoreRun(ask, false) }) { Text("Skip") }
+                    TextButton(onClick = { model.restoreAsk = null }) { Text("Cancel") }
+                }
+            },
+        )
     }
 }
 
@@ -468,11 +506,14 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     var creatingCf by remember { mutableStateOf(false) }
     val cf = model.device.compactFlash && n == 1
     val pcCard = model.device.psionSeries7Family && n == 0
-    val cfNetworkSlot = cf && model.device.zaurus
+    val cfNetworkSlot = cf && (model.device.zaurus || model.device.ipaq210)
     val pickCf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             if (pcCard) model.insertPsionPcCard(uri) else model.insertCompactFlash(uri)
         }
+    }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.importImage(uri)
     }
     val saveImage = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null && model.selectSlot(n)) model.job("Copying", "Couldn't export the image", cancellable = true) {
@@ -517,12 +558,18 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         return
     }
     if (cfNetworkSlot) {
-        val network = model.zaurusCfNetwork
+        val network = model.cfNetworkCard
         val mode = network?.substringBefore(' ')
         val adapter = when (mode) {
+            "ne2000" -> "Socket Low Power Ethernet"
             "wifi" -> "D-Link DCF-660W Wi-Fi"
-            "ethernet" -> "Billionton BIL-10BT Ethernet"
+            "ethernet" -> if (device.ipaq210) "CF Ethernet" else "Billionton BIL-10BT Ethernet"
             else -> null
+        }
+        if (device.ipaq210 && network == null) {
+            Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+            SheetAction("Refresh CF card", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readCfNetworkCard() }
+            return
         }
         if (adapter != null) {
             Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
@@ -530,11 +577,11 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
                 colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent))
             if (network?.endsWith(" offline") == true) {
                 SheetAction("Reconnect CF network card", enabled = model.busy == null) {
-                    model.changeZaurusCfNetwork(network.substringBefore(' '))
+                    model.changeCfNetworkCard(network.substringBefore(' '))
                 }
             }
             SheetAction("Eject network card", R.drawable.ic_card_ejected, enabled = model.busy == null) {
-                model.changeZaurusCfNetwork("off")
+                model.changeCfNetworkCard("off")
             }
             return
         }
@@ -568,6 +615,10 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
         CardRow.UNLINK -> SheetAction("Unlink") { model.unlink(n) }
+        CardRow.INSERT_CARD -> SheetAction("Insert card…", R.drawable.ic_card_in, enabled = model.busy == null && !shown.pending) { model.openPicker(n = n) }
+        CardRow.IMPORT_IMAGE -> SheetAction("Import image…", enabled = model.busy == null && !shown.pending) {
+            if (model.selectSlot(n)) pickImage.launch(arrayOf("*/*"))
+        }
         CardRow.INSERT_LINKED -> SheetAction("Insert", R.drawable.ic_card_in) { model.insertLinked(n) }
         CardRow.FILES -> SheetAction("Files…", R.drawable.ic_folder) {
             if (state == SdCard.State.INSERTED) confirmFiles = true else if (model.selectSlot(n)) model.openFiles()
@@ -597,7 +648,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         }
         CardRow.TRY_AGAIN -> SheetAction("Try again", icon = Icons.Default.Refresh) {
             model.refresh()
-            if (cfNetworkSlot) model.readZaurusCfNetwork()
+            if (cfNetworkSlot) model.readCfNetworkCard()
         }
         CardRow.WRITE_PROTECT -> {
             val on = model.protectionOf(n)
@@ -614,15 +665,21 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             )
         }
     }
-    if (cfNetworkSlot && model.zaurusCfNetwork == null && state != SdCard.State.UNKNOWN) {
-        SheetAction("Refresh CF card", icon = Icons.Default.Refresh) { model.readZaurusCfNetwork() }
+    if (cfNetworkSlot && model.cfNetworkCard == null && state != SdCard.State.UNKNOWN) {
+        SheetAction("Refresh CF card", icon = Icons.Default.Refresh) { model.readCfNetworkCard() }
     }
-    if (cfNetworkSlot && model.zaurusCfNetwork == "off" && (state == SdCard.State.NONE || state == SdCard.State.EJECTED)) {
-        SheetAction("Insert Billionton BIL-10BT Ethernet", R.drawable.ic_card_in, enabled = model.busy == null) {
-            model.changeZaurusCfNetwork("ethernet")
-        }
-        SheetAction("Insert D-Link DCF-660W Wi-Fi", R.drawable.ic_card_in, enabled = model.busy == null) {
-            model.changeZaurusCfNetwork("wifi")
+    if (cfNetworkSlot && model.cfNetworkCard == "off" && (state == SdCard.State.NONE || state == SdCard.State.EJECTED)) {
+        if (device.ipaq210) {
+            SheetAction("Insert Socket Low Power Ethernet", R.drawable.ic_card_in, enabled = model.busy == null) {
+                model.changeCfNetworkCard("ne2000")
+            }
+        } else {
+            SheetAction("Insert Billionton BIL-10BT Ethernet", R.drawable.ic_card_in, enabled = model.busy == null) {
+                model.changeCfNetworkCard("ethernet")
+            }
+            SheetAction("Insert D-Link DCF-660W Wi-Fi", R.drawable.ic_card_in, enabled = model.busy == null) {
+                model.changeCfNetworkCard("wifi")
+            }
         }
     }
     if (cf && device.geofox) {
@@ -684,15 +741,11 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         model.readZaurusRemote()
     }
     val groups = RunningSheets.groups(device)
-    var picked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
-    val index = picked.coerceIn(0, groups.size - 1)
-    androidx.compose.material3.ScrollableTabRow(selectedTabIndex = index, edgePadding = 8.dp, containerColor = Color.Transparent) {
-        groups.forEachIndexed { i, group ->
-            androidx.compose.material3.Tab(selected = i == index, onClick = { picked = i }, text = { Text(group.label) })
-        }
-    }
     val rows = RunningSheets.displayRows(device)
-    when (groups[index]) {
+    // One list with a heading per group, so the sheet doesn't change height between tabs.
+    for (group in groups) {
+    Header(group.label, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+    when (group) {
         RunningSheets.Group.DISPLAY -> {
             MachineDisplayRows(device, model.settings, true) { model.changeSettings(it) }
             if (device.sibo) {
@@ -758,7 +811,17 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 MachineSwitchRow("Battery door open", model.h4350BatteryDoorOpen == true, true,
                     enabled = model.h4350BatteryDoorOpen != null && model.busy == null, onChange = model::changeH4350BatteryDoor)
         }
-        RunningSheets.Group.SPEED -> MachineSpeedRow(device, model.settings, true) { model.changeSettings(it) }
+        RunningSheets.Group.SPEED -> {
+            MachineSpeedRow(device, model.settings, true) { model.changeSettings(it) }
+            // The engine is chosen when the machine starts.
+            if (device.engineChoice) ListItem(
+                headlineContent = { Text("Engine") },
+                supportingContent = { Text("${model.settings.engine.label}. Applies at next start") },
+                modifier = Modifier.alpha(0.6f),
+                colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+            )
+        }
+    }
     }
 }
 
@@ -783,7 +846,9 @@ private fun ZaurusAudioJack(model: RunningModel) {
 // The controller keys for each Palm button. The session sends the next controller key to the editor while a button waits for one.
 @Composable
 private fun ControlsSheet(editor: ControlsEditor) {
-    TextButton({ editor.reset() }, Modifier.padding(horizontal = 8.dp)) { Text("Reset to defaults") }
+    var confirming by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (confirming) DestructiveConfirm("Reset the controls?", "The buttons go back to their defaults.", "Reset", { confirming = false }) { editor.reset() }
+    TextButton({ confirming = true }, Modifier.padding(horizontal = 8.dp)) { Text("Reset to defaults") }
     Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) { ControllerButtons(editor) }
 }
 
@@ -827,7 +892,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     DisposableEffect(Unit) {
         model.startBluetoothRefresh()
         model.loadUsbCable()
-        model.readZaurusUsbDrive()
+        model.readUsbHost()
         model.readCradle()
         model.readSyncPorts()
         model.readHpCards()
@@ -882,7 +947,15 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     if (model.faxFitted) "3Fax is fitted" else text) { choosing = LinkKind.SERIAL }
             }
             ConnRow.USB -> if (device.h4350) H4350UsbRow(device)
-                else if (device.usbNetwork) ConnItem("USB", device.usb, if (device.usb) (if (model.usbCable) "On" else "Off") else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
+                else if (device.usbNetwork) {
+                    val state = when {
+                        !device.usb -> device.reasonFor(Device.USB)
+                        model.usbCable -> if (device.ipaq210) "ActiveSync cable" else "On"
+                        device.ipaq210 && model.usb.mode != BeamMode.Off -> relayText(model.usb)
+                        else -> "Off"
+                    }
+                    ConnItem("USB", device.usb, state) { choosing = LinkKind.USB }
+                }
                 else ConnItem("USB HotSync", device.usb, if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
@@ -891,13 +964,14 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                 when {
                     drive == true -> ConnItem("USB cable", false, "USB flash drive inserted") { }
                     drive == null || cable == null -> SheetAction("Refresh USB cable", icon = Icons.Default.Refresh, enabled = ready) {
-                        model.readZaurusUsbDrive()
+                        model.readUsbHost()
                         model.loadUsbCable()
                     }
                     else -> ConnItem("USB cable", ready, cable.label) { choosing = LinkKind.USB }
                 }
             }
             ConnRow.USB_RETRY -> SheetAction("Connect again") { UsbLink.retry() }
+            ConnRow.USB_HOST -> IpaqUsbDockRow(model)
             ConnRow.USB_PORT -> model.printer?.let { PrinterRow(it, device) } ?: ConnItem("USB port", false, null) { }
             ConnRow.WIFI_MODULE -> model.printer?.let { WifiModuleRow(it) } ?: ConnItem("Wi-Fi", false, null) { }
             ConnRow.DEBUGGER -> ConnItem("Debugger", true, debuggerText(model.debugger)) { }
@@ -985,16 +1059,55 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
 }
 
 @Composable
-private fun SheetAction(label: String, iconRes: Int? = null, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
+private fun IpaqUsbDockRow(model: RunningModel) {
+    val device = model.device
+    val kind = model.ipaqUsbDock?.substringBefore(' ')
+    val busy = model.busy != null || model.waitingForGdb
+    val options = listOf("off" to "Off", "drive" to "USB flash drive", "keyboard" to "Keyboard",
+        "mouse" to "Mouse", "printer" to "Printer")
+    var picking by remember { mutableStateOf(false) }
+    val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.insertUsbDrive(uri)
+    }
+    val print = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.saveIpaqPrint(uri)
+    }
+    if (kind == "printer") LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            if (model.busy == null) model.readUsbHost()
+        }
+    }
+    ConnItem("USB dock", device.runs(Device.USB_HOST) && !busy && kind != null,
+        device.reasonFor(Device.USB_HOST) ?: options.firstOrNull { it.first == kind }?.second) { picking = true }
+    if (kind == null && device.runs(Device.USB_HOST))
+        SheetAction("Refresh USB dock", icon = Icons.Default.Refresh, enabled = !busy) { model.readUsbHost() }
+    if (model.ipaqPrintReady)
+        SheetAction("Save print output…", enabled = !busy) { print.launch("print.prn") }
+    if (picking && kind != null) {
+        ConnectionChoiceDialog("USB dock", kind, { picking = false },
+            if (kind == "off") options else options.filter { it.first == "off" || it.first == kind }) {
+            picking = false
+            if (it != kind) {
+                if (it == "drive") image.launch(arrayOf("*/*"))
+                else model.changeIpaqUsbDock(it)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetAction(label: String, iconRes: Int? = null, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, enabled: Boolean = true, reason: String? = null, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(label) },
+        supportingContent = if (!enabled && reason != null) ({ Text(reason) }) else null,
         leadingContent = when {
             iconRes != null -> ({ Icon(painterResource(iconRes), contentDescription = null) })
             icon != null -> ({ Icon(icon, contentDescription = null) })
             else -> null
         },
         colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = if (enabled) Modifier.clickableRow(onClick = onClick) else Modifier.alpha(0.38f),
+        modifier = if (enabled) Modifier.clickableRow(onClick = onClick) else Modifier.alpha(0.38f).semantics { disabled() },
     )
 }
 
@@ -1021,7 +1134,7 @@ private fun H4350UsbRow(device: Device) {
 @Composable
 private fun ConnItem(title: String, usable: Boolean, text: String?, onClick: () -> Unit) = ListItem(
     headlineContent = { Text(title, color = if (usable) Color.Unspecified else Faded) },
-    supportingContent = text?.let { { Text(it, color = if (usable) Color.Unspecified else Faded) } },
+    supportingContent = text?.let { { Text(it, color = if (usable) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant) } },
     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
     modifier = if (usable) Modifier.clickableRow(onClick = onClick) else Modifier,
 )

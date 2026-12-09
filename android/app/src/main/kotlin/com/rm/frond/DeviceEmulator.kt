@@ -9,9 +9,9 @@ import java.io.IOException
 internal object DeviceEmulator {
     const val ID = "microsoft-device-emulator"
     const val MAX_IMAGE_BYTES = 96L shl 20
-    const val NO_RADIO = "This image has no cellular radio driver"
-    const val NO_MMS = "No MMS client in the SDK images"
-    const val NO_BLUETOOTH = "No Bluetooth controller in the SDK images"
+    const val NO_RADIO = Device.IMAGE_REASON
+    const val NO_MMS = Device.IMAGE_REASON
+    const val NO_BLUETOOTH = Device.IMAGE_REASON
 
     // storage: a WM5 or WM 6.x image with a Storage size setting. ramMib: the image's default RAM.
     // storageReserveMib: the RAM a larger Storage has to leave (128 on WM5). custom: an image with no profile, which
@@ -226,7 +226,7 @@ data class DeviceEmulatorSettings(
         }
         // device_emulator_firmware.cpp CustomScreenSizes.
         val SCREENS = listOf("176x220", "240x240", "240x320", "240x400", "320x240", "320x320", "480x480", "480x640", "480x800", "480x854", "800x480")
-        const val LOW_STORAGE_WARNING = "Only 2 MB of Storage with 64 MiB of RAM"
+        const val LOW_STORAGE_WARNING = "Only 2 MiB of storage with 64 MiB of RAM"
 
         private fun serial(value: String) = MdePorts.formatSerial(MdePorts.parseSerial(value))
 

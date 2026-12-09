@@ -14,6 +14,7 @@ object Firmware {
     fun primaryFirmware(context: Context, device: Device) =
         when {
             device.treo650 -> TreoFirmware.pair(context).first
+            device.ipaq210 -> File(folder(context, device), IPAQ210_IMAGE.name)
             device.deviceEmulator -> {
                 val directory = folder(context, device)
                 DeviceEmulator.installed(directory).firstOrNull()?.let { File(directory, "${it.id}.bin") }
@@ -50,6 +51,8 @@ object Firmware {
     internal fun ready(device: Device, primary: File, secondary: File, anyFirmware: Boolean = false): Boolean {
         if (device.treo650) return TreoFirmware.valid(primary, secondary, anyFirmware)
         if (device.rx1950) return primary.length() == RX1950_CEBL.bytes && rx1950SizeFits(secondary.length())
+        // The import and native runner both hash the iPAQ update. Checking readiness just reads the header.
+        if (device.ipaq210) return ipaq210Update(primary)
         val nand = secondary.takeIf { !device.singleNand && it.isFile }
         return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
             check(device, primary, nand, unsupported = Unsupported(anyFirmware)) == null
@@ -60,6 +63,27 @@ object Firmware {
 
     val RX1950_CEBL = KnownFile("CEBL.nbf", 264794L, "33807007a49ab40e8190f2fdb20080d1d7efe6d3a56a6b551422373271a94b3f")
     val RX1950_CEOS = KnownFile("CEOS.nbf", 67095130L, "764807c7aacd780876462b62a9ca2555226d2f11acccc69e0785fc159be20f6e")
+    internal val IPAQ210_IMAGE = KnownFile("HPImage.bin", 56_365_056L, "63307c8532f515389ac830d39d9bd5f05bc57fcc60800fc928566bce6c29f121")
+    private const val IPAQ210_CHOOSE = "Choose HPImage.bin from the HP iPAQ 210 firmware archive."
+    private const val IPAQ210_EXTRACT = "Extract HPImage.bin from the iPAQ 210 firmware archive first."
+    private const val IPAQ210_OTHER = "HPImage.bin doesn't match the supported HP iPAQ 210 update."
+
+    // The stock update starts with the PXA310 TIM 3.1 header.
+    private val IPAQ210_TIM = byteArrayOf(1, 1, 3, 0, 0x48, 0x4d, 0x49, 0x54)
+    private val RAR_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 7)
+
+    private fun startsWith(file: File, prefix: ByteArray): Boolean = try {
+        RandomAccessFile(file, "r").use {
+            val bytes = ByteArray(prefix.size)
+            it.readFully(bytes)
+            bytes.contentEquals(prefix)
+        }
+    } catch (_: IOException) {
+        false
+    }
+
+    private fun ipaq210Update(file: File): Boolean =
+        file.length() == IPAQ210_IMAGE.bytes && startsWith(file, IPAQ210_TIM)
 
     fun matches(file: File, expected: KnownFile): Boolean =
         file.length() == expected.bytes && sha256(file) == expected.sha256
@@ -315,12 +339,13 @@ object Firmware {
     }
 
     private const val H4350_DOC_BYTES = 34_603_008L
-    private const val H4350_DOC_REQUIRED = "Choose the raw DiskOnChip image made by tools/ipaq-h4350-import.py."
+    private const val H4350_DOC_REQUIRED = "Choose the DiskOnChip image you made from HP's SP28375.exe updater. The steps are under HP iPAQ h4350 in Using Frond, at github.com/roge-rm/frond."
     private fun h4350ImageError(image: File): String? = if (image.length() != H4350_DOC_BYTES) {
         H4350_DOC_REQUIRED
     } else H4350FirmwareNative.imageError(image.path).takeIf { it.isNotEmpty() }
 
     fun detect(nor: File): Device? {
+        if (ipaq210Update(nor)) return Device.byId("hp-ipaq-210")
         if (DeviceEmulator.identify(nor, other = true) != null) return Device.byId(DeviceEmulator.ID)
         if (siboFirmware.values.any { it.bytes == nor.length() }) {
             val hash = sha256(nor)
@@ -488,17 +513,17 @@ object Firmware {
     }
 
     private fun checkEpoc(device: Device, rom: File, nand: File?, unsupported: Unsupported? = null): String? {
-        if (!rom.canRead()) return "Couldn't read the ROM image."
-        val kind = try { epocRom(rom) } catch (e: IOException) { return "Couldn't read the ROM image." }
+        if (!rom.canRead()) return "Couldn't read the ROM image. Choose the file again."
+        val kind = try { epocRom(rom) } catch (e: IOException) { return "Couldn't read the ROM image. Choose the file again." }
         return when {
             device.psion5mxPro && kind in listOf(EpocRom.NONE, EpocRom.SERIES_5MX_PRO) && !matches(rom, psionProBootFlash) ->
                 "Choose the Series 5mx Pro v1.09 bootloader."
-            kind == EpocRom.NONE && device.psionSeries5 -> "This file isn't a Psion Series 5 ROM image."
+            kind == EpocRom.NONE && device.psionSeries5 -> "This file isn't a Psion Series 5 ROM image. Choose another file."
             kind == EpocRom.SERIES_7_PATCH -> epocChoice(kind)
             kind == EpocRom.NONE && device.netBook -> "Choose the netBook v011 boot flash (nb_bl_v011.bin or netbook.zip)."
             kind == EpocRom.NONE && device.series7 -> "Choose a stock Psion Series 7 ROM (build 754 or 756)."
             kind == EpocRom.NONE && device.netPad -> "Choose the German netPad 1.40(174) ROM or English 1.75(247) updater."
-            kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM image."
+            kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM image. Choose another file."
             kind != EpocRom.NONE && kind != EpocRom.SERIES_5_EARLY && kind != EpocRom.SERIES_5MX_PRO && device.psionRamSizes.isEmpty() && !takesEpocRom(device, kind) && unsupported?.tolerate() == true && nand == null -> null
             !takesEpocRom(device, kind) -> epocChoice(kind)
             nand != null -> "The ${device.label} has no NAND. Leave the NAND image empty."
@@ -671,6 +696,7 @@ object Firmware {
     // A Z22 NAND of another size is taken with the unsupported setting on, up to twice the chip.
     internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
+            device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
             device?.rx1950 == true -> RX1950_NBF_MAX
             device == null || device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
             device.nandBoot && anyFirmware -> Z22_NAND_BYTES * 2
@@ -678,7 +704,8 @@ object Firmware {
         }
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
-        if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
+        if (device?.ipaq210 == true) IPAQ210_CHOOSE
+        else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
         else if (device?.h4350 == true) H4350_DOC_REQUIRED
         else if (device?.nandBoot == true) "Choose a raw 34,603,008-byte Palm Z22 NAND image with spare bytes."
@@ -708,6 +735,10 @@ object Firmware {
                         o.write(buffer, 0, n)
                     }
                 }
+            }
+            if (device?.ipaq210 == true && startsWith(to, RAR_MAGIC)) {
+                to.delete()
+                return IPAQ210_EXTRACT
             }
             if ((device == null || device.zodiac) && !TreoFirmware.updater(to) &&
                 !matchesNetBookImage(to, psionNetBookBootFlash)) {
@@ -741,6 +772,15 @@ object Firmware {
     // The same checks as desktop/FirmwareInput.h: the header names this device and the sizes fit.
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false, unsupported: Unsupported? = null): String? {
+        val ipaqUpdate = ipaq210Update(nor)
+        if (device.ipaq210 || ipaqUpdate) return when {
+            !device.ipaq210 -> "This is an HP iPAQ 210 update. Choose HP iPAQ 210."
+            startsWith(nor, RAR_MAGIC) -> IPAQ210_EXTRACT
+            !ipaqUpdate -> IPAQ210_CHOOSE
+            !matches(nor, IPAQ210_IMAGE) -> IPAQ210_OTHER
+            nand != null -> "The HP iPAQ 210 takes one firmware image."
+            else -> null
+        }
         if (device.treo650) return if (TreoFirmware.valid(nor, nand) || (TreoFirmware.valid(nor, nand, true) && unsupported?.tolerate() == true)) null
             else "Choose a Palm Treo 650 GSM 1.20 or Sprint 1.12 updater."
         if (device.deviceEmulator) return when {
@@ -853,8 +893,8 @@ object Firmware {
 
     // A 68k device takes one ROM file and no NAND, as in desktop/FirmwareInput.h.
     private fun checkRom68k(device: Device, rom: File, nand: File?, unsupported: Unsupported? = null): String? {
-        if (!rom.canRead()) return "Couldn't read the ROM image."
-        val info = try { inspectRom68k(rom, Device.entries + device) } catch (e: IOException) { return "Couldn't read the ROM image." }
+        if (!rom.canRead()) return "Couldn't read the ROM image. Choose the file again."
+        val info = try { inspectRom68k(rom, Device.entries + device) } catch (e: IOException) { return "Couldn't read the ROM image. Choose the file again." }
         if (!info.hasHeader) return "This file isn't a ${device.label} ROM."
         if (info.device == null) {
             if (unsupported?.tolerate() != true) return "This ROM isn't one the ${device.label} can run."

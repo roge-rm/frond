@@ -66,17 +66,18 @@ void PerfMapRegister(IR::LocationDescriptor location, const EmittedBlockInfo& in
 }
 }  // namespace
 
-AddressSpace::AddressSpace(size_t code_cache_size, [[maybe_unused]] bool fastmem)
+AddressSpace::AddressSpace(size_t code_cache_size, [[maybe_unused]] bool fastmem, size_t slack)
         : code_cache_size(code_cache_size)
-        , mem(code_cache_size)
+        , frond_buffer_size(code_cache_size + slack)
+        , mem(code_cache_size + slack)
         , code(mem.ptr(), mem.ptr())
         , fastmem_manager(exception_handler) {
-    ASSERT_MSG(code_cache_size <= 128 * 1024 * 1024, "code_cache_size > 128 MiB not currently supported");
+    ASSERT_MSG(frond_buffer_size <= 128 * 1024 * 1024, "code_cache_size > 128 MiB not currently supported");
 
 #ifdef __ANDROID__
     if (!fastmem) return;
 #endif
-    exception_handler.Register(mem, code_cache_size);
+    exception_handler.Register(mem, frond_buffer_size);
     exception_handler.SetFastmemCallback([this](u64 host_pc) {
         return FastmemCallback(host_pc);
     });
@@ -179,6 +180,7 @@ void AddressSpace::ClearCache() {
     block_infos.clear();
     block_references.clear();
     code.set_offset(prelude_info.end_of_prelude);
+    frond_extra = frond_prelude_extra;
 }
 
 // Frond: a checked block's resume entries go in block_entries where that location has no block of its own, and
@@ -242,7 +244,10 @@ void AddressSpace::DumpDisassembly() const {
 }
 
 size_t AddressSpace::GetRemainingSize() {
-    return code_cache_size - static_cast<size_t>(code.offset());
+    const size_t offset = static_cast<size_t>(code.offset());
+    if (offset >= frond_buffer_size) return 0;
+    const size_t used = offset - frond_extra;
+    return used >= code_cache_size ? 0 : std::min(frond_buffer_size - offset, code_cache_size - used);
 }
 
 EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
@@ -253,6 +258,7 @@ EmittedBlockInfo AddressSpace::Emit(IR::Block block) {
     UnprotectCodeMemory();
 
     EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
+    frond_extra += block_info.frond_stub_bytes;
 
     DropFrondResume(block.Location());
     ASSERT(block_entries.insert({block.Location(), block_info.entry_point}).second);
@@ -279,6 +285,7 @@ EmittedBlockInfo AddressSpace::EmitUnregistered(IR::Block block) {
     UnprotectCodeMemory();
 
     EmittedBlockInfo block_info = EmitArm64(code, std::move(block), GetEmitConfig(), fastmem_manager);
+    frond_extra += block_info.frond_stub_bytes;
     Link(block_info);
 
     mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
@@ -426,6 +433,9 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
             break;
         case LinkTarget::FrondPageGuardExit:
             c.BL(prelude_info.frond_page_guard_exit);
+            break;
+        case LinkTarget::FrondStoreThunk:
+            c.BL(prelude_info.frond_store_thunk);
             break;
         case LinkTarget::ExceptionRaised:
             c.BL(prelude_info.exception_raised);

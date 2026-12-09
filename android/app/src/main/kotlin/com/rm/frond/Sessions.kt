@@ -313,7 +313,7 @@ object Sessions {
     // cancelled). The copy is deleted if it fails.
     fun duplicate(context: Context, s: Session, cancelled: () -> Boolean = { false }, choice: CardChoice = CardChoice.COPY): String? {
         val device = s.device
-        if (s.old || device == null) return "This session was saved by an older Frond."
+        if (s.old || device == null) return "This machine was saved by an older Frond."
         val id = UUID.randomUUID().toString()
         val dest = machine(context, id)
         val name = copyName(s.name, list(context).map { it.name }.toSet())
@@ -445,7 +445,7 @@ object Sessions {
         if (device.zaurus) ZaurusImages.portableError(s.folder, s.saved, device)?.let { return it }
         val marker = File(s.folder, ZaurusImages.CF_SLOT)
         if (marker.exists()) {
-            if (ZaurusCfSlot.read(s.folder) == null) return "The removable CF card state is invalid."
+            if (ZaurusCfSlot.read(s.folder) == null) return "The removable CF card state is invalid. Open the machine, take the card out and save, then try again."
             val settle = sdSettleOf(s.folder, cf = true)
             val cf = File(s.folder, settle.sibling)
             if (settle.full == null && settle.journal == null && (!cf.isFile || !CardFile.settle(cf)))
@@ -600,9 +600,9 @@ object Sessions {
             val device = Device.byId(header.device)
             val error = when {
                 header.magic != MAGIC -> "That isn't a Frond session."
-                header.version > VERSION -> "That session is from a newer Frond."
-                header.version < FIRST_NAMED_VERSION -> "That session is from an older Frond and can't be opened."
-                device == null -> "That session is for a device Frond can't run here yet."
+                header.version > VERSION -> "That machine is from a newer Frond."
+                header.version < FIRST_NAMED_VERSION -> "That machine is from an older Frond and can't be opened."
+                device == null -> "That machine is for a device Frond can't run here yet."
                 else -> null
             }
             if (error != null) return error
@@ -612,13 +612,13 @@ object Sessions {
                 frond = File(converted, "session.frond")
                 converted
             } else staged
-            device ?: return "That session is for a device Frond can't run here yet."
+            device ?: return "That machine is for a device Frond can't run here yet."
             if (device.zaurus) {
                 ZaurusImages.portableError(files, saved = true, device = device)?.let { return it }
             } else if (ZaurusImages.companions.any { name ->
                     File(files, name).exists() && !(device.compactFlash && name in ZaurusImages.removableCfFiles)
                 }) {
-                return "That session contains storage images for another device."
+                return "That machine contains storage images for another device."
             }
             val ssds = File(files, "cards")
             if (ssds.exists() && (!device.sibo || !siboSlotsValid(ssds) ||
@@ -627,7 +627,7 @@ object Sessions {
                     !ssds.renameTo(File(dest, "cards"))))
                 return "Couldn't import the SSD files."
             if (device.compactFlash && File(files, ZaurusImages.CF_SLOT).exists() && ZaurusCfSlot.read(files) == null)
-                return "The removable CF card state is invalid."
+                return "The removable CF card state is invalid. Choose another file."
             if (!linked && header.version >= 7L) {
                 checkImportedSiblings(staged, frond, Cards.readSlot(staged).swap || Cards.readSlot(staged, 1).swap,
                     cfSwap = device.compactFlash && ZaurusCfSlot.read(staged) != null)?.let { return it }
@@ -699,7 +699,7 @@ internal fun classicV2Physical(payload: Long, side: Long): Long {
 // (slot.json says the slot changed since the save) the card files are whatever is there, checked
 // against their own headers. Only a v1 classic stick, which isn't a container, is read here.
 internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false, cfSwap: Boolean = false): String? {
-    val mismatch = "That session's card files don't match."
+    val mismatch = "That machine's card files don't match."
     val bytes = try { frond.readBytes() } catch (e: IOException) { return "Couldn't read that file." }
     if (bytes.size < 8) return "Couldn't read that file."
     val version = le32(bytes, 4)
@@ -735,10 +735,10 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
                 // Memory Stick Pro: flat sectors in an SD-style file.
                 3L -> if (name != "ms.frondmsp" || logical != physical || Device.MEMORY_STICK_PRO_SIZES.none { logical == it.toLong() shl 20 })
                     return mismatch
-                // Internal NAND (v9): 528-byte units of 512 main and 16 spare bytes, up to 256 MiB.
+                // Internal NAND (v9): 528-byte units of 512 main and 16 spare bytes.
                 4L -> {
                     if (version != 9L || nand != null || name != NAND_FILE || physical <= 0L || physical % 528 != 0L ||
-                        physical > (256L shl 20) || logical != physical / 33 * 32)
+                        physical > NAND_RAW_MAX_BYTES || logical != physical / 33 * 32)
                         return mismatch
                     nand = Card(kind, physical, generation)
                     continue
@@ -1064,9 +1064,9 @@ internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolea
     }
 }
 
-// The largest nand.frondnand: a 256 MiB NAND's main and spare bytes, up to 1 MiB of padding
-// between them, the 64-byte header and a CRC per MiB.
-internal const val NAND_FILE_MAX_BYTES = 64L + (257L shl 20) + 4L * 257
+private const val NAND_RAW_MAX_BYTES = 264L shl 20 // 256 MiB of main bytes and 8 MiB of spare
+// A NAND file can pad the main bytes to a MiB boundary and has one CRC per MiB.
+internal const val NAND_FILE_MAX_BYTES = 64L + (265L shl 20) + 4L * 265
 
 // `nandMax` caps an unpacked NAND, so a damaged or hostile pack can't fill the disk.
 internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long = NAND_FILE_MAX_BYTES): Boolean = try {
@@ -1250,7 +1250,7 @@ enum class CardChoice { LINK, COPY, NONE }
 internal fun duplicateMachine(sessions: File, from: File, dest: File, cancelled: () -> Boolean, wanted: CardChoice): String? {
     val frond = sessionFile(from)
     if (frond?.let { DanaSession.independent(it) } == true) {
-        if (wanted == CardChoice.LINK) return "Open the session once to move its cards into Cards."
+        if (wanted == CardChoice.LINK) return "Open the machine once to move its cards into Cards."
         if (!dest.mkdir()) return "Couldn't duplicate the session."
         var complete = false
         try {

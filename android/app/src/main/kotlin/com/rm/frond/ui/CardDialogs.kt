@@ -2,6 +2,8 @@ package com.rm.frond.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -99,11 +101,12 @@ fun NewCardDialog(library: File, device: Device?, onDismiss: () -> Unit, onMake:
 // Import folder as card: Name, Type and Size. Sizes the folder doesn't fit are greyed "Too small";
 // the default is the smallest it fits. Classic Memory Sticks aren't offered.
 @Composable
-fun FolderCardDialog(library: File, draft: CardsModel.FolderDraft, onDismiss: () -> Unit, onMake: (name: String, kind: String, size: Int) -> Unit) {
-    val kinds = remember { FolderCard.kinds() }
+fun FolderCardDialog(library: File, draft: CardsModel.FolderDraft, onDismiss: () -> Unit, device: Device? = null, slot: Int = 0,
+                     onMake: (name: String, kind: String, size: Int) -> Unit) {
+    val kinds = remember { FolderCard.kinds().filter { device == null || CardChoices.deviceTakesKind(device, it, slot) } }
     var kind by remember { mutableStateOf(kinds.firstOrNull() ?: "sd") }
     val options = remember(kind) {
-        CardChoices.sizesFor(kind).map { size ->
+        CardChoices.sizesFor(kind, highCapacity = false).map { size ->
             val fits = FolderCard.fits(draft.plan, size)
             CardChoices.SizeOption(size, Device.sizeLabel(size) + if (fits) "" else " · Too small", fits)
         }
@@ -159,7 +162,8 @@ fun LinkCardsDialog(cardName: String, options: List<CardChoices.LinkOption>, onD
     )
 }
 
-// "SD card for Palm TX": No card, then the cards the slot takes, with New card and Link to machines….
+// "SD card for Palm TX": No card, then the cards the slot takes, with New card, Import image…, Import folder… and Link to machines….
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CardPickerDialog(
     title: String,
@@ -167,6 +171,8 @@ fun CardPickerDialog(
     selected: String?,
     onSelect: (String?) -> Unit,
     onNewCard: () -> Unit,
+    onImportImage: () -> Unit,
+    onImportFolder: () -> Unit,
     onLink: () -> Unit,
     onDismiss: () -> Unit,
     onOk: () -> Unit,
@@ -185,8 +191,10 @@ fun CardPickerDialog(
                         )
                     }
                 }
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onNewCard, shape = MaterialTheme.shapes.small) { Text("New card") }
+                    OutlinedButton(onClick = onImportImage, shape = MaterialTheme.shapes.small) { Text("Import image…") }
+                    OutlinedButton(onClick = onImportFolder, shape = MaterialTheme.shapes.small) { Text("Import folder…") }
                     OutlinedButton(onClick = onLink, enabled = selected != null, shape = MaterialTheme.shapes.small) { Text("Link to machines…") }
                 }
             }

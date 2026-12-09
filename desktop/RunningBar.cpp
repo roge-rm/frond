@@ -106,14 +106,14 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     setContextMenuPolicy(Qt::PreventContextMenu);
     setToolButtonStyle(Qt::ToolButtonIconOnly);
     setIconSize({20, 20});
-    setFixedHeight(36);
+    setFixedHeight(std::max(36, fontMetrics().height() + 14));
     machineMenu = new QMenu(tr("&Machine"), this);
     machineMenu->setToolTipsVisible(true);
     machineMenu->setObjectName("machineMenu");
     static const std::pair<Id, const char*> names[] = {
         {Id::Hold, "machineHold"}, {Id::Keyboard, "machineKeyboard"}, {Id::Gamepad, "machineGamepad"}, {Id::Microphone, "machineMicrophone"},
-        {Id::Network, "machineNetwork"}, {Id::Phone, "machinePhone"}, {Id::SyncManager, "machineSyncManager"}, {Id::Display, "machineDisplay"}, {Id::Connections, "machineConnections"}, {Id::PcLink, "machinePcLink"},
-        {Id::Screenshot, "machineScreenshot"}, {Id::HideBar, "machineHideBar"}, {Id::FullScreen, "machineFullScreen"},
+        {Id::Network, "machineNetwork"}, {Id::Phone, "machinePhone"}, {Id::SyncManager, "machineSyncManager"}, {Id::Applications, "machineApplications"}, {Id::Storage, "machineStorage"}, {Id::Display, "machineDisplay"}, {Id::Connections, "machineConnections"}, {Id::PcLink, "machinePcLink"},
+        {Id::Screenshot, "machineScreenshot"}, {Id::TouchControls, "machineTouchControls"}, {Id::HideBar, "machineHideBar"}, {Id::FullScreen, "machineFullScreen"},
         {Id::Save, "machineSave"}, {Id::SaveCopy, "machineSaveCopy"}, {Id::Log, "machineLog"},
         {Id::Reset, "machineReset"}, {Id::UpdateMode, "machineUpdateMode"}, {Id::HardReset, "machineHardReset"}, {Id::SaveStop, "machineSaveStop"}};
     int group = 0;
@@ -153,7 +153,7 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
         connect(action, &QAction::triggered, this, [this, which] { emit pressed(which); });
         return action;
     };
-    stopAction = button("back", "barStop", tr("Save and Stop"), Button::Stop);
+    stopAction = button("back", "barStop", tr("Save and stop"), Button::Stop);
     nameLabel = new QLabel(this);
     nameLabel->setObjectName("barName");
     auto font = nameLabel->font(); font.setBold(true); nameLabel->setFont(font);
@@ -164,9 +164,9 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     statusLabel->setObjectName("barStatus");
     for (auto* l : {nameLabel, subtitleLabel, statusLabel}) l->setContentsMargins(8, 0, 4, 0);
     addWidget(nameLabel); addWidget(subtitleLabel); addWidget(statusLabel);
-    forceAction = button({}, "barForceStop", tr("Force Stop…"), Button::ForceStop);
+    forceAction = button({}, "barForceStop", tr("Force stop…"), Button::ForceStop);
     forceAction->setIcon(QIcon());
-    forceAction->setText(tr("Force Stop…"));
+    forceAction->setText(tr("Force stop…"));
     forceAction->setVisible(false);
     // The one text button; the toolbar shows it as text.
     static_cast<QToolButton*>(widgetForAction(forceAction))->setToolButtonStyle(Qt::ToolButtonTextOnly);
@@ -199,6 +199,7 @@ RunningBar::RunningBar(QWidget* parent) : QToolBar(parent) {
     more->setIcon(frondIcons::icon("more"));
     more->setIconSize({20, 20});
     more->setToolTip(tr("Machine"));
+    more->setAccessibleName(tr("Machine menu"));
     more->setPopupMode(QToolButton::InstantPopup);
     more->setMenu(machineMenu);
     more->setStyleSheet("QToolButton::menu-indicator { image: none; }");
@@ -215,8 +216,8 @@ void RunningBar::setMachine(const QString& name, const QString& subtitle) {
 }
 
 void RunningBar::say(const QString& text, int ms) {
-    // The bar has no room for a long message; the tooltip has all of it.
-    statusLabel->setText(statusLabel->fontMetrics().elidedText(text, Qt::ElideRight, 170));
+    // The bar has no room for a long message; the tooltip has all of it. The width follows the font.
+    statusLabel->setText(statusLabel->fontMetrics().elidedText(text, Qt::ElideRight, statusLabel->fontMetrics().averageCharWidth() * 18));
     statusLabel->setToolTip(text);
     if (ms > 0 && !text.isEmpty()) statusTimer->start(ms);
     else statusTimer->stop();
@@ -252,7 +253,8 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
     for (const auto& row : runningRules::rows(traits, state)) {
         auto* action = actions[row.id];
         action->setVisible(true);
-        const auto suffix = row.id == Id::Phone ? row.value : keyText[row.id];
+        // A greyed row shows its reason in place of the key.
+        const auto suffix = !row.enabled && !row.reason.isEmpty() ? row.reason : row.id == Id::Phone || row.id == Id::TouchControls ? row.value : keyText[row.id];
         action->setText(suffix.isEmpty() ? row.label : row.label + '\t' + suffix);
         action->setEnabled(row.enabled);
         if (row.on) action->setChecked(*row.on);
@@ -272,6 +274,8 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
                 }
             }
             for (auto* item : networkMenu->actions()) item->setChecked(item->data().toString() == row.value);
+            for (const auto& [mode, label] : networks)
+                if (mode == row.value) networkMenu->menuAction()->setText(row.label + QStringLiteral(": ") + label);
         }
     }
     // A 68k device leaves out the rows for hardware it lacks.

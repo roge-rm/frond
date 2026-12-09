@@ -15,6 +15,8 @@
 #include <QStandardPaths>
 #include <QString>
 #include <QVector>
+
+#include "device_profile5.h"
 #include <algorithm>
 
 namespace frondLink {
@@ -149,8 +151,10 @@ inline void setKeyboardChoice(QComboBox* combo, bool shown, bool enabled, const 
     }
     if (auto* model = qobject_cast<QStandardItemModel*>(combo->model()))
         if (auto* item = model->item(at)) {
+            const QString name = QCoreApplication::translate("frondLink", "Palm Portable Keyboard");
             item->setEnabled(enabled);
             item->setToolTip(enabled ? QString() : reason);
+            item->setText(enabled || reason.isEmpty() ? name : name + QStringLiteral(" (%1)").arg(reason));
         }
 }
 // The same for Mobile phone (data "phone") on an infrared picker, for devices with an infrared phone.
@@ -165,8 +169,10 @@ inline void setPhoneChoice(QComboBox* combo, bool present, bool unchecked = fals
     if (!present) return;
     if (auto* items = qobject_cast<QStandardItemModel*>(combo->model())) {
         auto* item = items->item(at);
+        const QString name = QCoreApplication::translate("frondLink", "Mobile phone");
         item->setEnabled(!unchecked);
-        item->setToolTip(unchecked ? QCoreApplication::translate("frondLink", "Infrared dial-up isn't checked on this device") : QString());
+        item->setToolTip(unchecked ? QString::fromLatin1(deviceHardwareReason5) : QString());
+        item->setText(unchecked ? name + QStringLiteral(" (%1)").arg(QString::fromLatin1(deviceHardwareReason5)) : name);
     }
 }
 // A link: setting whose connection is gone acts as Off.

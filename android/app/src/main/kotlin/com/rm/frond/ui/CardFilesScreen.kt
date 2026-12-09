@@ -172,7 +172,12 @@ fun CardFilesScreen(model: FilesModel, snackbar: SnackbarHostState) {
                                 shape = MaterialTheme.shapes.small, contentPadding = pad) { Text("Copy", maxLines = 1, softWrap = false) }
                             if (model.folders && picked.size == 1) OutlinedButton(onClick = { renaming = picked.first() }, enabled = writable,
                                 shape = MaterialTheme.shapes.small, contentPadding = pad) { Text("Rename", maxLines = 1, softWrap = false) }
-                            OutlinedButton(onClick = { copyOut = picked; pickTarget.launch(null) },
+                            OutlinedButton(onClick = {
+                                // One file is saved under a name of your choice; more go into a folder.
+                                val one = picked.singleOrNull()?.takeIf { !it.directory }
+                                if (one != null) { exporting = one; selected = emptySet(); saveFile.launch(one.name) }
+                                else { copyOut = picked; pickTarget.launch(null) }
+                            },
                                 enabled = ready,
                                 shape = MaterialTheme.shapes.small, contentPadding = pad) { Text("Export", maxLines = 1, softWrap = false) }
                         } else {
@@ -227,7 +232,7 @@ fun CardFilesScreen(model: FilesModel, snackbar: SnackbarHostState) {
                             !ready -> Unit
                             selecting -> selected = if (on) selected - e.name else selected + e.name
                             e.directory -> model.open(SdCard.joined(path, e.name))
-                            else -> { exporting = e; saveFile.launch(e.name) }
+                            else -> selected = selected + e.name
                         }
                     },
                 )

@@ -128,6 +128,7 @@ class UsbBusHost {
     bool SelectEndpoints();
     bool SelectIpaqSerial();
     bool FindRndis();
+    bool SelectHpSerial();
     bool SelectZaurusStorage();
     bool SelectZaurusNetwork();
     void ZaurusNetworkIn(const uint8_t* data, unsigned size);

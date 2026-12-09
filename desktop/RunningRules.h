@@ -3,6 +3,7 @@
 #include <QRect>
 #include <QRegularExpression>
 #include <QSize>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <algorithm>
@@ -17,6 +18,7 @@ namespace runningRules {
 // What a device has. Hardware it doesn't have isn't listed; a part it has that Frond doesn't run yet is
 // greyed with its reason.
 struct Traits {
+    bool engineChoice{false};
     bool runs68k{false}, listsPresentOnly{false}, holdPresent{false}, holdSupported{false}, keyboard{false}, microphone{false},
         network{false}, sound{false}, powerKey{false}, cardSlot{false}, guestServices{true};
     // The device has the part (the row shows); keyboard, microphone and network above say Frond runs it.
@@ -54,6 +56,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     const auto caps = frondFirmware::capabilities(device);
     Traits t;
     t.runs68k = frondFirmware::runs68k(device);
+    t.engineChoice = frondFirmware::engineChoice(device);
     t.holdPresent = profile.frontend.holdPresent;
     t.holdSupported = profile.frontend.holdSupported;
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
@@ -83,13 +86,11 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.pcLink = frondFirmware::isZaurus(device);
 #endif
     t.updateMode = frondFirmware::isZaurus(device);
-    t.keyboardChoice = t.phone || device == frondFirmware::deviceFromId("sony-clie-tg50") ||
-                       frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device) || frondFirmware::isMde(device) ||
-                       frondFirmware::isH4350(device);
+    t.keyboardChoice = deviceKeyboardChoice5(int(device));
     return t;
 }
 
-enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Display, Connections, PcLink, Screenshot, HideBar, FullScreen,
+enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, TouchControls, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
 
 struct Row {
@@ -105,7 +106,7 @@ struct Row {
 // Reasons on greyed rows, worded as on Android (RunningMenu.kt).
 inline QString beamingOnReason() { return QObject::tr("Infrared beaming is on"); }
 inline QString keyboardOnReason() { return QObject::tr("Infrared keyboard is attached"); }
-inline QString notOnDeviceReason() { return QObject::tr("Not available on this device yet"); }
+inline QString notOnDeviceReason() { return QString::fromLatin1(deviceUnsupportedReason5); }
 inline QString noUpdateModeReason() { return QObject::tr("This NAND has no update mode"); }
 
 // What the window and the core have said so far; an unset hold is not known yet.
@@ -126,6 +127,10 @@ struct State {
     bool updateAvailable{false}, updateKnown{false};
     bool barShown{true};
     bool embedded{false}, fullScreen{false};  // full screen is only offered with the Palm embedded
+    // The device's on-screen buttons, keyboards and jog panels are hidden (Touch controls).
+    bool touchHidden{false};
+    // Screen only already leaves the touch controls out, so the Touch controls row is greyed.
+    bool screenOnly{false};
 };
 
 inline QString microphoneValue(const QString& state) {
@@ -153,12 +158,17 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     if (t.hasNetwork) out.push_back({Id::Network, QObject::tr("Network"), std::nullopt, s.network,
                                      ready && t.network && !s.network.isEmpty(), false, 0, t.network ? QString() : hardware});
     if (t.syncManager) out.push_back({Id::SyncManager, QObject::tr("Sync Manager…"), std::nullopt, {}, true, false, 0});
+    if (!t.palmOs || t.guestServices) out.push_back({Id::Applications, QObject::tr("Applications…"), std::nullopt, {}, true, false, 1});
+    out.push_back({Id::Storage, QObject::tr("Storage…"), std::nullopt, {}, ready, false, 1});
     out.push_back({Id::Display, QObject::tr("Settings…"), std::nullopt, {}, true, false, 1});
     if (t.phone) out.push_back({Id::Phone, QObject::tr("Phone…"), std::nullopt,
         !s.phonePowered ? QString() : *s.phonePowered ? QObject::tr("On") : QObject::tr("Off"), ready, false, 1});
     out.push_back({Id::Connections, QObject::tr("Connections…"), std::nullopt, {}, true, false, 1});
     if (t.pcLink) out.push_back({Id::PcLink, QObject::tr("PC Link…"), std::nullopt, s.pcLinkUse, ready && s.pcLinkUse.isEmpty(), false, 1});
     out.push_back({Id::Screenshot, QObject::tr("Screenshot"), std::nullopt, {}, ready, false, 1});
+    out.push_back({Id::TouchControls, QObject::tr("Touch controls"), std::nullopt,
+                   s.touchHidden || s.screenOnly ? QObject::tr("Hidden") : QObject::tr("Shown"), !s.screenOnly, false, 2,
+                   s.screenOnly ? QObject::tr("Off while Screen only is on") : QString()});
     out.push_back({Id::HideBar, s.barShown ? QObject::tr("Hide bar") : QObject::tr("Show bar"), std::nullopt, {}, true, false, 2});
     out.push_back({Id::FullScreen, s.fullScreen ? QObject::tr("Leave full screen") : QObject::tr("Full screen"), std::nullopt, {},
                    s.embedded, false, 2});
@@ -171,7 +181,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
                                      s.updateKnown && !s.updateAvailable ? noUpdateModeReason() : QString()});
     out.push_back({Id::HardReset, QObject::tr("Hard reset…"), std::nullopt, {}, ready && t.hardReset, true, 3,
                    t.hardReset ? QString() : hardware});
-    out.push_back({Id::SaveStop, QObject::tr("Save and Stop"), std::nullopt, {}, s.running && ready, false, 4});
+    out.push_back({Id::SaveStop, QObject::tr("Save and stop"), std::nullopt, {}, s.running && ready, false, 4});
     return out;
 }
 
@@ -211,6 +221,8 @@ inline std::optional<Id> rowFor(Shortcut what) {
         case Shortcut::Save: return Id::Save;
         case Shortcut::SaveCopy: return Id::SaveCopy;
         case Shortcut::SaveStop: return Id::SaveStop;
+        case Shortcut::Applications: return Id::Applications;
+        case Shortcut::Card: return Id::Storage;
         case Shortcut::Display: return Id::Display;
         case Shortcut::Connections: return Id::Connections;
         case Shortcut::HideBar: return Id::HideBar;
@@ -251,8 +263,8 @@ inline bool revealBar(QPoint pointer, QRect area) {
            pointer.y() < area.top() + edgeRevealPixels;
 }
 // Where the panel goes in full screen: over the right edge, under the bar when that shows.
-inline QRect overlayPanel(QSize area, int barHeight) {
-    return QRect(area.width() - panelWidth, barHeight, panelWidth, std::max(0, area.height() - barHeight));
+inline QRect overlayPanel(QSize area, int barHeight, int width = panelWidth) {
+    return QRect(area.width() - width, barHeight, width, std::max(0, area.height() - barHeight));
 }
 // The keyboard with the Palm embedded. The X server sends keys to the focus window, or to the
 // window under the pointer when that is inside the focus window, so the focus never stays on a
@@ -291,7 +303,7 @@ inline KeyTarget keyTarget(FocusAt at, bool palmWanted, bool menuOpen) {
 }
 
 // Window width for a Palm of `palm` pixels: a panel opens at its right, so the Palm keeps its size.
-inline int windowWidth(int palm, bool panelOpen) { return palm + (panelOpen ? panelWidth : 0); }
+inline int windowWidth(int palm, bool panelOpen, int width = panelWidth) { return palm + (panelOpen ? width : 0); }
 
 // The Palm's size after the Size setting goes from `from` to `to` (quarter steps).
 inline QSize scaledPalm(QSize size, int from, int to) {
@@ -358,12 +370,13 @@ inline QString speedFigure(const QString& reply) {
     return match.captured(2) == "MHz" ? QObject::tr("%1 MHz").arg(value) : QObject::tr("%1 MIPS").arg(value);
 }
 
-// The line under the machine's name: the engine on ARM devices, else the device, left empty when the
-// machine has the device's own name. A speed figure follows the engine when the readout is on and the
-// Palm isn't embedded in the window.
+// The line under the machine's name: the engine where the device has a choice of engine, else the
+// device's name when the machine is called something else. A speed figure follows when the readout is
+// on and the Palm isn't embedded in the window.
 inline QString subtitle(const Traits& t, bool fastEngine, const QString& deviceName, const QString& speed = {},
                         const QString& machine = {}) {
     if (t.runs68k) return machine == deviceName ? QString() : deviceName;
+    if (!t.engineChoice) return !speed.isEmpty() ? speed : machine == deviceName ? QString() : deviceName;
     const auto engine = fastEngine ? QObject::tr("Fast") : QObject::tr("Exact");
     return speed.isEmpty() ? engine : engine + QStringLiteral(" \u00b7 ") + speed;
 }
@@ -453,6 +466,55 @@ inline std::vector<Database> dataOf(const std::vector<Database>& all, const Data
     std::vector<Database> out;
     for (const auto& d : all) if (d.creator == app.creator && d.name != app.name) out.push_back(d);
     return out;
+}
+
+// A Palm backup folder: every RAM database as its .prc or .pdb, and this list beside them, a line
+// of the file, type, creator and name (tab separated) after a first line that names it. Only the
+// databases that were exported are listed, each with the file it was written as.
+inline QString backupListName() { return QStringLiteral("frond-palm-backup.txt"); }
+inline QString backupList(const std::vector<std::pair<Database, QString>>& written) {
+    QString out = QStringLiteral("Frond Palm backup\n");
+    for (const auto& [d, file] : written) out += file + '\t' + d.type + '\t' + d.creator + '\t' + d.name + '\n';
+    return out;
+}
+// A file name not used yet in `taken` (compared ignoring case), with " (2)" and so on before the extension.
+inline QString uniqueFile(const QString& name, QSet<QString>* taken) {
+    QString out = name;
+    const int dot = name.lastIndexOf('.');
+    for (int n = 2; taken->contains(out.toLower()); ++n)
+        out = dot > 0 ? name.left(dot) + QStringLiteral(" (%1)").arg(n) + name.mid(dot) : name + QStringLiteral(" (%1)").arg(n);
+    taken->insert(out.toLower());
+    return out;
+}
+// The database name in a PRC or PDB header: the first 32 bytes, up to the first zero.
+inline QString headerName(const QByteArray& head) {
+    const auto name = head.left(32);
+    const int end = name.indexOf('\0');
+    return QString::fromLatin1(end < 0 ? name : name.left(end));
+}
+// The files of a backup folder that Restore takes: .prc, .pdb and .pqa, by name.
+inline QStringList backupFiles(const QStringList& names) {
+    QStringList out;
+    for (const auto& n : names) {
+        const auto lower = n.toLower();
+        if (lower.endsWith(QLatin1String(".prc")) || lower.endsWith(QLatin1String(".pdb")) || lower.endsWith(QLatin1String(".pqa")))
+            out << n;
+    }
+    out.sort(Qt::CaseInsensitive);
+    return out;
+}
+// Which of the backup's files hold a database that is on the machine already, by the name in the
+// file's header (`nameOf` reads it).
+struct RestorePlan {
+    QStringList fresh, present;
+};
+template <class NameOf>
+inline RestorePlan restorePlan(const QStringList& files, NameOf nameOf, const std::vector<Database>& onMachine) {
+    QSet<QString> have;
+    for (const auto& d : onMachine) have.insert(d.name);
+    RestorePlan plan;
+    for (const auto& f : files) (have.contains(nameOf(f)) ? plan.present : plan.fresh) << f;
+    return plan;
 }
 
 }  // namespace runningRules

@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.rm.frond.ControllerMap
 import com.rm.frond.Device
 import com.rm.frond.HomeModel
+import com.rm.frond.TouchControls
 import com.rm.frond.NetRelay
 import com.rm.frond.PalmButton
 import com.rm.frond.Orientation
@@ -79,26 +80,28 @@ private fun SettingsList(model: HomeModel) {
             Choice("Orientation", s.orientation, Orientation.entries, { it.label }) { v ->
                 model.update(s.copy(orientation = v))
             }
-            SwitchRow("Immersive mode", s.immersive) { v -> model.update(s.copy(immersive = v)) }
-            Header("Startup", Modifier.padding(top = 16.dp))
-            SwitchRow("Resume last session on startup", s.resume) { v -> model.update(s.copy(resume = v)) }
-            SwitchRow("Allow unsupported ROMs", s.allowUnsupportedRoms) { v -> model.update(s.copy(allowUnsupportedRoms = v)) }
-            Header("Debugger", Modifier.padding(top = 16.dp))
-            SwitchRow("gdb server", s.debugger) { v -> model.update(s.copy(debugger = v)) }
-            if (s.debugger) {
-                SwitchRow("Allow gdb over the network", s.debuggerNetwork) { v -> model.update(s.copy(debuggerNetwork = v)) }
-                Text("Applies when a machine starts.", style = MaterialTheme.typography.bodyMedium)
-                DebuggerPort(s.debuggerPort, s.debuggerNetwork) { v -> model.update(s.copy(debuggerPort = v)) }
+            SwitchRow("Hide system bars", s.immersive) { v -> model.update(s.copy(immersive = v)) }
+            Choice("Touch controls", s.touchControls, TouchControls.entries, { it.label }) { v ->
+                model.update(s.copy(touchControls = v))
             }
+            Header("Startup", Modifier.padding(top = 16.dp))
+            SwitchRow("Resume last machine on startup", s.resume) { v -> model.update(s.copy(resume = v)) }
+            SwitchRow("Allow unsupported ROMs", s.allowUnsupportedRoms) { v -> model.update(s.copy(allowUnsupportedRoms = v)) }
             Header("Controller", Modifier.padding(top = 16.dp))
-            SwitchRow("Hide touch controls with a controller", s.hideTouchWithController) { v -> model.update(s.copy(hideTouchWithController = v)) }
             val machines = model.controllerMachines
-            if (machines.isEmpty()) EmptyNote("Add a device to set its controls.")
+            if (machines.isEmpty()) EmptyNote("Add a machine to set its controls.")
             for (session in machines) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(session.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     TextButton(onClick = { model.openControls(session) }) { Text("Set controls") }
                 }
+            }
+            Header("Advanced", Modifier.padding(top = 16.dp))
+            SwitchRow("gdb server", s.debugger) { v -> model.update(s.copy(debugger = v)) }
+            if (s.debugger) {
+                Text("Takes effect the next time a machine starts.", style = MaterialTheme.typography.bodyMedium)
+                SwitchRow("Allow gdb over the network", s.debuggerNetwork) { v -> model.update(s.copy(debuggerNetwork = v)) }
+                DebuggerPort(s.debuggerPort, s.debuggerNetwork) { v -> model.update(s.copy(debuggerPort = v)) }
             }
         }
     }
@@ -139,6 +142,8 @@ private fun DebuggerPort(port: Int, allowNetwork: Boolean, onChange: (Int) -> Un
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ControlsScreen(model: HomeModel, editor: ControlsEditor) {
+    var confirming by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (confirming) DestructiveConfirm("Reset the controls?", "The buttons go back to their defaults.", "Reset", { confirming = false }) { editor.reset() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -148,7 +153,7 @@ private fun ControlsScreen(model: HomeModel, editor: ControlsEditor) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                actions = { TextButton(onClick = { editor.reset() }) { Text("Reset to defaults") } },
+                actions = { TextButton(onClick = { confirming = true }) { Text("Reset to defaults") } },
             )
         },
     ) { padding ->
@@ -174,7 +179,8 @@ fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, note: St
 
 // A read-only field that opens a menu of choices. greyed gives the reason an option can't be picked, or null.
 @Composable
-fun <T> Choice(label: String, value: T, options: List<T>, name: (T) -> String, greyed: (T) -> String? = { null }, onChange: (T) -> Unit) {
+fun <T> Choice(label: String, value: T, options: List<T>, name: (T) -> String, greyed: (T) -> String? = { null },
+    describe: (T) -> String? = { null }, onChange: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         OutlinedTextField(
@@ -198,7 +204,8 @@ fun <T> Choice(label: String, value: T, options: List<T>, name: (T) -> String, g
                     text = {
                         Column {
                             Text(name(o))
-                            if (reason != null) Text(reason, style = MaterialTheme.typography.bodySmall)
+                            val line = reason ?: describe(o)
+                            if (line != null) Text(line, style = MaterialTheme.typography.bodySmall)
                         }
                     },
                     enabled = reason == null,

@@ -245,6 +245,14 @@ struct UserConfig {
     /// MemoryWrite callbacks. x64 and arm64.
     bool page_table_write_protect_bit = false;
 
+    /// Frond: with page_table_write_protect_bit, a store that would go to its MemoryWrite callback
+    /// first looks at frond_write_words[addr >> 12]. When that isn't null it points at a mask of the
+    /// page's 4-byte words (16 u64, bit (addr >> 2) & 63 of entry (addr >> 8) & 15), and an aligned
+    /// store of at most 32 bits to a word whose bit is clear goes to the page table's host page
+    /// (frond_read_page_table on arm64) instead, as if the page were writable. The owner keeps the
+    /// pointers and masks right for every store. Not with fastmem. x64 and arm64.
+    const std::uint64_t* const* frond_write_words = nullptr;
+
     /// Frond: a data cache hint in front of every page table load and store, emitted while
     /// *frond_cost_hint_on is set when a block is compiled. frond_cost_hint points at, by
     /// byte offset: 0, 1024 load entries by VA[14:5] (the entry is va & ~31 when the line
@@ -256,6 +264,15 @@ struct UserConfig {
     /// left and halted is clear, or when its entry doesn't match. A store whose join entry
     /// matches stays in generated code when its drain start is at or after
     /// runBase - cycles left + pending and the cycles left are at most budget.
+    /// A store that neither hits nor joins goes to a store thunk before its callback: 36896, 1024 page
+    /// entries by VA[21:12] (va & ~0xfff, policy in bits 0-1: 1 buffered, 2 write-through, 3 write-back,
+    /// drain clocks in bits 2-11); 40992, a pointer to the data cache state (lines from 0, the next write
+    /// buffer slot (u32) at 4132, the bus free clock (u64) at 4136, 8 slot blocks (u32) at 4144, their drain
+    /// starts (u64) at 4176); 41000, a pointer to its way index (1024 u64 candidate masks) or null. The thunk
+    /// runs an XScale write buffer store there (32 x 32 lines, 8 slots) when the page matches and is writable,
+    /// the store's clock is as above with the cycles left at most budget, its line isn't cached and it
+    /// doesn't stall, and updates the join entries as the callback would. Each store it takes adds one to the u64 at
+    /// 41008.
     /// Needs enable_cycle_counting. x64 and arm64.
     const std::uint32_t* frond_cost_hint = nullptr;
     const bool* frond_cost_hint_on = nullptr;

@@ -24,7 +24,7 @@ class RunningBarTest {
 
     @Test fun recordFollowsTheVoiceKey() {
         val withKey = Device.entries.filter { RunningBar.recordKey(it) }.map { it.id }.toSet()
-        assertEquals(setOf("palm-zire-72", "sony-clie-tg50", "hp-ipaq-h4350", "hp-ipaq-rx1950"), withKey)
+        assertEquals(setOf("palm-zire-72", "sony-clie-tg50", "hp-ipaq-h4350", "hp-ipaq-rx1950", "hp-ipaq-210"), withKey)
         for (device in Device.entries) assertEquals(device.id, device.voiceKey, RunningSheets.AudioRow.RECORD_KEY in RunningSheets.audioRows(device))
     }
 
@@ -52,8 +52,16 @@ class RunningBarTest {
         assertEquals(BarMode.AUTO_HIDE, MachineSettings.from(JSONObject().put("barMode", "nonsense")).barMode)
     }
 
-    @Test fun landscapeBarIsShorter() {
-        assertTrue(RunningBar.heightDp(false) < RunningBar.heightDp(true))
+    @Test fun narrowBarMovesTheRarestButtonsIntoMore() {
+        assertEquals(emptySet<Int>(), RunningBar.overflow(listOf(3, 6, 5), 3))
+        assertEquals(setOf(3, 4), RunningBar.overflow(listOf(3, 6, 5, 0, 1), 3))
+        assertEquals(2, RunningBar.barSlots(360, 1))
+        assertEquals(setOf(0, 1, 2), RunningBar.overflow(listOf(1, 2, 3), RunningBar.barSlots(150, 0)))
+    }
+
+    @Test fun barFitsTouchTargets() {
+        assertTrue(RunningBar.heightDp(false) >= 48)
+        assertTrue(RunningBar.heightDp(true) >= 48)
     }
 
     @Test fun ownSpaceMovesThePalmDownInBothOrientations() {
@@ -119,10 +127,11 @@ class RunningBarTest {
         assertFalse(RunningBar.isGameController(pad, false, external = false))
     }
 
-    @Test fun touchControlsGoOnlyWithTheSettingAndAController() {
-        assertTrue(RunningBar.touchHidden(true, true))
-        assertFalse(RunningBar.touchHidden(true, false))
-        assertFalse(RunningBar.touchHidden(false, true))
+    @Test fun touchControlsFollowTheSetting() {
+        assertTrue(RunningBar.touchHidden(TouchControls.CONTROLLER, true))
+        assertFalse(RunningBar.touchHidden(TouchControls.CONTROLLER, false))
+        assertFalse(RunningBar.touchHidden(TouchControls.SHOW, true))
+        assertTrue(RunningBar.touchHidden(TouchControls.HIDE, false))
         assertEquals(0, RunningBar.surfaceTopMargin(BarMode.OWN_SPACE, true, 100, 800, 200, 96, touchHidden = true))
         assertEquals("fit=fit smooth=off jog=hidden jog-landscape=hidden buttons=off",
             MachineSettings().displayArgument(jogControls = true, gamepadSupported = true, touchHidden = true))

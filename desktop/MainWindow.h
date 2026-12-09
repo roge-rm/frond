@@ -14,6 +14,8 @@
 #include "SdExchange.h"
 #include "FirmwareInput.h"
 #include "SessionStore.h"
+#include "SizeBox.h"
+#include "ControlsEditor.h"
 #include "LinkClient.h"
 #include "RunningBar.h"
 #include "RunningPanels.h"
@@ -80,8 +82,17 @@ class MainWindow : public QMainWindow {
     void addDevice();
     bool ensureFirmware(frondFirmware::Device device);
     void importSessionDialog();
+    // Settings export and import: the app's and each machine's, in the file SettingsFile.h describes.
+    void exportSettings();
+    void importSettingsDialog();
+    void exportMachineSettings(const QString& path);
+    void importMachineSettings(const QString& path);
+    QJsonObject appSettingsObject() const;
+    void applyAppSettings(const QJsonObject& object);
+    QList<ControlsSource> controlsSources(const QString& excludePath, frondFirmware::Device device);
     void showFirmware(frondFirmware::Device device = frondFirmware::Device::automatic);
     void refreshSessions(const QString& select = {});
+    void updateRowColours();
     void renameSession(const QString& path);
     void duplicateSession(const QString& path);
     void editSession(const QString& path);
@@ -102,6 +113,7 @@ class MainWindow : public QMainWindow {
     bool storageSupported() const;
     // The core command for a card operation in slot `n`, or in cardSlot.
     QString cardCommand(const char* operation, int n) const;
+    const char* cfNetworkCommand() const;
     QString cardCommand(const char* operation) const { return cardCommand(operation, cardSlot); }
     void beginExchange(int n = 0);
     void exchangeResult(bool ok, const QString& message);
@@ -180,6 +192,7 @@ class MainWindow : public QMainWindow {
     void showMessages(const QString& selected = {}, bool showFaxes = false);
     void failure(const QString& message, const QString& details = {});
     // A status message: beside the name in the bar while a machine runs, else in the status bar.
+    int panelWidthNow() const;
     void notify(const QString& text, int ms = 5000);
     void barChosen(runningRules::Id id);
     void barPressed(RunningBar::Button button);
@@ -204,6 +217,9 @@ class MainWindow : public QMainWindow {
     void leaveFullScreen();
     void showOverlayBar(bool on);
     void placeOverlays();
+    bool barFloats() const;
+    bool edgeReveals() const;
+    void setBarFloating(bool on);
     void setPanelOpen(bool open);
     void liveDisplay(const QString& what);
     void updateMips();
@@ -244,6 +260,10 @@ class MainWindow : public QMainWindow {
     void showDevice(const QString& id);
     QString deviceLabel() const;
     frondFirmware::Device currentDevice() const;
+    // The window scale in quarter steps of the Size choice in prefs; resolvedScale is what the running window uses.
+    int sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const;
+    void followLayout(int oldQuarters, const frondSessions::Preferences& before);
+    int resolvedScale{4};
     QString outputFile(const QString& title, const QString& filter, const QString& defaultName);
     DesktopClient client;
     DanaViewController danaView{client, this};
@@ -263,6 +283,17 @@ class MainWindow : public QMainWindow {
     QTimer* overlayTimer{nullptr};     // hides the bar 3 s after the pointer leaves it
     QTimer* edgeTimer{nullptr};        // watches for the pointer at the top edge while the bar is hidden
     bool fullScreenOn{false}, overlayBarShown{false};
+    // Top bar Auto-hide with the Palm embedded in a window: the bar floats over it (setBarFloating).
+    bool barFloating{false};
+    // Touch controls: a game controller is plugged in (the core's controller event), and the device's
+    // on-screen buttons, keyboards and jog panels are hidden by the Touch controls choice now.
+    // buttonsHiddenSent is what the core has, so a buttons= the busy core missed goes later.
+    bool controllerConnected{false}, touchHiddenNow{false}, buttonsHiddenSent{false};
+    bool buttonsHidden() const { return runningPreferences.screenOnly || touchHiddenNow; }
+    QString appTouchControls() const;
+    // Works out whether the touch controls are hidden and tells the core when that changes.
+    void applyTouchControls();
+    void sendButtons();
     bool fullScreenWasMaximized{false};
     QSize fullScreenReturnSize;  // the window's size to go back to, without a panel
     bool embedWanted{false}, embedTried{false}, embedded{false};
@@ -276,9 +307,9 @@ class MainWindow : public QMainWindow {
     QLabel* psionModelLabel{nullptr};
     QComboBox* psionModelBox{nullptr};
     QCheckBox *rumbleToggle{nullptr}, *fastAudioToggle{nullptr};
-    QSlider* sizeSlider{nullptr};
-    QComboBox *jogBox{nullptr}, *jogLandscapeBox{nullptr}, *speedBox{nullptr};
-    QLabel *sizeLabel{nullptr}, *jogLabel{nullptr}, *jogLandscapeLabel{nullptr}, *speedLabel{nullptr};
+    SizeBox* sizeSlider{nullptr};
+    QComboBox *jogBox{nullptr}, *jogLandscapeBox{nullptr}, *speedBox{nullptr}, *engineBox{nullptr};
+    QLabel *sizeLabel{nullptr}, *jogLabel{nullptr}, *jogLandscapeLabel{nullptr}, *speedLabel{nullptr}, *engineLabel{nullptr}, *engineNote{nullptr};
     QByteArray listGeometry;    // the list window's geometry while a machine runs
     std::vector<runningRules::Database> knownDatabases;
     bool appsStale{false};      // the Applications list needs a fresh db-list
@@ -306,6 +337,16 @@ class MainWindow : public QMainWindow {
         int done{0};
         std::shared_ptr<QTemporaryDir> temp;
     } internalJob;
+    // Back up… and Restore… on a Palm: waiting for the database list, then what the job needs afterwards.
+    struct PalmBackup {
+        bool active{false}, restore{false};
+        QString folder, target;
+        std::vector<runningRules::Database> all, done;  // the machine's databases, and those exported so far
+        QStringList skipped;
+    } palmBackup;
+    QPushButton *palmBackupButton{nullptr}, *palmRestoreButton{nullptr};
+    void palmBackupStart(bool restore);
+    void palmBackupListed(bool ok, const QString& message, const std::vector<runningRules::Database>& all);
     QPushButton *saveButton{nullptr}, *saveCopyButton{nullptr}, *logButton{nullptr}, *resetButton{nullptr}, *hardResetButton{nullptr};
     QMenu* helpMenu{nullptr};
     bool machineMenuShown{false};
@@ -336,6 +377,10 @@ class MainWindow : public QMainWindow {
     QLabel* irdaState;
     QLabel* serialState;
     QLabel* usbState;
+    QWidget* ipaqUsbHostPanel;
+    QComboBox* ipaqUsbHost;
+    QPushButton *ipaqUsbHostImage, *ipaqUsbHostSave;
+    QString ipaqUsbHostState;
     PrinterPanel* printerPanel;
     QTimer* appsRetryTimer{nullptr};   // re-lists a sleeping Palm every 2 s while the Applications panel shows it
     QTimer* printerTimer;
@@ -359,6 +404,7 @@ class MainWindow : public QMainWindow {
     QComboBox* bluetooth;
     QLabel* bluetoothState;
     QListWidget* sessionList;
+    QWidget* emptyBox;
     QLabel* emptyNote;
     QPushButton* addButton;
     SettingsDialog* settingsDialog;
@@ -373,7 +419,7 @@ class MainWindow : public QMainWindow {
     QAction* installBenchAction = nullptr;
     QAction* saveBenchAction = nullptr;
     std::unique_ptr<QTemporaryDir> benchDir;  // holds the PRC the core installs from
-    QPushButton *cardPick, *sdEject, *sdReinsert, *sdExport, *sdExchange, *sdRetry, *sdUnlink, *linkedInsert;
+    QPushButton *cardPick, *sdImport, *sd2Import, *sdEject, *sdReinsert, *sdExport, *sdExchange, *sdRetry, *sdUnlink, *linkedInsert;
     QLabel* linkedState;
     // The second SD slot (the Zodiac's): the same row as the first.
     QPushButton *card2Pick, *sd2Eject, *sd2Reinsert, *sd2Export, *sd2Exchange, *sd2Retry, *sd2Unlink, *linked2Insert;
@@ -495,6 +541,7 @@ class MainWindow : public QMainWindow {
     frondFirmware::Device runningDevice{frondFirmware::Device::tx};
     bool microphoneArmed{false};
     QLabel* microphoneState;
+    QLabel* audioNote{nullptr};
     QComboBox* cameraBox; QLabel *cameraLabel, *cameraState;
     bool cameraRead{false};  // camera-state is to be asked once the running commands are done
     QString cameraWebcam;  // the webcam last chosen
@@ -545,7 +592,8 @@ class MainWindow : public QMainWindow {
     void sendPartnershipAnswer();
     QString runningMachineDir() const;
     QString runningCardName(int n = 0) const;
-    void pickCard(int n = 0);
+    void pickCard(int n = 0, const QString& start = {});
+    void importIntoSlot(int n);
     void changeCard(const QString& in);
     bool confirmEject(bool zaurus);
     void putInCard(const QString& in);

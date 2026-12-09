@@ -25,6 +25,7 @@ PanelHost::PanelHost(QWidget* parent) : QFrame(parent) {
     close->setObjectName("panelClose");
     close->setIcon(frondIcons::icon("close"));
     close->setToolTip(tr("Close"));
+    close->setAccessibleName(tr("Close panel"));
     close->setAutoRaise(true);
     header->addWidget(title, 1);
     header->addWidget(close);
@@ -202,6 +203,7 @@ void AppsPanel::setDatabases(const std::vector<runningRules::Database>& all, con
             b->setObjectName(object);
             b->setIcon(frondIcons::icon(icon));
             b->setToolTip(tip);
+            b->setAccessibleName(tip + QStringLiteral(" ") + app.name);
             b->setAutoRaise(true);
             line->addWidget(b);
             return b;

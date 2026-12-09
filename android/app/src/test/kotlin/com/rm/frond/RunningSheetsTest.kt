@@ -88,9 +88,10 @@ class RunningSheetsTest {
         fun rows(state: SdCard.State, linked: Boolean = false, free: Boolean = false) = RunningSheets.cardRows(sd, state, linked, free)
         assertEquals(listOf(CardRow.SLOT, CardRow.FILES, CardRow.EJECT), rows(SdCard.State.INSERTED))
         assertEquals(listOf(CardRow.SLOT, CardRow.INSERT, CardRow.FILES, CardRow.EXPORT_IMAGE), rows(SdCard.State.EJECTED))
-        assertEquals(listOf(CardRow.SLOT), rows(SdCard.State.NONE))
-        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED), rows(SdCard.State.NONE, linked = true))
-        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.INSERT_LINKED), rows(SdCard.State.NONE, linked = true, free = true))
+        assertEquals(listOf(CardRow.SLOT, CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE), rows(SdCard.State.NONE))
+        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE), rows(SdCard.State.NONE, linked = true))
+        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.INSERT_LINKED, CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE),
+            rows(SdCard.State.NONE, linked = true, free = true))
         assertEquals(listOf(CardRow.SLOT, CardRow.TRY_AGAIN), rows(SdCard.State.UNKNOWN))
         assertFalse(CardRow.WRITE_PROTECT in rows(SdCard.State.EJECTED))
     }
@@ -99,7 +100,7 @@ class RunningSheetsTest {
         val sd = Device.entries.first { it.sdSlot && !it.memoryStick && !it.sdWriteProtection }
         fun rows(state: SdCard.State, unlinkable: Boolean = true, linked: Boolean = false) =
             RunningSheets.cardRows(sd, state, linked, false, unlinkable = unlinkable)
-        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.UNLINK), rows(SdCard.State.NONE, linked = true))
+        assertEquals(listOf(CardRow.SLOT, CardRow.LINKED, CardRow.INSERT_CARD, CardRow.IMPORT_IMAGE, CardRow.UNLINK), rows(SdCard.State.NONE, linked = true))
         assertEquals(listOf(CardRow.SLOT, CardRow.FILES, CardRow.EJECT, CardRow.UNLINK), rows(SdCard.State.INSERTED))
         assertEquals(listOf(CardRow.SLOT, CardRow.INSERT, CardRow.FILES, CardRow.EXPORT_IMAGE, CardRow.UNLINK), rows(SdCard.State.EJECTED))
         assertFalse(CardRow.UNLINK in rows(SdCard.State.INSERTED, unlinkable = false))
@@ -155,7 +156,7 @@ class RunningSheetsTest {
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650")
         for (device in Device.entries) {
-            val supported = device.id in armPalms || device.h4350
+            val supported = device.id in armPalms || device.h4350 || device.ipaq210
             assertEquals(device.id, supported || device.zaurus, AudioRow.HEADPHONES in RunningSheets.audioRows(device))
             assertEquals(device.id, supported || device.zodiac || device.zaurus, device.sdWriteProtection)
             if (supported) {
@@ -241,14 +242,9 @@ class RunningSheetsTest {
             assertFalse(device.id, DisplayRow.PSION_CASE in RunningSheets.displayRows(device))
     }
 
-    @Test fun fiveMxOffersScreenOnlyInDisplaySettings() {
-        val fiveMx = Device.byId("psion-5mx")!!
-        val revo = Device.byId("psion-revo")!!
-        val zaurus = Device.byId(Device.ZAURUS_ID)!!
-        assertTrue(DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(fiveMx))
-        assertTrue(fiveMx in Device.shown)
-        for (device in listOf(revo, zaurus, Device.TX))
-            assertFalse(device.id, DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(device))
+    @Test fun everyDeviceOffersScreenOnlyInDisplaySettings() {
+        for (device in Device.entries)
+            assertTrue(device.id, DisplayRow.SCREEN_ONLY in RunningSheets.displayRows(device))
     }
 
     @Test fun fiveMxUsesThePsionServicesInSavedMachines() {
@@ -276,7 +272,7 @@ class RunningSheetsTest {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())
             assertEquals(device.id, device.has(Device.MICROPHONE), AudioRow.MICROPHONE in rows)
-            assertEquals(device.id, !device.listsPresentOnly, AudioRow.AUDIO_PREVIEW in rows)
+            assertEquals(device.id, !device.listsPresentOnly && !device.zodiac && device.id != "palm-z22", AudioRow.AUDIO_PREVIEW in rows)
             assertEquals(device.id, device.id in vibrating, AudioRow.RUMBLE in rows)
         }
     }
@@ -290,6 +286,7 @@ class RunningSheetsTest {
             assertEquals(device.id, !device.serialAbsent, ConnRow.SERIAL in rows)
             assertEquals(device.id, !device.zaurus && device.has(Device.USB), ConnRow.USB in rows)
             assertEquals(device.id, device.zaurus, ConnRow.ZAURUS_USB in rows)
+            assertEquals(device.id, device.has(Device.USB_HOST), ConnRow.USB_HOST in rows)
             assertEquals(device.id, device.has(Device.BLUETOOTH), ConnRow.BLUETOOTH in rows)
             assertEquals(device.id, device.usbPrinter || device.usbWifi, ConnRow.USB_PORT in rows)
             assertEquals(device.id, device.builtInWifi, ConnRow.WIFI_MODULE in rows)
@@ -310,7 +307,7 @@ class RunningSheetsTest {
         assertEquals(null, SyncProtocol.forDevice(h4350))
         assertTrue(ConnRow.USB in RunningSheets.connectionRows(h4350, off, false))
         assertFalse(h4350.runs(Device.USB))
-        assertEquals("USB ActiveSync file transfer is unavailable", h4350.reasonFor(Device.USB))
+        assertEquals("Not emulated yet", h4350.reasonFor(Device.USB))
     }
 
     @Test fun zaurusUsbShowsTheActualCableMode() {

@@ -40,6 +40,8 @@
 #include "../../common/sync/SyncManager.h"
 #include "soc_PXA.h"
 #include "soc_HpLx.h"
+#include "soc_Ipaq210.h"
+#include "pxa270_OHCI.h"
 #include "soc_S3C2442.h"
 #include "pxa_UART.h"
 #include "native_boundary.h"
@@ -132,6 +134,12 @@ class DesktopControl {
         event("usb", state);
     }
 
+    // "controller on" once a game controller is plugged in, "off" once none is; the launcher can hide
+    // its touch controls by it.
+    void controllerChanged(bool connected) {
+        if (connected == lastController) return;
+        lastController = connected; event("controller", connected ? "on" : "off");
+    }
     // A cue event for the window: "on" while the guest's rumble is on and no game controller can play it.
     void rumbleChanged(bool cue) {
         if (cue == lastRumbleCue) return;
@@ -286,6 +294,7 @@ class DesktopControl {
     bool flush() { return channel.Flush(); }
 
     bool lastRumbleCue{false};
+    bool lastController{false};
     AttentionState lastAttention{};
     bool attentionSent{false};
     std::string lastMicrophone, lastCamera, lastSerial, lastUsb, lastInfrared, lastBluetooth, lastSync;
@@ -388,6 +397,7 @@ class DesktopControl {
         if (ctx.usb->RouteGeneration() != applicationListUsbGeneration) return;
         if (applicationListCable) ctx.usb->Stop();
         else if (auto* device = dynamic_cast<SocS3C2442*>(ctx.soc)) device->StopActiveSync();
+        else if (auto* ipaq = dynamic_cast<SocIpaq210*>(ctx.soc)) ipaq->StopActiveSync();
     }
     // A save request: the snapshot and any card or NAND journal here on the emulation thread, then
     // the .frond compressed and written on saveJob while the guest runs. True when the reply waits
@@ -620,6 +630,9 @@ class DesktopControl {
             (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
             return {false, "busy", "Eject the PC Card modem first."};
         if (deviceTypeIsZaurus5(device) && static_cast<SocPXA&>(soc).GetSpitzCfNetwork() != SpitzCfNetwork::off &&
+            (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
+            return {false, "busy", "Eject the CF network card first."};
+        if (device == deviceTypeIpaq210 && static_cast<SocIpaq210&>(soc).GetCfNetwork() != SocIpaq210::CfNetwork::off &&
             (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
             return {false, "busy", "Eject the CF network card first."};
         if (command == "cf-create" || command == "cf-insert") {
@@ -1073,6 +1086,20 @@ class DesktopControl {
                 return {false, "usb-host", "Could not attach the USB drive. Check the disk image and USB connection."};
             return {true, "zaurus-usb-host", spitz.SpitzUsbHostState()};
         }
+        if (command == "ipaq-usb-host" || command == "ipaq-usb-print") {
+            auto* ipaq = dynamic_cast<SocIpaq210*>(ctx.soc);
+            if (!ipaq) return {false, "unsupported", "This command requires an HP iPAQ 210."};
+            if (command == "ipaq-usb-print") {
+                if (!frondPosix::IsAbsolutePath(path))
+                    return {false, "argument", "Choose an absolute print output path."};
+                RawPrintFile output(path);
+                if (!ipaq->UsbDock().FinishPrint(RawPrintFile::Output, &output))
+                    return {false, command, output.error.empty() ? "Nothing to save." : output.error};
+            } else if (!path.empty() && !ipaq->SetUsbDock(path)) {
+                return {false, command, "Could not attach the USB device. Check the disk image and dock connection."};
+            }
+            return {true, command, ipaq->UsbDockState()};
+        }
         if (command == "hp-panel-key") {
             if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
                 return {false, "unsupported", "This command requires an HP 360LX."};
@@ -1189,6 +1216,28 @@ class DesktopControl {
                     frondNative::noteEjected(spitz, true);
             }
             return {true, "zaurus-cf-network", spitz.SpitzCfNetworkState()};
+        }
+        if (command == "ipaq-cf-network") {
+            auto* ipaq = dynamic_cast<SocIpaq210*>(ctx.soc);
+            if (!ipaq) return {false, "unsupported", "This command requires an HP iPAQ 210."};
+            if (!path.empty()) {
+                using Network = SocIpaq210::CfNetwork;
+                Network mode = Network::off;
+                if (path == "ne2000") mode = Network::ne2000;
+                else if (path == "ethernet") mode = Network::ethernet;
+                else if (path != "off") return {false, "argument", "Use ne2000, ethernet or off."};
+                const auto attached = ipaq->GetCfNetwork();
+                if (mode != Network::off) {
+                    if (ipaq->CompactFlashInserted() || (attached != Network::off && attached != mode))
+                        return {false, "busy", "Eject the current CF card first."};
+                    if (attached == Network::off) frondNative::settleEject(*ipaq, true);
+                }
+                if (!ipaq->SetCfNetwork(mode))
+                    return {false, "network", "Could not attach the CF network card."};
+                if (mode == Network::off && attached != Network::off)
+                    frondNative::noteEjected(*ipaq, true);
+            }
+            return {true, command, ipaq->CfNetworkState()};
         }
         if (command == "zaurus-sd-family") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
@@ -1461,24 +1510,28 @@ class DesktopControl {
         }
         if (command == "winmo-apps") {
             auto* device = dynamic_cast<SocS3C2442*>(ctx.soc);
-            if (!device || !ctx.usb) return {false, "unsupported", "Installed programs are unavailable for this device."};
-            if (applicationListPending || device->ActiveSyncRunning())
+            auto* ipaq = dynamic_cast<SocIpaq210*>(ctx.soc);
+            if ((!device && !ipaq) || !ctx.usb)
+                return {false, "unsupported", "Installed programs are unavailable for this device."};
+            if (applicationListPending || (device && device->ActiveSyncRunning()) || (ipaq && ipaq->ActiveSyncRunning()))
                 return {false, "busy", "An ActiveSync connection is already open."};
-            if (device->PowerSleeping()) return {false, "asleep", "Windows Mobile is asleep."};
+            if (ctx.soc->PowerSleeping()) return {false, "asleep", "Windows Mobile is asleep."};
             applicationListCable = !ctx.usb->Host();
             std::string error;
             if (!ctx.usb->StartCable(ctx.soc, error)) return {false, "usb", error};
             applicationListUsbGeneration = ctx.usb->RouteGeneration();
-            applicationList = device->StartActiveSync(true);
+            applicationList = ipaq ? ipaq->StartActiveSync(true) : device->StartActiveSync(true);
             applicationListPending = true;
             return {true, "pending", {}};
         }
         if (command == "activesync-start") {
             auto* device = dynamic_cast<SocS3C2442*>(ctx.soc);
+            auto* ipaq210 = dynamic_cast<SocIpaq210*>(ctx.soc);
             auto* mde = dynamic_cast<deviceEmulator::Soc*>(ctx.soc);
-            if (!mde && (!device || !ctx.usb))
+            if (!mde && ((!device && !ipaq210) || !ctx.usb))
                 return {false, "unsupported", "ActiveSync is unavailable for this device."};
             if ((device && device->ActiveSyncRunning()) ||
+                (ipaq210 && ipaq210->ActiveSyncRunning()) ||
                 frondSync::SyncManager::Get().Status().state == frondSync::SyncStatus::State::syncing)
                 return {false, "busy", "An ActiveSync is already running."};
             // A trailing "ask": the frontend answers the partnership question; without it the device pairs.
@@ -1497,8 +1550,9 @@ class DesktopControl {
                 if (!mde->Hardware().reconnectActiveSync(error)) return {false, "sync", error};
                 return {true, "sync", "Starting ActiveSync."};
             }
-            if (transport == "serial" || (transport.empty() && frondSync::ConfiguredActiveSyncUsesSerial())) {
-                if (!ctx.serial || !ctx.serialPort) return {false, "unsupported", "Serial ActiveSync is unavailable."};
+            if (transport == "serial" || (device && transport.empty() && frondSync::ConfiguredActiveSyncUsesSerial())) {
+                if (!device || !ctx.serial || !ctx.serialPort)
+                    return {false, "unsupported", "Serial ActiveSync is unavailable."};
                 ctx.usb->Stop();
                 ctx.serial->Stop();
                 if (ctx.modem) ctx.modem->Stop();
@@ -1508,10 +1562,12 @@ class DesktopControl {
                 if (!device->StartSerialActiveSync()) return {false, "serial", "Couldn't attach the serial ActiveSync cable."};
                 return {true, "sync", "Starting ActiveSync over serial."};
             }
-            if (!transport.empty() && transport != "usb") return {false, "argument", "Use usb or serial."};
+            if (!transport.empty() && transport != "usb")
+                return {false, "argument", device ? "Use usb or serial." : "Use usb."};
             ctx.usbError.clear();
             if (!ctx.usb->StartCable(ctx.soc, ctx.usbError)) return {false, "usb", ctx.usbError};
-            device->StartActiveSync();
+            if (ipaq210) ipaq210->StartActiveSync();
+            else device->StartActiveSync();
             return {true, "sync", "Starting ActiveSync over USB."};
         }
         if (command == "sync-start") {
@@ -1801,10 +1857,14 @@ class DesktopControl {
             }
             if (!caps.usb) return {false,"unsupported","USB is not supported on this device."};
             HostSerial::Config config;
-            // The rx1950's USB is a network link: on or off, no endpoint.
             const bool network = UsbHostBridge::NetworkLink(ctx.soc);
-            if (!ctx.usb || (network && path != "on" && path != "off") || (!network && !HostSerial::Parse(path, config)))
-                return {false, "argument", network ? "Use on or off." : "Use off, pty, tcp:PORT, unix:PATH or sync."};
+            const bool serialUsb = ctx.soc->GetDeviceType() == deviceTypeIpaq210;
+            const bool valid = path == "on" ? network : HostSerial::Parse(path, config);
+            if (!ctx.usb || !valid || (network && !serialUsb && config.kind != HostSerial::Kind::off) ||
+                (network && config.kind == HostSerial::Kind::syncManager)) {
+                return {false, "argument", serialUsb ? "Use on, off, pty, tcp:PORT or unix:PATH."
+                    : network ? "Use on or off." : "Use off, pty, tcp:PORT, unix:PATH or sync."};
+            }
             // A new endpoint unplugs the cable first; queued bytes are dropped.
             ctx.usbError.clear();
             const bool started = path == "on" ? ctx.usb->StartCable(ctx.soc, ctx.usbError)
@@ -2007,7 +2067,7 @@ class DesktopControl {
             const auto progress = sdProgress(job);
             frondNative::SdResult result;
             if (command == "sd-create") {
-                if (path.empty() || path.size() > 4 || path.find_first_not_of("0123456789") != std::string::npos)
+                if (path.empty() || path.size() > 5 || path.find_first_not_of("0123456789") != std::string::npos)
                     return {false, "size", frondNative::sdCreateSizes(device)};
                 result = frondNative::createSdCard(ctx.sessionFolder, device, unsigned(std::stoul(path)), progress);
             } else {

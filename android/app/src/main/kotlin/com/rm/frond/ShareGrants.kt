@@ -8,7 +8,7 @@ import android.provider.DocumentsContract
 // grant that no machine's settings name is released (Android keeps 128, or 512 on newer versions).
 object ShareGrants {
     const val APP_FOLDER_WARNING = "Windows Mobile can only see folders here. Choose the folder again."
-    const val UNAVAILABLE = "Not available"
+    const val UNAVAILABLE = "Choose the folder again"
     const val LAUNCH_WARNING = "Folder share isn't available (removed, or access was withdrawn). Starting without it."
 
     fun isTree(folder: String) = folder.trim().startsWith("content://")

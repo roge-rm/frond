@@ -101,7 +101,9 @@ class RunningModel(
                 try {
                     val modemIn = device.geofox && saved.inserted &&
                         link?.request("geofox-modem-state", timeoutSeconds = 10)?.message?.startsWith("modem ") == true
-                    s = c.restoreCompactFlash(s, if (modemIn) saved.copy(inserted = false) else saved)
+                    val networkIn = device.ipaq210 && saved.inserted &&
+                        link?.request(cfNetworkCommand, timeoutSeconds = 5)?.let { it.ok && it.message != "off" } == true
+                    s = c.restoreCompactFlash(s, if (modemIn || networkIn) saved.copy(inserted = false) else saved)
                 } catch (e: Exception) {
                     startPutInError = "Couldn't restore the removable CF card" to SdCard.message(e)
                     return SdCard.State.UNKNOWN
@@ -176,8 +178,8 @@ class RunningModel(
                 waitingForGdb = false
                 readCard()
                 readZaurusSdFamily()
-                readZaurusCfNetwork()
-                readZaurusUsbDrive()
+                readCfNetworkCard()
+                readUsbHost()
                 loadUsbCable()
                 readZaurusHardware()
                 readH4350BatteryDoor()
@@ -634,20 +636,20 @@ class RunningModel(
         if (shown.linkedHolder == null && selectSlot(n)) changeCard(id)
     }
 
-    // A new card from the picker, made on a worker with progress and Cancel, then selected.
-    fun makeCard(cardName: String, kind: String, size: Int) {
-        pickerMaking = false
+    // Card work from the picker on a worker with progress and Cancel; the picker comes back with the new card chosen.
+    private fun cardJob(label: String, failTitle: String,
+                        work: (cancelled: () -> Boolean, progress: (Long, Long) -> Unit, made: (String) -> Unit) -> String?) {
         if (busy != null) return
         val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
         cardCancel = cancel
         canCancelFiles = true
         cancellingFiles = false
-        busy = "Making the card"
+        busy = label
         progress = null
         activity.lifecycleScope.launch {
             var made: String? = null
             val error = withContext(Dispatchers.IO) {
-                Cards.makeCard(sessions, cardName, kind, size, { cancel.get() }, { done, total ->
+                work({ cancel.get() }, { done, total ->
                     if (total > 0) activity.runOnUiThread { if (busy != null) progress = done.toFloat() / total }
                 }) { made = it }
             }
@@ -657,10 +659,111 @@ class RunningModel(
             canCancelFiles = false
             cancellingFiles = false
             when (error) {
-                null -> openPicker(made)
+                null -> pendingImage?.let { pickerKinds = it.kinds } ?: openPicker(made)
                 COPY_CANCELLED -> note = "Cancelled"
-                else -> alert = "Couldn't make the card" to error
+                else -> alert = failTitle to error
             }
+        }
+    }
+
+    // A new card from the picker, made on a worker with progress and Cancel, then selected.
+    fun makeCard(cardName: String, kind: String, size: Int) {
+        pickerMaking = false
+        cardJob("Making the card", "Couldn't make the card") { cancelled, progress, made ->
+            Cards.makeCard(sessions, cardName, kind, size, cancelled, progress, made)
+        }
+    }
+
+    // Import image… in the picker: the image goes into Cards as a new card of a type this slot takes, then
+    // the picker shows it chosen. A raw SD or Pro image is read in place; a classic stick and a document that
+    // isn't a plain file go through a private copy. Asks for the type when more than one fits.
+    private class PendingImage(val base: String, val from: android.net.Uri, val fd: android.os.ParcelFileDescriptor?, val temp: File?, val kinds: List<String>)
+    private var pendingImage: PendingImage? = null
+    var pickerKinds by mutableStateOf<List<String>?>(null)
+    var pickerFolder by mutableStateOf<CardsModel.FolderDraft?>(null)
+
+    fun importImage(from: android.net.Uri) {
+        if (busy != null) return
+        pendingImage = null
+        val resolver = activity.contentResolver
+        cardJob("Reading the image", "Couldn't import the image") { cancelled, progress, made ->
+            val base = (CardImageIO.displayName(resolver, from) ?: "").substringBeforeLast('.')
+            val direct = CardImageIO.openRegular(resolver, from)
+            if (direct == null) return@cardJob copyAndImport(from, base, null, cancelled, progress, made)
+            val size = direct.statSize
+            val head = ByteArray(8)
+            if (size < 0 || size > CardImageIO.MAX_BYTES) { direct.close(); return@cardJob CardImageIO.NO_FIT }
+            if (!CardImageIO.readHead(direct, head)) { direct.close(); return@cardJob "Couldn't read the image." }
+            val kinds = CardChoices.imageKinds(head, size, listOf(device))
+            if (kinds.isEmpty()) { direct.close(); return@cardJob "This machine doesn't take a card like that." }
+            if (kinds.size > 1) {
+                pendingImage = PendingImage(base, from, direct, null, kinds)
+                return@cardJob null
+            }
+            if (kinds.first() == "ms") { direct.close(); return@cardJob copyAndImport(from, base, null, cancelled, progress, made) }
+            direct.use { Cards.importCard(sessions, File("/proc/self/fd/${it.fd}"), kinds.first(), base, cancelled, progress, made, fd = it.fd) }
+        }
+    }
+
+    private fun copyAndImport(from: android.net.Uri, base: String, chosen: String?, cancelled: () -> Boolean,
+                              progress: (Long, Long) -> Unit, made: (String) -> Unit): String? {
+        val temp = File(activity.cacheDir, "card-import.img")
+        CardImageIO.copyTo(activity.contentResolver, from, temp, cancelled, progress)?.let { return it }
+        val head = ByteArray(8)
+        temp.inputStream().use { it.read(head) }
+        val kinds = chosen?.let { listOf(it) } ?: CardChoices.imageKinds(head, temp.length(), listOf(device))
+        if (kinds.isEmpty()) { temp.delete(); return "This machine doesn't take a card like that." }
+        if (kinds.size > 1) {
+            pendingImage = PendingImage(base, from, null, temp, kinds)
+            return null
+        }
+        return try { Cards.importCard(sessions, temp, kinds.first(), base, cancelled, progress, made) } finally { temp.delete() }
+    }
+
+    // The type picked for an image that fits more than one; null drops it.
+    fun importImageAs(kind: String?) {
+        pickerKinds = null
+        val pending = pendingImage ?: return
+        pendingImage = null
+        if (kind == null) { pending.fd?.close(); pending.temp?.delete(); return }
+        cardJob("Importing the image", "Couldn't import the image") { cancelled, progress, made ->
+            val fd = pending.fd
+            val temp = pending.temp
+            when {
+                fd != null && kind == "ms" -> { fd.close(); copyAndImport(pending.from, pending.base, kind, cancelled, progress, made) }
+                fd != null -> fd.use { Cards.importCard(sessions, File("/proc/self/fd/${it.fd}"), kind, pending.base, cancelled, progress, made, fd = it.fd) }
+                temp != null -> try { Cards.importCard(sessions, temp, kind, pending.base, cancelled, progress, made) } finally { temp.delete() }
+                else -> "Couldn't read the image."
+            }
+        }
+    }
+
+    // Import folder… in the picker: measures the picked folder, then asks for the card's name, type and size.
+    fun importFolder(tree: android.net.Uri) {
+        if (busy != null) return
+        activity.lifecycleScope.launch {
+            val draft = withContext(Dispatchers.IO) {
+                try {
+                    val root = FolderCard.Document.root(activity.contentResolver, tree)
+                    CardsModel.FolderDraft(root, FolderCard.measure(root))
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            val sizes = FolderCard.kinds().filter { CardChoices.deviceTakesKind(device, it, cardSlot) }.flatMap { kind -> CardChoices.sizesFor(kind) }
+            when {
+                draft == null -> alert = "Import folder" to "Couldn't read the folder."
+                draft.plan.problem != null -> alert = "Import folder" to draft.plan.problem
+                sizes.none { FolderCard.fits(draft.plan, it) } -> alert = "Import folder" to "The folder is too big for a card."
+                else -> pickerFolder = draft
+            }
+        }
+    }
+
+    fun makeFromFolder(draft: CardsModel.FolderDraft, cardName: String, kind: String, size: Int) {
+        pickerFolder = null
+        cardJob("Building the card", "Couldn't build the card") { cancelled, progress, made ->
+            Cards.importFolderCard(sessions, draft.root, cardName, kind, size, cancelled, progress, made)
         }
     }
 
@@ -745,28 +848,6 @@ class RunningModel(
         }
     }
 
-    // Install on This Device is on when the core has guest services and nothing else is running.
-    val canInstallFrondBench get() = databases != null && busy == null
-
-    fun installFrondBench() {
-        val d = databases ?: return
-        if (busy != null || waiting()) return
-        busy = "Installing"
-        activity.lifecycleScope.launch {
-            val error = withContext(Dispatchers.IO) {
-                try {
-                    d.install { FrondBench.open(activity.applicationContext) }
-                    null
-                } catch (e: Exception) {
-                    if (e is PalmDatabases.Failed) e.message else "Couldn't install FrondBench."
-                }
-            }
-            busy = null
-            if (error != null) alert = "Couldn't install" to error else note = "FrondBench installed"
-            loadApps()
-        }
-    }
-
     // The applications in RAM, as the core lists them; null until the first read.
     var apps by mutableStateOf<List<PalmDatabases.Info>?>(null)
         private set
@@ -799,7 +880,7 @@ class RunningModel(
 
     fun refreshInstalledPrograms() {
         val control = link ?: return
-        if (!device.rx1950 || readingInstalledPrograms || waitingForGdb || busy != null) return
+        if ((!device.rx1950 && !device.ipaq210) || readingInstalledPrograms || waitingForGdb || busy != null) return
         readingInstalledPrograms = true
         installedProgramsNote = null
         activity.lifecycleScope.launch {
@@ -1127,7 +1208,7 @@ class RunningModel(
             FrondActivity.running?.battery?.changed(settings)
             if (settings.headphonesIn != old.headphonesIn) FrondActivity.running?.applyHeadphones()
         } catch (e: Exception) {
-            alert = "Couldn't save settings" to "Couldn't write the machine settings."
+            alert = "Couldn't save settings" to "Couldn't write the machine settings. Free some space and try again."
         }
     }
 
@@ -1148,7 +1229,7 @@ class RunningModel(
         microphoneOwner?.microphoneOnReturn(on)
         val id = sessionId ?: return
         try { Sessions.updateSettings(activity.applicationContext, id) { it.copy(microphone = on) } }
-        catch (e: Exception) { alert = "Couldn't save settings" to "Couldn't write the machine settings." }
+        catch (e: Exception) { alert = "Couldn't save settings" to "Couldn't write the machine settings. Free some space and try again." }
         if (on) microphone = "pending"
         else {
             microphone = "off"
@@ -1381,8 +1462,11 @@ class RunningModel(
         if (reply.ok) null else reply.message
     }
 
-    fun changeUsb(mode: BeamMode) = device("Changing USB HotSync", "Couldn't change USB HotSync", false) { l ->
-        UsbLink.set(activity.applicationContext, l, mode)
+    fun changeUsb(mode: BeamMode) {
+        val label = if (device.ipaq210) "USB serial" else "USB HotSync"
+        device("Changing $label", "Couldn't change $label", false) { l ->
+            UsbLink.set(activity.applicationContext, l, mode)
+        }
     }
 
     // Windows CE: the USB cable in or out (usb-mode on or off), with the host network behind its RNDIS link.
@@ -1417,7 +1501,10 @@ class RunningModel(
 
     fun changeUsbCable(on: Boolean) = device("Changing USB", "Couldn't change USB", false) { l ->
         val reply = l.request("usb-mode", if (on) "on" else "off", timeoutSeconds = 30)
-        if (reply.ok) activity.runOnUiThread { usbCable = reply.message.startsWith("on") }
+        if (reply.ok) {
+            if (device.ipaq210) UsbLink.stop()
+            activity.runOnUiThread { usbCable = reply.message.startsWith("on") }
+        }
         if (reply.ok) null else reply.message
     }
 
@@ -1582,22 +1669,26 @@ class RunningModel(
         if (reply.ok) null else reply.message
     }
 
-    var zaurusCfNetwork by mutableStateOf<String?>(null)
+    var cfNetworkCard by mutableStateOf<String?>(null)
         private set
+    private val cfNetworkCommand get() = if (device.ipaq210) "ipaq-cf-network" else "zaurus-cf-network"
 
-    fun readZaurusCfNetwork() {
+    fun readCfNetworkCard() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb) return
+        if ((!device.zaurus && !device.ipaq210) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            val reply = withContext(Dispatchers.IO) { l.request("zaurus-cf-network", timeoutSeconds = 5) }
-            if (reply.ok) zaurusCfNetwork = reply.message
+            val reply = withContext(Dispatchers.IO) { l.request(cfNetworkCommand, timeoutSeconds = 5) }
+            if (reply.ok) cfNetworkCard = reply.message
         }
     }
 
-    fun changeZaurusCfNetwork(mode: String) =
+    fun changeCfNetworkCard(mode: String) =
         device("Changing CF card", "Couldn't change the CF card", false) { l ->
-            val reply = l.request("zaurus-cf-network", mode, timeoutSeconds = 5)
-            if (reply.ok) activity.runOnUiThread { zaurusCfNetwork = reply.message }
+            val reply = l.request(cfNetworkCommand, mode, timeoutSeconds = 30)
+            if (reply.ok) activity.runOnUiThread {
+                cfNetworkCard = reply.message
+                if (device.ipaq210) readCard()
+            }
             if (reply.ok) null else reply.message
         }
 
@@ -1620,9 +1711,21 @@ class RunningModel(
     var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(null)
         private set
 
+    var ipaqUsbDock by mutableStateOf<String?>(null)
+        private set
+    private val usbHostCommand get() = if (device.ipaq210) "ipaq-usb-host" else "zaurus-usb-host"
+    private var ipaqPrintFile by mutableStateOf<File?>(null)
+    val ipaqPrintReady get() = ipaqPrintFile != null ||
+        (ipaqUsbDock?.substringAfter(" bytes=", "0")?.toLongOrNull() ?: 0) > 0
+
     @Volatile private var usbCopyInput: java.io.InputStream? = null
 
-    private fun showZaurusUsbDrive(reply: ControlLink.Reply) {
+    private fun showUsbHost(reply: ControlLink.Reply) {
+        if (device.ipaq210) {
+            if (reply.ok) ipaqUsbDock = reply.message
+            else if (reply.code == "timeout" || reply.code == "closed") ipaqUsbDock = null
+            return
+        }
         if (reply.code == "timeout" || reply.code == "closed") zaurusUsbDriveAttached = null
         else if (reply.ok) zaurusUsbDriveAttached = when {
             reply.message == "off" -> false
@@ -1631,15 +1734,58 @@ class RunningModel(
         }
     }
 
-    fun readZaurusUsbDrive() {
+    fun readUsbHost() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb) return
+        if ((!device.zaurus && !device.ipaq210) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            showZaurusUsbDrive(withContext(Dispatchers.IO) { l.request("zaurus-usb-host", timeoutSeconds = 5) })
+            showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }
     }
 
-    fun insertZaurusUsbDrive(uri: Uri) {
+    fun changeIpaqUsbDock(choice: String) =
+        device("Changing USB dock", "Couldn't change the USB dock", false) { l ->
+            val reply = l.request(usbHostCommand, choice, timeoutSeconds = 5)
+            activity.runOnUiThread { showUsbHost(reply) }
+            if (reply.ok) null else reply.message
+        }
+
+    fun saveIpaqPrint(uri: Uri) {
+        val held = ipaqPrintFile
+        device("Saving print output", "Couldn't save print output", false) { l ->
+            val file = held ?: try {
+                val dir = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "ipaq-print-").toFile()
+                File(dir, "print.prn")
+            } catch (_: java.io.IOException) {
+                return@device "Couldn't prepare a local copy."
+            }
+            if (held == null) {
+                val reply = l.request("ipaq-usb-print", file.canonicalPath, timeoutSeconds = 30)
+                if (!reply.ok) {
+                    file.parentFile?.deleteRecursively()
+                    return@device reply.message
+                }
+                activity.runOnUiThread { showUsbHost(reply) }
+            }
+            val saved = try {
+                val out = activity.contentResolver.openOutputStream(uri, "wt")
+                out != null && out.use { stream -> file.inputStream().use { it.copyTo(stream) }; true }
+            } catch (_: java.io.IOException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (saved) file.parentFile?.deleteRecursively()
+            activity.runOnUiThread { ipaqPrintFile = if (saved) null else file }
+            if (saved) null else "Couldn't write to that file."
+        }
+    }
+
+    fun closeIpaqPrint() {
+        ipaqPrintFile?.parentFile?.deleteRecursively()
+        ipaqPrintFile = null
+    }
+
+    fun insertUsbDrive(uri: Uri) {
         val l = link ?: return
         if (busy != null || waiting()) return
         val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1652,7 +1798,7 @@ class RunningModel(
                 val reply = copyAndAttachUsbDrive(l, uri, cancel)
                 if (reply == null) note = "Cancelled"
                 else {
-                    showZaurusUsbDrive(reply)
+                    showUsbHost(reply)
                     if (!reply.ok) alert = "Couldn't insert the USB flash drive" to reply.message
                 }
             } finally {
@@ -1670,7 +1816,7 @@ class RunningModel(
             val fail = { message: String -> ControlLink.Reply(false, "image", message) }
             val limit = minOf(activity.cacheDir.usableSpace, 0xffffffffL * 512)
             val image = try {
-                File.createTempFile("zaurus-usb-", ".img", activity.cacheDir)
+                File.createTempFile("usb-host-", ".img", activity.cacheDir)
             } catch (_: java.io.IOException) {
                 return@withContext fail("Couldn't create a local copy of the image.")
             }
@@ -1682,7 +1828,7 @@ class RunningModel(
                 usbCopyInput = null
                 if (!copied) return@withContext fail("Couldn't copy the image into the available space.")
                 withContext(Dispatchers.Main.immediate) { canCancelFiles = false }
-                if (cancelled()) null else l.request("zaurus-usb-host", image.absolutePath, timeoutSeconds = 15)
+                if (cancelled()) null else l.request(usbHostCommand, image.absolutePath, timeoutSeconds = 15)
             } catch (_: java.io.IOException) {
                 if (cancelled()) null else fail("Couldn't read that disk image.")
             } catch (_: SecurityException) {
@@ -1694,9 +1840,9 @@ class RunningModel(
             }
         }
 
-    fun ejectZaurusUsbDrive() = device("Ejecting USB flash drive", "Couldn't eject the USB flash drive", false) { l ->
-        val reply = l.request("zaurus-usb-host", "off", timeoutSeconds = 5)
-        activity.runOnUiThread { showZaurusUsbDrive(reply) }
+    fun ejectUsbDrive() = device("Ejecting USB flash drive", "Couldn't eject the USB flash drive", false) { l ->
+        val reply = l.request(usbHostCommand, "off", timeoutSeconds = 5)
+        activity.runOnUiThread { showUsbHost(reply) }
         if (reply.ok) null else reply.message
     }
 
@@ -1738,7 +1884,7 @@ class RunningModel(
                     }
                     null
                 } catch (e: Exception) {
-                    "Couldn't write the machine settings."
+                    "Couldn't write the machine settings. Free some space and try again."
                 }
             }
         }
@@ -1878,12 +2024,12 @@ class RunningModel(
     // Presses the cradle's HotSync button and goes back to the Palm.
     fun hotSync() = device("Starting HotSync", "Couldn't start HotSync", true) { send(it, "hotsync") }
 
-    // Erases the Palm, after saving the running session when saveFirst is set.
+    // Saves the running session first when requested.
     fun hardReset(saveFirst: Boolean) = device(if (saveFirst) "Saving" else "Resetting", "Couldn't hard reset", true) { l ->
         runHardReset(FrondActivity.running?.session, saveFirst, onSaved = { FrondActivity.running?.savedMachine() }) { command, argument ->
             l.request(command, argument, timeoutSeconds = if (command == "save") 120 else 30)
         }.also { error ->
-            if (error == null && device.rx1950) activity.runOnUiThread {
+            if (error == null && (device.rx1950 || device.ipaq210)) activity.runOnUiThread {
                 installedPrograms = emptyList()
                 readingInstalledPrograms = false
                 installedProgramsNote = "Installed programs haven’t been read"
@@ -1909,7 +2055,7 @@ class RunningModel(
         // onSaved runs after a good save. Returns an error message or null.
         fun runHardReset(path: String?, saveFirst: Boolean, onSaved: () -> Unit = {}, request: (String, String) -> ControlLink.Reply): String? {
             if (saveFirst) {
-                if (path == null) return "There's no session to save."
+                if (path == null) return "There's no machine to save."
                 val saved = request("save", path)
                 if (!saved.ok) return saved.message
                 onSaved()
@@ -2037,6 +2183,117 @@ class RunningModel(
         p.show()
     }
 
+    // Back up… and Restore… for a Palm's RAM databases, in a picked folder.
+    val canBackUp: Boolean get() = databases != null && device.palmOs && !device.treo650
+
+    class RestoreAsk(val tree: android.net.Uri, val files: Int, val present: List<String>)
+    var restoreAsk by mutableStateOf<RestoreAsk?>(null)
+
+    fun backUpDatabases(tree: android.net.Uri, stamp: String) {
+        val d = databases ?: return
+        if (busy != null || waiting()) return
+        busy = "Backing up"
+        activity.lifecycleScope.launch {
+            val failed = mutableListOf<String>()
+            var files = 0
+            var folder = ""
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    val all = d.list(wake = true)
+                    if (all.isEmpty()) return@withContext "There are no databases to back up."
+                    folder = PalmBackup.folderName(name, stamp)
+                    val target = DocumentHost.root(activity.contentResolver, tree).folder(folder)
+                    val taken = mutableSetOf(PalmBackup.LIST.lowercase())
+                    val written = mutableListOf<Pair<PalmDatabases.Info, String>>()
+                    for (db in all) {
+                        try {
+                            val mine = mutableListOf<Pair<PalmDatabases.Info, String>>()
+                            d.exported(db.name) { zip ->
+                                files += zip.inputStream().use { InternalFiles.unzip(it) { n ->
+                                    val unique = PalmBackup.uniqueFile(n, taken)
+                                    mine += db to unique
+                                    target.file(unique)
+                                } }
+                            }
+                            written += mine
+                        } catch (e: Exception) {
+                            failed += "${db.name}: ${(e as? PalmDatabases.Failed)?.message ?: "Couldn't write the file."}"
+                        }
+                    }
+                    target.file(PalmBackup.LIST).use { it.write(PalmBackup.list(written).toByteArray()) }
+                    null
+                } catch (e: Exception) {
+                    (e as? PalmDatabases.Failed)?.message ?: "Couldn't write the backup."
+                }
+            }
+            busy = null
+            when {
+                error != null -> alert = "Couldn't back up" to error
+                failed.isNotEmpty() -> alert = "Back up" to "Backed up $files files to $folder.\n\nNot backed up:\n" + failed.joinToString("\n")
+                else -> note = "Backed up $files files to $folder"
+            }
+        }
+    }
+
+    // Reads the folder and the machine's list; asks first when some of the databases are on the machine already.
+    fun restoreDatabases(tree: android.net.Uri) {
+        val d = databases ?: return
+        if (busy != null || waiting()) return
+        busy = "Reading the backup"
+        activity.lifecycleScope.launch {
+            var ask: RestoreAsk? = null
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    val found = PalmBackup.read(activity.contentResolver, tree)
+                    if (found.isEmpty()) return@withContext "That folder has no PRC or PDB files."
+                    val plan = PalmBackup.plan(found.keys.toList(), PalmBackup.namesOf(found), d.list(wake = true))
+                    ask = RestoreAsk(tree, found.size, plan.present)
+                    null
+                } catch (e: Exception) {
+                    (e as? PalmDatabases.Failed)?.message ?: "Couldn't read the folder."
+                }
+            }
+            busy = null
+            if (error != null) alert = "Couldn't restore" to error
+            else ask?.let { if (it.present.isEmpty()) restoreRun(it, false) else restoreAsk = it }
+        }
+    }
+
+    // `replace` installs over the databases already there; otherwise they are left alone and listed.
+    fun restoreRun(ask: RestoreAsk, replace: Boolean) {
+        restoreAsk = null
+        val d = databases ?: return
+        if (busy != null || waiting()) return
+        busy = "Restoring"
+        activity.lifecycleScope.launch {
+            var result: InstallBatch.Result? = null
+            var installed = 0
+            val error = withContext(Dispatchers.IO) {
+                try {
+                    val found = PalmBackup.read(activity.contentResolver, ask.tree)
+                    val names = found.keys.filter { replace || it !in ask.present }
+                    result = InstallBatch.run(names, { it }, { n, total ->
+                        if (total > 1) activity.runOnUiThread { busy = "Restoring $n of $total" }
+                    }) { n -> d.install(open = { found[n]?.invoke() }); installed++ }
+                    null
+                } catch (e: Exception) {
+                    "Couldn't read the folder."
+                }
+            }
+            busy = null
+            val failures = result?.failures.orEmpty()
+            val left = if (replace) emptyList() else ask.present
+            if (error != null) alert = "Couldn't restore" to error
+            else if (failures.isEmpty() && left.isEmpty()) note = if (installed == 1) "1 database restored" else "$installed databases restored"
+            else alert = "Restore" to buildString {
+                append(if (installed == 1) "1 database restored." else "$installed databases restored.")
+                if (left.isNotEmpty()) append("\n\nLeft alone, already on the machine:\n" + left.joinToString("\n"))
+                if (failures.isNotEmpty()) append("\n\nNot restored:\n" + failures.joinToString("\n") { (n, why) -> "$n: $why" })
+            }
+            loadApps()
+        }
+    }
+
     fun openInternal() {
         val d = databases ?: return
         if (busy != null || waiting() || internal != null) return
@@ -2068,10 +2325,11 @@ internal fun mergeSettingsChange(cur: MachineSettings, old: MachineSettings, nex
     if (next.speed != old.speed) s = s.copy(speed = next.speed)
     if (next.sound != old.sound && device.sound) s = s.copy(sound = next.sound)
     if (next.showKeyboard != old.showKeyboard) s = s.copy(showKeyboard = next.showKeyboard)
-    if (next.screenOnly != old.screenOnly && device.screenOnlyChoice) s = s.copy(screenOnly = next.screenOnly)
+    if (next.screenOnly != old.screenOnly) s = s.copy(screenOnly = next.screenOnly)
     if (next.jogControls != old.jogControls) s = s.copy(jogControls = next.jogControls)
     if (next.jogLandscape != old.jogLandscape) s = s.copy(jogLandscape = next.jogLandscape)
     if (next.barMode != old.barMode) s = s.copy(barMode = next.barMode)
+    if (next.touchControls != old.touchControls) s = s.copy(touchControls = next.touchControls)
     if (next.fastAudio != old.fastAudio && device.lowLatencyAudio) s = s.copy(fastAudio = next.fastAudio)
     if (next.rumble != old.rumble) s = s.copy(rumble = next.rumble)
     if (next.psionModel != old.psionModel) s = s.copy(psionModel = next.psionModel)

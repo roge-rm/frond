@@ -10,6 +10,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
+class QMenu;
 class QPushButton;
 
 // A side: types the code the other Frond shows.
@@ -34,7 +35,7 @@ class ConnectionsWindow : public QDialog {
     static QString status(const QJsonObject& connection);
     QListWidget *list, *nearbyList;
     QLabel *header, *nearbyEmpty;
-    QPushButton *rename, *pairButton, *addAddress;
+    QPushButton *rename, *pairButton, *addAddress, *renameRow, *addressRow, *radioRow, *forgetRow;
     QPointer<PairCodeDialog> codeDialog;
     QPointer<QDialog> requestDialog;
  protected:
@@ -44,6 +45,8 @@ class ConnectionsWindow : public QDialog {
     void message(const QJsonObject& m);
     void showState(const QJsonObject& s);
     void rowMenu(const QPoint& at);
+    void fillMenu(QMenu& menu, QListWidgetItem* item);
+    void runRowAction(const char* objectName);
     void startPair(const QJsonObject& op, const QString& name);
     LinkClient* client;
     QJsonObject state;

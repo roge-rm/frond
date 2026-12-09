@@ -306,7 +306,8 @@ namespace frondDesktopSync {
 
 Protocol protocol(frondFirmware::Device device) {
     if (device == frondFirmware::Device::automatic) return Protocol::none;
-    if (int(device) == deviceTypeRx1950 || frondFirmware::isMde(device)) return Protocol::activeSync;
+    if (int(device) == deviceTypeRx1950 || int(device) == deviceTypeIpaq210 || frondFirmware::isMde(device))
+        return Protocol::activeSync;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
     const auto caps = frondFirmware::capabilities(device);
     // The Dana's ROM has no IR connection for HotSync.
@@ -406,7 +407,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
     for (int i = 0; i < (psion ? 3 : int(actions.size())); ++i) {
         if (!palm) break;
         if (i == int(PimKind::contacts) && !hasContacts) {
-            auto* unavailable = new QLabel(QObject::tr("Unavailable on this device"), &dialog);
+            auto* unavailable = new QLabel(QString::fromLatin1(deviceAbsentReason5), &dialog);
             unavailable->setEnabled(false);
             layout->addRow(kindName(PimKind::contacts), unavailable);
             continue;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include "Dialogs.h"
+#include "SizeBox.h"
 #include "../core/src/uarm/native/SiboWindowFit.h"
 #include "FirmwareStore.h"
 #include "CardStore.h"
@@ -14,7 +15,11 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include "Confirm.h"
 #include <QFormLayout>
+#include <QListWidget>
+#include <functional>
+#include <vector>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -28,6 +33,9 @@
 #include <QProgressDialog>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QThread>
+#include <QEventLoop>
+#include <memory>
 #include <QSlider>
 #include <QVBoxLayout>
 #include <QGuiApplication>
@@ -44,9 +52,27 @@
 
 using frondFirmware::Device;
 
+// Puts a dialog's long settings in a scroll area so the buttons stay on screen, and keeps the dialog
+// within the screen's height.
+static QScrollArea* scrolled(QWidget* settings, QDialog* dialog) {
+    auto* area = new QScrollArea(dialog);
+    area->setWidget(settings);
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    // The area's own hint is small; start from the settings' size and let the screen bound it.
+    area->setMinimumWidth(settings->sizeHint().width() + 24);
+    if (const auto* screen = dialog->screen()) {
+        const auto available = screen->availableGeometry();
+        dialog->setMaximumHeight(available.height());
+        // The settings' full height unless the screen can't hold it with the rows and buttons around it.
+        area->setMinimumHeight(std::max(200, std::min(settings->sizeHint().height(), available.height() - 360)));
+    }
+    return area;
+}
+
 FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* parent,
                                const frondSessions::Preferences* initialSettings, bool automaticScale) : QDialog(parent), root(root) {
-    setWindowTitle(tr("Import firmware"));
+    setWindowTitle(initialSettings ? tr("Add machine") : tr("Import firmware"));
     setObjectName("firmwareDialog");
     form = new QFormLayout;
     // The combo holds the choice (its items are the device's fixed name; empty detects) and stays hidden. The
@@ -87,6 +113,11 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         }
         for (auto group : deviceGroups5) {
             auto members = frondFirmware::devicesInGroup(group);
+            // The Zaurus models go by model number, not release date.
+            if (group == DeviceGroup5::sharp)
+                std::stable_sort(members.begin(), members.end(), [](Device a, Device b) {
+                    return frondFirmware::deviceName(a).localeAwareCompare(frondFirmware::deviceName(b)) < 0;
+                });
             members.erase(std::remove_if(members.begin(), members.end(), [&](Device d) { return !offered(d); }), members.end());
             if (members.empty()) continue;
             auto* sub = menu->addMenu(QString::fromUtf8(deviceGroupName5(group)));
@@ -101,7 +132,15 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     };
     connect(menu, &QMenu::aboutToShow, this, fillMenu);
     fillMenu();
-    auto showChoice = [this, deviceButton] { deviceButton->setText(device->currentText()); };
+    // With Detect chosen the button names the device the picked firmware is for.
+    auto showChoice = [this, deviceButton] {
+        auto text = device->currentText();
+        if (device->currentData().toString().isEmpty() && nor && !nor->text().isEmpty())
+            if (const auto detected = frondFirmware::detectPicked(nor->text()); detected != Device::automatic)
+                text = tr("%1 (detected)").arg(frondFirmware::deviceName(detected));
+        deviceButton->setText(text);
+    };
+    nor = nullptr;
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
@@ -124,6 +163,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         return edit;
     };
     nor = field(tr("Firmware image"), "nor", &norLabel, images);
+    connect(nor, &QLineEdit::textChanged, this, showChoice);
+    showChoice();
     nand = field(tr("NAND image (optional)"), "nand", &nandLabel, images);
     treoChoice = new QComboBox(this);
     treoChoice->setObjectName("treoFirmwareChoice");
@@ -171,10 +212,11 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         auto selected = frondFirmware::deviceFromId(device->currentData().toString());
         if (selected == Device::automatic) {
             const auto detected = frondFirmware::detectPicked(nor->text());
-            if (frondFirmware::isPsion(detected) || frondFirmware::singleNandDevice(detected) || frondFirmware::isTreo(detected) || frondFirmware::isMde(detected)) selected = detected;
+            if (detected != Device::automatic) selected = detected;
         }
         const bool treo = frondFirmware::isTreo(selected);
         const bool mde = frondFirmware::isMde(selected);
+        const bool ipaq210 = frondFirmware::isIpaq210(selected);
         const auto id = mdeChoice->currentData().toString();
         mdeChoice->clear();
         if (mde) {
@@ -205,8 +247,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool psionPro = frondFirmware::isPsionPro(selected);
         const bool netBook = frondFirmware::isNetBook(selected);
         const bool bootNand = frondFirmware::singleNandDevice(selected);
-        const bool none = treo || bootNand || frondFirmware::profile(selected).nandSize == 0;
-        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !frondFirmware::isPsion(selected));
+        const bool none = treo || bootNand || ipaq210 || frondFirmware::profile(selected).nandSize == 0;
+        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !frondFirmware::isPsion(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
         // A Zaurus lists its NAND backup, the CF rows, then the CS0 dump; other devices list the firmware image first.
@@ -227,6 +269,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         norLabel->setText(zaurus ? (c3000 && create ? tr("CS0 font source (optional)")
                                     : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
                                  : mde ? tr("Image file")
+                                 : ipaq210 ? tr("Firmware image (HPImage.bin)")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
                                  : bootNand ? tr("NAND image")
@@ -238,7 +281,15 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         nandLabel->setText(zaurus ? tr("NAND backup") :
-                           rx1950 ? tr("OS image (CEOS.nbf)") : tr("NAND image (optional)"));
+                           rx1950 ? tr("OS image (CEOS.nbf)")
+                           : frondFirmware::profile(selected).requiresExplicitNand ? tr("NAND image") : tr("NAND image (optional)"));
+        norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
+                             : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
+                             : treo || psionPro || selected == Device::automatic ? QString()
+                             : bootNand ? tr("The NAND flash image the device boots from.")
+                             : tr("The device's NOR flash: the ROM it boots from."));
+        nandLabel->setToolTip(zaurus ? tr("A backup of the NAND flash with its spare bytes.")
+                              : tr("The NAND flash: the device's storage. Some devices keep part of the OS here."));
         if (threeLinkRom) {
             form->setRowVisible(threeLinkRomLabel, sibo::supportsThreeLinkRom(int(selected)));
             form->setRowVisible(threeFaxRomLabel, sibo::supportsThreeFax(int(selected)));
@@ -250,8 +301,10 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             form->setRowVisible(netBookCardLabel, netBook);
             psionBootLabel->setText(netBook ? tr("OS image (OS.IMG or ZIP)") :
                                    psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
-            nor->setPlaceholderText((psionPro || netBook) && frondFirmware::ready(this->root, selected)
-                                    ? tr("Use imported bootloader") : QString());
+            QString storedImage;
+            if ((psionPro || netBook || ipaq210) && frondFirmware::ready(this->root, selected))
+                storedImage = ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
+            nor->setPlaceholderText(storedImage);
         }
         if (cfMode) {
             form->setRowVisible(cfMode, microdrive);
@@ -273,7 +326,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     if (psionBootMode) connect(psionBootMode, &QComboBox::currentIndexChanged, this, nandShown);
     nandShown();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
-    auto* import = buttons->addButton(tr("Import"), QDialogButtonBox::AcceptRole);
+    auto* import = buttons->addButton(initialSettings ? tr("Add") : tr("Import"), QDialogButtonBox::AcceptRole);
     import->setObjectName("import");
     import->setDefault(true);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -313,7 +366,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             machineSettings->setMdeImage(mdeChoice->currentData().toString());
         });
         update();
-        layout->addWidget(machineSettings);
+        layout->addWidget(scrolled(machineSettings, this), 1);
     }
     layout->addWidget(buttons);
 }
@@ -364,7 +417,83 @@ QString FirmwareDialog::psionBootSource() const { return psionBoot ? psionBoot->
 QString FirmwareDialog::netBookCardSource() const { return netBookCard ? netBookCard->text().trimmed() : QString(); }
 bool FirmwareDialog::psionBootUsesCard() const { return psionBootMode && psionBootMode->currentIndex() == 1; }
 
+void FirmwareDialog::reject() {
+    if (!importing) QDialog::reject();
+}
+
+// The firmware stored for each device, with Remove. Machines of a device can't start without its firmware.
+void showStoredFirmware(QWidget* parent, const QString& root, const QString& sessionsFolder) {
+    struct Entry { QString label; std::function<void()> remove; Device device{}; };
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QObject::tr("Stored firmware"));
+    dialog.setObjectName("storedFirmwareDialog");
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* list = new QListWidget(&dialog);
+    list->setObjectName("storedFirmwareList");
+    auto* empty = new QLabel(QObject::tr("No firmware stored"), &dialog);
+    auto* remove = new QPushButton(QObject::tr("Remove"), &dialog);
+    remove->setObjectName("removeFirmware");
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(list, 1);
+    layout->addWidget(empty);
+    layout->addWidget(remove, 0, Qt::AlignLeft);
+    layout->addWidget(buttons);
+    std::vector<Entry> entries;
+    auto fill = [&] {
+        entries.clear();
+        list->clear();
+        for (auto d : frondFirmware::devices) {
+            const auto before = entries.size();
+            struct Tag { std::vector<Entry>& all; size_t from; Device device; ~Tag() { for (auto i = from; i < all.size(); ++i) all[i].device = device; } } tag{entries, before, d};
+            if (frondFirmware::isMde(d)) {
+                for (const auto& id : frondFirmware::mdeImages(root))
+                    entries.push_back({frondFirmware::deviceName(d) + QStringLiteral(" · ") + frondFirmware::mdeImageLabel(root, id),
+                                       [root, id] { QFile::remove(frondFirmware::mdeImagePath(root, id)); }});
+            } else if (frondFirmware::isTreo(d)) {
+                for (const auto& variant : frondFirmware::treoInstalled(root))
+                    entries.push_back({frondFirmware::deviceName(d) + QStringLiteral(" · ") + variant, [root, variant] {
+                        for (const char* file : {"/nor.bin", "/nand.bin"}) QFile::remove(frondFirmware::treoVariantFolder(root, variant) + file);
+                        if (frondFirmware::treoSelected(root) == variant || frondFirmware::treoSelected(root).isEmpty())
+                            if (const auto left = frondFirmware::treoInstalled(root); !left.isEmpty()) frondFirmware::selectTreo(root, left.first());
+                    }});
+            } else if (frondFirmware::ready(root, d)) {
+                entries.push_back({frondFirmware::deviceName(d), [root, d] {
+                    // Only the images go; the any-firmware mark stays for the machines added with it.
+                    for (const char* file : {"/nor.bin", "/nand.bin", "/boot-nand.bin"}) QFile::remove(frondFirmware::folder(root, d) + file);
+                }});
+            }
+        }
+        for (const auto& e : entries) list->addItem(e.label);
+        if (list->count()) list->setCurrentRow(0);
+        empty->setVisible(entries.empty());
+        list->setVisible(!entries.empty());
+        remove->setEnabled(!entries.empty());
+    };
+    fill();
+    QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+        const int row = list->currentRow();
+        if (row < 0 || row >= int(entries.size())) return;
+        QStringList users;
+        for (const auto& info : frondSessions::list(sessionsFolder))
+            if (info.device == frondFirmware::deviceId(entries[row].device)) users << info.name;
+        auto text = QObject::tr("Remove the %1 firmware? Saved machines still start. New machines of this device need the firmware again.").arg(entries[row].label);
+        if (!users.isEmpty()) text += QStringLiteral("\n\n") + QObject::tr("Machines of this device: %1").arg(users.join(QStringLiteral(", ")));
+        if (!confirmVerb(&dialog, QObject::tr("Remove firmware"), text, QObject::tr("Remove"))) return;
+        entries[row].remove();
+        fill();
+    });
+    dialog.exec();
+}
+
+static bool sameContents(const QString& a, const QString& b) {
+    QFile x(a), y(b);
+    if (!x.open(QIODevice::ReadOnly) || !y.open(QIODevice::ReadOnly) || x.size() != y.size()) return false;
+    while (!x.atEnd()) if (x.read(1 << 20) != y.read(1 << 20)) return false;
+    return true;
+}
 QString FirmwareDialog::importImages() {
+    if (importing) return frondSessions::cancelledText();
     auto chosen = frondFirmware::deviceFromId(device->currentData().toString());
     if (frondFirmware::isTreo(chosen) && nor->text().isEmpty() && treoChoice->currentIndex() >= 0) {
         const auto error = frondFirmware::selectTreo(root, treoChoice->currentData().toString());
@@ -373,6 +502,10 @@ QString FirmwareDialog::importImages() {
     }
     const auto detected = chosen == Device::automatic ? frondFirmware::detectPicked(nor->text()) : chosen;
     if (frondFirmware::isMde(detected) && nor->text().isEmpty() && mdeChoice->currentIndex() >= 0) {
+        stored = detected;
+        return {};
+    }
+    if (frondFirmware::isIpaq210(detected) && machineSettings && nor->text().isEmpty() && frondFirmware::ready(root, detected)) {
         stored = detected;
         return {};
     }
@@ -394,9 +527,45 @@ QString FirmwareDialog::importImages() {
             return {};
         }
     }
-    const auto error = frondFirmware::isZaurus(chosen) ? prepareZaurus() :
-        frondFirmware::importImages(root, chosen, nor->text(), nand->isEnabled() ? nand->text() : QString(), &chosen,
-                                    allowUnsupportedRoms(), &importedUnsupported);
+    // Importing over firmware that's already stored with a different file asks first.
+    // Treo variants add side by side and an MDE image is stored by its own id, so only a device with one NOR is compared; the
+    // Zodiac's update is compared by the ROM it holds.
+    QTemporaryDir compareScratch;
+    const auto compareNor = (!nor->text().isEmpty() && frondFirmware::isZodiac(detected)) ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
+    if (!nor->text().isEmpty() && !compareNor.isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic &&
+        !frondFirmware::isMde(detected) && !frondFirmware::isTreo(detected) &&
+        frondFirmware::ready(root, detected) && !sameContents(compareNor, frondFirmware::storedPrimaryFirmware(root, detected)) &&
+        !confirmVerb(this, tr("Replace firmware"), tr("The %1 firmware is already stored. Replace it with this file?").arg(frondFirmware::deviceName(detected)), tr("Replace")))
+        return frondSessions::cancelledText();
+    QString error;
+    if (frondFirmware::isZaurus(chosen)) error = prepareZaurus();
+    else {
+        // The copy runs on a worker so the dialog keeps painting; a progress box shows if it takes a moment.
+        const auto norPath = nor->text();
+        const auto nandPath = nand->isEnabled() ? nand->text() : QString();
+        const bool any = allowUnsupportedRoms();
+        bool unsupported = false;
+        // The checks use caches that only one thread may touch, so the dialog takes no input while the worker runs.
+        importing = true;
+        setEnabled(false);
+        std::unique_ptr<QThread> worker(QThread::create([&] {
+            error = frondFirmware::importImages(root, chosen, norPath, nandPath, &chosen, any, &unsupported);
+        }));
+        QProgressDialog progress(tr("Copying the firmware…"), QString(), 0, 0, this);
+        progress.setWindowModality(Qt::WindowModal);
+        progress.setCancelButton(nullptr);
+        // A busy bar from the moment the dialog locks.
+        progress.setMinimumDuration(0);
+        progress.show();
+        QEventLoop loop;
+        connect(worker.get(), &QThread::finished, &loop, &QEventLoop::quit);
+        worker->start();
+        loop.exec();
+        worker->wait();
+        importing = false;
+        setEnabled(true);
+        importedUnsupported = unsupported;
+    }
     if (!error.isEmpty()) return error;
     stored = chosen;
     return prepareSiboAccessories();
@@ -443,12 +612,12 @@ QString FirmwareDialog::prepareZaurus() {
         return create ? tr("Choose a readable Sharp HDD1 archive.") : tr("Choose a readable CF image.");
     if (microdrive && !create && (input.size() <= 0 || input.size() % 512 || input.size() > (qint64(512) << 28)))
         return tr("Choose a raw CF image with 512-byte sectors.");
-    if (!QDir().mkpath(sessions)) return tr("Could not create the session storage directory.");
+    if (!QDir().mkpath(sessions)) return tr("Couldn't create the machine storage folder. Free some space and try again.");
     auto stage = std::make_unique<QTemporaryDir>(sessions + "/.dup-zaurus-XXXXXX");
-    if (!stage->isValid()) return tr("Could not create the session storage directory.");
+    if (!stage->isValid()) return tr("Couldn't create the machine storage folder. Free some space and try again.");
     QLockFile stageLock(stage->path() + ".lock");
     stageLock.setStaleLockTime(0);
-    if (!stageLock.tryLock()) return tr("Could not create the session storage directory.");
+    if (!stageLock.tryLock()) return tr("Another import is still running. Try again when it's done.");
 
     const auto cf = stage->filePath(frondSessions::zaurusCf);
     QProgressDialog progress(create ? tr("Creating the CF image…") : tr("Copying the CF image…"), tr("Cancel"),
@@ -527,7 +696,7 @@ QString FirmwareDialog::prepareSiboAccessories() {
     if (link.isEmpty() && spell.isEmpty() && fax.isEmpty()) return {};
     if (!fax.isEmpty() && machineSettings->values().siboRamKib == 256)
         return tr("3Fax requires at least 512 KiB of RAM.");
-    if (!QDir().mkpath(sessions)) return tr("Could not create the session storage directory.");
+    if (!QDir().mkpath(sessions)) return tr("Couldn't create the machine storage folder. Free some space and try again.");
     auto stage = std::make_unique<QTemporaryDir>(sessions + "/.sibo-setup-XXXXXX");
     if (!stage->isValid()) return tr("Could not stage the SIBO accessory images.");
     if (const auto error = frondSessions::installSiboAccessories(stage->path(), link, spell, fax); !error.isEmpty()) return error;
@@ -665,8 +834,11 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     strongArmRamLabel->setBuddy(strongArmRam);
     ramRow->addWidget(strongArmRamLabel);
     ramRow->addWidget(strongArmRam, 1);
-    layout->addLayout(ramRow);
-    netPadSettings = new QWidget(this);
+    // RAM and the netPad's case sit in their own group, shown only for the devices that have those choices.
+    deviceGroup = new QGroupBox(tr("Device"), this);
+    auto* deviceLayout = new QVBoxLayout(deviceGroup);
+    deviceLayout->addLayout(ramRow);
+    netPadSettings = new QWidget(deviceGroup);
     auto* netPadForm = new QFormLayout(netPadSettings);
     netPadForm->setContentsMargins(0, 0, 0, 0);
     netPadPanel = new QComboBox(netPadSettings);
@@ -680,7 +852,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     netPadOrientation->setCurrentIndex(prefs.netPadPortrait ? 1 : 0);
     netPadForm->addRow(tr("Case orientation"), netPadOrientation);
     connect(netPadOrientation, &QComboBox::currentIndexChanged, this, [this] { setDevice(device); });
-    layout->addWidget(netPadSettings);
+    deviceLayout->addWidget(netPadSettings);
+    deviceGroup->setVisible(false);
+    layout->addWidget(deviceGroup);
     workaboutSettings = new QWidget(this);
     auto* workaboutForm = new QFormLayout(workaboutSettings);
     workaboutForm->setContentsMargins(0, 0, 0, 0);
@@ -702,15 +876,12 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     auto* displayLayout = new QVBoxLayout(display);
     displayLayout->addLayout(modelRow);
     scaleLabel = new QLabel(display);
-    windowScale = new QSlider(Qt::Horizontal, display);
+    windowScale = new SizeBox(display);
     windowScale->setObjectName("windowScale");
-    windowScale->setRange(4, 8);
-    windowScale->setTickInterval(1);
-    windowScale->setTickPosition(QSlider::TicksBelow);
-    windowScale->setToolTip(tr("1× to 2× in 0.25 steps."));
+    scaleLabel->setText(tr("Size"));
     smoothLcd = new QCheckBox(tr("Smooth pixels"), display);
     smoothLcd->setObjectName("smoothLcd");
-    showMips = new QCheckBox(tr("Show speed"), display);
+    showMips = new QCheckBox(tr("Show CPU speed"), display);
     showMips->setObjectName("showMips");
     contrastLabel = new QLabel(display);
     contrast = new QSlider(Qt::Horizontal, display);
@@ -724,7 +895,27 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     screenOnly = new QCheckBox(tr("Screen only"), display);
     screenOnly->setObjectName("screenOnly");
     screenOnly->setChecked(prefs.screenOnly);
-    connect(screenOnly, &QCheckBox::toggled, this, [this](bool screen) { showKeyboard->setDisabled(screen); });
+    connect(screenOnly, &QCheckBox::toggled, this, [this](bool screen) {
+        showKeyboard->setDisabled(screen);
+    });
+    touchControlsLabel = new QLabel(tr("Touch controls"), display);
+    touchControls = new QComboBox(display);
+    touchControls->setObjectName("touchControls");
+    touchControls->addItem(tr("App setting"), QString());
+    for (const auto* value : {"show", "hide", "controller"})
+        touchControls->addItem(frondSessions::touchControlsLabel(QString::fromLatin1(value)), QString::fromLatin1(value));
+    touchControls->setCurrentIndex(std::max(0, touchControls->findData(prefs.touchControls)));
+    touchControlsLabel->setBuddy(touchControls);
+    barModeLabel = new QLabel(tr("Top bar"), display);
+    barMode = new QComboBox(display);
+    barMode->setObjectName("barMode");
+    barMode->addItem(tr("Auto-hide"), "autohide");
+    barMode->addItem(tr("Own space"), "space");
+    barMode->setCurrentIndex(std::max(0, barMode->findData(prefs.barMode)));
+    barModeLabel->setBuddy(barMode);
+    // The bar only floats over the Palm where the Palm sits in Frond's window.
+    for (QWidget* w : {static_cast<QWidget*>(barModeLabel), static_cast<QWidget*>(barMode)})
+        w->setVisible(runningRules::embedPossible(QGuiApplication::platformName(), qEnvironmentVariableIsSet("FROND_TRY_EMBED")));
     jogControlsLabel = new QLabel(tr("Jog controls"), display);
     jogControls = new QComboBox(display);
     jogControls->setObjectName("jogControls");
@@ -753,6 +944,14 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     displayLayout->addWidget(showMips);
     displayLayout->addWidget(contrastLabel);
     displayLayout->addWidget(contrast);
+    auto* barModeRow = new QHBoxLayout;
+    barModeRow->addWidget(barModeLabel);
+    barModeRow->addWidget(barMode, 1);
+    displayLayout->addLayout(barModeRow);
+    auto* touchRow = new QHBoxLayout;
+    touchRow->addWidget(touchControlsLabel);
+    touchRow->addWidget(touchControls, 1);
+    displayLayout->addLayout(touchRow);
     displayLayout->addWidget(screenOnly);
     displayLayout->addWidget(showKeyboard);
     auto* jogRow = new QHBoxLayout;
@@ -775,6 +974,11 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     headphonesIn->setObjectName("headphonesIn");
     soundLayout->addWidget(headphonesIn);
     soundLayout->addWidget(fastAudio);
+    audioNote = new QLabel(sound);
+    audioNote->setObjectName("audioNote");
+    audioNote->setEnabled(false);
+    audioNote->setWordWrap(true);
+    soundLayout->addWidget(audioNote);
     rumble = new QCheckBox(tr("Rumble"), sound);
     rumble->setObjectName("rumble");
     soundLayout->addWidget(rumble);
@@ -832,6 +1036,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
             controllerPrefs.controllerMapSet = !defaults;
             controllerPrefs.controllerMap = defaults ? QString() : QString::fromStdString(map.encode());
         });
+        dialog.setCopySources(controlsSources);
         dialog.exec();
     });
     layout->addWidget(controllerGroup);
@@ -841,7 +1046,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     batteryMode->setObjectName("batteryMode");
     batteryMode->addItem(tr("Maximum"), "max");
     batteryMode->addItem(tr("Set level"), "level");
-    batteryMode->addItem(tr("Host battery"), "host");
+    batteryMode->addItem(tr("Computer battery"), "host");
     batteryMode->setCurrentIndex(std::max(0, batteryMode->findData(prefs.batteryMode)));
     batteryLevelLabel = new QLabel(batteryGroup);
     batteryLevel = new QSlider(Qt::Horizontal, batteryGroup);
@@ -868,7 +1073,11 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     batteryShow();
     layout->addWidget(batteryGroup);
     mdeSettings = new QGroupBox(tr("Device Emulator"), this);
-    auto* mdeForm = new QFormLayout(mdeSettings);
+    auto* mdeMainForm = new QFormLayout(mdeSettings);
+    auto* mdeForm = mdeMainForm;
+    // Developer choices (network adapter, ActiveSync, serial ports, cellular) go in this group.
+    auto* mdeAdvanced = new QGroupBox(tr("Advanced"), mdeSettings);
+    auto* mdeAdvancedForm = new QFormLayout(mdeAdvanced);
     mdeImageLabel = new QLabel(mdeSettings);
     mdeForm->addRow(mdeImageLabel);
     const auto choice = [&](const QString& label, const QList<QPair<QString, QString>>& choices,
@@ -889,7 +1098,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     // WM5 and WM 6.x Storage; 0 keeps the image's 32 MiB.
     mdeStorage = choice(tr("Storage"), {{"32 MiB", "0"}, {"64 MiB", "64"}, {"128 MiB", "128"}},
                         QString::number(prefs.mdeStorageMib));
-    mdeStorageNote = new QLabel(tr("Only 2 MB of Storage with 64 MiB of RAM"), mdeSettings);
+    mdeStorageNote = new QLabel(tr("Only 2 MiB of storage with 64 MiB of RAM"), mdeSettings);
     mdeForm->addRow(QString(), mdeStorageNote);
     connect(mdeRam, &QComboBox::currentIndexChanged, this, [this] { updateMdeStorage(); });
     // An image with no profile: the screen and keys it gets, set when the machine is made.
@@ -903,18 +1112,20 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     mdeBar = choice(tr("Button bar"), {{tr("Phone"), "phone"}, {tr("Four buttons"), "numbered"},
                                        {tr("Four buttons, soft keys below"), "numbered-below"}}, prefs.mdeBar);
     connect(mdeEdition, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
-    mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
-                                                {"NE2000", "ne2000"}}, prefs.mdeNetwork);
+    mdeForm = mdeMainForm;
     mdeFolder = new QLineEdit(prefs.mdeFolder, mdeSettings);
     auto* folderRow = new QHBoxLayout;
     folderRow->addWidget(mdeFolder);
-    auto* chooseFolder = new QPushButton(tr("Choose folder"), mdeSettings);
+    auto* chooseFolder = new QPushButton(tr("Choose folder…"), mdeSettings);
     folderRow->addWidget(chooseFolder);
     mdeForm->addRow(tr("Folder share"), folderRow);
     connect(chooseFolder, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getExistingDirectory(this, tr("Folder share"), mdeFolder->text());
         if (!path.isEmpty()) mdeFolder->setText(path);
     });
+    mdeForm = mdeAdvancedForm;
+    mdeNetwork = choice(tr("Network adapter"), {{tr("Off"), "off"}, {"CS8900", "cs8900"},
+                                                {"NE2000", "ne2000"}}, prefs.mdeNetwork);
     mdeSync = choice(tr("ActiveSync"), {{tr("Off"), "off"}, {"DMA", "dma"}, {"COM1", "serial"}}, prefs.mdeSync);
     const auto mdeSerial = [&](const QString& label, const QString& value, int port, bool activeSync,
                             QSpinBox*& spin) {
@@ -997,16 +1208,18 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     connect(mdeCellularPeer, &QSpinBox::valueChanged, this, [this](int value) {
         if (mdeCellularLocal->value() == value) mdeCellularLocal->setValue(value == 65535 ? 65534 : value + 1);
     });
+    mdeForm = mdeMainForm;
     mdeSpeakerphone = new QCheckBox(tr("Speakerphone"), mdeSettings);
     mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & 4);
     mdeForm->addRow(mdeSpeakerphone);
-    for (const auto& item : {qMakePair(tr("Bluetooth"), tr("No Bluetooth controller in the SDK images")),
-                             qMakePair(tr("MMS"), tr("No MMS client in the SDK images"))}) {
+    for (const auto& item : {qMakePair(tr("Bluetooth"), QString::fromLatin1(deviceImageReason5)),
+                             qMakePair(tr("MMS"), QString::fromLatin1(deviceImageReason5))}) {
         auto* label = new QLabel(item.first, mdeSettings);
         label->setToolTip(item.second);
         label->setEnabled(false);
         mdeForm->addRow(label, new QLabel(item.second, mdeSettings));
     }
+    mdeForm->addRow(mdeAdvanced);
     connect(mdeCellular, &QComboBox::currentIndexChanged, this, [this] { setMdeImage(mdeImage); });
     // COM1's ActiveSync choice and the ActiveSync row show the same state.
     connect(mdeSync, &QComboBox::currentIndexChanged, this, [this] {
@@ -1051,7 +1264,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     engine = new QComboBox(speedBox);
     engine->setObjectName("engine");
     engine->addItem(tr("Exact"), false);
+    engine->setItemData(0, tr("Matches the real device's timing."), Qt::ToolTipRole);
     engine->addItem(tr("Fast"), true);
+    engine->setItemData(1, tr("Faster; timing can differ a little from the real device."), Qt::ToolTipRole);
     engine->setCurrentIndex(prefs.fastEngine ? 1 : 0);
     engineLabel->setBuddy(engine);
     engineRow->addWidget(engineLabel);
@@ -1062,7 +1277,16 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     directStick->setChecked(prefs.directStick);
     speedLayout->addWidget(directStick);
     connect(engine, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [this] { directStick->setEnabled(engine->currentData().toBool()); });
+            [this] {
+                directStick->setEnabled(engine->currentData().toBool());
+                directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
+            });
+    {
+        // Speed and Engine start at the same x.
+        const int labelWidth = std::max(speedLabel->sizeHint().width(), engineLabel->sizeHint().width());
+        speedLabel->setMinimumWidth(labelWidth);
+        engineLabel->setMinimumWidth(labelWidth);
+    }
     layout->addWidget(speedBox);
     peripherals = new QGroupBox(tr("Connections"), this);
     auto* peripheralsLayout = new QGridLayout(peripherals);
@@ -1135,11 +1359,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     fastAudio->setChecked(prefs.fastAudio);
     headphonesIn->setChecked(prefs.headphonesIn);
     rumble->setChecked(prefs.rumble);
-    connect(windowScale, &QSlider::valueChanged, this, [this](int value) {
-        this->automaticScale = false;
-        scaleLabel->setText(tr("Size: %1×").arg(value / 4.0));
-    });
-    scaleLabel->setText(tr("Size: %1×").arg(windowScale->value() / 4.0));
+    connect(windowScale, &QComboBox::currentIndexChanged, this, [this] { this->automaticScale = false; });
 }
 
 // Music output and its file or port, on the Zodiac only. The ports are listed the first time MIDI device shows.
@@ -1183,14 +1403,25 @@ void MachineSettings::showMusic() {
 void fillSpeedBox(QComboBox* box, bool m68k, const QString& name) {
     const QSignalBlocker blocked(box);
     box->clear();
-    for (const auto& choice : frondSessions::speedChoices(m68k)) box->addItem(frondSessions::speedLabel(choice), choice);
+    for (const auto& choice : frondSessions::speedChoices(m68k)) {
+        box->addItem(frondSessions::speedLabel(choice), choice);
+        const auto line = choice == QLatin1String("original") ? QObject::tr("The real device's speed.")
+            : choice == QLatin1String("uncapped") ? QObject::tr("As fast as this computer can go.")
+            : QObject::tr("%1 times the real device's speed.").arg(QString(choice).remove('x'));
+        box->setItemData(box->count() - 1, line, Qt::ToolTipRole);
+    }
     box->setCurrentIndex(std::max(0, box->findData(m68k && name == QLatin1String("8x") ? QStringLiteral("uncapped") : name)));
 }
 
-int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControls jog, bool portrait) {
+QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait) {
     const auto& display = frondFirmware::profile(device).frontend;
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
-    if (frondFirmware::isZaurus(device)) {
+    if (screenOnly) {
+        // Only the LCD and a Palm's silkscreen; the Zaurus clamshell shows its panel turned a quarter.
+        width = display.width;
+        height = display.height + display.silkscreenHeight;
+        if (frondFirmware::isZaurus(device)) std::swap(width, height);
+    } else if (frondFirmware::isZaurus(device)) {
         // The clamshell with its keyboard, as the core lays it out.
         const auto fit = zaurusWindowFit(keyboard);
         width = fit.width;
@@ -1222,10 +1453,12 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
         // The whole HP strip is its keyboard: hidden, only the screen is left.
         height = display.height;
     } else if (frondSessions::jogBesideButtons(display)) {
-        // Hidden takes the tab off; beside the buttons the LCD spans the width and the silkscreen
-        // and strip shrink beside the tab, rounded as the core does: the silkscreen to whole rows,
-        // the strip up.
+        // Hidden takes the tab off; beside the LCD the strip spans the tab and the LCD; beside the
+        // buttons the LCD spans the width and the silkscreen and strip shrink beside the tab,
+        // rounded as the core does: the silkscreen to whole rows, the strip up.
         if (jog == frondSessions::JogControls::hidden) width = display.width;
+        if (jog == frondSessions::JogControls::screen)
+            height = display.height + display.silkscreenHeight + int(std::ceil(display.stripHeight * double(width) / display.width));
         if (jog == frondSessions::JogControls::keyboard) {
             const double scale = double(display.width - display.sideTabWidth) / display.width;
             width = display.width;
@@ -1234,9 +1467,24 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
     }
     // Draw a 160-pixel Palm LCD at twice its pixel size at 1×.
     if (display.width == 160) width *= 2, height *= 2;
+    return {width, height};
+}
+
+int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait) {
+    const auto size = deviceWindowSize(device, keyboard, jog, screenOnly, portrait);
     const auto* screen = QGuiApplication::primaryScreen();
     const auto available = screen ? screen->availableGeometry().size() : QSize();
-    return int(4 * fittingWindowScale(width, height, available.width(), available.height()));
+    return int(4 * fittingWindowScale(size.width(), size.height(), available.width(), available.height()));
+}
+
+int sizeChoiceQuarters(int size, Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait) {
+    if (size >= 4) return size;
+    const auto device_ = deviceWindowSize(device, keyboard, jog, screenOnly, portrait);
+    const auto* screen = QGuiApplication::primaryScreen();
+    const auto available = screen ? screen->availableGeometry().size() : QSize();
+    // Room for the window's frame, the running bar and a panel opened at the right.
+    const int panel = std::max(runningRules::panelWidth, QFontMetrics(QGuiApplication::font()).averageCharWidth() * 42);
+    return frondSessions::sizeQuarters(size, device_.width(), device_.height(), available.width() - 16 - panel, available.height() - 96);
 }
 
 frondSessions::Preferences MachineSettings::values() const {
@@ -1288,6 +1536,8 @@ frondSessions::Preferences MachineSettings::values() const {
     }
     prefs.showKeyboard = showKeyboard->isChecked();
     prefs.screenOnly = screenOnly->isChecked();
+    prefs.touchControls = touchControls->currentData().toString();
+    prefs.barMode = barMode->currentData().toString();
     if (device == frondFirmware::deviceFromId("psion-revo-plus")) prefs.mako = psionModel->currentData() == "mako";
     if (newMachine && frondFirmware::isSibo(device)) prefs.siboRamKib = siboRam->currentData().toInt();
     if (deviceTypeIsWorkabout5(int(device))) {
@@ -1341,6 +1591,13 @@ void MachineSettings::setNewMachine() {
     connect(engine, &QComboBox::activated, this, [this] { automaticEngine = false; });
     setDevice(device);
 }
+void MachineSettings::addToConnections(QWidget* widget) {
+    auto* grid = qobject_cast<QGridLayout*>(peripherals->layout());
+    widget->setParent(peripherals);
+    // Connections shows for a device with no rows of its own (the Device Emulator) when it holds this button.
+    peripherals->setVisible(true);
+    grid->addWidget(widget, grid->rowCount(), 0, 1, 3, Qt::AlignLeft);
+}
 void MachineSettings::offerSync(bool serialSync, bool infraredSync) {
     const auto offer = [](QComboBox* combo, bool on, const QString& saved, QStringList after) {
         int at = combo->findData("sync");
@@ -1382,7 +1639,7 @@ void MachineSettings::setMdeImage(const QString& id) {
     updateMdeStorage();
     const bool cellular = image && deviceEmulator::HasCellular(*image);
     mdeCellular->setEnabled(cellular);
-    mdeCellular->setToolTip(cellular ? QString() : tr("This image has no cellular radio driver"));
+    mdeCellular->setToolTip(cellular ? QString() : QString::fromLatin1(deviceImageReason5));
     const bool radio = cellular && mdeCellular->currentData() != "off";
     auto* model = qobject_cast<QStandardItemModel*>(mdeSync->model());
     if (model) model->item(2)->setEnabled(!radio);
@@ -1447,7 +1704,7 @@ void MachineSettings::setDevice(Device device) {
     const bool hasInfrared = known && frondFirmware::capabilities(device).infrared;
     const bool hasSerial = known && frondFirmware::capabilities(device).serial && !frondFirmware::serialAbsent(device);
     const bool hasBluetooth = known && frondFirmware::capabilities(device).bluetooth;
-    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth);
+    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || peripherals->findChild<QPushButton*>("machineSyncSettings"));
     for (QWidget* w : {static_cast<QWidget*>(bluetoothLabel), static_cast<QWidget*>(bluetooth)}) w->setVisible(hasBluetooth);
     bluetoothSocket->setVisible(hasBluetooth && bluetooth->currentData() == "socket");
     for (QWidget* w : {static_cast<QWidget*>(infraredLabel), static_cast<QWidget*>(infrared)}) w->setVisible(hasInfrared);
@@ -1480,14 +1737,13 @@ void MachineSettings::setDevice(Device device) {
     const bool dana = frondFirmware::isDana(device);
     danaView->setVisible(dana);
     windowScale->setVisible(!dana); scaleLabel->setVisible(!dana);
-    const bool tg50 = device == frondFirmware::deviceFromId("sony-clie-tg50");
     const auto& frontend = frondFirmware::profile(device).frontend;
-    showKeyboard->setVisible(tg50 || frondFirmware::isPsion(device) || frondFirmware::isHp360lx(device) || frondFirmware::isMde(device));
+    showKeyboard->setVisible(deviceKeyboardChoice5(int(device)));
     const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris ||
-                               frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx || frondFirmware::isSibo(device);
+                               frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx ||
+                               frondFirmware::isIpaq210(device) || frondFirmware::isSibo(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
-    screenOnly->setVisible(frondFirmware::screenOnlyChoice(device));
-    showKeyboard->setDisabled(frondFirmware::screenOnlyChoice(device) && screenOnly->isChecked());
+    showKeyboard->setDisabled(screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
     mdeScroll->setVisible(frondFirmware::isMde(device));
     mdeRam->setEnabled(newMachine);
@@ -1538,6 +1794,8 @@ void MachineSettings::setDevice(Device device) {
     geofoxRam->setVisible(newMachine && frondFirmware::isGeofox(device));
     geofoxKeyboardLabel->setVisible(frondFirmware::isGeofox(device));
     geofoxKeyboard->setVisible(frondFirmware::isGeofox(device));
+    deviceGroup->setVisible(newMachine && (frondFirmware::isSibo(device) || series5Setup || osarisSetup || strongArmSetup ||
+                                         frondFirmware::isGeofox(device)));
     psionModelLabel->setVisible(revoPlus);
     psionModel->setVisible(revoPlus);
     jogControlsLabel->setVisible(frondSessions::jogControlsShown(frontend));
@@ -1572,21 +1830,31 @@ void MachineSettings::setDevice(Device device) {
     }
     directStick->setVisible(device != Device::automatic && frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac);
     directStick->setEnabled(engine->currentData().toBool());
+    directStick->setText(directStick->isEnabled() ? tr("Direct stick") : tr("Direct stick (Needs the Fast engine)"));
     speedGroup->setVisible(true);
     const bool soundSupported = device != Device::automatic && frondFirmware::capabilities(device).sound;
     audio->setEnabled(soundSupported);
     audio->setToolTip(soundSupported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         frondFirmware::hardwareReason());
     const bool supported = frondAudio::lowLatencyAvailable(device);
-    fastAudio->setVisible(!m68k && (supported || device == Device::automatic || !frondFirmware::isPsion(device)));
+    const auto board = device == Device::automatic ? DeviceBoard5::none : frondFirmware::profile(device).board;
+    fastAudio->setVisible(!m68k && (supported || device == Device::automatic ||
+        (!frondFirmware::isPsion(device) && board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2410Z22)));
     fastAudio->setEnabled(supported);
     fastAudio->setToolTip(supported ? QString() : device == Device::automatic ? tr("Choose firmware first") :
         runningRules::notOnDeviceReason());
+    // The reason of a greyed row stays on screen beside it.
+    QStringList greyed;
+    if (device != Device::automatic) {
+        if (!soundSupported) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
+    }
+    audioNote->setText(greyed.join('\n'));
+    audioNote->setVisible(!greyed.isEmpty());
     if (automaticScale && device != Device::automatic) {
         const QSignalBlocker blocked(windowScale);
-        windowScale->setValue(fittingScaleQuarters(device, showKeyboard->isChecked(),
-            frondSessions::JogControls(jogControls->currentData().toInt()), netPadOrientation->currentIndex() == 1));
-        scaleLabel->setText(tr("Size: %1×").arg(windowScale->value() / 4.0));
+        windowScale->setValue(frondSessions::sizeFloor(fittingScaleQuarters(device, showKeyboard->isChecked(),
+            frondSessions::JogControls(jogControls->currentData().toInt()), screenOnly->isChecked(),
+            netPadOrientation->currentIndex() == 1)));
     }
 }
 
@@ -1598,7 +1866,7 @@ MachineSettingsDialog::MachineSettingsDialog(Device device, const frondSessions:
     controls = new MachineSettings(prefs, false, this);
     controls->setDevice(device);
     controls->showPeripherals(true);
-    layout->addWidget(controls);
+    layout->addWidget(scrolled(controls, this), 1);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -1609,13 +1877,23 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(tr("Settings"));
     setObjectName("settingsDialog");
     auto* layout = new QVBoxLayout(this);
-    resume = new QCheckBox(tr("Resume last session on startup"), this);
+    resume = new QCheckBox(tr("Resume last machine on startup"), this);
     resume->setObjectName("resume");
     layout->addWidget(resume);
     allowUnsupportedRoms = new QCheckBox(tr("Allow unsupported ROMs"), this);
     allowUnsupportedRoms->setObjectName("allowUnsupportedRoms");
     layout->addWidget(allowUnsupportedRoms);
-    auto* debugger = new QGroupBox(tr("Debugger"), this);
+    auto* touchRow = new QHBoxLayout;
+    auto* touchLabel = new QLabel(tr("Touch controls"), this);
+    touchControls = new QComboBox(this);
+    touchControls->setObjectName("appTouchControls");
+    for (const auto* value : {"show", "hide", "controller"})
+        touchControls->addItem(frondSessions::touchControlsLabel(QString::fromLatin1(value)), QString::fromLatin1(value));
+    touchLabel->setBuddy(touchControls);
+    touchRow->addWidget(touchLabel);
+    touchRow->addWidget(touchControls, 1);
+    layout->addLayout(touchRow);
+    auto* debugger = new QGroupBox(tr("Advanced"), this);
     auto* debuggerLayout = new QVBoxLayout(debugger);
     gdbServer = new QCheckBox(tr("gdb server"), debugger);
     gdbServer->setObjectName("gdbServer");

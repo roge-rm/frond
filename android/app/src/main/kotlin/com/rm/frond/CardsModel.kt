@@ -78,7 +78,7 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
                     null
                 }
             }
-            val sizes = FolderCard.kinds().flatMap { kind -> CardChoices.sizesFor(kind) }
+            val sizes = FolderCard.kinds().flatMap { kind -> CardChoices.sizesFor(kind, highCapacity = false) }
             when {
                 draft == null -> home.alert = "Import folder as card" to "Couldn't read the folder."
                 draft.plan.problem != null -> home.alert = "Import folder as card" to draft.plan.problem
@@ -171,7 +171,7 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
             }
         }
 
-    // A raw SD or Pro image is read in place through its open file descriptor, so a 2 GB card needs no
+    // A raw SD or Pro image is read in place through its open file descriptor, so the card needs no
     // second copy. A classic stick, and a document that isn't a plain file, is copied to a private file
     // first. Asks for the type when more than one fits.
     fun importImage(from: Uri) =
@@ -181,7 +181,7 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
             if (direct != null) {
                 val size = direct.statSize
                 val head = ByteArray(8)
-                if (size < 0 || size > (1886L shl 20) + 4096) {
+                if (size < 0 || size > CardChoices.maxImageBytes) {
                     direct.close()
                     return@runJob "No device here takes a card like that."
                 }
@@ -209,8 +209,10 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
                               chosen: String? = null): String? {
         val temp = File(app.cacheDir, "card-import.img")
         temp.delete()
+        val limit = CardChoices.maxImageBytes
         val size = sizeOf(from)
         if (size != null) {
+            if (size > limit) return "No device here takes a card like that."
             val free = Cards.freeSpace(app.cacheDir)
             if (free >= 0 && free < 2 * size + Cards.SPARE_BYTES) return Cards.spaceMessage(2 * size)
         }
@@ -223,10 +225,9 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
                         if (cancelled()) { temp.delete(); return COPY_CANCELLED }
                         val n = input.read(buffer)
                         if (n < 0) break
+                        if (n.toLong() > limit - done) { temp.delete(); return "No device here takes a card like that." }
                         out.write(buffer, 0, n)
                         done += n
-                        // Bigger than any card: not one.
-                        if (done > (1886L shl 20) + 4096) { temp.delete(); return "No device here takes a card like that." }
                         if (size != null) progress(done, size)
                     }
                 }

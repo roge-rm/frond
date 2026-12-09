@@ -18,6 +18,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -27,6 +30,8 @@ import com.rm.frond.ControllerMap
 import com.rm.frond.Device
 import com.rm.frond.PadAxis
 import com.rm.frond.PalmButton
+import com.rm.frond.Session
+import com.rm.frond.Sessions
 import com.rm.frond.ZodiacStick
 
 // Edits one machine's controller map and saves each change. `machine` is its session id and `title` its
@@ -66,6 +71,16 @@ class ControlsEditor(private val context: Context, val machine: String?, val tit
         change(map.clear(button))
     }
 
+    // The other machines of this device, whose maps Copy from… can take.
+    fun sources(): List<Session> =
+        if (machine == null) emptyList() else Sessions.list(context).filter { it.id != machine && !it.old && it.device == device }
+
+    // Takes the other machine's map as it is (the device's defaults when it has none of its own).
+    fun copyFrom(other: Session) {
+        capturing = null
+        change(ControllerMap.decode(Sessions.controllerMap(context, other.id) { null }, mapDevice))
+    }
+
     fun reset() {
         capturing = null
         ControllerMap.reset(context, machine, mapDevice)
@@ -84,6 +99,7 @@ class ControlsEditor(private val context: Context, val machine: String?, val tit
 @Composable
 fun ControllerButtons(editor: ControlsEditor) {
     val device = editor.device
+    CopyFromRow(editor)
     if (editor.mapDevice.zodiac) {
         ZodiacStickRow(editor)
         ZodiacAxisRow(editor, "Stick X", false)
@@ -119,6 +135,27 @@ fun ControllerButtons(editor: ControlsEditor) {
                     }
                 }
             }
+        }
+    }
+}
+
+// Copy from…: pick another machine of the same device and take its controls.
+@Composable
+private fun CopyFromRow(editor: ControlsEditor) {
+    var open by remember { mutableStateOf(false) }
+    val others by produceState<List<Session>>(emptyList(), editor.machine) {
+        value = withContext(Dispatchers.IO) { editor.sources() }
+    }
+    if (others.isEmpty()) return
+    Box {
+        Row(
+            Modifier.fillMaxWidth().clickableRow { editor.capturing = null; open = true }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Copy from…", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (other in others) DropdownMenuItem(text = { Text(other.name) }, onClick = { open = false; editor.copyFrom(other) })
         }
     }
 }

@@ -6,6 +6,9 @@ import java.io.File
 // offer, from the device profiles and the library. Plain data, so the JVM tests can check it.
 object CardChoices {
     // ---- Types and sizes ----
+    private val classicImageMax = Device.SD_SIZES.last().toLong() shl 20
+    internal val maxImageBytes: Long get() =
+        maxOf(classicImageMax + 4096, Device.entries.mapNotNull { it.sdhcFamily()?.maxBytes }.maxOrNull() ?: 0L)
 
     // MMC cards use the same file format as SD cards.
     fun deviceTakesKind(device: Device, kind: String): Boolean = if (device.runs68k)
@@ -37,15 +40,16 @@ object CardChoices {
         }
     }
 
-    private fun allSizes(kind: String) = when (kind) {
-        "sd", "mmc", "pc-card" -> Device.SD_SIZES
+    private fun allSizes(kind: String, highCapacity: Boolean) = when (kind) {
+        "sd" -> Device.SD_SIZES + if (highCapacity) Device.SDHC_SIZES else emptyList()
+        "mmc", "pc-card" -> Device.SD_SIZES
         "ms" -> Device.MEMORY_STICK_SIZES
         else -> Device.MEMORY_STICK_PRO_SIZES
     }
 
     // Sizes some device takes, smallest first.
-    fun sizesFor(kind: String, devices: List<Device> = Device.entries): List<Int> =
-        allSizes(kind).filter { size -> devices.any { fits(it, kind, size) } }
+    fun sizesFor(kind: String, devices: List<Device> = Device.entries, highCapacity: Boolean = true): List<Int> =
+        allSizes(kind, highCapacity).filter { size -> devices.any { fits(it, kind, size) } }
 
     // The kinds some device takes: SD, then classic sticks, then Pro.
     fun kindsTaken(devices: List<Device> = Device.entries): List<String> =
@@ -64,10 +68,11 @@ object CardChoices {
     // The New card sizes for `kind`; for a machine's picker, sizes past what it takes are greyed
     // "Too big for <device>" and sizes it doesn't take for another reason aren't offered.
     fun sizeOptions(kind: String, device: Device?, devices: List<Device> = Device.entries): List<SizeOption> =
-        sizesFor(kind, devices).mapNotNull { size ->
+        sizesFor(kind, devices, highCapacity = device == null || device.sdhcFamily() != null).mapNotNull { size ->
+            val label = sizeLabel(kind, size)
             when {
-                device == null || fits(device, kind, size) -> SizeOption(size, Device.sizeLabel(size), true)
-                tooBig(device, kind, size) -> SizeOption(size, "${Device.sizeLabel(size)} · Too big for ${device.label}", false)
+                device == null || fits(device, kind, size) -> SizeOption(size, label, true)
+                tooBig(device, kind, size) -> SizeOption(size, "$label · Too big for ${device.label}", false)
                 else -> null
             }
         }
@@ -78,13 +83,22 @@ object CardChoices {
 
     // "32 MB", or "Pro · 1 GB" for a Memory Stick Pro.
     fun sizeText(card: Cards.Card): String {
-        val size = Device.sizeLabel(Cards.sizeOf(card.kind, card.bytes))
-        return when (Cards.takeKind(card)) {
-            "ms-pro" -> "Pro · $size"
-            "mmc" -> "MMC · $size"
-            "pc-card" -> "PC Card · $size"
+        val size = sizeLabel(card.kind, Cards.sizeOf(card.kind, card.bytes))
+        return when {
+            card.kind == "ms-pro" -> "Pro · $size"
+            Cards.takeKind(card) == "mmc" -> "MMC · $size"
+            Cards.takeKind(card) == "pc-card" -> "PC Card · $size"
             else -> size
         }
+    }
+
+    private fun sizeLabel(kind: String, mib: Int): String =
+        if (kind == "sd" && mib == Device.SDHC_SIZES.last()) "32 GB" else Device.sizeLabel(mib)
+
+    private fun tooBig(device: Device, card: Cards.Card, n: Int): Boolean {
+        val kind = Cards.takeKind(card)
+        return if (kind == "sd") card.bytes > device.sdMax
+        else tooBig(device, kind, Cards.sizeOf(card.kind, card.bytes), n)
     }
 
     fun mmcImageFits(bytes: Long, devices: List<Device> = Device.entries): Boolean =
@@ -94,14 +108,19 @@ object CardChoices {
         bytes % 512 == 0L && bytes in (32L shl 20)..(1886L shl 20) &&
             devices.any { it.psionSeries7Family && bytes in it.sdMin..it.sdMax }
 
-    // A Frond stick image keeps its type. Raw card images are offered by size.
+    // What an image file holds from its first bytes and size: "ms" for a Frond stick file, else the
+    // raw kinds some device takes at that size (SD, MMC, a PC card, a classic stick's logical image and Pro can fit).
+    // Empty when none does.
     fun imageKinds(head: ByteArray, bytes: Long, devices: List<Device> = Device.entries): List<String> {
         val magic = head.copyOf(8)
         if (magic.contentEquals("FRONDMS\u0000".toByteArray(Charsets.US_ASCII))) return listOf("ms")
         if (magic.contentEquals("FRONDSD\u0000".toByteArray(Charsets.US_ASCII))) return emptyList()
         if (bytes <= 0 || bytes % 512 != 0L) return emptyList()
         val kinds = mutableListOf<String>()
-        if (devices.any { deviceTakesKind(it, "sd") && bytes in it.sdMin..it.sdMax } && bytes in (32L shl 20)..(1886L shl 20)) kinds += "sd"
+        if (bytes >= (32L shl 20) && devices.any {
+                if (it.sdhcFamily() != null) Cards.sdBytesFit(it, bytes)
+                else deviceTakesKind(it, "sd") && bytes <= classicImageMax && bytes in it.sdMin..it.sdMax
+            }) kinds += "sd"
         if (mmcImageFits(bytes, devices)) kinds += "mmc"
         if (pcCardImageFits(bytes, devices)) kinds += "pc-card"
         // An exact stick size is far more likely a stick than an SD card, so it comes first and is picked.
@@ -198,9 +217,8 @@ object CardChoices {
         return listOf(Choice(null, "No card", true)) + rows(sessions, machineDir).mapNotNull { r ->
             val kind = Cards.takeKind(r.card)
             if (!deviceTakesKind(device, kind, n)) return@mapNotNull null
-            val size = Cards.sizeOf(r.card.kind, r.card.bytes)
-            val ok = fits(device, kind, size, n)
-            if (!ok && !tooBig(device, kind, size, n)) return@mapNotNull null
+            val ok = Cards.deviceTakes(device, r.card, n)
+            if (!ok && !tooBig(device, r.card, n)) return@mapNotNull null
             val here = r.holderDir?.canonicalFile == mine && r.holderSlot == n
             val text = "${r.card.name} · ${sizeText(r.card)}"
             when {
@@ -220,7 +238,7 @@ object CardChoices {
     // No card, then the drawer cards slot `n` of `device` takes, by name: (id or "", text).
     fun startCardChoices(sessions: File, device: Device, n: Int): List<Pair<String, String>> =
         listOf("" to "No card") + Cards.entries(Cards.libraryFor(sessions)).filter { e ->
-            e.inDrawer && fits(device, Cards.takeKind(e.card), Cards.sizeOf(e.card.kind, e.card.bytes), n)
+            e.inDrawer && Cards.deviceTakes(device, e.card, n)
         }.sortedBy { it.card.name.lowercase() }.map { it.card.id to "${it.card.name} · ${sizeText(it.card)}" }
 
     // ---- Link dialog ----
@@ -236,12 +254,11 @@ object CardChoices {
         val library = Cards.libraryFor(sessions)
         val card = Cards.readCard(Cards.entryDir(library, id)) ?: return emptyList()
         val names = Cards.entries(library).associate { it.card.id to it.card.name }
-        val size = Cards.sizeOf(card.kind, card.bytes)
         val kind = Cards.takeKind(card)
         return machines(sessions, held).mapNotNull { m ->
             if (!deviceTakesKind(m.device, kind, m.n)) return@mapNotNull null
-            val ok = fits(m.device, kind, size, m.n)
-            if (!ok && !tooBig(m.device, kind, size, m.n)) return@mapNotNull null
+            val ok = Cards.deviceTakes(m.device, card, m.n)
+            if (!ok && !tooBig(m.device, card, m.n)) return@mapNotNull null
             var text = "${m.label} · ${m.device.label}"
             var enabled = true
             when {
