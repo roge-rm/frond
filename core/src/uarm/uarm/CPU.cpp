@@ -700,6 +700,23 @@ void cpuCostHintClear(struct ArmCpu *cpu) {
     if (cpu->costJitHint) cpuPrvHintClear(cpu);
 }
 
+void cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page) {
+    if (!cpu->costJitHint) return;
+    CostJitHint &h = cpu->jitHint;
+    page &= ~0xfffu;
+    for (uint32_t line = page; line < page + 0x1000; line += 32) {
+        const uint32_t i = (line >> 5) & 1023;
+        if (h.load[i] == line) h.load[i] = ((i + 1) & 1023) << 5;
+    }
+    for (uint32_t block = page; block < page + 0x1000; block += 16) {
+        const uint32_t i = (block >> 4) & 2047;
+        if (h.store[i] == block) h.store[i] = ((i + 1) & 2047) << 4;
+        if (h.join[i] == block) h.join[i] = ((i + 1) & 2047) << 4;
+    }
+    const uint32_t i = (page >> 12) & 1023;
+    if (!((h.page[i] ^ page) >> 12)) h.page[i] = ((i + 1) & 1023) << 12;
+}
+
 const uint32_t *cpuJitCostHint(struct ArmCpu *cpu) { return cpu->jitHint.load; }
 
 bool cpuJitEveryBoundary(const ArmCpu *cpu) { return cpu->delayProfile == CpuDelayProfile::treo650; }
@@ -2384,7 +2401,7 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
 #ifdef FROND_DYNARMIC
     fast = cpu->jit && !cpu->jitLoopOnly;
 #endif
-    // The PXA310 data-cache tags use MVA. Generated loads carry VA.
+    // Not on the PXA310: its generated code has no hint check, so every access goes to the callbacks.
     const bool hint = cpu->costMemory && fast && cpu->model != ArmCpuModel::pxa310;
     if (hint && !cpu->costJitHint) cpuPrvHintClear(cpu);
     cpu->costJitHint = hint;

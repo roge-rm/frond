@@ -73,6 +73,8 @@ ArmCpu* SocPxa3xx::CreateCpu(ArmMem* memory, uint32_t resetPc, PatchDispatch* pa
     // Start with the shared XScale cycle costs until the PXA310 timing pass.
     cpuSetCostModel(cpu, true, uint8_t(cost::Core::pxa27x), true);
     cpuSetJitMemoryCost(cpu, true);
+    // The iPAQ 210's WinCE runs its processes under FCSE PIDs.
+    cpuArm920SetJitFcseMva(cpu, true);
 #ifdef FROND_DYNARMIC
     // Boot SRAM is a device mapping and cannot invalidate generated code on writes.
     cpuJitMemoryOnly(cpu, true);
