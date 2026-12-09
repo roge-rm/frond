@@ -1381,6 +1381,168 @@ void paintIIIcControls(Canvas& canvas, const DeviceControlProfile& profile, int 
     if(power)paintTealPower(canvas,profile,power,ox,pressed);
 }
 
+// A Visor body colour, lit from above: the plastic, the shadowed upper wall of the key troughs, the
+// lit lip along their lower edge, and the light where the chin rolls under.
+struct VisorLook { Rgb body, wallDark, lip, rim; float speck; };
+const VisorLook visorLooks[] = {
+    {Rgb{58,61,68},Rgb{26,27,31},Rgb{104,108,118},Rgb{110,114,124},4},     // graphite
+    {Rgb{178,192,202},Rgb{116,128,138},Rgb{226,236,242},Rgb{232,240,246},3}, // ice
+    {Rgb{54,92,172},Rgb{26,46,98},Rgb{120,156,222},Rgb{132,166,228},3},     // blue
+    {Rgb{230,122,38},Rgb{150,66,16},Rgb{252,180,110},Rgb{255,190,124},3},   // orange
+    {Rgb{56,138,124},Rgb{24,74,66},Rgb{118,196,180},Rgb{128,204,188},3},    // green
+};
+const VisorLook& visorLook(DeviceControlStyle style) {
+    return visorLooks[int(style)-int(DeviceControlStyle::visorGraphite)];
+}
+
+// The Visor's app key marks, in strip units from the key centre: Date Book's page with a 1 and a
+// second page behind it, To Do's sheet with a tick running out past its corner and Memo Pad's
+// lined pad with its bound top. Address takes the shared handset.
+float visorIconDistance(DeviceControlIcon icon, float x, float y) {
+    float d=1e9f;
+    auto line=[&](float ax,float ay,float bx,float by) {d=std::min(d,segment(x,y,ax,ay,bx,by));};
+    switch(icon) {
+        case DeviceControlIcon::calendar: {
+            const float front=box(x,y,-4,-3,6.5f,7.5f);
+            d=std::fabs(front);
+            if(front>0.9f)d=std::min(d,std::fabs(box(x,y,-7,-6.5f,3.5f,4)));
+            line(1.4f,-0.6f,1.4f,5);line(1.4f,-0.6f,-0.4f,1.2f);
+            break;
+        }
+        case DeviceControlIcon::tasks: {
+            const float sheet=box(x,y,-6,-4.5f,4.5f,7.5f);
+            d=std::fabs(sheet);
+            line(-3.6f,-0.6f,-1.4f,2);line(-1.4f,2,6.4f,-7);
+            line(-3.4f,5,2.4f,5);
+            break;
+        }
+        case DeviceControlIcon::memo: {
+            d=std::fabs(box(x,y,-5.5f,-6,5.5f,7.5f));
+            d=std::min(d,box(x,y,-5.5f,-7.4f,5.5f,-5)-0.2f);
+            for(float row:{-2.2f,0.8f,3.8f})line(-3.2f,row,3.2f,row);
+            break;
+        }
+        default: return iconDistance(icon,x,y);
+    }
+    return d;
+}
+
+// Handspring Visor: one colour of plastic over the whole strip, lit from above, its lower corners
+// rolling under. The app keys sit in two shallow troughs joined round the scroll keys, each a
+// silver dome in a dark gap ring; the scroll keys are half domes either side of a ridge of body.
+void paintVisorControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                        const VisorLook& look) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.body*1.12f,look.body*0.84f,std::pow(y/H,1.1f));
+        c=c+Rgb{1,1,1}*look.speck*speckle(x,y);
+        const float t=std::fabs(x-W*0.5f)/(W*0.5f);
+        return c*(1-0.12f*t*t);
+    });
+    // The glass's lower edge, then the light along the moulding under it.
+    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.4f);},[](float,float,Rgb) {return Rgb{14,15,17};});
+    canvas.paint(0,0,W,8,[&](float,float y) {return canvas.edge(std::fabs(y-3.6f)-0.8f)*0.55f;},
+                 [&](float,float,Rgb) {return look.rim;});
+    // The body's sides roll away down the whole strip into its rounded lower corners.
+    paintSmoothFoot(canvas,W,0,H,0,24,7,look.rim,0.35f);
+
+    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;
+    std::vector<const DeviceButton*> apps;
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.key==keyIdUp)up=&b;
+        else if(b.key==keyIdDown)dn=&b;
+        else apps.push_back(&b);
+    }
+    if(!up || !dn || apps.size()!=4)return;
+    auto centre=[&](const DeviceButton* b) {
+        const SDL_Rect r=shifted(b->bounds);
+        return std::pair<float,float>{r.x+r.w*0.5f,r.y+r.h*0.5f};
+    };
+    const SDL_Rect a=shifted(up->bounds),b=shifted(dn->bounds);
+    // The troughs: a stadium round each pair of app keys and a rounded box round the scroll keys,
+    // blended into one shape.
+    const float podR=apps[0]->bounds.w*0.5f+4;
+    const auto [c0x,cy]=centre(apps[0]);
+    const float c1x=centre(apps[1]).first,c2x=centre(apps[2]).first,c3x=centre(apps[3]).first;
+    const SDL_Rect mid{a.x-7,a.y-6,a.w+14,b.y+b.h-a.y+12};
+    auto smin=[](float p,float q,float k) {const float h=std::max(k-std::fabs(p-q),0.f)/k;return std::min(p,q)-h*h*k*0.25f;};
+    auto trough=[&](float x,float y) {
+        const float l=segment(x,y,c0x,cy,c1x,cy)-podR,r=segment(x,y,c2x,cy,c3x,cy)-podR;
+        return smin(smin(l,r,10),deviceRoundedDistance(mid,20,x,y),12);
+    };
+    const float tx0=c0x-podR-4,tx1=c3x+podR+4,ty0=mid.y-4,ty1=mid.y+mid.h+4;
+    canvas.paint(tx0,ty0,tx1,ty1,[&](float x,float y) {return canvas.edge(trough(x,y));},[&](float x,float y,Rgb c) {
+        // The floor a step darker; the upper wall faces away from the light, the lower one into it.
+        const float gy=(trough(x,y+1)-trough(x,y-1))*0.5f,wall=clamp01(1+trough(x,y)/4);
+        c=c*0.9f;
+        c=mix(c,look.wallDark,wall*clamp01(-gy)*0.8f);
+        return mix(c,look.lip,wall*clamp01(gy)*0.45f);
+    });
+    canvas.paint(tx0,ty0,tx1,ty1,[&](float x,float y) {
+        const float gy=(trough(x,y+1)-trough(x,y-1))*0.5f;
+        return canvas.edge(std::fabs(trough(x,y)-0.5f)-0.45f)*clamp01(gy)*0.6f;
+    },[&](float,float,Rgb) {return look.lip;});
+
+    // A silver dome of outline d: lit from the upper left, darker to the rim, with a fine light
+    // edge along its top. Held, it sinks and darkens.
+    const Rgb gap{14,15,17};
+    auto paintCap=[&](float x0,float y0,float x1,float y1,float kcx,float kcy,float rx,float ry,bool held,auto d) {
+        const float sink=held ? 0.9f : 0;
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(d(x,y)-2.2f);},
+                     [&](float,float,Rgb) {return gap;});
+        auto face=[&](float x,float y) {return d(x,y-sink);};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-sink-kcy+ry)/(2*ry));
+            Rgb c=mix(Rgb{206,209,213},Rgb{140,143,149},t);
+            const float r=std::hypot((x-kcx+rx*0.28f)/(rx*0.7f),(y-sink-kcy+ry*0.34f)/(ry*0.62f));
+            c=c+Rgb{44,44,44}*std::pow(clamp01(1-r),1.6f)+Rgb{3,3,3}*speckle(x,y);
+            c=c*(1-0.3f*clamp01(1+face(x,y)/2.6f));
+            return held ? c*(0.74f+0.12f*clamp01(-face(x,y-1.8f)/3)) : c;
+        });
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(face(x,y)+0.8f)-0.35f)*(held ? 0.12f : 0.5f)*clamp01((kcy+sink-y)/ry);
+        },[](float,float,Rgb) {return Rgb{246,247,250};});
+    };
+    for(const auto* button:apps) {
+        const bool held=down(button->key);
+        const auto [kcx,kcy]=centre(button);
+        const float R=button->bounds.w*0.5f-3;
+        paintCap(kcx-R-4,kcy-R-4,kcx+R+4,kcy+R+5,kcx,kcy,R,R,held,
+                 [&](float x,float y) {return std::hypot(x-kcx,y-kcy)-R;});
+        const float sy=kcy+(held ? 0.9f : 0),k=1.f;
+        const Rgb ink=held ? Rgb{40,41,44} : Rgb{50,52,56};
+        canvas.paint(kcx-R,sy-R,kcx+R,sy+R,[&](float x,float y) {
+            return canvas.edge(visorIconDistance(button->icon,(x-kcx)/k,(y-sy)/k)*k-0.65f*k);
+        },[&](float,float,Rgb) {return ink;});
+    }
+    // The ridge of body between the scroll keys, lit along its top.
+    const SDL_Rect ridge{a.x-3,a.y+a.h+3,a.w+6,b.y-a.y-a.h-6};
+    auto dr=[&](float x,float y) {return deviceRoundedDistance(ridge,ridge.h*0.5f,x,y);};
+    canvas.paint(ridge.x-2,ridge.y-2,ridge.x+ridge.w+2,ridge.y+ridge.h+2,[&](float x,float y) {return canvas.edge(dr(x,y));},
+                 [&](float x,float y,Rgb) {
+        return mix(look.body*1.06f,look.body*0.86f,clamp01((y-ridge.y)/ridge.h))+Rgb{1,1,1}*look.speck*speckle(x,y);
+    });
+    canvas.paint(ridge.x-2,ridge.y-2,ridge.x+ridge.w+2,ridge.y+ridge.h+2,[&](float x,float y) {
+        return canvas.edge(std::fabs(dr(x,y)+0.6f)-0.35f)*0.5f*clamp01((ridge.y+ridge.h*0.5f-y)/(ridge.h*0.5f));
+    },[&](float,float,Rgb) {return look.rim;});
+    // Scroll keys: half domes, round on their outer side and flat where they face the ridge.
+    for(const auto* button:{up,dn}) {
+        const SDL_Rect r=shifted(button->bounds);
+        const bool isUp=button==up;
+        const float kcx=r.x+r.w*0.5f,flat=isUp ? r.y+r.h : float(r.y);
+        auto dome=[&,isUp,kcx,flat](float x,float y) {
+            const float e=palmEllipse(x-kcx,y-flat,r.w*0.5f,float(r.h)),f=isUp ? y-flat : flat-y;
+            const float k=3,h=std::max(k-std::fabs(e-f),0.f)/k;
+            return std::max(e,f)+h*h*k*0.25f;
+        };
+        paintCap(r.x-4,r.y-4,r.x+r.w+4,r.y+r.h+5,kcx,r.y+r.h*0.5f,r.w*0.5f,r.h*0.5f,down(button->key),dome);
+    }
+}
+
 // Glyphs on the silkscreen discs, filled: signed distance in LCD pixels from the disc centre.
 float silkscreenDiscGlyph(SilkscreenIcon icon, float x, float y) {
     switch(icon) {
@@ -1446,6 +1608,7 @@ struct SilkscreenLook {
 
 void paintT415Silkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
 void paintPilotSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
+void paintVisorSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
 
 // The Palm III's Home glyph, in silkscreenDiscGlyph's units: a thick arrow sweeping up from the
 // lower left and pointing to the upper right.
@@ -1489,6 +1652,7 @@ void paintArcLabel(Canvas& canvas, const char* text, float cx, float cy, float g
 void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
     if(silk.style==SilkscreenStyle::t415)return paintT415Silkscreen(canvas,silk);
     if(silk.style==SilkscreenStyle::pilot || silk.style==SilkscreenStyle::pilotEarly)return paintPilotSilkscreen(canvas,silk);
+    if(silk.style==SilkscreenStyle::visor)return paintVisorSilkscreen(canvas,silk);
     const float W=silk.width,H=silk.height;
     // E2: dark grey print with light grey discs. Zire 72: a bluer grey with silver discs.
     // m515: light grey-green print with pale discs and one Graffiti box. IIIx: pale speckled
@@ -1960,6 +2124,86 @@ void paintPilotSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
                 d=std::min(d,tg50TextDistance(one,-qx*ny+qy*nx,6*size-(qx*nx+qy*ny-base),size));
             }
             return canvas.edge(d-weight);
+        },[&](float,float,Rgb) {return ink;});
+    }
+}
+
+// Visor silkscreen, 2 units per LCD pixel: dark grey print straight on the light panel. Full-height
+// lines close the side columns, a short line splits each, a triangle at the top and bottom marks
+// the Graffiti split, abc and 123 sit at a slant over a dot, and a small half-filled disc in the
+// lower left is contrast.
+void paintVisorSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
+    const float W=silk.width,H=silk.height;
+    const Rgb ink{54,58,60};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        const float t=std::fabs(x-W*0.5f)/(W*0.5f);
+        return (mix(Rgb{198,203,194},Rgb{186,191,182},y/H)+Rgb{4,4,4}*speckle(x,y))*(1-0.06f*t*t);
+    });
+    const float left=silk.letters.x,right=silk.numbers.x+silk.numbers.w,split=silk.numbers.x;
+    float divide=H*0.5f;
+    for(size_t i=0;i<silk.count;++i)if(silk.buttons[i].icon==SilkscreenIcon::menu)divide=silk.buttons[i].bounds.y;
+    const std::array<std::array<float,2>,3> top{{{split-5,1.5f},{split+5,1.5f},{split,7.5f}}};
+    const std::array<std::array<float,2>,3> bottom{{{split-5,H-1.5f},{split+5,H-1.5f},{split,H-7.5f}}};
+    canvas.paint(0,0,W,H,[&](float x,float y) {
+        float d=std::min(std::fabs(x-left),std::fabs(x-right))-0.85f;
+        d=std::min(d,std::max(std::fabs(y-divide)-0.85f,std::min(x-left,right-x)));
+        return canvas.edge(std::min({d,polygon(x,y,top),polygon(x,y,bottom)}));
+    },[&](float,float,Rgb) {return ink;});
+    for(size_t i=0;i<silk.count;++i) {
+        const auto& button=silk.buttons[i];
+        const SDL_Rect& r=button.bounds;
+        if(button.icon==SilkscreenIcon::letters || button.icon==SilkscreenIcon::numbers) {
+            const bool letters=button.icon==SilkscreenIcon::letters;
+            const float k=0.85f,tx=letters ? left+14 : right-14,base=H-10;
+            const float slant=degrees(letters ? 24 : -24),cs=std::cos(slant),sn=std::sin(slant);
+            canvas.paint(tx-14*k,base-12*k,tx+14*k,base+6*k,[&](float x,float y) {
+                const float u=(x-tx)*cs+(y-base)*sn,v=-(x-tx)*sn+(y-base)*cs;
+                return canvas.edge(textDistance(letters ? "abc" : "123",u/k,v/k)*k-0.75f*k);
+            },[&](float,float,Rgb) {return ink;});
+            const float dx=letters ? left+6 : right-6,dy=H-5;
+            canvas.paint(dx-3,dy-3,dx+3,dy+3,[&](float x,float y) {return canvas.edge(std::hypot(x-dx,y-dy)-1.7f);},
+                         [&](float,float,Rgb) {return ink;});
+            continue;
+        }
+        if(button.icon==SilkscreenIcon::contrast) {
+            const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f;
+            canvas.paint(cx-5,cy-5,cx+5,cy+5,[&](float x,float y) {
+                const float disc=std::hypot(x-cx,y-cy);
+                return canvas.edge(std::min(std::fabs(disc-3.6f)-0.6f,std::max(disc-3.6f,x-cx)));
+            },[&](float,float,Rgb) {return ink;});
+            continue;
+        }
+        // The glyph in the middle of its printed cell, which runs from the panel's edge to the split.
+        const float cx=r.x+r.w*0.5f,cy=r.y<divide ? divide*0.5f : (divide+H)*0.5f;
+        canvas.paint(cx-20,cy-20,cx+20,cy+20,[&](float x,float y) {
+            const float u=x-cx,v=y-cy;
+            float d=1e9f;
+            switch(button.icon) {
+                case SilkscreenIcon::home: d=silkscreenDiscGlyph(SilkscreenIcon::home,u/1.1f,v/1.1f)*1.1f;break;
+                case SilkscreenIcon::find: {
+                    // An open magnifier: ring and handle.
+                    d=std::min(ring(u,v,2.5f,-3,8)-1.3f,segment(u,v,-3.4f,2.6f,-10,9.5f)-2.2f);
+                    break;
+                }
+                case SilkscreenIcon::calc: {
+                    // A calculator: outlined body and display, three rows of three keys.
+                    d=std::fabs(deviceRoundedDistance(SDL_Rect{-9,-12,18,24},2.5f,u,v))-1.1f;
+                    d=std::min(d,std::fabs(box(u,v,-5.5f,-8.5f,5.5f,-3.5f))-0.8f);
+                    for(float kx:{-4.5f,0.f,4.5f})for(float ky:{0.5f,4.5f,8.5f})d=std::min(d,box(u,v,kx-1.4f,ky-1.3f,kx+1.4f,ky+1.3f)-0.3f);
+                    break;
+                }
+                case SilkscreenIcon::menu: {
+                    // A sheet with a dark title bar and a grid of entries, a small arrow by its top right.
+                    d=std::fabs(box(u,v,-10,-7,6,11))-1;
+                    d=std::min(d,box(u,v,-10,-7,6,-3.5f));
+                    for(float kx:{-6.f,-2.f,2.f})for(float ky:{0.f,3.6f,7.2f})d=std::min(d,box(u,v,kx-1.2f,ky-1.1f,kx+1.2f,ky+1.1f));
+                    const std::array<std::array<float,2>,3> head{{{7.5f,-1},{12.5f,-1},{10,2.5f}}};
+                    d=std::min({d,arc(u,v,6,-1,4,degrees(-90),degrees(0))-0.9f,polygon(u,v,head)});
+                    break;
+                }
+                default: break;
+            }
+            return canvas.edge(d);
         },[&](float,float,Rgb) {return ink;});
     }
 }
@@ -7089,6 +7333,11 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ux40: paintUxControls(canvas,profile,pressed,view);break;
         case DeviceControlStyle::th55: paintTh55Controls(canvas,profile,scaled ? profile.width : width*u,pressed);break;
         case DeviceControlStyle::vz90: paintVz90Controls(canvas,profile,pressed,stick.dial);break;
+        case DeviceControlStyle::visorGraphite:
+        case DeviceControlStyle::visorIce:
+        case DeviceControlStyle::visorBlue:
+        case DeviceControlStyle::visorOrange:
+        case DeviceControlStyle::visorGreen: paintVisorControls(canvas,profile,width*u,pressed,visorLook(profile.style));break;
         default: paintTxControls(canvas,profile,width*u,pressed);
     }
     if (stick.lampShown) {

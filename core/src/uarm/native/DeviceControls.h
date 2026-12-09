@@ -23,7 +23,8 @@ enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, ri
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
-                                deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90 };
+                                deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90,
+                                visorGraphite, visorIce, visorBlue, visorOrange, visorGreen };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -370,6 +371,33 @@ inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kin
     if(kind!=DeviceEmulatorKind::smartphone && bar!=DeviceEmulatorBar::phone)
         return profiles[9+3*(bar==DeviceEmulatorBar::numberedBelow)+width];
     return profiles[3*int(kind)+width];
+}
+// Handspring Visor body colours. The Visor and Visor Solo came in graphite only, the Visor Deluxe
+// in all five translucent ones.
+enum class VisorColour { graphite, ice, blue, orange, green };
+constexpr VisorColour visorDeluxeDefaultColour=VisorColour::green;
+// The Visor body under its 160-wide screen, 2 units per pixel, the whole body's width drawn at 0.78
+// of the real size so its rounded lower corners show: four round silver app keys (Date Book,
+// Address, To Do, Memo Pad) in a straight row, each pair in a shallow trough, and the two
+// half-dome scroll keys between them with a ridge of body between, over a flat chin. Each app key
+// hits its whole pocket. Power is on the body's left edge, not on this face.
+inline const DeviceControlProfile& visorControls(VisorColour colour) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {35,41,38,38}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {89,41,38,38}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {193,41,38,38}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {247,41,38,38}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {141,33,38,21}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {141,66,38,21}, "Down", DeviceControlIcon::down, 8},
+    };
+    static const DeviceControlProfile profiles[] = {
+        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorGraphite,0.5f,2},
+        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorIce,0.5f,2},
+        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorBlue,0.5f,2},
+        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorOrange,0.5f,2},
+        {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorGreen,0.5f,2},
+    };
+    return profiles[int(colour)];
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
@@ -1174,6 +1202,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::ux40: return ux40Profile;
         case DeviceArt::th55: return th55Profile;
         case DeviceArt::vz90: return vz90Profile;
+        case DeviceArt::visor:
+        case DeviceArt::visorSolo: return visorControls(VisorColour::graphite);
+        case DeviceArt::visorDeluxe: return visorControls(visorDeluxeDefaultColour);
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -2202,7 +2233,7 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 // rectangles only place the artwork.
 enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
-enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22 };
+enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor };
 struct SilkscreenButton {
     SDL_Rect bounds;
     const char* label;
@@ -2406,6 +2437,21 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     };
     static const DeviceSilkscreen n710cSilkscreen{320,144,n710c,std::size(n710c),{54,10,116,112},{174,10,90,112},
                                                   SilkscreenStyle::t415,1};
+    // Visor, Visor Deluxe and Visor Solo: the 3.1H ROMs' pen button list (Home, Menu, Calc and Find,
+    // as the IIIx's) and the Visor 3.52 ROM's 'silk' table, which adds abc, 123 and four 6x6 corner
+    // spots (0x1600-0x1603); only the lower left one, contrast, is printed. Doubled from row 160.
+    // Printed straight on the light panel: no discs, the side columns closed by full-height lines.
+    static const SilkscreenButton visor[] = {
+        {{0,8,54,56}, "Home", SilkscreenIcon::home},
+        {{0,64,54,56}, "Menu", SilkscreenIcon::menu},
+        {{266,8,54,56}, "Calc", SilkscreenIcon::calc},
+        {{266,64,54,56}, "Find", SilkscreenIcon::find},
+        {{54,92,36,28}, "Letter keyboard", SilkscreenIcon::letters},
+        {{230,92,36,28}, "Number keyboard", SilkscreenIcon::numbers},
+        {{0,108,12,12}, "Contrast", SilkscreenIcon::contrast},
+    };
+    static const DeviceSilkscreen visorSilkscreen{320,120,visor,std::size(visor),{54,8,124,112},{178,8,88,112},
+                                                  SilkscreenStyle::visor,2};
     static const DeviceSilkscreen none{0,0,nullptr,0,{0,0,0,0},{0,0,0,0}};
     switch(art) {
         case DeviceArt::e2: return e2Silkscreen;
@@ -2428,6 +2474,7 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::pilot5000: return pilotEarlySilkscreen;
         case DeviceArt::t615c: return t615cSilkscreen;
         case DeviceArt::n710c: return n710cSilkscreen;
+        case DeviceArt::visor: case DeviceArt::visorDeluxe: case DeviceArt::visorSolo: return visorSilkscreen;
         default: return none;
     }
 }
