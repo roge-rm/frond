@@ -744,8 +744,10 @@ struct Env final : public A32::UserCallbacks {
 #endif
     // Every page table entry is set here, which keeps the split tables and the arena in step.
     void SetPage(uint32_t page, uint8_t *entry) {
+        // A new fill with no record yet: NoteFilled marks its list straight after.
+        const bool fresh = keepOn && !(*pages)[page] && (recordAt.empty() || recordAt[page] == kNoRecord);
         (*pages)[page] = entry;
-        if (entry && !(uintptr_t(entry) & 1)) DomainGains(page);
+        if (entry && !(uintptr_t(entry) & 1) && !fresh) DomainGains(page);
         if (writeWords) (*writeWords)[page] = nullptr;
 #ifdef __aarch64__
         const uintptr_t host = uintptr_t(entry) & ~uintptr_t(1), offset = uintptr_t(page) << 12;
