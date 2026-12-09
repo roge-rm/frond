@@ -20,7 +20,7 @@
 // penRight, penTop to penBottom in LCD pixels).
 class SocRevo : public SoC {
    public:
-    static void PanelBounds(DeviceType5 device, int& left, int& top, int& right, int& bottom);
+    static void PanelBounds(DeviceType5 device, int& left, int& top, int& right, int& bottom, bool portrait = false);
     static constexpr int penLeft = -46, penTop = -18, penRight = 512, penBottom = 210;
 
     // device is the Revo, Revo Plus or 618c. rtcStart is the RTC's seconds at power on, from 2000-01-01 00:00
@@ -28,7 +28,8 @@ class SocRevo : public SoC {
     // engine (FastEngine says whether it is on). nullptr with the reason in error for a ROM image the device
     // doesn't take.
     static SocRevo* Create(const uint8_t* rom, size_t size, DeviceType5 device, uint32_t rtcStart, bool fast,
-                           std::string& error, uint32_t ram = 0, bool anyRom = false);
+                           std::string& error, uint32_t ram = 0, bool anyRom = false,
+                           WindermereMachine::NetPadDisplay netPadDisplay = {});
     bool HasCompactFlashSlot() const override { return deviceTypeHasCompactFlash5(device); }
     bool InsertCompactFlash(bool writeProtected) override { return machine->insertCompactFlash(writeProtected); }
     void EjectCompactFlash() override { machine->ejectCompactFlash(); }
@@ -94,6 +95,7 @@ class SocRevo : public SoC {
     bool Halted() const { return halted; }
     std::string StopText() const { return halted ? machine->stopText() : std::string(); }
     WindermereMachine& Machine() { return *machine; }
+    const WindermereMachine& Machine() const { return *machine; }
 
    protected:
     std::function<void()> CapturePeripheralInput() override;
@@ -103,9 +105,10 @@ class SocRevo : public SoC {
     void OnSetAudioQueue(struct AudioQueue*) override {}
     void OnSetPcmOutputEnabled() override {}
     void OnSetPcmSuspended() override {}
-    void OnSdInsert() override {}
+    void OnSdInsert() override;
+    void SetSdWriteProtect(bool locked) override;
     void OnSdRemount() override {}
-    void OnSdEject() override {}
+    void OnSdEject() override;
 
    private:
     SocRevo() = default;
@@ -121,6 +124,10 @@ class SocRevo : public SoC {
     bool KeySpot(KeyId key, unsigned& column, unsigned& row);
     bool keyDown(unsigned column, unsigned row) const;
     void setKey(unsigned column, unsigned row, bool down);
+    bool pcCardProtected = false;
+    bool isThera() const { return deviceTypeIsPsionThera5(device); }
+    bool isStrongArm() const { return deviceTypeIsPsionStrongArm5(device); }
+    bool isNetPad() const { return device == deviceTypePsionNetPad; }
     bool isGeofox() const { return device == deviceTypeGeofoxOne; }
 
     std::vector<uint8_t> rom, saved;
@@ -143,6 +150,8 @@ class SocRevo : public SoC {
     std::vector<Jam> jams;
     // The frame handed out, 0xffBBGGRR, and its rows changed since the last ResetPendingFrame.
     std::vector<uint32_t> pixels;
+    // StrongARM's last decoded frame. Empty when the LCD is blank.
+    std::vector<uint16_t> colourPixels;
     uint32_t dirtyFirst{UINT32_MAX}, dirtyLast{0};
     bool pending{false}, redraw{true};
     // Guest ns Run still owes the main loop, as cycles.

@@ -13,6 +13,8 @@
 #include "pxa_GPIO.h"
 
 struct WM9712L;
+class StateReader;
+class StateWriter;
 namespace frondRadio { class GsmModem; }
 
 struct AudioQueue;
@@ -28,6 +30,18 @@ enum WM9712LauxPin {  // Vref is 3.3v,
 struct WM9712L *wm9712LInit(struct PxaAC97 *ac97, struct PxaGpio *gpio, int8_t penDownPin,
                           int8_t irqPin = -1);
 void wm9712Lperiodic(struct WM9712L *wm);
+
+// Register and mono sample access for an AC-link outside the PXA controller.
+WM9712L* wm9712LInitStandalone();
+void wm9712LResetStandalone(WM9712L* wm);
+void wm9712LFreeStandalone(WM9712L* wm);
+void wm9712LStandaloneState(WM9712L* wm, StateReader& archive);
+void wm9712LStandaloneState(WM9712L* wm, StateWriter& archive);
+bool wm9712LReadRegister(WM9712L* wm, uint8_t address, uint16_t& value);
+bool wm9712LWriteRegister(WM9712L* wm, uint8_t address, uint16_t value);
+int16_t wm9712LMonoPlayback(const WM9712L* wm, int16_t sample);
+int16_t wm9712LMonoCapture(const WM9712L* wm, int16_t sample);
+bool wm9712LMonoCapturePowered(const WM9712L* wm);
 
 void wm9712LsetAuxVoltage(struct WM9712L *wm, enum WM9712LauxPin which, uint32_t mV);
 // The raw 12-bit conversion result for an aux input.

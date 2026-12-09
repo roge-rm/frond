@@ -24,6 +24,7 @@ constexpr unsigned ICACHE_FETCH_STATE_WORDS = 19;
 void icacheConfigureArm920(struct icache* ic);
 void icacheConfigureArm926(struct icache* ic);
 void icacheArm926InvalSetWay(struct icache* ic, uint32_t operand);
+void icacheConfigureSa1100(struct icache* ic, ArmCpu* cpu);
 void icacheArm920Control(struct icache* ic, bool enabled, bool roundRobin);
 // Fast: fetches go to word first and the model keeps no lines; null for Exact.
 // The CPU's FCSE PID, which the ARM920T's fetches add to VAs below 32 MB.

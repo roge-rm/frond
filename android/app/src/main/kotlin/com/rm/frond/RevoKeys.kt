@@ -55,10 +55,26 @@ object RevoKeys {
     private val usKeys = symbols(us = true)
 
     // The legend sets used by DeviceControls' revoArt.
-    enum class Layout { UK, US, UK_5MX, MC218, GERMAN, SERIES_5_UK, SERIES_5_GERMAN, SERIES_5_ITALIAN, SERIES_5_DUTCH, OSARIS_ENGLISH, OSARIS_FRENCH, GEOFOX_UK, GEOFOX_US }
+    enum class Layout { UK, US, SERIES_7, UK_5MX, MC218, GERMAN, SERIES_5_UK, SERIES_5_GERMAN, SERIES_5_ITALIAN, SERIES_5_DUTCH, OSARIS_ENGLISH, OSARIS_FRENCH, GEOFOX_UK, GEOFOX_US }
 
     // The 5mx's UK keyboard has @ under Fn on 4 and ~ shifted on the quote key, where the Revo has them the
     // other way round.
+    private val series7 = buildMap {
+        putAll(uk)
+        for ((code, legends) in listOf(
+            KeyEvent.KEYCODE_MINUS to "-_", KeyEvent.KEYCODE_EQUALS to "=+",
+            KeyEvent.KEYCODE_BACKSLASH to "\\~", KeyEvent.KEYCODE_SEMICOLON to ";:",
+            KeyEvent.KEYCODE_APOSTROPHE to "'@", KeyEvent.KEYCODE_COMMA to ",<",
+            KeyEvent.KEYCODE_PERIOD to ".>", KeyEvent.KEYCODE_SLASH to "/?",
+        )) {
+            put(legends[0], PalmKeys.Key(code))
+            put(legends[1], PalmKeys.Key(code, shift = true))
+        }
+        put('€', PalmKeys.Key(KeyEvent.KEYCODE_4, fn = true))
+        put('–', getValue('-'))
+        for (character in "#[]{}|×÷") remove(character)
+    }
+
     private val uk5mx = uk + mapOf(
         '@' to PalmKeys.Key(digit(3), fn = true),
         '~' to PalmKeys.Key(KeyEvent.KEYCODE_APOSTROPHE, shift = true),
@@ -205,6 +221,7 @@ object RevoKeys {
             else -> when (layout) {
                 Layout.UK -> uk
                 Layout.US -> usKeys
+                Layout.SERIES_7 -> series7
                 Layout.UK_5MX -> uk5mx
                 Layout.MC218 -> mc218
                 Layout.GERMAN -> this.german
@@ -235,6 +252,7 @@ object RevoKeys {
     fun forText(text: CharSequence, layout: Layout): List<PalmKeys.Key> = text.mapNotNull { forChar(it, layout) }
 
     fun layout(device: Device, model: PsionModel, coreLayout: String? = null): Layout = when {
+        device.psionSeries7Family -> Layout.SERIES_7
         device.geofox -> if (coreLayout == "us") Layout.GEOFOX_US else Layout.GEOFOX_UK
         device.osaris -> if (coreLayout == "french") Layout.OSARIS_FRENCH else Layout.OSARIS_ENGLISH
         device.psionSeries5 -> when (coreLayout) {
@@ -270,6 +288,10 @@ object RevoKeys {
     private val placedGeofox = placed - (KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9).toSet() -
         setOf(KeyEvent.KEYCODE_APOSTROPHE, KeyEvent.KEYCODE_COMMA, KeyEvent.KEYCODE_PERIOD) +
         (KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_EQUALS)
+    private val placedSeries7 = placed + setOf(
+        KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_BACKSLASH,
+        KeyEvent.KEYCODE_SEMICOLON, KeyEvent.KEYCODE_SLASH,
+    )
     private val placedFiveMx = placed + setOf(KeyEvent.KEYCODE_INSERT, KeyEvent.KEYCODE_MOVE_HOME, KeyEvent.KEYCODE_PAGE_UP)
     private const val COMMAND = KeyEvent.META_CTRL_ON or KeyEvent.META_META_ON
 
@@ -283,6 +305,7 @@ object RevoKeys {
         val positioned = when (layout) {
             Layout.UK, Layout.OSARIS_ENGLISH, Layout.OSARIS_FRENCH -> placed
             Layout.US -> placedUs
+            Layout.SERIES_7 -> placedSeries7
             Layout.GEOFOX_UK, Layout.GEOFOX_US -> placedGeofox
             else -> placedFiveMx
         }

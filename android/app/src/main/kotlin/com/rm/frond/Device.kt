@@ -28,7 +28,12 @@ data class CardFamily(
     val family: String, val minBytes: Long, val maxBytes: Long, val sizeRule: String,
     val runtimeSizes: List<Long> = emptyList(), val guestQualifiedSizes: List<Long> = emptyList(),
 ) {
-    val label: String get() = when (family) { "legacy-mmc-spi" -> "MMC"; "memory-stick" -> "Memory Stick"; else -> "SD" }
+    val label: String get() = when (family) {
+        "legacy-mmc-spi" -> "MMC"
+        "memory-stick" -> "Memory Stick"
+        "ata" -> "PC Card"
+        else -> "SD"
+    }
     val isStick: Boolean get() = family == "memory-stick"
     val protocol: String get() = if (family == "legacy-mmc-spi") "mmc" else "sd"
     fun accepts(bytes: Long): Boolean {
@@ -45,7 +50,12 @@ data class CardFamily(
 }
 
 data class StorageSlot(val id: Int, val label: Int, val kind: String, val families: List<CardFamily> = emptyList()) {
-    val title: String get() = if (stick) "Memory Stick" else "Card $label"
+    val title: String get() = when (kind) {
+        "memory-stick" -> "Memory Stick"
+        "pc-card" -> "PC Card"
+        "mmc" -> "MMC"
+        else -> "Card $label"
+    }
     val commandPrefix: String get() = when (id) { 0 -> "sd-"; 2 -> "sd2-"; else -> "ms-" }
     val stick: Boolean get() = kind == "memory-stick"
 }
@@ -198,8 +208,25 @@ data class Device internal constructor(
     val stickFamily: CardFamily get() = CardFamily("memory-stick", (msSizes.minOrNull() ?: 0).toLong() shl 20,
         (msSizes.maxOrNull() ?: 0).toLong() shl 20, "ms", msSizes.map { it.toLong() shl 20 })
     fun familiesOf(slot: StorageSlot): List<CardFamily> = if (slot.stick) listOf(stickFamily) else slot.families
-    val cardSupported: Boolean get() = sdSlot || memoryStick
-    val cardLabel: String get() = if (storageSlot == "memory-stick") "Memory Stick" else "SD card"
+    val series7: Boolean get() = id == "psion-series7"
+    val netBook: Boolean get() = id == "psion-netbook"
+    val netPad: Boolean get() = id == "psion-netpad"
+    val psionSeries7Family: Boolean get() = series7 || netBook
+    val psionRamSizes: List<Int> get() = when {
+        series7 -> listOf(16, 32)
+        netBook -> listOf(32, 64)
+        netPad -> listOf(16, 32, 64)
+        else -> emptyList()
+    }
+    val psionBootFiles: Boolean get() = psion5mxPro || netBook
+    val psionWaveLan: Boolean get() = netBook || netPad
+    val cardSupported: Boolean get() = sdSlot || memoryStick || storageSlot == "mmc" || psionSeries7Family
+    val cardLabel: String get() = when {
+        psionSeries7Family -> "PC Card"
+        storageSlot == "memory-stick" -> "Memory Stick"
+        storageSlot == "mmc" -> "MMC"
+        else -> "SD card"
+    }
     val treo650: Boolean get() = id == "palm-treo650"
     val nandBoot: Boolean get() = detectKind == 5
     val singleNand: Boolean get() = nandBoot || h4350
@@ -213,6 +240,7 @@ data class Device internal constructor(
         h4350 -> "DiskOnChip image"
         nandBoot -> "NAND image"
         psion5mxPro -> "Bootloader image (v1.09)"
+        netBook -> "Boot flash (v011)"
         deviceEmulator -> "Image file"
         runs68k || epoc || sibo || hp360lx -> "ROM image"
         else -> "NOR image"
@@ -251,7 +279,7 @@ data class Device internal constructor(
     val psionWithRecorder: Boolean get() = psionSeries5 || psion5mxFamily
     val psion5mxFamily: Boolean get() = isPsion5mxFamily(id)
     val psion5mxPro: Boolean get() = id == PSION_5MX_PRO_ID
-    val compactFlash: Boolean get() = zaurus || psionWithRecorder || osaris || geofox || hp360lx || runs(COMPACT_FLASH)
+    val compactFlash: Boolean get() = zaurus || psionWithRecorder || psionSeries7Family || osaris || geofox || hp360lx || runs(COMPACT_FLASH)
     val defaultEngine: Engine get() =
         if (coreDefaultsFast || zodiac || rx1950 || id in setOf("palm-tx", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-tg50")) Engine.FAST else Engine.EXACT
     // A 68k device has no JIT to pick and the HP 360LX always runs Exact.

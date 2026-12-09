@@ -68,7 +68,7 @@ fun MachineSettingsScreen(model: HomeModel) {
     val known = editing || form.device != null
     form.onDevice = { model.chooseMachine(it) }
     val zSetup = known && !editing && draft.device.zaurus
-    val proSetup = known && !editing && draft.device.psion5mxPro
+    val psionBootSetup = known && !editing && draft.device.psionBootFiles
     val ready = if (zSetup) draft.zaurus.ready(draft.device) else model.firmwareReady[draft.device] == true
     val th55Bluetooth by produceState<Boolean?>(null, draft.device.id, form.nor, form.busy, ready) {
         value = if (draft.device.id != "sony-clie-th55" || form.busy || editing) null else withContext(Dispatchers.IO) {
@@ -91,6 +91,9 @@ fun MachineSettingsScreen(model: HomeModel) {
     val pickPsionBoot = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.choosePsionBoot { it.copy(uri = uri.toString()) }
     }
+    val pickPsionCf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.choosePsionBoot { it.copy(existingCf = uri.toString()) }
+    }
     val pickThreeLink = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseSiboAccessories { it.copy(link = uri.toString(), fax = null) }
     }
@@ -100,7 +103,7 @@ fun MachineSettingsScreen(model: HomeModel) {
     val pickAcornSpell = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseSiboAccessories { it.copy(spell = uri.toString()) }
     }
-    if (zSetup || proSetup || known && !editing && draft.device.threeLinkRom) CopyingDialog(model)
+    if (zSetup || psionBootSetup || known && !editing && draft.device.threeLinkRom) CopyingDialog(model)
     model.alert?.let { (title, text) ->
         AlertDialog(onDismissRequest = { model.alert = null }, title = { Text(title) }, text = { Text(text) },
             confirmButton = { TextButton(onClick = { model.alert = null }) { Text("OK") } })
@@ -117,7 +120,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                         editing -> true
                         !known -> false
                         zSetup -> ready
-                        else -> (if (form.hasPicks) form.canImport else ready) && (!proSetup || draft.psionBoot.uri != null)
+                        else -> (if (form.hasPicks) form.canImport else ready) && (!psionBootSetup || draft.psionBoot.uri != null)
                     }
                     TextButton(onClick = {
                         if (editing || zSetup || !form.hasPicks) model.saveMachine()
@@ -155,13 +158,21 @@ fun MachineSettingsScreen(model: HomeModel) {
                             TextButton(onClick = { model.chooseSiboAccessories { it.copy(spell = null) } }) { Text("Clear Acorn Spell SSD") }
                     }
                 }
-                if (proSetup) {
+                if (psionBootSetup) {
                     val pick = draft.psionBoot
                     Header("Boot images")
-                    Choice("Boot source", pick.source, PsionProImages.Source.entries, { it.label }) { source ->
-                        if (pick.source != source) model.choosePsionBoot { PsionProImages.Pick(source) }
+                    if (draft.device.netBook) {
+                        SetupImagePicker("OS.IMG or nb_450uk.zip", pick.uri) { pickPsionBoot.launch(arrayOf("*/*")) }
+                        SetupImagePicker("Existing CompactFlash image (optional)", pick.existingCf) { pickPsionCf.launch(arrayOf("*/*")) }
+                        if (pick.existingCf != null) TextButton(onClick = { model.choosePsionBoot { it.copy(existingCf = null) } }) {
+                            Text("Create a new CompactFlash card")
+                        }
+                    } else {
+                        Choice("Boot source", pick.source, PsionProImages.Source.entries, { it.label }) { source ->
+                            if (pick.source != source) model.choosePsionBoot { PsionProImages.Pick(source) }
+                        }
+                        SetupImagePicker(pick.source.inputLabel, pick.uri) { pickPsionBoot.launch(arrayOf("*/*")) }
                     }
-                    SetupImagePicker(pick.source.inputLabel, pick.uri) { pickPsionBoot.launch(arrayOf("*/*")) }
                 }
                 if (zSetup) {
                     val picks = draft.zaurus
@@ -403,6 +414,22 @@ fun MachineSettingsScreen(model: HomeModel) {
                     Choice("Keyboard", draft.settings.geofoxKeyboard, listOf("", "uk", "us"),
                         { if (it.isEmpty()) "Automatic" else it.uppercase() }) {
                         model.changeMachineSettings(draft.settings.copy(geofoxKeyboard = it))
+                    }
+                }
+                if (!editing && draft.device.psionRamSizes.isNotEmpty()) {
+                    val sizes = draft.device.psionRamSizes
+                    Choice("RAM", draft.settings.strongArmRamMib.takeIf { it in sizes } ?: sizes.first(), sizes, { "$it MiB" }) {
+                        model.changeMachineSettings(draft.settings.copy(strongArmRamMib = it))
+                    }
+                }
+                if (!editing && draft.device.netPad) {
+                    Choice("Panel type", draft.settings.netPadPanel, listOf("reflective", "transflective"),
+                        { it.replaceFirstChar(Char::uppercaseChar) }) {
+                        model.changeMachineSettings(draft.settings.copy(netPadPanel = it))
+                    }
+                    Choice("Case orientation", draft.settings.netPadOrientation, listOf("landscape", "portrait"),
+                        { it.replaceFirstChar(Char::uppercaseChar) }) {
+                        model.changeMachineSettings(draft.settings.copy(netPadOrientation = it))
                     }
                 }
                 // A card for each slot of a two-slot machine.

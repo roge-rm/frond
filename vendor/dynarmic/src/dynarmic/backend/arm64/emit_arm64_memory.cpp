@@ -289,6 +289,17 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint).
     if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
+        // With frond_fcse_mva the entries are by MVA below 32 MiB (A32::UserConfig::frond_fcse_mva), in Wkey
+        // (Wscratch2) for the compares; the index bits are the address's.
+        const bool mva = ctx.conf.frond_fcse_pid_offset.has_value();
+        const oaknut::WReg Wkey = mva ? Wscratch2 : Xaddr.toW();
+        const auto key_into = [&code, &ctx, Xaddr](oaknut::WReg out, oaknut::WReg pid) {
+            code.LDR(pid, Xstate, *ctx.conf.frond_fcse_pid_offset);
+            code.TST(Xaddr.toW(), 0xfe000000);
+            code.CSEL(pid, pid, WZR, EQ);
+            code.ORR(out, pid, Xaddr.toW());
+        };
+        if (mva) key_into(Wscratch2, Wscratch2);
         code.LDR(Xscratch1, Xstate, offsetof(A32JitState, frond_cost_hint));
         oaknut::Label left;
         code.LDR(Wscratch0, Xscratch1, 3072 * 4);
@@ -308,10 +319,12 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
                 const SharedLabel thunk_entry = GenSharedLabel();
                 miss = &*thunk_entry;
                 const u32 through = ctx.frond_through;
-                ctx.deferred_emits.emplace_back([&code, &ctx, Xaddr, fallback, hit, thunk_entry, through] {
+                ctx.deferred_emits.emplace_back([&code, &ctx, Xaddr, fallback, hit, thunk_entry, through, mva, key_into] {
                     const std::ptrdiff_t before = code.offset();
                     code.l(*thunk_entry);
-                    code.MOV(Wscratch0, Xaddr.toW());
+                    // The thunk takes the MVA with frond_fcse_mva (Wscratch2 has been reused).
+                    if (mva) key_into(Wscratch0, Wscratch1);
+                    else code.MOV(Wscratch0, Xaddr.toW());
                     code.MOV(Xscratch1, through);
                     EmitRelocation(code, ctx, LinkTarget::FrondStoreThunk);
                     code.CBNZ(Wscratch0, *fallback);
@@ -322,13 +335,13 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
             code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
             code.ADD(Wscratch0, Wscratch0, 1024);
             code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
-            code.EOR(Wscratch0, Wscratch0, Xaddr.toW());
+            code.EOR(Wscratch0, Wscratch0, Wkey);
             code.CMP(Wscratch0, 15);
             code.B(LS, *hit);
             code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
             code.ADD(Wscratch0, Wscratch0, 12320 / 4);
             code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
-            code.EOR(Wscratch0, Wscratch0, Xaddr.toW());
+            code.EOR(Wscratch0, Wscratch0, Wkey);
             code.CMP(Wscratch0, 15);
             code.B(HI, *miss);
             code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
@@ -352,7 +365,7 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
         } else {
             code.UBFX(Wscratch0, Xaddr.toW(), 5, 10);
             code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
-            code.EOR(Wscratch0, Wscratch0, Xaddr.toW());
+            code.EOR(Wscratch0, Wscratch0, Wkey);
             code.CMP(Wscratch0, 31);
             code.B(HI, *fallback);
         }
@@ -376,11 +389,25 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
                 table = Xscratch1;
             }
         }
+        if (ctx.conf.frond_fcse_pid_offset) {
+            // Below 32 MiB the tables are kept by MVA (A32::UserConfig::frond_fcse_mva), and their entries are
+            // the host page less the MVA page.
+            ASSERT(!ctx.conf.frond_split_write_table);
+            code.LDR(Wscratch1, Xstate, *ctx.conf.frond_fcse_pid_offset);
+            code.TST(Xaddr.toW(), 0xfe000000);
+            code.CSEL(Wscratch1, Wscratch1, WZR, EQ);
+            code.ORR(Wscratch1, Wscratch1, Xaddr.toW());
+            code.UBFX(Xscratch0, Xscratch1, page_bits, valid_page_index_bits);
+            code.LDR(Xscratch0, table, Xscratch0, LSL, 3);
+            code.CBZ(Xscratch0, *fallback);
+            return std::make_pair(Xscratch0, Xscratch1);
+        }
         code.UBFX(Xscratch0, Xaddr, page_bits, valid_page_index_bits);
         code.LDR(Xscratch0, table, Xscratch0, LSL, 3);
         code.CBZ(Xscratch0, *fallback);
         return std::make_pair(Xscratch0, Xaddr);
     }
+    ASSERT(!ctx.conf.frond_fcse_pid_offset);
 
     if (ctx.conf.silently_mirror_page_table || unused_top_bits == 0) {
         code.UBFX(Xscratch0, Xaddr, page_bits, valid_page_index_bits);

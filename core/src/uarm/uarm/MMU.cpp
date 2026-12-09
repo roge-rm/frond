@@ -402,6 +402,22 @@ MMUTranslateResult mmuTranslateInspectAccess(ArmMmu* mmu, uint32_t addr, bool pr
     if (fsr) return TRANSLATE_RESULT_FAULT(fsr);
     return uint64_t((addr & 0xfff) | (entry.pa << 12));
 }
+bool mmuInspectReadWithoutFill(ArmMmu* mmu, uint32_t address, bool privileged, MMUTranslateResult& result) {
+    if (mmu->transTablPA == MMU_DISABLED_TTP) {
+        if (mmu->staleOn) return false;
+        result = address;
+        return true;
+    }
+    if (mmu->tlb[address >> 12].gen == mmu->gen) {
+        result = mmuTranslateCached<false>(mmu, address, privileged);
+        return MMU_TRANSLATE_RESULT_OK(result);
+    }
+    uint8_t access;
+    bool uniform;
+    result = translateAndCache(mmu, address, privileged, false, true, true, &access, &uniform);
+    return MMU_TRANSLATE_RESULT_OK(result) && !uniform;
+}
+
 // Privileged, and reads skip the permission check, so a debugger or the JIT's code map
 // sees every mapped page.
 MMUTranslateResult mmuTranslateInspect(ArmMmu* mmu, uint32_t addr, bool write) {
@@ -515,6 +531,18 @@ bool mmuPageWhollyAllowed(struct ArmMmu *mmu, uint32_t va, bool privileged, bool
         if (!MMU_TRANSLATE_RESULT_OK(r) || r != first + q) return false;
     }
     return true;
+}
+
+// Of va's four 1 KB subpages, those (bit q for subpage q) a store is allowed to in this mode, at pa's page
+// plus q KB. For a page whose subpages have different APs, which the TLB doesn't hold as one.
+uint32_t mmuPageWriteSubpages(struct ArmMmu *mmu, uint32_t va, bool privileged, uint32_t pa) {
+    if (mmu->transTablPA == MMU_DISABLED_TTP) return 15;
+    uint32_t allowed = 0;
+    for (uint32_t q = 0; q < 4; q++) {
+        const MMUTranslateResult r = translateAndCache(mmu, (va & ~0xfffu) + (q << 10), privileged, true, true);
+        if (MMU_TRANSLATE_RESULT_OK(r) && MMU_TRANSLATE_RESULT_PA(r) == (pa & ~0xfffu) + (q << 10)) allowed |= 1u << q;
+    }
+    return allowed;
 }
 
 bool mmuAccessReadable(struct ArmMmu *mmu, uint32_t access, bool privileged) {

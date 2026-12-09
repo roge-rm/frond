@@ -180,14 +180,28 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
 
     fun insertCompactFlash(uri: Uri) {
         if (!compactFlash) throw Failed("Choose the CompactFlash slot.")
+        insertRawAtaImage(uri, "cf-insert", "CompactFlash")
+    }
+
+    fun createPcCard(mib: Int) {
+        if (!device.psionSeries7Family || slot != 0) throw Failed("Choose the PC Card slot.")
+        run("sd-create", mib.toString())
+    }
+
+    fun insertPcCard(uri: Uri) {
+        if (!device.psionSeries7Family || slot != 0) throw Failed("Choose the PC Card slot.")
+        insertRawAtaImage(uri, "sd-insert", "PC Card")
+    }
+
+    private fun insertRawAtaImage(uri: Uri, command: String, label: String) {
         val state = state()
-        if (state != State.NONE && state != State.EJECTED) throw Failed("Eject the CompactFlash card first.")
+        if (state != State.NONE && state != State.EJECTED) throw Failed("Eject the $label card first.")
         folder.mkdirs()
-        val image = File(folder, "incoming-cf.img")
+        val image = File(folder, "incoming-ata.img")
         try {
             if (!copyIn(uri, image, ZaurusImages.MAX_EXTERNAL_CF_BYTES) || image.length() < 512 || image.length() % 512 != 0L)
-                throw Failed("Choose a raw CompactFlash image up to 2 GiB with 512-byte sectors.")
-            run("cf-insert", image.absolutePath)
+                throw Failed("Choose a raw $label image up to 2 GiB with 512-byte sectors.")
+            run(command, image.absolutePath)
         } finally {
             image.delete()
         }

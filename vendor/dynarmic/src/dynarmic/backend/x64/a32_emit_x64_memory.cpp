@@ -74,6 +74,11 @@ void A32EmitX64::GenFastmemFallbacks() {
                 for (const auto& [bitsize, callback] : write_callbacks) {
                     code.align();
                     write_fallbacks[std::make_tuple(ordered, bitsize, vaddr_idx, value_idx)] = code.getCurr<void (*)()>();
+                    if (conf.frond_write_words && conf.page_table && !conf.fastmem_pointer && !ordered && bitsize <= 32 &&
+                        vaddr_idx != 14 && value_idx != 14) {
+                        // Left out of the cache's space like the store thunk, so the cache clears where it would without it.
+                        code.FrondPreludeExtra(EmitFrondWriteWords(bitsize, vaddr_idx, value_idx));
+                    }
                     ABI_PushCallerSaveRegistersAndAdjustStack(code);
                     if (vaddr_idx == code.ABI_PARAM3.getIdx() && value_idx == code.ABI_PARAM2.getIdx()) {
                         code.xchg(code.ABI_PARAM2, code.ABI_PARAM3);
@@ -132,6 +137,80 @@ void A32EmitX64::GenFastmemFallbacks() {
     }
 }
 
+// Frond: a write fallback's first part with A32::UserConfig::frond_write_words. An aligned store to a page whose
+// word mask is set and has the store's word clear is made to the page table's host page (bit 0, the write protect
+// bit, masked off) and returns; anything else falls through to the callback with every register as it was.
+// Returns its size, padded to 16 bytes with int3 before the slow path's pops so the rest of the fallback lies as
+// it would without it.
+size_t A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_idx) {
+    const u8* const start = code.getCurr<const u8*>();
+    int picks[2], n = 0;
+    for (int idx : {0, 1, 2, 3}) {
+        if (n < 2 && idx != vaddr_idx && idx != value_idx) picks[n++] = idx;
+    }
+    const Xbyak::Reg64 a{picks[0]}, b{picks[1]}, vaddr{vaddr_idx}, value{value_idx};
+    Xbyak::Label slow, slow_popped;
+    if (bitsize > 8) {
+        code.test(vaddr.cvt32(), static_cast<u32>(bitsize / 8 - 1));
+        code.jnz(slow_popped, code.T_NEAR);
+    }
+    // The page index, by MVA below 32 MiB with frond_fcse_mva.
+    const auto page_index = [&] {
+        code.mov(a.cvt32(), vaddr.cvt32());
+        if (conf.frond_fcse_mva) {
+            Xbyak::Label above;
+            code.cmp(a.cvt32(), 0x02000000);
+            code.jae(above);
+            code.or_(a.cvt32(), dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
+            code.L(above);
+        }
+        code.shr(a.cvt32(), 12);
+    };
+    code.push(a);
+    code.push(b);
+    page_index();
+    code.mov(b, mcl::bit_cast<u64>(conf.frond_write_words));
+    code.mov(b, qword[b + a * 8]);
+    code.test(b, b);
+    code.jz(slow, code.T_NEAR);
+    code.mov(a.cvt32(), vaddr.cvt32());
+    code.shr(a.cvt32(), 2);
+    code.and_(a.cvt32(), 1023);
+    code.bt(qword[b], a);
+    code.jc(slow, code.T_NEAR);
+    page_index();
+    code.mov(b, qword[r14 + a * 8]);
+    code.and_(b, -2);
+    code.jz(slow, code.T_NEAR);
+    code.mov(a.cvt32(), vaddr.cvt32());
+    code.and_(a.cvt32(), 0xfff);
+    switch (bitsize) {
+    case 8:
+        code.mov(byte[b + a], value.cvt8());
+        break;
+    case 16:
+        code.mov(word[b + a], value.cvt16());
+        break;
+    default:
+        code.mov(dword[b + a], value.cvt32());
+        break;
+    }
+    code.pop(b);
+    code.pop(a);
+    code.ret();
+    // The slow path's two pops take one byte each (a and b are rax to rbx).
+    constexpr size_t tail = 2;
+    while ((static_cast<size_t>(code.getCurr<const u8*>() - start) + tail) % 16)
+        code.int3();
+    code.L(slow);
+    code.pop(b);
+    code.pop(a);
+    code.L(slow_popped);
+    const size_t bytes = static_cast<size_t>(code.getCurr<const u8*>() - start);
+    ASSERT(bytes % 16 == 0);
+    return bytes;
+}
+
 // Frond: the write buffer store thunk (A32::UserConfig::frond_cost_hint's page, state and index). Called from a
 // store whose hint entries missed, with the address in edi and the block's cycles through the store in esi, it
 // runs the XScale write buffer model's store (Frond's cpuPrvBufferedStore) when the store's page is noted there,
@@ -140,6 +219,7 @@ void A32EmitX64::GenFastmemFallbacks() {
 // as the callback would leave them. ZF set when it did, clear (nothing changed) for the callback to do it.
 // Keeps every register.
 void A32EmitX64::GenFrondStoreThunk() {
+    // With frond_fcse_mva blocks pass it the MVA, by which its page entries and the page table are kept.
     if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.page_table) return;
     code.align();
     frond_store_thunk = code.getCurr();

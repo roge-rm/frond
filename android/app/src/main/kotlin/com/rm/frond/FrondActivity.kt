@@ -445,10 +445,11 @@ open class FrondActivity : SDLActivity() {
             arguments += nor
             if (device.sibo && machineSettings.siboRamKib != 0 && machineSettings.siboRamKib in device.siboRamSizes) arguments += listOf("--ram-kib", machineSettings.siboRamKib.toString())
             if (device.psionSeries5) arguments += listOf("--ram-size", machineSettings.series5RamMib.toString())
+            arguments += machineSettings.strongArmArguments(device)
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
             if (!device.singleNand && !device.ipaq210 && !device.clieHhe && File(nand).isFile) arguments += listOf("--nand", nand)
-            if (device.psion5mxPro && machineFolder != null) arguments += PsionProImages.arguments(machineFolder)
+            if (device.psionBootFiles && machineFolder != null) arguments += PsionProImages.arguments(machineFolder, device.netBook)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
             if (File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
                 arguments += "--any-firmware"
@@ -585,7 +586,7 @@ open class FrondActivity : SDLActivity() {
         // Not while the file view has the card out: the slot must load swapped until it's back.
         machineFolder()?.let {
             Cards.clearSwap(it, if (it.canonicalFile == SdCard.editing?.canonicalFile) SdCard.editingSlot else null)
-            if (launchDevice().psion5mxPro && sessionFile(it) != null) PsionProImages.discard(it)
+            if (launchDevice().psionBootFiles && sessionFile(it) != null) PsionProImages.discard(it)
         }
     }
 
@@ -763,11 +764,13 @@ open class FrondActivity : SDLActivity() {
 
     // Follow the program uses the orientation shown by the Zodiac or Zaurus.
     private fun orientationRequest() =
-        if (followsProgram()) Orientation.programRequest(guestOrientation) ?: ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (followsProgram()) Orientation.programRequest(guestOrientation)
+            ?: if (launchDevice().netPad && machineSettings.netPadOrientation == "portrait") ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else settings.orientation.request
 
     private fun followsProgram() = settings.orientation == Orientation.PROGRAM &&
-        launchDevice().let { it.zodiac || it.zaurus }
+        launchDevice().let { it.zodiac || it.zaurus || it.netPad }
 
     // The guest OS's orientation, as SysGetOrientation numbers it; 0 until the core says. UI thread.
     private var guestOrientation = 0
@@ -826,7 +829,7 @@ open class FrondActivity : SDLActivity() {
             return true
         }
         // Type characters from phone keys that have no position on the Psion keyboard.
-        if (launchDevice().epoc && !leaving && !ControllerMap.fromController(event)) {
+        if (launchDevice().epoc && !launchDevice().netPad && !leaving && !ControllerMap.fromController(event)) {
             val psionLayout = RevoKeys.layout(launchDevice(), machineSettings.psionModel, psionKeyboardLayout ?: machineSettings.geofoxKeyboard.takeIf { launchDevice().geofox })
             RevoKeys.hardwareKey(event.keyCode, event.metaState, event.unicodeChar, psionLayout)?.let { key ->
                 if (event.action == android.view.KeyEvent.ACTION_DOWN) PalmKeyboard.press(key, RevoKeys.heldModifiers(event.metaState))
@@ -1385,6 +1388,12 @@ open class FrondActivity : SDLActivity() {
     fun readKeyboard() {
         if (launchDevice().isDana()) {
             keyboardButton?.visibility = if (leaving || touchHidden) View.GONE else View.VISIBLE
+            return
+        }
+        if (launchDevice().netPad) {
+            keyboardAttached = false
+            bar.keyboardKey = false
+            syncCorner()
             return
         }
         // The soft keyboard types on the Psion or HP 360LX's built-in keyboard.

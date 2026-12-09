@@ -19,7 +19,7 @@ namespace frondRadio {
 // A local baseband. UART and radio time are provided by the board.
 class GsmModem {
 public:
-    enum class Protocol { broadcom, deviceEmulator };
+    enum class Protocol { broadcom, deviceEmulator, netPad };
     explicit GsmModem(std::unique_ptr<frondNet::IpNetwork> network,
                       std::unique_ptr<CellularLink> link = {},
                       Protocol protocol = Protocol::broadcom);
@@ -48,6 +48,7 @@ public:
     void SendVoice(int16_t sample);
     int16_t ReceiveVoice();
     static constexpr uint32_t voiceRate = 8000;
+    bool PacketDataConnected() const;
     bool Pending() const { return !out.empty(); }
     int Read();
     bool SetMessagingRouter(std::shared_ptr<MessagingRouter> router, std::string_view number, MessagingCapabilities capabilities);
@@ -83,6 +84,7 @@ public:
 
         for (unsigned channel = 0; channel < channelCount; ++channel) {
             helper.DoBool(open[channel]).Do32(smsLength[channel]);
+            if (protocol == Protocol::netPad) helper.DoBool(channelEcho[channel]);
             if (smsLength[channel] > 176 || !BufferState(helper, lines[channel], maxLine)) return false;
         }
         for (auto& pdu : inbox)
@@ -135,6 +137,9 @@ private:
 
     static constexpr unsigned maxPayload = 31, maxLine = 512;
     static constexpr unsigned channelCount = 64;
+    // N1 in the netPad EPOC multiplexer defaults.
+    static constexpr unsigned netPadPayload = 20;
+    unsigned PayloadLimit() const { return protocol == Protocol::netPad ? netPadPayload : maxPayload; }
     std::unique_ptr<frondNet::IpNetwork> network;
     std::unique_ptr<CellularLink> link;
     std::shared_ptr<MessagingRouter> messaging;
@@ -142,14 +147,14 @@ private:
     MessagingCapabilities messagingCapabilities;
     std::unique_ptr<frondModem::PppServer> ppp;
     const Protocol protocol;
-    Cmux mux{maxPayload};
+    Cmux mux{PayloadLimit()};
     CaifFrame caif;
     uint8_t caifChannel = 0;
     std::array<std::string, channelCount> lines;
     std::array<unsigned, channelCount> smsLength{};
     std::array<std::vector<uint8_t>, 20> inbox;
     unsigned messageReference = 0;
-    std::array<bool, channelCount> open{};
+    std::array<bool, channelCount> open{}, channelEcho{};
     std::deque<uint8_t> out;
     bool powered = false;
     bool multiplexed = false;

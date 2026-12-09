@@ -199,6 +199,9 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
         QFile archive(path);
         if (archive.open(QIODevice::ReadOnly) && isClieHhe(clieArchive(archive).device)) return path;
     }
+    QFile possibleBootFlash(path);
+    if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
+        return path;
     const auto result = frondZodiacRom::extractFile(path.toStdString());
     if (result.status == frondZodiacRom::Result::Status::notUpdate) return path;
     if (result.status == frondZodiacRom::Result::Status::error) {
@@ -223,6 +226,9 @@ inline Device detectPicked(const QString& path) {
         const auto clie = clieArchive(archive).device;
         if (isClieHhe(clie) && pickerOffers(int(clie))) return clie;
     }
+    QFile possibleBootFlash(path);
+    if (possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
+        return Device(deviceTypePsionNetBook);
     if (QFileInfo(path).isFile() && frondZodiacRom::looksLikeUpdateFile(path.toStdString()))
         for (auto device : devices)
             if (takesZodiacUpdate(device)) return device;

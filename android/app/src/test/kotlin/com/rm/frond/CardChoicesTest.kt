@@ -54,7 +54,7 @@ class CardChoicesTest {
     // ---- Sizes ----
 
     @Test fun typesShowWhenSomeDeviceTakesThem() {
-        assertEquals(listOf("sd", "ms", "ms-pro"), CardChoices.kindsTaken())
+        assertEquals(listOf("sd", "pc-card", "ms", "ms-pro"), CardChoices.kindsTaken())
         assertEquals(listOf("sd"), CardChoices.kindsFor(tx))
         assertEquals(listOf("ms", "ms-pro"), CardChoices.kindsFor(tg50))
         assertEquals(listOf("sd"), CardChoices.kindsTaken(listOf(tx, e2)))
@@ -104,9 +104,10 @@ class CardChoicesTest {
         val none = ByteArray(8)
         assertEquals(listOf("ms"), CardChoices.imageKinds("FRONDMS\u0000".toByteArray(), 100))
         assertEquals(emptyList<String>(), CardChoices.imageKinds("FRONDSD\u0000".toByteArray(), 32L shl 20))
-        assertEquals(listOf("sd"), CardChoices.imageKinds(none, 64L shl 20))
-        assertEquals(listOf("sd", "ms-pro"), CardChoices.imageKinds(none, 256L shl 20))
-        assertEquals(emptyList<String>(), CardChoices.imageKinds(none, (16L shl 20)))
+        assertEquals(listOf("sd", "mmc", "pc-card"), CardChoices.imageKinds(none, 64L shl 20))
+        assertEquals(listOf("sd", "mmc", "pc-card", "ms-pro"), CardChoices.imageKinds(none, 256L shl 20))
+        assertEquals(listOf("mmc"), CardChoices.imageKinds(none, 16L shl 20))
+        assertEquals(emptyList<String>(), CardChoices.imageKinds(none, (8L shl 20) + 512))
         assertEquals(emptyList<String>(), CardChoices.imageKinds(none, (64L shl 20) + 1))
     }
 
@@ -132,9 +133,9 @@ class CardChoicesTest {
         assertEquals(4, CardChoices.stickOfLogicalBytes(494L * 8192))
         assertEquals(32, CardChoices.stickOfLogicalBytes(1982L * 16384))
         assertNull(CardChoices.stickOfLogicalBytes(128L shl 20))
-        assertEquals(listOf("ms", "sd"), CardChoices.imageKinds(none, 7934L * 16384))
-        assertEquals(listOf("ms", "sd"), CardChoices.imageKinds(none, 3966L * 16384))
-        assertEquals(listOf("ms"), CardChoices.imageKinds(none, 1982L * 16384))
+        assertEquals(listOf("ms", "sd", "pc-card"), CardChoices.imageKinds(none, 7934L * 16384))
+        assertEquals(listOf("ms", "sd", "mmc", "pc-card"), CardChoices.imageKinds(none, 3966L * 16384))
+        assertEquals(listOf("ms", "mmc"), CardChoices.imageKinds(none, 1982L * 16384))
         assertEquals(listOf("ms"), CardChoices.imageKinds(none, 494L * 8192))
         assertEquals(listOf("sd"), CardChoices.imageKinds(none, 7934L * 16384, listOf(e2)))
     }
@@ -225,6 +226,22 @@ class CardChoicesTest {
             assertEquals(listOf(true, false, false, false, false), options.map { it.checked })
             assertEquals(listOf(tx1, e2m, holding, linked, running).map { it.canonicalFile }, options.map { it.dir.canonicalFile })
         }
+    }
+
+    @Test fun linkOptionsIncludeNetPadForMmc() {
+        val netPad = machine("Warehouse", Device.byId("psion-netpad")!!)
+        val palm = machine("Palm", tx)
+        val mmc = card("Maps").copy(type = "mmc")
+        assertTrue(Cards.writeCard(Cards.entryDir(library, mmc.id), mmc))
+
+        val choice = CardChoices.linkOptions(sessions, mmc.id).single()
+        assertEquals(Cards.SlotRef(netPad), choice.ref)
+        assertTrue(choice.enabled)
+        assertNull(Cards.setLinks(sessions, mmc.id, listOf(choice.ref)))
+        assertTrue(CardChoices.linkOptions(sessions, mmc.id).single().checked)
+
+        val sd = card("Games")
+        assertEquals(Cards.SlotRef(palm), CardChoices.linkOptions(sessions, sd.id).single().ref)
     }
 
     // Unlinking from the running machine keeps every other machine's link and the card it holds.

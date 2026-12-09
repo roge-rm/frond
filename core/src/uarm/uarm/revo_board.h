@@ -13,9 +13,15 @@
 #include "revo_eeprom.h"
 
 struct WindermereOptions {
-    enum class Asic { windermere, eiger7110, eiger7111, eigerGeofox };
+    enum class Asic { windermere, eiger7110, eiger7111, eigerGeofox, sa1100, sa1110 };
     Asic asic = Asic::windermere;
     bool series5mx = false;
+    bool thera = false;
+    bool netBook = false;
+    bool netPad = false;
+    bool netPad247 = false;
+    bool netPadTransflective = false;
+    bool netPadPortrait = false;
     bool bootFlash = false;
     // CPU model and CP15 ID for this board.
     ArmCpuModel cpuModel = ArmCpuModel::arm710t;
@@ -25,10 +31,14 @@ struct WindermereOptions {
     // On boards with two chips a zero CS1 size means both chips are the same size.
     uint32_t romChipBytes = 4u << 20;
     uint32_t romChip1Bytes = 0;
-    uint32_t cs1Bytes() const { return bootFlash || asic == Asic::eiger7111 ? 0 : romChip1Bytes ? romChip1Bytes : romChipBytes; }
+    bool strongArm() const { return asic == Asic::sa1100 || asic == Asic::sa1110; }
+    uint32_t cs1Bytes() const {
+        if (bootFlash || asic == Asic::eiger7111 || strongArm()) return 0;
+        return romChip1Bytes ? romChip1Bytes : romChipBytes;
+    }
     // DRAM on the first bank (0xc0000000), repeating through its 256 MiB; the other three banks are empty.
     uint32_t ramBytes = 8u << 20;
-    // Zero puts all DRAM in the first bank. A smaller size splits it across the first two banks.
+    // Zero puts all DRAM in the first bank. Otherwise this is the size of each populated bank.
     uint32_t ramBankBytes = 0;
     // Board inputs on ports A to E where the pin isn't driven (keys come in through keyboardRows).
     // ASSUMPTION "Revo idle pins": all low (no dock, no DC) until M6 reads what each pin means, but PD7,

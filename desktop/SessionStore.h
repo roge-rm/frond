@@ -188,6 +188,8 @@ struct Preferences {
     // Psion Revo Plus: the Diamond Mako model (US locale) instead of the Revo Plus (UK).
     bool mako{false};
     int series5RamMib{8};
+    int strongArmRamMib{0};
+    bool netPadTransflective{false}, netPadPortrait{false};
     int siboRamKib{0};
     QString workaboutSerial;
     bool workaboutNicd{false};
@@ -365,6 +367,10 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->mdeCom3 = mde.value("com3").toString("off");
     result->mdeInfrared = mde.value("infrared").toString("off");
     result->mako = object.value("psionModel").toString() == QLatin1String("mako");
+    const int strongArmRam = object.value("strongArmRamMib").toInt();
+    if (strongArmRam == 16 || strongArmRam == 32 || strongArmRam == 64) result->strongArmRamMib = strongArmRam;
+    result->netPadTransflective = object.value("netPadPanel").toString() == "transflective";
+    result->netPadPortrait = object.value("netPadOrientation").toString() == "portrait";
     if (object.value("infrared").isString()) {
         result->infrared = object.value("infrared").toString();
         result->serial = object.value("serial").toString("off");
@@ -422,6 +428,9 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
         object.insert("deviceEmulator", mde);
     }
     if (prefs.mako) object.insert("psionModel", "mako");
+    if (prefs.strongArmRamMib) object.insert("strongArmRamMib", prefs.strongArmRamMib);
+    if (prefs.netPadTransflective) object.insert("netPadPanel", "transflective");
+    if (prefs.netPadPortrait) object.insert("netPadOrientation", "portrait");
     if (prefs.geofoxRamMib == 4) object.insert("geofoxRamMib", 4);
     if (!prefs.geofoxKeyboard.isEmpty()) object.insert("geofoxKeyboard", prefs.geofoxKeyboard);
     if (prefs.siboRamKib) object.insert("siboRamKib", prefs.siboRamKib);
@@ -1795,13 +1804,21 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         if (!marker.open(QIODevice::WriteOnly) || marker.write(info.device.toUtf8()) < 0) return fail(failed);
         const auto prefs = preferencesPath(info.path);
         if (QFileInfo::exists(prefs)) jobs.append({prefs, preferencesPath(frond)});
-        if (frondFirmware::isPsionPro(device)) {
+        if (frondFirmware::psionBootSetup(device)) {
+            const bool netBook = frondFirmware::isNetBook(device);
             const QFileInfo card(fromDir + '/' + psionProBootCard);
             const QFileInfo os(fromDir + '/' + psionProBootOs);
-            const auto& input = os.isFile() ? os : card;
-            if (!input.isFile() || input.isSymLink()) return fail(QStringLiteral("The Series 5mx Pro boot image is missing."));
+            const auto& input = netBook || os.isFile() ? os : card;
+            if (!input.isFile() || input.isSymLink())
+                return fail(netBook ? QStringLiteral("The netBook OS image is missing.")
+                                    : QStringLiteral("The Series 5mx Pro boot image is missing."));
             jobs.append({input.absoluteFilePath(), dest + '/' + input.fileName()});
             total += input.size();
+            if (netBook && card.exists()) {
+                if (!card.isFile() || card.isSymLink()) return fail(QStringLiteral("The netBook CompactFlash image can't be copied."));
+                jobs.append({card.absoluteFilePath(), dest + '/' + card.fileName()});
+                total += card.size();
+            }
         }
     }
     if (frondFirmware::isSibo(device) && !siboCardJobs(fromDir, dest, jobs, total)) return fail(failed);
@@ -2230,7 +2247,7 @@ inline bool isMachineFolder(const QString& dir) {
     if (!info.isDir() || info.isSymLink()) return false;
     const auto entries = QDir(dir).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
     QString stem;
-    bool zaurus = false, hasCf = false, psionPro = false, sibo = false;
+    bool zaurus = false, hasCf = false, psionBoot = false, sibo = false;
     for (const auto& candidate : {info.fileName(), QStringLiteral("session")}) {
         const auto file = dir + '/' + candidate + ".frond";
         const QFileInfo session(file);
@@ -2240,7 +2257,7 @@ inline bool isMachineFolder(const QString& dir) {
         const auto device = frondFirmware::deviceFromId(header.device);
         zaurus = frondFirmware::isZaurus(device);
         hasCf = frondFirmware::hasCompactFlash(header.device);
-        psionPro = frondFirmware::isPsionPro(device);
+        psionBoot = frondFirmware::psionBootSetup(device);
         sibo = frondFirmware::isSibo(device);
         stem = candidate;
         break;
@@ -2256,7 +2273,7 @@ inline bool isMachineFolder(const QString& dir) {
         }
         if (!entry.isFile() || entry.isSymLink() || !machineFileName(name)) return false;
         if (psionProBootInput(name)) {
-            if (!psionPro) return false;
+            if (!psionBoot) return false;
             continue;
         }
         if (zaurusFileName(name) && !zaurus && !(hasCf && compactFlashFileName(name))) return false;

@@ -67,16 +67,17 @@ struct Jit::Impl {
             , polyfill_options(GenPolyfillOptions(block_of_code))
             , conf(std::move(conf))
             , jit_interface(jit) {
-        // Frond: the store thunk's code is left out of the space the cache fills (BlockOfCode::frond_logical_size).
-        if (this->conf.frond_cost_hint) {
+        // Frond: the store thunk's and the store word masks' code is left out of the space the cache fills
+        // (BlockOfCode::frond_logical_size).
+        if (this->conf.frond_cost_hint || this->conf.frond_write_words) {
             block_of_code.frond_logical_size = this->conf.code_cache_size;
             space_remaining.store(block_of_code.SpaceRemaining(), std::memory_order_release);
         }
     }
 
-    // Frond: with the cost hint, room for the store thunk's calls beyond code_cache_size.
+    // Frond: with the cost hint or store word masks, room for their code beyond code_cache_size.
     static size_t FrondCodeBuffer(const A32::UserConfig& conf) {
-        return conf.code_cache_size + (conf.frond_cost_hint ? conf.code_cache_size / 2 : 0);
+        return conf.code_cache_size + (conf.frond_cost_hint || conf.frond_write_words ? conf.code_cache_size / 2 : 0);
     }
 
     // Stops the worker before any member goes (libc++'s unique_ptr destructor clears the
@@ -433,6 +434,7 @@ public:
     Jit::FrondLiveState FrondLiveStateNow() {
         return {block_of_code.FrondTicksPtr(), &jit_state.frond_cycles_in_block, &jit_state.frond_block_guard};
     }
+    u32* FrondFcsePidSlot() { return &jit_state.frond_fcse_pid; }
 
     Jit::CompileStats GetCompileStats() const {
         Jit::CompileStats stats = compile_thread ? compile_thread->GetStats() : Jit::CompileStats{};
@@ -666,6 +668,10 @@ void Jit::FrondChargeTicks(std::int64_t ticks) {
 
 Jit::FrondLiveState Jit::FrondLiveStateNow() {
     return impl->FrondLiveStateNow();
+}
+
+std::uint32_t* Jit::FrondFcsePidSlot() {
+    return impl->FrondFcsePidSlot();
 }
 
 std::uint32_t Jit::FrondBlockGuardNow() const {

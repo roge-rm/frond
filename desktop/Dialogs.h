@@ -18,12 +18,16 @@ class QGroupBox;
 class QScrollArea;
 class DanaViewControls;
 
-// The device's size in the window's pixels at 1x: its layout with the keyboard, jog controls and screen-only choices.
-QSize deviceWindowSize(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false);
+// The device's size in the window's pixels at 1x: its layout with the keyboard, jog controls and screen-only choices,
+// and for the netPad its case orientation.
+QSize deviceWindowSize(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
+                       bool portrait = false);
 // The window scale in quarter steps for a Size choice (Fit and Whole steps look at the screen).
-int sizeChoiceQuarters(int size, frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false);
+int sizeChoiceQuarters(int size, frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
+                       bool portrait = false);
 // Window scale in quarters that fits the screen, from the layout the core draws for the device.
-int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false);
+int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
+                         bool portrait = false);
 
 // Fills a speed combo with the choices for the device family (data is the core's name), keeping name selected.
 void fillSpeedBox(QComboBox* box, bool m68k, const QString& name);
@@ -78,6 +82,10 @@ class MachineSettings : public QWidget {
     QLabel* osarisRamLabel;
     QComboBox* geofoxRam;
     QLabel* geofoxRamLabel;
+    QComboBox* strongArmRam;
+    QLabel* strongArmRamLabel;
+    QWidget* netPadSettings;
+    QComboBox *netPadPanel, *netPadOrientation;
     QComboBox* geofoxKeyboard;
     QLabel* geofoxKeyboardLabel;
     bool newMachine{false};
@@ -183,6 +191,7 @@ class FirmwareDialog : public QDialog {
     void offerCards(const QString& sessions);
     QStringList chosenCards() const;
     QString psionBootSource() const;
+    QString netBookCardSource() const;
     bool psionBootUsesCard() const;
     QString storeZaurus(QString& path);
     QString storeSiboAccessories(const QString& folder) const;
@@ -201,6 +210,8 @@ class FirmwareDialog : public QDialog {
     QComboBox* psionBootMode{nullptr};
     QLineEdit* psionBoot{nullptr};
     QLabel* psionBootLabel{nullptr};
+    QLineEdit* netBookCard{nullptr};
+    QLabel* netBookCardLabel{nullptr};
     QLineEdit *cfImage{nullptr}, *cfArchive{nullptr};
     QSpinBox* cfSize{nullptr};
     QLabel* cfWarning{nullptr};

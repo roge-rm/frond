@@ -39,7 +39,7 @@ class HhePrismCf final : public HheWifiCf {
     void write(uint32_t offset, uint16_t value);
     uint16_t transferAux(bool write, uint16_t value);
 
-    Dcf660w prism{Dcf660w::Model::sychip};
+    Dcf660w prism{Dcf660w::Variant::sychip};
     bool powered = false;
     bool auxEnabled = false;
     bool bootstrap = true;

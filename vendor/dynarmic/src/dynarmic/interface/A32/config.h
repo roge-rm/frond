@@ -245,6 +245,21 @@ struct UserConfig {
     /// MemoryWrite callbacks. x64 and arm64.
     bool page_table_write_protect_bit = false;
 
+    /// Frond: with page_table_write_protect_bit, a store that would go to its MemoryWrite callback
+    /// first looks at frond_write_words[addr >> 12]. When that isn't null it points at a mask of the
+    /// page's 4-byte words (16 u64, bit (addr >> 2) & 63 of entry (addr >> 8) & 15), and an aligned
+    /// store of at most 32 bits to a word whose bit is clear goes to the page table's host page
+    /// (frond_read_page_table on arm64) instead, as if the page were writable. The owner keeps the
+    /// pointers and masks right for every store. Not with fastmem. x64 and arm64.
+    const std::uint64_t* const* frond_write_words = nullptr;
+
+    /// Frond: the FCSE. Loads and stores to an address below 32 MiB look up the page table (and frond_write_words)
+    /// at address | PID instead, PID being the FCSE PID (bits 31:25) the owner keeps at Jit::FrondFcsePidSlot, so
+    /// the tables are kept by modified virtual address. The memory callbacks still get the address. Not with
+    /// fastmem. The cost hint's line entries are compared and its store thunk called with the MVA too, as the
+    /// owner's data cache model notes MVAs. x64, and arm64 with the split page tables.
+    bool frond_fcse_mva = false;
+
     /// Frond: a data cache hint in front of every page table load and store, emitted while
     /// *frond_cost_hint_on is set when a block is compiled. frond_cost_hint points at, by
     /// byte offset: 0, 1024 load entries by VA[14:5] (the entry is va & ~31 when the line

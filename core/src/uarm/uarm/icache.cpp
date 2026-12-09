@@ -10,8 +10,15 @@
 
 #include "CPU.h"
 #include "arm920_state.h"
+#include "sa1100_cost.h"
 #include "cputil.h"
 #include "xscale_cost.h"
+
+void icacheConfigureSa1100(struct icache* ic, ArmCpu* cpu) {
+    ic->sa1100Cpu = cpu;
+    ic->sa1100HasLines = false;
+    std::memset(ic->sa1100Victim, 0, sizeof(ic->sa1100Victim));
+}
 
 void icacheConfigureArm920(struct icache* ic) {
     ic->arm920 = true;
@@ -173,7 +180,8 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     bool cacheable;
     if (!icachePrvTranslateV4T<true>(ic, va, privileged, fsr, pa, cacheable)) return false;
     const bool cached = ic->arm920Enabled && !ic->arm920LeanWord && cacheable;
-    if (!cached) {
+    const auto fetchUncached = [&] {
+        if (ic->sa1100Cpu) cpuSa1100BusCharge(ic->sa1100Cpu, Sa1100Bus::read);
         if (size == 2) {
             uint16_t halfword;
             if (memInstructionFetch<2>(ic->mem, pa, &halfword)) {
@@ -183,7 +191,8 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
         } else if (memInstructionFetch<4>(ic->mem, pa, word)) return true;
         *fsr = 8;  // External abort on an instruction access.
         return false;
-    }
+    };
+    if (!cached && !ic->sa1100HasLines) return fetchUncached();
     constexpr unsigned ways = arm926 ? 4 : 64;
     const unsigned set = armCacheSet<arm926>(va);
     const unsigned wayBase = armCacheWayBase<arm926>(set);
@@ -208,15 +217,32 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
         *from = &line;
         return true;
     }
+    if (!cached) return fetchUncached();
     uint32_t words[8];
-    for (unsigned i = 0; i < 8; ++i) {
-        if (!memInstructionFetch<4>(ic->mem, maskLine(pa) + i * 4, words + i)) {
-            *fsr = 8;
-            return false;
+    const uint32_t basePa = maskLine(pa);
+    uint64_t burst[4];
+    if (ic->sa1100Cpu && memIsBufferRange(ic->mem, basePa, sizeof burst, false) &&
+        memInstructionFetch<32>(ic->mem, basePa, burst)) {
+        for (unsigned i = 0; i < 4; ++i) {
+            words[2 * i] = uint32_t(burst[i]);
+            words[2 * i + 1] = uint32_t(burst[i] >> 32);
+        }
+    } else {
+        for (unsigned i = 0; i < 8; ++i) {
+            if (!memInstructionFetch<4>(ic->mem, basePa + i * 4, words + i)) {
+                *fsr = 8;
+                return false;
+            }
         }
     }
     unsigned victim;
-    if (ic->arm920RoundRobin) victim = ic->arm920Victim[set]++ & (ways - 1);
+    if (ic->sa1100Cpu) {
+        ic->sa1100HasLines = true;
+        // Put each pair of StrongARM's 32-way sets in one 64-way ARM920T set.
+        const unsigned sa1100Set = (va >> 5) & 15;
+        victim = (ic->sa1100Victim[sa1100Set]++ & 31) | ((sa1100Set & 8) << 2);
+        cpuSa1100BusCharge(ic->sa1100Cpu, Sa1100Bus::fill);
+    } else if (ic->arm920RoundRobin) victim = ic->arm920Victim[set]++ & (ways - 1);
     else {
         // A repeatable pseudo-random victim, without a claim about hardware cycle timing.
         ic->arm920Random = ic->arm920Random * 1664525u + 1013904223u;
@@ -287,11 +313,12 @@ bool icacheArm920Word(struct icache* ic, uint32_t va, bool privileged,
 }
 
 void icacheArm920PrepareMmuSwitch(struct icache* ic, uint32_t nextPc, bool privileged) {
-    uint32_t words[2]{};
-    uint8_t faults[2]{};
+    uint32_t words[3]{};
+    uint8_t faults[3]{};
     uint_fast8_t fsr = 0;
     unsigned count = 0;
-    while (count < 2) {
+    const unsigned prefetched = ic->sa1100Cpu ? 3 : 2;
+    while (count < prefetched) {
         const bool ok = icacheArm920Word(ic, nextPc + count * 4, privileged, &fsr, words + count);
         faults[count] = ok ? 0 : fsr;
         ++count;
@@ -521,6 +548,7 @@ bool icacheFetchUnwatched(const struct icache* ic) { return ic->fetchUnwatched; 
 
 static void icacheInvalWhole(struct icache* ic, bool guest) {
     ic->arm920Prefetched = false;  // a word runStep saved is gone with the cache
+    ic->sa1100HasLines = false;
 #ifdef FROND_DYNARMIC
     if (ic->invalHook) ic->invalHook(ic->invalHookCtx, 0, 0, guest);
 #else
@@ -745,9 +773,9 @@ bool icacheFetch(struct icache* ic, uint32_t va, bool privileged, uint_fast8_t* 
         if (!icachePrvArm920Fetch<armKindIsArm926(msys)>(ic, va, sz, privileged, fsrP, &word, &from)) return false;
         if (ic->arm920ContinuationCount) {
             --ic->arm920ContinuationCount;
-            if (ic->arm920ContinuationCount) {
-                ic->arm920Continuation[0] = ic->arm920Continuation[1];
-                ic->arm920ContinuationFault[0] = ic->arm920ContinuationFault[1];
+            for (unsigned i = 0; i < ic->arm920ContinuationCount; ++i) {
+                ic->arm920Continuation[i] = ic->arm920Continuation[i + 1];
+                ic->arm920ContinuationFault[i] = ic->arm920ContinuationFault[i + 1];
             }
             ic->arm920ContinuationPc += 4;
         }
@@ -775,16 +803,27 @@ bool icacheFetch(struct icache* ic, uint32_t va, bool privileged, uint_fast8_t* 
             } else {
                 const unsigned slot = (va & 31) / 4;
                 if (!(from->armDecoded & (1u << slot))) {
-                    auto& m = ic->arm920DecodedArm[(word ^ (word >> 12) ^ (word >> 24)) & 4095];
-                    if (!m.valid || m.word != word) {
-                        m.decoded = cpuDecodeArm<msys>(word);
-                        m.cost = icachePrvCost<4>(ic, word);
-                        m.word = word;
-                        m.valid = true;
+                    // The StrongARM line runner can use the next decoded slot without repeating fetch.
+                    const unsigned end = ic->sa1100Cpu ? 8 : slot + 1;
+                    for (unsigned i = slot; i < end; ++i) {
+                        if (from->armDecoded & (1u << i)) break;
+                        const uint32_t next = from->words[i];
+                        auto& m = ic->arm920DecodedArm[(next ^ (next >> 12) ^ (next >> 24)) & 4095];
+                        if (!m.valid || m.word != next) {
+                            m.decoded = cpuDecodeArm<msys>(next);
+                            m.cost = icachePrvCost<4>(ic, next);
+                            m.word = next;
+                            m.valid = true;
+                        }
+                        from->armExec[i] = m.decoded;
+                        from->armCost[i] = m.cost;
+                        from->armDecoded |= uint8_t(1u << i);
+                        const bool branch = (next & 0x0e000000) == 0x0a000000;
+                        const bool pcResult = (next & 0x0c00f000) == 0x0000f000 ||
+                                              (next & 0x0c10f000) == 0x0410f000 ||
+                                              (next & 0x0e108000) == 0x08108000;
+                        if (branch || pcResult) break;
                     }
-                    from->armExec[slot] = m.decoded;
-                    from->armCost[slot] = m.cost;
-                    from->armDecoded |= uint8_t(1u << slot);
                 }
                 instr = word;
                 decoded = from->armExec[slot];

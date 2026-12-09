@@ -61,7 +61,10 @@ inline bool psionPath(const std::string& path, char drive, std::string& out, boo
 // didn't, once the checkpoint is loaded.
 using PsionSettle = std::function<bool(bool ok, std::string& message)>;
 // The Psion's own clock as Unix time, so the link doesn't move it.
-inline uint32_t psionUnixTime(WindermereMachine& machine) { return uint32_t(machine.soc.rtc.seconds + 946684800u); }
+inline uint32_t psionUnixTime(WindermereMachine& machine) {
+    const auto* strongArm = machine.strongArmSoc();
+    return (strongArm ? strongArm->rtcSeconds() : machine.soc.rtc.seconds) + 946684800u;
+}
 
 inline PsionJobReply runPsionJob(SocRevo& soc, const PsionJob& job, bool checkpoint, const std::function<bool()>& cancelled,
                                  uint64_t expectedBytes = 0, const PsionSettle& settle = {},

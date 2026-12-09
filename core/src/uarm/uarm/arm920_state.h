@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "sa1100_cost.h"
+
 // Guest-visible ARM920T state between two run calls: registers, CP15, the TLB and both caches.
 // cpuArm920CaptureState fills it and cpuArm920ApplyState puts it back; translated code and
 // decoded lines are host caches and are dropped instead.
@@ -92,6 +94,34 @@ struct Arm920SavedState {
         a.DoBool(guardWrite).DoBool(guardActive);
     }
 };
+struct Sa1100SavedState : Arm920SavedState {
+    struct ReadBuffer {
+        uint32_t mva, words[8];
+        uint8_t count, fsr;
+    } readBuffers[4]{};
+    Sa1100WriteBuffer writeBuffer{};
+    uint64_t costClock = 0;
+    uint8_t instructionVictims[16]{}, miniVictims[8]{};
+    bool clockSwitch = false, fullClock = false, userReadBuffer = false;
+
+    template <class A> void state(A& a) {
+        a.Do64(costClock).DoBool(clockSwitch).DoBool(fullClock).DoBool(userReadBuffer);
+        a.DoBuffer(instructionVictims, 16).DoBuffer(miniVictims, 8);
+        a.Do32(writeBuffer.next);
+        for (auto& ready : writeBuffer.ready) a.Do64(ready);
+        for (auto& buffer : readBuffers) {
+            a.Do32(buffer.mva).DoBuffer32(buffer.words, 8).Do8(buffer.count).Do8(buffer.fsr);
+            a.Require(buffer.count == 0 || buffer.count == 1 || buffer.count == 4 || buffer.count == 8,
+                      "StrongARM read buffer size");
+            a.Require(!buffer.count || !(buffer.mva & (4u * buffer.count - 1)), "StrongARM read buffer address");
+        }
+        a.Require(writeBuffer.next < Sa1100WriteBuffer::entries, "StrongARM write buffer index");
+        for (auto ready : writeBuffer.ready)
+            a.Require(ready <= costClock || ready - costClock <= 128, "StrongARM write deadline");
+        for (auto victim : miniVictims) a.Require(victim < 2, "StrongARM mini-cache replacement");
+    }
+};
+
 #if defined(__GLIBCXX__) && defined(__x86_64__)
 static_assert(sizeof(Arm920SavedState) == 43328, "update the state lists and stateVersion");
 #endif

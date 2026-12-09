@@ -12,8 +12,8 @@
 // Attribute addresses are PC Card bus addresses. I/O accesses are 16-bit words.
 class Dcf660w {
    public:
-    enum class Model { dlink, sychip };
-    explicit Dcf660w(Model model = Model::dlink);
+    enum class Variant { prism, hermes, sychip };
+    explicit Dcf660w(Variant variant = Variant::prism);
     void Reset();
     uint8_t ReadAttribute(uint32_t address) const;
     void WriteAttribute(uint32_t address, uint8_t value);
@@ -56,7 +56,7 @@ class Dcf660w {
     uint16_t ReadBap(Bap& bap);
     void WriteBap(Bap& bap, uint16_t value);
 
-    Model model;
+    Variant variant;
     uint8_t option{0};
     bool enabled{false}, associated{false}, networkAvailable{false};
     uint32_t associationDelay{0};

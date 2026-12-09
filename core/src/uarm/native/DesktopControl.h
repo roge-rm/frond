@@ -626,7 +626,7 @@ class DesktopControl {
         if (command == "cf-state")
             return {true, "card", !store.initialized() ? "none" : inserted ? "inserted" : "ejected"};
         const bool puttingIn = command == "cf-put-in" && !frondMachine::endsWith(path, " ejected");
-        if (device == deviceTypeGeofoxOne && static_cast<SocRevo&>(soc).Machine().geofoxModemInserted() &&
+        if (device == deviceTypeGeofoxOne && static_cast<SocRevo&>(soc).Machine().pcCardModemInserted() &&
             (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
             return {false, "busy", "Eject the PC Card modem first."};
         if (deviceTypeIsZaurus5(device) && static_cast<SocPXA&>(soc).GetSpitzCfNetwork() != SpitzCfNetwork::off &&
@@ -718,13 +718,6 @@ class DesktopControl {
         using frondPlp::Remote;
         const auto device = revo.GetDeviceType();
         const bool hasContacts = device != deviceTypePsionSeries5 && device != deviceTypeOregonOsaris && device != deviceTypeGeofoxOne;
-        const bool overInfrared = (device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris || device == deviceTypeGeofoxOne) &&
-                                  revo.Machine().infraredPowered();
-        if (overInfrared && ctx.infrared && ctx.infrared->Active())
-            return {false, "busy", "The infrared port is in use. Set Infrared to Off first."};
-        const std::string state = SerialState(ctx);
-        if (!overInfrared && state != "off" && state.rfind("off ", 0) != 0)
-            return {false, "busy", "The serial port is in use (" + state + "). Set Serial to Off first."};
         // A closed channel counts as cancelled here, so the job lets go of the port before the throw.
         const auto cancelled = [this, job] {
             try {
@@ -733,6 +726,28 @@ class DesktopControl {
                 return true;
             }
         };
+        auto& machine = revo.Machine();
+        if (deviceTypeIsPsionStrongArm5(device) && revo.PowerSleeping()) {
+            // EPOC closes SIR on suspend and reopens it after resume.
+            psionIrLink.reset();
+            revo.JamKey(keyIdPower, 100);
+            const uint64_t hz = revo.CoreHz();
+            const uint64_t resumeEnd = revo.GetTime() + 400000000;
+            while (!revo.Halted() && revo.GetTime() < resumeEnd) {
+                if (cancelled()) return {false, "cancelled", "Cancelled."};
+                revo.Run(hz / 50, hz);
+            }
+            revo.SetFramebufferDirty();
+        }
+        const bool overInfrared = deviceTypeIsPsionStrongArm5(device)
+            ? machine.infraredOn()
+            : (device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris || device == deviceTypeGeofoxOne) &&
+                machine.infraredPowered();
+        if (overInfrared && ctx.infrared && ctx.infrared->Active())
+            return {false, "busy", "The infrared port is in use. Set Infrared to Off first."};
+        const std::string state = SerialState(ctx);
+        if (!overInfrared && state != "off" && state.rfind("off ", 0) != 0)
+            return {false, "busy", "The serial port is in use (" + state + "). Set Serial to Off first."};
         auto run = [&](frondNative::PsionJob work, bool checkpoint, uint64_t bytes = 0,
                        const frondNative::PsionSettle& settle = {}) {
             if (!overInfrared && ctx.wprtPrinter && ctx.wprtPrinter->Active())
@@ -977,6 +992,15 @@ class DesktopControl {
     }
 
     Reply dispatch(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (command == "scan-barcode") {
+            if (ctx.soc->GetDeviceType() == deviceTypePsionNetPad) {
+                std::string error;
+                if (!static_cast<SocRevo&>(*ctx.soc).Machine().scanNetPadBarcode(path, error))
+                    return {false, "scanner", error};
+                return {true, "done", {}};
+            }
+            return dispatchSibo(ctx, "sibo-barcode-scan", path);
+        }
         if (command.rfind("sibo-", 0) == 0) return dispatchSibo(ctx, command, path);
         if (command.rfind("zaurus-pc-link-", 0) == 0) {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()) || !ctx.usb)
@@ -1018,7 +1042,8 @@ class DesktopControl {
             return {true, result.code, result.message};
         }
         if (command == "psion-case") {
-            if (!deviceTypeIsPsionEpoc5(ctx.soc->GetDeviceType()) || ctx.soc->GetDeviceType() == deviceTypeGeofoxOne)
+            const auto device = ctx.soc->GetDeviceType();
+            if (!deviceTypeIsPsionEpoc5(device) || device == deviceTypeGeofoxOne || device == deviceTypePsionNetPad)
                 return {false, "unsupported", "This device has no Psion case switch."};
             auto& psion = static_cast<SocRevo*>(ctx.soc)->Machine();
             if (!path.empty()) {
@@ -1027,6 +1052,18 @@ class DesktopControl {
                 psion.setCaseOpen(path == "open");
             }
             return {true, "hardware", psion.caseOpen() ? "open" : "closed"};
+        }
+        if (command == "psion-power" || command == "netpad-display") {
+            if (ctx.soc->GetDeviceType() != deviceTypePsionNetPad)
+                return {false, "unsupported", "This command requires a netPad."};
+            if (!path.empty()) return {false, "argument", "This command takes no argument."};
+            if (command == "psion-power") {
+                ctx.soc->JamKey(keyIdPower, 120);
+                return {true, "button", {}};
+            }
+            const auto& machine = static_cast<const SocRevo*>(ctx.soc)->Machine();
+            return {true, "netpad-display", std::string(machine.netPadTransflective() ? "transflective" : "reflective") +
+                                                (machine.netPadPortrait() ? " portrait" : " landscape")};
         }
         if (command == "psion-keyboard-state") {
             const auto device = ctx.soc->GetDeviceType();
@@ -1084,19 +1121,68 @@ class DesktopControl {
                 return {false, "card", "Eject the current card first."};
             return {true, "hp-cf-socket", hp.CfInPcCard() ? "pc-card" : "cf"};
         }
-        if (command == "geofox-modem" || command == "geofox-modem-state") {
-            if (ctx.soc->GetDeviceType() != deviceTypeGeofoxOne)
-                return {false, "unsupported", "This command requires a Geofox One."};
+        if (command == "wavelan-card" || command == "wavelan-card-state") {
+            if (ctx.soc->GetDeviceType() != deviceTypePsionNetBook && ctx.soc->GetDeviceType() != deviceTypePsionNetPad)
+                return {false, "unsupported", "WaveLAN is unavailable for this machine."};
             auto& machine = static_cast<SocRevo&>(*ctx.soc).Machine();
-            if (command == "geofox-modem") {
-                if (path != "modem" && path != "off")
-                    return {false, "argument", "Use modem or off."};
+            if (command == "wavelan-card") {
+                if (path != "on" && path != "off") return {false, "argument", "Use on or off."};
                 std::string error;
-                if (!machine.setGeofoxModem(path == "modem", error)) return {false, "card", error};
+                if (!machine.setWaveLan(path == "on", error)) return {false, "card", error};
             } else if (!path.empty()) {
                 return {false, "argument", "This command takes no argument."};
             }
-            return {true, "geofox-modem", machine.geofoxModemState()};
+            return {true, "wavelan-card", machine.waveLanAssociated() ? "connected" :
+                                         machine.waveLanInserted() ? "inserted" : "off"};
+        }
+        if (command == "netpad-gsm-card" || command == "netpad-gsm-card-state") {
+            if (ctx.soc->GetDeviceType() != deviceTypePsionNetPad)
+                return {false, "unsupported", "This command requires a netPad."};
+            auto& machine = static_cast<SocRevo&>(*ctx.soc).Machine();
+            if (command == "netpad-gsm-card") {
+                if (path != "on" && path != "off") return {false, "argument", "Use on or off."};
+                if (!machine.netPadGsmSupported())
+                    return {false, "unsupported", "GSM/GPRS requires netPad ROM build 247."};
+                std::string error;
+                if (!machine.setNetPadGsm(path == "on", error)) return {false, "card", error};
+            } else if (!path.empty()) {
+                return {false, "argument", "This command takes no argument."};
+            }
+            return {true, "netpad-gsm-card", !machine.netPadGsmSupported() ? "unsupported" :
+                                              machine.netPadGsmConnected() ? "connected" :
+                                              machine.netPadGsmInserted() ? "inserted" : "off"};
+        }
+        if (command == "netbook-ethernet" || command == "netbook-ethernet-state") {
+            if (ctx.soc->GetDeviceType() != deviceTypePsionNetBook)
+                return {false, "unsupported", "This command requires a netBook."};
+            auto& machine = static_cast<SocRevo&>(*ctx.soc).Machine();
+            if (command == "netbook-ethernet") {
+                if (path != "ethernet" && path != "off") return {false, "argument", "Use ethernet or off."};
+                std::string error;
+                if (!machine.setPcCardEthernet(path == "ethernet", error)) return {false, "card", error};
+            } else if (!path.empty()) {
+                return {false, "argument", "This command takes no argument."};
+            }
+            return {true, "netbook-ethernet", machine.pcCardEthernetInserted() ? "ethernet" : "off"};
+        }
+        const bool series7Modem = command == "series7-modem" || command == "series7-modem-state";
+        if (series7Modem || command == "geofox-modem" || command == "geofox-modem-state") {
+            const auto device = series7Modem ? deviceTypePsionSeries7 : deviceTypeGeofoxOne;
+            const auto* name = series7Modem ? "series7-modem" : "geofox-modem";
+            if (ctx.soc->GetDeviceType() != device &&
+                !(series7Modem && ctx.soc->GetDeviceType() == deviceTypePsionNetBook))
+                return {false, "unsupported", series7Modem ? "This command requires a Series 7 or netBook." :
+                                                            "This command requires a Geofox One."};
+            auto& machine = static_cast<SocRevo&>(*ctx.soc).Machine();
+            if (command == name) {
+                if (path != "modem" && path != "off")
+                    return {false, "argument", "Use modem or off."};
+                std::string error;
+                if (!machine.setPcCardModem(path == "modem", error)) return {false, "card", error};
+            } else if (!path.empty()) {
+                return {false, "argument", "This command takes no argument."};
+            }
+            return {true, name, machine.pcCardModemState()};
         }
         if (command == "hp-pc-card") {
             if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
@@ -1963,6 +2049,17 @@ class DesktopControl {
             if (wifiInserted) return {false, "busy", "Eject the Palm Wi-Fi Card first."};
         }
         if (command == "sd-state") return {true, "card", !sdCardInitialized() ? "none" : ctx.soc->SdInserted() ? "inserted" : "ejected"};
+        const auto cardDevice = ctx.soc->GetDeviceType();
+        const bool ataCard = deviceTypeIsPsionThera5(cardDevice);
+        const bool mmc = cardDevice == deviceTypePsionNetPad;
+        const std::string cardName = ataCard ? "PC Card" : mmc ? "MMC" : "SD card";
+        if (ataCard &&
+            (command == "sd-create" || command == "sd-insert" || command == "sd-reinsert" || command == "sd-put-in")) {
+            const auto& machine = static_cast<SocRevo&>(*ctx.soc).Machine();
+            if (machine.pcCardModemInserted()) return {false, "busy", "Eject the PC Card modem first."};
+            if (machine.pcCardEthernetInserted()) return {false, "busy", "Eject the PC Card Ethernet card first."};
+            if (machine.waveLanInserted()) return {false, "busy", "Eject the WaveLAN card first."};
+        }
         if (command == "sd-create" || command == "sd-insert") {
             if (ctx.soc->SdInserted()) return {false, "busy", "Eject the current card before replacing it."};
             const auto device = ctx.soc->GetDeviceType();
@@ -1975,7 +2072,8 @@ class DesktopControl {
             } else {
                 struct stat st{};
                 if (::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
-                    (!frondSd::validSize(uint64_t(st.st_size)) || !frondNative::sdImageFits(device, uint64_t(st.st_size))))
+                    ((!frondSd::validSize(uint64_t(st.st_size)) && !mmc && !ataCard) ||
+                     !frondNative::sdImageFits(device, uint64_t(st.st_size))))
                     return {false, "size", frondNative::sdImageSizes(device)};
                 result = frondNative::loadSdImage(ctx.sessionFolder, device, path, progress);
             }
@@ -1983,7 +2081,9 @@ class DesktopControl {
             frondNative::slotCards().sdProtected = false;
             ctx.soc->SetSdWriteProtect(false);
             ctx.soc->SdInsert();
-            return {true, "inserted", "SD card inserted."};
+            if ((mmc || ataCard) && !ctx.soc->SdInserted())
+                return {false, "card", "Could not insert the " + cardName + "."};
+            return {true, "inserted", cardName + " inserted."};
         }
         if (command == "sd-take-out") {
             if (!sdCardInitialized()) return {false, "empty", "This session has no card."};
@@ -2009,25 +2109,25 @@ class DesktopControl {
             ctx.soc->SetSdWriteProtect(protect);
             if (ejected) return {true, "ejected", "SD card is ready to reinsert."};
             ctx.soc->SdInsert();
-            return {true, "inserted", "SD card inserted."};
+            return {true, "inserted", cardName + " inserted."};
         }
         if (command == "sd-eject") {
             if (!sdCardInitialized() || !ctx.soc->SdInserted()) return {false, "empty", "No card is inserted."};
             ctx.soc->SdEject();
             frondNative::noteEjected(*ctx.soc);
-            return {true, "ejected", "SD card ejected. Its contents remain in this session."};
+            return {true, "ejected", cardName + " ejected. Its contents remain in this session."};
         }
         if (command == "sd-reinsert") {
             if (!sdCardInitialized()) return {false, "empty", "This session has no card."};
             ctx.soc->SdInsert();
-            return {true, "inserted", "SD card inserted."};
+            return {true, "inserted", cardName + " inserted."};
         }
         if (command == "sd-export") {
             if (!sdCardInitialized()) return {false, "empty", "This session has no card."};
             if (ctx.soc->SdInserted()) return {false, "busy", "Eject the card before exporting its image."};
             const auto result = frondNative::exportSd(path, sdProgress(job));
             if (!result.ok) return {false, result.code, result.message};
-            return {true, "exported", "SD image exported."};
+            return {true, "exported", ataCard ? "PC Card image exported." : mmc ? "MMC image exported." : "SD image exported."};
         }
         if (command.rfind("sd2-", 0) == 0) return dispatchSecondSd(ctx, command, path, job);
         if (command == "save") {

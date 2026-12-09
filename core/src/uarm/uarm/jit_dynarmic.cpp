@@ -42,6 +42,7 @@ namespace {
 
 using namespace Dynarmic;
 using PageTable = std::array<std::uint8_t *, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>;
+using WordTable = std::array<const std::uint64_t *, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>;
 #ifdef FROND_GUEST_MEMORY_PLATFORM
 static_assert(JitFastmemArena::pageCount == A32::UserConfig::NUM_PAGE_TABLE_ENTRIES);
 #endif
@@ -90,6 +91,9 @@ struct Stats {
     // PID came back, compile-thread blocks installed under another PID than the one they were fetched under,
     // and suspended pages whose blocks at their MVA a later flush dropped.
     uint64_t suspends = 0, resumes = 0, otherPidInstalls = 0, suspendedMvaDrops = 0;
+    // ARM920T: of those suspends, pages parked under the fault word that unmapped them, and the resumes made by the
+    // store that put the entry back (Env::ParkedFilled) and by their PID's return (Env::ResumeSlot).
+    uint64_t parks = 0, fillResumes = 0, slotResumes = 0;
     uint64_t guardExits = 0, guardAbsent = 0;
     // PXA270 TTB tags (jitSetTtbTags): tags handed out, tags taken back from the least recently run TTB with
     // their code pages dropped, the pages that took, and mapping checks of the incoming tag's pages.
@@ -97,6 +101,15 @@ struct Stats {
     // ARM920T Fast blocks: page table clears for PID changes and guest TLB invalidations alone (keepClears), the
     // entries they kept and dropped, the table line checks they made and the lines found changed.
     uint64_t keepClears = 0, keptPages = 0, keepDrops = 0, keepLineChecks = 0, keepLinesChanged = 0;
+    // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
+    // on: it is by MVA), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
+    uint64_t hintSoftClears = 0, hintHeldReads = 0, hintHeldWrites = 0;
+    // Callbacks below 32 MB under a PID whose line (or store half) the hint holds by MVA, which generated code
+    // compares with the VA.
+    uint64_t hintMvaReads = 0, hintMvaWrites = 0;
+    uint64_t subpagedFills = 0, subpagedUnkept = 0;  // XScale pages of 1 KB subpages filled (cpuJitSubpagedPage)
+    // Page table entries dropped by stores that changed a table word, by the word's physical address.
+    std::unordered_map<uint32_t, uint64_t> keepDropWord;
     uint64_t keepStoreDrops = 0;  // stores that changed a noted table word (KeepWordsWritten)
     // ARM920T Fast blocks: mapping checks that went through every code page (the rest took only the pages
     // of table lines that changed), the pages all checks walked, the changed lines and the most lines kept.
@@ -129,10 +142,12 @@ struct Stats {
         const char *v = getenv("FROND_JIT_STATS");
         return v && *v && strcmp(v, "0");
     }();
+    uint64_t domainLists = 0, domainSkips = 0;
     uint64_t pageClears = 0, pageFills = 0, reads = 0, writes = 0, domainChecks = 0, pageDrops = 0, pageReadOnly = 0;
     // Pages mapped for direct stores, and pages sent back to the callbacks by
     // jitWriteProtect or a code flag.
     uint64_t writeMaps = 0, writeProtects = 0;
+    uint64_t wordMaps = 0;  // read-only code page entries given their store word mask (frond_write_words)
 #ifdef FROND_GUEST_MEMORY_PLATFORM
     JitFastmemArenaStats arena;
 #endif
@@ -190,11 +205,13 @@ struct Stats {
                 (unsigned long long)invalRange, (unsigned long long)clears, (unsigned long long)pageClears,
                 (unsigned long long)domainChecks, (unsigned long long)pageDrops, (unsigned long long)pageReadOnly,
                 (unsigned long long)pageFills, (unsigned long long)reads, (unsigned long long)writes);
+        fprintf(stderr, "jit: domainLists %llu domainSkips %llu\n", (unsigned long long)domainLists,
+                (unsigned long long)domainSkips);
         fprintf(stderr,
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
                 "cp15User %llu icacheLine %llu privSwitches %llu swi %llu msrCpsrInterpret %llu msrCpsrInPlace %llu "
-                "cp15Kernel %llu abortData %llu abortFetch %llu\n",
+                "cp15Kernel %llu abortData %llu abortFetch %llu wordMaps %llu\n",
                 (unsigned long long)codePages, (unsigned long long)unwatched, (unsigned long long)pagesWritten,
                 (unsigned long long)mapChecks, (unsigned long long)mapChanged, (unsigned long long)unwatchedDropped,
                 (unsigned long long)fetchDropped,
@@ -202,7 +219,7 @@ struct Stats {
                 (unsigned long long)cp15, (unsigned long long)cp15User, (unsigned long long)icacheLine,
                 (unsigned long long)privSwitches, (unsigned long long)swi, (unsigned long long)psrInterpret,
                 (unsigned long long)psrInPlace, (unsigned long long)cp15Kernel, (unsigned long long)abortData,
-                (unsigned long long)abortFetch);
+                (unsigned long long)abortFetch, (unsigned long long)wordMaps);
         for (unsigned level = 0; level < 2; ++level) {
             const auto &m = mapping[level];
             fprintf(stderr, "jit: mapping profile %s same-table %llu new-table %llu pages %llu moved %llu "
@@ -231,14 +248,21 @@ struct Stats {
                 (unsigned long long)keepClears, (unsigned long long)keptPages, (unsigned long long)keepDrops,
                 (unsigned long long)keepLineChecks, (unsigned long long)keepLinesChanged,
                 (unsigned long long)keepStoreDrops);
+        fprintf(stderr, "jit: hintSoftClears %llu hintHeldReads %llu hintHeldWrites %llu hintMvaReads %llu hintMvaWrites %llu\n",
+                (unsigned long long)hintSoftClears, (unsigned long long)hintHeldReads,
+                (unsigned long long)hintHeldWrites, (unsigned long long)hintMvaReads, (unsigned long long)hintMvaWrites);
+        fprintf(stderr, "jit: subpagedFills %llu subpagedUnkept %llu\n", (unsigned long long)subpagedFills,
+                (unsigned long long)subpagedUnkept);
         fprintf(stderr, "jit: guardExits %llu guardAbsent %llu\n",
                 (unsigned long long)guardExits, (unsigned long long)guardAbsent);
         fprintf(stderr, "jit: ttbAssigns %llu ttbEvicts %llu ttbEvictedPages %llu ttbChecks %llu\n",
                 (unsigned long long)ttbAssigns, (unsigned long long)ttbEvicts, (unsigned long long)ttbEvictedPages,
                 (unsigned long long)ttbChecks);
-        fprintf(stderr, "jit: suspends %llu resumes %llu otherPidInstalls %llu suspendedMvaDrops %llu\n",
+        fprintf(stderr, "jit: suspends %llu resumes %llu otherPidInstalls %llu suspendedMvaDrops %llu parks %llu "
+                "fillResumes %llu slotResumes %llu\n",
                 (unsigned long long)suspends, (unsigned long long)resumes, (unsigned long long)otherPidInstalls,
-                (unsigned long long)suspendedMvaDrops);
+                (unsigned long long)suspendedMvaDrops, (unsigned long long)parks, (unsigned long long)fillResumes,
+                (unsigned long long)slotResumes);
         fprintf(stderr,
                 "jit: fullMapChecks %llu mapPagesChecked %llu tableLinesChanged %llu tableLines %llu tlbLiveScans %llu "
                 "fillRechecks %llu fillDrops %llu fillSame %llu tableMoves %llu tableFaultFills %llu\n",
@@ -280,6 +304,11 @@ struct Stats {
         std::sort(top.rbegin(), top.rend());
         for (size_t i = 0; i < top.size() && i < 12; i++)
             fprintf(stderr, "jit: written at %08x %llu\n", top[i].second, (unsigned long long)top[i].first);
+        top.clear();
+        for (auto &[pa, n] : keepDropWord) top.push_back({n, pa});
+        std::sort(top.rbegin(), top.rend());
+        for (size_t i = 0; i < top.size() && i < 8; i++)
+            fprintf(stderr, "jit: keep drops at table word %08x %llu\n", top[i].second, (unsigned long long)top[i].first);
         top.clear();
         for (auto &[key, n] : callbackPage) top.push_back({n, key});
         std::sort(top.rbegin(), top.rend());
@@ -460,21 +489,23 @@ bool EndsBlock(uint32_t w, uint32_t pc, bool thumb) {
 // The models that run Fast blocks (cpuArm920SetJit): the ARM920T and the ARM710T.
 inline bool jitPrvFastBlocksModel(const ArmCpu *cpu) {
     const ArmCpuModel m = cpuGetModel(cpu);
-    return m == ArmCpuModel::arm920t || m == ArmCpuModel::arm710t || m == ArmCpuModel::arm7100;
+    return m == ArmCpuModel::arm920t || m == ArmCpuModel::arm710t || m == ArmCpuModel::arm7100 ||
+           m == ArmCpuModel::sa1100;
 }
 
 struct TickModel {
     bool on = false;
     uint8_t core = 0;
     unsigned shift = 0;
+    uint32_t fetchClocks = 0, issueScale = 1;
 
     uint64_t Ticks(bool thumb, uint32_t instruction) const {
         const uint64_t n = thumb && instruction > 0xffff ? 2 : 1;
         if (!shift) return on ? cost::jitInstructionCost(thumb, instruction, cost::Core(core)) : 1;
         const uint64_t c = on ? cost::jitInstructionCost(thumb, instruction, cost::Core(core)) : n;
-        return (c << shift) | n;
+        return ((c * issueScale + fetchClocks) << shift) | n;
     }
-    uint64_t Failed() const { return shift ? (uint64_t(1) << shift) | 1 : 1; }
+    uint64_t Failed() const { return shift ? (uint64_t(issueScale + fetchClocks) << shift) | 1 : 1; }
 };
 
 TickModel jitPrvTickModel(ArmCpu *cpu) {
@@ -483,6 +514,8 @@ TickModel jitPrvTickModel(ArmCpu *cpu) {
     m.on = cpuJitCostCore(cpu, &core);
     m.core = core;
     m.shift = jitPrvFastBlocksModel(cpu) ? 32 : 0;
+    m.fetchClocks = cpuSa1100FetchClocks(cpu);
+    m.issueScale = cpuSa1100JitIssueScale(cpu);
     return m;
 }
 
@@ -504,7 +537,7 @@ struct Snapshot final : public A32::CodeSnapshot {
     uint32_t splitAt = ~0u;  // the marked pc the snapshot stopped before (startBlocks), which ends the block
     size_t next = 0;
     bool arm920 = false;
-    bool pageBound = false;
+    unsigned codeBoundaryShift = 0;
     bool startBlocks = false;  // cpuJitAccessPcsStartBlocks when fetched: a marked pc only ever starts the block
     uint32_t ttb = 0, firstPc = 0;
     uint8_t permissionTag = 0;
@@ -542,7 +575,7 @@ struct Snapshot final : public A32::CodeSnapshot {
 
     bool PreCodeReadHook(bool thumb, A32::VAddr pc, A32::IREmitter &ir) override {
         if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) stats.translated++;
-        if (pageBound && (pc >> 12) != (base >> 12)) {
+        if (codeBoundaryShift && (pc >> codeBoundaryShift) != (base >> codeBoundaryShift)) {
             ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
             return false;
         }
@@ -576,6 +609,7 @@ struct Env final : public A32::UserCallbacks {
     // Otherwise (Fast blocks) code pages are watched by physical page and 64-byte line through the lean
     // path's stores (jitCodeWrittenPa), so the guest's I-cache invalidations change nothing.
     bool lineBound = false;
+    unsigned codeBoundaryShift = 0;
     std::unordered_map<uint32_t, std::vector<uint32_t>> byPa;  // Fast blocks: virtual code pages by physical page
     uint64_t blocks = 0, instructions = 0;
     A32::Jit *jit = nullptr;
@@ -607,6 +641,10 @@ struct Env final : public A32::UserCallbacks {
     };
     // Two lists per domain (and one pair for an unknown domain): entries at 32 MB and up (even), below (odd).
     std::array<std::vector<Filled>, 2 * (MMU_DOMAIN_UNKNOWN + 1)> filled;
+    // Per list: CheckDomain left every entry as the DACR bits in checkedBits allow, and since then no entry joined
+    // the list, became writable or got a store word mask, so another check at those bits would change nothing.
+    std::array<bool, 2 * (MMU_DOMAIN_UNKNOWN + 1)> domainChecked{};
+    std::array<uint8_t, 2 * (MMU_DOMAIN_UNKNOWN + 1)> checkedBits{};
     // Set when an entry was noted with no words; cleared by an invalidation that found none left.
     bool anyUnkept = false;
     // A watched table line: its host address (null when free) and physical address (pa >> 6, 64-byte aligned), a
@@ -631,6 +669,12 @@ struct Env final : public A32::UserCallbacks {
     std::vector<uint32_t> recordAt;
     std::vector<uint32_t> scratchKeepPages;
     bool keepOn = false;  // ARM920T Fast blocks without the memory cost model (its hint is cleared with the table)
+    // ARM920T Fast blocks and XScale ones under the FCSE (the fork's frond_fcse_mva): the page table, store word
+    // masks and filled lists are kept by MVA, so a PID change leaves every entry. Generated code reads the PID at
+    // mvaPid, set before each run and at a PID write in one (the XScale's PID writes end the run).
+    bool mva = false;
+    uint32_t *mvaPid = nullptr;
+    uint32_t Mva(uint32_t va) const { return mva && va < 0x02000000u ? va | cpuGetPid(cpu) : va; }
     uint32_t softEpoch = 0, softPid = 0, softTlb = 0;  // cpuJitSoftFlushes at the last GenChanged
     // The privilege level this JIT runs at, and the other level's Env (null until that one
     // first runs). Everything here is only used while the CPU is at this level, apart from
@@ -691,6 +735,14 @@ struct Env final : public A32::UserCallbacks {
 
     static uint8_t *ReadOnly(uint8_t *host) { return (uint8_t *)(uintptr_t(host) | 1); }
 
+    // ARM920T Fast blocks (the fork's frond_write_words): a read-only entry of a RAM page holding code may also point
+    // at the CPU's store word mask for its physical page (cpuJitStoreWords), and generated code then stores to the
+    // words the mask leaves clear itself, as cpuJitCodePageWrite would. Set by Write once the MMU allowed a store
+    // there in this mode (MapStoreWords), cleared with every change of the page's entry (SetPage) and when the
+    // domain loses its write rights (CheckDomain). Null for other cores, the single-step JIT and with
+    // FROND_JIT_NO_STORE_WORDS=1.
+    WordTable *writeWords = nullptr;
+
 #ifdef __aarch64__
     // arm64 generated code reads these instead (the fork's frond_read_page_table and frond_write_page_table):
     // the host page less the guest page for loads, and for stores where the entry is writable, null otherwise.
@@ -698,7 +750,11 @@ struct Env final : public A32::UserCallbacks {
 #endif
     // Every page table entry is set here, which keeps the split tables and the arena in step.
     void SetPage(uint32_t page, uint8_t *entry) {
+        // A new fill with no record yet: NoteFilled marks its list straight after.
+        const bool fresh = keepOn && !(*pages)[page] && (recordAt.empty() || recordAt[page] == kNoRecord);
         (*pages)[page] = entry;
+        if (entry && !(uintptr_t(entry) & 1) && !fresh) DomainGains(page);
+        if (writeWords) (*writeWords)[page] = nullptr;
 #ifdef __aarch64__
         const uintptr_t host = uintptr_t(entry) & ~uintptr_t(1), offset = uintptr_t(page) << 12;
         (*readPages)[page] = entry ? (uint8_t *)(host - offset) : nullptr;
@@ -780,6 +836,13 @@ struct Env final : public A32::UserCallbacks {
         bool suspended = false;  // kept behind its PID tag's page guard
         bool stale = false;  // suspended, and its blocks from before were read from another physical page
         bool noted = false;  // suspended, and code was noted from it since: blocks at its MVA may be live
+        // Suspended by a check that found its table entry a fault (Park): listed in parkedAt under that word and,
+        // when warm, in parkedSlot, with the walk that mapped it before (parkWalk). parkGen tells its current
+        // listing from older ones.
+        bool parked = false;
+        uint8_t warm = 0;  // visits of its PID it is still resumed for at the PID's return (kWarmVisits)
+        uint32_t parkPa = 0, parkGen = 0;
+        MmuCodeWalkMemo parkWalk{};
         MmuCodeWalkMemo walk{};  // the last mapping check's table words (CodePa)
         uint32_t watched = 0;  // walk.walks when its table words were last watched
         uint32_t stamp = 0;  // the watched mapping check that last took it
@@ -848,6 +911,21 @@ struct Env final : public A32::UserCallbacks {
         touchedLines.push_back(l.pa);
     }
     std::vector<uint32_t> recheck, scratchRecheck, scratchCheck;
+    // ARM920T Fast blocks: suspended pages unmapped by a fault entry, by that table word (physical address) and by
+    // slot, each with its parkGen (CodePage::parked). WinCE clears a process's
+    // first-level entries when it switches away, and its abort handler stores them back when something touches the
+    // slot again. A page is resumed by that store when its PID is running (ParkedFilled), or else when its PID runs
+    // again with the entry back as it was (ResumeSlot), so its blocks don't stop at the guard on each switch.
+    // Listings whose page left, resumed otherwise or was parked again are skipped.
+    // Only warm pages are resumed that way: pages whose blocks ran at their guard in one of the PID's last
+    // kWarmVisits visits. Each resume without a guard exit uses up a visit, as nothing tells whether the blocks
+    // ran then; a cold page would otherwise be resumed and suspended again on every switch.
+    static constexpr uint8_t kWarmVisits = 16;
+    using Parked = std::pair<uint32_t, uint32_t>;  // page, parkGen
+    std::unordered_map<uint32_t, std::vector<Parked>> parkedAt;
+    std::array<std::vector<Parked>, 128> parkedSlot;
+    uint32_t parkGen = 0, lastSlot = ~0u;
+    std::vector<std::pair<uint32_t, uint32_t>> scratchFills;
 
     // The page dynarmic keeps code by (the run's VA) for a code page here (an MVA), and the code page of a VA.
     // An MVA page past 32 MB whose PID has a tag may also have blocks at its VA below 32 MB under that tag.
@@ -1127,6 +1205,8 @@ struct Env final : public A32::UserCallbacks {
     // store that put it there, and RevalidateGuard and NoteSuspended walk it again. A fill through the new entry
     // (TakeFills) is for such a page too, or for code compiled from it since, which has that mapping.
     void TableWordsWritten(uint32_t pa, uint32_t offset, uint32_t size, const void *data) {
+        std::vector<std::pair<uint32_t, uint32_t>> &filled = scratchFills;
+        filled.clear();
         for (uint32_t line = offset >> 6; line <= (offset + size - 1) >> 6; line++) {
             const auto it = tableLineAt.find((pa << 6) | line);
             if (it == tableLineAt.end() || !it->second->words) continue;
@@ -1140,6 +1220,7 @@ struct Env final : public A32::UserCallbacks {
                 if (!(old & 3)) {
                     stats.tableFaultFills++;
                     Touch(l);
+                    if (!parkedAt.empty()) filled.emplace_back((pa << 12) | offset, now);
                     continue;
                 }
             }
@@ -1147,6 +1228,7 @@ struct Env final : public A32::UserCallbacks {
             Touch(l);
             tablesWritten = true;
         }
+        for (const auto &[at, now] : filled) ParkedFilled(at, now);
     }
     void CodeWordsHost(uint8_t *host, uint64_t *words) {
         if (const auto it = byHost.find(host); it != byHost.end()) CodeWords(it->second, false, 0, host, words);
@@ -1169,13 +1251,18 @@ struct Env final : public A32::UserCallbacks {
     }
 
     // One page's mapping check: a page whose mapping moved is listed in moved, to be dropped. ARM920T Fast
-    // blocks: a page of another PID's slot (with a tag) is suspended instead, dropping only blocks run at its
-    // MVA, which any PID can reach. Suspended pages wait at their guard; one with code noted since (compiled at its
-    // MVA, by another PID or the owner on a guarded page) drops the blocks at its MVA again when it moves.
+    // blocks: a page of another PID's slot (with a tag), or of the running PID's slot now unmapped, is suspended
+    // instead, dropping only blocks run at its MVA, which any PID can reach. Suspended pages wait at their guard;
+    // one with code noted since (compiled at its MVA, by another PID or the owner on a guarded page) drops the
+    // blocks at its MVA again when it moves. Unmapped ones are parked (Park).
     void CheckPage(uint32_t page, CodePage &c, std::vector<uint32_t> &moved) {
         if (c.arm710Rom) return;  // Its live mapping is checked at entry to each block.
         stats.mapPagesChecked++;
         uint32_t access;
+        // ARM920T under the FCSE: the walk that gave the page its mapping, for Park.
+        const bool parkable = arm920 && fcse && !lineBound && !c.suspended && c.walk.n && c.walk.n != 0xff;
+        MmuCodeWalkMemo before;
+        if (parkable) before = c.walk;
         const uint32_t pa = CodePa(PageOf(page), c, access);
         const bool same = pa == c.pa && access == c.access;
         if (!c.trackable && pa != ~0u) {
@@ -1199,12 +1286,16 @@ struct Env final : public A32::UserCallbacks {
             }
             return;
         }
+        // ARM920T: a page of the running PID's slot whose entry is now a fault is suspended too, as WinCE clears a
+        // slot's entries before it switches away; its guard is on for the running tag at once.
         const uint32_t slot = page >> 13;
-        if (fcse && !lineBound && slot && slot != cpuGetPid(cpu) >> 25 && pidTags[slot]) {
+        const bool away = slot != cpuGetPid(cpu) >> 25;
+        if (fcse && !lineBound && slot && pidTags[slot] && (away || (arm920 && pa == ~0u))) {
             stats.suspends++;
             Suspend(page, c);
             c.noted = false;
             if (jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
+            if (parkable && pa == ~0u) Park(page, c, before);
             return;
         }
         moved.push_back(page);
@@ -1450,6 +1541,109 @@ struct Env final : public A32::UserCallbacks {
         stats.resumes++;
     }
 
+    // A page CheckPage suspended as unmapped: parked under the fault word its walk ended at, when the walk that
+    // mapped it (before) read that word and its result is the page's mapping. A store that puts the entry back with
+    // no data known (TableWordsWritten) leaves its listings behind, so a long list sheds them first.
+    void Park(uint32_t page, CodePage &c, const MmuCodeWalkMemo &before) {
+        if (!c.walk.n || c.walk.n == 0xff || c.walk.tlb || before.ttb != c.walk.ttb) return;
+        if (cpuJitMemoPage(cpu, &before) != c.pa || before.access != c.access) return;
+        const uint32_t at = c.walk.pa[c.walk.n - 1];
+        bool reads = false;
+        for (uint8_t i = 0; i < before.n; i++) reads |= before.pa[i] == at;
+        if (!reads) return;
+        c.parked = true;
+        c.parkPa = at;
+        c.parkGen = ++parkGen;
+        c.parkWalk = before;
+        std::vector<Parked> &list = parkedAt[at];
+        if (list.size() >= 64) std::erase_if(list, [&](const Parked &p) { return !ParkedPage(p); });
+        list.emplace_back(page, c.parkGen);
+        if (c.warm) parkedSlot[page >> 13].emplace_back(page, c.parkGen);
+        stats.parks++;
+    }
+
+    CodePage *ParkedPage(const Parked &p) {
+        const auto it = code.find(p.first);
+        if (it == code.end() || !it->second.parked || it->second.parkGen != p.second) return nullptr;
+        return &it->second;
+    }
+
+    // Resumes a parked page with its old walk as its memo and its table lines watched again, as RevalidateGuard
+    // would at its guard.
+    void Unpark(uint32_t page, CodePage &c, bool resume) {
+        c.parked = false;
+        if (!resume) return;
+        c.walk = c.parkWalk;
+        Resume(page, c);
+        if (watchTables) WatchWalk(page, c);
+    }
+
+    // A store of word now over a fault entry at table word at (physical address): each page parked under it whose
+    // PID is running, and whose old walk reads the same words with now in place, is mapped as before and resumes.
+    // The store lands after this returns, before anything walks the page again. A live TLB entry for the page
+    // would answer its fetches instead, so such a page is left to its guard. Other PIDs' pages stay parked.
+    void ParkedFilled(uint32_t at, uint32_t now) {
+        const auto p = parkedAt.find(at);
+        if (p == parkedAt.end()) return;
+        const uint32_t slot = cpuGetPid(cpu) >> 25, ttb = cpuJitTtb(cpu);
+        std::vector<Parked> &list = p->second;
+        size_t kept = 0;
+        for (size_t i = 0; i < list.size(); i++) {
+            const uint32_t page = list[i].first;
+            CodePage *c = ParkedPage(list[i]);
+            if (!c || c->parkPa != at) continue;
+            if (page >> 13 != slot) {
+                list[kept++] = list[i];
+                continue;
+            }
+            const MmuCodeWalkMemo &w = c->parkWalk;
+            bool same = c->warm && c->suspended && !c->stale && c->trackable && w.ttb == ttb &&
+                        !cpuJitTlbLive(cpu, page << 12);
+            for (uint8_t k = 0; same && k < w.n; k++)
+                same = w.pa[k] == at ? w.value[k] == now : std::memcmp(w.word[k], &w.value[k], 4) == 0;
+            Unpark(page, *c, same);
+            if (same) {
+                c->warm--;
+                stats.fillResumes++;
+            }
+        }
+        list.resize(kept);
+        if (list.empty()) parkedAt.erase(p);
+    }
+
+    // The PID of slot runs now: its warm parked pages mapped as before resume. The rest stay parked for the store
+    // that puts their entry back, or their guard.
+    void ResumeSlot(uint32_t slot) {
+        std::vector<Parked> &list = parkedSlot[slot];
+        size_t kept = 0;
+        for (size_t i = 0; i < list.size(); i++) {
+            const uint32_t page = list[i].first;
+            CodePage *c = ParkedPage(list[i]);
+            if (!c) continue;
+            if (!c->warm) continue;  // stays parked for its guard
+            if (!c->suspended || c->stale || !c->trackable) {
+                c->parked = false;
+                continue;
+            }
+            // Through the old walk as its memo: a compare while its words are as they were, else a walk. CodePa
+            // watches its table lines again: a check may have taken the page off them with watched set to the old
+            // walk's count, so watched is set apart from it first.
+            c->walk = c->parkWalk;
+            c->watched = c->walk.walks - 1;
+            uint32_t access;
+            const uint32_t pa = CodePa(PageOf(page), *c, access);
+            if (pa == c->pa && access == c->access) {
+                c->parked = false;
+                c->warm--;
+                Resume(page, *c);
+                stats.slotResumes++;
+                continue;
+            }
+            list[kept++] = list[i];
+        }
+        list.resize(kept);
+    }
+
     // Called after the JIT returns. An absent mapping stays guarded so the guest can fault it in.
     bool RevalidateGuard(uint32_t vaPage) {
         const uint32_t page = CodePageOf(vaPage << 12) | codeKey;
@@ -1467,6 +1661,8 @@ struct Env final : public A32::UserCallbacks {
         }
         if (c.trackable && !c.stale && pa == c.pa && access == c.access) {
             c.suspended = false;
+            c.parked = false;
+            c.warm = kWarmVisits;
             GuardByte(tag, vaPage) = 0;
             stats.resumes++;
         } else {
@@ -1532,6 +1728,9 @@ struct Env final : public A32::UserCallbacks {
     // the next run (return stack buffer, halt flags, exclusive monitor, FP control), so a
     // load starts from the same state as a fresh process.
     void Clear() {
+        // StrongARM idle switches may request another clear before this level runs. Its translations
+        // are already gone and the JIT state reset is still pending.
+        if (resetState && cpuGetModel(cpu) == ArmCpuModel::sa1100) return;
         stats.clears++;
         ClearCode();
         resetState = true;
@@ -1566,6 +1765,8 @@ struct Env final : public A32::UserCallbacks {
         tableLineAt.clear();
         touchedLines.clear();
         recheck.clear();
+        parkedAt.clear();
+        for (auto &l : parkedSlot) l.clear();
         checkedTtb = ~0u;
         cpuJitForgetCode(cpu);
         // The other level's kept entries lose their table word marks with the code map.
@@ -1583,8 +1784,8 @@ struct Env final : public A32::UserCallbacks {
 
     void ClearPages() {
         stats.pageClears++;
-        // The data cache hint is keyed by va alone and assumes the policy each page had when its
-        // entry was noted, so it goes with the mappings.
+        // The data cache hint is keyed by address (the MVA with frond_fcse_mva, else the VA) and assumes the
+        // policy each page had when its entry was noted, so it goes with the mappings.
         cpuCostHintClear(cpu);
 #ifdef FROND_GUEST_MEMORY_PLATFORM
         if (arena) {
@@ -1686,6 +1887,7 @@ struct Env final : public A32::UserCallbacks {
                 const uint32_t d = at >> 24, pos = at & 0xffffff;
                 if (!UsesLine(filled[d][pos], li)) continue;
                 stats.keepDrops++;
+                if (stats.on) stats.keepDropWord[(pa << 12) | (offset & ~3u)]++;
                 RemoveFilled(d, pos);
             }
         }
@@ -1715,7 +1917,7 @@ struct Env final : public A32::UserCallbacks {
     void NoteWords(Filled &f, const uint8_t *host, bool write) {
         ReleaseWords(f);
         f.words = kWordsNone;
-        if (!keepOn || memoryCost) return;
+        if (!keepOn || (memoryCost && !mva)) return;
         const uint8_t *words[kJitPageWords];
         uint32_t pas[kJitPageWords];
         const int n = cpuJitPageWords(cpu, f.page << 12, host, write, words, pas);
@@ -1782,11 +1984,13 @@ struct Env final : public A32::UserCallbacks {
         }
     }
 
-    // After PID changes (pid) and guest TLB invalidations (tlb) alone: entries below 32 MB go with a PID change,
-    // and with an invalidation each entry whose walk read a table word that now differs, or that has none noted.
+    // After PID changes (pid) and guest TLB invalidations (tlb) alone: entries below 32 MB go with a PID change
+    // (unless kept by MVA), and with an invalidation each entry whose walk read a table word that now differs, or
+    // that has none noted.
     // A changed line's copy is brought up to date once its entries are checked.
     void KeepPages(bool pid, bool tlb) {
         stats.keepClears++;
+        if (mva) pid = false;
         bool changed = false;
         if (tlb) {
             for (KeepLine &l : keepLines) {
@@ -1844,10 +2048,14 @@ struct Env final : public A32::UserCallbacks {
     }
 
     void NoteFilled(uint32_t page, const uint8_t *host, bool write) {
+        // Kept across PID changes and TLB invalidations with the memory cost model on, the data cache hint may hold
+        // lines of this page noted under an earlier mapping with another policy; they go with the new entry.
+        if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
         const int access = cpuJitPageClientAccess(cpu, page << 12, privileged);
         const uint32_t d = FilledList(access, page);
         auto &list = filled[d];
         list.push_back({page, uint8_t(access < 0 ? 0 : access & 3)});
+        domainChecked[d] = false;
         if (keepOn) {
             if (recordAt.empty()) recordAt.assign(size_t(1) << 20, kNoRecord);
             recordAt[page] = d << 24 | uint32_t(list.size() - 1);
@@ -1855,10 +2063,34 @@ struct Env final : public A32::UserCallbacks {
         NoteWords(list.back(), host, write);
     }
 
+    // XScale with FCSE table watching: pages of 1 KB subpages get entries (cpuJitSubpagedPage). FROND_JIT_NO_SUBPAGED=1
+    // turns it off for comparisons.
+    bool SubpagedFills() const {
+        static const bool off = [] {
+            const char *v = getenv("FROND_JIT_NO_SUBPAGED");
+            return v && *v && strcmp(v, "0");
+        }();
+        return fcse && !arm920 && keepOn && !off;
+    }
+
+    // An entry for a page of 1 KB subpages (cpuJitSubpagedPage), just noted. Every access to such a page walks the
+    // tables, so it stays only while its walk's words are watched: a store to one drops it (KeepWordsWritten).
+    void KeepSubpaged(uint32_t page) {
+        const uint32_t at = recordAt.empty() ? kNoRecord : recordAt[page];
+        if (at != kNoRecord && filled[at >> 24][at & 0xffffff].words != kWordsNone) {
+            stats.subpagedFills++;
+            return;
+        }
+        stats.subpagedUnkept++;
+        if (at != kNoRecord) RemoveFilled(at >> 24, at & 0xffffff);
+        else DropFilled(Filled{page, 0});
+    }
+
     // A read-only entry made writable: its words are noted again for the store, or it goes at the next invalidation.
-    // It stays listed by the domain and AP it was filled with, so if the TLB now holds others it isn't kept.
-    void NoteWritable(uint32_t page, const uint8_t *host) {
-        if (!keepOn || memoryCost || recordAt.empty() || recordAt[page] == kNoRecord) return;
+    // It stays listed by the domain and AP it was filled with, so if the TLB now holds others it isn't kept. With
+    // write false, a read-only entry given a store word mask (MapStoreWords): noted for reads, as its entry stays.
+    void NoteWritable(uint32_t page, const uint8_t *host, bool write = true) {
+        if (!keepOn || (memoryCost && !mva) || recordAt.empty() || recordAt[page] == kNoRecord) return;
         const uint32_t at = recordAt[page];
         Filled &f = filled[at >> 24][at & 0xffffff];
         const int access = cpuJitPageClientAccess(cpu, page << 12, privileged);
@@ -1868,7 +2100,7 @@ struct Env final : public A32::UserCallbacks {
             anyUnkept = true;
             return;
         }
-        NoteWords(f, host, true);
+        NoteWords(f, host, write);
     }
 
     // Only the DACR changed since the pages were filled, so each page has the mapping and
@@ -1888,12 +2120,18 @@ struct Env final : public A32::UserCallbacks {
 
     // The pages of one domain (filled[d]) whose two DACR bits are now bits.
     void CheckDomain(uint32_t d, uint32_t bits) {
+        stats.domainLists++;
+        if (domainChecked[d] && checkedBits[d] == bits) {
+            stats.domainSkips++;
+            return;
+        }
         auto &list = filled[d];
         size_t kept = 0;
         for (const Filled &f : list) {
             const unsigned access = bits == 3 ? 3 : bits == 1 ? f.client : 0;
             uint8_t *const entry = (*pages)[f.page];
             const bool writableEntry = entry && !(uintptr_t(entry) & 1);
+            if (writeWords && !(access & 2)) (*writeWords)[f.page] = nullptr;
             if (!(access & 1) || (writableEntry && !(access & 2))) {
                 if (writableEntry) {
                     const auto it = writable.find(entry);
@@ -1917,6 +2155,15 @@ struct Env final : public A32::UserCallbacks {
             list[kept++] = f;
         }
         list.resize(kept);
+        domainChecked[d] = true;
+        checkedBits[d] = uint8_t(bits);
+    }
+
+    // An entry for page may now grant more than its list's last CheckDomain left: that list is checked in full next
+    // time (every list when the page's isn't known).
+    void DomainGains(uint32_t page) {
+        if (keepOn && !recordAt.empty() && recordAt[page] != kNoRecord) domainChecked[recordAt[page] >> 24] = false;
+        else domainChecked.fill(false);
     }
 
     void CheckGen() {
@@ -1934,10 +2181,13 @@ struct Env final : public A32::UserCallbacks {
         uint32_t epoch, pid, tlb;
         cpuJitSoftFlushes(cpu, &epoch, &pid, &tlb);
         // Every epoch step since the last look was a PID change or a guest TLB invalidation.
-        const bool soft =
-            keepOn && !memoryCost && gen != ~0ull && epoch - softEpoch == (pid - softPid) + (tlb - softTlb);
+        const bool softable = keepOn && gen != ~0ull && epoch - softEpoch == (pid - softPid) + (tlb - softTlb);
+        // With the memory cost model only by MVA: the hint is by MVA, so a PID change leaves it right too, and a
+        // filled entry drops the hint's entries for its page (NoteFilled).
+        const bool soft = softable && (!memoryCost || mva);
         const bool keepPid = pid != softPid, keepTlb = tlb != softTlb;
         softEpoch = epoch, softPid = pid, softTlb = tlb;
+        if (stats.on && softable && !soft && memoryCost && hinted && (g >> 32) != (gen >> 32)) SnapHint();
         if (soft && (g >> 32) != (gen >> 32)) {
             KeepPages(keepPid, keepTlb);
             if (d != domains) CheckDomains(domains, d);
@@ -1951,6 +2201,25 @@ struct Env final : public A32::UserCallbacks {
     }
 
     void Fault() { jit->HaltExecution(kFault); }
+
+    // FROND_JIT_STATS with the memory cost model, not by MVA: the hint's load and store entries before a clear the soft
+    // path would have left, for the callbacks that follow to count the lines it held (hintHeldReads, hintHeldWrites).
+    std::vector<uint32_t> hintSnap;
+    void SnapHint() {
+        stats.hintSoftClears++;
+        const uint32_t *h = cpuJitCostHint(cpu);
+        hintSnap.assign(h, h + 3072);
+    }
+    void NoteHintHeld(uint32_t va, bool write) {
+        const uint32_t *h = cpuJitCostHint(cpu);
+        // The hint notes MVAs; below 32 MB they share the VA's index bits.
+        const uint32_t pid = va < 0x02000000u ? cpuGetPid(cpu) : 0, mva = va | pid;
+        const uint32_t i = write ? 1024 + ((va >> 4) & 2047) : (va >> 5) & 1023;
+        const uint32_t key = mva & (write ? ~15u : ~31u);
+        if (pid && h[i] == key) (write ? stats.hintMvaWrites : stats.hintMvaReads)++;
+        if (!hintSnap.empty() && hintSnap[i] == key && h[i] != key)
+            (write ? stats.hintHeldWrites : stats.hintHeldReads)++;
+    }
 
     // A failed access: a guest fault (fsr set) for the data abort, or a refused one for
     // the interpreter. The run leaves at the check right after the access, so it's the
@@ -2068,6 +2337,7 @@ struct Env final : public A32::UserCallbacks {
         T v{};
         stats.reads++;
         stats.NoteCallback(va, false);
+        if (stats.on && memoryCost) NoteHintHeld(va, false);
         // ARM920T device accesses go through the lean path.
         if (!arm920) {
             bool ok;
@@ -2094,13 +2364,15 @@ struct Env final : public A32::UserCallbacks {
             AfterIo();
             if (!hinted) return v;
         }
-        const uint32_t page = va >> 12;
+        const uint32_t page = Mva(va) >> 12;
         if (!(*pages)[page]) {
             uint8_t *host = cpuJitReadPage(cpu, va);
+            const bool subpaged = !host && SubpagedFills() && (host = cpuJitSubpagedPage(cpu, va, false));
             if (host && !(uintptr_t(host) & 1)) {
                 stats.pageFills++;
                 SetPage(page, ReadOnly(host));
                 NoteFilled(page, host, false);
+                if (subpaged) KeepSubpaged(page);
             } else if (!memoryCost) {
                 AfterIo();
             }
@@ -2112,6 +2384,7 @@ struct Env final : public A32::UserCallbacks {
     void Write(A32::VAddr va, T v) {
         stats.writes++;
         stats.NoteCallback(va, true);
+        if (stats.on && memoryCost) NoteHintHeld(va, true);
         if constexpr (sizeof(T) <= 4) {
             if (arm920) {
                 // Device pages and RAM code pages never share a page, so the order of the two tables doesn't
@@ -2127,6 +2400,7 @@ struct Env final : public A32::UserCallbacks {
                     return;
                 }
                 if (!memoryCost && cpuJitCodePageWrite(cpu, va, sizeof(T), uint32_t(v))) {
+                    if (writeWords && !(*writeWords)[Mva(va) >> 12]) MapStoreWords(va);
                     AfterIo();
                     return;
                 }
@@ -2160,19 +2434,42 @@ struct Env final : public A32::UserCallbacks {
                 return;
             }
         }
-        const uint32_t page = va >> 12;
+        const uint32_t page = Mva(va) >> 12;
         uint8_t *const entry = (*pages)[page];
         if (!entry || (uintptr_t(entry) & 1)) {
             uint8_t *host = cpuJitWritePage(cpu, va);
+            const bool subpaged = !host && SubpagedFills() && (host = cpuJitSubpagedPage(cpu, va, true));
             if (host && !(uintptr_t(host) & 1)) {
                 stats.writeMaps++;
                 SetPage(page, host);
                 writable[host].push_back(page);
                 if (!entry) NoteFilled(page, host, true);
                 else NoteWritable(page, host);
+                if (subpaged) KeepSubpaged(page);
+            } else if (entry && writeWords && !memoryCost && !(*writeWords)[page]) {
+                // A page with subpages that take no stores keeps its read-only entry and may get a mask.
+                MapStoreWords(va);
             }
         }
         AfterIo();
+    }
+
+    // A store to a code page that cpuJitCodePageWrite took, or to a page with subpages that take no stores: the MMU
+    // allows stores there in this mode, so the page's read-only entry, when it has one for the same host page,
+    // gets the page's store word mask. Its words are noted again (NoteWritable) for reads: the entry stays read-only,
+    // and a page with subpages that take no stores (KData) can't be noted for stores, so it would go at every TLB
+    // invalidation. The mask goes with any change of the entry (SetPage) or loss of the domain's write rights.
+    void MapStoreWords(uint32_t va) {
+        const uint32_t page = Mva(va) >> 12;
+        uint8_t *const entry = (*pages)[page];
+        if (!entry || !(uintptr_t(entry) & 1)) return;
+        uint8_t *const host = (uint8_t *)(uintptr_t(entry) & ~uintptr_t(1));
+        const uint64_t *const words = cpuJitStoreWords(cpu, va, host);
+        if (!words) return;
+        NoteWritable(page, host, false);
+        (*writeWords)[page] = words;
+        DomainGains(page);
+        stats.wordMaps++;
     }
 
     std::optional<std::uint32_t> MemoryReadCode(A32::VAddr va) override {
@@ -2198,8 +2495,7 @@ struct Env final : public A32::UserCallbacks {
             ir.SetTerm(IR::Term::Interpret(ir.current_location));
             return false;
         }
-        const bool arm7100 = cpuGetModel(cpu) == ArmCpuModel::arm7100;
-        if ((lineBound && (pc >> 5) != (start >> 5)) || (arm7100 && (pc >> 12) != (start >> 12))) {
+        if (codeBoundaryShift && (pc >> codeBoundaryShift) != (start >> codeBoundaryShift)) {
             ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
             return false;
         }
@@ -2274,7 +2570,7 @@ struct Env final : public A32::UserCallbacks {
     std::unique_ptr<A32::CodeSnapshot> SnapshotCode(A32::VAddr pc, bool thumb, bool whole) override {
         auto s = std::make_unique<Snapshot>();
         s->arm920 = arm920;
-        s->pageBound = cpuGetModel(cpu) == ArmCpuModel::arm7100;
+        s->codeBoundaryShift = codeBoundaryShift;
         s->startBlocks = arm920 && cpuJitAccessPcsStartBlocks(cpu);
         s->pid = fcse ? cpuGetPid(cpu) : 0;
         s->codeKey = codeKey;
@@ -2306,7 +2602,7 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t limit = maxInstructions ? maxInstructions : 1024;
         uint32_t at = pc;
         for (uint32_t n = 0; n < limit; n++) {
-            if (s->pageBound && (at >> 12) != (pc >> 12)) break;
+            if (codeBoundaryShift && (at >> codeBoundaryShift) != (pc >> codeBoundaryShift)) break;
             const uint32_t i = word(at);
             const uint32_t w = s->words[i];
             const bool plain = s->fetched[i] && cpuJitPlain(cpu, at, w, thumb) && TrackableCode(CodePageOf(at) << 12);
@@ -2374,7 +2670,7 @@ struct Env final : public A32::UserCallbacks {
         if (ttbTags && s.codeKey != codeKey) return false;
         // A queued block may be ready while another page is running. Keep blocks from
         // a new mapping out until the entry check has dropped the old page.
-        if (s.pageBound && Arm710RomChanged(s.base)) return false;
+        if (arm7100 && Arm710RomChanged(s.base)) return false;
         // Fetched under another PID below 32 MB: the words are checked again at their MVA, which reads the
         // same under every PID. The block keeps the tag it was queued under, that PID's, so it only runs
         // there. PID 0's slot 0 has no MVA of its own. Code from 32 MB up reads the same under every PID.
@@ -2658,6 +2954,7 @@ struct Env final : public A32::UserCallbacks {
             e.Cp15User(op.pc);
             return 0;
         }
+        if (e.mvaPid) *e.mvaPid = cpuGetPid(e.cpu);
         e.jit->HaltExecution(kStepped);
         return 0;
     }
@@ -3003,6 +3300,7 @@ struct WmmxCoprocessor final : public A32::Coprocessor {
 struct Level {
     Env env;
     PageTable *pages = nullptr;
+    WordTable *writeWords = nullptr;
 #ifdef __aarch64__
     PageTable *readPages = nullptr, *writePages = nullptr;
 #endif
@@ -3011,6 +3309,7 @@ struct Level {
     ~Level() {
         jit.reset();
         free(pages);
+        free(writeWords);
 #ifdef __aarch64__
         free(readPages);
         free(writePages);
@@ -3198,14 +3497,28 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
 #endif
     A32::UserConfig conf;
     conf.callbacks = &e;
-    // The ARM710 boards use ARMv4T blocks and the lean path's pages, with PID 0.
+    const auto model = cpuGetModel(j->cpu);
+    const bool strongArm = model == ArmCpuModel::sa1100;
     e.arm920 = jitPrvFastBlocksModel(j->cpu);
-    e.fcse = cpuGetModel(j->cpu) == ArmCpuModel::arm920t || j->xscaleFcse;
-    e.arm926 = cpuGetModel(j->cpu) == ArmCpuModel::arm926ejs;
+    e.fcse = model == ArmCpuModel::arm920t || strongArm || j->xscaleFcse;
+    e.arm926 = model == ArmCpuModel::arm926ejs;
     e.lineBound = e.arm926 || (e.arm920 && j->singleStep);
+    e.codeBoundaryShift = e.lineBound || strongArm ? 5 : model == ArmCpuModel::arm7100 ? 12 : 0;
     e.keepOn = (e.arm920 || e.fcse) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
     e.watchTables = j->xscaleFcse;
-    conf.arch_version = e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
+    static const bool noStoreWords = [] {
+        const char *v = getenv("FROND_JIT_NO_STORE_WORDS");
+        return v && *v && std::strcmp(v, "0");
+    }();
+    // StrongARM blocks make no data accesses, so they have no store word masks.
+    if (e.arm920 && !strongArm && !e.lineBound && !noStoreWords) {
+        l->writeWords = static_cast<WordTable *>(calloc(1, sizeof(WordTable)));
+        if (!l->writeWords) abort();
+        e.writeWords = l->writeWords;
+        conf.frond_write_words = l->writeWords->data();
+    }
+    conf.arch_version = strongArm ? A32::ArchVersion::v4
+                                 : e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
     const bool arm7100 = e.arm7100 = cpuGetModel(j->cpu) == ArmCpuModel::arm7100;
     // The ARM710A accounts for the fetches after one block.
     if (e.lineBound || arm7100)
@@ -3272,6 +3585,21 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         if (!e.ttbGuard) abort();
         e.guardBase = e.ttbGuard.get();
     }
+    // ARM920T Fast blocks and XScale ones in FCSE mode, for a guest that uses FCSE PIDs (cpuArm920SetJitFcseMva),
+    // keep the page table by MVA (FROND_JIT_NO_MVA=1: by VA, dropping the low entries at each PID change). On the
+    // XScale the cost hint's entries are MVAs, so generated code compares those too. Not with fastmem, whose arena
+    // is by VA.
+    static const bool noMva = [] {
+        const char *v = getenv("FROND_JIT_NO_MVA");
+        return v && *v && std::strcmp(v, "0");
+    }();
+    bool fastmemOn = false;
+#if defined(FROND_GUEST_MEMORY_PLATFORM) && defined(__aarch64__)
+    fastmemOn = e.fastmemConfigured;
+#endif
+    e.mva = ((e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t) || j->xscaleFcse) &&
+            cpuArm920JitFcseMva(j->cpu) && !e.lineBound && !fastmemOn && !noMva;
+    conf.frond_fcse_mva = e.mva;
     if (e.guardBase) {
         conf.frond_page_guard = e.guardBase;
         conf.frond_page_guard_end = e.guardEnd;
@@ -3288,7 +3616,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // User mode can't write the control byte, so its MSRs all take the callback.
     conf.psr_inline_interrupt_mask = privileged;
     // The ARM710 cores have no Q flag.
-    conf.no_q_flag = arm7100 || cpuGetModel(j->cpu) == ArmCpuModel::arm710t;
+    conf.no_q_flag = strongArm || arm7100 || model == ArmCpuModel::arm710t;
     conf.coprocessors[15] = std::make_shared<Cp15Coprocessor>(&e);
     l->wmmx[0] = std::make_shared<WmmxCoprocessor>(&e, false);
     l->wmmx[1] = std::make_shared<WmmxCoprocessor>(&e, true);
@@ -3297,6 +3625,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.coprocessor_unscaled_offsets = 1;  // iWMMXt WLDRB/H and WSTRB/H offsets are in bytes
     l->jit = std::make_unique<A32::Jit>(conf);
     e.jit = l->jit.get();
+    if (e.mva) e.mvaPid = e.jit->FrondFcsePidSlot();
     e.maxInstructions = j->maxUnchecked;
     e.model = jitPrvTickModel(j->cpu);
     l->jit->SetCompileThread(e.lineBound ? A32::Jit::CompileThread::Off : j->mode);
@@ -3317,14 +3646,17 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep) {
     auto *j = new FrondJit;
     j->cpu = cpu;
     j->singleStep = singleStep;
-    j->maxUnchecked = singleStep ? 1 : cpuGetModel(cpu) == ArmCpuModel::arm7100 ? arm7100JitMaxInstructions
-                                                                             : jitPrvMaxUnchecked(cpu);
+    const auto model = cpuGetModel(cpu);
+    // StrongARM keeps short blocks so an uncached fetch cannot run past a hardware event.
+    j->maxUnchecked = singleStep ? 1 : model == ArmCpuModel::sa1100 ? 8
+                                      : model == ArmCpuModel::arm7100 ? arm7100JitMaxInstructions
+                                                                     : jitPrvMaxUnchecked(cpu);
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
     if (branches && (strcmp(branches, "2") == 0 || strcmp(branches, "4") == 0))
         j->queuedBranches = unsigned(branches[0] - '0');
     j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot(cpuGetModel(cpu), singleStep);
     j->mode = jitPrvCompileThread();
-    j->ahead = cpuGetModel(cpu) == ArmCpuModel::arm7100 ? 0 : jitPrvAhead(j->mode);
+    j->ahead = (model == ArmCpuModel::arm7100 || model == ArmCpuModel::sa1100) ? 0 : jitPrvAhead(j->mode);
     jitPrvMakeLevel(j, true);
     // The user level too, though some guests never run in user mode: making a JIT takes
     // 5-10 ms (its prelude and memory fallbacks), which here falls in session loading
@@ -3518,6 +3850,10 @@ uint64_t jitKeepStoreDrops() { return stats.keepStoreDrops; }
 uint64_t jitMapDrops() { return stats.mapChanged; }
 uint64_t jitTtbEvicts() { return stats.ttbEvicts; }
 uint64_t jitPageResumes() { return stats.resumes; }
+void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes) {
+    *guardExits = stats.guardExits;
+    *parkedResumes = stats.fillResumes + stats.slotResumes;
+}
 
 void jitCodeWrittenPa(FrondJit *j, uint32_t pa, uint32_t size, const void *data) {
     bool dropped = false;
@@ -3685,6 +4021,14 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
         e.CheckMappings();
     }
     if (e.arm7100) e.CheckArm710RomEntry(regs[15]);
+    if (e.fcse && e.arm920) {
+        // Pages parked while this PID was away come back if their entries are as they were.
+        const uint32_t slot = cpuGetPid(j->cpu) >> 25;
+        if (slot != e.lastSlot) {
+            e.lastSlot = slot;
+            if (!e.parkedSlot[slot].empty()) e.ResumeSlot(slot);
+        }
+    }
     e.CheckGen();  // a check may have marked new table words' pages (cpuJitWatchTableWord)
     jitPrvSetTag(e, jit, tag);
     if (!j->remaskPa.empty() || !j->remaskHost.empty()) jitPrvRemask(j);
@@ -3709,6 +4053,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.queuedExit = false;
     e.inRun = true;
     e.live.ticks = nullptr;
+    if (e.mvaPid) *e.mvaPid = cpuGetPid(j->cpu);
     const HaltReason hr = jit.Run();
     e.inRun = false;
     e.live.ticks = nullptr;
@@ -3808,6 +4153,12 @@ void jitNoteAbortTaken(bool fetch) { (fetch ? stats.abortFetch : stats.abortData
 void jitAbortsTaken(uint64_t *data, uint64_t *fetch) {
     *data = stats.abortData;
     *fetch = stats.abortFetch;
+}
+
+void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops) {
+    *maps = stats.wordMaps;
+    *writes = stats.writes;
+    *codeDrops = stats.pagesWritten;
 }
 
 void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {

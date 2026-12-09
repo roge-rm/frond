@@ -13,9 +13,11 @@
 #include "pace_patch.h"
 
 struct ArmCpu;
-enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, pxa310, arm926ejs };
+enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100, pxa310, arm926ejs };
 
 constexpr uint32_t arm7100CpuId = 0x41047100;
+constexpr uint32_t sa1100CpuId = 0x4401a11b;
+constexpr uint32_t sa1110CpuId = 0x6901b118;
 ArmCpuModel cpuGetModel(const ArmCpu* cpu);
 // Contiguous physical mapping, inspected without filling the TLB or touching MMIO.
 bool cpuInspectMapping(ArmCpu*, uint32_t address, uint32_t size, uint32_t& physical);
@@ -302,7 +304,20 @@ void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins);
 // The run is ending for its memory charges (at the next link).
 void cpuJitCostHalted(struct ArmCpu *cpu);
 // Empties the hint (a TLB flush, the page table cleared or the control register's C bit changed).
+enum class Sa1100Bus;
+void cpuSa1100BusCharge(ArmCpu* cpu, Sa1100Bus op);
+uint32_t cpuSa1100FetchClocks(const ArmCpu* cpu);
+uint32_t cpuSa1100JitIssueScale(const ArmCpu* cpu);
+void cpuSa1100SetClockSwitch(ArmCpu* cpu, bool enabled);
+void cpuSa1100SetReadBufferActive(ArmCpu* cpu, bool active);
+void cpuSa1100EnableZeroBankBurst(ArmCpu* cpu);
+bool cpuSa1100ChargeReadOnlyPoll(ArmCpu* cpu, uint64_t clocks);
+bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa);
+using Sa1100ReadCf = unsigned (*)(void* context, uint16_t* words, unsigned count);
+void cpuSa1100SetCfRead(ArmCpu* cpu, Sa1100ReadCf read, void* context);
 void cpuCostHintClear(struct ArmCpu *cpu);
+// The data cache hint's load, store, join and store thunk page entries for the 4 KB page at page (an MVA) go.
+void cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page);
 // Stores Fast's write buffer store thunk took (CostJitHint::thunkHits).
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
@@ -458,6 +473,9 @@ bool cpuArm710CostCapture(const ArmCpu*, Arm710CostState&);
 void cpuArm710CostApply(ArmCpu*, const Arm710CostState&);
 bool cpuArm920CaptureState(const ArmCpu*, Arm920SavedState&);
 bool cpuArm920StateFits(const ArmCpu*, const Arm920SavedState&);
+struct Sa1100SavedState;
+bool cpuSa1100CaptureState(const ArmCpu*, Sa1100SavedState&);
+void cpuSa1100ApplyState(ArmCpu*, const Sa1100SavedState&);
 void cpuArm920ApplyState(ArmCpu*, const Arm920SavedState&);
 // The ARM920T Fast engine: the interpreter without cache contents, over host pages. page(context, pa, write,
 // counted) gives the host address of the 4 KiB page at pa when every access to it is plain memory, else
@@ -571,6 +589,11 @@ void cpuArm920SetJitSwiHalt(ArmCpu*, uint32_t returnPc);
 // raw key, for a guest whose blocks bunch up under one PC (WinCE's FCSE slots). Set before cpuArm920SetJit.
 void cpuArm920SetJitMixedBlockKeys(ArmCpu*, bool on);
 bool cpuArm920JitMixedBlockKeys(const ArmCpu*);
+// Fast blocks keep the data page table and store word masks by MVA below 32 MB (A32 frond_fcse_mva), for a guest that
+// runs its processes under FCSE PIDs (WinCE). Others keep them by VA, with no PID compare. ARM920T: set before
+// cpuArm920SetJit. XScale: set before the guest's first nonzero PID (the JIT's FCSE mode starts there).
+void cpuArm920SetJitFcseMva(ArmCpu*, bool on);
+bool cpuArm920JitFcseMva(const ArmCpu*);
 // The USR/SYS bank's sp and lr, whatever the mode.
 bool cpuArm920UsrRegisters(const ArmCpu*, uint32_t* sp, uint32_t* lr);
 // Whether an IRQ or FIQ is raised, masked or not.

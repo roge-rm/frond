@@ -1381,6 +1381,314 @@ void paintIIIcControls(Canvas& canvas, const DeviceControlProfile& profile, int 
     if(power)paintTealPower(canvas,profile,power,ox,pressed);
 }
 
+// A Visor body colour, lit from above: the plastic, the shadowed upper wall of the key troughs, the
+// lit lip along their lower edge, and the light where the chin rolls under; then the key caps'
+// lit top and shadowed foot. The painted Platinum and Pro have caps in the body's own paint, the
+// rest silver ones.
+struct VisorLook { Rgb body, wallDark, lip, rim; float speck; Rgb capTop, capFoot; };
+constexpr Rgb visorSilverTop{206,209,213},visorSilverFoot{140,143,149};
+const VisorLook visorLooks[] = {
+    {Rgb{58,61,68},Rgb{26,27,31},Rgb{104,108,118},Rgb{110,114,124},4,visorSilverTop,visorSilverFoot},     // graphite
+    {Rgb{178,192,202},Rgb{116,128,138},Rgb{226,236,242},Rgb{232,240,246},3,visorSilverTop,visorSilverFoot}, // ice
+    {Rgb{54,92,172},Rgb{26,46,98},Rgb{120,156,222},Rgb{132,166,228},3,visorSilverTop,visorSilverFoot},     // blue
+    {Rgb{230,122,38},Rgb{150,66,16},Rgb{252,180,110},Rgb{255,190,124},3,visorSilverTop,visorSilverFoot},   // orange
+    {Rgb{56,138,124},Rgb{24,74,66},Rgb{118,196,180},Rgb{128,204,188},3,visorSilverTop,visorSilverFoot},    // green
+    {Rgb{158,162,170},Rgb{84,87,94},Rgb{204,208,216},Rgb{212,216,224},6,Rgb{192,195,201},Rgb{118,121,128}}, // platinum
+    {Rgb{82,98,158},Rgb{38,48,90},Rgb{142,158,212},Rgb{150,166,220},6,visorSilverTop,visorSilverFoot},     // prism
+    {Rgb{50,44,124},Rgb{20,16,60},Rgb{106,98,198},Rgb{114,106,208},3,visorSilverTop,visorSilverFoot},      // neo blue
+    {Rgb{60,66,64},Rgb{24,27,26},Rgb{110,118,114},Rgb{118,126,122},3,visorSilverTop,visorSilverFoot},      // neo smoke
+    {Rgb{170,32,42},Rgb{94,12,18},Rgb{228,98,102},Rgb{234,110,112},3,visorSilverTop,visorSilverFoot},      // neo red
+    {Rgb{196,194,190},Rgb{126,124,120},Rgb{236,234,230},Rgb{240,238,234},5,Rgb{224,222,218},Rgb{150,148,144}}, // pro
+};
+const VisorLook& visorLook(DeviceControlStyle style) {
+    const int i=int(style)-int(DeviceControlStyle::visorGraphite);
+    return visorLooks[i];
+}
+
+// The Visor's app key marks, in strip units from the key centre: Date Book's page with a 1 and a
+// second page behind it, To Do's sheet with a tick running out past its corner and Memo Pad's
+// lined pad with its bound top. Address takes the shared handset.
+float visorIconDistance(DeviceControlIcon icon, float x, float y) {
+    float d=1e9f;
+    auto line=[&](float ax,float ay,float bx,float by) {d=std::min(d,segment(x,y,ax,ay,bx,by));};
+    switch(icon) {
+        case DeviceControlIcon::calendar: {
+            const float front=box(x,y,-4,-3,6.5f,7.5f);
+            d=std::fabs(front);
+            if(front>0.9f)d=std::min(d,std::fabs(box(x,y,-7,-6.5f,3.5f,4)));
+            line(1.4f,-0.6f,1.4f,5);line(1.4f,-0.6f,-0.4f,1.2f);
+            break;
+        }
+        case DeviceControlIcon::tasks: {
+            const float sheet=box(x,y,-6,-4.5f,4.5f,7.5f);
+            d=std::fabs(sheet);
+            line(-3.6f,-0.6f,-1.4f,2);line(-1.4f,2,6.4f,-7);
+            line(-3.4f,5,2.4f,5);
+            break;
+        }
+        case DeviceControlIcon::memo: {
+            d=std::fabs(box(x,y,-5.5f,-6,5.5f,7.5f));
+            d=std::min(d,box(x,y,-5.5f,-7.4f,5.5f,-5)-0.2f);
+            for(float row:{-2.2f,0.8f,3.8f})line(-3.2f,row,3.2f,row);
+            break;
+        }
+        default: return iconDistance(icon,x,y);
+    }
+    return d;
+}
+
+// Handspring Visor: one colour of plastic over the whole strip, lit from above, its lower corners
+// rolling under. The app keys sit in two shallow troughs joined round the scroll keys, each a
+// silver dome in a dark gap ring; the scroll keys are half domes either side of a ridge of body.
+void paintVisorControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                        const VisorLook& look) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.body*1.12f,look.body*0.84f,std::pow(y/H,1.1f));
+        c=c+Rgb{1,1,1}*look.speck*speckle(x,y);
+        const float t=std::fabs(x-W*0.5f)/(W*0.5f);
+        return c*(1-0.12f*t*t);
+    });
+    // The glass's lower edge, then the light along the moulding under it.
+    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.4f);},[](float,float,Rgb) {return Rgb{14,15,17};});
+    canvas.paint(0,0,W,8,[&](float,float y) {return canvas.edge(std::fabs(y-3.6f)-0.8f)*0.55f;},
+                 [&](float,float,Rgb) {return look.rim;});
+    // The body's sides roll away down the whole strip into its rounded lower corners.
+    paintSmoothFoot(canvas,W,0,H,0,24,7,look.rim,0.35f);
+
+    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;const DeviceButton* power=nullptr;
+    std::vector<const DeviceButton*> apps;
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.key==keyIdUp)up=&b;
+        else if(b.key==keyIdDown)dn=&b;
+        else if(b.key==keyIdPower)power=&b;
+        else apps.push_back(&b);
+    }
+    if(power) {
+        // Power: a dark oval key whose centre sits a little inside the body's left edge (the
+        // Prism's right), so its outer part runs off the edge, in a notch cut into the side.
+        // Held, it sinks and darkens.
+        const SDL_Rect r=shifted(power->bounds);
+        const bool held=down(keyIdPower),right=r.x*2+r.w>W;
+        const float sink=held ? 0.8f : 0,pcx=r.x+r.w*(right ? 0.7f : 0.3f),pcy=r.y+r.h*0.5f,rx=r.w*0.62f,ry=r.h*0.44f;
+        auto dp=[&](float x,float y) {return palmEllipse(x-pcx,y-pcy,rx,ry);};
+        const float x0=right ? r.x-3 : r.x,y0=r.y-3,x1=right ? r.x+r.w : r.x+r.w+3,y1=r.y+r.h+3;
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dp(x,y)-2);},[&](float,float y,Rgb) {
+            // The notch's wall: shadowed above, catching light below.
+            return mix(Rgb{10,10,12},look.wallDark,clamp01((y-pcy)/ry*0.5f+0.5f));
+        });
+        auto face=[&](float x,float y) {return dp(x,y-sink)+0.3f;};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-sink-pcy+ry)/(2*ry));
+            Rgb c=mix(Rgb{58,60,66},Rgb{22,23,26},t);
+            const float h=std::hypot((x-pcx+rx*0.15f)/(rx*0.6f),(y-sink-pcy+ry*0.4f)/(ry*0.45f));
+            c=c+Rgb{34,35,38}*std::pow(clamp01(1-h),1.6f);
+            c=c*(1-0.3f*clamp01(1+face(x,y)/2));
+            return held ? c*(0.6f+0.15f*clamp01(-face(x,y-1.5f)/3)) : c;
+        });
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(face(x,y)+0.7f)-0.35f)*(held ? 0.1f : 0.4f)*clamp01((pcy+sink-y)/ry);
+        },[](float,float,Rgb) {return Rgb{150,154,162};});
+    }
+    if(!up || !dn || apps.size()!=4)return;
+    auto centre=[&](const DeviceButton* b) {
+        const SDL_Rect r=shifted(b->bounds);
+        return std::pair<float,float>{r.x+r.w*0.5f,r.y+r.h*0.5f};
+    };
+    const SDL_Rect a=shifted(up->bounds),b=shifted(dn->bounds);
+    // The troughs: a stadium round each pair of app keys and a rounded box round the scroll keys,
+    // blended into one shape.
+    const float podR=apps[0]->bounds.w*0.5f+4;
+    const auto [c0x,cy]=centre(apps[0]);
+    const float c1x=centre(apps[1]).first,c2x=centre(apps[2]).first,c3x=centre(apps[3]).first;
+    const SDL_Rect mid{a.x-7,a.y-6,a.w+14,b.y+b.h-a.y+12};
+    auto smin=[](float p,float q,float k) {const float h=std::max(k-std::fabs(p-q),0.f)/k;return std::min(p,q)-h*h*k*0.25f;};
+    auto trough=[&](float x,float y) {
+        const float l=segment(x,y,c0x,cy,c1x,cy)-podR,r=segment(x,y,c2x,cy,c3x,cy)-podR;
+        return smin(smin(l,r,10),deviceRoundedDistance(mid,20,x,y),12);
+    };
+    const float tx0=c0x-podR-4,tx1=c3x+podR+4,ty0=mid.y-4,ty1=mid.y+mid.h+4;
+    canvas.paint(tx0,ty0,tx1,ty1,[&](float x,float y) {return canvas.edge(trough(x,y));},[&](float x,float y,Rgb c) {
+        // The floor a step darker; the upper wall faces away from the light, the lower one into it.
+        const float gy=(trough(x,y+1)-trough(x,y-1))*0.5f,wall=clamp01(1+trough(x,y)/4);
+        c=c*0.9f;
+        c=mix(c,look.wallDark,wall*clamp01(-gy)*0.8f);
+        return mix(c,look.lip,wall*clamp01(gy)*0.45f);
+    });
+    canvas.paint(tx0,ty0,tx1,ty1,[&](float x,float y) {
+        const float gy=(trough(x,y+1)-trough(x,y-1))*0.5f;
+        return canvas.edge(std::fabs(trough(x,y)-0.5f)-0.45f)*clamp01(gy)*0.6f;
+    },[&](float,float,Rgb) {return look.lip;});
+
+    // A silver dome of outline d: lit from the upper left, darker to the rim, with a fine light
+    // edge along its top. Held, it sinks and darkens.
+    const Rgb gap{14,15,17};
+    auto paintCap=[&](float x0,float y0,float x1,float y1,float kcx,float kcy,float rx,float ry,bool held,auto d) {
+        const float sink=held ? 0.9f : 0;
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(d(x,y)-2.2f);},
+                     [&](float,float,Rgb) {return gap;});
+        auto face=[&](float x,float y) {return d(x,y-sink);};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-sink-kcy+ry)/(2*ry));
+            Rgb c=mix(look.capTop,look.capFoot,t);
+            const float r=std::hypot((x-kcx+rx*0.28f)/(rx*0.7f),(y-sink-kcy+ry*0.34f)/(ry*0.62f));
+            c=c+Rgb{44,44,44}*std::pow(clamp01(1-r),1.6f)+Rgb{3,3,3}*speckle(x,y);
+            c=c*(1-0.3f*clamp01(1+face(x,y)/2.6f));
+            return held ? c*(0.74f+0.12f*clamp01(-face(x,y-1.8f)/3)) : c;
+        });
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(face(x,y)+0.8f)-0.35f)*(held ? 0.12f : 0.5f)*clamp01((kcy+sink-y)/ry);
+        },[](float,float,Rgb) {return Rgb{246,247,250};});
+    };
+    for(const auto* button:apps) {
+        const bool held=down(button->key);
+        const auto [kcx,kcy]=centre(button);
+        const float R=button->bounds.w*0.5f-3;
+        paintCap(kcx-R-4,kcy-R-4,kcx+R+4,kcy+R+5,kcx,kcy,R,R,held,
+                 [&](float x,float y) {return std::hypot(x-kcx,y-kcy)-R;});
+        const float sy=kcy+(held ? 0.9f : 0),k=1.f;
+        const Rgb ink=held ? Rgb{40,41,44} : Rgb{50,52,56};
+        canvas.paint(kcx-R,sy-R,kcx+R,sy+R,[&](float x,float y) {
+            return canvas.edge(visorIconDistance(button->icon,(x-kcx)/k,(y-sy)/k)*k-0.65f*k);
+        },[&](float,float,Rgb) {return ink;});
+    }
+    // The ridge of body between the scroll keys, lit along its top.
+    const SDL_Rect ridge{a.x-3,a.y+a.h+3,a.w+6,b.y-a.y-a.h-6};
+    auto dr=[&](float x,float y) {return deviceRoundedDistance(ridge,ridge.h*0.5f,x,y);};
+    canvas.paint(ridge.x-2,ridge.y-2,ridge.x+ridge.w+2,ridge.y+ridge.h+2,[&](float x,float y) {return canvas.edge(dr(x,y));},
+                 [&](float x,float y,Rgb) {
+        return mix(look.body*1.06f,look.body*0.86f,clamp01((y-ridge.y)/ridge.h))+Rgb{1,1,1}*look.speck*speckle(x,y);
+    });
+    canvas.paint(ridge.x-2,ridge.y-2,ridge.x+ridge.w+2,ridge.y+ridge.h+2,[&](float x,float y) {
+        return canvas.edge(std::fabs(dr(x,y)+0.6f)-0.35f)*0.5f*clamp01((ridge.y+ridge.h*0.5f-y)/(ridge.h*0.5f));
+    },[&](float,float,Rgb) {return look.rim;});
+    // Scroll keys: half domes, round on their outer side and flat where they face the ridge.
+    for(const auto* button:{up,dn}) {
+        const SDL_Rect r=shifted(button->bounds);
+        const bool isUp=button==up;
+        const float kcx=r.x+r.w*0.5f,flat=isUp ? r.y+r.h : float(r.y);
+        auto dome=[&,isUp,kcx,flat](float x,float y) {
+            const float e=palmEllipse(x-kcx,y-flat,r.w*0.5f,float(r.h)),f=isUp ? y-flat : flat-y;
+            const float k=3,h=std::max(k-std::fabs(e-f),0.f)/k;
+            return std::max(e,f)+h*h*k*0.25f;
+        };
+        paintCap(r.x-4,r.y-4,r.x+r.w+4,r.y+r.h+5,kcx,r.y+r.h*0.5f,r.w*0.5f,r.h*0.5f,down(button->key),dome);
+    }
+}
+
+// A Visor Edge anodised colour: the bead-blasted face, the bright cut chamfer round its edge, the
+// side falling away under it, and the key wells' walls, shadowed at the top and lit at the foot.
+struct VisorEdgeLook { Rgb face, chamfer, side, wellTop, wellFoot; float speck; };
+const VisorEdgeLook visorEdgeLooks[] = {
+    {Rgb{194,195,200},Rgb{238,239,242},Rgb{118,119,124},Rgb{118,119,124},Rgb{230,231,235},4}, // silver
+    {Rgb{68,106,168},Rgb{150,182,228},Rgb{32,52,92},Rgb{32,52,92},Rgb{132,166,216},4},       // blue
+    {Rgb{186,36,54},Rgb{238,122,132},Rgb{102,14,26},Rgb{102,14,26},Rgb{228,102,114},4},      // red
+};
+const VisorEdgeLook& visorEdgeLook(DeviceControlStyle style) {
+    return visorEdgeLooks[int(style)-int(DeviceControlStyle::visorEdgeSilver)];
+}
+
+// Visor Edge: one flat anodised face lit from above, its lower corners rounded, a bright cut
+// chamfer round the edge. Each app key is a satin metal dome with an engraved mark in a round
+// well; the scroll keys share one capsule with two domes in a tall well between the pairs.
+void paintVisorEdgeControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                            const VisorEdgeLook& look) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.face*1.04f,look.face*0.93f,y/H)+Rgb{1,1,1}*look.speck*speckle(x,y);
+        const float t=std::fabs(x-W*0.5f)/(W*0.5f);
+        return c*(1-0.05f*t*t);
+    });
+    // The glass's lower edge.
+    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{14,15,17};});
+    // The edge: the bright chamfer, then the side falling away into the rounded lower corners.
+    const auto body=smoothChin(W,H,0,14);
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(std::fabs(body(x,y)+3.4f)-1.1f)*0.8f;},
+                 [&](float,float,Rgb) {return look.chamfer;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(-body(x,y)-2.2f);},[&](float x,float y,Rgb) {
+        return mix(look.side,look.side*0.6f,clamp01(1+body(x,y)/2.2f));
+    });
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(-body(x,y));},[](float,float,Rgb) {return palmBackdrop;});
+
+    // A well of outline d (negative inside), its wall shadowed at the top and lit at the foot, the
+    // cut lip along its lower rim catching the light, and a dark gap round the key, inset units in.
+    auto paintWell=[&](float x0,float y0,float x1,float y1,float cy,float ry,float inset,auto d) {
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float,float y,Rgb) {
+            return mix(look.wellTop,look.wellFoot,clamp01((y-cy)/ry*0.6f+0.5f));
+        });
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(d(x,y)+0.5f)-0.4f)*0.7f*clamp01((y-cy)/ry);
+        },[&](float,float,Rgb) {return look.chamfer;});
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(d(x,y)+inset);},
+                     [&](float,float,Rgb) {return Rgb{22,22,24};});
+    };
+    // A satin metal face of outline d, a low dome lit from the upper left with a fine light edge
+    // along its top; held, it sinks and darkens.
+    auto paintMetal=[&](float x0,float y0,float x1,float y1,float kcx,float kcy,float rx,float ry,bool held,
+                        Rgb top,Rgb foot,auto d) {
+        const float sink=held ? 0.8f : 0;
+        auto face=[&](float x,float y) {return d(x,y-sink);};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-sink-kcy+ry)/(2*ry));
+            Rgb c=mix(top,foot,t);
+            const float r=std::hypot((x-kcx+rx*0.3f)/(rx*0.75f),(y-sink-kcy+ry*0.35f)/(ry*0.6f));
+            c=c+Rgb{30,30,30}*std::pow(clamp01(1-r),1.5f)+Rgb{4,4,4}*speckle(x*1.7f,y*1.7f);
+            c=c*(1-0.22f*clamp01(1+face(x,y)/2.4f));
+            return held ? c*(0.76f+0.1f*clamp01(-face(x,y-1.6f)/3)) : c;
+        });
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(face(x,y)+0.7f)-0.3f)*(held ? 0.1f : 0.45f)*clamp01((kcy+sink-y)/ry);
+        },[](float,float,Rgb) {return Rgb{248,248,250};});
+    };
+    const Rgb capTop{212,213,217},capFoot{146,147,153};
+    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.key==keyIdUp) {up=&b;continue;}
+        if(b.key==keyIdDown) {dn=&b;continue;}
+        const SDL_Rect r=shifted(b.bounds);
+        const float kcx=r.x+r.w*0.5f,kcy=r.y+r.h*0.5f,Rw=r.w*0.5f-1,Rc=Rw-4.5f;
+        const bool held=down(b.key);
+        paintWell(kcx-Rw-1,kcy-Rw-1,kcx+Rw+1,kcy+Rw+1,kcy,Rw,Rw-Rc-1.2f,[&](float x,float y) {return std::hypot(x-kcx,y-kcy)-Rw;});
+        paintMetal(kcx-Rc-1,kcy-Rc-1,kcx+Rc+1,kcy+Rc+2,kcx,kcy,Rc,Rc,held,capTop,capFoot,
+                   [&](float x,float y) {return std::hypot(x-kcx,y-kcy)-Rc;});
+        // The engraved mark: a dark cut with its lower wall catching the light.
+        const float sy=kcy+(held ? 0.8f : 0),k=Rc/14.5f;
+        auto mark=[&](float x,float y) {return visorIconDistance(b.icon,(x-kcx)/k,(y-sy)/k)*k-0.55f;};
+        canvas.paint(kcx-Rc,sy-Rc,kcx+Rc,sy+Rc,[&](float x,float y) {return canvas.edge(mark(x,y-0.7f))*0.6f;},
+                     [&](float,float,Rgb) {return Rgb{236,237,240}*(held ? 0.8f : 1.f);});
+        canvas.paint(kcx-Rc,sy-Rc,kcx+Rc,sy+Rc,[&](float x,float y) {return canvas.edge(mark(x,y));},
+                     [&](float,float,Rgb) {return held ? Rgb{92,93,98} : Rgb{112,114,120};});
+    }
+    if(!up || !dn)return;
+    // The scroll well and its capsule: two halves that rock, split level with the bounds' join.
+    const SDL_Rect a=shifted(up->bounds),b=shifted(dn->bounds);
+    const float cx=a.x+a.w*0.5f,top=a.y,bottom=b.y+b.h,split=b.y,rw=a.w*0.5f-0.5f,rc=rw-4;
+    paintWell(cx-rw-1,top-1,cx+rw+1,bottom+1,(top+bottom)*0.5f,(bottom-top)*0.5f,rw-rc-1.2f,[&](float x,float y) {
+        return segment(x,y,cx,top+rw+0.5f,cx,bottom-rw-0.5f)-rw;
+    });
+    for(const auto* button:{up,dn}) {
+        const bool isUp=button==up,held=down(button->key);
+        const float y0=isUp ? top : split,y1=isUp ? split : bottom;
+        auto capsule=[&](float x,float y) {
+            const float d=segment(x,y,cx,top+rw+0.5f,cx,bottom-rw-0.5f)-rc;
+            return std::max(d,isUp ? y-split+0.25f : split+0.25f-y);
+        };
+        paintMetal(cx-rc-1,y0,cx+rc+1,y1,cx,(y0+y1)*0.5f,rc,(y1-y0)*0.5f,held,capTop*0.88f,capFoot*0.92f,capsule);
+        // The dome on this half, standing proud of the capsule.
+        const float dcy=isUp ? top+rw+0.5f : bottom-rw-0.5f,dr=rc-2.5f;
+        paintMetal(cx-dr-2,dcy-dr-2,cx+dr+2,dcy+dr+3,cx,dcy,dr,dr,held,capTop,capFoot,
+                   [&](float x,float y) {return std::hypot(x-cx,y-dcy)-dr;});
+    }
+}
+
 // Glyphs on the silkscreen discs, filled: signed distance in LCD pixels from the disc centre.
 float silkscreenDiscGlyph(SilkscreenIcon icon, float x, float y) {
     switch(icon) {
@@ -1446,6 +1754,396 @@ struct SilkscreenLook {
 
 void paintT415Silkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
 void paintPilotSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
+float tg50TextDistance(const char* text, float x, float y, float size);
+float tg50TextWidth(const char* text, float size);
+
+// A Treo body colour: the paint, the lit line along its edges, the shadowed wall round each key
+// hole, and whether the keyboard is backlit (the 270 and 300).
+struct TreoLook { Rgb body, rim, wall; float speck; bool backlit; };
+const TreoLook treoLooks[] = {
+    {Rgb{148,152,157},Rgb{206,210,214},Rgb{78,81,86},4,false},   // silver: 180 and 180g
+    {Rgb{148,162,184},Rgb{206,218,234},Rgb{72,82,100},4,false},  // blue silver: 90
+    {Rgb{100,114,140},Rgb{160,176,202},Rgb{44,52,66},4,true},    // slate: 270
+    {Rgb{196,195,190},Rgb{238,237,233},Rgb{108,107,104},4,true}, // light silver: 300
+};
+const TreoLook& treoLook(DeviceControlStyle style) {
+    return treoLooks[int(style)-int(DeviceControlStyle::treoSilver)];
+}
+
+// What's printed on the Treo 90-300 keyboard's oval keys, in treoKey order: the white face letter
+// and the blue Option character at its upper right. A digit there gets a blue arc round the cap.
+enum class TreoKeyMark { none, contrast, backspace, option, fullStop, enter };
+struct TreoKeyLegend { const char* face; const char* alt; TreoKeyMark mark; };
+const TreoKeyLegend treoKeyLegends[30]={
+    {"Q","",TreoKeyMark::contrast},{"W","@",TreoKeyMark::none},{"E","$",TreoKeyMark::none},{"R","/",TreoKeyMark::none},
+    {"T","*",TreoKeyMark::none},{"Y","1",TreoKeyMark::none},{"U","2",TreoKeyMark::none},{"I","3",TreoKeyMark::none},
+    {"O","#",TreoKeyMark::none},{"P","\"",TreoKeyMark::none},
+    {"A","%",TreoKeyMark::none},{"S","(",TreoKeyMark::none},{"D",")",TreoKeyMark::none},{"F","-",TreoKeyMark::none},
+    {"G","+",TreoKeyMark::none},{"H","4",TreoKeyMark::none},{"J","5",TreoKeyMark::none},{"K","6",TreoKeyMark::none},
+    {"L","'",TreoKeyMark::none},{"","",TreoKeyMark::backspace},
+    {"","",TreoKeyMark::option},{"Z",":",TreoKeyMark::none},{"X","!",TreoKeyMark::none},{"C","?",TreoKeyMark::none},
+    {"V","'",TreoKeyMark::none},{"B","7",TreoKeyMark::none},{"N","8",TreoKeyMark::none},{"M","9",TreoKeyMark::none},
+    {"","",TreoKeyMark::fullStop},{"","",TreoKeyMark::enter},
+};
+
+// Handspring Treo 90-300: one painted body over the whole strip, lit from above, its sides
+// rolling into a broad rounded lower end. Keyboard keys are black tilted ovals with white letters
+// and blue Option characters (Option itself pale blue), each in a dark gap with a lit lip; the app
+// keys ovals in the body's paint tilted along the arch, the scroll keys two domes bowed round each
+// other.
+// With the keyboard hidden (or on the 180g) only the app key part is drawn.
+void paintTreoControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                       const DeviceControlView& view, const TreoLook& look, bool keyboardLit) {
+    const bool keyboard=view.keyboard && profile.keyboardHeight>0;
+    const float W=width,H=keyboard ? profile.height : profile.height-profile.keyboardHeight;
+    const int ox=(width-profile.width)/2;
+    // Main keys move up by the keyboard's rows when it's hidden.
+    const int dy=view.keyboard ? 0 : profile.keyboardHeight;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto place=[&](const DeviceButton& b) {
+        SDL_Rect r=b.bounds;r.x+=ox;
+        if(b.section==DeviceControlSection::main)r.y-=dy;
+        return r;
+    };
+    // The outline: straight sides into a lower end shaped as a superellipse 103 units deep,
+    // reaching the strip's last row in the middle; negative inside.
+    const float a=W*0.5f,depth=103,yc=H-1-depth,n=2.7f;
+    auto outline=[&](float x,float y) {
+        const float dx=std::fabs(x-a);
+        if(y<=yc)return dx-a;
+        auto f=[&](float px,float py) {return std::pow(px/a,n)+std::pow(std::max(0.f,py-yc)/depth,n)-1;};
+        const float e=0.3f,f0=f(dx,y),gx=(f(dx+e,y)-f(std::max(0.f,dx-e),y))/(2*e),gy=(f(dx,y+e)-f(dx,y-e))/(2*e);
+        return f0/std::max(1e-4f,std::hypot(gx,gy));
+    };
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return palmBackdrop;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(outline(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.body*1.08f,look.body*0.88f,std::pow(y/H,1.1f));
+        c=c+Rgb{1,1,1}*look.speck*speckle(x,y);
+        const float t=std::fabs(x-a)/a;
+        // The face rolls away within 7 units of the outline.
+        const float roll=clamp01(1+outline(x,y)/7);
+        return c*(1-0.1f*t*t)*(1-0.45f*roll*roll);
+    });
+    // A fine lit line along the turn of the lower end, fading out up the sides.
+    canvas.paint(0,std::max(0.f,yc),W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(outline(x,y)+5.8f)-0.45f)*0.4f*clamp01((y-yc)/40);
+    },[&](float,float,Rgb) {return look.rim;});
+    // The glass's lower edge, then the light along the moulding under it.
+    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.4f);},[](float,float,Rgb) {return Rgb{14,15,17};});
+    canvas.paint(0,0,W,8,[&](float x,float y) {return canvas.edge(std::fabs(y-3.6f)-0.8f)*0.55f*canvas.edge(outline(x,y));},
+                 [&](float,float,Rgb) {return look.rim;});
+
+    // A key hole of outline d (negative inside): a dark gap with a lit lip below it and a shadow
+    // above, then the cap inset by gap, sinking and darkening while held. cap gives the cap's
+    // colour at a point from t (0 top, 1 foot) and the highlight weight.
+    auto key=[&](float x0,float y0,float x1,float y1,float kcy,float ry,bool held,float gap,auto d,Rgb top,Rgb foot,
+                 float shine) {
+        const float sink=held ? 0.8f : 0;
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(d(x,y)-0.7f)-0.5f)*clamp01((y-kcy)/ry+0.3f)*0.7f;
+        },[&](float,float,Rgb) {return look.rim;});
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(d(x,y)-0.7f)-0.5f)*clamp01((kcy-y)/ry+0.2f)*0.5f;
+        },[&](float,float,Rgb) {return look.wall;});
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(d(x,y));},[](float,float,Rgb) {return Rgb{12,12,14};});
+        auto face=[&](float x,float y) {return d(x,y-sink)+gap;};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-sink-kcy+ry)/(2*ry));
+            Rgb c=mix(top,foot,t);
+            // A soft highlight high on the cap, and the cap darkening into its edge.
+            c=c+Rgb{1,1,1}*shine*std::pow(clamp01(1-std::fabs(t-0.25f)*3),2.f)*clamp01(-face(x,y)/3);
+            c=c*(1-0.28f*clamp01(1+face(x,y)/2.4f));
+            return held ? c*0.7f : c;
+        });
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(face(x,y)+0.7f)-0.3f)*(held ? 0.1f : 0.35f)*clamp01((kcy+sink-y)/ry);
+        },[&](float,float,Rgb c) {return c*1.6f+Rgb{20,20,20};});
+    };
+    // Rotated ellipse and rounded box distances about a centre.
+    auto tilted=[](float cx,float cy,float angle,float rx,float ry) {
+        const float c=std::cos(angle),s=std::sin(angle);
+        return [=](float x,float y) {
+            const float px=x-cx,py=y-cy;
+            return palmEllipse(px*c+py*s,-px*s+py*c,rx,ry);
+        };
+    };
+
+    if(keyboard) {
+        const Rgb white=keyboardLit && look.backlit ? Rgb{206,240,252} : Rgb{238,240,242};
+        const Rgb blue=keyboardLit && look.backlit ? Rgb{120,222,252} : Rgb{72,186,226};
+        for(size_t i=0;i<profile.count;++i) {
+            const auto& b=profile.buttons[i];
+            if(b.section!=DeviceControlSection::keyboard)continue;
+            const SDL_Rect r=place(b);
+            const bool held=down(b.key);
+            const float kcx=r.x+r.w*0.5f,kcy=r.y+r.h*0.5f,sink=held ? 0.8f : 0;
+            const int index=b.key-keyIdKeyboard;
+            const bool oval=r.w<30;
+            const bool option=index==20;
+            // The ovals lean 40 degrees, long axis to the upper right; the pills follow the rows'
+            // dip, the left one rising to the right and the right one falling.
+            const float lean=oval ? degrees(-40) : index==30 ? degrees(-4) : index==35 ? degrees(4) : 0.f;
+            const float c=std::cos(lean),s=std::sin(lean),hw=r.w*0.5f-0.5f,hh=r.h*0.5f-0.5f;
+            auto d=[&](float x,float y) {
+                if(oval) return palmEllipse((x-kcx)*c+(y-kcy)*s,-(x-kcx)*s+(y-kcy)*c,13.f,10.4f);
+                const float px=(x-kcx)*c+(y-kcy)*s,py=-(x-kcx)*s+(y-kcy)*c;
+                return deviceRoundedDistance(SDL_Rect{int(-hw),int(-hh),int(2*hw),int(2*hh)},hh,px,py);
+            };
+            const Rgb top=option ? Rgb{150,218,240} : Rgb{66,69,76},foot=option ? Rgb{74,170,208} : Rgb{24,25,28};
+            key(r.x-1.f,r.y-1.f,r.x+r.w+1.f,r.y+r.h+1.f,kcy,r.h*0.5f,held,1.15f,d,top,foot,option ? 30.f : 26.f);
+            const float gx=kcx,gy=kcy+sink;
+            const Rgb ink=held ? white*0.8f : white,alt=held ? blue*0.8f : blue;
+            auto text=[&](const char* t,float tx,float ty,float size,float weight,Rgb colour) {
+                const float half=tg50TextWidth(t,size)*0.5f+1.5f,ty0=ty-3*size;
+                canvas.paint(tx-half,ty0-1,tx+half,ty0+6*size+1,[&](float x,float y) {
+                    return canvas.edge(tg50TextDistance(t,x-tx,y-ty0,size)-weight);
+                },[&](float,float,Rgb) {return colour;});
+            };
+            auto mark=[&](float mx,float my,float reach,Rgb colour,auto distance) {
+                canvas.paint(mx-reach,my-reach,mx+reach,my+reach,[&](float x,float y) {
+                    return canvas.edge(distance(x-mx,y-my));
+                },[&](float,float,Rgb) {return colour;});
+            };
+            // A blue arc just inside the cap's rim from its upper left over to its right, on the
+            // number keys.
+            auto numberArc=[&]() {
+                canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
+                    const float e=d(x,y-sink)+2.6f,ang=std::atan2(-(y-gy),x-gx)/0.017453293f;
+                    const float span=clamp01((ang+40)/14)*clamp01((150-ang)/14);
+                    return canvas.edge(std::fabs(e)-0.6f)*span;
+                },[&](float,float,Rgb) {return alt;});
+            };
+            if(index==31) {
+                // 0: three white dots low on the left, the blue 0 and its arc.
+                for(float k:{-6.f,-3.6f,-1.2f})mark(gx+k,gy+4.6f,1.5f,ink,[](float u,float v) {return std::hypot(u,v)-0.9f;});
+                text("0",gx+4,gy-3.2f,1.2f,0.62f,alt);
+                numberArc();
+                continue;
+            }
+            if(index==30) {
+                // Find's blue magnifier on the left, Shift's white arrow on the right.
+                mark(gx-10,gy,6,alt,[](float u,float v) {
+                    return std::min(ring(u,v,1.2f,-1.2f,2.5f)-0.5f,segment(u,v,-0.6f,0.6f,-3.6f,3.6f)-0.75f);
+                });
+                mark(gx+12,gy,6,ink,[](float u,float v) {
+                    const std::array<std::array<float,2>,7> p{{{0,-4.4f},{4,-0.4f},{1.7f,-0.4f},{1.7f,3.8f},{-1.7f,3.8f},
+                                                              {-1.7f,-0.4f},{-4,-0.4f}}};
+                    return polygon(u,v,p)+0.1f;
+                });
+                continue;
+            }
+            if(index==35) {
+                // Menu's white stylus tapping on the left, Home's blue house on the right.
+                mark(gx-11,gy,6,ink,[](float u,float v) {
+                    return std::min(segment(u,v,3.4f,-4.4f,-1.8f,1.8f)-0.55f,std::hypot(u+2.5f,v-2.6f)-1.4f);
+                });
+                mark(gx+11,gy,6,alt,[](float u,float v) {
+                    const std::array<std::array<float,2>,5> p{{{0,-4.4f},{4,-0.8f},{4,3.8f},{-4,3.8f},{-4,-0.8f}}};
+                    return std::min(std::fabs(polygon(u,v,p))-0.45f,std::fabs(box(u,v,-1.4f,0.6f,1.4f,3.8f))-0.4f);
+                });
+                continue;
+            }
+            if(index==32 || index<0 || index>=30)continue;
+            const auto& legend=treoKeyLegends[index];
+            const bool digit=legend.alt[0]>='0' && legend.alt[0]<='9';
+            if(*legend.face)text(legend.face,gx-2.6f,gy+2.2f,1.2f,0.8f,ink);
+            if(digit) {
+                text(legend.alt,gx+4,gy-3.2f,1.2f,0.62f,alt);
+                numberArc();
+            } else if(*legend.alt)text(legend.alt,gx+5.2f,gy-5.4f,0.95f,0.55f,alt);
+            switch(legend.mark) {
+                case TreoKeyMark::contrast:
+                    // A circle, its right half filled.
+                    mark(gx+5.2f,gy-5.4f,4,alt,[](float u,float v) {
+                        const float c=std::hypot(u,v);
+                        return std::min(std::fabs(c-2.1f)-0.45f,std::max(c-2.1f,-u));
+                    });
+                    break;
+                case TreoKeyMark::backspace:
+                    mark(gx,gy,8,ink,[](float u,float v) {
+                        const std::array<std::array<float,2>,3> head{{{-6,0},{-2.2f,-3.4f},{-2.2f,3.4f}}};
+                        return std::min(polygon(u,v,head),segment(u,v,-3,0,5,0)-0.95f);
+                    });
+                    break;
+                case TreoKeyMark::enter:
+                    mark(gx,gy,8,ink,[](float u,float v) {
+                        const std::array<std::array<float,2>,3> head{{{-6,1.6f},{-2.2f,-1.8f},{-2.2f,5}}};
+                        return std::min({polygon(u,v,head),segment(u,v,4.4f,-4.6f,4.4f,1.6f)-0.95f,
+                                         segment(u,v,4.4f,1.6f,-3,1.6f)-0.95f});
+                    });
+                    break;
+                case TreoKeyMark::fullStop:
+                    mark(gx-1,gy+3,3,ink,[](float u,float v) {return std::hypot(u,v)-1.3f;});
+                    break;
+                default: break;
+            }
+        }
+    }
+
+    // App keys: ovals in the body's paint, a little lighter, in an arch, the outer ones tilted most;
+    // the icons sit upright, printed dark.
+    const Rgb silverTop=look.body*1.3f+Rgb{14,14,14},silverFoot=look.body*0.84f;
+    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.section!=DeviceControlSection::main)continue;
+        if(b.key==keyIdUp) {up=&b;continue;}
+        if(b.key==keyIdDown) {dn=&b;continue;}
+        const SDL_Rect r=place(b);
+        const bool held=down(b.key);
+        const float kcx=r.x+r.w*0.5f,kcy=r.y+r.h*0.5f;
+        const float lean=degrees(b.key==keyIdHard1 ? 16 : b.key==keyIdHard2 ? 8 : b.key==keyIdHard3 ? -8 : -16);
+        const auto d=tilted(kcx,kcy,lean,18.6f,11.2f);
+        key(r.x-1.f,r.y-1.5f,r.x+r.w+1.f,r.y+r.h+1.5f,kcy,r.h*0.5f,held,1.6f,d,silverTop,silverFoot,30);
+        const float sy=kcy+(held ? 0.8f : 0),k=0.7f;
+        const Rgb ink=held ? look.body*0.3f : look.body*0.38f;
+        canvas.paint(kcx-11,sy-10,kcx+11,sy+10,[&](float x,float y) {
+            return canvas.edge(visorIconDistance(b.icon,(x-kcx)/k,(y-sy)/k)*k-0.6f);
+        },[&](float,float,Rgb) {return ink;});
+    }
+    // Scroll keys, plain wide lenses: Up's top edge arches 9 units over its ends and its lower
+    // edge bows up 4 in the middle. Down's top follows Up's lower edge, so the gap between them
+    // arches, and its foot curves 5 units up to its ends. Their ends are rounded.
+    for(const auto* button:{up,dn}) {
+        if(!button)continue;
+        const SDL_Rect r=place(*button);
+        const bool isUp=button==up;
+        const float kcx=r.x+r.w*0.5f,rx=r.w*0.5f,arch=9,bow=4;
+        auto d=[=](float x,float y) {
+            const float u=(x-kcx)/rx,cu=std::max(-1.f,std::min(1.f,u));
+            // Outer edge (Up's top, Down's bottom) and inner edge, as distances along y scaled by
+            // their slopes; then the sides, all joined with rounded corners.
+            const float outerY=isUp ? r.y+arch*cu*cu : r.y+r.h-bow-5*cu*cu;
+            const float innerY=(isUp ? r.y+r.h : r.y)-bow*(1-cu*cu);
+            const float so=std::sqrt(1+std::pow(2*(isUp ? arch : 5)*cu/rx,2.f)),si=std::sqrt(1+std::pow(2*bow*cu/rx,2.f));
+            const float outer=(isUp ? outerY-y : y-outerY)/so,inner=(isUp ? y-innerY : innerY-y)/si;
+            const float side=std::fabs(x-kcx)-rx;
+            auto smax=[](float p,float q,float k) {const float h=std::max(k-std::fabs(p-q),0.f)/k;return std::max(p,q)+h*h*k*0.25f;};
+            return smax(smax(outer,inner,3),side,7);
+        };
+        key(r.x-1.f,r.y-bow-1,r.x+r.w+1.f,r.y+r.h+1.5f,r.y+r.h*0.5f,r.h*0.5f,down(button->key),1.4f,d,silverTop,silverFoot,30);
+    }
+}
+
+// A Tungsten slider colour: the face's paint, the lit line along its edges, the underside rolling
+// away below the face, the app key and five-way caps, the dark grooves round them and the icons.
+struct TungstenTLook { Rgb body, rim, under, cap, groove, ink; };
+const TungstenTLook tungstenTLooks[] = {
+    {Rgb{132,134,139},Rgb{200,202,207},Rgb{86,88,93},Rgb{182,184,190},Rgb{30,32,36},Rgb{42,44,50}},    // T: dark silver
+    {Rgb{184,187,192},Rgb{238,240,244},Rgb{128,131,137},Rgb{210,213,218},Rgb{42,44,49},Rgb{46,48,54}}, // T2: light silver
+};
+
+// Palm Tungsten T and T2: the slider as one moulded piece, lit from above. A fine seam and lit lip
+// along its top, a satin face down to a crease that bows a little lower in the middle, then the
+// underside rolling away to a gently curved lower edge with rounded corners, a thin side face
+// either side. App keys are rounded squares in dark grooves; the five-way a dark round well, a
+// convex silver ring and a domed centre button in a thin groove.
+void paintTungstenTControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                            const TungstenTLook& look) {
+    const float W=width,H=profile.height,a=W*0.5f;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    // An outline with straight sides inset by side, a lower edge bowing from low at the corners
+    // to bottom in the middle, and rounded lower corners of radius r; negative inside.
+    auto outline=[&](float x,float y,float side,float bottom,float bow,float r) {
+        const float u=(x-a)/a,dx=std::fabs(x-a)-(a-side),dy=y-(bottom-bow*u*u);
+        const float p=dx+r,q=dy+r;
+        return p>0 && q>0 ? std::hypot(p,q)-r : std::max(dx,dy);
+    };
+    auto body=[&](float x,float y) {return outline(x,y,0,H,4,16);};
+    auto face=[&](float x,float y) {return outline(x,y,2.5f,H-14,3,13);};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return palmBackdrop;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+        const float f=face(x,y),t=std::fabs(x-a)/a;
+        // Face: lit along the top, darkening a little towards the crease and the sides.
+        Rgb c=mix(look.body*1.07f,look.body*0.9f,std::pow(clamp01(y/(H-12)),1.2f));
+        c=c+Rgb{1.5f,1.5f,1.5f}*speckle(x,y);
+        c=c*(1-0.08f*t*t);
+        // Underside and side faces: darker, falling away towards the outline.
+        const Rgb under=mix(look.under*1.08f,look.under*0.7f,clamp01(1+body(x,y)/12));
+        return mix(c,under,clamp01(0.5f+f*canvas.s));
+    });
+    // Lit line along the crease and up the side faces, fading up the sides; the lower edge's dark turn.
+    canvas.paint(0,H*0.5f,W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(face(x,y)-0.7f)-0.45f)*0.45f*clamp01((y-H*0.55f)/30);
+    },[&](float,float,Rgb) {return look.rim;});
+    canvas.paint(0,H*0.5f,W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(body(x,y)+0.6f)-0.5f)*0.6f;
+    },[&](float,float,Rgb) {return look.under*0.5f;});
+    // The top: a fine dark seam, the slider's lit lip and a soft shade under it.
+    canvas.paint(0,0,W,6,[&](float,float y) {return canvas.edge(y-0.9f);},[](float,float,Rgb) {return Rgb{34,36,40};});
+    canvas.paint(0,0,W,6,[&](float,float y) {return canvas.edge(std::fabs(y-1.9f)-0.6f)*0.85f;},
+                 [&](float,float,Rgb) {return look.rim;});
+    canvas.paint(0,2,W,8,[&](float,float y) {return 0.12f*clamp01(1-std::fabs(y-3.6f)/2.4f);},
+                 [](float,float,Rgb) {return Rgb{20,22,26};});
+
+    const SilverKeyLook keys{look.groove,look.cap*1.1f,look.cap*0.84f,Rgb{10,10,11},look.rim,look.ink,look.ink*0.85f,
+                             1.9f,0.74f,0.2f};
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& button=profile.buttons[i];
+        if(deviceNavigatorButton(profile,button))continue;
+        SDL_Rect key=button.bounds;
+        key.x+=ox+2;key.y+=2;key.w-=4;key.h-=4;
+        paintSilverKey(canvas,key,deviceButtonCorner(profile,button)-2,down(button.key),button.icon,1.05f,keys);
+    }
+
+    // Five-way: well, ring and centre in strip units round the navigator's centre.
+    SDL_Rect nav=profile.navigator;nav.x+=ox;
+    const float cx=nav.x+nav.w*0.5f,cy=nav.y+nav.h*0.5f,R=nav.w*0.5f;
+    const float ringOuter=R-2.5f,ringInner=profile.select.w*0.5f+1.4f,capR=profile.select.w*0.5f;
+    auto dist=[&](float x,float y) {return std::hypot(x-cx,y-cy);};
+    const float x0=cx-R-3,y0=cy-R-3,x1=cx+R+3,y1=cy+R+4;
+    // Lit lip of the body round the well, strongest underneath, then the well.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(dist(x,y)-R-0.6f)-0.6f)*clamp01(0.15f+0.85f*(y-nav.y)/nav.h);
+    },[&](float,float,Rgb) {return look.rim;});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dist(x,y)-R);},[&](float,float y,Rgb) {
+        return mix(look.groove,look.groove*1.5f,clamp01((y-nav.y)/nav.h));
+    });
+    // The ring: a low convex band lit from above, so its outer slope is bright at the top and its
+    // inner slope at the bottom; held directions darken their quarter.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        const float d=dist(x,y);
+        return canvas.edge(d-ringOuter)*canvas.edge(ringInner-d);
+    },[&](float x,float y,Rgb) {
+        const float d=std::max(0.01f,dist(x,y)),ny=(y-cy)/d;
+        const float mid=(ringOuter+ringInner)*0.5f,half=(ringOuter-ringInner)*0.5f;
+        const float slope=(d-mid)/half;
+        Rgb c=mix(look.cap*1.08f,look.cap*0.86f,clamp01((y-nav.y)/nav.h));
+        c=c*(1-0.22f*slope*ny);
+        // Rolling off at both edges.
+        c=c*(1-0.28f*std::pow(clamp01(std::fabs(slope)),6.f));
+        return c*(1-0.3f*navigatorHeld(nav,x,y,pressed));
+    });
+    // Faint marks on the ring's outer edge at the diagonals, between the directions.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        const float dx=x-cx,dy=y-cy,d=dist(x,y);
+        const float across=std::fabs(std::fabs(dx)-std::fabs(dy))*0.7071f;
+        return canvas.edge(across-0.35f)*canvas.edge(std::fabs(d-ringOuter+2.2f)-2.2f)*0.35f;
+    },[&](float,float,Rgb) {return look.groove;});
+    // Highlight along the ring's top outer edge.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(dist(x,y)-ringOuter+1)-0.35f)*0.6f*clamp01((cy-y)/(R*0.6f))*
+               (1-0.7f*navigatorHeld(nav,x,y,pressed));
+    },[](float,float,Rgb) {return Rgb{252,253,255};});
+    // Centre button: a thin dark groove and a domed cap that sinks and darkens when held.
+    const bool held=down(keyIdSelect);
+    const float sink=held ? 0.7f : 0;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dist(x,y)-ringInner);},
+                 [&](float,float,Rgb) {return look.groove*1.2f;});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dist(x,y-sink)-capR+0.3f);},[&](float x,float y,Rgb) {
+        const float rx=(x-cx)/capR,ry=(y-cy-sink+capR*0.25f)/capR;
+        Rgb c=mix(look.cap*1.1f,look.cap*0.82f,clamp01((y-cy-sink+capR)/(2*capR)));
+        c=c*(1+0.14f*(0.4f-clamp01(rx*rx+ry*ry)));
+        c=mix(c*0.75f,c,clamp01((capR-dist(x,y-sink))/2));
+        return held ? c*0.72f : c;
+    });
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(dist(x,y-sink)-capR+1.1f)-0.35f)*(held?0.15f:0.55f)*clamp01((cy-y)/(capR*0.7f));
+    },[](float,float,Rgb) {return Rgb{252,253,255};});
+}
+
+void paintVisorSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
 
 // The Palm III's Home glyph, in silkscreenDiscGlyph's units: a thick arrow sweeping up from the
 // lower left and pointing to the upper right.
@@ -1489,6 +2187,7 @@ void paintArcLabel(Canvas& canvas, const char* text, float cx, float cy, float g
 void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
     if(silk.style==SilkscreenStyle::t415)return paintT415Silkscreen(canvas,silk);
     if(silk.style==SilkscreenStyle::pilot || silk.style==SilkscreenStyle::pilotEarly)return paintPilotSilkscreen(canvas,silk);
+    if(silk.style==SilkscreenStyle::visor || silk.style==SilkscreenStyle::visorPrism)return paintVisorSilkscreen(canvas,silk);
     const float W=silk.width,H=silk.height;
     // E2: dark grey print with light grey discs. Zire 72: a bluer grey with silver discs.
     // m515: light grey-green print with pale discs and one Graffiti box. IIIx: pale speckled
@@ -1503,6 +2202,9 @@ void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
     // Palm III: the IIIx's layout on a mint panel, with smaller discs each labelled round its foot.
     const bool palmIII=silk.style==SilkscreenStyle::iii;
     const bool palmZ22=silk.style==SilkscreenStyle::palmZ22;
+    // Tungsten T: the E2's layout in light ink on a mid grey panel, with near-white discs; the lines
+    // sit on the column edges and the clock and brightness glyphs just inside them.
+    const bool tungsten=silk.style==SilkscreenStyle::tungstenT;
     const bool narrow=iiix || v || iiic || palmIII,slanted=m125 || v || iiix || iiic || m515 || palmIII;
     const bool iiixLabels=iiix || iiic || palmIII;
     const SilkscreenLook look=
@@ -1520,6 +2222,8 @@ void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
                               Rgb{58,62,60},Rgb{34,37,36},Rgb{188,198,176},0.07f,0.8f,6,1.25f,0.85f} :
         palmZ22 ? SilkscreenLook{Rgb{22,22,26},Rgb{17,17,20},Rgb{7,7,9},Rgb{192,194,196},
                                  {},{},Rgb{218,220,222},0.04f,0.7f,4,1.45f,1.15f} :
+        tungsten ? SilkscreenLook{Rgb{94,96,100},Rgb{84,86,90},Rgb{34,35,38},Rgb{224,226,228},
+                                  Rgb{236,237,238},Rgb{204,206,209},Rgb{66,68,73},0.05f,0.5f,6,1.25f,1.1f} :
         // Zire 31: a black panel printed light grey, with light grey discs and dark glyphs.
         silk.style==SilkscreenStyle::zire31 ? SilkscreenLook{Rgb{34,35,40},Rgb{22,23,27},Rgb{8,8,10},Rgb{176,180,188},
                                                              Rgb{204,207,212},Rgb{168,172,180},Rgb{30,32,38},0.06f,1,4,1.6f,1.3f} :
@@ -1560,8 +2264,8 @@ void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
             // Lines sit on LCD pixel centres so they stay sharp at normal size.
             const float split=silk.numbers.x+0.5f;
             const float tick=std::min(box(x,y,split-look.line,0,split+look.line,13),box(x,y,split-look.line,H-15,split+look.line,H));
-            const float left=silk.letters.x-(palmZ22 ? 0.5f : 5.5f);
-            const float right=silk.numbers.x+silk.numbers.w+(palmZ22 ? 0.5f : 7.5f);
+            const float left=silk.letters.x-(palmZ22 ? 0.5f : tungsten ? -0.5f : 5.5f);
+            const float right=silk.numbers.x+silk.numbers.w+(palmZ22 ? 0.5f : tungsten ? -0.5f : 7.5f);
             return std::min({tick,std::fabs(x-left)-look.line,std::fabs(x-right)-look.line});
         };
         canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(lines(x,y));},[&](float,float,Rgb) {return ink;});
@@ -1577,7 +2281,9 @@ void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
             case SilkscreenIcon::brightness:
             case SilkscreenIcon::contrast: {
                 // Small glyph near the top of its rectangle; inside the box's corners on the m515.
-                const float gx=oneBox ? (button.icon==SilkscreenIcon::clock ? bx0+9 : bx1-9) : cx;
+                const float gx=oneBox ? (button.icon==SilkscreenIcon::clock ? bx0+9 : bx1-9)
+                             : tungsten ? (button.icon==SilkscreenIcon::clock ? silk.letters.x+10.f
+                                                                                : silk.numbers.x+silk.numbers.w-10.f) : cx;
                 const float cy=oneBox ? by0+9 : r.y+7;
                 canvas.paint(gx-8*k,cy-8*k,gx+8*k,cy+8*k,[&](float x,float y) {
                     x=(x-gx)/k;y=(y-cy)/k;
@@ -1960,6 +2666,89 @@ void paintPilotSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
                 d=std::min(d,tg50TextDistance(one,-qx*ny+qy*nx,6*size-(qx*nx+qy*ny-base),size));
             }
             return canvas.edge(d-weight);
+        },[&](float,float,Rgb) {return ink;});
+    }
+}
+
+// Visor silkscreen, 2 units per LCD pixel: dark grey print straight on the light panel. Full-height
+// lines close the side columns, a short line splits each, a triangle at the top and bottom marks
+// the Graffiti split, abc and 123 sit at a slant over a dot, and a small half-filled disc in the
+// lower left is contrast.
+void paintVisorSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
+    const float W=silk.width,H=silk.height;
+    // The Prism's glass: a cooler panel under bluer, fainter print.
+    const bool prism=silk.style==SilkscreenStyle::visorPrism;
+    const Rgb ink=prism ? Rgb{92,100,122} : Rgb{54,58,60};
+    const Rgb panelTop=prism ? Rgb{196,203,210} : Rgb{198,203,194},panelFoot=prism ? Rgb{184,191,198} : Rgb{186,191,182};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        const float t=std::fabs(x-W*0.5f)/(W*0.5f);
+        return (mix(panelTop,panelFoot,y/H)+Rgb{4,4,4}*speckle(x,y))*(1-0.06f*t*t);
+    });
+    const float left=silk.letters.x,right=silk.numbers.x+silk.numbers.w,split=silk.numbers.x;
+    float divide=H*0.5f;
+    for(size_t i=0;i<silk.count;++i)if(silk.buttons[i].icon==SilkscreenIcon::menu)divide=silk.buttons[i].bounds.y;
+    const std::array<std::array<float,2>,3> top{{{split-5,1.5f},{split+5,1.5f},{split,7.5f}}};
+    const std::array<std::array<float,2>,3> bottom{{{split-5,H-1.5f},{split+5,H-1.5f},{split,H-7.5f}}};
+    canvas.paint(0,0,W,H,[&](float x,float y) {
+        float d=std::min(std::fabs(x-left),std::fabs(x-right))-0.85f;
+        d=std::min(d,std::max(std::fabs(y-divide)-0.85f,std::min(x-left,right-x)));
+        return canvas.edge(std::min({d,polygon(x,y,top),polygon(x,y,bottom)}));
+    },[&](float,float,Rgb) {return ink;});
+    for(size_t i=0;i<silk.count;++i) {
+        const auto& button=silk.buttons[i];
+        const SDL_Rect& r=button.bounds;
+        if(button.icon==SilkscreenIcon::letters || button.icon==SilkscreenIcon::numbers) {
+            const bool letters=button.icon==SilkscreenIcon::letters;
+            const float k=0.85f,tx=letters ? left+14 : right-14,base=H-10;
+            const float slant=degrees(letters ? 24 : -24),cs=std::cos(slant),sn=std::sin(slant);
+            canvas.paint(tx-14*k,base-12*k,tx+14*k,base+6*k,[&](float x,float y) {
+                const float u=(x-tx)*cs+(y-base)*sn,v=-(x-tx)*sn+(y-base)*cs;
+                return canvas.edge(textDistance(letters ? "abc" : "123",u/k,v/k)*k-0.75f*k);
+            },[&](float,float,Rgb) {return ink;});
+            const float dx=letters ? left+6 : right-6,dy=H-5;
+            canvas.paint(dx-3,dy-3,dx+3,dy+3,[&](float x,float y) {return canvas.edge(std::hypot(x-dx,y-dy)-1.7f);},
+                         [&](float,float,Rgb) {return ink;});
+            continue;
+        }
+        if(button.icon==SilkscreenIcon::contrast) {
+            const float cx=r.x+r.w*0.5f,cy=r.y+r.h*0.5f;
+            canvas.paint(cx-5,cy-5,cx+5,cy+5,[&](float x,float y) {
+                const float disc=std::hypot(x-cx,y-cy);
+                return canvas.edge(std::min(std::fabs(disc-3.6f)-0.6f,std::max(disc-3.6f,x-cx)));
+            },[&](float,float,Rgb) {return ink;});
+            continue;
+        }
+        // The glyph in the middle of its printed cell, which runs from the panel's edge to the split.
+        const float cx=r.x+r.w*0.5f,cy=r.y<divide ? divide*0.5f : (divide+H)*0.5f;
+        canvas.paint(cx-20,cy-20,cx+20,cy+20,[&](float x,float y) {
+            const float u=x-cx,v=y-cy;
+            float d=1e9f;
+            switch(button.icon) {
+                case SilkscreenIcon::home: d=silkscreenDiscGlyph(SilkscreenIcon::home,u/1.1f,v/1.1f)*1.1f;break;
+                case SilkscreenIcon::find: {
+                    // An open magnifier: ring and handle.
+                    d=std::min(ring(u,v,2.5f,-3,8)-1.3f,segment(u,v,-3.4f,2.6f,-10,9.5f)-2.2f);
+                    break;
+                }
+                case SilkscreenIcon::calc: {
+                    // A calculator: outlined body and display, three rows of three keys.
+                    d=std::fabs(deviceRoundedDistance(SDL_Rect{-9,-12,18,24},2.5f,u,v))-1.1f;
+                    d=std::min(d,std::fabs(box(u,v,-5.5f,-8.5f,5.5f,-3.5f))-0.8f);
+                    for(float kx:{-4.5f,0.f,4.5f})for(float ky:{0.5f,4.5f,8.5f})d=std::min(d,box(u,v,kx-1.4f,ky-1.3f,kx+1.4f,ky+1.3f)-0.3f);
+                    break;
+                }
+                case SilkscreenIcon::menu: {
+                    // A sheet with a dark title bar and a grid of entries, a small arrow by its top right.
+                    d=std::fabs(box(u,v,-10,-7,6,11))-1;
+                    d=std::min(d,box(u,v,-10,-7,6,-3.5f));
+                    for(float kx:{-6.f,-2.f,2.f})for(float ky:{0.f,3.6f,7.2f})d=std::min(d,box(u,v,kx-1.2f,ky-1.1f,kx+1.2f,ky+1.1f));
+                    const std::array<std::array<float,2>,3> head{{{7.5f,-1},{12.5f,-1},{10,2.5f}}};
+                    d=std::min({d,arc(u,v,6,-1,4,degrees(-90),degrees(0))-0.9f,polygon(u,v,head)});
+                    break;
+                }
+                default: break;
+            }
+            return canvas.edge(d);
         },[&](float,float,Rgb) {return ink;});
     }
 }
@@ -3340,6 +4129,208 @@ void paintRx1950Controls(Canvas& canvas, const DeviceControlProfile& profile, in
     }
     paintIpaqChromeNavigator(canvas,profile,ox,pressed);
     if(stick.lampShown) paintLedLamp(canvas,float(ox+458),10,stick.lamp,1.4f);
+}
+
+// HP iPAQ rx5915 in portrait: the satin silver face as one moulded piece, rolling away darker
+// along the sides and the lower edge to rounded lower corners. The darker band down the left edge
+// ends level with the screen's lower edge, so it isn't in the strip. Start and OK are thin upright
+// chrome bars in dark slots with a four-square Start mark and a boxed X printed right of each,
+// turned a quarter as the legends are printed for landscape. The five-way is a square chrome ring,
+// convex and lit from above, round sloped facets stepping down to a square centre key in a dark
+// groove. Below, the lower end face as a slim darker band with power and the four edge keys.
+void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const float W=width,H=profile.height;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    const Rgb face{204,202,201},ink{84,82,86};
+    // The front's outline with radius 40 lower corners, the face rolling away over its last 26
+    // units; the body's own outline runs on to the strip's foot, and between them the lower end
+    // face shows, the body colour darker.
+    const float F=rx5915EndTop;
+    auto front=[&](float x,float y) {return deviceRoundedDistance(SDL_Rect{ox,-80,profile.width,int(F)+80},40,x,y);};
+    auto body=[&](float x,float y) {return deviceRoundedDistance(SDL_Rect{ox,-80,profile.width,int(H)+80},40,x,y);};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    canvas.paint(0,F-42,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+        // Rounded across its thickness: lit along the middle, darker at the seam and the foot.
+        const float t=clamp01((y-F)/(H-F));
+        Rgb c=face*(0.5f+0.16f*std::sin(3.14159f*std::pow(t,0.85f)))+Rgb{2,2,2}*speckle(x,y);
+        return c*(1-0.3f*clamp01(1+body(x,y)/3));
+    });
+    canvas.paint(0,0,W,F+1,[&](float x,float y) {return canvas.edge(front(x,y));},[&](float x,float y,Rgb) {
+        const float roll=clamp01(1+front(x,y)/26);
+        Rgb c=mix(face*1.02f,face*0.95f,clamp01(y/F))+Rgb{2.5f,2.5f,2.5f}*speckle(x,y);
+        // Rounding off: slowly at first, then quickly near the outline, with a faint lit line where
+        // the lower edge turns under.
+        c=c*(1-0.42f*std::pow(roll,2.2f));
+        return mix(c,face*0.9f,canvas.edge(std::fabs(front(x,y)+2.2f)-0.6f)*0.35f*clamp01((y-F*0.6f)/(F*0.3f)));
+    });
+    // The seam where the face meets the end face.
+    canvas.paint(0,F-42,W,F+3,[&](float x,float y) {
+        return canvas.edge(std::fabs(front(x,y)-0.5f)-0.5f)*0.6f*canvas.edge(body(x,y)+0.5f);
+    },[](float,float,Rgb) {return Rgb{52,50,52};});
+    // The lower edge of the screen's glass and the lit lip of the face under it.
+    canvas.paint(0,0,W,6,[&](float x,float y) {return canvas.edge(y-1.4f)*canvas.edge(body(x,y));},
+                 [](float,float,Rgb) {return Rgb{56,54,56};});
+    canvas.paint(0,0,W,6,[&](float x,float y) {return canvas.edge(std::fabs(y-2.6f)-0.7f)*0.75f*canvas.edge(body(x,y)+1);},
+                 [](float,float,Rgb) {return Rgb{240,238,240};});
+
+    // Start and OK: a chrome bar in a dark slot at the key's left, its mark printed right of it.
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(deviceNavigatorButton(profile,b) || b.bounds.y>=rx5915EndTop)continue;
+        const bool held=down(b.key);
+        const float sink=held ? 0.8f : 0;
+        const SDL_Rect bar{ox+b.bounds.x+(b.key==keyIdHome ? 4 : 3),b.bounds.y+3,12,b.bounds.h-6};
+        const float corner=deviceButtonCorner(profile,b);
+        const float x0=bar.x-4,y0=bar.y-4,x1=bar.x+bar.w+4,y1=bar.y+bar.h+5;
+        auto ds=[&](float x,float y) {return deviceRoundedDistance(bar,corner,x,y);};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(std::fabs(ds(x,y)-1.4f)-0.6f)*0.7f;},
+                     [&](float,float y,Rgb) {return mix(Rgb{150,148,150},Rgb{240,238,240},clamp01((y-bar.y)/bar.h));});
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(ds(x,y)-1.2f);},[](float,float,Rgb) {return Rgb{52,50,52};});
+        auto dk=[&](float x,float y) {return deviceRoundedDistance(bar,corner,x,y-sink)+0.5f;};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dk(x,y));},[&](float x,float y,Rgb) {
+            // Rounded across: lit on its left, a darker band right of the middle, lit again at the edge.
+            const float u=clamp01((x-bar.x)/bar.w),v=clamp01((y-bar.y-sink)/bar.h);
+            Rgb c=u<0.45f ? mix(Rgb{252,252,254},Rgb{236,236,240},u/0.45f)
+                : u<0.8f ? mix(Rgb{236,236,240},Rgb{168,168,174},(u-0.45f)/0.35f)
+                         : mix(Rgb{168,168,174},Rgb{208,208,212},(u-0.8f)/0.2f);
+            c=c*(1.03f-0.08f*v);
+            c=mix(c*0.7f,c,clamp01(-dk(x,y)/1.5f));
+            return held ? c*0.7f : c;
+        });
+        // The printed mark, centred on the bar's height. The legends are printed for landscape, so
+        // in portrait each lies a quarter turn clockwise, its top towards the right: u and v are
+        // the mark's own across and down.
+        const float gx=bar.x+bar.w+(b.key==keyIdHome ? 18.f : 16.f),gy=bar.y+bar.h*0.5f;
+        canvas.paint(gx-12,gy-12,gx+12,gy+12,[&](float x,float y) {
+            const float u=y-gy,v=gx-x;
+            if(b.key==keyIdHome) {
+                // Start: four small squares in a 2x2 grid with even gaps.
+                return canvas.edge(std::max(std::fabs(std::fabs(u)-4.8f)-3.8f,std::fabs(std::fabs(v)-4.8f)-3.8f));
+            }
+            // OK: a boxed X.
+            const float frame=std::fabs(std::max(std::fabs(u),std::fabs(v))-8.4f)-0.95f;
+            const float cross=std::min(segment(u,v,-4.4f,-4.4f,4.4f,4.4f),segment(u,v,-4.4f,4.4f,4.4f,-4.4f))-0.8f;
+            return canvas.edge(std::min(frame,cross));
+        },[&](float,float,Rgb) {return ink;});
+    }
+
+    // Five-way: outer seam, convex chrome ring, sloped facets, groove and centre key.
+    SDL_Rect nav=profile.navigator,sel=profile.select;nav.x+=ox;sel.x+=ox;
+    const float cx=nav.x+nav.w*0.5f,cy=nav.y+nav.h*0.5f;
+    const float ringIn=34.5f,well=25.f;
+    const SDL_Rect inner{int(cx-ringIn),int(cy-ringIn),int(2*ringIn),int(2*ringIn)};
+    const SDL_Rect pit{int(cx-well),int(cy-well),int(2*well),int(2*well)};
+    auto dOut=[&](float x,float y) {return deviceRoundedDistance(nav,profile.navigatorCorner,x,y);};
+    auto dIn=[&](float x,float y) {return deviceRoundedDistance(inner,12,x,y);};
+    auto dPit=[&](float x,float y) {return deviceRoundedDistance(pit,7,x,y);};
+    const float x0=nav.x-5,y0=nav.y-4,x1=nav.x+nav.w+5,y1=nav.y+nav.h+6;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return clamp01((3-dOut(x,y-2))/6)*0.35f;},
+                 [](float,float,Rgb) {return Rgb{20,20,22};});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(std::fabs(dOut(x,y)-1.2f)-0.6f)*0.7f;},
+                 [&](float,float y,Rgb) {return mix(Rgb{150,148,150},Rgb{244,242,244},clamp01((y-nav.y)/nav.h));});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dOut(x,y));},[](float,float,Rgb) {return Rgb{38,37,40};});
+    // The ring, from just inside the seam to the inner opening. Its normal tilts out on the outer
+    // slope and in on the inner one; lit from above and a little left, through a mirror ramp.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dOut(x,y)+1.6f)*canvas.edge(-dIn(x,y));},
+                 [&](float x,float y,Rgb) {
+        const float a=-dOut(x,y)-1.6f,b=dIn(x,y),s=clamp01(a/std::max(0.01f,a+b));
+        const float e=0.5f,gx=dOut(x+e,y)-dOut(x-e,y)+dIn(x+e,y)-dIn(x-e,y),gy=dOut(x,y+e)-dOut(x,y-e)+dIn(x,y+e)-dIn(x,y-e);
+        const float g=std::max(0.001f,std::hypot(gx,gy)),tilt=(0.5f-s)*2;
+        const float shade=(gx/g*-0.3f+gy/g*-0.95f)*tilt;
+        const float t=clamp01(0.5f+0.6f*shade);
+        Rgb c=t<0.3f ? mix(Rgb{46,46,52},Rgb{118,118,126},t/0.3f)
+            : t<0.65f ? mix(Rgb{118,118,126},Rgb{196,196,202},(t-0.3f)/0.35f)
+                      : mix(Rgb{196,196,202},Rgb{252,252,254},(t-0.65f)/0.35f);
+        // A bright rolled crest round the middle of the ring.
+        c=mix(c,Rgb{246,246,248},clamp01(1-std::fabs(s-0.42f)/0.08f)*0.45f*clamp01(0.6f-0.5f*gy/g));
+        return c*(1-0.35f*navigatorHeld(nav,x,y,pressed));
+    });
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(std::fabs(dIn(x,y)+0.3f)-0.5f)*0.8f;},
+                 [](float,float,Rgb) {return Rgb{40,40,44};});
+    // Four sloped facets down from the opening to the pit: the upper one lit, the lower one dark.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dIn(x,y)+0.8f)*canvas.edge(-dPit(x,y));},
+                 [&](float x,float y,Rgb) {
+        const float dx=x-cx,dy=y-cy;
+        const float lit=std::fabs(dy)>=std::fabs(dx) ? (dy<0 ? 1.f : 0.f) : (dx<0 ? 0.72f : 0.38f);
+        Rgb c=mix(Rgb{92,92,98},Rgb{226,226,230},lit);
+        // Fine seams along the facets' diagonal joins.
+        c=c*(1-0.25f*clamp01(1-std::fabs(std::fabs(dx)-std::fabs(dy))*0.7071f/0.8f));
+        return c*(1-0.35f*navigatorHeld(nav,x,y,pressed));
+    });
+    // The centre key: a dark groove, then a square cap with a bevelled rim and a flat light top.
+    const bool held=down(keyIdSelect);
+    const float sink=held ? 0.8f : 0,sc=profile.selectCorner;
+    auto dg=[&](float x,float y) {return deviceRoundedDistance(sel,sc,x,y);};
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dPit(x,y));},[](float,float,Rgb) {return Rgb{58,58,64};});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(std::fabs(dPit(x,y)+0.4f)-0.5f);},
+                 [](float,float,Rgb) {return Rgb{30,30,34};});
+    auto dc=[&](float x,float y) {return dg(x,y-sink)+0.4f;};
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dc(x,y));},[&](float x,float y,Rgb) {
+        const float dx=x-cx,dy=y-cy-sink,rim=-dc(x,y);
+        const float lit=std::fabs(dy)>=std::fabs(dx) ? (dy<0 ? 1.f : 0.1f) : (dx<0 ? 0.75f : 0.35f);
+        const Rgb bevel=mix(Rgb{108,108,114},Rgb{246,246,248},lit);
+        Rgb top=mix(Rgb{224,224,228},Rgb{188,188,194},clamp01((y-sel.y-sink)/sel.h));
+        top=top+Rgb{18,18,18}*clamp01(1-std::hypot(dx+4,dy+6)/14);
+        const Rgb c=mix(bevel,top,clamp01((rim-5)/1.2f));
+        return held ? c*0.72f : c;
+    });
+
+    // The end face: five wide, low chrome slits lying along the band, each with its mark right of
+    // it, the marks turned a quarter clockwise like the front's.
+    const Rgb endInk{42,40,44};
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.bounds.y<rx5915EndTop)continue;
+        const bool held=down(b.key);
+        const float cy=b.bounds.y+b.bounds.h*0.5f;
+        const float sink=held ? 0.6f : 0;
+        const SDL_Rect bar{ox+b.bounds.x+6,b.bounds.y+4,44,b.bounds.h-8};
+        auto ds=[&](float x,float y) {return deviceRoundedDistance(bar,2.8f,x,y);};
+        canvas.paint(bar.x-3,bar.y-3,bar.x+bar.w+3,bar.y+bar.h+3,[&](float x,float y) {return canvas.edge(ds(x,y)-1.1f);},
+                     [](float,float,Rgb) {return Rgb{40,38,42};});
+        canvas.paint(bar.x-3,bar.y-3,bar.x+bar.w+3,bar.y+bar.h+3,[&](float x,float y) {return canvas.edge(ds(x,y-sink)+0.3f);},
+                     [&](float,float y,Rgb) {
+            // Rounded across: lit along its top, darker below the middle.
+            const float v=clamp01((y-sink-bar.y)/bar.h);
+            const Rgb c=v<0.4f ? mix(Rgb{252,252,254},Rgb{224,224,228},v/0.4f) : mix(Rgb{224,224,228},Rgb{140,140,146},(v-0.4f)/0.6f);
+            return held ? c*0.68f : c;
+        });
+        // The mark, 11 units across, right of the slit.
+        const float gx=bar.x+bar.w+12.f,gy=cy;
+        canvas.paint(gx-8,gy-8,gx+8,gy+8,[&](float x,float y) {
+            const float u=(y-gy)*1.25f,v=(gx-x)*1.25f;
+            float d=1e9f;
+            auto line=[&](float ax,float ay,float bx,float by) {d=std::min(d,segment(u,v,ax,ay,bx,by));};
+            switch(b.key) {
+                case keyIdPower:
+                    // Power: a ring open at the top with a stroke into the gap.
+                    d=std::min(arc(u,v,0,0,4.6f,degrees(-50),degrees(230)),segment(u,v,0,-6,0,-1));
+                    break;
+                case keyIdHard1:
+                    // Rotate: a turning arrow.
+                    d=arc(u,v,0,0,5,degrees(-40),degrees(220));
+                    line(5*std::cos(degrees(-40)),5*std::sin(degrees(-40)),6.6f,-5.2f);
+                    line(5*std::cos(degrees(-40)),5*std::sin(degrees(-40)),1.4f,-4.2f);
+                    break;
+                case keyIdHard2:
+                    // Media: a note.
+                    d=std::hypot(u+2.6f,v-4)-2.1f;
+                    line(-0.6f,4,-0.6f,-5.5f);line(-0.6f,-5.5f,4,-3.4f);
+                    break;
+                case keyIdHard3:
+                    // Navigation: an arrowhead pointing up.
+                    line(-5,5.5f,0,-6);line(0,-6,5,5.5f);line(5,5.5f,0,2.2f);line(0,2.2f,-5,5.5f);
+                    break;
+                default:
+                    // QuickLaunch: a window with an arrow leaving its corner.
+                    d=std::fabs(box(u,v,-5.5f,-1.5f,1.5f,5.5f));
+                    line(-1,1,5.5f,-5.5f);line(5.5f,-5.5f,1.6f,-5.5f);line(5.5f,-5.5f,5.5f,-1.6f);
+                    break;
+            }
+            return canvas.edge(d/1.25f-0.55f);
+        },[&](float,float,Rgb) {return endInk;});
+    }
 }
 
 // What's printed on each h4350 keyboard key, in h4350Key order: the black face, the blue
@@ -5484,13 +6475,18 @@ RevoBodyLook revoKeyboardLook(RevoVariant variant) {
     return revoBodyLook(variant);
 }
 // Key caps: scale is the legend and bevel size against the Revo's keys; minor colours the shifted
-// and Fn legends.
+// and Fn legends, fn the Fn ones instead when ownFn is set.
 struct RevoKeyLook {
     float scale;
     Rgb skirtTop, skirtBottom, faceTop, faceBottom, ink, minor;
+    Rgb fn{0,0,0};
+    bool ownFn=false;
 };
 RevoKeyLook revoKeyLook(RevoVariant variant) {
     switch(revoFamily(variant)) {
+        // The 5mx's near-black caps and legend sizes, the Fn legends orange.
+        case RevoFamily::series7:
+            return {1.35f,{70,72,80},{18,19,23},{46,48,55},{32,33,38},{236,236,238},{170,174,180},{236,146,52},true};
         case RevoFamily::series5: return {1.35f,{100,102,108},{40,41,46},{86,88,94},{70,72,77},{238,238,240},{188,190,196}};
         case RevoFamily::osaris: return {1,{84,92,118},{28,32,46},{58,66,90},{44,50,70},{240,242,246},{186,192,210}};
         case RevoFamily::geofox: return {1.2f,{132,134,138},{62,63,67},{156,158,162},{138,140,144},{16,16,18},{24,24,28}};
@@ -5686,6 +6682,7 @@ void paintRevoKey(Canvas& canvas, const RevoKeyArt& key, bool held, const RevoKe
     });
 
     const Rgb ink=held ? revoGlow : look.ink,minor=held ? revoGlow : look.minor;
+    const Rgb fnInk=held ? revoGlow : look.ownFn ? look.fn : look.minor;
     // Taller caps than the legends need (the 5mx's) spread them from the middle.
     const float slack=std::max(0.f,(cap.h-30*s)*0.5f);
     const float cx=cap.x+cap.w*0.5f,top=cap.y+1.5f*s+sink+slack;
@@ -5700,17 +6697,17 @@ void paintRevoKey(Canvas& canvas, const RevoKeyArt& key, bool held, const RevoKe
         if(!*key.fn)return;
         if(std::strncmp(key.fn,"contrast",8)==0) {
             const bool up=key.fn[8]=='+';
-            shape(cx,y+2.4f*s,0.85f*s,minor,[&](float x,float yy) {return revoContrastMark(up,x,yy);});
+            shape(cx,y+2.4f*s,0.85f*s,fnInk,[&](float x,float yy) {return revoContrastMark(up,x,yy);});
         } else if(const char* nl=std::strchr(key.fn,'\n')) {
             const std::string a(key.fn,nl),c(nl+1);
-            paintRevoText(canvas,a.c_str(),cx,y-2.2f*s,0.62f*s,minor);
-            paintRevoText(canvas,c.c_str(),cx,y+3.6f*s,0.62f*s,minor);
+            paintRevoText(canvas,a.c_str(),cx,y-2.2f*s,0.62f*s,fnInk);
+            paintRevoText(canvas,c.c_str(),cx,y+3.6f*s,0.62f*s,fnInk);
         } else {
             // A word is fitted to the cap. The Revo's art counts its UTF-8 symbols as words too.
             int glyphs=0;
             revoGlyphs(key.fn,[&](const Tg50Glyph&) {++glyphs;});
             const bool word=s==1 ? std::strlen(key.fn)>1 : glyphs>1;
-            paintRevoText(canvas,key.fn,cx,y,word ? fit(key.fn,0.66f) : 0.8f*s,minor);
+            paintRevoText(canvas,key.fn,cx,y,word ? fit(key.fn,0.66f) : 0.8f*s,fnInk);
         }
     };
     const float fnY=cap.y+cap.h-8.5f*s+sink-slack;
@@ -6008,6 +7005,20 @@ float revoIcon(RevoMark mark, float x, float y) {
             // A ring broken at the top with a bar through the gap.
             const float d=std::max(std::fabs(std::hypot(x,y)-6)-line*1.2f,-box(x,y,-3.2f,-10,3.2f,-1));
             return std::min(d,segment(x,y,0,-8,0,-1)-line*1.2f);
+        }
+        case RevoMark::app:
+            // A card with a ring at its upper left for the number painted in it.
+            return std::min(std::max(rect(-4,-5,9,9),-(std::hypot(x+5,y+6)-5.2f)),std::fabs(std::hypot(x+5,y+6)-4.6f)-line*0.8f);
+        case RevoMark::contrast: {
+            // A circle, its left half filled.
+            const float r=std::hypot(x,y);
+            return std::min(std::fabs(r-7)-line,std::max(r-7,x));
+        }
+        case RevoMark::keyboard: {
+            // A keyboard: an outline with two rows of keys and a space bar.
+            float d=rect(-11,-6,11,7);
+            for(float kx=-7.5f;kx<=7.6f;kx+=3.75f)d=std::min({d,box(x,y,kx-1,-3.4f,kx+1,-1.6f),box(x,y,kx-1,0,kx+1,1.8f)});
+            return std::min(d,box(x,y,-5,3.4f,5,4.8f));
         }
         default: return 1e9f;
     }
@@ -7069,6 +8080,32 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ux40: paintUxControls(canvas,profile,pressed,view);break;
         case DeviceControlStyle::th55: paintTh55Controls(canvas,profile,scaled ? profile.width : width*u,pressed);break;
         case DeviceControlStyle::vz90: paintVz90Controls(canvas,profile,pressed,stick.dial);break;
+        case DeviceControlStyle::visorGraphite:
+        case DeviceControlStyle::visorIce:
+        case DeviceControlStyle::visorBlue:
+        case DeviceControlStyle::visorOrange:
+        case DeviceControlStyle::visorGreen:
+        case DeviceControlStyle::visorPlatinum:
+        case DeviceControlStyle::visorPrism:
+        case DeviceControlStyle::visorNeoBlue:
+        case DeviceControlStyle::visorNeoSmoke:
+        case DeviceControlStyle::visorNeoRed:
+        case DeviceControlStyle::visorPro: paintVisorControls(canvas,profile,width*u,pressed,visorLook(profile.style));break;
+        case DeviceControlStyle::visorEdgeSilver:
+        case DeviceControlStyle::visorEdgeBlue:
+        case DeviceControlStyle::visorEdgeRed: paintVisorEdgeControls(canvas,profile,width*u,pressed,visorEdgeLook(profile.style));break;
+        case DeviceControlStyle::treoSilver:
+        case DeviceControlStyle::treoBlueSilver:
+        case DeviceControlStyle::treoSlate:
+        case DeviceControlStyle::treoLightSilver:
+            paintTreoControls(canvas,profile,width*u,pressed,view,treoLook(profile.style),stick.keyboardLit);
+            break;
+        case DeviceControlStyle::tungstenT:
+        case DeviceControlStyle::tungstenT2:
+            paintTungstenTControls(canvas,profile,width*u,pressed,
+                                   tungstenTLooks[profile.style==DeviceControlStyle::tungstenT2 ? 1 : 0]);
+            break;
+        case DeviceControlStyle::rx5915: paintRx5915Controls(canvas,profile,width*u,pressed);break;
         default: paintTxControls(canvas,profile,width*u,pressed);
     }
     if (stick.lampShown) {
@@ -7730,8 +8767,403 @@ static const RevoArt& osarisArt(RevoLegends legends, const RevoKeyArt (&revo)[co
     return legends==RevoLegends::osarisFrench ? frArt : enArt;
 }
 
+// The Series 7 and netBook: rows, cap widths and UK legends follow a top-down photo of a Series 7,
+// the keys filling the deck as on the real one (cells abut; the caps are inset from them); row and
+// column are the Thera keyboard matrix (psion7_keys.h, names[column][row]). On/Off is the slide
+// switch at the deck's top left above 1 and 2, Notify the button on the front edge under the
+// arrows. Icons are in digitiser units: ten cells down each printed strip, the command icons and
+// App 1 to 4 left of the LCD, the programs right of it.
+static const RevoArt& series7Art() {
+    using M=RevoMark;
+    const auto K=RevoPart::keyboard,S=RevoPart::silkscreen;
+    const SDL_Rect none{0,0,0,0};
+    constexpr int r1=16,r2=72,r3=128,r4=184,r5=240,h=56;
+    auto c=[](int x,int w,int row) {return SDL_Rect{x,row,w,h};};
+    auto L=[](int i) {return SDL_Rect{0,48*i,81,48};};
+    auto R=[](int i) {return SDL_Rect{721,48*i,62,48};};
+    static const RevoKeyArt keys[] = {
+        {"esc",K,c(12,53,r1),none,"Esc","","",M::none,0,7},
+        {"1",K,c(65,56,r1),none,"1","!","",M::none,1,7},{"2",K,c(121,55,r1),none,"2","\"","",M::none,2,7},
+        {"3",K,c(176,56,r1),none,"3","\xc2\xa3","",M::none,6,5},{"4",K,c(232,55,r1),none,"4","$","\xe2\x82\xac",M::none,2,4},
+        {"5",K,c(287,56,r1),none,"5","%","",M::none,3,4},{"6",K,c(343,55,r1),none,"6","^","",M::none,3,7},
+        {"7",K,c(398,56,r1),none,"7","&","",M::none,6,3},{"8",K,c(454,55,r1),none,"8","*","",M::none,3,2},
+        {"9",K,c(509,56,r1),none,"9","(","",M::none,4,2},{"0",K,c(565,55,r1),none,"0",")","",M::none,4,1},
+        {"minus",K,c(620,56,r1),none,"-","_","",M::none,2,1},
+        {"delete",K,c(676,95,r1),none,"Delete","","",M::del,0,1},
+
+        {"tab",K,c(12,52,r2),none,"Tab","","Caps",M::none,2,0},
+        {"q",K,c(64,59,r2),none,"Q","","",M::none,1,6},{"w",K,c(123,59,r2),none,"W","","",M::none,5,6},
+        {"e",K,c(182,59,r2),none,"E","","",M::none,5,5},{"r",K,c(241,59,r2),none,"R","","",M::none,1,4},
+        {"t",K,c(300,59,r2),none,"T","","",M::none,4,4},{"y",K,c(359,59,r2),none,"Y","","",M::none,3,0},
+        {"u",K,c(418,59,r2),none,"U","","",M::none,5,3},{"i",K,c(477,59,r2),none,"I","","",M::none,2,2},
+        {"o",K,c(536,59,r2),none,"O","","",M::none,5,2},{"p",K,c(595,59,r2),none,"P","","",M::none,5,1},
+        {"equals",K,c(654,59,r2),none,"=","+","",M::none,3,1},
+        {"enter",K,c(713,58,r2),c(718,53,r3),"Enter","","",M::enter,0,0},
+
+        {"backslash",K,c(12,57,r3),none,"\\","~","",M::none,7,4},
+        {"a",K,c(69,59,r3),none,"A","","",M::none,2,6},{"s",K,c(128,59,r3),none,"S","","",M::none,4,6},
+        {"d",K,c(187,59,r3),none,"D","","",M::none,4,5},{"f",K,c(246,59,r3),none,"F","","",M::none,1,5},
+        {"g",K,c(305,59,r3),none,"G","","",M::none,5,4},{"h",K,c(364,59,r3),none,"H","","",M::none,6,7},
+        {"j",K,c(423,59,r3),none,"J","","",M::none,4,3},{"k",K,c(482,59,r3),none,"K","","",M::none,1,2},
+        {"l",K,c(541,59,r3),none,"L","","",M::none,6,2},
+        {"semicolon",K,c(600,59,r3),none,";",":","",M::none,6,1},
+        {"quote",K,c(659,59,r3),none,"'","@","",M::none,2,3},
+
+        {"lshift",K,c(12,79,r4),none,"Shift","","",M::none,7,0},
+        {"z",K,c(91,62,r4),none,"Z","","",M::none,3,6},{"x",K,c(153,62,r4),none,"X","","",M::none,6,6},
+        {"c",K,c(215,61,r4),none,"C","","",M::none,3,5},{"v",K,c(276,62,r4),none,"V","","",M::none,2,5},
+        {"b",K,c(338,62,r4),none,"B","","",M::none,6,4},{"n",K,c(400,62,r4),none,"N","","",M::none,6,0},
+        {"m",K,c(462,62,r4),none,"M","","",M::none,3,3},
+        {"comma",K,c(524,62,r4),none,",","<","contrast-",M::none,1,3},
+        {"dot",K,c(586,61,r4),none,".",">","contrast+",M::none,4,7},
+        {"up",K,c(647,62,r4),none,"","","Pg Up",M::up,5,7},
+        {"rshift",K,c(709,62,r4),none,"Shift","","",M::none,7,1},
+
+        {"ctrl",K,c(12,74,r5),none,"Ctrl","","",M::none,7,2},{"menu",K,c(86,61,r5),none,"Menu","","Dial",M::none,0,5},
+        {"fn",K,c(147,61,r5),none,"Fn","","",M::fn,7,3},{"space",K,c(208,320,r5),none,"","","",M::none,0,4},
+        {"slash",K,c(528,61,r5),none,"/","?","Help",M::none,7,5},
+        {"left",K,c(589,61,r5),none,"","","Home",M::left,4,0},
+        {"down",K,c(650,60,r5),none,"","","Pg Dn",M::down,5,0},
+        {"right",K,c(710,61,r5),none,"","","End",M::right,1,0},
+
+        // On/Off in the margin over 1 and 2; Notify on the front edge under Up and Down.
+        {"power",K,{80,3,46,11},none,"On/Off","","",M::power,0,2},
+        {"notify",K,{652,303,56,17},none,"Notify","","",M::notify,0,6},
+
+        {"icon-menu",S,L(0),none,"Menu","","",M::menu,-1,-1},
+        {"icon-clipboard",S,L(1),none,"Clipboard","","",M::clipboard,-1,-1},
+        {"icon-infrared",S,L(2),none,"Infrared","","",M::infrared,-1,-1},
+        {"icon-zoom-in",S,L(3),none,"Zoom in","","",M::zoomIn,-1,-1},
+        {"icon-zoom-out",S,L(4),none,"Zoom out","","",M::zoomOut,-1,-1},
+        {"icon-app-1",S,L(5),none,"App 1","","",M::app,-1,-1},
+        {"icon-app-2",S,L(6),none,"App 2","","",M::app,-1,-1},
+        {"icon-app-3",S,L(7),none,"App 3","","",M::app,-1,-1},
+        {"icon-app-4",S,L(8),none,"App 4","","",M::app,-1,-1},
+        {"icon-system",S,L(9),none,"System","","",M::system,-1,-1},
+        {"icon-email",S,R(0),none,"Email","","",M::email,-1,-1},
+        {"icon-web",S,R(1),none,"Web","","",M::internet,-1,-1},
+        {"icon-word",S,R(2),none,"Word","","",M::word,-1,-1},
+        {"icon-sheet",S,R(3),none,"Sheet","","",M::sheet,-1,-1},
+        {"icon-contacts",S,R(4),none,"Contacts","","",M::contacts,-1,-1},
+        {"icon-agenda",S,R(5),none,"Agenda","","",M::agenda,-1,-1},
+        {"icon-time",S,R(6),none,"Time","","",M::time,-1,-1},
+        {"icon-calc",S,R(7),none,"Calc","","",M::calc,-1,-1},
+        {"icon-jotter",S,R(8),none,"Jotter","","",M::jotter,-1,-1},
+        {"icon-extras",S,R(9),none,"Extras","","",M::extras,-1,-1},
+    };
+    static const RevoArt art{keys,std::size(keys)};
+    return art;
+}
+
+// The netPad's keys, landscape: the navigation disc as a pinwheel of four sides round its centre
+// press (so every part of the disc hits) in the panel left of the LCD, and the two function keys
+// in the bar under it, Esc at the left. Row is the FPGA key bit (SocRevo::KeySpot). The command
+// column's five icons are in digitiser units, top to bottom. Portrait is the same turned a quarter
+// left, in the same order so held indexes match.
+static const RevoKeyArt netPadKeys[] = {
+    {"up",RevoPart::lid,{21,73,45,25},{0,0,0,0},"","","",RevoMark::up,3,0},
+    {"right",RevoPart::lid,{66,73,25,45},{0,0,0,0},"","","",RevoMark::right,1,0},
+    {"down",RevoPart::lid,{46,118,45,25},{0,0,0,0},"","","",RevoMark::down,0,0},
+    {"left",RevoPart::lid,{21,98,25,45},{0,0,0,0},"","","",RevoMark::left,2,0},
+    {"select",RevoPart::lid,{46,98,20,20},{0,0,0,0},"Enter","","",RevoMark::none,6,0},
+    {"esc",RevoPart::lid,{122,275,96,34},{0,0,0,0},"Esc","","",RevoMark::none,5,0},
+    {"function",RevoPart::lid,{682,275,96,34},{0,0,0,0},"Function","","",RevoMark::fn,4,0},
+    {"icon-menu",RevoPart::silkscreen,{640,0,43,48},{0,0,0,0},"Menu","","",RevoMark::menu,-1,-1},
+    {"icon-contrast",RevoPart::silkscreen,{640,48,43,48},{0,0,0,0},"Contrast","","",RevoMark::contrast,-1,-1},
+    {"icon-zoom",RevoPart::silkscreen,{640,96,43,48},{0,0,0,0},"Zoom","","",RevoMark::zoomIn,-1,-1},
+    {"icon-keyboard",RevoPart::silkscreen,{640,144,43,48},{0,0,0,0},"Keyboard","","",RevoMark::keyboard,-1,-1},
+    {"icon-system",RevoPart::silkscreen,{640,192,43,48},{0,0,0,0},"System","","",RevoMark::system,-1,-1},
+};
+// The navigation disc's centre and radius, in lid units.
+constexpr float netPadDiscX=56,netPadDiscY=108,netPadDiscR=35;
+static const RevoArt& netPadArt(bool portrait) {
+    static const RevoArt landscape{netPadKeys,std::size(netPadKeys)};
+    if(!portrait)return landscape;
+    static const auto turned=[] {
+        std::array<RevoKeyArt,std::size(netPadKeys)> keys{};
+        for(size_t i=0;i<keys.size();++i) {
+            keys[i]=netPadKeys[i];
+            // A quarter left: landscape x runs up the portrait body, y across it.
+            const SDL_Rect b=keys[i].bounds;
+            const int across=keys[i].part==RevoPart::lid ? revoGeometryNetPad.bodyWidth : revoGeometryNetPad.digitiserWidth;
+            keys[i].bounds={b.y,across-b.x-b.w,b.h,b.w};
+        }
+        return keys;
+    }();
+    static const RevoArt art{turned.data(),turned.size()};
+    return art;
+}
+
+bool revoSeries7Key(const RevoKeyArt& key) {
+    const auto& art=series7Art();
+    return &key>=art.keys && &key<art.keys+art.count;
+}
+bool revoNetPadKey(const RevoKeyArt& key) {
+    for(bool portrait : {false,true}) {
+        const auto& art=netPadArt(portrait);
+        if(&key>=art.keys && &key<art.keys+art.count)return true;
+    }
+    return false;
+}
+
+// The Series 7's panel: no bezel, just the two pale printed strips either side of the LCD, ten
+// cells each split by thin lines, System's cell teal. A held icon's cell goes dark with an amber
+// glyph. App 1 to 4 are cards with their number in a ring.
+void paintSeries7Panel(Canvas& canvas, const RevoArt& art, const RevoKeysHeld& held) {
+    const auto& g=revoGeometrySeries7;
+    const float W=g.digitiserWidth,H=g.digitiserHeight,lx=g.lcdX,lw=g.lcdWidth;
+    const Rgb strip{204,209,212},rule{132,138,144},glyph{30,33,38};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {return strip+Rgb{2,2,2}*speckle(x,y);});
+    canvas.paint(lx,0,lx+lw,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{178,186,170};});
+    canvas.paint(0,0,W,H,[&](float x,float) {
+        return canvas.edge(std::min(std::fabs(x-lx+0.6f),std::fabs(x-lx-lw-0.6f))-0.5f);
+    },[](float,float,Rgb) {return Rgb{110,116,120};});
+    for(size_t i=0;i<art.count;++i) {
+        const auto& k=art.keys[i];
+        if(k.part!=RevoPart::silkscreen)continue;
+        const bool down=held.Held(i);
+        const SDL_Rect& b=k.bounds;
+        const float x0=b.x,y0=b.y,x1=b.x+b.w,y1=b.y+b.h;
+        if(k.mark==RevoMark::system || down)
+            canvas.paint(x0,y0,x1,y1,[](float,float) {return 1.f;},[&](float,float,Rgb) {
+                return down ? Rgb{86,90,96} : Rgb{36,158,118};
+            });
+        // Dividers run the strip's full width at the same heights on both sides.
+        if(y1<H)
+            canvas.paint(x0,y1-1.5f,x1,y1+1.5f,[&](float,float y) {return canvas.edge(std::fabs(y-y1)-0.6f);},
+                         [&](float,float,Rgb) {return rule;});
+        const float cx=(x0+x1)*0.5f,cy=(y0+y1)*0.5f,s=1.7f;
+        const Rgb ink=down ? revoGlow : glyph;
+        canvas.paint(std::max(x0,cx-15*s),std::max(y0,cy-14*s),std::min(x1,cx+15*s),std::min(y1,cy+14*s),[&](float x,float y) {
+            return canvas.edge(revoIcon(k.mark,(x-cx)/s,(y-cy)/s)*s);
+        },[&](float,float,Rgb) {return ink;});
+        if(k.mark==RevoMark::app) {
+            const char digit[]={k.name[std::strlen(k.name)-1],0};
+            paintRevoText(canvas,digit,cx-5*s,cy-6*s-3,1.f,ink);
+        }
+    }
+}
+
+// The Series 7's keyboard deck, as wide as the panel: one body colour (slate blue-grey on the
+// Series 7, charcoal on the netBook) round a near-black well the keys fill, the On/Off slide switch
+// in the margin above the well (its knob slides left while held), and on the front edge the Notify
+// button with the charge and notify lights. The charge light is green on mains and amber while
+// charging; the notify light is red. The machine's one light byte (SocRevo::GuestAttention) shows
+// notify alone while it's on.
+void paintSeries7Keyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held, uint8_t light) {
+    const auto& g=revoGeometrySeries7;
+    const float W=g.bodyWidth,H=g.keyboardHeight;
+    const bool netBook=variant==RevoVariant::netBook;
+    const Rgb deck=netBook ? Rgb{66,68,73} : Rgb{76,87,104};
+    const SDL_Rect body{0,0,int(W),int(H)};
+    canvas.paint(0,0,W,H,[&](float x,float y) {
+        return canvas.edge(deviceRoundedDistance(body,y<H*0.5f ? 1.f : 14.f,x,y));
+    },[&](float x,float y,Rgb) {return deck+Rgb{2,2,2}*speckle(x*0.6f,y*0.6f);});
+    // The well round the keys, with a thin lit lip along its lower edge.
+    const SDL_Rect well{8,14,int(W)-16,284};
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(well,6,x,y));},
+                 [&](float,float y,Rgb) {return mix(Rgb{18,19,23},Rgb{28,29,34},clamp01((y-well.y)/well.h));});
+    canvas.paint(0,0,W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(deviceRoundedDistance(well,6,x,y)-0.8f)-0.5f)*clamp01((y-well.y-well.h*0.3f)/well.h)*0.7f;
+    },[&](float,float,Rgb) {return deck*1.45f;});
+    const RevoKeyLook look=revoKeyLook(variant);
+    for(size_t i=0;i<art.count;++i) {
+        const auto& k=art.keys[i];
+        if(k.part!=RevoPart::keyboard)continue;
+        const bool down=held.Held(i);
+        const SDL_Rect& b=k.bounds;
+        if(k.mark==RevoMark::power) {
+            // A slot with the switch's ridged knob in it.
+            canvas.paint(b.x-1,b.y-1,b.x+b.w+1,b.y+b.h+1,[&](float x,float y) {
+                return canvas.edge(deviceRoundedDistance(b,b.h*0.5f,x,y));
+            },[](float,float,Rgb) {return Rgb{16,17,21};});
+            const int kw=b.w*9/20;
+            const SDL_Rect knob{down ? b.x+2 : b.x+b.w-2-kw,b.y+2,kw,b.h-4};
+            canvas.paint(knob.x-1,knob.y-1,knob.x+knob.w+1,knob.y+knob.h+1,[&](float x,float y) {
+                return canvas.edge(deviceRoundedDistance(knob,2,x,y));
+            },[&](float x,float y,Rgb) {
+                if(down)return revoGlow;
+                const float ridge=std::fabs(std::fmod(x-knob.x+40,3.f)-1.5f)<0.5f ? 0.8f : 1.f;
+                return mix(Rgb{170,176,186},Rgb{110,116,126},clamp01((y-knob.y)/knob.h))*ridge;
+            });
+            continue;
+        }
+        if(k.mark==RevoMark::notify) {
+            // A low pill set into the front edge.
+            canvas.paint(b.x-2,b.y-2,b.x+b.w+2,b.y+b.h+2,[&](float x,float y) {
+                return canvas.edge(deviceRoundedDistance(b,b.h*0.5f,x,y)-1.2f);
+            },[](float,float,Rgb) {return Rgb{20,21,25};});
+            const SDL_Rect cap{b.x+1,b.y+1,b.w-2,b.h-2};
+            canvas.paint(b.x,b.y,b.x+b.w,b.y+b.h,[&](float x,float y) {
+                return canvas.edge(deviceRoundedDistance(cap,cap.h*0.5f,x,y-(down ? 0.6f : 0)));
+            },[&](float x,float y,Rgb) {
+                const Rgb c=mix(look.skirtTop,look.faceBottom,clamp01((y-cap.y)/cap.h))+Rgb{2,2,2}*speckle(x,y);
+                return down ? c*0.7f : c;
+            });
+            if(down)
+                canvas.paint(b.x-1,b.y-1,b.x+b.w+1,b.y+b.h+1,[&](float x,float y) {
+                    return canvas.edge(std::fabs(deviceRoundedDistance(cap,cap.h*0.5f,x,y)+1)-0.6f);
+                },[](float,float,Rgb) {return revoGlow;});
+            continue;
+        }
+        paintRevoKey(canvas,k,down,look);
+    }
+    // The two lights right of Notify: charge, then notify.
+    const bool mains=light&AttentionState::green,notify=light==AttentionState::red;
+    const Rgb charge=(light&AttentionState::amber)==AttentionState::amber ? Rgb{250,170,40} : Rgb{60,215,90};
+    const float ly=311.5f;
+    for(int i=0;i<2;++i) {
+        const float cx=717+11*i;
+        const bool on=i==0 ? mains : notify;
+        const Rgb lit=i==0 ? charge : Rgb{235,45,32};
+        canvas.paint(cx-5,ly-5,cx+5,ly+5,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-ly)-3.6f);},
+                     [&](float,float,Rgb) {return Rgb{24,25,29};});
+        canvas.paint(cx-4,ly-4,cx+4,ly+4,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-ly)-2.7f);},
+                     [&](float x,float y,Rgb) {
+            if(!on)return Rgb{54,56,60};
+            return mix(lit,Rgb{255,240,220},clamp01(1-std::hypot(x-cx+0.8f,y-ly+0.8f)/2.7f)*0.6f);
+        });
+    }
+}
+
+// The netPad: one moulded slate blue shell filling the window, its ends swelling into slightly
+// darker rubber grips that curve round the corners and fade into the shell, the navigation disc in
+// a pocket on the left end and the function keys in oval pockets on the long edge near each end,
+// then the LCD and its pale printed command column (System's cell teal). Painted in landscape
+// units; in portrait the canvas is turned a quarter left, and the column's icons are turned back
+// upright.
+void paintNetPad(Canvas& canvas, const RevoKeysHeld& held, bool portrait) {
+    const auto& g=revoGeometryNetPad;
+    const float W=g.bodyWidth,H=g.lidHeight,px=g.panelX,py=g.panelY,lw=g.lcdWidth,lh=g.lcdHeight;
+    const float rightEnd=px+g.digitiserWidth;
+    if(portrait) {
+        canvas.turned=true;
+        canvas.originX=-W;
+    }
+    const Rgb shell{74,98,140},rubber{56,72,106};
+    // How far a point is into a grip, 0 on the shell to 1 on the rubber. Each grip's inner edge
+    // curves out towards the corners, where the swelling wraps round them.
+    auto grip=[&](float x,float y) {
+        const float t=(y-H*0.5f)/(H*0.5f);
+        const float leftEdge=px+4+18*t*t,rightEdge=rightEnd-2-12*t*t;
+        return std::max(clamp01((leftEdge-x)/14+0.5f),clamp01((x-rightEdge)/10+0.5f));
+    };
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        const float gr=grip(x,y);
+        // Rounded moulding: the shell darkens towards its long edges and the grips towards the ends.
+        const float edge=std::min(y,H-y),end=std::min(x,W-x);
+        const float shade=1-0.16f*clamp01(1-edge/14)-0.14f*clamp01(1-end/18)*gr;
+        return mix(shell,rubber,gr*gr*(3-2*gr))*shade+Rgb{2,2,2}*speckle(x*0.6f,y*0.6f);
+    });
+    // A soft light along each grip's swelling where it meets the shell.
+    canvas.paint(0,0,W,H,[&](float x,float y) {
+        const float gr=grip(x,y);
+        return clamp01(1-std::fabs(gr-0.35f)*5)*0.18f;
+    },[](float,float,Rgb) {return Rgb{150,170,205};});
+    // The panel: the LCD and the command column.
+    canvas.paint(px,py,px+g.digitiserWidth,py+lh,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{204,209,212};});
+    canvas.paint(px,py,px+lw,py+lh,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{178,186,170};});
+    canvas.paint(px+lw-1,py,px+lw+2,py+lh,[&](float x,float) {return canvas.edge(std::fabs(x-px-lw-0.6f)-0.5f);},
+                 [](float,float,Rgb) {return Rgb{110,116,120};});
+    const Rgb glyph{30,33,38};
+    for(size_t i=0;i<std::size(netPadKeys);++i) {
+        const auto& k=netPadKeys[i];
+        const bool down=held.Held(i);
+        const SDL_Rect& b=k.bounds;
+        if(k.part==RevoPart::silkscreen) {
+            const float x0=px+b.x,y0=py+b.y,x1=x0+b.w,y1=y0+b.h;
+            if(k.mark==RevoMark::system || down)
+                canvas.paint(x0,y0,x1,y1,[](float,float) {return 1.f;},[&](float,float,Rgb) {
+                    return down ? Rgb{86,90,96} : Rgb{36,158,118};
+                });
+            if(y1<py+lh)
+                canvas.paint(x0,y1-1.5f,x1,y1+1.5f,[&](float,float y) {return canvas.edge(std::fabs(y-y1)-0.6f);},
+                             [](float,float,Rgb) {return Rgb{132,138,144};});
+            const float cx=(x0+x1)*0.5f,cy=(y0+y1)*0.5f,s=1.45f;
+            canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+                // Upright on the portrait body: across it is landscape y, down it landscape -x.
+                const float u=portrait ? y-cy : x-cx,v=portrait ? cx-x : y-cy;
+                return canvas.edge(revoIcon(k.mark,u/s,v/s)*s);
+            },[&](float,float,Rgb) {return down ? revoGlow : glyph;});
+            continue;
+        }
+        if(k.mark==RevoMark::none && k.row==6)continue;
+        if(k.mark==RevoMark::up || k.mark==RevoMark::down || k.mark==RevoMark::left || k.mark==RevoMark::right)continue;
+        // A function key: an oval pocket with a ridged pill key in it.
+        const float cx=b.x+b.w*0.5f,cy=b.y+b.h*0.5f,a=b.w*0.5f,e=b.h*0.5f;
+        auto pocket=[&](float x,float y) {
+            // An ellipse, its distance scaled near enough for an edge.
+            const float u=(x-cx)/a,v=(y-cy)/e,k=std::hypot(u,v);
+            return (k-1)*std::min(a,e);
+        };
+        canvas.paint(b.x-2,b.y-2,b.x+b.w+2,b.y+b.h+2,[&](float x,float y) {return canvas.edge(pocket(x,y));},
+                     [&](float,float y,Rgb) {return mix(Rgb{30,38,56},Rgb{58,76,108},clamp01((y-b.y)/b.h));});
+        const SDL_Rect pill{int(cx-30),int(cy-10),60,20};
+        canvas.paint(pill.x-2,pill.y-2,pill.x+pill.w+2,pill.y+pill.h+3,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(pill,10,x,y-1.2f))*0.4f;
+        },[](float,float,Rgb) {return Rgb{8,10,16};});
+        canvas.paint(pill.x-1,pill.y-1,pill.x+pill.w+1,pill.y+pill.h+1,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(pill,10,x,y-(down ? 0.6f : 0)));
+        },[&](float x,float y,Rgb) {
+            Rgb c=mix(Rgb{70,76,90},Rgb{32,36,46},clamp01((y-pill.y)/pill.h));
+            // Three short ridges across the middle.
+            if(std::fabs(y-cy)<6 && std::fabs(x-cx)<9 && std::fabs(std::fmod(x-cx+15,6.f)-3)<0.8f)c=c*0.6f;
+            return down ? c*0.7f : c;
+        });
+        if(down)
+            canvas.paint(pill.x-2,pill.y-2,pill.x+pill.w+2,pill.y+pill.h+2,[&](float x,float y) {
+                return canvas.edge(std::fabs(deviceRoundedDistance(pill,10,x,y)+1.2f)-0.6f);
+            },[](float,float,Rgb) {return revoGlow;});
+    }
+    // The navigation disc: a pocket in the grip, a dark rim, a dished face with a raised arrow on
+    // each side and the centre press.
+    const float cx=netPadDiscX,cy=netPadDiscY,r=netPadDiscR;
+    canvas.paint(cx-r-5,cy-r-5,cx+r+5,cy+r+6,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-r-3);},
+                 [&](float,float y,Rgb) {return mix(Rgb{20,24,34},Rgb{70,82,104},clamp01((y-cy+r)/(2*r)));});
+    canvas.paint(cx-r-1,cy-r-1,cx+r+1,cy+r+1,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-r);},
+                 [&](float,float y,Rgb) {return mix(Rgb{88,96,112},Rgb{34,38,48},clamp01((y-cy+r)/(2*r)));});
+    canvas.paint(cx-r,cy-r,cx+r,cy+r,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-r+5);},
+                 [&](float x,float y,Rgb) {
+        const float d=std::hypot(x-cx,y-cy)/(r-5);
+        return mix(Rgb{40,45,56},Rgb{58,64,78},clamp01((cy-y)/(r-5)*0.5f+0.5f))*(0.85f+0.15f*d);
+    });
+    auto heldRow=[&](int row) {
+        for(size_t i=0;i<std::size(netPadKeys);++i)
+            if(netPadKeys[i].part==RevoPart::lid && netPadKeys[i].row==row)return held.Held(i);
+        return false;
+    };
+    const struct {RevoMark mark; float dx, dy; int row;} sides[] = {
+        {RevoMark::up,0,-20,3},{RevoMark::right,20,0,1},{RevoMark::down,0,20,0},{RevoMark::left,-20,0,2}};
+    for(const auto& side : sides) {
+        const float ax=cx+side.dx,ay=cy+side.dy;
+        const bool down=heldRow(side.row);
+        // A small filled triangle pointing out.
+        float u0=0,v0=-1;
+        if(side.mark==RevoMark::down)v0=1;
+        if(side.mark==RevoMark::left) {u0=-1;v0=0;}
+        if(side.mark==RevoMark::right) {u0=1;v0=0;}
+        canvas.paint(ax-7,ay-7,ax+7,ay+7,[&](float x,float y) {
+            const float u=x-ax,v=y-ay;
+            const float along=u*u0+v*v0,across=u*v0-v*u0;
+            return canvas.edge(polygon<3>(across,-along,{{{0,-4.2f},{4.6f,3},{-4.6f,3}}}));
+        },[&](float,float,Rgb) {return down ? revoGlow : Rgb{176,184,198};});
+    }
+    const bool press=heldRow(6);
+    canvas.paint(cx-12,cy-12,cx+12,cy+12,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-10);},
+                 [&](float,float y,Rgb) {
+        const Rgb c=mix(Rgb{30,34,44},Rgb{84,92,108},clamp01((y-cy+10)/20));
+        return press ? c*0.7f : c;
+    });
+    if(press)
+        canvas.paint(cx-12,cy-12,cx+12,cy+12,[&](float x,float y) {return canvas.edge(std::fabs(std::hypot(x-cx,y-cy)-9.4f)-0.6f);},
+                     [](float,float,Rgb) {return revoGlow;});
+}
+
 const RevoArt& revoArt(RevoLegends legends) {
     switch(revoFamily(legends)) {
+        case RevoFamily::series7: return series7Art();
+        case RevoFamily::netPad: return netPadArt(false);
+        case RevoFamily::netPadPortrait: return netPadArt(true);
         case RevoFamily::fiveMx: case RevoFamily::series5: return fiveMxArt(legends);
         case RevoFamily::geofox: return geofoxArt(legends);
         default: break;
@@ -7867,11 +9299,16 @@ void drawRevoControls(SDL_Renderer* renderer, const RevoLayout& layout, RevoVari
             case RevoFamily::fiveMx: case RevoFamily::series5: paintFiveMxLid(c,variant,art,held,layout.keyboard.w>0);break;
             case RevoFamily::osaris: paintOsarisLid(c,variant,art,held,layout.keyboard.w>0);break;
             case RevoFamily::geofox: paintGeofoxLid(c,variant,layout.keyboard.w>0);break;
+            case RevoFamily::series7: paintSeries7Panel(c,art,held);break;
+            case RevoFamily::netPad: case RevoFamily::netPadPortrait:
+                paintNetPad(c,held,family==RevoFamily::netPadPortrait);
+                break;
             default: paintRevoLid(c,variant,art,held,layout.keyboard.w>0);
         }
     });
     draw(layout.keyboard,units,[&](Canvas& c) {
         if(family==RevoFamily::geofox)paintGeofoxKeyboard(c,variant,art,held);
+        else if(family==RevoFamily::series7)paintSeries7Keyboard(c,variant,art,held,light);
         else paintRevoKeyboard(c,variant,art,held,light);
     });
 }

@@ -12,7 +12,9 @@
 #include "cputil.h"
 #include "icache.h"
 #include "icache_internal.h"
+#include "sa1100_cost.h"
 #include "jit_dynarmic.h"
+#include "mem_internal.h"
 #include "pxa3xx_Registers.h"
 #include "savestate/savestateAll.h"
 
@@ -51,6 +53,13 @@ struct ArmCP15MMU {
     uint32_t arm926Tcm[2];
     uint32_t arm926ContextId, arm926FcsePid;
     bool arm710;
+    bool sa1100;
+    bool sa1100UserReadBuffer;
+    struct {
+        uint32_t mva;
+        uint8_t count, fsr;
+        uint32_t words[8];
+    } sa1100ReadBuffer[4];
     bool arm920IcacheIndexCompatibility;
     bool xscaleCparReadAlias;
     Arm920DataCache dataCache;
@@ -183,6 +192,174 @@ static bool arm926Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t crn,
     return false;
 }
 
+bool cp15MmuSa1100ReadBuffer(const ArmCP15MMU* cp15, uint32_t mva, unsigned size, void* out,
+                            uint_fast8_t& fsr) {
+    for (const auto& entry : cp15->sa1100ReadBuffer) {
+        if (!entry.count || mva < entry.mva || uint64_t(mva) + size > uint64_t(entry.mva) + 4 * entry.count)
+            continue;
+        fsr = entry.fsr;
+        if (fsr) return true;
+        const uint32_t word = entry.words[(mva - entry.mva) / 4] >> ((mva & 3) * 8);
+        if (size == 1) *static_cast<uint8_t*>(out) = word;
+        if (size == 2) *static_cast<uint16_t*>(out) = word;
+        if (size == 4) *static_cast<uint32_t*>(out) = word;
+        return true;
+    }
+    return false;
+}
+
+static bool sa1100ReadBufferOp(ArmCP15MMU* cp15, uint8_t crm, uint8_t op2, uint32_t va, bool privileged) {
+    if (op2 == 0 && crm == 0) {
+        for (auto& entry : cp15->sa1100ReadBuffer) entry.count = 0;
+        return true;
+    }
+    if (op2 == 1 && crm < 4) {
+        cp15->sa1100ReadBuffer[crm].count = 0;
+        return true;
+    }
+    if (op2 == 2 && crm < 12) {
+        auto& entry = cp15->sa1100ReadBuffer[crm & 3];
+        const uint32_t mva = va < 0x02000000 ? va | cpuGetPid(cp15->cpu) : va;
+        entry.count = crm < 4 ? 1 : crm < 8 ? 4 : 8;
+        entry.mva = mva & ~(4u * entry.count - 1);
+        entry.fsr = 0;
+        const auto translation = mmuTranslate(cp15->mmu, entry.mva, privileged, false);
+        if (!MMU_TRANSLATE_RESULT_OK(translation)) {
+            entry.count = 0;
+            cpuDataAbortExternal(cp15->cpu, va, 4, false, MMU_TRANSLATE_RESULT_FSR(translation));
+            return true;
+        }
+        for (auto& earlier : cp15->sa1100ReadBuffer) {
+            if (&earlier != &entry && earlier.count &&
+                uint64_t(earlier.mva) < uint64_t(entry.mva) + 4 * entry.count &&
+                uint64_t(entry.mva) < uint64_t(earlier.mva) + 4 * earlier.count)
+                earlier.count = 0;
+        }
+        // Bus errors during a fill are delivered when a later read hits the buffer.
+        const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation);
+        auto* mem = cpuGetMem(cp15->cpu);
+        if (!memIsBufferRange(mem, pa, 4u * entry.count, false)) {
+            entry.fsr = 8;
+            return true;
+        }
+        for (unsigned i = 0; i < entry.count; ++i) {
+            if (!memAccess<4, false>(mem, pa + 4 * i, &entry.words[i])) {
+                entry.fsr = 8;
+                break;
+            }
+        }
+        cpuSa1100BusCharge(cp15->cpu, entry.count == 1 ? Sa1100Bus::read : Sa1100Bus::fill);
+        return true;
+    }
+    if (privileged && crm == 0 && (op2 == 4 || op2 == 5)) {
+        cp15->sa1100UserReadBuffer = op2 == 5;
+        return true;
+    }
+    return false;
+}
+
+// Intel SA-1100/1110 Developer's Manual, chapter 5.
+static bool sa1100RegXfer(ArmCP15MMU* cp15, bool read, uint8_t reg, uint8_t crn,
+                         uint8_t crm, uint8_t op2, uint32_t value) {
+    ArmCpu* cpu = cp15->cpu;
+    const bool privileged = (cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & ARM_SR_M) != ARM_SR_MODE_USR;
+    if (reg == 15) return false;
+    if (!read && crn == 9 && (privileged || cp15->sa1100UserReadBuffer)) {
+        if (!sa1100ReadBufferOp(cp15, crm, op2, value, privileged)) return false;
+        bool active = false;
+        for (const auto& entry : cp15->sa1100ReadBuffer) active |= entry.count != 0;
+        cpuSa1100SetReadBufferActive(cpu, active);
+        return true;
+    }
+    if (!privileged) return false;
+    if (crm == 0 && op2 == 0) {
+        switch (crn) {
+            case 0:
+                if (!read) return false;
+                cpuSetReg(cpu, reg, cp15->cpuid);
+                return true;
+            case 1: {
+                if (read) {
+                    cpuSetReg(cpu, reg, cp15->control);
+                    return true;
+                }
+                if (value & 0x80) return false;
+                const uint32_t control = (value & 0x330f) | 0x70;
+                if ((cp15->control ^ control) & 1) {
+                    icacheArm920PrepareMmuSwitch(cp15->ic, cpuGetRegisters(cpu)[15], true);
+                }
+                cpuArm920LeanFlush(cpu);
+                cp15->control = control;
+                mmuSetS(cp15->mmu, control & 0x100);
+                mmuSetR(cp15->mmu, control & 0x200);
+                mmuSetTTPArm920(cp15->mmu, control & 1 ? cp15->ttb : MMU_DISABLED_TTP);
+                icacheArm920Control(cp15->ic, control & 0x1000, true);
+                cpuSetVectorAddr(cpu, control & 0x2000 ? 0xffff0000 : 0);
+                return true;
+            }
+            case 2:
+                if (read) cpuSetReg(cpu, reg, cp15->ttb);
+                else {
+                    cpuArm920LeanFlush(cpu);
+                    cp15->ttb = value & 0xffffc000u;
+                    if (cp15->control & 1) mmuSetTTPArm920(cp15->mmu, cp15->ttb);
+                }
+                return true;
+            case 3:
+                if (read) cpuSetReg(cpu, reg, mmuGetDomainCfg(cp15->mmu));
+                else {
+                    cpuArm920LeanFlush(cpu);
+                    mmuSetDomainCfg(cp15->mmu, value);
+                }
+                return true;
+            case 5:
+                if (read) cpuSetReg(cpu, reg, cp15->FSR);
+                else cp15->FSR = value & 0x2ff;
+                return true;
+            case 6:
+                if (read) cpuSetReg(cpu, reg, cp15->FAR);
+                else cp15->FAR = value;
+                return true;
+            case 13:
+                if (read) cpuSetReg(cpu, reg, cpuGetPid(cpu));
+                else cpuSetPid(cpu, value & 0x7e000000u);
+                return true;
+        }
+    }
+    if (read) return false;
+    if (crn == 7) {
+        if (op2 == 0 && (crm == 5 || crm == 6 || crm == 7)) {
+            if (crm != 5) cp15->dataCache.invalidate();
+            if (crm != 6) icacheInvalGuest(cp15->ic);
+            return true;
+        }
+        if (op2 == 1 && (crm == 6 || crm == 10))
+            return cp15->dataCache.maintain(value, false, crm == 10, crm == 6);
+        if (op2 == 4 && crm == 10) {
+            cpuSa1100BusCharge(cpu, Sa1100Bus::drain);
+            return !cp15->dataCache.guard.active;
+        }
+        return false;
+    }
+    if (crn == 8 && ((op2 == 0 && (crm == 5 || crm == 6 || crm == 7)) ||
+                     (op2 == 1 && crm == 6))) {
+        // This MMU shares one translation cache for instructions and data.
+        mmuTlbInvalidate(cp15->mmu);
+        return true;
+    }
+    if (crn == 15 && op2 == 2) {
+        if (crm == 1 || crm == 2) {
+            cpuSa1100SetClockSwitch(cpu, crm == 1);
+            return true;
+        }
+        if (crm == 8) {
+            cpuSa1100BusCharge(cpu, Sa1100Bus::drain);
+            return !cp15->dataCache.guard.active && cpuArm920BeginWait(cpu);
+        }
+    }
+    return false;
+}
+
 static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool two, bool read,
                                      uint8_t op1, uint8_t Rx, uint8_t CRn, uint8_t CRm,
                                      uint8_t op2) {
@@ -204,6 +381,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
     }
 
     if (cp15->arm926) return arm926Transfer(cp15, read, Rx, CRn, CRm, op2, val);
+    if (cp15->sa1100) return sa1100RegXfer(cp15, read, Rx, CRn, CRm, op2, val);
 
     if (cp15->arm710) {
         // ARM710 registers 0-3, 5-8 (ARM710T datasheet, chapter 8). Every other form raises undefined, so a
@@ -773,6 +951,20 @@ void cp15MMUConfigureArm920Bootstrap(struct ArmCP15MMU* cp15) {
     mmuSetR(cp15->mmu, false);
 }
 
+void cp15MMUConfigureSa1100(ArmCP15MMU* cp15) {
+    cp15->sa1100 = true;
+    cp15MMUConfigureArm920Bootstrap(cp15);
+    cp15->arm920Bootstrap = false;
+    cp15->control = 0x70;
+    cp15->dataCache.sa1100 = true;
+    cp15->sa1100UserReadBuffer = false;
+    for (auto& entry : cp15->sa1100ReadBuffer) entry.count = 0;
+    cpuSa1100SetReadBufferActive(cp15->cpu, false);
+    icacheConfigureSa1100(cp15->ic, cp15->cpu);
+    mmuSetArm710(cp15->mmu);  // StrongARM also has no fine page tables.
+    cpuArm920EnableWait(cp15->cpu);
+}
+
 void cp15MMUResetPxa310(struct ArmCP15MMU* cp15) {
     cp15->control = 0x00004072;
     cp15->mmuSwitchCy = 0;
@@ -925,8 +1117,8 @@ void cp15MMULoad(struct ArmCP15MMU* cp15, T& loader) {
         loader.NotifyError();
         return;
     }
-    if (cp15->arm920Bootstrap && !cp15->arm926)
-        icacheArm920Control(cp15->ic, (cp15->control & 0x1000) != 0, (cp15->control & 0x4000) != 0);
+    if ((cp15->arm920Bootstrap && !cp15->arm926) || cp15->sa1100)
+        icacheArm920Control(cp15->ic, cp15->control & 0x1000, cp15->sa1100 || (cp15->control & 0x4000));
 
     if (cp15->mmuSwitchCy > 0)
         cpuSetSlowPath(cp15->cpu, SLOW_PATH_REASON_CP15);
@@ -996,6 +1188,30 @@ void cp15MMUArm920Apply(ArmCP15MMU* cp, const Arm920SavedState& s) {
     memcpy(dc.victim, s.dcacheVictim, sizeof(s.dcacheVictim));
     dc.random = s.dcacheRandom;
     dc.guard = {s.guardAddress, s.guardSize, s.guardWrite, s.guardActive};
+}
+
+void cp15MmuSa1100Capture(const ArmCP15MMU* cp, Sa1100SavedState& s) {
+    s.userReadBuffer = cp->sa1100UserReadBuffer;
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto& buffer = cp->sa1100ReadBuffer[i];
+        s.readBuffers[i].mva = buffer.mva;
+        s.readBuffers[i].count = buffer.count;
+        s.readBuffers[i].fsr = buffer.fsr;
+        memcpy(s.readBuffers[i].words, buffer.words, sizeof(buffer.words));
+    }
+    memcpy(s.miniVictims, cp->dataCache.saMiniVictim, sizeof(s.miniVictims));
+}
+
+void cp15MmuSa1100Apply(ArmCP15MMU* cp, const Sa1100SavedState& s) {
+    cp->sa1100UserReadBuffer = s.userReadBuffer;
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto& buffer = s.readBuffers[i];
+        cp->sa1100ReadBuffer[i].mva = buffer.mva;
+        cp->sa1100ReadBuffer[i].count = buffer.count;
+        cp->sa1100ReadBuffer[i].fsr = buffer.fsr;
+        memcpy(cp->sa1100ReadBuffer[i].words, buffer.words, sizeof(buffer.words));
+    }
+    memcpy(cp->dataCache.saMiniVictim, s.miniVictims, sizeof(s.miniVictims));
 }
 
 void cp15MMUEmitArm920Diagnostic(const ArmCP15MMU* cp, const ArmDiagnosticSink& sink) {

@@ -16,7 +16,7 @@ enum class DisplayMode {
     mode_320x320 = 5, mode_320x480 = 6, mode_480x480 = 7, mode_480x720 = 8, mode_560x160 = 9,
     mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13, mode_320x200 = 14, mode_640x320 = 15,
     mode_240x160 = 16, mode_240x100 = 17, mode_240x80 = 18, mode_176x220 = 19, mode_320x240 = 20,
-    mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24
+    mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25
 };
 
 enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, clieHhe };
@@ -29,14 +29,17 @@ enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nan
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
-                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sonyHhe };
+                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
+                          sa1110NetPad, sonyHhe };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
                        treo650, zire31, pilotProfessional,
                        t615c, n710c, nx70v,
                        revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx, sibo,
-                       deviceEmulator, ux50, ux40, th55, vz90 };
+                       deviceEmulator, ux50, ux40, th55, vz90, visor, visorDeluxe, visorSolo,
+                       visorPlatinum, visorPrism, visorNeo, visorPro, visorEdge,
+                       treo90, treo180, treo180g, treo270, treo300, tungstenT, tungstenT2, hpIpaqRx5915 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -64,7 +67,7 @@ struct DeviceCapabilities5 {
 // A device's fixed name is what sessions, settings, the control socket and command line use.
 // DeviceType5 is internal only and never saved.
 enum class DeviceNorLayout5 { any, headerOffset, smallAndBigCards };
-enum class DeviceStorageSlot5 { none, sd, memoryStick };
+enum class DeviceStorageSlot5 { none, sd, memoryStick, mmc, pcCard };
 struct DeviceFrontend5 {
     bool available{false};
     const char* setup{""}; // Public setup recipe in the Palm boot harness.
@@ -707,6 +710,33 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {true, "5mx", 640, 240, 0, 0, "", "power", -1, -1, -1, -1, false, false, false, "", "5mx"},
      0, 0, 36864000},
+    {deviceTypePsionSeries7, "psion-series7", "Psion Series 7", DeviceGroup5::psion, 200001,
+     DeviceCohort5::epoc, DeviceSupport5::desktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::sa1100Series7, DeviceArt::revo,
+     {.network = false, .keyboard = true, .serial = true, .usb = false, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3},
+     16u << 20, 0, 16u << 20, 32u << 20, DisplayMode::mode_640x480, 1u << int(DisplayMode::mode_640x480), false,
+     DeviceNorLayout5::any, 0, 0, false, 512, 2048ull << 20,
+     {.available = true, .setup = "series7", .width = 640, .height = 480, .launcher = "series7", .storageSlot = DeviceStorageSlot5::pcCard},
+     0, 0, 132710400},
+    {deviceTypePsionNetBook, "psion-netbook", "Psion netBook", DeviceGroup5::psion, 199910,
+     DeviceCohort5::epoc, DeviceSupport5::desktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::sa1100Series7, DeviceArt::revo,
+     {.network = false, .keyboard = true, .serial = true, .usb = false, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3},
+     2u << 20, 0, 32u << 20, 64u << 20, DisplayMode::mode_640x480, 1u << int(DisplayMode::mode_640x480), false,
+     DeviceNorLayout5::any, 0, 0, false, 512, 2048ull << 20,
+     {.available = true, .setup = "netbook", .width = 640, .height = 480, .launcher = "netbook", .storageSlot = DeviceStorageSlot5::pcCard},
+     0, 0, 191692800},
+    {deviceTypePsionNetPad, "psion-netpad", "Psion netPad", DeviceGroup5::psion, 200109,
+     DeviceCohort5::epoc, DeviceSupport5::desktop, DeviceDetect5::epocRom, 0, 0,
+     DeviceBoard5::sa1110NetPad, DeviceArt::revo,
+     {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3},
+     16u << 20, 0, 16u << 20, 64u << 20, DisplayMode::mode_640x240, 1u << int(DisplayMode::mode_640x240), false,
+     DeviceNorLayout5::any, 0, 0, false, 8u << 20, 64u << 20,
+     {.available = true, .setup = "netpad", .width = 640, .height = 240, .launcher = "netpad", .storageSlot = DeviceStorageSlot5::mmc},
+     0, 0, 206438400},
     // The 1 KiB IPL comes from the DOC reset window. The DOC size counts data bytes.
     {deviceTypeH4350, "hp-ipaq-h4350", "HP iPAQ h4350", DeviceGroup5::hp, 200309,
      DeviceCohort5::h4350DiskOnChip, DeviceSupport5::desktop, DeviceDetect5::h4350Updater, 0, 0,
@@ -828,7 +858,7 @@ inline bool deviceTypeIsWindermere5(int32_t deviceType) {
 }
 
 inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
-    return deviceTypeIsWindermere5(deviceType) || deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne;
+    return deviceTypeIsWindermere5(deviceType) || deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne || deviceTypeIsPsionStrongArm5(deviceType);
 }
 
 // A drawn keyboard (or keypad) the Show keyboard setting hides: the one device list both apps use.
@@ -935,9 +965,10 @@ inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
            deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55;
 }
 
-// A connector the device has that Frond doesn't run yet, named as the frontends grey it out; empty for none.
-// The Dana computer port and the remaining VZ cradle ports need their USB device controllers.
+// The disabled USB entry in Connections. The Dana computer port and the remaining
+// VZ cradle ports need their USB device controllers.
 inline const char* deviceProfilePendingUsb5(int32_t deviceType) {
+    if (deviceTypeIsPsionThera5(deviceType)) return "USB";
     const auto* profile = deviceProfile5(deviceType);
     if (!profile || profile->board != DeviceBoard5::vz328 || profile->capabilities.usb) return "";
     return deviceTypeIsDana5(deviceType) ? "USB computer" : "USB HotSync";
@@ -1170,7 +1201,7 @@ inline Device68kRomInfo5 deviceProfileInspect68kRom5(uint64_t size, Reader read)
 
 // Header bytes for EPOC ROMs and the Series 5mx Pro v1.09 boot flash.
 inline constexpr size_t psion5mxProBootHeaderBytes5 = 0x27c;
-enum class DeviceEpocRom5 { none, revo, revo618c, series5mx, mc218, series5mxPro, series5, series5Early, series5EarlyRepaired, osaris, geofox };
+enum class DeviceEpocRom5 { none, revo, revo618c, series5mx, mc218, series5mxPro, series5, series5Early, series5EarlyRepaired, osaris, geofox, series7, series7Patch, netBook, netPad, netPad247 };
 inline constexpr size_t psionSeries5HeaderBytes5 = 0xd0;
 inline constexpr size_t psionSeries5NameOffset5 = 0x7bab8, psionSeries5EarlyNameOffset5 = 0x7a454;
 inline constexpr char psionSeries5RomName5[] = "SERIES5 R1";
@@ -1224,9 +1255,77 @@ inline constexpr size_t osarisHeaderBytes5 = 0xd0;
 // header is the full 16 MiB. The core pads it to 16 MiB of erased flash, so both sizes are taken.
 inline constexpr size_t psion5mxBuild254RomBytes5 = 0x98e000;
 
+inline constexpr DeviceFirmwareFile5 psionNetBookBootFlash5{
+    "nb_bl_v011.bin", 2u << 20,
+    "76d18f8b9cc86a7a338274d151b14ef4bdb36d86402e169debc3e56313cc7d1a", 0xd98d3302,
+};
+inline constexpr DeviceFirmwareFile5 psionNetBookOs5{
+    "NB_450UK.IMG", 0xdf9100,
+    "d2db75389b32b32798df794cab234476416a01090d879ddc5af42e844204cdfa", 0x7a3f8590,
+};
+
+inline constexpr DeviceFirmwareFile5 psionNetPadFirmware5{
+    "netPad_v1.40(174)_ger.bin", 16u << 20,
+    "ba901d548cabe801033d9827adb1cfb48937bd308b015af1b4968ef8acb84a02", 0x71e8efaa,
+};
+
+inline constexpr DeviceFirmwareFile5 psionNetPad247Updater5{
+    "Netpad.img", 0xbba004,
+    "094ca2458b1c63864feeb01b3ead5c9008948830f86da21f5da567cfecc64e5f", 0xe7b439c9,
+};
+inline constexpr size_t psionNetPad247RomOffset5 = 0xc0000;
+inline constexpr DeviceFirmwareFile5 psionNetPad247Flash5{
+    "netPad_v1.75(247)_eng.bin", 16u << 20,
+    "ee5b2aa7090994505ed70d0e500f808f47eea63cbf609609a6390c32ab6454e6", 0x1668f6b4,
+};
+
+inline bool deviceProfilePsionNetPadHeader5(const uint8_t* data, size_t bytes) {
+    return data && bytes >= 0x94 && std::memcmp(data, "\x3e\x00\x00\xea", 4) == 0 &&
+           std::memcmp(data + 0x0c, "\x80\x00\x00\x00", 4) == 0 &&
+           std::memcmp(data + 0x80, "\x01\x28\xae\x00", 4) == 0 &&
+           std::memcmp(data + 0x8c, "\x00\x00\x00\x50\x00\x00\xb0\x00", 8) == 0;
+}
+
+inline bool deviceProfilePsionNetPad247Header5(const uint8_t* data, size_t bytes) {
+    return data && bytes >= 0x94 && std::memcmp(data, "\x3f\x00\x00\xea", 4) == 0 &&
+           std::memcmp(data + 0x80, "\x01\x4b\xf7\x00", 4) == 0 &&
+           std::memcmp(data + 0x8c, "\x00\x00\x00\x50\x00\x00\xb0\x00", 8) == 0;
+}
+
 inline DeviceEpocRom5 deviceProfileEpocRom5(const uint8_t* data, size_t size) {
     constexpr size_t revoSize = 8u << 20, mc218Size = 12u << 20, fullSize = 16u << 20;
     if (!data) return DeviceEpocRom5::none;
+    if (size == psionNetPadFirmware5.bytes && deviceProfilePsionNetPadHeader5(data, size))
+        return frondSync::Sha256Hex(data, size) == psionNetPadFirmware5.sha256
+            ? DeviceEpocRom5::netPad : DeviceEpocRom5::none;
+    if (size == psionNetPad247Updater5.bytes && std::memcmp(data + 8, "EPOCnetP", 8) == 0)
+        return frondSync::Sha256Hex(data, size) == psionNetPad247Updater5.sha256
+            ? DeviceEpocRom5::netPad247 : DeviceEpocRom5::none;
+    if (size == psionNetPad247Flash5.bytes && deviceProfilePsionNetPad247Header5(data, size))
+        return frondSync::Sha256Hex(data, size) == psionNetPad247Flash5.sha256
+            ? DeviceEpocRom5::netPad247 : DeviceEpocRom5::none;
+    if (size == psionNetBookBootFlash5.bytes && frondSync::Sha256Hex(data, size) == psionNetBookBootFlash5.sha256)
+        return DeviceEpocRom5::netBook;
+    if (size == (4u << 20) + 0x100 &&
+        frondSync::Sha256Hex(data, size) == "f29f6455a3673c62a91800db2d45aed071565bb99d12c3dfff468774387e9e5a")
+        return DeviceEpocRom5::series7Patch;
+    if ((size == mc218Size || size == fullSize) &&
+        std::memcmp(data, "\x3e\x00\x00\xea", 4) == 0 &&
+        std::memcmp(data + 12, "\x80\xff\xbf\x00", 4) == 0) {
+        // Builds 754 and 756, as full flash dumps, raw boot images and boot images padded with erased flash.
+        constexpr const char* known[] = {
+            "803c3d8a14c01fa11f4da616508695680415c21d6e6d9af9a9ecc86a296032ba",
+            "b9aaf76dac7307e0db4f6180d67c260e2faebbc6eb987f1d621b4c153b605c23",
+            "756ea663606334d445fab027ddef521a6bf9bb1f704738c08e51630d82d5a413",
+            "8372c3f6ed3f496d0b0bd9dd37f69036c00c8211fa947d524dc17cd02763fc0e",
+            "5f49edaba610a0847b81ac7b03c5bc7039f0431b7e880857d742899769b2a142",
+            "df24e89155008f172aa6dcb3acdaf958ab156ba1ccbda2306eb4dfac45b3f07e",
+        };
+        const auto hash = frondSync::Sha256Hex(data, size);
+        for (const auto* image : known)
+            if (hash == image) return DeviceEpocRom5::series7;
+        return DeviceEpocRom5::none;
+    }
     if (size == psionSeries5RomBytes5) {
         const auto kind = deviceProfilePsionSeries5Rom5(data, data + psionSeries5NameOffset5,
                                                        data + psionSeries5EarlyNameOffset5);
@@ -1275,6 +1374,9 @@ inline DeviceType5 deviceProfileEpocDevice5(DeviceEpocRom5 rom) {
            : rom == DeviceEpocRom5::series5mxPro ? deviceTypePsion5mxPro
            : (rom == DeviceEpocRom5::series5 || rom == DeviceEpocRom5::series5EarlyRepaired) ? deviceTypePsionSeries5
            : rom == DeviceEpocRom5::osaris ? deviceTypeOregonOsaris
+           : (rom == DeviceEpocRom5::netPad || rom == DeviceEpocRom5::netPad247) ? deviceTypePsionNetPad
+           : rom == DeviceEpocRom5::netBook ? deviceTypePsionNetBook
+           : rom == DeviceEpocRom5::series7 ? deviceTypePsionSeries7
            : rom == DeviceEpocRom5::geofox ? deviceTypeGeofoxOne : deviceTypeInvalid;
 }
 inline bool deviceProfileTakesEpocRom5(int32_t deviceType, DeviceEpocRom5 rom) {
@@ -1546,7 +1648,7 @@ inline DeviceStorageSlot5 deviceProfileStorageSlot5(const DeviceProfile5& profil
 
 // Physical IDs match EmHAL::Slot and ExternalStorage; labels are one-based.
 enum class DeviceCardSlot5 : int { sd0 = 0, memoryStick = 1, sd2 = 2 };
-enum class DeviceCardFamily5 { sdsc, legacyMmc, memoryStick, memoryStickPro };
+enum class DeviceCardFamily5 { sdsc, legacyMmc, memoryStick, memoryStickPro, ata };
 struct DeviceCardSlotInfo5 {
     DeviceCardSlot5 id;
     unsigned label;
@@ -1593,6 +1695,10 @@ inline bool deviceProfileCardRule5(const DeviceProfile5& p, DeviceCardSlot5 slot
     if (!found) return false;
     if (info.kind == DeviceStorageSlot5::sd && family == DeviceCardFamily5::sdsc) {
         rule = {p.sdMin, p.sdMax};
+    } else if (info.kind == DeviceStorageSlot5::pcCard && family == DeviceCardFamily5::ata) {
+        rule = {p.sdMin, p.sdMax};
+    } else if (info.kind == DeviceStorageSlot5::mmc && family == DeviceCardFamily5::legacyMmc) {
+        rule = {p.sdMin, p.sdMax, nullptr, 0, true};
     } else if (deviceProfileLinkedCards5(p) && family == DeviceCardFamily5::legacyMmc) {
         rule = {danaMmcSizes5[0], danaMmcSizes5[3], danaMmcSizes5, 4};
     } else return false;
@@ -1628,6 +1734,8 @@ inline bool deviceProfileTakesSdhc5(const DeviceProfile5& p) { return p.board ==
 inline bool deviceProfileSdSizeValid5(int32_t deviceType, uint64_t bytes) {
     if (!bytes || bytes % 512) return false;
     const auto* profile = deviceProfile5(deviceType);
+    if (profile && deviceProfileStorageSlot5(*profile) == DeviceStorageSlot5::mmc)
+        return deviceProfileCardSizeValid5(deviceType, DeviceCardSlot5::sd0, DeviceCardFamily5::legacyMmc, bytes);
     if (bytes > (2048ull << 20) && (!(profile && deviceProfileTakesSdhc5(*profile)) || bytes % (512ull << 10))) return false;
     if (profile && deviceProfileLinkedCards5(*profile))
         return deviceProfileCardSizeValid5(deviceType,DeviceCardSlot5::sd0,DeviceCardFamily5::sdsc,bytes);
@@ -1665,7 +1773,7 @@ inline bool deviceProfileSupportsRam5(int32_t deviceType, uint32_t bytes) {
 
 inline bool deviceProfileSupportsDisplay5(int32_t deviceType, int32_t mode) {
     const auto* profile = deviceProfile5(deviceType);
-    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_480x854) && (profile->displayModes & (1u << mode));
+    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_640x480) && (profile->displayModes & (1u << mode));
 }
 
 enum class DeviceFirmwareError5 { none, unknownDevice, norSize, explicitNand, nandSize, norLayout };
