@@ -102,7 +102,7 @@ struct Stats {
     // entries they kept and dropped, the table line checks they made and the lines found changed.
     uint64_t keepClears = 0, keptPages = 0, keepDrops = 0, keepLineChecks = 0, keepLinesChanged = 0;
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
-    // on), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
+    // on: it is by MVA), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
     uint64_t hintSoftClears = 0, hintHeldReads = 0, hintHeldWrites = 0;
     // Callbacks below 32 MB under a PID whose line (or store half) the hint holds by MVA, which generated code
     // compares with the VA.
@@ -1901,7 +1901,7 @@ struct Env final : public A32::UserCallbacks {
     void NoteWords(Filled &f, const uint8_t *host, bool write) {
         ReleaseWords(f);
         f.words = kWordsNone;
-        if (!keepOn || memoryCost) return;
+        if (!keepOn || (memoryCost && !mva)) return;
         const uint8_t *words[kJitPageWords];
         uint32_t pas[kJitPageWords];
         const int n = cpuJitPageWords(cpu, f.page << 12, host, write, words, pas);
@@ -2032,6 +2032,9 @@ struct Env final : public A32::UserCallbacks {
     }
 
     void NoteFilled(uint32_t page, const uint8_t *host, bool write) {
+        // Kept across PID changes and TLB invalidations with the memory cost model on, the data cache hint may hold
+        // lines of this page noted under an earlier mapping with another policy; they go with the new entry.
+        if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
         const int access = cpuJitPageClientAccess(cpu, page << 12, privileged);
         const uint32_t d = FilledList(access, page);
         auto &list = filled[d];
@@ -2047,7 +2050,7 @@ struct Env final : public A32::UserCallbacks {
     // It stays listed by the domain and AP it was filled with, so if the TLB now holds others it isn't kept. With
     // write false, a read-only entry given a store word mask (MapStoreWords): noted for reads, as its entry stays.
     void NoteWritable(uint32_t page, const uint8_t *host, bool write = true) {
-        if (!keepOn || memoryCost || recordAt.empty() || recordAt[page] == kNoRecord) return;
+        if (!keepOn || (memoryCost && !mva) || recordAt.empty() || recordAt[page] == kNoRecord) return;
         const uint32_t at = recordAt[page];
         Filled &f = filled[at >> 24][at & 0xffffff];
         const int access = cpuJitPageClientAccess(cpu, page << 12, privileged);
@@ -2125,10 +2128,12 @@ struct Env final : public A32::UserCallbacks {
         cpuJitSoftFlushes(cpu, &epoch, &pid, &tlb);
         // Every epoch step since the last look was a PID change or a guest TLB invalidation.
         const bool softable = keepOn && gen != ~0ull && epoch - softEpoch == (pid - softPid) + (tlb - softTlb);
-        const bool soft = softable && !memoryCost;
+        // With the memory cost model only by MVA: the hint is by MVA, so a PID change leaves it right too, and a
+        // filled entry drops the hint's entries for its page (NoteFilled).
+        const bool soft = softable && (!memoryCost || mva);
         const bool keepPid = pid != softPid, keepTlb = tlb != softTlb;
         softEpoch = epoch, softPid = pid, softTlb = tlb;
-        if (stats.on && softable && memoryCost && hinted && (g >> 32) != (gen >> 32)) SnapHint();
+        if (stats.on && softable && !soft && memoryCost && hinted && (g >> 32) != (gen >> 32)) SnapHint();
         if (soft && (g >> 32) != (gen >> 32)) {
             KeepPages(keepPid, keepTlb);
             if (d != domains) CheckDomains(domains, d);
@@ -2143,8 +2148,8 @@ struct Env final : public A32::UserCallbacks {
 
     void Fault() { jit->HaltExecution(kFault); }
 
-    // FROND_JIT_STATS with the memory cost model: the hint's load and store entries before a clear the soft path would
-    // have left, for the callbacks that follow to count the lines it held (hintHeldReads, hintHeldWrites).
+    // FROND_JIT_STATS with the memory cost model, not by MVA: the hint's load and store entries before a clear the soft
+    // path would have left, for the callbacks that follow to count the lines it held (hintHeldReads, hintHeldWrites).
     std::vector<uint32_t> hintSnap;
     void SnapHint() {
         stats.hintSoftClears++;

@@ -305,6 +305,8 @@ bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa);
 using Sa1100ReadCf = unsigned (*)(void* context, uint16_t* words, unsigned count);
 void cpuSa1100SetCfRead(ArmCpu* cpu, Sa1100ReadCf read, void* context);
 void cpuCostHintClear(struct ArmCpu *cpu);
+// The data cache hint's load, store, join and store thunk page entries for the 4 KB page at page (an MVA) go.
+void cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page);
 // Stores Fast's write buffer store thunk took (CostJitHint::thunkHits).
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
