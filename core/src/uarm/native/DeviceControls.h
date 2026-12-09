@@ -23,7 +23,12 @@ enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, ri
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
-                                deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90 };
+                                deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90,
+                                visorGraphite, visorIce, visorBlue, visorOrange, visorGreen,
+                                visorPlatinum, visorPrism, visorNeoBlue, visorNeoSmoke, visorNeoRed, visorPro,
+                                visorEdgeSilver, visorEdgeBlue, visorEdgeRed,
+                                treoSilver, treoBlueSilver, treoSlate, treoLightSilver,
+                                tungstenT, tungstenT2 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -156,6 +161,9 @@ struct DeviceControlView {
     // The Revo's lid and keyboard art around the LCD; keyboard shows or hides the keyboard half.
     std::optional<RevoVariant> revo;
     bool treoSprint{false};
+    // Tungsten T and T2: the slider is closed over the Graffiti silkscreen, so the strip sits right
+    // under the LCD (deviceSilkscreenShown). The strip itself is the same either way.
+    bool sliderClosed{false};
     std::optional<SiboVariant> sibo;
     // Set for the Device Emulator: picks its bar in place of the device's art.
     std::optional<DeviceEmulatorSkin> deviceEmulator;
@@ -370,6 +378,171 @@ inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kin
     if(kind!=DeviceEmulatorKind::smartphone && bar!=DeviceEmulatorBar::phone)
         return profiles[9+3*(bar==DeviceEmulatorBar::numberedBelow)+width];
     return profiles[3*int(kind)+width];
+}
+// Handspring Visor body colours. The Visor and Visor Solo came in graphite only, the Visor Deluxe
+// in the first five translucent ones, the Neo in translucent blue, smoke and red. The Platinum,
+// Prism and Pro have one painted colour each.
+enum class VisorColour { graphite, ice, blue, orange, green, platinum, prism, neoBlue, neoSmoke, neoRed, pro };
+constexpr VisorColour visorDeluxeDefaultColour=VisorColour::green;
+constexpr VisorColour visorNeoDefaultColour=VisorColour::neoBlue;
+// The Visor body under its 160-wide screen, 2 units per pixel, the whole body's width drawn at 0.78
+// of the real size so its rounded lower corners show: four round app keys (Date Book, Address,
+// To Do, Memo Pad) in a straight row, each pair in a shallow trough, and the two half-dome scroll
+// keys between them with a ridge of body between, over a flat chin, and the small dark oval power
+// key set into the body's left edge, level with Date Book. The Prism has its power key on the
+// right edge. Each app key hits its whole pocket.
+inline const DeviceControlProfile& visorControls(VisorColour colour) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {35,41,38,38}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {89,41,38,38}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {193,41,38,38}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {247,41,38,38}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {141,33,38,21}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {141,66,38,21}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {0,44,16,32}, "Power", DeviceControlIcon::power, 8},
+    };
+    static const DeviceButton prismKeys[] = {
+        {keyIdHard1, {35,41,38,38}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {89,41,38,38}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {193,41,38,38}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {247,41,38,38}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {141,33,38,21}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {141,66,38,21}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {304,44,16,32}, "Power", DeviceControlIcon::power, 8},
+    };
+    auto body=[](const DeviceButton* k, DeviceControlStyle style) {
+        return DeviceControlProfile{320,124,k,7,{0,0,0,0},0,{0,0,0,0},style,0.5f,2};
+    };
+    static const DeviceControlProfile profiles[] = {
+        body(keys,DeviceControlStyle::visorGraphite),body(keys,DeviceControlStyle::visorIce),
+        body(keys,DeviceControlStyle::visorBlue),body(keys,DeviceControlStyle::visorOrange),
+        body(keys,DeviceControlStyle::visorGreen),body(keys,DeviceControlStyle::visorPlatinum),
+        body(prismKeys,DeviceControlStyle::visorPrism),body(keys,DeviceControlStyle::visorNeoBlue),
+        body(keys,DeviceControlStyle::visorNeoSmoke),body(keys,DeviceControlStyle::visorNeoRed),
+        body(keys,DeviceControlStyle::visorPro),
+    };
+    return profiles[int(colour)];
+}
+// Visor Edge anodised colours.
+enum class VisorEdgeColour { silver, blue, red };
+constexpr VisorEdgeColour visorEdgeDefaultColour=VisorEdgeColour::silver;
+// The Visor Edge's flat metal face under the screen, 2 units per pixel, the whole face's width
+// drawn a little bigger than the Visor's scale so the keys fill it: four round satin metal app keys
+// in round wells and, between them, a tall rounded well holding one capsule with Up and Down
+// domes, its top just above the app keys'. Keys, wells and gaps keep the photos' proportions.
+// The power key is on the top edge, so it isn't drawn. Each key hits its whole well.
+inline const DeviceControlProfile& visorEdgeControls(VisorEdgeColour colour) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {17,29,48,48}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {76,29,48,48}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {196,29,48,48}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {255,29,48,48}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {136,25,48,46}, "Up", DeviceControlIcon::up, 24, DeviceControlSection::main, {136,25,48,92}},
+        {keyIdDown, {136,71,48,46}, "Down", DeviceControlIcon::down, 24, DeviceControlSection::main, {136,25,48,92}},
+    };
+    static const DeviceControlProfile profiles[] = {
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeSilver,0.5f,2},
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeBlue,0.5f,2},
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeRed,0.5f,2},
+    };
+    return profiles[int(colour)];
+}
+// Handspring Treo 90, 180, 180g, 270 and 300 under their 160-wide screens, 2 units per pixel, from
+// a straight-on photo of the 180 with its lid open. All share one body: its whole width is drawn at
+// 0.72 of the LCD's scale (0.81 units per photo pixel, the body 394 pixels over a 285-pixel LCD) so
+// its rounded lower end shows. The keyboard models have three rows of ten tilted oval keys, 24x25
+// on a 29.3 by 30.5 pitch, each row dipping 6 units at its ends, then the Shift and Find pill, the
+// space bar, 0 and the Menu and Home pill. Under it four oval app keys in an arch round the two
+// stacked scroll keys, and the rounded chin. The 180g has the Graffiti silkscreen in the keyboard's
+// place and only the app key part of the strip. Power is on the top edge, so it isn't drawn.
+// Keyboard keys follow the Treo 650's treoKey numbers: Q to P 0-9, A to L 10-18, Backspace 19,
+// Option 20, Z to M 21-27, full stop 28, Enter 29, Shift and Find 30, 0 31, space 32, Menu and
+// Home 35. Each key hits its rounded rectangle.
+enum class TreoModel { treo90, treo180, treo180g, treo270, treo300 };
+constexpr int treoKeyboardHeight=136;
+constexpr int treoStripHeight=214;
+// App and scroll key i (Hard1, Hard2, Up, Down, Hard3, Hard4) moved up by dy. The Treo 90 has
+// the Palm set (Date Book, Address, To Do, Memo Pad), the phones Phone, Date Book, Web and Mail.
+constexpr DeviceButton treoAppKey(int i, bool palmKeys, int dy) {
+    const KeyId keys[]={keyIdHard1,keyIdHard2,keyIdUp,keyIdDown,keyIdHard3,keyIdHard4};
+    const SDL_Rect r[]={{37,156,38,24},{84,166,38,23},{133,158,54,22},{133,184,54,22},{198,166,38,23},{245,156,38,24}};
+    const char* const phoneLabels[]={"Phone","Date Book","Up","Down","Web","Mail"};
+    const char* const palmLabels[]={"Date Book","Address","Up","Down","To Do","Memo Pad"};
+    const DeviceControlIcon phoneIcons[]={DeviceControlIcon::phone,DeviceControlIcon::calendar,DeviceControlIcon::up,
+                                          DeviceControlIcon::down,DeviceControlIcon::web,DeviceControlIcon::inbox};
+    const DeviceControlIcon palmIcons[]={DeviceControlIcon::calendar,DeviceControlIcon::phone,DeviceControlIcon::up,
+                                         DeviceControlIcon::down,DeviceControlIcon::tasks,DeviceControlIcon::memo};
+    return {keys[i],{r[i].x,r[i].y-dy,r[i].w,r[i].h},palmKeys ? palmLabels[i] : phoneLabels[i],
+            palmKeys ? palmIcons[i] : phoneIcons[i],i==2 || i==3 ? 10.f : 11.5f};
+}
+// Keyboard key i in profile order: the 30 oval keys in treoKey order, then Shift and Find, space,
+// 0 and Menu and Home.
+constexpr DeviceButton treoKeyboardKey(int i) {
+    const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L",
+                                "Backspace","Option","Z","X","C","V","B","N","M","Full stop","Enter"};
+    const int x[]={15,44,74,103,132,164,193,222,252,281},dip[]={6,3,2,1,0,0,1,2,3,6},row[]={29,60,90};
+    constexpr auto kb=DeviceControlSection::keyboard;
+    if(i<30)return {treoKey(i),{x[i%10],row[i/10]+dip[i%10],24,25},labels[i],DeviceControlIcon::legend,12,kb};
+    switch(i) {
+        case 30: return {treoKey(30),{47,125,50,21},"Shift and Find",DeviceControlIcon::legend,10.5f,kb};
+        case 31: return {treoKey(32),{102,125,84,21},"Space",DeviceControlIcon::legend,10.5f,kb};
+        case 32: return {treoKey(31),{193,122,24,25},"0",DeviceControlIcon::legend,12,kb};
+        default: return {treoKey(35),{223,125,50,21},"Menu and Home",DeviceControlIcon::legend,10.5f,kb};
+    }
+}
+template<size_t... I>
+constexpr std::array<DeviceButton,sizeof...(I)+6> treoKeys(bool palmKeys, std::index_sequence<I...>) {
+    return {treoKeyboardKey(int(I))...,treoAppKey(0,palmKeys,0),treoAppKey(1,palmKeys,0),treoAppKey(2,palmKeys,0),
+            treoAppKey(3,palmKeys,0),treoAppKey(4,palmKeys,0),treoAppKey(5,palmKeys,0)};
+}
+inline const DeviceControlProfile& treoControls(TreoModel model) {
+    static constexpr auto phone=treoKeys(false,std::make_index_sequence<34>{});
+    static constexpr auto palm=treoKeys(true,std::make_index_sequence<34>{});
+    static constexpr std::array<DeviceButton,6> graffiti{treoAppKey(0,false,treoKeyboardHeight),
+        treoAppKey(1,false,treoKeyboardHeight),treoAppKey(2,false,treoKeyboardHeight),treoAppKey(3,false,treoKeyboardHeight),
+        treoAppKey(4,false,treoKeyboardHeight),treoAppKey(5,false,treoKeyboardHeight)};
+    auto body=[](const DeviceButton* keys, size_t count, DeviceControlStyle style) {
+        DeviceControlProfile p{320,treoStripHeight,keys,count,{0,0,0,0},0,{0,0,0,0},style,0.5f,2};
+        p.keyboardHeight=treoKeyboardHeight;
+        p.keyboardTop=0;
+        return p;
+    };
+    static const DeviceControlProfile profiles[] = {
+        body(palm.data(),palm.size(),DeviceControlStyle::treoBlueSilver),
+        body(phone.data(),phone.size(),DeviceControlStyle::treoSilver),
+        {320,treoStripHeight-treoKeyboardHeight,graffiti.data(),graffiti.size(),{0,0,0,0},0,{0,0,0,0},
+         DeviceControlStyle::treoSilver,0.5f,2},
+        body(phone.data(),phone.size(),DeviceControlStyle::treoSlate),
+        body(phone.data(),phone.size(),DeviceControlStyle::treoLightSilver),
+    };
+    return profiles[int(model)];
+}
+// Palm Tungsten T and T2 under their 320x320 LCD, 1 unit per pixel, measured from a straight-on
+// photo of the T2 with the slider closed. Both share one slider: its whole width (438 photo pixels
+// over a 303-pixel LCD) is drawn across the strip, 0.73 units per photo pixel, so its rounded lower
+// corners and the underside rolling away below the face show. Four rounded-square app keys in dark
+// grooves, Date Book, Address, To Do and Note Pad, either side of a round five-way: a dark well,
+// a silver ring and a round centre button. The T2 is only a lighter silver. Power and Voice Memo
+// are on the edges, so they aren't drawn. With the slider open the 'aslk' silkscreen sits between
+// the LCD and the strip; closed it's covered (DeviceControlView::sliderClosed).
+constexpr int tungstenTStripHeight=128;
+inline const DeviceControlProfile& tungstenTControls(bool t2) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {43,48,32,29}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {83,48,32,29}, "Address", DeviceControlIcon::contacts},
+        {keyIdHard3, {205,48,32,29}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {245,48,32,29}, "Note Pad", DeviceControlIcon::notes},
+        {keyIdUp, {121,24,78,39}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {121,63,78,39}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {121,24,39,78}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {160,24,39,78}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {145,48,30,30}, "Select", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile profiles[] = {
+        {320,tungstenTStripHeight,keys,std::size(keys),{121,24,78,78},39,{145,48,30,30},DeviceControlStyle::tungstenT,0.38f,1,15},
+        {320,tungstenTStripHeight,keys,std::size(keys),{121,24,78,78},39,{145,48,30,30},DeviceControlStyle::tungstenT2,0.38f,1,15},
+    };
+    return profiles[t2 ? 1 : 0];
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
@@ -1174,6 +1347,21 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::ux40: return ux40Profile;
         case DeviceArt::th55: return th55Profile;
         case DeviceArt::vz90: return vz90Profile;
+        case DeviceArt::visor:
+        case DeviceArt::visorSolo: return visorControls(VisorColour::graphite);
+        case DeviceArt::visorDeluxe: return visorControls(visorDeluxeDefaultColour);
+        case DeviceArt::visorPlatinum: return visorControls(VisorColour::platinum);
+        case DeviceArt::visorPrism: return visorControls(VisorColour::prism);
+        case DeviceArt::visorNeo: return visorControls(visorNeoDefaultColour);
+        case DeviceArt::visorPro: return visorControls(VisorColour::pro);
+        case DeviceArt::visorEdge: return visorEdgeControls(visorEdgeDefaultColour);
+        case DeviceArt::treo90: return treoControls(TreoModel::treo90);
+        case DeviceArt::treo180: return treoControls(TreoModel::treo180);
+        case DeviceArt::treo180g: return treoControls(TreoModel::treo180g);
+        case DeviceArt::treo270: return treoControls(TreoModel::treo270);
+        case DeviceArt::treo300: return treoControls(TreoModel::treo300);
+        case DeviceArt::tungstenT: return tungstenTControls(false);
+        case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -2202,7 +2390,8 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 // rectangles only place the artwork.
 enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
-enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22 };
+enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism,
+                             tungstenT };
 struct SilkscreenButton {
     SDL_Rect bounds;
     const char* label;
@@ -2406,6 +2595,40 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     };
     static const DeviceSilkscreen n710cSilkscreen{320,144,n710c,std::size(n710c),{54,10,116,112},{174,10,90,112},
                                                   SilkscreenStyle::t415,1};
+    // Visor, Visor Deluxe and Visor Solo: the 3.1H ROMs' pen button list (Home, Menu, Calc and Find,
+    // as the IIIx's) and the Visor 3.52 ROM's 'silk' table, which adds abc, 123 and four 6x6 corner
+    // spots (0x1600-0x1603); only the lower left one, contrast, is printed. Doubled from row 160.
+    // Printed straight on the light panel: no discs, the side columns closed by full-height lines.
+    static const SilkscreenButton visor[] = {
+        {{0,8,54,56}, "Home", SilkscreenIcon::home},
+        {{0,64,54,56}, "Menu", SilkscreenIcon::menu},
+        {{266,8,54,56}, "Calc", SilkscreenIcon::calc},
+        {{266,64,54,56}, "Find", SilkscreenIcon::find},
+        {{54,92,36,28}, "Letter keyboard", SilkscreenIcon::letters},
+        {{230,92,36,28}, "Number keyboard", SilkscreenIcon::numbers},
+        {{0,108,12,12}, "Contrast", SilkscreenIcon::contrast},
+    };
+    static const DeviceSilkscreen visorSilkscreen{320,120,visor,std::size(visor),{54,8,124,112},{178,8,88,112},
+                                                  SilkscreenStyle::visor,2};
+    // The Platinum, Neo, Pro and Edge ROMs carry the same table as resource 19000; the Neo, Pro and
+    // Edge add variants with the cells moved by a pixel or two. The Prism's ROM has only that table
+    // and its glass is the same print in a bluer grey on a cooler panel.
+    static const DeviceSilkscreen visorPrismSilkscreen{320,120,visor,std::size(visor),{54,8,124,112},{178,8,88,112},
+                                                       SilkscreenStyle::visorPrism,2};
+    // Tungsten T and T2: the DAL's 'aslk' 19000 (the same in both), doubled from row 160. The upper
+    // right key sends the Calc key, which Preferences can reassign; it's printed as a star.
+    static const SilkscreenButton tungstenT[] = {
+        {{0,8,54,56}, "Home", SilkscreenIcon::home},
+        {{0,64,54,56}, "Menu", SilkscreenIcon::menu},
+        {{266,8,54,56}, "Calculator", SilkscreenIcon::favorites},
+        {{266,64,54,56}, "Find", SilkscreenIcon::find},
+        {{44,6,22,38}, "Clock", SilkscreenIcon::clock},
+        {{254,6,22,38}, "Brightness", SilkscreenIcon::brightness},
+        {{54,92,36,28}, "Letter keyboard", SilkscreenIcon::letters},
+        {{230,92,36,28}, "Number keyboard", SilkscreenIcon::numbers},
+    };
+    static const DeviceSilkscreen tungstenTSilkscreen{320,120,tungstenT,std::size(tungstenT),{54,8,124,112},{178,8,88,112},
+                                                      SilkscreenStyle::tungstenT};
     static const DeviceSilkscreen none{0,0,nullptr,0,{0,0,0,0},{0,0,0,0}};
     switch(art) {
         case DeviceArt::e2: return e2Silkscreen;
@@ -2428,8 +2651,19 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::pilot5000: return pilotEarlySilkscreen;
         case DeviceArt::t615c: return t615cSilkscreen;
         case DeviceArt::n710c: return n710cSilkscreen;
+        case DeviceArt::visor: case DeviceArt::visorDeluxe: case DeviceArt::visorSolo:
+        case DeviceArt::visorPlatinum: case DeviceArt::visorNeo: case DeviceArt::visorPro:
+        case DeviceArt::visorEdge: return visorSilkscreen;
+        // Treo 180g: its ROMs' 'silk' resource 19000 is the Visor 3.52 table byte for byte.
+        case DeviceArt::treo180g: return visorSilkscreen;
+        case DeviceArt::visorPrism: return visorPrismSilkscreen;
+        case DeviceArt::tungstenT: case DeviceArt::tungstenT2: return tungstenTSilkscreen;
         default: return none;
     }
+}
+// Whether the silkscreen is in the window: the Tungsten T's and T2's slider covers it when closed.
+inline bool deviceSilkscreenShown(DeviceArt art, const DeviceControlView& view) {
+    return !view.sliderClosed || (art!=DeviceArt::tungstenT && art!=DeviceArt::tungstenT2);
 }
 inline const DeviceSilkscreen& deviceSilkscreen(DeviceType5 device) {
     const auto* profile = deviceProfile5(device);
