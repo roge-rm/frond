@@ -64,6 +64,9 @@ enum DeviceType5 {
     deviceTypeAcornPocketBook = 59,
     deviceTypeMicrosoftDeviceEmulator = 60,
     deviceTypeH4350 = 61,
+    deviceTypePsionSeries7 = 65,
+    deviceTypePsionNetBook = 66,
+    deviceTypePsionNetPad = 64,
     deviceTypeInvalid = -1
 };
 
@@ -102,13 +105,21 @@ constexpr bool deviceTypeIsSibo5(int deviceType) {
            deviceType == deviceTypePsionSiena || deviceTypeIsWorkabout5(deviceType);
 }
 
+constexpr bool deviceTypeIsPsionThera5(int deviceType) {
+    return deviceType == deviceTypePsionSeries7 || deviceType == deviceTypePsionNetBook;
+}
+
+constexpr bool deviceTypeIsPsionStrongArm5(int deviceType) {
+    return deviceTypeIsPsionThera5(deviceType) || deviceType == deviceTypePsionNetPad;
+}
+
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
-           deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne;
+           deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne || deviceTypeIsPsionThera5(deviceType);
 }
 
 // A Type II PC Card socket beside the CF slot (modem, Ethernet or a CF adapter).
-constexpr bool deviceTypeHasPcCard5(int deviceType) { return deviceType == deviceTypeHp360lx; }
+constexpr bool deviceTypeHasPcCard5(int deviceType) { return deviceType == deviceTypeHp360lx || deviceTypeIsPsionThera5(deviceType); }
 
 #endif  // _DEVICE_TYPE5_H_

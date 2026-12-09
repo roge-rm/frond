@@ -22,6 +22,7 @@ public:
         bool (*write)(void*, uint32_t, const uint8_t*);
         bool (*flush)(void*);
         void (*irqChanged)(void*);
+        void (*deferRead)(void*) = nullptr;
 
         void NotifyIrq() const { if (irqChanged) irqChanged(context); }
     };
@@ -47,12 +48,29 @@ public:
     }
 
     bool Writing() const { return transfer == uint8_t(Transfer::write); }
+    bool Reading() const { return transfer == uint8_t(Transfer::read); }
+    bool WaitingToRead() const { return Reading() && (status & driveBusy); }
+    void FinishReadDelay(const Bus& bus) {
+        if (WaitingToRead()) ReadySector(bus, true);
+    }
     // Bytes a data register read can take from the sector buffer before the sector ends (0 when a read
     // returns no data).
     unsigned ReadableBytes() const {
-        const bool reading = transfer == uint8_t(Transfer::read) || transfer == uint8_t(Transfer::identify);
-        return reading && !(drive & 0x10) && position < sectorBytes ? sectorBytes - position : 0;
+        const bool reading = Reading() || transfer == uint8_t(Transfer::identify);
+        return reading && !(status & driveBusy) && !(drive & 0x10) && position < sectorBytes ? sectorBytes - position : 0;
     }
+    unsigned ReadBufferedHalfwords(uint16_t* words, unsigned count) {
+        // Leave the last read to load the next sector and update INTRQ.
+        const unsigned bytes = ReadableBytes();
+        if (bytes <= 2) return 0;
+        count = std::min(count, (bytes - 1) / 2);
+        for (unsigned i = 0; i < count; ++i) {
+            words[i] = uint16_t(data[position] | (data[position + 1] << 8));
+            position += 2;
+        }
+        return count;
+    }
+
     bool Irq() const { return irq && !(control & (disableIrq | softwareReset)); }
     bool PendingIrq() const { return irq; }
 
@@ -181,6 +199,17 @@ private:
 
     void BeginSector(const Bus& bus, bool interrupt) {
         position = 0;
+        if (interrupt && bus.deferRead && transfer == uint8_t(Transfer::read)) {
+            status = driveBusy;
+            irq = false;
+            bus.NotifyIrq();
+            bus.deferRead(bus.context);
+            return;
+        }
+        ReadySector(bus, interrupt);
+    }
+
+    void ReadySector(const Bus& bus, bool interrupt) {
         if (transfer == uint8_t(Transfer::read) && !bus.read(bus.context, lba, data.data())) {
             Complete(bus, ataUncorrectable);
             return;
@@ -304,7 +333,7 @@ private:
     void DataAccess(const Bus& bus, unsigned size, bool write, uint8_t* bytes) {
         while (size) {
             const auto direction = Transfer(transfer);
-            if ((write && direction != Transfer::write) ||
+            if ((status & driveBusy) || (write && direction != Transfer::write) ||
                 (!write && direction != Transfer::identify && direction != Transfer::read)) {
                 if (!write) std::memset(bytes, 0xff, size);
                 return;
@@ -348,6 +377,8 @@ private:
             }
             control = value;
             bus.NotifyIrq();
+        } else if (WaitingToRead()) {
+            return;
         } else if (reg == 6) {
             drive = value;
         } else if (!(control & softwareReset) && !(drive & 0x10)) {

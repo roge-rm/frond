@@ -293,8 +293,9 @@ class HomeModel(private val activity: HomeActivity) {
             alert = "No firmware" to "Import the ${device.label} firmware first."
             return
         }
-        if (device.psion5mxPro && !session.saved && PsionProImages.arguments(session.folder).isEmpty()) {
-            alert = "Missing boot image" to "Choose an OS image or CompactFlash boot card when adding a Series 5mx Pro."
+        if (device.psionBootFiles && !session.saved && PsionProImages.arguments(session.folder, device.netBook).isEmpty()) {
+            alert = "Missing boot image" to if (device.netBook) "Choose OS.IMG when adding a netBook."
+                else "Choose an OS image or CompactFlash boot card when adding a Series 5mx Pro."
             return
         }
         Sessions.markUsed(activity, session)
@@ -331,7 +332,7 @@ class HomeModel(private val activity: HomeActivity) {
     }
 
     fun cancelMachine() {
-        if (copying && machineDraft?.device?.let { it.zaurus || it.psion5mxPro } == true) return
+        if (copying && machineDraft?.device?.let { it.zaurus || it.psionBootFiles } == true) return
         val picked = machineDraft?.settings?.soundFont
         machineDraft = null
         // A folder picked during the edit may have been replaced since, so grants are pruned on every cancel.
@@ -344,7 +345,8 @@ class HomeModel(private val activity: HomeActivity) {
             val picks = if (it.device == device) it.zaurus
                 else ZaurusImages.Picks(sizeGb = ZaurusCf.defaultSizeGb(device.id))
             machineDraft = it.copy(device = device, settings = it.settings.forDevice(it.device, device),
-                zaurus = picks, siboAccessories = it.siboAccessories.forDevice(device))
+                zaurus = picks, psionBoot = if (it.device == device) it.psionBoot else PsionProImages.Pick(),
+                siboAccessories = it.siboAccessories.forDevice(device))
         }
     }
 
@@ -356,7 +358,7 @@ class HomeModel(private val activity: HomeActivity) {
 
     fun choosePsionBoot(change: (PsionProImages.Pick) -> PsionProImages.Pick) {
         val draft = machineDraft ?: return
-        if (!copying && draft.device.psion5mxPro && draft.sessionId == null)
+        if (!copying && draft.device.psionBootFiles && draft.sessionId == null)
             machineDraft = draft.copy(psionBoot = change(draft.psionBoot))
     }
 
@@ -379,16 +381,16 @@ class HomeModel(private val activity: HomeActivity) {
         }
     }
 
-    private fun addPsionPro(draft: MachineDraft) {
+    private fun addPsionBoot(draft: MachineDraft) {
         if (draft.psionBoot.uri == null) return
         val app = activity.applicationContext
         lateinit var session: Session
-        runJob("Copying the boot image", "Couldn't add the Series 5mx Pro", null, cancellable = true, onSuccess = { current ->
+        runJob("Copying the boot image", "Couldn't add the ${draft.device.label}", null, cancellable = true, onSuccess = { current ->
             DevicePicker.remember(app, draft.device)
             current.machineDraft = null
             current.start(session)
         }) { cancelled, progress ->
-            session = Sessions.createPsionPro(app, draft.device, draft.settings, draft.psionBoot, cancelled, progress)
+            session = Sessions.createPsionBoot(app, draft.device, draft.settings, draft.psionBoot, cancelled, progress)
             null
         }
     }
@@ -479,8 +481,8 @@ class HomeModel(private val activity: HomeActivity) {
                 addZaurus(draft)
             } else if (firmwareReady[draft.device] != true) {
                 openFirmware(draft.device)
-            } else if (draft.device.psion5mxPro) {
-                addPsionPro(draft)
+            } else if (draft.device.psionBootFiles) {
+                addPsionBoot(draft)
             } else if (!draft.siboAccessories.empty) {
                 addSibo(draft)
             } else {

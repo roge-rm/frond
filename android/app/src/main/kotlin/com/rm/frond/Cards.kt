@@ -41,9 +41,16 @@ object Cards {
     fun machineFileOf(kind: String, n: Int) = if (n == 0) fileOfKind(kind) else "sd2.frondsd"
     // The card tool's word for a kind.
     fun toolKind(kind: String) = if (kind == "ms-pro") "mspro" else kind
-    // "mmc" stands for an SD-kind card of type mmc wherever a slot is asked whether it takes one.
-    fun kindName(kind: String) = when (kind) { "sd" -> "SD card"; "mmc" -> "MMC card"; "ms" -> "Memory Stick"; else -> "Memory Stick Pro" }
-    fun takeKind(card: Card) = if (card.kind == "sd" && card.type == "mmc") "mmc" else card.kind
+    // MMC and PC Card images use the same container as SD cards.
+    fun kindName(kind: String) = when (kind) {
+        "sd" -> "SD card"
+        "mmc" -> "MMC card"
+        "pc-card" -> "PC Card"
+        "ms" -> "Memory Stick"
+        else -> "Memory Stick Pro"
+    }
+    private fun cardType(type: String) = if (type == "mmc" || type == "pc-card") type else "sd"
+    fun takeKind(card: Card) = if (card.kind == "sd") cardType(card.type) else card.kind
 
     // files/cards beside files/sessions.
     fun libraryFor(sessions: File) = File(sessions.absoluteFile.parentFile, "cards")
@@ -69,7 +76,7 @@ object Cards {
         val bytes: Long, // logical size
         val identity: ByteArray, // 32 bytes, the card's serial
         val writeProtected: Boolean,
-        // An SD card's type, "sd" or "mmc" (the Dana and VZ Palms take MMC cards too); missing means sd.
+        // The media type in an SD-format container. Missing means SD.
         val type: String = "sd",
         // frond-68k's key for the card (32 lowercase hex), made the first time a 68k machine takes
         // it. Its saved changes beside the card file are bound to it.
@@ -97,7 +104,7 @@ object Cards {
         if (o.optInt("version") != 1 || o.optString("id") != dir.name || kind !in listOf("sd", "ms", "ms-pro")) null
         else Card(o.getString("id"), o.optString("name"), kind, o.optString("created"), o.text("machine"),
             o.optLong("bytes"), fit32(unhex(o.optString("identity")) ?: ByteArray(0)), o.optBoolean("writeProtected"),
-            if (kind == "sd" && o.optString("type") == "mmc") "mmc" else "sd", o.optString("key").takeIf { validKey(it) })
+            if (kind == "sd") cardType(o.optString("type")) else "sd", o.optString("key").takeIf { validKey(it) })
     } catch (e: Exception) {
         null
     }
@@ -106,7 +113,7 @@ object Cards {
         .put("version", 1).put("id", card.id).put("name", card.name).put("kind", card.kind).put("bytes", card.bytes)
         .put("created", card.created).put("identity", hex(fit32(card.identity))).put("writeProtected", card.writeProtected)
         .put("machine", nullable(card.machine))
-        .apply { if (card.kind == "sd") put("type", if (card.type == "mmc") "mmc" else "sd") }
+        .apply { if (card.kind == "sd") put("type", cardType(card.type)) }
         .apply { card.key?.takeIf { validKey(it) }?.let { put("key", it) } })
 
     fun validKey(key: String?) = key != null && key.matches(Regex("[0-9a-f]{32}"))
@@ -374,22 +381,33 @@ object Cards {
         null
     }
 
+    private fun machineCardType(dir: File, session: File?): String? =
+        when (session?.let(Sessions::deviceIdOf) ?: machineDevice(dir)?.id) {
+            "psion-netpad" -> "mmc"
+            "psion-series7", "psion-netbook" -> "pc-card"
+            else -> null
+        }
+
     // A new entry for the card file in `dir`. Kind and size from the file, serial and write
     // protection from the descriptor when it describes this card. With `freshIdentity` (a copy of a
     // card another entry has), or when another card has that serial, the card gets a new serial and
     // the slot swap, so the core loads it as a different card. Library lock held.
     fun moveIn(library: File, dir: File, file: String, slot: Slot, name: String?, freshIdentity: Boolean = false, n: Int = 0, preserveLinkedKey: Boolean = false): Card? {
-        val d = describedCard(descriptorsOf(sessionFile(dir)).second, file)
+        val session = sessionFile(dir)
+        val d = describedCard(descriptorsOf(session).second, file)
         val logical = cardHeader(File(dir, file))?.second ?: 0L
+        val kind = kindOfFile(file)
+        val type = if (n == 0 && kind == "sd") machineCardType(dir, session) ?: "sd" else "sd"
         var fresh = freshIdentity
         if (!fresh && d != null && !slot.swap && identityUsed(library, d.identity)) fresh = true
         val swap = slot.swap || fresh
         val id = newId()
         var card = Card(id, freeCardName(library, name?.takeIf { it.isNotBlank() } ?: "${machineName(dir)} card${if (n == 0) "" else " 2"}"),
-            kindOfFile(file), now(), dir.name, d?.logical ?: logical,
-            if (d != null && !swap) fit32(d.identity) else newIdentity(), d?.writeProtected ?: false)
+            kind, now(), dir.name, d?.logical ?: logical,
+            if (d != null && !swap) fit32(d.identity) else newIdentity(), d?.writeProtected ?: false,
+            type = type)
         // A frond-68k save's row for this slot gives the key its saved changes are bound to.
-        linkedRowFor(sessionFile(dir), n)?.takeIf { it.stick == (card.kind != "sd") }?.let { row ->
+        linkedRowFor(session, n)?.takeIf { it.stick == (card.kind != "sd") }?.let { row ->
             card = card.copy(writeProtected = row.writeProtected, type = if (card.kind == "sd") row.protocol else "sd",
                 key = if (freshIdentity && !preserveLinkedKey) null else row.key.takeIf { validKey(it) })
         }
@@ -471,6 +489,9 @@ object Cards {
         val card = readCard(entryDir(library, id)) ?: return "Couldn't find that card."
         val file = fileOfKind(card.kind)
         if (n != 0 && card.kind != "sd") return "That slot takes SD cards."
+        val pcSlot = n == 0 && machineCardType(dir, sessionFile(dir)) == "pc-card"
+        if (pcSlot != (takeKind(card) == "pc-card"))
+            return if (pcSlot) "That slot takes PC Cards." else "This machine has no slot for that PC Card."
         if (cardFileIn(dir, n) != null) return "Take the machine's card out first."
         if (!File(entryDir(library, id), file).isFile) return "That card is in another machine."
         CardFile.notReady(File(entryDir(library, id), file))?.let { return it }
@@ -646,6 +667,7 @@ object Cards {
             val frond = sessionFile(dir)
             val (version, savedCards) = descriptorsOf(frond)
             if (version < 7L && !linkedSession(frond)) continue
+            val machineType = machineCardType(dir, frond)
             for (n in 0 until SLOTS) {
                 val slot = readSlot(dir, n)
                 val file = cardFileIn(dir, n)
@@ -654,8 +676,9 @@ object Cards {
                     if (e != null && e.card.kind == kindOfFile(file) && !e.inDrawer && e.card.id !in claimed) {
                         claimed += e.card.id // rule 1
                         val protect = if (slot.swap) e.card.writeProtected else savedSdProtection(savedCards, file, e.card)
-                        if (e.card.machine != dir.name || e.card.writeProtected != protect)
-                            writeCard(e.dir, e.card.copy(machine = dir.name, writeProtected = protect))
+                        val type = if (n == 0 && e.card.kind == "sd") machineType ?: e.card.type else e.card.type
+                        if (e.card.machine != dir.name || e.card.writeProtected != protect || e.card.type != type)
+                            writeCard(e.dir, e.card.copy(machine = dir.name, writeProtected = protect, type = type))
                         continue
                     }
                     // Rule 2, or rule 3 for a second holder: a new entry, named after the first one's,
@@ -1084,8 +1107,7 @@ object Cards {
         val wanted = name.trim()
         if (wanted.isEmpty()) return "Give the card a name."
         if (freeCardName(library, wanted) != wanted) return "There's already a card called $wanted."
-        // An MMC card is an SD card file of type mmc.
-        val fileKind = if (kind == "mmc") "sd" else kind
+        val fileKind = if (kind == "mmc" || kind == "pc-card") "sd" else kind
         NewCopy(library).use { copy ->
             if (!copy.ok) return "Couldn't add the card."
             val file = File(copy.dir, fileOfKind(fileKind))
@@ -1093,30 +1115,41 @@ object Cards {
             if (!r.ok) return toolError(r)
             val logical = cardHeader(file)?.second ?: return "Couldn't add the card."
             adoptNew(library, copy, Card(copy.id, wanted, fileKind, now(), null, logical, newIdentity(), false,
-                type = if (kind == "mmc") "mmc" else "sd"))?.let { return it }
+                type = if (fileKind == "sd") cardType(kind) else "sd"))?.let { return it }
             made?.invoke(copy.id)
         }
         return null
     }
 
     // An image into the drawer as a new card named `base` (numbered if taken).
-    // With `fd`, an open regular file holding a raw SD or Pro image, it's read from there and `image` is unused.
+    // An open regular fd is read directly. Its size is passed by the document picker.
     fun importCard(sessions: File, image: File, kind: String, base: String, cancelled: () -> Boolean = { false },
-                   progress: ((Long, Long) -> Unit)? = null, made: ((String) -> Unit)? = null, fd: Int? = null): String? {
+                   progress: ((Long, Long) -> Unit)? = null, made: ((String) -> Unit)? = null, fd: Int? = null,
+                   imageBytes: Long? = null): String? {
+        val mmc = kind == "mmc"
+        val pc = kind == "pc-card"
+        val fileKind = if (mmc || pc) "sd" else kind
+        if (mmc && !CardChoices.mmcImageFits(imageBytes ?: image.length()))
+            return "Use a raw image with a supported MMC capacity."
+        if (pc && !CardChoices.pcCardImageFits(imageBytes ?: image.length()))
+            return "Choose a raw PC Card image."
         val library = libraryFor(sessions)
         NewCopy(library).use { copy ->
             if (!copy.ok) return "Couldn't add the card."
-            val file = File(copy.dir, fileOfKind(kind))
-            val args = if (fd != null) arrayOf("import-fd", fd.toString(), toolKind(kind), file.path)
-                else arrayOf("import", image.path, toolKind(kind), file.path)
+            val file = File(copy.dir, fileOfKind(fileKind))
+            val args = if (fd != null) arrayOf("import-fd", fd.toString(), toolKind(fileKind), file.path)
+                else arrayOf("import", image.path, toolKind(fileKind), file.path)
             val r = runTool(args, cancelled, progress)
             if (!r.ok) return toolError(r)
             val logical = cardHeader(file)?.second ?: return "Couldn't add the card."
+            if (mmc && !CardChoices.mmcImageFits(logical)) return "Use a raw image with a supported MMC capacity."
+            if (pc && !CardChoices.pcCardImageFits(logical)) return "Choose a raw PC Card image."
             val name = LibraryLock(library).use { lock ->
                 if (!lock.ok) return BUSY
                 freeCardName(library, base.trim().ifEmpty { kindName(kind) })
             }
-            adoptNew(library, copy, Card(copy.id, name, kind, now(), null, logical, newIdentity(), false))?.let { return it }
+            adoptNew(library, copy, Card(copy.id, name, fileKind, now(), null, logical, newIdentity(), false,
+                type = if (fileKind == "sd") cardType(kind) else "sd"))?.let { return it }
             made?.invoke(copy.id)
         }
         return null
@@ -1327,7 +1360,11 @@ object Cards {
     // Palms', a classic stick in the T415's.
     fun deviceTakes(device: Device, kind: String, size: Int, n: Int = 0): Boolean = hasSlot(device, n) && when {
         device.runs68k -> linkedFamily(device, kind, n)?.let { if (it.isStick) size in device.msSizes else it.accepts(size.toLong() shl 20) } == true
-        kind == "mmc" -> false
+        device.netPad -> kind == "mmc" && n == 0 &&
+            device.storageSlots.firstOrNull()?.families?.any { it.protocol == "mmc" && it.accepts(size.toLong() shl 20) } == true
+        device.psionSeries7Family -> kind == "pc-card" && n == 0 && (size == 0 ||
+            device.storageSlots.firstOrNull()?.families?.any { it.family == "ata" && it.accepts(size.toLong() shl 20) } == true)
+        kind == "mmc" || kind == "pc-card" -> false
         n != 0 && kind != "sd" -> false
         kind == "sd" -> device.sdSlot && (size.toLong() shl 20) in device.sdMin..device.sdMax
         kind == "ms" -> device.memoryStick && size in device.msSizes

@@ -7,12 +7,13 @@ import java.io.File
 object CardChoices {
     // ---- Types and sizes ----
 
-    // "mmc" is an SD card of type mmc, which only frond-68k's slots take.
+    // MMC cards use the same file format as SD cards.
     fun deviceTakesKind(device: Device, kind: String): Boolean = if (device.runs68k)
         device.storageSlots.indices.any { Cards.linkedFamily(device, kind, it) != null }
     else when (kind) {
         "sd" -> device.sdSlot
-        "mmc" -> false
+        "mmc" -> device.netPad
+        "pc-card" -> device.psionSeries7Family
         "ms" -> device.memoryStick && device.msSizes.isNotEmpty()
         else -> device.memoryStick && device.msProMax >= 256
     }
@@ -29,14 +30,15 @@ object CardChoices {
         if (!deviceTakesKind(device, kind, n) || fits(device, kind, size, n)) return false
         return when (kind) {
             "sd" -> (size.toLong() shl 20) > device.sdMax
-            "mmc" -> (size.toLong() shl 20) > (256L shl 20)
+            "mmc" -> (size.toLong() shl 20) > (if (device.netPad) device.sdMax else 256L shl 20)
+            "pc-card" -> (size.toLong() shl 20) > device.sdMax
             "ms" -> size > (device.msSizes.maxOrNull() ?: 0)
             else -> size > device.msProMax
         }
     }
 
     private fun allSizes(kind: String) = when (kind) {
-        "sd", "mmc" -> Device.SD_SIZES
+        "sd", "mmc", "pc-card" -> Device.SD_SIZES
         "ms" -> Device.MEMORY_STICK_SIZES
         else -> Device.MEMORY_STICK_PRO_SIZES
     }
@@ -47,7 +49,7 @@ object CardChoices {
 
     // The kinds some device takes: SD, then classic sticks, then Pro.
     fun kindsTaken(devices: List<Device> = Device.entries): List<String> =
-        listOf("sd", "ms", "ms-pro").filter { sizesFor(it, devices).isNotEmpty() }
+        listOf("sd", "pc-card", "ms", "ms-pro").filter { sizesFor(it, devices).isNotEmpty() }
 
     // What New card offers: the kinds, with MMC after SD when some device takes it.
     fun typesTaken(devices: List<Device> = Device.entries): List<String> =
@@ -77,12 +79,22 @@ object CardChoices {
     // "32 MB", or "Pro · 1 GB" for a Memory Stick Pro.
     fun sizeText(card: Cards.Card): String {
         val size = Device.sizeLabel(Cards.sizeOf(card.kind, card.bytes))
-        return if (card.kind == "ms-pro") "Pro · $size" else if (Cards.takeKind(card) == "mmc") "MMC · $size" else size
+        return when (Cards.takeKind(card)) {
+            "ms-pro" -> "Pro · $size"
+            "mmc" -> "MMC · $size"
+            "pc-card" -> "PC Card · $size"
+            else -> size
+        }
     }
 
-    // What an image file holds from its first bytes and size: "ms" for a Frond stick file, else the
-    // raw kinds some device takes at that size (SD, a classic stick's logical image and Pro can fit).
-    // Empty when none does.
+    fun mmcImageFits(bytes: Long, devices: List<Device> = Device.entries): Boolean =
+        netPadMmcFamily.accepts(bytes) || devices.any { Cards.linkedFamily(it, "mmc", 0)?.accepts(bytes) == true }
+
+    fun pcCardImageFits(bytes: Long, devices: List<Device> = Device.entries): Boolean =
+        bytes % 512 == 0L && bytes in (32L shl 20)..(1886L shl 20) &&
+            devices.any { it.psionSeries7Family && bytes in it.sdMin..it.sdMax }
+
+    // A Frond stick image keeps its type. Raw card images are offered by size.
     fun imageKinds(head: ByteArray, bytes: Long, devices: List<Device> = Device.entries): List<String> {
         val magic = head.copyOf(8)
         if (magic.contentEquals("FRONDMS\u0000".toByteArray(Charsets.US_ASCII))) return listOf("ms")
@@ -90,6 +102,8 @@ object CardChoices {
         if (bytes <= 0 || bytes % 512 != 0L) return emptyList()
         val kinds = mutableListOf<String>()
         if (devices.any { deviceTakesKind(it, "sd") && bytes in it.sdMin..it.sdMax } && bytes in (32L shl 20)..(1886L shl 20)) kinds += "sd"
+        if (mmcImageFits(bytes, devices)) kinds += "mmc"
+        if (pcCardImageFits(bytes, devices)) kinds += "pc-card"
         // An exact stick size is far more likely a stick than an SD card, so it comes first and is picked.
         val stick = stickOfLogicalBytes(bytes)
         if (stick != null && devices.any { fits(it, "ms", stick) }) kinds.add(0, "ms")
@@ -118,13 +132,13 @@ object CardChoices {
 
     fun slotsOf(device: Device) = (0 until Cards.SLOTS).count { Cards.hasSlot(device, it) }
 
-    // Each slot of the saved ARM machines with a card slot, by name. `held` is the caller's own
+    // Each slot of the saved machines with a card slot, by name. `held` is the caller's own
     // machine, which isn't running elsewhere.
     fun machines(sessions: File, held: File? = null): List<Machine> =
         sessions.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }.orEmpty().flatMap { dir ->
             if (sessionFile(dir) == null) return@flatMap emptyList()
             val device = Cards.machineDevice(dir) ?: return@flatMap emptyList()
-            if (listOf("sd", "ms", "ms-pro").none { deviceTakesKind(device, it) }) return@flatMap emptyList()
+            if (listOf("sd", "mmc", "pc-card", "ms", "ms-pro").none { deviceTakesKind(device, it) }) return@flatMap emptyList()
             val own = held != null && held.canonicalFile == dir.canonicalFile
             val running = !own && (Cards.tryRunLock(dir)?.also { it.close() } == null)
             val slots = slotsOf(device)
@@ -166,11 +180,12 @@ object CardChoices {
         return if (row.links.isEmpty()) where else "$where · Linked to ${row.links.joinToString(", ")}"
     }
 
-    // The Cards screen's sections: SD cards, then Memory Sticks (classic and Pro).
-    fun sections(rows: List<Row>): List<Pair<String, List<Row>>> = listOf(
-        "SD cards" to rows.filter { it.card.kind == "sd" },
-        "Memory Sticks" to rows.filter { it.card.kind != "sd" },
-    )
+    fun sections(rows: List<Row>): List<Pair<String, List<Row>>> = buildList {
+        add("SD cards" to rows.filter { it.card.kind == "sd" && Cards.takeKind(it.card) != "pc-card" })
+        val pc = rows.filter { Cards.takeKind(it.card) == "pc-card" }
+        if (pc.isNotEmpty()) add("PC Cards" to pc)
+        add("Memory Sticks" to rows.filter { it.card.kind != "sd" })
+    }
 
     // ---- The running machine's picker ----
 

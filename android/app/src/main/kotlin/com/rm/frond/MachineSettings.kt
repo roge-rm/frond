@@ -172,6 +172,9 @@ data class MachineSettings(
     val osarisRamMib: Int = 8,
     val geofoxRamMib: Int = 16,
     val geofoxKeyboard: String = "",
+    val strongArmRamMib: Int = 0,
+    val netPadPanel: String = "reflective",
+    val netPadOrientation: String = "landscape",
     val deviceEmulatorSettings: DeviceEmulatorSettings = DeviceEmulatorSettings(),
 ) {
     fun json(): JSONObject = JSONObject().put("size", size.name).put("smoothing", smoothing).put("showMips", showMips)
@@ -193,6 +196,9 @@ data class MachineSettings(
         if (psionModel != PsionModel.REVO_PLUS) it.put("psionModel", psionModel.arg)
         if (geofoxRamMib == 4) it.put("geofoxRamMib", 4)
         if (geofoxKeyboard.isNotEmpty()) it.put("geofoxKeyboard", geofoxKeyboard)
+        if (strongArmRamMib != 0) it.put("strongArmRamMib", strongArmRamMib)
+        if (netPadPanel != "reflective") it.put("netPadPanel", netPadPanel)
+        if (netPadOrientation != "landscape") it.put("netPadOrientation", netPadOrientation)
         if (siboRamKib != 0) it.put("siboRamKib", siboRamKib)
         if (workaboutSerial.isNotEmpty()) it.put("workaboutSerial", workaboutSerial)
         if (workaboutNicd) it.put("workaboutNicd", true)
@@ -241,6 +247,11 @@ data class MachineSettings(
     fun psionModelArguments(device: Device): List<String> =
         if (device.id == PSION_REVO_PLUS) listOf("--psion-model", psionModel.arg) else emptyList()
 
+    fun strongArmArguments(device: Device): List<String> = buildList {
+        if (strongArmRamMib in device.psionRamSizes) addAll(listOf("--ram-size", strongArmRamMib.toString()))
+        if (device.netPad) addAll(listOf("--netpad-panel", netPadPanel, "--netpad-orientation", netPadOrientation))
+    }
+
     // The Zodiac's Direct stick for the core, used only with the Fast engine.
     fun directStickArguments(): List<String> =
         if (engine == Engine.FAST && directStick) listOf("--direct-stick") else emptyList()
@@ -288,6 +299,7 @@ data class MachineSettings(
         copy(
             engine = if (engine == from.defaultEngine) to.defaultEngine else engine,
             screenOnly = screenOnly && to.screenOnlyChoice,
+            strongArmRamMib = strongArmRamMib.takeIf { it in to.psionRamSizes } ?: 0,
             workaboutSerial = workaboutSerialFor(to),
             serial = when {
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
@@ -356,6 +368,12 @@ data class MachineSettings(
                 geofoxRamMib = if (json.optInt("geofoxRamMib", fallback.geofoxRamMib) == 4) 4 else 16,
                 deviceEmulatorSettings = DeviceEmulatorSettings.from(json.optJSONObject("deviceEmulator")),
                 geofoxKeyboard = json.optString("geofoxKeyboard", fallback.geofoxKeyboard).takeIf { it in listOf("uk", "us") } ?: "",
+                strongArmRamMib = json.optInt("strongArmRamMib", fallback.strongArmRamMib)
+                    .takeIf { it in listOf(16, 32, 64) } ?: 0,
+                netPadPanel = json.optString("netPadPanel", fallback.netPadPanel)
+                    .takeIf { it == "transflective" } ?: "reflective",
+                netPadOrientation = json.optString("netPadOrientation", fallback.netPadOrientation)
+                    .takeIf { it == "portrait" } ?: "landscape",
                 siboRamKib = json.optInt("siboRamKib", fallback.siboRamKib).takeIf { it in listOf(128, 256, 512, 1024, 2048) } ?: 0,
                 workaboutSerial = json.optString("workaboutSerial", fallback.workaboutSerial)
                     .takeIf { it in listOf("dock", "a", "b", "laser") }.orEmpty(),

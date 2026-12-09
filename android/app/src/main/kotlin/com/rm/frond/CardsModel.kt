@@ -194,7 +194,9 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
                     return@runJob null
                 }
                 if (kinds.first() == "ms") { direct.close(); return@runJob copyAndImport(from, base, cancelled, progress) }
-                return@runJob direct.use { Cards.importCard(sessions, image, kinds.first(), base, cancelled, progress, fd = it.fd) }
+                return@runJob direct.use {
+                    Cards.importCard(sessions, image, kinds.first(), base, cancelled, progress, fd = it.fd, imageBytes = size)
+                }
             }
             copyAndImport(from, base, cancelled, progress)
         }
@@ -283,7 +285,9 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
         val base = pendingName
         home.runJob("Importing the image", "Couldn't import the image", null, cancellable = true) { cancelled, progress ->
             if (fd != null && kind == "ms" && from != null) { fd.close(); copyAndImport(from, base, cancelled, progress, kind) }
-            else if (fd != null) fd.use { Cards.importCard(sessions, image, kind, base, cancelled, progress, fd = it.fd) }
+            else if (fd != null) fd.use {
+                Cards.importCard(sessions, image, kind, base, cancelled, progress, fd = it.fd, imageBytes = it.statSize)
+            }
             else finishImport(image, kind, base, cancelled, progress)
         }
     }

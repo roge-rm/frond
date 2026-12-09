@@ -46,8 +46,11 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--zaurus-factory-reset` | Initialise the guest home partition and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200. Use working copies. |
 | `--zaurus-update-mode` | Start a Zaurus with OK held, into Sharp's Maintenance Menu. |
 | `--boot-nand FILE` | Cold boot from a Palm Z22 NAND dump. |
-| `--cf FILE` | A raw 512-byte-sector card image for the external CompactFlash slot on the Zaurus and Series 5mx family. For Pro startup, it needs `SYS$ROM.BIN` in its FAT root. |
-| `--psion-os FILE` | With the Series 5mx Pro v1.09 bootloader and a work folder, create a 32 MiB FAT16 boot card from the German or patched English 319 OS image. Supply one boot source. |
+| `--cf FILE` | A raw 512-byte-sector CompactFlash image for a device with a CF slot. A Series 5mx Pro boot card needs `SYS$ROM.BIN` in its FAT root. A netBook boot card uses `OS.IMG`. |
+| `--pc-card FILE` | A raw ATA image for the separate PC Card slot on the Series 7 or netBook. |
+| `--psion-os FILE` | With a Series 5mx Pro v1.09 bootloader and a work folder, create a 32 MiB FAT16 boot card from the German or patched English 319 OS image. With netBook v11 boot flash, use the UK 450 `OS.IMG` or `nb_450uk.zip` and optionally add `--cf` to start with a copy of a raw card. |
+| `--netpad-panel reflective\|transflective` | The panel for a new netPad. |
+| `--netpad-orientation landscape\|portrait` | The case orientation for a new netPad. Set the screen orientation in EPOC. |
 | `--cf-protected` | Write-protect the external CF card. |
 | `--mde-network off\|ne2000\|cs8900` | Device Emulator: the network adapter. |
 | `--mde-folder FOLDER` | Device Emulator: a host folder shared as the Storage Card. |
@@ -393,7 +396,7 @@ State commands take no argument. Mode commands change the setting and reply with
 | `battery-state` | | `battery`: setting and charging state, or `unavailable` on devices without battery control. |
 | `battery` | Same setting as `--battery` | `battery`: apply the setting and return it. |
 | `psion-keyboard-state` | No argument | `layout` returns `uk` or `german` for the Series 5mx Pro. It sends the `psion-keyboard` event at startup and when the layout changes. |
-| `psion-case` | None to read, `open` or `closed` to set | `hardware`: the Psion case switch (Revo family and Series 5mx family). F11 toggles it in the stand-alone runner. |
+| `psion-case` | None to read, `open` or `closed` to set | `hardware`: the Psion case switch (also available on the Series 7 and netBook). F11 toggles it in the stand-alone runner. |
 | `headphones-state`, `headphones` | None to read, `in` or `out` to set | `headphones`: `in`, `out` or `unavailable` for a read on devices without this control. |
 | `cradle-state`, `cradle-setting` | | `cradle`: `attached`, `detached` or `unavailable`. The first reads whether the guest is docked, including by USB. The second reads the manual setting. |
 | `cradle` | `attached` or `detached` | `cradle`: change the manual setting and return whether the guest is docked. |
@@ -429,9 +432,21 @@ State commands take no argument. Mode commands change the setting and reply with
 
 The Zire 72 camera starts on the test pattern each run and goes back to it on a save, sleep, reset, a load and leaving the app; its source is never saved. The core crops the centre of each picture to the size the camera asks for and scales it. With `camera-mode frames` the core makes `.camera-frames` in the machine folder (deleted when the core quits) and the frontend writes into it: 64 header bytes, little-endian, then the pixels. The header is `FrondCam`, version 1, capacity (1280 x 960 x 4 bytes), a sequence the writer makes odd before writing and even after, then format (1 RGB24, 2 RGBA, 3 I420, 4 NV21, 5 YUYV), width, height, a clockwise rotation (0, 90, 180, 270) and flags (1 mirror, 2 limited-range YUV). The core reads the newest whole frame each time the camera takes one.
 
+### Psion Series 7, netBook and netPad
+
+| Command | Argument | Reply or effect |
+| --- | --- | --- |
+| `series7-modem`, `series7-modem-state` | `modem` or `off` to set, none to read | `series7-modem`: swaps the Series 7 or netBook PC Card slot to a dial-up modem. Eject other PC Cards first. |
+| `netbook-ethernet`, `netbook-ethernet-state` | `ethernet` or `off` to set, none to read | `netbook-ethernet`: attaches or removes the Dacom Ethernet PC Card. |
+| `wavelan-card`, `wavelan-card-state` | `on` or `off` to set, none to read | `wavelan-card`: `off`, `inserted` or `connected` on netBook or netPad. |
+| `netpad-gsm-card`, `netpad-gsm-card-state` | `on` or `off` to set, none to read | `netpad-gsm-card`: `off`, `inserted` or `connected` on build 247, `unsupported` otherwise. Shares the WaveLAN slot. |
+| `netpad-display` | | Panel type and case orientation. |
+| `psion-power` | | `button`: press the netPad On/Off button for 120 ms. |
+| `scan-barcode` | Text to scan | `done`: send a barcode to the scanner on a scanner-equipped netPad or Workabout. |
+
 ### Psion PLP
 
-The Revo family and the Series 5mx family (`psion-5mx`, `psion-mc218`, `psion-5mx-pro`) run these commands over PLP. Set Remote link to Cable at 115200 in EPOC System and Frond's Serial setting to Off. Each job takes the serial port as it runs and answers `busy` if another endpoint holds it. The guest has 15 s of guest time to answer, and the job limit starts at 600 s and grows with the bytes moved. A failed write job restores its checkpoint. Use absolute paths on C:, like `/Documents/Notes`, without `\ : * ? " < > |`, and absolute host paths. Files can be up to 16 MB.
+The Revo and Series 5mx families, Series 5, Osaris, Geofox One, Series 7, netBook and netPad run these commands over PLP. Set Remote link to Cable at 115200 in EPOC System and Frond's Serial setting to Off. Each job takes the serial port as it runs and answers `busy` if another endpoint holds it. The guest has 15 s of guest time to answer, and the job limit starts at 600 s and grows with the bytes moved. A failed write job restores its checkpoint. Use absolute paths on C:, like `/Documents/Notes`, without `\ : * ? " < > |`, and absolute host paths. Files can be up to 16 MB.
 
 | Command | Argument | Success reply |
 | --- | --- | --- |

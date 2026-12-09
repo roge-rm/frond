@@ -252,7 +252,8 @@ inline KeyId clieGamepadHostKey(SDL_Scancode scan) {
 // The Psion Revo's keyboard from the host's, by key position (the Revo's own layout, UK or US, makes
 // the characters). Alt is Fn, the Menu key Menu; keys the Revo only has under Fn aren't mapped.
 // The Series 5 and 5mx family put Record, Play and Stop on Insert, Home and Page Up.
-inline KeyId revoHostKey(SDL_Scancode scan, bool recorder = false, bool osaris = false, bool geofox = false) {
+inline KeyId revoHostKey(SDL_Scancode scan, bool recorder = false, bool osaris = false, bool geofox = false,
+                         bool series7 = false) {
     constexpr std::string_view letters[] = {
         "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
         "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"
@@ -285,12 +286,24 @@ inline KeyId revoHostKey(SDL_Scancode scan, bool recorder = false, bool osaris =
             default: break;
         }
     }
+    if (series7) {
+        switch (scan) {
+            case SDL_SCANCODE_MINUS: name = "minus"; break;
+            case SDL_SCANCODE_EQUALS: case SDL_SCANCODE_KP_EQUALS: name = "equals"; break;
+            case SDL_SCANCODE_SEMICOLON: name = "semicolon"; break;
+            case SDL_SCANCODE_SLASH: case SDL_SCANCODE_KP_DIVIDE: name = "slash"; break;
+            case SDL_SCANCODE_BACKSLASH: case SDL_SCANCODE_NONUSBACKSLASH: name = "backslash"; break;
+            case SDL_SCANCODE_F10: name = "notify"; break;
+            case SDL_SCANCODE_POWER: case SDL_SCANCODE_SLEEP: return keyIdPower;
+            default: break;
+        }
+    }
     if (name.empty()) {
         if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z) name = letters[scan - SDL_SCANCODE_A];
         else if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0) name = digits[scan - SDL_SCANCODE_1];
         else switch (scan) {
             case SDL_SCANCODE_ESCAPE: name = "esc"; break;
-            case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: name = "del"; break;
+            case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: name = series7 ? "delete" : "del"; break;
             case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: name = "enter"; break;
             case SDL_SCANCODE_TAB: name = "tab"; break;
             case SDL_SCANCODE_SPACE: name = "space"; break;
@@ -312,9 +325,24 @@ inline KeyId revoHostKey(SDL_Scancode scan, bool recorder = false, bool osaris =
             default: return keyInvalid;
         }
     }
-    const RevoLegends legends = geofox ? RevoLegends::geofox : osaris ? RevoLegends::osaris : recorder ? RevoLegends::series5mx : RevoLegends::uk;
+    const RevoLegends legends = series7 ? RevoLegends::series7 : geofox ? RevoLegends::geofox :
+        osaris ? RevoLegends::osaris : recorder ? RevoLegends::series5mx : RevoLegends::uk;
     const int index = name.empty() ? -1 : revoKeyIndex(legends, name);
     return index < 0 ? keyInvalid : revoArtKey(revoArt(legends).keys[index]);
+}
+
+inline KeyId netPadHostKey(SDL_Scancode scan) {
+    switch (scan) {
+        case SDL_SCANCODE_UP: return keyIdUp;
+        case SDL_SCANCODE_DOWN: return keyIdDown;
+        case SDL_SCANCODE_LEFT: return keyIdLeft;
+        case SDL_SCANCODE_RIGHT: return keyIdRight;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return keyIdSelect;
+        case SDL_SCANCODE_ESCAPE: return keyIdBack;
+        case SDL_SCANCODE_F1: return keyIdFunction;
+        case SDL_SCANCODE_POWER: case SDL_SCANCODE_SLEEP: return keyIdPower;
+        default: return keyInvalid;
+    }
 }
 
 inline KeyId hp360lxHostKey(SDL_Keysym key) {

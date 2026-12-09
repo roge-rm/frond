@@ -64,7 +64,8 @@ enum KeyId {
     keyIdGeofoxKeyboard = keyIdKeyboard + 7 * 11,
     keyIdSiboKeyboard = keyIdGeofoxKeyboard + 8 * 12,
     keyIdAsic2Keyboard = keyIdSiboKeyboard + 8 * 11,
-    keyIdCount = keyIdAsic2Keyboard + 10 * 8 + 1
+    keyIdSeries7Keyboard = keyIdAsic2Keyboard + 10 * 8,
+    keyIdCount = keyIdSeries7Keyboard + 8 * 8 + 1
 };
 
 // Microsoft Device Emulator keys: soft keys 0 and 1, Talk and End 2 and 3,

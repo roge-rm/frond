@@ -1,6 +1,7 @@
 //(c) uARM project    https://github.com/uARM-Palm/uARM    uARM@dmitry.gr
 
 #include "ac97dev_WM9712L.h"
+#include "machine_state_archive.h"
 #include "radio/GsmModem.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 #include "audio_queue.h"
 #include "cputil.h"
@@ -527,18 +529,9 @@ static bool wm9712LprvCodecRegW(void *userData, uint32_t regAddr, uint16_t val) 
     return true;
 }
 
-struct WM9712L *wm9712LInit(struct PxaAC97 *ac97, struct PxaGpio *gpio, int8_t penDownPin,
-                          int8_t irqPin) {
-    struct WM9712L *wm = (struct WM9712L *)malloc(sizeof(*wm));
-
-    if (!wm) ERR("cannot alloc WM9712L");
-
-    memset(wm, 0, sizeof(*wm));
-
-    wm->penDownPin = penDownPin;
-    wm->irqPin = irqPin;
-    wm->ac97 = ac97;
-    wm->gpio = gpio;
+void wm9712LResetStandalone(WM9712L* wm) {
+    *wm = WM9712L{};
+    wm->penDownPin = wm->irqPin = -1;
 
     // misc regs
     wm->addFunc1 = 0x0008;
@@ -567,10 +560,91 @@ struct WM9712L *wm9712LInit(struct PxaAC97 *ac97, struct PxaGpio *gpio, int8_t p
     wm->auxDacRate = 0xbb80;
     wm->adcRate = 0xbb80;
 
-    // Only the primary audio space has a codec; the others get no completion, as before.
-    pxaAC97clientAdd(ac97, Ac97PrimaryAudio, wm9712LprvCodecRegR, wm9712LprvCodecRegW, wm);
+}
 
+WM9712L* wm9712LInitStandalone() {
+    auto* wm = new WM9712L;
+    wm9712LResetStandalone(wm);
     return wm;
+}
+
+void wm9712LFreeStandalone(WM9712L* wm) {
+    delete wm;
+}
+
+struct WM9712L *wm9712LInit(struct PxaAC97 *ac97, struct PxaGpio *gpio, int8_t penDownPin,
+                          int8_t irqPin) {
+    auto* wm = static_cast<WM9712L*>(malloc(sizeof(WM9712L)));
+    if (!wm) ERR("cannot alloc WM9712L");
+    ::new (wm) WM9712L;
+    wm9712LResetStandalone(wm);
+    wm->penDownPin = penDownPin;
+    wm->irqPin = irqPin;
+    wm->ac97 = ac97;
+    wm->gpio = gpio;
+
+    // Only the primary audio space has a codec; the others get no completion.
+    pxaAC97clientAdd(ac97, Ac97PrimaryAudio, wm9712LprvCodecRegR, wm9712LprvCodecRegW, wm);
+    return wm;
+}
+
+namespace {
+template <class A> class StandaloneCodecArchive {
+    template <class N, auto Field> struct Pack {
+        Pack& operator<<(N& field) {
+            fields[count++] = &field;
+            return *this;
+        }
+        void visit(A& a) const {
+            for (unsigned i = 0; i < count; ++i) (a.*Field)(*fields[i]);
+        }
+        N* fields[2]{};
+        unsigned count = 0;
+    };
+
+   public:
+    using Pack8 = Pack<uint8_t, &A::Do8>;
+    using Pack16 = Pack<uint16_t, &A::Do16>;
+    explicit StandaloneCodecArchive(A& archive) : archive(archive) {}
+    template <class P> StandaloneCodecArchive& Do(const P& pack) {
+        pack.visit(archive);
+        return *this;
+    }
+    StandaloneCodecArchive& DoBool(bool& value) {
+        archive.DoBool(value);
+        return *this;
+    }
+    StandaloneCodecArchive& DoBuffer16(uint16_t* values, size_t count) {
+        archive.DoBuffer16(values, count);
+        return *this;
+    }
+
+   private:
+    A& archive;
+};
+}
+
+void wm9712LStandaloneState(WM9712L* wm, StateReader& archive) {
+    StandaloneCodecArchive adapter(archive);
+    wm->DoSaveLoad(adapter);
+    archive.Require(wm->numUnreadDatas <= 2, "WM9712 sample count");
+}
+
+void wm9712LStandaloneState(WM9712L* wm, StateWriter& archive) {
+    StandaloneCodecArchive adapter(archive);
+    wm->DoSaveLoad(adapter);
+}
+
+bool wm9712LReadRegister(WM9712L* wm, uint8_t address, uint16_t& value) {
+    return wm9712LprvCodecRegR(wm, address, &value);
+}
+
+bool wm9712LWriteRegister(WM9712L* wm, uint8_t address, uint16_t value) {
+    if (address == RESET) {
+        wm9712LResetStandalone(wm);
+        return true;
+    }
+    return wm9712LprvCodecRegW(wm, address, value);
 }
 
 static int16_t wm9712LPlaybackGain(int16_t sample, unsigned volume, unsigned dac) {
@@ -582,6 +656,11 @@ static int16_t wm9712LPlaybackGain(int16_t sample, unsigned volume, unsigned dac
         return table;
     }();
     return int16_t(std::clamp(int64_t(sample) * gain[volume + dac] / 32768, int64_t(-32768), int64_t(32767)));
+}
+
+int16_t wm9712LMonoPlayback(const WM9712L* wm, int16_t sample) {
+    if ((wm->volOut2 | wm->dacVol) & 0x8000 || wm->pdown2 & 0x0a00) return 0;
+    return wm9712LPlaybackGain(sample, (wm->volOut2 >> 8) & 0x3f, (wm->dacVol >> 8) & 0x1f);
 }
 
 static uint32_t wm9712LTreoOutput(const WM9712L* wm, uint32_t sample, bool phone = false) {
@@ -727,6 +806,16 @@ static int32_t wm9712LprvApplyGain(int32_t input, unsigned boostDb, uint8_t pga)
     const double db = double(boostDb) - 17.25 + 0.75 * pga;
     const double value = std::round(input * std::pow(10.0, db / 20.0));
     return int32_t(std::clamp(value, -32768.0, 32767.0));
+}
+
+bool wm9712LMonoCapturePowered(const WM9712L* wm) {
+    return !(wm->pdown2 & 0x0900) && (wm9712LprvAdcLeft(wm) || wm9712LprvAdcRight(wm));
+}
+
+int16_t wm9712LMonoCapture(const WM9712L* wm, int16_t sample) {
+    if (!wm9712LMonoCapturePowered(wm) || !wm9712LprvMicLeft(wm) || (wm->recGain & 0x8000)) return 0;
+    const unsigned boostDb = wm->volMic & 0x40 ? 20 : 0;
+    return int16_t(wm9712LprvApplyGain(sample, boostDb, wm9712LprvPgaIndex(wm, false)));
 }
 
 static void wm9712LprvAlcStep(struct WM9712L *wm, int32_t output, bool alcActive) {

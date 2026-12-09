@@ -267,10 +267,13 @@ object Sessions {
             ZaurusImages.stage(context.contentResolver, device, picks, it, cancelled, progress)
         }
 
-    internal fun createPsionPro(context: Context, device: Device, settings: MachineSettings, pick: PsionProImages.Pick,
+    internal fun createPsionBoot(context: Context, device: Device, settings: MachineSettings, pick: PsionProImages.Pick,
                                 cancelled: () -> Boolean, progress: (Long, Long) -> Unit): Session =
-        createWithImages(context, device, settings, listOf(pick.source.file), cancelled) {
-            PsionProImages.stage(context.contentResolver, pick, it, cancelled, progress)
+        createWithImages(context, device, settings, if (device.netBook) buildList {
+            add(PsionProImages.Source.OS_IMAGE.file)
+            if (pick.existingCf != null) add(PsionProImages.Source.BOOT_CARD.file)
+        } else listOf(pick.source.file), cancelled) {
+            PsionProImages.stage(context.contentResolver, pick, it, cancelled, progress, device.netBook)
         }
 
     internal fun createSibo(context: Context, device: Device, settings: MachineSettings,
@@ -567,6 +570,8 @@ object Sessions {
     } catch (e: IOException) {
         null
     }
+
+    internal fun deviceIdOf(file: File): String? = header(file)?.takeIf { it.magic == MAGIC }?.device
 
     // Copies a picked .frond or a zip of packable files in as a new session. Returns an error message or null.
     fun import(context: Context, from: Uri): String? {

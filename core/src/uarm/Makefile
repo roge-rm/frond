@@ -83,6 +83,14 @@ SOURCE_CXX =		 					\
 	uarm/sh7707_timers.cpp \
 	uarm/soc_Revo.cpp				\
 	uarm/windermere_machine.cpp			\
+	uarm/soc_SA11x0.cpp		\
+	uarm/sa11x0_lcd.cpp		\
+	uarm/netpad_ac97.cpp		\
+	uarm/netpad_fpga.cpp		\
+	uarm/netpad_mmc.cpp		\
+	uarm/netpad_pic.cpp		\
+	uarm/psion_thera.cpp		\
+	uarm/sa11x0_uart.cpp		\
 	uarm/soc_Eiger.cpp				\
 	uarm/soc_Windermere.cpp			\
 	uarm/windermere_timers.cpp			\

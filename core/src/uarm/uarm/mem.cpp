@@ -164,7 +164,12 @@ bool memIsBufferRange(ArmMem* mem, uint32_t addr, uint32_t size, bool write) {
     const auto contains = [&](const ArmMemRegion& r) {
         return r.ub && r.pa <= addr && end <= r.ub;
     };
-    return contains(mem->regions[REGION_RAM]) || (!write && contains(mem->regions[REGION_ROM]));
+    if (contains(mem->regions[REGION_RAM]) || (!write && contains(mem->regions[REGION_ROM]))) return true;
+    for (unsigned i = REGION_BASE; i < NUM_MEM_REGIONS; ++i) {
+        const auto& region = mem->regions[i];
+        if (region.aF == static_cast<ArmMemAccessF>(ramAccessF) && contains(region)) return true;
+    }
+    return false;
 }
 
 template <int size, bool write>

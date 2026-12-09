@@ -37,6 +37,21 @@ struct RevoEepromContents {
 
 namespace revoEeprom {
 constexpr uint8_t checksum = 0x42;
+
+inline RevoEepromContents theraContents(const std::string& name) {
+    RevoEepromContents c;
+    c.bytes[0x0a] = c.bytes[0x0b] = c.bytes[0x0c] = 20;
+    c.bytes[0x0d] = 30;
+    c.bytes[0x18] = 0xef;
+    c.bytes[0x19] = 0xbe;
+    c.bytes[0x1a] = 0xad;
+    c.bytes[0x1b] = 0xde;
+    c.bytes[0x28] = uint8_t(name.size() < 16 ? name.size() : 16);
+    std::memcpy(c.bytes.data() + 0x29, name.data(), c.bytes[0x28]);
+    c.bytes[0] = checksum;
+    for (unsigned i = 1; i < c.bytes.size(); ++i) c.bytes[0] ^= c.bytes[i];
+    return c;
+}
 // Byte 3 bits 0-2 give the RAM size as 0x2000 << n KiB (inferred from ECust's getter).
 // Bytes 0x28 to 0x37 hold the serial number: a length (15 at most) and the text XORed with "PSIONPSIONPSION".
 // Bytes 0x3a and 0x3b, low nibble: the locale, 0 UK, 2 US.

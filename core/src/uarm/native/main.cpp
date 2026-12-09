@@ -30,6 +30,7 @@
 #include "CardTool.h"
 #include "CPCrc.h"
 #include "PsionProBootCard.h"
+#include "PsionNetBookBootCard.h"
 #include "storage/ZaurusCf.h"
 #include "FileUtil.h"
 #include "FrondPerformance.h"
@@ -124,6 +125,7 @@ struct Options {
     string norOrSession;
     optional<string> nand;
     optional<string> sd;
+    bool pcCard = false;
     optional<unsigned int> gdbPort;
     optional<unsigned int> mips; // MHz of the core clock; unset follows the device's own clock (Original).
     optional<string> speed;      // --speed: original, a Faster multiplier (2x) or uncapped
@@ -132,6 +134,8 @@ struct Options {
     optional<string> script;
     optional<unsigned int> ramSize;
     optional<unsigned int> ramKib;
+    optional<string> netPadPanel;
+    optional<string> netPadOrientation;
     bool smallWindow;
     optional<float> windowScale;
     bool smoothLcd;
@@ -209,7 +213,7 @@ struct Options {
 namespace {
 // --any-firmware takes another device's EPOC ROM for a named Psion; not the bootloader, the early dump or a non-EPOC file.
 bool deviceProfileAnyEpocRom(DeviceEpocRom5 kind) {
-    return kind != DeviceEpocRom5::none && kind != DeviceEpocRom5::series5Early && kind != DeviceEpocRom5::series5mxPro;
+    return kind != DeviceEpocRom5::none && kind != DeviceEpocRom5::series5Early && kind != DeviceEpocRom5::series5mxPro && kind != DeviceEpocRom5::series7Patch;
 }
 
 // The art for a Revo: the Revo Plus shows the Mako's legends while EPOC runs with the US locale.
@@ -230,6 +234,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     if (device == deviceTypePsion5mxPro)
         return soc.EnglishProKeyboard() ? RevoVariant::series5mxProEnglish : RevoVariant::series5mxPro;
     if (device == deviceTypePsionRevo618c) return RevoVariant::psion618c;
+    if (device == deviceTypePsionSeries7) return RevoVariant::series7;
+    if (device == deviceTypePsionNetBook) return RevoVariant::netBook;
+    if (device == deviceTypePsionNetPad)
+        return soc.Machine().netPadPortrait() ? RevoVariant::netPadPortrait : RevoVariant::netPad;
     if (device != deviceTypePsionRevoPlus) return RevoVariant::revo;
     return soc.Locale() == 2 ? RevoVariant::mako : RevoVariant::revoPlus;
 }
@@ -406,7 +414,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         if (options.psionOs) {
-            cerr << "--psion-os creates a boot card for a new Series 5mx Pro machine" << endl;
+            cerr << "--psion-os requires a new Series 5mx Pro or netBook machine" << endl;
             return false;
         }
         const auto records = frondNative::parseSessionMetadata(contents.metadata);
@@ -467,7 +475,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         for (const auto& media : contents.media)
             if (media.kind == frondMachine::kindSd) hasSd = true;
         if (hasSd) {
-            if (profile->sdMax == 0) {
+            if (profile->sdMax == 0 && !deviceTypeIsPsionThera5(profile->deviceType)) {
                 cerr << "session SD card is not supported by device profile" << endl;
                 return false;
             }
@@ -477,7 +485,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             for (const auto& media : contents.media)
                 if (media.kind == frondMachine::kindSd &&
-                    !deviceProfileSdSizeValid5(profile->deviceType, media.physicalSize)) {
+                    !frondNative::sdImageFits(profile->deviceType, media.physicalSize)) {
                     cerr << "session SD card is not supported by device profile" << endl;
                     return false;
                 }
@@ -649,6 +657,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             cerr << "invalid session image" << endl;
             return false;
+        }
+        if (requestedDevice == deviceTypeInvalid || requestedDevice == deviceTypePsionNetBook) {
+            if (auto flash = frondNative::psionNetBookZipMember(norOrSessionData.get(), norOrSessionLen, psionNetBookBootFlash5)) {
+                norOrSessionLen = psionNetBookBootFlash5.bytes;
+                norOrSessionData = std::move(flash);
+            } else if (frondNative::psionNetBookPayload(norOrSessionData.get(), norOrSessionLen, psionNetBookOs5) ||
+                       frondNative::psionNetBookZipMember(norOrSessionData.get(), norOrSessionLen, psionNetBookOs5)) {
+                cerr << "The netBook starts from nb_bl_v011.bin or netbook.zip. Pass the OS image with --psion-os." << endl;
+                return false;
+            }
         }
         const bool mdeCandidate = deviceEmulator::IsImageCandidate(norOrSessionData.get(), norOrSessionLen, norOrSessionLen);
         if (requestedDevice == deviceTypeMicrosoftDeviceEmulator ||
@@ -838,12 +856,20 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         } else if (const auto epoc = deviceProfileEpocRom5(norOrSessionData.get(), norOrSessionLen);
                    deviceTypeIsPsionEpoc5(requestedDevice) ||
                    (requestedDevice == deviceTypeInvalid && epoc != DeviceEpocRom5::none)) {
+            if (epoc == DeviceEpocRom5::series7Patch) {
+                cerr << "Rom_4mb.img is a Psion Series 7 firmware patch. Use a complete build 754 or 756 ROM image." << endl;
+                return false;
+            }
             if (requestedDevice == deviceTypeInvalid) requestedDevice = deviceProfileEpocDevice5(epoc);
             // --any-firmware takes another or an unknown EPOC ROM for the named Psion; not the bootloader or the early dump.
-            const bool anyEpoc = options.anyFirmware && requestedDevice != deviceTypePsion5mxPro && deviceProfileAnyEpocRom(epoc);
+            const bool anyEpoc = options.anyFirmware && requestedDevice != deviceTypePsion5mxPro && !deviceTypeIsPsionStrongArm5(requestedDevice) && deviceProfileAnyEpocRom(epoc);
             if (!anyEpoc && !deviceProfileTakesEpocRom5(requestedDevice, epoc)) {
                 if (epoc == DeviceEpocRom5::none && requestedDevice == deviceTypePsion5mxPro)
                     cerr << "Expected the Series 5mx Pro v1.09 bootloader image" << endl;
+                else if (requestedDevice == deviceTypePsionNetBook)
+                    cerr << "Expected the netBook v011 boot flash (nb_bl_v011.bin or netbook.zip)" << endl;
+                else if (requestedDevice == deviceTypePsionNetPad)
+                    cerr << "Expected the German netPad 1.40(174) ROM or English 1.75(247) updater" << endl;
                 else if (epoc == DeviceEpocRom5::series5Early)
                     cerr << "This Series 5 build 113 dump does not match the supported image" << endl;
                 else if (epoc == DeviceEpocRom5::none) cerr << "Expected a supported EPOC ROM image" << endl;
@@ -855,15 +881,20 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (options.nand) {
                 if (requestedDevice == deviceTypePsion5mxPro)
                     cerr << "The Series 5mx Pro takes its OS image on CompactFlash. Use --psion-os or --cf." << endl;
+                else if (requestedDevice == deviceTypePsionNetBook)
+                    cerr << "The netBook takes OS.IMG on CompactFlash. Use --psion-os or --cf." << endl;
                 else cerr << "Psion EPOC machines use a single ROM image" << endl;
                 return false;
             }
             ramSize = 0;
-            if (epoc == DeviceEpocRom5::series5mx && norOrSessionLen == psion5mxBuild254RomBytes5) {
-                // Build 254 comes without its erased tail: pad it to the 16 MiB ROM its header gives.
+            const size_t romOffset = epoc == DeviceEpocRom5::netPad247 && norOrSessionLen == psionNetPad247Updater5.bytes
+                ? psionNetPad247RomOffset5 : 0;
+            if (romOffset || (epoc == DeviceEpocRom5::series5mx && norOrSessionLen == psion5mxBuild254RomBytes5) ||
+                (epoc == DeviceEpocRom5::series7 && norOrSessionLen == (12u << 20))) {
                 auto padded = make_unique<uint8_t[]>(16u << 20);
-                memcpy(padded.get(), norOrSessionData.get(), norOrSessionLen);
-                memset(padded.get() + norOrSessionLen, 0xff, (16u << 20) - norOrSessionLen);
+                const size_t romBytes = norOrSessionLen - romOffset;
+                memcpy(padded.get(), norOrSessionData.get() + romOffset, romBytes);
+                memset(padded.get() + romBytes, 0xff, (16u << 20) - romBytes);
                 norOrSessionData = std::move(padded);
                 norOrSessionLen = 16u << 20;
             }
@@ -1162,13 +1193,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const bool psionPro = deviceType == deviceTypePsion5mxPro;
+        const bool netBook = deviceType == deviceTypePsionNetBook;
         const bool startWithCf = options.compactFlash || options.psionOs;
         if (psionPro && crc::CRC32(static_cast<const uint8_t*>(nor.data), nor.size) != psion5mxProBootFlash5.crc32) {
             cerr << "Expected the Series 5mx Pro v1.09 bootloader image" << endl;
             return false;
         }
-        if (options.psionOs && (!psionPro || options.compactFlash)) {
-            cerr << "--psion-os requires Series 5mx Pro bootloader firmware and takes the place of --cf" << endl;
+        if (options.psionOs && !netBook && (!psionPro || options.compactFlash)) {
+            cerr << "--psion-os requires Series 5mx Pro or netBook bootloader firmware. Only netBook also takes --cf." << endl;
             return false;
         }
         const bool psionLink = revo && deviceProfile5(deviceType)->capabilities.serial;
@@ -1382,6 +1414,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         if (!sessionFolder.empty()) frondSdCandidate::cleanup(sessionFolder);
 
+        if (options.pcCard && !deviceTypeIsPsionThera5(deviceType)) {
+            cerr << "--pc-card requires a Series 7 or netBook" << endl;
+            return false;
+        }
         if (options.sd) {
             const auto loaded = frondNative::loadSdImage(sessionFolder, deviceType, *options.sd);
             if (!loaded.ok) {
@@ -1392,8 +1428,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         if (startWithCf) {
-            const auto loaded = options.psionOs ? frondNative::createPsionProBootCard(sessionFolder, *options.psionOs)
-                : frondNative::loadSdImage(sessionFolder, deviceType, *options.compactFlash, {}, 1, true);
+            const auto loaded = !options.psionOs
+                ? frondNative::loadSdImage(sessionFolder, deviceType, *options.compactFlash, {}, 1, true)
+                : netBook
+                    ? frondNative::createPsionNetBookBootCard(sessionFolder, *options.psionOs, options.compactFlash.value_or(""))
+                    : frondNative::createPsionProBootCard(sessionFolder, *options.psionOs);
             if (!loaded.ok) {
                 cerr << "CF: " << loaded.message << endl;
                 return false;
@@ -1406,8 +1445,26 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
+        WindermereMachine::NetPadDisplay netPadDisplay;
+        if (deviceType == deviceTypePsionNetPad) {
+            if (savestate.size) {
+                const auto saved = WindermereMachine::savedNetPadDisplay(
+                    static_cast<const uint8_t*>(savestate.data), savestate.size);
+                if (!saved) {
+                    cerr << "The saved netPad display settings are damaged." << endl;
+                    return false;
+                }
+                netPadDisplay = *saved;
+            } else {
+                netPadDisplay = {options.netPadPanel == "transflective", options.netPadOrientation == "portrait"};
+            }
+        } else if (options.netPadPanel || options.netPadOrientation) {
+            cerr << "NetPad display settings require a netPad machine." << endl;
+            return false;
+        }
         DisplayConfiguration displayConfiguration =
             deviceConfigurationDisplayConfigForDevice(deviceType, *displayMode);
+        if (netPadDisplay.portrait) std::swap(displayConfiguration.width, displayConfiguration.height);
         if (mde) {
             displayConfiguration.density = mdeImage->dpi;
             displayConfiguration.graffitiHeight = 0;
@@ -1417,7 +1474,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         string replayError;
         // The Psion pen also reaches the printed controls around the LCD.
         int penLeft, penTop, penRight, penBottom;
-        SocRevo::PanelBounds(deviceType, penLeft, penTop, penRight, penBottom);
+        SocRevo::PanelBounds(deviceType, penLeft, penTop, penRight, penBottom, netPadDisplay.portrait);
         if (options.inputReplay &&
             !(revo ? replay.Load(*options.inputReplay, penRight + 1, penBottom + 1, replayError, penLeft, penTop, true)
                    : replay.Load(*options.inputReplay, displayConfiguration.width,
@@ -1679,7 +1736,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             string why;
             soc = SocRevo::Create(static_cast<const uint8_t*>(nor.data), nor.size, deviceType,
-                                  now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why, ramSize, anyRom);
+                                  now <= 0 || now > int64_t(UINT32_MAX) ? 0 : uint32_t(now), fastEngine, why, ramSize, anyRom, netPadDisplay);
             if (!soc) {
                 cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
                 return false;
@@ -1877,10 +1934,26 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
         }
+        const bool thera = deviceTypeIsPsionThera5(deviceType);
+        if (thera) static_cast<SocRevo*>(soc)->Machine().setSeries7PcCardSwapOnLoad(sdSwapped);
+        if (deviceType == deviceTypePsionNetPad) {
+            static_cast<SocRevo*>(soc)->Machine().setNetPadMmcSwapOnLoad(sdSwapped);
+            if (embeddedCard && sdInsertOnSwap && !sdSwapped) {
+                soc->SetSdWriteProtect(frondNative::slotCards().sdProtected);
+                soc->SdInsert();
+                if (!soc->SdInserted()) {
+                    cerr << "session MMC card could not be inserted" << endl;
+                    return false;
+                }
+            }
+        }
         if (!soc->Load(savestate.size, savestate.data)) {
             cerr << "failed to restore savestate" << endl;
             return false;
         }
+        if (thera) static_cast<SocRevo*>(soc)->Machine().setSeries7PcCardSwapOnLoad(false);
+        if (deviceType == deviceTypePsionNetPad)
+            static_cast<SocRevo*>(soc)->Machine().setNetPadMmcSwapOnLoad(false);
         if (mde) {
             using Board = deviceEmulator::Board;
             auto& hardware = mdeSoc->Hardware();
@@ -2737,6 +2810,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const bool handOffAtSliceEnd = zodiac != nullptr;
 #ifdef __ANDROID__
             if (spitz) frondGuestOrientationChanged(spitzSwivelled ? 1 : 2);
+            if (deviceType == deviceTypePsionNetPad) frondGuestOrientationChanged(netPadDisplay.portrait ? 1 : 2);
 #endif
             while (!link.Stopped()) {
                 uint64_t now = timestampUsec();
@@ -3434,7 +3508,7 @@ int main(int argc, char** argv) {
     program.add_argument("--microdrive-writable").help("Let the Zaurus write to the Microdrive image").default_value(false).implicit_value(true);
 
     program.add_argument("--cf").help("Raw image for the CompactFlash slot").metavar("<disk image>");
-    program.add_argument("--psion-os").help("Series 5mx Pro OS file to copy onto a new CompactFlash boot card")
+    program.add_argument("--psion-os").help("Series 5mx Pro OS file or netBook OS.IMG/nb_450uk.zip to copy onto CompactFlash")
         .metavar("<OS image>");
     program.add_argument("--cf-protected").help("Write-protect the CF card").default_value(false).implicit_value(true);
     program.add_argument("--mmc").help("Use a legacy MMC for the Zaurus --sd image on cold boot")
@@ -3517,6 +3591,7 @@ int main(int argc, char** argv) {
         .default_value(false).implicit_value(true);
 
     program.add_argument("--sd", "-s").help("SD card file").metavar("<SD card file>");
+    program.add_argument("--pc-card").help("Raw ATA image for the Series 7 PC Card slot").metavar("<disk image>");
 
     program.add_argument("--ram-size")
         .help("RAM size in MB (16 or 32)")
@@ -3528,6 +3603,22 @@ int main(int argc, char** argv) {
         .help("RAM for a new SIBO machine in KiB (256, 512, 1024 or 2048)")
         .metavar("<size>")
         .scan<'u', unsigned int>();
+
+    program.add_argument("--netpad-panel")
+        .help("panel for a new netPad machine")
+        .action([](const string& value) {
+            if (value != "reflective" && value != "transflective")
+                throw invalid_argument("Use reflective or transflective for the netPad panel.");
+            return value;
+        });
+
+    program.add_argument("--netpad-orientation")
+        .help("orientation for a new netPad machine")
+        .action([](const string& value) {
+            if (value != "landscape" && value != "portrait")
+                throw invalid_argument("Use landscape or portrait for the netPad orientation.");
+            return value;
+        });
 
     program.add_argument("--audio-period")
         .help("host audio period in frames (64..8192); default 512")
@@ -3652,6 +3743,7 @@ int main(int argc, char** argv) {
         .metavar("<resolution>")
         .action([](const string& value) {
             if (value == "640x320") return DisplayMode::mode_640x320;
+            if (value == "640x480") return DisplayMode::mode_640x480;
             if (value == "160x160") return DisplayMode::mode_160x160;
             if (value == "160x220") return DisplayMode::mode_160x220;
             if (value == "240x240") return DisplayMode::mode_240x240;
@@ -3818,9 +3910,15 @@ int main(int argc, char** argv) {
         exit(1);
     }
 
+    const auto pcCard = program.present("--pc-card");
+    if (pcCard && program.present("--sd")) {
+        cerr << "Choose either --sd or --pc-card" << endl;
+        return 1;
+    }
     Options options = {.norOrSession = program.get("nor_or_session"),
                        .nand = program.present("--nand"),
-                       .sd = program.present("--sd"),
+                       .sd = pcCard ? pcCard : program.present("--sd"),
+                       .pcCard = bool(pcCard),
                        .gdbPort = program.present<unsigned int>("--gdb"),
                        .mips = program.present<unsigned int>("--mips"),
                        .speed = program.present("--speed"),
@@ -3829,6 +3927,8 @@ int main(int argc, char** argv) {
                        .script = program.present("--script"),
                        .ramSize = program.present<unsigned int>("--ram-size"),
                        .ramKib = program.present<unsigned int>("--ram-kib"),
+                       .netPadPanel = program.present("--netpad-panel"),
+                       .netPadOrientation = program.present("--netpad-orientation"),
                        .smallWindow = program.get<bool>("--small-window"),
                        .windowScale = program.present<float>("--window-scale"),
                        .smoothLcd = program.get<bool>("--smooth-lcd"),

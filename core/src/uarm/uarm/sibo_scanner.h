@@ -13,6 +13,24 @@ namespace sibo {
 class WorkaboutScanner {
 public:
     bool pending() const { return !output.empty(); }
+
+    void startSsi() {
+        *this = {};
+        symbol2 = true;
+        ssi.packeted = true;
+    }
+
+    template <class A> void state(A& a) {
+        a.DoVector(input, 257).DoBool(symbol2).DoBool(symbol1Decode).DoBool(symbol1Text)
+            .Do8(ssi.prefix).Do8(ssi.suffix1).Do8(ssi.suffix2).Do8(ssi.format).DoBool(ssi.packeted)
+            .DoVector(settings, 11);
+        std::vector<uint16_t> queued(output.begin(), output.end());
+        a.DoVector(queued, 1024);
+        a.Require(ssi.format <= 7 && settings.size() == 11 &&
+                      std::all_of(queued.begin(), queued.end(), [](uint16_t v) { return v <= hostUartNone; }),
+                  "scanner transfer");
+        if constexpr (A::loading) output.assign(queued.begin(), queued.end());
+    }
     bool usesLegacyText() const { return symbol1Text && !symbol1Decode && !symbol2; }
 
     void clearTransfer() {

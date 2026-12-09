@@ -106,9 +106,11 @@ inline bool parseJogLandscape(const std::string& value, JogLandscape& placement)
 enum class ZaurusStyle { clamshell, view };
 // The Psion Revo family's bodies (DeviceControls' Revo art).
 // The Series 5mx family shares one wider body with a 640x240 LCD, the Series 5 the same body
-// with its own lid. The Oregon Osaris and the Geofox One have their own bodies.
+// with its own lid. The Oregon Osaris and the Geofox One have their own bodies. The Series 7 and the
+// netBook share one body in two colours; the netPad has a landscape and a portrait body.
 enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, series5mxPro, series5mxProEnglish,
-                         series5, series5German, series5Italian, series5Dutch, osaris, osarisFrench, geofox, geofoxUs };
+                         series5, series5German, series5Italian, series5Dutch, osaris, osarisFrench, geofox, geofoxUs,
+                         series7, netBook, netPad, netPadPortrait };
 // The Microsoft Device Emulator's bar depends on the running image: a Pocket PC (Classic, or
 // Professional with Talk and End) or a Smartphone, and its screen size.
 enum class DeviceEmulatorKind { pocketPc, pocketPcPhone, smartphone };
@@ -1558,17 +1560,19 @@ inline DanaLayout danaLayout(int viewWidth, int viewHeight, bool keyboard) {
 // Key legends: UK on the Revo and Revo Plus, US on the Mako and the 618c; the 5mx's UK set, the
 // MC218's (the 5mx's legends, its own icon names) and the German 5mx Pro's. The Series 5's UK,
 // German, Italian and Dutch sets, the Osaris's English and French and the Geofox One's UK and US.
-// Their keys carry the device's own keyboard matrix (column, row); see the art tables.
+// Their keys carry the device's own keyboard matrix (column, row); see the art tables. The Series 7
+// and netBook's UK set, and the netPad's landscape and portrait keys (no legends).
 enum class RevoLegends { uk, us, series5mx, mc218, german, series5, series5German, series5Italian, series5Dutch,
-                         osaris, osarisFrench, geofox, geofoxUs };
-// lid holds the 5mx's recorder buttons, in lid units.
+                         osaris, osarisFrench, geofox, geofoxUs, series7, netPad, netPadPortrait };
+// lid holds the 5mx's recorder buttons and the netPad's keys, in lid units.
 enum class RevoPart { keyboard, silkscreen, lid };
 enum class RevoMark { none, enter, del, up, down, left, right, fn,
                       menu, clipboard, infrared, zoomIn, zoomOut,
                       system, contacts, agenda, email, phone, time, calc, jotter, extras,
                       word, sheet, desktop, calendar, message, internet,
                       shift, tab, record, play, stop,
-                      data, sketch, filer, backlight, power };
+                      data, sketch, filer, backlight, power,
+                      app, contrast, keyboard, notify };
 struct RevoKeyArt {
     const char* name;
     RevoPart part;
@@ -1603,10 +1607,14 @@ inline bool revoFiveMx(RevoLegends legends) {
     return legends==RevoLegends::series5mx || legends==RevoLegends::mc218 || legends==RevoLegends::german;
 }
 // Bodies that share art: the Revo's, the 5mx's, the Series 5's (the 5mx's body and keyboard, its
-// own lid), the Osaris's and the Geofox One's.
-enum class RevoFamily { revo, fiveMx, series5, osaris, geofox };
+// own lid), the Osaris's, the Geofox One's, the Series 7's (and netBook's) and the netPad's in
+// landscape and portrait.
+enum class RevoFamily { revo, fiveMx, series5, osaris, geofox, series7, netPad, netPadPortrait };
 inline RevoFamily revoFamily(RevoVariant variant) {
     switch(variant) {
+        case RevoVariant::series7: case RevoVariant::netBook: return RevoFamily::series7;
+        case RevoVariant::netPad: return RevoFamily::netPad;
+        case RevoVariant::netPadPortrait: return RevoFamily::netPadPortrait;
         case RevoVariant::series5: case RevoVariant::series5German: case RevoVariant::series5Italian:
         case RevoVariant::series5Dutch: return RevoFamily::series5;
         case RevoVariant::osaris: case RevoVariant::osarisFrench: return RevoFamily::osaris;
@@ -1616,6 +1624,9 @@ inline RevoFamily revoFamily(RevoVariant variant) {
 }
 inline RevoFamily revoFamily(RevoLegends legends) {
     switch(legends) {
+        case RevoLegends::series7: return RevoFamily::series7;
+        case RevoLegends::netPad: return RevoFamily::netPad;
+        case RevoLegends::netPadPortrait: return RevoFamily::netPadPortrait;
         case RevoLegends::series5: case RevoLegends::series5German: case RevoLegends::series5Italian:
         case RevoLegends::series5Dutch: return RevoFamily::series5;
         case RevoLegends::osaris: case RevoLegends::osarisFrench: return RevoFamily::osaris;
@@ -1641,6 +1652,9 @@ inline RevoLegends revoDefaultLegends(RevoVariant variant) {
         case RevoVariant::osarisFrench: return RevoLegends::osarisFrench;
         case RevoVariant::geofox: return RevoLegends::geofox;
         case RevoVariant::geofoxUs: return RevoLegends::geofoxUs;
+        case RevoVariant::series7: case RevoVariant::netBook: return RevoLegends::series7;
+        case RevoVariant::netPad: return RevoLegends::netPad;
+        case RevoVariant::netPadPortrait: return RevoLegends::netPadPortrait;
         default: return RevoLegends::us;
     }
 }
@@ -1671,6 +1685,18 @@ constexpr RevoGeometry revoGeometryOsaris{551,252,248,440,200,55,32,60,0,320,200
 // The Geofox One's: no touch panel, so the "panel" is the 640x320 LCD (taps drive the pointer);
 // the keyboard half holds the app keys, touchpad, keypad and the full keyboard.
 constexpr RevoGeometry revoGeometryGeofox{780,384,446,640,320,70,40,0,0,640,320,{0,0,0,0},{70,40,640,320}};
+// The Series 7's and netBook's: no bezel. The 783x480 touch panel is the ADC's whole span under the
+// ROM's calibration (psion7_board.h): the printed strip left of the 640x480 LCD is 81 wide, the
+// one right of it 62. The keyboard deck below is as wide as the panel.
+constexpr RevoGeometry revoGeometrySeries7{783,480,326,783,480,0,0,81,0,640,480,{0,0,0,0},{0,0,783,480}};
+// The netPad's in landscape: the panel is the 640x240 LCD and the 43-wide printed command column
+// right of it (touch x 640 to 682, netpad_board.h). The body round it has a rubber grip at each end
+// standing a little above and below the middle, the navigation disc on the left grip and the two
+// function keys in the band under the LCD. All of it is the lid; there's no keyboard half.
+constexpr RevoGeometry revoGeometryNetPad{833,340,0,683,240,110,16,0,0,640,240,{0,0,0,0},{110,16,683,240}};
+// The same turned a quarter left: the command column on top, the disc below the LCD and the
+// function keys down the right.
+constexpr RevoGeometry revoGeometryNetPadPortrait{340,833,0,240,683,16,40,0,43,240,640,{0,0,0,0},{16,40,240,683}};
 // The Geofox One's touchpad in keyboard units: its recessed frame and the pad inside it.
 constexpr SDL_Rect revoGeofoxTouchpadFrame{256,30,260,140}, revoGeofoxTouchpad{264,37,244,126};
 inline const RevoGeometry& revoGeometry(RevoFamily family) {
@@ -1679,6 +1705,9 @@ inline const RevoGeometry& revoGeometry(RevoFamily family) {
         case RevoFamily::series5: return revoGeometrySeries5;
         case RevoFamily::osaris: return revoGeometryOsaris;
         case RevoFamily::geofox: return revoGeometryGeofox;
+        case RevoFamily::series7: return revoGeometrySeries7;
+        case RevoFamily::netPad: return revoGeometryNetPad;
+        case RevoFamily::netPadPortrait: return revoGeometryNetPadPortrait;
         default: return revoGeometryRevo;
     }
 }
@@ -1794,9 +1823,23 @@ inline RevoLayout revoDeviceLayout(bool keyboard, float scale = 1, RevoVariant v
 }
 // True for an entry of the Geofox One's tables (revoArt's own entries, not copies).
 bool revoGeofoxKey(const RevoKeyArt& key);
+// True for an entry of the Series 7's table, or the netPad's landscape or portrait table.
+bool revoSeries7Key(const RevoKeyArt& key);
+bool revoNetPadKey(const RevoKeyArt& key);
 // A key's matrix KeyId, keyInvalid for a silkscreen icon or a key off the matrix. The Geofox One's
 // 8x12 matrix uses its own KeyId range (geofoxKey), and its power switch has its own input.
+// The Series 7's matrix is keyIdSeries7Keyboard + column * 8 + row (psion7_keys.h), On/Off its
+// power input. The netPad's keys are FPGA bits (column 0, row the bit), as SocRevo::KeySpot.
 inline KeyId revoArtKey(const RevoKeyArt& key) {
+    if (revoSeries7Key(key)) {
+        if (key.row < 0 || key.column < 0) return keyInvalid;
+        if (key.column == 2 && key.row == 0) return keyIdPower;
+        return KeyId(keyIdSeries7Keyboard + key.column * 8 + key.row);
+    }
+    if (revoNetPadKey(key)) {
+        constexpr KeyId bits[] = {keyIdDown, keyIdRight, keyIdLeft, keyIdUp, keyIdFunction, keyIdBack, keyIdSelect};
+        return key.row >= 0 && key.row < 7 ? bits[key.row] : keyInvalid;
+    }
     if (revoGeofoxKey(key))
         return key.row >= 0 && key.column >= 0 ? geofoxKey(key.column, key.row) : keyIdPower;
     return key.row >= 0 && key.column >= 0 ? revoKey(key.column, key.row) : keyInvalid;

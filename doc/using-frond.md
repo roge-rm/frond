@@ -60,6 +60,9 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Psion Series 5 | EPOC R3, prototype R1 | 640×240 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
 | Oregon Osaris | EPOC R4 | 320×200 grey | CompactFlash | yes | yes | | IR phone or serial modem | PLP link |
 | Geofox One | EPOC R3 | 640×320 grey | PC Card | yes | yes | | IR phone, serial or PC Card modem | PLP link |
+| Psion Series 7 | EPOC R5 | 640×480 colour | CompactFlash, PC Card | yes | yes | | PC Card modem | PLP link |
+| Psion netBook | EPOC R5 | 640×480 colour | CompactFlash, PC Card | yes | yes | | PC Card Ethernet, WaveLAN or modem | PLP link |
+| Psion netPad | EPOC R5 | 640×240 or 240×640 colour | MMC | yes | yes | | WaveLAN or GSM/GPRS (see below) | PLP link |
 | **Linux, ARM** | | | | | | | | |
 | Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
@@ -74,6 +77,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](#hp-360lx).
 - The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](#psion-sibo).
 - The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](#psion-revo), [Series 5mx family](#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
+- The Series 7, netBook and netPad run EPOC R5. They have colour screens, cards and a serial or infrared PLP link. See [Psion Series 7, netBook and netPad](#psion-series-7-netbook-and-netpad).
 - The Zaurus clamshells run Sharp's Qtopia on Linux. Each takes its own NAND backup. The SL-C3000, SL-C3100 and SL-C3200 also need an internal CF image, which Frond can build. See [Sharp Zaurus setup](#sharp-zaurus-sl-c3000).
 
 What each device has, and what isn't done yet, is in [Availability and limits](#availability-and-limits) and its [Device notes](#device-notes).
@@ -90,6 +94,8 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
+
+Series 7, netBook and netPad sessions keep the firmware, RAM size, C: drive and mounted cards. The netPad also keeps its panel and case orientation. Save and stop the machine before switching between Exact and Fast. Export the machine from the app to move it with its card files.
 
 The 6 MiB E2 de-NVFS image is imported as Tungsten E2, with 32 MiB RAM by default and no NAND file needed. Its databases live in RAM, so save the session to keep them. The NOR must have the rePalm/Dmitry.GR card header at 0x20000, with the card running to the end of the image. Power and automatic sleep are disabled for this firmware; it stays awake while running.
 
@@ -113,6 +119,8 @@ ROM choices for the 68k devices, Zodiac and Psion models
 - The Series 5mx takes the UK build 260 ROM or the OEM build 254 ROM, and the MC218 takes the English build 259 ROM. The Series 5mx Pro takes a bootloader and an OS or boot card. See [Psion Series 5mx family](#psion-series-5mx-family).
 
 - The Series 5, Osaris and Geofox One each take a single EPOC ROM. Choose the RAM size when adding the machine. See [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
+
+- The Series 7 and netPad take their own firmware. The netBook takes a bootloader and an OS image and starts from CompactFlash. See [Psion Series 7, netBook and netPad](#psion-series-7-netbook-and-netpad).
 
 - The SIBO models each take a stock ROM. Choose the RAM size in Add device. Older clamshells can also take a 3-Link ROM. See [Psion SIBO](#psion-sibo).
 
@@ -154,6 +162,9 @@ Which file each device takes. The sections below cover the ones that need more.
 | Psion Series 5 | 6 MiB EPOC 1.01 (145) ROM, English, German, Italian or Dutch, or the known English 1.00 (113) dump with reconstructed kernel and loader code | none |
 | Oregon Osaris | 8 MiB EPOC 1.02 (209) ROM, English or French | none |
 | Geofox One | 8 MiB English EPOC 1.01 (146) ROM | none |
+| Psion Series 7 | English EPOC 1.05 (254), build 754 or 756, 12 or 16 MiB | none |
+| Psion netBook | 2 MiB v11 boot flash, `nb_bl_v011.bin` or `netbook.zip` | OS image: UK EPOC 1.05 (450), `OS.IMG` or `nb_450uk.zip`; optional raw CompactFlash image |
+| Psion netPad | 16 MiB German EPOC 1.40 (174) dump, or the English EPOC 1.75 (247) updater or matching flash | none |
 | Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
@@ -988,6 +999,16 @@ What each device has, beyond the [Devices](#devices) table. The Zodiac and the D
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 
+| | Series 7 | netBook | netPad |
+|---|---|---|---|
+| Sound and microphone | yes | yes | yes |
+| Serial and slow infrared | PLP, beaming and printing | PLP, beaming and printing | PLP, beaming and printing |
+| Network | PC Card modem | PC Card modem, Dacom Ethernet or WaveLAN, one at a time | WaveLAN tested on German 174, GSM/GPRS on English 247, one at a time |
+| Storage | CompactFlash and ATA PC Card | CompactFlash and ATA PC Card | MMC, 8 to 64 MiB |
+| Power controls | Lid, On/Off and Notify | Lid, On/Off and Notify | On/Off |
+| Barcode scanner | | | Symbol SSI |
+| Fast IR dock | | | greyed out |
+
 | SIBO model | Storage | Sound | Infrared | Serial |
 |---|---|---|---|---|
 | Series 3 and Pocket Book | two SSD slots | buzzer and dial tones | | 3-Link |
@@ -1127,6 +1148,20 @@ Frond also takes the known 6 MiB English Series 5 build 113 dump. It reconstruct
 - The Psion Revo instructions cover Cable and Infrared Remote Link, SIS installs, C: Files, backup, printing and dial-up. Assign a machine in Sync settings to sync Agenda. On the Geofox, open Agenda after a sync that changes alarms. [Psion Revo](#psion-revo)
 - To use a Geofox PC Card modem, eject the storage card and choose **Insert PC Card modem** in **Storage**. In EPOC Comms, open **Setup** and select **Serial port 1**. Use external power with the stock modem settings. For manual Hayes dialling, turn off **Add LF to outgoing CR** under **Tools → Translate codes**. Reopening a saved machine keeps the modem inserted and drops the call.
 - To dial from Web, install Message Suite 1.50 and the Geofox-One Messaging Patch for v1.5. In **Control panel → Modems**, edit **Psion Travel Modem** and set **Connect via** to **Serial (port 1)**. Under **Handshaking**, turn off **Terminal detect (DSR/DTR)** and **Carrier detect (DCD)**. Set a location in **Dialling**. In **Internet**, add a dial-up service with smart dialling and manual login off. Use `12` for the number and `guest` for the username and password. Leave **Use login script** off. In Web, choose **File → Open location** to dial and **File → Disconnect from Internet** to hang up.
+
+### Psion Series 7, netBook and netPad
+
+Choose the model and its firmware under **Add device → Psion**. The Series 7 takes 16 or 32 MiB of RAM, the netBook 32 or 64 MiB and the netPad 16, 32 or 64 MiB. Choose a reflective or transflective netPad panel and a landscape or portrait case. For an upright picture with the case in portrait, also turn the screen in EPOC.
+
+- The Series 7 takes a full 754 or 756 ROM. `Rom_4mb.img` is the Series 7's update for build 754. Run its accompanying updater inside EPOC.
+- For the netBook, select the boot flash and **OS image**. Frond puts `OS.IMG` in the root of a new 32 MiB FAT16 CompactFlash card, or on a copy of the raw card you choose. The stock loader installs EPOC in RAM. A soft reset can reuse the OS in RAM. A hard reset clears C: and loads EPOC from the card again, so keep the boot card or an exported copy.
+- **Storage** shows CompactFlash as D: and an ATA PC Card as E: on the Series 7 and netBook. On the netPad it shows MMC as D:. Eject a card from the guest before opening its Files on the host.
+- Use the Series 7 and netBook keyboards or your host keyboard. Tap the printed icons beside the LCD for EPOC shortcuts. On the netPad use the navigation disc and the icons next to the screen. Its On/Off button is in the running machine controls.
+- See [Psion Revo](#psion-revo) for the PLP link, SIS installs, C: Files, backups and printers. Contacts and Agenda sync passed on the Series 7 and netBook. Contacts passed on the German netPad, where the available Agenda app exits on launch.
+- For the Series 7 or netBook modem, eject the ATA card and turn on **PC Card modem** in **Connections**. On the netBook, **PC Card Ethernet** (Dacom) and **WaveLAN Wi-Fi** use the same slot. Series 7 WaveLAN is greyed out because the stock ROM has no WaveLAN driver.
+- netPad **GSM/GPRS** uses the English 247 firmware. Turn it on in **Connections**, then connect using EPOC's Internet settings. It shares its internal slot with WaveLAN. Reopening a session keeps the modem inserted. Connect again in EPOC to start a new call.
+- To send a barcode to a netPad scanner app, turn off Cable Remote Link in EPOC and choose **Scan barcode** in Frond.
+- netPad WaveLAN was tested on German 174. In EPOC, use **Ethernet → New → Settings from file** and choose the `Lucent.ETH` preset to get the radio settings. The Fast IR dock stays greyed out. The normal infrared link uses SIR.
 
 ## Troubleshooting
 

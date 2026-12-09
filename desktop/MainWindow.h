@@ -409,6 +409,14 @@ class MainWindow : public QMainWindow {
     QPushButton *siboDoor{}, *siboSlotA{}, *siboSlotB{};
     QStringList siboSsd;
     bool siboFactorySpell{false};
+    QCheckBox* waveLanCard{};
+    QString waveLanState;
+    QCheckBox* netPadGsmCard{};
+    QString netPadGsmState;
+    QCheckBox *psionPcModem{}, *netBookEthernet{};
+    QString psionPcModemState, netBookEthernetState;
+    QPushButton* netPadPower{};
+    QLabel* netPadDisplay{};
     QWidget *hpPanelKeys{}, *hpCfSocketRow{}, *hpPcCardRow{};
     QCheckBox *hpCfAdapter{}, *hpPcModem{}, *hpPcEthernet{};
     QString hpCfSocketState, hpPcCardState;

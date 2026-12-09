@@ -448,21 +448,23 @@ bool EndsBlock(uint32_t w, uint32_t pc, bool thumb) {
 // The models that run Fast blocks (cpuArm920SetJit): the ARM920T and the ARM710T.
 inline bool jitPrvFastBlocksModel(const ArmCpu *cpu) {
     const ArmCpuModel m = cpuGetModel(cpu);
-    return m == ArmCpuModel::arm920t || m == ArmCpuModel::arm710t || m == ArmCpuModel::arm7100;
+    return m == ArmCpuModel::arm920t || m == ArmCpuModel::arm710t || m == ArmCpuModel::arm7100 ||
+           m == ArmCpuModel::sa1100;
 }
 
 struct TickModel {
     bool on = false;
     uint8_t core = 0;
     unsigned shift = 0;
+    uint32_t fetchClocks = 0, issueScale = 1;
 
     uint64_t Ticks(bool thumb, uint32_t instruction) const {
         const uint64_t n = thumb && instruction > 0xffff ? 2 : 1;
         if (!shift) return on ? cost::jitInstructionCost(thumb, instruction, cost::Core(core)) : 1;
         const uint64_t c = on ? cost::jitInstructionCost(thumb, instruction, cost::Core(core)) : n;
-        return (c << shift) | n;
+        return ((c * issueScale + fetchClocks) << shift) | n;
     }
-    uint64_t Failed() const { return shift ? (uint64_t(1) << shift) | 1 : 1; }
+    uint64_t Failed() const { return shift ? (uint64_t(issueScale + fetchClocks) << shift) | 1 : 1; }
 };
 
 TickModel jitPrvTickModel(ArmCpu *cpu) {
@@ -471,6 +473,8 @@ TickModel jitPrvTickModel(ArmCpu *cpu) {
     m.on = cpuJitCostCore(cpu, &core);
     m.core = core;
     m.shift = jitPrvFastBlocksModel(cpu) ? 32 : 0;
+    m.fetchClocks = cpuSa1100FetchClocks(cpu);
+    m.issueScale = cpuSa1100JitIssueScale(cpu);
     return m;
 }
 
@@ -492,7 +496,7 @@ struct Snapshot final : public A32::CodeSnapshot {
     uint32_t splitAt = ~0u;  // the marked pc the snapshot stopped before (startBlocks), which ends the block
     size_t next = 0;
     bool arm920 = false;
-    bool pageBound = false;
+    unsigned codeBoundaryShift = 0;
     bool startBlocks = false;  // cpuJitAccessPcsStartBlocks when fetched: a marked pc only ever starts the block
     uint32_t ttb = 0, firstPc = 0;
     uint8_t permissionTag = 0;
@@ -530,7 +534,7 @@ struct Snapshot final : public A32::CodeSnapshot {
 
     bool PreCodeReadHook(bool thumb, A32::VAddr pc, A32::IREmitter &ir) override {
         if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) stats.translated++;
-        if (pageBound && (pc >> 12) != (base >> 12)) {
+        if (codeBoundaryShift && (pc >> codeBoundaryShift) != (base >> codeBoundaryShift)) {
             ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
             return false;
         }
@@ -561,6 +565,7 @@ struct Env final : public A32::UserCallbacks {
     // Otherwise (Fast blocks) code pages are watched by physical page and 64-byte line through the lean
     // path's stores (jitCodeWrittenPa), so the guest's I-cache invalidations change nothing.
     bool lineBound = false;
+    unsigned codeBoundaryShift = 0;
     std::unordered_map<uint32_t, std::vector<uint32_t>> byPa;  // Fast blocks: virtual code pages by physical page
     uint64_t blocks = 0, instructions = 0;
     A32::Jit *jit = nullptr;
@@ -1517,6 +1522,9 @@ struct Env final : public A32::UserCallbacks {
     // the next run (return stack buffer, halt flags, exclusive monitor, FP control), so a
     // load starts from the same state as a fresh process.
     void Clear() {
+        // StrongARM idle switches may request another clear before this level runs. Its translations
+        // are already gone and the JIT state reset is still pending.
+        if (resetState && cpuGetModel(cpu) == ArmCpuModel::sa1100) return;
         stats.clears++;
         ClearCode();
         resetState = true;
@@ -2168,8 +2176,7 @@ struct Env final : public A32::UserCallbacks {
     bool PreCodeReadHook(bool thumb, A32::VAddr pc, A32::IREmitter &ir) override {
         const auto start = A32::LocationDescriptor{ir.block.Location()}.PC();
         if (pc == start) stats.translated++;
-        const bool arm7100 = cpuGetModel(cpu) == ArmCpuModel::arm7100;
-        if ((lineBound && (pc >> 5) != (start >> 5)) || (arm7100 && (pc >> 12) != (start >> 12))) {
+        if (codeBoundaryShift && (pc >> codeBoundaryShift) != (start >> codeBoundaryShift)) {
             ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
             return false;
         }
@@ -2244,7 +2251,7 @@ struct Env final : public A32::UserCallbacks {
     std::unique_ptr<A32::CodeSnapshot> SnapshotCode(A32::VAddr pc, bool thumb, bool whole) override {
         auto s = std::make_unique<Snapshot>();
         s->arm920 = arm920;
-        s->pageBound = cpuGetModel(cpu) == ArmCpuModel::arm7100;
+        s->codeBoundaryShift = codeBoundaryShift;
         s->startBlocks = arm920 && cpuJitAccessPcsStartBlocks(cpu);
         s->pid = fcse ? cpuGetPid(cpu) : 0;
         s->codeKey = codeKey;
@@ -2276,7 +2283,7 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t limit = maxInstructions ? maxInstructions : 1024;
         uint32_t at = pc;
         for (uint32_t n = 0; n < limit; n++) {
-            if (s->pageBound && (at >> 12) != (pc >> 12)) break;
+            if (codeBoundaryShift && (at >> codeBoundaryShift) != (pc >> codeBoundaryShift)) break;
             const uint32_t i = word(at);
             const uint32_t w = s->words[i];
             const bool plain = s->fetched[i] && cpuJitPlain(cpu, at, w, thumb) && TrackableCode(CodePageOf(at) << 12);
@@ -2342,7 +2349,7 @@ struct Env final : public A32::UserCallbacks {
         if (ttbTags && s.codeKey != codeKey) return false;
         // A queued block may be ready while another page is running. Keep blocks from
         // a new mapping out until the entry check has dropped the old page.
-        if (s.pageBound && Arm710RomChanged(s.base)) return false;
+        if (arm7100 && Arm710RomChanged(s.base)) return false;
         // Fetched under another PID below 32 MB: the words are checked again at their MVA, which reads the
         // same under every PID. The block keeps the tag it was queued under, that PID's, so it only runs
         // there. PID 0's slot 0 has no MVA of its own. Code from 32 MB up reads the same under every PID.
@@ -3099,13 +3106,16 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
 #endif
     A32::UserConfig conf;
     conf.callbacks = &e;
-    // The ARM710 boards use ARMv4T blocks and the lean path's pages, with PID 0.
+    const auto model = cpuGetModel(j->cpu);
+    const bool strongArm = model == ArmCpuModel::sa1100;
     e.arm920 = jitPrvFastBlocksModel(j->cpu);
-    e.fcse = cpuGetModel(j->cpu) == ArmCpuModel::arm920t || j->xscaleFcse;
+    e.fcse = model == ArmCpuModel::arm920t || strongArm || j->xscaleFcse;
     e.lineBound = e.arm920 && j->singleStep;
+    e.codeBoundaryShift = e.lineBound || strongArm ? 5 : model == ArmCpuModel::arm7100 ? 12 : 0;
     e.keepOn = (e.arm920 || e.fcse) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
     e.watchTables = j->xscaleFcse;
-    conf.arch_version = e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
+    conf.arch_version = strongArm ? A32::ArchVersion::v4
+                                 : e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
     const bool arm7100 = e.arm7100 = cpuGetModel(j->cpu) == ArmCpuModel::arm7100;
     // The ARM710A accounts for the fetches after one block.
     if (e.lineBound || arm7100)
@@ -3188,7 +3198,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // User mode can't write the control byte, so its MSRs all take the callback.
     conf.psr_inline_interrupt_mask = privileged;
     // The ARM710 cores have no Q flag.
-    conf.no_q_flag = arm7100 || cpuGetModel(j->cpu) == ArmCpuModel::arm710t;
+    conf.no_q_flag = strongArm || arm7100 || model == ArmCpuModel::arm710t;
     conf.coprocessors[15] = std::make_shared<Cp15Coprocessor>(&e);
     l->wmmx[0] = std::make_shared<WmmxCoprocessor>(&e, false);
     l->wmmx[1] = std::make_shared<WmmxCoprocessor>(&e, true);
@@ -3217,14 +3227,17 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep) {
     auto *j = new FrondJit;
     j->cpu = cpu;
     j->singleStep = singleStep;
-    j->maxUnchecked = singleStep ? 1 : cpuGetModel(cpu) == ArmCpuModel::arm7100 ? arm7100JitMaxInstructions
-                                                                             : jitPrvMaxUnchecked(cpu);
+    const auto model = cpuGetModel(cpu);
+    // StrongARM keeps short blocks so an uncached fetch cannot run past a hardware event.
+    j->maxUnchecked = singleStep ? 1 : model == ArmCpuModel::sa1100 ? 8
+                                      : model == ArmCpuModel::arm7100 ? arm7100JitMaxInstructions
+                                                                     : jitPrvMaxUnchecked(cpu);
     const char *branches = getenv("FROND_QUEUED_BRANCHES");
     if (branches && (strcmp(branches, "2") == 0 || strcmp(branches, "4") == 0))
         j->queuedBranches = unsigned(branches[0] - '0');
     j->hot = jitPrvFastBlocksModel(cpu) && singleStep ? 1 : jitPrvHot();
     j->mode = jitPrvCompileThread();
-    j->ahead = cpuGetModel(cpu) == ArmCpuModel::arm7100 ? 0 : jitPrvAhead(j->mode);
+    j->ahead = (model == ArmCpuModel::arm7100 || model == ArmCpuModel::sa1100) ? 0 : jitPrvAhead(j->mode);
     jitPrvMakeLevel(j, true);
     // The user level too, though some guests never run in user mode: making a JIT takes
     // 5-10 ms (its prelude and memory fallbacks), which here falls in session loading

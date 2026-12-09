@@ -42,10 +42,13 @@ inline std::string sdCreateSizes(int32_t deviceType) {
 
 // A raw image this device takes: whole sectors within the profile's bounds.
 inline bool sdImageFits(int32_t deviceType, uint64_t bytes) {
-    return frondSdFile::validPayloadSize(bytes) && deviceProfileSdSizeValid5(deviceType, bytes);
+    return frondSdFile::validPayloadSize(bytes) &&
+           (deviceTypeIsPsionThera5(deviceType) || deviceProfileSdSizeValid5(deviceType, bytes));
 }
 
 inline std::string sdImageSizes(int32_t deviceType) {
+    if (deviceTypeIsPsionThera5(deviceType)) return "Use a raw ATA PC Card image aligned to 512 bytes.";
+    if (deviceType == deviceTypePsionNetPad) return "Use a raw MMC image of 8 to 64 MiB with a legacy MMC capacity.";
     const auto* profile = deviceProfile5(deviceType);
     const uint64_t most = std::min<uint64_t>(profile ? profile->sdMax : frondSdFile::maxPayloadBytes,
                                              frondSdFile::maxPayloadBytes);

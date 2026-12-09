@@ -105,7 +105,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
-    const auto images = tr("Firmware images (*.bin *.rom *.zip *.exe *.prc *.nbf *.DBK *.dbk *.raw);;All files (*)");
+    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.DBK *.dbk *.raw);;All files (*)");
     auto field = [&](const QString& label, const QString& key, QLabel** labelWidget, const QString& filter) {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit(this);
@@ -142,7 +142,9 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         psionBootMode->addItem(tr("CompactFlash boot card"));
         form->addRow(tr("Boot source"), psionBootMode);
         psionBoot = field(tr("OS image (SYS$ROM.BIN)"), "psionBoot", &psionBootLabel,
-                          tr("Boot images (*.bin *.img *.raw);;All files (*)"));
+                          tr("Boot images (*.bin *.img *.raw *.zip);;All files (*)"));
+        netBookCard = field(tr("CompactFlash image (optional)"), "netBookCard", &netBookCardLabel,
+                           tr("Disk images (*.img *.raw);;All files (*)"));
         connect(psionBootMode, &QComboBox::currentIndexChanged, psionBoot, &QLineEdit::clear);
 
         cfMode = new QComboBox(this);
@@ -201,6 +203,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         form->setRowVisible(treoChoice, !variants.isEmpty());
         const bool zaurus = frondFirmware::isZaurus(selected);
         const bool psionPro = frondFirmware::isPsionPro(selected);
+        const bool netBook = frondFirmware::isNetBook(selected);
         const bool bootNand = frondFirmware::singleNandDevice(selected);
         const bool none = treo || bootNand || frondFirmware::profile(selected).nandSize == 0;
         form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !frondFirmware::isPsion(selected));
@@ -228,6 +231,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
+                                 : netBook ? tr("Boot flash (v011)")
+                                 : frondFirmware::isNetPad(selected) ? tr("ROM image or updater")
                                  : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ||
                                    frondFirmware::isHp360lx(selected) ? tr("ROM image")
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
@@ -241,9 +246,12 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         }
         if (psionBootMode) {
             form->setRowVisible(psionBootMode, psionPro);
-            form->setRowVisible(psionBootLabel, psionPro);
-            psionBootLabel->setText(psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
-            nor->setPlaceholderText(psionPro && frondFirmware::ready(this->root, selected) ? tr("Use imported bootloader") : QString());
+            form->setRowVisible(psionBootLabel, psionPro || netBook);
+            form->setRowVisible(netBookCardLabel, netBook);
+            psionBootLabel->setText(netBook ? tr("OS image (OS.IMG or ZIP)") :
+                                   psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
+            nor->setPlaceholderText((psionPro || netBook) && frondFirmware::ready(this->root, selected)
+                                    ? tr("Use imported bootloader") : QString());
         }
         if (cfMode) {
             form->setRowVisible(cfMode, microdrive);
@@ -353,6 +361,7 @@ QStringList FirmwareDialog::chosenCards() const {
     return {cards[0]->currentData().toString(), cards[1]->currentData().toString()};
 }
 QString FirmwareDialog::psionBootSource() const { return psionBoot ? psionBoot->text() : QString(); }
+QString FirmwareDialog::netBookCardSource() const { return netBookCard ? netBookCard->text().trimmed() : QString(); }
 bool FirmwareDialog::psionBootUsesCard() const { return psionBootMode && psionBootMode->currentIndex() == 1; }
 
 QString FirmwareDialog::importImages() {
@@ -362,19 +371,24 @@ QString FirmwareDialog::importImages() {
         if (error.isEmpty()) stored = chosen;
         return error;
     }
-    const auto detected = chosen == Device::automatic ? frondFirmware::detectDevice(nor->text()) : chosen;
+    const auto detected = chosen == Device::automatic ? frondFirmware::detectPicked(nor->text()) : chosen;
     if (frondFirmware::isMde(detected) && nor->text().isEmpty() && mdeChoice->currentIndex() >= 0) {
         stored = detected;
         return {};
     }
-    if (frondFirmware::isPsionPro(detected) && psionBootMode) {
+    if (frondFirmware::psionBootSetup(detected) && psionBootMode) {
+        const bool netBook = frondFirmware::isNetBook(detected);
         const bool reuse = nor->text().isEmpty() && frondFirmware::ready(root, detected);
         if (!reuse) {
             const auto error = frondFirmware::validateFiles(detected, nor->text(), {});
             if (!error.isEmpty()) return error;
         }
-        if (const auto error = frondFirmware::validatePsionProBoot(psionBootSource(), psionBootUsesCard()); !error.isEmpty())
-            return error;
+        if (const auto error = frondFirmware::validatePsionBoot(detected, psionBootSource(), !netBook && psionBootUsesCard());
+            !error.isEmpty()) return error;
+        if (netBook && !netBookCardSource().isEmpty()) {
+            if (const auto error = frondFirmware::validatePsionBoot(detected, netBookCardSource(), true); !error.isEmpty())
+                return error;
+        }
         if (reuse) {
             stored = detected;
             return {};
@@ -644,7 +658,29 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     geofoxKeyboardLabel->setBuddy(geofoxKeyboard);
     modelRow->addWidget(geofoxKeyboardLabel);
     modelRow->addWidget(geofoxKeyboard, 1);
+    strongArmRam = new QComboBox(this);
+    strongArmRam->setObjectName("strongArmRam");
+    strongArmRam->addItem(tr("Default"), 0);
+    strongArmRamLabel = new QLabel(tr("RAM"), this);
+    strongArmRamLabel->setBuddy(strongArmRam);
+    ramRow->addWidget(strongArmRamLabel);
+    ramRow->addWidget(strongArmRam, 1);
     layout->addLayout(ramRow);
+    netPadSettings = new QWidget(this);
+    auto* netPadForm = new QFormLayout(netPadSettings);
+    netPadForm->setContentsMargins(0, 0, 0, 0);
+    netPadPanel = new QComboBox(netPadSettings);
+    netPadPanel->setObjectName("netPadPanel");
+    netPadPanel->addItems({tr("Reflective"), tr("Transflective")});
+    netPadPanel->setCurrentIndex(prefs.netPadTransflective ? 1 : 0);
+    netPadForm->addRow(tr("Panel type"), netPadPanel);
+    netPadOrientation = new QComboBox(netPadSettings);
+    netPadOrientation->setObjectName("netPadOrientation");
+    netPadOrientation->addItems({tr("Landscape"), tr("Portrait")});
+    netPadOrientation->setCurrentIndex(prefs.netPadPortrait ? 1 : 0);
+    netPadForm->addRow(tr("Case orientation"), netPadOrientation);
+    connect(netPadOrientation, &QComboBox::currentIndexChanged, this, [this] { setDevice(device); });
+    layout->addWidget(netPadSettings);
     workaboutSettings = new QWidget(this);
     auto* workaboutForm = new QFormLayout(workaboutSettings);
     workaboutForm->setContentsMargins(0, 0, 0, 0);
@@ -696,6 +732,9 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
         jogControls->addItem(frondSessions::jogControlsLabel(jog, false), int(jog));
     jogControlsLabel->setBuddy(jogControls);
     showKeyboard->setChecked(prefs.showKeyboard);
+    connect(showKeyboard, &QCheckBox::toggled, this, [this] {
+        if (deviceTypeIsPsionStrongArm5(int(device))) setDevice(device);
+    });
     jogControls->setCurrentIndex(jogControls->findData(int(prefs.jogControls)));
     jogLandscapeLabel = new QLabel(tr("Jog in landscape"), display);
     jogLandscape = new QComboBox(display);
@@ -1148,7 +1187,7 @@ void fillSpeedBox(QComboBox* box, bool m68k, const QString& name) {
     box->setCurrentIndex(std::max(0, box->findData(m68k && name == QLatin1String("8x") ? QStringLiteral("uncapped") : name)));
 }
 
-int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControls jog) {
+int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControls jog, bool portrait) {
     const auto& display = frondFirmware::profile(device).frontend;
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
     if (frondFirmware::isZaurus(device)) {
@@ -1169,7 +1208,7 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
     } else if (frondFirmware::isPsion(device)) {
         // The core's Psion bodies (RevoGeometry): the lid and keyboard, or with the keyboard
         // hidden only the touch panel and its printed names.
-        const auto fit = psionWindowFit(int(device), keyboard);
+        const auto fit = psionWindowFit(int(device), keyboard, portrait);
         width = fit.width;
         height = fit.height;
     } else if (frondFirmware::isTreo(device)) {
@@ -1254,6 +1293,13 @@ frondSessions::Preferences MachineSettings::values() const {
     if (deviceTypeIsWorkabout5(int(device))) {
         prefs.workaboutSerial = workaboutSerial->currentData().toString();
         prefs.workaboutNicd = workaboutBattery->currentData().toBool();
+    }
+    if (newMachine && deviceTypeIsPsionStrongArm5(int(device))) {
+        prefs.strongArmRamMib = strongArmRam->currentData().toInt();
+        if (frondFirmware::isNetPad(device)) {
+            prefs.netPadTransflective = netPadPanel->currentIndex() == 1;
+            prefs.netPadPortrait = netPadOrientation->currentIndex() == 1;
+        }
     }
     if (newMachine && int(device) == deviceTypePsionSeries5) prefs.series5RamMib = series5Ram->currentData().toInt();
     if (newMachine && int(device) == deviceTypeOregonOsaris) prefs.osarisRamMib = osarisRam->currentData().toInt();
@@ -1470,6 +1516,19 @@ void MachineSettings::setDevice(Device device) {
                 siboRam->addItem(tr("%1 KiB").arg(size), size);
         siboRam->setCurrentIndex(std::max(0, siboRam->findData(saved)));
     }
+    const bool strongArmSetup = newMachine && deviceTypeIsPsionStrongArm5(int(device));
+    strongArmRamLabel->setVisible(strongArmSetup);
+    strongArmRam->setVisible(strongArmSetup);
+    netPadSettings->setVisible(newMachine && frondFirmware::isNetPad(device));
+    if (strongArmSetup) {
+        const int saved = strongArmRam->count() > 1 ? strongArmRam->currentData().toInt() : originalPreferences.strongArmRamMib;
+        strongArmRam->clear();
+        strongArmRam->addItem(tr("Default"), 0);
+        for (const int mib : {16, 32, 64})
+            if (deviceProfileSupportsRam5(int(device), unsigned(mib) << 20))
+                strongArmRam->addItem(tr("%1 MiB").arg(mib), mib);
+        strongArmRam->setCurrentIndex(std::max(0, strongArmRam->findData(saved)));
+    }
     const bool series5Setup = newMachine && int(device) == deviceTypePsionSeries5;
     series5RamLabel->setVisible(series5Setup);
     series5Ram->setVisible(series5Setup);
@@ -1526,7 +1585,7 @@ void MachineSettings::setDevice(Device device) {
     if (automaticScale && device != Device::automatic) {
         const QSignalBlocker blocked(windowScale);
         windowScale->setValue(fittingScaleQuarters(device, showKeyboard->isChecked(),
-            frondSessions::JogControls(jogControls->currentData().toInt())));
+            frondSessions::JogControls(jogControls->currentData().toInt()), netPadOrientation->currentIndex() == 1));
         scaleLabel->setText(tr("Size: %1×").arg(windowScale->value() / 4.0));
     }
 }

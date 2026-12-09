@@ -13,21 +13,23 @@
 // The index of the entry of a segment's 64 line tags that equals base, or 64. Valid lines hold their 32-byte
 // aligned address and invalid ones 1, and a segment never holds two valid lines with one address, so at most one
 // matches and the search order doesn't change the answer.
+template <unsigned ways = 64>
 static inline unsigned arm920FindTag(const uint32_t* tags, uint32_t base) {
+    static_assert(ways == 32 || ways == 64);
 #if defined(__SSE2__)
     const __m128i t = _mm_set1_epi32(int(base));
     const auto mask = [&](unsigned i) {
         const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(tags + i));
         return unsigned(_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(v, t))));
     };
-    for (unsigned i = 0; i < 64; i += 16) {
+    for (unsigned i = 0; i < ways; i += 16) {
         const unsigned m = mask(i) | mask(i + 4) << 4 | mask(i + 8) << 8 | mask(i + 12) << 12;
         if (m) return i + unsigned(__builtin_ctz(m));
     }
     return 64;
 #elif defined(__aarch64__)
     const uint32x4_t t = vdupq_n_u32(base);
-    for (unsigned i = 0; i < 64; i += 16) {
+    for (unsigned i = 0; i < ways; i += 16) {
         const uint32x4_t c = vorrq_u32(vorrq_u32(vceqq_u32(vld1q_u32(tags + i), t), vceqq_u32(vld1q_u32(tags + i + 4), t)),
                                        vorrq_u32(vceqq_u32(vld1q_u32(tags + i + 8), t), vceqq_u32(vld1q_u32(tags + i + 12), t)));
         if (vmaxvq_u32(c))
@@ -36,7 +38,7 @@ static inline unsigned arm920FindTag(const uint32_t* tags, uint32_t base) {
     }
     return 64;
 #else
-    for (unsigned i = 0; i < 64; ++i)
+    for (unsigned i = 0; i < ways; ++i)
         if (tags[i] == base) return i;
     return 64;
 #endif
@@ -77,6 +79,9 @@ struct Arm920DataCache {
     Arm920DataGuard guard;
     // Fast and boards with coherent data memory both keep cacheable data in backing memory.
     bool lean, coherent;
+    bool sa1100;
+    bool sa1100BurstZeroBank;
+    uint8_t saMiniVictim[8];
     // check accepts every range inside the RAM region (reads and writes): supported answers those itself, and
     // with coherent set an access whose 32-byte line is all in RAM goes straight to RAM, as access would after
     // its checks.
@@ -108,7 +113,14 @@ struct Arm920DataCache {
         return true;
     }
     Arm920DataResult access(uint32_t va, uint64_t translation, unsigned size, bool write,
-                           void* data, bool enabled, bool roundRobin);
+                           void* data, bool enabled, bool roundRobin, bool writeBuffer = true);
+    template <bool write>
+    Arm920DataResult accessSa1100Word(uint32_t va, uint64_t translation, void* data, bool enabled, bool writeBuffer);
+
+   private:
+    template <unsigned fixedSize = 0, int fixedWrite = -1, bool strongArm = false>
+    Arm920DataResult accessImpl(uint32_t va, uint64_t translation, unsigned size, bool write,
+                                void* data, bool enabled, bool roundRobin, bool writeBuffer);
 };
 
 #endif

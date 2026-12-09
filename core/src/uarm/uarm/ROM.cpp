@@ -1,6 +1,7 @@
 //(c) uARM project    https://github.com/uARM-Palm/uARM    uARM@dmitry.gr
 
 #include "ROM.h"
+#include "rom_read_hook.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +20,9 @@ struct ArmRom {
     bool protectedFlash;
     RomWriteHook writeHook;
     void *writeHookContext;
+    RomReadHook readHook;
+    void* readHookContext;
+    uint32_t readOverrideStart, readOverrideEnd;
 };
 
 template <int size>
@@ -66,6 +70,16 @@ static bool access(uint8_t *source, void *bufP) {
     return true;
 }
 
+template <int size>
+static bool romRead(ArmRom* rom, uint32_t pa, void* bufP, uint32_t* backing) {
+    if (rom->readHook && pa >= rom->readOverrideStart && uint64_t(pa) + size <= rom->readOverrideEnd) {
+        alignas(uint64_t) uint8_t data[size];
+        rom->readHook(rom->readHookContext, pa, size, data);
+        return access<size>(data, bufP);
+    }
+    return access<size>((uint8_t*)backing + (pa - rom->base), bufP);
+}
+
 template <int size, bool write>
 bool romAccessF(void *userData, uint32_t pa, void *bufP) {
     struct ArmRom *rom = (struct ArmRom *)userData;
@@ -74,7 +88,7 @@ bool romAccessF(void *userData, uint32_t pa, void *bufP) {
         return rom->protectedFlash;
     }
 
-    return access<size>((uint8_t *)rom->data + (pa - rom->base), bufP);
+    return romRead<size>(rom, pa, bufP, rom->data);
 }
 
 #define DECLARE_ACCESS_F_SIZE(sz)                                                \
@@ -127,7 +141,7 @@ template <int size>
 bool romInstructionFetch(void *userData, uint32_t pa, void *bufP) {
     struct ArmRom *rom = (struct ArmRom *)userData;
 
-    return access<size>((uint8_t *)rom->dataPeephole + (pa - rom->base), bufP);
+    return romRead<size>(rom, pa, bufP, rom->dataPeephole);
 }
 
 template bool romInstructionFetch<1>(void *userData, uint32_t pa, void *bufP);
@@ -143,7 +157,9 @@ uint32_t romGetSize(struct ArmRom *rom) { return rom->size; }
 void *romGetData(struct ArmRom *rom) { return rom->data; }
 
 void *romResolveAddress(struct ArmRom *rom, uint32_t pa, uint32_t size) {
-    if (pa < rom->base || uint64_t(pa) + size > uint64_t(rom->base) + rom->size) return nullptr;
+    const uint64_t end = uint64_t(pa) + size;
+    if (pa < rom->base || end > uint64_t(rom->base) + rom->size) return nullptr;
+    if (rom->readHook && pa < rom->readOverrideEnd && end > rom->readOverrideStart) return nullptr;
 
     return reinterpret_cast<uint8_t *>(rom->data) + (pa - rom->base);
 }
@@ -181,6 +197,13 @@ void romSetProtectedFlash(ArmRom* rom) { rom->protectedFlash = true; }
 void romSetWriteHook(ArmRom* rom, RomWriteHook hook, void *context) {
     rom->writeHook = hook;
     rom->writeHookContext = context;
+}
+
+void romSetReadHook(ArmRom* rom, uint32_t start, uint32_t end, RomReadHook hook, void* context) {
+    rom->readHook = hook;
+    rom->readHookContext = context;
+    rom->readOverrideStart = start;
+    rom->readOverrideEnd = end;
 }
 
 void romRelease(struct ArmRom *rom) {

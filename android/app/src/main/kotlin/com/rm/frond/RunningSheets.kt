@@ -53,7 +53,7 @@ object RunningSheets {
         SdCard.State.UNKNOWN -> CardIcon.NONE
     }
 
-    enum class CardRow { SLOT, LINKED, INSERT_LINKED, FILES, EJECT, INSERT, EXPORT_IMAGE, CREATE_CF, IMPORT_CF_IMAGE, TRY_AGAIN, WRITE_PROTECT, INSERT_PALM_WIFI, EJECT_PALM_WIFI, UNLINK }
+    enum class CardRow { SLOT, LINKED, INSERT_LINKED, FILES, EJECT, INSERT, EXPORT_IMAGE, CREATE_CF, IMPORT_CF_IMAGE, CREATE_PC_CARD, IMPORT_PC_CARD, TRY_AGAIN, WRITE_PROTECT, INSERT_PALM_WIFI, EJECT_PALM_WIFI, UNLINK }
 
     // linked: the empty slot has a linked card; linkedFree: that card can go in now.
     // `n` is the slot: 1 for the second SD slot. `oldPlace`: a frond-68k card not in Cards yet,
@@ -78,7 +78,10 @@ object RunningSheets {
             SdCard.State.UNKNOWN -> rows += CardRow.TRY_AGAIN
         }
         if (oldPlace || device.zaurus && state == SdCard.State.INSERTED) rows -= CardRow.FILES
-        if (cf && (state == SdCard.State.NONE || state == SdCard.State.EJECTED)) rows += listOf(CardRow.CREATE_CF, CardRow.IMPORT_CF_IMAGE)
+        if (state == SdCard.State.NONE || state == SdCard.State.EJECTED) {
+            if (cf) rows += listOf(CardRow.CREATE_CF, CardRow.IMPORT_CF_IMAGE)
+            if (n == 0 && device.psionSeries7Family) rows += listOf(CardRow.CREATE_PC_CARD, CardRow.IMPORT_PC_CARD)
+        }
         if (unlinkable && !oldPlace && state != SdCard.State.UNKNOWN) rows += CardRow.UNLINK
         // frond-68k's stick takes its protection from Cards when it goes in.
         if ((cf || (device.memoryStick && !device.runs68k && n == 0) || device.sdWriteProtection) &&
@@ -116,7 +119,7 @@ object RunningSheets {
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED
         if (device.camera) rows += DisplayRow.CAMERA
-        if (device.epoc && !device.geofox) rows += DisplayRow.PSION_CASE
+        if (device.epoc && !device.geofox && !device.netPad) rows += DisplayRow.PSION_CASE
         return rows
     }
 
