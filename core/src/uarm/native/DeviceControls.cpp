@@ -4276,51 +4276,37 @@ void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, in
         return held ? c*0.72f : c;
     });
 
-    // The end face: power a round dark button in a lit ring, the others short upright chrome bars
-    // with their marks right of them, turned a quarter clockwise like the front's.
+    // The end face: five wide, low chrome slits lying along the band, each with its mark right of
+    // it, the marks turned a quarter clockwise like the front's.
     const Rgb endInk{42,40,44};
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         if(b.bounds.y<rx5915EndTop)continue;
         const bool held=down(b.key);
         const float cy=b.bounds.y+b.bounds.h*0.5f;
-        if(b.key==keyIdPower) {
-            const float px=ox+b.bounds.x+b.bounds.w*0.5f,r=5.6f;
-            auto d=[&](float x,float y) {return std::hypot(x-px,y-cy)-r;};
-            canvas.paint(px-9,cy-9,px+9,cy+9,[&](float x,float y) {return canvas.edge(d(x,y)-1.1f);},
-                         [&](float,float y,Rgb) {return mix(Rgb{224,222,224},Rgb{120,118,120},clamp01((y-cy+r)/(2*r)));});
-            canvas.paint(px-9,cy-9,px+9,cy+9,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
-                Rgb c=mix(Rgb{92,90,94},Rgb{50,48,52},clamp01((y-cy+r)/(2*r)));
-                c=c+Rgb{30,30,30}*clamp01(1-std::hypot(x-px+1.5f,y-cy+2)/3);
-                return held ? c*0.6f : c;
-            });
-            // The power mark, turned like the other marks: a ring open towards the right with a
-            // stroke into the gap.
-            canvas.paint(px-6,cy-6,px+6,cy+6,[&](float x,float y) {
-                const float u=y-cy,v=px-x;
-                const float ring=arc(u,v,0,0,2.9f,degrees(-50),degrees(230));
-                return canvas.edge(std::min(ring,segment(u,v,0,-3.9f,0,-0.6f))-0.55f);
-            },[&](float,float,Rgb) {return held ? Rgb{150,148,152} : Rgb{200,198,202};});
-            continue;
-        }
         const float sink=held ? 0.6f : 0;
-        const SDL_Rect bar{ox+b.bounds.x+3,b.bounds.y+2,6,b.bounds.h-4};
-        auto ds=[&](float x,float y) {return deviceRoundedDistance(bar,2.5f,x,y);};
-        canvas.paint(bar.x-3,bar.y-3,bar.x+bar.w+3,bar.y+bar.h+3,[&](float x,float y) {return canvas.edge(ds(x,y)-1);},
+        const SDL_Rect bar{ox+b.bounds.x+6,b.bounds.y+4,44,b.bounds.h-8};
+        auto ds=[&](float x,float y) {return deviceRoundedDistance(bar,2.8f,x,y);};
+        canvas.paint(bar.x-3,bar.y-3,bar.x+bar.w+3,bar.y+bar.h+3,[&](float x,float y) {return canvas.edge(ds(x,y)-1.1f);},
                      [](float,float,Rgb) {return Rgb{40,38,42};});
-        canvas.paint(bar.x-3,bar.y-3,bar.x+bar.w+3,bar.y+bar.h+3,[&](float x,float y) {return canvas.edge(ds(x-sink,y)+0.4f);},
-                     [&](float x,float,Rgb) {
-            const float u=clamp01((x-sink-bar.x)/bar.w);
-            const Rgb c=u<0.45f ? mix(Rgb{252,252,254},Rgb{226,226,230},u/0.45f) : mix(Rgb{226,226,230},Rgb{150,150,156},(u-0.45f)/0.55f);
+        canvas.paint(bar.x-3,bar.y-3,bar.x+bar.w+3,bar.y+bar.h+3,[&](float x,float y) {return canvas.edge(ds(x,y-sink)+0.3f);},
+                     [&](float,float y,Rgb) {
+            // Rounded across: lit along its top, darker below the middle.
+            const float v=clamp01((y-sink-bar.y)/bar.h);
+            const Rgb c=v<0.4f ? mix(Rgb{252,252,254},Rgb{224,224,228},v/0.4f) : mix(Rgb{224,224,228},Rgb{140,140,146},(v-0.4f)/0.6f);
             return held ? c*0.68f : c;
         });
-        // The mark, 11 units across, right of the bar.
+        // The mark, 11 units across, right of the slit.
         const float gx=bar.x+bar.w+12.f,gy=cy;
         canvas.paint(gx-8,gy-8,gx+8,gy+8,[&](float x,float y) {
             const float u=(y-gy)*1.25f,v=(gx-x)*1.25f;
             float d=1e9f;
             auto line=[&](float ax,float ay,float bx,float by) {d=std::min(d,segment(u,v,ax,ay,bx,by));};
             switch(b.key) {
+                case keyIdPower:
+                    // Power: a ring open at the top with a stroke into the gap.
+                    d=std::min(arc(u,v,0,0,4.6f,degrees(-50),degrees(230)),segment(u,v,0,-6,0,-1));
+                    break;
                 case keyIdHard1:
                     // Rotate: a turning arrow.
                     d=arc(u,v,0,0,5,degrees(-40),degrees(220));
