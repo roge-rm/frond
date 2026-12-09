@@ -141,6 +141,7 @@ struct Stats {
         const char *v = getenv("FROND_JIT_STATS");
         return v && *v && strcmp(v, "0");
     }();
+    uint64_t domainLists = 0, domainSkips = 0;
     uint64_t pageClears = 0, pageFills = 0, reads = 0, writes = 0, domainChecks = 0, pageDrops = 0, pageReadOnly = 0;
     // Pages mapped for direct stores, and pages sent back to the callbacks by
     // jitWriteProtect or a code flag.
@@ -203,6 +204,8 @@ struct Stats {
                 (unsigned long long)invalRange, (unsigned long long)clears, (unsigned long long)pageClears,
                 (unsigned long long)domainChecks, (unsigned long long)pageDrops, (unsigned long long)pageReadOnly,
                 (unsigned long long)pageFills, (unsigned long long)reads, (unsigned long long)writes);
+        fprintf(stderr, "jit: domainLists %llu domainSkips %llu\n", (unsigned long long)domainLists,
+                (unsigned long long)domainSkips);
         fprintf(stderr,
                 "jit: codePages %llu unwatched %llu pagesWritten %llu mapChecks %llu mapChanged %llu "
                 "unwatchedDropped %llu fetchDropped %llu msrCpsr %llu writeMaps %llu writeProtects %llu cp15 %llu "
@@ -632,6 +635,10 @@ struct Env final : public A32::UserCallbacks {
     };
     // Two lists per domain (and one pair for an unknown domain): entries at 32 MB and up (even), below (odd).
     std::array<std::vector<Filled>, 2 * (MMU_DOMAIN_UNKNOWN + 1)> filled;
+    // Per list: CheckDomain left every entry as the DACR bits in checkedBits allow, and since then no entry joined
+    // the list, became writable or got a store word mask, so another check at those bits would change nothing.
+    std::array<bool, 2 * (MMU_DOMAIN_UNKNOWN + 1)> domainChecked{};
+    std::array<uint8_t, 2 * (MMU_DOMAIN_UNKNOWN + 1)> checkedBits{};
     // Set when an entry was noted with no words; cleared by an invalidation that found none left.
     bool anyUnkept = false;
     // A watched table line: its host address (null when free) and physical address (pa >> 6, 64-byte aligned), a
@@ -738,6 +745,7 @@ struct Env final : public A32::UserCallbacks {
     // Every page table entry is set here, which keeps the split tables and the arena in step.
     void SetPage(uint32_t page, uint8_t *entry) {
         (*pages)[page] = entry;
+        if (entry && !(uintptr_t(entry) & 1)) DomainGains(page);
         if (writeWords) (*writeWords)[page] = nullptr;
 #ifdef __aarch64__
         const uintptr_t host = uintptr_t(entry) & ~uintptr_t(1), offset = uintptr_t(page) << 12;
@@ -2036,6 +2044,7 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t d = FilledList(access, page);
         auto &list = filled[d];
         list.push_back({page, uint8_t(access < 0 ? 0 : access & 3)});
+        domainChecked[d] = false;
         if (keepOn) {
             if (recordAt.empty()) recordAt.assign(size_t(1) << 20, kNoRecord);
             recordAt[page] = d << 24 | uint32_t(list.size() - 1);
@@ -2077,6 +2086,11 @@ struct Env final : public A32::UserCallbacks {
 
     // The pages of one domain (filled[d]) whose two DACR bits are now bits.
     void CheckDomain(uint32_t d, uint32_t bits) {
+        stats.domainLists++;
+        if (domainChecked[d] && checkedBits[d] == bits) {
+            stats.domainSkips++;
+            return;
+        }
         auto &list = filled[d];
         size_t kept = 0;
         for (const Filled &f : list) {
@@ -2107,6 +2121,15 @@ struct Env final : public A32::UserCallbacks {
             list[kept++] = f;
         }
         list.resize(kept);
+        domainChecked[d] = true;
+        checkedBits[d] = uint8_t(bits);
+    }
+
+    // An entry for page may now grant more than its list's last CheckDomain left: that list is checked in full next
+    // time (every list when the page's isn't known).
+    void DomainGains(uint32_t page) {
+        if (keepOn && !recordAt.empty() && recordAt[page] != kNoRecord) domainChecked[recordAt[page] >> 24] = false;
+        else domainChecked.fill(false);
     }
 
     void CheckGen() {
@@ -2405,6 +2428,7 @@ struct Env final : public A32::UserCallbacks {
         if (!words) return;
         NoteWritable(page, host, false);
         (*writeWords)[page] = words;
+        DomainGains(page);
         stats.wordMaps++;
     }
 
