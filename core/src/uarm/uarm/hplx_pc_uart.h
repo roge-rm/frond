@@ -88,7 +88,7 @@ class PcUart final : public HostUartPort {
         txReady = ready;
     }
 
-    template <class A> void SaveLoad(A& a) {
+    template <class A> void SaveLoad(A& a, bool wireState = false) {
         a.Do16(divisor).Do8(lcr).Do8(ier).Do8(mcr).Do8(fcr).Do8(scratch).DoBool(txIrq);
         uint8_t count = uint8_t(rx.size());
         a.Do8(count);
@@ -98,6 +98,10 @@ class PcUart final : public HostUartPort {
             uint8_t byte = A::loading ? 0 : rx[i];
             a.Do8(byte);
             if constexpr (A::loading) rx.push_back(byte);
+        }
+        if (wireState) {
+            a.Do8(msr).Do8(hostPins).Do64(nextByte);
+            a.Require(!(hostPins & 0x0f), "PC Card UART modem signals");
         }
     }
 

@@ -5,6 +5,8 @@ import android.net.Uri
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 // Firmware images in app storage, one folder per device: files/firmware/<device id>/.
 object Firmware {
@@ -87,6 +89,36 @@ object Firmware {
         file.length() == expected.bytes && sha256(file) == expected.sha256
 
     fun sha256(file: File): String? = digest(file, "SHA-256")
+
+    // The core also accepts the original netBook ZIPs, with one exact copy of the named member.
+    internal fun matchesNetBookImage(file: File, expected: KnownFile): Boolean {
+        if (matches(file, expected)) return true
+        if (file.length() !in 4..(expected.bytes + (1L shl 20))) return false
+        return try {
+            val header = ByteArray(4)
+            RandomAccessFile(file, "r").use { it.readFully(header) }
+            if (!header.contentEquals(byteArrayOf(0x50, 0x4b, 0x03, 0x04))) return false
+            ZipFile(file).use { zip ->
+                val entries = zip.entries().asSequence().filter { !it.isDirectory && it.name == expected.name }.toList()
+                val entry = entries.singleOrNull()?.takeIf { it.size == expected.bytes } ?: return false
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(65536)
+                zip.getInputStream(entry).use { input ->
+                    var remaining = expected.bytes
+                    while (remaining > 0) {
+                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                        if (count <= 0) return false
+                        digest.update(buffer, 0, count)
+                        remaining -= count
+                    }
+                    if (input.read() != -1) return false
+                }
+                digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expected.sha256
+            }
+        } catch (_: IOException) {
+            false
+        }
+    }
 
     // The NBF layout rx1950NandImage takes: a header, then 512-byte sectors each with 8 bytes of SectorInfo,
     // at most as many as the NAND holds after its reserved blocks.
@@ -326,9 +358,9 @@ object Firmware {
         when (val kind = try { epocRom(nor) } catch (e: IOException) { return null }) {
             EpocRom.REVO -> return Device.byId(EPOC_REVO)
             EpocRom.SIXTEEN -> return Device.byId(EPOC_618C)
-            EpocRom.GEOFOX, EpocRom.OSARIS, EpocRom.SERIES_5, EpocRom.SERIES_5_EARLY_REPAIRED, EpocRom.SERIES_5MX, EpocRom.MC218, EpocRom.SERIES_5MX_PRO ->
+            EpocRom.GEOFOX, EpocRom.OSARIS, EpocRom.SERIES_5, EpocRom.SERIES_5_EARLY_REPAIRED, EpocRom.SERIES_5MX, EpocRom.MC218, EpocRom.SERIES_5MX_PRO, EpocRom.SERIES_7, EpocRom.NET_BOOK, EpocRom.NET_PAD ->
                 return Device.shown.firstOrNull { takesEpocRom(it, kind) }
-            EpocRom.SERIES_5_EARLY -> return null
+            EpocRom.SERIES_5_EARLY, EpocRom.SERIES_7_PATCH -> return null
             EpocRom.NONE -> {}
         }
         val info = try { inspect(nor) } catch (e: IOException) { return null }
@@ -340,10 +372,26 @@ object Firmware {
     const val NOT_DETECTED = "Frond can't tell which device this firmware is for. Choose the device."
 
     // The EPOC ROM header follows deviceProfileEpocRom5.
-    enum class EpocRom { NONE, REVO, SIXTEEN, SERIES_5MX, MC218, SERIES_5MX_PRO, SERIES_5, SERIES_5_EARLY, SERIES_5_EARLY_REPAIRED, OSARIS, GEOFOX }
+    enum class EpocRom { NONE, REVO, SIXTEEN, SERIES_5MX, MC218, SERIES_5MX_PRO, SERIES_5, SERIES_5_EARLY, SERIES_5_EARLY_REPAIRED, OSARIS, GEOFOX, SERIES_7, SERIES_7_PATCH, NET_BOOK, NET_PAD }
     private const val SERIES_5_EARLY_MESSAGE = "This Series 5 build 113 dump can't start. Its loader code is damaged and Frond only repairs the supported dump."
     private val SERIES_5_BUILD_113 = KnownFile("S5_v1.00(113)_eng.bin", 6L shl 20,
         "37fbd91093dfe80b49d7925da54d945eb1ee5126618aecbdd931c217d46552ce")
+    private val SERIES_7_ROM_HASHES = setOf(
+        "803c3d8a14c01fa11f4da616508695680415c21d6e6d9af9a9ecc86a296032ba",
+        "b9aaf76dac7307e0db4f6180d67c260e2faebbc6eb987f1d621b4c153b605c23",
+        "756ea663606334d445fab027ddef521a6bf9bb1f704738c08e51630d82d5a413",
+        "8372c3f6ed3f496d0b0bd9dd37f69036c00c8211fa947d524dc17cd02763fc0e",
+        "5f49edaba610a0847b81ac7b03c5bc7039f0431b7e880857d742899769b2a142",
+        "df24e89155008f172aa6dcb3acdaf958ab156ba1ccbda2306eb4dfac45b3f07e",
+    )
+    private val SERIES_7_ROM_PATCH = KnownFile("patch.img", (4L shl 20) + 0x100,
+        "f29f6455a3673c62a91800db2d45aed071565bb99d12c3dfff468774387e9e5a")
+    private val NET_PAD_UPDATER = KnownFile("Netpad.img", 0xbba004,
+        "094ca2458b1c63864feeb01b3ead5c9008948830f86da21f5da567cfecc64e5f")
+    private val NET_PAD_FLASH_174 = KnownFile("netPad_v1.40(174)_ger.bin", 16L shl 20,
+        "ba901d548cabe801033d9827adb1cfb48937bd308b015af1b4968ef8acb84a02")
+    private val NET_PAD_FLASH_247 = KnownFile("netPad_v1.75(247)_eng.bin", 16L shl 20,
+        "ee5b2aa7090994505ed70d0e500f808f47eea63cbf609609a6390c32ab6454e6")
     private const val EPOC_REVO = "psion-revo"
     private const val EPOC_PLUS = "psion-revo-plus"
     private const val EPOC_618C = "psion-revo-618c"
@@ -356,14 +404,37 @@ object Firmware {
         EpocRom.SERIES_5, EpocRom.SERIES_5_EARLY_REPAIRED -> device.psionSeries5
         EpocRom.OSARIS -> device.osaris
         EpocRom.GEOFOX -> device.geofox
-        EpocRom.NONE, EpocRom.SERIES_5_EARLY -> false
+        EpocRom.SERIES_7 -> device.series7
+        EpocRom.NET_BOOK -> device.netBook
+        EpocRom.NET_PAD -> device.netPad
+        EpocRom.NONE, EpocRom.SERIES_5_EARLY, EpocRom.SERIES_7_PATCH -> false
     }
 
     fun epocRom(rom: File): EpocRom = RandomAccessFile(rom, "r").use { file ->
-        val kind = epocRom(file.length()) { at, count ->
+        fun read(at: Long, count: Int): ByteArray {
             file.seek(at)
-            ByteArray(count).also { file.readFully(it) }
+            return ByteArray(count).also { file.readFully(it) }
         }
+        val size = file.length()
+        if (size >= 4 && (size == psionNetBookBootFlash.bytes ||
+                read(0, 4).contentEquals(byteArrayOf(0x50, 0x4b, 0x03, 0x04))) &&
+            matchesNetBookImage(rom, psionNetBookBootFlash)) return@use EpocRom.NET_BOOK
+        if (size in listOf(12L shl 20, 16L shl 20) &&
+            read(0, 4).contentEquals(byteArrayOf(0x3e, 0, 0, 0xea.toByte())) &&
+            read(12, 4).contentEquals(byteArrayOf(0x80.toByte(), 0xff.toByte(), 0xbf.toByte(), 0)) &&
+            sha256(rom) in SERIES_7_ROM_HASHES) return@use EpocRom.SERIES_7
+        if (matches(rom, SERIES_7_ROM_PATCH)) return@use EpocRom.SERIES_7_PATCH
+        val netPad = when (size) {
+            NET_PAD_UPDATER.bytes -> NET_PAD_UPDATER
+            NET_PAD_FLASH_174.bytes -> when (read(0x80, 4).toList()) {
+                listOf<Byte>(0x01, 0x28, 0xae.toByte(), 0x00) -> NET_PAD_FLASH_174
+                listOf<Byte>(0x01, 0x4b, 0xf7.toByte(), 0x00) -> NET_PAD_FLASH_247
+                else -> null
+            }
+            else -> null
+        }
+        if (netPad != null && matches(rom, netPad)) return@use EpocRom.NET_PAD
+        val kind = epocRom(file.length(), ::read)
         if (kind == EpocRom.SERIES_5_EARLY && matches(rom, SERIES_5_BUILD_113)) EpocRom.SERIES_5_EARLY_REPAIRED else kind
     }
 
@@ -427,6 +498,10 @@ object Firmware {
 
     private fun epocChoice(rom: EpocRom): String = when (rom) {
         EpocRom.GEOFOX -> "This is a Geofox One ROM image. Choose Geofox One."
+        EpocRom.SERIES_7 -> "This is a Psion Series 7 ROM image. Choose Psion Series 7."
+        EpocRom.SERIES_7_PATCH -> "This is a Series 7 ROM patch. Apply it from CompactFlash in the Series 7."
+        EpocRom.NET_BOOK -> "This is Psion netBook boot flash. Choose Psion netBook."
+        EpocRom.NET_PAD -> "This is a Psion netPad ROM image. Choose Psion netPad."
         EpocRom.OSARIS -> "This is an Oregon Osaris ROM image. Choose Oregon Osaris."
         EpocRom.SERIES_5, EpocRom.SERIES_5_EARLY_REPAIRED -> "This is a Psion Series 5 ROM image. Choose Psion Series 5."
         EpocRom.SERIES_5_EARLY -> SERIES_5_EARLY_MESSAGE
@@ -444,8 +519,12 @@ object Firmware {
             device.psion5mxPro && kind in listOf(EpocRom.NONE, EpocRom.SERIES_5MX_PRO) && !matches(rom, psionProBootFlash) ->
                 "Choose the Series 5mx Pro v1.09 bootloader."
             kind == EpocRom.NONE && device.psionSeries5 -> "This file isn't a Psion Series 5 ROM image. Choose another file."
+            kind == EpocRom.SERIES_7_PATCH -> epocChoice(kind)
+            kind == EpocRom.NONE && device.netBook -> "Choose the netBook v011 boot flash (nb_bl_v011.bin or netbook.zip)."
+            kind == EpocRom.NONE && device.series7 -> "Choose a stock Psion Series 7 ROM (build 754 or 756)."
+            kind == EpocRom.NONE && device.netPad -> "Choose the German netPad 1.40(174) ROM or English 1.75(247) updater."
             kind == EpocRom.NONE -> "This file isn't a ${device.label} ROM image. Choose another file."
-            kind != EpocRom.NONE && kind != EpocRom.SERIES_5_EARLY && kind != EpocRom.SERIES_5MX_PRO && !takesEpocRom(device, kind) && unsupported?.tolerate() == true && nand == null -> null
+            kind != EpocRom.NONE && kind != EpocRom.SERIES_5_EARLY && kind != EpocRom.SERIES_5MX_PRO && device.psionRamSizes.isEmpty() && !takesEpocRom(device, kind) && unsupported?.tolerate() == true && nand == null -> null
             !takesEpocRom(device, kind) -> epocChoice(kind)
             nand != null -> "The ${device.label} has no NAND. Leave the NAND image empty."
             else -> null
@@ -666,7 +745,8 @@ object Firmware {
                 to.delete()
                 return splitRomError
             }
-            if ((device == null || device.zodiac) && !TreoFirmware.updater(to)) {
+            if ((device == null || device.zodiac) && !TreoFirmware.updater(to) &&
+                !matchesNetBookImage(to, psionNetBookBootFlash)) {
                 val rom = File(to.path + ".rom")
                 try {
                     when (val made = ZodiacRom.make(to, rom)) {
@@ -749,7 +829,7 @@ object Firmware {
             nand != null -> "The HP 360LX takes one ROM image."
             else -> null
         }
-        if (device.epoc) return checkEpoc(device, nor, nand, unsupported.takeUnless { device.psion5mxPro })
+        if (device.epoc) return checkEpoc(device, nor, nand, unsupported.takeUnless { device.psion5mxPro || device.psionRamSizes.isNotEmpty() })
         val epoc = try { epocRom(nor) } catch (e: IOException) { EpocRom.NONE }
         if (epoc != EpocRom.NONE) return epocChoice(epoc)
         if (device.runs68k) return checkRom68k(device, nor, nand, unsupported)

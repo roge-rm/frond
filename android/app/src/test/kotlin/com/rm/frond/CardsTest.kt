@@ -770,6 +770,32 @@ class CardsTest {
 
     // ---- Card operations ----
 
+    @Test fun mmcRawRoundTripAndEmbeddedCardUseMmcType() {
+        val bytes = ByteArray(8 shl 20)
+        bytes[602] = 9
+        val raw = File(tmp.root, "netpad.img").apply { writeBytes(bytes) }
+        assertNull(Cards.importCard(sessions, raw, "mmc", "netPad"))
+        val first = named("netPad")!!
+        assertEquals("sd", first.kind)
+        assertEquals("mmc", Cards.takeKind(first))
+        val exported = File(tmp.root, "copy.img")
+        assertNull(Cards.exportCardImage(sessions, first.id, exported))
+        assertArrayEquals(bytes, exported.readBytes())
+        assertNull(Cards.importCard(sessions, exported, "mmc", "netPad copy"))
+        assertEquals("mmc", Cards.takeKind(named("netPad copy")!!))
+        raw.appendBytes(ByteArray(512))
+        assertNotNull(Cards.importCard(sessions, raw, "mmc", "Bad size"))
+        assertNull(named("Bad size"))
+
+        val dir = machine("Imported netPad", false, device = "psion-netpad")
+        File(dir, "session.frond").writeBytes(frond("psion-netpad", listOf(Media(logical = bytes.size.toLong(), physical = bytes.size.toLong()))))
+        File(dir, "sd.frondsd").writeBytes(sdCard(1, bytes))
+        assertNull(Cards.adoptImportedCard(sessions, dir, "Packed MMC"))
+        val packed = named("Packed MMC")!!
+        assertEquals("sd", packed.kind)
+        assertEquals("mmc", Cards.takeKind(packed))
+    }
+
     @Test fun cardOperations() {
         val made = mutableListOf<String>()
         assertNull(Cards.makeCard(sessions, "Music", "sd", 128, made = { made += it }))

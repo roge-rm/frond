@@ -272,6 +272,78 @@ class RunningModel(
     var hpPcCard by mutableStateOf<String?>(null)
         private set
 
+    var waveLanState by mutableStateOf<String?>(null)
+        private set
+
+    suspend fun refreshWaveLan() {
+        if (!device.psionWaveLan || busy != null || waitingForGdb) return
+        val l = link ?: return
+        val reply = withContext(Dispatchers.IO) { l.request("wavelan-card-state", timeoutSeconds = 10) }
+        if (l === link && busy == null && reply.ok) waveLanState = reply.message
+    }
+
+    fun changeWaveLan(insert: Boolean) {
+        if (!device.psionWaveLan) return
+        device("Changing WaveLAN card", "Couldn't change the WaveLAN card", false) { l ->
+            val reply = l.request("wavelan-card", if (insert) "on" else "off", timeoutSeconds = 10)
+            if (!reply.ok) return@device reply.message
+            activity.runOnUiThread { waveLanState = reply.message }
+            null
+        }
+    }
+
+    var netPadGsmState by mutableStateOf<String?>(null)
+        private set
+
+    suspend fun refreshNetPadGsm() {
+        if (!device.netPad || busy != null || waitingForGdb) return
+        val l = link ?: return
+        val reply = withContext(Dispatchers.IO) { l.request("netpad-gsm-card-state", timeoutSeconds = 10) }
+        if (busy == null && reply.ok) netPadGsmState = reply.message
+    }
+
+    fun changeNetPadGsm(insert: Boolean) {
+        if (!device.netPad) return
+        device("Changing the GSM/GPRS card", "Couldn't change the GSM/GPRS card", false) { l ->
+            val reply = l.request("netpad-gsm-card", if (insert) "on" else "off", timeoutSeconds = 10)
+            if (!reply.ok) return@device reply.message
+            activity.runOnUiThread { netPadGsmState = reply.message }
+            null
+        }
+    }
+
+    var psionPcModem by mutableStateOf<String?>(null)
+        private set
+    var netBookEthernet by mutableStateOf<String?>(null)
+        private set
+
+    val psionAccessoryInserted: Boolean get() = psionPcModem == "modem" || netBookEthernet == "ethernet" ||
+        waveLanState == "inserted" || waveLanState == "connected"
+
+    suspend fun refreshPsionPcCards() {
+        if (!device.psionSeries7Family || busy != null || waitingForGdb) return
+        val l = link ?: return
+        val (modem, ethernet) = withContext(Dispatchers.IO) {
+            l.request("series7-modem-state", timeoutSeconds = 10) to
+                if (device.netBook) l.request("netbook-ethernet-state", timeoutSeconds = 10) else null
+        }
+        if (link !== l || busy != null) return
+        if (modem.ok) psionPcModem = modem.message.substringBefore(' ')
+        if (ethernet?.ok == true) netBookEthernet = ethernet.message
+    }
+
+    fun changePsionPcModem(insert: Boolean) = device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
+        val reply = l.request("series7-modem", if (insert) "modem" else "off", timeoutSeconds = 10)
+        if (reply.ok) activity.runOnUiThread { psionPcModem = reply.message.substringBefore(' ') }
+        if (reply.ok) null else reply.message
+    }
+
+    fun changeNetBookEthernet(insert: Boolean) = device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
+        val reply = l.request("netbook-ethernet", if (insert) "ethernet" else "off", timeoutSeconds = 10)
+        if (reply.ok) activity.runOnUiThread { netBookEthernet = reply.message }
+        if (reply.ok) null else reply.message
+    }
+
     var geofoxModem by mutableStateOf<String?>(null)
         private set
 
@@ -456,7 +528,7 @@ class RunningModel(
                 val slot = Cards.readSlot(dir, n)
                 val current = if (Cards.cardFileIn(dir, n) != null) slot.card else null
                 val choices = CardChoices.pickerChoices(sessions, dir, device, n)
-                val title = if (twoSlots) "Card ${n + 1} for $name" else "${if (device.memoryStick) "Memory Stick" else "SD card"} for $name"
+                val title = if (twoSlots) "Card ${n + 1} for $name" else "${device.cardLabel} for $name"
                 Picker(title, choices, CardChoices.pickerStart(choices, select ?: if (reopening) keep else current), current)
             }
             picker = shown
@@ -520,6 +592,16 @@ class RunningModel(
     fun insertCompactFlash(uri: Uri) {
         if (!device.compactFlash || !selectSlot(1)) return
         job("Copying", "Couldn't insert the CompactFlash card", cancellable = true) { it.insertCompactFlash(uri) }
+    }
+
+    fun createPsionPcCard(mib: Int) {
+        if (!device.psionSeries7Family || !selectSlot(0)) return
+        job("Creating", "Couldn't create the PC Card", cancellable = true) { it.createPcCard(mib) }
+    }
+
+    fun insertPsionPcCard(uri: Uri) {
+        if (!device.psionSeries7Family || !selectSlot(0)) return
+        job("Copying", "Couldn't insert the PC Card", cancellable = true) { it.insertPcCard(uri) }
     }
 
     fun queueZaurusPackages(uris: List<Uri>, n: Int) {
@@ -1540,10 +1622,10 @@ class RunningModel(
         }
     }
 
-    fun siboBarcode(value: String, scanner: Boolean) {
-        if (!device.workabout) return
+    fun enterBarcode(value: String, scanner: Boolean) {
+        if (!device.workabout && !(device.netPad && scanner)) return
         device("Entering barcode", "Couldn't enter the barcode", false) { l ->
-            val reply = l.request(if (scanner) "sibo-barcode-scan" else "sibo-barcode", value, timeoutSeconds = 10)
+            val reply = l.request(if (scanner) "scan-barcode" else "sibo-barcode", value, timeoutSeconds = 10)
             if (reply.ok) null else reply.message
         }
     }
@@ -1832,7 +1914,7 @@ class RunningModel(
 
     fun readPsionCase() {
         val l = link ?: return
-        if ((!device.epoc || device.geofox) || waitingForGdb) return
+        if (!device.epoc || device.geofox || device.netPad || waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("psion-case", timeoutSeconds = 5) }
             if (reply.ok && link === l) psionCase = reply.message
@@ -1842,6 +1924,11 @@ class RunningModel(
     fun changePsionCase(open: Boolean) = device("Moving case", "Couldn't move the case", false) { l ->
         val reply = l.request("psion-case", if (open) "open" else "closed", timeoutSeconds = 5)
         if (reply.ok) activity.runOnUiThread { psionCase = reply.message }
+        if (reply.ok) null else reply.message
+    }
+
+    fun pressNetPadPower() = device("Pressing On/Off", "Couldn't press On/Off", false) { l ->
+        val reply = l.request("psion-power", timeoutSeconds = 5)
         if (reply.ok) null else reply.message
     }
 

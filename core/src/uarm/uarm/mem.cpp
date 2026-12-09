@@ -166,11 +166,12 @@ bool memIsBufferRange(ArmMem* mem, uint32_t addr, uint32_t size, bool write) {
     };
     const auto& ram = mem->regions[REGION_RAM];
     if (contains(ram) || (!write && contains(mem->regions[REGION_ROM]))) return true;
-    if (!ram.ub || !ram.uD) return false;
-    // Secondary mappings of the same RAM backing are also DMA buffers.
+    // Other RAM banks and secondary mappings of the same RAM backing are also DMA buffers.
     for (unsigned i = REGION_BASE; i < NUM_MEM_REGIONS; ++i) {
         const auto& region = mem->regions[i];
-        if (contains(region)) return memIsRamMirror(region, ram);
+        if (!contains(region)) continue;
+        if (region.aF == static_cast<ArmMemAccessF>(ramAccessF)) return true;
+        return ram.ub && ram.uD && memIsRamMirror(region, ram);
     }
     return false;
 }
@@ -303,10 +304,16 @@ static void memForEachRam(struct ArmMem *mem, F f) {
 
 uint8_t *memWatchRamCode(struct ArmMem *mem, uint32_t pa, void (*written)(void *, uint8_t *, uint8_t *, uint32_t, uint32_t), void *context,
                          uint8_t **lines) {
+    // Primary RAM (REGION_RAM, region 0) is the loop's first candidate, so a pa in it skips the loop. XScale Fast
+    // calls this for each fetch buffer at every store to a flagged line.
     struct ArmRam *ram = nullptr;
-    memForEachRam(mem, [&](const struct ArmMemRegion &r, struct ArmRam *candidate) {
-        if (!ram && r.pa <= pa && pa < r.ub && r.aF != nullptr) ram = candidate;
-    });
+    const struct ArmMemRegion &primary = mem->regions[REGION_RAM];
+    if (primary.ub && primary.aF == ArmMemAccessF(ramAccessF) && primary.uD && primary.pa <= pa && pa < primary.ub)
+        ram = (struct ArmRam *)primary.uD;
+    else
+        memForEachRam(mem, [&](const struct ArmMemRegion &r, struct ArmRam *candidate) {
+            if (!ram && r.pa <= pa && pa < r.ub && r.aF != nullptr) ram = candidate;
+        });
     if (!ram || pa - ram->adr >= ram->sz) return nullptr;
     if (!ram->codeLines) {
         uint8_t *flags = (uint8_t *)calloc(memRamCodeLineCount(ram), 1);

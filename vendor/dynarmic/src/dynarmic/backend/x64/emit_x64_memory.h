@@ -83,7 +83,21 @@ template<>
     EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp.cvt64());
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint), in page and t.
-    if (ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting) {
+    const bool hint = ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    // Frond: with frond_fcse_mva the hint and the table are by MVA below 32 MiB, in key; the offset in the page is
+    // the address's.
+    Xbyak::Reg32 key = vaddr.cvt32();
+    const bool key_mva = hint && ctx.conf.frond_fcse_mva;
+    if (key_mva) {
+        key = ctx.reg_alloc.ScratchGpr().cvt32();
+        Xbyak::Label above;
+        code.mov(key, vaddr.cvt32());
+        code.cmp(key, 0x02000000);
+        code.jae(above);
+        code.or_(key, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
+        code.L(above);
+    }
+    if (hint) {
         const Xbyak::Reg32 t = ctx.conf.absolute_offset_page_table ? ctx.reg_alloc.ScratchGpr().cvt32() : tmp;
         code.mov(page, mcl::bit_cast<u64>(ctx.conf.frond_cost_hint));
         Xbyak::Label left;
@@ -93,7 +107,7 @@ template<>
         code.cmp(dword[page + 12296], 0);
         code.je(abort, code.T_NEAR);
         code.L(left);
-        code.mov(t, vaddr.cvt32());
+        code.mov(t, key);
         if (write) {
             // A store: a dirty half (store) or a write buffer entry it joins (join, joinStart[i] at or after
             // its clock runBase - cycles_remaining + pending, with cycles_remaining at most budget).
@@ -114,7 +128,7 @@ template<>
                     code.L(*thunk_entry);
                     code.push(rdi);
                     code.push(rsi);
-                    code.mov(edi, vaddr.cvt32());
+                    code.mov(edi, key);
                     code.mov(esi, through);
                     code.call(thunk);
                     code.pop(rsi);
@@ -127,17 +141,17 @@ template<>
             code.shr(t, 2);
             code.and_(t, 0x1ffc);
             code.mov(t, dword[page + t.cvt64() + 1024 * 4]);
-            code.xor_(t, vaddr.cvt32());
+            code.xor_(t, key);
             code.cmp(t, 15);
             code.jbe(*hit, code.T_NEAR);
-            code.mov(t, vaddr.cvt32());
+            code.mov(t, key);
             code.shr(t, 2);
             code.and_(t, 0x1ffc);
             code.mov(t, dword[page + t.cvt64() + 12320]);
-            code.xor_(t, vaddr.cvt32());
+            code.xor_(t, key);
             code.cmp(t, 15);
             code.ja(*miss, code.T_NEAR);
-            code.mov(t, vaddr.cvt32());
+            code.mov(t, key);
             code.shr(t, 1);
             code.and_(t, 0x3ff8);
             code.mov(t.cvt64(), qword[page + t.cvt64() + 20512]);
@@ -155,7 +169,7 @@ template<>
             code.shr(t, 3);
             code.and_(t, 0xffc);
             code.mov(t, dword[page + t.cvt64()]);
-            code.xor_(t, vaddr.cvt32());
+            code.xor_(t, key);
             code.cmp(t, 31);
             code.ja(abort, code.T_NEAR);
         }
@@ -163,7 +177,15 @@ template<>
 
     // TODO: This code assumes vaddr has been zext from 32-bits to 64-bits.
 
-    code.mov(tmp, vaddr.cvt32());
+    code.mov(tmp, key);
+    if (ctx.conf.frond_fcse_mva && !key_mva) {
+        // Frond: below 32 MiB the table is kept by MVA (A32::UserConfig::frond_fcse_mva).
+        Xbyak::Label above;
+        code.cmp(tmp, 0x02000000);
+        code.jae(above);
+        code.or_(tmp, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
+        code.L(above);
+    }
     code.shr(tmp, static_cast<int>(page_bits));
 
     code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);

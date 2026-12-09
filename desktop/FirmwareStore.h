@@ -222,6 +222,9 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
         return {};
     }
     if (!takesZodiacUpdate(device) || isTungstenSlider(device)) return path;
+    QFile possibleBootFlash(path);
+    if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
+        return path;
     const auto result = frondZodiacRom::extractFile(path.toStdString());
     if (result.status == frondZodiacRom::Result::Status::notUpdate) return path;
     if (result.status == frondZodiacRom::Result::Status::error) {
@@ -243,6 +246,9 @@ inline Device detectPicked(const QString& path) {
     if (treoUpdater(path)) return treoDevice;
     const auto splitDevice = tungstenSplitDevice(tungstenFirmware::IdentifySplitRom(path.toStdString()));
     if (splitDevice != Device::automatic && profile(splitDevice).frontend.available) return splitDevice;
+    QFile possibleBootFlash(path);
+    if (possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
+        return Device(deviceTypePsionNetBook);
     if (QFileInfo(path).isFile() && frondZodiacRom::looksLikeUpdateFile(path.toStdString()))
         for (auto device : devices)
             if (takesZodiacUpdate(device)) return device;

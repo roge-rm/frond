@@ -25,10 +25,10 @@
 
 namespace cost {
 
-enum class Core : uint8_t { pxa25x, pxa27x, arm920t, arm710t };
+enum class Core : uint8_t { pxa25x, pxa27x, arm920t, arm710t, sa1100 };
 
 // ARMv4T cores: no v5 instructions, and no XScale Thumb branch penalty.
-constexpr bool coreIsV4T(Core core) { return core == Core::arm920t || core == Core::arm710t; }
+constexpr bool coreIsV4T(Core core) { return core == Core::arm920t || core == Core::arm710t || core == Core::sa1100; }
 
 // Instruction classes. Every class has a cost in every table.
 enum Class : uint8_t {
@@ -179,8 +179,27 @@ constexpr Table kArm710 = {
     /* paceOp */ 40,
 };
 
+// SA-1100/1110 Developer's Manuals, table 4-1.  A single load includes one
+// cycle for load-use, and multiply includes the usual result delay.
+constexpr Table kSa1100 = {
+    {
+        /* dp */ 1, /* dpRegShift */ 1, /* dpPc */ 3, /* dpPcRegShift */ 3,
+        /* mul */ 3, /* mulS */ 3, /* mulLong */ 4, /* mulLongAcc */ 4, /* mulLongS */ 4,
+        /* dspMul */ 3, /* dspMulLong */ 3,
+        /* clzSat */ 3, /* load */ 2, /* loadPc */ 4, /* store */ 1, /* loadDouble */ 3, /* storeDouble */ 3,
+        /* swp */ 2, /* ldm */ 0, /* ldmPc */ 2, /* stm */ 0,
+        /* branch */ 1, /* branchExchange */ 3, /* thumbBlPrefix */ 1,
+        /* mrs */ 1, /* msr */ 1, /* msrControl */ 3, /* cp15 */ 1, /* cp15Read */ 2, /* cp14 */ 3,
+        /* dspAcc */ 3, /* dspAccWrite */ 3, /* wmmx */ 3, /* wmmxLoadStore */ 3, /* swi */ 3, /* exception */ 3,
+    },
+    /* ldmWord */ 1, /* ldmMin */ 2, /* ldmPcMin */ 4, /* conditionFailed */ 1,
+    /* paceOp */ 40,
+};
+
+
 constexpr const Table& tableFor(Core core) {
-    return core == Core::arm920t ? kArm920 : core == Core::arm710t ? kArm710 : kXscale;
+    return core == Core::sa1100 ? kSa1100
+           : core == Core::arm920t ? kArm920 : core == Core::arm710t ? kArm710 : kXscale;
 }
 
 constexpr unsigned popcount16(uint32_t v) {

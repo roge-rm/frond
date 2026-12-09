@@ -23,7 +23,12 @@ enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, ri
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
-                                deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90, tungstenT, tungstenT2 };
+                                deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90,
+                                visorGraphite, visorIce, visorBlue, visorOrange, visorGreen,
+                                visorPlatinum, visorPrism, visorNeoBlue, visorNeoSmoke, visorNeoRed, visorPro,
+                                visorEdgeSilver, visorEdgeBlue, visorEdgeRed,
+                                treoSilver, treoBlueSilver, treoSlate, treoLightSilver,
+                                tungstenT, tungstenT2, rx5915 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -109,9 +114,11 @@ inline bool parseJogLandscape(const std::string& value, JogLandscape& placement)
 enum class ZaurusStyle { clamshell, view };
 // The Psion Revo family's bodies (DeviceControls' Revo art).
 // The Series 5mx family shares one wider body with a 640x240 LCD, the Series 5 the same body
-// with its own lid. The Oregon Osaris and the Geofox One have their own bodies.
+// with its own lid. The Oregon Osaris and the Geofox One have their own bodies. The Series 7 and the
+// netBook share one body in two colours; the netPad has a landscape and a portrait body.
 enum class RevoVariant { revo, revoPlus, mako, psion618c, series5mx, mc218, series5mxPro, series5mxProEnglish,
-                         series5, series5German, series5Italian, series5Dutch, osaris, osarisFrench, geofox, geofoxUs };
+                         series5, series5German, series5Italian, series5Dutch, osaris, osarisFrench, geofox, geofoxUs,
+                         series7, netBook, netPad, netPadPortrait };
 // The Microsoft Device Emulator's bar depends on the running image: a Pocket PC (Classic, or
 // Professional with Talk and End) or a Smartphone, and its screen size.
 enum class DeviceEmulatorKind { pocketPc, pocketPcPhone, smartphone };
@@ -157,7 +164,6 @@ struct DeviceControlView {
     // Tungsten T and T2: the slider is closed over the Graffiti silkscreen, so the strip sits right
     // under the LCD (deviceSilkscreenShown). The strip itself is the same either way.
     bool sliderClosed{false};
-
     std::optional<SiboVariant> sibo;
     // Set for the Device Emulator: picks its bar in place of the device's art.
     std::optional<DeviceEmulatorSkin> deviceEmulator;
@@ -373,6 +379,144 @@ inline const DeviceControlProfile& deviceEmulatorControls(DeviceEmulatorKind kin
         return profiles[9+3*(bar==DeviceEmulatorBar::numberedBelow)+width];
     return profiles[3*int(kind)+width];
 }
+// Handspring Visor body colours. The Visor and Visor Solo came in graphite only, the Visor Deluxe
+// in the first five translucent ones, the Neo in translucent blue, smoke and red. The Platinum,
+// Prism and Pro have one painted colour each.
+enum class VisorColour { graphite, ice, blue, orange, green, platinum, prism, neoBlue, neoSmoke, neoRed, pro };
+constexpr VisorColour visorDeluxeDefaultColour=VisorColour::green;
+constexpr VisorColour visorNeoDefaultColour=VisorColour::neoBlue;
+// The Visor body under its 160-wide screen, 2 units per pixel, the whole body's width drawn at 0.78
+// of the real size so its rounded lower corners show: four round app keys (Date Book, Address,
+// To Do, Memo Pad) in a straight row, each pair in a shallow trough, and the two half-dome scroll
+// keys between them with a ridge of body between, over a flat chin, and the small dark oval power
+// key set into the body's left edge, level with Date Book. The Prism has its power key on the
+// right edge. Each app key hits its whole pocket.
+inline const DeviceControlProfile& visorControls(VisorColour colour) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {35,41,38,38}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {89,41,38,38}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {193,41,38,38}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {247,41,38,38}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {141,33,38,21}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {141,66,38,21}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {0,44,16,32}, "Power", DeviceControlIcon::power, 8},
+    };
+    static const DeviceButton prismKeys[] = {
+        {keyIdHard1, {35,41,38,38}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {89,41,38,38}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {193,41,38,38}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {247,41,38,38}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {141,33,38,21}, "Up", DeviceControlIcon::up, 8},
+        {keyIdDown, {141,66,38,21}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {304,44,16,32}, "Power", DeviceControlIcon::power, 8},
+    };
+    auto body=[](const DeviceButton* k, DeviceControlStyle style) {
+        return DeviceControlProfile{320,124,k,7,{0,0,0,0},0,{0,0,0,0},style,0.5f,2};
+    };
+    static const DeviceControlProfile profiles[] = {
+        body(keys,DeviceControlStyle::visorGraphite),body(keys,DeviceControlStyle::visorIce),
+        body(keys,DeviceControlStyle::visorBlue),body(keys,DeviceControlStyle::visorOrange),
+        body(keys,DeviceControlStyle::visorGreen),body(keys,DeviceControlStyle::visorPlatinum),
+        body(prismKeys,DeviceControlStyle::visorPrism),body(keys,DeviceControlStyle::visorNeoBlue),
+        body(keys,DeviceControlStyle::visorNeoSmoke),body(keys,DeviceControlStyle::visorNeoRed),
+        body(keys,DeviceControlStyle::visorPro),
+    };
+    return profiles[int(colour)];
+}
+// Visor Edge anodised colours.
+enum class VisorEdgeColour { silver, blue, red };
+constexpr VisorEdgeColour visorEdgeDefaultColour=VisorEdgeColour::silver;
+// The Visor Edge's flat metal face under the screen, 2 units per pixel, the whole face's width
+// drawn a little bigger than the Visor's scale so the keys fill it: four round satin metal app keys
+// in round wells and, between them, a tall rounded well holding one capsule with Up and Down
+// domes, its top just above the app keys'. Keys, wells and gaps keep the photos' proportions.
+// The power key is on the top edge, so it isn't drawn. Each key hits its whole well.
+inline const DeviceControlProfile& visorEdgeControls(VisorEdgeColour colour) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {17,29,48,48}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {76,29,48,48}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {196,29,48,48}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {255,29,48,48}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {136,25,48,46}, "Up", DeviceControlIcon::up, 24, DeviceControlSection::main, {136,25,48,92}},
+        {keyIdDown, {136,71,48,46}, "Down", DeviceControlIcon::down, 24, DeviceControlSection::main, {136,25,48,92}},
+    };
+    static const DeviceControlProfile profiles[] = {
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeSilver,0.5f,2},
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeBlue,0.5f,2},
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeRed,0.5f,2},
+    };
+    return profiles[int(colour)];
+}
+// Handspring Treo 90, 180, 180g, 270 and 300 under their 160-wide screens, 2 units per pixel, from
+// a straight-on photo of the 180 with its lid open. All share one body: its whole width is drawn at
+// 0.72 of the LCD's scale (0.81 units per photo pixel, the body 394 pixels over a 285-pixel LCD) so
+// its rounded lower end shows. The keyboard models have three rows of ten tilted oval keys, 24x25
+// on a 29.3 by 30.5 pitch, each row dipping 6 units at its ends, then the Shift and Find pill, the
+// space bar, 0 and the Menu and Home pill. Under it four oval app keys in an arch round the two
+// stacked scroll keys, and the rounded chin. The 180g has the Graffiti silkscreen in the keyboard's
+// place and only the app key part of the strip. Power is on the top edge, so it isn't drawn.
+// Keyboard keys follow the Treo 650's treoKey numbers: Q to P 0-9, A to L 10-18, Backspace 19,
+// Option 20, Z to M 21-27, full stop 28, Enter 29, Shift and Find 30, 0 31, space 32, Menu and
+// Home 35. Each key hits its rounded rectangle.
+enum class TreoModel { treo90, treo180, treo180g, treo270, treo300 };
+constexpr int treoKeyboardHeight=136;
+constexpr int treoStripHeight=214;
+// App and scroll key i (Hard1, Hard2, Up, Down, Hard3, Hard4) moved up by dy. The Treo 90 has
+// the Palm set (Date Book, Address, To Do, Memo Pad), the phones Phone, Date Book, Web and Mail.
+constexpr DeviceButton treoAppKey(int i, bool palmKeys, int dy) {
+    const KeyId keys[]={keyIdHard1,keyIdHard2,keyIdUp,keyIdDown,keyIdHard3,keyIdHard4};
+    const SDL_Rect r[]={{37,156,38,24},{84,166,38,23},{133,158,54,22},{133,184,54,22},{198,166,38,23},{245,156,38,24}};
+    const char* const phoneLabels[]={"Phone","Date Book","Up","Down","Web","Mail"};
+    const char* const palmLabels[]={"Date Book","Address","Up","Down","To Do","Memo Pad"};
+    const DeviceControlIcon phoneIcons[]={DeviceControlIcon::phone,DeviceControlIcon::calendar,DeviceControlIcon::up,
+                                          DeviceControlIcon::down,DeviceControlIcon::web,DeviceControlIcon::inbox};
+    const DeviceControlIcon palmIcons[]={DeviceControlIcon::calendar,DeviceControlIcon::phone,DeviceControlIcon::up,
+                                         DeviceControlIcon::down,DeviceControlIcon::tasks,DeviceControlIcon::memo};
+    return {keys[i],{r[i].x,r[i].y-dy,r[i].w,r[i].h},palmKeys ? palmLabels[i] : phoneLabels[i],
+            palmKeys ? palmIcons[i] : phoneIcons[i],i==2 || i==3 ? 10.f : 11.5f};
+}
+// Keyboard key i in profile order: the 30 oval keys in treoKey order, then Shift and Find, space,
+// 0 and Menu and Home.
+constexpr DeviceButton treoKeyboardKey(int i) {
+    const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L",
+                                "Backspace","Option","Z","X","C","V","B","N","M","Full stop","Enter"};
+    const int x[]={15,44,74,103,132,164,193,222,252,281},dip[]={6,3,2,1,0,0,1,2,3,6},row[]={29,60,90};
+    constexpr auto kb=DeviceControlSection::keyboard;
+    if(i<30)return {treoKey(i),{x[i%10],row[i/10]+dip[i%10],24,25},labels[i],DeviceControlIcon::legend,12,kb};
+    switch(i) {
+        case 30: return {treoKey(30),{47,125,50,21},"Shift and Find",DeviceControlIcon::legend,10.5f,kb};
+        case 31: return {treoKey(32),{102,125,84,21},"Space",DeviceControlIcon::legend,10.5f,kb};
+        case 32: return {treoKey(31),{193,122,24,25},"0",DeviceControlIcon::legend,12,kb};
+        default: return {treoKey(35),{223,125,50,21},"Menu and Home",DeviceControlIcon::legend,10.5f,kb};
+    }
+}
+template<size_t... I>
+constexpr std::array<DeviceButton,sizeof...(I)+6> treoKeys(bool palmKeys, std::index_sequence<I...>) {
+    return {treoKeyboardKey(int(I))...,treoAppKey(0,palmKeys,0),treoAppKey(1,palmKeys,0),treoAppKey(2,palmKeys,0),
+            treoAppKey(3,palmKeys,0),treoAppKey(4,palmKeys,0),treoAppKey(5,palmKeys,0)};
+}
+inline const DeviceControlProfile& treoControls(TreoModel model) {
+    static constexpr auto phone=treoKeys(false,std::make_index_sequence<34>{});
+    static constexpr auto palm=treoKeys(true,std::make_index_sequence<34>{});
+    static constexpr std::array<DeviceButton,6> graffiti{treoAppKey(0,false,treoKeyboardHeight),
+        treoAppKey(1,false,treoKeyboardHeight),treoAppKey(2,false,treoKeyboardHeight),treoAppKey(3,false,treoKeyboardHeight),
+        treoAppKey(4,false,treoKeyboardHeight),treoAppKey(5,false,treoKeyboardHeight)};
+    auto body=[](const DeviceButton* keys, size_t count, DeviceControlStyle style) {
+        DeviceControlProfile p{320,treoStripHeight,keys,count,{0,0,0,0},0,{0,0,0,0},style,0.5f,2};
+        p.keyboardHeight=treoKeyboardHeight;
+        p.keyboardTop=0;
+        return p;
+    };
+    static const DeviceControlProfile profiles[] = {
+        body(palm.data(),palm.size(),DeviceControlStyle::treoBlueSilver),
+        body(phone.data(),phone.size(),DeviceControlStyle::treoSilver),
+        {320,treoStripHeight-treoKeyboardHeight,graffiti.data(),graffiti.size(),{0,0,0,0},0,{0,0,0,0},
+         DeviceControlStyle::treoSilver,0.5f,2},
+        body(phone.data(),phone.size(),DeviceControlStyle::treoSlate),
+        body(phone.data(),phone.size(),DeviceControlStyle::treoLightSilver),
+    };
+    return profiles[int(model)];
+}
 // Palm Tungsten T and T2 under their 320x320 LCD, 1 unit per pixel, measured from a straight-on
 // photo of the T2 with the slider closed. Both share one slider: its whole width (438 photo pixels
 // over a 303-pixel LCD) is drawn across the strip, 0.73 units per photo pixel, so its rounded lower
@@ -399,6 +543,34 @@ inline const DeviceControlProfile& tungstenTControls(bool t2) {
         {320,tungstenTStripHeight,keys,std::size(keys),{121,24,78,78},39,{145,48,30,30},DeviceControlStyle::tungstenT2,0.38f,1,15},
     };
     return profiles[t2 ? 1 : 0];
+}
+// HP iPAQ rx5915 held in portrait, under its 240x320 LCD at 2 units per pixel, measured from a
+// straight-on landscape photo turned a quarter clockwise. The whole body width (244 photo pixels
+// over a 175-pixel LCD) is drawn across the strip, 1.97 units per photo pixel, so the rolled sides
+// and rounded lower corners show. Start and OK are thin upright bars with a four-square Start mark
+// and a boxed X printed right of each, then the square chrome five-way with its square centre key.
+// Under the face, from rx5915EndTop, a slim band shows the lower end face (the landscape right
+// edge), squashed to 14 units: power, then the rotate, media, navigation and QuickLaunch keys in
+// their real order, evenly spaced, each a wide low chrome slit with its mark right of it.
+constexpr int rx5915StripHeight=182,rx5915EndTop=168;
+inline const DeviceControlProfile& rx5915Controls() {
+    static const DeviceButton keys[] = {
+        {keyIdHome, {141,42,50,86}, "Start", DeviceControlIcon::start, 4},
+        {keyIdBack, {196,42,46,86}, "OK", DeviceControlIcon::ok, 4},
+        {keyIdUp, {252,35,100,50}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {252,85,100,50}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {252,35,50,100}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {302,35,50,100}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {280,63,44,44}, "Select", DeviceControlIcon::select},
+        {keyIdPower, {44,rx5915EndTop,72,14}, "Power", DeviceControlIcon::power, 3},
+        {keyIdHard1, {124,rx5915EndTop,72,14}, "Rotate", DeviceControlIcon::rotate, 3},
+        {keyIdHard2, {204,rx5915EndTop,72,14}, "Media Player", DeviceControlIcon::music, 3},
+        {keyIdHard3, {284,rx5915EndTop,72,14}, "Navigation", DeviceControlIcon::web, 3},
+        {keyIdHard4, {364,rx5915EndTop,72,14}, "QuickLaunch", DeviceControlIcon::home, 3},
+    };
+    static const DeviceControlProfile profile{480,rx5915StripHeight,keys,std::size(keys),{252,35,100,100},24,{280,63,44,44},
+                                              DeviceControlStyle::rx5915,0.1f,2,6};
+    return profile;
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
@@ -1203,8 +1375,22 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::ux40: return ux40Profile;
         case DeviceArt::th55: return th55Profile;
         case DeviceArt::vz90: return vz90Profile;
+        case DeviceArt::visor:
+        case DeviceArt::visorSolo: return visorControls(VisorColour::graphite);
+        case DeviceArt::visorDeluxe: return visorControls(visorDeluxeDefaultColour);
+        case DeviceArt::visorPlatinum: return visorControls(VisorColour::platinum);
+        case DeviceArt::visorPrism: return visorControls(VisorColour::prism);
+        case DeviceArt::visorNeo: return visorControls(visorNeoDefaultColour);
+        case DeviceArt::visorPro: return visorControls(VisorColour::pro);
+        case DeviceArt::visorEdge: return visorEdgeControls(visorEdgeDefaultColour);
+        case DeviceArt::treo90: return treoControls(TreoModel::treo90);
+        case DeviceArt::treo180: return treoControls(TreoModel::treo180);
+        case DeviceArt::treo180g: return treoControls(TreoModel::treo180g);
+        case DeviceArt::treo270: return treoControls(TreoModel::treo270);
+        case DeviceArt::treo300: return treoControls(TreoModel::treo300);
         case DeviceArt::tungstenT: return tungstenTControls(false);
         case DeviceArt::tungstenT2: return tungstenTControls(true);
+        case DeviceArt::hpIpaqRx5915: return rx5915Controls();
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -1777,17 +1963,19 @@ inline DanaLayout danaLayout(int viewWidth, int viewHeight, bool keyboard) {
 // Key legends: UK on the Revo and Revo Plus, US on the Mako and the 618c; the 5mx's UK set, the
 // MC218's (the 5mx's legends, its own icon names) and the German 5mx Pro's. The Series 5's UK,
 // German, Italian and Dutch sets, the Osaris's English and French and the Geofox One's UK and US.
-// Their keys carry the device's own keyboard matrix (column, row); see the art tables.
+// Their keys carry the device's own keyboard matrix (column, row); see the art tables. The Series 7
+// and netBook's UK set, and the netPad's landscape and portrait keys (no legends).
 enum class RevoLegends { uk, us, series5mx, mc218, german, series5, series5German, series5Italian, series5Dutch,
-                         osaris, osarisFrench, geofox, geofoxUs };
-// lid holds the 5mx's recorder buttons, in lid units.
+                         osaris, osarisFrench, geofox, geofoxUs, series7, netPad, netPadPortrait };
+// lid holds the 5mx's recorder buttons and the netPad's keys, in lid units.
 enum class RevoPart { keyboard, silkscreen, lid };
 enum class RevoMark { none, enter, del, up, down, left, right, fn,
                       menu, clipboard, infrared, zoomIn, zoomOut,
                       system, contacts, agenda, email, phone, time, calc, jotter, extras,
                       word, sheet, desktop, calendar, message, internet,
                       shift, tab, record, play, stop,
-                      data, sketch, filer, backlight, power };
+                      data, sketch, filer, backlight, power,
+                      app, contrast, keyboard, notify };
 struct RevoKeyArt {
     const char* name;
     RevoPart part;
@@ -1822,10 +2010,14 @@ inline bool revoFiveMx(RevoLegends legends) {
     return legends==RevoLegends::series5mx || legends==RevoLegends::mc218 || legends==RevoLegends::german;
 }
 // Bodies that share art: the Revo's, the 5mx's, the Series 5's (the 5mx's body and keyboard, its
-// own lid), the Osaris's and the Geofox One's.
-enum class RevoFamily { revo, fiveMx, series5, osaris, geofox };
+// own lid), the Osaris's, the Geofox One's, the Series 7's (and netBook's) and the netPad's in
+// landscape and portrait.
+enum class RevoFamily { revo, fiveMx, series5, osaris, geofox, series7, netPad, netPadPortrait };
 inline RevoFamily revoFamily(RevoVariant variant) {
     switch(variant) {
+        case RevoVariant::series7: case RevoVariant::netBook: return RevoFamily::series7;
+        case RevoVariant::netPad: return RevoFamily::netPad;
+        case RevoVariant::netPadPortrait: return RevoFamily::netPadPortrait;
         case RevoVariant::series5: case RevoVariant::series5German: case RevoVariant::series5Italian:
         case RevoVariant::series5Dutch: return RevoFamily::series5;
         case RevoVariant::osaris: case RevoVariant::osarisFrench: return RevoFamily::osaris;
@@ -1835,6 +2027,9 @@ inline RevoFamily revoFamily(RevoVariant variant) {
 }
 inline RevoFamily revoFamily(RevoLegends legends) {
     switch(legends) {
+        case RevoLegends::series7: return RevoFamily::series7;
+        case RevoLegends::netPad: return RevoFamily::netPad;
+        case RevoLegends::netPadPortrait: return RevoFamily::netPadPortrait;
         case RevoLegends::series5: case RevoLegends::series5German: case RevoLegends::series5Italian:
         case RevoLegends::series5Dutch: return RevoFamily::series5;
         case RevoLegends::osaris: case RevoLegends::osarisFrench: return RevoFamily::osaris;
@@ -1860,6 +2055,9 @@ inline RevoLegends revoDefaultLegends(RevoVariant variant) {
         case RevoVariant::osarisFrench: return RevoLegends::osarisFrench;
         case RevoVariant::geofox: return RevoLegends::geofox;
         case RevoVariant::geofoxUs: return RevoLegends::geofoxUs;
+        case RevoVariant::series7: case RevoVariant::netBook: return RevoLegends::series7;
+        case RevoVariant::netPad: return RevoLegends::netPad;
+        case RevoVariant::netPadPortrait: return RevoLegends::netPadPortrait;
         default: return RevoLegends::us;
     }
 }
@@ -1890,6 +2088,18 @@ constexpr RevoGeometry revoGeometryOsaris{551,252,248,440,200,55,32,60,0,320,200
 // The Geofox One's: no touch panel, so the "panel" is the 640x320 LCD (taps drive the pointer);
 // the keyboard half holds the app keys, touchpad, keypad and the full keyboard.
 constexpr RevoGeometry revoGeometryGeofox{780,384,446,640,320,70,40,0,0,640,320,{0,0,0,0},{70,40,640,320}};
+// The Series 7's and netBook's: no bezel. The 783x480 touch panel is the ADC's whole span under the
+// ROM's calibration (psion7_board.h): the printed strip left of the 640x480 LCD is 81 wide, the
+// one right of it 62. The keyboard deck below is as wide as the panel.
+constexpr RevoGeometry revoGeometrySeries7{783,480,326,783,480,0,0,81,0,640,480,{0,0,0,0},{0,0,783,480}};
+// The netPad's in landscape: the panel is the 640x240 LCD and the 43-wide printed command column
+// right of it (touch x 640 to 682, netpad_board.h). The body round it has a rubber grip at each end
+// standing a little above and below the middle, the navigation disc on the left grip and the two
+// function keys in the band under the LCD. All of it is the lid; there's no keyboard half.
+constexpr RevoGeometry revoGeometryNetPad{833,340,0,683,240,110,16,0,0,640,240,{0,0,0,0},{110,16,683,240}};
+// The same turned a quarter left: the command column on top, the disc below the LCD and the
+// function keys down the right.
+constexpr RevoGeometry revoGeometryNetPadPortrait{340,833,0,240,683,16,40,0,43,240,640,{0,0,0,0},{16,40,240,683}};
 // The Geofox One's touchpad in keyboard units: its recessed frame and the pad inside it.
 constexpr SDL_Rect revoGeofoxTouchpadFrame{256,30,260,140}, revoGeofoxTouchpad{264,37,244,126};
 inline const RevoGeometry& revoGeometry(RevoFamily family) {
@@ -1898,6 +2108,9 @@ inline const RevoGeometry& revoGeometry(RevoFamily family) {
         case RevoFamily::series5: return revoGeometrySeries5;
         case RevoFamily::osaris: return revoGeometryOsaris;
         case RevoFamily::geofox: return revoGeometryGeofox;
+        case RevoFamily::series7: return revoGeometrySeries7;
+        case RevoFamily::netPad: return revoGeometryNetPad;
+        case RevoFamily::netPadPortrait: return revoGeometryNetPadPortrait;
         default: return revoGeometryRevo;
     }
 }
@@ -2013,9 +2226,23 @@ inline RevoLayout revoDeviceLayout(bool keyboard, float scale = 1, RevoVariant v
 }
 // True for an entry of the Geofox One's tables (revoArt's own entries, not copies).
 bool revoGeofoxKey(const RevoKeyArt& key);
+// True for an entry of the Series 7's table, or the netPad's landscape or portrait table.
+bool revoSeries7Key(const RevoKeyArt& key);
+bool revoNetPadKey(const RevoKeyArt& key);
 // A key's matrix KeyId, keyInvalid for a silkscreen icon or a key off the matrix. The Geofox One's
 // 8x12 matrix uses its own KeyId range (geofoxKey), and its power switch has its own input.
+// The Series 7's matrix is keyIdSeries7Keyboard + column * 8 + row (psion7_keys.h), On/Off its
+// power input. The netPad's keys are FPGA bits (column 0, row the bit), as SocRevo::KeySpot.
 inline KeyId revoArtKey(const RevoKeyArt& key) {
+    if (revoSeries7Key(key)) {
+        if (key.row < 0 || key.column < 0) return keyInvalid;
+        if (key.column == 2 && key.row == 0) return keyIdPower;
+        return KeyId(keyIdSeries7Keyboard + key.column * 8 + key.row);
+    }
+    if (revoNetPadKey(key)) {
+        constexpr KeyId bits[] = {keyIdDown, keyIdRight, keyIdLeft, keyIdUp, keyIdFunction, keyIdBack, keyIdSelect};
+        return key.row >= 0 && key.row < 7 ? bits[key.row] : keyInvalid;
+    }
     if (revoGeofoxKey(key))
         return key.row >= 0 && key.column >= 0 ? geofoxKey(key.column, key.row) : keyIdPower;
     return key.row >= 0 && key.column >= 0 ? revoKey(key.column, key.row) : keyInvalid;
@@ -2192,7 +2419,8 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 // rectangles only place the artwork.
 enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
-enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, tungstenT };
+enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism,
+                             tungstenT };
 struct SilkscreenButton {
     SDL_Rect bounds;
     const char* label;
@@ -2396,6 +2624,26 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     };
     static const DeviceSilkscreen n710cSilkscreen{320,144,n710c,std::size(n710c),{54,10,116,112},{174,10,90,112},
                                                   SilkscreenStyle::t415,1};
+    // Visor, Visor Deluxe and Visor Solo: the 3.1H ROMs' pen button list (Home, Menu, Calc and Find,
+    // as the IIIx's) and the Visor 3.52 ROM's 'silk' table, which adds abc, 123 and four 6x6 corner
+    // spots (0x1600-0x1603); only the lower left one, contrast, is printed. Doubled from row 160.
+    // Printed straight on the light panel: no discs, the side columns closed by full-height lines.
+    static const SilkscreenButton visor[] = {
+        {{0,8,54,56}, "Home", SilkscreenIcon::home},
+        {{0,64,54,56}, "Menu", SilkscreenIcon::menu},
+        {{266,8,54,56}, "Calc", SilkscreenIcon::calc},
+        {{266,64,54,56}, "Find", SilkscreenIcon::find},
+        {{54,92,36,28}, "Letter keyboard", SilkscreenIcon::letters},
+        {{230,92,36,28}, "Number keyboard", SilkscreenIcon::numbers},
+        {{0,108,12,12}, "Contrast", SilkscreenIcon::contrast},
+    };
+    static const DeviceSilkscreen visorSilkscreen{320,120,visor,std::size(visor),{54,8,124,112},{178,8,88,112},
+                                                  SilkscreenStyle::visor,2};
+    // The Platinum, Neo, Pro and Edge ROMs carry the same table as resource 19000; the Neo, Pro and
+    // Edge add variants with the cells moved by a pixel or two. The Prism's ROM has only that table
+    // and its glass is the same print in a bluer grey on a cooler panel.
+    static const DeviceSilkscreen visorPrismSilkscreen{320,120,visor,std::size(visor),{54,8,124,112},{178,8,88,112},
+                                                       SilkscreenStyle::visorPrism,2};
     // Tungsten T and T2: the DAL's 'aslk' 19000 (the same in both), doubled from row 160. The upper
     // right key sends the Calc key, which Preferences can reassign; it's printed as a star.
     static const SilkscreenButton tungstenT[] = {
@@ -2432,6 +2680,12 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::pilot5000: return pilotEarlySilkscreen;
         case DeviceArt::t615c: return t615cSilkscreen;
         case DeviceArt::n710c: return n710cSilkscreen;
+        case DeviceArt::visor: case DeviceArt::visorDeluxe: case DeviceArt::visorSolo:
+        case DeviceArt::visorPlatinum: case DeviceArt::visorNeo: case DeviceArt::visorPro:
+        case DeviceArt::visorEdge: return visorSilkscreen;
+        // Treo 180g: its ROMs' 'silk' resource 19000 is the Visor 3.52 table byte for byte.
+        case DeviceArt::treo180g: return visorSilkscreen;
+        case DeviceArt::visorPrism: return visorPrismSilkscreen;
         case DeviceArt::tungstenT: case DeviceArt::tungstenT2: return tungstenTSilkscreen;
         default: return none;
     }

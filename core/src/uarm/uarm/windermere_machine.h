@@ -22,18 +22,35 @@
 #include "geofox_pointer.h"
 #include "memory_buffer.h"
 #include "psion_etna.h"
+#include "psion_thera.h"
+#include "netpad_ac97.h"
+#include "netpad_fpga.h"
+#include "netpad_mmc.h"
+#include "netpad_pic.h"
+#include "sibo_scanner.h"
+#include "psion7_card.h"
+#include "psion7_flash.h"
+#include "netbook_flash.h"
 #include "revo_board.h"
 #include "revo_eeprom.h"
 #include "revo_gauge.h"
 #include "revo_power.h"
+#include "revo_sound.h"
 #include "soc_Eiger.h"
+#include "soc_SA11x0.h"
 #include "soc_Windermere.h"
 
+class StateWriter;
+struct ArmRom;
 struct ArmCpu;
 struct ArmMem;
+struct AudioQueue;
 class ClPs6700;
 class GeofoxPcCard;
 class GeofoxModem;
+class NetBookEthernet;
+class PsionWaveLan;
+class NetPadGsm;
 
 enum class WinStop : uint8_t {
     running,
@@ -106,12 +123,16 @@ class WindermereMachine {
     ArmCpu* cpu() { return cpuCore; }
     bool halted() const { return halt; }
     // In standby after a STBY write: the CPU waits like HALT for an interrupt INTENS lets through.
-    bool inStandby() const { return standby; }
+    bool inStandby() const { return sa11x0 ? sa11x0->sleeping() : standby; }
+    const NetPadFpga* netPadFpga() const { return netPad ? &netPad->fpga : nullptr; }
+    Sa11x0* strongArmSoc() { return sa11x0 ? &*sa11x0 : nullptr; }
 
     // Inputs. A key at its matrix spot (revoKeys); Esc also drives the wake-up pin (the On key).
     void setKey(unsigned column, unsigned row, bool down);
     bool keyDown(unsigned column, unsigned row) const {
         if (!validKey(column, row)) return false;
+        if (netPad) return netPad->fpga.keyDown(row);
+        if (thera) return thera->keyDown(column, row);
         const uint16_t keys = geofox() ? geofoxMatrix[column] : column < 8 ? matrix[column] : osarisModifiers;
         return keys & (1u << row);
     }
@@ -130,13 +151,27 @@ class WindermereMachine {
     void setPointerTouch(bool down);
     bool pointerMenuDown() const { return geofoxPointer.menuDown(); }
     void setPowerKey(bool down);
-    bool powerKeyDown() const { return geofoxPowerKey; }
+    bool powerKeyDown() const;
     bool insertCompactFlash(bool writeProtected);
+    enum Series7Slot : unsigned { series7PcCard, series7CompactFlash };
+    bool setSeries7Card(Series7Slot slot, bool inserted, bool locked = false);
+    bool series7CardInserted(Series7Slot slot) const { return series7Cards[series7Socket(slot)].present(); }
+    void setSeries7CardWriteProtect(Series7Slot slot, bool locked);
+    void setSeries7PcCardSwapOnLoad(bool allow) { series7PcCardSwapOnLoad = allow; }
     void ejectCompactFlash();
     bool compactFlashInserted() const;
-    bool setGeofoxModem(bool inserted, std::string& error);
-    bool geofoxModemInserted() const { return bool(geofoxModem); }
-    std::string geofoxModemState() const;
+    bool setPcCardModem(bool inserted, std::string& error);
+    bool pcCardModemInserted() const { return bool(pcCardModem); }
+    std::string pcCardModemState() const;
+    bool setPcCardEthernet(bool inserted, std::string& error);
+    bool pcCardEthernetInserted() const { return bool(pcCardEthernet); }
+    bool setWaveLan(bool inserted, std::string& error);
+    bool waveLanInserted() const { return bool(waveLan); }
+    bool waveLanAssociated() const;
+    bool netPadGsmSupported() const { return options.netPad247; }
+    bool netPadGsmInserted() const { return bool(netPadGsm); }
+    bool netPadGsmConnected() const;
+    bool setNetPadGsm(bool inserted, std::string& error);
     void setCompactFlashWriteProtect(bool locked);
     void setCompactFlashSwapOnLoad(bool allow) { cfSwapOnLoad = allow; }
     // The battery and mains inputs (revo_power.h): the battery and reference channels, PWRSR's mains bit, PB7
@@ -149,11 +184,33 @@ class WindermereMachine {
     // Screen contrast, 0 to 31: the guest's setting plus the user's offset, clamped.
     unsigned contrast() const;
     bool backlightOn() const;
+    unsigned strongArmBacklightLevel() const;
+    struct NetPadDisplay {
+        bool transflective = false;
+        bool portrait = false;
+    };
+    static std::optional<NetPadDisplay> savedNetPadDisplay(const uint8_t* data, size_t size);
+    bool netPadPortrait() const { return netPad && options.netPadPortrait; }
+    bool netPadTransflective() const { return netPad && options.netPadTransflective; }
+    void setNetPadPower(const NetPadPic::Power& power);
+    const NetPadPic::Power* netPadPower() const { return netPad ? &netPad->pic.power() : nullptr; }
+    void captureNetPadState(StateWriter& archive);
+    bool setNetPadMmc(bool inserted, bool locked = false);
+    bool netPadMmcInserted() const { return netPad && netPad->mmc.present(); }
+    void setNetPadMmcSwapOnLoad(bool allow) { netPadMmcSwapOnLoad = allow; }
+    bool scanNetPadBarcode(std::string_view code, std::string& why);
+    unsigned netPadRecordingRate() const { return netPad && !inStandby() ? netPad->ac97.recordingRate() : 0; }
+    void setNetPadMicrophone(std::function<int16_t()> sample) { strongArmMicrophone = std::move(sample); }
     bool fixedBuzzer() const { return eiger && eiger->fixedBuzzer(); }
     bool recorderLightOn() const;
+    bool notifyLightOn() const;
+    bool mainsLightOn() const { return netPad ? netPad->pic.power().mains : thera && powerIn.mains; }
+    bool chargeLightOn() const { return netPad ? netPad->pic.power().charging : thera && powerIn.chargeLight; }
     uint32_t codecGain() const;
     bool codecPowered() const;
     std::function<uint8_t()> microphoneSample;
+    void setStrongArmAudioQueue(AudioQueue* queue);
+    void setStrongArmAudioOutput(RevoSound::Push push);
     int userContrast = 0;
     // Accesses to the empty DRAM banks (the bootstrap's sizing makes some).
     uint64_t emptyBankAccesses = 0;
@@ -189,7 +246,11 @@ class WindermereMachine {
     bool writeDram(uint32_t address, const void* data, size_t n);
     bool englishProKeyboard() const;
     // The frame the LCD shows now (winLcdDecode); false if DBAR1 isn't in DRAM or the depth isn't known.
-    bool lcdOn() const { return !standby && (eiger ? eiger->lcdOn() : soc.lcd.on()); }
+    bool lcdOn() const {
+        if (sa11x0) return sa11x0->lcdEnabled();
+        return !standby && (eiger ? eiger->lcdOn() : soc.lcd.on());
+    }
+    bool strongArmFrame(Sa11x0::Frame& frame) const;
     bool screen(WinFrame& out) const;
     // The frame as greys at contrast() (revoBoard::shade), width x height bytes.
     bool screenGrey(std::vector<uint8_t>& grey, unsigned& width, unsigned& height) const;
@@ -226,6 +287,8 @@ class WindermereMachine {
 
    private:
     explicit WindermereMachine(const WindermereOptions& options);
+    bool saveStrongArmState(std::vector<uint8_t>& out, std::string& why);
+    bool loadStrongArmState(const uint8_t* bytes, size_t size, std::string& why);
     bool wakeKeyDown() const;
     void driveWakePin(bool level);
     void pulseWakePin();
@@ -233,6 +296,7 @@ class WindermereMachine {
     void applyCase();
     bool lidOpen = true;
     void boot(bool cold);
+    void bootStrongArm(Sa11x0::Reset cause);
     static bool access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data);
     struct Asic {
         uint32_t base, size;
@@ -240,7 +304,61 @@ class WindermereMachine {
     };
     bool windermereMmio(uint32_t offset, unsigned size, bool write, uint32_t& value);
     bool eigerMmio(uint32_t offset, unsigned size, bool write, uint32_t& value);
+    bool strongArmMmio(uint32_t offset, unsigned size, bool write, uint32_t& value);
     const Asic asic;
+    const unsigned dramBanks;
+    std::optional<Sa11x0> sa11x0;
+    std::optional<PsionThera> thera;
+    struct NetPad {
+        explicit NetPad(bool version247) : fpga(version247), pic(version247) {}
+        NetPadFpga fpga;
+        NetPadPic pic;
+        NetPadMmc mmc;
+        sibo::WorkaboutScanner scanner;
+        NetPadAc97 ac97;
+        uint16_t adc = 0;
+        bool adcLow = false, powerKey = false;
+        template <class A> void state(A& a, bool allowSwap, bool& swapped) {
+            fpga.capture(a);
+            pic.capture(a);
+            mmc.state(a, sdCardStore(NetPadMmc::storeSlot), allowSwap, swapped);
+            ac97.state(a);
+            scanner.state(a);
+            a.Do16(adc).DoBool(adcLow).DoBool(powerKey);
+            a.Require(adc < 4096, "netPad ADC");
+        }
+    };
+    std::optional<NetPad> netPad;
+    bool netPadFlashIdentifier = false;
+    bool netPadMmcSwapOnLoad = false;
+    void updateNetPadSerialInputs();
+    void bindNetPadScanner();
+    void updateNetPadGpio();
+    void updateNetPadIrq();
+    uint16_t netPadAdcTransfer(uint16_t tx);
+    NetPadAc97::Speaker netPadSpeaker;
+    RevoSound strongArmSound;
+    RevoSound::Push strongArmAudioPush;
+    std::function<int16_t()> strongArmMicrophone;
+    void updateTheraBuzzer();
+    void updateTheraPins();
+    void updateSeries7CardPins();
+    unsigned series7Socket(Series7Slot slot) const { return series7LegacySockets ? 1 - slot : slot; }
+    Psion7Card series7Cards[2];
+    bool series7LegacySockets = false;
+    bool series7PcCardSwapOnLoad = false;
+    Psion7Flash series7Flash;
+    NetBookFlash netBookFlash;
+    bool bufferedNetBookReads = false;
+    ArmRom* primaryRom = nullptr;
+    void updateFlashReadHook();
+    void flashModeChanged();
+    bool writeNetPadFlash(uint32_t address, uint_fast8_t size, const void* data);
+    void readNetPadFlash(uint32_t offset, unsigned size, uint8_t* data);
+    bool writeNetBookFlash(uint32_t address, uint_fast8_t size, const void* data);
+    void readNetBookFlash(uint32_t offset, unsigned size, uint8_t* data);
+    void readSeries7Flash(uint32_t offset, unsigned size, uint8_t* data);
+    bool writeSeries7Flash(uint32_t address, uint32_t offset, uint_fast8_t size, const void* data);
     std::optional<Eiger> eiger;
     Microwire16x16 series5Eeprom;
     bool geofox() const { return options.asic == WindermereOptions::Asic::eigerGeofox; }
@@ -249,6 +367,7 @@ class WindermereMachine {
     bool hasEtna() const { return options.series5mx || series5Etna(); }
     bool series5Etna() const { return options.asic == WindermereOptions::Asic::eiger7110; }
     uint32_t ramBankBytes() const { return options.ramBankBytes ? options.ramBankBytes : options.ramBytes; }
+    uint32_t ramBankSpan() const { return sa11x0 ? 0x08000000 : bankSize; }
     // Physical DRAM bank number, or -1 outside a populated bank.
     int dramBank(uint32_t address) const;
     bool refuse(uint32_t address, unsigned size, bool write, uint32_t value, const std::string& text);
@@ -260,9 +379,11 @@ class WindermereMachine {
     uint64_t cyclesToEvent() const;
     void step(uint64_t clocks);
     void runFast(uint64_t clocks);
+    void runStrongArmFast(uint32_t clocks);
+    void strongArmOstPass(uint64_t target);
     void chargeFast(uint64_t instructions);
     void settle(uint64_t ran);
-    bool flatFastTiming() const { return fastOn && !eiger; }
+    bool flatFastTiming() const { return fastOn && !eiger && !sa11x0; }
     void notePollRead();
     void pollPass(unsigned loop, uint64_t target);
     bool pollCodeHere(unsigned loop) const;
@@ -275,7 +396,11 @@ class WindermereMachine {
     PsionEtna etna;
     std::unique_ptr<ClPs6700> osarisCard;
     std::unique_ptr<GeofoxPcCard> geofoxCard;
-    std::unique_ptr<GeofoxModem> geofoxModem;
+    std::unique_ptr<GeofoxModem> pcCardModem;
+    std::unique_ptr<NetBookEthernet> pcCardEthernet;
+    std::unique_ptr<PsionWaveLan> waveLan;
+    std::unique_ptr<NetPadGsm> netPadGsm;
+    std::unique_ptr<NetPadGsm> makeNetPadGsm();
     uint64_t cardStoreEpoch = 0;
     void updateGeofoxCardLines();
     bool geofoxCardAccess(uint32_t address, unsigned size, bool write, void* data);
@@ -305,6 +430,10 @@ class WindermereMachine {
     uint8_t keyboardRows(uint8_t kscan) const;
     bool undefinedPending = false;
     bool fastOn = false;
+    uint64_t strongArmJitRetry = 0;
+    uint64_t strongArmOstMark = 0;
+    uint32_t strongArmOstLink = 0, strongArmOstLimit = 0, strongArmOstClocks = 0;
+    bool strongArmOstRead = false;
     // A register access since the Fast span started: the span ends after it, as it may have moved the next event.
     bool mmioSeen = false;
     uint64_t jitRetiredCount = 0, leanRetiredCount = 0, stepRetiredCount = 0;
@@ -339,6 +468,7 @@ class WindermereMachine {
     unsigned serialUartIndex() const { return sharedUart() ? 0 : 1; }
     void bindSharedUart();
     void serialDtrChanged();
+    void updateSeries7SerialInputs();
     void serialSend(uint8_t byte);
     void serialReplaced();
     bool irWasOn = false;

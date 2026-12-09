@@ -515,6 +515,27 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     auto* danaPending = new QLabel(root);
     danaPending->setObjectName("danaPendingPeripherals"); danaPending->setEnabled(false); connectionsLayout->addWidget(danaPending);
+    waveLanCard = new QCheckBox(tr("WaveLAN Wi-Fi"), root);
+    waveLanCard->setObjectName("waveLanCard");
+    connectionsLayout->addWidget(waveLanCard);
+    connect(waveLanCard, &QCheckBox::clicked, this, [this](bool inserted) {
+        if (!send("wavelan-card", inserted ? "on" : "off")) refresh();
+    });
+    auto* netPadConnections = new QWidget(root);
+    netPadConnections->setObjectName("netPadPendingConnections");
+    auto* netPadConnectionLayout = new QVBoxLayout(netPadConnections);
+    netPadConnectionLayout->setContentsMargins(0, 0, 0, 0);
+    netPadGsmCard = new QCheckBox(tr("GSM/GPRS"), netPadConnections);
+    netPadGsmCard->setObjectName("netPadGsmCard");
+    netPadConnectionLayout->addWidget(netPadGsmCard);
+    connect(netPadGsmCard, &QCheckBox::clicked, this, [this](bool inserted) {
+        if (!send("netpad-gsm-card", inserted ? "on" : "off")) refresh();
+    });
+    auto* fastIrDock = new QLabel(tr("Fast IR dock"), netPadConnections);
+    fastIrDock->setToolTip(tr("The stock ROM supports only SIR for the dock."));
+    fastIrDock->setEnabled(false);
+    netPadConnectionLayout->addWidget(fastIrDock);
+    connectionsLayout->addWidget(netPadConnections);
     // One row: the card in the slot (opens the picker), its state when the buttons don't say it
     // (Ejected, or why there's no button) and the card's buttons. A linked card held elsewhere
     // shows where it is, and Insert once it is free.
@@ -644,8 +665,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         // A Memory Stick Pro exports as a raw image; ask the core which kind is in the slot.
         if (memoryStick()) { msExportPending = true; send("ms-type"); return; }
-        const auto file = outputFile(tr("Export image"), memoryStick() ? tr("Memory Stick images (*.frondms)") : tr("SD images (*.img)"),
-                                     memoryStick() ? "Memory Stick.frondms" : "SD card.img");
+        const bool pcCard = deviceTypeIsPsionThera5(int(runningDevice));
+        const bool mmc = frondFirmware::isNetPad(runningDevice);
+        const auto file = outputFile(tr("Export image"), pcCard || mmc ? tr("Disk images (*.img)") : tr("SD images (*.img)"),
+                                     pcCard ? "PC Card.img" : mmc ? "MMC.img" : "SD card.img");
         if (!file.isEmpty()) send(cardCommand("export", 0), file);
     });
 
@@ -886,6 +909,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             [this](bool on) { if (!send("hp-pc-card", on ? "modem" : "off")) refresh(); });
     connect(hpPcEthernet, &QCheckBox::clicked, this,
             [this](bool on) { if (!send("hp-pc-card", on ? "ethernet" : "off")) refresh(); });
+    psionPcModem = new QCheckBox(tr("PC Card modem"), root);
+    psionPcModem->setObjectName("psionPcModem");
+    connectionsLayout->addWidget(psionPcModem);
+    connect(psionPcModem, &QCheckBox::clicked, this, [this](bool on) {
+        if (!send("series7-modem", on ? "modem" : "off")) refresh();
+    });
+    netBookEthernet = new QCheckBox(tr("PC Card Ethernet"), root);
+    netBookEthernet->setObjectName("netBookEthernet");
+    connectionsLayout->addWidget(netBookEthernet);
+    connect(netBookEthernet, &QCheckBox::clicked, this, [this](bool on) {
+        if (!send("netbook-ethernet", on ? "ethernet" : "off")) refresh();
+    });
     // One row per device: label, control, and the port beside it. Readout rows hide while empty.
     soundToggle = new QCheckBox(tr("Sound"), root);
     soundToggle->setObjectName("sound");
@@ -1126,7 +1161,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         connect(control, &QPushButton::clicked, this, [this, key] { send("sibo-key", key.second); });
     }
     for (const auto& entry : {QPair<QString, QString>{tr("Type barcode…"), "sibo-barcode"},
-                              QPair<QString, QString>{tr("Scan barcode…"), "sibo-barcode-scan"}}) {
+                              QPair<QString, QString>{tr("Scan barcode…"), "scan-barcode"}}) {
         auto* button = new QPushButton(entry.first, siboKeys);
         button->setObjectName(entry.second);
         siboKeyLayout->addWidget(button);
@@ -1136,7 +1171,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (accepted && !value.isEmpty()) send(entry.second, value);
         });
     }
+    netPadPower = new QPushButton(tr("On/Off"), siboKeys);
+    netPadPower->setObjectName("netPadPower");
+    siboKeyLayout->addWidget(netPadPower);
+    connect(netPadPower, &QPushButton::clicked, this, [this] { send("psion-power"); });
     displayGrid->addWidget(siboKeys, 11, 0, 1, 3);
+    netPadDisplay = new QLabel(root);
+    netPadDisplay->setObjectName("netPadDisplay");
+    displayGrid->addWidget(netPadDisplay, 16, 0, 1, 3);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
     sizeSlider = new SizeBox(root);
@@ -1573,6 +1615,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         siboFactorySpell = false;
         hpCfSocketState.clear();
         hpPcCardState.clear();
+        waveLanState.clear();
+        netPadGsmState.clear();
+        psionPcModemState.clear();
+        netBookEthernetState.clear();
+        netPadDisplay->clear();
         geofoxModemState.clear();
         zaurusUsbDriveKnown = zaurusUsbDriveAttached = zaurusUsbDriveStartup = false;
         ipaqUsbHostState.clear();
@@ -1732,6 +1779,37 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             refresh();
             if (stopping) save();
             else if (command == "sibo-ssd-state") send("network-state");
+            return;
+        }
+        if (command == "wavelan-card" || command == "wavelan-card-state") {
+            if (ok) waveLanState = message;
+            else if (command == "wavelan-card" && !stopping) failure(message);
+            refresh();
+            return;
+        }
+        if (command == "netpad-gsm-card" || command == "netpad-gsm-card-state") {
+            if (ok) netPadGsmState = message;
+            else if (command == "netpad-gsm-card" && !stopping) failure(message);
+            refresh();
+            return;
+        }
+        if (command == "series7-modem" || command == "series7-modem-state" ||
+            command == "netbook-ethernet" || command == "netbook-ethernet-state") {
+            const bool modem = command.startsWith("series7");
+            if (ok) (modem ? psionPcModemState : netBookEthernetState) = message.section(' ', 0, 0);
+            else if (!command.endsWith("-state") && !stopping) failure(message);
+            refresh();
+            if (stopping) save();
+            return;
+        }
+        if (command == "netpad-display") {
+            if (ok) {
+                const bool portrait = message.section(' ', 1, 1) == "portrait";
+                netPadDisplay->setText(tr("%1 · %2").arg(message.startsWith("transflective") ? tr("Transflective") : tr("Reflective"),
+                                                        portrait ? tr("Portrait") : tr("Landscape")));
+                netPadDisplay->setVisible(frondFirmware::isNetPad(runningDevice));
+            }
+            if (stopping) save();
             return;
         }
         if (command == "hp-cf-socket" || command == "hp-pc-card") {
@@ -2311,6 +2389,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if ((command == "sd-state" || command == "ms-state" || protectedStart || firstDone) && !stopping) {
             if (cfNetworkSlot && !zaurusCfKnown &&
                 send(zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state")) return;
+            if (deviceTypeIsPsionThera5(int(runningDevice)) && !zaurusCfKnown && send("cf-state")) return;
             send(command == "ms-state" && cardPresent && !m68k ? "ms-protection" : "network-state"); return;
         }
         if (command == "ms-protection" && !stopping) { send("network-state"); return; }
@@ -2343,7 +2422,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         const bool savedWorkingCopy = command == "save" && savingPath == sessionPath;
         if (command == "save") {
             if (savedWorkingCopy) {
-                if (frondFirmware::isPsionPro(runningDevice))
+                if (frondFirmware::psionBootSetup(runningDevice))
                     frondSessions::clearPsionProBootInputs(runningMachineDir());
                 // While Files has the card out, the slot keeps swap until it's back in.
                 if (exchangeStage == ExchangeStage::None) {
@@ -2487,12 +2566,43 @@ void MainWindow::refresh() {
     if (wifiOnly != networkWifiOnly) fillNetworkModes(wifiOnly);
     const bool infraredKeyboard = frondFirmware::infraredKeyboard(currentDevice());
     const bool linkedCards = frondFirmware::linkedCards(currentDevice());
-    // A connector the device has that isn't emulated yet, greyed out.
     const QString pendingUsb = QString::fromLatin1(deviceProfilePendingUsb5(int(currentDevice())));
     auto* pending = findChild<QLabel*>("danaPendingPeripherals");
     pending->setText(pendingUsb);
-    pending->setToolTip(frondFirmware::hardwareReason());
+    pending->setToolTip(int(currentDevice()) == deviceTypePsionSeries7 ? tr("This device has no USB port.") :
+                                                                  frondFirmware::hardwareReason());
     pending->setVisible(!pendingUsb.isEmpty());
+    const int psionModel = int(currentDevice());
+    const bool netBook = psionModel == deviceTypePsionNetBook;
+    const bool netPad = psionModel == deviceTypePsionNetPad;
+    const bool waveLanSupported = netBook || netPad;
+    const bool series7 = psionModel == deviceTypePsionSeries7;
+    const bool pcCard = series7 || netBook;
+    const bool useConnection = running && client.available() && !busy && !stopping;
+    const bool modemIn = psionPcModemState == "modem";
+    const bool ethernetIn = netBookEthernetState == "ethernet";
+    const bool gsmInserted = netPadGsmState == "inserted" || netPadGsmState == "connected";
+    const bool waveLanIn = waveLanState == "inserted" || waveLanState == "connected";
+    const bool pcSlotFree = sdKnown && !cardInserted && psionPcModemState == "off" &&
+                           (!netBook || (netBookEthernetState == "off" && waveLanState == "off"));
+    psionPcModem->setVisible(pcCard);
+    psionPcModem->setChecked(modemIn);
+    psionPcModem->setEnabled(useConnection && (modemIn || pcSlotFree));
+    netBookEthernet->setVisible(netBook);
+    netBookEthernet->setChecked(ethernetIn);
+    netBookEthernet->setEnabled(useConnection && (ethernetIn || pcSlotFree));
+    waveLanCard->setVisible(waveLanSupported || series7);
+    waveLanCard->setEnabled(waveLanSupported && useConnection && !waveLanState.isEmpty() &&
+                           (waveLanIn || (netPad && !netPadGsmState.isEmpty() && !gsmInserted) || (netBook && pcSlotFree)));
+    waveLanCard->setChecked(waveLanIn);
+    waveLanCard->setText(waveLanState == "connected" ? tr("WaveLAN Wi-Fi (connected)") : tr("WaveLAN Wi-Fi"));
+    waveLanCard->setToolTip(series7 ? tr("The stock Series 7 ROM has no WaveLAN driver.") : QString());
+    netPadGsmCard->setEnabled(useConnection && (gsmInserted ||
+                            (netPadGsmState == "off" && !waveLanState.isEmpty() && !waveLanIn)));
+    netPadGsmCard->setChecked(gsmInserted);
+    netPadGsmCard->setText(netPadGsmState == "connected" ? tr("GSM/GPRS (connected)") : tr("GSM/GPRS"));
+    netPadGsmCard->setToolTip(netPadGsmState == "unsupported" ? tr("Requires netPad ROM build 247.") : QString());
+    findChild<QWidget*>("netPadPendingConnections")->setVisible(psionModel == deviceTypePsionNetPad);
     printerPanel->setSupported(caps.usbPrinter, caps.usbWifi);
     printerPanel->setModuleSupported(caps.builtInWifi);
     printerPanel->setEnabled(running && !stopping);
@@ -2709,7 +2819,8 @@ void MainWindow::refresh() {
     const bool memoryStick = this->memoryStick();
     const bool supported = storageSupported();
     const bool second = secondSlot();
-    storageHeading->setText(second ? tr("Card 1") : memoryStick ? tr("Memory Stick") : tr("SD card"));
+    storageHeading->setText(second ? tr("Card 1") : memoryStick ? tr("Memory Stick")
+                            : netPad ? tr("MMC") : pcCard ? tr("PC Card") : tr("SD card"));
     panels->setTitle(1, tr("Storage"));
     internalButton->setEnabled(enabled && !internalFiles);
     auto traits = runningRules::traitsFor(currentDevice(), powerSupported);
@@ -2772,14 +2883,19 @@ void MainWindow::refresh() {
     hpPcCardRow->setVisible(hp);
     const bool sibo = frondFirmware::isSibo(currentDevice());
     const bool siena = int(currentDevice()) == deviceTypePsionSiena;
-    siboKeys->setVisible(sibo);
+    siboKeys->setVisible(sibo || netPad);
+    netPadPower->setVisible(netPad);
+    netPadDisplay->setVisible(netPad && !netPadDisplay->text().isEmpty());
     siboKeys->findChild<QPushButton*>("sibo-on")->setText(siena ? tr("On/Clear") : tr("On/Esc"));
     const bool workabout = deviceTypeIsWorkabout5(int(currentDevice()));
     siboKeys->findChild<QPushButton*>("sibo-backlight")->setVisible(workabout || deviceTypeSiboHasBacklight5(int(currentDevice())));
     for (const auto* name : {"sibo-contrast-down", "sibo-contrast-up"})
-        siboKeys->findChild<QPushButton*>(name)->setVisible(!workabout);
-    for (const auto* name : {"sibo-contrast", "sibo-barcode", "sibo-barcode-scan"})
+        siboKeys->findChild<QPushButton*>(name)->setVisible(sibo && !workabout);
+    for (const auto* name : {"sibo-contrast", "sibo-barcode"})
         siboKeys->findChild<QPushButton*>(name)->setVisible(workabout);
+    for (const auto* name : {"sibo-on", "sibo-off"})
+        siboKeys->findChild<QPushButton*>(name)->setVisible(sibo);
+    siboKeys->findChild<QPushButton*>("scan-barcode")->setVisible(workabout || netPad);
     siboSlotB->setVisible(!siena);
     const bool faxSupported = sibo::supportsThreeFax(int(currentDevice()));
     siboFax->setVisible(faxSupported);
@@ -2866,9 +2982,10 @@ void MainWindow::refresh() {
     const bool zodiac = frondFirmware::isZodiac(runningDevice);
     const bool sdWriteProtection = deviceProfileSdWriteProtection5(int(runningDevice));
     sdRetry->setVisible(!pendingSd && (!known || ((memoryStick || sdWriteProtection) && cardPresent && !protectionKnown)));
-    cardPick->setVisible(known);
+    cardPick->setVisible(known && (!pcCard || (!cardInserted && pcSlotFree)));
     const auto pickedName = known ? runningCardName() : QString();
     cardPick->setText(pickedName.isEmpty() || pickedName == tr("No card") ? tr("Insert card…") : pickedName);
+    if (pcCard && cardPresent && !cardInserted && !pcSlotFree) sdReinsert->hide();
     sdImport->setVisible(known && !cardPresent && supported);
     // A linked card held by another machine, or free to go in.
     const auto slot = running ? frondCards::readSlot(runningMachineDir()) : frondCards::Slot{};
@@ -3314,12 +3431,13 @@ void MainWindow::followLayout(int oldQuarters, const frondSessions::Preferences&
     resolvedScale = next;
     if (!embedded || isMaximized() || isFullScreen() || (next == oldQuarters && before.showKeyboard == runningPreferences.showKeyboard &&
             before.jogControls == runningPreferences.jogControls && before.screenOnly == runningPreferences.screenOnly)) return;
-    const auto size = deviceWindowSize(device, runningPreferences.showKeyboard, runningPreferences.jogControls, runningPreferences.screenOnly);
+    const auto size = deviceWindowSize(device, runningPreferences.showKeyboard, runningPreferences.jogControls, runningPreferences.screenOnly,
+                                       runningPreferences.netPadPortrait);
     const QSize target(size.width() * next / 4, size.height() * next / 4), now = palmHolder->size();
     resize(width() + target.width() - now.width(), height() + target.height() - now.height());
 }
 int MainWindow::sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const {
-    return sizeChoiceQuarters(prefs.scale, device, prefs.showKeyboard, prefs.jogControls, prefs.screenOnly);
+    return sizeChoiceQuarters(prefs.scale, device, prefs.showKeyboard, prefs.jogControls, prefs.screenOnly, prefs.netPadPortrait);
 }
 // The Battery setting as the core's text. Host mode uses the last host reading; it never reads the host here.
 QString MainWindow::batterySpec() const {
@@ -3802,7 +3920,7 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
 }
 frondSessions::Preferences MainWindow::defaultPreferences(frondFirmware::Device device) const {
     const frondSessions::Preferences fresh;
-    const auto scale = fittingScaleQuarters(device, fresh.showKeyboard, fresh.jogControls);
+    const auto scale = fittingScaleQuarters(device, fresh.showKeyboard, fresh.jogControls, false, fresh.netPadPortrait);
     frondSessions::Preferences prefs{frondSessions::sizeChoice(settings.value("windowScale", frondSessions::sizeFloor(scale)).toInt()),
             settings.value("smoothLcd", false).toBool(), settings.value("audio", true).toBool(),
             settings.value("fastAudio", false).toBool()};
@@ -4285,26 +4403,32 @@ void MainWindow::addDevice() {
     const auto path = frondSessions::filePath(sessionFolder(), name);
     QLockFile lock(path + ".lock"); lock.setStaleLockTime(0);
     if (!frondSessions::tryLockSession(lock, path)) return failure(tr("This machine is open in another Frond."));
-    if (frondFirmware::isPsionPro(device)) {
-        const auto source = dialog.psionBootSource();
-        const bool card = dialog.psionBootUsesCard();
+    if (frondFirmware::psionBootSetup(device)) {
+        const bool netBook = frondFirmware::isNetBook(device);
         const auto dir = frondSessions::machineDirOf(path);
-        const auto target = dir + '/' + (card ? frondSessions::psionProBootCard : frondSessions::psionProBootOs);
-        const auto pending = path + ".tmp-psion-boot";
-        auto error = runCardJob(this, tr("Copying boot image…"), [&](const frondSessions::CopyProgress& progress) {
-            qint64 done = 0;
-            bool cancelled = false;
-            const auto watch = [&](qint64 copied, qint64 total) {
-                cancelled = !progress(copied, total);
-                return !cancelled;
-            };
-            if (!frondSessions::copyChunked(source, pending, &done, QFileInfo(source).size(), watch, card) ||
-                !QFile::setPermissions(pending, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
-                return cancelled ? frondSessions::cancelledText() : tr("Couldn't copy the boot image.");
-            return QString();
-        });
-        if (error.isEmpty()) error = frondFirmware::validatePsionProBoot(pending, card);
-        if (error.isEmpty() && !QFile::rename(pending, target)) error = tr("Couldn't save the boot image.");
+        const auto stage = [&](const QString& source, bool card) {
+            const auto target = dir + '/' + (card ? frondSessions::psionProBootCard : frondSessions::psionProBootOs);
+            const auto pending = path + ".tmp-psion-boot";
+            auto error = runCardJob(this, tr("Copying boot image…"), [&](const frondSessions::CopyProgress& progress) {
+                qint64 done = 0;
+                bool cancelled = false;
+                const auto watch = [&](qint64 copied, qint64 total) {
+                    cancelled = !progress(copied, total);
+                    return !cancelled;
+                };
+                if (!frondSessions::copyChunked(source, pending, &done, QFileInfo(source).size(), watch, card) ||
+                    !QFile::setPermissions(pending, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+                    return cancelled ? frondSessions::cancelledText() : tr("Couldn't copy the boot image.");
+                return QString();
+            });
+            if (error.isEmpty()) error = frondFirmware::validatePsionBoot(device, pending, card);
+            if (error.isEmpty() && !QFile::rename(pending, target)) error = tr("Couldn't save the boot image.");
+            if (!error.isEmpty()) QFile::remove(pending);
+            return error;
+        };
+        auto error = stage(dialog.psionBootSource(), !netBook && dialog.psionBootUsesCard());
+        if (error.isEmpty() && netBook && !dialog.netBookCardSource().isEmpty())
+            error = stage(dialog.netBookCardSource(), true);
         if (!error.isEmpty()) {
             lock.unlock();
             frondSessions::removeMachineFolder(dir);
@@ -4446,6 +4570,16 @@ void MainWindow::startSession(const frondSessions::Info& info) {
                           << "--mde-edition" << (prefs.mdeEdition.isEmpty() ? QStringLiteral("pocketpc") : prefs.mdeEdition);
             }
         }
+        if (deviceTypeIsPsionStrongArm5(int(device))) {
+            frondSessions::Preferences prefs;
+            frondSessions::readPreferences(info.path, &prefs);
+            if (prefs.strongArmRamMib && deviceProfileSupportsRam5(int(device), unsigned(prefs.strongArmRamMib) << 20))
+                arguments << "--ram-size" << QString::number(prefs.strongArmRamMib);
+            if (frondFirmware::isNetPad(device)) {
+                arguments << "--netpad-panel" << (prefs.netPadTransflective ? "transflective" : "reflective")
+                          << "--netpad-orientation" << (prefs.netPadPortrait ? "portrait" : "landscape");
+            }
+        }
         if (int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris || frondFirmware::isGeofox(device)) {
             frondSessions::Preferences prefs;
             frondSessions::readPreferences(info.path, &prefs);
@@ -4456,12 +4590,16 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     }
     if (!QDir().mkpath(sessionFolder())) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
     const auto folder = frondSessions::machineDirOf(canonicalSession(info.path));
-    if (frondFirmware::isPsionPro(device) && !info.saved) {
+    if (frondFirmware::psionBootSetup(device) && !info.saved) {
+        const bool netBook = frondFirmware::isNetBook(device);
         const QFileInfo card(folder + '/' + frondSessions::psionProBootCard);
         const QFileInfo os(folder + '/' + frondSessions::psionProBootOs);
-        if (os.isFile() && !os.isSymLink()) arguments << "--psion-os" << os.absoluteFilePath();
-        else if (card.isFile() && !card.isSymLink()) arguments << "--cf" << card.absoluteFilePath();
-        else return failure(tr("Choose an OS image or CompactFlash boot card when adding a Series 5mx Pro."));
+        const bool haveOs = os.isFile() && !os.isSymLink();
+        const bool haveCard = card.isFile() && !card.isSymLink();
+        if (netBook && !haveOs) return failure(tr("Choose an OS image (OS.IMG or ZIP) when adding a netBook."));
+        if (!haveOs && !haveCard) return failure(tr("Choose an OS image or CompactFlash boot card when adding a Series 5mx Pro."));
+        if (haveOs) arguments << "--psion-os" << os.absoluteFilePath();
+        if (haveCard && (netBook || !haveOs)) arguments << "--cf" << card.absoluteFilePath();
     }
     if (frondFirmware::isZaurus(device)) {
         const QFileInfo cf(folder + '/' + frondSessions::zaurusCf);
@@ -5333,7 +5471,8 @@ void MainWindow::printerPoll() {
     const auto port = printerPanel->port();
     // One request at a time: every source that's wanted takes a turn of the poll, the Dana Wireless's
     // module, the USB Wi-Fi adapter or printer and the IR printer.
-    enum class Poll { Module, UsbWifi, UsbPrinter, IrPrinter, PcPrinter, SerialPrinter };
+    enum class Poll { Module, UsbWifi, UsbPrinter, IrPrinter, PcPrinter, SerialPrinter,
+                      WaveLan, NetPadGsm, NetPadDisplay, PsionPcModem, NetBookEthernet };
     QList<Poll> wanted;
     if (caps.builtInWifi && moduleStartSent) wanted << Poll::Module;
     if (port == "wifi" && caps.usbWifi) wanted << Poll::UsbWifi;
@@ -5341,6 +5480,14 @@ void MainWindow::printerPoll() {
     if (runningPreferences.infrared == "printer" && caps.infrared) wanted << Poll::IrPrinter;
     if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter;
     if (frondFirmware::serialPrinter(runningDevice)) wanted << Poll::SerialPrinter;
+    if ((int(runningDevice) == deviceTypePsionNetBook || int(runningDevice) == deviceTypePsionNetPad) &&
+        waveLanState != "off") wanted << Poll::WaveLan;
+    if (frondFirmware::isNetPad(runningDevice)) {
+        if (netPadGsmState != "off" && netPadGsmState != "unsupported") wanted << Poll::NetPadGsm;
+        wanted << Poll::NetPadDisplay;
+    }
+    if (deviceTypeIsPsionThera5(int(runningDevice)) && psionPcModemState.isEmpty()) wanted << Poll::PsionPcModem;
+    if (frondFirmware::isNetBook(runningDevice) && netBookEthernetState.isEmpty()) wanted << Poll::NetBookEthernet;
     if (wanted.isEmpty()) return;
     switch (wanted[pollTurn++ % unsigned(wanted.size())]) {
         case Poll::Module: client.request("wifi-module-state"); break;
@@ -5349,6 +5496,11 @@ void MainWindow::printerPoll() {
         case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request("irprinter", "status"); break;
         case Poll::SerialPrinter: serialPrint.stage = PrinterStage::None; client.request("serialprinter", "status"); break;
         case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request("wprt-printer", "status"); break;
+        case Poll::WaveLan: client.request("wavelan-card-state"); break;
+        case Poll::NetPadGsm: client.request("netpad-gsm-card-state"); break;
+        case Poll::NetPadDisplay: client.request("netpad-display"); break;
+        case Poll::PsionPcModem: client.request("series7-modem-state"); break;
+        case Poll::NetBookEthernet: client.request("netbook-ethernet-state"); break;
     }
 }
 // The reply to usb-port or usb-port-state. A switch has taken effect; a state reply updates the readout, and
@@ -6234,7 +6386,8 @@ bool MainWindow::memoryStick() const {
 bool MainWindow::storageSupported() const {
     if (frondFirmware::linkedCards(currentDevice())) return true;
     const auto& frontend = frondFirmware::profile(currentDevice()).frontend;
-    return memoryStick() ? frontend.memoryStick : frontend.sdSlot;
+    return memoryStick() ? frontend.memoryStick : frontend.sdSlot || frontend.storageSlot == DeviceStorageSlot5::mmc ||
+           frontend.storageSlot == DeviceStorageSlot5::pcCard;
 }
 QString MainWindow::cardCommand(const char* operation, int n) const {
     QString op = QLatin1String(operation);
@@ -6337,7 +6490,7 @@ void MainWindow::exchangeResult(bool ok, const QString& message) {
         QFile::remove(frondSessions::markerPath(sessionPath));
         QFile::remove(frondSessions::workPath(sessionPath));
         const auto dir = runningMachineDir();
-        if (frondFirmware::isPsionPro(runningDevice)) frondSessions::clearPsionProBootInputs(dir);
+        if (frondFirmware::psionBootSetup(runningDevice)) frondSessions::clearPsionProBootInputs(dir);
         if (cardSlot == compactFlashSlot) {
             const auto cards = frondCards::descriptorsOf(sessionPath);
             const auto cf = std::find_if(cards.cbegin(), cards.cend(), [](const auto& d) { return d.kind == 6; });
@@ -6437,6 +6590,8 @@ QString MainWindow::runningCardName(int n) const {
     frondCards::Card card;
     if (!slot.card.isEmpty() && frondCards::readCard(frondCards::entryDir(frondCards::libraryFor(sessionFolder()), slot.card), &card))
         return card.name;
+    if (frondFirmware::isNetPad(runningDevice)) return tr("MMC");
+    if (deviceTypeIsPsionThera5(int(runningDevice))) return tr("PC Card");
     const auto file = frondCards::cardFileIn(dir, n);
     return frondCards::kindName(file.isEmpty() ? (memoryStick() && !n ? QStringLiteral("ms") : QStringLiteral("sd")) : frondCards::kindOfFile(file));
 }
@@ -6479,6 +6634,21 @@ void MainWindow::importIntoSlot(int n) {
 }
 void MainWindow::pickCard(int n, const QString& start) {
     if (!client.available() || busy || stopping || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None) return;
+    if (!n && deviceTypeIsPsionThera5(int(runningDevice))) {
+        if (cardInserted || psionPcModemState == "modem" || netBookEthernetState == "ethernet" ||
+            waveLanState == "inserted" || waveLanState == "connected") return;
+        QMenu menu(this);
+        const auto choose = menu.addAction(tr("Choose from Cards…"));
+        const auto importImage = cardPresent ? nullptr : menu.addAction(tr("Import PC Card image…"));
+        const auto chosen = menu.exec(cardPick->mapToGlobal(QPoint(0, cardPick->height())));
+        if (importImage && chosen == importImage) {
+            const auto file = QFileDialog::getOpenFileName(this, tr("Import PC Card image"), {}, tr("Disk images (*.img);;All files (*)"));
+            if (file.isEmpty() || !client.available() || busy || stopping || cardPresent) return;
+            send("sd-insert", file);
+            return;
+        }
+        if (chosen != choose) return;
+    }
     const auto dir = runningMachineDir();
     // A card kept where an older Frond left it can't be changed from here.
     if (present(n) && frondCards::cardFileIn(dir, n).isEmpty() && frondFirmware::runs68k(runningDevice)) return;
@@ -6594,6 +6764,8 @@ bool MainWindow::continueCardMove(const QString& command, const QString& message
                     }
                     // frond-68k only says taken-out; the entry keeps its protection.
                     if (parts.size() == 2) card.writeProtected = parts.value(1) == "protected";
+                    if (deviceTypeIsPsionThera5(int(runningDevice))) card.type = QStringLiteral("pc-card");
+                    if (frondFirmware::isNetPad(runningDevice)) card.type = QStringLiteral("mmc");
                     frondCards::writeCard(frondCards::entryDir(library, card.id), card);
                     error = frondCards::toDrawer(library, dir, card.id, cardSlot);
                 }

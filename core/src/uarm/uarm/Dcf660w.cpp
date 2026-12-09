@@ -40,6 +40,19 @@ constexpr uint8_t cis[] = {
     0xff,
 };
 
+// Lucent WaveLAN/IEEE uses the same COR and I/O window as the Prism card.
+constexpr uint8_t waveLanCis[] = {
+    0x01, 3, 0xdb, 0x01, 0xff,
+    0x15, 51, 5, 0, 'L','u','c','e','n','t',' ','T','e','c','h','n','o','l','o','g','i','e','s',0,
+                     'W','a','v','e','L','A','N','/','I','E','E','E',0,
+                     'V','e','r','s','i','o','n',' ','0','1','.','0','1',0,0,0xff,
+    0x20, 4, 0x56, 0x01, 0x02, 0x00,
+    0x21, 2, 6, 0,
+    0x1a, 5, 1, optionIndex, uint8_t(optionAddress), uint8_t(optionAddress >> 8), 1,
+    0x1b, 9, 0xc1, 0x41, 0x19, 1, 0x55, 0x46, 0x70, 0xff, 0xff,
+    0x14, 0, 0xff,
+};
+
 uint16_t Word(const std::vector<uint8_t>& bytes, size_t offset) {
     return uint16_t(bytes[offset] | (uint16_t(bytes[offset + 1]) << 8));
 }
@@ -72,7 +85,7 @@ std::vector<uint8_t> FrondSsid() {
 }
 }  // namespace
 
-Dcf660w::Dcf660w() { Reset(); }
+Dcf660w::Dcf660w(Variant variant) : variant(variant) { Reset(); }
 
 void Dcf660w::Reset() {
     option = 0;
@@ -117,6 +130,17 @@ void Dcf660w::InitializeFirmware() {
         {0xfd23, Words({1, 2, 1, 1, 4})},                    // Station CFI actor range
         {0xfd4f, Words({0})},                                // Privacy capability
     };
+    if (variant == Variant::hermes) {
+        records[0xfc01] = {0x02, 0x46, 0x52, 0x4f, 0x4e, 0x08};
+        records[0xfc20] = Words({0});
+        records[0xfd02] = Words({0x15, 0, 4, 3});
+        records[0xfd0a] = {'F', 'R', 'O', 'N', 'D', 'H', 'E', 'R', 'M', 'E', 'S', ' '};
+        records[0xfd0b] = Words({1, 0, 0, 0});
+        records[0xfd11] = {'F', 'R', 'O', 'N', 'D', '0', '0', '0', '0', '0', '0', '1'};
+        records[0xfd20] = Words({0x1f, 0, 6, 16});
+        records[0xfd50] = {4, 0, 2, 4, 11, 22};
+        records[0xfd51] = Words({0});
+    }
 }
 
 bool Dcf660w::IoConfigured() const { return (option & (resetBit | 0x3f)) == optionIndex; }
@@ -125,7 +149,9 @@ uint8_t Dcf660w::ReadAttribute(uint32_t address) const {
     if (address == optionAddress) return option;
     if (InReset()) return 0xff;
     const uint32_t index = address / 2;
-    return !(address & 1) && index < sizeof(cis) ? cis[index] : 0xff;
+    if (address & 1) return 0xff;
+    if (variant == Variant::hermes) return index < sizeof(waveLanCis) ? waveLanCis[index] : 0xff;
+    return index < sizeof(cis) ? cis[index] : 0xff;
 }
 
 void Dcf660w::WriteAttribute(uint32_t address, uint8_t value) {
@@ -211,8 +237,14 @@ void Dcf660w::CompleteCommand(uint16_t command) {
 }
 
 bool Dcf660w::Allocate(uint16_t size) {
-    if (size < minBufferSize || size > maxBufferSize || nextFid == firstFid + bufferCount) return false;
-    const auto id = nextFid++;
+    if (size < minBufferSize || size > maxBufferSize || buffers.size() >= bufferCount) return false;
+    uint16_t id = nextFid;
+    if (variant == Variant::hermes) {
+        id = firstFid;
+        while (buffers.count(id)) ++id;
+    }
+    if (id >= firstFid + bufferCount) return false;
+    nextFid = std::max<uint16_t>(nextFid, id + 1);
     allocations.push_back(id);
     buffers.emplace(id, std::vector<uint8_t>((size + 1) & ~1u));
     events |= eventAllocate;
@@ -233,7 +265,8 @@ bool Dcf660w::AccessRecord(uint16_t id, bool write) {
         return true;
     }
     const auto bytes = Record(id);
-    if (bytes.empty()) return false;
+    // ELANE selects a writable record by reading it before its first write.
+    if (bytes.empty() && (variant != Variant::hermes || id < firstConfigRid || id >= pastConfigRid)) return false;
     recordWindow = Words({uint16_t(1 + bytes.size() / 2), id});
     recordWindow.insert(recordWindow.end(), bytes.begin(), bytes.end());
     recordId = id;
@@ -287,7 +320,11 @@ void Dcf660w::Acknowledge(uint16_t mask) {
     const uint16_t pending = mask & events;
     events &= ~mask;
     if ((pending & eventReceive) && !receiveFrames.empty()) receiveFrames.pop_front();
-    if ((pending & eventTransmit) && !transmissions.empty()) transmissions.pop_front();
+    if ((pending & eventTransmit) && !transmissions.empty()) {
+        const auto id = transmissions.front();
+        transmissions.pop_front();
+        if (variant == Variant::hermes) buffers.erase(id);
+    }
     if ((pending & eventAllocate) && !allocations.empty()) allocations.pop_front();
     if ((pending & eventInfo) && !infoFrames.empty()) infoFrames.pop_front();
     if (!receiveFrames.empty()) events |= eventReceive;
@@ -308,7 +345,8 @@ void Dcf660w::EvaluateLink() {
     const bool nameMatches = Word(desired, 0) == 0 || name == WifiAccessPoint::ssid;
     const bool linked = enabled && networkAvailable && nameMatches &&
                         Word(records.at(0xfc00), 0) == stationPort &&
-                        Word(records.at(0xfc2a), 0) == openAuthentication;
+                        Word(records.at(0xfc2a), 0) == openAuthentication &&
+                        (variant != Variant::hermes || !Word(records.at(0xfc20), 0));
     if (associated == linked) return;
     associated = linked;
     if (!linked) {
@@ -371,8 +409,23 @@ bool Dcf660w::Transmit(uint16_t id, bool reclaim) {
     const auto& configuredMac = records.at(0xfc01);
     std::array<uint8_t, 6> mac{};
     std::copy_n(configuredMac.begin(), mac.size(), mac.begin());
-    auto frame = palmPrismFrame::Transmit(it->second, mac);
-    if (frame.empty()) return false;
+    std::vector<uint8_t> frame;
+    if (variant == Variant::hermes) {
+        const auto& bytes = it->second;
+        const unsigned header = palmPrismFrame::descriptorSize;
+        if (bytes.size() < header + 8 || reclaim ||
+            std::find(allocations.begin(), allocations.end(), id) != allocations.end() ||
+            std::find(transmissions.begin(), transmissions.end(), id) != transmissions.end()) return false;
+        const unsigned payload = (unsigned(bytes[58]) << 8) | bytes[59];
+        if (payload < 8 || payload > 1508 || header + payload > bytes.size() ||
+            !std::equal(palmPrismFrame::snap.begin(), palmPrismFrame::snap.end(), bytes.begin() + header)) return false;
+        frame.assign(bytes.begin() + 46, bytes.begin() + 58);
+        frame.insert(frame.end(), bytes.begin() + header + palmPrismFrame::snap.size(),
+                     bytes.begin() + header + payload);
+    } else {
+        frame = palmPrismFrame::Transmit(it->second, mac);
+        if (frame.empty()) return false;
+    }
     transmissions.push_back(id);
     events |= eventTransmit;
     if (reclaim) {
@@ -458,7 +511,7 @@ std::vector<uint8_t> Dcf660w::Save() {
 
 bool Dcf660w::Load(const uint8_t* bytes, size_t size) {
     if (!bytes || size > maxSnapshotBytes) return false;
-    Dcf660w candidate;
+    Dcf660w candidate(variant);
     const auto defaults = candidate.records;
     StateReader reader(bytes, size);
     candidate.Transfer(reader);
@@ -473,7 +526,7 @@ bool Dcf660w::Load(const uint8_t* bytes, size_t size) {
         (candidate.associated && (!candidate.enabled || !candidate.networkAvailable)) ||
         (!candidate.associated && !candidate.receiveFrames.empty()) ||
         candidate.nextFid < firstFid || candidate.nextFid > firstFid + bufferCount ||
-        candidate.buffers.size() != unsigned(candidate.nextFid - firstFid) ||
+        (variant == Variant::prism && candidate.buffers.size() != unsigned(candidate.nextFid - firstFid)) ||
         (candidate.recordId == 0) != candidate.recordWindow.empty() ||
         (candidate.recordId && (candidate.recordId < firstConfigRid || candidate.recordId > 0xfdff)) ||
         (candidate.recordWindow.size() & 1)) return false;

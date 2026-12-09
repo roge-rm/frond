@@ -64,7 +64,7 @@ enum class ChunkType : uint32_t {
     pxa3xxDfc = 0x0320,
     pxa3xxMemory = 0x0330,
     ipaq210Board = 0x0340,
-    omap1510 = 0x0350,
+    omap1510 = 0x0400,
 
     pvIc = 0x1000,
     pvTimer = 0x1010,

@@ -154,10 +154,21 @@ size_t A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_
         code.test(vaddr.cvt32(), static_cast<u32>(bitsize / 8 - 1));
         code.jnz(slow_popped, code.T_NEAR);
     }
+    // The page index, by MVA below 32 MiB with frond_fcse_mva.
+    const auto page_index = [&] {
+        code.mov(a.cvt32(), vaddr.cvt32());
+        if (conf.frond_fcse_mva) {
+            Xbyak::Label above;
+            code.cmp(a.cvt32(), 0x02000000);
+            code.jae(above);
+            code.or_(a.cvt32(), dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
+            code.L(above);
+        }
+        code.shr(a.cvt32(), 12);
+    };
     code.push(a);
     code.push(b);
-    code.mov(a.cvt32(), vaddr.cvt32());
-    code.shr(a.cvt32(), 12);
+    page_index();
     code.mov(b, mcl::bit_cast<u64>(conf.frond_write_words));
     code.mov(b, qword[b + a * 8]);
     code.test(b, b);
@@ -167,8 +178,7 @@ size_t A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_
     code.and_(a.cvt32(), 1023);
     code.bt(qword[b], a);
     code.jc(slow, code.T_NEAR);
-    code.mov(a.cvt32(), vaddr.cvt32());
-    code.shr(a.cvt32(), 12);
+    page_index();
     code.mov(b, qword[r14 + a * 8]);
     code.and_(b, -2);
     code.jz(slow, code.T_NEAR);
@@ -209,6 +219,7 @@ size_t A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_
 // as the callback would leave them. ZF set when it did, clear (nothing changed) for the callback to do it.
 // Keeps every register.
 void A32EmitX64::GenFrondStoreThunk() {
+    // With frond_fcse_mva blocks pass it the MVA, by which its page entries and the page table are kept.
     if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.page_table) return;
     code.align();
     frond_store_thunk = code.getCurr();

@@ -189,6 +189,11 @@ uint8_t *cpuJitReadPage(ArmCpu *cpu, uint32_t va);
 // Host address of the RAM page holding va if the guest may store there now, marked dirty
 // (and the frame buffer, where it overlaps) as if all of it was written, or null.
 uint8_t *cpuJitWritePage(ArmCpu *cpu, uint32_t va);
+// XScale: host address of the RAM page holding va when its 4 KB small page has a different AP for each 1 KB
+// subpage (the TLB doesn't hold it, so every access walks), each subpage allows the access in this mode and they
+// map one physical page. Marked dirty for write as cpuJitWritePage does. Null otherwise. The JIT keeps such an
+// entry only while its walk's table words are watched (cpuJitPageWords).
+uint8_t *cpuJitSubpagedPage(ArmCpu *cpu, uint32_t va, bool write);
 // Physical address of va by the page tables, without touching the TLBs, and in *access the
 // domain and AP of its page (MMU_ACCESS_*, see mmuTranslateCodeAccess), also on a fault.
 bool cpuJitCodePa(ArmCpu *cpu, uint32_t va, uint32_t *pa, uint32_t *access);

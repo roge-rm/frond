@@ -58,17 +58,18 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     for (auto& line : lines) line.clear();
     out.clear();
     multiplexed = false;
-    functionality = 0;
-    registered = false;
+    functionality = enabled && protocol == Protocol::netPad ? 1 : 0;
+    registered = functionality == 1 && simInserted;
     attached = false;
     echo = false;
+    channelEcho.fill(false);
     band = 2;
     pcmMode = 0;
     operatorFormat = 0;
     callerIdEnabled = callMonitoring = smsDirect = false;
     phoneBook = "SM";
     registrationMode = packetRegistrationMode = 0;
-    apn = "frond";
+    apn = protocol == Protocol::netPad ? "" : "frond";
 }
 
 void GsmModem::RestoreLinks() {
@@ -163,9 +164,13 @@ void GsmModem::Service(uint64_t now) {
     uint8_t bytes[maxPayload];
     // Backpressure the modem's PPP output until the UART has drained.
     if (out.size() < 1024) {
-        const auto size = ppp->ToModem(bytes, sizeof(bytes), now);
+        const auto size = ppp->ToModem(bytes, PayloadLimit(), now);
         if (size) Send(dataChannel, Cmux::uih, bytes, size, false);
     }
+}
+
+bool GsmModem::PacketDataConnected() const {
+    return dataChannel && ppp->IpcpOpen();
 }
 
 int GsmModem::Read() {
@@ -237,15 +242,22 @@ void GsmModem::Frame(const CmuxFrame& frame, uint64_t now) {
             }
             open[channel] = true;
             Send(channel, Cmux::ua | poll, nullptr, 0, true);
+            if (channel && protocol == Protocol::netPad) {
+                // Basic CMUX signals readiness before sending any user data on a new channel.
+                const uint8_t status[] = {0xe3, 0x05, uint8_t((channel << 2) | 3), 0x8d};
+                Send(0, Cmux::uih, status, sizeof(status), false);
+            }
             break;
         case Cmux::disc:
             Send(channel, (open[channel] ? Cmux::ua : Cmux::dm) | poll, nullptr, 0, true);
             open[channel] = false;
+            channelEcho[channel] = false;
             lines[channel].clear();
             smsLength[channel] = 0;
             if (!channel || channel == dataChannel) HangUp();
             if (!channel) {
                 open.fill(false);
+                channelEcho.fill(false);
                 multiplexed = false;
             }
             break;
@@ -257,7 +269,23 @@ void GsmModem::Frame(const CmuxFrame& frame, uint64_t now) {
             } else if (channel == dataChannel) {
                 ppp->FromModem(frame.payload.data(), frame.payload.size(), now);
             } else {
-                for (const auto byte : frame.payload) AtByte(channel, byte, now);
+                if (protocol == Protocol::netPad) {
+                    std::string_view input(reinterpret_cast<const char*>(frame.payload.data()), frame.payload.size());
+                    while (!input.empty()) {
+                        const auto end = input.find('\r');
+                        const auto command = input.substr(0, end == input.npos ? input.size() : end + 1);
+                        if (channelEcho[channel] && !smsLength[channel]) {
+                            std::string response;
+                            for (char byte : command)
+                                if (byte != '\n') response += byte;
+                            Text(channel, response);
+                        }
+                        for (const auto byte : command) AtByte(channel, byte, now);
+                        input.remove_prefix(command.size());
+                    }
+                } else {
+                    for (const auto byte : frame.payload) AtByte(channel, byte, now);
+                }
             }
             break;
     }
@@ -274,7 +302,7 @@ void GsmModem::Control(const CmuxFrame& frame) {
         case 0x80: // Parameter negotiation.
             if (reply.size() != 10) return;
             reply[3] = 0; // Basic framing, no credits.
-            reply[6] = std::min<unsigned>(maxPayload, (reply[7] << 8) | reply[6]);
+            reply[6] = std::min<unsigned>(PayloadLimit(), (reply[7] << 8) | reply[6]);
             reply[7] = 0;
             reply[9] = 0;
             break;
@@ -297,7 +325,7 @@ void GsmModem::AtByte(unsigned channel, uint8_t byte, uint64_t now) {
         return;
     }
     if (byte == '\n') return;
-    if (echo) {
+    if (protocol == Protocol::netPad ? !multiplexed && channelEcho[channel] : echo) {
         const char c = byte;
         Text(channel, {&c, 1});
     }
@@ -315,7 +343,7 @@ void GsmModem::Text(unsigned channel, std::string_view text) {
         return;
     }
     while (!text.empty()) {
-        const auto size = std::min<size_t>(maxPayload, text.size());
+        const auto size = std::min<size_t>(PayloadLimit(), text.size());
         Send(channel, Cmux::uih, reinterpret_cast<const uint8_t*>(text.data()), size, false);
         text.remove_prefix(size);
     }
@@ -439,12 +467,17 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         Result(channel);
         return;
     }
-    if (command == "+CMUX=0,0,5,31,10,3,30,10" && !multiplexed) {
+    const bool netPad = protocol == Protocol::netPad;
+    if (netPad && command == "+CMUX=?" && !multiplexed) {
+        Result(channel, "+CMUX: (0),(0),(5),(20),(10),(3),(30),(10),(2)");
+    } else if (!multiplexed && command == (netPad ? "+CMUX=0,0,5,20,10,3,30,10,2" :
+                                                     "+CMUX=0,0,5,31,10,3,30,10")) {
         readyAt = 0;
         Text(channel, "OK\r\n");
         multiplexed = true;
     } else if (command == "E0" || command == "E1") {
-        echo = command == "E1";
+        auto& echoSetting = netPad ? channelEcho[channel] : echo;
+        echoSetting = command == "E1";
         Result(channel);
     } else if (command == "*MGBAND?") {
         Result(channel, "*MGBAND: " + std::to_string(band));
@@ -459,8 +492,12 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         if (functionality == 1) {
             // BCM reports emergency mode, AT readiness and SIM insertion separately.
             statusChannel = channel;
-            startup = protocol == Protocol::deviceEmulator ? Startup::Registered : Startup::ModuleReady;
-            nextStatusAt = now + 250'000'000;
+            if (netPad) {
+                registered = simInserted;
+            } else {
+                startup = protocol == Protocol::deviceEmulator ? Startup::Registered : Startup::ModuleReady;
+                nextStatusAt = now + 250'000'000;
+            }
         } else {
             startup = Startup::None;
             registered = false;
@@ -478,11 +515,11 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         if (simInserted) Result(channel, std::string("*MICID: ") + std::string(VirtualSim::iccid));
         else Text(channel, "\r\n+CME ERROR: 10\r\n");
     } else if (command == "+CGMI" || command == "I") {
-        Result(channel, "Broadcom");
+        Result(channel, netPad ? "Frond" : "Broadcom");
     } else if (command == "+CGMM") {
-        Result(channel, "BCM2132");
+        Result(channel, netPad ? "GSM modem" : "BCM2132");
     } else if (command == "+CGMR") {
-        Result(channel, "01.71");
+        Result(channel, netPad ? "Revision: 1.0" : "01.71");
     } else if (command == "+CGSN") {
         Result(channel, "000000000000000");
     } else if (command == "+CREG?" || command == "+CGREG?") {
@@ -534,16 +571,32 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
     } else if (command == "+CGATT?") {
         Result(channel, attached ? "+CGATT: 1" : "+CGATT: 0");
     } else if (command == "+CGATT=0" || command == "+CGATT=1") {
-        attached = functionality == 1 && command.back() == '1';
+        attached = functionality == 1 && command.back() == '1' && (!netPad || registered);
+        if (netPad && !attached) HangUp();
+        Result(channel);
+    } else if (netPad && command == "+CGACT?") {
+        Result(channel, dataChannel ? "+CGACT: 1,1" : "+CGACT: 1,0");
+    } else if (netPad && command == "+CGACT=0,1") {
+        HangUp();
         Result(channel);
     } else if (command == "+CGDCONT?") {
-        Result(channel, "+CGDCONT: 1,\"IP\",\"" + apn + "\",\"0.0.0.0\",0,0");
+        if (netPad && apn.empty()) Result(channel);
+        else Result(channel, "+CGDCONT: 1,\"IP\",\"" + apn + "\",\"0.0.0.0\",0,0");
+    } else if (netPad && StartsWith(command, "+CGDCONT=1,,\"") && command.back() == '"') {
+        auto value = command.substr(std::string_view("+CGDCONT=1,,\"").size());
+        if (value.empty() || value.find('"') != value.size() - 1) {
+            Text(channel, "\r\nERROR\r\n");
+            return;
+        }
+        value.remove_suffix(1);
+        apn = value;
+        Result(channel);
     } else if (StartsWith(command, "+CGDCONT=1,\"IP\",\"")) {
         auto value = command.substr(std::string_view("+CGDCONT=1,\"IP\",\"").size());
         apn = value.substr(0, value.find('"'));
         Result(channel);
     } else if (channel && (StartsWith(command, "D*99") || StartsWith(command, "DT*99") || StartsWith(command, "+CGDATA="))) {
-        if (!registered || !ppp || dataChannel) {
+        if (!registered || !ppp || dataChannel || (netPad && (!attached || apn.empty()))) {
             Text(channel, "\r\nNO CARRIER\r\n");
             return;
         }
