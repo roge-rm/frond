@@ -379,8 +379,9 @@ constexpr VisorColour visorDeluxeDefaultColour=VisorColour::green;
 // The Visor body under its 160-wide screen, 2 units per pixel, the whole body's width drawn at 0.78
 // of the real size so its rounded lower corners show: four round silver app keys (Date Book,
 // Address, To Do, Memo Pad) in a straight row, each pair in a shallow trough, and the two
-// half-dome scroll keys between them with a ridge of body between, over a flat chin. Each app key
-// hits its whole pocket. Power is on the body's left edge, not on this face.
+// half-dome scroll keys between them with a ridge of body between, over a flat chin, and the small
+// dark oval power key set into the body's left edge, level with Date Book. Each app key hits its
+// whole pocket.
 inline const DeviceControlProfile& visorControls(VisorColour colour) {
     static const DeviceButton keys[] = {
         {keyIdHard1, {35,41,38,38}, "Date Book", DeviceControlIcon::calendar},
@@ -389,6 +390,7 @@ inline const DeviceControlProfile& visorControls(VisorColour colour) {
         {keyIdHard4, {247,41,38,38}, "Memo Pad", DeviceControlIcon::memo},
         {keyIdUp, {141,33,38,21}, "Up", DeviceControlIcon::up, 8},
         {keyIdDown, {141,66,38,21}, "Down", DeviceControlIcon::down, 8},
+        {keyIdPower, {0,44,16,32}, "Power", DeviceControlIcon::power, 8},
     };
     static const DeviceControlProfile profiles[] = {
         {320,124,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorGraphite,0.5f,2},

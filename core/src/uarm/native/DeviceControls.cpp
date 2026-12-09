@@ -1449,13 +1449,39 @@ void paintVisorControls(Canvas& canvas, const DeviceControlProfile& profile, int
     // The body's sides roll away down the whole strip into its rounded lower corners.
     paintSmoothFoot(canvas,W,0,H,0,24,7,look.rim,0.35f);
 
-    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;
+    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;const DeviceButton* power=nullptr;
     std::vector<const DeviceButton*> apps;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         if(b.key==keyIdUp)up=&b;
         else if(b.key==keyIdDown)dn=&b;
+        else if(b.key==keyIdPower)power=&b;
         else apps.push_back(&b);
+    }
+    if(power) {
+        // Power: a dark oval key whose centre sits a little inside the body's left edge, so its
+        // outer part runs off the edge, in a notch cut into the side. Held, it sinks and darkens.
+        const SDL_Rect r=shifted(power->bounds);
+        const bool held=down(keyIdPower);
+        const float sink=held ? 0.8f : 0,pcx=r.x+r.w*0.3f,pcy=r.y+r.h*0.5f,rx=r.w*0.62f,ry=r.h*0.44f;
+        auto dp=[&](float x,float y) {return palmEllipse(x-pcx,y-pcy,rx,ry);};
+        const float x0=r.x,y0=r.y-3,x1=r.x+r.w+3,y1=r.y+r.h+3;
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dp(x,y)-2);},[&](float,float y,Rgb) {
+            // The notch's wall: shadowed above, catching light below.
+            return mix(Rgb{10,10,12},look.wallDark,clamp01((y-pcy)/ry*0.5f+0.5f));
+        });
+        auto face=[&](float x,float y) {return dp(x,y-sink)+0.3f;};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-sink-pcy+ry)/(2*ry));
+            Rgb c=mix(Rgb{58,60,66},Rgb{22,23,26},t);
+            const float h=std::hypot((x-pcx+rx*0.15f)/(rx*0.6f),(y-sink-pcy+ry*0.4f)/(ry*0.45f));
+            c=c+Rgb{34,35,38}*std::pow(clamp01(1-h),1.6f);
+            c=c*(1-0.3f*clamp01(1+face(x,y)/2));
+            return held ? c*(0.6f+0.15f*clamp01(-face(x,y-1.5f)/3)) : c;
+        });
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(face(x,y)+0.7f)-0.35f)*(held ? 0.1f : 0.4f)*clamp01((pcy+sink-y)/ry);
+        },[](float,float,Rgb) {return Rgb{150,154,162};});
     }
     if(!up || !dn || apps.size()!=4)return;
     auto centre=[&](const DeviceButton* b) {
