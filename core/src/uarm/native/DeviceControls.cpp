@@ -4134,25 +4134,40 @@ void paintRx1950Controls(Canvas& canvas, const DeviceControlProfile& profile, in
 // HP iPAQ rx5915 in portrait: the satin silver face as one moulded piece, rolling away darker
 // along the sides and the lower edge to rounded lower corners. The darker band down the left edge
 // ends level with the screen's lower edge, so it isn't in the strip. Start and OK are thin upright
-// chrome bars in dark slots with the Windows flag and a boxed X printed right of each. The
-// five-way is a square chrome ring, convex and lit from above, round sloped facets stepping down
-// to a square centre key in a dark groove.
+// chrome bars in dark slots with a four-square Start mark and a boxed X printed right of each,
+// turned a quarter as the legends are printed for landscape. The five-way is a square chrome ring,
+// convex and lit from above, round sloped facets stepping down to a square centre key in a dark
+// groove. Below, the lower end face as a slim darker band with power and the four edge keys.
 void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
     const float W=width,H=profile.height;
     const int ox=(width-profile.width)/2;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     const Rgb face{204,202,201},ink{84,82,86};
-    // The body's outline with radius 40 lower corners; the face rolls away over the last 26 units.
+    // The front's outline with radius 40 lower corners, the face rolling away over its last 26
+    // units; the body's own outline runs on to the strip's foot, and between them the lower end
+    // face shows, the body colour darker.
+    const float F=rx5915EndTop;
+    auto front=[&](float x,float y) {return deviceRoundedDistance(SDL_Rect{ox,-80,profile.width,int(F)+80},40,x,y);};
     auto body=[&](float x,float y) {return deviceRoundedDistance(SDL_Rect{ox,-80,profile.width,int(H)+80},40,x,y);};
     canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
-    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
-        const float roll=clamp01(1+body(x,y)/26);
-        Rgb c=mix(face*1.02f,face*0.95f,clamp01(y/H))+Rgb{2.5f,2.5f,2.5f}*speckle(x,y);
+    canvas.paint(0,F-42,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+        // Rounded across its thickness: lit along the middle, darker at the seam and the foot.
+        const float t=clamp01((y-F)/(H-F));
+        Rgb c=face*(0.5f+0.16f*std::sin(3.14159f*std::pow(t,0.85f)))+Rgb{2,2,2}*speckle(x,y);
+        return c*(1-0.3f*clamp01(1+body(x,y)/3));
+    });
+    canvas.paint(0,0,W,F+1,[&](float x,float y) {return canvas.edge(front(x,y));},[&](float x,float y,Rgb) {
+        const float roll=clamp01(1+front(x,y)/26);
+        Rgb c=mix(face*1.02f,face*0.95f,clamp01(y/F))+Rgb{2.5f,2.5f,2.5f}*speckle(x,y);
         // Rounding off: slowly at first, then quickly near the outline, with a faint lit line where
         // the lower edge turns under.
         c=c*(1-0.42f*std::pow(roll,2.2f));
-        return mix(c,face*0.9f,canvas.edge(std::fabs(body(x,y)+2.2f)-0.6f)*0.35f*clamp01((y-H*0.6f)/(H*0.3f)));
+        return mix(c,face*0.9f,canvas.edge(std::fabs(front(x,y)+2.2f)-0.6f)*0.35f*clamp01((y-F*0.6f)/(F*0.3f)));
     });
+    // The seam where the face meets the end face.
+    canvas.paint(0,F-42,W,F+3,[&](float x,float y) {
+        return canvas.edge(std::fabs(front(x,y)-0.5f)-0.5f)*0.6f*canvas.edge(body(x,y)+0.5f);
+    },[](float,float,Rgb) {return Rgb{52,50,52};});
     // The lower edge of the screen's glass and the lit lip of the face under it.
     canvas.paint(0,0,W,6,[&](float x,float y) {return canvas.edge(y-1.4f)*canvas.edge(body(x,y));},
                  [](float,float,Rgb) {return Rgb{56,54,56};});
@@ -4162,7 +4177,7 @@ void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, in
     // Start and OK: a chrome bar in a dark slot at the key's left, its mark printed right of it.
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
-        if(deviceNavigatorButton(profile,b))continue;
+        if(deviceNavigatorButton(profile,b) || b.bounds.y>=rx5915EndTop)continue;
         const bool held=down(b.key);
         const float sink=held ? 0.8f : 0;
         const SDL_Rect bar{ox+b.bounds.x+(b.key==keyIdHome ? 4 : 3),b.bounds.y+3,12,b.bounds.h-6};
@@ -4183,17 +4198,17 @@ void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, in
             c=mix(c*0.7f,c,clamp01(-dk(x,y)/1.5f));
             return held ? c*0.7f : c;
         });
-        // The printed mark, centred on the bar's height.
+        // The printed mark, centred on the bar's height. The legends are printed for landscape, so
+        // in portrait each lies a quarter turn clockwise, its top towards the right: u and v are
+        // the mark's own across and down.
         const float gx=bar.x+bar.w+(b.key==keyIdHome ? 18.f : 16.f),gy=bar.y+bar.h*0.5f;
         canvas.paint(gx-12,gy-12,gx+12,gy+12,[&](float x,float y) {
-            const float u=x-gx,v=y-gy;
+            const float u=y-gy,v=gx-x;
             if(b.key==keyIdHome) {
-                // The Windows flag: four panes waving, leaning a little.
-                const float fu=u+0.22f*v,fv=v-1.7f*std::sin(fu*0.4f);
-                const float pane=std::max(std::fabs(std::fabs(fu)-5.f)-4.2f,std::fabs(std::fabs(fv)-4.4f)-3.7f);
-                return canvas.edge(pane);
+                // Start: four small squares in a 2x2 grid with even gaps.
+                return canvas.edge(std::max(std::fabs(std::fabs(u)-4.8f)-3.8f,std::fabs(std::fabs(v)-4.8f)-3.8f));
             }
-            // A boxed X.
+            // OK: a boxed X.
             const float frame=std::fabs(std::max(std::fabs(u),std::fabs(v))-8.4f)-0.95f;
             const float cross=std::min(segment(u,v,-4.4f,-4.4f,4.4f,4.4f),segment(u,v,-4.4f,4.4f,4.4f,-4.4f))-0.8f;
             return canvas.edge(std::min(frame,cross));
@@ -4260,6 +4275,76 @@ void paintRx5915Controls(Canvas& canvas, const DeviceControlProfile& profile, in
         const Rgb c=mix(bevel,top,clamp01((rim-5)/1.2f));
         return held ? c*0.72f : c;
     });
+
+    // The end face: power a round dark button in a lit ring, the others short upright chrome bars
+    // with their marks right of them, turned a quarter clockwise like the front's.
+    const Rgb endInk{42,40,44};
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.bounds.y<rx5915EndTop)continue;
+        const bool held=down(b.key);
+        const float cy=b.bounds.y+b.bounds.h*0.5f;
+        if(b.key==keyIdPower) {
+            const float px=ox+b.bounds.x+b.bounds.w*0.5f,r=5.6f;
+            auto d=[&](float x,float y) {return std::hypot(x-px,y-cy)-r;};
+            canvas.paint(px-9,cy-9,px+9,cy+9,[&](float x,float y) {return canvas.edge(d(x,y)-1.1f);},
+                         [&](float,float y,Rgb) {return mix(Rgb{224,222,224},Rgb{120,118,120},clamp01((y-cy+r)/(2*r)));});
+            canvas.paint(px-9,cy-9,px+9,cy+9,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+                Rgb c=mix(Rgb{92,90,94},Rgb{50,48,52},clamp01((y-cy+r)/(2*r)));
+                c=c+Rgb{30,30,30}*clamp01(1-std::hypot(x-px+1.5f,y-cy+2)/3);
+                return held ? c*0.6f : c;
+            });
+            // The power mark, turned like the other marks: a ring open towards the right with a
+            // stroke into the gap.
+            canvas.paint(px-6,cy-6,px+6,cy+6,[&](float x,float y) {
+                const float u=y-cy,v=px-x;
+                const float ring=arc(u,v,0,0,2.9f,degrees(-50),degrees(230));
+                return canvas.edge(std::min(ring,segment(u,v,0,-3.9f,0,-0.6f))-0.55f);
+            },[&](float,float,Rgb) {return held ? Rgb{150,148,152} : Rgb{200,198,202};});
+            continue;
+        }
+        const float sink=held ? 0.6f : 0;
+        const SDL_Rect bar{ox+b.bounds.x+3,b.bounds.y+2,6,b.bounds.h-4};
+        auto ds=[&](float x,float y) {return deviceRoundedDistance(bar,2.5f,x,y);};
+        canvas.paint(bar.x-3,bar.y-3,bar.x+bar.w+3,bar.y+bar.h+3,[&](float x,float y) {return canvas.edge(ds(x,y)-1);},
+                     [](float,float,Rgb) {return Rgb{40,38,42};});
+        canvas.paint(bar.x-3,bar.y-3,bar.x+bar.w+3,bar.y+bar.h+3,[&](float x,float y) {return canvas.edge(ds(x-sink,y)+0.4f);},
+                     [&](float x,float,Rgb) {
+            const float u=clamp01((x-sink-bar.x)/bar.w);
+            const Rgb c=u<0.45f ? mix(Rgb{252,252,254},Rgb{226,226,230},u/0.45f) : mix(Rgb{226,226,230},Rgb{150,150,156},(u-0.45f)/0.55f);
+            return held ? c*0.68f : c;
+        });
+        // The mark, 11 units across, right of the bar.
+        const float gx=bar.x+bar.w+12.f,gy=cy;
+        canvas.paint(gx-8,gy-8,gx+8,gy+8,[&](float x,float y) {
+            const float u=(y-gy)*1.25f,v=(gx-x)*1.25f;
+            float d=1e9f;
+            auto line=[&](float ax,float ay,float bx,float by) {d=std::min(d,segment(u,v,ax,ay,bx,by));};
+            switch(b.key) {
+                case keyIdHard1:
+                    // Rotate: a turning arrow.
+                    d=arc(u,v,0,0,5,degrees(-40),degrees(220));
+                    line(5*std::cos(degrees(-40)),5*std::sin(degrees(-40)),6.6f,-5.2f);
+                    line(5*std::cos(degrees(-40)),5*std::sin(degrees(-40)),1.4f,-4.2f);
+                    break;
+                case keyIdHard2:
+                    // Media: a note.
+                    d=std::hypot(u+2.6f,v-4)-2.1f;
+                    line(-0.6f,4,-0.6f,-5.5f);line(-0.6f,-5.5f,4,-3.4f);
+                    break;
+                case keyIdHard3:
+                    // Navigation: an arrowhead pointing up.
+                    line(-5,5.5f,0,-6);line(0,-6,5,5.5f);line(5,5.5f,0,2.2f);line(0,2.2f,-5,5.5f);
+                    break;
+                default:
+                    // QuickLaunch: a window with an arrow leaving its corner.
+                    d=std::fabs(box(u,v,-5.5f,-1.5f,1.5f,5.5f));
+                    line(-1,1,5.5f,-5.5f);line(5.5f,-5.5f,1.6f,-5.5f);line(5.5f,-5.5f,5.5f,-1.6f);
+                    break;
+            }
+            return canvas.edge(d/1.25f-0.55f);
+        },[&](float,float,Rgb) {return endInk;});
+    }
 }
 
 // What's printed on each h4350 keyboard key, in h4350Key order: the black face, the blue

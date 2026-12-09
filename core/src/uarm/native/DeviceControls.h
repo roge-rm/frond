@@ -547,11 +547,12 @@ inline const DeviceControlProfile& tungstenTControls(bool t2) {
 // HP iPAQ rx5915 held in portrait, under its 240x320 LCD at 2 units per pixel, measured from a
 // straight-on landscape photo turned a quarter clockwise. The whole body width (244 photo pixels
 // over a 175-pixel LCD) is drawn across the strip, 1.97 units per photo pixel, so the rolled sides
-// and rounded lower corners show. Start and OK are thin upright bars
-// with the Windows flag and a boxed X printed right of each, then the square chrome five-way with
-// its square centre key. The four app keys and power are on the edge that is lowest in portrait,
-// so they aren't drawn.
-constexpr int rx5915StripHeight=168;
+// and rounded lower corners show. Start and OK are thin upright bars with a four-square Start mark
+// and a boxed X printed right of each, then the square chrome five-way with its square centre key.
+// Under the face, from rx5915EndTop, a slim band shows the lower end face (the landscape right
+// edge), squashed to 14 units: power, then the rotate, media, navigation and QuickLaunch keys,
+// each a short chrome bar with its mark right of it, at their places along the edge.
+constexpr int rx5915StripHeight=182,rx5915EndTop=168;
 inline const DeviceControlProfile& rx5915Controls() {
     static const DeviceButton keys[] = {
         {keyIdHome, {141,42,50,86}, "Start", DeviceControlIcon::start, 4},
@@ -561,6 +562,11 @@ inline const DeviceControlProfile& rx5915Controls() {
         {keyIdLeft, {252,35,50,100}, "Left", DeviceControlIcon::left},
         {keyIdRight, {302,35,50,100}, "Right", DeviceControlIcon::right},
         {keyIdSelect, {280,63,44,44}, "Select", DeviceControlIcon::select},
+        {keyIdPower, {54,rx5915EndTop,16,14}, "Power", DeviceControlIcon::power, 7},
+        {keyIdHard1, {146,rx5915EndTop,34,14}, "Rotate", DeviceControlIcon::rotate, 3},
+        {keyIdHard2, {201,rx5915EndTop,34,14}, "Media Player", DeviceControlIcon::music, 3},
+        {keyIdHard3, {255,rx5915EndTop,34,14}, "Navigation", DeviceControlIcon::web, 3},
+        {keyIdHard4, {311,rx5915EndTop,34,14}, "QuickLaunch", DeviceControlIcon::home, 3},
     };
     static const DeviceControlProfile profile{480,rx5915StripHeight,keys,std::size(keys),{252,35,100,100},24,{280,63,44,44},
                                               DeviceControlStyle::rx5915,0.1f,2,6};
