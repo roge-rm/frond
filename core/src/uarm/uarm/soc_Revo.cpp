@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 
 #include "audio_queue.h"
@@ -11,6 +12,9 @@
 #include "device_configuration.h"
 #include "psion_5mx_board.h"
 #include "psion5_board.h"
+#include "psion7_board.h"
+#include "psion7_keys.h"
+#include "netpad_board.h"
 #include "osaris_board.h"
 #include "geofox_board.h"
 
@@ -20,16 +24,23 @@ constexpr uint64_t sliceNs = 1000000;
 // Run stops after this much host time even short of the guest time asked for, so the app keeps up.
 constexpr auto runHostLimit = std::chrono::milliseconds(12);
 
+constexpr unsigned netPadPowerColumn = 8;
+
 uint32_t abgr(uint8_t grey) { return 0xff000000u | uint32_t(grey) << 16 | uint32_t(grey) << 8 | grey; }
 uint32_t litLcd(uint8_t grey) {
     return 0xff000000u | uint32_t(grey * 199 / 255) << 16 | uint32_t(grey) << 8 | uint32_t(grey * 168 / 255);
 }
+
+uint32_t abgr565(uint16_t rgb) {
+    return 0xff000000u | (rgb >> 11) * 255 / 31 |
+           (((rgb >> 5) & 63) * 255 / 63 << 8) | ((rgb & 31) * 255 / 31 << 16);
+}
 }  // namespace
 
 SocRevo* SocRevo::Create(const uint8_t* data, size_t size, DeviceType5 device, uint32_t rtcStart, bool fast,
-                         std::string& error, uint32_t ram, bool anyRom) {
+                         std::string& error, uint32_t ram, bool anyRom, WindermereMachine::NetPadDisplay netPadDisplay) {
     const auto epoc = deviceProfileEpocRom5(data, size);
-    if (!anyRom && !deviceProfileTakesEpocRom5(device, epoc)) {
+    if ((!anyRom || deviceTypeIsPsionStrongArm5(device)) && !deviceProfileTakesEpocRom5(device, epoc)) {
         error = "firmware does not match the selected Psion";
         return nullptr;
     }
@@ -38,12 +49,36 @@ SocRevo* SocRevo::Create(const uint8_t* data, size_t size, DeviceType5 device, u
                                                            : revoBoard::RevoModel::revo;
     std::unique_ptr<SocRevo> soc(new SocRevo());
     soc->device = device;
-    soc->rom.assign(data, data + size);
+    const bool netPad247 = device == deviceTypePsionNetPad && epoc == DeviceEpocRom5::netPad247;
+    // NpRepro writes the updater payload from offset 0xc0000 to flash zero.
+    const size_t romOffset = netPad247 && size == psionNetPad247Updater5.bytes ? psionNetPad247RomOffset5 : 0;
+    soc->rom.assign(data + romOffset, data + size);
+    if (romOffset) soc->rom.resize(netpadBoard::flashBytes, 0xff);
     const auto seriesModel = device == deviceTypePsionMc218 ? psion5mxBoard::Model::mc218
                              : device == deviceTypePsion5mxPro ? psion5mxBoard::Model::series5mxPro
                                                                : psion5mxBoard::Model::series5mx;
     auto options = deviceTypeIsPsion5mxFamily5(device) ? psion5mxBoard::options(rtcStart, seriesModel)
                                                           : revoBoard::options(model, rtcStart);
+    if (device == deviceTypePsionNetPad) {
+        if (!ram) ram = netpadBoard::ramBytes;
+        if (!deviceProfileSupportsRam5(device, ram)) {
+            error = "unsupported netPad RAM size";
+            return nullptr;
+        }
+        options = netpadBoard::options(ram, netPadDisplay.transflective, netPadDisplay.portrait);
+        options.netPad247 = netPad247;
+        options.rtcStart = rtcStart;
+    }
+    if (deviceTypeIsPsionThera5(device)) {
+        const bool netBook = device == deviceTypePsionNetBook;
+        if (!ram) ram = netBook ? psion7Board::netBookRamBytes : psion7Board::ramBytes;
+        if (!deviceProfileSupportsRam5(device, ram)) {
+            error = netBook ? "unsupported netBook RAM size" : "unsupported Series 7 RAM size";
+            return nullptr;
+        }
+        options = netBook ? psion7Board::netBookOptions(ram) : psion7Board::options(ram);
+        options.rtcStart = rtcStart;
+    }
     if (device == deviceTypePsionSeries5) {
         if (!ram) ram = psion5Board::defaultRam;
         if (!deviceProfileSupportsRam5(device, ram)) {
@@ -85,18 +120,32 @@ SocRevo* SocRevo::Create(const uint8_t* data, size_t size, DeviceType5 device, u
     soc->machine = WindermereMachine::create(options, std::move(mappedRom), fast, error);
     if (!soc->machine) return nullptr;
     soc->displayConfiguration = deviceConfigurationDisplayConfigForDevice(device, soc->GetDisplayMode());
+    if (soc->machine->netPadPortrait())
+        std::swap(soc->displayConfiguration.width, soc->displayConfiguration.height);
     soc->ramSize = soc->machine->dramBytes();
     soc->SetBattery(soc->battery);
-    soc->speaker.out = [s = soc.get()](uint32_t frame) { s->PushFrame(frame); };
-    std::function<bool()> fixedBuzzer;
-    if (device == deviceTypeOregonOsaris) fixedBuzzer = [s = soc.get()] { return s->machine->fixedBuzzer(); };
-    soc->speaker.attach(soc->machine->soc, [s = soc.get()] { return s->machine->codecGain(); },
-                        [s = soc.get()] {
-                            return (s->device != deviceTypePsionSeries5 && s->device != deviceTypeOregonOsaris && !s->isGeofox()) ||
-                                   !s->PowerSleeping();
-                        }, std::move(fixedBuzzer));
-    if (soc->HasMicrophone())
+    if (soc->isStrongArm()) {
+        soc->machine->setStrongArmAudioOutput([s = soc.get()](uint32_t frame) { s->PushFrame(frame); });
+    } else {
+        soc->speaker.out = [s = soc.get()](uint32_t frame) { s->PushFrame(frame); };
+        std::function<bool()> fixedBuzzer;
+        if (device == deviceTypeOregonOsaris) fixedBuzzer = [s = soc.get()] { return s->machine->fixedBuzzer(); };
+        soc->speaker.attach(soc->machine->soc, [s = soc.get()] { return s->machine->codecGain(); },
+                            [s = soc.get()] {
+                                return (s->device != deviceTypePsionSeries5 && s->device != deviceTypeOregonOsaris &&
+                                        !s->isGeofox()) || !s->PowerSleeping();
+                            }, std::move(fixedBuzzer));
+    }
+    if (soc->isNetPad()) {
+        soc->machine->setNetPadMicrophone([s = soc.get()]() -> int16_t {
+            const auto demand = s->MicrophoneDemand();
+            if (!demand.active || demand.fenced || !s->microphone || !s->microphone->pull) return 0;
+            return s->microphone->pull(s->microphone->context, demand.route, demand.rateNumerator,
+                                       demand.rateDenominator);
+        });
+    } else if (soc->HasMicrophone()) {
         soc->machine->microphoneSample = [s = soc.get()] { return s->ReadMicrophone(); };
+    }
     soc->StateChanged();
     // The owner keeps it for the life of the process, like the machine inside.
     return soc.release();
@@ -148,11 +197,41 @@ const char* SocRevo::KeyboardLayout() const {
 
 // The clock PWRCNT picks; Run applies the speed setting on top of it.
 uint64_t SocRevo::CoreHz() const {
+    if (isStrongArm()) return machine->strongArmSoc()->cpuHz();
     if (device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris || isGeofox()) return deviceProfileOriginalHz5(device);
     return machine->soc.cpuHz();
 }
 
 bool SocRevo::KeySpot(KeyId key, unsigned& column, unsigned& row) {
+    if (isNetPad()) {
+        column = 0;
+        switch (key) {
+            case keyIdDown: row = 0; return true;
+            case keyIdRight: row = 1; return true;
+            case keyIdLeft: row = 2; return true;
+            case keyIdUp: row = 3; return true;
+            case keyIdFunction: row = 4; return true;
+            case keyIdBack: row = 5; return true;
+            case keyIdSelect: row = 6; return true;
+            case keyIdPower: column = netPadPowerColumn; row = 0; return true;
+            default: return false;
+        }
+    }
+    if (isThera()) {
+        switch (key) {
+            case keyIdPower: column = psion7Keys::powerColumn; row = psion7Keys::powerRow; return true;
+            case keyIdUp: column = 7; row = 5; return true;
+            case keyIdDown: column = 0; row = 5; return true;
+            case keyIdLeft: column = 0; row = 4; return true;
+            case keyIdRight: column = 0; row = 1; return true;
+            default: break;
+        }
+        const int index = int(key) - keyIdSeries7Keyboard;
+        if (index < 0 || index >= 64) return false;
+        column = index / 8;
+        row = index % 8;
+        return psion7Keys::valid(column, row);
+    }
     if (isGeofox()) {
         if (key == keyIdPower) {
             column = geofoxKeys::columns;
@@ -200,13 +279,13 @@ bool SocRevo::KeySpot(KeyId key, unsigned& column, unsigned& row) {
 }
 
 bool SocRevo::keyDown(unsigned column, unsigned row) const {
-    if (isGeofox() && column == geofoxKeys::columns)
+    if ((isGeofox() && column == geofoxKeys::columns) || (isNetPad() && column == netPadPowerColumn))
         return row == 0 && machine->powerKeyDown();
     return machine->keyDown(column, row);
 }
 
 void SocRevo::setKey(unsigned column, unsigned row, bool down) {
-    if (isGeofox() && column == geofoxKeys::columns) {
+    if ((isGeofox() && column == geofoxKeys::columns) || (isNetPad() && column == netPadPowerColumn)) {
         machine->setPowerKey(down);
     } else {
         machine->setKey(column, row, down);
@@ -219,7 +298,7 @@ void SocRevo::StateChanged() {
     jams.clear();
     // The host's keys and pen are up now.
     for (unsigned c = 0; c < std::size(keyDownAt); ++c)
-        for (unsigned r = 0; r < (isGeofox() ? 12u : 7u); ++r)
+        for (unsigned r = 0; r < (isGeofox() ? 12u : isThera() ? 8u : 7u); ++r)
             if ((c < geofoxKeys::columns || !isGeofox() || r == 0) && keyDown(c, r)) setKey(c, r, false);
     if (machine->penDown()) machine->setPen(false);
     if (isGeofox() && machine->pointerMenuDown()) machine->setPointerMenu(false);
@@ -229,7 +308,7 @@ void SocRevo::StateChanged() {
     redraw = true;
     pending = false;
     // The sound starts again from the new state.
-    speaker.restart(machine->soc);
+    if (!isStrongArm()) speaker.restart(machine->soc);
     if (audioQueue) audioQueueClear(audioQueue);
 }
 
@@ -273,7 +352,7 @@ void SocRevo::HardReset() {
     DisarmMicrophone();
     TakeResetLocale();
     // The RTC runs on through it, as its own battery would keep it.
-    machine->hardReset(machine->soc.rtc.seconds);
+    machine->hardReset(isStrongArm() ? machine->strongArmSoc()->rtcSeconds() : machine->soc.rtc.seconds);
     StateChanged();
 }
 
@@ -295,6 +374,12 @@ bool SocRevo::Load(size_t savestateSize, void* savestateData) {
         return false;
     }
     booted = true;
+    if (isStrongArm()) {
+        cardInserted = isNetPad() ? machine->netPadMmcInserted()
+                                  : machine->series7CardInserted(WindermereMachine::series7PcCard);
+        std::strncpy(cardId, cardInserted ? sdCardGetId() : "", sizeof(cardId) - 1);
+        cardId[sizeof(cardId) - 1] = '\0';
+    }
     // The gauge's counts take the change from the saved charge to the setting's.
     SetBattery(battery);
     if (!RestoringCheckpoint()) DisarmMicrophone();
@@ -302,9 +387,44 @@ bool SocRevo::Load(size_t savestateSize, void* savestateData) {
     return true;
 }
 
+void SocRevo::OnSdInsert() {
+    if (!isStrongArm()) return;
+    cardInserted = isNetPad() ? machine->setNetPadMmc(true, pcCardProtected)
+                              : machine->setSeries7Card(WindermereMachine::series7PcCard, true, pcCardProtected);
+    if (cardInserted) {
+        std::strncpy(cardId, sdCardGetId(), sizeof(cardId) - 1);
+        cardId[sizeof(cardId) - 1] = '\0';
+    }
+}
+
+void SocRevo::OnSdEject() {
+    if (isNetPad()) machine->setNetPadMmc(false);
+    else if (isThera()) machine->setSeries7Card(WindermereMachine::series7PcCard, false);
+}
+
+void SocRevo::SetSdWriteProtect(bool locked) {
+    if (!isStrongArm()) return;
+    pcCardProtected = locked;
+    if (isNetPad()) {
+        if (cardInserted) machine->setNetPadMmc(true, locked);
+    } else {
+        machine->setSeries7CardWriteProtect(WindermereMachine::series7PcCard, locked);
+    }
+}
+
 bool SocRevo::SetBattery(const BatteryPower& value) {
     battery = value;
-    machine->setPower(device == deviceTypePsionSeries5 ? psion5Board::powerInputs(battery) :
+    if (isNetPad()) {
+        auto power = *machine->netPadPower();
+        const unsigned capacity = power.pack == NetPadPic::Pack::liIon ? 850 : 1600;
+        power.remainingMah = capacity * battery.Percent() / 100;
+        power.mains = battery.ExternalPower();
+        power.charging = battery.ChargeInProgress();
+        machine->setNetPadPower(power);
+        return true;
+    }
+    machine->setPower(isThera() ? psion7Board::powerInputs(battery) :
+                      device == deviceTypePsionSeries5 ? psion5Board::powerInputs(battery) :
                       device == deviceTypeOregonOsaris ? osarisBoard::powerInputs(battery) :
                       isGeofox() ? geofoxBoard::powerInputs(battery) :
                       deviceTypeIsPsion5mxFamily5(device) ? psion5mxBoard::powerInputs(battery) : revoPower::inputs(battery));
@@ -317,6 +437,14 @@ bool SocRevo::HasMicrophone() const {
 
 AudioInputDemand SocRevo::MicrophoneDemand() {
     if (!HasMicrophone()) return {};
+    if (isNetPad()) {
+        const auto rate = machine->netPadRecordingRate();
+        return {!halted && !PowerSleeping() && rate != 0, microphoneFences != 0,
+                AudioInputRoute::internalMic, rate, 1};
+    }
+    if (isThera())
+        return {!halted && !PowerSleeping() && machine->strongArmSoc()->sspReceiveEnabled() && machine->codecPowered(),
+                microphoneFences != 0, AudioInputRoute::internalMic, 57600, 7};
     return {!halted && !PowerSleeping() && machine->soc.codec.recording() && machine->codecPowered(),
             microphoneFences != 0, AudioInputRoute::internalMic, 8000, 1};
 }
@@ -364,7 +492,9 @@ std::function<void()> SocRevo::CapturePeripheralInput() {
 
 SoC::Attention SocRevo::GuestAttention() {
     Attention attention;
-    if (machine->power().chargeLight || machine->recorderLightOn()) attention.ledColour = ledRed;
+    if (isThera() && machine->notifyLightOn()) attention.ledColour = ledRed;
+    else if (isStrongArm() && machine->mainsLightOn()) attention.ledColour = machine->chargeLightOn() ? ledRed | ledGreen : ledGreen;
+    else if (machine->power().chargeLight || machine->recorderLightOn()) attention.ledColour = ledRed;
     else if ((device == deviceTypePsionSeries5 || deviceTypeIsPsion5mxFamily5(device)) && machine->power().mains)
         attention.ledColour = ledGreen;
     return attention;
@@ -375,7 +505,29 @@ void SocRevo::ForwardClock(uint64_t seconds) {
     machine->forwardClock(seconds);
 }
 
-void SocRevo::PanelBounds(DeviceType5 device, int& left, int& top, int& right, int& bottom) {
+void SocRevo::PanelBounds(DeviceType5 device, int& left, int& top, int& right, int& bottom, bool portrait) {
+    if (device == deviceTypePsionNetPad) {
+        left = netpadBoard::touchMinX;
+        top = -20;
+        right = netpadBoard::touchMaxX;
+        bottom = netpadBoard::height - 1;
+        if (portrait) {
+            const int first = netpadBoard::width - 1 - right;
+            const int last = netpadBoard::width - 1 - left;
+            left = top;
+            right = bottom;
+            top = first;
+            bottom = last;
+        }
+        return;
+    }
+    if (deviceTypeIsPsionThera5(device)) {
+        left = psion7Board::panelLeft;
+        top = 0;
+        right = left + psion7Board::panelWidth - 1;
+        bottom = psion7Board::height - 1;
+        return;
+    }
     if (device == deviceTypeGeofoxOne) {
         left = top = 0;
         right = geofoxBoard::width - 1;
@@ -410,7 +562,7 @@ void SocRevo::PanelBounds(DeviceType5 device, int& left, int& top, int& right, i
 }
 
 bool SocRevo::PenPanel(int& left, int& top, int& right, int& bottom) const {
-    PanelBounds(device, left, top, right, bottom);
+    PanelBounds(device, left, top, right, bottom, machine->netPadPortrait());
     return true;
 }
 
@@ -470,7 +622,7 @@ void SocRevo::PumpInput() {
         if (event.penDown && !machine->penDown()) penDownAt = now;
         if (event.penDown) {
             int left, top, right, bottom;
-            PanelBounds(device, left, top, right, bottom);
+            PenPanel(left, top, right, bottom);
             machine->setPen(true, std::clamp(event.x, left, right), std::clamp(event.y, top, bottom));
         } else {
             machine->setPen(false);
@@ -503,7 +655,7 @@ uint64_t SocRevo::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         const uint64_t ns = std::min(sliceNs, std::max<uint64_t>(left, 1));
         const WinStop stop = machine->run(std::max<uint64_t>(1, uint64_t(__uint128_t(ns) * hz / 1000000000)));
         if (!wasAsleep && PowerSleeping()) DisarmMicrophone();
-        speaker.advanceTo(machine->nanoseconds());
+        if (!isStrongArm()) speaker.advanceTo(machine->nanoseconds());
         if (stop != WinStop::budget) {
             halted = true;
             std::cerr << deviceProfile5(device)->displayName << ": the machine stopped: " << machine->stopText() << std::endl;
@@ -526,26 +678,55 @@ uint32_t* SocRevo::GetPendingFrame(uint32_t& firstDirtyLine, uint32_t& lastDirty
     const unsigned width = displayConfiguration.width, height = displayConfiguration.height;
     if (pixels.size() != size_t(width) * height) {
         pixels.assign(size_t(width) * height, abgr(0));
+        colourPixels.clear();
         redraw = true;
     }
-    std::vector<uint8_t> grey;
-    unsigned w = 0, h = 0;
-    const bool on = LcdEnabled() && machine->screenGrey(grey, w, h) && w == width && h == height;
-    const auto colour = machine->backlightOn() ? litLcd : abgr;
-    for (unsigned y = 0; y < height; ++y) {
-        uint32_t* line = pixels.data() + size_t(y) * width;
-        bool changed = false;
-        for (unsigned x = 0; x < width; ++x) {
-            const uint32_t p = on ? colour(grey[size_t(y) * width + x]) : abgr(0);
-            if (line[x] != p) {
-                line[x] = p;
-                changed = true;
-            }
-        }
+    const auto markDirty = [this](unsigned y, bool changed) {
         if (changed || redraw) {
             dirtyFirst = std::min(dirtyFirst, y);
             dirtyLast = std::max(dirtyLast, y);
             pending = true;
+        }
+    };
+    if (isStrongArm()) {
+        Sa11x0::Frame frame;
+        const bool on = LcdEnabled() && machine->strongArmFrame(frame) &&
+                        frame.width == width && frame.height == height;
+        const auto lit = [](uint16_t pixel) { return pixel != 0; };
+        for (unsigned y = 0; y < height; ++y) {
+            const size_t offset = size_t(y) * width;
+            const auto* old = colourPixels.empty() ? nullptr : colourPixels.data() + offset;
+            bool changed;
+            if (on) {
+                const auto* line = frame.rgb565.data() + offset;
+                changed = old ? std::memcmp(old, line, width * sizeof(*line)) != 0
+                              : std::any_of(line, line + width, lit);
+                if (changed) std::transform(line, line + width, pixels.data() + offset, abgr565);
+            } else {
+                changed = old && std::any_of(old, old + width, lit);
+                if (changed) std::fill_n(pixels.data() + offset, width, abgr(0));
+            }
+            markDirty(y, changed);
+        }
+        if (on) colourPixels.swap(frame.rgb565);
+        else colourPixels.clear();
+    } else {
+        std::vector<uint8_t> grey;
+        unsigned w = 0, h = 0;
+        const bool on = LcdEnabled() && machine->screenGrey(grey, w, h) && w == width && h == height;
+        const auto colour = machine->backlightOn() ? litLcd : abgr;
+        for (unsigned y = 0; y < height; ++y) {
+            const size_t offset = size_t(y) * width;
+            bool changed = false;
+            for (unsigned x = 0; x < width; ++x) {
+                const size_t at = offset + x;
+                const uint32_t p = on ? colour(grey[at]) : abgr(0);
+                if (pixels[at] != p) {
+                    pixels[at] = p;
+                    changed = true;
+                }
+            }
+            markDirty(y, changed);
         }
     }
     if (redraw) {

@@ -66,8 +66,8 @@ struct icache {
     bool arm710;
     void (*arm710FetchHook)(void* ctx, uint32_t va, bool cacheable);
     void* arm710FetchHookCtx;
-    uint32_t arm920ContinuationPc, arm920Continuation[2];
-    uint8_t arm920ContinuationFault[2];
+    uint32_t arm920ContinuationPc, arm920Continuation[3];
+    uint8_t arm920ContinuationFault[3];
     uint8_t arm920ContinuationCount;
     uint32_t arm920Random;
     uint8_t arm920Victim[8];
@@ -91,6 +91,9 @@ struct icache {
     // Each line's base while it's valid, 1 (no base) while it isn't, so a whole-segment search reads 256 bytes
     // instead of the lines. Kept with valid and base wherever they change. Not saved.
     uint32_t arm920Tags[8][64];
+    ArmCpu* sa1100Cpu;
+    bool sa1100HasLines;
+    uint8_t sa1100Victim[16];
     // The line each segment's last fetch hit, looked at first. A segment never holds two valid lines
     // with one base, as a line is only filled after a search found none. Not saved.
     uint8_t arm920Recent[8];
@@ -177,7 +180,11 @@ static FORCE_INLINE void icacheArm920BranchInline(struct icache* ic) { ic->arm92
 
 // The index of the segment's valid line with this base, or 64 when none holds it. A segment never holds two.
 static FORCE_INLINE unsigned icacheArm920Find(const struct icache* ic, unsigned segment, uint32_t base) {
-    return arm920FindTag(ic->arm920Tags[segment], base);
+    const auto* tags = ic->arm920Tags[segment];
+    if (!ic->sa1100Cpu) return arm920FindTag(tags, base);
+    const unsigned half = (base & 0x100) ? 32 : 0;
+    const unsigned found = arm920FindTag<32>(tags + half, base);
+    return found == 64 ? found : half + found;
 }
 
 // icacheFetch's ARM fetch where the word is already held: a translation from the memo or the earlier translations,

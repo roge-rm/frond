@@ -402,6 +402,22 @@ MMUTranslateResult mmuTranslateInspectAccess(ArmMmu* mmu, uint32_t addr, bool pr
     if (fsr) return TRANSLATE_RESULT_FAULT(fsr);
     return uint64_t((addr & 0xfff) | (entry.pa << 12));
 }
+bool mmuInspectReadWithoutFill(ArmMmu* mmu, uint32_t address, bool privileged, MMUTranslateResult& result) {
+    if (mmu->transTablPA == MMU_DISABLED_TTP) {
+        if (mmu->staleOn) return false;
+        result = address;
+        return true;
+    }
+    if (mmu->tlb[address >> 12].gen == mmu->gen) {
+        result = mmuTranslateCached<false>(mmu, address, privileged);
+        return MMU_TRANSLATE_RESULT_OK(result);
+    }
+    uint8_t access;
+    bool uniform;
+    result = translateAndCache(mmu, address, privileged, false, true, true, &access, &uniform);
+    return MMU_TRANSLATE_RESULT_OK(result) && !uniform;
+}
+
 // Privileged, and reads skip the permission check, so a debugger or the JIT's code map
 // sees every mapped page.
 MMUTranslateResult mmuTranslateInspect(ArmMmu* mmu, uint32_t addr, bool write) {

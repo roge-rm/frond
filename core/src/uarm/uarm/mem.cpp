@@ -166,11 +166,12 @@ bool memIsBufferRange(ArmMem* mem, uint32_t addr, uint32_t size, bool write) {
     };
     const auto& ram = mem->regions[REGION_RAM];
     if (contains(ram) || (!write && contains(mem->regions[REGION_ROM]))) return true;
-    if (!ram.ub || !ram.uD) return false;
-    // Secondary mappings of the same RAM backing are also DMA buffers.
+    // Other RAM banks and secondary mappings of the same RAM backing are also DMA buffers.
     for (unsigned i = REGION_BASE; i < NUM_MEM_REGIONS; ++i) {
         const auto& region = mem->regions[i];
-        if (contains(region)) return memIsRamMirror(region, ram);
+        if (!contains(region)) continue;
+        if (region.aF == static_cast<ArmMemAccessF>(ramAccessF)) return true;
+        return ram.ub && ram.uD && memIsRamMirror(region, ram);
     }
     return false;
 }

@@ -34,6 +34,7 @@ class GeofoxModem {
     }
 
     bool interrupt() const { return ioEnabled() && uart.Irq(); }
+    bool ready() const { return pins.powerEnabled && !pins.resetAsserted && !(option & 0x80); }
     uint8_t status() const {
         return 0x18 | (pins.powerEnabled ? 0x60 : 0) |
                ((option & 0x3f) ? (pins.powerEnabled && !interrupt() ? 0x80 : 0) : (ready() ? 0x80 : 0));
@@ -50,10 +51,13 @@ class GeofoxModem {
         using Socket = GeofoxPcCard;
         if (offset >= Socket::size || bytes > Socket::windowSize - offset % Socket::windowSize) return false;
         const unsigned window = offset / Socket::windowSize;
-        const uint32_t address = offset % Socket::windowSize;
+        return accessWindow(window == 0, window == 2, offset % Socket::windowSize, bytes, write, data);
+    }
+
+    bool accessWindow(bool attribute, bool io, uint32_t address, unsigned bytes, bool write, uint8_t* data) {
         if (!write) std::memset(data, 0xff, bytes);
         if (!pins.powerEnabled || pins.resetAsserted) return true;
-        if (window == 0) {
+        if (attribute) {
             for (unsigned i = 0; i < bytes; ++i) {
                 const uint32_t attr = address + i;
                 if (attr == configBase) {
@@ -67,11 +71,11 @@ class GeofoxModem {
                 } else if (attr == configBase + 2) {
                     if (write) control = data[i] & 0x7c;
                     else data[i] = control | (interrupt() ? 2 : 0);
-                } else if (!write && ready() && !(attr & 1) && attr / 2 < sizeof(cis)) {
-                    data[i] = cis[attr / 2];
+                } else if (!write && ready() && !(attr & 1)) {
+                    data[i] = attr / 2 < sizeof(cis) ? cis[attr / 2] : 0xff;
                 }
             }
-        } else if (window == 2 && ioEnabled()) {
+        } else if (io && ioEnabled()) {
             for (unsigned i = 0; i < bytes; ++i) {
                 const uint32_t port = address + i;
                 if (port < ioBase || port >= ioBase + 8) continue;
@@ -97,12 +101,11 @@ class GeofoxModem {
         0x22, 4, 0, 2, 0x0f, 0x1f,               // 16550 serial interface
         0x22, 3, 2, 0x06, 0,               // Data modem
         0x1a, 5, 1, 1, 0, 2, 3,               // COR and CCSR at 0x200
-        0x1b, 11, 0xc1, 0x41, 0x19, 1, 0x55, 0xa3, 0x60, 0xf8, 0x03, 7, 0x20,
+        0x1b, 11, 0xc1, 0x41, 0x19, 1, 0x55, 0xa3, 0x60, 0xf8, 0x03, 7, 0x20, // 5 V, 0x3f8, level IREQ
         0x14, 0, 0xff,
     };
 
     // This card uses the byte-wide I/O window and level-triggered IREQ.
-    bool ready() const { return pins.powerEnabled && !pins.resetAsserted && !(option & 0x80); }
     bool ioEnabled() const { return ready() && (option & 0x3f) == 1; }
 
     HpLx::PcUart uart;

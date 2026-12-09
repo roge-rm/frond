@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <vector>
 #include "device_profile5.h"
+#include "ZipfileWalker.h"
 #include "h4350_firmware.h"
 #include "treo650_firmware.h"
 #include "hplx_firmware.h"
@@ -96,6 +97,9 @@ inline constexpr Device h4350Device = static_cast<Device>(deviceTypeH4350);
 inline bool isH4350(Device device) { return device == h4350Device; }
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
+inline bool isNetBook(Device device) { return int(device) == deviceTypePsionNetBook; }
+inline bool isNetPad(Device device) { return int(device) == deviceTypePsionNetPad; }
+inline bool psionBootSetup(Device device) { return isPsionPro(device) || isNetBook(device); }
 inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
 inline const auto devices = [] {
     std::vector<Device> result;
@@ -207,7 +211,7 @@ inline bool installsToCard(Device device) {
 inline bool isPsion(Device device) {
     return deviceTypeIsPsionEpoc5(int(device)) || isSibo(device);
 }
-inline bool psionCaseSwitch(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && !isGeofox(device); }
+inline bool psionCaseSwitch(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && !isGeofox(device) && !isNetPad(device); }
 // Devices drawn as a whole case (SIBO and the Psions with CF): the core always fits them to its window,
 // so Screen only scales the LCD into the same space.
 inline bool caseFitsWindow(Device device) { return isSibo(device) || (isPsion(device) && hasCompactFlash(device)); }
@@ -259,6 +263,28 @@ inline bool firmwareFileMatches(const QString& path, const DeviceFirmwareFile5& 
     return it->sha256 == QByteArray(expected.sha256);
 }
 
+inline bool firmwareArchiveMatches(QFile& file, const DeviceFirmwareFile5& expected) {
+    constexpr qint64 zipOverhead = 1 << 20;
+    if (file.size() > qint64(expected.bytes) + zipOverhead || !file.seek(0) || file.peek(4) != "PK\x03\x04")
+        return false;
+    auto image = file.readAll();
+    ZipfileWalker zip(size_t(image.size()), reinterpret_cast<uint8_t*>(image.data()));
+    bool found = false;
+    for (; zip.GetState() == ZipfileWalker::stateOpen; zip.Next()) {
+        if (std::strcmp(zip.GetCurrentEntryName(), expected.name)) continue;
+        if (found || zip.GetCurrentEntrySize() != expected.bytes) return false;
+        const auto* content = zip.GetCurrentEntryContent();
+        if (!content || frondSync::Sha256Hex(content, expected.bytes) != expected.sha256) return false;
+        found = true;
+    }
+    return found && zip.GetState() == ZipfileWalker::stateDone;
+}
+
+inline bool netBookBootFlash(QFile& file) {
+    return firmwareFileMatches(file.fileName(), psionNetBookBootFlash5) ||
+           firmwareArchiveMatches(file, psionNetBookBootFlash5);
+}
+
 inline QString validatePsionProBoot(const QString& path, bool cardImage) {
     if (path.isEmpty()) return cardImage ? QStringLiteral("Choose a CompactFlash boot card image.")
                                         : QStringLiteral("Choose a Series 5mx Pro OS image (SYS$ROM.BIN).");
@@ -273,6 +299,14 @@ inline QString validatePsionProBoot(const QString& path, bool cardImage) {
     if (header == "FRONDCF" || header == "FRONDSD")
         return QStringLiteral("Choose a raw CompactFlash image with 512-byte sectors, up to 2 GiB.");
     return {};
+}
+
+inline QString validatePsionBoot(Device device, const QString& path, bool cardImage) {
+    if (!isNetBook(device) || cardImage) return validatePsionProBoot(path, cardImage);
+    QFile file(path);
+    if (firmwareFileMatches(path, psionNetBookOs5) ||
+        (file.open(QIODevice::ReadOnly) && firmwareArchiveMatches(file, psionNetBookOs5))) return {};
+    return QStringLiteral("Choose an intact netBook OS.IMG or nb_450uk.zip (1.05 build 450 UK).");
 }
 
 // The rx1950's OS image: HP's CEOS.nbf (by SHA-256), another .nbf that rx1950NandImage can lay out (a header, then
@@ -393,6 +427,15 @@ inline DeviceEpocRom5 epocRom(QFile& rom) {
             return DeviceEpocRom5::series5EarlyRepaired;
         return kind;
     }
+    if (netBookBootFlash(rom)) return DeviceEpocRom5::netBook;
+    if (size == (4 << 20) + 0x100 && rom.seek(0)) {
+        const auto image = rom.readAll();
+        if (image.size() == size)
+            return deviceProfileEpocRom5(reinterpret_cast<const uint8_t*>(image.constData()), size_t(size));
+        return DeviceEpocRom5::none;
+    }
+    if (size == qint64(psionNetPad247Updater5.bytes))
+        return firmwareFileMatches(rom.fileName(), psionNetPad247Updater5) ? DeviceEpocRom5::netPad247 : DeviceEpocRom5::none;
     const bool bootFlash = size == qint64(psion5mxProBootFlash5.bytes);
     if (!bootFlash && size != (8 << 20) && size != (12 << 20) && size != (16 << 20) &&
         size != qint64(psion5mxBuild254RomBytes5))
@@ -400,6 +443,20 @@ inline DeviceEpocRom5 epocRom(QFile& rom) {
     if (!rom.seek(0)) return DeviceEpocRom5::none;
     const qint64 headerBytes = bootFlash ? psion5mxProBootHeaderBytes5 : size == (8 << 20) ? osarisHeaderBytes5 : 0x94;
     const QByteArray header = rom.read(headerBytes);
+    if (size == qint64(psionNetPadFirmware5.bytes) && header.size() == headerBytes &&
+        deviceProfilePsionNetPadHeader5(reinterpret_cast<const uint8_t*>(header.constData()), size_t(header.size())))
+        return firmwareFileMatches(rom.fileName(), psionNetPadFirmware5) ? DeviceEpocRom5::netPad : DeviceEpocRom5::none;
+    if (size == qint64(psionNetPad247Flash5.bytes) && header.size() == headerBytes &&
+        deviceProfilePsionNetPad247Header5(reinterpret_cast<const uint8_t*>(header.constData()), size_t(header.size())))
+        return firmwareFileMatches(rom.fileName(), psionNetPad247Flash5) ? DeviceEpocRom5::netPad247 : DeviceEpocRom5::none;
+    if ((size == (12 << 20) || size == (16 << 20)) && header.left(4) == QByteArray::fromHex("3e0000ea") &&
+        header.mid(12, 4) == QByteArray::fromHex("80ffbf00")) {
+        if (!rom.seek(0)) return DeviceEpocRom5::none;
+        const auto image = rom.readAll();
+        return image.size() == size
+            ? deviceProfileEpocRom5(reinterpret_cast<const uint8_t*>(image.constData()), size_t(size))
+            : DeviceEpocRom5::none;
+    }
     return header.size() == headerBytes ? deviceProfileEpocRom5(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size))
                                         : DeviceEpocRom5::none;
 }
@@ -427,15 +484,25 @@ inline QString unsupportedWarning() { return QStringLiteral("Frond doesn't recog
 inline QString validateEpocRom(Device device, DeviceEpocRom5 rom, const QString& nandPath, Unsupported* unsupported = nullptr) {
     const auto name = deviceName(device);
     if (rom == DeviceEpocRom5::series5Early) return QStringLiteral("This Series 5 build 113 dump can't start. Its loader code is damaged and Frond only repairs the supported dump.");
+    if (rom == DeviceEpocRom5::series7Patch)
+        return QStringLiteral("This is a Series 7 updater. Choose a Series 7 ROM image.");
+    if (rom == DeviceEpocRom5::none && isNetPad(device))
+        return QStringLiteral("Choose the German netPad 1.40(174) ROM or English 1.75(247) updater.");
+    if (rom == DeviceEpocRom5::none && isNetBook(device))
+        return QStringLiteral("Choose the netBook v011 boot flash (nb_bl_v011.bin or netbook.zip).");
     if (rom == DeviceEpocRom5::none) return QStringLiteral("This file isn't a %1 ROM image. Choose another file.").arg(name);
     if (!deviceProfileTakesEpocRom5(int(device), rom) &&
-        !(rom != DeviceEpocRom5::series5mxPro && unsupported && unsupported->tolerate())) {
+        !(device != Device(deviceTypePsionNetPad) && !deviceTypeIsPsionThera5(int(device)) &&
+          rom != DeviceEpocRom5::series5mxPro && rom != DeviceEpocRom5::series7 &&
+          rom != DeviceEpocRom5::netBook && rom != DeviceEpocRom5::netPad && rom != DeviceEpocRom5::netPad247 &&
+          unsupported && unsupported->tolerate())) {
         if (rom == DeviceEpocRom5::revo)
             return QStringLiteral("This is a Psion Revo ROM image. Choose Psion Revo or Psion Revo Plus.");
         if (rom == DeviceEpocRom5::osaris)
             return QStringLiteral("This is an Oregon Osaris ROM image. Choose Oregon Osaris.");
         const auto required = deviceName(static_cast<Device>(deviceProfileEpocDevice5(rom)));
-        if (rom == DeviceEpocRom5::series5mxPro) return QStringLiteral("This bootloader is for the %1. Choose %1.").arg(required);
+        if (rom == DeviceEpocRom5::series5mxPro || rom == DeviceEpocRom5::netBook)
+            return QStringLiteral("This bootloader is for the %1. Choose %1.").arg(required);
         return QStringLiteral("This is %1 %2 ROM image. Choose %2.").arg(aOrAn(required), required);
     }
     if (!nandPath.isEmpty()) return QStringLiteral("The %1 has no NAND. Leave the NAND image empty.").arg(name);
@@ -604,7 +671,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     if (detected && !detected->frontend.available)
         return QStringLiteral("The %1 isn't supported yet.").arg(QString::fromUtf8(detected->displayName));
     const auto epoc = epocRom(nor);
-    if (epoc == DeviceEpocRom5::series5Early)
+    if (epoc == DeviceEpocRom5::series5Early || epoc == DeviceEpocRom5::series7Patch)
         return validateEpocRom(chosen, epoc, nandPath);
     Device device = chosen;
     if (device == Device::automatic) {

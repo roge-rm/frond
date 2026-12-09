@@ -6,6 +6,7 @@
 #include "mem.h"
 #include "mem_internal.h"
 #include "mem_open_bus.h"
+#include "sa1100_cost.h"
 
 void Arm920DataCache::retag() {
     for (unsigned segment = 0; segment < 8; ++segment)
@@ -17,6 +18,7 @@ void Arm920DataCache::reset() {
     for (auto& segment : lines) for (auto& line : segment) line.valid = false;
     retag();
     std::memset(victim, 0, sizeof(victim));
+    std::memset(saMiniVictim, 0, sizeof(saMiniVictim));
     random = 1;
     guard = {};
 }
@@ -31,6 +33,8 @@ bool Arm920DataCache::reject(uint32_t pa, uint32_t size, bool write) {
 
 bool Arm920DataCache::supported(uint32_t pa, uint32_t size, bool write) {
     if (guard.active) return false;
+    // The StrongARM memory controller supplies a burstable zero bank for cache replacement.
+    if (sa1100 && pa >= 0xe0000000 && uint64_t(pa) + size <= 0xe8000000) return true;
     // check's answer for a range in RAM, without the call.
     if (ramSupported) {
         const ArmMemRegion& ram = mem->regions[REGION_RAM];
@@ -51,11 +55,20 @@ bool Arm920DataCache::clean(Line& line) {
     for (unsigned half = 0; half < 2; ++half)
         if ((line.dirty & (1u << half)) && !supported(line.pa + half * 16, 16, true))
             return false;
-    for (unsigned i = 0; i < 8; ++i) {
-        if (!(line.dirty & (1u << (i / 4)))) continue;
-        if (!memAccess<4, true>(mem, line.pa + i * 4, &line.words[i]))
-            return reject(line.pa + i * 4, 4, true);
+    for (unsigned half = 0; half < 2; ++half) {
+        if (!(line.dirty & (1u << half))) continue;
+        const uint32_t pa = line.pa + half * 16;
+        uint32_t* words = line.words + half * 4;
+        if (sa1100 && memIsBufferRange(mem, pa, 16, true)) {
+            uint64_t burst[] = {words[0] | uint64_t(words[1]) << 32, words[2] | uint64_t(words[3]) << 32};
+            if (memAccess<16, true>(mem, pa, burst)) continue;
+        }
+        for (unsigned i = 0; i < 4; ++i)
+            if (!memAccess<4, true>(mem, pa + i * 4, words + i)) return reject(pa + i * 4, 4, true);
     }
+    if (sa1100)
+        for (unsigned half = 0; half < 2; ++half)
+            if (line.dirty & (1u << half)) cpuSa1100BusCharge(cpu, Sa1100Bus::writeback);
     line.dirty = 0;
     return true;
 }
@@ -99,39 +112,62 @@ static inline void remember(uint8_t (&last)[4], uint8_t index) {
     last[0] = index;
 }
 
-Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsigned size,
-                                        bool write, void* data, bool enabled, bool roundRobin) {
+template <unsigned fixedSize, int fixedWrite, bool strongArm>
+Arm920DataResult Arm920DataCache::accessImpl(uint32_t va, uint64_t translation, unsigned width,
+                                           bool store, void* data, bool enabled, bool roundRobin, bool writeBuffer) {
+    const unsigned size = fixedSize ? fixedSize : width;
+    const bool write = fixedWrite < 0 ? store : fixedWrite != 0;
+    const bool isSa1100 = strongArm || sa1100;
     if (guard.active) return Arm920DataResult::unsupported;
     const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation);
     const bool cacheable = enabled && MMU_TRANSLATE_RESULT_CACHEABLE(translation);
     const bool bufferable = MMU_TRANSLATE_RESULT_BUFFERABLE(translation);
     Line* hit = nullptr;
-    if (enabled && usesLines()) {
+    if ((enabled || isSa1100) && usesLines()) {
         auto& segment = lines[(va >> 5) & 7];
         auto& last = recent[(va >> 5) & 7];
         const uint32_t base = va & ~31u;
-        unsigned found = 64;
         const uint32_t* tag = tags[(va >> 5) & 7];
-        for (unsigned r = 0; r < 4; ++r)
-            if (tag[last[r] & 63] == base) { found = last[r] & 63; break; }
-        if (found == 64) {
+        unsigned found = last[0] & 63;
+        if (tag[found] != base) {
             uint8_t& h = hint[(va >> 5) & 2047];
-            if (tag[h & 63] == base) found = h & 63;
-            else if ((found = arm920FindTag(tag, base)) != 64) h = uint8_t(found);
+            if (isSa1100 && tag[h & 63] == base) {
+                found = h & 63;
+            } else {
+                found = 64;
+                for (unsigned r = 1; r < 4; ++r)
+                    if (tag[last[r] & 63] == base) { found = last[r] & 63; break; }
+                if (found == 64) {
+                    if (tag[h & 63] == base) found = h & 63;
+                    else {
+                        found = isSa1100 ? arm920FindTag<32>(tag, base) : arm920FindTag(tag, base);
+                        if (isSa1100 && found == 64) {
+                            if (tag[32] == base) found = 32;
+                            else if (tag[33] == base) found = 33;
+                        }
+                        if (found != 64) h = uint8_t(found);
+                    }
+                }
+            }
         }
         if (found != 64) {
             hit = &segment[found];
+            if (isSa1100 && found >= 32) saMiniVictim[(va >> 5) & 7] = (found & 1) ^ 1;
             remember(last, uint8_t(found));
         }
     }
     // DDI0151C 4.3.2: changing C/B while a line is retained is a software error.
-    if (hit && (!cacheable || hit->bufferable != bufferable)) {
+    if (!isSa1100 && hit && (!cacheable || hit->bufferable != bufferable)) {
         reject(pa, size, write);
         return Arm920DataResult::unsupported;
     }
-    if (!cacheable && !bufferable) return Arm920DataResult::bypass;
+    if (!hit && isSa1100 && write)
+        cpuSa1100BusCharge(cpu, writeBuffer && bufferable ? Sa1100Bus::bufferedWrite : Sa1100Bus::write);
+    if (!hit && isSa1100 && !write && !cacheable) cpuSa1100BusCharge(cpu, Sa1100Bus::read);
+    if (!hit && !cacheable && !bufferable) return Arm920DataResult::bypass;
+    const bool writeBack = hit && (isSa1100 || bufferable);
     if (!(hit && !write) &&
-        !supported(hit && write && bufferable ? hit->pa + (va & 31) : pa, size, write)) {
+        !supported(write && writeBack ? hit->pa + (va & 31) : pa, size, write)) {
         // An open bus always reads the bus value, even through a cacheable mapping.
         if (memIsOpenBus(mem, guard.address, guard.size)) {
             guard = {};
@@ -148,7 +184,7 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
             default: value = *static_cast<uint64_t*>(data); break;
         }
         // Read allocation only. Buffered writes drain synchronously to proved backing memory.
-        if (!hit || !bufferable) {
+        if (!writeBack) {
             if (!memAccess(mem, pa, size, true, data)) {
                 reject(pa, size, true);
                 return Arm920DataResult::unsupported;
@@ -160,7 +196,7 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
             const uint32_t mask = size == 4 ? ~0u : ((1u << (size * 8)) - 1) << shift;
             auto& word = hit->words[offset / 4];
             word = (word & ~mask) | ((uint32_t(value) << shift) & mask);
-            if (bufferable) hit->dirty |= 1u << (offset / 16);
+            if (writeBack) hit->dirty |= 1u << (offset / 16);
         } else if (hit) {
             // Cache words have host integer order; guest data are little endian.
             for (unsigned i = 0; i < size; ++i) {
@@ -168,12 +204,12 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
                 const unsigned shift = (offset & 3) * 8;
                 auto& word = hit->words[offset / 4];
                 word = (word & ~(0xffu << shift)) | (uint32_t((value >> (i * 8)) & 0xff) << shift);
-                if (bufferable) hit->dirty |= 1u << (offset / 16);
+                if (writeBack) hit->dirty |= 1u << (offset / 16);
             }
         }
         return Arm920DataResult::ok;
     }
-    if (!cacheable) {
+    if (!hit && !cacheable) {
         if (!memAccess(mem, pa, size, false, data)) {
             reject(pa, size, false);
             return Arm920DataResult::unsupported;
@@ -191,18 +227,30 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
         }
         const unsigned segment = (va >> 5) & 7;
         uint32_t nextRandom = random * 1664525u + 1013904223u;
-        const unsigned index = roundRobin ? victim[segment] & 63 : (nextRandom >> 24) & 63;
+        const unsigned index = isSa1100 ? (bufferable ? victim[segment] & 31 : 32 + saMiniVictim[segment])
+                                      : roundRobin ? victim[segment] & 63 : (nextRandom >> 24) & 63;
         auto& line = lines[segment][index];
         if (!clean(line)) return Arm920DataResult::unsupported;
         uint32_t words[8];
-        for (unsigned i = 0; i < 8; ++i) {
-            if (!memAccess<4, false>(mem, (pa & ~31u) + i * 4, words + i)) {
-                reject((pa & ~31u) + i * 4, 4, false);
-                return Arm920DataResult::unsupported;
+        const uint32_t basePa = pa & ~31u;
+        const bool zeroBank = sa1100BurstZeroBank && basePa >= 0xe0000000 && basePa < 0xe8000000;
+        alignas(uint64_t) uint64_t burst[4];
+        if (isSa1100 && (zeroBank || memIsBufferRange(mem, basePa, sizeof burst, false)) &&
+            memAccess<32, false>(mem, basePa, burst)) {
+            for (unsigned i = 0; i < 4; ++i) {
+                words[2 * i] = uint32_t(burst[i]);
+                words[2 * i + 1] = uint32_t(burst[i] >> 32);
+            }
+        } else {
+            for (unsigned i = 0; i < 8; ++i) {
+                if (!memAccess<4, false>(mem, basePa + i * 4, words + i)) {
+                    reject(basePa + i * 4, 4, false);
+                    return Arm920DataResult::unsupported;
+                }
             }
         }
         line.va = va & ~31u;
-        line.pa = pa & ~31u;
+        line.pa = basePa;
         std::memcpy(line.words, words, sizeof(words));
         line.dirty = 0;
         line.bufferable = bufferable;
@@ -210,7 +258,10 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
         tags[segment][index] = line.va;
         remember(recent[segment], uint8_t(index));
         hint[(va >> 5) & 2047] = uint8_t(index);
-        if (roundRobin) ++victim[segment]; else random = nextRandom;
+        if (isSa1100) {
+            if (bufferable) ++victim[segment]; else saMiniVictim[segment] ^= 1;
+            cpuSa1100BusCharge(cpu, Sa1100Bus::fill);
+        } else if (roundRobin) ++victim[segment]; else random = nextRandom;
         hit = &line;
     }
     uint64_t value = 0;
@@ -232,3 +283,17 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
     }
     return Arm920DataResult::ok;
 }
+
+Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsigned size, bool write,
+                                        void* data, bool enabled, bool roundRobin, bool writeBuffer) {
+    return accessImpl(va, translation, size, write, data, enabled, roundRobin, writeBuffer);
+}
+
+template <bool write>
+Arm920DataResult Arm920DataCache::accessSa1100Word(uint32_t va, uint64_t translation, void* data, bool enabled,
+                                                  bool writeBuffer) {
+    return accessImpl<4, write, true>(va, translation, 4, write, data, enabled, false, writeBuffer);
+}
+
+template Arm920DataResult Arm920DataCache::accessSa1100Word<false>(uint32_t, uint64_t, void*, bool, bool);
+template Arm920DataResult Arm920DataCache::accessSa1100Word<true>(uint32_t, uint64_t, void*, bool, bool);

@@ -305,6 +305,35 @@ private fun OtherDatabaseDialog(model: RunningModel, onLaunch: (String) -> Unit,
 }
 
 @Composable
+private fun BarcodeRows(model: RunningModel) {
+    val ready = model.busy == null && !model.waitingForGdb
+    var barcode by remember { mutableStateOf<String?>(null) }
+    var scanner by remember { mutableStateOf(false) }
+    if (model.device.workabout) SheetAction("Type barcode…", enabled = ready) {
+        scanner = false
+        barcode = ""
+    }
+    SheetAction("Scan barcode…", enabled = ready) {
+        scanner = true
+        barcode = ""
+    }
+    barcode?.let { value ->
+        AlertDialog(
+            onDismissRequest = { barcode = null },
+            title = { Text("Enter barcode") },
+            text = { OutlinedTextField(value, { barcode = it }, singleLine = true, label = { Text("Barcode") }) },
+            confirmButton = {
+                TextButton(enabled = value.isNotEmpty(), onClick = {
+                    barcode = null
+                    model.enterBarcode(value, scanner)
+                }) { Text("Enter") }
+            },
+            dismissButton = { TextButton(onClick = { barcode = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
 private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     if (model.device.sibo) {
         SiboStorage(model)
@@ -319,8 +348,18 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
         model.readUsbHost()
         if (model.device.zaurus) model.loadUsbCable()
     }
+    if (model.device.psionSeries7Family) {
+        LaunchedEffect(model) {
+            while (true) {
+                model.refreshWaveLan()
+                model.refreshPsionPcCards()
+                delay(1000)
+            }
+        }
+    }
     model.psion?.let {
         PsionStorage(model, it)
+        if (model.device.netPad || model.device.psionSeries7Family) CardSlotRows(model, 0)
         if (model.device.compactFlash) CardSlotRows(model, 1)
         return
     }
@@ -466,9 +505,12 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     var confirmReplace by remember { mutableStateOf(false) }
     var creatingCf by remember { mutableStateOf(false) }
     val cf = model.device.compactFlash && n == 1
+    val pcCard = model.device.psionSeries7Family && n == 0
     val cfNetworkSlot = cf && (model.device.zaurus || model.device.ipaq210)
     val pickCf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) model.insertCompactFlash(uri)
+        if (uri != null) {
+            if (pcCard) model.insertPsionPcCard(uri) else model.insertCompactFlash(uri)
+        }
     }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importImage(uri)
@@ -486,8 +528,27 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     val rows = RunningSheets.cardRows(device, state, shown.linked != null, shown.linked != null && shown.linkedHolder == null, n, shown.oldPlace, shown.linkId != null)
     val heading = when {
         cf -> device.compactFlashLabel
+        pcCard -> "PC Card"
         model.twoSlots && !device.zaurus -> "Card ${n + 1}"
         else -> device.cardLabel
+    }
+    if (pcCard && model.psionAccessoryInserted) {
+        Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+        val accessory = when {
+            model.psionPcModem == "modem" -> "PC Card modem"
+            model.netBookEthernet == "ethernet" -> "PC Card Ethernet"
+            else -> "WaveLAN Wi-Fi"
+        }
+        ListItem(headlineContent = { Text(accessory) },
+            colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent))
+        SheetAction("Eject", R.drawable.ic_card_ejected, enabled = model.busy == null) {
+            when {
+                model.psionPcModem == "modem" -> model.changePsionPcModem(false)
+                model.netBookEthernet == "ethernet" -> model.changeNetBookEthernet(false)
+                else -> model.changeWaveLan(false)
+            }
+        }
+        return
     }
     if (cf && device.geofox && model.geofoxModem == "modem") {
         Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
@@ -566,8 +627,9 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         CardRow.INSERT -> SheetAction("Insert", R.drawable.ic_card_in) {
             if (model.selectSlot(n)) model.job("Inserting", "Couldn't insert the card") { it.reinsert() }
         }
-        CardRow.CREATE_CF -> SheetAction("New card…", enabled = model.busy == null) { creatingCf = true }
-        CardRow.IMPORT_CF_IMAGE -> {
+        CardRow.CREATE_CF, CardRow.CREATE_PC_CARD ->
+            SheetAction("New card…", enabled = model.busy == null) { creatingCf = true }
+        CardRow.IMPORT_CF_IMAGE, CardRow.IMPORT_PC_CARD -> {
             val label = if (state == SdCard.State.NONE) "Import image…" else "Replace image…"
             SheetAction(label, enabled = model.busy == null) {
                 if (state == SdCard.State.NONE) pickCf.launch(arrayOf("*/*")) else confirmReplace = true
@@ -576,7 +638,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         CardRow.EXPORT_IMAGE -> SheetAction(if (cf) "Export image…" else "Export image", R.drawable.ic_export) {
             // frond-68k exports a card file.
             val ext = if (device.runs68k) "frondsd" else "img"
-            saveImage.launch(if (cf) "${device.compactFlashLabel}.img" else if (n != 0) "SD card 2.$ext" else if (model.memoryStickPro) "Memory Stick Pro.img" else if (stick) "Memory Stick.frondms" else "SD card.$ext")
+            saveImage.launch(if (cf) "${device.compactFlashLabel}.img" else if (n != 0) "SD card 2.$ext" else if (model.memoryStickPro) "Memory Stick Pro.img" else if (stick) "Memory Stick.frondms" else "${device.cardLabel}.$ext")
         }
         CardRow.INSERT_PALM_WIFI -> SheetAction("Insert Palm Wi-Fi Card", R.drawable.ic_card_in) {
             if (model.selectSlot(n)) model.job("Inserting", "Couldn't insert the Palm Wi-Fi Card") { it.insertPalmWifi() }
@@ -632,12 +694,16 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     if (creatingCf) {
         AlertDialog(
             onDismissRequest = { creatingCf = false },
-            title = { Text(if (device.geofox) "New PC Card" else "New CompactFlash card") },
+            title = { Text(if (device.geofox || pcCard) "New PC Card" else "New CompactFlash card") },
             text = {
                 Column {
                     if (state == SdCard.State.EJECTED) Text("The current card image will be replaced.")
-                    Device.SD_SIZES.forEach { size ->
-                        TextButton(onClick = { creatingCf = false; model.createCompactFlash(size) }) {
+                    val sizes = if (pcCard) device.storageSlots.firstOrNull()?.families?.firstOrNull()?.sizes.orEmpty() else Device.SD_SIZES
+                    sizes.forEach { size ->
+                        TextButton(onClick = {
+                            creatingCf = false
+                            if (pcCard) model.createPsionPcCard(size) else model.createCompactFlash(size)
+                        }) {
                             Text(Device.sizeLabel(size))
                         }
                     }
@@ -655,7 +721,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
     }
     if (confirmReplace) AlertDialog(
         onDismissRequest = { confirmReplace = false },
-        title = { Text(if (device.geofox) "Replace the PC Card?" else "Replace the CompactFlash card?") },
+        title = { Text(if (device.geofox || pcCard) "Replace the PC Card?" else "Replace the CompactFlash card?") },
         text = { Text("Export the current image first to keep its files.") },
         confirmButton = { TextButton(onClick = { confirmReplace = false; pickCf.launch(arrayOf("*/*")) }) { Text("Choose image") } },
         dismissButton = { TextButton(onClick = { confirmReplace = false }) { Text("Cancel") } },
@@ -688,30 +754,6 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 SheetAction("Off", enabled = ready) { model.siboKey("off") }
                 if (device.workabout) {
                     SheetAction("Contrast", enabled = ready) { model.siboKey("contrast") }
-                    var barcode by remember { mutableStateOf<String?>(null) }
-                    var scanner by remember { mutableStateOf(false) }
-                    SheetAction("Type barcode…", enabled = ready) {
-                        scanner = false
-                        barcode = ""
-                    }
-                    SheetAction("Scan barcode…", enabled = ready) {
-                        scanner = true
-                        barcode = ""
-                    }
-                    barcode?.let { value ->
-                        AlertDialog(
-                            onDismissRequest = { barcode = null },
-                            title = { Text("Enter barcode") },
-                            text = { OutlinedTextField(value, { barcode = it }, singleLine = true, label = { Text("Barcode") }) },
-                            confirmButton = {
-                                TextButton(enabled = value.isNotEmpty(), onClick = {
-                                    barcode = null
-                                    model.siboBarcode(value, scanner)
-                                }) { Text("Enter") }
-                            },
-                            dismissButton = { TextButton(onClick = { barcode = null }) { Text("Cancel") } },
-                        )
-                    }
                 } else {
                     SheetAction("Decrease contrast", enabled = ready) { model.siboKey("contrast-down") }
                     SheetAction("Increase contrast", enabled = ready) { model.siboKey("contrast-up") }
@@ -719,6 +761,10 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 if (device.workabout || device.id == "psion-3c" || device.id == "psion-3mx")
                     SheetAction("Backlight", enabled = ready) { model.siboKey("backlight") }
             }
+            if (device.netPad) {
+                SheetAction("On/Off", enabled = model.busy == null && !model.waitingForGdb) { model.pressNetPadPower() }
+            }
+            if (device.workabout || device.netPad) BarcodeRows(model)
             if (device.hp360lx) {
                 val ready = model.busy == null && !model.waitingForGdb
                 SheetAction("Backlight", enabled = ready) { model.pressHpPanelKey("backlight") }
@@ -954,7 +1000,61 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             }
         } else ConnItem("3Fax", false, "Choose a 3Fax ROM when adding the device.") { }
     }
-    if (model.device.pendingUsb.isNotEmpty()) ConnItem(model.device.pendingUsb, false, Device.HARDWARE_REASON) { }
+    if (device.pendingUsb.isNotEmpty()) {
+        val reason = if (device.id == "psion-series7") "This device has no USB port." else Device.HARDWARE_REASON
+        ConnItem(device.pendingUsb, false, reason) { }
+    }
+    val psionCardIdle = model.busy == null && !model.waitingForGdb
+    val psionStorageIn = device.psionSeries7Family && model.stateOf(0) == SdCard.State.INSERTED
+    val waveLan = model.waveLanState
+    val waveLanIn = waveLan == "inserted" || waveLan == "connected"
+    val modemIn = model.psionPcModem == "modem"
+    val ethernetIn = model.netBookEthernet == "ethernet"
+    val gsmIn = model.netPadGsmState in listOf("inserted", "connected")
+    if (device.psionSeries7Family || device.netPad) {
+        LaunchedEffect(model) {
+            if (device.psionSeries7Family) model.readCard()
+            while (true) {
+                model.refreshWaveLan()
+                model.refreshPsionPcCards()
+                if (device.netPad) model.refreshNetPadGsm()
+                delay(1000)
+            }
+        }
+    }
+    if (device.psionSeries7Family) {
+        MachineSwitchRow("PC Card modem", modemIn, true,
+            enabled = psionCardIdle && model.psionPcModem != null && (modemIn || !(ethernetIn || waveLanIn || psionStorageIn)),
+            onChange = model::changePsionPcModem)
+    }
+    if (device.netBook) {
+        MachineSwitchRow("PC Card Ethernet", ethernetIn, true,
+            enabled = psionCardIdle && model.netBookEthernet != null && (ethernetIn || !(modemIn || waveLanIn || psionStorageIn)),
+            onChange = model::changeNetBookEthernet)
+    }
+    if (device.psionWaveLan) {
+        MachineSwitchRow("WaveLAN Wi-Fi", waveLanIn, true,
+            enabled = waveLan != null && psionCardIdle && (waveLanIn || !(gsmIn || modemIn || ethernetIn || psionStorageIn)),
+            note = if (waveLan == "connected") "Connected" else null,
+            reason = if (gsmIn) "Eject the GSM card first." else null,
+            onChange = model::changeWaveLan)
+    } else if (device.series7) {
+        ConnItem("WaveLAN Wi-Fi", false, "The stock Series 7 ROM has no WaveLAN driver.") { }
+    }
+    if (device.netPad) {
+        val gsm = model.netPadGsmState
+        val inserted = gsm == "inserted" || gsm == "connected"
+        MachineSwitchRow("GSM/GPRS", inserted, true,
+            enabled = (inserted || gsm == "off" && !waveLanIn) && psionCardIdle,
+            note = if (gsm == "connected") "Connected" else null,
+            reason = when {
+                gsm == "unsupported" -> "Requires netPad ROM build 247."
+                waveLanIn -> "Eject the WaveLAN card first."
+                else -> null
+            },
+            onChange = model::changeNetPadGsm)
+        ConnItem("Fast IR dock", false, "The stock ROM supports only SIR for the dock.") { }
+    }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }
 }
 

@@ -194,6 +194,9 @@ inline bool takesZodiacUpdate(Device device) {
 // else, so the usual checks still apply. Empty with 'error' set for an update that isn't the right one.
 inline QString norFile(const QString& path, Device device, QTemporaryDir& scratch, QString* error = nullptr) {
     if (!takesZodiacUpdate(device) || !QFileInfo(path).isFile()) return path;
+    QFile possibleBootFlash(path);
+    if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
+        return path;
     const auto result = frondZodiacRom::extractFile(path.toStdString());
     if (result.status == frondZodiacRom::Result::Status::notUpdate) return path;
     if (result.status == frondZodiacRom::Result::Status::error) {
@@ -213,6 +216,9 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
 // The device a picked NOR is for, also from a Zodiac update.
 inline Device detectPicked(const QString& path) {
     if (treoUpdater(path)) return treoDevice;
+    QFile possibleBootFlash(path);
+    if (possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
+        return Device(deviceTypePsionNetBook);
     if (QFileInfo(path).isFile() && frondZodiacRom::looksLikeUpdateFile(path.toStdString()))
         for (auto device : devices)
             if (takesZodiacUpdate(device)) return device;

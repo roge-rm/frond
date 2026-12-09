@@ -43,6 +43,17 @@ static std::string hardwareList(uint32_t mask) {
     return out + "]";
 }
 
+const char* storageKind(DeviceStorageSlot5 kind) {
+    switch (kind) {
+        case DeviceStorageSlot5::sd: return "sd";
+        case DeviceStorageSlot5::memoryStick: return "memory-stick";
+        case DeviceStorageSlot5::mmc: return "mmc";
+        case DeviceStorageSlot5::pcCard: return "pc-card";
+        case DeviceStorageSlot5::none: return "none";
+    }
+    return "none";
+}
+
 int main() {
     std::cout << "{\"validation\":\"geometry only; boot compatibility requires separate evidence\",\"groups\":[";
     for (size_t n = 0; n < sizeof(deviceGroups5) / sizeof(deviceGroups5[0]); ++n)
@@ -57,6 +68,10 @@ int main() {
     firmware("german_os", psion5mxProGermanOs5);
     std::cout << ',';
     firmware("english_os", psion5mxProEnglishOs5);
+    std::cout << "},\"psion_netbook_firmware\":{";
+    firmware("boot_flash", psionNetBookBootFlash5);
+    std::cout << ',';
+    firmware("os", psionNetBookOs5);
     std::cout << "},\"psion_series5_firmware\":{";
     bool firstFirmware = true;
     for (const auto& image : psionSeries5Firmware5) {
@@ -111,46 +126,48 @@ int main() {
                   << ",\"cpu_hz\":" << p.cpuHz
                   << ",\"original_hz\":" << (p.deviceType == deviceTypeInvalid && p.cpuHz ? p.cpuHz : deviceProfileOriginalHz5(p.deviceType))
                   << ",\"sound\":" << (p.capabilities.sound ? "true" : "false")
-                  << ",\"storage_slot\":" << std::quoted(deviceProfileStorageSlot5(p) == DeviceStorageSlot5::memoryStick ? "memory-stick"
-                        : deviceProfileStorageSlot5(p) == DeviceStorageSlot5::sd ? "sd" : "none");
+                  << ",\"storage_slot\":" << std::quoted(storageKind(deviceProfileStorageSlot5(p)));
         // The card sockets outside storage_slots, whose cards the frontends handle on their own.
         std::cout << ",\"card_sockets\":[";
         if (deviceTypeHasCompactFlash5(p.deviceType)) std::cout << "\"compact-flash\"";
-        if (deviceTypeHasPcCard5(p.deviceType)) std::cout << (deviceTypeHasCompactFlash5(p.deviceType) ? "," : "") << "\"pc-card\"";
+        if (deviceTypeHasPcCard5(p.deviceType) && deviceProfileStorageSlot5(p) != DeviceStorageSlot5::pcCard) std::cout << (deviceTypeHasCompactFlash5(p.deviceType) ? "," : "") << "\"pc-card\"";
         std::cout << ']';
         std::cout << ",\"storage_slots\":[";
         DeviceCardSlotInfo5 slot{};
         for (unsigned n=0; deviceProfileCardSlot5(p,n,slot); ++n) {
             if (n) std::cout << ',';
             std::cout << "{\"id\":" << int(slot.id) << ",\"label\":" << slot.label
-                      << ",\"kind\":" << std::quoted(slot.kind == DeviceStorageSlot5::sd ? "sd" : "memory-stick")
-                      ;
+                      << ",\"kind\":" << std::quoted(storageKind(slot.kind));
             if (slot.kind == DeviceStorageSlot5::memoryStick) {
                 std::cout << ",\"legacy_size_fields\":[\"ms_sizes_mb\",\"ms_pro_max_mb\"]}";
                 continue;
             }
             std::cout << ",\"media_families\":[";
             bool firstFamily = true;
-            for (auto family : {DeviceCardFamily5::sdsc, DeviceCardFamily5::legacyMmc}) {
+            for (auto family : {DeviceCardFamily5::sdsc, DeviceCardFamily5::legacyMmc, DeviceCardFamily5::ata}) {
                 DeviceCardRule5 rule;
                 if (!deviceProfileCardRule5(p,slot.id,family,rule)) continue;
                 // An SDHC slot's sdsc rule runs past 2 GiB: standard-capacity cards (CSD v1) up to
                 // 2 GiB, then high-capacity ones (CSD v2, sizes in 512 KiB units) to the slot's limit.
+                // ATA cards have no CSD.
+                const bool ata = family == DeviceCardFamily5::ata;
                 const bool sdhc = family == DeviceCardFamily5::sdsc && deviceProfileTakesSdhc5(p) && rule.maxBytes > classicCardBytes;
                 auto print = [&](const char* name, const char* csd, uint64_t minBytes, uint64_t maxBytes, bool units = false) {
                     if (!firstFamily) std::cout << ',';
                     firstFamily = false;
-                    std::cout << "{\"family\":" << std::quoted(name) << ",\"csd_format\":" << std::quoted(csd)
-                              << ",\"min_bytes\":" << minBytes << ",\"max_bytes\":" << maxBytes
+                    std::cout << "{\"family\":" << std::quoted(name);
+                    if (csd) std::cout << ",\"csd_format\":" << std::quoted(csd);
+                    std::cout << ",\"min_bytes\":" << minBytes << ",\"max_bytes\":" << maxBytes
                               << ",\"block_bytes\":512,\"size_rule\":"
-                              << std::quoted(rule.legacyCsd ? "legacy-csd-fixed-512" : units ? "sdhc-aligned-512k" : "legacy-profile-aligned-512")
+                              << std::quoted(ata ? "ata-aligned-512" : rule.legacyCsd ? "legacy-csd-fixed-512" : units ? "sdhc-aligned-512k" : "legacy-profile-aligned-512")
                               << ",\"runtime_sizes_bytes\":[";
                     for (unsigned i=0;i<rule.sizeCount;++i) std::cout << (i ? "," : "") << rule.sizes[i];
                     std::cout << "],\"guest_qualified_sizes_bytes\":[";
                     for (unsigned i=0;i<rule.guestSizeCount;++i) std::cout << (i ? "," : "") << rule.guestSizes[i];
                     std::cout << "]}";
                 };
-                if (family == DeviceCardFamily5::legacyMmc) print("legacy-mmc-spi", "mmc-1.2-spec-3.3", rule.minBytes, rule.maxBytes);
+                if (ata) print("ata", nullptr, rule.minBytes, rule.maxBytes);
+                else if (family == DeviceCardFamily5::legacyMmc) print("legacy-mmc-spi", "mmc-1.2-spec-3.3", rule.minBytes, rule.maxBytes);
                 else if (!sdhc) print("sdsc", "sd-v1", rule.minBytes, rule.maxBytes);
                 else {
                     print("sdsc", "sd-v1", rule.minBytes, classicCardBytes);

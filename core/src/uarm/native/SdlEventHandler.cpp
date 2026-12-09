@@ -375,7 +375,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
                 const bool h4350 = soc->GetDeviceType() == deviceTypeH4350;
-                if (!shortcutSink && revo && !Geofox() &&
+                if (!shortcutSink && revo && !Geofox() && soc->GetDeviceType() != deviceTypePsionNetPad &&
                     event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
                         auto& machine = static_cast<SocRevo*>(soc)->Machine();
@@ -418,10 +418,11 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 KeyId modifier = keyInvalid;
                 if (!builtIn) {
                     if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan);
+                    else if (soc->GetDeviceType() == deviceTypePsionNetPad) builtIn = netPadHostKey(scan);
                     else if (revo) {
                         const bool recorder = controlView.revo && revoHasRecorder(*controlView.revo);
                         const bool osaris = controlView.revo && revoFamily(*controlView.revo) == RevoFamily::osaris;
-                        builtIn = revoHostKey(scan, recorder, osaris, Geofox());
+                        builtIn = revoHostKey(scan, recorder, osaris, Geofox(), deviceTypeIsPsionThera5(soc->GetDeviceType()));
                     }
                     else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
                                                         controlView.sibo == SiboVariant::workaboutLaser);
