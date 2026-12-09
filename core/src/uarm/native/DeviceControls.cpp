@@ -2025,6 +2025,124 @@ void paintTreoControls(Canvas& canvas, const DeviceControlProfile& profile, int 
     }
 }
 
+// A Tungsten slider colour: the face's paint, the lit line along its edges, the underside rolling
+// away below the face, the app key and five-way caps, the dark grooves round them and the icons.
+struct TungstenTLook { Rgb body, rim, under, cap, groove, ink; };
+const TungstenTLook tungstenTLooks[] = {
+    {Rgb{132,134,139},Rgb{200,202,207},Rgb{86,88,93},Rgb{182,184,190},Rgb{30,32,36},Rgb{42,44,50}},    // T: dark silver
+    {Rgb{184,187,192},Rgb{238,240,244},Rgb{128,131,137},Rgb{210,213,218},Rgb{42,44,49},Rgb{46,48,54}}, // T2: light silver
+};
+
+// Palm Tungsten T and T2: the slider as one moulded piece, lit from above. A fine seam and lit lip
+// along its top, a satin face down to a crease that bows a little lower in the middle, then the
+// underside rolling away to a gently curved lower edge with rounded corners, a thin side face
+// either side. App keys are rounded squares in dark grooves; the five-way a dark round well, a
+// convex silver ring and a domed centre button in a thin groove.
+void paintTungstenTControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                            const TungstenTLook& look) {
+    const float W=width,H=profile.height,a=W*0.5f;
+    const int ox=(width-profile.width)/2;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    // An outline with straight sides inset by side, a lower edge bowing from low at the corners
+    // to bottom in the middle, and rounded lower corners of radius r; negative inside.
+    auto outline=[&](float x,float y,float side,float bottom,float bow,float r) {
+        const float u=(x-a)/a,dx=std::fabs(x-a)-(a-side),dy=y-(bottom-bow*u*u);
+        const float p=dx+r,q=dy+r;
+        return p>0 && q>0 ? std::hypot(p,q)-r : std::max(dx,dy);
+    };
+    auto body=[&](float x,float y) {return outline(x,y,0,H,4,16);};
+    auto face=[&](float x,float y) {return outline(x,y,2.5f,H-14,3,13);};
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return palmBackdrop;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
+        const float f=face(x,y),t=std::fabs(x-a)/a;
+        // Face: lit along the top, darkening a little towards the crease and the sides.
+        Rgb c=mix(look.body*1.07f,look.body*0.9f,std::pow(clamp01(y/(H-12)),1.2f));
+        c=c+Rgb{1.5f,1.5f,1.5f}*speckle(x,y);
+        c=c*(1-0.08f*t*t);
+        // Underside and side faces: darker, falling away towards the outline.
+        const Rgb under=mix(look.under*1.08f,look.under*0.7f,clamp01(1+body(x,y)/12));
+        return mix(c,under,clamp01(0.5f+f*canvas.s));
+    });
+    // Lit line along the crease and up the side faces, fading up the sides; the lower edge's dark turn.
+    canvas.paint(0,H*0.5f,W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(face(x,y)-0.7f)-0.45f)*0.45f*clamp01((y-H*0.55f)/30);
+    },[&](float,float,Rgb) {return look.rim;});
+    canvas.paint(0,H*0.5f,W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(body(x,y)+0.6f)-0.5f)*0.6f;
+    },[&](float,float,Rgb) {return look.under*0.5f;});
+    // The top: a fine dark seam, the slider's lit lip and a soft shade under it.
+    canvas.paint(0,0,W,6,[&](float,float y) {return canvas.edge(y-0.9f);},[](float,float,Rgb) {return Rgb{34,36,40};});
+    canvas.paint(0,0,W,6,[&](float,float y) {return canvas.edge(std::fabs(y-1.9f)-0.6f)*0.85f;},
+                 [&](float,float,Rgb) {return look.rim;});
+    canvas.paint(0,2,W,8,[&](float,float y) {return 0.12f*clamp01(1-std::fabs(y-3.6f)/2.4f);},
+                 [](float,float,Rgb) {return Rgb{20,22,26};});
+
+    const SilverKeyLook keys{look.groove,look.cap*1.1f,look.cap*0.84f,Rgb{10,10,11},look.rim,look.ink,look.ink*0.85f,
+                             1.9f,0.74f,0.2f};
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& button=profile.buttons[i];
+        if(deviceNavigatorButton(profile,button))continue;
+        SDL_Rect key=button.bounds;
+        key.x+=ox+2;key.y+=2;key.w-=4;key.h-=4;
+        paintSilverKey(canvas,key,deviceButtonCorner(profile,button)-2,down(button.key),button.icon,1.05f,keys);
+    }
+
+    // Five-way: well, ring and centre in strip units round the navigator's centre.
+    SDL_Rect nav=profile.navigator;nav.x+=ox;
+    const float cx=nav.x+nav.w*0.5f,cy=nav.y+nav.h*0.5f,R=nav.w*0.5f;
+    const float ringOuter=R-2.5f,ringInner=profile.select.w*0.5f+1.4f,capR=profile.select.w*0.5f;
+    auto dist=[&](float x,float y) {return std::hypot(x-cx,y-cy);};
+    const float x0=cx-R-3,y0=cy-R-3,x1=cx+R+3,y1=cy+R+4;
+    // Lit lip of the body round the well, strongest underneath, then the well.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(dist(x,y)-R-0.6f)-0.6f)*clamp01(0.15f+0.85f*(y-nav.y)/nav.h);
+    },[&](float,float,Rgb) {return look.rim;});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dist(x,y)-R);},[&](float,float y,Rgb) {
+        return mix(look.groove,look.groove*1.5f,clamp01((y-nav.y)/nav.h));
+    });
+    // The ring: a low convex band lit from above, so its outer slope is bright at the top and its
+    // inner slope at the bottom; held directions darken their quarter.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        const float d=dist(x,y);
+        return canvas.edge(d-ringOuter)*canvas.edge(ringInner-d);
+    },[&](float x,float y,Rgb) {
+        const float d=std::max(0.01f,dist(x,y)),ny=(y-cy)/d;
+        const float mid=(ringOuter+ringInner)*0.5f,half=(ringOuter-ringInner)*0.5f;
+        const float slope=(d-mid)/half;
+        Rgb c=mix(look.cap*1.08f,look.cap*0.86f,clamp01((y-nav.y)/nav.h));
+        c=c*(1-0.22f*slope*ny);
+        // Rolling off at both edges.
+        c=c*(1-0.28f*std::pow(clamp01(std::fabs(slope)),6.f));
+        return c*(1-0.3f*navigatorHeld(nav,x,y,pressed));
+    });
+    // Faint marks on the ring's outer edge at the diagonals, between the directions.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        const float dx=x-cx,dy=y-cy,d=dist(x,y);
+        const float across=std::fabs(std::fabs(dx)-std::fabs(dy))*0.7071f;
+        return canvas.edge(across-0.35f)*canvas.edge(std::fabs(d-ringOuter+2.2f)-2.2f)*0.35f;
+    },[&](float,float,Rgb) {return look.groove;});
+    // Highlight along the ring's top outer edge.
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(dist(x,y)-ringOuter+1)-0.35f)*0.6f*clamp01((cy-y)/(R*0.6f))*
+               (1-0.7f*navigatorHeld(nav,x,y,pressed));
+    },[](float,float,Rgb) {return Rgb{252,253,255};});
+    // Centre button: a thin dark groove and a domed cap that sinks and darkens when held.
+    const bool held=down(keyIdSelect);
+    const float sink=held ? 0.7f : 0;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dist(x,y)-ringInner);},
+                 [&](float,float,Rgb) {return look.groove*1.2f;});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(dist(x,y-sink)-capR+0.3f);},[&](float x,float y,Rgb) {
+        const float rx=(x-cx)/capR,ry=(y-cy-sink+capR*0.25f)/capR;
+        Rgb c=mix(look.cap*1.1f,look.cap*0.82f,clamp01((y-cy-sink+capR)/(2*capR)));
+        c=c*(1+0.14f*(0.4f-clamp01(rx*rx+ry*ry)));
+        c=mix(c*0.75f,c,clamp01((capR-dist(x,y-sink))/2));
+        return held ? c*0.72f : c;
+    });
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+        return canvas.edge(std::fabs(dist(x,y-sink)-capR+1.1f)-0.35f)*(held?0.15f:0.55f)*clamp01((cy-y)/(capR*0.7f));
+    },[](float,float,Rgb) {return Rgb{252,253,255};});
+}
+
 void paintVisorSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
 
 // The Palm III's Home glyph, in silkscreenDiscGlyph's units: a thick arrow sweeping up from the
@@ -2084,6 +2202,9 @@ void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
     // Palm III: the IIIx's layout on a mint panel, with smaller discs each labelled round its foot.
     const bool palmIII=silk.style==SilkscreenStyle::iii;
     const bool palmZ22=silk.style==SilkscreenStyle::palmZ22;
+    // Tungsten T: the E2's layout in light ink on a mid grey panel, with near-white discs; the lines
+    // sit on the column edges and the clock and brightness glyphs just inside them.
+    const bool tungsten=silk.style==SilkscreenStyle::tungstenT;
     const bool narrow=iiix || v || iiic || palmIII,slanted=m125 || v || iiix || iiic || m515 || palmIII;
     const bool iiixLabels=iiix || iiic || palmIII;
     const SilkscreenLook look=
@@ -2101,6 +2222,8 @@ void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
                               Rgb{58,62,60},Rgb{34,37,36},Rgb{188,198,176},0.07f,0.8f,6,1.25f,0.85f} :
         palmZ22 ? SilkscreenLook{Rgb{22,22,26},Rgb{17,17,20},Rgb{7,7,9},Rgb{192,194,196},
                                  {},{},Rgb{218,220,222},0.04f,0.7f,4,1.45f,1.15f} :
+        tungsten ? SilkscreenLook{Rgb{94,96,100},Rgb{84,86,90},Rgb{34,35,38},Rgb{224,226,228},
+                                  Rgb{236,237,238},Rgb{204,206,209},Rgb{66,68,73},0.05f,0.5f,6,1.25f,1.1f} :
         // Zire 31: a black panel printed light grey, with light grey discs and dark glyphs.
         silk.style==SilkscreenStyle::zire31 ? SilkscreenLook{Rgb{34,35,40},Rgb{22,23,27},Rgb{8,8,10},Rgb{176,180,188},
                                                              Rgb{204,207,212},Rgb{168,172,180},Rgb{30,32,38},0.06f,1,4,1.6f,1.3f} :
@@ -2141,8 +2264,8 @@ void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
             // Lines sit on LCD pixel centres so they stay sharp at normal size.
             const float split=silk.numbers.x+0.5f;
             const float tick=std::min(box(x,y,split-look.line,0,split+look.line,13),box(x,y,split-look.line,H-15,split+look.line,H));
-            const float left=silk.letters.x-(palmZ22 ? 0.5f : 5.5f);
-            const float right=silk.numbers.x+silk.numbers.w+(palmZ22 ? 0.5f : 7.5f);
+            const float left=silk.letters.x-(palmZ22 ? 0.5f : tungsten ? -0.5f : 5.5f);
+            const float right=silk.numbers.x+silk.numbers.w+(palmZ22 ? 0.5f : tungsten ? -0.5f : 7.5f);
             return std::min({tick,std::fabs(x-left)-look.line,std::fabs(x-right)-look.line});
         };
         canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(lines(x,y));},[&](float,float,Rgb) {return ink;});
@@ -2158,7 +2281,9 @@ void paintSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk) {
             case SilkscreenIcon::brightness:
             case SilkscreenIcon::contrast: {
                 // Small glyph near the top of its rectangle; inside the box's corners on the m515.
-                const float gx=oneBox ? (button.icon==SilkscreenIcon::clock ? bx0+9 : bx1-9) : cx;
+                const float gx=oneBox ? (button.icon==SilkscreenIcon::clock ? bx0+9 : bx1-9)
+                             : tungsten ? (button.icon==SilkscreenIcon::clock ? silk.letters.x+10.f
+                                                                                : silk.numbers.x+silk.numbers.w-10.f) : cx;
                 const float cy=oneBox ? by0+9 : r.y+7;
                 canvas.paint(gx-8*k,cy-8*k,gx+8*k,cy+8*k,[&](float x,float y) {
                     x=(x-gx)/k;y=(y-cy)/k;
@@ -7772,6 +7897,11 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::treoSlate:
         case DeviceControlStyle::treoLightSilver:
             paintTreoControls(canvas,profile,width*u,pressed,view,treoLook(profile.style),stick.keyboardLit);
+            break;
+        case DeviceControlStyle::tungstenT:
+        case DeviceControlStyle::tungstenT2:
+            paintTungstenTControls(canvas,profile,width*u,pressed,
+                                   tungstenTLooks[profile.style==DeviceControlStyle::tungstenT2 ? 1 : 0]);
             break;
         default: paintTxControls(canvas,profile,width*u,pressed);
     }

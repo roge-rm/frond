@@ -39,7 +39,7 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx, sibo,
                        deviceEmulator, ux50, ux40, th55, vz90, visor, visorDeluxe, visorSolo,
                        visorPlatinum, visorPrism, visorNeo, visorPro, visorEdge,
-                       treo90, treo180, treo180g, treo270, treo300 };
+                       treo90, treo180, treo180g, treo270, treo300, tungstenT, tungstenT2 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's

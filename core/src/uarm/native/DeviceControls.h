@@ -27,7 +27,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 visorGraphite, visorIce, visorBlue, visorOrange, visorGreen,
                                 visorPlatinum, visorPrism, visorNeoBlue, visorNeoSmoke, visorNeoRed, visorPro,
                                 visorEdgeSilver, visorEdgeBlue, visorEdgeRed,
-                                treoSilver, treoBlueSilver, treoSlate, treoLightSilver };
+                                treoSilver, treoBlueSilver, treoSlate, treoLightSilver,
+                                tungstenT, tungstenT2 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -160,6 +161,9 @@ struct DeviceControlView {
     // The Revo's lid and keyboard art around the LCD; keyboard shows or hides the keyboard half.
     std::optional<RevoVariant> revo;
     bool treoSprint{false};
+    // Tungsten T and T2: the slider is closed over the Graffiti silkscreen, so the strip sits right
+    // under the LCD (deviceSilkscreenShown). The strip itself is the same either way.
+    bool sliderClosed{false};
     std::optional<SiboVariant> sibo;
     // Set for the Device Emulator: picks its bar in place of the device's art.
     std::optional<DeviceEmulatorSkin> deviceEmulator;
@@ -512,6 +516,33 @@ inline const DeviceControlProfile& treoControls(TreoModel model) {
         body(phone.data(),phone.size(),DeviceControlStyle::treoLightSilver),
     };
     return profiles[int(model)];
+}
+// Palm Tungsten T and T2 under their 320x320 LCD, 1 unit per pixel, measured from a straight-on
+// photo of the T2 with the slider closed. Both share one slider: its whole width (438 photo pixels
+// over a 303-pixel LCD) is drawn across the strip, 0.73 units per photo pixel, so its rounded lower
+// corners and the underside rolling away below the face show. Four rounded-square app keys in dark
+// grooves, Date Book, Address, To Do and Note Pad, either side of a round five-way: a dark well,
+// a silver ring and a round centre button. The T2 is only a lighter silver. Power and Voice Memo
+// are on the edges, so they aren't drawn. With the slider open the 'aslk' silkscreen sits between
+// the LCD and the strip; closed it's covered (DeviceControlView::sliderClosed).
+constexpr int tungstenTStripHeight=128;
+inline const DeviceControlProfile& tungstenTControls(bool t2) {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {43,48,32,29}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {83,48,32,29}, "Address", DeviceControlIcon::contacts},
+        {keyIdHard3, {205,48,32,29}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {245,48,32,29}, "Note Pad", DeviceControlIcon::notes},
+        {keyIdUp, {121,24,78,39}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {121,63,78,39}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {121,24,39,78}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {160,24,39,78}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {145,48,30,30}, "Select", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile profiles[] = {
+        {320,tungstenTStripHeight,keys,std::size(keys),{121,24,78,78},39,{145,48,30,30},DeviceControlStyle::tungstenT,0.38f,1,15},
+        {320,tungstenTStripHeight,keys,std::size(keys),{121,24,78,78},39,{145,48,30,30},DeviceControlStyle::tungstenT2,0.38f,1,15},
+    };
+    return profiles[t2 ? 1 : 0];
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
@@ -1329,6 +1360,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::treo180g: return treoControls(TreoModel::treo180g);
         case DeviceArt::treo270: return treoControls(TreoModel::treo270);
         case DeviceArt::treo300: return treoControls(TreoModel::treo300);
+        case DeviceArt::tungstenT: return tungstenTControls(false);
+        case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -2357,7 +2390,8 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 // rectangles only place the artwork.
 enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
-enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism };
+enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism,
+                             tungstenT };
 struct SilkscreenButton {
     SDL_Rect bounds;
     const char* label;
@@ -2581,6 +2615,20 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     // and its glass is the same print in a bluer grey on a cooler panel.
     static const DeviceSilkscreen visorPrismSilkscreen{320,120,visor,std::size(visor),{54,8,124,112},{178,8,88,112},
                                                        SilkscreenStyle::visorPrism,2};
+    // Tungsten T and T2: the DAL's 'aslk' 19000 (the same in both), doubled from row 160. The upper
+    // right key sends the Calc key, which Preferences can reassign; it's printed as a star.
+    static const SilkscreenButton tungstenT[] = {
+        {{0,8,54,56}, "Home", SilkscreenIcon::home},
+        {{0,64,54,56}, "Menu", SilkscreenIcon::menu},
+        {{266,8,54,56}, "Calculator", SilkscreenIcon::favorites},
+        {{266,64,54,56}, "Find", SilkscreenIcon::find},
+        {{44,6,22,38}, "Clock", SilkscreenIcon::clock},
+        {{254,6,22,38}, "Brightness", SilkscreenIcon::brightness},
+        {{54,92,36,28}, "Letter keyboard", SilkscreenIcon::letters},
+        {{230,92,36,28}, "Number keyboard", SilkscreenIcon::numbers},
+    };
+    static const DeviceSilkscreen tungstenTSilkscreen{320,120,tungstenT,std::size(tungstenT),{54,8,124,112},{178,8,88,112},
+                                                      SilkscreenStyle::tungstenT};
     static const DeviceSilkscreen none{0,0,nullptr,0,{0,0,0,0},{0,0,0,0}};
     switch(art) {
         case DeviceArt::e2: return e2Silkscreen;
@@ -2609,8 +2657,13 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         // Treo 180g: its ROMs' 'silk' resource 19000 is the Visor 3.52 table byte for byte.
         case DeviceArt::treo180g: return visorSilkscreen;
         case DeviceArt::visorPrism: return visorPrismSilkscreen;
+        case DeviceArt::tungstenT: case DeviceArt::tungstenT2: return tungstenTSilkscreen;
         default: return none;
     }
+}
+// Whether the silkscreen is in the window: the Tungsten T's and T2's slider covers it when closed.
+inline bool deviceSilkscreenShown(DeviceArt art, const DeviceControlView& view) {
+    return !view.sliderClosed || (art!=DeviceArt::tungstenT && art!=DeviceArt::tungstenT2);
 }
 inline const DeviceSilkscreen& deviceSilkscreen(DeviceType5 device) {
     const auto* profile = deviceProfile5(device);
