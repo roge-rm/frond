@@ -164,6 +164,14 @@ template<>
     // TODO: This code assumes vaddr has been zext from 32-bits to 64-bits.
 
     code.mov(tmp, vaddr.cvt32());
+    if (ctx.conf.frond_fcse_mva) {
+        // Frond: below 32 MiB the table is kept by MVA (A32::UserConfig::frond_fcse_mva).
+        Xbyak::Label above;
+        code.cmp(tmp, 0x02000000);
+        code.jae(above);
+        code.or_(tmp, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
+        code.L(above);
+    }
     code.shr(tmp, static_cast<int>(page_bits));
 
     code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);

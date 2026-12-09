@@ -376,11 +376,25 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
                 table = Xscratch1;
             }
         }
+        if (ctx.conf.frond_fcse_pid_offset) {
+            // Below 32 MiB the tables are kept by MVA (A32::UserConfig::frond_fcse_mva), and their entries are
+            // the host page less the MVA page.
+            ASSERT(!ctx.conf.frond_split_write_table);
+            code.LDR(Wscratch1, Xstate, *ctx.conf.frond_fcse_pid_offset);
+            code.TST(Xaddr.toW(), 0xfe000000);
+            code.CSEL(Wscratch1, Wscratch1, WZR, EQ);
+            code.ORR(Wscratch1, Wscratch1, Xaddr.toW());
+            code.UBFX(Xscratch0, Xscratch1, page_bits, valid_page_index_bits);
+            code.LDR(Xscratch0, table, Xscratch0, LSL, 3);
+            code.CBZ(Xscratch0, *fallback);
+            return std::make_pair(Xscratch0, Xscratch1);
+        }
         code.UBFX(Xscratch0, Xaddr, page_bits, valid_page_index_bits);
         code.LDR(Xscratch0, table, Xscratch0, LSL, 3);
         code.CBZ(Xscratch0, *fallback);
         return std::make_pair(Xscratch0, Xaddr);
     }
+    ASSERT(!ctx.conf.frond_fcse_pid_offset);
 
     if (ctx.conf.silently_mirror_page_table || unused_top_bits == 0) {
         code.UBFX(Xscratch0, Xaddr, page_bits, valid_page_index_bits);

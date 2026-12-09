@@ -159,7 +159,19 @@ static size_t EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserCo
         code.B(NE, slow_popped);
     }
     code.STP(X0, X1, SP, PRE_INDEXED, -16);
-    code.UBFX(X0, Xscratch0, 12, 20);
+    // X0: the address the tables are kept by, the MVA below 32 MiB with frond_fcse_mva.
+    const auto table_address = [&] {
+        if (conf->frond_fcse_mva) {
+            code.LDR(W0, Xstate, offsetof(A32JitState, frond_fcse_pid));
+            code.TST(Wscratch0, 0xfe000000);
+            code.CSEL(W0, W0, WZR, EQ);
+            code.ORR(W0, W0, Wscratch0);
+        } else {
+            code.MOV(W0, Wscratch0);
+        }
+    };
+    table_address();
+    code.UBFX(X0, X0, 12, 20);
     code.LDR(X1, l_words);
     code.LDR(X1, X1, X0, LSL, 3);
     code.CBZ(X1, slow);
@@ -168,18 +180,19 @@ static size_t EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserCo
     code.LSR(X0, Xscratch0, 2);
     code.LSR(X1, X1, X0);
     code.TBNZ(X1, 0, slow);
-    code.UBFX(X0, Xscratch0, 12, 20);
-    code.LDR(X1, Xpagetable, X0, LSL, 3);
+    table_address();
+    code.UBFX(X1, X0, 12, 20);
+    code.LDR(X1, Xpagetable, X1, LSL, 3);
     code.CBZ(X1, slow);
     switch (bitsize) {
     case 8:
-        code.STRB(Wscratch1, X1, Xscratch0);
+        code.STRB(Wscratch1, X1, X0);
         break;
     case 16:
-        code.STRH(Wscratch1, X1, Xscratch0);
+        code.STRH(Wscratch1, X1, X0);
         break;
     default:
-        code.STR(Wscratch1, X1, Xscratch0);
+        code.STR(Wscratch1, X1, X0);
         break;
     }
     code.LDP(X0, X1, SP, POST_INDEXED, 16);
@@ -1077,6 +1090,8 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .frond_ticks_now = &ticks_now,
         .frond_split_page_tables = conf.frond_read_page_table && conf.frond_write_page_table,
         .frond_split_write_table = conf.fastmem_pointer ? mcl::bit_cast<u64>(conf.frond_write_page_table) : 0,
+        .frond_fcse_pid_offset = conf.frond_fcse_mva ? std::optional<size_t>{offsetof(A32JitState, frond_fcse_pid)}
+                                                     : std::nullopt,
         .silently_mirror_page_table = true,
         .absolute_offset_page_table = conf.absolute_offset_page_table,
         .detect_misaligned_access_via_page_table = conf.detect_misaligned_access_via_page_table,

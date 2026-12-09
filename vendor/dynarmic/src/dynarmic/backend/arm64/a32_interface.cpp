@@ -213,6 +213,7 @@ struct Jit::Impl final {
         return {current_address_space.FrondTicksPtr(), conf.frond_cost_hint ? &conf.frond_cost_hint[12300 / 4] : nullptr,
                 &current_state.frond_block_guard};
     }
+    u32* FrondFcsePidSlot() { return &current_state.frond_fcse_pid; }
 
     void DumpDisassembly() const {
         ASSERT_FALSE("Unimplemented");
@@ -374,6 +375,10 @@ void Jit::FrondChargeTicks(std::int64_t ticks) {
 
 Jit::FrondLiveState Jit::FrondLiveStateNow() {
     return impl->FrondLiveStateNow();
+}
+
+std::uint32_t* Jit::FrondFcsePidSlot() {
+    return impl->FrondFcsePidSlot();
 }
 
 std::uint32_t Jit::FrondBlockGuardNow() const {

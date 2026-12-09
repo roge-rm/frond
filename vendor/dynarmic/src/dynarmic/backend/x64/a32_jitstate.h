@@ -44,6 +44,7 @@ struct A32JitState {
     // Frond: set around memory callbacks, see Jit::FrondCyclesInBlockNow.
     u32 frond_cycles_in_block = 0;
     u32 frond_block_guard = 0;  // Frond: see Jit::FrondBlockGuardNow
+    u32 frond_fcse_pid = 0;  // Frond: see Jit::FrondFcsePidSlot
 
     // Exclusive state
     u32 exclusive_state = 0;
