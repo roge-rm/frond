@@ -151,6 +151,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     // The WinCE abort handler reads CPAR with CRm=0 and restores it with CRm=1.
     if (h4350) cpuEnableXscaleCparReadAlias(cpu);
+    // WinCE runs its processes under FCSE PIDs; the Palm OS and Zaurus guests don't.
+    if (h4350) cpuArm920SetJitFcseMva(cpu, true);
     if (spitz && gdbPort < 0) cpuSetAbortLogLimit(cpu, true);
 #if defined(__ANDROID__) && defined(__aarch64__)
     if (deviceType == DeviceType5::deviceTypeTX && socRev == 2 && gdbPort < 0)

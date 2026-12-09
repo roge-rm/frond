@@ -305,6 +305,8 @@ bool cpuSa1100PeekUncachedWord(ArmCpu* cpu, uint32_t va, uint32_t pa);
 using Sa1100ReadCf = unsigned (*)(void* context, uint16_t* words, unsigned count);
 void cpuSa1100SetCfRead(ArmCpu* cpu, Sa1100ReadCf read, void* context);
 void cpuCostHintClear(struct ArmCpu *cpu);
+// The data cache hint's load, store, join and store thunk page entries for the 4 KB page at page (an MVA) go.
+void cpuJitCostHintDropPage(struct ArmCpu *cpu, uint32_t page);
 // Stores Fast's write buffer store thunk took (CostJitHint::thunkHits).
 uint64_t cpuJitStoreThunkHits(const struct ArmCpu *cpu);
 // The clocks the region and data cache charges are worked out from, in kHz.
@@ -577,7 +579,8 @@ void cpuArm920SetJitSwiHalt(ArmCpu*, uint32_t returnPc);
 void cpuArm920SetJitMixedBlockKeys(ArmCpu*, bool on);
 bool cpuArm920JitMixedBlockKeys(const ArmCpu*);
 // Fast blocks keep the data page table and store word masks by MVA below 32 MB (A32 frond_fcse_mva), for a guest that
-// runs its processes under FCSE PIDs (WinCE). Others keep them by VA, with no PID compare. Set before cpuArm920SetJit.
+// runs its processes under FCSE PIDs (WinCE). Others keep them by VA, with no PID compare. ARM920T: set before
+// cpuArm920SetJit. XScale: set before the guest's first nonzero PID (the JIT's FCSE mode starts there).
 void cpuArm920SetJitFcseMva(ArmCpu*, bool on);
 bool cpuArm920JitFcseMva(const ArmCpu*);
 // The USR/SYS bank's sp and lr, whatever the mode.
