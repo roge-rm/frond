@@ -26,7 +26,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 deviceEmulator, deviceEmulatorSmartphone, ux50, ux40, th55, vz90,
                                 visorGraphite, visorIce, visorBlue, visorOrange, visorGreen,
                                 visorPlatinum, visorPrism, visorNeoBlue, visorNeoSmoke, visorNeoRed, visorPro,
-                                visorEdgeSilver, visorEdgeBlue, visorEdgeRed };
+                                visorEdgeSilver, visorEdgeBlue, visorEdgeRed,
+                                treoSilver, treoBlueSilver, treoSlate, treoLightSilver };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -441,6 +442,76 @@ inline const DeviceControlProfile& visorEdgeControls(VisorEdgeColour colour) {
         {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeRed,0.5f,2},
     };
     return profiles[int(colour)];
+}
+// Handspring Treo 90, 180, 180g, 270 and 300 under their 160-wide screens, 2 units per pixel, from
+// a straight-on photo of the 180 with its lid open. All share one body: its whole width is drawn at
+// 0.72 of the LCD's scale (0.81 units per photo pixel, the body 394 pixels over a 285-pixel LCD) so
+// its rounded lower end shows. The keyboard models have three rows of ten tilted oval keys, 24x25
+// on a 29.3 by 30.5 pitch, each row dipping 6 units at its ends, then the Shift and Find pill, the
+// space bar, 0 and the Menu and Home pill. Under it four oval app keys in an arch round the two
+// stacked scroll keys, and the rounded chin. The 180g has the Graffiti silkscreen in the keyboard's
+// place and only the app key part of the strip. Power is on the top edge, so it isn't drawn.
+// Keyboard keys follow the Treo 650's treoKey numbers: Q to P 0-9, A to L 10-18, Backspace 19,
+// Option 20, Z to M 21-27, full stop 28, Enter 29, Shift and Find 30, 0 31, space 32, Menu and
+// Home 35. Each key hits its rounded rectangle.
+enum class TreoModel { treo90, treo180, treo180g, treo270, treo300 };
+constexpr int treoKeyboardHeight=136;
+constexpr int treoStripHeight=214;
+// App and scroll key i (Hard1, Hard2, Up, Down, Hard3, Hard4) moved up by dy. The Treo 90 has
+// the Palm set (Date Book, Address, To Do, Memo Pad), the phones Phone, Date Book, Web and Mail.
+constexpr DeviceButton treoAppKey(int i, bool palmKeys, int dy) {
+    const KeyId keys[]={keyIdHard1,keyIdHard2,keyIdUp,keyIdDown,keyIdHard3,keyIdHard4};
+    const SDL_Rect r[]={{37,156,38,24},{84,166,38,23},{133,158,54,22},{133,184,54,22},{198,166,38,23},{245,156,38,24}};
+    const char* const phoneLabels[]={"Phone","Date Book","Up","Down","Web","Mail"};
+    const char* const palmLabels[]={"Date Book","Address","Up","Down","To Do","Memo Pad"};
+    const DeviceControlIcon phoneIcons[]={DeviceControlIcon::phone,DeviceControlIcon::calendar,DeviceControlIcon::up,
+                                          DeviceControlIcon::down,DeviceControlIcon::web,DeviceControlIcon::inbox};
+    const DeviceControlIcon palmIcons[]={DeviceControlIcon::calendar,DeviceControlIcon::phone,DeviceControlIcon::up,
+                                         DeviceControlIcon::down,DeviceControlIcon::tasks,DeviceControlIcon::memo};
+    return {keys[i],{r[i].x,r[i].y-dy,r[i].w,r[i].h},palmKeys ? palmLabels[i] : phoneLabels[i],
+            palmKeys ? palmIcons[i] : phoneIcons[i],i==2 || i==3 ? 10.f : 11.5f};
+}
+// Keyboard key i in profile order: the 30 oval keys in treoKey order, then Shift and Find, space,
+// 0 and Menu and Home.
+constexpr DeviceButton treoKeyboardKey(int i) {
+    const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L",
+                                "Backspace","Option","Z","X","C","V","B","N","M","Full stop","Enter"};
+    const int x[]={15,44,74,103,132,164,193,222,252,281},dip[]={6,3,2,1,0,0,1,2,3,6},row[]={29,60,90};
+    constexpr auto kb=DeviceControlSection::keyboard;
+    if(i<30)return {treoKey(i),{x[i%10],row[i/10]+dip[i%10],24,25},labels[i],DeviceControlIcon::legend,12,kb};
+    switch(i) {
+        case 30: return {treoKey(30),{47,125,50,21},"Shift and Find",DeviceControlIcon::legend,10.5f,kb};
+        case 31: return {treoKey(32),{102,125,84,21},"Space",DeviceControlIcon::legend,10.5f,kb};
+        case 32: return {treoKey(31),{193,122,24,25},"0",DeviceControlIcon::legend,12,kb};
+        default: return {treoKey(35),{223,125,50,21},"Menu and Home",DeviceControlIcon::legend,10.5f,kb};
+    }
+}
+template<size_t... I>
+constexpr std::array<DeviceButton,sizeof...(I)+6> treoKeys(bool palmKeys, std::index_sequence<I...>) {
+    return {treoKeyboardKey(int(I))...,treoAppKey(0,palmKeys,0),treoAppKey(1,palmKeys,0),treoAppKey(2,palmKeys,0),
+            treoAppKey(3,palmKeys,0),treoAppKey(4,palmKeys,0),treoAppKey(5,palmKeys,0)};
+}
+inline const DeviceControlProfile& treoControls(TreoModel model) {
+    static constexpr auto phone=treoKeys(false,std::make_index_sequence<34>{});
+    static constexpr auto palm=treoKeys(true,std::make_index_sequence<34>{});
+    static constexpr std::array<DeviceButton,6> graffiti{treoAppKey(0,false,treoKeyboardHeight),
+        treoAppKey(1,false,treoKeyboardHeight),treoAppKey(2,false,treoKeyboardHeight),treoAppKey(3,false,treoKeyboardHeight),
+        treoAppKey(4,false,treoKeyboardHeight),treoAppKey(5,false,treoKeyboardHeight)};
+    auto body=[](const DeviceButton* keys, size_t count, DeviceControlStyle style) {
+        DeviceControlProfile p{320,treoStripHeight,keys,count,{0,0,0,0},0,{0,0,0,0},style,0.5f,2};
+        p.keyboardHeight=treoKeyboardHeight;
+        p.keyboardTop=0;
+        return p;
+    };
+    static const DeviceControlProfile profiles[] = {
+        body(palm.data(),palm.size(),DeviceControlStyle::treoBlueSilver),
+        body(phone.data(),phone.size(),DeviceControlStyle::treoSilver),
+        {320,treoStripHeight-treoKeyboardHeight,graffiti.data(),graffiti.size(),{0,0,0,0},0,{0,0,0,0},
+         DeviceControlStyle::treoSilver,0.5f,2},
+        body(phone.data(),phone.size(),DeviceControlStyle::treoSlate),
+        body(phone.data(),phone.size(),DeviceControlStyle::treoLightSilver),
+    };
+    return profiles[int(model)];
 }
 // gamepad picks the profile with the PEGA-GC10 attached on a CLIE that takes it.
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
@@ -1253,6 +1324,11 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::visorNeo: return visorControls(visorNeoDefaultColour);
         case DeviceArt::visorPro: return visorControls(VisorColour::pro);
         case DeviceArt::visorEdge: return visorEdgeControls(visorEdgeDefaultColour);
+        case DeviceArt::treo90: return treoControls(TreoModel::treo90);
+        case DeviceArt::treo180: return treoControls(TreoModel::treo180);
+        case DeviceArt::treo180g: return treoControls(TreoModel::treo180g);
+        case DeviceArt::treo270: return treoControls(TreoModel::treo270);
+        case DeviceArt::treo300: return treoControls(TreoModel::treo300);
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -2530,6 +2606,8 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::visor: case DeviceArt::visorDeluxe: case DeviceArt::visorSolo:
         case DeviceArt::visorPlatinum: case DeviceArt::visorNeo: case DeviceArt::visorPro:
         case DeviceArt::visorEdge: return visorSilkscreen;
+        // Treo 180g: its ROMs' 'silk' resource 19000 is the Visor 3.52 table byte for byte.
+        case DeviceArt::treo180g: return visorSilkscreen;
         case DeviceArt::visorPrism: return visorPrismSilkscreen;
         default: return none;
     }

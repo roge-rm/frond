@@ -1754,6 +1754,277 @@ struct SilkscreenLook {
 
 void paintT415Silkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
 void paintPilotSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
+float tg50TextDistance(const char* text, float x, float y, float size);
+float tg50TextWidth(const char* text, float size);
+
+// A Treo body colour: the paint, the lit line along its edges, the shadowed wall round each key
+// hole, and whether the keyboard is backlit (the 270 and 300).
+struct TreoLook { Rgb body, rim, wall; float speck; bool backlit; };
+const TreoLook treoLooks[] = {
+    {Rgb{148,152,157},Rgb{206,210,214},Rgb{78,81,86},4,false},   // silver: 180 and 180g
+    {Rgb{148,162,184},Rgb{206,218,234},Rgb{72,82,100},4,false},  // blue silver: 90
+    {Rgb{100,114,140},Rgb{160,176,202},Rgb{44,52,66},4,true},    // slate: 270
+    {Rgb{196,195,190},Rgb{238,237,233},Rgb{108,107,104},4,true}, // light silver: 300
+};
+const TreoLook& treoLook(DeviceControlStyle style) {
+    return treoLooks[int(style)-int(DeviceControlStyle::treoSilver)];
+}
+
+// What's printed on the Treo 90-300 keyboard's oval keys, in treoKey order: the white face letter
+// and the blue Option character at its upper right. A digit there gets a blue arc round the cap.
+enum class TreoKeyMark { none, contrast, backspace, option, fullStop, enter };
+struct TreoKeyLegend { const char* face; const char* alt; TreoKeyMark mark; };
+const TreoKeyLegend treoKeyLegends[30]={
+    {"Q","",TreoKeyMark::contrast},{"W","@",TreoKeyMark::none},{"E","$",TreoKeyMark::none},{"R","/",TreoKeyMark::none},
+    {"T","*",TreoKeyMark::none},{"Y","1",TreoKeyMark::none},{"U","2",TreoKeyMark::none},{"I","3",TreoKeyMark::none},
+    {"O","#",TreoKeyMark::none},{"P","\"",TreoKeyMark::none},
+    {"A","%",TreoKeyMark::none},{"S","(",TreoKeyMark::none},{"D",")",TreoKeyMark::none},{"F","-",TreoKeyMark::none},
+    {"G","+",TreoKeyMark::none},{"H","4",TreoKeyMark::none},{"J","5",TreoKeyMark::none},{"K","6",TreoKeyMark::none},
+    {"L","'",TreoKeyMark::none},{"","",TreoKeyMark::backspace},
+    {"","",TreoKeyMark::option},{"Z",":",TreoKeyMark::none},{"X","!",TreoKeyMark::none},{"C","?",TreoKeyMark::none},
+    {"V","'",TreoKeyMark::none},{"B","7",TreoKeyMark::none},{"N","8",TreoKeyMark::none},{"M","9",TreoKeyMark::none},
+    {"","",TreoKeyMark::fullStop},{"","",TreoKeyMark::enter},
+};
+
+// Handspring Treo 90-300: one painted body over the whole strip, lit from above, its sides
+// rolling into a broad rounded lower end. Keyboard keys are black tilted ovals with white letters
+// and blue Option characters (Option itself pale blue), each in a dark gap with a lit lip; the app
+// keys ovals in the body's paint tilted along the arch, the scroll keys two domes bowed round each
+// other.
+// With the keyboard hidden (or on the 180g) only the app key part is drawn.
+void paintTreoControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                       const DeviceControlView& view, const TreoLook& look, bool keyboardLit) {
+    const bool keyboard=view.keyboard && profile.keyboardHeight>0;
+    const float W=width,H=keyboard ? profile.height : profile.height-profile.keyboardHeight;
+    const int ox=(width-profile.width)/2;
+    // Main keys move up by the keyboard's rows when it's hidden.
+    const int dy=view.keyboard ? 0 : profile.keyboardHeight;
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    auto place=[&](const DeviceButton& b) {
+        SDL_Rect r=b.bounds;r.x+=ox;
+        if(b.section==DeviceControlSection::main)r.y-=dy;
+        return r;
+    };
+    // The outline: straight sides into a lower end shaped as a superellipse 103 units deep,
+    // reaching the strip's last row in the middle; negative inside.
+    const float a=W*0.5f,depth=103,yc=H-1-depth,n=2.7f;
+    auto outline=[&](float x,float y) {
+        const float dx=std::fabs(x-a);
+        if(y<=yc)return dx-a;
+        auto f=[&](float px,float py) {return std::pow(px/a,n)+std::pow(std::max(0.f,py-yc)/depth,n)-1;};
+        const float e=0.3f,f0=f(dx,y),gx=(f(dx+e,y)-f(std::max(0.f,dx-e),y))/(2*e),gy=(f(dx,y+e)-f(dx,y-e))/(2*e);
+        return f0/std::max(1e-4f,std::hypot(gx,gy));
+    };
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return palmBackdrop;});
+    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(outline(x,y));},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.body*1.08f,look.body*0.88f,std::pow(y/H,1.1f));
+        c=c+Rgb{1,1,1}*look.speck*speckle(x,y);
+        const float t=std::fabs(x-a)/a;
+        // The face rolls away within 7 units of the outline.
+        const float roll=clamp01(1+outline(x,y)/7);
+        return c*(1-0.1f*t*t)*(1-0.45f*roll*roll);
+    });
+    // A fine lit line along the turn of the lower end, fading out up the sides.
+    canvas.paint(0,std::max(0.f,yc),W,H,[&](float x,float y) {
+        return canvas.edge(std::fabs(outline(x,y)+5.8f)-0.45f)*0.4f*clamp01((y-yc)/40);
+    },[&](float,float,Rgb) {return look.rim;});
+    // The glass's lower edge, then the light along the moulding under it.
+    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.4f);},[](float,float,Rgb) {return Rgb{14,15,17};});
+    canvas.paint(0,0,W,8,[&](float x,float y) {return canvas.edge(std::fabs(y-3.6f)-0.8f)*0.55f*canvas.edge(outline(x,y));},
+                 [&](float,float,Rgb) {return look.rim;});
+
+    // A key hole of outline d (negative inside): a dark gap with a lit lip below it and a shadow
+    // above, then the cap inset by gap, sinking and darkening while held. cap gives the cap's
+    // colour at a point from t (0 top, 1 foot) and the highlight weight.
+    auto key=[&](float x0,float y0,float x1,float y1,float kcy,float ry,bool held,float gap,auto d,Rgb top,Rgb foot,
+                 float shine) {
+        const float sink=held ? 0.8f : 0;
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(d(x,y)-0.7f)-0.5f)*clamp01((y-kcy)/ry+0.3f)*0.7f;
+        },[&](float,float,Rgb) {return look.rim;});
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(d(x,y)-0.7f)-0.5f)*clamp01((kcy-y)/ry+0.2f)*0.5f;
+        },[&](float,float,Rgb) {return look.wall;});
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(d(x,y));},[](float,float,Rgb) {return Rgb{12,12,14};});
+        auto face=[&](float x,float y) {return d(x,y-sink)+gap;};
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(face(x,y));},[&](float x,float y,Rgb) {
+            const float t=clamp01((y-sink-kcy+ry)/(2*ry));
+            Rgb c=mix(top,foot,t);
+            // A soft highlight high on the cap, and the cap darkening into its edge.
+            c=c+Rgb{1,1,1}*shine*std::pow(clamp01(1-std::fabs(t-0.25f)*3),2.f)*clamp01(-face(x,y)/3);
+            c=c*(1-0.28f*clamp01(1+face(x,y)/2.4f));
+            return held ? c*0.7f : c;
+        });
+        canvas.paint(x0,y0,x1,y1,[&](float x,float y) {
+            return canvas.edge(std::fabs(face(x,y)+0.7f)-0.3f)*(held ? 0.1f : 0.35f)*clamp01((kcy+sink-y)/ry);
+        },[&](float,float,Rgb c) {return c*1.6f+Rgb{20,20,20};});
+    };
+    // Rotated ellipse and rounded box distances about a centre.
+    auto tilted=[](float cx,float cy,float angle,float rx,float ry) {
+        const float c=std::cos(angle),s=std::sin(angle);
+        return [=](float x,float y) {
+            const float px=x-cx,py=y-cy;
+            return palmEllipse(px*c+py*s,-px*s+py*c,rx,ry);
+        };
+    };
+
+    if(keyboard) {
+        const Rgb white=keyboardLit && look.backlit ? Rgb{206,240,252} : Rgb{238,240,242};
+        const Rgb blue=keyboardLit && look.backlit ? Rgb{120,222,252} : Rgb{72,186,226};
+        for(size_t i=0;i<profile.count;++i) {
+            const auto& b=profile.buttons[i];
+            if(b.section!=DeviceControlSection::keyboard)continue;
+            const SDL_Rect r=place(b);
+            const bool held=down(b.key);
+            const float kcx=r.x+r.w*0.5f,kcy=r.y+r.h*0.5f,sink=held ? 0.8f : 0;
+            const int index=b.key-keyIdKeyboard;
+            const bool oval=r.w<30;
+            const bool option=index==20;
+            // The ovals lean 40 degrees, long axis to the upper right; the pills follow the rows'
+            // dip, the left one rising to the right and the right one falling.
+            const float lean=oval ? degrees(-40) : index==30 ? degrees(-4) : index==35 ? degrees(4) : 0.f;
+            const float c=std::cos(lean),s=std::sin(lean),hw=r.w*0.5f-0.5f,hh=r.h*0.5f-0.5f;
+            auto d=[&](float x,float y) {
+                if(oval) return palmEllipse((x-kcx)*c+(y-kcy)*s,-(x-kcx)*s+(y-kcy)*c,13.f,10.4f);
+                const float px=(x-kcx)*c+(y-kcy)*s,py=-(x-kcx)*s+(y-kcy)*c;
+                return deviceRoundedDistance(SDL_Rect{int(-hw),int(-hh),int(2*hw),int(2*hh)},hh,px,py);
+            };
+            const Rgb top=option ? Rgb{150,218,240} : Rgb{66,69,76},foot=option ? Rgb{74,170,208} : Rgb{24,25,28};
+            key(r.x-1.f,r.y-1.f,r.x+r.w+1.f,r.y+r.h+1.f,kcy,r.h*0.5f,held,1.15f,d,top,foot,option ? 30.f : 26.f);
+            const float gx=kcx,gy=kcy+sink;
+            const Rgb ink=held ? white*0.8f : white,alt=held ? blue*0.8f : blue;
+            auto text=[&](const char* t,float tx,float ty,float size,float weight,Rgb colour) {
+                const float half=tg50TextWidth(t,size)*0.5f+1.5f,ty0=ty-3*size;
+                canvas.paint(tx-half,ty0-1,tx+half,ty0+6*size+1,[&](float x,float y) {
+                    return canvas.edge(tg50TextDistance(t,x-tx,y-ty0,size)-weight);
+                },[&](float,float,Rgb) {return colour;});
+            };
+            auto mark=[&](float mx,float my,float reach,Rgb colour,auto distance) {
+                canvas.paint(mx-reach,my-reach,mx+reach,my+reach,[&](float x,float y) {
+                    return canvas.edge(distance(x-mx,y-my));
+                },[&](float,float,Rgb) {return colour;});
+            };
+            // A blue arc just inside the cap's rim from its upper left over to its right, on the
+            // number keys.
+            auto numberArc=[&]() {
+                canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
+                    const float e=d(x,y-sink)+2.6f,ang=std::atan2(-(y-gy),x-gx)/0.017453293f;
+                    const float span=clamp01((ang+40)/14)*clamp01((150-ang)/14);
+                    return canvas.edge(std::fabs(e)-0.6f)*span;
+                },[&](float,float,Rgb) {return alt;});
+            };
+            if(index==31) {
+                // 0: three white dots low on the left, the blue 0 and its arc.
+                for(float k:{-6.f,-3.6f,-1.2f})mark(gx+k,gy+4.6f,1.5f,ink,[](float u,float v) {return std::hypot(u,v)-0.9f;});
+                text("0",gx+4,gy-3.2f,1.2f,0.62f,alt);
+                numberArc();
+                continue;
+            }
+            if(index==30) {
+                // Find's blue magnifier on the left, Shift's white arrow on the right.
+                mark(gx-10,gy,6,alt,[](float u,float v) {
+                    return std::min(ring(u,v,1.2f,-1.2f,2.5f)-0.5f,segment(u,v,-0.6f,0.6f,-3.6f,3.6f)-0.75f);
+                });
+                mark(gx+12,gy,6,ink,[](float u,float v) {
+                    const std::array<std::array<float,2>,7> p{{{0,-4.4f},{4,-0.4f},{1.7f,-0.4f},{1.7f,3.8f},{-1.7f,3.8f},
+                                                              {-1.7f,-0.4f},{-4,-0.4f}}};
+                    return polygon(u,v,p)+0.1f;
+                });
+                continue;
+            }
+            if(index==35) {
+                // Menu's white stylus tapping on the left, Home's blue house on the right.
+                mark(gx-11,gy,6,ink,[](float u,float v) {
+                    return std::min(segment(u,v,3.4f,-4.4f,-1.8f,1.8f)-0.55f,std::hypot(u+2.5f,v-2.6f)-1.4f);
+                });
+                mark(gx+11,gy,6,alt,[](float u,float v) {
+                    const std::array<std::array<float,2>,5> p{{{0,-4.4f},{4,-0.8f},{4,3.8f},{-4,3.8f},{-4,-0.8f}}};
+                    return std::min(std::fabs(polygon(u,v,p))-0.45f,std::fabs(box(u,v,-1.4f,0.6f,1.4f,3.8f))-0.4f);
+                });
+                continue;
+            }
+            if(index==32 || index<0 || index>=30)continue;
+            const auto& legend=treoKeyLegends[index];
+            const bool digit=legend.alt[0]>='0' && legend.alt[0]<='9';
+            if(*legend.face)text(legend.face,gx-2.6f,gy+2.2f,1.2f,0.8f,ink);
+            if(digit) {
+                text(legend.alt,gx+4,gy-3.2f,1.2f,0.62f,alt);
+                numberArc();
+            } else if(*legend.alt)text(legend.alt,gx+5.2f,gy-5.4f,0.95f,0.55f,alt);
+            switch(legend.mark) {
+                case TreoKeyMark::contrast:
+                    // A circle, its right half filled.
+                    mark(gx+5.2f,gy-5.4f,4,alt,[](float u,float v) {
+                        const float c=std::hypot(u,v);
+                        return std::min(std::fabs(c-2.1f)-0.45f,std::max(c-2.1f,-u));
+                    });
+                    break;
+                case TreoKeyMark::backspace:
+                    mark(gx,gy,8,ink,[](float u,float v) {
+                        const std::array<std::array<float,2>,3> head{{{-6,0},{-2.2f,-3.4f},{-2.2f,3.4f}}};
+                        return std::min(polygon(u,v,head),segment(u,v,-3,0,5,0)-0.95f);
+                    });
+                    break;
+                case TreoKeyMark::enter:
+                    mark(gx,gy,8,ink,[](float u,float v) {
+                        const std::array<std::array<float,2>,3> head{{{-6,1.6f},{-2.2f,-1.8f},{-2.2f,5}}};
+                        return std::min({polygon(u,v,head),segment(u,v,4.4f,-4.6f,4.4f,1.6f)-0.95f,
+                                         segment(u,v,4.4f,1.6f,-3,1.6f)-0.95f});
+                    });
+                    break;
+                case TreoKeyMark::fullStop:
+                    mark(gx-1,gy+3,3,ink,[](float u,float v) {return std::hypot(u,v)-1.3f;});
+                    break;
+                default: break;
+            }
+        }
+    }
+
+    // App keys: ovals in the body's paint, a little lighter, in an arch, the outer ones tilted most;
+    // the icons sit upright, printed dark.
+    const Rgb silverTop=look.body*1.3f+Rgb{14,14,14},silverFoot=look.body*0.84f;
+    const DeviceButton* up=nullptr;const DeviceButton* dn=nullptr;
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.section!=DeviceControlSection::main)continue;
+        if(b.key==keyIdUp) {up=&b;continue;}
+        if(b.key==keyIdDown) {dn=&b;continue;}
+        const SDL_Rect r=place(b);
+        const bool held=down(b.key);
+        const float kcx=r.x+r.w*0.5f,kcy=r.y+r.h*0.5f;
+        const float lean=degrees(b.key==keyIdHard1 ? 16 : b.key==keyIdHard2 ? 8 : b.key==keyIdHard3 ? -8 : -16);
+        const auto d=tilted(kcx,kcy,lean,18.6f,11.2f);
+        key(r.x-1.f,r.y-1.5f,r.x+r.w+1.f,r.y+r.h+1.5f,kcy,r.h*0.5f,held,1.6f,d,silverTop,silverFoot,30);
+        const float sy=kcy+(held ? 0.8f : 0),k=0.7f;
+        const Rgb ink=held ? look.body*0.3f : look.body*0.38f;
+        canvas.paint(kcx-11,sy-10,kcx+11,sy+10,[&](float x,float y) {
+            return canvas.edge(visorIconDistance(b.icon,(x-kcx)/k,(y-sy)/k)*k-0.6f);
+        },[&](float,float,Rgb) {return ink;});
+    }
+    // Scroll keys, plain wide lenses: Up's top edge arches 9 units over its ends and its lower
+    // edge bows up 4 in the middle. Down's top follows Up's lower edge, so the gap between them
+    // arches, and its foot curves 5 units up to its ends. Their ends are rounded.
+    for(const auto* button:{up,dn}) {
+        if(!button)continue;
+        const SDL_Rect r=place(*button);
+        const bool isUp=button==up;
+        const float kcx=r.x+r.w*0.5f,rx=r.w*0.5f,arch=9,bow=4;
+        auto d=[=](float x,float y) {
+            const float u=(x-kcx)/rx,cu=std::max(-1.f,std::min(1.f,u));
+            // Outer edge (Up's top, Down's bottom) and inner edge, as distances along y scaled by
+            // their slopes; then the sides, all joined with rounded corners.
+            const float outerY=isUp ? r.y+arch*cu*cu : r.y+r.h-bow-5*cu*cu;
+            const float innerY=(isUp ? r.y+r.h : r.y)-bow*(1-cu*cu);
+            const float so=std::sqrt(1+std::pow(2*(isUp ? arch : 5)*cu/rx,2.f)),si=std::sqrt(1+std::pow(2*bow*cu/rx,2.f));
+            const float outer=(isUp ? outerY-y : y-outerY)/so,inner=(isUp ? y-innerY : innerY-y)/si;
+            const float side=std::fabs(x-kcx)-rx;
+            auto smax=[](float p,float q,float k) {const float h=std::max(k-std::fabs(p-q),0.f)/k;return std::max(p,q)+h*h*k*0.25f;};
+            return smax(smax(outer,inner,3),side,7);
+        };
+        key(r.x-1.f,r.y-bow-1,r.x+r.w+1.f,r.y+r.h+1.5f,r.y+r.h*0.5f,r.h*0.5f,down(button->key),1.4f,d,silverTop,silverFoot,30);
+    }
+}
+
 void paintVisorSilkscreen(Canvas& canvas, const DeviceSilkscreen& silk);
 
 // The Palm III's Home glyph, in silkscreenDiscGlyph's units: a thick arrow sweeping up from the
@@ -7496,6 +7767,12 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::visorEdgeSilver:
         case DeviceControlStyle::visorEdgeBlue:
         case DeviceControlStyle::visorEdgeRed: paintVisorEdgeControls(canvas,profile,width*u,pressed,visorEdgeLook(profile.style));break;
+        case DeviceControlStyle::treoSilver:
+        case DeviceControlStyle::treoBlueSilver:
+        case DeviceControlStyle::treoSlate:
+        case DeviceControlStyle::treoLightSilver:
+            paintTreoControls(canvas,profile,width*u,pressed,view,treoLook(profile.style),stick.keyboardLit);
+            break;
         default: paintTxControls(canvas,profile,width*u,pressed);
     }
     if (stick.lampShown) {
