@@ -1660,7 +1660,7 @@ void paintVisorEdgeControls(Canvas& canvas, const DeviceControlProfile& profile,
         paintMetal(kcx-Rc-1,kcy-Rc-1,kcx+Rc+1,kcy+Rc+2,kcx,kcy,Rc,Rc,held,capTop,capFoot,
                    [&](float x,float y) {return std::hypot(x-kcx,y-kcy)-Rc;});
         // The engraved mark: a dark cut with its lower wall catching the light.
-        const float sy=kcy+(held ? 0.8f : 0),k=0.95f;
+        const float sy=kcy+(held ? 0.8f : 0),k=Rc/14.5f;
         auto mark=[&](float x,float y) {return visorIconDistance(b.icon,(x-kcx)/k,(y-sy)/k)*k-0.55f;};
         canvas.paint(kcx-Rc,sy-Rc,kcx+Rc,sy+Rc,[&](float x,float y) {return canvas.edge(mark(x,y-0.7f))*0.6f;},
                      [&](float,float,Rgb) {return Rgb{236,237,240}*(held ? 0.8f : 1.f);});
@@ -1683,7 +1683,7 @@ void paintVisorEdgeControls(Canvas& canvas, const DeviceControlProfile& profile,
         };
         paintMetal(cx-rc-1,y0,cx+rc+1,y1,cx,(y0+y1)*0.5f,rc,(y1-y0)*0.5f,held,capTop*0.88f,capFoot*0.92f,capsule);
         // The dome on this half, standing proud of the capsule.
-        const float dcy=isUp ? top+rw+0.5f : bottom-rw-0.5f,dr=rc-3;
+        const float dcy=isUp ? top+rw+0.5f : bottom-rw-0.5f,dr=rc-2.5f;
         paintMetal(cx-dr-2,dcy-dr-2,cx+dr+2,dcy+dr+3,cx,dcy,dr,dr,held,capTop,capFoot,
                    [&](float x,float y) {return std::hypot(x-cx,y-dcy)-dr;});
     }

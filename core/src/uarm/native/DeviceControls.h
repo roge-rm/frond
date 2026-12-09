@@ -422,22 +422,23 @@ inline const DeviceControlProfile& visorControls(VisorColour colour) {
 enum class VisorEdgeColour { silver, blue, red };
 constexpr VisorEdgeColour visorEdgeDefaultColour=VisorEdgeColour::silver;
 // The Visor Edge's flat metal face under the screen, 2 units per pixel, the whole face's width
-// drawn at the Visor's scale: four round satin metal app keys in round wells and, between them, a
-// tall rounded well holding one capsule with Up and Down domes, its top level with the app keys'.
+// drawn a little bigger than the Visor's scale so the keys fill it: four round satin metal app keys
+// in round wells and, between them, a tall rounded well holding one capsule with Up and Down
+// domes, its top just above the app keys'. Keys, wells and gaps keep the photos' proportions.
 // The power key is on the top edge, so it isn't drawn. Each key hits its whole well.
 inline const DeviceControlProfile& visorEdgeControls(VisorEdgeColour colour) {
     static const DeviceButton keys[] = {
-        {keyIdHard1, {33,40,40,40}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {87,40,40,40}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {193,40,40,40}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {247,40,40,40}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {141,38,38,39}, "Up", DeviceControlIcon::up, 19, DeviceControlSection::main, {141,38,38,78}},
-        {keyIdDown, {141,77,38,39}, "Down", DeviceControlIcon::down, 19, DeviceControlSection::main, {141,38,38,78}},
+        {keyIdHard1, {17,29,48,48}, "Date Book", DeviceControlIcon::calendar},
+        {keyIdHard2, {76,29,48,48}, "Address", DeviceControlIcon::phone},
+        {keyIdHard3, {196,29,48,48}, "To Do", DeviceControlIcon::tasks},
+        {keyIdHard4, {255,29,48,48}, "Memo Pad", DeviceControlIcon::memo},
+        {keyIdUp, {136,25,48,46}, "Up", DeviceControlIcon::up, 24, DeviceControlSection::main, {136,25,48,92}},
+        {keyIdDown, {136,71,48,46}, "Down", DeviceControlIcon::down, 24, DeviceControlSection::main, {136,25,48,92}},
     };
     static const DeviceControlProfile profiles[] = {
-        {320,132,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeSilver,0.5f,2},
-        {320,132,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeBlue,0.5f,2},
-        {320,132,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeRed,0.5f,2},
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeSilver,0.5f,2},
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeBlue,0.5f,2},
+        {320,126,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::visorEdgeRed,0.5f,2},
     };
     return profiles[int(colour)];
 }
