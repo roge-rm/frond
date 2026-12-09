@@ -31,7 +31,7 @@ class RunningSheetsTest {
 
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
-            val expected = if (device.sibo || device.treo650 || device.epoc && !device.serialPort)
+            val expected = if (device.sibo || device.treo650 || device.tungstenSlider || device.epoc && !device.serialPort)
                 listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
             assertEquals(device.id, expected, RunningSheets.barSheets(device))
             assertEquals("Storage", RunningSheets.title(Sheet.CARD, device))
@@ -158,8 +158,9 @@ class RunningSheetsTest {
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210
             assertEquals(device.id, supported || device.zaurus, AudioRow.HEADPHONES in RunningSheets.audioRows(device))
-            assertEquals(device.id, supported || device.zodiac || device.zaurus, device.sdWriteProtection)
-            if (supported) {
+            assertEquals(device.id, supported || device.zodiac || device.zaurus || device.tungstenSlider,
+                device.sdWriteProtection)
+            if (supported || device.tungstenSlider) {
                 val card = RunningSheets.cardRows(device, SdCard.State.EJECTED, false, false)
                 assertTrue(device.id, CardRow.WRITE_PROTECT in card)
             }

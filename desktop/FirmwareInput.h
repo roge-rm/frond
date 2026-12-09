@@ -35,6 +35,9 @@ inline bool hasCompactFlash(const QString& id) {
     return profile && deviceTypeHasCompactFlash5(profile->deviceType);
 }
 inline bool isDana(Device device) { return device != Device::automatic && deviceTypeIsDana5(int(device)); }
+inline constexpr Device tungstenTDevice = static_cast<Device>(deviceTypeTungstenT);
+inline constexpr Device tungstenT2Device = static_cast<Device>(deviceTypeTungstenT2);
+inline bool isTungstenSlider(Device device) { return deviceTypeIsTungstenSlider5(int(device)); }
 inline constexpr Device treoDevice = static_cast<Device>(deviceTypeTreo650);
 inline bool isTreo(Device device) { return device == treoDevice; }
 inline treo650Firmware::Variant treoIpl(const QByteArray& bytes) {
@@ -194,7 +197,7 @@ inline bool linkedCards(Device device) {
 inline bool lcdContrast(Device device) { return runs68k(device) && !deviceProfileColourLcd5(int(device)); }
 
 // Install, the application list and hard reset. Every Palm OS device has them; callers also check palmOs.
-inline bool guestServices(Device device) { return !isTreo(device); }
+inline bool guestServices(Device device) { return !isTreo(device) && !isTungstenSlider(device); }
 // Palm OS device profiles use the core's Palm guest services.
 inline bool palmOs(Device device) {
     return device == Device::automatic || deviceProfileOs5(profile(device)) == DeviceOs5::palmOs;
@@ -226,7 +229,7 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || isTungstenSlider(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
 inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
@@ -664,6 +667,8 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     const auto info = inspectNor(nor);
     const auto& selected = profile(device);
     const bool takesRom = info.profile && deviceProfileTakesArmRom5(selected.deviceType, info.profile->deviceType);
+    if (isTungstenSlider(device) && (!takesRom || !info.validLayout))
+        return QStringLiteral("Choose the stock %1 split ROM ZIP.").arg(deviceName(device));
     if (info.profile && !takesRom && info.profile->deviceType != deviceTypeE2 &&
         info.profile->deviceType != deviceTypeZire72 && identity(true))
         return QStringLiteral("This is %1 %2 NOR image. Choose %2.").arg(aOrAn(QString::fromUtf8(info.profile->displayName)), QString::fromUtf8(info.profile->displayName));

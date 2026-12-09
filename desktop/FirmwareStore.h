@@ -12,6 +12,7 @@
 #include "FirmwareInput.h"
 #include "treo650_import.h"
 #include "../zodiac-rom/ZodiacRom.h"
+#include "tungsten_import.h"
 
 // Firmware copies the desktop keeps under <root>/<device name>/.
 namespace frondFirmware {
@@ -190,10 +191,37 @@ inline bool takesZodiacUpdate(Device device) {
     return device == Device::automatic || isZodiac(device);
 }
 
-// The file to use as the NOR: the ROM made from a Zodiac update into 'scratch', or 'path' itself for anything
-// else, so the usual checks still apply. Empty with 'error' set for an update that isn't the right one.
+inline Device tungstenSplitDevice(tungstenFirmware::SplitRom split) {
+    switch (split) {
+        case tungstenFirmware::SplitRom::tungstenT: return tungstenTDevice;
+        case tungstenFirmware::SplitRom::tungstenT2: return tungstenT2Device;
+        default: return Device::automatic;
+    }
+}
+
+// Rebuild firmware archives in scratch before the normal NOR checks.
 inline QString norFile(const QString& path, Device device, QTemporaryDir& scratch, QString* error = nullptr) {
-    if (!takesZodiacUpdate(device) || !QFileInfo(path).isFile()) return path;
+    if (!QFileInfo(path).isFile()) return path;
+    const auto split = tungstenFirmware::IdentifySplitRom(path.toStdString());
+    const auto detected = tungstenSplitDevice(split);
+    if (detected != Device::automatic) {
+        const auto label = deviceName(detected);
+        if (device != Device::automatic && device != detected) {
+            if (error) *error = QStringLiteral("This is %1 firmware. Choose %1.").arg(label);
+            return {};
+        }
+        const auto rom = scratch.filePath(deviceId(detected) + ".rom");
+        const auto why = scratch.isValid() ? tungstenFirmware::ImportSplitRom(path.toStdString(), rom.toStdString())
+                                           : std::string("Couldn't save the firmware.");
+        if (why.empty()) return rom;
+        if (error) *error = QString::fromStdString(why);
+        return {};
+    }
+    if (split == tungstenFirmware::SplitRom::earlyT) {
+        if (error) *error = QStringLiteral("The early Tungsten T ROM is unsupported.");
+        return {};
+    }
+    if (!takesZodiacUpdate(device) || isTungstenSlider(device)) return path;
     const auto result = frondZodiacRom::extractFile(path.toStdString());
     if (result.status == frondZodiacRom::Result::Status::notUpdate) return path;
     if (result.status == frondZodiacRom::Result::Status::error) {
@@ -213,6 +241,8 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
 // The device a picked NOR is for, also from a Zodiac update.
 inline Device detectPicked(const QString& path) {
     if (treoUpdater(path)) return treoDevice;
+    const auto splitDevice = tungstenSplitDevice(tungstenFirmware::IdentifySplitRom(path.toStdString()));
+    if (splitDevice != Device::automatic && profile(splitDevice).frontend.available) return splitDevice;
     if (QFileInfo(path).isFile() && frondZodiacRom::looksLikeUpdateFile(path.toStdString()))
         for (auto device : devices)
             if (takesZodiacUpdate(device)) return device;

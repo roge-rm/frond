@@ -661,6 +661,11 @@ object Firmware {
                 to.delete()
                 return IPAQ210_EXTRACT
             }
+            val splitRomError = TungstenRom.preparePicked(to, device) { Device.byId(it) != null }
+            if (splitRomError != null) {
+                to.delete()
+                return splitRomError
+            }
             if ((device == null || device.zodiac) && !TreoFirmware.updater(to)) {
                 val rom = File(to.path + ".rom")
                 try {
@@ -756,6 +761,8 @@ object Firmware {
         val info = try { inspect(nor, Device.entries + device) } catch (e: IOException) { return "Couldn't read the NOR image." }
         val detected = info.device
         val takesRom = detected == device || (device.zodiac && detected?.zodiac == true)
+        if (device.tungstenSlider && (!takesRom || !info.validLayout))
+            return "Choose the stock ${device.label} split ROM ZIP."
         // The identity checks below stop at an unsupported ROM when the setting allows it; sizes and layout still apply.
         fun tolerated() = unsupported?.tolerate() == true
         if (detected != null && !takesRom && detected != Device.E2 && detected != Device.ZIRE72 && !tolerated())

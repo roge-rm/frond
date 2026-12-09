@@ -106,7 +106,7 @@ void DesktopClient::receive() {
         if (fields.size() != 4) return fail(tr("The emulator sent an invalid control response."));
         if (fields[0] == "0" && fields[1] == "event") {
             // An event name from a newer core is skipped; a known one that is malformed or out of order fails.
-            static const QList<QByteArray> knownEvents{"ready", "close", "shortcut", "pointer-press", "microphone", "camera", "serial", "usb",
+            static const QList<QByteArray> knownEvents{"ready", "close", "shortcut", "pointer-press", "slider", "microphone", "camera", "serial", "usb",
                                                        "infrared", "bluetooth", "dana-view", "card", "rumble", "sd-progress", "attention", "sync",
                                                        "winmo-apps", "winmo-apps-error", "controller"};
             if (!knownEvents.contains(fields[2])) continue;
@@ -123,6 +123,12 @@ void DesktopClient::receive() {
             else if (fields[2] == "shortcut" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit shortcut(QString::fromUtf8(QByteArray::fromHex(fields[3])));
+            else if (fields[2] == "slider" && ready) {
+                const auto state = QByteArray::fromHex(fields[3]);
+                if ((state != "open" && state != "closed") || state.toHex() != fields[3])
+                    return fail(tr("The emulator sent an invalid control event."));
+                emit sliderState(state == "open");
+            }
             else if (fields[2] == "microphone" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit microphoneState(QString::fromUtf8(QByteArray::fromHex(fields[3])));

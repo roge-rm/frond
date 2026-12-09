@@ -944,11 +944,11 @@ static FORCE_INLINE bool cpuPrvArm710(const struct ArmCpu *cpu) {
         return armKindIsArm710(kind);
 }
 
-// Whether cpu decodes ARMv4T (ARM920T or ARM710T), the same way.
+// Whether the CPU uses ARMv4T decode.
 template <int kind>
 static FORCE_INLINE bool cpuPrvV4T(const struct ArmCpu *cpu) {
     if constexpr (kind == ARM_KIND_ANY)
-        return cpu->model == ArmCpuModel::arm920t || cpuModelIsArm710(cpu->model);
+        return armKindIsV4T(cpuInterpreterKind(cpu));
     else
         return armKindIsV4T(kind);
 }
@@ -1114,7 +1114,7 @@ static FORCE_INLINE void cpuPrvSetPSRlo8(struct ArmCpu *cpu, uint_fast8_t val) {
 static FORCE_INLINE void cpuPrvSetPSRhi8(struct ArmCpu *cpu, uint32_t val) {
     cpu->flags = val & 0xf0000000UL;
     // ARMv4T has no Q flag; only the ARM710T leaves it out, so the ARM920T stays as it was.
-    cpu->Q = !!(val & ARM_SR_Q) && !cpuModelIsArm710(cpu->model);
+    cpu->Q = !!(val & ARM_SR_Q) && !cpuModelIsArm710(cpu->model) && cpu->model != ArmCpuModel::arm925t;
 }
 
 static FORCE_INLINE uint32_t cpuPrvMaterializeCPSR(struct ArmCpu *cpu) {
@@ -3872,7 +3872,13 @@ template <int memorySystemKind, bool wasT>
 static ExecFn ATTR_EMCC_NOINLINE cpuPrvDecoderArm(uint32_t instr) {
     if ((instr >> 28) == 0x0f) {
         // ARMv4 NV: never runs on the ARM710T, so BLX immediate and PLD do nothing there.
-        if constexpr (armKindIsArm710(memorySystemKind) && !wasT) return PREFIX_EXEC_FN(execFn_noop<memorySystemKind, wasT>);
+        if constexpr (armKindIsArm710(memorySystemKind) && !wasT)
+            return PREFIX_EXEC_FN(execFn_noop<memorySystemKind, wasT>);
+        if constexpr (memorySystemKind == ARM_MEMORY_SYSTEM_ARM925T && !wasT) {
+            if ((instr & 0xfe000000u) == 0xfa000000u)
+                return PREFIX_EXEC_FN(execFn_invalid<memorySystemKind, wasT>);
+            return PREFIX_EXEC_FN(execFn_noop<memorySystemKind, wasT>);
+        }
         switch ((instr >> 24) & 0x0f) {
             case 5:
             case 7:
@@ -4614,6 +4620,7 @@ template uint32_t cpuDecodeArm<ARM_MEMORY_SYSTEM_MMU>(uint32_t instr);
 template uint32_t cpuDecodeArm<ARM_MEMORY_SYSTEM_MPU>(uint32_t instr);
 template uint32_t cpuDecodeArm<ARM_MEMORY_SYSTEM_ARM920T>(uint32_t instr);
 template uint32_t cpuDecodeArm<ARM_MEMORY_SYSTEM_ARM710T>(uint32_t instr);
+template uint32_t cpuDecodeArm<ARM_MEMORY_SYSTEM_ARM925T>(uint32_t instr);
 
 template <int memorySystemKind>
 uint32_t cpuDecodeThumb(uint16_t instr, uint32_t &translatedInstr) {
@@ -4631,6 +4638,7 @@ template uint32_t cpuDecodeThumb<ARM_MEMORY_SYSTEM_MMU>(uint16_t instr, uint32_t
 template uint32_t cpuDecodeThumb<ARM_MEMORY_SYSTEM_MPU>(uint16_t instr, uint32_t &translatedInstr);
 template uint32_t cpuDecodeThumb<ARM_MEMORY_SYSTEM_ARM920T>(uint16_t instr, uint32_t &translatedInstr);
 template uint32_t cpuDecodeThumb<ARM_MEMORY_SYSTEM_ARM710T>(uint16_t instr, uint32_t &translatedInstr);
+template uint32_t cpuDecodeThumb<ARM_MEMORY_SYSTEM_ARM925T>(uint16_t instr, uint32_t &translatedInstr);
 
 static uint32_t translateThumb(uint16_t instrT) {
     bool vB;
@@ -6816,6 +6824,8 @@ static FORCE_INLINE bool cpuPrvJitMemOp(ArmCpu *cpu, void *buf, uint32_t va, uin
         return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM920T, size, write>(cpu, buf, va, cpu->privileged, fsr);
     if (cpu->model == ArmCpuModel::arm710t)
         return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM710T, size, write>(cpu, buf, va, cpu->privileged, fsr);
+    if (cpu->model == ArmCpuModel::arm925t)
+        return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_ARM925T, size, write, true>(cpu, buf, va, cpu->privileged, fsr);
     return cpuPrvMemOpEx<ARM_MEMORY_SYSTEM_MMU, size, write, true>(cpu, buf, va, cpu->privileged, fsr);
 }
 
@@ -8125,7 +8135,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         }
         return false;
     }
-    if (cpuPrvFastBlocksModel(cpu)) {
+    const bool arm925 = cpu->model == ArmCpuModel::arm925t;
+    if (cpuPrvFastBlocksModel(cpu) || arm925) {
         // Fast blocks: MRC and MCR p15, 0, Rd, c3, c0, 0 (the domain access control register) run in the JIT's
         // p15 slot, which does what the ARM920T's coprocessor 15 does for them. So do the slot's other words
         // (jitCp15SlotWord920: ID, control and table base reads, cache operations), through its handler. The
@@ -8146,12 +8157,13 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
             if ((word & 0x0e108000) == 0x08008000 ||
                 (word & 0x0c50f000) == 0x0400f000) return false;
             // ARM710T: a register-specified shift reads PC as Rm or Rn at PC+12 (the JIT has PC+8).
-            if (cpu->model == ArmCpuModel::arm710t && cpuPrvArm710PcShift(word)) return false;
+            if ((cpu->model == ArmCpuModel::arm710t || arm925) && cpuPrvArm710PcShift(word)) return false;
             // ARM710T: an unconditional SWI runs in blocks, through cpuJitSwi.
             const bool swi710 = cpu->model == ArmCpuModel::arm710t && (word & 0x0f000000) == 0x0f000000 &&
                                 (word >> 28) == 14;
             // PLD, which never executes on the ARM920T (execFn_noop), is a no-op in the JIT too.
-            if (((word >> 28) == 15 && (word & 0x0D70F000UL) != 0x0550F000UL) || (word & 0x0ffffff0) == 0x012fff30 ||
+            if (((word >> 28) == 15 && (arm925 || (word & 0x0D70F000UL) != 0x0550F000UL)) ||
+                (word & 0x0ffffff0) == 0x012fff30 ||
                 (word & 0x0fff0ff0) == 0x016f0f10 ||
                 (word & 0x0f9000f0) == 0x01000050 ||
                 (word & 0x0f900090) == 0x01000080 ||
@@ -8169,7 +8181,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
             if ((h & 0xffc0) == 0x4500) return false;
             // The second half is interpreted separately at a line boundary (Fast blocks: at a page boundary).
             if (h >= 0xf000 && h < 0xf800) {
-                if (cpu->jit && jitMaxUnchecked(cpu->jit) == 1) return false;
+                // The OMAP scheduler can stop between the two Thumb BL halfwords.
+                if (arm925 || (cpu->jit && jitMaxUnchecked(cpu->jit) == 1)) return false;
                 uint32_t next;
                 if ((pc & (cpu->jitBlocks ? 0xfff : 31)) == (cpu->jitBlocks ? 0xffe : 30) ||
                     !cpuJitFetch(cpu, (pc + 2) & ~3u, &next)) return false;
@@ -8274,7 +8287,7 @@ static void cpuPrvJitInval(void *ctx, uint32_t va, uint32_t size, bool guest) {
 static bool cpuPrvJitWanted(ArmCpuModel model, bool allowEnvironment) {
     if (model == ArmCpuModel::arm920t) return cpuPrvFastEngine;
     // The ARM710T's Fast engine is its machine's own (WindermereMachine::setFastEngine), with its block JIT.
-    if (cpuModelIsArm710(model)) return false;
+    if (cpuModelIsArm710(model) || model == ArmCpuModel::arm925t) return false;
     const char *v = allowEnvironment ? getenv("FROND_JIT") : nullptr;
     if (v && *v) return strcmp(v, "0") != 0;
     return cpuPrvFastEngine;
@@ -8458,6 +8471,16 @@ static uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         }
     }
     return acc;
+}
+
+bool cpuArm925EnableJit(ArmCpu* cpu) {
+    if (cpu->model != ArmCpuModel::arm925t) return false;
+    if (!cpu->jit) {
+        cpu->jit = jitCreate(cpu, false);
+        icacheSetInvalHook(cpu->ic, cpuPrvJitInval, cpu);
+        icacheSetFetchWatch(cpu->ic, cpuPrvJitWatchFetch, cpu);
+    }
+    return true;
 }
 
 bool cpuArm920SetJit(ArmCpu *cpu, bool on) {
@@ -8684,6 +8707,7 @@ void cpuSetPollPeek(ArmCpu *, bool (*)(void *, uint32_t, uint32_t *), void *) {}
 void cpuSetVsyncWait(ArmCpu *, uint32_t (*)(void *, uint32_t, bool, uint32_t, uint32_t), void *) {}
 void cpuSetJitHot(ArmCpu *, uint32_t) {}
 void cpuSetJitTtbTags(ArmCpu *, bool) {}
+bool cpuArm925EnableJit(ArmCpu*) { return false; }
 bool cpuArm920SetJit(ArmCpu *, bool on) { return !on; }
 bool cpuArm920JitOn(const ArmCpu *) { return false; }
 void cpuArm920DropJit(ArmCpu *) {}
@@ -8788,11 +8812,13 @@ template uint32_t cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, true>(struct ArmCpu *cpu, 
 template uint32_t cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(struct ArmCpu *cpu, uint32_t cycles);
 template uint32_t cpuCycle<ARM_MEMORY_SYSTEM_ARM710T, true>(struct ArmCpu *cpu, uint32_t cycles);
 template uint32_t cpuCycle<ARM_MEMORY_SYSTEM_ARM710T, false>(struct ArmCpu *cpu, uint32_t cycles);
+template uint32_t cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(struct ArmCpu *cpu, uint32_t cycles);
 
 uint32_t cpuCycleAnyKind(struct ArmCpu *cpu, uint32_t cycles) {
     switch (cpuInterpreterKind(cpu)) {
         case ARM_MEMORY_SYSTEM_ARM920T: return cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(cpu, cycles);
         case ARM_MEMORY_SYSTEM_ARM710T: return cpuCycle<ARM_MEMORY_SYSTEM_ARM710T, false>(cpu, cycles);
+        case ARM_MEMORY_SYSTEM_ARM925T: return cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu, cycles);
         case ARM_MEMORY_SYSTEM_MMU: return cpuCycle<ARM_MEMORY_SYSTEM_MMU, false>(cpu, cycles);
         default: return cpuCycle<ARM_MEMORY_SYSTEM_MPU, false>(cpu, cycles);
     }
@@ -8821,6 +8847,9 @@ static uint32_t cpuPrvCyclePureBody(struct ArmCpu *cpu) {
     else if (cpuModelIsArm710(cpu->model))
         return cpu->T ? cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM710T, true>(cpu)
                       : cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM710T, false>(cpu);
+    else if (cpu->model == ArmCpuModel::arm925t)
+        return cpu->T ? cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM925T, true>(cpu)
+                      : cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu);
     else if (cpu->T)
         return arm920 ? cpuPrvCycleOne<ARM_MEMORY_SYSTEM_ARM920T, true>(cpu)
                : (cpu->memorySystemKind == ARM_MEMORY_SYSTEM_MMU)
@@ -9043,6 +9072,7 @@ uint32_t cpuGetMemorySystemKind(struct ArmCpu *cpu) { return cpu->memorySystemKi
 
 int cpuInterpreterKind(const struct ArmCpu *cpu) {
     if (cpuModelIsArm710(cpu->model)) return ARM_MEMORY_SYSTEM_ARM710T;
+    if (cpu->model == ArmCpuModel::arm925t) return ARM_MEMORY_SYSTEM_ARM925T;
     return cpu->model == ArmCpuModel::arm920t ? ARM_MEMORY_SYSTEM_ARM920T : cpu->memorySystemKind;
 }
 

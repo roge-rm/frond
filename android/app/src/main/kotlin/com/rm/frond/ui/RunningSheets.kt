@@ -306,6 +306,10 @@ private fun OtherDatabaseDialog(model: RunningModel, onLaunch: (String) -> Unit,
 
 @Composable
 private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
+    if (model.device.tungstenSlider && !model.device.cardSupported) {
+        ConnItem("SD card", false, Device.HARDWARE_REASON) { }
+        return
+    }
     if (model.device.sibo) {
         SiboStorage(model)
         return

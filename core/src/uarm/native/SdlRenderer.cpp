@@ -25,7 +25,7 @@ namespace {
 }  // namespace
 
 SdlRenderer::SdlRenderer(SDL_Window* window, SoC* soc, float scale,
-                         DisplayConfiguration& displayConfiguration, Rotation rotation, bool smoothLcd,
+                         DisplayConfiguration& config, Rotation rotation, bool smoothLcd,
                          WindowFit fit, uint32_t background, DeviceControlView controlView)
     : window(window),
       soc(soc),
@@ -35,10 +35,11 @@ SdlRenderer::SdlRenderer(SDL_Window* window, SoC* soc, float scale,
       scale(fit == WindowFit::none ? scale : 1.f),
       // The Revo's window is the device, which doesn't turn.
       rotation(controlView.revo ? Rotation::portrait_0 : rotation),
-      displayConfiguration(displayConfiguration),
+      displayConfiguration(config),
       fit(fit),
       background(background),
       controlView(controlView) {
+    if (controlView.sliderClosed) displayConfiguration.graffitiHeight = 0;
     int windowHeight, windowWidth;
     SDL_GetWindowSize(window, &windowWidth, &windowHeight);
 

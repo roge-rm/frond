@@ -19,7 +19,7 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
@@ -29,14 +29,14 @@ enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nan
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
-                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210 };
+                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, omap1510TungstenT };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
                        treo650, zire31, pilotProfessional,
                        t615c, n710c, nx70v,
                        revo, pilotPersonal, pilot1000, pilot5000, palmZ22, treo650Sprint, hp360lx, sibo,
-                       deviceEmulator, ux50, ux40, th55, vz90 };
+                       deviceEmulator, ux50, ux40, th55, vz90, tungstenT, tungstenT2 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -193,6 +193,26 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "up|down|left|right|centre|app1|app2|app3|app4|menu|power", -1, -1, 54, 466, true, true, false,
       "85b048a692aa317763a7077ea72da6cb", "wallpaper"},
      0, 0, 312000000},
+    {deviceTypeTungstenT, "palm-tungsten-t", "Palm Tungsten T", DeviceGroup5::palmOs5, 200210,
+     DeviceCohort5::tungstenTNor, DeviceSupport5::desktop, DeviceDetect5::cardHeader,
+     deviceCompanyPalm5, 0x61466731 /* aFg1 */, DeviceBoard5::omap1510TungstenT, DeviceArt::tungstenT,
+     {false, false, true, true, false, true, true, true, true},
+     8u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 2048ull << 20,
+     {true, "tungsten-t", 320, 320, 120, 128, "Date Book|Address Book|To Do List|Note Pad",
+      "app1|app2|app3|app4|up|down|left|right|centre|power|voice", 26, 356, 26, 412,
+      false, true, false, "", "tungsten-t"},
+     0, 0, 144000000},
+    {deviceTypeTungstenT2, "palm-tungsten-t2", "Palm Tungsten T2", DeviceGroup5::palmOs5, 200307,
+     DeviceCohort5::tungstenTNor, DeviceSupport5::desktop, DeviceDetect5::cardHeader,
+     deviceCompanyPalm5, 0x61466732 /* aFg2 */, DeviceBoard5::omap1510TungstenT, DeviceArt::tungstenT2,
+     {false, false, true, true, false, true, true, true, true},
+     8u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
+     DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 2048ull << 20,
+     {true, "tungsten-t2", 320, 320, 120, 128, "Date Book|Address Book|To Do List|Note Pad",
+      "app1|app2|app3|app4|up|down|left|right|centre|power|voice", 26, 356, 26, 412,
+      false, true, false, "", "tungsten-t"},
+     0, 0, 144000000},
     {deviceTypeE2, "palm-e2", "Tungsten E2", DeviceGroup5::palmOs5, 200504, DeviceCohort5::e2Nand, DeviceSupport5::e2Desktop,
      DeviceDetect5::cardHeader, deviceCompanyPalm5, 0x68737072 /* hspr */, DeviceBoard5::pxa255E2,
      DeviceArt::e2, {false, true, true, true, true, true, true, true, false, false, false, true},
@@ -786,9 +806,9 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
     return deviceTypeIsWindermere5(deviceType) || deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne;
 }
 
-// A drawn keyboard (or keypad) the Show keyboard setting hides: the one device list both apps use.
+// A drawn keyboard, keypad or slider that can be closed in the display settings.
 inline bool deviceKeyboardChoice5(int32_t deviceType) {
-    return deviceType == deviceTypeTG50 || deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 ||
+    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeTG50 || deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypeMicrosoftDeviceEmulator ||
            deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType);
 }
@@ -839,7 +859,7 @@ inline bool deviceProfileHasPalmBoardInputs5(int32_t deviceType) {
 }
 
 inline bool deviceProfileSdWriteProtection5(int32_t deviceType) {
-    return deviceType == deviceTypeH4350 || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
+    return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeH4350 || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
            deviceProfileHasPalmBoardInputs5(deviceType);
 }
 
@@ -884,7 +904,7 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
 
 // Boards with a button wired to keyIdVoice.
 inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
-    return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 ||
+    return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 || deviceTypeIsTungstenSlider5(deviceType) ||
            deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350 || deviceType == deviceTypeIpaq210;
 }
 
@@ -1388,6 +1408,10 @@ inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
 }
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint32_t pending = p.deviceType == deviceTypeH4350 ? uint32_t(DeviceHardware5::usb) : 0;
+    if (deviceTypeIsTungstenSlider5(p.deviceType))
+        pending |= uint32_t(DeviceHardware5::serial) | uint32_t(DeviceHardware5::usb) |
+                   uint32_t(DeviceHardware5::infrared) | uint32_t(DeviceHardware5::bluetooth) |
+                   uint32_t(DeviceHardware5::infraredKeyboard) | uint32_t(DeviceHardware5::microphone);
     if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::infraredKeyboard);
     if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&

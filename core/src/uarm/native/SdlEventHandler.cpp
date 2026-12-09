@@ -175,7 +175,8 @@ SdlEventHandler::SdlEventHandler(SoC* soc, const DeviceControlProfile& controls,
     revo = deviceTypeIsPsionEpoc5(soc->GetDeviceType());
     padAttachedSeen = soc->GamepadAttached();
     width = deviceDisplayConfiguration.width;
-    height = deviceDisplayConfiguration.height + deviceDisplayConfiguration.graffitiHeight;
+    silkscreenHeight = deviceDisplayConfiguration.graffitiHeight;
+    height = deviceDisplayConfiguration.height + silkscreenHeight;
 }
 
 void SdlEventHandler::HandleEvents() {
@@ -267,6 +268,14 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 quitRequested = true;
                 break;
 
+            case SDL_USEREVENT:
+                if (event.user.code == sliderTouchCancelled) {
+                    for (auto& finger : fingers)
+                        if (finger.slider) finger = {};
+                    if (sliderPointer) ReleasePointer();
+                }
+                break;
+
             case SDL_FINGERDOWN:
             case SDL_FINGERMOTION:
             case SDL_FINGERUP:
@@ -291,6 +300,11 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (padHeld) break;
                 MapPointer(event.button.x, event.button.y);
                 ReleasePointer();
+                if (SliderGripAt(event.button.x, event.button.y)) {
+                    sliderPointer = SDL_Point{event.button.x, event.button.y};
+                    Capture(true);
+                    break;
+                }
                 if (MovePen(event.button.x, event.button.y)) {
                     penDown = true;
                 } else if (deviceStickGrab(StickWell(), (event.button.x + 0.5f)/scale, (event.button.y + 0.5f)/scale)) {
@@ -329,6 +343,11 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 if (event.button.button != SDL_BUTTON_LEFT) break;
+                if (sliderPointer) {
+                    int x = event.button.x, y = event.button.y;
+                    MapPointer(x, y);
+                    FinishSliderDrag(x - sliderPointer->x, y - sliderPointer->y);
+                }
                 if (padPointer) {
                     int x = event.button.x, y = event.button.y;
                     MapPointer(x, y);
@@ -347,6 +366,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_MOUSEMOTION:
                 if (event.motion.which == SDL_TOUCH_MOUSEID) break;
+                if (sliderPointer) break;
                 MapPointer(event.motion.x, event.motion.y);
                 if (padPointer) {
                     if (std::hypot(event.motion.x - padDownX, event.motion.y - padDownY) > 5 * scale) padTap = false;
@@ -659,11 +679,15 @@ void SdlEventHandler::MapPointer(int& x, int& y) const {
     x = int(std::floor((x + 0.5f - layout.x) / layout.scaleX));
     y = int(std::floor((y + 0.5f - layout.y) / layout.scaleY));
 }
+int SdlEventHandler::PanelHeight() const {
+    return controlView.sliderClosed ? height - silkscreenHeight : height;
+}
+
 int SdlEventHandler::ScreenWidth() const {
-    return rotation==Rotation::landscape_90 || rotation==Rotation::landscape_270 ? height : width;
+    return rotation==Rotation::landscape_90 || rotation==Rotation::landscape_270 ? PanelHeight() : width;
 }
 int SdlEventHandler::ScreenHeight() const {
-    return rotation==Rotation::landscape_90 || rotation==Rotation::landscape_270 ? width : height;
+    return rotation==Rotation::landscape_90 || rotation==Rotation::landscape_270 ? width : PanelHeight();
 }
 KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     if (controlView.zaurus) return zaurusControllerKey(event);
@@ -802,7 +826,22 @@ bool SdlEventHandler::MovePen(int x, int y, bool hover) {
     const int tabletKey = TabletKeyAt(x, y);
     return tabletKey >= 0 && soc->SpitzTabletKeyDown(unsigned(tabletKey));
 }
+bool SdlEventHandler::SliderGripAt(int x, int y) const {
+    if (!sliderSink || controlView.bare) return false;
+    const auto panel = ScreenRect();
+    const int seam = panel.y + panel.h;
+    return std::abs(x - (panel.x + panel.w / 2)) < 48 * scale &&
+           y >= seam && y < seam + 18 * scale;
+}
+
+void SdlEventHandler::FinishSliderDrag(float dx, float dy) {
+    // A tap, short slip or mostly sideways movement leaves the slider where it is.
+    const float distance = controlView.sliderClosed ? dy : -dy;
+    if (distance >= 24 * scale && distance >= 2 * std::abs(dx)) sliderSink(controlView.sliderClosed);
+}
+
 void SdlEventHandler::ReleasePointer() {
+    sliderPointer.reset();
     if (padPointer) DropTouchpad();
     padPointer = padTap = false;
     if (pointerMenu) {
@@ -866,6 +905,7 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
     };
     if (event.type == SDL_FINGERUP) {
         if (!finger) return;
+        if (finger->slider) FinishSliderDrag(x - finger->downX, y - finger->downY);
         if (Geofox() && finger->pen && geofoxTap() && !padHeld && MovePen(x, y))
             soc->PenUp();
         if (finger->stick && HoldStill(finger->pressPending, finger->downX, finger->downY, x, y)) TapStickPress();
@@ -880,6 +920,15 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         if (finger) return;
         for (auto& item : fingers) if (!item.active) { finger = &item; break; }
         if (!finger) return;
+        if (SliderGripAt(x, y)) {
+            *finger = {};
+            finger->active = finger->slider = true;
+            finger->touch = event.touchId;
+            finger->id = event.fingerId;
+            finger->downX = x;
+            finger->downY = y;
+            return;
+        }
         const bool pen = OnScreen(x, y) || TabletKeyAt(x, y) >= 0;
         if (pen && padHeld) return;
         // One finger at a time strokes the Geofox touchpad, and never the screen as well.
@@ -926,7 +975,7 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         press(also);
         redrawRequested = true;
     }
-    if (!finger || !finger->active) return;
+    if (!finger || !finger->active || finger->slider) return;
     if (finger->pad) {
         if (std::hypot(x - finger->downX, y - finger->downY) > 5 * scale) finger->pressPending = false;
         StrokeTouchpad(x, y);
@@ -1177,10 +1226,10 @@ int SdlEventHandler::RotateY(int x, int y) {
             return int((x + 0.5f) / scale);
 
         case Rotation::portrait_180:
-            return int((scale * height - 0.5f - y) / scale);
+            return int((scale * PanelHeight() - 0.5f - y) / scale);
 
         case Rotation::landscape_270:
-            return int((scale * height - 0.5f - x) / scale);
+            return int((scale * PanelHeight() - 0.5f - x) / scale);
 
         default:
             return int((y + 0.5f) / scale);

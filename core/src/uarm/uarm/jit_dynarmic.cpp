@@ -3380,7 +3380,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         e.writeWords = l->writeWords;
         conf.frond_write_words = l->writeWords->data();
     }
-    conf.arch_version = e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
+    const bool arm925 = cpuGetModel(j->cpu) == ArmCpuModel::arm925t;
+    conf.arch_version = e.arm920 || arm925 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
     const bool arm7100 = e.arm7100 = cpuGetModel(j->cpu) == ArmCpuModel::arm7100;
     // The ARM710A accounts for the fetches after one block.
     if (e.lineBound || arm7100)
@@ -3401,12 +3402,14 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         conf.frond_fastmem_defer_faults = true;
     }
 #endif
-    e.hinted = jitPrvCostHint && cpuGetModel(j->cpu) != ArmCpuModel::pxa310;
+    e.hinted = jitPrvCostHint && !arm925 && cpuGetModel(j->cpu) != ArmCpuModel::pxa310;
     // Without the hint every access comes to the callbacks; the hint's charge and block position fields
     // still serve the deadline checks.
     conf.frond_cost_hint = cpuJitCostHint(j->cpu);
     conf.frond_cost_hint_entries = e.hinted;
-    conf.frond_cost_hint_on = &e.memoryCost;
+    // OMAP uses instruction clocks and needs the same exact deadlines for its MMIO.
+    static constexpr bool preciseTiming = true;
+    conf.frond_cost_hint_on = arm925 ? &preciseTiming : &e.memoryCost;
     conf.page_table_pointer_mask_bits = 1;
     conf.check_halt_on_link = true;
     conf.check_halt_on_memory_access = true;
@@ -3463,7 +3466,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // User mode can't write the control byte, so its MSRs all take the callback.
     conf.psr_inline_interrupt_mask = privileged;
     // The ARM710 cores have no Q flag.
-    conf.no_q_flag = arm7100 || cpuGetModel(j->cpu) == ArmCpuModel::arm710t;
+    conf.no_q_flag = arm925 || arm7100 || cpuGetModel(j->cpu) == ArmCpuModel::arm710t;
     conf.coprocessors[15] = std::make_shared<Cp15Coprocessor>(&e);
     l->wmmx[0] = std::make_shared<WmmxCoprocessor>(&e, false);
     l->wmmx[1] = std::make_shared<WmmxCoprocessor>(&e, true);
