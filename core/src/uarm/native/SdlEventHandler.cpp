@@ -293,6 +293,12 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 ReleasePointer();
                 if (MovePen(event.button.x, event.button.y)) {
                     penDown = true;
+                } else if ((pointerDial = StartDial(event.button.x, event.button.y)).key) {
+                    if (std::any_of(fingers.begin(), fingers.end(), [](const Finger& f) { return f.dial.key; }))
+                        pointerDial = {};
+                    else
+                        Capture(true);
+                    break;
                 } else if (deviceStickGrab(StickWell(), (event.button.x + 0.5f)/scale, (event.button.y + 0.5f)/scale)) {
                     pointerStick = true;
                     pointerDownX = (event.button.x + 0.5f)/scale;
@@ -336,10 +342,15 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                                 padTap && std::hypot(x - padDownX, y - padDownY) <= 5 * scale &&
                                     event.button.timestamp - padDownAt <= touchpadTapMs);
                 }
+                if (pointerDial.key) {
+                    int x = event.button.x, y = event.button.y;
+                    MapPointer(x, y);
+                    LiftDial(pointerDial, x, y);
+                }
                 if (pointerStick && pointerPressPending) {
                     int x = event.button.x, y = event.button.y;
                     MapPointer(x, y);
-                    if (HoldStill(pointerPressPending, pointerDownX, pointerDownY, x, y)) TapStickPress();
+                    if (HoldStill(pointerPressPending, pointerDownX, pointerDownY, x, y)) TapControl(keyIdStickPress);
                 }
                 ReleasePointer();
 
@@ -348,6 +359,10 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
             case SDL_MOUSEMOTION:
                 if (event.motion.which == SDL_TOUCH_MOUSEID) break;
                 MapPointer(event.motion.x, event.motion.y);
+                if (pointerDial.key) {
+                    MoveDial(pointerDial, event.motion.x, event.motion.y);
+                    break;
+                }
                 if (padPointer) {
                     if (std::hypot(event.motion.x - padDownX, event.motion.y - padDownY) > 5 * scale) padTap = false;
                     StrokeTouchpad(event.motion.x, event.motion.y);
@@ -386,7 +401,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
                                                        controlView.zaurus.has_value() || controlView.deviceEmulator.has_value() || revo || hp360lx || sibo ||
-                                                       h4350)) {
+                                                       h4350 || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -677,6 +692,17 @@ KeyId SdlEventHandler::FallbackKey(const SDL_Keysym& event) const {
     const bool osaris = controlView.revo && revoFamily(*controlView.revo) == RevoFamily::osaris;
     if (event.scancode == SDL_SCANCODE_UNKNOWN && controlView.revo && (osaris || Geofox() || revoHasRecorder(*controlView.revo)))
         if (const auto key = psionControllerKey(event.sym, osaris, Geofox())) return key;
+    const auto style = inputControls->style;
+    if (style == DeviceControlStyle::ux50 || style == DeviceControlStyle::ux40 ||
+        style == DeviceControlStyle::th55 || style == DeviceControlStyle::vz90) {
+        switch (event.sym) {
+            case SDLK_PAGEUP: return keyIdJogUp;
+            case SDLK_PAGEDOWN: return keyIdJogDown;
+            case SDLK_END: return keyIdJogPress;
+            case SDLK_HOME: return keyIdBack;
+            default: break;
+        }
+    }
     const auto key = hostKey(event.sym, *inputControls);
     // Palm hard keys can overlap the Psion matrix. Power is the one shared shortcut.
     return revo && key != keyIdPower ? keyInvalid : key;
@@ -803,6 +829,7 @@ bool SdlEventHandler::MovePen(int x, int y, bool hover) {
     return tabletKey >= 0 && soc->SpitzTabletKeyDown(unsigned(tabletKey));
 }
 void SdlEventHandler::ReleasePointer() {
+    pointerDial = {};
     if (padPointer) DropTouchpad();
     padPointer = padTap = false;
     if (pointerMenu) {
@@ -868,7 +895,9 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         if (!finger) return;
         if (Geofox() && finger->pen && geofoxTap() && !padHeld && MovePen(x, y))
             soc->PenUp();
-        if (finger->stick && HoldStill(finger->pressPending, finger->downX, finger->downY, x, y)) TapStickPress();
+        if (finger->dial.key) LiftDial(finger->dial, x, y);
+        if (finger->stick && HoldStill(finger->pressPending, finger->downX, finger->downY, x, y))
+            TapControl(keyIdStickPress);
         if (finger->pad)
             EndTouchpad(x, y, event.timestamp,
                         finger->pressPending && std::hypot(x - finger->downX, y - finger->downY) <= 5 * scale &&
@@ -895,6 +924,17 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
             finger->downAt = event.timestamp;
             StartTouchpad(x, y, event.timestamp);
             return;
+        }
+        if (!pen) {
+            if (const auto dial = StartDial(x, y); dial.key) {
+                if (pointerDial.key || std::any_of(fingers.begin(), fingers.end(), [](const Finger& f) { return f.dial.key; })) return;
+                *finger = {};
+                finger->active = true;
+                finger->touch = event.touchId;
+                finger->id = event.fingerId;
+                finger->dial = dial;
+                return;
+            }
         }
         // One finger at a time holds the stick; it keeps it until it lifts, even off the well.
         if (!pen && deviceStickGrab(StickWell(), (x + 0.5f)/scale, (y + 0.5f)/scale)) {
@@ -927,6 +967,10 @@ void SdlEventHandler::HandleFinger(const SDL_TouchFingerEvent& event) {
         redrawRequested = true;
     }
     if (!finger || !finger->active) return;
+    if (finger->dial.key) {
+        MoveDial(finger->dial, x, y);
+        return;
+    }
     if (finger->pad) {
         if (std::hypot(x - finger->downX, y - finger->downY) > 5 * scale) finger->pressPending = false;
         StrokeTouchpad(x, y);
@@ -1046,11 +1090,39 @@ bool SdlEventHandler::HoldStill(bool& pending, float downX, float downY, int x, 
     if (pending && deviceStickDragged(StickWell(), downX, downY, (x + 0.5f)/scale, (y + 0.5f)/scale)) pending = false;
     return pending;
 }
-// The press goes down and up at once; holding it in needs F10. A key already held for it stays held.
-void SdlEventHandler::TapStickPress() {
-    if (!hardKeys[keyIdStickPress] && !builtInHolds[keyIdStickPress] && pointerKey != keyIdStickPress) {
-        soc->KeyDown(keyIdStickPress);
-        soc->KeyUp(keyIdStickPress);
+SdlEventHandler::DialGesture SdlEventHandler::StartDial(int x, int y) const {
+    if (shownControls->style != DeviceControlStyle::vz90) return {};
+    const auto disc = deviceDialRect(*shownControls, ScreenWidth(), ScreenHeight(), controlView);
+    const float px = (x + 0.5f) / scale, py = (y + 0.5f) / scale;
+    if (!deviceDialRing(disc, px, py)) return {};
+    return {ControlAt(x, y), px, py, deviceDialAngle(disc, px, py)};
+}
+
+void SdlEventHandler::MoveDial(DialGesture& gesture, int x, int y) {
+    const auto disc = deviceDialRect(*shownControls, ScreenWidth(), ScreenHeight(), controlView);
+    const float px = (x + 0.5f) / scale, py = (y + 0.5f) / scale;
+    if (!gesture.dragged) {
+        if (!deviceDialDragged(disc, gesture.startX, gesture.startY, px, py)) return;
+        gesture.dragged = true;
+    }
+    const int steps = deviceDialSteps(disc, gesture.angle, px, py);
+    if (!steps) return;
+    const KeyId key = steps > 0 ? keyIdJogDown : keyIdJogUp;
+    for (int step = 0; step < std::abs(steps); ++step) TapControl(key);
+    dialTurn = std::remainder(dialTurn + steps * deviceDialNotch, 12 * deviceDialNotch);
+    redrawRequested = true;
+}
+
+void SdlEventHandler::LiftDial(DialGesture& gesture, int x, int y) {
+    MoveDial(gesture, x, y);
+    if (!gesture.dragged) TapControl(gesture.key);
+    gesture = {};
+}
+
+void SdlEventHandler::TapControl(KeyId key) {
+    if (!hardKeys[key] && !builtInHolds[key] && pointerKey != key) {
+        soc->KeyDown(key);
+        soc->KeyUp(key);
     }
     redrawRequested = true;
 }

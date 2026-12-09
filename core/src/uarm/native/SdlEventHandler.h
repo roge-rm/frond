@@ -39,6 +39,7 @@ class SdlEventHandler {
     DeviceStick Stick() const {
         auto view = stick;
         view.revoIcon = revoIcon;
+        view.dial = dialTurn;
         return view;
     }
     // Rumbles every open game controller while on, as the guest's vibrate motor (the Zodiac's rumble).
@@ -136,7 +137,16 @@ class SdlEventHandler {
     // deviceStickDragged; lifted before that it is a tap that pushes the stick in. Returns true
     // while that tap is still possible.
     bool HoldStill(bool& pending, float downX, float downY, int x, int y) const;
-    void TapStickPress();
+    // A disc ring press becomes a tap or a turn. A new view drops the gesture.
+    struct DialGesture {
+        KeyId key{keyInvalid};
+        float startX{0}, startY{0}, angle{0};
+        bool dragged{false};
+    };
+    DialGesture StartDial(int x, int y) const;
+    void MoveDial(DialGesture& gesture, int x, int y);
+    void LiftDial(DialGesture& gesture, int x, int y);
+    void TapControl(KeyId key);
     // A click or tap on the Zaurus art's Power holds the key as the toolbar's Power does.
     bool TapZaurusPower(KeyId key);
     // Sends what the game controller holds now: its keys that changed and the stick.
@@ -170,6 +180,7 @@ class SdlEventHandler {
         // On the Geofox touchpad, put down at downAt (SDL ms).
         bool pad{false};
         Uint32 downAt{0};
+        DialGesture dial{};
     };
     std::array<Finger,16> fingers{};
     // The shown profile; one made from the device follows the view's game controller.
@@ -182,6 +193,8 @@ class SdlEventHandler {
     bool revo{false};
     DeviceControlView controlView;
     KeyId pointerKey{keyInvalid};
+    DialGesture pointerDial;
+    float dialTurn{0};
     // The pointer holding the stick, and arrow keys standing in for it (up, down, left, right).
     bool pointerStick{false};
     DeviceStick pointerPosition{};

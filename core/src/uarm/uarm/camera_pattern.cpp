@@ -1,6 +1,16 @@
+#include <algorithm>
 #include <cstring>
 
 #include "camera_input.h"
+
+void cameraRgbToYcc(const uint8_t *p, int &y, int &cb, int &cr) {
+    const int r = p[0], g = p[1], b = p[2];
+    y = (19595 * r + 38470 * g + 7471 * b + 32768) >> 16;
+    cb = ((-11059 * r - 21709 * g + 32768 * b + 32768) >> 16) + 128;
+    cr = ((32768 * r - 27439 * g - 5329 * b + 32768) >> 16) + 128;
+    cb = std::clamp(cb, 0, 255);
+    cr = std::clamp(cr, 0, 255);
+}
 
 const uint8_t cameraTestPatternBars[8][3] = {
     {255, 255, 255}, {255, 255, 0}, {0, 255, 255}, {0, 255, 0},

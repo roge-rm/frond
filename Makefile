@@ -115,6 +115,12 @@ out/frond-legacy-ppp: $(COMMON_NET_LIB) $(COMMON_LIB) tools/frond-legacy-ppp.cpp
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Icore/src/common tools/frond-legacy-ppp.cpp \
 		$(COMMON_NET_LIB) $(COMMON_LIB) -lpthread $(shell pkg-config --libs slirp) -o $@
 
+# Convert a Sony CLIÉ Handheld Engine split ROM ZIP into a boot image.
+.PHONY: clie-hhe-import
+clie-hhe-import: $(OBJ_ROOT)/clie-hhe-import
+$(OBJ_ROOT)/clie-hhe-import: tools/clie-hhe-import.cpp $(COMMON_LIB)
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Icore/src/common $< $(COMMON_LIB) -o $@
+
 # The h4350 DiskOnChip writer that tools/ipaq-h4350-import.py runs.
 H4350_DOC_DIR = core/src/uarm/uarm
 H4350_DOC_IMAGE = $(H4350_DOC_DIR)/h4350_doc_image.cpp $(H4350_DOC_DIR)/h4350_doc_ecc.cpp

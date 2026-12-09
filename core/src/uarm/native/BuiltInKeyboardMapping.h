@@ -440,7 +440,32 @@ inline KeyId h4350HostFunctionKey(SDL_Scancode scan) {
     return keyInvalid;
 }
 
+inline KeyId uxHostKey(SDL_Scancode scan) {
+    constexpr int letters[]{22, 36, 34, 24, 13, 25, 26, 27, 18, 28, 29, 30, 38,
+                            37, 19, 20, 11, 14, 23, 15, 17, 35, 12, 33, 16, 32};
+    if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z) return uxKey(letters[scan - SDL_SCANCODE_A]);
+    if (scan >= SDL_SCANCODE_1 && scan <= SDL_SCANCODE_0) return uxKey(scan - SDL_SCANCODE_1);
+    switch (scan) {
+        case SDL_SCANCODE_BACKSPACE: return uxKey(10);
+        case SDL_SCANCODE_APOSTROPHE: return uxKey(21); // @ on the CLIÉ
+        case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return uxKey(31);
+        case SDL_SCANCODE_UP: return uxKey(39);
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return uxKey(40);
+        case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return uxKey(41);
+        case SDL_SCANCODE_TAB: return uxKey(42);
+        case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return uxKey(43);
+        case SDL_SCANCODE_SPACE: return uxKey(44);
+        case SDL_SCANCODE_COMMA: return uxKey(45);
+        case SDL_SCANCODE_PERIOD: return uxKey(46);
+        case SDL_SCANCODE_LEFT: return uxKey(47);
+        case SDL_SCANCODE_DOWN: return uxKey(48);
+        case SDL_SCANCODE_RIGHT: return uxKey(49);
+        default: return keyInvalid;
+    }
+}
+
 inline KeyId builtInKeyboardKey(const DeviceControlProfile& profile, SDL_Scancode scan) {
+    if (profile.style == DeviceControlStyle::ux50 || profile.style == DeviceControlStyle::ux40) return uxHostKey(scan);
     if (profile.style != DeviceControlStyle::tg50) return keyInvalid;
     switch (scan) {
         case SDL_SCANCODE_CAPSLOCK: return tg50Key(2,0);

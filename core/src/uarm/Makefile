@@ -9,7 +9,10 @@ INCLUDE = -I./uarm -I../sh3 -I../v30 -I. -I../common -I../common/zip -I../argpar
 
 STD_C ?= -std=gnu11
 
+VOAAC_C := $(wildcard vo-aacenc/aacenc/basic_op/*.c vo-aacenc/aacenc/src/*.c vo-aacenc/common/*.c)
+
 SOURCE_C = 								\
+	$(VOAAC_C) \
 	cputil.c							\
 	uarm/uae/cpudefs.c 					\
 	uarm/uae/cpuemu.c 					\
@@ -28,12 +31,18 @@ SOURCE_CXX =		 					\
 	uarm/h4350_doc.cpp \
 	uarm/h4350_doc_ecc.cpp \
 	uarm/h4350_doc_image.cpp \
+	uarm/vz90_doc_image.cpp \
 	uarm/spitz_pcmcia.cpp \
 	uarm/spitz_cf_ethernet.cpp \
 	uarm/Dcf660w.cpp \
 	uarm/soc_PXA.cpp					\
 	uarm/soc_pv.cpp						\
 	uarm/soc_IMX1.cpp					\
+	uarm/soc_ClieHhe.cpp					\
+	uarm/soc_HHE.cpp					\
+	uarm/hhe_bcm_cf.cpp \
+	uarm/hhe_prism_cf.cpp \
+	uarm/hhe_dsp_aac.cpp \
 	uarm/zodiac_bluetooth.cpp			\
 	uarm/imx1_boot_probe.cpp			\
 	uarm/imx1_bootstrap.cpp				\
@@ -233,6 +242,9 @@ endif
 BINARY_NATIVE = cp-uarm$(EXE_SUFFIX)
 
 include ../Makefile.common
+
+$(VOAAC_C:%.c=$(BUILDDIR_NATIVE)/%.o): CFLAGS_NATIVE_EXTRA += -fwrapv -fvisibility=hidden \
+	-Ivo-aacenc/aacenc/basic_op -Ivo-aacenc/aacenc/inc -Ivo-aacenc/common/include
 
 $(BUILDDIR_NATIVE)/sh3/%.o: ../sh3/%.cpp
 	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/sh3

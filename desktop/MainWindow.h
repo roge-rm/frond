@@ -359,6 +359,7 @@ class MainWindow : public QMainWindow {
     QString serialLinkText; // the same for Serial
     QString bluetoothLinkText; // and for Bluetooth through the hub
     QJsonObject bluetoothAttach;  // the bt-attach sent, so an unchanged one isn't sent again
+    bool bluetoothImageMissing{false};
     bool bluetoothListening{false};  // the hub listens on this window's socket
     QString bluetoothCore{"off"};  // what the core's Bluetooth is set to now
     QString bluetoothCoreChoice{"off"};  // the choice that gave it

@@ -7092,6 +7092,16 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
             case DeviceControlStyle::t615c:
                 paintLedLamp(canvas, (beside || scaled ? profile.width : width * u) - 16.f, 24, stick.lamp, 1);
                 break;
+            case DeviceControlStyle::ux50:
+            case DeviceControlStyle::ux40:
+                paintLedLamp(canvas, profile.width - 34.f, deviceControlsUnits(profile, view) - 23.f, stick.lamp, 1);
+                break;
+            case DeviceControlStyle::th55:
+                paintLedLamp(canvas, profile.width - 17.f, 11, stick.lamp, 0.8f);
+                break;
+            case DeviceControlStyle::vz90:
+                paintLedLamp(canvas, profile.width - 29.f, 32, stick.lamp, 1);
+                break;
             default: break;
         }
     }

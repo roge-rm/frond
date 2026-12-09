@@ -122,6 +122,12 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     model.psion?.let { PsionApplications(it); return }
     if (model.device.epoc) return
     if (!model.device.palmOs) { WindowsCeApplications(model); return }
+    if (!model.device.palmGuestServices) {
+        UnavailableRow("Install…", Device.UNSUPPORTED_REASON)
+        UnavailableRow("Export all…", Device.UNSUPPORTED_REASON)
+        UnavailableRow("Other databases…", Device.UNSUPPORTED_REASON)
+        return
+    }
     // While the list says the Palm is asleep, ask again every 2 s (a plain list never wakes it).
     LaunchedEffect(Unit) {
         model.loadApps()
@@ -325,6 +331,9 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
         return
     }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
+    if (model.device.clieHhe) model.device.reasonFor(Device.COMPACT_FLASH)?.let {
+        UnavailableRow(model.device.compactFlashLabel, it)
+    }
     if (model.device.cardSupported) {
         val context = LocalContext.current
         SheetAction("Cards…", R.drawable.ic_folder) {
@@ -357,8 +366,14 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
         }
     } else if (!model.device.epoc && !model.device.hp360lx && !model.device.treo650 && !model.device.ipaq210) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
-        SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
-        if (model.canBackUp) PalmBackupRows(model)
+        if (model.device.clieHhe) {
+            UnavailableRow("Files…", Device.UNSUPPORTED_REASON)
+            UnavailableRow("Back up…", Device.UNSUPPORTED_REASON)
+            UnavailableRow("Restore…", Device.UNSUPPORTED_REASON)
+        } else {
+            SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
+            if (model.canBackUp) PalmBackupRows(model)
+        }
     }
 }
 
@@ -725,7 +740,10 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 SheetAction("Decrease contrast", enabled = ready) { model.pressHpPanelKey("contrast-down") }
                 SheetAction("Increase contrast", enabled = ready) { model.pressHpPanelKey("contrast-up") }
             }
-            if (DisplayRow.CAMERA in rows) CameraRow(model)
+            if (DisplayRow.CAMERA in rows) {
+                if (device.camera) CameraRow(model)
+                else UnavailableRow("Camera")
+            }
             if (DisplayRow.PSION_CASE in rows) {
                 val closed = model.psionCase == "closed"
                 SheetAction(if (closed) "Open case" else "Close case",
@@ -739,14 +757,17 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 }
             }
         }
-        RunningSheets.Group.AUDIO -> for (row in RunningSheets.audioRows(device)) when (row) {
-            AudioRow.SOUND -> MachineSwitchRow("Sound", device.sound && state.sound, true, enabled = device.sound) { actions.toggleSound() }
-            AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model)
-                else MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
-            AudioRow.MICROPHONE -> MicrophoneRow(model)
-            AudioRow.AUDIO_PREVIEW -> MachineAudioPreviewRow(device, model.settings, true, APPLIES_AT_NEXT_START) { model.changeSettings(it) }
-            AudioRow.RUMBLE -> MachineRumbleRow(device, model.settings, true) { model.changeSettings(it) }
-            AudioRow.RECORD_KEY -> MachineRecordKeyRow(model.settings, true) { model.changeSettings(it) }
+        RunningSheets.Group.AUDIO -> {
+            for (row in RunningSheets.audioRows(device)) when (row) {
+                AudioRow.SOUND -> MachineSwitchRow("Sound", device.sound && state.sound, true, enabled = device.sound) { actions.toggleSound() }
+                AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model)
+                    else MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
+                AudioRow.MICROPHONE -> MicrophoneRow(model)
+                AudioRow.AUDIO_PREVIEW -> MachineAudioPreviewRow(device, model.settings, true, APPLIES_AT_NEXT_START) { model.changeSettings(it) }
+                AudioRow.RUMBLE -> MachineRumbleRow(device, model.settings, true) { model.changeSettings(it) }
+                AudioRow.RECORD_KEY -> MachineRecordKeyRow(model.settings, true) { model.changeSettings(it) }
+            }
+            if (device.clieHhe) ClieHheAudioRows(device)
         }
         RunningSheets.Group.GAME_CONTROLLER -> {
             val context = LocalContext.current
@@ -872,6 +893,10 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     for (row in RunningSheets.connectionRows(device, model.usb.phase, debuggerShown)) {
         when (row) {
             ConnRow.BEAM -> {
+                if (device.clieHhe && !device.infrared) {
+                    UnavailableRow("Infrared beaming")
+                    continue
+                }
                 val usable = RunningSheets.beamUsable(device, model.keyboard)
                 val reason = if (usable) null else device.reasonFor(Device.INFRARED) ?: if (model.keyboard == true) RunningMenu.KEYBOARD_ON else null
                 ListItem(
@@ -885,8 +910,19 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     modifier = if (usable) Modifier.clickableRow { choosing = LinkKind.BEAM } else Modifier,
                 )
             }
-            ConnRow.BLUETOOTH -> ConnItem("Bluetooth", device.bluetooth, if (device.bluetooth) bluetoothText(model.bluetooth, model.radio) else device.reasonFor(Device.BLUETOOTH)) { choosing = LinkKind.BLUETOOTH }
+            ConnRow.BLUETOOTH -> when {
+                device.clieHhe && model.radio == "unavailable" -> UnavailableRow("Bluetooth", Device.IMAGE_REASON)
+                device.clieHhe && !device.bluetooth -> UnavailableRow("Bluetooth")
+                else -> ConnItem("Bluetooth", device.bluetooth,
+                    if (device.bluetooth) bluetoothText(model.bluetooth, model.radio) else device.reasonFor(Device.BLUETOOTH)) {
+                    choosing = LinkKind.BLUETOOTH
+                }
+            }
             ConnRow.SERIAL -> {
+                if (device.clieHhe && !device.serialPort) {
+                    UnavailableRow("Serial port")
+                    continue
+                }
                 val jobs = model.plpPrinter
                 val text = when {
                     !device.serialPort -> device.reasonFor(Device.SERIAL)
@@ -901,6 +937,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     if (model.faxFitted) "3Fax is fitted" else text) { choosing = LinkKind.SERIAL }
             }
             ConnRow.USB -> if (device.h4350) H4350UsbRow(device)
+                else if (device.clieHhe && !device.usb) UnavailableRow("USB HotSync")
                 else if (device.usbNetwork) {
                     val state = when {
                         !device.usb -> device.reasonFor(Device.USB)
@@ -954,6 +991,8 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             }
         } else ConnItem("3Fax", false, "Choose a 3Fax ROM when adding the device.") { }
     }
+    if (device.clieHhe) UnavailableRow("USB Data Import", Device.UNSUPPORTED_REASON)
+    device.reasonFor(Device.PHS)?.let { UnavailableRow("PHS card", it) }
     if (model.device.pendingUsb.isNotEmpty()) ConnItem(model.device.pendingUsb, false, Device.HARDWARE_REASON) { }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }
 }

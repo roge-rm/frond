@@ -320,12 +320,13 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
             }
         }
         LinkKind.SERIAL -> {
-            val sync = SyncProtocol.cradleHotSync(model.device)
+            val sync = SyncProtocol.serialHotSync(model.device)
             val current = if (model.serialSync) InfraredChoice.SYNC_MANAGER else model.serial.choice
             val choices = remember(current, sync, model.device) {
                 InfraredChoice.serialChoices(current, LinkStore.choices(InfraredChoice.folder(context)), model.device.modem, sync,
                     ppp = model.device.directPpp, keyboard = model.device.has(com.rm.frond.Device.SERIAL_KEYBOARD), listenPort = SerialRelay.defaultPort,
                     plpPrinter = model.plpPrinter != null, printer = model.serialPrinterJobs != null)
+                    .map { (choice, label) -> choice to SyncProtocol.serialChoiceLabel(model.device, choice, label) }
             }
             val ask = rememberPrintPermissionRequest()
             fun change(to: String) {

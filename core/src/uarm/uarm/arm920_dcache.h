@@ -42,6 +42,32 @@ static inline unsigned arm920FindTag(const uint32_t* tags, uint32_t base) {
 #endif
 }
 
+// ARM926 reuses the 512 cache lines, grouping consecutive sets of four ways within each row.
+template <bool arm926>
+constexpr unsigned armCacheSet(uint32_t va) {
+    return (va >> 5) & (arm926 ? 127 : 7);
+}
+
+template <bool arm926>
+constexpr unsigned armCacheWayBase(unsigned set) {
+    return arm926 ? (set >> 3) * 4 : 0;
+}
+
+static inline unsigned arm926FindTag(const uint32_t* tags, uint32_t base) {
+#if defined(__SSE2__)
+    const auto matches = _mm_cmpeq_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(tags)),
+                                         _mm_set1_epi32(int(base)));
+    const unsigned mask = unsigned(_mm_movemask_ps(_mm_castsi128_ps(matches)));
+    return mask ? unsigned(__builtin_ctz(mask)) : 4;
+#elif defined(__aarch64__)
+    const auto matches = vceqq_u32(vld1q_u32(tags), vdupq_n_u32(base));
+    if (!vmaxvq_u32(matches)) return 4;
+#endif
+    for (unsigned way = 0; way < 4; ++way)
+        if (tags[way] == base) return way;
+    return 4;
+}
+
 struct ArmMem;
 struct ArmCpu;
 // A successful check promises ordinary, infallible backing accesses, without issuing one.
@@ -57,12 +83,12 @@ struct Arm920DataCache {
         uint8_t dirty;
         bool valid, bufferable;
     } lines[8][64];
-    uint8_t victim[8];
+    uint8_t victim[128];
     uint32_t random;
     // The lines each segment's last accesses hit, newest first, looked at before the whole segment. A segment
     // never holds two valid lines with one address, as a line is only filled after a search found none, so the
     // order lines are looked at in doesn't change what is found. Not saved.
-    uint8_t recent[8][4];
+    uint8_t recent[128][4];
     // The index a line with bits 15:5 of its address was last found or filled at, looked at after recent and
     // before the whole segment (bits 7:5 are the segment). Only a hint: it is checked against the line. Not saved.
     uint8_t hint[2048];
@@ -93,12 +119,13 @@ struct Arm920DataCache {
     void invalidate();
     bool maintain(uint32_t operand, bool index, bool clean, bool invalidate);
     // A read from the newest way needs no guard callback or change to the replacement order.
-    template <unsigned size>
+    template <unsigned size, bool arm926 = false>
     bool readRecent(uint32_t va, uint64_t translation, void* data) const {
         static_assert(size == 1 || size == 2 || size == 4);
         if (guard.active || !usesLines() || !MMU_TRANSLATE_RESULT_CACHEABLE(translation)) return false;
-        const unsigned segment = (va >> 5) & 7;
-        const auto& line = lines[segment][recent[segment][0] & 63];
+        const unsigned set = armCacheSet<arm926>(va);
+        const unsigned way = recent[set][0] & (arm926 ? 3 : 63);
+        const auto& line = lines[set & 7][armCacheWayBase<arm926>(set) + way];
         if (!line.valid || line.va != (va & ~31u) || line.bufferable != bool(MMU_TRANSLATE_RESULT_BUFFERABLE(translation)))
             return false;
         const uint32_t value = line.words[(va & 31) / 4] >> ((va & 3) * 8);
@@ -107,6 +134,9 @@ struct Arm920DataCache {
         if constexpr (size == 4) *static_cast<uint32_t*>(data) = value;
         return true;
     }
+    bool arm926Maintain(uint32_t operand, bool index, bool clean, bool invalidate);
+    bool arm926TestClean(bool invalidate, bool& done);
+    template <bool arm926 = false>
     Arm920DataResult access(uint32_t va, uint64_t translation, unsigned size, bool write,
                            void* data, bool enabled, bool roundRobin);
 };

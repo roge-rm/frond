@@ -1,0 +1,63 @@
+package com.rm.frond
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+class ClieHheAndroidTest {
+    @Test fun profilesOfferOneArchiveAndTheControlsEachModelHas() {
+        val clies = Device.entries.filter { it.clieHhe }
+        assertEquals(setOf("sony-clie-ux40", "sony-clie-ux50", "sony-clie-th55", "sony-clie-vz90"),
+            clies.map { it.id }.toSet())
+        for (device in clies) {
+            assertEquals(device.id, "Split ROM ZIP archive", device.firmwareLabel)
+            assertFalse(device.id, device.hasSecondaryNand)
+            assertTrue(device.id, device.headphonesSupported)
+            assertEquals(device.id, Engine.FAST, device.defaultEngine)
+            assertFalse(device.id, device.gdbServer)
+            assertFalse(device.id, device.palmGuestServices)
+            assertEquals(device.id, device.usb, SyncProtocol.usbHotSync(device))
+            assertEquals(device.id, device.id == "sony-clie-ux50", SyncProtocol.serialHotSync(device))
+            assertFalse(device.id, SyncProtocol.startsFromBar(device))
+            assertEquals(device.id, device.id in setOf("sony-clie-ux40", "sony-clie-ux50"), device.keyboardChoice)
+            assertEquals(device.id, device.id == "sony-clie-th55", device.jogControls)
+        }
+        val th55 = checkNotNull(Device.byId("sony-clie-th55"))
+        assertEquals(listOf(JogControls.SCREEN, JogControls.HIDDEN), th55.jogChoices)
+    }
+
+    @Test fun stockSplitArchivesIdentifyAndValidateThroughTheAndroidImporter() {
+        val directory = System.getenv("CLIE_HHE_ARCHIVES")
+        assumeTrue("Set CLIE_HHE_ARCHIVES to the Sony firmware archive folder.", !directory.isNullOrEmpty())
+        val root = File(checkNotNull(directory))
+        val filenames = mapOf(
+            "CLIE-UX40/Sony-UX40.split_.zip" to "sony-clie-ux40",
+            "CLIE-UX50/Sony-UX50.split_.zip" to "sony-clie-ux50",
+            "CLIE-TH55/Sony-TH55E_early.split_.zip" to "sony-clie-th55",
+            "CLIE-TH55/Sony-TH55U.split_.zip" to "sony-clie-th55",
+            "CLIE-VZ90/Sony-VZ90.split_.zip" to "sony-clie-vz90",
+        )
+        for ((filename, id) in filenames) {
+            val archive = File(root, filename)
+            val device = checkNotNull(Device.byId(id))
+            assertEquals(filename, device, Firmware.detect(archive))
+            assertNull(filename, Firmware.check(device, archive, null))
+            assertNotNull(filename, Firmware.check(device, archive, archive))
+            assertNotNull(filename, Firmware.check(Device.E2, archive, null))
+        }
+        assertEquals(true, Firmware.clieHheBluetooth(File(root, "CLIE-TH55/Sony-TH55E_early.split_.zip")))
+        assertEquals(false, Firmware.clieHheBluetooth(File(root, "CLIE-TH55/Sony-TH55U.split_.zip")))
+        val old = File(root, "CLIE-TH55/Sony-TH55E.split_.zip")
+        val th55 = checkNotNull(Device.byId("sony-clie-th55"))
+        assertEquals(th55, Firmware.detect(old))
+        assertNotNull(Firmware.check(th55, old, null))
+        val unsupported = Firmware.Unsupported(true)
+        assertNull(Firmware.check(th55, old, null, unsupported = unsupported))
+        assertTrue(unsupported.used)
+    }
+}

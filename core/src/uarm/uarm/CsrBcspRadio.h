@@ -11,7 +11,12 @@ struct TG50uc;
 
 class CsrBcspRadio {
  public:
+    struct Pins {
+        std::function<bool()> powered, ready, rts;
+        std::function<void(bool)> cts;
+    };
     CsrBcspRadio(GetEmuTime,TG50uc*,PxaUart*);
+    CsrBcspRadio(GetEmuTime,Pins);
     ~CsrBcspRadio();
     bool SetBackend(const std::string&,std::string&);
     // The machine's controller address, programmed on every controller connection.
@@ -19,6 +24,10 @@ class CsrBcspRadio {
     bool Address(std::array<uint8_t,6>& address) const {return backend.Address(address);}
     std::string State() const;
     void PinsChanged();
+    void Tick();
+    void Write(uint_fast16_t);
+    uint_fast16_t Read();
+    bool HasWire() const { return transport.HasWire(); }
     void ServiceReset();
     void BeginCheckpoint();
     void EndCheckpoint(bool sleeping);
@@ -31,8 +40,9 @@ class CsrBcspRadio {
     // Emulator-thread token for checkpoint closures released after teardown.
     std::shared_ptr<bool> alive{std::make_shared<bool>(true)};
     GetEmuTime time;
-    TG50uc* uc;
-    PxaUart* uart;
+    TG50uc* uc{};
+    PxaUart* uart{};
+    Pins pins;
     BluetoothBackend backend;
     csr::ControllerReset<BluetoothBackend> controllerReset;
     csr::BcspTransport transport{{250000000,250000000,12}};
@@ -44,9 +54,8 @@ class CsrBcspRadio {
     bool Powered() const;
     bool Ready() const;
     uint64_t Now() const;
-    void Tick();
-    void Write(uint_fast16_t);
-    uint_fast16_t Read();
+    void SetCts(bool);
+    bool Rts() const;
     void Fence(bool restart,bool retainController=false);
 };
 #endif

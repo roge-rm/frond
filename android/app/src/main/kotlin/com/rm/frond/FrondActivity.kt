@@ -367,7 +367,7 @@ open class FrondActivity : SDLActivity() {
         val serialModem = machineSettings.serial == InfraredChoice.MODEM && launchDevice().modem
         val serialPpp = machineSettings.serial == InfraredChoice.PPP && launchDevice().directPpp && launchDevice().serialPort
         val serialSync = machineSettings.serial == InfraredChoice.SYNC_MANAGER &&
-            launchDevice().serialPort && SyncProtocol.cradleHotSync(launchDevice())
+            SyncProtocol.serialHotSync(launchDevice())
         val serialWired = InfraredChoice.linkId(machineSettings.serial) != null && launchDevice().serialPort
         val serialKeyboard = machineSettings.serial == InfraredChoice.KEYBOARD && launchDevice().serialKeyboard
         val serialListen = InfraredChoice.listen(machineSettings.serial) != null && launchDevice().serialPort
@@ -389,7 +389,8 @@ open class FrondActivity : SDLActivity() {
                         modemSync = session != null && launchDevice().runs68k)
                         ?.let { Log.w(TAG, "serial: $it") }
                     if (serialKeyboard) runOnUiThread { if (!leaving) readKeyboard() }
-                    if (bluetoothLink) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice().label, session?.id)
+                    if (bluetoothLink && (!launchDevice().clieHhe ||
+                            link.readBluetoothState()?.message != "unavailable")) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice().label, session?.id)
                         ?.let { Log.w(TAG, "bluetooth: $it") }
                 }, "FrondLinks").apply { isDaemon = true }.start()
             }
@@ -446,7 +447,7 @@ open class FrondActivity : SDLActivity() {
             if (device.psionSeries5) arguments += listOf("--ram-size", machineSettings.series5RamMib.toString())
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
-            if (!device.singleNand && !device.ipaq210 && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (!device.singleNand && !device.ipaq210 && !device.clieHhe && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psion5mxPro && machineFolder != null) arguments += PsionProImages.arguments(machineFolder)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
             if (File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))

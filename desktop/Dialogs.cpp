@@ -42,6 +42,7 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include "WindowScale.h"
+#include "ClieHheWindowFit.h"
 #include "PsionWindowFit.h"
 #include "Tg50WindowFit.h"
 #include "Treo650WindowFit.h"
@@ -215,6 +216,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool treo = frondFirmware::isTreo(selected);
         const bool mde = frondFirmware::isMde(selected);
         const bool ipaq210 = frondFirmware::isIpaq210(selected);
+        const bool clieHhe = frondFirmware::isClieHhe(selected);
         const auto id = mdeChoice->currentData().toString();
         mdeChoice->clear();
         if (mde) {
@@ -244,8 +246,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool zaurus = frondFirmware::isZaurus(selected);
         const bool psionPro = frondFirmware::isPsionPro(selected);
         const bool bootNand = frondFirmware::singleNandDevice(selected);
-        const bool none = treo || bootNand || ipaq210 || frondFirmware::profile(selected).nandSize == 0;
-        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !frondFirmware::isPsion(selected));
+        const bool none = treo || bootNand || ipaq210 || clieHhe || frondFirmware::profile(selected).nandSize == 0;
+        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !clieHhe && !frondFirmware::isPsion(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
         // A Zaurus lists its NAND backup, the CF rows, then the CS0 dump; other devices list the firmware image first.
@@ -267,6 +269,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                     : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
                                  : mde ? tr("Image file")
                                  : ipaq210 ? tr("Firmware image (HPImage.bin)")
+                                 : clieHhe ? tr("Split ROM archive (ZIP)")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
                                  : bootNand ? tr("NAND image")
@@ -280,7 +283,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                            : frondFirmware::profile(selected).requiresExplicitNand ? tr("NAND image") : tr("NAND image (optional)"));
         norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
                              : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
-                             : treo || psionPro || selected == Device::automatic ? QString()
+                             : treo || psionPro || clieHhe || selected == Device::automatic ? QString()
                              : bootNand ? tr("The NAND flash image the device boots from.")
                              : tr("The device's NOR flash: the ROM it boots from."));
         nandLabel->setToolTip(zaurus ? tr("A backup of the NAND flash with its spare bytes.")
@@ -295,8 +298,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             form->setRowVisible(psionBootLabel, psionPro);
             psionBootLabel->setText(psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
             QString storedImage;
-            if ((psionPro || ipaq210) && frondFirmware::ready(this->root, selected))
-                storedImage = ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
+            if ((psionPro || ipaq210 || clieHhe) && frondFirmware::ready(this->root, selected))
+                storedImage = clieHhe ? tr("Use imported split ROM") : ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
             nor->setPlaceholderText(storedImage);
         }
         if (cfMode) {
@@ -349,8 +352,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             machineSettings->setDevice(selected);
             machineSettings->setMdeImage(mdeChoice->currentData().toString());
             const bool serialFree = !sibo::supportsThreeFax(int(selected)) || threeFaxRom->text().isEmpty();
-            machineSettings->serial->setEnabled(serialFree);
-            machineSettings->serialPort->setEnabled(serialFree);
+            machineSettings->serial->setEnabled(serialFree && frondFirmware::runs(selected, DeviceHardware5::serial));
+            machineSettings->serialPort->setEnabled(machineSettings->serial->isEnabled());
         };
         connect(device, &QComboBox::currentIndexChanged, this, update);
         connect(nor, &QLineEdit::textChanged, this, update);
@@ -452,7 +455,9 @@ void showStoredFirmware(QWidget* parent, const QString& root, const QString& ses
             } else if (frondFirmware::ready(root, d)) {
                 entries.push_back({frondFirmware::deviceName(d), [root, d] {
                     // Only the images go; the any-firmware mark stays for the machines added with it.
-                    for (const char* file : {"/nor.bin", "/nand.bin", "/boot-nand.bin"}) QFile::remove(frondFirmware::folder(root, d) + file);
+                    if (frondFirmware::isClieHhe(d)) QFile::remove(frondFirmware::storedPrimaryFirmware(root, d));
+                    else for (const char* file : {"/nor.bin", "/nand.bin", "/boot-nand.bin"})
+                        QFile::remove(frondFirmware::folder(root, d) + file);
                 }});
             }
         }
@@ -497,7 +502,8 @@ QString FirmwareDialog::importImages() {
         stored = detected;
         return {};
     }
-    if (frondFirmware::isIpaq210(detected) && machineSettings && nor->text().isEmpty() && frondFirmware::ready(root, detected)) {
+    if ((frondFirmware::isIpaq210(detected) || frondFirmware::isClieHhe(detected)) &&
+        machineSettings && nor->text().isEmpty() && frondFirmware::ready(root, detected)) {
         stored = detected;
         return {};
     }
@@ -935,6 +941,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     headphonesIn = new QCheckBox(tr("Headphones in"), sound);
     headphonesIn->setObjectName("headphonesIn");
     soundLayout->addWidget(headphonesIn);
+    soundLayout->addWidget(cliePendingRow(sound, "cliePendingAudio"));
     soundLayout->addWidget(fastAudio);
     audioNote = new QLabel(sound);
     audioNote->setObjectName("audioNote");
@@ -1304,6 +1311,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     peripheralsLayout->addWidget(bluetoothSocket, 3, 1, 1, 2);
     connect(bluetooth, &QComboBox::currentIndexChanged, this, [this] { bluetoothSocket->setVisible(bluetooth->currentData() == "socket"); });
     bluetoothSocket->setVisible(bluetooth->currentData() == "socket");
+    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 4, 0, 1, 3);
     peripheralsLayout->setColumnStretch(1, 1);
     layout->addWidget(peripherals);
     peripherals->setVisible(false);
@@ -1375,6 +1383,51 @@ void fillSpeedBox(QComboBox* box, bool m68k, const QString& name) {
     box->setCurrentIndex(std::max(0, box->findData(m68k && name == QLatin1String("8x") ? QStringLiteral("uncapped") : name)));
 }
 
+QLabel* cliePendingRow(QWidget* parent, const char* name) {
+    auto* label = new QLabel(parent);
+    label->setObjectName(name);
+    label->setToolTip(frondFirmware::hardwareReason());
+    label->setEnabled(false);
+    label->hide();
+    return label;
+}
+
+void updateCliePendingRows(QWidget* parent, Device device) {
+    using Part = DeviceHardware5;
+    const auto update = [parent, device](const char* name, std::initializer_list<std::pair<Part, const char*>> parts,
+                                          QStringList pending = {}) {
+        auto* label = parent->findChild<QLabel*>(name);
+        if (!label) return;
+        for (const auto& [part, title] : parts)
+            if (frondFirmware::has(device, part) && !frondFirmware::runs(device, part))
+                pending << QCoreApplication::translate("CliePeripherals", title);
+        label->setText(pending.join(QLatin1Char('\n')));
+        label->setVisible(!pending.isEmpty());
+    };
+    update("cliePendingAudio", {{Part::atrac, QT_TRANSLATE_NOOP("CliePeripherals", "ATRAC / OpenMG")},
+                               {Part::smaf, QT_TRANSLATE_NOOP("CliePeripherals", "SMF / SMAF")},
+                               {Part::wiredRemote, QT_TRANSLATE_NOOP("CliePeripherals", "Wired remote")}});
+    const auto usbDataImport = frondFirmware::isClieHhe(device)
+        ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")} : QStringList{};
+    update("cliePendingConnections", {{Part::phs, QT_TRANSLATE_NOOP("CliePeripherals", "PHS")}}, usbDataImport);
+}
+
+void fillJogPlacementBox(QComboBox* box, Device device) {
+    using frondSessions::JogControls;
+    const QSignalBlocker blocked(box);
+    const int keyboard = box->findData(int(JogControls::keyboard));
+    if (int(device) == deviceTypeClieTH55) {
+        if (keyboard < 0) return;
+        if (box->currentIndex() == keyboard) box->setCurrentIndex(box->findData(int(JogControls::screen)));
+        box->removeItem(keyboard);
+    } else {
+        const auto label = frondSessions::jogControlsLabel(JogControls::keyboard,
+            frondSessions::jogBesideButtons(frondFirmware::profile(device).frontend));
+        if (keyboard < 0) box->addItem(label, int(JogControls::keyboard));
+        else box->setItemText(keyboard, label);
+    }
+}
+
 QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly) {
     const auto& display = frondFirmware::profile(device).frontend;
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
@@ -1391,6 +1444,14 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
     } else if (device == frondFirmware::deviceFromId("sony-clie-tg50")) {
         // The TG50 sizes the core lays out.
         const auto fit = tg50WindowFit(keyboard, jog == frondSessions::JogControls::hidden, jog == frondSessions::JogControls::keyboard);
+        width = fit.width;
+        height = fit.height;
+    } else if (frondFirmware::isClieHhe(device)) {
+        const auto model = int(device) == deviceTypeClieUX50 ? ClieHhe::ux50
+                         : int(device) == deviceTypeClieUX40 ? ClieHhe::ux40
+                         : int(device) == deviceTypeClieTH55 ? ClieHhe::th55 : ClieHhe::vz90;
+        const auto fit = clieHheWindowFit(model, keyboard, jog == frondSessions::JogControls::hidden,
+                                          jog == frondSessions::JogControls::keyboard);
         width = fit.width;
         height = fit.height;
     } else if (frondFirmware::isSibo(device)) {
@@ -1553,6 +1614,12 @@ void MachineSettings::addToConnections(QWidget* widget) {
     peripherals->setVisible(true);
     grid->addWidget(widget, grid->rowCount(), 0, 1, 3, Qt::AlignLeft);
 }
+QString clieSerialSyncTip(Device device) {
+    return int(device) == deviceTypeClieUX50
+        ? QCoreApplication::translate("CliePeripherals", "Install FrondClieSerialSync.prc, then select Frond Serial in HotSync.")
+        : QString();
+}
+
 void MachineSettings::offerSync(bool serialSync, bool infraredSync) {
     const auto offer = [](QComboBox* combo, bool on, const QString& saved, QStringList after) {
         int at = combo->findData("sync");
@@ -1569,6 +1636,7 @@ void MachineSettings::offerSync(bool serialSync, bool infraredSync) {
         if (saved == "sync") combo->setCurrentIndex(at);
     };
     offer(serial, serialSync, originalPreferences.serial, {"tcp"});
+    if (serialSync) serial->setItemData(serial->findData("sync"), clieSerialSyncTip(device), Qt::ToolTipRole);
     offer(infrared, infraredSync, originalPreferences.infrared, {"tcp", "printer", "phone"});
 }
 void MachineSettings::showPeripherals(bool shown) {
@@ -1656,19 +1724,27 @@ void MachineSettings::setDevice(Device device) {
     this->device = device;
     controllerGroup->setVisible(device != Device::automatic && controlsShown(frondFirmware::profile(device)));
     const bool known = peripheralsShown && device != Device::automatic;
-    const bool hasInfrared = known && frondFirmware::capabilities(device).infrared;
-    const bool hasSerial = known && frondFirmware::capabilities(device).serial && !frondFirmware::serialAbsent(device);
-    const bool hasBluetooth = known && frondFirmware::capabilities(device).bluetooth;
-    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || peripherals->findChild<QPushButton*>("machineSyncSettings"));
-    for (QWidget* w : {static_cast<QWidget*>(bluetoothLabel), static_cast<QWidget*>(bluetooth)}) w->setVisible(hasBluetooth);
-    bluetoothSocket->setVisible(hasBluetooth && bluetooth->currentData() == "socket");
-    for (QWidget* w : {static_cast<QWidget*>(infraredLabel), static_cast<QWidget*>(infrared)}) w->setVisible(hasInfrared);
-    infraredPort->setVisible(hasInfrared && infrared->currentData() == "tcp");
+    const bool hasInfrared = known && frondFirmware::has(device, DeviceHardware5::infrared);
+    const bool hasSerial = known && frondFirmware::has(device, DeviceHardware5::serial) && !frondFirmware::serialAbsent(device);
+    const bool hasBluetooth = known && frondFirmware::has(device, DeviceHardware5::bluetooth);
+    const auto showPeripheral = [device](DeviceHardware5 part, bool present, std::initializer_list<QWidget*> widgets) {
+        for (auto* widget : widgets) {
+            widget->setVisible(present);
+            widget->setEnabled(present && frondFirmware::runs(device, part));
+            widget->setToolTip(frondFirmware::hardwareTip(device, part));
+        }
+    };
+    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
+                            (known && frondFirmware::isClieHhe(device)));
+    showPeripheral(DeviceHardware5::bluetooth, hasBluetooth, {bluetoothLabel, bluetooth});
+    showPeripheral(DeviceHardware5::bluetooth, hasBluetooth && bluetooth->currentData() == "socket", {bluetoothSocket});
+    showPeripheral(DeviceHardware5::infrared, hasInfrared, {infraredLabel, infrared});
+    showPeripheral(DeviceHardware5::infrared, hasInfrared && infrared->currentData() == "tcp", {infraredPort});
     {
         const QSignalBlocker blocked(infrared);
         const auto mode = infrared->currentData();
         // Hidden peripherals keep the saved choice; a phone the device lacks or hasn't checked becomes Off.
-        if (known) {
+        if (hasInfrared && frondFirmware::runs(device, DeviceHardware5::infrared)) {
             frondLink::setPhoneChoice(infrared, frondFirmware::capabilities(device).irPhone,
                                      frondFirmware::irPhoneUnchecked(device));
             const int at = mode == "phone" && frondFirmware::irPhoneUnchecked(device) ? -1 : infrared->findData(mode);
@@ -1687,8 +1763,8 @@ void MachineSettings::setDevice(Device device) {
         const int at = serial->findData(mode);
         serial->setCurrentIndex(at >= 0 ? at : std::max(0, serial->findData("off")));
     }
-    for (QWidget* w : {static_cast<QWidget*>(serialLabel), static_cast<QWidget*>(serial)}) w->setVisible(hasSerial);
-    serialPort->setVisible(hasSerial && serial->currentData() == "tcp");
+    showPeripheral(DeviceHardware5::serial, hasSerial, {serialLabel, serial});
+    showPeripheral(DeviceHardware5::serial, hasSerial && serial->currentData() == "tcp", {serialPort});
     const bool dana = frondFirmware::isDana(device);
     danaView->setVisible(dana);
     windowScale->setVisible(!dana); scaleLabel->setVisible(!dana);
@@ -1743,11 +1819,11 @@ void MachineSettings::setDevice(Device device) {
     jogControls->setVisible(frondSessions::jogControlsShown(frontend));
     jogLandscapeLabel->setVisible(frondSessions::jogLandscapeShown(frontend));
     jogLandscape->setVisible(frondSessions::jogLandscapeShown(frontend));
-    jogControls->setItemText(jogControls->findData(int(frondSessions::JogControls::keyboard)),
-        frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(frontend)));
+    fillJogPlacementBox(jogControls, device);
     const bool m68k = frondFirmware::runs68k(device);
     fastAudio->setVisible(!m68k);
-    headphonesIn->setVisible(known && frondFirmware::headphonesSupported(device));
+    headphonesIn->setVisible((peripheralsShown || frondFirmware::isClieHhe(device)) && frondFirmware::headphonesSupported(device));
+    updateCliePendingRows(this, device);
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     rumble->setVisible(known && frondFirmware::capabilities(device).vibrate);
     showMusic();

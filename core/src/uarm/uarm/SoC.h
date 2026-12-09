@@ -36,6 +36,7 @@ struct SyscallDispatch;
 struct PacePatch;
 struct PatchDispatch;
 struct AudioQueue;
+struct MemoryStickController;
 struct PatchContext;
 
 enum class SpitzRemoteKey : uint8_t { none, volumeDown, mute, previous, volumeUp, next, play, stop };
@@ -255,6 +256,8 @@ class SoC {
     virtual void Sd2Eject() {}
     virtual bool Sd2Inserted() const { return false; }
     virtual void SetSd2WriteProtect(bool) {}
+
+    virtual MemoryStickController* GetMemoryStick() { return nullptr; }
 
     // Removable CompactFlash uses the shared card store in slot 1.
     virtual bool HasCompactFlashSlot() const { return false; }

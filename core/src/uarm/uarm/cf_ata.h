@@ -22,6 +22,7 @@ public:
         bool (*write)(void*, uint32_t, const uint8_t*);
         bool (*flush)(void*);
         void (*irqChanged)(void*);
+        bool legacyCapacity = false;
 
         void NotifyIrq() const { if (irqChanged) irqChanged(context); }
     };
@@ -130,6 +131,10 @@ private:
         identifyWord(1, cylinders);
         identifyWord(3, 16);
         identifyWord(6, 63);
+        if (bus.legacyCapacity) {
+            identifyWord(7, bus.sectors >> 16);
+            identifyWord(8, bus.sectors);
+        }
         identifyString(10, 20, bus.removable ? "00000002" : "00000001");
         identifyString(23, 8, "1.0");
         identifyString(27, 40, bus.removable ? "Frond CompactFlash" : "Frond Microdrive");
@@ -371,7 +376,8 @@ struct CfConfig {
     uint8_t IoMode() const { return option & 0x3f; }
 
     uint8_t Attribute(uint32_t offset, bool write, uint8_t value, bool powered, bool ready,
-                      bool rawIrq, bool microdrive = false, bool primaryModes = false) {
+                      bool rawIrq, bool microdrive = false, bool primaryModes = false,
+                      bool includeManufacturer = false) {
         if (!powered || (offset & 1)) return 0xff;
         switch (offset) {
             case base:
@@ -388,10 +394,17 @@ struct CfConfig {
                 return copy;
             default:
                 if (ready) {
-                    const auto index = offset / 2;
+                    auto index = offset / 2;
                     if (microdrive && index < sizeof(microdriveCis)) return microdriveCis[index];
-                    if (!microdrive && primaryModes && index < sizeof(compactFlashCisPrimary))
-                        return compactFlashCisPrimary[index];
+                    if (!microdrive && primaryModes) {
+                        constexpr auto tail = sizeof(compactFlashCisPrimary) - 3;
+                        if (includeManufacturer && index >= tail) {
+                            if (index - tail < sizeof(compactFlashManufacturer))
+                                return compactFlashManufacturer[index - tail];
+                            index -= sizeof(compactFlashManufacturer);
+                        }
+                        if (index < sizeof(compactFlashCisPrimary)) return compactFlashCisPrimary[index];
+                    }
                     if (!microdrive && !primaryModes && index < sizeof(compactFlashCis))
                         return compactFlashCis[index];
                 }
@@ -430,6 +443,8 @@ private:
         0x14, 0,
         0xff,
     };
+
+    static constexpr uint8_t compactFlashManufacturer[] = {0x20, 4, 0, 0, 1, 0};
 
     // The same card listing the primary (0x1f0, 0x3f6) and secondary (0x170, 0x376) I/O modes after the
     // contiguous one, like real CF cards. Sharp's MAINTE only takes an entry with an I/O address range.

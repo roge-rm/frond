@@ -47,7 +47,11 @@ inline bool attachMsPro(MemoryStickController* ms, bool inserted) {
     store.sectors = uint32_t(sdCardSectorCount());
     const char* id = sdCardGetId();
     store.attribute = frondMsPro::attribute(mib, id ? id : "");
-    store.release = [] { sdCardReset(); frondSdCandidate::releaseUnused(); };
+    const auto epoch = sdCardEpoch();
+    store.release = [epoch] {
+        if (sdCardEpoch() == epoch) sdCardReset();
+        frondSdCandidate::releaseUnused();
+    };
     store.format = [mib] { return frondMsPro::format(mib, [](uint32_t sector, const uint8_t* in) { return sdCardWrite(sector, in); }); };
     return msCtrlrAttachPro(ms, std::move(store), inserted);
 }

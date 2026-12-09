@@ -64,6 +64,10 @@ enum class ChunkType : uint32_t {
     pxa3xxDfc = 0x0320,
     pxa3xxMemory = 0x0330,
     ipaq210Board = 0x0340,
+    hheBoard = 0x0350,
+    hheProbe = 0x0360,
+    hheMemory = 0x0370,
+    hheMachine = 0x0380,
 
     pvIc = 0x1000,
     pvTimer = 0x1010,

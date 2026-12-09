@@ -101,6 +101,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "soc_PalmZ22.h"
 #include "soc_S3C2442.h"
 #include "soc_Ipaq210.h"
+#include "soc_ClieHhe.h"
 #include "DeviceEmulatorSoc.h"
 #include "soc_Revo.h"
 #include "soc_HpLx.h"
@@ -385,10 +386,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             ? spitzNandDevice(info.model) : deviceTypeInvalid;
     }
 
+    DeviceType5 clieDevice(clieHheFirmware::Model model) {
+        switch (model) {
+            case clieHheFirmware::Model::ux50: return deviceTypeClieUX50;
+            case clieHheFirmware::Model::ux40: return deviceTypeClieUX40;
+            case clieHheFirmware::Model::th55: return deviceTypeClieTH55;
+            case clieHheFirmware::Model::vz90: return deviceTypeClieVZ90;
+        }
+        return deviceTypeInvalid;
+    }
+
     bool applySession(const frondSession::Contents& contents, const std::filesystem::path& folder,
                       Buffer& nor, Buffer& nand, Buffer& ram, Buffer& savestate, uint32_t& ramSize,
                       RomInfo5& romInfo, optional<DisplayMode>& displayMode, DeviceType5 requestedDevice,
-                      DeviceType5& sessionDevice, bool& embeddedCard, const Options& options) {
+                      DeviceType5& sessionDevice, bool& embeddedCard, const Options& options,
+                      std::optional<clieHheFirmware::RomImage>& clieRom) {
         const auto* profile = deviceProfileNamed5(contents.deviceName.c_str());
         if (!profile || profile->deviceType == deviceTypeInvalid) {
             cerr << "this session is for " << contents.deviceName << ", which Frond can't run" << endl;
@@ -415,6 +427,28 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto records = frondNative::parseSessionMetadata(contents.metadata);
         // A session made with --any-firmware, or opened with it, keeps only the size and layout checks.
         const bool anySession = options.anyFirmware || records.anyFirmware;
+        if (profile->detect == DeviceDetect5::clieHheSplit) {
+            string why;
+            clieHheFirmware::RomImage image;
+            if (!clieHheFirmware::Build(contents.nor.data(), contents.nor.size(), image, why, anySession)) {
+                cerr << "CLIÉ split ROM: " << why << endl;
+                return false;
+            }
+            const auto size = SocHhe::NandBytes(sessionDevice);
+            const auto nandFile = std::find_if(contents.media.begin(), contents.media.end(),
+                [](const auto& media) { return media.kind == frondMachine::kindNand; });
+            const bool validNand = size ? nandFile != contents.media.end() && nandFile->physicalSize == size
+                                        : nandFile == contents.media.end();
+            if (clieDevice(image.info.model) != sessionDevice ||
+                contents.memory.size() != SocHhe::RamBytes(sessionDevice) ||
+                contents.ramSize != contents.memory.size() || contents.savestate.empty() ||
+                contents.displayMode != int(deviceConfigurationDefaultDisplayMode(sessionDevice)) ||
+                !contents.nand.empty() || !validNand) {
+                cerr << "CLIÉ session requires matching split ROM, RAM, saved state and Internal Media" << endl;
+                return false;
+            }
+            clieRom = std::move(image);
+        }
         const bool hplx = profile->detect == DeviceDetect5::hplxRom;
         if (hplx && (contents.nor.size() != HpLx::romBytes ||
                      (!anySession && !HpLx::firmwareSize(contents.nor.data(), contents.nor.size())) ||
@@ -562,7 +596,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (hplx || siboSession || ipaq210 || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
+        if (hplx || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator) return true;
         if (profile->detect == DeviceDetect5::h4350Updater) {
             if (nor.size || nand.size != H4350Doc::rawBytes || !ram.size || !savestate.size) {
                 cerr << "HP iPAQ h4350 session requires its DiskOnChip, RAM and saved machine state" << endl;
@@ -607,7 +641,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     bool readSession(const Options& options, Buffer& nor, Buffer& nand, Buffer& ram,
                      Buffer& savestate, uint32_t& ramSize, RomInfo5& romInfo,
                      optional<DisplayMode>& displayMode, DeviceType5& requestedDevice,
-                     DeviceType5& sessionDevice, bool& embeddedCard, std::string& sessionFolder) {
+                     DeviceType5& sessionDevice, bool& embeddedCard, std::string& sessionFolder,
+                     std::optional<clieHheFirmware::RomImage>& clieRom) {
         const std::filesystem::path path(options.norOrSession);
         frondSession::Contents contents;
         std::filesystem::path folder;
@@ -630,7 +665,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                    options.cardSwap ? &swap : nullptr)) {
             sessionFolder = folder.string();
             return applySession(contents, folder, nor, nand, ram, savestate, ramSize, romInfo,
-                                displayMode, requestedDevice, sessionDevice, embeddedCard, options);
+                                displayMode, requestedDevice, sessionDevice, embeddedCard, options, clieRom);
         }
 
         // A folder that didn't load is not read as a file. When it holds a card file, that is the
@@ -665,6 +700,25 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const auto* image = norOrSessionData.get();
+        const auto* requestedProfile = deviceProfile5(requestedDevice);
+        const bool namedClie = requestedProfile && requestedProfile->detect == DeviceDetect5::clieHheSplit;
+        if (namedClie || (requestedDevice == deviceTypeInvalid && norOrSessionLen >= 4 &&
+                          std::memcmp(image, "PK\x03\x04", 4) == 0)) {
+            clieHheFirmware::RomImage firmware;
+            string why;
+            if (!clieHheFirmware::Build(image, norOrSessionLen, firmware, why, namedClie && options.anyFirmware)) {
+                cerr << "CLIÉ split ROM: " << why << endl;
+                return false;
+            }
+            if ((namedClie && clieDevice(firmware.info.model) != requestedDevice) || options.nand) {
+                cerr << "Give the matching CLIÉ split ROM archive as the only firmware file" << endl;
+                return false;
+            }
+            requestedDevice = clieDevice(firmware.info.model);
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            clieRom = std::move(firmware);
+            return true;
+        }
         const bool ipaqUpdate = norOrSessionLen == ipaq210Nand::imageBytes &&
             std::memcmp(image, "\x01\x01\x03\x00", 4) == 0 &&
             std::memcmp(image + 4, "HMIT", 4) == 0;
@@ -1116,8 +1170,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         bool embeddedCard = false;
         DeviceType5 sessionDevice = DeviceType5::deviceTypeInvalid;
         string sessionFolder;
+        std::optional<clieHheFirmware::RomImage> clieRom;
         if (!readSession(options, nor, nand, memory, savestate, ramSize, romInfo, displayMode,
-                         requestedDevice, sessionDevice, embeddedCard, sessionFolder))
+                         requestedDevice, sessionDevice, embeddedCard, sessionFolder, clieRom))
             return false;
         const string sessionPath = sessionFolder.empty() ? string() : string(options.norOrSession);
         const DeviceType5 deviceType = sessionDevice != DeviceType5::deviceTypeInvalid
@@ -1133,6 +1188,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
         const bool hplx = deviceType == deviceTypeHp360lx;
         const bool ipaq210 = deviceType == deviceTypeIpaq210;
+        const bool clieHhe = clieRom.has_value();
+        const bool clieUnsupported = clieHhe && !clieRom->info.supported;
         if (options.ipaqUart && (!ipaq210 ||
             (*options.ipaqUart != "btuart" && *options.ipaqUart != "stuart") ||
             serialConfig.kind == HostSerial::Kind::off || serialConfig.kind == HostSerial::Kind::syncManager)) {
@@ -1227,7 +1284,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
-        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || ipaq210;
+        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || ipaq210 || clieHhe;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if ((!spitz && (options.spitzProm || options.microdrive)) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
@@ -1248,7 +1305,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              deviceProfile5(deviceType)->detect != DeviceDetect5::norSize);
-        const bool identityFailed = !spitz && !ipaq210 && (
+        const bool identityFailed = !spitz && !ipaq210 && !clieHhe && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -1309,11 +1366,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (ipaq210) {
             cerr << "device: hp-ipaq-210 (raw NAND, " << nand.size << " bytes)" << endl;
+        } else if (clieHhe) {
+            cerr << "device: " << deviceName5(deviceType) << " (split ROM archive)" << endl;
         } else if (!rx1950 && !spitz && !mde) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !hplx && !siboDevice && !mde && !ipaq210 && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!anyRom && !spitz && !revo && !z22 && !treo && !h4350 && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -1378,7 +1437,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || hplx))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || h4350 || hplx || clieHhe))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -1399,7 +1458,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+        auto firmwareError = clieHhe ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
             sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || ipaq210, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
@@ -1423,7 +1482,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !hplx && !siboDevice && !mde && !ipaq210) {
+        if (!deviceProfileRunnerEligible5(deviceType) && !rx1950 && !spitz && !revo && !h4350 && !hplx && !siboDevice && !mde && !ipaq210 && !clieHhe) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -1493,6 +1552,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         SoC* soc = nullptr;
+        std::unique_ptr<SocHhe> clieMachine;
         unique_ptr<SocSibo> sibo;
         unique_ptr<deviceEmulator::Soc> mdeSoc;
         if (mde) {
@@ -1544,6 +1604,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             soc = mdeSoc.get();
+        } else if (board == DeviceBoard5::sonyHhe) {
+            if (!clieRom || options.gdbPort || options.experimentalFastAudio) {
+                cerr << "CLIÉ requires its split ROM. GDB and fast audio are unavailable." << endl;
+                return false;
+            }
+            const bool repeatable = options.emulatedTime || options.runFor || options.script;
+            string why;
+            clieMachine.reset(SocHhe::Create(deviceType, static_cast<const uint8_t*>(nor.data), nor.size,
+                                            std::move(*clieRom), sessionDevice != deviceTypeInvalid, repeatable, why));
+            clieRom.reset();
+            if (sessionDevice == deviceTypeInvalid) delete[] static_cast<uint8_t*>(nor.data);
+            else free(nor.data);
+            if (!clieMachine) {
+                cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
+                return false;
+            }
+            soc = clieMachine.get();
+            if (!clieMachine->SetFastEngine(fastEngine)) cerr << "the Fast engine isn't built in here, running Exact" << endl;
         } else if (board == DeviceBoard5::imx1Zodiac) {
             // The Zodiac's machine has its own options and no GDB stub, fast audio or replay yet.
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
@@ -1797,7 +1875,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // A Treo made with --any-firmware (the apps' "Other" firmware) records the flag even with a stock IPL, and has
         // no messaging; the apps read the same record from the session.
         const bool anyFirmwareRecorded = (anyRom && (identityFailed || sessionAnyFirmware || ((treo || ipaq210) && sessionDevice == deviceTypeInvalid))) ||
-                                         (mdeImage && mdeImage->os == deviceEmulator::Os::custom);
+                                         (mdeImage && mdeImage->os == deviceEmulator::Os::custom) || clieUnsupported;
         if (treo && anyFirmwareRecorded && options.messagingFolder)
             cerr << "Palm Treo 650: messaging is off on other firmware" << endl;
         if (treoVariant == treo650Firmware::Variant::Gsm120 && !(treo && anyFirmwareRecorded) &&
@@ -1823,12 +1901,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (soc->CradleSupported()) soc->SetCradle(true);
 
         if (auto* chip = soc->GetNand()) {
-            if (nandFromMalloc)
-                nandSetDataRelease(chip, [](void* p) { free(p); });
-            else
-                nandSetDataRelease(chip, [](void* p) { delete[] static_cast<uint8_t*>(p); });
+            if (!clieHhe) {
+                if (nandFromMalloc) nandSetDataRelease(chip, [](void* p) { free(p); });
+                else nandSetDataRelease(chip, [](void* p) { delete[] static_cast<uint8_t*>(p); });
+            }
             if (nandMedia && !h4350 && !frondNand::attachFile(chip, sessionFolder, *nandMedia)) {
                 cerr << "session NAND file is missing or unreadable" << endl;
+                return false;
+            }
+            if (clieMachine && nandMedia && !clieMachine->UpgradeNand()) {
+                cerr << "could not upgrade CLIÉ Internal Media" << endl;
                 return false;
             }
             if (sessionDevice != deviceTypeInvalid && !h4350 && nandRawBytes(chip) == palmZ22NandBytes5 &&
@@ -1901,10 +1983,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (managed) frondNative::managedMicrodriveFolder() = folder;
         }
         if (options.spitzMmc && !socPxa->SetSpitzMmcCard(true)) return false;
-        auto* memoryStick = socPxa ? socPxa->GetMemoryStick() : nullptr;
+        auto* memoryStick = soc->GetMemoryStick();
         if (msProCard) {
             if (!frondNative::attachMsPro(memoryStick, false) ||
-                (msSwapped && !msCtrlrProtect(memoryStick, msProtect))) {
+                ((msSwapped || clieHhe) && !msCtrlrProtect(memoryStick, msProtect))) {
                 cerr << "session Memory Stick Pro could not be attached" << endl;
                 return false;
             }
@@ -1914,7 +1996,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             std::error_code ec;
             if (std::filesystem::is_regular_file(msPath, ec)) {
                 const bool attached = frondNative::attachClassicFile(memoryStick, msPath, frondNative::slotCards().msIdentity,
-                                                                     !msSwapped, msSwapped && msProtect);
+                                                                     !msSwapped, (msSwapped || clieHhe) && msProtect);
                 if (!attached) {
                     cerr << "session Memory Stick sidecar is missing or unreadable" << endl;
                     return false;
@@ -2364,12 +2446,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (hasCamera) {
             commandContext.camera = &camera;
             camera.attach = [&](const CameraSource* source) {
-                auto* machine = static_cast<SocPXA*>(soc);
-                if (machine->PowerSleeping()) return false;
-                machine->SetCameraSource(source);
+                if (soc->PowerSleeping()) return false;
+                if (clieMachine) clieMachine->SetCameraSource(source);
+                else socPxa->SetCameraSource(source);
                 return true;
             };
-            camera.detach = [&] { static_cast<SocPXA*>(soc)->SetCameraSource(nullptr); };
+            camera.detach = [&] {
+                if (clieMachine) clieMachine->SetCameraSource(nullptr);
+                else socPxa->SetCameraSource(nullptr);
+            };
         }
         HostSerial serial;
         commandContext.serial = &serial;
@@ -2474,14 +2559,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         if (options.bluetooth) {
             const auto& path=*options.bluetooth;
-            if (!capabilities.bluetooth ||
-                (path!="off" && (!frondPosix::IsAbsolutePath(path) || path.find(char(0))!=string::npos))) {
-                cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a device with Bluetooth" << endl;return false;
+            if (clieMachine && !clieMachine->HasBluetooth()) {
+                cout << "bluetooth: unavailable" << endl;
+            } else {
+                if (!capabilities.bluetooth ||
+                    (path!="off" && (!frondPosix::IsAbsolutePath(path) || path.find(char(0))!=string::npos))) {
+                    cerr << "--bluetooth needs off or an absolute virtual controller Unix socket path on a device with Bluetooth" << endl;return false;
+                }
+                if (!soc->SetBluetooth(path=="off"?string():path,commandContext.bluetoothError)) {
+                    cerr << "bluetooth: " << commandContext.bluetoothError << endl;return false;
+                }
+                cout << "bluetooth: " << soc->BluetoothState() << endl;
             }
-            if (!soc->SetBluetooth(path=="off"?string():path,commandContext.bluetoothError)) {
-                cerr << "bluetooth: " << commandContext.bluetoothError << endl;return false;
-            }
-            cout << "bluetooth: " << soc->BluetoothState() << endl;
         }
         UsbHostBridge usb;
         commandContext.usb = &usb;
@@ -2981,7 +3070,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     const uint64_t time = soc->GetTime();
                     const bool timedOut = time >= ejectedAt && time - ejectedAt >= swapInsertLimit;
                     if (sdInsertPending || msInsertPending) {
-                        if (!awakeAt && !(socPxa && socPxa->PowerSleeping())) awakeAt = time;
+                        const bool sleeping = (socPxa || clieMachine) && soc->PowerSleeping();
+                        if (!awakeAt && !sleeping) awakeAt = time;
                         const bool handled = !sdInsertPending || soc->SdRemovalHandled().value_or(true);
                         if ((awakeAt && time - *awakeAt >= swapInsertDelay && handled) || timedOut) {
                             bool inserted = false;
@@ -3274,7 +3364,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         microphone.SetDeviceThread({});
         microphone.CloseOnDeviceThread();
         if (hasMicrophone) soc->SetMicrophoneSource(nullptr);
-        if (hasCamera) static_cast<SocPXA*>(soc)->SetCameraSource(nullptr);
+        if (hasCamera) camera.detach();
         soc->SetPcmCapture(string());  // closes a pcm-capture file left open
         infrared.Stop();
         modem.Stop();

@@ -132,6 +132,7 @@ data class Device internal constructor(
     }
     // Palm OS device profiles use the core’s Palm guest services.
     val palmOs: Boolean get() = os == "palm-os"
+    val palmGuestServices: Boolean get() = palmOs && !clieHhe
     // Windows CE installs through the SD card.
     val installsToCard: Boolean get() = rx1950 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
@@ -177,6 +178,7 @@ data class Device internal constructor(
     // A 160-pixel screen is drawn at twice its pixel size at 1×.
     val lowRes: Boolean get() = width == 160
     val jogControls: Boolean get() = sideTabWidth > 0
+    val jogChoices: List<JogControls> get() = if (clieHhe) listOf(JogControls.SCREEN, JogControls.HIDDEN) else JogControls.entries
     val jogBesideButtons: Boolean get() = sideTabWidth > 0 && silkscreenHeight > 0
     private val pxaPalm: Boolean get() = when (id) {
         "palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-72" -> true
@@ -186,7 +188,7 @@ data class Device internal constructor(
     val networkSupported: Boolean get() = runs(NETWORK)
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
-    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210
+    val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 || (clieHhe && runs(HEADPHONES))
     val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
@@ -202,8 +204,10 @@ data class Device internal constructor(
     val nandBoot: Boolean get() = detectKind == 5
     val singleNand: Boolean get() = nandBoot || h4350
     val hasNand: Boolean get() = nandSize > 0
-    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210
+    val clieHhe: Boolean get() = cohort == "clie-hhe"
+    val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieHhe
     val firmwareLabel: String get() = when {
+        clieHhe -> "Split ROM ZIP archive"
         ipaq210 -> "HPImage.bin"
         treo650 -> "Firmware updater (ZIP or EXE)"
         h4350 -> "DiskOnChip image"
@@ -229,7 +233,7 @@ data class Device internal constructor(
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator
+    val gdbServer: Boolean get() = !clieHhe && !zodiac && !rx1950 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID
@@ -253,7 +257,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || singleNand || deviceEmulator || ipaq210 || treo650
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || singleNand || deviceEmulator || ipaq210 || treo650 || clieHhe
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })
@@ -277,6 +281,11 @@ data class Device internal constructor(
         const val SERIAL_KEYBOARD = "serial-keyboard"
         const val COMPACT_FLASH = "compact-flash"
         const val USB_HOST = "usb-host"
+        const val HEADPHONES = "headphones"
+        const val ATRAC = "atrac"
+        const val SMAF = "smaf"
+        const val PHS = "phs"
+        const val WIRED_REMOTE = "wired-remote"
         // The same words as the core's deviceHardwareReason5, deviceAbsentReason5 and deviceImageReason5.
         const val HARDWARE_REASON = "Not emulated yet"
         const val UNSUPPORTED_REASON = "Not supported yet"

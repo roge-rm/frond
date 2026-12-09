@@ -132,17 +132,6 @@ static CameraSensorOutput pxaQciPrvSensorOutput(const PxaQci *q) {
     return q->mt9v111 ? mt9v111Output(q->mt9v111, clock) : ov9640Output(q->ov9640, clock);
 }
 
-// RGB24 to YCbCr, full range BT.601 as in JFIF, in 16.16 fixed point: the Zire 72 ROM leaves
-// OV9640 COM15 at its power-on 00-FF range.
-static void pxaQciPrvYcc(const uint8_t *p, int &y, int &cb, int &cr) {
-    const int r = p[0], g = p[1], b = p[2];
-    y = (19595 * r + 38470 * g + 7471 * b + 32768) >> 16;
-    cb = ((-11059 * r - 21709 * g + 32768 * b + 32768) >> 16) + 128;
-    cr = ((32768 * r - 27439 * g - 5329 * b + 32768) >> 16) + 128;
-    cb = std::clamp(cb, 0, 255);
-    cr = std::clamp(cr, 0, 255);
-}
-
 // Builds the frame's bus bytes from the picture and splits them into the three planes as
 // CICR1 asks: planar YCbCr 4:2:2 (bit 10, COLOR_SP 2) takes Cb, Y, Cr, Y bus order; every
 // other mode stores the bus bytes in FIFO 0 as they come.
@@ -165,8 +154,8 @@ static void pxaQciPrvRender(PxaQci *q) {
             uint8_t bus[4];
             if (format == CameraBusFormat::yuv422) {
                 int y0, y1, cb0, cb1, cr0, cr1;
-                pxaQciPrvYcc(a, y0, cb0, cr0);
-                pxaQciPrvYcc(b, y1, cb1, cr1);
+                cameraRgbToYcc(a, y0, cb0, cr0);
+                cameraRgbToYcc(b, y1, cb1, cr1);
                 const uint8_t u = uint8_t((cb0 + cb1 + 1) / 2), v = uint8_t((cr0 + cr1 + 1) / 2);
                 switch (q->frameOrder) {
                     case 0: bus[0] = y0; bus[1] = u; bus[2] = y1; bus[3] = v; break;  // YUYV

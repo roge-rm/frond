@@ -151,7 +151,8 @@ class FatImage {
     // A fresh FAT12 or FAT16 file system over the whole card (fatLayout), in one commit: the
     // partition table, boot sector, both FATs and the root folder with the volume label. A classic
     // stick gets the TG50's own layout instead (storage/ClassicStick.h), with no label.
-    static void format(Blocks& blocks, const std::string& label = "FROND") {
+    static void format(Blocks& blocks, const std::string& label = "FROND",
+                       std::optional<fat::Stamp> when = {}) {
         if (blocks.formatStick()) return;
         const auto l = fatLayout(blocks.length());
         Sectors out;
@@ -219,7 +220,7 @@ class FatImage {
         auto& root = sector(rootAt);
         std::memcpy(root.data(), name.data(), 11);
         root[11] = 0x08;
-        fat::putStamp(root.data(), fat::stampNow());
+        fat::putStamp(root.data(), when ? *when : fat::stampNow());
         blocks.commit(out);
     }
 

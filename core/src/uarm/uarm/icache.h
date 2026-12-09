@@ -22,6 +22,8 @@ struct icache* icacheInit(struct ArmMem* mem, struct ArmMpu* mpu);
 // XScale has two 32-byte fetch buffers even when instruction caching is disabled.
 constexpr unsigned ICACHE_FETCH_STATE_WORDS = 19;
 void icacheConfigureArm920(struct icache* ic);
+void icacheConfigureArm926(struct icache* ic);
+void icacheArm926InvalSetWay(struct icache* ic, uint32_t operand);
 void icacheArm920Control(struct icache* ic, bool enabled, bool roundRobin);
 // Fast: fetches go to word first and the model keeps no lines; null for Exact.
 // The CPU's FCSE PID, which the ARM920T's fetches add to VAs below 32 MB.

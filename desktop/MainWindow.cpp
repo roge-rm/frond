@@ -515,6 +515,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     auto* danaPending = new QLabel(root);
     danaPending->setObjectName("danaPendingPeripherals"); danaPending->setEnabled(false); connectionsLayout->addWidget(danaPending);
+    connectionsLayout->addWidget(cliePendingRow(root, "cliePendingConnections"));
     // One row: the card in the slot (opens the picker), its state when the buttons don't say it
     // (Ejected, or why there's no button) and the card's buttons. A linked card held elsewhere
     // shows where it is, and Insert once it is free.
@@ -1203,6 +1204,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     audioNote->setEnabled(false);
     audioNote->setWordWrap(true);
     audioGrid->addWidget(audioNote, 8, 0, 1, 3);
+    audioGrid->addWidget(cliePendingRow(root, "cliePendingAudio"), 9, 0, 1, 3);
     for (auto* w : std::initializer_list<QWidget*>{psionModelBox, rumbleToggle, fastAudioToggle}) runningButtons << w;
     // These only change the machine's settings; the core reads them when it starts.
     auto savedSetting = [this](auto change) {
@@ -1469,6 +1471,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "On the Pilots, F1 to F4 are Date Book, Address, To Do and Memo Pad, and the up and down arrows scroll.\n"
                "On the Sony CLIÉ TG50, F1 to F4 are Date Book, Address, To Do and Memo Pad, F5 is the voice button, F6 is Home, and left and right Alt are Blue and Red.\n"
                "On the Sony CLIÉ T415, F1 to F4 are Date Book, Address, To Do and Memo Pad, Page Up and Page Down turn the Jog Dial, End presses it, and Home is the Jog Dial's Back.\n"
+               "On the CLIÉ UX50, UX40, TH55 and VZ90, Page Up and Page Down turn the jog, End presses it, and Home is Back. The UX50 and UX40 take typing from the host keyboard.\n"
                "On the Tapwave Zodiac, the arrow keys push the stick, Enter and F10 press its centre, F1 to F4 are the Action buttons (bottom, right, left, top), F6 is Home, F7 is Function, and F8 and F9 are the left and right triggers.\n"
                "On the HP iPAQ rx1950, F5 is the record button.\n"
                "On the Psions, the host keyboard is the device's keyboard, by key position: Alt is Fn, F1 and the Menu key are Menu, Escape is Esc, and Backspace and Delete are Delete.\n"
@@ -2300,12 +2303,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 return;
             }
         }
-        if ((command == "sd-state" || command == "ms-state" || protectedStart || firstDone) && !stopping) {
+        if ((command == "sd-state" || command == "ms-state" || command == "ms-protection" || protectedStart || firstDone) && !stopping) {
             if (cfNetworkSlot && !zaurusCfKnown &&
                 send(zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state")) return;
-            send(command == "ms-state" && cardPresent && !m68k ? "ms-protection" : "network-state"); return;
+            if (command == "ms-state" && cardPresent && !m68k && send("ms-protection")) return;
+            if (int(runningDevice) == deviceTypeClieVZ90 && !zaurusCfKnown &&
+                frondFirmware::runs(runningDevice, DeviceHardware5::compactFlash) && send("cf-state")) return;
+            send("network-state"); return;
         }
-        if (command == "ms-protection" && !stopping) { send("network-state"); return; }
         // The Dana's USB port always gets the machine's choice, Off included, since a session brings the
         // device it was saved with.
         if ((command == "network-state" || (command == "network-mode" && moduleStartPending)) && !stopping) {
@@ -2485,6 +2490,7 @@ void MainWindow::refresh() {
     pending->setText(pendingUsb);
     pending->setToolTip(frondFirmware::hardwareReason());
     pending->setVisible(!pendingUsb.isEmpty());
+    updateCliePendingRows(this, currentDevice());
     printerPanel->setSupported(caps.usbPrinter, caps.usbWifi);
     printerPanel->setModuleSupported(caps.builtInWifi);
     printerPanel->setEnabled(running && !stopping);
@@ -2506,9 +2512,11 @@ void MainWindow::refresh() {
     const bool enabled = client.available() && !busy && !stopping && exchangeStage == ExchangeStage::None;
     for (auto* w : runningButtons) w->setEnabled(enabled);
     saveCopyButton->setEnabled(enabled && !frondFirmware::isZaurus(currentDevice()));
-    microphoneToggle->setEnabled(enabled && caps.microphone);
+    microphoneToggle->setEnabled(enabled && frondFirmware::runs(currentDevice(), DeviceHardware5::microphone));
     microphoneToggle->setChecked(running && microphoneArmed);
-    cameraBox->setEnabled(enabled && frondFirmware::profile(currentDevice()).frontend.camera);
+    cameraBox->setEnabled(enabled && frondFirmware::runs(currentDevice(), DeviceHardware5::camera));
+    part(cameraBox, DeviceHardware5::camera, {});
+    part(cameraLabel, DeviceHardware5::camera, {});
     soundToggle->setEnabled(enabled && caps.sound);
     soundToggle->setChecked(caps.sound && runningPreferences.audio);
     const bool headphonesSupported = frondFirmware::headphonesSupported(currentDevice());
@@ -2602,8 +2610,7 @@ void MainWindow::refresh() {
     const auto& jogFrontend = frondFirmware::profile(currentDevice()).frontend;
     shown(frondSessions::jogControlsShown(jogFrontend), {jogLabel, jogBox});
     shown(frondSessions::jogLandscapeShown(jogFrontend), {jogLandscapeLabel, jogLandscapeBox});
-    jogBox->setItemText(jogBox->findData(int(frondSessions::JogControls::keyboard)),
-        frondSessions::jogControlsLabel(frondSessions::JogControls::keyboard, frondSessions::jogBesideButtons(jogFrontend)));
+    fillJogPlacementBox(jogBox, currentDevice());
     shown(true, {speedLabel, speedBox});
     shown(frondFirmware::engineChoice(currentDevice()), {engineLabel, engineBox, engineNote});
     engineBox->setCurrentIndex(runningPreferences.fastEngine ? 1 : 0);
@@ -2646,9 +2653,10 @@ void MainWindow::refresh() {
             if (auto* item = model->item(row)) item->setEnabled(on);
         if (auto* view = qobject_cast<QListView*>(combo->view())) view->setRowHidden(row, !on);
     };
-    const bool hotSyncAvailable = syncAvailable && frondDesktopSync::cradleHotSync(currentDevice());
+    const bool hotSyncAvailable = syncAvailable && frondDesktopSync::serialHotSync(currentDevice());
     const bool usbSyncAvailable = syncAvailable && frondDesktopSync::usbHotSync(currentDevice());
     offerMode(serial, "sync", hotSyncAvailable);
+    serial->setItemData(serial->findData("sync"), clieSerialSyncTip(currentDevice()), Qt::ToolTipRole);
     if (!hotSyncAvailable && serial->currentData() == "sync") serial->setCurrentIndex(serial->findData("off"));
     const bool faxFitted = sibo::supportsThreeFax(int(currentDevice())) && !sessionPath.isEmpty() &&
                            QFileInfo(runningMachineDir() + "/cards/" + sibo::threeFaxRomFile).isFile();
@@ -2677,7 +2685,7 @@ void MainWindow::refresh() {
     h4350BatteryDoor->setEnabled(enabled && !h4350BatteryDoorState.isEmpty());
     h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
     usbLabel->setText(h4350 ? tr("USB ActiveSync") : usbNetwork ? tr("USB") : tr("USB HotSync"));
-    usbLabel->setToolTip(h4350 ? frondFirmware::hardwareTip(currentDevice(), DeviceHardware5::usb) : QString());
+    part(usbLabel, DeviceHardware5::usb, {});
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
     // A port field shows only for the mode that uses it.
     usbPort->setVisible((has(DeviceHardware5::usb) || zaurus) && (!usbNetwork || ipaq210) && usb->currentData() == "tcp");
@@ -2691,17 +2699,24 @@ void MainWindow::refresh() {
     irda->setEnabled(editable && caps.infrared && !keyboard->isChecked());
     irdaPort->setEnabled(caps.infrared && !keyboard->isChecked() && irda->currentData()=="tcp"); irdaPort->setReadOnly(!editable);
     if (has(DeviceHardware5::infrared)) irdaPort->setVisible(irda->currentData() == "tcp");
-    bluetooth->setEnabled(editable && caps.bluetooth);
-    bluetoothSocket->setEnabled(caps.bluetooth && bluetooth->currentData() == "socket"); bluetoothSocket->setReadOnly(!editable);
+    const bool bluetoothSupported = frondFirmware::runs(currentDevice(), DeviceHardware5::bluetooth) && !bluetoothImageMissing;
+    bluetooth->setEnabled(editable && bluetoothSupported);
+    bluetoothSocket->setEnabled(bluetoothSupported && bluetooth->currentData() == "socket"); bluetoothSocket->setReadOnly(!editable);
     if (has(DeviceHardware5::bluetooth)) bluetoothSocket->setVisible(bluetooth->currentData() == "socket");
-    part(bluetooth, DeviceHardware5::bluetooth, {});
+    const auto bluetoothTip = bluetoothImageMissing ? QString::fromLatin1(deviceImageReason5) : QString();
+    part(bluetooth, DeviceHardware5::bluetooth, bluetoothTip);
+    part(bluetoothLabel, DeviceHardware5::bluetooth, bluetoothTip);
+    part(bluetoothSocket, DeviceHardware5::bluetooth, bluetoothTip);
     // Which card buttons show follows the card's state, as on Android.
     const bool memoryStick = this->memoryStick();
     const bool supported = storageSupported();
     const bool second = secondSlot();
     storageHeading->setText(second ? tr("Card 1") : memoryStick ? tr("Memory Stick") : tr("SD card"));
     panels->setTitle(1, tr("Storage"));
-    internalButton->setEnabled(enabled && !internalFiles);
+    const bool clieHhe = frondFirmware::isClieHhe(currentDevice());
+    const auto clieFilesTip = clieHhe ? QString::fromLatin1(deviceUnsupportedReason5) : QString();
+    internalButton->setEnabled(enabled && !internalFiles && !clieHhe);
+    internalButton->setToolTip(clieFilesTip);
     auto traits = runningRules::traitsFor(currentDevice(), powerSupported);
     traits.syncManager = protocol != frondDesktopSync::Protocol::none;
     const bool guest = traits.guestServices;
@@ -2711,7 +2726,7 @@ void MainWindow::refresh() {
     appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall && !h4350);
     appsPanel->setPackageQueue(zaurus);
     appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall
-                             ? QString() : runningRules::notOnDeviceReason());
+                             ? QString() : clieHhe ? clieFilesTip : runningRules::notOnDeviceReason());
     zaurusSdFamilyRow->setVisible(zaurus && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
@@ -2727,10 +2742,11 @@ void MainWindow::refresh() {
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     const bool palmBackups = frondFirmware::palmOs(currentDevice()) && frondFirmware::guestServices(currentDevice()) &&
                              !frondFirmware::isTreo(currentDevice());
-    palmBackupButton->setVisible(palmBackups);
-    palmRestoreButton->setVisible(palmBackups);
-    palmBackupButton->setEnabled(enabled && !internalFiles && !internalJob.active && !palmBackup.active);
-    palmRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active && !palmBackup.active);
+    for (auto* button : {palmBackupButton, palmRestoreButton}) {
+        button->setVisible(palmBackups || clieHhe);
+        button->setEnabled(palmBackups && enabled && !internalFiles && !internalJob.active && !palmBackup.active);
+        button->setToolTip(clieFilesTip);
+    }
     zaurusUsbDrivePanel->setVisible(zaurus);
     zaurusUsbDrivePanel->setEnabled(enabled);
     zaurusUsbDriveState->setText(!zaurusUsbDriveKnown ? tr("Not known") :
@@ -3241,7 +3257,8 @@ void MainWindow::liveDisplay(const QString& what) {
             rumbleToggle->setChecked(runningPreferences.rumble);
             fastAudioToggle->setChecked(runningPreferences.fastAudio && frondAudio::lowLatencyAvailable(currentDevice()));
         }
-        jogBox->setCurrentIndex(std::max(0, jogBox->findData(int(runningPreferences.jogControls))));
+        const int jog = jogBox->findData(int(runningPreferences.jogControls));
+        jogBox->setCurrentIndex(jog >= 0 ? jog : jogBox->findData(int(frondSessions::JogControls::screen)));
         jogLandscapeBox->setCurrentIndex(std::max(0, jogLandscapeBox->findData(int(runningPreferences.jogLandscape))));
         speedBox->setCurrentIndex(std::max(0, speedBox->findData(frondSessions::speedForCore(
             runningPreferences, frondFirmware::runs68k(currentDevice())))));
@@ -3862,7 +3879,7 @@ void MainWindow::editSession(const QString& path) {
     {
         const auto protocol = frondDesktopSync::protocol(device);
         const bool hotSync = frondDesktopSync::available(protocol) && protocol == frondDesktopSync::Protocol::hotSync;
-        dialog.controls->offerSync(frondDesktopSync::cradleHotSync(device), hotSync && !irSyncRefused.contains(canonicalSession(path)));
+        dialog.controls->offerSync(frondDesktopSync::serialHotSync(device), hotSync && !irSyncRefused.contains(canonicalSession(path)));
     }
     if (frondDesktopSync::available(frondDesktopSync::protocol(device))) {
         auto* sync = new QPushButton(tr("Sync settings…"), &dialog);
@@ -4532,8 +4549,10 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         syncMachineId = frondDesktopSync::machineId(target, syncMachineError);
         if (!syncMachineId.isEmpty()) arguments << "--sync-machine" << syncMachineId;
     }
+    const bool clieSerialUnavailable = frondFirmware::isClieHhe(startDevice) && !frondDesktopSync::serialHotSync(startDevice);
+    if ((syncMachineId.isEmpty() || clieSerialUnavailable) && serial->currentData() == "sync")
+        serial->setCurrentIndex(serial->findData("off"));
     if (syncMachineId.isEmpty()) {
-        if (serial->currentData() == "sync") serial->setCurrentIndex(serial->findData("off"));
         if (usb->currentData() == "sync") usb->setCurrentIndex(usb->findData("off"));
         if (irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
     }
@@ -4758,6 +4777,14 @@ void MainWindow::loadBluetoothSettings() {
     if (value.startsWith("socket:")) bluetoothSocket->setText(value.mid(7));
 }
 void MainWindow::showBluetooth(const QString& state) {
+    const bool imageMissing = int(currentDevice()) == deviceTypeClieTH55 && state == "unavailable";
+    const bool changed = imageMissing != bluetoothImageMissing;
+    bluetoothImageMissing = imageMissing;
+    if (imageMissing) {
+        bluetoothState->clear();
+        if (changed) { attachBluetooth(); refresh(); }
+        return;
+    }
     // Through the hub its status shows instead of the socket.
     if (!state.isEmpty() && state != "off" && bluetoothViaHub() && bluetoothCore == bluetoothArgument()) {
         bluetoothState->setText(bluetoothLinkText); refresh(); return;
@@ -4765,7 +4792,7 @@ void MainWindow::showBluetooth(const QString& state) {
     bluetoothState->setText(state.isEmpty() || state=="off" ? QString() : tr("Bluetooth: %1").arg(state));
 }
 void MainWindow::attachBluetooth() {
-    const bool wanted = client.running() && frondFirmware::capabilities(runningDevice).bluetooth && bluetoothViaHub() &&
+    const bool wanted = client.running() && !bluetoothImageMissing && frondFirmware::capabilities(runningDevice).bluetooth && bluetoothViaHub() &&
                         !bluetoothArgument().startsWith("off");
     if (!wanted) {
         link.setSticky("bt", {}); bluetoothAttach = {}; bluetoothListening = false;
@@ -4801,7 +4828,7 @@ void MainWindow::attachBluetooth() {
 }
 // Points the core at the hub's socket once the hub listens there and the core is free.
 void MainWindow::applyBluetoothLink() {
-    if (!client.running() || stopping || !bluetoothViaHub() || !bluetoothListening || !bluetoothSent.isEmpty()) return;
+    if (!client.running() || stopping || bluetoothImageMissing || !bluetoothViaHub() || !bluetoothListening || !bluetoothSent.isEmpty()) return;
     const auto argument = bluetoothArgument();
     if (argument == bluetoothCore || !client.available()) return;
     if (send("bluetooth-mode", argument)) bluetoothSent = argument;

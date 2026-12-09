@@ -31,10 +31,8 @@ class ReadOnlyGuest {
             sdPages = copy(sdCardDirtyPages());
             sdDirty = sdCardIsDirty();
         }
-        if (auto* pxa = dynamic_cast<SocPXA*>(&soc)) {
-            if (auto* ms = pxa->GetMemoryStick())
-                msPinned = msCtrlrSaveCheckpoint(ms, msPin, msProtect);
-        }
+        if (auto* ms = soc.GetMemoryStick())
+            msPinned = msCtrlrSaveCheckpoint(ms, msPin, msProtect);
         syscallDispatchBeginRecovery(soc.GetSyscallDispatch());
     }
     // Keep successful install/launch changes and end recovery/I/O freezing now.
@@ -63,12 +61,8 @@ class ReadOnlyGuest {
             restore(sdCardDirtyPages(), sdPages);
             sdCardSetDirty(sdDirty);
         }
-        if (msPinned) {
-            if (auto* pxa = dynamic_cast<SocPXA*>(&soc)) {
-                if (auto* ms = pxa->GetMemoryStick(); ms && msCtrlrPresent(ms))
-                    msCtrlrRestoreCheckpoint(ms, msPin, msProtect);
-            }
-        }
+        if (auto* ms = soc.GetMemoryStick(); msPinned && msCtrlrPresent(ms))
+            msCtrlrRestoreCheckpoint(ms, msPin, msProtect);
         soc.SetFramebufferDirty();
     }
     ReadOnlyGuest(const ReadOnlyGuest&) = delete;

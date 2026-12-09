@@ -63,6 +63,9 @@ uint32_t jitRun(FrondJit *jit, uint32_t *regs, uint32_t &cpsr, uint32_t cycles, 
 // Taken branches before a FROND_JIT_QUEUED retry.
 unsigned jitQueuedBranches(const FrondJit *jit);
 // The instructions the last jitRun ran, a Thumb pair counted 2 (ARM920T); its clocks elsewhere.
+bool jitArm926Plain(uint32_t word, bool thumb, uint32_t pc);
+uint32_t jitArm926Run(FrondJit*, uint32_t* regs, uint32_t& cpsr, uint32_t cycles,
+                       uint32_t line, const uint32_t* words);
 uint32_t jitLastInstructions(const FrondJit *jit);
 // Whether the last jitRun ended with FROND_JIT_BUDGET at a privilege change (an exception return, MSR CPSR or
 // SWI), with the CPU now at the other level.

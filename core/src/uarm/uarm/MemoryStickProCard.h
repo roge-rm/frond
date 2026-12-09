@@ -28,7 +28,10 @@ class MemoryStickProCard {
  public:
     enum : uint8_t { CED = 0x80, ERR = 0x40, BREQ = 0x20, CMDNK = 0x01 };
     enum : uint32_t { Idle = 0, Reading = 1, Writing = 2, Attribute = 3 };
-    enum : uint8_t { ReadData = 0x20, WriteData = 0x21, ReadAttribute = 0x24, Stop = 0x25, Format = 0x10 };
+    enum : uint8_t {
+        Format = 0x10, Sleep = 0x11, Wake = 0x12,
+        ReadData = 0x20, WriteData = 0x21, ReadAttribute = 0x24, Stop = 0x25
+    };
     struct State {
         std::array<uint8_t, 32> reg{};
         std::array<uint8_t, 512> page{};
@@ -100,6 +103,9 @@ class MemoryStickProCard {
             Interrupt(BREQ);
             return true;
          }
+         case Sleep: case Wake:
+            Finish(CED);
+            return true;
          case Stop:
             // The sector already requested still moves; the command ends after it.
             if (state.operation == Idle) Interrupt(CED);
@@ -135,7 +141,10 @@ class MemoryStickProCard {
             return size == 1 && Command(*in);
          case 0xd:
             if (size != 512 || state.operation != Writing || Interrupt() != BREQ) return false;
-            if (!store.write || !store.write(state.address, in)) { Finish(CED | ERR); return true; }
+            if (writeProtected || !store.write || !store.write(state.address, in)) {
+                Finish(CED | ERR);
+                return true;
+            }
             Advance();
             return true;
          default:

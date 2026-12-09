@@ -22,6 +22,11 @@ void icacheConfigureArm920(struct icache* ic) {
     std::memset(ic->arm920Victim, 0, sizeof(ic->arm920Victim));
 }
 
+void icacheConfigureArm926(struct icache* ic) {
+    icacheConfigureArm920(ic);
+    ic->arm926 = true;
+}
+
 void icacheConfigureArm710(struct icache* ic) {
     ic->arm710 = true;
     ic->arm920ContinuationCount = 0;
@@ -134,6 +139,7 @@ void icacheArm920Control(struct icache* ic, bool enabled, bool roundRobin) {
 
 // *from is the line the word was read from, or null when it came from elsewhere (prefetch with no line,
 // continuation, lean word, uncached read).
+template <bool arm926 = false>
 static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, unsigned size, bool privileged,
                                               uint_fast8_t* fsr, uint32_t* word, icache::Arm920Line** from) {
     *from = nullptr;
@@ -178,26 +184,26 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
         *fsr = 8;  // External abort on an instruction access.
         return false;
     }
-    const unsigned segment = (va >> 5) & 7;
-    const uint32_t* tags = ic->arm920Tags[segment];
-    auto& recent = ic->arm920Lines[segment][ic->arm920Recent[segment] & 63];
-    if (tags[ic->arm920Recent[segment] & 63] == maskLine(va)) {
-        *word = extract(recent.words[(va & 31) / 4]);
-        *from = &recent;
-        return true;
+    constexpr unsigned ways = arm926 ? 4 : 64;
+    const unsigned set = armCacheSet<arm926>(va);
+    const unsigned wayBase = armCacheWayBase<arm926>(set);
+    auto* tags = ic->arm920Tags[set & 7] + wayBase;
+    auto* lines = ic->arm920Lines[set & 7] + wayBase;
+    auto& last = ic->arm920Recent[set];
+    auto& hint = ic->arm920Hint[(va >> 5) & 2047];
+    const uint32_t base = maskLine(va);
+    unsigned index = last & (ways - 1);
+    const bool recentHit = tags[index] == base;
+    if (!recentHit) {
+        index = hint & (ways - 1);
+        if (tags[index] != base) {
+            if constexpr (arm926) index = arm926FindTag(tags, base);
+            else index = arm920FindTag(tags, base);
+        }
     }
-    uint8_t& hint = ic->arm920Hint[(va >> 5) & 2047];
-    auto& hinted = ic->arm920Lines[segment][hint & 63];
-    if (tags[hint & 63] == maskLine(va)) {
-        ic->arm920Recent[segment] = uint8_t(hint & 63);
-        *word = extract(hinted.words[(va & 31) / 4]);
-        *from = &hinted;
-        return true;
-    }
-    if (const unsigned index = icacheArm920Find(ic, segment, maskLine(va)); index < 64) {
-        auto& line = ic->arm920Lines[segment][index];
-        ic->arm920Recent[segment] = uint8_t(index);
-        hint = uint8_t(index);
+    if (index < ways) {
+        auto& line = lines[index];
+        if (!recentHit) last = hint = uint8_t(index);
         *word = extract(line.words[(va & 31) / 4]);
         *from = &line;
         return true;
@@ -210,24 +216,25 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
         }
     }
     unsigned victim;
-    if (ic->arm920RoundRobin) victim = ic->arm920Victim[segment]++ & 63;
+    if (ic->arm920RoundRobin) victim = ic->arm920Victim[set]++ & (ways - 1);
     else {
         // A repeatable pseudo-random victim, without a claim about hardware cycle timing.
         ic->arm920Random = ic->arm920Random * 1664525u + 1013904223u;
-        victim = (ic->arm920Random >> 24) & 63;
+        victim = (ic->arm920Random >> 24) & (ways - 1);
     }
-    auto& line = ic->arm920Lines[segment][victim];
+    auto& line = lines[victim];
 #ifdef FROND_DYNARMIC
     if (line.valid && ic->invalHook) ic->invalHook(ic->invalHookCtx, line.base, 32, true);
 #endif
     line.base = maskLine(va);
     std::memcpy(line.words, words, sizeof(words));
     line.valid = true;
-    ic->arm920Tags[segment][victim] = line.base;
+    tags[victim] = line.base;
     line.armDecoded = 0;
     line.armNote[0] = line.armNote[1] = line.armNote[2] = 0;
     line.thumbDecoded = 0;
-    ic->arm920Recent[segment] = uint8_t(victim);
+    line.arm926JitSlots = 0;
+    last = uint8_t(victim);
     hint = uint8_t(victim);
     ic->epoch++;
     *word = extract(words[(va & 31) / 4]);
@@ -238,6 +245,7 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
 bool icacheArm920Fetch(struct icache* ic, uint32_t va, unsigned size, bool privileged,
                        uint_fast8_t* fsr, uint32_t* word) {
     icache::Arm920Line* from;
+    if (ic->arm926) return icachePrvArm920Fetch<true>(ic, va, size, privileged, fsr, word, &from);
     return icachePrvArm920Fetch(ic, va, size, privileged, fsr, word, &from);
 }
 
@@ -340,6 +348,7 @@ void icacheArm920Apply(struct icache* ic, const Arm920SavedState& s) {
             to.armDecoded = 0;
             to.armNote[0] = to.armNote[1] = to.armNote[2] = 0;
             to.thumbDecoded = 0;
+            to.arm926JitSlots = 0;
         }
     ic->arm920Prefetched = false;
     ic->epoch++;
@@ -437,6 +446,7 @@ void icacheSetCost(struct icache* ic, bool on, uint8_t core) {
     for (auto& segment : ic->arm920Lines)
         for (auto& line : segment) {
             line.armDecoded = line.thumbDecoded = 0;
+            line.arm926JitSlots = 0;
             line.armNote[0] = line.armNote[1] = line.armNote[2] = 0;
         }
     icacheInval(ic);  // lines hold slots charged under the old setting
@@ -589,6 +599,15 @@ struct icache* icacheInit(struct ArmMem* mem, struct ArmMpu* mpu) {
     return ic;
 }
 
+void icacheArm926InvalSetWay(struct icache* ic, uint32_t operand) {
+    const unsigned set = armCacheSet<true>(operand);
+    const unsigned index = armCacheWayBase<true>(set) + (operand >> 30);
+    ic->arm920Lines[set & 7][index].valid = false;
+    ic->arm920Tags[set & 7][index] = 1;
+    icacheArm920DropPrefetch(ic);
+    ic->epoch++;
+}
+
 void icacheInvalAddr(struct icache* ic, uint32_t va) {
 #ifdef FROND_DYNARMIC
     if (ic->invalHook) ic->invalHook(ic->invalHookCtx, maskLine(va), 1u << CACHE_LINE_WIDTH_BITS, true);
@@ -601,6 +620,13 @@ void icacheInvalAddr(struct icache* ic, uint32_t va) {
             buffer.host = nullptr;
 #endif
         }
+    if (ic->arm926) {
+        const unsigned set = armCacheSet<true>(va);
+        const unsigned base = armCacheWayBase<true>(set);
+        const unsigned way = arm926FindTag(ic->arm920Tags[set & 7] + base, maskLine(va));
+        if (way != 4) icacheArm926InvalSetWay(ic, (va & 0x0fe0u) | (way << 30));
+        return;
+    }
     if (ic->arm920) {
         const unsigned segment = (va >> 5) & 7;
         if (const unsigned index = icacheArm920Find(ic, segment, maskLine(va)); index < 64) {
@@ -711,12 +737,12 @@ bool icacheFetch(struct icache* ic, uint32_t va, bool privileged, uint_fast8_t* 
             ic->lastCost = m.cost;
         }
         return true;
-    } else if constexpr (armKindIsArm920(msys)) {
+    } else if constexpr (armKindIsArm920(msys) || armKindIsArm926(msys)) {
         uint32_t word;
         if (ic->arm920ContinuationCount && (va & ~3u) != ic->arm920ContinuationPc)
             icacheArm920Branch(ic);
         icache::Arm920Line* from;
-        if (!icachePrvArm920Fetch(ic, va, sz, privileged, fsrP, &word, &from)) return false;
+        if (!icachePrvArm920Fetch<armKindIsArm926(msys)>(ic, va, sz, privileged, fsrP, &word, &from)) return false;
         if (ic->arm920ContinuationCount) {
             --ic->arm920ContinuationCount;
             if (ic->arm920ContinuationCount) {
@@ -972,6 +998,7 @@ DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_MMU);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_MPU);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM920T);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM710T);
+DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM926EJS);
 
 bool icacheArm920FetchHeld(struct icache* ic, uint32_t va, bool privileged, uint32_t* instr, uint32_t* decoded,
                            icache::Arm920Line** line) {

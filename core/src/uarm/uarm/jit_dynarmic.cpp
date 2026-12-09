@@ -567,6 +567,9 @@ struct Snapshot final : public A32::CodeSnapshot {
 
 struct Env final : public A32::UserCallbacks {
     ArmCpu *cpu = nullptr;
+    bool arm926 = false;
+    uint32_t arm926Line = 0;
+    const uint32_t* arm926Words = nullptr;
     bool arm920 = false;
     bool fcse = false;
     // ARM920T: lineBound for the probe's single-step diagnostic mode, blocks ended at each 32-byte line.
@@ -2173,6 +2176,10 @@ struct Env final : public A32::UserCallbacks {
     }
 
     std::optional<std::uint32_t> MemoryReadCode(A32::VAddr va) override {
+        if (arm926) {
+            if ((va & ~31u) != arm926Line || !arm926Words) return std::nullopt;
+            return arm926Words[(va & 31) / 4];
+        }
         NoteCode(va);
         uint32_t w;
         if (!cpuJitFetch(cpu, va, &w)) return std::nullopt;
@@ -2182,6 +2189,15 @@ struct Env final : public A32::UserCallbacks {
     bool PreCodeReadHook(bool thumb, A32::VAddr pc, A32::IREmitter &ir) override {
         const auto start = A32::LocationDescriptor{ir.block.Location()}.PC();
         if (pc == start) stats.translated++;
+        if (arm926) {
+            const auto word = MemoryReadCode(pc & ~3u);
+            if (word && jitArm926Plain(*word, thumb, pc)) {
+                if (pc == start) blocks++;
+                return true;
+            }
+            ir.SetTerm(IR::Term::Interpret(ir.current_location));
+            return false;
+        }
         const bool arm7100 = cpuGetModel(cpu) == ArmCpuModel::arm7100;
         if ((lineBound && (pc >> 5) != (start >> 5)) || (arm7100 && (pc >> 12) != (start >> 12))) {
             ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
@@ -3012,6 +3028,7 @@ struct FrondJit {
     bool ttbTags = false;  // jitSetTtbTags, for the user level
     bool xscaleFcse = false;
     uint8_t fcseCpar = 0;
+    std::unordered_map<uint32_t, std::array<uint32_t, 8>> arm926Lines;
     A32::Jit::CompileThread mode{};
     unsigned ahead = 0;
     FrondJitAbort abort{};  // the last run's, for FROND_JIT_ABORT
@@ -3184,7 +3201,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // The ARM710 boards use ARMv4T blocks and the lean path's pages, with PID 0.
     e.arm920 = jitPrvFastBlocksModel(j->cpu);
     e.fcse = cpuGetModel(j->cpu) == ArmCpuModel::arm920t || j->xscaleFcse;
-    e.lineBound = e.arm920 && j->singleStep;
+    e.arm926 = cpuGetModel(j->cpu) == ArmCpuModel::arm926ejs;
+    e.lineBound = e.arm926 || (e.arm920 && j->singleStep);
     e.keepOn = (e.arm920 || e.fcse) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
     e.watchTables = j->xscaleFcse;
     conf.arch_version = e.arm920 ? A32::ArchVersion::v4T : A32::ArchVersion::v5TE;
@@ -3431,6 +3449,7 @@ void jitGuestInvalidateAll(FrondJit *j, uint32_t pc) {
 // Both levels clear together: a clear forgets the CPU's RAM code flags, which the other
 // level's code relies on too.
 void jitClear(FrondJit *j) {
+    j->arm926Lines.clear();
     jitPrvEach(j, [](Env &e) { e.Clear(); });
     if (j->xscaleFcse) cpuJitForgetTableLines(j->cpu);
 }
@@ -3752,6 +3771,25 @@ uint32_t jitRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t cycles, in
         clocks = jitPrvRun(j, regs, cpsr, cycles, stop, retry);
     } while (retry);
     return clocks;
+}
+
+// These blocks contain register instructions only. A changed I-cache line must
+// drop both privilege levels' translations, even if the backing RAM didn't change.
+uint32_t jitArm926Run(FrondJit* j, uint32_t* regs, uint32_t& cpsr, uint32_t cycles,
+                      uint32_t line, const uint32_t* words) {
+    if (j->arm926Lines.size() >= 16384 && !j->arm926Lines.count(line)) jitClear(j);
+    auto [it, inserted] = j->arm926Lines.try_emplace(line);
+    if (inserted || !std::equal(it->second.begin(), it->second.end(), words)) {
+        if (!inserted) jitInvalidate(j, line, 32);
+        std::copy_n(words, it->second.size(), it->second.begin());
+    }
+    auto& env = j->level[cpuJitPrivileged(j->cpu)]->env;
+    env.arm926Line = line;
+    env.arm926Words = words;
+    int stop;
+    const uint32_t ran = jitRun(j, regs, cpsr, cycles, stop);
+    env.arm926Words = nullptr;
+    return ran;
 }
 
 uint32_t jitLastInstructions(const FrondJit *j) { return j->lastInstructions; }

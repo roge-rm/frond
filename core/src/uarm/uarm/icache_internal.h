@@ -60,6 +60,7 @@ struct icache {
     // Moves on when the MMU's TLB, domains, S or R change (mmuSetPermHook). Never 0.
     uint32_t permGen;
     bool xscale;
+    bool arm926;
     bool arm920, arm920Enabled, arm920RoundRobin;
     // ARM710T: no I-cache of its own (the CPU's unified cache is a cost model only), so every fetch
     // translates and reads memory. Shares the continuation and decode memo fields with the ARM920T.
@@ -70,7 +71,7 @@ struct icache {
     uint8_t arm920ContinuationFault[2];
     uint8_t arm920ContinuationCount;
     uint32_t arm920Random;
-    uint8_t arm920Victim[8];
+    uint8_t arm920Victim[128];
     // What an ARM fetch hit reads comes first, in the line's first 64-byte block.
     struct alignas(64) Arm920Line {
         uint32_t base;
@@ -87,13 +88,14 @@ struct icache {
         uint32_t armExec[8];
         uint16_t thumbCost[16];
         uint32_t thumbExec[16], thumbInstr[16];
+        uint32_t arm926JitSlots;  // ARM bits 0–7, Thumb bits 8–23. Valid bits 30 and 31.
     } arm920Lines[8][64];
     // Each line's base while it's valid, 1 (no base) while it isn't, so a whole-segment search reads 256 bytes
     // instead of the lines. Kept with valid and base wherever they change. Not saved.
     uint32_t arm920Tags[8][64];
     // The line each segment's last fetch hit, looked at first. A segment never holds two valid lines
     // with one base, as a line is only filled after a search found none. Not saved.
-    uint8_t arm920Recent[8];
+    uint8_t arm920Recent[128];
     // The index a line with bits 15:5 of its base was last found or filled at, looked at after arm920Recent and
     // before the whole segment (bits 7:5 are the segment). Only a hint: it is checked against the line. Not saved.
     uint8_t arm920Hint[2048];

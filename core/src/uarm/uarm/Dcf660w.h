@@ -12,7 +12,8 @@
 // Attribute addresses are PC Card bus addresses. I/O accesses are 16-bit words.
 class Dcf660w {
    public:
-    Dcf660w();
+    enum class Model { dlink, sychip };
+    explicit Dcf660w(Model model = Model::dlink);
     void Reset();
     uint8_t ReadAttribute(uint32_t address) const;
     void WriteAttribute(uint32_t address, uint8_t value);
@@ -27,6 +28,8 @@ class Dcf660w {
     bool Load(const uint8_t* bytes, size_t size);
 
     void SetNetworkAvailable(bool available);
+    bool Advance(uint64_t elapsedNs);
+    uint64_t IdleAdvanceLimitNs() const { return associationDelay ? associationDelay : UINT64_MAX; }
     bool Associated() const { return IoConfigured() && associated; }
     bool ReceiveFrame(const std::vector<uint8_t>& frame);
     // Ethernet II without FCS. Runs on the socket's emulation thread.
@@ -45,7 +48,7 @@ class Dcf660w {
     bool Transmit(uint16_t id, bool reclaim);
     void Acknowledge(uint16_t mask);
     void EvaluateLink();
-    void Scan(const std::vector<uint8_t>& request);
+    void Scan(const std::vector<uint8_t>& request, uint16_t resultType = 0xf103);
     void QueueInfo(uint16_t type, const std::vector<uint8_t>& body);
     std::vector<uint8_t> Record(uint16_t id) const;
     bool AccessRecord(uint16_t id, bool write);
@@ -53,8 +56,10 @@ class Dcf660w {
     uint16_t ReadBap(Bap& bap);
     void WriteBap(Bap& bap, uint16_t value);
 
+    Model model;
     uint8_t option{0};
     bool enabled{false}, associated{false}, networkAvailable{false};
+    uint32_t associationDelay{0};
     uint16_t status{0}, events{0}, interruptMask{0}, nextFid{0};
     uint16_t recordId{0};
     std::array<uint16_t, 3> params{}, softwareSupport{};

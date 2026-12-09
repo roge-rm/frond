@@ -106,7 +106,7 @@ class UsbBusHost {
    private:
     enum class Token : uint8_t { none, setup, out0, in0, bulkIn, bulkOut, intIn };
     enum class Stage : uint8_t { setup, dataIn, dataOut, statusIn, statusOut };
-    enum class Completion { enumeration, external, clearHalt, rndisCommand, rndisResponse };
+    enum class Completion { enumeration, external, clearHalt, rndisCommand, rndisResponse, storageCommand };
     struct Control {
         Completion completion{Completion::enumeration};
         bool active{false};
@@ -129,10 +129,13 @@ class UsbBusHost {
     bool SelectIpaqSerial();
     bool FindRndis();
     bool SelectHpSerial();
-    bool SelectZaurusStorage();
+    bool SelectStorage();
+    bool SelectClieStorage();
     bool SelectZaurusNetwork();
     void ZaurusNetworkIn(const uint8_t* data, unsigned size);
     void StorageReply(const uint8_t* data, unsigned size);
+    void StorageDataStage();
+    void StorageResult(bool failed, uint32_t residue);
     void StopRndis();
     bool StartTransaction();
     void FinishTransaction();
@@ -180,7 +183,7 @@ class UsbBusHost {
     uint8_t rndisInterface{0}, intEndpoint{0}, intMps{0};
     uint64_t intRequestAt{0};
     uint8_t interruptMps[16]{};
-    // The read-only Bulk-Only Transport probe keeps one command in flight.
+    // The storage probe keeps one SCSI command in flight.
     struct StorageProbe {
         enum class Stage { idle, command, data, writeData, status };
         Stage stage{Stage::idle};
@@ -188,7 +191,8 @@ class UsbBusHost {
         uint32_t tag{1};
         uint64_t deadline{0};
         uint8_t data[storageSectorSize]{};
-        bool writingCheck{false};
+        bool writingCheck{false}, cbi{false};
+        uint8_t interface{0};
     } storage;
     std::optional<StorageWriteCheck> storageWriteCheck;
     bool storageWriteArmed{false};

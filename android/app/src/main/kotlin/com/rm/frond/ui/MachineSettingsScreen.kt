@@ -70,6 +70,12 @@ fun MachineSettingsScreen(model: HomeModel) {
     val zSetup = known && !editing && draft.device.zaurus
     val proSetup = known && !editing && draft.device.psion5mxPro
     val ready = if (zSetup) draft.zaurus.ready(draft.device) else model.firmwareReady[draft.device] == true
+    val th55Bluetooth by produceState<Boolean?>(null, draft.device.id, form.nor, form.busy, ready) {
+        value = if (draft.device.id != "sony-clie-th55" || form.busy || editing) null else withContext(Dispatchers.IO) {
+            val archive = if (form.nor != null) Firmware.picked(context) else Firmware.primaryFirmware(context, draft.device)
+            Firmware.clieHheBluetooth(archive)
+        }
+    }
     val pickNand = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseZaurusImages { it.copy(nand = uri.toString()) }
     }
@@ -423,6 +429,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 }
                 if (draft.device.vibrate) MachineRumbleRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.voiceKey) MachineRecordKeyRow(draft.settings, false) { model.changeMachineSettings(it) }
+                if (draft.device.clieHhe) ClieHheAudioRows(draft.device)
                 if (draft.device.zodiac) MachineMusicRows(draft.settings, { model.changeMachineSettings(it) }) { model.importSoundFont(it) }
                 Header("Battery", Modifier.padding(top = 16.dp))
                 MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.externalPower) {
@@ -432,7 +439,16 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.speed) MachineSpeedRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine) MachineEngineRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
-                if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth) Header("Connections", Modifier.padding(top = 16.dp))
+                if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe)
+                    Header("Connections", Modifier.padding(top = 16.dp))
+                if (draft.device.clieHhe) {
+                    draft.device.reasonFor(Device.INFRARED)?.let { UnavailableRow("Infrared", it) }
+                    draft.device.reasonFor(Device.SERIAL)?.let { UnavailableRow("Serial port", it) }
+                    draft.device.reasonFor(Device.USB)?.let { UnavailableRow("USB HotSync", it) }
+                    draft.device.reasonFor(Device.BLUETOOTH)?.let { UnavailableRow("Bluetooth", it) }
+                    UnavailableRow("USB Data Import", Device.UNSUPPORTED_REASON)
+                    draft.device.reasonFor(Device.PHS)?.let { UnavailableRow("PHS card", it) }
+                }
                 if (draft.device.infrared) {
                     val choices = remember(draft.device, draft.settings.infrared, draft.settings.irSync) {
                         InfraredChoice.infraredChoices(draft.settings.infrared, LinkStore.choices(InfraredChoice.folder(context)), draft.device.irPhone,
@@ -452,9 +468,10 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (draft.device.serialPort && !faxFitted) {
                     val choices = remember(draft.device, draft.settings.serial) {
                         InfraredChoice.serialChoices(draft.settings.serial, LinkStore.choices(InfraredChoice.folder(context)),
-                            draft.device.modem, SyncProtocol.cradleHotSync(draft.device), ppp = draft.device.directPpp,
+                            draft.device.modem, SyncProtocol.serialHotSync(draft.device), ppp = draft.device.directPpp,
                             keyboard = draft.device.has(Device.SERIAL_KEYBOARD), listenPort = com.rm.frond.SerialRelay.defaultPort,
                             plpPrinter = draft.device.epoc, printer = draft.device.serialPrinter)
+                            .map { (choice, label) -> choice to SyncProtocol.serialChoiceLabel(draft.device, choice, label) }
                     }
                     val keyboardGreyed = draft.device.reasonFor(Device.SERIAL_KEYBOARD)
                     val current = draft.settings.serial.takeIf { value -> choices.any { it.first == value } &&
@@ -466,7 +483,8 @@ fun MachineSettingsScreen(model: HomeModel) {
                     MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(serial = it)) }
                 }
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
-                if (draft.device.bluetooth) {
+                if (draft.device.bluetooth && th55Bluetooth == false) UnavailableRow("Bluetooth", Device.IMAGE_REASON)
+                if (draft.device.bluetooth && th55Bluetooth != false) {
                     val choices = remember(draft.device, draft.settings.bluetooth) {
                         BluetoothChoice.choices(draft.settings.bluetooth, LinkStore.choices(InfraredChoice.folder(context)))
                     }

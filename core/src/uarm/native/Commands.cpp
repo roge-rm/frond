@@ -113,8 +113,7 @@ namespace {
 
     // On a Memory Stick device the card store holds the stick, so the SD commands refuse.
     bool refuseSd(void* context) {
-        auto* pxa = dynamic_cast<SocPXA*>(reinterpret_cast<commands::Context*>(context)->soc);
-        if (!pxa || !pxa->GetMemoryStick()) return false;
+        if (!static_cast<commands::Context*>(context)->soc->GetMemoryStick()) return false;
         cout << "This device has no SD slot." << endl;
         return true;
     }
@@ -155,8 +154,7 @@ namespace {
 
     // The same card moves as the control socket's sd-take-out, sd-put-in, ms-take-out and ms-put-in.
     MemoryStickController* memoryStick(commands::Context* ctx) {
-        auto* pxa = dynamic_cast<SocPXA*>(ctx->soc);
-        return pxa ? pxa->GetMemoryStick() : nullptr;
+        return ctx->soc->GetMemoryStick();
     }
 
     void CmdTakeOut(vector<string> args, cli::CommandEnvironment& env, void* context, bool stick) {

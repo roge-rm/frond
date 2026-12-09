@@ -13,7 +13,7 @@
 #include "pace_patch.h"
 
 struct ArmCpu;
-enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, pxa310 };
+enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, pxa310, arm926ejs };
 
 constexpr uint32_t arm7100CpuId = 0x41047100;
 ArmCpuModel cpuGetModel(const ArmCpu* cpu);
@@ -73,11 +73,13 @@ void cpuSetEarlyAudioHook(ArmCpu*, EarlyAudioHook, void*, uint32_t readySite, ui
 #define ARM_MEMORY_SYSTEM_ARM920T 2
 // The ARM710T (ARMv4T with the ARM7 MMU and a unified cache): its own copy too.
 #define ARM_MEMORY_SYSTEM_ARM710T 3
+#define ARM_MEMORY_SYSTEM_ARM926EJS 4
 // The memory system an interpreter kind uses.
 constexpr int armMemorySystemOf(int kind) {
-    return kind == ARM_MEMORY_SYSTEM_ARM920T || kind == ARM_MEMORY_SYSTEM_ARM710T ? ARM_MEMORY_SYSTEM_MMU : kind;
+    return kind >= ARM_MEMORY_SYSTEM_ARM920T ? ARM_MEMORY_SYSTEM_MMU : kind;
 }
 constexpr bool armKindIsArm920(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM920T; }
+constexpr bool armKindIsArm926(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM926EJS; }
 constexpr bool armKindIsArm710(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM710T; }
 // ARMv4T decode: no v5 instructions, and no interworking on loads to the PC.
 constexpr bool armKindIsV4T(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM920T || kind == ARM_MEMORY_SYSTEM_ARM710T; }
@@ -167,6 +169,15 @@ typedef bool (*ArmExactCheck)(void* context, uint32_t instr, uint8_t* note, uint
 // ran (0: nothing ran or changed but the fetch's recent line). See CPU.cpp for where it stops.
 uint32_t cpuArm920RunExact(ArmCpu*, uint32_t budget, uint32_t count, const uint32_t* stops, uint32_t stopCount,
                            ArmExactCheck check, void* context, ArmExactRun* run);
+// The ARM926 runner also stops in [rangeStart, rangeEnd) and returns the entry CPSR in run->flags.
+uint32_t cpuArm926RunExact(ArmCpu*, uint32_t budget, uint32_t count, const uint32_t* stops, uint32_t stopCount,
+                           uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void* context,
+                           ArmExactRun* run);
+// Fast uses the same progress and stops, with ARMv5TE blocks from hot cached code.
+bool cpuArm926SetJit(ArmCpu*, bool);
+uint32_t cpuArm926RunFast(ArmCpu*, uint32_t budget, uint32_t count, const uint32_t* stops, uint32_t stopCount,
+                          uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void* context,
+                          ArmExactRun* run);
 // Where the CPU keeps what a machine's step reads every instruction, for reads without a call. The pointers hold
 // for the CPU's life once CP15 is set up.
 struct ArmCpuStepView {
@@ -584,6 +595,9 @@ bool cpuArm920ExactSkipAllowed(const ArmCpu*);
 // Exact: the word an ARM fetch at va would get now, when that fetch changes nothing saved: a live TLB entry
 // (or the MMU off) and a hit in the I-cache. False otherwise. *pa is its physical address.
 bool cpuArm920ExactPeekFetch(ArmCpu*, uint32_t va, uint32_t* word, uint32_t* pa);
+// Apply whole ARM926 poll passes whose fetches and reads the board has checked.
+// Leaves PC at the loop head and sets r0 and NZCV from the last pass.
+bool cpuArm926CommitExactPoll(ArmCpu*, uint32_t clocks, uint32_t branchPc, uint32_t r0, uint32_t nzcv);
 // Exact: where a word read at va in the current mode would go now, when it changes nothing saved: false if it
 // would fault, walk the page tables, fill a data cache line or trip the cache's guard. With *cached a data cache
 // line answers it and *word is the word; otherwise the read goes to the bus at *pa.

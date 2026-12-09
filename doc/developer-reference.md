@@ -16,7 +16,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 
 ## Command line
 
-`frond [options] nor_or_session`. The positional argument is a firmware NOR image or a saved session. `frond --help` prints the same list.
+`frond [options] nor_or_session`. The positional argument is a firmware NOR image, a supported firmware archive or a saved session. `frond --help` prints the same list.
 
 | Option | Meaning |
 | --- | --- |
@@ -34,7 +34,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--workabout-nicd` | Fit a rechargeable NiCd pack in the Workabout. |
 | `--geofox-keyboard uk\|us` | The Geofox One's keyboard, taken at the next reset. |
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
-| `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72 or Zaurus. |
+| `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72, CLIÉ Handheld Engine models or Zaurus. |
 | `--run-for SECONDS` | Exit after this many wall-clock seconds and print execution diagnostics. Not with `--script` or `--desktop-socket`. |
 | `--framebuffer-output FILE` | Save the unrotated LCD as a PNG at the end of `--run-for`. Needs `--run-for`. |
 | `--input-replay FILE` | Replay timed pen and key events and snapshots, see [Input replay](#input-replay). |

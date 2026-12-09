@@ -6,7 +6,7 @@
 
 struct NAND;
 
-// One G3 floor, stored in row order including the 16 spare bytes on each page.
+// G3 floors are stored in row order with 16 spare bytes per page.
 class DiskOnChip {
 public:
     static constexpr size_t pageSize = 512;
@@ -16,11 +16,12 @@ public:
     static constexpr size_t rowCount = 131072;
     static constexpr size_t imageSize = rowCount * rowSize;
 
-    explicit DiskOnChip(NAND* storage) : storage(storage) {}
+    explicit DiskOnChip(NAND* storage);
     void SetTrace(bool value) { trace = value; }
     bool Access(uint32_t offset, uint_fast8_t size, bool write, void* data);
+    bool AccessVz90(uint32_t offset, uint_fast8_t size, bool write, void* data);
     void Reset();
-    void InvalidateReads() { cachedRows.fill(rowCount); }
+    void InvalidateReads() { cachedRows.fill(UINT32_MAX); }
 
     template <typename T>
     void State(T& helper) {
@@ -45,10 +46,13 @@ private:
 
     uint8_t ReadByte(uint32_t row, size_t offset);
     bool PageProgrammed(uint32_t row) const;
+    uint32_t RawRow(uint32_t row) const { return floor * rowCount + row; }
+    bool FloorPresent() const { return floor < floorCount; }
 
     NAND* storage;
+    unsigned floorCount;
     std::array<std::array<uint8_t, rowSize>, 2> cachedPages{};
-    std::array<uint32_t, 2> cachedRows{rowCount, rowCount};
+    std::array<uint32_t, 2> cachedRows{UINT32_MAX, UINT32_MAX};
     std::array<uint16_t, 0x40> registers{};
     std::array<uint8_t, rowSize * 2> pending{};
     std::array<uint8_t, 3> address{};

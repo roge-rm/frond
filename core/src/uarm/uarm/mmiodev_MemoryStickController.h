@@ -14,11 +14,31 @@ struct PxaGpio;struct PxaDma;
 
 
 struct MemoryStickController;
+class HheSoc;
+class MemoryStickCard;
+
+// A slot whose registers and protocol state belong to another SoC.
+class MemoryStickSlot {
+   public:
+    virtual ~MemoryStickSlot() = default;
+    virtual MemoryStickCard* classicMemoryStick() = 0;
+    virtual MemoryStickProCard* memoryStickProCard() = 0;
+    virtual bool attachMemoryStick(std::unique_ptr<MemoryStickCard>&&, bool inserted) = 0;
+    virtual bool attachMemoryStickPro(MsProStore&&, bool inserted, bool writeProtected) = 0;
+    virtual bool memoryStickInserted() const = 0;
+    virtual bool setMemoryStickInserted(bool inserted) = 0;
+    virtual void detachMemoryStick() = 0;
+    virtual void swapMemoryStickOnLoad(bool swap) = 0;
+    virtual void finishMemoryStickSwap() = 0;
+};
 
 
 struct MemoryStickController* msCtrlrInit(struct ArmMem *physMem, uint32_t baseAddr,PxaGpio* gpio=nullptr,PxaDma* dma=nullptr,Reschedule reschedule={});
 
 
+
+MemoryStickController* msCtrlrInitHhe(HheSoc& soc);
+MemoryStickController* msCtrlrInitForSlot(MemoryStickSlot& slot);
 
 void msCtrlrReset(MemoryStickController *);
 void msCtrlrDiscardSaveImage(MemoryStickController *);

@@ -3,6 +3,7 @@
 #include "Tg50Trace.h"
 #include <sstream>
 #include <memory>
+#include <utility>
 
 CsrBcspRadio::CsrBcspRadio(GetEmuTime t,TG50uc* pins,PxaUart* port):time(t),uc(pins),uart(port) {
     clock=Now();powered=Powered();
@@ -16,15 +17,33 @@ CsrBcspRadio::CsrBcspRadio(GetEmuTime t,TG50uc* pins,PxaUart* port):time(t),uc(p
     pxaUartSetModemInputs(uart,0);
     PinsChanged();
 }
+CsrBcspRadio::CsrBcspRadio(GetEmuTime t,Pins binding)
+    :time(t),pins(std::move(binding)) {
+    clock=Now();powered=Powered();
+    SetCts(powered);
+}
 CsrBcspRadio::~CsrBcspRadio(){
     *alive=false;
+    if(pins.powered)return;
     pxaUartSetModeObserver(uart,nullptr,nullptr);
     pxaUartSetFuncs(uart,nullptr,nullptr,nullptr,nullptr,nullptr);
     pxaUartSetModemInputs(uart,0);
 }
 uint64_t CsrBcspRadio::Now() const{return time.getTimeF(time.userdata);}
-bool CsrBcspRadio::Powered() const{return tg50ucGpioIsOutput(uc,0,6) && tg50ucGpioState(uc,0,6);}
+bool CsrBcspRadio::Powered() const{
+    return pins.powered ? pins.powered() : (tg50ucGpioIsOutput(uc,0,6) && tg50ucGpioState(uc,0,6));
+}
+void CsrBcspRadio::SetCts(bool asserted){
+    if(!pins.powered){
+        pxaUartSetModemInputs(uart,asserted ? PXA_UART_CTS : 0);
+        pxaUartKick(uart);
+    }else pins.cts(asserted);
+}
+bool CsrBcspRadio::Rts() const{
+    return pins.powered ? pins.rts() : (pxaUartGetModemOutputs(uart)&PXA_UART_RTS);
+}
 bool CsrBcspRadio::Ready() const{
+    if(pins.powered)return pins.ready();
     const auto mode=pxaUartIrState(uart);
     return pxaUartReceiverEnabled(uart) && pxaUartPlainEnabled(uart) &&
         mode.baud==921600 && (mode.lcr&0x3f)==0x1b;
@@ -39,7 +58,8 @@ void CsrBcspRadio::Fence(bool restart,bool retainController){
     bridge.ClearLocal();transport.Stop();started=false;
     if(retainController && backend.Connected() && !controllerFailed && !controllerReset.Pending())bridge.ControllerResetObserved();
     needsRestart=restart || controllerFailed;lastPoll=0;
-    pxaUartSetModemInputs(uart,0);
+    if(!pins.powered)pxaUartSetModemInputs(uart,0);
+    else pins.cts(false);
 }
 void CsrBcspRadio::PinsChanged(){
     const bool on=Powered();
@@ -52,15 +72,14 @@ void CsrBcspRadio::PinsChanged(){
         else if(!deferredReset && !controllerFailed){needsRestart=false;error.clear();}
     }
     deferredReset=deferredExternal=false;
-    const auto mode=pxaUartIrState(uart);
-    (void)mode;
-    TG50_TRACE("CSR pins t=%llu A6=%u A0out=%u A0=%u A14=%u baud=%u lcr=%02x rts=%u\n",
-        (unsigned long long)Now(),on,tg50ucGpioIsOutput(uc,0,0),tg50ucGpioState(uc,0,0),
-        tg50ucGpioState(uc,0,14),mode.baud,mode.lcr,pxaUartGetModemOutputs(uart));
-    if(changed){
-        pxaUartSetModemInputs(uart,on && !needsRestart && !controllerReset.Pending() ? PXA_UART_CTS:0);
-        pxaUartKick(uart);
+    if(!pins.powered){
+        const auto mode=pxaUartIrState(uart);
+        (void)mode;
+        TG50_TRACE("CSR pins t=%llu A6=%u A0out=%u A0=%u A14=%u baud=%u lcr=%02x rts=%u\n",
+            (unsigned long long)Now(),on,tg50ucGpioIsOutput(uc,0,0),tg50ucGpioState(uc,0,0),
+            tg50ucGpioState(uc,0,14),mode.baud,mode.lcr,pxaUartGetModemOutputs(uart));
     }
+    if(changed)SetCts(on && !needsRestart && !controllerReset.Pending());
 }
 void CsrBcspRadio::ServiceReset(){
     if(checkpoints || controllerFailed || !controllerReset.Pending())return;
@@ -68,7 +87,7 @@ void CsrBcspRadio::ServiceReset(){
     if(!controllerReset.Error().empty()){error=controllerReset.Error();controllerFailed=true;Fence(true);return;}
     if(controllerReset.Pending())return;
     bridge.ControllerResetObserved();
-    pxaUartSetModemInputs(uart,powered && !needsRestart ? PXA_UART_CTS:0);pxaUartKick(uart);
+    SetCts(powered && !needsRestart);
     TG50_TRACE("CSR reset-complete t=%llu A6=%u connected=%u\n",(unsigned long long)Now(),Powered(),backend.Connected());
 }
 void CsrBcspRadio::Tick(){
@@ -112,7 +131,7 @@ void CsrBcspRadio::Write(uint_fast16_t c){
 }
 uint_fast16_t CsrBcspRadio::Read(){
     Tick();if(checkpoints || !started || needsRestart || !Ready())return UART_CHAR_NONE;
-    const auto c=transport.Read(clock,pxaUartGetModemOutputs(uart)&PXA_UART_RTS);
+    const auto c=transport.Read(clock,Rts());
     if(c!=UART_CHAR_NONE && traceBytes++<8192)TG50_TRACE("CSR byte t=%llu controller=%03x\n",(unsigned long long)clock,unsigned(c));
     return c;
 }
@@ -121,7 +140,9 @@ bool CsrBcspRadio::SetBackend(const std::string& candidate,std::string& problem)
     if(candidate.empty()){path.clear();error.clear();controllerFailed=false;Fence(true);problem.clear();return true;}
     if(!backend.Open(candidate,problem))return false;
     path=candidate;error.clear();controllerFailed=false;controllerReset.Clear();transport.Stop();bridge.ClearLocal();started=false;
-    needsRestart=Powered();powered=Powered();lastPoll=0;problem.clear();PinsChanged();return true;
+    needsRestart=Powered();powered=Powered();lastPoll=0;problem.clear();
+    if(pins.powered)SetCts(false);
+    PinsChanged();return true;
 }
 std::string CsrBcspRadio::State() const{
     if(!error.empty())return "error: "+error;

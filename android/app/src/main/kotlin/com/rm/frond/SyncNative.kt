@@ -35,7 +35,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         // HotSync on a Palm OS device over USB, serial or infrared, ActiveSync on Windows Mobile. The
         // Dana's ROM has no IR connection for HotSync, so it has neither. A Psion syncs its Contacts and Agenda over the PLP link.
         fun forDevice(device: Device): SyncProtocol? = when {
-            cradleHotSync(device) || usbHotSync(device) || device.palmOs && device.infrared && !device.isDana() -> HOT_SYNC
+            serialHotSync(device) || usbHotSync(device) || device.palmOs && device.infrared && !device.isDana() -> HOT_SYNC
             device.deviceEmulator || (device.rx1950 || device.ipaq210) && device.usb -> ACTIVE_SYNC
             device.epoc && device.serialPort -> PSION
             else -> null
@@ -44,7 +44,15 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         // HotSync over the serial or USB cradle, started with the HotSync button.
         fun cradleHotSync(device: Device): Boolean = device.palmOs && device.hotSyncButton && (device.serialPort || device.usb)
 
-        fun usbHotSync(device: Device): Boolean = device.usb && (cradleHotSync(device) || device.nandBoot)
+        fun serialHotSync(device: Device): Boolean =
+            device.serialPort && (cradleHotSync(device) || device.id == "sony-clie-ux50")
+
+        fun serialChoiceLabel(device: Device, choice: String, label: String): String =
+            if (device.id == "sony-clie-ux50" && choice == InfraredChoice.SYNC_MANAGER)
+                "Sync Manager (Frond Serial helper required)"
+            else label
+
+        fun usbHotSync(device: Device): Boolean = device.usb && (cradleHotSync(device) || device.nandBoot || device.clieHhe)
 
         // Whether the device can start a sync from the bar.
         fun startsFromBar(device: Device): Boolean = cradleHotSync(device) || forDevice(device).let { it == ACTIVE_SYNC || it == PSION }

@@ -17,6 +17,9 @@ constexpr uint8_t bchSyndromeError = 0x80;
 constexpr std::array<uint16_t, 4> erasedBchSyndrome{0x72cf, 0x1bfc, 0xc7a9, 0x00b9};
 }
 
+DiskOnChip::DiskOnChip(NAND* storage)
+    : storage(storage), floorCount(storage ? nandRawBytes(storage) / imageSize : 0) {}
+
 void DiskOnChip::Reset() {
     const bool tracing = trace;
     *this = DiskOnChip(storage);
@@ -25,13 +28,14 @@ void DiskOnChip::Reset() {
 
 uint8_t DiskOnChip::ReadByte(uint32_t row, size_t offset) {
     // Reliable mode interleaves reads from the even and odd copies.
+    const auto rawRow = RawRow(row);
     const unsigned slot = row & 1;
-    if (cachedRows[slot] != row) {
-        if (!nandReadRawPage(storage, row, cachedPages[slot].data())) {
+    if (cachedRows[slot] != rawRow) {
+        if (!nandReadRawPage(storage, rawRow, cachedPages[slot].data())) {
             failed = true;
             return 0xff;
         }
-        cachedRows[slot] = row;
+        cachedRows[slot] = rawRow;
     }
     return cachedPages[slot][offset];
 }
@@ -78,12 +82,12 @@ bool DiskOnChip::Command(uint8_t value) {
             return true;
         case 0xd0: {
             const auto first = rows[0] / rowsPerBlockPair * rowsPerBlockPair;
-            failed = floor || first >= rowCount;
+            failed = !FloorPresent() || first >= rowCount;
             if (!failed) {
                 std::array<uint8_t, rowSize> erased;
                 erased.fill(0xff);
                 for (uint32_t row = first; row < first + rowsPerBlockPair; ++row)
-                    if (!nandWriteRawPage(storage, row, erased.data())) {
+                    if (!nandWriteRawPage(storage, RawRow(row), erased.data())) {
                         failed = true;
                         break;
                     }
@@ -130,7 +134,7 @@ void DiskOnChip::SetAddress(uint8_t value) {
 
 uint8_t DiskOnChip::ReadData() {
     if (command == 0x70 || command == 0x71) return failed ? 1 : 0;
-    if (floor || command == 0x90) return 0xff;
+    if (!FloorPresent() || command == 0x90) return 0xff;
     // Command 0x50 selects columns 1024 and above. The tail of plane 1's
     // data and spare bytes precedes the two planes' eight wear bytes here.
     const size_t position = column + (upperWindow ? 2 * pageSize : 0);
@@ -151,7 +155,7 @@ void DiskOnChip::WriteData(uint8_t value) {
 void DiskOnChip::FinishProgram() {
     if (!programming) return;
     programming = false;
-    failed = floor || rows[0] >= rowCount || (target && rows[1] >= rowCount);
+    failed = !FloorPresent() || rows[0] >= rowCount || (target && rows[1] >= rowCount);
     if (failed) return;
     InvalidateReads();
     std::array<uint8_t, rowSize> dest;
@@ -159,13 +163,13 @@ void DiskOnChip::FinishProgram() {
     for (unsigned plane = 0; plane <= target; ++plane) {
         auto row = rows[plane] & ~uint32_t(reliable);
         for (unsigned copy = 0; copy < copies; ++copy, ++row) {
-            if (!nandReadRawPage(storage, row, dest.data())) {
+            if (!nandReadRawPage(storage, RawRow(row), dest.data())) {
                 failed = true;
                 return;
             }
             const auto source = pending.begin() + plane * rowSize;
             for (size_t i = 0; i < rowSize; ++i) dest[i] &= source[i];
-            if (!nandWriteRawPage(storage, row, dest.data())) {
+            if (!nandWriteRawPage(storage, RawRow(row), dest.data())) {
                 failed = true;
                 return;
             }
@@ -178,7 +182,7 @@ bool DiskOnChip::PageProgrammed(uint32_t row) const {
     row &= ~uint32_t(reliable);
     for (unsigned copy = 0; copy < copies; ++copy, ++row) {
         std::array<uint8_t, rowSize> page;
-        if (!nandReadRawPage(storage, row, page.data())) return false;
+        if (!nandReadRawPage(storage, RawRow(row), page.data())) return false;
         if (std::any_of(page.begin(), page.end(), [](uint8_t b) { return b != 0xff; })) return true;
     }
     return false;
@@ -186,15 +190,15 @@ bool DiskOnChip::PageProgrammed(uint32_t row) const {
 
 uint16_t DiskOnChip::ReadRegister(uint32_t offset) const {
     switch (offset) {
-        case 0x1000: return floor ? 0xffff : chipId;
-        case 0x100e: return 0x80;  // 16-bit bus
-        case 0x1074: return floor ? 0xffff : uint16_t(~chipId);
+        case 0x1000: return FloorPresent() ? chipId : 0xffff;
+        case 0x100e: return 0x80 | (floorCount ? (floorCount - 1) << 4 : 0);  // 16-bit bus
+        case 0x1074: return FloorPresent() ? uint16_t(~chipId) : 0xffff;
         case 0x1038: return (registers[(offset - registerStart) / 2] & 0x18) | ready;
         case 0x1042:
         case 0x1046:
         case 0x1048: case 0x104a: case 0x104c: case 0x104e: {
             const auto row = rows[column + (upperWindow ? 2 * pageSize : 0) > rowSize];
-            if (floor || row >= rowCount) return 0;
+            if (!FloorPresent() || row >= rowCount) return 0;
             const auto eccConfig = registers[(0x1040 - registerStart) / 2];
             const bool programmed = PageProgrammed(row);
             const bool erasedBch = !programmed && (eccConfig & 0x8fff) == fullPageBchRead;
@@ -259,5 +263,19 @@ bool DiskOnChip::Access(uint32_t offset, uint_fast8_t size, bool write, void* da
     const auto value = ReadRegister(even);
     bytes[0] = value >> ((offset & 1) * 8);
     if (size == 2) bytes[1] = value >> 8;
+    return true;
+}
+
+bool DiskOnChip::AccessVz90(uint32_t offset, uint_fast8_t size, bool write, void* data) {
+    constexpr uint32_t vz90Registers = 0x600;
+    constexpr uint32_t vz90Data = 0x63c;
+    if (offset == vz90Data)
+        return Access(dataStart, size, write, data);
+    if (offset >= vz90Registers && offset < vz90Registers + 0x80)
+        return Access(registerStart + offset - vz90Registers, size, write, data);
+    if (offset >= vz90Registers || (size != 1 && size != 2 && size != 4) ||
+        size > vz90Registers - offset)
+        return false;
+    if (!write) std::fill_n(static_cast<uint8_t*>(data), size, 0xff);
     return true;
 }

@@ -11,6 +11,7 @@
 #include "arm920_state.h"
 #include "cputil.h"
 #include "icache.h"
+#include "icache_internal.h"
 #include "jit_dynarmic.h"
 #include "pxa3xx_Registers.h"
 #include "savestate/savestateAll.h"
@@ -46,6 +47,9 @@ struct ArmCP15MMU {
 
     bool xscale, omap;
     bool arm920Bootstrap;
+    bool arm926;
+    uint32_t arm926Tcm[2];
+    uint32_t arm926ContextId, arm926FcsePid;
     bool arm710;
     bool arm920IcacheIndexCompatibility;
     bool xscaleCparReadAlias;
@@ -53,6 +57,9 @@ struct ArmCP15MMU {
 
     template <typename T>
     void DoSaveLoad(T& chunkHelper);
+    template <bool loading, typename T>
+    bool Arm926State(T& helper);
+
 };
 
 void cp15MMUCycle(struct ArmCP15MMU* cp15)  // mmu on/off lags by a cycle
@@ -64,6 +71,116 @@ void cp15MMUCycle(struct ArmCP15MMU* cp15)  // mmu on/off lags by a cycle
             cpuClearSlowPath(cp15->cpu, SLOW_PATH_REASON_CP15);
         }
     }
+}
+
+// ARM926EJ-S DDI0198E, section 2.3. Registers for absent TCM keep only the base.
+static bool arm926Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t crn, uint8_t crm,
+                           uint8_t op2, uint32_t value) {
+    auto* cpu = cp15->cpu;
+    if (read && crn == 7 && (crm == 10 || crm == 14) && op2 == 3 && rd == 15) {
+        bool done;
+        if (!cp15->dataCache.arm926TestClean(crm == 14, done)) return false;
+        const uint32_t psr = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);
+        cpuSetReg(cpu, ARM_REG_NUM_CPSR, (psr & 0x0fffffffu) | (done ? ARM_SR_Z : 0));
+        return true;
+    }
+    if (rd == 15) return false;
+    if (crn == 0 && read && crm == 0) {
+        const uint32_t id = op2 == 1 ? 0x1d152152 : op2 == 2 ? 0 : 0x41069265;
+        cpuSetReg(cpu, rd, id);
+        return true;
+    }
+    if (crn == 1 && crm == 0 && op2 == 0) {
+        if (read) {
+            cpuSetReg(cpu, rd, cp15->control);
+            return true;
+        }
+        if (value & 0x80) return false;
+        value = (value & 0xf307) | 0x50078;
+        if ((value ^ cp15->control) & 1)
+            icacheArm920PrepareMmuSwitch(cp15->ic, cpuGetRegisters(cpu)[15],
+                (cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & ARM_SR_M) != ARM_SR_MODE_USR);
+        cp15->control = value;
+        cpuSetVectorAddr(cpu, value & 0x2000 ? 0xffff0000 : 0);
+        mmuSetS(cp15->mmu, (value & 0x100) != 0);
+        mmuSetR(cp15->mmu, (value & 0x200) != 0);
+        icacheArm920Control(cp15->ic, (value & 0x1000) != 0, (value & 0x4000) != 0);
+        mmuSetTTPArm920(cp15->mmu, value & 1 ? cp15->ttb : MMU_DISABLED_TTP);
+        cpuSetPid(cpu, value & 1 ? cp15->arm926FcsePid : 0);
+        return true;
+    }
+    if (crn == 2 && crm == 0 && op2 == 0) {
+        if (read) cpuSetReg(cpu, rd, cp15->ttb);
+        else {
+            cp15->ttb = value & ~0x3fffu;
+            if (cp15->control & 1) mmuSetTTPArm920(cp15->mmu, cp15->ttb);
+        }
+        return true;
+    }
+    if (crn == 3 && crm == 0 && op2 == 0) {
+        if (read) cpuSetReg(cpu, rd, mmuGetDomainCfg(cp15->mmu));
+        else mmuSetDomainCfg(cp15->mmu, value);
+        return true;
+    }
+    if (crn == 5 && crm == 0 && op2 <= 1) {
+        auto& status = op2 ? cp15->IFSR : cp15->FSR;
+        if (read) cpuSetReg(cpu, rd, status);
+        else status = value;
+        return true;
+    }
+    if (crn == 6 && crm == 0 && op2 == 0) {
+        if (read) cpuSetReg(cpu, rd, cp15->FAR);
+        else cp15->FAR = value;
+        return true;
+    }
+    if (crn == 7 && !read) {
+        if (op2 == 0 && (crm == 5 || crm == 6 || crm == 7)) {
+            if (crm != 5) cp15->dataCache.invalidate();
+            if (crm != 6) icacheInvalGuest(cp15->ic);
+            return true;
+        }
+        if (crm == 5 && op2 == 1) {
+            icacheInvalAddr(cp15->ic, value);
+            return true;
+        }
+        if (crm == 5 && op2 == 2) {
+            icacheArm926InvalSetWay(cp15->ic, value);
+            return true;
+        }
+        if ((crm == 6 || crm == 10 || crm == 14) && (op2 == 1 || op2 == 2))
+            return cp15->dataCache.arm926Maintain(value, op2 == 2, crm != 6, crm != 10);
+        if (crm == 10 && op2 == 4) return !cp15->dataCache.guard.active;
+        if (crm == 0 && op2 == 4) return !cp15->dataCache.guard.active && cpuArm920BeginWait(cpu);
+    }
+    if (crn == 8 && !read && (crm == 5 || crm == 6 || crm == 7) && op2 <= 1) {
+        mmuTlbInvalidate(cp15->mmu);
+        return true;
+    }
+    if (crn == 9 && crm == 1 && op2 <= 1) {
+        auto& base = cp15->arm926Tcm[op2];
+        if (read) cpuSetReg(cpu, rd, base);
+        else base = value & 0xfffff000;
+        return true;
+    }
+    if (crn == 13 && crm == 0 && op2 <= 1) {
+        if (op2 == 0) {
+            if (read) cpuSetReg(cpu, rd, cp15->arm926FcsePid);
+            else {
+                const uint32_t pid = value & 0xfe000000u;
+                if ((cp15->control & 1) && pid != cp15->arm926FcsePid) {
+                    icacheArm920PrepareMmuSwitch(cp15->ic, cpuGetRegisters(cpu)[15],
+                        (cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & ARM_SR_M) != ARM_SR_MODE_USR);
+                    cpuSetPid(cpu, pid);
+                }
+                cp15->arm926FcsePid = pid;
+            }
+        } else {
+            if (read) cpuSetReg(cpu, rd, cp15->arm926ContextId);
+            else cp15->arm926ContextId = value;
+        }
+        return true;
+    }
+    return false;
 }
 
 static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool two, bool read,
@@ -85,6 +202,8 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
         cpuDropPrefetch(cpu);
         return true;
     }
+
+    if (cp15->arm926) return arm926Transfer(cp15, read, Rx, CRn, CRm, op2, val);
 
     if (cp15->arm710) {
         // ARM710 registers 0-3, 5-8 (ARM710T datasheet, chapter 8). Every other form raises undefined, so a
@@ -669,6 +788,23 @@ void cp15MMUResetPxa310(struct ArmCP15MMU* cp15) {
     mmuSetR(cp15->mmu, false);
 }
 
+void cp15MMUConfigureArm926(struct ArmCP15MMU* cp15) {
+    cp15->arm926 = true;
+    cp15->control = 0x50078;
+    cp15->mmuSwitchCy = 0;
+    cp15->ttb = cp15->FSR = cp15->FAR = cp15->IFSR = 0;
+    cp15->arm926ContextId = cp15->arm926FcsePid = cp15->arm926Tcm[0] = cp15->arm926Tcm[1] = 0;
+    cp15->dataCache.reset();
+    cp15->dataCache.mem = cpuGetMem(cp15->cpu);
+    cp15->dataCache.ramSupported = true;
+    cpuClearSlowPath(cp15->cpu, SLOW_PATH_REASON_CP15);
+    icacheConfigureArm926(cp15->ic);
+    cpuSetVectorAddr(cp15->cpu, 0);
+    cpuSetPid(cp15->cpu, 0);
+    mmuSetS(cp15->mmu, false);
+    mmuSetR(cp15->mmu, false);
+}
+
 void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15) {
     cp15->arm710 = true;
     cp15->control = 0x70;  // MMU, cache and write buffer off, little endian
@@ -694,9 +830,70 @@ void cp15MMUSetInstructionFaultStatus(struct ArmCP15MMU* cp15, uint_fast8_t faul
     cp15->IFSR = faultStatus;
 }
 
+template <bool loading, typename T>
+bool ArmCP15MMU::Arm926State(T& helper) {
+    helper.Do32(IFSR).DoBuffer32(arm926Tcm, 2).Do32(arm926ContextId).Do32(arm926FcsePid);
+    Arm920SavedState state;
+    if constexpr (!loading) {
+        cp15MMUArm920Capture(this, state);
+        icacheArm920Capture(ic, state);
+        mmuArm920Capture(mmu, state);
+    }
+    state.control = control;
+    state.ttb = ttb;
+    state.fsr = FSR;
+    state.far = FAR;
+    state.mmuSwitchCy = mmuSwitchCy;
+    helper.DoBool(state.icacheEnabled).DoBool(state.icacheRoundRobin).Do32(state.icacheRandom)
+        .Do32(state.continuationPc).DoBuffer32(state.continuation, 2)
+        .DoBuffer(state.continuationFault, 2).Do8(state.continuationCount)
+        .DoBuffer(ic->arm920Victim, sizeof(ic->arm920Victim));
+    for (auto& segment : state.instructionLines)
+        for (auto& line : segment)
+            helper.Do32(line.base).DoBuffer32(line.words, 8).DoBool(line.valid);
+    helper.Do32(state.dcacheRandom).DoBuffer(dataCache.victim, sizeof(dataCache.victim))
+        .Do32(state.guardAddress).Do32(state.guardSize).DoBool(state.guardWrite).DoBool(state.guardActive);
+    for (auto& segment : state.dataLines)
+        for (auto& line : segment)
+            helper.Do32(line.va).Do32(line.pa).DoBuffer32(line.words, 8).Do8(line.dirty)
+                .DoBool(line.valid).DoBool(line.bufferable);
+
+    helper.Do32(state.transTablPA).Do32(state.domainCfg).Do8(state.mmuS).Do8(state.mmuR)
+        .Do16(state.tlbRevision).Do32(state.tlbFlushes);
+    uint32_t entries = state.tlb.size();
+    helper.Do32(entries);
+    if (entries > (2u << 20) || (entries & 1)) return false;
+    if constexpr (loading) state.tlb.resize(entries);
+    helper.DoBuffer32(state.tlb.data(), entries);
+
+    if constexpr (loading) {
+        if (state.continuationCount > 2 || state.mmuS > 1 || state.mmuR > 1 ||
+            state.tlbRevision < 1 || state.tlbRevision > 15 || (arm926FcsePid & 0x1ffffff))
+            return false;
+        for (size_t n = 0; n < state.tlb.size(); n += 2)
+            if (state.tlb[n] >= (1u << 20) || (state.tlb[n + 1] >> 29) ||
+                (n && state.tlb[n - 2] >= state.tlb[n]))
+                return false;
+        for (auto& segment : state.dataLines)
+            for (auto& line : segment)
+                if (line.dirty > 3 || (line.valid && ((line.va | line.pa) & 31))) return false;
+        for (auto& segment : state.instructionLines)
+            for (auto& line : segment)
+                if (line.valid && (line.base & 31)) return false;
+        std::memcpy(state.icacheVictim, ic->arm920Victim, sizeof(state.icacheVictim));
+        std::memcpy(state.dcacheVictim, dataCache.victim, sizeof(state.dcacheVictim));
+        const auto prefetchFault = IFSR;
+        cp15MMUArm920Apply(this, state);
+        IFSR = prefetchFault;
+        mmuArm920Apply(mmu, state);
+        icacheArm920Apply(ic, state);
+    }
+    return true;
+}
+
 template <typename T>
 void cp15MMUSave(struct ArmCP15MMU* cp15, T& savestate) {
-    auto chunk = savestate.GetChunk(ChunkType::cp15mmu, SAVESTATE_VERSION);
+    auto chunk = savestate.GetChunk(ChunkType::cp15mmu, cp15->arm926 ? 2 : SAVESTATE_VERSION);
     if (!chunk) ERR("unable to allocate chunk");
 
     SaveChunkHelper helper(*chunk);
@@ -704,12 +901,14 @@ void cp15MMUSave(struct ArmCP15MMU* cp15, T& savestate) {
     uint32_t fetchState[ICACHE_FETCH_STATE_WORDS];
     icacheGetFetchState(cp15->ic, fetchState);
     helper.DoBuffer32(fetchState, ICACHE_FETCH_STATE_WORDS);
+    if (cp15->arm926) cp15->Arm926State<false>(helper);
 }
 
 template <typename T>
 void cp15MMULoad(struct ArmCP15MMU* cp15, T& loader) {
     uint32_t version;
-    auto chunk = loader.GetChunkOrFail(ChunkType::cp15mmu, SAVESTATE_VERSION, "cp15mmu", version);
+    auto chunk = loader.GetChunkOrFail(ChunkType::cp15mmu, cp15->arm926 ? 2 : SAVESTATE_VERSION,
+                                       "cp15mmu", version);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
@@ -722,7 +921,11 @@ void cp15MMULoad(struct ArmCP15MMU* cp15, T& loader) {
         return;
     }
 
-    if (cp15->arm920Bootstrap)
+    if (cp15->arm926 && (version != 2 || !cp15->Arm926State<true>(helper))) {
+        loader.NotifyError();
+        return;
+    }
+    if (cp15->arm920Bootstrap && !cp15->arm926)
         icacheArm920Control(cp15->ic, (cp15->control & 0x1000) != 0, (cp15->control & 0x4000) != 0);
 
     if (cp15->mmuSwitchCy > 0)
@@ -790,7 +993,7 @@ void cp15MMUArm920Apply(ArmCP15MMU* cp, const Arm920SavedState& s) {
             to.bufferable = from.bufferable;
         }
     dc.retag();
-    memcpy(dc.victim, s.dcacheVictim, sizeof(dc.victim));
+    memcpy(dc.victim, s.dcacheVictim, sizeof(s.dcacheVictim));
     dc.random = s.dcacheRandom;
     dc.guard = {s.guardAddress, s.guardSize, s.guardWrite, s.guardActive};
 }

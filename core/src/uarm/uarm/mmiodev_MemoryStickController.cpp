@@ -46,6 +46,7 @@ struct MemoryStickController : LegacyMsRegisters {
     MemoryStickCard card;
     // A Memory Stick Pro, when one is attached instead of a classic stick.
     MemoryStickProCard pro;
+    MemoryStickSlot* slot{};
     PxaGpio* gpio{};
     PxaDma* dma{};
     Reschedule reschedule{};
@@ -65,7 +66,17 @@ struct MemoryStickMediaStateAccess {
     }
 };
 
-static bool msPresent(const MemoryStickController* m){return m->pro.Present()||m->card.media.Present();}
+static MemoryStickCard* classicCard(MemoryStickController* m) {
+    if (m->slot) return m->slot->classicMemoryStick();
+    return m->card.media.Present() ? &m->card : nullptr;
+}
+
+static MemoryStickProCard* proCard(MemoryStickController* m) {
+    if (m->slot) return m->slot->memoryStickProCard();
+    return m->pro.Present() ? &m->pro : nullptr;
+}
+
+static bool msPresent(MemoryStickController* m) { return classicCard(m) || proCard(m); }
 static uint8_t msInt(const MemoryStickController* m){return m->pro.Present()?m->pro.Interrupt():m->card.Interrupt();}
 static void msCardReset(MemoryStickController* m){m->card.Reset();m->pro.Reset();}
 
@@ -318,31 +329,67 @@ void msCtrlrReset(MemoryStickController* m) {
     msCtrlrDiscardSaveImage(m);msCardReset(m);msCtrlrRefresh(m);
 }
 void msCtrlrDestroy(MemoryStickController* m){if(m->dma){pxaDmaSetPeripheral(m->dma,DMA_CMR_DREQ_0,nullptr);}if(m->trace)std::fclose(m->trace);delete m;}
-bool msCtrlrPresent(MemoryStickController* m){return m&&msPresent(m);}
-bool msCtrlrPro(MemoryStickController* m){return m&&m->pro.Present();}
-bool msCtrlrChanged(MemoryStickController* m){return m&&!m->pro.Present()&&m->card.media.Dirty();}
-uint32_t msCtrlrMegabytes(MemoryStickController* m){
-    if(!m||!msPresent(m))return 0;
-    return m->pro.Present()?uint32_t((uint64_t(m->pro.Sectors())*512)>>20):m->card.media.Shape().megabytes;
+MemoryStickController* msCtrlrInitForSlot(MemoryStickSlot& slot) {
+    auto* controller = new MemoryStickController{};
+    controller->slot = &slot;
+    return controller;
 }
-bool msCtrlrInserted(MemoryStickController* m){return m&&m->state.inserted;}
-bool msCtrlrReadOnly(MemoryStickController* m){return m&&(m->pro.Present()?m->pro.writeProtected:m->card.media.WriteProtected());}
-bool msCtrlrProtect(MemoryStickController* m,bool protect){
-    if(!msCtrlrPresent(m)||msCtrlrInserted(m))return false;
-    if(m->pro.Present())m->pro.writeProtected=protect;else m->card.media.SetWriteProtected(protect);
+
+bool msCtrlrPresent(MemoryStickController* m) { return m && msPresent(m); }
+bool msCtrlrPro(MemoryStickController* m) { return m && proCard(m); }
+bool msCtrlrChanged(MemoryStickController* m) {
+    auto* classic = m ? classicCard(m) : nullptr;
+    return classic && classic->media.Dirty();
+}
+uint32_t msCtrlrMegabytes(MemoryStickController* m) {
+    if (!m) return 0;
+    if (auto* pro = proCard(m)) return uint32_t((uint64_t(pro->Sectors()) * 512) >> 20);
+    if (auto* classic = classicCard(m)) return classic->media.Shape().megabytes;
+    return 0;
+}
+bool msCtrlrInserted(MemoryStickController* m) {
+    return m && (m->slot ? m->slot->memoryStickInserted() : m->state.inserted != 0);
+}
+bool msCtrlrReadOnly(MemoryStickController* m) {
+    if (!m) return false;
+    if (auto* pro = proCard(m)) return pro->writeProtected;
+    if (auto* classic = classicCard(m)) return classic->media.WriteProtected();
+    return false;
+}
+bool msCtrlrProtect(MemoryStickController* m, bool protect) {
+    if (!msCtrlrPresent(m) || msCtrlrInserted(m)) return false;
+    if (auto* pro = proCard(m)) pro->writeProtected = protect;
+    else classicCard(m)->media.SetWriteProtected(protect);
     return true;
 }
-bool msCtrlrAttach(MemoryStickController* m,const std::vector<uint8_t>& physical) {
-    if(!m||m->state.inserted||!frondMs::validBoot(physical))return false;
-    return msCtrlrAttach(m,std::vector<uint8_t>(physical));
+bool msCtrlrAttach(MemoryStickController* m, const std::vector<uint8_t>& physical) {
+    if (!m || msCtrlrInserted(m) || !frondMs::validBoot(physical)) return false;
+    return msCtrlrAttach(m, std::vector<uint8_t>(physical));
 }
-// Takes the image without copying it.
-bool msCtrlrAttach(MemoryStickController* m,std::vector<uint8_t>&& physical) {
-    if(!m||m->state.inserted||!frondMs::validBoot(physical))return false;
-    if(m->card.media.Attach(std::move(physical),false)!=MemoryStickMedia::Result::ok)return false;
+
+static bool attachClassic(MemoryStickController* m, std::vector<uint8_t>&& physical,
+                          bool inserted, bool protect) {
+    if (!m || msCtrlrInserted(m) || !frondMs::validBoot(physical)) return false;
+    if (m->slot) {
+        auto card = std::make_unique<MemoryStickCard>();
+        if (MemoryStickMediaStateAccess::Attach(card->media, std::move(physical), protect) !=
+            MemoryStickMedia::Result::ok) return false;
+        return m->slot->attachMemoryStick(std::move(card), inserted);
+    }
+    if (m->card.media.Attach(std::move(physical), protect) != MemoryStickMedia::Result::ok) return false;
     m->pro.Detach();
-    msCtrlrDiscardSaveImage(m);msCardReset(m);m->state={};m->state.inserted=1;msCtrlrRefresh(m);return true;
+    msCtrlrDiscardSaveImage(m);
+    msCardReset(m);
+    m->state = {};
+    m->state.inserted = inserted;
+    msCtrlrRefresh(m);
+    return true;
 }
+
+bool msCtrlrAttach(MemoryStickController* m, std::vector<uint8_t>&& physical) {
+    return attachClassic(m, std::move(physical), true, false);
+}
+
 // The card store's classic stick, read and written in place. Once the store holds another card
 // (its epoch moved on), every access fails and detaching leaves the store alone.
 static MemoryStickMedia::Store msCardStore() {
@@ -362,7 +409,7 @@ static const frondMsGeometry::Geometry* msStoreGeometry() {
 }
 bool msCtrlrAttachClassicStore(MemoryStickController* m,bool inserted,bool protect) {
     const auto* geometry=msStoreGeometry();
-    if(!m||m->state.inserted||!geometry)return false;
+    if(!m||msCtrlrInserted(m)||!geometry)return false;
     // The boot blocks are checked as for an image, before the stick replaces any other.
     MemoryStickMedia probe;
     MemoryStickMedia::Store peek=msCardStore();peek.release={};
@@ -375,61 +422,97 @@ bool msCtrlrAttachClassicStore(MemoryStickController* m,bool inserted,bool prote
     }
     probe.Detach();
     if(!frondMs::validBootBlocks(boot.data(),*geometry))return false;
+    if (m->slot) {
+        auto card = std::make_unique<MemoryStickCard>();
+        if (card->media.AttachStore(*geometry, msCardStore(), protect) != MemoryStickMedia::Result::ok)
+            return false;
+        return m->slot->attachMemoryStick(std::move(card), inserted);
+    }
     m->pro.Detach();
     if(m->card.media.AttachStore(*geometry,msCardStore(),protect)!=MemoryStickMedia::Result::ok)return false;
     msCtrlrDiscardSaveImage(m);msCardReset(m);m->state={};m->state.inserted=inserted;msCtrlrRefresh(m);return true;
 }
-bool msCtrlrClassicOnStore(MemoryStickController* m){return m&&!m->pro.Present()&&m->card.media.OnStore();}
-bool msCtrlrMoveClassicToStore(MemoryStickController* m,const char* id) {
-    if(!m||m->pro.Present()||!m->card.media.Present())return false;
-    if(m->card.media.OnStore())return true;
-    if(sdCardInitialized())return false;
+bool msCtrlrClassicOnStore(MemoryStickController* m) {
+    auto* classic = m ? classicCard(m) : nullptr;
+    return classic && classic->media.OnStore();
+}
+bool msCtrlrMoveClassicToStore(MemoryStickController* m, const char* id) {
+    auto* classic = m ? classicCard(m) : nullptr;
+    if (!classic) return false;
+    auto& media = classic->media;
+    if (media.OnStore()) return true;
+    if (sdCardInitialized()) return false;
     std::vector<uint8_t> stored;
-    if(!m->card.media.CopyStored(stored))return false;
-    const auto geometry=m->card.media.Shape();
-    const bool protect=m->card.media.WriteProtected();
-    sdCardInitializeWithBytes(std::move(stored),id?id:"");
-    // Same bytes, so the guest's transfer state carries on as it was.
-    if(m->card.media.AttachStore(geometry,msCardStore(),protect)!=MemoryStickMedia::Result::ok){sdCardReset();return false;}
-    return true;
+    if (!media.CopyStored(stored)) return false;
+    const auto geometry = media.Shape();
+    const bool protect = media.WriteProtected();
+    sdCardInitializeWithBytes(std::move(stored), id ? id : "");
+    // The backing bytes stay the same, so the guest's transfer can continue.
+    if (media.AttachStore(geometry, msCardStore(), protect) == MemoryStickMedia::Result::ok)
+        return true;
+    sdCardReset();
+    return false;
 }
-bool msCtrlrAttachEjected(MemoryStickController* m,std::vector<uint8_t>&& physical,bool protect) {
-    if(!m||m->state.inserted||!frondMs::validBoot(physical))return false;
-    if(m->card.media.Attach(std::move(physical),protect)!=MemoryStickMedia::Result::ok)return false;
-    m->pro.Detach();
-    msCtrlrDiscardSaveImage(m);msCardReset(m);m->state={};msCtrlrRefresh(m);return true;
+bool msCtrlrAttachEjected(MemoryStickController* m, std::vector<uint8_t>&& physical, bool protect) {
+    return attachClassic(m, std::move(physical), false, protect);
 }
-void msCtrlrSwapOnLoad(MemoryStickController* m,bool swap){if(m)m->swapLoad=swap;}
-void msCtrlrSwapEject(MemoryStickController* m){if(m&&m->swapEject){m->swapEject=false;msCtrlrRefresh(m);}}
-bool msCtrlrAttachPro(MemoryStickController* m,MsProStore store,bool inserted) {
-    if(!m||m->state.inserted||!store.sectors||!store.read||!store.write||store.attribute.empty()||store.attribute.size()%512)return false;
+void msCtrlrSwapOnLoad(MemoryStickController* m, bool swap) {
+    if (!m) return;
+    if (m->slot) m->slot->swapMemoryStickOnLoad(swap);
+    else m->swapLoad = swap;
+}
+void msCtrlrSwapEject(MemoryStickController* m) {
+    if (!m) return;
+    if (m->slot) m->slot->finishMemoryStickSwap();
+    else if (m->swapEject) {
+        m->swapEject = false;
+        msCtrlrRefresh(m);
+    }
+}
+bool msCtrlrAttachPro(MemoryStickController* m, MsProStore store, bool inserted) {
+    if(!m||msCtrlrInserted(m)||!store.sectors||!store.read||!store.write||store.attribute.empty()||store.attribute.size()%512)return false;
+    if (m->slot) return m->slot->attachMemoryStickPro(std::move(store), inserted, false);
     m->card.media.Detach();m->pro.Attach(std::move(store),false);
     msCtrlrDiscardSaveImage(m);msCardReset(m);m->state={};m->state.inserted=inserted;msCtrlrRefresh(m);return true;
 }
 void msCtrlrDetach(MemoryStickController* m) {
-    if(!m)return;
+    if (!m) return;
+    if (m->slot) {
+        m->slot->detachMemoryStick();
+        return;
+    }
     m->card.media.Detach();m->pro.Detach();
     msCtrlrDiscardSaveImage(m);msCardReset(m);m->state={};msCtrlrRefresh(m);
 }
 bool msCtrlrInsert(MemoryStickController* m,bool inserted){
     if(!msCtrlrPresent(m))return false;
+    if (m->slot) return m->slot->setMemoryStickInserted(inserted);
     if(bool(m->state.inserted)==inserted)return false;
     m->state={};m->state.inserted=inserted;msCtrlrDiscardSaveImage(m);msCardReset(m);msCtrlrRefresh(m);return true;
 }
-bool msCtrlrExport(MemoryStickController* m,std::vector<uint8_t>& physical){return msCtrlrPresent(m)&&!m->pro.Present()&&m->card.media.CopyImage(physical)==MemoryStickMedia::Result::ok;}
+bool msCtrlrExport(MemoryStickController* m, std::vector<uint8_t>& physical) {
+    auto* classic = m ? classicCard(m) : nullptr;
+    return classic && classic->media.CopyImage(physical) == MemoryStickMedia::Result::ok;
+}
 bool msCtrlrSaveCheckpoint(MemoryStickController* m, std::shared_ptr<const CardSnapshot>& pin, bool& protect) {
-    // A Pro stick's sectors are pinned with the card store that holds them.
-    if (!msCtrlrPresent(m) || m->pro.Present()) { pin.reset(); protect = false; return false; }
-    auto checkpoint = m->card.media.SaveCheckpoint();
+    // A Pro stick is pinned with its card store.
+    auto* classic = m ? classicCard(m) : nullptr;
+    if (!classic) {
+        pin.reset();
+        protect = false;
+        return false;
+    }
+    auto checkpoint = classic->media.SaveCheckpoint();
     if (!checkpoint.pin) return false;
     pin = std::move(checkpoint.pin);
     protect = checkpoint.writeProtected;
     return true;
 }
 bool msCtrlrRestoreCheckpoint(MemoryStickController* m, const std::shared_ptr<const CardSnapshot>& pin, bool protect) {
-    if (!m || !pin || m->pro.Present()) return false;
+    auto* classic = m ? classicCard(m) : nullptr;
+    if (!classic || !pin) return false;
     MemoryStickMedia::Checkpoint checkpoint{pin, protect};
-    return m->card.media.RestoreCheckpoint(checkpoint) == MemoryStickMedia::Result::ok;
+    return classic->media.RestoreCheckpoint(checkpoint) == MemoryStickMedia::Result::ok;
 }
 
 template<typename H>static void msCtrlrState(LegacyMsRegisters& s,H& h){

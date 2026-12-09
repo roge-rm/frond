@@ -2,6 +2,7 @@
 #include "soc_PXA.h"
 #include "soc_Ipaq210.h"
 #include "soc_IMX1.h"
+#include "soc_ClieHhe.h"
 #include "soc_S3C2442.h"
 #include "soc_PalmZ22.h"
 #include "net/DesktopLink.h"
@@ -162,6 +163,21 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
             [z22] { return z22->GetTime(); },
             [] {},
             [z22](const UsbHostHooks* hooks) { z22->SetUsbHostHooks(hooks); },
+            [] { return true; },
+            {}, {}, {}, {}
+        };
+        return Start(std::move(backend), config, error);
+    }
+    if (auto* clie = dynamic_cast<SocHhe*>(soc)) {
+        Backend backend{
+            [clie] { return clie->GetUsbPort(); },
+            [clie](bool attached) { clie->SetUsbCable(attached); },
+            [clie] { return clie->UsbCableAttached(); },
+            [] { return false; },
+            [clie] { return clie->PowerSleeping(); },
+            [clie] { return clie->GetTime(); },
+            [] {},  // The HHE checks the USB host deadline on each CPU slice.
+            [clie](const UsbHostHooks* hooks) { clie->SetUsbHostHooks(hooks); },
             [] { return true; },
             {}, {}, {}, {}
         };

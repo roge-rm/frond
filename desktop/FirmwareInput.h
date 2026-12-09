@@ -13,6 +13,7 @@
 #include <QStringList>
 #include <algorithm>
 #include <vector>
+#include "clie_hhe_import.h"
 #include "device_profile5.h"
 #include "h4350_firmware.h"
 #include "treo650_firmware.h"
@@ -94,6 +95,45 @@ inline QString mdeOtherImage(QFile& file) {
 
 inline constexpr Device h4350Device = static_cast<Device>(deviceTypeH4350);
 inline bool isH4350(Device device) { return device == h4350Device; }
+inline bool isClieHhe(Device device) {
+    const auto* p = deviceProfile5(int(device));
+    return p && p->cohort == DeviceCohort5::clieHhe;
+}
+
+struct ClieArchive {
+    Device device{Device::automatic};
+    bool supported{false};
+    QString error;
+};
+
+// The picker asks about the same ZIP on several signals. Hash and inspect it once per file version.
+inline ClieArchive clieArchive(QFile& file) {
+    if (file.size() > qint64(clieHheFirmware::maxArchiveSize) || !file.seek(0) ||
+        file.peek(4) != QByteArray("PK\x03\x04", 4)) return {};
+    struct Inspected { QString path; QDateTime modified; qint64 size{}; ClieArchive archive; };
+    static thread_local Inspected last;
+    const QFileInfo info(file);
+    if (last.path == info.absoluteFilePath() && last.modified == info.lastModified() && last.size == file.size())
+        return last.archive;
+    const auto data = file.readAll();
+    clieHheFirmware::SplitRomInfo rom;
+    std::string error;
+    ClieArchive archive;
+    if (clieHheFirmware::Inspect(reinterpret_cast<const uint8_t*>(data.constData()), data.size(), rom, error, true)) {
+        switch (rom.model) {
+            case clieHheFirmware::Model::ux40: archive.device = Device(deviceTypeClieUX40); break;
+            case clieHheFirmware::Model::ux50: archive.device = Device(deviceTypeClieUX50); break;
+            case clieHheFirmware::Model::th55: archive.device = Device(deviceTypeClieTH55); break;
+            case clieHheFirmware::Model::vz90: archive.device = Device(deviceTypeClieVZ90); break;
+        }
+        archive.supported = rom.supported;
+    } else {
+        archive.error = QString::fromStdString(error);
+    }
+    last = {info.absoluteFilePath(), info.lastModified(), file.size(), archive};
+    return archive;
+}
+
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool pickerOffers(int type) { return deviceProfileSupportsDesktop5(type); }
@@ -160,7 +200,7 @@ inline bool gdbServer(Device device) {
     const auto board = profile(device).board;
     return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
-           !isSibo(device) && !isMde(device) && !isIpaq210(device);
+           !isSibo(device) && !isMde(device) && !isIpaq210(device) && !isClieHhe(device);
 }
 
 // Which settings a device supports, from the device table.
@@ -193,8 +233,8 @@ inline bool linkedCards(Device device) {
 // A 68k grey LCD has a contrast setting; a colour one is shown as the guest draws it.
 inline bool lcdContrast(Device device) { return runs68k(device) && !deviceProfileColourLcd5(int(device)); }
 
-// Install, the application list and hard reset. Every Palm OS device has them; callers also check palmOs.
-inline bool guestServices(Device device) { return !isTreo(device); }
+// Install, the application list and database access use guest calls. Callers also check palmOs.
+inline bool guestServices(Device device) { return !isTreo(device) && !isClieHhe(device); }
 // Palm OS device profiles use the core's Palm guest services.
 inline bool palmOs(Device device) {
     return device == Device::automatic || deviceProfileOs5(profile(device)) == DeviceOs5::palmOs;
@@ -215,7 +255,7 @@ inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return isH4350(device) || isIpaq210(device) || isZaurus(device) || deviceProfileHasPalmBoardInputs5(int(device));
+    return isH4350(device) || isIpaq210(device) || isZaurus(device) || isClieHhe(device) || deviceProfileHasPalmBoardInputs5(int(device));
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
 inline bool ceHardReset(Device device) { return installsToCard(device) || isHp360lx(device) || isMde(device); }
@@ -226,7 +266,7 @@ inline bool usbNetwork(Device device) { return device != Device::automatic && !p
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypeTreo650 || isMde(device) || isH4350(device) || isIpaq210(device) || isClieHhe(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
 inline bool engineChoice(Device device) { return !runs68k(device) && !isHp360lx(device); }
@@ -468,6 +508,7 @@ inline bool siboLayout(Device device, QFile& rom) {
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (const auto archive = clieArchive(nor); pickerOffers(int(archive.device))) return archive.device;
     if (pickerOffers(deviceTypeIpaq210) && ipaq210UpdateCandidate(nor)) return ipaq210Device;
     if (mdeImage(nor) || !mdeOtherImage(nor).isEmpty()) return mdeDevice;
     if (pickerOffers(deviceTypeH4350) && h4350ImageError(nor).isEmpty()) return h4350Device;
@@ -522,6 +563,20 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                                       : QStringLiteral("Choose a readable firmware file.");
+    const auto clie = clieArchive(nor);
+    if (isClieHhe(chosen) || clie.device != Device::automatic) {
+        if (clie.device == Device::automatic)
+            return clie.error.isEmpty() ? QStringLiteral("Choose the Sony CLIÉ split ROM ZIP archive.") : clie.error;
+        if (chosen != Device::automatic && chosen != clie.device)
+            return QStringLiteral("This firmware is for the %1. Choose %1.").arg(deviceName(clie.device));
+        if (!pickerOffers(int(clie.device)))
+            return QStringLiteral("The %1 isn't available yet.").arg(deviceName(clie.device));
+        if (!nandPath.isEmpty()) return QStringLiteral("The %1 takes one firmware archive.").arg(deviceName(clie.device));
+        if (!clie.supported && !(anyFirmware && (!unsupported || unsupported->tolerate())))
+            return QStringLiteral("This firmware archive needs Allow unsupported ROMs in Settings.");
+        if (resolved) *resolved = clie.device;
+        return {};
+    }
     const bool hpUpdate = ipaq210UpdateCandidate(nor);
     if (hpUpdate || isIpaq210(chosen)) {
         if (chosen != Device::automatic && !isIpaq210(chosen))

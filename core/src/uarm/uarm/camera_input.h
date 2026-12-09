@@ -26,6 +26,9 @@ struct CameraSensorOutput {
     uint32_t frameNs;
 };
 
+// Full range BT.601 YCbCr as used by JFIF.
+void cameraRgbToYcc(const uint8_t* pixel, int& y, int& cb, int& cr);
+
 // The built-in test pattern: eight colour bars over the top 70%, a grey band with a white bar
 // that moves one sixty-fourth of the width each frame, and the frame number in white on black
 // along the bottom fifth. Laid out in fractions of the size, so every size shows the same picture.

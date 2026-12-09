@@ -39,13 +39,14 @@ target_include_directories(frond-client PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Card files edited in place (the storage library through CardStorage.h, the file manager's operations).
 add_library(frond-zaurus-nand STATIC ${FROND_PREPARED_SOURCE}/src/uarm/uarm/spitz_nand_image.cpp)
 target_include_directories(frond-zaurus-nand PUBLIC ${FROND_PREPARED_SOURCE}/src/uarm/uarm)
-add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/device_emulator_firmware.cpp CardFiles.cpp
+add_library(frond-palm-db STATIC ${FROND_PREPARED_SOURCE}/src/common/sync/PalmDb.cpp)
+add_library(frond-card-files STATIC ${FROND_PREPARED_SOURCE}/src/common/clie_hhe_import.cpp ${FROND_PREPARED_SOURCE}/src/common/device_emulator_firmware.cpp CardFiles.cpp
   ${FROND_PREPARED_SOURCE}/src/common/zip/miniz.c ${FROND_PREPARED_SOURCE}/src/common/zip/zip.c
   ${FROND_PREPARED_SOURCE}/src/common/ZipfileWalker.cpp ${FROND_PREPARED_SOURCE}/src/common/treo650_import.cpp)
 # The Zodiac ROM from Tapwave's update (../zodiac-rom), used by the firmware import.
 add_library(frond-zodiac-rom STATIC ../zodiac-rom/ZodiacRom.cpp)
 target_link_libraries(frond-zodiac-rom PUBLIC ZLIB::ZLIB)
-target_link_libraries(frond-card-files PUBLIC Qt6::Core ZLIB::ZLIB frond-zodiac-rom frond-zaurus-nand)
+target_link_libraries(frond-card-files PUBLIC Qt6::Core ZLIB::ZLIB frond-zodiac-rom frond-zaurus-nand frond-palm-db)
 target_include_directories(frond-card-files PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_library(frond-sd-exchange STATIC SdExchange.cpp)
 target_link_libraries(frond-sd-exchange PUBLIC frond-card-files Qt6::Core)
@@ -68,13 +69,13 @@ target_include_directories(frond-print PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAK
 find_package(Threads REQUIRED)
 set(FROND_SYNC_SOURCE ${FROND_PREPARED_SOURCE}/src/common/sync)
 add_library(frond-sync-store STATIC
-  ${FROND_SYNC_SOURCE}/InstallerFiles.cpp ${FROND_SYNC_SOURCE}/SyncStore.cpp ${FROND_SYNC_SOURCE}/PalmDb.cpp
+  ${FROND_SYNC_SOURCE}/InstallerFiles.cpp ${FROND_SYNC_SOURCE}/SyncStore.cpp
   ${FROND_SYNC_SOURCE}/PimRecord.cpp ${FROND_SYNC_SOURCE}/SqliteBuild.c
   ${FROND_PREPARED_SOURCE}/src/common/radio/MessagingStore.cpp
   ${FROND_PREPARED_SOURCE}/src/common/radio/MessagingRouter.cpp
   ${FROND_PREPARED_SOURCE}/src/common/radio/MmsService.cpp
   ${FROND_PREPARED_SOURCE}/src/common/radio/SmsPdu.cpp)
-target_link_libraries(frond-sync-store PRIVATE Threads::Threads)
+target_link_libraries(frond-sync-store PRIVATE Threads::Threads frond-palm-db)
 add_executable(frond-desktop main.cpp MainWindow.cpp MessagingWindow.cpp RunningBar.cpp RunningPanels.cpp PalmView.cpp CardsWindow.cpp CardFilesWindow.cpp SyncWindow.cpp SyncFiles.cpp ZaurusPcLinkDialog.cpp InstallerRunner.cpp LicencesDialog.cpp licences.qrc frondbench.qrc)
 if(WIN32)
   enable_language(RC)

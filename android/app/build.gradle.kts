@@ -221,7 +221,7 @@ android {
                     "-DCMAKE_CXX_COMPILER_LAUNCHER=$ccache;prefix_command=",
                 )
                 targets += listOf("main", "main68k", "frondcard", "frondlink", "frondsync", "frond-bluetooth-phone")
-                if (jitDifferential) targets += listOf("jit-differential", "benchmark-replay", "frond-68k", "device-emulator-boot", "rx1950-boot")
+                if (jitDifferential) targets += listOf("jit-differential", "benchmark-replay", "frond-68k", "device-emulator-boot", "rx1950-boot", "clie-boot-probe")
             }
         }
     }
@@ -317,6 +317,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val zaurusJni = File(projectDir, "src/main/cpp/ZaurusCfJni.cpp")
     val treoMessagingJni = File(projectDir, "src/main/cpp/TreoMessagingJni.cpp")
     val h4350Jni = File(projectDir, "src/main/cpp/H4350FirmwareJni.cpp")
+    val clieJni = File(projectDir, "src/main/cpp/ClieHheFirmwareJni.cpp")
     val common = File(coreSource, "src/common")
     val uarm = File(coreSource, "src/uarm/uarm")
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
@@ -324,11 +325,15 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         .joinToString(" ") { "\"$common/storage/$it.cpp\"" }
     val messagingSources = listOf("treo650_import", "ZipfileWalker", "radio/MessagingStore",
         "radio/MessagingRouter", "radio/MmsService", "radio/SmsPdu").map { File(common, "$it.cpp") }
+    val clieSources = listOf("clie_hhe_import", "sync/PalmDb").map { File(common, "$it.cpp") }
     val jdk = File(System.getProperty("java.home"))
     inputs.file(jni)
     inputs.file(zaurusJni)
     inputs.file(treoMessagingJni)
     inputs.file(h4350Jni)
+    inputs.file(clieJni)
+    inputs.files(clieSources)
+    inputs.files(listOf("clie_hhe_import.h", "ZipfileWalker.h", "sync/PalmDb.h", "sync/Sha256.h").map { File(common, it) })
     inputs.file(File(common, "h4350_firmware.h"))
     inputs.files(messagingSources)
     inputs.dir(File(common, "radio"))
@@ -353,7 +358,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "-I\"$jdk/include\" -I\"$jdk/include/linux\" -I\"$common\" -I\"$uarm\" " +
         "\"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" " +
-        messagingSources.joinToString(" ") { "\"$it\"" } + " " +
+        "\"$clieJni\" " + (messagingSources + clieSources).joinToString(" ") { "\"$it\"" } + " " +
         "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +
         "-o \"$hostStorage/libfrondcard.so\"")
 }

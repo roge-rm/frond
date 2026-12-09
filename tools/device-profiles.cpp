@@ -31,6 +31,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::hplxRom: return "hplx-rom";
         case DeviceCohort5::siboRom: return "sibo-rom";
         case DeviceCohort5::deviceEmulator: return "device-emulator";
+        case DeviceCohort5::clieHhe: return "clie-hhe";
     }
     return "unknown";
 }

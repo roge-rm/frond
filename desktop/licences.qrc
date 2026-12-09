@@ -24,5 +24,9 @@
     <file alias="bluez-COPYING">../licences/bluez-COPYING</file>
     <file alias="bluez-COPYING.LIB">../licences/bluez-COPYING.LIB</file>
     <file alias="bluez-ecc-BSD-2-Clause">../licences/bluez-ecc-BSD-2-Clause</file>
+    <file alias="vo-aacenc-COPYING">../licences/vo-aacenc-COPYING</file>
+    <file alias="vo-aacenc-NOTICE">../licences/vo-aacenc-NOTICE</file>
+    <file alias="vo-aacenc-NOTICE-Android">../licences/vo-aacenc-NOTICE-Android</file>
+    <file alias="minimp3-LICENSE">../licences/minimp3-LICENSE</file>
   </qresource>
 </RCC>

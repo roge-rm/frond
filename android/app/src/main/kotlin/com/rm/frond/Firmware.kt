@@ -13,6 +13,7 @@ object Firmware {
         when {
             device.treo650 -> TreoFirmware.pair(context).first
             device.ipaq210 -> File(folder(context, device), IPAQ210_IMAGE.name)
+            device.clieHhe -> File(folder(context, device), "firmware.zip")
             device.deviceEmulator -> {
                 val directory = folder(context, device)
                 DeviceEmulator.installed(directory).firstOrNull()?.let { File(directory, "${it.id}.bin") }
@@ -51,6 +52,7 @@ object Firmware {
         if (device.rx1950) return primary.length() == RX1950_CEBL.bytes && rx1950SizeFits(secondary.length())
         // The import and native runner both hash the iPAQ update. Checking readiness just reads the header.
         if (device.ipaq210) return ipaq210Update(primary)
+        if (device.clieHhe) return clieHheZip(primary)
         val nand = secondary.takeIf { !device.singleNand && it.isFile }
         return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
             check(device, primary, nand, unsupported = Unsupported(anyFirmware)) == null
@@ -68,6 +70,13 @@ object Firmware {
 
     // The stock update starts with the PXA310 TIM 3.1 header.
     private val IPAQ210_TIM = byteArrayOf(1, 1, 3, 0, 0x48, 0x4d, 0x49, 0x54)
+    private const val CLIE_HHE_MAX_ARCHIVE = 32L shl 20
+    private const val CLIE_HHE_CHOOSE = "Choose a Sony CLIÉ split ROM ZIP archive."
+    private val ZIP_MAGIC = byteArrayOf(0x50, 0x4b, 3, 4)
+    private fun clieHheZip(file: File) = file.length() in 4..CLIE_HHE_MAX_ARCHIVE && startsWith(file, ZIP_MAGIC)
+    private fun clieHheImage(file: File) = if (clieHheZip(file)) ClieHheFirmwareNative.inspect(file) else null
+    internal fun clieHheBluetooth(file: File): Boolean? = clieHheImage(file)?.bluetooth
+
     private val RAR_MAGIC = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1a, 7)
 
     private fun startsWith(file: File, prefix: ByteArray): Boolean = try {
@@ -314,6 +323,7 @@ object Firmware {
 
     fun detect(nor: File): Device? {
         if (ipaq210Update(nor)) return Device.byId("hp-ipaq-210")
+        clieHheImage(nor)?.let { return it.device }
         if (DeviceEmulator.identify(nor, other = true) != null) return Device.byId(DeviceEmulator.ID)
         if (siboFirmware.values.any { it.bytes == nor.length() }) {
             val hash = sha256(nor)
@@ -618,6 +628,7 @@ object Firmware {
     internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
+            device?.clieHhe == true -> CLIE_HHE_MAX_ARCHIVE
             device?.rx1950 == true -> RX1950_NBF_MAX
             device == null || device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
             device.nandBoot && anyFirmware -> Z22_NAND_BYTES * 2
@@ -626,6 +637,7 @@ object Firmware {
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
         if (device?.ipaq210 == true) IPAQ210_CHOOSE
+        else if (device?.clieHhe == true) CLIE_HHE_CHOOSE
         else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
         else if (device?.h4350 == true) H4350_DOC_REQUIRED
@@ -661,7 +673,7 @@ object Firmware {
                 to.delete()
                 return IPAQ210_EXTRACT
             }
-            if ((device == null || device.zodiac) && !TreoFirmware.updater(to)) {
+            if ((device?.zodiac == true || (device == null && clieHheImage(to) == null)) && !TreoFirmware.updater(to)) {
                 val rom = File(to.path + ".rom")
                 try {
                     when (val made = ZodiacRom.make(to, rom)) {
@@ -692,6 +704,15 @@ object Firmware {
     // The same checks as desktop/FirmwareInput.h: the header names this device and the sizes fit.
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false, unsupported: Unsupported? = null): String? {
+        val clieImage = clieHheImage(nor)
+        if (device.clieHhe || clieImage != null) return when {
+            clieImage == null -> CLIE_HHE_CHOOSE
+            clieImage.device.id != device.id -> "This firmware is for the ${clieImage.device.label}."
+            nand != null -> "This machine takes one firmware archive."
+            !clieImage.supported && unsupported?.tolerate() != true ->
+                "This Sony CLIÉ archive does not match the supported firmware."
+            else -> null
+        }
         val ipaqUpdate = ipaq210Update(nor)
         if (device.ipaq210 || ipaqUpdate) return when {
             !device.ipaq210 -> "This is an HP iPAQ 210 update. Choose HP iPAQ 210."

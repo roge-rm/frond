@@ -228,6 +228,14 @@ void UsbBusHost::ControlDone(Result result) {
         case Completion::rndisCommand:
             if (rndisMode) rndis->CommandSent(result == Result::ok, now);
             break;
+        case Completion::storageCommand:
+            if (result == Result::ok) StorageDataStage();
+            else if (result == Result::stall) StorageResult(true, 0);
+            else {
+                Message("usb storage: command control transfer failed");
+                storage.stage = StorageProbe::Stage::idle;
+            }
+            break;
         case Completion::rndisResponse:
             if (rndisMode) rndis->Response(result == Result::ok, completed.data.data(), completed.data.size(), now);
             break;
@@ -431,7 +439,8 @@ void UsbBusHost::StopRndis() {
     intRequestAt = 0;
 }
 
-bool UsbBusHost::SelectZaurusStorage() {
+bool UsbBusHost::SelectStorage() {
+    if (vendor == 0x054c && product == 0x0145) return SelectClieStorage();
     if (vendor != 0x04dd || product != 0x9050 || configDescriptor[4] != 1) return false;
     unsigned bulkIn = 0, bulkOut = 0;
     bool massStorage = false;
@@ -451,6 +460,30 @@ bool UsbBusHost::SelectZaurusStorage() {
     return SelectEndpoints();
 }
 
+bool UsbBusHost::SelectClieStorage() {
+    const uint8_t* interface = nullptr;
+    uint8_t bulkIn = 0, bulkOut = 0, intIn = 0;
+    for (size_t pos = 9; pos < configDescriptor.size(); pos += configDescriptor[pos]) {
+        const auto* desc = &configDescriptor[pos];
+        if (desc[1] == 4) {
+            if (interface) break;
+            if (!desc[3] && desc[5] == 8 && desc[6] == 5 && desc[7] == 0) interface = desc;
+        } else if (interface && desc[1] == 5) {
+            if (desc[3] == 2) (desc[2] & 0x80 ? bulkIn : bulkOut) = desc[2];
+            if (desc[3] == 3 && (desc[2] & 0x80)) intIn = desc[2] & 15;
+        }
+    }
+    if (!interface || !bulkIn || !bulkOut || !intIn || interruptMps[intIn] < 2) return false;
+    inEndpoint = bulkIn & 15;
+    outEndpoint = bulkOut & 15;
+    if (!SelectEndpoints()) return false;
+    storage.cbi = true;
+    storage.interface = interface[2];
+    intEndpoint = intIn;
+    intMps = interruptMps[intIn];
+    return true;
+}
+
 bool UsbBusHost::ArmStorageWriteCheck(StorageWriteCheck check) {
     if (mode != Mode::storageProbe || phase != Phase::detached || storageWriteCheck ||
         !check.lba || check.expected == check.replacement) return false;
@@ -461,8 +494,8 @@ bool UsbBusHost::ArmStorageWriteCheck(StorageWriteCheck check) {
 
 void UsbBusHost::StorageReply(const uint8_t* data, unsigned size) {
     const auto& command = storageCommands[storage.command];
-    const bool statusPacket = size == 13 && readLe32(data) == cswSignature;
-    if (storage.stage == StorageProbe::Stage::data && size && !statusPacket &&
+    const bool statusPacket = !storage.cbi && size == 13 && readLe32(data) == cswSignature;
+    if (storage.stage == StorageProbe::Stage::data && !statusPacket &&
         size <= command.length - storage.received) {
         std::memcpy(storage.data + storage.received, data, size);
         storage.received += size;
@@ -474,14 +507,26 @@ void UsbBusHost::StorageReply(const uint8_t* data, unsigned size) {
         storage.stage = StorageProbe::Stage::status;
         return;
     }
+    if (!statusPacket || readLe32(data + 4) != storage.tag || readLe32(data + 8) > command.length || data[12] > 1) {
+        Message(std::string("usb storage: invalid status for ") + command.name);
+        storage.stage = StorageProbe::Stage::idle;
+        return;
+    }
+    StorageResult(data[12] != 0, readLe32(data + 8));
+}
 
-    const auto stop = [&] (std::string explanation) {
-        Message(std::string("usb storage: ") + std::move(explanation));
+void UsbBusHost::StorageDataStage() {
+    const auto& command = storageCommands[storage.command];
+    storage.stage = !command.length ? StorageProbe::Stage::status :
+                    command.output ? StorageProbe::Stage::writeData : StorageProbe::Stage::data;
+}
+
+void UsbBusHost::StorageResult(bool failed, uint32_t residue) {
+    const auto& command = storageCommands[storage.command];
+    const auto stop = [&] (const std::string& explanation) {
+        Message("usb storage: " + explanation);
         storage.stage = StorageProbe::Stage::idle;
     };
-    if (!statusPacket || readLe32(data + 4) != storage.tag || readLe32(data + 8) > command.length || data[12] > 1)
-        return stop(std::string("invalid status for ") + command.name);
-
     const auto start = [&] (unsigned next, uint64_t delay = 0) {
         ++storage.tag;
         storage.command = next;
@@ -490,12 +535,12 @@ void UsbBusHost::StorageReply(const uint8_t* data, unsigned size) {
         storage.deadline = outRequestAt + storageTimeoutNs;
         storage.stage = StorageProbe::Stage::command;
     };
-    if (data[12]) {
+    if (failed) {
         if (storage.command == senseCommand) return stop("REQUEST SENSE failed");
         storage.failedCommand = storage.command;
         return start(senseCommand);
     }
-    if (readLe32(data + 8) || storage.received != command.length)
+    if (residue || storage.received != command.length)
         return stop(std::string("incomplete data for ") + command.name);
 
     switch (storage.command) {
@@ -631,13 +676,13 @@ void UsbBusHost::EnumerationStep(Result result) {
                 }
                 Message(description);
                 if (mode == Mode::storageProbe) {
-                    if (SelectZaurusStorage()) {
+                    if (SelectStorage()) {
                         storage.writingCheck = storageWriteArmed;
                         storage.stage = StorageProbe::Stage::command;
                         outRequestAt = now + storageSettleNs;
                         storage.deadline = outRequestAt + storageTimeoutNs;
                     } else {
-                        Message("usb storage: Zaurus Drive mass storage interface not found");
+                        Message("usb storage: supported mass storage interface not found");
                     }
                 }
                 return;
@@ -823,6 +868,32 @@ bool UsbBusHost::StartTransaction() {
     if (storageMode && storage.stage == StorageProbe::Stage::command && now < outRequestAt) {
         retryAt = outRequestAt;
         return false;
+    }
+    if (storageMode && storage.cbi) {
+        if (storage.stage == StorageProbe::Stage::command) {
+            const auto& command = storageCommands[storage.command];
+            StartControl(0x21, 0, 0, storage.interface, 12, Completion::storageCommand);
+            control.out.resize(12, 0);
+            std::copy_n(command.cdb, command.cdbSize, control.out.data());
+            if (storage.writingCheck && (storage.command == readSector || storage.command == writeSector ||
+                                         storage.command == readBack)) {
+                for (unsigned i = 0; i < 4; ++i)
+                    control.out[2 + i] = uint8_t(storageWriteCheck->lba >> (24 - 8 * i));
+            }
+            return false;
+        }
+        if (storage.stage == StorageProbe::Stage::status) {
+            if (now < intRequestAt) {
+                retryAt = intRequestAt;
+                return false;
+            }
+            intRequestAt = (now / frameNs + 1) * frameNs;
+            inFlightEndpoint = 0x80 | intEndpoint;
+            unsigned size = 0;
+            const R r = Addressed() ? u.PeekIn(inFlightEndpoint, &size) : R::Timeout;
+            return Begin(Token::intIn, unsigned(r == R::Ack ? transactionBits(size) :
+                                               r == R::Timeout ? timeoutBits : nakBits));
+        }
     }
     if (!outPending && storageMode && storage.stage == StorageProbe::Stage::writeData) {
         outSize = std::min<unsigned>(outMps, storageSectorSize - storage.received);
@@ -1026,6 +1097,15 @@ void UsbBusHost::FinishTransaction() {
             if (r == R::Ack) {
                 if (size > intMps) return Restart("oversized interrupt IN packet");
                 if (rndisMode) rndis->Notification(data, size, now);
+                if (storage.cbi && storage.stage == StorageProbe::Stage::status) {
+                    if (size != 2) {
+                        Message("usb storage: invalid CBI status");
+                        storage.stage = StorageProbe::Stage::idle;
+                    } else {
+                        // UFI status reports sense codes. INQUIRY and REQUEST SENSE leave them alone.
+                        StorageResult(data[0] && storage.command != inquiry && storage.command != senseCommand, 0);
+                    }
+                }
                 return;
             }
             // A NAK here leaves the bulk endpoints free for the rest of the frame.
@@ -1059,9 +1139,7 @@ void UsbBusHost::FinishTransaction() {
                         storage.received += outFlightSize;
                         if (storage.received == storageSectorSize) storage.stage = StorageProbe::Stage::status;
                     } else {
-                        const auto& command = storageCommands[storage.command];
-                        storage.stage = !command.length ? StorageProbe::Stage::status :
-                             command.output ? StorageProbe::Stage::writeData : StorageProbe::Stage::data;
+                        StorageDataStage();
                     }
                 }
                 return;

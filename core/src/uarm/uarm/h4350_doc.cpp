@@ -30,12 +30,40 @@ bool dataPort(unsigned offset) {
 }
 }
 
-NAND* InitNand(uint8_t* raw, size_t size, const MemoryBuffer* pageBuffer, Reschedule reschedule) {
-    constexpr NandSpecs specs{pageBytes, units, 5, 0, 2, {0x98, 0x73}};
+NAND* InitNand(uint8_t* raw, size_t size, const MemoryBuffer* pageBuffer, Reschedule reschedule, Geometry geometry) {
+    const bool clie = geometry == Geometry::clie;
+    const NandSpecs specs{pageBytes, clie ? clieUnits : units, 5, 0, 2, {0x98, 0x73}};
     return nandInit(raw, pageBuffer, reschedule, size, &specs, nullptr, nullptr);
 }
 
-Controller::Controller(NAND* flash) : flash(flash) {
+bool UpgradeClieImage(NAND* nand) {
+    if (nandRawBytes(nand) != clieRawBytes || nandPageBytes(nand) != pageBytes) return false;
+    const auto expectedHeader = ClieMediaHeader();
+    using Page = std::array<uint8_t, pageBytes>;
+    constexpr unsigned devices = clieUnits / units;
+    std::array<Page, devices> bbt{};
+    std::array<bool, devices> missing{};
+    for (unsigned device = 0; device < devices; ++device) {
+        const unsigned firstPage = device * units * pagesPerUnit;
+        Page header{};
+        if (!nandReadRawPage(nand, firstPage + mediaUnit * pagesPerUnit, header.data()) ||
+            !nandReadRawPage(nand, firstPage + earlyBbtPage, bbt[device].data())) return false;
+        if (!std::equal(expectedHeader.begin(), expectedHeader.end(), header.begin())) return true;
+        const auto erased = [](uint8_t byte) { return byte == 0xff; };
+        missing[device] = std::all_of(bbt[device].begin(), bbt[device].begin() + sectorBytes, erased) &&
+                          std::all_of(bbt[device].begin() + 2 * sectorBytes,
+                                      bbt[device].begin() + 2 * sectorBytes + 8, erased);
+    }
+    for (unsigned device = 0; device < devices; ++device) {
+        if (!missing[device]) continue;
+        auto& page = bbt[device];
+        WriteSectorEcc(page.data(), page.data() + 2 * sectorBytes);
+        if (!nandProgramRawPage(nand, device * units * pagesPerUnit + earlyBbtPage, page.data())) return false;
+    }
+    return true;
+}
+
+Controller::Controller(NAND* flash, Geometry geometry) : flash(flash), geometry(geometry) {
     Reset();
 }
 
@@ -66,10 +94,24 @@ template <typename H> void Controller::State(H& helper) {
         .Do(typename H::BoolPack() << toggle << failed << pageStarted);
 }
 
+unsigned Controller::pageCount() const {
+    return (geometry == Geometry::clie ? clieUnits : units) * pagesPerUnit;
+}
+
+bool Controller::devicePresent() const {
+    return idSelect < (geometry == Geometry::clie ? 2u : 1u);
+}
+
+unsigned Controller::selectedPage(unsigned localPage) const {
+    constexpr unsigned pagesPerDevice = units * pagesPerUnit;
+    if (localPage >= pagesPerDevice || !devicePresent()) return pageCount();
+    return idSelect * pagesPerDevice + localPage;
+}
+
 bool Controller::StateValid() const {
     const unsigned maxColumn = pageStarted ? page.size() : area + 2 * UINT8_MAX;
     return addressBytes <= address.size() && column <= maxColumn && eccBytes <= eccInput.size() &&
-           (!pageStarted || row < units * pagesPerUnit) && lastReadPrime <= 2 && wakeReads <= 4 &&
+           (!pageStarted || row < pageCount()) && lastReadPrime <= 2 && wakeReads <= 4 &&
            (area == 0 || area == 512 || area == 1024);
 }
 
@@ -125,6 +167,26 @@ bool Controller::Access(void* context, uint32_t address, uint_fast8_t size, bool
     return true;
 }
 
+bool Controller::AccessClie(void* context, uint32_t offset, uint_fast8_t size, bool write, void* buffer) {
+    if (!size || offset >= windowBytes || size > windowBytes - offset) return false;
+    if (offset >= 0x1000 || !context) {
+        // The DAL tries a separate DiskOnChip 2000 MTD at +0x1000.
+        if (!write) std::fill_n(static_cast<uint8_t*>(buffer), size, 0xff);
+        return true;
+    }
+    if ((offset & 0x7ff) + size > 0x800) return false;
+    offset &= 0x7ff;
+    if (offset >= 0x400 && offset < 0x480) {
+        if (size > 0x480 - offset) return false;
+        return Access(context, offset + 0xc00, size, write, buffer);
+    }
+    if (offset >= 0x7fc) return Access(context, offset + 0x1800, size, write, buffer);
+    if (offset < 0x400 && size <= 0x400 - offset) return Access(context, offset, size, write, buffer);
+    if (offset < 0x400) return false;
+    if (!write) std::fill_n(static_cast<uint8_t*>(buffer), size, 0xff);
+    return true;
+}
+
 void Controller::WriteRegister(unsigned offset, uint8_t value) {
     if (offset == 0x1006) {
         pendingControl = value;
@@ -158,10 +220,10 @@ void Controller::WriteRegister(unsigned offset, uint8_t value) {
         case 0x1020: flashControl = value & 0x3f; break;
         case 0x1022: flashSelect = value; break;
         case 0x1024:
-            if (idSelect == 0 && (flashSelect & flashEnable)) Command(value);
+            if (devicePresent() && (flashSelect & flashEnable)) Command(value);
             break;
         case 0x1026:
-            if (idSelect == 0 && (flashSelect & flashEnable) && addressBytes < address.size())
+            if (devicePresent() && (flashSelect & flashEnable) && addressBytes < address.size())
                 address[addressBytes++] = value;
             break;
         case 0x1046:
@@ -178,7 +240,7 @@ uint8_t Controller::ReadRegister(unsigned offset) {
     if (offset >= 0x1040 && offset < 0x1046) return ecc[offset - 0x1040];
 
     switch (offset) {
-        case 0x1000: return idSelect == 0 ? 0x40 : 0xff;
+        case 0x1000: return devicePresent() ? 0x40 : 0xff;
         case 0x1004: return alias;
         case 0x1006: return control;
         case 0x1008: return idSelect;
@@ -207,7 +269,7 @@ void Controller::Command(uint8_t value) {
                      !nandProgramRawPage(flash, row, page.data());
             break;
         case 0xd0: {
-            const unsigned erasePage = address[0] | (unsigned(address[1]) << 8);
+            const unsigned erasePage = selectedPage(address[0] | (unsigned(address[1]) << 8));
             failed = command != 0x60 || addressBytes != 2 || (flashSelect & writeProtect) ||
                      !nandEraseRawBlock(flash, erasePage);
             break;
@@ -228,9 +290,9 @@ void Controller::Command(uint8_t value) {
 
 void Controller::StartPage(bool program) {
     column = area + 2 * unsigned(address[0]);
-    row = address[1] | (unsigned(address[2]) << 8);
+    row = selectedPage(address[1] | (unsigned(address[2]) << 8));
     page.fill(0xff);
-    pageStarted = row < units * pagesPerUnit && column < page.size() &&
+    pageStarted = row < pageCount() && column < page.size() &&
                   (program || nandReadRawPage(flash, row, page.data()));
 }
 
@@ -247,7 +309,7 @@ void Controller::FeedEcc(uint8_t value, bool write) {
 }
 
 uint8_t Controller::ReadData() {
-    if (idSelect != 0 || !(flashSelect & flashEnable)) return 0xff;
+    if (!devicePresent() || !(flashSelect & flashEnable)) return 0xff;
     if (command == 0x70)
         return 0x40 | ((flashSelect & writeProtect) ? 0 : 0x80) | (failed ? 1 : 0);
     if (command == 0x90 && addressBytes == 1) {
@@ -263,7 +325,7 @@ uint8_t Controller::ReadData() {
 }
 
 void Controller::WriteData(uint8_t value) {
-    if (idSelect != 0 || !(flashSelect & flashEnable) || command != 0x80 || addressBytes != 3)
+    if (!devicePresent() || !(flashSelect & flashEnable) || command != 0x80 || addressBytes != 3)
         return;
     if (!pageStarted) StartPage(true);
     if (!pageStarted || column >= page.size()) return;

@@ -25,6 +25,7 @@ constexpr uint16_t bapError = 0x4000;
 constexpr uint16_t firstFid = 0x0100, bufferCount = 16;
 constexpr uint16_t firstConfigRid = 0xfc00, pastConfigRid = 0xfd00;
 constexpr uint16_t maxRecordSize = 1024;
+constexpr uint32_t sychipAssociationNs = 20000000;
 
 // Stock wlan-ng.conf binds this MANFID to prism2_cs. The card advertises a
 // 64-port I/O window and level IRQ in its single 3.3 V configuration.
@@ -72,7 +73,7 @@ std::vector<uint8_t> FrondSsid() {
 }
 }  // namespace
 
-Dcf660w::Dcf660w() { Reset(); }
+Dcf660w::Dcf660w(Model model) : model(model) { Reset(); }
 
 void Dcf660w::Reset() {
     option = 0;
@@ -81,6 +82,7 @@ void Dcf660w::Reset() {
 
 void Dcf660w::InitializeFirmware() {
     status = events = interruptMask = recordId = 0;
+    associationDelay = 0;
     nextFid = firstFid;
     params = softwareSupport = {};
     baps = {};
@@ -117,6 +119,14 @@ void Dcf660w::InitializeFirmware() {
         {0xfd23, Words({1, 2, 1, 1, 4})},                    // Station CFI actor range
         {0xfd4f, Words({0})},                                // Privacy capability
     };
+    if (model == Model::sychip) {
+        records[0xfc01] = {0x02, 0x46, 0x52, 0, 0, 1};
+        records[0xfd0a] = {'F', 'R', 'O', 'N', 'D', 'S', 'Y', 'C', 'H', 'I', 'P', 0};
+        records[0xfd0b] = Words({0x801b, 0, 1, 0});
+        records[0xfd11] = Words({1, 0x10, 0, 0});
+        records[0xfd24] = std::vector<uint8_t>(32);
+        records[0xfd4f] = Words({1});
+    }
 }
 
 bool Dcf660w::IoConfigured() const { return (option & (resetBit | 0x3f)) == optionIndex; }
@@ -201,8 +211,12 @@ void Dcf660w::CompleteCommand(uint16_t command) {
         case 0x11:
             if (params[0] == 0xf100) QueueInfo(0xf100, std::vector<uint8_t>(84));
             else if (params[0] == 0xf200) QueueInfo(0xf200, Words({uint16_t(associated ? 1 : 2)}));
-            else ok = false;
+            else if (model == Model::sychip && (params[0] == 0xf101 || params[0] == 0xf104)) {
+                const auto request = records.find(params[0] == 0xf101 ? 0xfce1 : 0xfce5);
+                Scan(request == records.end() ? Words({0xffff, 0, 0}) : request->second, params[0]);
+            } else ok = false;
             break;
+        case 0x22: case 0x30: ok = model == Model::sychip; break;
         case 0x21: ok = AccessRecord(params[0], command & 0x0100); break;
         default: ok = false; break;
     }
@@ -226,10 +240,17 @@ bool Dcf660w::AccessRecord(uint16_t id, bool write) {
             return false;
         std::vector<uint8_t> value(recordWindow.begin() + 4, recordWindow.end());
         const auto current = records.find(id);
+        if (model == Model::sychip && (id == 0xfc02 || id == 0xfc04)) {
+            // The Sony driver writes the length and used octets of its SSID.
+            if (value.size() < 2 || value.size() > 34 || Word(value, 0) > value.size() - 2) return false;
+            value.resize(34);
+        }
         if (current != records.end() && value.size() != current->second.size()) return false;
         if (id == 0xfce5 && value.size() != 38) return false;
         records[id] = std::move(value);
-        if (id == 0xfce5) Scan(records[id]);
+        if (id == 0xfce5 && model == Model::dlink) Scan(records[id]);
+        if (model == Model::sychip && (id == 0xfc00 || id == 0xfc02 || id == 0xfc28 || id == 0xfc2a))
+            EvaluateLink();
         return true;
     }
     const auto bytes = Record(id);
@@ -306,9 +327,17 @@ void Dcf660w::EvaluateLink() {
     const auto& desired = records.at(0xfc02);
     const auto name = Ssid(desired, 0);
     const bool nameMatches = Word(desired, 0) == 0 || name == WifiAccessPoint::ssid;
-    const bool linked = enabled && networkAvailable && nameMatches &&
+    const auto privacy = records.find(0xfc28);
+    const bool encrypted = model == Model::sychip && privacy != records.end() &&
+                           privacy->second.size() == 2 && (Word(privacy->second, 0) & 1);
+    const bool linked = enabled && networkAvailable && nameMatches && !encrypted &&
                         Word(records.at(0xfc00), 0) == stationPort &&
                         Word(records.at(0xfc2a), 0) == openAuthentication;
+    if (linked && !associated && model == Model::sychip) {
+        if (!associationDelay) associationDelay = sychipAssociationNs;
+        return;
+    }
+    associationDelay = 0;
     if (associated == linked) return;
     associated = linked;
     if (!linked) {
@@ -316,6 +345,18 @@ void Dcf660w::EvaluateLink() {
         events &= ~eventReceive;
     }
     QueueInfo(0xf200, Words({uint16_t(linked ? 1 : 2)}));
+}
+
+bool Dcf660w::Advance(uint64_t elapsedNs) {
+    if (!associationDelay) return false;
+    if (elapsedNs < associationDelay) {
+        associationDelay -= uint32_t(elapsedNs);
+        return false;
+    }
+    associationDelay = 0;
+    associated = true;
+    QueueInfo(0xf200, Words({1}));
+    return true;
 }
 
 void Dcf660w::QueueInfo(uint16_t type, const std::vector<uint8_t>& body) {
@@ -326,10 +367,13 @@ void Dcf660w::QueueInfo(uint16_t type, const std::vector<uint8_t>& body) {
     events |= eventInfo;
 }
 
-void Dcf660w::Scan(const std::vector<uint8_t>& request) {
-    const bool hit = enabled && networkAvailable && (Word(request, 0) & (1u << (WifiAccessPoint::apChannel - 1))) &&
-                     (Word(request, 4) == 0 || Ssid(request, 4) == WifiAccessPoint::ssid);
-    auto body = Words({uint16_t(hit), 0});
+void Dcf660w::Scan(const std::vector<uint8_t>& request, uint16_t resultType) {
+    const bool hit = request.size() >= 2 && enabled && networkAvailable &&
+                     (Word(request, 0) & (1u << (WifiAccessPoint::apChannel - 1))) &&
+                     (request.size() < 6 || Word(request, 4) == 0 || Ssid(request, 4) == WifiAccessPoint::ssid);
+    std::vector<uint8_t> body;
+    if (resultType == 0xf101) body = Words({0, 1});  // Reserved word and scan reason.
+    if (resultType == 0xf103) body = Words({uint16_t(hit), 0});
     if (hit) {
         AppendWord(body, WifiAccessPoint::apChannel);
         AppendWord(body, 27);
@@ -342,9 +386,10 @@ void Dcf660w::Scan(const std::vector<uint8_t>& request) {
         const uint8_t rates[10] = {0x82, 0x84, 0x0b, 0x16};
         body.insert(body.end(), std::begin(rates), std::end(rates));
         AppendWord(body, 2);  // Probe response at 1 Mbps, measured in 500 kbit/s units.
-        AppendWord(body, 0);  // No ATIM window.
+        if (resultType != 0xf101) AppendWord(body, 0);  // No ATIM window.
+        if (resultType == 0xf104) body.resize(68);     // SyChip's scan result stride.
     }
-    QueueInfo(0xf103, body);
+    QueueInfo(resultType, body);
 }
 
 std::vector<uint8_t> Dcf660w::Record(uint16_t id) const {
@@ -371,7 +416,7 @@ bool Dcf660w::Transmit(uint16_t id, bool reclaim) {
     const auto& configuredMac = records.at(0xfc01);
     std::array<uint8_t, 6> mac{};
     std::copy_n(configuredMac.begin(), mac.size(), mac.begin());
-    auto frame = palmPrismFrame::Transmit(it->second, mac);
+    auto frame = palmPrismFrame::Transmit(it->second, mac, model == Model::sychip);
     if (frame.empty()) return false;
     transmissions.push_back(id);
     events |= eventTransmit;
@@ -435,8 +480,12 @@ void TransferQueue(Archive& state, std::deque<Item>& queue, unsigned limit, unsi
 
 template <class Archive>
 void Dcf660w::Transfer(Archive& state) {
-    auto version = snapshotVersion;
-    state.Fixed16(version).Do8(option).DoBool(enabled).DoBool(associated).DoBool(networkAvailable)
+    uint16_t version = model == Model::sychip ? 2 : snapshotVersion;
+    if (model == Model::sychip)
+        state.Do16(version).Require(version == 1 || version == 2, "SyChip Prism state version");
+    else
+        state.Fixed16(version);
+    state.Do8(option).DoBool(enabled).DoBool(associated).DoBool(networkAvailable)
         .Do16(status).Do16(events).Do16(interruptMask).Do16(nextFid).Do16(recordId)
         .DoBuffer16(params.data(), params.size()).DoBuffer16(softwareSupport.data(), softwareSupport.size());
     for (auto& bap : baps) state.Do16(bap.select).Do16(bap.offset);
@@ -447,6 +496,7 @@ void Dcf660w::Transfer(Archive& state) {
     TransferQueue(state, transmissions, bufferCount);
     TransferQueue(state, receiveFrames, maxReceiveQueue, maxReceiveBytes);
     TransferQueue(state, infoFrames, maxInfoQueue, maxInfoBytes);
+    if (version >= 2) state.Do32(associationDelay);
 }
 
 std::vector<uint8_t> Dcf660w::Save() {
@@ -458,7 +508,7 @@ std::vector<uint8_t> Dcf660w::Save() {
 
 bool Dcf660w::Load(const uint8_t* bytes, size_t size) {
     if (!bytes || size > maxSnapshotBytes) return false;
-    Dcf660w candidate;
+    Dcf660w candidate(model);
     const auto defaults = candidate.records;
     StateReader reader(bytes, size);
     candidate.Transfer(reader);
@@ -472,6 +522,8 @@ bool Dcf660w::Load(const uint8_t* bytes, size_t size) {
         (candidate.events & ~(queuedEvents | eventCommand)) || (candidate.status & ~0x7f3f) ||
         (candidate.associated && (!candidate.enabled || !candidate.networkAvailable)) ||
         (!candidate.associated && !candidate.receiveFrames.empty()) ||
+        candidate.associationDelay > sychipAssociationNs ||
+        (candidate.associationDelay && (candidate.associated || !candidate.enabled || !candidate.networkAvailable)) ||
         candidate.nextFid < firstFid || candidate.nextFid > firstFid + bufferCount ||
         candidate.buffers.size() != unsigned(candidate.nextFid - firstFid) ||
         (candidate.recordId == 0) != candidate.recordWindow.empty() ||

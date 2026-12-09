@@ -84,6 +84,11 @@ endfunction()
 set(UARM "${FROND_CORE}/src/uarm")
 set(COMMON "${FROND_CORE}/src/common")
 core_sources("${UARM}" SOURCE_C_NATIVE uarm_c)
+core_sources("${UARM}" VOAAC_C vo_aac_c)
+set(vo_aac "${UARM}/vo-aacenc")
+set_source_files_properties(${vo_aac_c} PROPERTIES
+    INCLUDE_DIRECTORIES "${vo_aac}/aacenc/basic_op;${vo_aac}/aacenc/inc;${vo_aac}/common/include"
+    COMPILE_OPTIONS "-fwrapv;-fvisibility=hidden")
 core_sources("${UARM}" SOURCE_CXX_NATIVE uarm_cxx)
 core_sources("${UARM}" SOURCE_CXX_SH3 sh3_cxx)
 core_sources("${UARM}" SOURCE_CXX_V30 v30_cxx)
@@ -239,6 +244,10 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     target_include_directories(rx1950-boot PRIVATE "${FROND_DEV}/tools" "${FROND_REPO}/zodiac-rom")
     target_compile_options(rx1950-boot PRIVATE -O2 -g)
     target_link_libraries(rx1950-boot PRIVATE frondcore log z)
+    add_executable(clie-boot-probe "${FROND_DEV}/tools/clie-boot-probe.cpp")
+    target_compile_definitions(clie-boot-probe PRIVATE SDL_MAIN_HANDLED)
+    target_compile_options(clie-boot-probe PRIVATE -O2 -g)
+    target_link_libraries(clie-boot-probe PRIVATE frondcore SDL2 SDL2_image log z)
 endif()
 
 # Cloudpilot's 68k core for DragonBall devices, in its own libmain68k.so and never in libmain.so, as
@@ -299,7 +308,7 @@ endif()
 # ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
 set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
-add_library(frondcard SHARED CardToolJni.cpp H4350FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
+add_library(frondcard SHARED CardToolJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
 target_include_directories(frondcard PRIVATE "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)

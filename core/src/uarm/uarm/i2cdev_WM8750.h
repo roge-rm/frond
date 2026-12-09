@@ -14,6 +14,8 @@
 
 class Wm8750 {
    public:
+    enum class SpeakerRoute { differential, stereo };
+
     bool Attach(PxaI2c* bus) {
         return pxaI2cDeviceAdd(bus, [](void* context, ActionI2C action, uint_fast8_t value) {
             return static_cast<Wm8750*>(context)->Transfer(action, value);
@@ -37,6 +39,14 @@ class Wm8750 {
         if (!queue || !playing || !numerator || !denominator ||
             msbJustified || !I2sFormat()) return;
 
+        const auto samples = OutputFrame(frame, headphones, scoopPins);
+        Resample(int16_t(samples), int16_t(samples >> 16), numerator, denominator);
+    }
+
+    uint32_t OutputFrame(uint32_t frame, bool headphones, uint16_t headphonePins,
+                         bool leftJustified = false,
+                         SpeakerRoute speaker = SpeakerRoute::differential) const {
+        if (!FrameFormat(leftJustified)) return 0;
         const uint16_t power = registers[26];
         int32_t dac[2]{}, mixed[2]{};
         if (!(registers[5] & 8) && (registers[25] & 0x40)) {
@@ -54,17 +64,27 @@ class Wm8750 {
 
         if (headphones) {
             for (unsigned ch = 0; ch < 2; ++ch) {
-                const bool active = (power & (0x40 >> ch)) && (scoopPins & (0x10 << ch));
+                const bool active = (power & (0x40 >> ch)) && (headphonePins & (0x10 << ch));
                 mixed[ch] = active ? Scale(mixed[ch], pinGain[gains[2 + ch]]) : 0;
             }
         } else {
             const int32_t left = power & 0x10 ? Scale(mixed[0], pinGain[gains[4]]) : 0;
             const int32_t right = power & 8 ? Scale(mixed[1], pinGain[gains[5]]) : 0;
-            // The mono speaker is driven across the two OUT2 pins.
-            mixed[0] = mixed[1] = (left + (registers[24] & 0x10 ? right : -right)) / 2;
+            if (speaker == SpeakerRoute::stereo) {
+                mixed[0] = left;
+                mixed[1] = right;
+            } else {
+                // A mono speaker is driven across the two OUT2 pins.
+                mixed[0] = mixed[1] = (left + (registers[24] & 0x10 ? right : -right)) / 2;
+            }
         }
-        Resample(std::clamp(mixed[0], -32768, 32767), std::clamp(mixed[1], -32768, 32767),
-                 numerator, denominator);
+        const auto left = uint16_t(std::clamp(mixed[0], -32768, 32767));
+        const auto right = uint16_t(std::clamp(mixed[1], -32768, 32767));
+        return left | (uint32_t(right) << 16);
+    }
+
+    void WriteControl(uint8_t firstByte, uint8_t secondByte) {
+        WriteRegister(firstByte >> 1, ((firstByte & 1) << 8) | secondByte);
     }
 
     void SetInputSource(const AudioInputSource* source) {
@@ -82,19 +102,21 @@ class Wm8750 {
     }
 
     AudioInputDemand InputDemand(bool receive, bool bias, uint32_t numerator,
-                                 uint32_t denominator) const {
-        const bool active = receive && bias && numerator && denominator && I2sFormat() &&
-            (AdcConnected(0) || AdcConnected(1));
-        return {active, inputFences != 0, AudioInputRoute::externalMic, numerator, denominator};
+                                 uint32_t denominator, unsigned micChannel = 0,
+                                 AudioInputRoute route = AudioInputRoute::externalMic,
+                                 bool leftJustified = false) const {
+        const bool active = receive && bias && numerator && denominator && FrameFormat(leftJustified) &&
+            (AdcConnected(0, micChannel) || AdcConnected(1, micChannel));
+        return {active, inputFences != 0, route, numerator, denominator};
     }
 
-    uint32_t InputFrame(const AudioInputDemand& demand) {
+    uint32_t InputFrame(const AudioInputDemand& demand, unsigned micChannel = 0) {
         if (!demand.active || demand.fenced || !input.pull) return 0;
         const int32_t sample = input.pull(input.context, demand.route,
                                           demand.rateNumerator, demand.rateDenominator);
         uint32_t frame = 0;
         for (unsigned ch = 0; ch < 2; ++ch) {
-            if (!AdcConnected(ch)) continue;
+            if (!AdcConnected(ch, micChannel)) continue;
             const uint8_t pga = inputGains[ch];
             const auto boost = (registers[32 + ch] >> 4) & 3;
             int32_t level = Scale(Scale(sample, pgaGain[pga & 0x3f]), micGain[boost]);
@@ -193,13 +215,17 @@ class Wm8750 {
 
     bool I2sFormat() const { return (registers[7] & 0x4f) == 2; }
 
-    bool AdcConnected(unsigned ch) const {
+    bool FrameFormat(bool leftJustified) const {
+        return leftJustified ? (registers[7] & 0xf) == 1 : I2sFormat();
+    }
+
+    bool AdcConnected(unsigned ch, unsigned micChannel) const {
         constexpr uint16_t vrefAndMicBias = 0x42;
         const uint16_t power = vrefAndMicBias | (0x28 >> ch);
         if ((registers[25] & power) != power || (inputGains[ch] & 0x80)) return false;
         const unsigned select = (registers[32 + ch] >> 6) & 3;
-        // The external mic drives LINPUT1, including differential input pair 1.
-        return (select == 0 && ch == 0) || (select == 3 && !(registers[31] & 0x100));
+        // The board connects its microphone to LINPUT1 or RINPUT1.
+        return (select == 0 && ch == micChannel) || (select == 3 && !(registers[31] & 0x100));
     }
 
     static int32_t Scale(int32_t sample, int32_t gain) {
@@ -304,8 +330,7 @@ class Wm8750 {
                 phase = secondByte;
                 return true;
             case secondByte: {
-                const unsigned reg = first >> 1;
-                WriteRegister(reg, ((first & 1) << 8) | value);
+                WriteControl(first, value);
                 phase = complete;
                 return true;
             }

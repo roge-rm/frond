@@ -1336,12 +1336,12 @@ class RunningModel(
 
     fun acceptSyncRoute(port: String, state: String) {
         val attached = state == "sync" || state.startsWith("sync ")
-        if (port == "serial" && SyncProtocol.cradleHotSync(device)) serialSync = attached
+        if (port == "serial" && SyncProtocol.serialHotSync(device)) serialSync = attached
         if (port == "usb" && SyncProtocol.usbHotSync(device)) usbSync = attached
     }
 
     fun readSyncPorts() {
-        val serialSupported = device.serialPort && SyncProtocol.cradleHotSync(device)
+        val serialSupported = SyncProtocol.serialHotSync(device)
         val usbSupported = SyncProtocol.usbHotSync(device)
         if (!serialSupported && !usbSupported) return
         val l = link ?: return
@@ -2097,7 +2097,7 @@ class RunningModel(
     }
 
     // Back up… and Restore… for a Palm's RAM databases, in a picked folder.
-    val canBackUp: Boolean get() = databases != null && device.palmOs && !device.treo650
+    val canBackUp: Boolean get() = databases != null && device.palmGuestServices && !device.treo650
 
     class RestoreAsk(val tree: android.net.Uri, val files: Int, val present: List<String>)
     var restoreAsk by mutableStateOf<RestoreAsk?>(null)

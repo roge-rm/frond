@@ -6,6 +6,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -99,6 +104,28 @@ fun <T> MachineChoiceRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun UnavailableRow(title: String, reason: String = Device.HARDWARE_REASON) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(reason) } },
+        state = rememberTooltipState(),
+    ) {
+        ListItem(
+            headlineContent = { Text(title, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
+            supportingContent = { Text(reason) },
+        )
+    }
+}
+
+@Composable
+internal fun ClieHheAudioRows(device: Device) {
+    device.reasonFor(Device.ATRAC)?.let { UnavailableRow("ATRAC/OpenMG", it) }
+    device.reasonFor(Device.SMAF)?.let { UnavailableRow("SMF/SMAF", it) }
+    device.reasonFor(Device.WIRED_REMOTE)?.let { UnavailableRow("Headphone remote", it) }
+}
+
 // Display settings shared by the running sheet and the machine editor.
 @Composable
 fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boolean, onChange: (MachineSettings) -> Unit) {
@@ -133,7 +160,9 @@ fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boo
         }
     }
     if (device.jogControls) {
-        MachineChoiceRow("Jog controls", settings.jogControls, JogControls.entries, { it.label(device.jogBesideButtons) }, listStyle) {
+        val choices = device.jogChoices
+        val current = settings.jogControls.takeIf { it in choices } ?: choices.first()
+        MachineChoiceRow("Jog controls", current, choices, { it.label(device.jogBesideButtons) }, listStyle) {
             onChange(settings.copy(jogControls = it))
         }
     }

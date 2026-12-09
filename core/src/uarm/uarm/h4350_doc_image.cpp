@@ -4,12 +4,12 @@
 #include <cstring>
 
 #include "CardBacking.h"
+#include "storage/FatImage.h"
 
 namespace H4350Doc {
 namespace {
 using Sector = std::array<uint8_t, sectorBytes>;
 constexpr unsigned sectorsPerUnit = 2 * pagesPerUnit;
-constexpr unsigned earlyBbtPage = 2;
 constexpr unsigned bootUnits = bootloaderBytes / (sectorsPerUnit * sectorBytes);
 constexpr unsigned osFirst = bootFirst + bootUnits;
 constexpr unsigned osSectors = 0xe000;
@@ -44,10 +44,7 @@ uint8_t* sectorSpare(std::vector<uint8_t>& image, unsigned sector) {
 
 void putSector(std::vector<uint8_t>& image, unsigned sector, const uint8_t* data) {
     std::copy_n(data, sectorBytes, sectorData(image, sector));
-    auto* spare = sectorSpare(image, sector);
-    const auto ecc = EncodeEcc(data);
-    std::copy(ecc.begin(), ecc.end(), spare);
-    spare[6] = spare[7] = 0x55;
+    WriteSectorEcc(data, sectorSpare(image, sector));
 }
 
 void putEraseMark(std::vector<uint8_t>& image, unsigned sector) {
@@ -57,28 +54,30 @@ void putEraseMark(std::vector<uint8_t>& image, unsigned sector) {
     put16(tail + 6, 0x3c69);
 }
 
+void putDiskUnitHeader(std::vector<uint8_t>& image, unsigned sector, unsigned unit) {
+    // TrueFFS uses bit 3 for virtual-unit parity. The other three fields have even parity.
+    const uint8_t parity = __builtin_parity(unit) << 3;
+    auto* header = sectorSpare(image, sector) + 8;
+    put16(header, unit);
+    put16(header + 2, 0xffff);  // No older unit in a new chain.
+    header[4] = header[5] = 0;
+    header[6] = parity;
+    header[7] = 0xaa;
+
+    auto* copy = sectorSpare(image, sector + 4) + 8;
+    copy[0] = parity;
+    copy[1] = 0;
+    put16(copy + 2, 0xffff);
+    put16(copy + 4, unit);
+    copy[6] = 0;
+    copy[7] = 0xaa;
+}
+
 void putDiskUnits(std::vector<uint8_t>& image, unsigned first, unsigned count, unsigned mapped) {
     for (unsigned unit = 0; unit < count; ++unit) {
         const unsigned sector = (first + unit) * sectorsPerUnit;
         putEraseMark(image, sector + 2);
-        if (unit >= mapped) continue;
-
-        // TrueFFS uses bit 3 for virtual-unit parity. The other three fields have even parity.
-        const uint8_t parity = __builtin_parity(unit) << 3;
-        auto* header = sectorSpare(image, sector) + 8;
-        put16(header, unit);
-        put16(header + 2, 0xffff);  // No older unit in a new chain.
-        header[4] = header[5] = 0;
-        header[6] = parity;
-        header[7] = 0xaa;
-
-        auto* copy = sectorSpare(image, sector + 4) + 8;
-        copy[0] = parity;
-        copy[1] = 0;
-        put16(copy + 2, 0xffff);
-        put16(copy + 4, unit);
-        copy[6] = 0;
-        copy[7] = 0xaa;
+        if (unit < mapped) putDiskUnitHeader(image, sector, unit);
     }
 }
 
@@ -190,7 +189,147 @@ void putBadBlockTable(std::vector<uint8_t>& image) {
     std::copy_n(sectorData(image, first), pageBytes, image.data() + earlyBbtPage * pageBytes);
 }
 
+constexpr unsigned clieSpareUnits = 8;
+constexpr unsigned clieBbtUnit = units - 1;
 
+struct ClieVolume {
+    unsigned first;
+    unsigned mapped;
+};
+
+constexpr unsigned systemUnits = 64;  // 2 MiB for the system files.
+constexpr unsigned dataFirst = mediaUnit + 1;
+constexpr unsigned systemFirst = clieBbtUnit - systemUnits - clieSpareUnits;
+constexpr ClieVolume backup{dataFirst, systemFirst - clieSpareUnits - dataFirst};
+constexpr ClieVolume system{systemFirst, systemUnits};
+constexpr ClieVolume internal{units + dataFirst, 29 * 32};  // 29 MiB as on the English UX50.
+static_assert(internal.first + internal.mapped + clieSpareUnits <= units + clieBbtUnit);
+
+class ClieFatBlocks : public frondStorage::Blocks {
+   public:
+    ClieFatBlocks(std::vector<uint8_t>& image, ClieVolume volume)
+        : image(image), first(volume.first * sectorsPerUnit), count(volume.mapped * sectorsPerUnit) {}
+
+    int64_t length() const override { return int64_t(count) * sectorBytes; }
+
+    void read(int64_t at, char* bytes, int64_t size) override {
+        while (size) {
+            const auto offset = at % sectorBytes;
+            const auto copied = std::min(size, sectorBytes - offset);
+            std::memcpy(bytes, sectorData(image, first + at / sectorBytes) + offset, copied);
+            bytes += copied;
+            at += copied;
+            size -= copied;
+        }
+    }
+
+    void write(int64_t at, const char* bytes, int64_t size) override {
+        if (at < 0 || size < 0 || at > length() || size > length() - at ||
+            at % sectorBytes || size % sectorBytes)
+            throw frondStorage::Error("Invalid CLIÉ NAND FAT write.");
+        for (int64_t offset = 0; offset < size; offset += sectorBytes) {
+            const unsigned sector = (at + offset) / sectorBytes;
+            const unsigned unit = sector / sectorsPerUnit;
+            putDiskUnitHeader(image, first + unit * sectorsPerUnit, unit);
+            putSector(image, first + sector, reinterpret_cast<const uint8_t*>(bytes + offset));
+        }
+    }
+
+    void sync() override {}
+    void commit(const frondStorage::Sectors& sectors) override {
+        for (const auto& [at, bytes] : sectors)
+            write(at, reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    }
+
+   private:
+    std::vector<uint8_t>& image;
+    const unsigned first;
+    const unsigned count;
+};
+
+void putClieMediaHeader(std::vector<uint8_t>& image) {
+    const auto header = ClieMediaHeader();
+    for (unsigned device = 0; device < clieUnits / units; ++device) {
+        const unsigned first = (device * units + mediaUnit) * sectorsPerUnit;
+        putSector(image, first, header.data());
+        putSector(image, first + 8, header.data());
+        putEraseMark(image, first + 1);
+    }
+}
+
+void putClieBadBlockTable(std::vector<uint8_t>& image) {
+    for (unsigned device = 0; device < clieUnits / units; ++device) {
+        const unsigned first = (device * units + clieBbtUnit) * sectorsPerUnit;
+        Sector entries;
+        entries.fill(0xff);
+        std::fill_n(entries.begin(), mediaUnit, 1);
+        putSector(image, first, entries.data());
+        entries.fill(0xff);
+        entries.back() = 1;
+        putSector(image, first + 1, entries.data());
+        std::memcpy(sectorSpare(image, first) + 8, "MSYS_BBT", 8);
+    }
+}
+
+}
+
+void WriteSectorEcc(const uint8_t* data, uint8_t* spare) {
+    const auto ecc = EncodeEcc(data);
+    std::copy(ecc.begin(), ecc.end(), spare);
+    spare[6] = spare[7] = 0x55;
+}
+
+std::array<uint8_t, sectorBytes> ClieMediaHeader() {
+    Sector header{};
+    std::memcpy(header.data(), "BNAND", 6);
+    put32(header.data() + 8, 1);
+    put32(header.data() + 16, 3);
+    std::memcpy(header.data() + 28, "5140", 4);
+    put32(header.data() + 32, 98);
+    std::fill(header.begin() + 36, header.end(), 0xff);
+    putPartition(header.data() + 36, backup.mapped, backup.first, clieSpareUnits, 0x40000000);
+    putPartition(header.data() + 64, system.mapped, system.first, clieSpareUnits, 0x40000000);
+    putPartition(header.data() + 92, internal.mapped, internal.first, clieSpareUnits, 0xc0000000);
+    return header;
+}
+
+std::vector<uint8_t> MakeClieImage(
+    std::string_view serial, const std::function<void(frondStorage::Blocks&)>& fillInternal) {
+    if (serial.size() != 12 || serial.find('\0') != std::string_view::npos) return {};
+
+    std::vector<uint8_t> image(clieRawBytes, 0xff);
+    putClieMediaHeader(image);
+    putClieBadBlockTable(image);
+    // The Millennium Plus MTD reads packed two-bit entries at local byte 0x800.
+    // An erased pair marks a good unit. The MTD reserves the first three units.
+    std::array<uint8_t, sectorBytes> packedBbt;
+    packedBbt.fill(0xff);
+    for (unsigned device = 0; device < 2; ++device)
+        putSector(image, (device * units * pagesPerUnit + earlyBbtPage) * 2, packedBbt.data());
+    for (const auto volume : {backup, system})
+        putDiskUnits(image, volume.first, volume.mapped + clieSpareUnits, volume.mapped);
+    // Map Internal Media units as FAT writes them so TrueFFS starts with free erase units.
+    putDiskUnits(image, internal.first, internal.mapped + clieSpareUnits, 0);
+
+    ClieFatBlocks systemBlocks(image, system);
+    ClieFatBlocks internalBlocks(image, internal);
+    constexpr frondStorage::fat::Stamp date{};
+    frondStorage::FatImage::format(systemBlocks, "CLIE SYSTEM", date);
+    frondStorage::FatImage::format(internalBlocks, "INTERNAL", date);
+    if (fillInternal) fillInternal(internalBlocks);
+
+    std::array<uint8_t, 24> token{};
+    put32(token.data(), 0x736e756d);  // snum, read as a little-endian Palm word.
+    put32(token.data() + 4, 12);
+    std::copy(serial.begin(), serial.end(), token.begin() + 8);
+    std::fill(token.begin() + 20, token.end(), 0xff);
+    const auto* remaining = token.data();
+    frondStorage::FatImage(systemBlocks).add("/", "TOKEN.ROM", [&](char* dest, int64_t size) {
+        std::memcpy(dest, remaining, size);
+        remaining += size;
+        return size;
+    }, token.size(), date);
+    return image;
 }
 
 const char* InspectImage(const uint8_t* raw, size_t size, ImageLayout& layout) {

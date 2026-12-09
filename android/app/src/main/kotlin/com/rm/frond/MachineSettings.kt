@@ -308,7 +308,7 @@ data class MachineSettings(
             workaboutSerial = workaboutSerialFor(to),
             serial = when {
                 serial == InfraredChoice.PPP && !(to.directPpp && to.serialPort) -> InfraredChoice.OFF
-                serial == InfraredChoice.SYNC_MANAGER && !(to.serialPort && SyncProtocol.cradleHotSync(to)) -> InfraredChoice.OFF
+                serial == InfraredChoice.SYNC_MANAGER && !SyncProtocol.serialHotSync(to) -> InfraredChoice.OFF
                 serial == InfraredChoice.KEYBOARD && !to.serialKeyboard -> InfraredChoice.OFF
                 serial == InfraredChoice.PLP_PRINTER && !(to.epoc && to.serialPort) -> InfraredChoice.OFF
                 serial == InfraredChoice.PRINTER && !to.serialPrinter -> InfraredChoice.OFF

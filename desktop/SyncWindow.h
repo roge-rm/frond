@@ -21,7 +21,8 @@ enum class Protocol { none, hotSync, activeSync, psion };
 Protocol protocol(frondFirmware::Device device);
 // HotSync over the serial or USB cradle, started with the HotSync button.
 bool cradleHotSync(frondFirmware::Device device);
-// The USB connection can also be started from the Palm's HotSync app.
+// These connections can start from the device's HotSync app.
+bool serialHotSync(frondFirmware::Device device);
 bool usbHotSync(frondFirmware::Device device);
 // The bar's sync button and sync-start.
 bool startsFromBar(frondFirmware::Device device);

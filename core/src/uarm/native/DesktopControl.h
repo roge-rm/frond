@@ -1167,8 +1167,7 @@ class DesktopControl {
         // On a Memory Stick device the card store holds a Memory Stick Pro, reached through ms-*.
         // This comes before the argument checks so every sd-* command gets the same answer.
         if (command.rfind("sd-", 0) == 0) {
-            auto* pxa = dynamic_cast<SocPXA*>(ctx.soc);
-            if (pxa && pxa->GetMemoryStick())
+            if (ctx.soc->GetMemoryStick())
                 return command == "sd-state" && path.empty() ? Reply{true, "card", "none"}
                                                              : Reply{false, "unsupported", "This device has no SD slot."};
         }
@@ -1214,6 +1213,7 @@ class DesktopControl {
         }
         // A board with no guest calls takes none of the commands that need them.
         if (!ctx.soc->GuestServicesSupported()) {
+            if (msFilesCommand) return {false, "unsupported", "Browse the Memory Stick in the guest."};
             for (const char* needs : {"guest-ready", "launch-app", "delete-db", "install", "export", "export-db", "db-list",
                                       "guest-orientation"})
                 if (command == needs) return {false, "unsupported", "This isn't available on this device yet."};
@@ -1794,8 +1794,7 @@ class DesktopControl {
             return {true, "network", ctx.soc->networkSimulation.GetModeName()};
         }
         if (command.rfind("ms-",0)==0) {
-            auto* pxa=dynamic_cast<SocPXA*>(ctx.soc);
-            auto* ms=pxa?pxa->GetMemoryStick():nullptr;
+            auto* ms = ctx.soc->GetMemoryStick();
             if(!ms)return {false,"unsupported","This device has no Memory Stick slot."};
             if (msFilesCommand) {
                 const GuestFiles::Cancel cancel = [this, job] { return cancelFiles(job); };

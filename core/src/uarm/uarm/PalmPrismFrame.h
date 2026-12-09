@@ -35,14 +35,19 @@ inline std::vector<uint8_t> Receive(const std::vector<uint8_t>& frame,
 }
 
 inline std::vector<uint8_t> Transmit(const std::vector<uint8_t>& bytes,
-                                     const std::array<uint8_t, 6>& mac) {
+                                     const std::array<uint8_t, 6>& mac,
+                                     bool useEthernetDescriptor = false) {
     if (bytes.size() < descriptorSize + 8) return {};
     const unsigned payload = bytes[44] | (unsigned(bytes[45]) << 8);
     if (payload < 8 || payload > 1508 || payload > bytes.size() - descriptorSize ||
         !std::equal(snap.begin(), snap.end(), bytes.begin() + descriptorSize)) return {};
 
-    // With ToDS set, address3 holds the Ethernet destination.
-    std::vector<uint8_t> frame(bytes.begin() + 30, bytes.begin() + 36);
+    // The SyChip driver supplies an 802.3 header for an open link. With ToDS set,
+    // the raw 802.11 form carries the Ethernet destination in address3.
+    const bool ethernet = useEthernetDescriptor && bytes[14] == 0 && bytes[15] == 0;
+    if (ethernet && ((unsigned(bytes[58]) << 8) | bytes[59]) != payload) return {};
+    const unsigned destination = ethernet ? 46 : 30;
+    std::vector<uint8_t> frame(bytes.begin() + destination, bytes.begin() + destination + 6);
     frame.insert(frame.end(), mac.begin(), mac.end());
     frame.insert(frame.end(), bytes.begin() + descriptorSize + snap.size(),
                  bytes.begin() + descriptorSize + payload);

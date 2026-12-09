@@ -19,17 +19,17 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, clieHhe };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit };
 // Which board model runs it. ez328 and vz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1, s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
-                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210 };
+                          pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sonyHhe };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -121,7 +121,7 @@ struct DeviceProfile5 {
     DeviceCapabilities5 capabilities;
     size_t norSize;  // Zero means no fixed size established by this profile.
     size_t nandSize; // Raw NAND includes spare bytes; zero means no NAND.
-    uint32_t minRam, maxRam; // Powers of two, in bytes.
+    uint32_t minRam, maxRam; // Bounds in bytes.
     DisplayMode defaultDisplay;
     uint32_t displayModes; // Bit n represents persisted DisplayMode n.
     bool requiresExplicitNand;
@@ -262,6 +262,51 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "up|down|left|right|centre|app1|app2|app3|app4|home|menu|voice|power", 23, 352, 23, 412, false, true, true,
       "0f3e0bf04ceaa5ad73a1768b7d9ede98", "wallpaper"},
      0, 0, 312000000},
+    // The DiskOnChip size counts data bytes.
+    {deviceTypeClieUX50, "sony-clie-ux50", "Sony CLIÉ UX50", DeviceGroup5::sonyClie, 200309,
+     DeviceCohort5::clieHhe, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x70726d72 /* prmr */,
+     DeviceBoard5::sonyHhe, DeviceArt::ux50,
+     {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true,
+      .microphone = true, .ledColours = 3, .wifiOnlyNetwork = true},
+     16u << 20, 64u << 20, 32u << 20, 32u << 20, DisplayMode::mode_480x320, 1u << 10, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available = true, .width = 480, .height = 320, .stripHeight = 336,
+      .appNames = "Web|CLIE Mail|Date Book|", .buttons = "app1|app2|app3|voice|power", .camera = true,
+      .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true, .memoryStick = true},
+     4 | 8 | 16 | 32 | 64 | 128, 512, 123000000},
+    {deviceTypeClieUX40, "sony-clie-ux40", "Sony CLIÉ UX40", DeviceGroup5::sonyClie, 200309,
+     DeviceCohort5::clieHhe, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x616d6e6f /* amno */,
+     DeviceBoard5::sonyHhe, DeviceArt::ux40,
+     {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true,
+      .microphone = true, .ledColours = 3, .wifiOnlyNetwork = false},
+     16u << 20, 64u << 20, 32u << 20, 32u << 20, DisplayMode::mode_480x320, 1u << 10, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available = true, .width = 480, .height = 320, .stripHeight = 336,
+      .appNames = "Web|CLIE Mail|Date Book|", .buttons = "app1|app2|app3|voice|power", .camera = true,
+      .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true, .memoryStick = true},
+     4 | 8 | 16 | 32 | 64 | 128, 512, 123000000},
+    {deviceTypeClieTH55, "sony-clie-th55", "Sony CLIÉ TH55", DeviceGroup5::sonyClie, 200402,
+     DeviceCohort5::clieHhe, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x61746f6d /* atom */,
+     DeviceBoard5::sonyHhe, DeviceArt::th55,
+     {.network = true, .keyboard = false, .serial = true, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true,
+      .microphone = true, .ledColours = 3, .wifiOnlyNetwork = true},
+     32u << 20, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x480, 1u << 6, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available = true, .width = 320, .height = 480, .stripHeight = 54,
+      .appNames = "Date Book|CLIE Memo|データ活用|CLIE Organizer", .buttons = "app1|app2|app3|app4|voice|power", .camera = true,
+      .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true, .sideTabWidth = 38, .memoryStick = true},
+     4 | 8 | 16 | 32 | 64 | 128, 512, 123000000},
+    {deviceTypeClieVZ90, "sony-clie-vz90", "Sony CLIÉ VZ90", DeviceGroup5::sonyClie, 200409,
+     DeviceCohort5::clieHhe, DeviceSupport5::desktop, DeviceDetect5::clieHheSplit, 0x736f6e79 /* sony */, 0x616e6379 /* ancy */,
+     DeviceBoard5::sonyHhe, DeviceArt::vz90,
+     {.network = true, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true,
+      .microphone = false, .ledColours = 3, .wifiOnlyNetwork = true},
+     23u << 20, 132u << 20, 64u << 20, 64u << 20, DisplayMode::mode_480x320, 1u << 10, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available = true, .width = 480, .height = 320, .stripHeight = 128,
+      .appNames = "Movie|Music|データ活用|Photo", .buttons = "app1|app2|app3|app4|home|power",
+      .storageSlot = DeviceStorageSlot5::memoryStick, .holdPresent = true, .holdSupported = true, .memoryStick = true},
+     4 | 8 | 16 | 32 | 64 | 128, 512, 123000000},
     // PXA250 with a built-in keyboard; unsupported transports stay disabled.
     {deviceTypeTG50, "sony-clie-tg50", "Sony CLIÉ TG50", DeviceGroup5::sonyClie, 200303, DeviceCohort5::tg50Nor, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::cardHeader, 0x736f6e79 /* sony */, 0x76726e61 /* vrna */,
@@ -788,7 +833,8 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
 
 // A drawn keyboard (or keypad) the Show keyboard setting hides: the one device list both apps use.
 inline bool deviceKeyboardChoice5(int32_t deviceType) {
-    return deviceType == deviceTypeTG50 || deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 ||
+    return deviceType == deviceTypeTG50 || deviceTypeIsClieUx5(deviceType) ||
+           deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypeMicrosoftDeviceEmulator ||
            deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType);
 }
@@ -885,7 +931,8 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
 // Boards with a button wired to keyIdVoice.
 inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
     return deviceType == deviceTypeZire72 || deviceType == deviceTypeTG50 ||
-           deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350 || deviceType == deviceTypeIpaq210;
+           deviceType == deviceTypeRx1950 || deviceType == deviceTypeH4350 || deviceType == deviceTypeIpaq210 ||
+           deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55;
 }
 
 // A connector the device has that Frond doesn't run yet, named as the frontends grey it out; empty for none.
@@ -1279,7 +1326,7 @@ inline DeviceArt deviceArtFor5(int32_t deviceType) {
 
 // Whether frond (the ARM runner) can start it with the Palm OS tools (setup recipes, app runner, benchmark
 // replay). Native qualification can precede desktop/Android acceptance. Art reservations and inventory-only
-// profiles have no board and cannot enter a runner. The rx1950 runs in frond but isn't Palm OS.
+// profiles have no board and cannot enter a runner. HHE uses its own split-ROM boot harness.
 inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
     return profile && profile->board != DeviceBoard5::none && profile->board != DeviceBoard5::pxa255H4350 &&
@@ -1287,7 +1334,8 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::s3c2442Rx1950 &&
            profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
            profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9 &&
-           profile->board != DeviceBoard5::s3c2410DeviceEmulator && profile->board != DeviceBoard5::pxa310Ipaq210;
+           profile->board != DeviceBoard5::s3c2410DeviceEmulator && profile->board != DeviceBoard5::pxa310Ipaq210 &&
+           profile->board != DeviceBoard5::sonyHhe;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -1316,7 +1364,7 @@ inline bool deviceProfileDirectPpp5(int32_t deviceType) {
            deviceType != deviceTypePilotPersonal;
 }
 
-// The peripheral rows both apps show, one bit each. A part the device doesn't have is hidden; one it has that
+// Hardware tracked by the profile, one bit each. A part the device doesn't have is hidden; one it has that
 // Frond doesn't run yet is greyed with deviceHardwareReason5; the rest work.
 enum class DeviceHardware5 : uint32_t {
     network = 1u << 0,          // the Network row: host network over Wi-Fi or NAT; not the Zaurus, whose is its CF card
@@ -1330,11 +1378,33 @@ enum class DeviceHardware5 : uint32_t {
     serialKeyboard = 1u << 8,   // the Palm Portable Keyboard, a serial port choice
     compactFlash = 1u << 9,
     usbHost = 1u << 10,
+    display = 1u << 11,
+    touch = 1u << 12,
+    backlight = 1u << 13,
+    buttons = 1u << 14,
+    jogDial = 1u << 15,
+    builtInKeyboard = 1u << 16,
+    holdSwitch = 1u << 17,
+    memoryStick = 1u << 18,
+    internalMedia = 1u << 19,
+    speaker = 1u << 20,
+    headphones = 1u << 21,
+    battery = 1u << 22,
+    indicators = 1u << 23,
+    atrac = 1u << 24,
+    smaf = 1u << 25,
+    phs = 1u << 26,
+    wiredRemote = 1u << 27,
 };
 inline constexpr DeviceHardware5 deviceHardwareAll5[] = {
     DeviceHardware5::network, DeviceHardware5::infraredKeyboard, DeviceHardware5::serial, DeviceHardware5::usb,
     DeviceHardware5::infrared, DeviceHardware5::bluetooth, DeviceHardware5::microphone, DeviceHardware5::camera,
-    DeviceHardware5::serialKeyboard, DeviceHardware5::compactFlash, DeviceHardware5::usbHost};
+    DeviceHardware5::serialKeyboard, DeviceHardware5::compactFlash, DeviceHardware5::usbHost,
+    DeviceHardware5::display, DeviceHardware5::touch, DeviceHardware5::backlight,
+    DeviceHardware5::buttons, DeviceHardware5::jogDial, DeviceHardware5::builtInKeyboard, DeviceHardware5::holdSwitch,
+    DeviceHardware5::memoryStick, DeviceHardware5::internalMedia, DeviceHardware5::speaker, DeviceHardware5::headphones,
+    DeviceHardware5::battery, DeviceHardware5::indicators, DeviceHardware5::atrac, DeviceHardware5::smaf,
+    DeviceHardware5::phs, DeviceHardware5::wiredRemote};
 inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
     switch (part) {
         case DeviceHardware5::network: return "network";
@@ -1348,6 +1418,23 @@ inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
         case DeviceHardware5::serialKeyboard: return "serial-keyboard";
         case DeviceHardware5::compactFlash: return "compact-flash";
         case DeviceHardware5::usbHost: return "usb-host";
+        case DeviceHardware5::display: return "display";
+        case DeviceHardware5::touch: return "touch";
+        case DeviceHardware5::backlight: return "backlight";
+        case DeviceHardware5::buttons: return "buttons";
+        case DeviceHardware5::jogDial: return "jog-dial";
+        case DeviceHardware5::builtInKeyboard: return "built-in-keyboard";
+        case DeviceHardware5::holdSwitch: return "hold-switch";
+        case DeviceHardware5::memoryStick: return "memory-stick";
+        case DeviceHardware5::internalMedia: return "internal-media";
+        case DeviceHardware5::speaker: return "speaker";
+        case DeviceHardware5::headphones: return "headphones";
+        case DeviceHardware5::battery: return "battery";
+        case DeviceHardware5::indicators: return "indicators";
+        case DeviceHardware5::atrac: return "atrac";
+        case DeviceHardware5::smaf: return "smaf";
+        case DeviceHardware5::phs: return "phs";
+        case DeviceHardware5::wiredRemote: return "wired-remote";
     }
     return "";
 }
@@ -1364,17 +1451,28 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const auto& caps = p.capabilities;
     const bool palmOs = deviceProfileOs5(p) == DeviceOs5::palmOs;
     auto bit = [](bool on, DeviceHardware5 part) { return on ? uint32_t(part) : 0u; };
-    return bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
+    const bool hhe = p.board == DeviceBoard5::sonyHhe;
+    const bool hheMedia = hhe && p.deviceType != deviceTypeClieTH55;
+    return bit(hhe, DeviceHardware5::display) | bit(hhe, DeviceHardware5::touch) |
+           bit(hhe && p.deviceType != deviceTypeClieVZ90, DeviceHardware5::backlight) |
+           bit(hhe, DeviceHardware5::buttons) | bit(hhe, DeviceHardware5::jogDial) |
+           bit(hhe && caps.keyboard, DeviceHardware5::builtInKeyboard) |
+           bit(hhe && p.frontend.holdSupported, DeviceHardware5::holdSwitch) |
+           bit(hhe && p.frontend.memoryStick, DeviceHardware5::memoryStick) |
+           bit(hheMedia, DeviceHardware5::internalMedia) |
+           bit(hhe && caps.sound, DeviceHardware5::speaker) | bit(hhe, DeviceHardware5::headphones) |
+           bit(hhe, DeviceHardware5::battery) | bit(hhe && caps.ledColours, DeviceHardware5::indicators) |
+           bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
                DeviceHardware5::network) |
            // The Dana and the Treo have their own keyboards.
-           bit(palmOs && caps.keyboard && caps.infrared && !deviceTypeIsDana5(p.deviceType) &&
+           bit(palmOs && caps.keyboard && caps.infrared && !hhe && !deviceTypeIsDana5(p.deviceType) &&
                p.board != DeviceBoard5::pxa270Treo650, DeviceHardware5::infraredKeyboard) |
            bit(caps.serial, DeviceHardware5::serial) |
            bit(caps.usb && p.deviceType != deviceTypeH4350, DeviceHardware5::usb) |
            bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
            bit(caps.microphone, DeviceHardware5::microphone) | bit(p.frontend.camera, DeviceHardware5::camera) |
            bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard) |
-           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::compactFlash) |
+           bit(p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90, DeviceHardware5::compactFlash) |
            bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::usbHost);
 }
 
@@ -1388,6 +1486,33 @@ inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
 }
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint32_t pending = p.deviceType == deviceTypeH4350 ? uint32_t(DeviceHardware5::usb) : 0;
+    if (p.cohort == DeviceCohort5::clieHhe)
+        pending |= uint32_t(DeviceHardware5::atrac) | uint32_t(DeviceHardware5::smaf);
+    if (p.deviceType == deviceTypeClieUX50 || p.deviceType == deviceTypeClieTH55 ||
+        p.deviceType == deviceTypeClieVZ90)
+        pending |= uint32_t(DeviceHardware5::network);
+    if (deviceTypeIsClieUx5(p.deviceType) || p.deviceType == deviceTypeClieTH55)
+        pending |= uint32_t(DeviceHardware5::serial) |
+                   uint32_t(DeviceHardware5::usb) | uint32_t(DeviceHardware5::infrared) |
+                   uint32_t(DeviceHardware5::bluetooth) | uint32_t(DeviceHardware5::microphone) |
+                   uint32_t(DeviceHardware5::camera) | uint32_t(DeviceHardware5::display) |
+                   uint32_t(DeviceHardware5::touch) | uint32_t(DeviceHardware5::backlight) |
+                   uint32_t(DeviceHardware5::buttons) | uint32_t(DeviceHardware5::jogDial) |
+                   uint32_t(DeviceHardware5::holdSwitch) | uint32_t(DeviceHardware5::memoryStick) |
+                   uint32_t(DeviceHardware5::speaker) | uint32_t(DeviceHardware5::headphones) |
+                   uint32_t(DeviceHardware5::battery) | uint32_t(DeviceHardware5::indicators);
+    if (p.deviceType == deviceTypeClieVZ90)
+        pending |= uint32_t(DeviceHardware5::compactFlash) | uint32_t(DeviceHardware5::phs) |
+                   uint32_t(DeviceHardware5::wiredRemote) |
+                   uint32_t(DeviceHardware5::usb) | uint32_t(DeviceHardware5::infrared) |
+                   uint32_t(DeviceHardware5::display) | uint32_t(DeviceHardware5::touch) |
+                   uint32_t(DeviceHardware5::buttons) | uint32_t(DeviceHardware5::jogDial) |
+                   uint32_t(DeviceHardware5::holdSwitch) | uint32_t(DeviceHardware5::memoryStick) |
+                   uint32_t(DeviceHardware5::speaker) | uint32_t(DeviceHardware5::headphones) |
+                   uint32_t(DeviceHardware5::battery) | uint32_t(DeviceHardware5::indicators) |
+                   uint32_t(DeviceHardware5::internalMedia);
+    if (deviceTypeIsClieUx5(p.deviceType))
+        pending |= uint32_t(DeviceHardware5::builtInKeyboard) | uint32_t(DeviceHardware5::internalMedia);
     if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::infraredKeyboard);
     if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&
@@ -1530,6 +1655,10 @@ inline bool deviceProfileSupportsDesktop5(int32_t deviceType) {
 inline bool deviceProfileSupportsRam5(int32_t deviceType, uint32_t bytes) {
     const auto* profile = deviceProfile5(deviceType);
     if (deviceType == deviceTypeGeofoxOne) return bytes == (4u << 20) || bytes == (16u << 20);
+    // HHE devices have on-chip eDRAM in addition to SDRAM.
+    if (deviceTypeIsClieUx5(deviceType) || deviceType == deviceTypeClieTH55 ||
+        deviceType == deviceTypeClieVZ90)
+        return profile && bytes == profile->minRam;
     return profile && bytes >= profile->minRam && bytes <= profile->maxRam &&
            bytes != 0 && (bytes & (bytes - 1)) == 0;
 }

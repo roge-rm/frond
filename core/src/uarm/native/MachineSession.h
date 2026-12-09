@@ -325,8 +325,7 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
     // SD order: (1) journal or full copy, fsynced; (2) the .frond at the new generation, folder
     // fsynced; (3) the journal applied in place or the copy renamed, journals deleted.
     // A Memory Stick Pro lives in the SD card store and saves as ms.frondmsp the same way.
-    auto* pxa = dynamic_cast<SocPXA*>(&soc);
-    auto* ms = pxa ? pxa->GetMemoryStick() : nullptr;
+    auto* ms = soc.GetMemoryStick();
     const bool pro = ms && msCtrlrPro(ms);
     if (sdCardInitialized() && (!ms || pro)) {
         frondMachine::Media media;

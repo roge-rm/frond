@@ -90,6 +90,35 @@ bool Arm920DataCache::maintain(uint32_t operand, bool index, bool cleaning, bool
     return true;
 }
 
+bool Arm920DataCache::arm926Maintain(uint32_t operand, bool index, bool cleaning, bool invalidating) {
+    if (guard.active) return false;
+    const unsigned set = armCacheSet<true>(operand);
+    const unsigned base = armCacheWayBase<true>(set);
+    const unsigned way = index ? operand >> 30 : arm926FindTag(tags[set & 7] + base, operand & ~31u);
+    if (way == 4) return true;
+    auto& line = lines[set & 7][base + way];
+    if (cleaning && !clean(line)) return false;
+    if (invalidating) {
+        line.valid = false;
+        tags[set & 7][base + way] = 1;
+    }
+    return true;
+}
+
+bool Arm920DataCache::arm926TestClean(bool invalidating, bool& done) {
+    if (guard.active) return false;
+    for (auto& segment : lines) {
+        for (auto& line : segment) {
+            if (!line.valid || !line.dirty) continue;
+            done = false;
+            return clean(line);
+        }
+    }
+    if (invalidating) invalidate();
+    done = true;
+    return true;
+}
+
 // Puts index first in a segment's recent lines.
 static inline void remember(uint8_t (&last)[4], uint8_t index) {
     if (last[0] == index) return;
@@ -99,29 +128,38 @@ static inline void remember(uint8_t (&last)[4], uint8_t index) {
     last[0] = index;
 }
 
+template <bool arm926>
 Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsigned size,
                                         bool write, void* data, bool enabled, bool roundRobin) {
     if (guard.active) return Arm920DataResult::unsupported;
     const uint32_t pa = MMU_TRANSLATE_RESULT_PA(translation);
     const bool cacheable = enabled && MMU_TRANSLATE_RESULT_CACHEABLE(translation);
     const bool bufferable = MMU_TRANSLATE_RESULT_BUFFERABLE(translation);
+    constexpr unsigned ways = arm926 ? 4 : 64;
+    const unsigned set = armCacheSet<arm926>(va);
+    const unsigned wayBase = armCacheWayBase<arm926>(set);
+    auto* segment = lines[set & 7] + wayBase;
+    auto* tag = tags[set & 7] + wayBase;
+    auto& last = recent[set];
+    const uint32_t base = va & ~31u;
     Line* hit = nullptr;
     if (enabled && usesLines()) {
-        auto& segment = lines[(va >> 5) & 7];
-        auto& last = recent[(va >> 5) & 7];
-        const uint32_t base = va & ~31u;
-        unsigned found = 64;
-        const uint32_t* tag = tags[(va >> 5) & 7];
-        for (unsigned r = 0; r < 4; ++r)
-            if (tag[last[r] & 63] == base) { found = last[r] & 63; break; }
-        if (found == 64) {
-            uint8_t& h = hint[(va >> 5) & 2047];
-            if (tag[h & 63] == base) found = h & 63;
-            else if ((found = arm920FindTag(tag, base)) != 64) h = uint8_t(found);
+        unsigned found = ways;
+        if constexpr (arm926) {
+            if (cacheable) found = arm926FindTag(tag, base);
+        } else {
+            for (unsigned r = 0; r < 4; ++r)
+                if (tag[last[r] & 63] == base) { found = last[r] & 63; break; }
+            if (found == 64) {
+                uint8_t& h = hint[(va >> 5) & 2047];
+                if (tag[h & 63] == base) found = h & 63;
+                else if ((found = arm920FindTag(tag, base)) != 64) h = uint8_t(found);
+            }
         }
-        if (found != 64) {
+        if (found != ways) {
             hit = &segment[found];
-            remember(last, uint8_t(found));
+            if constexpr (arm926) last[0] = uint8_t(found);
+            else remember(last, uint8_t(found));
         }
     }
     // DDI0151C 4.3.2: changing C/B while a line is retained is a software error.
@@ -189,10 +227,9 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
             }
             return Arm920DataResult::ok;
         }
-        const unsigned segment = (va >> 5) & 7;
-        uint32_t nextRandom = random * 1664525u + 1013904223u;
-        const unsigned index = roundRobin ? victim[segment] & 63 : (nextRandom >> 24) & 63;
-        auto& line = lines[segment][index];
+        const uint32_t nextRandom = random * 1664525u + 1013904223u;
+        const unsigned index = (roundRobin ? victim[set] : nextRandom >> 24) & (ways - 1);
+        auto& line = segment[index];
         if (!clean(line)) return Arm920DataResult::unsupported;
         uint32_t words[8];
         for (unsigned i = 0; i < 8; ++i) {
@@ -207,10 +244,13 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
         line.dirty = 0;
         line.bufferable = bufferable;
         line.valid = true;
-        tags[segment][index] = line.va;
-        remember(recent[segment], uint8_t(index));
-        hint[(va >> 5) & 2047] = uint8_t(index);
-        if (roundRobin) ++victim[segment]; else random = nextRandom;
+        tag[index] = line.va;
+        if constexpr (arm926) last[0] = uint8_t(index);
+        else {
+            remember(last, uint8_t(index));
+            hint[(va >> 5) & 2047] = uint8_t(index);
+        }
+        if (roundRobin) ++victim[set]; else random = nextRandom;
         hit = &line;
     }
     uint64_t value = 0;
@@ -232,3 +272,6 @@ Arm920DataResult Arm920DataCache::access(uint32_t va, uint64_t translation, unsi
     }
     return Arm920DataResult::ok;
 }
+
+template Arm920DataResult Arm920DataCache::access<false>(uint32_t, uint64_t, unsigned, bool, void*, bool, bool);
+template Arm920DataResult Arm920DataCache::access<true>(uint32_t, uint64_t, unsigned, bool, void*, bool, bool);

@@ -49,6 +49,7 @@ class MemoryStickCard {
             const auto old=state;Reset();state.readStart=old.readStart;state.readSize=old.readSize;
             state.writeStart=old.writeStart;state.writeSize=old.writeSize;return true;
          }
+         case 0x5a: // SLEEP
          case 0xcc:Interrupt(0x80);return true;
          case 0xc3:state.bufferFlags=0;state.page.fill(0xff);Interrupt(0x80);return true;
          case 0x33:state.operation=operation==2?1:operation==4?3:0;Interrupt(0x80);return true;

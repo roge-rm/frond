@@ -29,6 +29,11 @@ The Zodiac's music through a SoundFont uses TinySoundFont, copyright (c)
 2017-2023 Bernhard Schelling, and to MIDI devices RtMidi, copyright (c)
 2003-2023 Gary P. Scavone, both under the MIT licence; their notices are in
 tinysoundfont-LICENSE and rtmidi-LICENSE in this directory.
+CLIÉ MP3 playback uses minimp3 under CC0 1.0. Its notice is in minimp3-LICENSE.
+CLIÉ AAC recording uses the VisualOn AAC encoder under Apache 2.0, copyright
+(c) 2003-2010 VisualOn and (c) 2005-2008 the Android Open Source Project. Its
+licence and notices are in vo-aacenc-COPYING, vo-aacenc-NOTICE and
+vo-aacenc-NOTICE-Android in this directory.
 The Zaurus keyboard's Japanese legends and the Psion 618c's Chinese icon names
 are drawn from glyphs of Noto Sans CJK JP and TC, copyright 2014-2021 Adobe,
 under the SIL Open Font License 1.1; its notice is in noto-sans-cjk-OFL in
