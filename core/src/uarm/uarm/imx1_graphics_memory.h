@@ -59,6 +59,11 @@ class Imx1GraphicsFence {
     virtual ~Imx1GraphicsFence() = default;
     // Waits for every queued job and hands the memory their writes.
     virtual void drain() = 0;
+    // Waits for the queued jobs up to the last one that may read or write bank bytes first to end, after a meets.
+    virtual void drainFor(unsigned bank, uint64_t first, uint64_t end) {
+        (void)bank, (void)first, (void)end;
+        drain();
+    }
     // The memory is going away.
     virtual void forget(const Imx1GraphicsMemory* memory) = 0;
     bool meets(unsigned bank, uint64_t first, uint64_t end) const { return first < hi[bank] && end > lo[bank]; }
@@ -287,7 +292,7 @@ class Imx1GraphicsMemory {
     }
    private:
     void fenceRange(unsigned bank, uint64_t first, uint64_t end) const {
-        if (fence && fence->meets(bank, first, end)) fence->drain();
+        if (fence && fence->meets(bank, first, end)) fence->drainFor(bank, first, end);
     }
     void fenceAll() const {
         if (fence && fence->unapplied()) fence->drain();
