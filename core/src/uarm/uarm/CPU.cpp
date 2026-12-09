@@ -7548,6 +7548,25 @@ uint8_t *cpuJitWritePage(ArmCpu *cpu, uint32_t va) {
     return ramDirectWritePage(t.ram, va + uint32_t(e.addend));
 }
 
+uint8_t *cpuJitSubpagedPage(ArmCpu *cpu, uint32_t va, bool write) {
+    if (!cpu->xscale || cpu->nativeCallDepth) return nullptr;
+    ArmMmu *mmu = cpu->memorySystem.mmu;
+    if (mmuGetTTP(mmu) == MMU_DISABLED_TTP) return nullptr;
+    const uint32_t mva = cpuPrvXscaleMva(cpu, va) & ~0xfffu;
+    uint32_t access, tlbPa;
+    if (mmuTlbEntryAccess(mmu, mva, &access, &tlbPa) || !mmuPageWhollyAllowed(mmu, mva, cpu->privileged, write))
+        return nullptr;
+    const MMUTranslateResult r = mmuTranslateInspectAccess(mmu, mva, cpu->privileged, write);
+    if (!MMU_TRANSLATE_RESULT_OK(r)) return nullptr;
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r);
+    const struct ArmMemRegion &region = cpu->mem->regions[REGION_RAM];
+    if (pa & 0xfffu || !region.ub || !region.uD || region.pa > pa || uint64_t(pa) + 0x1000 > region.ub) return nullptr;
+    struct ArmRam *ram = (struct ArmRam *)region.uD;
+    if (pa < ram->adr || uint64_t(pa - ram->adr) + 0x1000 > ram->sz) return nullptr;
+    if (write) return ramDirectWritePage(ram, pa);
+    return (uint8_t *)ram->buf.buffer + (pa - ram->adr);
+}
+
 // Code is read like icacheFetch reads it: ROM from its peephole copy, which holds the PACE
 // entry and peephole patches the data side doesn't see. This is the host TLB's page for va,
 // moved to the peephole copy for ROM.
