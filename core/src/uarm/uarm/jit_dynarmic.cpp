@@ -104,12 +104,15 @@ struct Stats {
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
     // on: it is by MVA), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
     uint64_t hintSoftClears = 0, hintHeldReads = 0, hintHeldWrites = 0;
-    // Callbacks below 32 MB under a PID whose line (or store half) the hint holds by MVA, which generated code
-    // compares with the VA.
+    // Callbacks below 32 MB under a PID whose line (or store half) the hint holds by MVA (generated code compares the
+    // MVA when the page table is by MVA).
     uint64_t hintMvaReads = 0, hintMvaWrites = 0;
     // Page table entries dropped by stores that changed a table word, by the word's physical address.
     std::unordered_map<uint32_t, uint64_t> keepDropWord;
     uint64_t keepStoreDrops = 0;  // stores that changed a noted table word (KeepWordsWritten)
+    // By MVA: entries shelved behind a changed table word, put back when it got its old value again, and shelved ones
+    // the walk then didn't give again (or whose page had a new entry).
+    uint64_t keepShelves = 0, keepRestores = 0, keepRestoreMisses = 0;
     // ARM920T Fast blocks: mapping checks that went through every code page (the rest took only the pages
     // of table lines that changed), the pages all checks walked, the changed lines and the most lines kept.
     uint64_t fullMapChecks = 0, mapPagesChecked = 0, tableLinesChanged = 0, tableLines = 0;
@@ -240,10 +243,11 @@ struct Stats {
                     (unsigned long long)reuseShort);
         fprintf(stderr,
                 "jit: keepClears %llu keptPages %llu keepDrops %llu keepLineChecks %llu keepLinesChanged %llu "
-                "keepStoreDrops %llu\n",
+                "keepStoreDrops %llu keepShelves %llu keepRestores %llu keepRestoreMisses %llu\n",
                 (unsigned long long)keepClears, (unsigned long long)keptPages, (unsigned long long)keepDrops,
                 (unsigned long long)keepLineChecks, (unsigned long long)keepLinesChanged,
-                (unsigned long long)keepStoreDrops);
+                (unsigned long long)keepStoreDrops, (unsigned long long)keepShelves, (unsigned long long)keepRestores,
+                (unsigned long long)keepRestoreMisses);
         fprintf(stderr, "jit: hintSoftClears %llu hintHeldReads %llu hintHeldWrites %llu hintMvaReads %llu hintMvaWrites %llu\n",
                 (unsigned long long)hintSoftClears, (unsigned long long)hintHeldReads,
                 (unsigned long long)hintHeldWrites, (unsigned long long)hintMvaReads, (unsigned long long)hintMvaWrites);
@@ -655,6 +659,19 @@ struct Env final : public A32::UserCallbacks {
     static constexpr uint32_t kNoRecord = ~0u;
     std::vector<uint32_t> recordAt;
     std::vector<uint32_t> scratchKeepPages;
+    // By MVA, entries dropped by an aligned word store with known data that changed a word their walk read, by the
+    // word's physical address << 32 | the value it had. Each keeps its table lines (so the word stays watched) and
+    // its host page. When a store puts that value back, the next CheckGen fills them again where a walk gives the
+    // same page (RestoreShelved). Off with FROND_JIT_NO_SHELF=1.
+    struct Shelved {
+        Filled f;
+        uint8_t *host;
+    };
+    std::unordered_map<uint64_t, std::vector<Shelved>> shelved;
+    size_t shelvedCount = 0;
+    static constexpr size_t kShelfMax = 16384;
+    std::vector<uint64_t> restoreKeys;
+    bool shelfOn = false;
     bool keepOn = false;  // ARM920T Fast blocks without the memory cost model (its hint is cleared with the table)
     // ARM920T Fast blocks and XScale ones under the FCSE (the fork's frond_fcse_mva): the page table, store word
     // masks and filled lists are kept by MVA, so a PID change leaves every entry. Generated code reads the PID at
@@ -1788,10 +1805,13 @@ struct Env final : public A32::UserCallbacks {
         keepLines.clear();
         keepLineAt.clear();
         keepFree.clear();
+        shelved.clear();
+        shelvedCount = 0;
+        restoreKeys.clear();
     }
 
-    // Drops a filled entry's page table entry and its writable listing and table lines.
-    void DropFilled(const Filled &f) {
+    // Drops a filled entry's page table entry and its writable listing and table lines (kept with keepWords).
+    void DropFilled(const Filled &f, bool keepWords = false) {
         uint8_t *const entry = (*pages)[f.page];
         if (entry && !(uintptr_t(entry) & 1)) {
             const auto it = writable.find(entry);
@@ -1802,11 +1822,11 @@ struct Env final : public A32::UserCallbacks {
         }
         SetPage(f.page, nullptr);
         if (keepOn) recordAt[f.page] = kNoRecord;
-        ReleaseWords(f);
+        if (!keepWords) ReleaseWords(f);
     }
 
-    // Takes the entry at index pos of filled[d] out of its list and drops it.
-    void RemoveFilled(uint32_t d, uint32_t pos) {
+    // Takes the entry at index pos of filled[d] out of its list and drops it, or with key shelves it there.
+    void RemoveFilled(uint32_t d, uint32_t pos, const uint64_t *key = nullptr) {
         auto &list = filled[d];
         const Filled f = list[pos];
         if (pos + 1 != list.size()) {
@@ -1814,7 +1834,53 @@ struct Env final : public A32::UserCallbacks {
             recordAt[list[pos].page] = d << 24 | pos;
         }
         list.pop_back();
-        DropFilled(f);
+        uint8_t *const entry = (*pages)[f.page];
+        if (!key || !entry) {
+            DropFilled(f);
+            return;
+        }
+        stats.keepShelves++;
+        shelved[*key].push_back({f, (uint8_t *)(uintptr_t(entry) & ~uintptr_t(1))});
+        shelvedCount++;
+        DropFilled(f, true);
+    }
+
+    void ClearShelved() {
+        for (auto &[key, list] : shelved)
+            for (const Shelved &p : list) ReleaseWords(p.f);
+        shelved.clear();
+        shelvedCount = 0;
+        restoreKeys.clear();
+    }
+
+    // Fills the entries shelved under the keys of stores since (each as read-only, as a read would), where the
+    // page has no entry and a walk gives the same host page with reads allowed (NoteFilled notes its words). The
+    // rest go.
+    void RestoreShelved() {
+        std::vector<uint64_t> keys;
+        keys.swap(restoreKeys);
+        for (uint64_t key : keys) {
+            const auto it = shelved.find(key);
+            if (it == shelved.end()) continue;
+            std::vector<Shelved> list = std::move(it->second);
+            shelved.erase(it);
+            shelvedCount -= list.size();
+            for (const Shelved &p : list) {
+                if (!(*pages)[p.f.page]) {
+                    SetPage(p.f.page, ReadOnly(p.host));
+                    NoteFilled(p.f.page, p.host, false);
+                    const uint32_t at = recordAt[p.f.page];
+                    if (filled[at >> 24][at & 0xffffff].words != kWordsNone) {
+                        stats.keepRestores++;
+                        ReleaseWords(p.f);
+                        continue;
+                    }
+                    RemoveFilled(at >> 24, at & 0xffffff);
+                }
+                stats.keepRestoreMisses++;
+                ReleaseWords(p.f);
+            }
+        }
     }
 
     void ReleaseWords(const Filled &f) {
@@ -1842,38 +1908,60 @@ struct Env final : public A32::UserCallbacks {
     // A store to [offset, offset + size) of physical page pa that hit a marked word (CodeWrittenPa). data is what an
     // aligned word store puts there, with the old word still in place (null if not known). Entries whose walks read a
     // word the store changes, or may change, go now, so none outlives the mapping the guest makes there.
+    // By MVA, an aligned word store with known data shelves the entries it drops under the word and its old value,
+    // and has those under the new value filled again at the next CheckGen (RestoreShelved).
     void KeepWordsWritten(uint32_t pa, uint32_t offset, uint32_t size, const void *data) {
         for (uint32_t line = offset >> 6; line <= (offset + size - 1) >> 6; line++) {
             const auto it = keepLineAt.find((pa << 6) | line);
             if (it == keepLineAt.end()) continue;
             const uint16_t li = it->second;
-            KeepLine &l = keepLines[li];
             const uint32_t from = std::max(offset, line << 6) & 63;
             const uint32_t to = std::min(offset + size, (line + 1) << 6) - (line << 6);
             uint16_t mask = 0;
             for (uint32_t w = from >> 2; w <= (to - 1) >> 2; w++) mask |= uint16_t(1u << w);
-            if (!(mask & l.words)) continue;
-            if (data && size == 4 && !(offset & 3)) {
-                uint32_t old, now;
-                std::memcpy(&old, l.host + (offset & 63), 4);
+            if (!(mask & keepLines[li].words)) continue;
+            const bool known = data && size == 4 && !(offset & 3);
+            uint32_t old = 0, now = 0;
+            if (known) {
+                std::memcpy(&old, keepLines[li].host + (offset & 63), 4);
                 std::memcpy(&now, data, 4);
                 if (old == now) continue;
             }
+            const uint64_t word = uint64_t((pa << 12) | (offset & ~3u)) << 32;
+            const bool shelve = known && shelfOn && mva;
+            if (shelve && shelvedCount >= kShelfMax) ClearShelved();
+            const uint64_t key = word | old;
             stats.keepStoreDrops++;
-            l.changed = true;
+            keepLines[li].changed = true;
             std::vector<uint32_t> &list = scratchKeepPages;
+            std::vector<uint32_t> left;
             list.clear();
-            list.swap(l.pages);
-            l.compactAt = 32;
+            list.swap(keepLines[li].pages);
+            keepLines[li].compactAt = 32;
             for (uint32_t page : list) {
                 const uint32_t at = recordAt[page];
                 if (at == kNoRecord) continue;
                 const uint32_t d = at >> 24, pos = at & 0xffffff;
-                if (!UsesLine(filled[d][pos], li)) continue;
+                const Filled &f = filled[d][pos];
+                bool hit = false, uses = false;
+                for (uint8_t i = 0; f.words != kWordsNone && i < f.words; i++) {
+                    if (f.line[i] != li) continue;
+                    uses = true;
+                    hit |= (mask >> (f.offset[i] >> 2)) & 1;
+                }
+                if (!uses) continue;
+                if (!hit) {
+                    left.push_back(page);
+                    continue;
+                }
                 stats.keepDrops++;
                 if (stats.on) stats.keepDropWord[(pa << 12) | (offset & ~3u)]++;
-                RemoveFilled(d, pos);
+                RemoveFilled(d, pos, shelve ? &key : nullptr);
             }
+            // The entries that read other words of the line stay listed by it.
+            if (keepLineAt.count((pa << 6) | line))
+                for (uint32_t page : left) keepLines[li].pages.push_back(page);
+            if (shelve && shelved.count(word | now)) restoreKeys.push_back(word | now);
         }
     }
 
@@ -1904,7 +1992,8 @@ struct Env final : public A32::UserCallbacks {
         if (!keepOn || (memoryCost && !mva)) return;
         const uint8_t *words[kJitPageWords];
         uint32_t pas[kJitPageWords];
-        const int n = cpuJitPageWords(cpu, f.page << 12, host, write, words, pas);
+        const int n = mva ? cpuJitMvaPageWords(cpu, f.page << 12, host, write, privileged, words, pas)
+                          : cpuJitPageWords(cpu, f.page << 12, host, write, words, pas);
         if (n < 0) {
             anyUnkept = true;
             return;
@@ -2027,6 +2116,12 @@ struct Env final : public A32::UserCallbacks {
         }
     }
 
+    // The MMU TLB's access for an entry's page (cpuJitPageClientAccess), which by MVA is already the MVA.
+    int ClientAccess(uint32_t page) const {
+        return mva ? cpuJitMvaClientAccess(cpu, page << 12, privileged)
+                   : cpuJitPageClientAccess(cpu, page << 12, privileged);
+    }
+
     static uint32_t FilledList(int access, uint32_t page) {
         return 2 * (access < 0 ? MMU_DOMAIN_UNKNOWN : access >> 2) + (page < 0x2000);
     }
@@ -2035,7 +2130,7 @@ struct Env final : public A32::UserCallbacks {
         // Kept across PID changes and TLB invalidations with the memory cost model on, the data cache hint may hold
         // lines of this page noted under an earlier mapping with another policy; they go with the new entry.
         if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
-        const int access = cpuJitPageClientAccess(cpu, page << 12, privileged);
+        const int access = ClientAccess(page);
         const uint32_t d = FilledList(access, page);
         auto &list = filled[d];
         list.push_back({page, uint8_t(access < 0 ? 0 : access & 3)});
@@ -2053,7 +2148,7 @@ struct Env final : public A32::UserCallbacks {
         if (!keepOn || (memoryCost && !mva) || recordAt.empty() || recordAt[page] == kNoRecord) return;
         const uint32_t at = recordAt[page];
         Filled &f = filled[at >> 24][at & 0xffffff];
-        const int access = cpuJitPageClientAccess(cpu, page << 12, privileged);
+        const int access = ClientAccess(page);
         if (FilledList(access, page) != at >> 24 || (access >= 0 && f.client != (access & 3))) {
             ReleaseWords(f);
             f.words = kWordsNone;
@@ -2115,6 +2210,7 @@ struct Env final : public A32::UserCallbacks {
     void CheckGen() {
         const uint64_t g = cpuJitPageGen(cpu);
         if (g != gen) GenChanged(g);
+        if (!restoreKeys.empty()) RestoreShelved();
     }
 
     // After a callback access through the MMU, which may have filled a code page's TLB entry.
@@ -3431,6 +3527,11 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.lineBound = e.arm920 && j->singleStep;
     e.codeBoundaryShift = e.lineBound || strongArm ? 5 : model == ArmCpuModel::arm7100 ? 12 : 0;
     e.keepOn = (e.arm920 || e.fcse) && !e.lineBound && !getenv("FROND_JIT_NO_KEEP");
+    static const bool noShelf = [] {
+        const char *v = getenv("FROND_JIT_NO_SHELF");
+        return v && *v && std::strcmp(v, "0");
+    }();
+    e.shelfOn = e.keepOn && !noShelf;
     e.watchTables = j->xscaleFcse;
     static const bool noStoreWords = [] {
         const char *v = getenv("FROND_JIT_NO_STORE_WORDS");
@@ -3772,6 +3873,7 @@ void jitTableWordsWritten(FrondJit *j, uint32_t pa, uint32_t size) {
 }
 
 uint64_t jitKeepStoreDrops() { return stats.keepStoreDrops; }
+uint64_t jitKeepRestores() { return stats.keepRestores; }
 uint64_t jitMapDrops() { return stats.mapChanged; }
 uint64_t jitTtbEvicts() { return stats.ttbEvicts; }
 uint64_t jitPageResumes() { return stats.resumes; }
