@@ -576,6 +576,10 @@ void cpuArm920SetJitSwiHalt(ArmCpu*, uint32_t returnPc);
 // raw key, for a guest whose blocks bunch up under one PC (WinCE's FCSE slots). Set before cpuArm920SetJit.
 void cpuArm920SetJitMixedBlockKeys(ArmCpu*, bool on);
 bool cpuArm920JitMixedBlockKeys(const ArmCpu*);
+// Fast blocks keep the data page table and store word masks by MVA below 32 MB (A32 frond_fcse_mva), for a guest that
+// runs its processes under FCSE PIDs (WinCE). Others keep them by VA, with no PID compare. Set before cpuArm920SetJit.
+void cpuArm920SetJitFcseMva(ArmCpu*, bool on);
+bool cpuArm920JitFcseMva(const ArmCpu*);
 // The USR/SYS bank's sp and lr, whatever the mode.
 bool cpuArm920UsrRegisters(const ArmCpu*, uint32_t* sp, uint32_t* lr);
 // Whether an IRQ or FIQ is raised, masked or not.

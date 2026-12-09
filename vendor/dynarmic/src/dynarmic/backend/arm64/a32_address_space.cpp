@@ -629,7 +629,8 @@ void A32AddressSpace::InstallCompiled(bool wait) {
 // (nothing changed) for the callback to do it. Keeps every register but X16 and X17.
 static void* EmitFrondStoreThunk(oaknut::CodeGenerator& code, const A32::UserConfig& conf) {
     using namespace oaknut::util;
-    if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.frond_write_page_table) return nullptr;
+    // Its page entries are by VA, so none with frond_fcse_mva: those stores go to their callbacks.
+    if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.frond_write_page_table || conf.frond_fcse_mva) return nullptr;
 
     void* target = code.xptr<void*>();
     oaknut::Label fail, done, out, buffered, scan, new_entry, no_old;

@@ -3506,8 +3506,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         if (!e.ttbGuard) abort();
         e.guardBase = e.ttbGuard.get();
     }
-    // ARM920T Fast blocks keep the page table by MVA (FROND_JIT_NO_MVA=1: by VA, dropping the low entries at each
-    // PID change). Not with fastmem, whose arena is by VA.
+    // ARM920T Fast blocks for a guest that uses FCSE PIDs (cpuArm920SetJitFcseMva) keep the page table by MVA
+    // (FROND_JIT_NO_MVA=1: by VA, dropping the low entries at each PID change). Not with fastmem, whose arena is by VA.
     static const bool noMva = [] {
         const char *v = getenv("FROND_JIT_NO_MVA");
         return v && *v && std::strcmp(v, "0");
@@ -3516,7 +3516,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
 #if defined(FROND_GUEST_MEMORY_PLATFORM) && defined(__aarch64__)
     fastmemOn = e.fastmemConfigured;
 #endif
-    e.mva = e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t && !e.lineBound && !fastmemOn && !noMva;
+    e.mva = e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t && cpuArm920JitFcseMva(j->cpu) && !e.lineBound && !fastmemOn && !noMva;
     conf.frond_fcse_mva = e.mva;
     if (e.guardBase) {
         conf.frond_page_guard = e.guardBase;

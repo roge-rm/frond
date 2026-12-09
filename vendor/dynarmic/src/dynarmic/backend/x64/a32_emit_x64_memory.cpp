@@ -219,7 +219,8 @@ size_t A32EmitX64::EmitFrondWriteWords(size_t bitsize, int vaddr_idx, int value_
 // as the callback would leave them. ZF set when it did, clear (nothing changed) for the callback to do it.
 // Keeps every register.
 void A32EmitX64::GenFrondStoreThunk() {
-    if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.page_table) return;
+    // Its page entries are by VA, so none with frond_fcse_mva: those stores go to their callbacks.
+    if (!conf.frond_cost_hint || !conf.enable_cycle_counting || !conf.page_table || conf.frond_fcse_mva) return;
     code.align();
     frond_store_thunk = code.getCurr();
     const Xbyak::Reg64 saved[] = {rax, rbx, rcx, rdx, r8, r9, r10, r11};
