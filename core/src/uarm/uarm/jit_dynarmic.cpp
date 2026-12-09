@@ -101,6 +101,14 @@ struct Stats {
     // ARM920T Fast blocks: page table clears for PID changes and guest TLB invalidations alone (keepClears), the
     // entries they kept and dropped, the table line checks they made and the lines found changed.
     uint64_t keepClears = 0, keptPages = 0, keepDrops = 0, keepLineChecks = 0, keepLinesChanged = 0;
+    // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
+    // on), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
+    uint64_t hintSoftClears = 0, hintHeldReads = 0, hintHeldWrites = 0;
+    // Callbacks below 32 MB under a PID whose line (or store half) the hint holds by MVA, which generated code
+    // compares with the VA.
+    uint64_t hintMvaReads = 0, hintMvaWrites = 0;
+    // Page table entries dropped by stores that changed a table word, by the word's physical address.
+    std::unordered_map<uint32_t, uint64_t> keepDropWord;
     uint64_t keepStoreDrops = 0;  // stores that changed a noted table word (KeepWordsWritten)
     // ARM920T Fast blocks: mapping checks that went through every code page (the rest took only the pages
     // of table lines that changed), the pages all checks walked, the changed lines and the most lines kept.
@@ -236,6 +244,9 @@ struct Stats {
                 (unsigned long long)keepClears, (unsigned long long)keptPages, (unsigned long long)keepDrops,
                 (unsigned long long)keepLineChecks, (unsigned long long)keepLinesChanged,
                 (unsigned long long)keepStoreDrops);
+        fprintf(stderr, "jit: hintSoftClears %llu hintHeldReads %llu hintHeldWrites %llu hintMvaReads %llu hintMvaWrites %llu\n",
+                (unsigned long long)hintSoftClears, (unsigned long long)hintHeldReads,
+                (unsigned long long)hintHeldWrites, (unsigned long long)hintMvaReads, (unsigned long long)hintMvaWrites);
         fprintf(stderr, "jit: guardExits %llu guardAbsent %llu\n",
                 (unsigned long long)guardExits, (unsigned long long)guardAbsent);
         fprintf(stderr, "jit: ttbAssigns %llu ttbEvicts %llu ttbEvictedPages %llu ttbChecks %llu\n",
@@ -287,6 +298,11 @@ struct Stats {
         std::sort(top.rbegin(), top.rend());
         for (size_t i = 0; i < top.size() && i < 12; i++)
             fprintf(stderr, "jit: written at %08x %llu\n", top[i].second, (unsigned long long)top[i].first);
+        top.clear();
+        for (auto &[pa, n] : keepDropWord) top.push_back({n, pa});
+        std::sort(top.rbegin(), top.rend());
+        for (size_t i = 0; i < top.size() && i < 8; i++)
+            fprintf(stderr, "jit: keep drops at table word %08x %llu\n", top[i].second, (unsigned long long)top[i].first);
         top.clear();
         for (auto &[key, n] : callbackPage) top.push_back({n, key});
         std::sort(top.rbegin(), top.rend());
@@ -1847,6 +1863,7 @@ struct Env final : public A32::UserCallbacks {
                 const uint32_t d = at >> 24, pos = at & 0xffffff;
                 if (!UsesLine(filled[d][pos], li)) continue;
                 stats.keepDrops++;
+                if (stats.on) stats.keepDropWord[(pa << 12) | (offset & ~3u)]++;
                 RemoveFilled(d, pos);
             }
         }
@@ -2099,10 +2116,11 @@ struct Env final : public A32::UserCallbacks {
         uint32_t epoch, pid, tlb;
         cpuJitSoftFlushes(cpu, &epoch, &pid, &tlb);
         // Every epoch step since the last look was a PID change or a guest TLB invalidation.
-        const bool soft =
-            keepOn && !memoryCost && gen != ~0ull && epoch - softEpoch == (pid - softPid) + (tlb - softTlb);
+        const bool softable = keepOn && gen != ~0ull && epoch - softEpoch == (pid - softPid) + (tlb - softTlb);
+        const bool soft = softable && !memoryCost;
         const bool keepPid = pid != softPid, keepTlb = tlb != softTlb;
         softEpoch = epoch, softPid = pid, softTlb = tlb;
+        if (stats.on && softable && memoryCost && hinted && (g >> 32) != (gen >> 32)) SnapHint();
         if (soft && (g >> 32) != (gen >> 32)) {
             KeepPages(keepPid, keepTlb);
             if (d != domains) CheckDomains(domains, d);
@@ -2116,6 +2134,25 @@ struct Env final : public A32::UserCallbacks {
     }
 
     void Fault() { jit->HaltExecution(kFault); }
+
+    // FROND_JIT_STATS with the memory cost model: the hint's load and store entries before a clear the soft path would
+    // have left, for the callbacks that follow to count the lines it held (hintHeldReads, hintHeldWrites).
+    std::vector<uint32_t> hintSnap;
+    void SnapHint() {
+        stats.hintSoftClears++;
+        const uint32_t *h = cpuJitCostHint(cpu);
+        hintSnap.assign(h, h + 3072);
+    }
+    void NoteHintHeld(uint32_t va, bool write) {
+        const uint32_t *h = cpuJitCostHint(cpu);
+        // The hint notes MVAs; below 32 MB they share the VA's index bits.
+        const uint32_t pid = va < 0x02000000u ? cpuGetPid(cpu) : 0, mva = va | pid;
+        const uint32_t i = write ? 1024 + ((va >> 4) & 2047) : (va >> 5) & 1023;
+        const uint32_t key = mva & (write ? ~15u : ~31u);
+        if (pid && h[i] == key) (write ? stats.hintMvaWrites : stats.hintMvaReads)++;
+        if (!hintSnap.empty() && hintSnap[i] == key && h[i] != key)
+            (write ? stats.hintHeldWrites : stats.hintHeldReads)++;
+    }
 
     // A failed access: a guest fault (fsr set) for the data abort, or a refused one for
     // the interpreter. The run leaves at the check right after the access, so it's the
@@ -2233,6 +2270,7 @@ struct Env final : public A32::UserCallbacks {
         T v{};
         stats.reads++;
         stats.NoteCallback(va, false);
+        if (stats.on && memoryCost) NoteHintHeld(va, false);
         // ARM920T device accesses go through the lean path.
         if (!arm920) {
             bool ok;
@@ -2277,6 +2315,7 @@ struct Env final : public A32::UserCallbacks {
     void Write(A32::VAddr va, T v) {
         stats.writes++;
         stats.NoteCallback(va, true);
+        if (stats.on && memoryCost) NoteHintHeld(va, true);
         if constexpr (sizeof(T) <= 4) {
             if (arm920) {
                 // Device pages and RAM code pages never share a page, so the order of the two tables doesn't
