@@ -107,6 +107,7 @@ struct Stats {
     // Callbacks below 32 MB under a PID whose line (or store half) the hint holds by MVA, which generated code
     // compares with the VA.
     uint64_t hintMvaReads = 0, hintMvaWrites = 0;
+    uint64_t subpagedFills = 0, subpagedUnkept = 0;  // XScale pages of 1 KB subpages filled (cpuJitSubpagedPage)
     // Page table entries dropped by stores that changed a table word, by the word's physical address.
     std::unordered_map<uint32_t, uint64_t> keepDropWord;
     uint64_t keepStoreDrops = 0;  // stores that changed a noted table word (KeepWordsWritten)
@@ -247,6 +248,8 @@ struct Stats {
         fprintf(stderr, "jit: hintSoftClears %llu hintHeldReads %llu hintHeldWrites %llu hintMvaReads %llu hintMvaWrites %llu\n",
                 (unsigned long long)hintSoftClears, (unsigned long long)hintHeldReads,
                 (unsigned long long)hintHeldWrites, (unsigned long long)hintMvaReads, (unsigned long long)hintMvaWrites);
+        fprintf(stderr, "jit: subpagedFills %llu subpagedUnkept %llu\n", (unsigned long long)subpagedFills,
+                (unsigned long long)subpagedUnkept);
         fprintf(stderr, "jit: guardExits %llu guardAbsent %llu\n",
                 (unsigned long long)guardExits, (unsigned long long)guardAbsent);
         fprintf(stderr, "jit: ttbAssigns %llu ttbEvicts %llu ttbEvictedPages %llu ttbChecks %llu\n",
@@ -2046,6 +2049,29 @@ struct Env final : public A32::UserCallbacks {
         NoteWords(list.back(), host, write);
     }
 
+    // XScale with FCSE table watching: pages of 1 KB subpages get entries (cpuJitSubpagedPage). FROND_JIT_NO_SUBPAGED=1
+    // turns it off for comparisons.
+    bool SubpagedFills() const {
+        static const bool off = [] {
+            const char *v = getenv("FROND_JIT_NO_SUBPAGED");
+            return v && *v && strcmp(v, "0");
+        }();
+        return fcse && !arm920 && keepOn && !off;
+    }
+
+    // An entry for a page of 1 KB subpages (cpuJitSubpagedPage), just noted. Every access to such a page walks the
+    // tables, so it stays only while its walk's words are watched: a store to one drops it (KeepWordsWritten).
+    void KeepSubpaged(uint32_t page) {
+        const uint32_t at = recordAt.empty() ? kNoRecord : recordAt[page];
+        if (at != kNoRecord && filled[at >> 24][at & 0xffffff].words != kWordsNone) {
+            stats.subpagedFills++;
+            return;
+        }
+        stats.subpagedUnkept++;
+        if (at != kNoRecord) RemoveFilled(at >> 24, at & 0xffffff);
+        else DropFilled(Filled{page, 0});
+    }
+
     // A read-only entry made writable: its words are noted again for the store, or it goes at the next invalidation.
     // It stays listed by the domain and AP it was filled with, so if the TLB now holds others it isn't kept. With
     // write false, a read-only entry given a store word mask (MapStoreWords): noted for reads, as its entry stays.
@@ -2313,10 +2339,12 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t page = Mva(va) >> 12;
         if (!(*pages)[page]) {
             uint8_t *host = cpuJitReadPage(cpu, va);
+            const bool subpaged = !host && SubpagedFills() && (host = cpuJitSubpagedPage(cpu, va, false));
             if (host && !(uintptr_t(host) & 1)) {
                 stats.pageFills++;
                 SetPage(page, ReadOnly(host));
                 NoteFilled(page, host, false);
+                if (subpaged) KeepSubpaged(page);
             } else if (!memoryCost) {
                 AfterIo();
             }
@@ -2382,12 +2410,14 @@ struct Env final : public A32::UserCallbacks {
         uint8_t *const entry = (*pages)[page];
         if (!entry || (uintptr_t(entry) & 1)) {
             uint8_t *host = cpuJitWritePage(cpu, va);
+            const bool subpaged = !host && SubpagedFills() && (host = cpuJitSubpagedPage(cpu, va, true));
             if (host && !(uintptr_t(host) & 1)) {
                 stats.writeMaps++;
                 SetPage(page, host);
                 writable[host].push_back(page);
                 if (!entry) NoteFilled(page, host, true);
                 else NoteWritable(page, host);
+                if (subpaged) KeepSubpaged(page);
             } else if (entry && writeWords && !memoryCost && !(*writeWords)[page]) {
                 // A page with subpages that take no stores keeps its read-only entry and may get a mask.
                 MapStoreWords(va);
