@@ -1768,8 +1768,8 @@ struct Env final : public A32::UserCallbacks {
 
     void ClearPages() {
         stats.pageClears++;
-        // The data cache hint is keyed by va alone and assumes the policy each page had when its
-        // entry was noted, so it goes with the mappings.
+        // The data cache hint is keyed by address (the MVA with frond_fcse_mva, else the VA) and assumes the
+        // policy each page had when its entry was noted, so it goes with the mappings.
         cpuCostHintClear(cpu);
 #ifdef FROND_GUEST_MEMORY_PLATFORM
         if (arena) {

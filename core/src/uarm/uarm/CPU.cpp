@@ -2401,7 +2401,7 @@ static void cpuPrvSetCostMemory(struct ArmCpu *cpu) {
 #ifdef FROND_DYNARMIC
     fast = cpu->jit && !cpu->jitLoopOnly;
 #endif
-    // The PXA310 data-cache tags use MVA. Generated loads carry VA.
+    // Not on the PXA310: its generated code has no hint check, so every access goes to the callbacks.
     const bool hint = cpu->costMemory && fast && cpu->model != ArmCpuModel::pxa310;
     if (hint && !cpu->costJitHint) cpuPrvHintClear(cpu);
     cpu->costJitHint = hint;
