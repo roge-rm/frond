@@ -1170,6 +1170,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdUp, {132,45,56,29}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {132,45,56,58}},
         {keyIdDown, {132,74,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,45,56,58}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
+        // The Hold slide under Back, as big as Back. Not wired yet: the core ignores keyIdHold here.
+        {keyIdHold, {-34,-424+182,30,26}, "Hold", DeviceControlIcon::legend, 6, DeviceControlSection::sideTab},
     };
     static const DeviceControlProfile n710cProfile{320,116,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::n710c,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,144};
@@ -1213,18 +1215,18 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // CLIE PEG-SJ22 under its 320-wide screen, 1 unit per pixel, measured from a straight-on photo: the
     // black face carries on under the silkscreen, then a row of four flat silver keys with their icons
     // printed on them (Date Book, Address, To Do, Memo Pad) in two pairs either side of a square
-    // rocker split across its middle, then the silver lip. The logo band above the keys is left out.
-    // The Jog Dial and Back sit beside the upper LCD.
+    // rocker split across its middle, then the silver lip. The Jog Dial and Back sit beside the
+    // upper LCD.
     static const DeviceButton sj22[] = {
-        {keyIdHard1, {12,22,52,26}, "Date Book", DeviceControlIcon::calendar, 6},
-        {keyIdHard2, {68,22,54,26}, "Address", DeviceControlIcon::phone, 6},
-        {keyIdHard3, {198,22,54,26}, "To Do", DeviceControlIcon::tasks, 6},
-        {keyIdHard4, {256,22,52,26}, "Memo Pad", DeviceControlIcon::memo, 6},
-        {keyIdUp, {138,20,44,15}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {138,20,44,30}},
-        {keyIdDown, {138,35,44,15}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {138,20,44,30}},
+        {keyIdHard1, {12,38,52,26}, "Date Book", DeviceControlIcon::calendar, 6},
+        {keyIdHard2, {68,38,54,26}, "Address", DeviceControlIcon::phone, 6},
+        {keyIdHard3, {198,38,54,26}, "To Do", DeviceControlIcon::tasks, 6},
+        {keyIdHard4, {256,38,52,26}, "Memo Pad", DeviceControlIcon::memo, 6},
+        {keyIdUp, {138,37,44,17}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {138,37,44,34}},
+        {keyIdDown, {138,54,44,17}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {138,37,44,34}},
         clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
     };
-    static const DeviceControlProfile sj22Profile{320,88,sj22,std::size(sj22),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile sj22Profile{320,92,sj22,std::size(sj22),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::sj22,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
     // Palm VII and VIIx, and the TRGpro: the IIIx's keys, rocker and teal power key on the same body,
     // the VIIs in a mid charcoal and the TRGpro in a warm dark grey.
