@@ -201,6 +201,8 @@ void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uin
 uint64_t jitWinceHleAborts();
 // The slot cache's filled entries stashed by the HLE's clear, put back by its restore and dropped as changed.
 void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses);
+// WinCE slot gates: code pages the slot HLE's clear suspended, those its restore resumed and those it left.
+void jitWinceSlotGates(uint64_t *gated, uint64_t *resumed, uint64_t *misses);
 // Host address of the readable RAM or ROM page holding va, or null.
 uint8_t *cpuJitReadPage(ArmCpu *cpu, uint32_t va);
 // Host address of the RAM page holding va if the guest may store there now, marked dirty

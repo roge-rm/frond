@@ -106,6 +106,9 @@ struct Stats {
     uint64_t keepClears = 0, keptPages = 0, keepDrops = 0, keepLineChecks = 0, keepLinesChanged = 0;
     // WinCE slot cache: filled entries stashed by the slot HLE's clear, put back by its restore, and found changed.
     uint64_t slotStashed = 0, slotUnstashed = 0, slotStashMisses = 0;
+    // WinCE slot gates: code pages the slot HLE's clear suspended without a mapping check, those its restore resumed
+    // with their walk unchanged, and those it left to their guard.
+    uint64_t slotGated = 0, slotGateResumes = 0, slotGateMisses = 0;
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
     // on: it is by MVA), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
     uint64_t hintSoftClears = 0, hintHeldReads = 0, hintHeldWrites = 0;
@@ -233,6 +236,10 @@ struct Stats {
             fprintf(stderr, "jit: wince slot cache stashed %llu unstashed %llu misses %llu\n",
                     (unsigned long long)slotStashed, (unsigned long long)slotUnstashed,
                     (unsigned long long)slotStashMisses);
+        if (slotGated)
+            fprintf(stderr, "jit: wince slot gates gated %llu resumed %llu misses %llu\n",
+                    (unsigned long long)slotGated, (unsigned long long)slotGateResumes,
+                    (unsigned long long)slotGateMisses);
         for (unsigned level = 0; level < 2; ++level) {
             const auto &m = mapping[level];
             fprintf(stderr, "jit: mapping profile %s same-table %llu new-table %llu pages %llu moved %llu "
@@ -860,6 +867,11 @@ struct Env final : public A32::UserCallbacks {
         uint32_t watched = 0;  // walk.walks when its table words were last watched
         uint32_t stamp = 0;  // the watched mapping check that last took it
         bool rechecking = false;  // in recheck
+        // Suspended by the slot HLE's clear (GateSlot), listed in its 4 MB block's gate under gateGen, and still in
+        // its table lines' page lists, so the restore can resume it with no walk.
+        bool gated = false;
+        uint32_t gateGen = 0;
+        bool mvaCode = false;  // FCSE: code was read from it at its MVA (a VA from 32 MB up), so blocks there may be live
         std::array<TableLine *, 10> walkLines{};  // the line of each of walk's words, once watched
     };
     std::unordered_map<uint32_t, uint32_t> accessPages;  // code pages by access
@@ -1036,14 +1048,15 @@ struct Env final : public A32::UserCallbacks {
         return false;
     }
 
-    void NoteCode(uint32_t va) { NoteCodeAt(CodePageOf(va) | codeKey, va & 0xfffu); }
+    void NoteCode(uint32_t va) { NoteCodeAt(CodePageOf(va) | codeKey, va & 0xfffu, fcse && va >= 0x02000000u); }
 
     // va: an address in the code page (an MVA page on the ARM920T) at the code's offset. page: the code
     // page's key (with TTB tags, the tag above the page).
-    void NoteCodeAt(uint32_t page, uint32_t va) {
+    void NoteCodeAt(uint32_t page, uint32_t va, bool atMva = false) {
         auto it = code.find(page);
         if (it == code.end()) it = NotePage(page);
         else if (it->second.suspended) it = NoteSuspended(it, page);
+        if (atMva) it->second.mvaCode = true;
         // A suspended page with code noted is checked again at flushes, the next one included.
         if (it->second.suspended && !it->second.noted) {
             it->second.noted = true;
@@ -1113,9 +1126,11 @@ struct Env final : public A32::UserCallbacks {
         uint32_t access;
         const uint32_t pa = CodePa(PageOf(page), it->second, access);
         if (pa == ~0u || (pa == it->second.pa && access == it->second.access)) return it;
+        const bool mvaCode = it->second.mvaCode;
         Forget(page, false);
         it = NotePage(page);
         it->second.suspended = it->second.stale = true;
+        it->second.mvaCode = mvaCode;
         return it;
     }
 
@@ -1133,6 +1148,7 @@ struct Env final : public A32::UserCallbacks {
         if (!--n->second) accessPages.erase(n);
         if (fillWatch) fillWatch[PageOf(page)] &= ~watchBit;
         if (ttbTags) tagPages[page >> 20].erase(page);
+        if (it->second.gated) std::erase_if(gates[page >> 10].pages, [&](const GatePage &g) { return g.c == &it->second; });
         code.erase(it);
     }
 
@@ -1492,6 +1508,7 @@ struct Env final : public A32::UserCallbacks {
                 const auto c = code.find(page);
                 if (c == code.end() || !WalkUses(c->second, l.pa)) return true;
                 if (c->second.suspended && !c->second.noted) {
+                    if (c->second.gated) return false;  // stays listed for its gate (GateSlot)
                     c->second.watched = c->second.walk.walks - 1;
                     return true;
                 }
@@ -1552,7 +1569,7 @@ struct Env final : public A32::UserCallbacks {
     }
 
     void Resume(uint32_t page, CodePage &c) {
-        c.suspended = c.stale = false;
+        c.suspended = c.stale = c.gated = false;
         PageGuard(page) = 0;
         stats.resumes++;
     }
@@ -1676,7 +1693,7 @@ struct Env final : public A32::UserCallbacks {
             return false;
         }
         if (c.trackable && !c.stale && pa == c.pa && access == c.access) {
-            c.suspended = false;
+            c.suspended = c.gated = false;
             c.parked = false;
             c.warm = kWarmVisits;
             GuardByte(tag, vaPage) = 0;
@@ -1768,6 +1785,7 @@ struct Env final : public A32::UserCallbacks {
         if (ttbGuard)
             for (const auto &[page, c] : code)
                 if (c.suspended) PageGuard(page) = 0;
+        for (Gate &g : gates) g.pages.clear();
         code.clear();
         // A clear or a session load starts the tags afresh, as a boot does.
         ResetTtbTags();
@@ -2045,6 +2063,81 @@ struct Env final : public A32::UserCallbacks {
             stats.slotUnstashed++;
         }
         b.entries.clear();
+    }
+
+    // WinCE slot gates (Fast slot HLE): the code pages a slot clear unmaps are suspended by the clear itself, with
+    // their walk memos and table line listings kept, and listed in their 4 MB block's gate. The restore that maps the
+    // block again resumes each one whose walk's words all hold what they held, under the same DACR and TTB with no
+    // live TLB entry for it, as a mapping check would. The rest wait at their guard (RevalidateGuard).
+    // A gated page: its code entry stays where it is while listed, as Forget takes it out of its gate.
+    struct GatePage {
+        uint32_t page, gen;
+        CodePage *c;
+    };
+    struct Gate {
+        std::vector<GatePage> pages;
+        uint32_t dacr = 0, ttb = 0;
+    };
+    std::array<Gate, 1024> gates;  // by MVA >> 22
+    uint32_t gateGen = 0;
+
+    // The clear is about to store fault entries over the 32 first-level words from MB mb0. Each code page there whose
+    // walk memo is current and read its word is suspended now, as CheckPage would after the store, but not walked
+    // or parked. Its blocks at its MVA go as there. Anything else is left to the next mapping check.
+    void GateSlot(uint32_t mb0) {
+        if (!watchTables || !fcse || !arm920 || lineBound || !guardBase || mb0 < 32 || mb0 + 32 > 1024) return;
+        const uint32_t ttb = cpuJitTtb(cpu);
+        if (ttb == MMU_DISABLED_TTP) return;
+        const uint32_t dacr = cpuJitGetDomain(cpu);
+        for (uint32_t pa = ttb + 4 * mb0; pa < ttb + 4 * (mb0 + 32); pa += 64) {
+            const auto line = tableLineAt.find(pa >> 6);
+            if (line == tableLineAt.end()) continue;
+            for (uint32_t page : line->second->pages) {
+                if (page >> 8 < mb0 || page >> 8 >= mb0 + 32 || !pidTags[page >> 13]) continue;
+                const auto it = code.find(page);
+                if (it == code.end()) continue;
+                CodePage &c = it->second;
+                if (c.suspended || !c.trackable || c.stale || c.rechecking || !c.walk.n || c.walk.n == 0xff ||
+                    c.walk.tlb || c.walk.ttb != ttb || c.watched != c.walk.walks)
+                    continue;
+                bool reads = false;
+                for (uint8_t i = 0; i < c.walk.n; i++) reads |= c.walk.pa[i] == ttb + 4 * (page >> 8);
+                if (!reads) continue;
+                Suspend(page, c);
+                c.noted = false;
+                if (c.mvaCode && jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
+                c.gated = true;
+                c.gateGen = ++gateGen;
+                Gate &g = gates[page >> 10];
+                if (!g.pages.empty() && (g.dacr != dacr || g.ttb != ttb)) g.pages.clear();
+                g.dacr = dacr;
+                g.ttb = ttb;
+                g.pages.push_back({page, c.gateGen, &c});
+                stats.slotGated++;
+            }
+        }
+    }
+
+    // The restore mapped 4 MB block (MVA >> 22) again: its gated pages resume where their walks still hold.
+    void OpenGate(uint32_t block) {
+        Gate &g = gates[block];
+        if (g.pages.empty()) return;
+        const bool same = g.ttb == cpuJitTtb(cpu) && g.dacr == cpuJitGetDomain(cpu);
+        for (const GatePage &p : g.pages) {
+            CodePage &c = *p.c;
+            const uint32_t page = p.page;
+            if (!c.gated || c.gateGen != p.gen) continue;
+            c.gated = false;
+            bool ok = same && c.suspended && !c.stale && c.trackable && !cpuJitTlbLive(cpu, page << 12);
+            for (uint8_t k = 0; ok && k < c.walk.n; k++) ok = !std::memcmp(c.walk.word[k], &c.walk.value[k], 4);
+            if (ok) {
+                Resume(page, c);
+                stats.slotGateResumes++;
+            } else {
+                stats.slotGateMisses++;
+            }
+        }
+        g.pages.clear();
     }
 
     // The words of the keep lines in physical page pa, into words (16) as CodeWordsPa gives them.
@@ -3144,6 +3237,7 @@ struct Env final : public A32::UserCallbacks {
             for (unsigned k = 1; k <= last; k++) {
                 if (!((go >> k) & 1)) continue;
                 const uint32_t at = (base[k] >> 20) * 4 + kL1;
+                GateSlot(base[k] >> 20);
                 // The slot's entries go to the stash (KeepWordsWritten), replacing what their blocks held.
                 stashClear++;
                 stashFrom = (base[k] >> 20) << 8;
@@ -3219,6 +3313,7 @@ struct Env final : public A32::UserCallbacks {
         HleStore(p.maskAt, p.mask | p.bit);
         for (uint32_t i = 0; i < 4; i++) Write<uint32_t>(p.at + 4 * i, p.desc + 0x400 * i);
         Unstash((p.at - wincehle::rx1950::kL1) >> 4);
+        OpenGate((p.at - wincehle::rx1950::kL1) >> 4);
     }
 
     // rx1950 slot restore (wince_hle.h): the common path that maps the block, else the real code.
@@ -4698,6 +4793,12 @@ void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses)
 }
 
 uint64_t jitWinceHleAborts() { return stats.hleAborts; }
+
+void jitWinceSlotGates(uint64_t *gated, uint64_t *resumed, uint64_t *misses) {
+    *gated = stats.slotGated;
+    *resumed = stats.slotGateResumes;
+    *misses = stats.slotGateMisses;
+}
 
 void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks) {
     *clears = stats.hleClears;
