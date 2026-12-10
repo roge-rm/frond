@@ -317,6 +317,8 @@ data class Device internal constructor(
         const val SMAF = "smaf"
         const val PHS = "phs"
         const val WIRED_REMOTE = "wired-remote"
+        const val LID = "lid"
+        const val CALL_AUDIO = "call-audio"
         // The same words as the core's deviceHardwareReason5, deviceAbsentReason5 and deviceImageReason5.
         const val HARDWARE_REASON = "Not emulated yet"
         const val UNSUPPORTED_REASON = "Not supported yet"

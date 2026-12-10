@@ -2323,8 +2323,8 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "palm-os",
         vibrate = true,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard"),
-        hardwareSupported = setOf("infrared-keyboard", "serial", "usb", "infrared"),
+        hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard", "lid", "call-audio"),
+        hardwareSupported = setOf("infrared-keyboard", "serial", "usb", "infrared", "lid"),
     ),
     Device(
         id = "treo-180g",
@@ -2389,8 +2389,8 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "palm-os",
         vibrate = true,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard"),
-        hardwareSupported = setOf("serial", "usb", "infrared"),
+        hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard", "lid", "call-audio"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "lid"),
     ),
     Device(
         id = "treo-270",
@@ -2455,8 +2455,8 @@ internal val deviceInventory = listOf(
         colourLcd = true,
         os = "palm-os",
         vibrate = true,
-        hardwarePresent = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard"),
-        hardwareSupported = setOf("network", "infrared-keyboard", "serial", "usb", "infrared"),
+        hardwarePresent = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard", "lid", "call-audio"),
+        hardwareSupported = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "lid"),
     ),
     Device(
         id = "treo-300",
@@ -2521,8 +2521,8 @@ internal val deviceInventory = listOf(
         colourLcd = true,
         os = "palm-os",
         vibrate = true,
-        hardwarePresent = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard"),
-        hardwareSupported = setOf("network", "infrared-keyboard", "serial", "usb", "infrared"),
+        hardwarePresent = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard", "lid", "call-audio"),
+        hardwareSupported = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "lid"),
     ),
     Device(
         id = "palm-v",

@@ -122,7 +122,8 @@ object RunningSheets {
         if (device.keyboardChoice) rows += DisplayRow.SHOW_KEYBOARD
         if (device.jogControls) rows += DisplayRow.JOG
         rows += DisplayRow.SPEED
-        if (device.camera || (device.clieHhe && device.has(Device.CAMERA))) rows += DisplayRow.CAMERA
+        // A Springboard machine shows the row while an Eyemodule2 is fitted.
+        if (device.camera || device.springboard || (device.clieHhe && device.has(Device.CAMERA))) rows += DisplayRow.CAMERA
         if (device.epoc && !device.geofox && !device.netPad) rows += DisplayRow.PSION_CASE
         return rows
     }

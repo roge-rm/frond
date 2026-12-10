@@ -615,6 +615,12 @@ Bool EmRegsVZTreo::GetVibrateOn() {
     return model != Model::treo90 && (READ_REGISTER(portKDir) & READ_REGISTER(portKData) & 0x10);
 }
 
+bool EmRegsVZTreo::KeyboardLight() {
+    // PC0 drives the keyboard backlight on the 270 and 300; a double press of Power toggles it.
+    if (model != Model::treo270 && model != Model::treo300) return false;
+    return (READ_REGISTER(portCDir) & READ_REGISTER(portCData) & 0x01) != 0;
+}
+
 bool EmRegsVZTreo::SetLidOpen(bool open) {
     if (model == Model::treo90) return false;
     const bool previousHigh = !lidOpen;

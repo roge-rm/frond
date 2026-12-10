@@ -26,6 +26,8 @@ class EmRegsVZTreo : public EMPalmVZWithSD<EmRegsVZ> {
     void SetUsbCradle(bool attached) { usbAttached = attached; }
     uint8 ReadKeyboardColumns();
     bool SetLidOpen(bool open);
+    bool LidOpen() const { return lidOpen; }
+    bool KeyboardLight();
     bool SetKeyboardKey(char key, bool down);
     void ReleaseKeyboard();
     void SetSerialCradle(bool attached) { serialAttached = attached; }

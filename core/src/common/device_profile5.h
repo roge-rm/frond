@@ -1727,6 +1727,8 @@ enum class DeviceHardware5 : uint32_t {
     smaf = 1u << 25,
     phs = 1u << 26,
     wiredRemote = 1u << 27,
+    lid = 1u << 28,              // the Treo 180, 270 and 300 flip lid's switch
+    callAudio = 1u << 29,        // phone call audio through the host speaker and microphone
 };
 inline constexpr DeviceHardware5 deviceHardwareAll5[] = {
     DeviceHardware5::network, DeviceHardware5::infraredKeyboard, DeviceHardware5::serial, DeviceHardware5::usb,
@@ -1736,7 +1738,7 @@ inline constexpr DeviceHardware5 deviceHardwareAll5[] = {
     DeviceHardware5::buttons, DeviceHardware5::jogDial, DeviceHardware5::builtInKeyboard, DeviceHardware5::holdSwitch,
     DeviceHardware5::memoryStick, DeviceHardware5::internalMedia, DeviceHardware5::speaker, DeviceHardware5::headphones,
     DeviceHardware5::battery, DeviceHardware5::indicators, DeviceHardware5::atrac, DeviceHardware5::smaf,
-    DeviceHardware5::phs, DeviceHardware5::wiredRemote};
+    DeviceHardware5::phs, DeviceHardware5::wiredRemote, DeviceHardware5::lid, DeviceHardware5::callAudio};
 inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
     switch (part) {
         case DeviceHardware5::network: return "network";
@@ -1767,6 +1769,8 @@ inline constexpr const char* deviceHardwareName5(DeviceHardware5 part) {
         case DeviceHardware5::smaf: return "smaf";
         case DeviceHardware5::phs: return "phs";
         case DeviceHardware5::wiredRemote: return "wired-remote";
+        case DeviceHardware5::lid: return "lid";
+        case DeviceHardware5::callAudio: return "call-audio";
     }
     return "";
 }
@@ -1805,7 +1809,8 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(caps.microphone, DeviceHardware5::microphone) | bit(p.frontend.camera, DeviceHardware5::camera) |
            bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard) |
            bit(p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90, DeviceHardware5::compactFlash) |
-           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::usbHost);
+           bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::usbHost) |
+           bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid);
 }
 
 // What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
@@ -1845,6 +1850,7 @@ inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint32_t(DeviceHardware5::internalMedia);
     if (deviceTypeIsClieUx5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::builtInKeyboard) | uint32_t(DeviceHardware5::internalMedia);
+    if (deviceTypeIsTreoPhone5(p.deviceType)) pending |= uint32_t(DeviceHardware5::callAudio);
     if (deviceTypeIsTungstenSlider5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::serial) | uint32_t(DeviceHardware5::usb) |
                    uint32_t(DeviceHardware5::infrared) | uint32_t(DeviceHardware5::bluetooth) |

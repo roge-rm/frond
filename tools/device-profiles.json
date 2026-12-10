@@ -3670,13 +3670,16 @@
         "serial",
         "usb",
         "infrared",
-        "serial-keyboard"
+        "serial-keyboard",
+        "lid",
+        "call-audio"
       ],
       "hardware_supported": [
         "infrared-keyboard",
         "serial",
         "usb",
-        "infrared"
+        "infrared",
+        "lid"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -3763,12 +3766,15 @@
         "serial",
         "usb",
         "infrared",
-        "serial-keyboard"
+        "serial-keyboard",
+        "lid",
+        "call-audio"
       ],
       "hardware_supported": [
         "serial",
         "usb",
-        "infrared"
+        "infrared",
+        "lid"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -3856,14 +3862,17 @@
         "serial",
         "usb",
         "infrared",
-        "serial-keyboard"
+        "serial-keyboard",
+        "lid",
+        "call-audio"
       ],
       "hardware_supported": [
         "network",
         "infrared-keyboard",
         "serial",
         "usb",
-        "infrared"
+        "infrared",
+        "lid"
       ],
       "colour_lcd": true,
       "os": "palm-os",
@@ -3951,14 +3960,17 @@
         "serial",
         "usb",
         "infrared",
-        "serial-keyboard"
+        "serial-keyboard",
+        "lid",
+        "call-audio"
       ],
       "hardware_supported": [
         "network",
         "infrared-keyboard",
         "serial",
         "usb",
-        "infrared"
+        "infrared",
+        "lid"
       ],
       "colour_lcd": true,
       "os": "palm-os",

@@ -94,6 +94,11 @@ inline constexpr bool deviceTypeIsVzVisor5(int deviceType) {
     return deviceType >= deviceTypeVisorPlatinum && deviceType <= deviceTypeVisorPro;
 }
 
+// The 68k Treo phones: the 180, 180g, 270 and 300, with a flip lid and a radio.
+inline constexpr bool deviceTypeIsTreoPhone5(int deviceType) {
+    return deviceType == deviceTypeTreo180 || deviceType == deviceTypeTreo180g || deviceType == deviceTypeTreo270 ||
+           deviceType == deviceTypeTreo300;
+}
 inline constexpr bool deviceTypeIsLego5(int deviceType) {
     return deviceType == deviceTypeVisor || deviceType == deviceTypeVisorDeluxe || deviceType == deviceTypeVisorSolo;
 }

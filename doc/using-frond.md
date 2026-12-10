@@ -42,14 +42,14 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Palm m505, m515 | 4.1 | 160×160 colour | SD or MMC | piezo | yes | | PPP | serial |
 | Palm m520 | 4.1 | 320×320 colour | SD or MMC | piezo | yes | | PPP | serial |
 | Sony CLIÉ T415 | 4.1 | 320×320 grey | Memory Stick | yes | yes | | PPP | USB, serial |
-| [Handspring Visor and Visor Deluxe](#handspring-visor-and-treo) | 3.1H | 160×160 grey | Springboard | piezo | yes | | serial PPP, Springboard | USB, serial |
-| Handspring Visor Solo | 3.1H2 | 160×160 grey | Springboard | piezo | yes | | serial PPP, Springboard | serial |
-| Handspring Visor Platinum, Edge, Neo and Pro | 3.5.2H | 160×160 grey | Springboard | piezo | yes | | serial PPP, Springboard | USB, serial |
-| Handspring Visor Prism | 3.5.2H | 160×160 colour | Springboard | piezo | yes | | serial PPP, Springboard | USB, serial |
-| Handspring Treo 90 | 4.1H | 160×160 colour | SD or MMC | piezo | yes | | serial PPP | USB, serial |
-| Handspring Treo 180 and 180g | 3.5.2H | 160×160 grey | | piezo | yes | | serial PPP | USB, serial |
-| Handspring Treo 270 | 3.5.2H | 160×160 colour | | piezo | yes | | GSM GPRS, serial PPP | USB, serial |
-| Handspring Treo 300 | 3.5.2H | 160×160 colour | | piezo | yes | | CDMA 1xRTT, serial PPP | USB, serial |
+| [Handspring Visor and Visor Deluxe](#handspring-visor-and-treo) | 3.1H | 160×160 grey | Springboard | piezo | yes | | PPP, Springboard | USB, serial |
+| Handspring Visor Solo | 3.1H2 | 160×160 grey | Springboard | piezo | yes | | PPP, Springboard | serial |
+| Handspring Visor Platinum, Edge, Neo and Pro | 3.5.2H | 160×160 grey | Springboard | piezo | yes | | PPP, Springboard | USB, serial |
+| Handspring Visor Prism | 3.5.2H | 160×160 colour | Springboard | piezo | yes | | PPP, Springboard | USB, serial |
+| Handspring Treo 90 | 4.1H | 160×160 colour | SD or MMC | piezo | yes | | PPP | USB, serial |
+| Handspring Treo 180 and 180g | 3.5.2H | 160×160 grey | | piezo | yes | | PPP | USB, serial |
+| Handspring Treo 270 | 3.5.2H | 160×160 colour | | piezo | yes | | GSM GPRS, PPP | USB, serial |
+| Handspring Treo 300 | 3.5.2H | 160×160 colour | | piezo | yes | | CDMA 1xRTT, PPP | USB, serial |
 | **Other** | | | | | | | | |
 | AlphaSmart Dana | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | USB Wi-Fi adapter | |
 | AlphaSmart Dana Wireless | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | built in | |
@@ -602,6 +602,22 @@ Duplicate asks about the cards as for one card: Link, Copy or No card, for all o
 
 On the Dana, the VZ Palms and the T415, Files… takes the card out, saves, and puts it back when you close it. Export portable folder… (desktop, while the machine runs) writes the machine with its cards as one folder. Keep it together: moving it to another filesystem or copying its files one by one isn't supported. Android has no portable folder. Save a Copy there asks you to take the cards out first, and a session saved by an older version with independent cards can't be duplicated, exported or imported. Export each card on its own instead.
 
+### Visor Springboard modules
+
+While a Visor is running, open **Storage** in the running machine. Its Springboard section is the same on Linux and Android. Choose **Attach image…** and pick the module’s ROM or a previously exported image. The Visor sees it as inserted. Use **Eject** to remove the module, or **Reinsert** to put it back. To swap modules, export the ejected module and any mounted MiniJam MMC images you want to keep, then choose **Replace image…**. **Export image…** saves a copy with any changes the guest made to the module.
+
+| Module | What you can do |
+|---|---|
+| 8 MB Flash Module | Copy Palm databases in and out with the stock File Mover app. |
+| Xircom GlobalACCESS Modem56 | Use the stock modem software and a PPP service in Palm OS. |
+| Magellan GPS Companion | Supply manual coordinates or use the host GPS. |
+| IDEO Eyemodule2 | Use Frond’s Camera settings to pick an image or a host camera while the module is fitted. |
+| MiniJam | Use **Insert MMC A…**, **Eject MMC A** and **Export MMC A…**, and the same for B. Use the stock player to play MP3s. |
+| InnoPak 2/V | Use the module’s flash and stock vibration controls. |
+| VisorPhone and Xircom SpringPort Wireless | Use the Frond-built card images for a virtual phone line or PPP network. The images use Frond’s own card software. |
+
+With the Magellan inserted, the GPS rows show under the module's rows. Choose **Manual position…** and enter latitude and longitude in decimal degrees. To use a receiver, choose **Host GPS**. On Linux it reads gpsd running on the same computer, and on Android allow precise location while the machine is open. The line under Host GPS says whether it is waiting for a fix, the host GPS is off or the fix is in use. Host mode waits for a current fix, including after you reopen the machine.
+
 ### Dana USB port
 
 <img src="images/desktop-dana-wifi.png" width="400" alt="The Dana's Network Log pinging the virtual router over its USB Wi-Fi adapter">
@@ -1061,7 +1077,7 @@ What each device has, beyond the [Devices](#devices) table. The Zodiac and the D
 | USB / serial | USB HotSync except Solo, serial | USB HotSync, serial | USB, serial | USB, serial |
 | Infrared | yes | yes | yes | yes |
 | Card | Springboard | SD or MMC | | |
-| Network | Serial PPP and supported Springboard modules | Serial PPP | Serial PPP, GPRS tested on 270 | Serial PPP, virtual CDMA 1xRTT |
+| Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
 | | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
@@ -1105,23 +1121,7 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 
 #### Handspring Visor and Treo
 
-The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. Voice audio, Treo lid controls and the 270’s keyboard backlight are unavailable in the apps.
-
-##### Visor Springboard modules
-
-On Linux, open **File → Springboard** while a Visor is running. On Android, open **Cards** in the running machine. Choose **Attach image…** and pick the module’s ROM or a previously exported image. The Visor sees it as inserted. Use **Eject** to remove the module, or **Reinsert** to put it back. To swap modules, export the ejected module and any mounted MiniJam MMC images you want to keep, then choose **Replace image…**. **Export image…** saves a copy with any changes the guest made to the module.
-
-| Module | What you can do |
-|---|---|
-| 8 MB Flash Module | Copy Palm databases in and out with the stock File Mover app. |
-| Xircom GlobalACCESS Modem56 | Use the stock modem software and a PPP service in Palm OS. |
-| Magellan GPS Companion | Supply manual coordinates or use the host GPS. |
-| IDEO Eyemodule2 | Use Frond’s Camera settings to pick an image or a host camera while the module is fitted. |
-| MiniJam | Mount, eject and export images in either MMC slot. Use the stock player to play MP3s. |
-| InnoPak 2/V | Use the module’s flash and stock vibration controls. |
-| VisorPhone and Xircom SpringPort Wireless | Use the Frond-built card images for a virtual phone line or PPP network. The images use Frond’s own card software. |
-
-With the Magellan inserted, choose **Manual GPS position…** on Linux or **Manual location…** on Android and enter latitude and longitude in decimal degrees. To use a receiver, choose **Host GPS (gpsd)** on Linux with gpsd running on the same computer, or **Host GPS** on Android and allow precise location while the machine is open. Host mode waits for a current fix, including after you reopen the machine.
+The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
 
 #### Pilot and PalmPilot
 

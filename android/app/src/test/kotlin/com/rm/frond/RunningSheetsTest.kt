@@ -221,7 +221,7 @@ class RunningSheetsTest {
             assertEquals(device.id, device.lcdContrast, DisplayRow.CONTRAST in rows)
             assertEquals(device.id, device.id == "sony-clie-tg50", DisplayRow.SHOW_KEYBOARD in rows && DisplayRow.JOG in rows)
             assertTrue(DisplayRow.SIZE in rows && DisplayRow.SMOOTH in rows)
-            assertEquals(device.id, device.camera, DisplayRow.CAMERA in rows)
+            assertEquals(device.id, device.camera || device.springboard, DisplayRow.CAMERA in rows)
         }
     }
 
@@ -262,13 +262,18 @@ class RunningSheetsTest {
 
     @Test fun cameraRowsFollowTheBoard() {
         val cameras = Device.entries.filter { DisplayRow.CAMERA in RunningSheets.displayRows(it) }.map { it.id }.toSet()
-        assertEquals(setOf("palm-zire-72", "palm-treo650"), cameras)
+        val visors = Device.entries.filter { it.springboard }.map { it.id }.toSet()
+        assertEquals(setOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism",
+            "visor-neo", "visor-pro"), visors)
+        assertEquals(setOf("palm-zire-72", "palm-treo650") + visors, cameras)
         assertEquals(DisplayRow.CAMERA, RunningSheets.displayRows(Device.ZIRE72).last())
     }
 
     @Test fun audioRowsFollowTheHardware() {
         val vibrating = setOf("palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
-            "sony-clie-t415", "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator")
+            "sony-clie-t415", "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
+            "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
+            "treo-180", "treo-180g", "treo-270", "treo-300")
         for (device in Device.entries) {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())

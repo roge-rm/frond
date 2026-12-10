@@ -52,6 +52,8 @@ public:
         protocolSupported = false;
     }
 
+    bool connected() const { return protocolSupported; }
+
     QString fix() const {
         return lastFix.isValid() && lastFix.elapsed() < 10000 ? position : QString();
     }

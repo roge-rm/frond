@@ -120,10 +120,11 @@ internal fun UnavailableRow(title: String, reason: String = Device.HARDWARE_REAS
 }
 
 @Composable
-internal fun ClieHheAudioRows(device: Device) {
+internal fun PendingAudioRows(device: Device) {
     device.reasonFor(Device.ATRAC)?.let { UnavailableRow("ATRAC/OpenMG", it) }
     device.reasonFor(Device.SMAF)?.let { UnavailableRow("SMF/SMAF", it) }
     device.reasonFor(Device.WIRED_REMOTE)?.let { UnavailableRow("Headphone remote", it) }
+    device.reasonFor(Device.CALL_AUDIO)?.let { UnavailableRow("Call audio", it) }
 }
 
 // Display settings shared by the running sheet and the machine editor.

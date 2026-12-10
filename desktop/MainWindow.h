@@ -442,6 +442,9 @@ class MainWindow : public QMainWindow {
     QGroupBox* controllerGroup{};
     QPushButton* psionCaseButton{nullptr};
     QString psionCase;
+    QPushButton* treoLidButton{nullptr};
+    QString treoLid;  // open or closed; empty until the core answers
+    void showTreoLid(const QString& state);
     void showPsionCase(const QString& state);
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};
@@ -468,6 +471,7 @@ class MainWindow : public QMainWindow {
     QCheckBox *hpCfAdapter{}, *hpPcModem{}, *hpPcEthernet{};
     QString hpCfSocketState, hpPcCardState;
     QWidget* zaurusCfPanel{};
+    QWidget* springboardPanel{};
     QLabel* cfHeading{};
     QPushButton* geofoxModem{};
     QString geofoxModemState;

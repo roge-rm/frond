@@ -23,6 +23,8 @@ class PalmIIIxTest {
     private val vzIds = listOf("palm-m125", "palm-m500", "ibm-workpad-c500")
     private val colourIds = listOf("palm-iiic", "palm-m505", "palm-m515", "palm-m130", "palm-m520")
     private val greyVzIds = listOf("sony-clie-t415")
+    private val handspringIds = listOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism",
+        "visor-neo", "visor-pro", "treo-90", "treo-180", "treo-180g", "treo-270", "treo-300")
 
     // A 68k ROM with a big-endian card header, like rom68k in the desktop firmware-input test.
     private fun rom(size: Long, version: Int, flags: Int = 0x0020, company: Long = 0, hal: Long = 0,
@@ -121,7 +123,7 @@ class PalmIIIxTest {
         assertFalse(d.cardSupported || d.holdPresent)
         assertEquals(listOf("--device", "palm-iiix"), d.coreFlags)
         // The Danas run on the 68k core too; every other device is ARM.
-        for (arm in Device.entries.filter { it != d && it.id != "palm-iii" && !it.isDana() && it.id !in ezIds && it.id !in pilotIds && it.id !in vzIds && it.id !in colourIds && it.id !in greyVzIds }) assertFalse(arm.id, arm.runs68k)
+        for (arm in Device.entries.filter { it != d && it.id != "palm-iii" && !it.isDana() && it.id !in ezIds && it.id !in pilotIds && it.id !in vzIds && it.id !in colourIds && it.id !in greyVzIds && it.id !in handspringIds }) assertFalse(arm.id, arm.runs68k)
     }
 
     @Test fun otherEzDevicesAreInTheInventory() {

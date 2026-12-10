@@ -358,7 +358,7 @@ private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean) {
         ))
     }
     val manual = gps.source == SpringboardLocation.Source.MANUAL
-    GpsSourceRow("Manual location…", manual, ready,
+    GpsSourceRow("Manual position…", manual, ready,
         if (manual) "${gps.latitude}, ${gps.longitude}" else null) { editing = true }
     if (editing) {
         var latitude by remember { mutableStateOf(gps.latitude) }
@@ -367,7 +367,7 @@ private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean) {
         val lon = longitude.trim().toDoubleOrNull()
         AlertDialog(
             onDismissRequest = { editing = false },
-            title = { Text("Manual location") },
+            title = { Text("Manual position") },
             text = {
                 Column {
                     OutlinedTextField(latitude, { latitude = it }, singleLine = true, label = { Text("Latitude") })
@@ -381,7 +381,7 @@ private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean) {
                         editing = false
                     }
                 }, enabled = ready && lat != null && lat in -90.0..90.0 && lon != null && lon in -180.0..180.0) {
-                    Text("Use location")
+                    Text("Use position")
                 }
             },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
@@ -904,6 +904,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         model.readZaurusHardware()
         model.readH4350BatteryDoor()
         model.readPsionCase()
+        model.readTreoLid()
         model.readZaurusRemote()
     }
     val groups = RunningSheets.groups(device)
@@ -939,7 +940,12 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
             }
             if (DisplayRow.CAMERA in rows) {
                 if (model.cameraAvailable) CameraRow(model)
-                else UnavailableRow("Camera")
+                else if (!device.springboard) UnavailableRow("Camera")
+            }
+            if (device.has(Device.LID)) {
+                val open = model.treoLid == "open"
+                SheetAction(if (open) "Close lid" else "Open lid",
+                    enabled = model.treoLid != null && model.busy == null) { model.changeTreoLid(!open) }
             }
             if (DisplayRow.PSION_CASE in rows) {
                 val closed = model.psionCase == "closed"
@@ -964,7 +970,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 AudioRow.RUMBLE -> MachineRumbleRow(device, model.settings, true) { model.changeSettings(it) }
                 AudioRow.RECORD_KEY -> MachineRecordKeyRow(model.settings, true) { model.changeSettings(it) }
             }
-            if (device.clieHhe) ClieHheAudioRows(device)
+            PendingAudioRows(device)
         }
         RunningSheets.Group.GAME_CONTROLLER -> {
             val context = LocalContext.current

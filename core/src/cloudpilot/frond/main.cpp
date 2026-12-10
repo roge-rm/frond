@@ -3254,6 +3254,16 @@ class Runner {
         }
         if (command == "backlight-state")
             return {true, "backlight", gSession->IsPowerOn() && EmHAL::GetLCDBacklightOn() ? "on" : "off"};
+        if (command == "treo-lid") {
+            auto* treo = dynamic_cast<EmRegsVZTreo*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+            if (!treo || !deviceTypeIsTreoPhone5(int(profile->deviceType)))
+                return {false, "unsupported", string(profile->displayName) + " has no lid."};
+            if (!argument.empty()) {
+                if (argument != "open" && argument != "closed") return {false, "argument", "Use open or closed."};
+                treo->SetLidOpen(argument == "open");
+            }
+            return {true, "treo-lid", treo->LidOpen() ? "open" : "closed"};
+        }
         if (command == "sound-state") return {true, "sound", soundOn && audio ? "on" : "off"};
         if (command == "sound-mode") {
             if (argument != "on" && argument != "off") return {false, "argument", "Use on or off."};
@@ -3732,6 +3742,11 @@ class Runner {
         DeviceStick artState;
         artState.lamp = attention.Shown().ledColour;
         artState.lampShown = profile->capabilities.ledColours != 0;
+        if (auto* treo = TreoKeyboard()) artState.keyboardLit = gSession->IsPowerOn() && treo->KeyboardLight();
+        if (artState.keyboardLit != shownKeyboardLit) {
+            shownKeyboardLit = artState.keyboardLit;
+            controlsDirty = true;
+        }
         const auto& controls = ShownControls();
         lcd.Update();
         SDL_RenderSetViewport(renderer, nullptr);
@@ -4459,6 +4474,7 @@ class Runner {
     DeviceKeyMask treoMatrixKeys{};
     bool treoOption{false}, treoShift{false};
     DeviceKeyMask shownPressed{0};
+    bool shownKeyboardLit{false};  // the Treo keyboard backlight as last drawn
     // Android has the app in the background.
     bool hidden{false};
     DeviceKeyMask pressed{0};
