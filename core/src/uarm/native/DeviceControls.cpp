@@ -3400,12 +3400,12 @@ void paintTg50Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     }
 }
 
-// CLIE PEG-T415: light silver metal lit from above. Under the LCD a black surround holds a dark
-// brushed metal strip with the key icons stamped on it, then four wide, flat chrome slats edge to
-// edge round a narrow rocker split across its middle, and below it a thin edge with rounded
-// corners. The side tab canvas (sidebar) is the same metal beside the LCD, with the Jog Dial and
-// Back. The T615C has the same keys in a paler body: the black surround stops at the silkscreen,
-// and a grey housing lip holds a light brushed strip with dark icons over flatter slats.
+// CLIE PEG-T415: light silver metal lit from above. Under the LCD a black surround holds the key
+// icons printed light, then four wide, flat chrome slats edge to edge round a narrow rocker split
+// across its middle, and below it a thin edge with rounded corners. The side tab canvas (sidebar)
+// is the same metal beside the LCD, with the Jog Dial and Back. The T615C has the same keys in a
+// paler body: the black surround stops at the silkscreen, and a grey housing lip holds dark icons
+// over flatter slats.
 const Rgb t415Body{186,188,191};
 const Rgb t615cBody{202,203,206};
 // T600C and T625C: the T615C's bar, the T600C's body dark navy, the T625C's a cooler silver.
@@ -3422,10 +3422,15 @@ inline Rgb clieT415Body(DeviceControlStyle style) {
 const Rgb clieBackground{26,26,28};
 // Strip row where the black surround below the silkscreen ends, on each style.
 inline float clieSurroundBottom(DeviceControlStyle style) {
-    return style==DeviceControlStyle::n710c ? 106.f : clieT615cBar(style) ? 2.f : style==DeviceControlStyle::sj22 ? 78.f : 100.f;
+    return style==DeviceControlStyle::n710c ? 98.f : clieT615cBar(style) ? 2.f : style==DeviceControlStyle::sj22 ? 78.f : 84.f;
 }
 // The strip's lower corners, as round as the surround's so the thin edge under it keeps its width.
 constexpr float clieFootRadius=12;
+// The T615C's housing lip: its foot's strip row and its grey, darker towards the foot, at strip (x,y).
+constexpr float t615cLipBottom=76;
+inline Rgb t615cLip(float x,float y) {
+    return mix(Rgb{158,159,162},Rgb{140,141,145},clamp01(y/t615cLipBottom))+Rgb{3,3,3}*speckle(x*0.05f,y*1.5f);
+}
 
 // Brightness down a T415 chrome slat, t 0 at its top to 1 at its bottom: a shaded top edge, a
 // bright upper ridge, a darker step, a bright lower ridge and a dark foot.
@@ -3471,60 +3476,43 @@ void paintT415Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     const SDL_Rect surround=besideTab && !t615c ? SDL_Rect{ox-40,-20,profile.width+40,sb0+20} : SDL_Rect{ox,-20,profile.width,sb0+20};
     auto ds=[&](float x,float y) {return deviceRoundedDistance(surround,t615c ? 4 : 12,x,y);};
     if(t615c) {
-        const SDL_Rect lip{ox+3,-10,profile.width-6,102};
+        // Beside the side tab the lip runs on into the tab, which carries it down the column.
+        const SDL_Rect lip=besideTab ? SDL_Rect{ox-40,-10,profile.width+37,int(t615cLipBottom)+10}
+                                     : SDL_Rect{ox+3,-10,profile.width-6,int(t615cLipBottom)+10};
         auto dl=[&](float x,float y) {return deviceRoundedDistance(lip,12,x,y);};
         canvas.paint(left,0,right,H,[&](float x,float y) {
-            return canvas.edge(std::fabs(dl(x,y)-1.2f)-0.8f)*clamp01((y-50)/20);
+            return canvas.edge(std::fabs(dl(x,y)-1.2f)-0.8f)*clamp01((y-34)/20);
         },[](float,float,Rgb) {return Rgb{240,241,243};});
         canvas.paint(left,0,right,H,[&](float x,float y) {return canvas.edge(dl(x,y));},[&](float x,float y,Rgb) {
-            return mix(Rgb{158,159,162},Rgb{140,141,145},clamp01(y/92))+Rgb{3,3,3}*speckle(x*0.05f,y*1.5f);
+            return t615cLip(x,y);
         });
     } else {
         canvas.paint(left,0,right,H,[&](float x,float y) {
-            return canvas.edge(std::fabs(ds(x,y)-1.2f)-0.8f)*clamp01((y-60)/20);
+            return canvas.edge(std::fabs(ds(x,y)-1.2f)-0.8f)*clamp01((y-44)/20);
         },[](float,float,Rgb) {return Rgb{236,237,239};});
     }
     canvas.paint(left,0,right,H,[&](float x,float y) {return canvas.edge(ds(x,y));},[&](float x,float y,Rgb) {
         return Rgb{22,22,24}+Rgb{3,3,3}*speckle(x,y);
     });
 
-    // The metal strip: dark brushed metal lit along its top edge, light brushed metal on the T615C.
-    const SDL_Rect strip=t615c ? SDL_Rect{ox+6,4,profile.width-12,38} : SDL_Rect{ox+4,7,profile.width-8,35};
-    auto dm=[&](float x,float y) {return deviceRoundedDistance(strip,t615c ? 4 : 2,x,y);};
-    canvas.paint(strip.x,strip.y,strip.x+strip.w,strip.y+strip.h,[&](float x,float y) {return canvas.edge(dm(x,y));},
-                 [&](float x,float y,Rgb) {
-        const float t=clamp01((y-strip.y)/strip.h);
-        Rgb c=t615c ? mix(Rgb{182,182,184},Rgb{156,156,160},t) : mix(Rgb{128,121,112},Rgb{92,87,80},t);
-        c=c+Rgb{14,14,14}*speckle(x*0.04f,y*2)+Rgb{7,7,7}*std::sin(y*4.1f+std::sin(x*0.05f)*1.7f);
-        // Darker towards its ends.
-        const float e=std::fabs(x-ox-profile.width*0.5f)/(profile.width*0.5f);
-        return c*(1-0.3f*std::pow(e,4.f));
-    });
-    canvas.paint(strip.x,strip.y,strip.x+strip.w,strip.y+3,[&](float,float y) {
-        return canvas.edge(std::fabs(y-strip.y-0.6f)-0.4f)*0.6f;
-    },[&](float,float,Rgb) {return t615c ? Rgb{236,236,238} : Rgb{170,166,160};});
-
-    // Each key's icon stamped dark into the strip above it, lit along its lower edge; arrows over
-    // and under the rocker.
-    const Rgb stamp=t615c ? Rgb{44,44,48} : Rgb{30,28,26};
+    // The slat row's well, then each key's icon printed above it, dark on the T615C's lip, light on the
+    // T415's black, and the up arrow over the rocker.
+    const SDL_Rect row=t615c ? SDL_Rect{ox+3,28,profile.width-6,32} : SDL_Rect{ox+2,31,profile.width-4,46};
+    const Rgb print=t615c ? Rgb{44,44,48} : Rgb{196,196,200};
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         if(b.section!=DeviceControlSection::main || b.key==keyIdUp || b.key==keyIdDown)continue;
         const SDL_Rect k=shifted(b.bounds);
-        const float cx=k.x+k.w*0.5f,cy=strip.y+strip.h*0.5f-1,s=1.35f;
-        auto di=[&](float x,float y) {return iconDistance(b.icon,(x-cx)/s,(y-cy)/s)*s-0.55f*s;};
-        canvas.paint(cx-14,cy-14,cx+14,cy+14,[&](float x,float y) {return canvas.edge(di(x,y-0.8f))*0.5f;},
-                     [&](float,float,Rgb) {return t615c ? Rgb{226,226,228} : Rgb{176,170,160};});
-        canvas.paint(cx-14,cy-14,cx+14,cy+14,[&](float x,float y) {return canvas.edge(di(x,y));},
-                     [&](float,float,Rgb) {return stamp;});
+        const float cx=k.x+k.w*0.5f,cy=row.y*0.5f+1,s=1.2f;
+        canvas.paint(cx-14,cy-14,cx+14,cy+14,[&](float x,float y) {
+            return canvas.edge(iconDistance(b.icon,(x-cx)/s,(y-cy)/s)*s-0.55f*s);
+        },[&](float,float,Rgb) {return print;});
     }
-    const float mid=ox+profile.width*0.5f,sb=float(strip.y+strip.h);
+    const float mid=ox+profile.width*0.5f,sb=float(row.y-1);
     const std::array<std::array<float,2>,3> upMark{{{mid-4,sb-3},{mid+4,sb-3},{mid,sb-9}}};
-    canvas.paint(mid-6,strip.y,mid+6,strip.y+strip.h,[&](float x,float y) {return canvas.edge(polygon(x,y,upMark));},
-                 [&](float,float,Rgb) {return stamp;});
+    canvas.paint(mid-6,sb-10,mid+6,sb,[&](float x,float y) {return canvas.edge(polygon(x,y,upMark));},
+                 [&](float,float,Rgb) {return print;});
 
-    // The slat row's dark well.
-    const SDL_Rect row=t615c ? SDL_Rect{ox+3,44,profile.width-6,32} : SDL_Rect{ox+2,47,profile.width-4,46};
     canvas.paint(row.x,row.y,row.x+row.w,row.y+row.h,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(row,3,x,y));},
                  [](float,float,Rgb) {return Rgb{10,10,11};});
     // A chrome slat or rocker half: horizontal ridges, a cooler tint in the dark steps and a glint
@@ -3568,6 +3556,14 @@ void paintT415Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     const std::array<std::array<float,2>,3> downMark{{{mid-4,rb+3},{mid+4,rb+3},{mid,rb+8}}};
     canvas.paint(mid-6,rb,mid+6,rb+10,[&](float x,float y) {return canvas.edge(polygon(x,y,downMark));},
                  [&](float,float,Rgb) {return t615c ? Rgb{70,70,74} : Rgb{150,148,146};});
+}
+
+// The N710C's light chrome face the keys sit on, shaded under its top edge, at strip (x,y).
+constexpr int n710cFaceTop=2,n710cFaceHeight=92;
+inline Rgb n710cFace(float x,float y) {
+    const float t=clamp01((y-n710cFaceTop)/n710cFaceHeight);
+    const Rgb c=mix(Rgb{150,152,158},Rgb{184,186,192},std::sqrt(t))+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f);
+    return c*(1-0.12f*clamp01(1-(y-n710cFaceTop)/3));
 }
 
 // The N710C's Hold slide filling r (its key's bounds): a recessed plate with a dark slot and a
@@ -3634,6 +3630,25 @@ void paintT415BesideTab(Canvas& canvas, const DeviceControlProfile& profile, Dev
         canvas.paint(left,top+k,right,top+3.5f*k,[&](float,float y) {return canvas.edge(std::fabs(y-top-2.2f*k)-0.5f*k)*0.8f;},
                      [](float,float,Rgb) {return Rgb{86,88,94};});
     }
+    // The key bar's panel carried up the column as one surface with it, open to the right where
+    // the strip's own panel takes over: the T615C's housing lip, the N710C's light face.
+    const bool lip=clieT615cBar(profile.style),face=profile.style==DeviceControlStyle::n710c;
+    if(lip || face) {
+        const float inset=(lip ? 3 : 6)*k,foot=stripTop+(lip ? t615cLipBottom : float(n710cFaceTop+n710cFaceHeight))*k;
+        const float x0=left+inset,x1=right+40,y0=top-40,y1=foot,radius=(lip ? 12 : 8)*k;
+        auto dp=[&](float x,float y) {
+            const float qx=std::fabs(x-(x0+x1)*0.5f)-(x1-x0)*0.5f+radius,qy=std::fabs(y-(y0+y1)*0.5f)-(y1-y0)*0.5f+radius;
+            return std::hypot(std::max(qx,0.f),std::max(qy,0.f))+std::min(std::max(qx,qy),0.f)-radius;
+        };
+        if(lip)canvas.paint(left,top,right,bottom,[&](float x,float y) {
+            return canvas.edge(std::fabs(dp(x,y)-1.2f*k)-0.8f*k)*clamp01(((y-stripTop)/k-34)/20);
+        },[](float,float,Rgb) {return Rgb{240,241,243};});
+        canvas.paint(left,top,right,bottom,[&](float x,float y) {return canvas.edge(dp(x,y));},[&](float x,float y,Rgb) {
+            // Above the strip the panel keeps its top's shade.
+            const float sy=std::max((y-stripTop)/k,face ? float(n710cFaceTop)+3 : 0.f);
+            return lip ? t615cLip(x/k,sy) : n710cFace(x/k,sy);
+        });
+    }
     if(profile.sideTabWidth>0) {
         paintClieJog(canvas,profile,0,pressed);
         for(size_t i=0;hold && i<profile.count;++i)
@@ -3645,7 +3660,7 @@ void paintT415BesideTab(Canvas& canvas, const DeviceControlProfile& profile, Dev
 }
 
 // CLIE PEG-N710C: satin silver lit from above. Under the silkscreen the black surround (as on the
-// T415, ending at strip row 106) holds a chrome band, then a light chrome face with four oval
+// T415, ending at strip row 98) holds, right under the silkscreen, a light chrome face with four oval
 // silver keys in dark rings round an hourglass rocker, and below it a thin edge with rounded
 // corners. The side tab canvas (sidebar) is the same metal
 // beside the LCD, with the headphone and remote jack above the Jog Dial and the Hold slide below
@@ -3691,29 +3706,18 @@ void paintN710cControls(Canvas& canvas, const DeviceControlProfile& profile, int
     const SDL_Rect surround=besideTab ? SDL_Rect{ox-40,-20,profile.width+40,sb0+20} : SDL_Rect{ox,-20,profile.width,sb0+20};
     auto ds=[&](float x,float y) {return deviceRoundedDistance(surround,12,x,y);};
     canvas.paint(left,0,right,H,[&](float x,float y) {
-        return canvas.edge(std::fabs(ds(x,y)-1.2f)-0.8f)*clamp01((y-60)/20);
+        return canvas.edge(std::fabs(ds(x,y)-1.2f)-0.8f)*clamp01((y-52)/20);
     },[](float,float,Rgb) {return Rgb{240,241,243};});
     canvas.paint(left,0,right,H,[&](float x,float y) {return canvas.edge(ds(x,y));},[&](float x,float y,Rgb) {
         return Rgb{20,20,22}+Rgb{3,3,3}*speckle(x,y);
     });
-    // Chrome band: bright ridges along it, plain where the real one carries the logo.
-    const SDL_Rect band{ox+6,3,profile.width-12,34};
-    canvas.paint(band.x,band.y,band.x+band.w,band.y+band.h,[&](float x,float y) {
-        return canvas.edge(deviceRoundedDistance(band,2,x,y));
-    },[&](float x,float y,Rgb) {
-        const float v=t415Chrome(clamp01((y-band.y)/band.h));
-        const float e=std::fabs(x-ox-profile.width*0.5f)/(profile.width*0.5f);
-        return (Rgb{236,238,242}*clamp01(0.25f+0.8f*v)+Rgb{0,2,6}*(1-v))*(1-0.25f*std::pow(e,4.f));
-    });
     // The light chrome face the keys sit on, shaded under its top edge.
-    const SDL_Rect well{ox+6,40,profile.width-12,63};
+    // Beside the side tab it runs on into the tab, which carries it up the column.
+    const SDL_Rect well=besideTab ? SDL_Rect{ox-40,n710cFaceTop,profile.width+34,n710cFaceHeight}
+                                  : SDL_Rect{ox+6,n710cFaceTop,profile.width-12,n710cFaceHeight};
     canvas.paint(well.x,well.y,well.x+well.w,well.y+well.h,[&](float x,float y) {
         return canvas.edge(deviceRoundedDistance(well,8,x,y));
-    },[&](float x,float y,Rgb) {
-        const float t=clamp01((y-well.y)/well.h);
-        Rgb c=mix(Rgb{150,152,158},Rgb{184,186,192},std::sqrt(t))+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f);
-        return c*(1-0.12f*clamp01(1-(y-well.y)/3));
-    });
+    },[&](float x,float y,Rgb) {return n710cFace(x,y);});
 
     // Oval keys in dark rings, with blue icons.
     const SilverKeyLook keys{Rgb{18,18,20},Rgb{238,240,244},Rgb{168,172,180},Rgb{16,16,18},Rgb{110,112,118},

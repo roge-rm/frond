@@ -1126,54 +1126,54 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile pilotEarlyProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
                                                         DeviceControlStyle::pilotEarly,0.5f,2};
     // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel, the black surround round the
-    // silkscreen and keys spanning the strip: a dark metal strip with the
-    // keys' icons stamped on it, then four wide, flat chrome slats edge to edge (Date Book, Address,
+    // silkscreen and keys spanning the strip: the keys' icons printed on it, then four wide, flat
+    // chrome slats edge to edge (Date Book, Address,
     // To Do, Memo Pad) either side of a narrow rocker split across its middle, and a thin silver edge
     // below the surround. The Jog Dial and Back are on the left side, beside the top half of the
     // LCD, as on the TG50. Power is below the keys, left out with the chin.
     static const DeviceButton t415[] = {
-        {keyIdHard1, {4,49,66,42}, "Date Book", DeviceControlIcon::calendar, 3},
-        {keyIdHard2, {72,49,66,42}, "Address", DeviceControlIcon::phone, 3},
-        {keyIdHard3, {182,49,66,42}, "To Do", DeviceControlIcon::tasks, 3},
-        {keyIdHard4, {250,49,66,42}, "Memo Pad", DeviceControlIcon::memo, 3},
-        {keyIdUp, {143,49,34,21}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,49,34,42}},
-        {keyIdDown, {143,70,34,21}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,49,34,42}},
+        {keyIdHard1, {4,33,66,42}, "Date Book", DeviceControlIcon::calendar, 3},
+        {keyIdHard2, {72,33,66,42}, "Address", DeviceControlIcon::phone, 3},
+        {keyIdHard3, {182,33,66,42}, "To Do", DeviceControlIcon::tasks, 3},
+        {keyIdHard4, {250,33,66,42}, "Memo Pad", DeviceControlIcon::memo, 3},
+        {keyIdUp, {143,33,34,21}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,33,34,42}},
+        {keyIdDown, {143,54,34,21}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,33,34,42}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
     };
-    static const DeviceControlProfile t415Profile{320,110,t415,std::size(t415),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile t415Profile{320,94,t415,std::size(t415),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::t415,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
-    // CLIE PEG-T615C: the T415's keys and thin lower edge, with the surround only round the silkscreen: a light
-    // brushed strip with the icons, then flatter chrome slats in a silver housing with the down
+    // CLIE PEG-T615C: the T415's keys and thin lower edge, with the surround only round the silkscreen:
+    // flatter chrome slats in a silver housing, their icons printed on it above them, with the down
     // arrow under the rocker. Its silkscreen is 120 rows to the T415's 128, so the side tab's top
     // moves up by the difference to stay beside the same LCD rows.
     static const DeviceButton t615c[] = {
-        {keyIdHard1, {4,46,66,28}, "Date Book", DeviceControlIcon::calendar, 3},
-        {keyIdHard2, {72,46,66,28}, "Address", DeviceControlIcon::phone, 3},
-        {keyIdHard3, {182,46,66,28}, "To Do", DeviceControlIcon::tasks, 3},
-        {keyIdHard4, {250,46,66,28}, "Memo Pad", DeviceControlIcon::memo, 3},
-        {keyIdUp, {143,46,34,14}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,46,34,28}},
-        {keyIdDown, {143,60,34,14}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,46,34,28}},
+        {keyIdHard1, {4,30,66,28}, "Date Book", DeviceControlIcon::calendar, 3},
+        {keyIdHard2, {72,30,66,28}, "Address", DeviceControlIcon::phone, 3},
+        {keyIdHard3, {182,30,66,28}, "To Do", DeviceControlIcon::tasks, 3},
+        {keyIdHard4, {250,30,66,28}, "Memo Pad", DeviceControlIcon::memo, 3},
+        {keyIdUp, {143,30,34,14}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,30,34,28}},
+        {keyIdDown, {143,44,34,14}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,30,34,28}},
         clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
     };
-    static const DeviceControlProfile t615cProfile{320,102,t615c,std::size(t615c),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile t615cProfile{320,86,t615c,std::size(t615c),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::t615c,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
     // CLIE PEG-N710C under its 320-wide screen, 1 unit per pixel, the black surround spanning the
-    // strip: a chrome band, then a chrome face with four oval keys (Date Book, Address, To Do, Memo
+    // strip: right under the silkscreen a chrome face with four oval keys (Date Book, Address, To Do, Memo
     // Pad) in dark rings either side of a wide hourglass rocker split across its waist, and a
     // thin silver edge below. The Jog Dial and Back are on the left side, below the headphone and remote
     // jack and above the Hold slide. Power is below the keys, left out with the chin.
     static const DeviceButton n710c[] = {
-        {keyIdHard1, {14,57,46,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {76,57,46,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {198,57,46,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {260,57,46,30}, "Memo Pad", DeviceControlIcon::memo, 15},
-        {keyIdUp, {132,45,56,29}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {132,45,56,58}},
-        {keyIdDown, {132,74,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,45,56,58}},
+        {keyIdHard1, {14,33,46,30}, "Date Book", DeviceControlIcon::calendar, 15},
+        {keyIdHard2, {76,33,46,30}, "Address", DeviceControlIcon::phone, 15},
+        {keyIdHard3, {198,33,46,30}, "To Do", DeviceControlIcon::tasks, 15},
+        {keyIdHard4, {260,33,46,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdUp, {132,19,56,29}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {132,19,56,58}},
+        {keyIdDown, {132,48,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,19,56,58}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
         // The Hold slide under Back, as big as Back. Not wired yet: the core ignores keyIdHold here.
         {keyIdHold, {-34,-424+182,30,26}, "Hold", DeviceControlIcon::legend, 6, DeviceControlSection::sideTab},
     };
-    static const DeviceControlProfile n710cProfile{320,116,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile n710cProfile{320,108,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::n710c,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,144};
     // CLIE PEG-S300, S320 and S360 on a 160-wide screen, 2 units per pixel, measured from the S320's
     // front at about 0.5 units a photo pixel so the whole body width shows: under the silkscreen a
