@@ -1024,7 +1024,12 @@ void cp15MMUSetInstructionFaultStatus(struct ArmCP15MMU* cp15, uint_fast8_t faul
 
 template <bool loading, typename T>
 bool ArmCP15MMU::Arm926State(T& helper) {
-    helper.Do32(IFSR).DoBuffer32(arm926Tcm, 2).Do32(arm926ContextId).Do32(arm926FcsePid);
+    // A load reads into these and writes live state only once everything has validated.
+    uint32_t ifsr = IFSR, tcm[2] = {arm926Tcm[0], arm926Tcm[1]}, contextId = arm926ContextId, fcsePid = arm926FcsePid;
+    uint8_t icacheVictims[sizeof(ic->arm920Victim)], dcacheVictims[sizeof(dataCache.victim)];
+    std::memcpy(icacheVictims, ic->arm920Victim, sizeof(icacheVictims));
+    std::memcpy(dcacheVictims, dataCache.victim, sizeof(dcacheVictims));
+    helper.Do32(ifsr).DoBuffer32(tcm, 2).Do32(contextId).Do32(fcsePid);
     Arm920SavedState state;
     if constexpr (!loading) {
         cp15MMUArm920Capture(this, state);
@@ -1039,11 +1044,11 @@ bool ArmCP15MMU::Arm926State(T& helper) {
     helper.DoBool(state.icacheEnabled).DoBool(state.icacheRoundRobin).Do32(state.icacheRandom)
         .Do32(state.continuationPc).DoBuffer32(state.continuation, 2)
         .DoBuffer(state.continuationFault, 2).Do8(state.continuationCount)
-        .DoBuffer(ic->arm920Victim, sizeof(ic->arm920Victim));
+        .DoBuffer(icacheVictims, sizeof(icacheVictims));
     for (auto& segment : state.instructionLines)
         for (auto& line : segment)
             helper.Do32(line.base).DoBuffer32(line.words, 8).DoBool(line.valid);
-    helper.Do32(state.dcacheRandom).DoBuffer(dataCache.victim, sizeof(dataCache.victim))
+    helper.Do32(state.dcacheRandom).DoBuffer(dcacheVictims, sizeof(dcacheVictims))
         .Do32(state.guardAddress).Do32(state.guardSize).DoBool(state.guardWrite).DoBool(state.guardActive);
     for (auto& segment : state.dataLines)
         for (auto& line : segment)
@@ -1060,7 +1065,7 @@ bool ArmCP15MMU::Arm926State(T& helper) {
 
     if constexpr (loading) {
         if (state.continuationCount > 2 || state.mmuS > 1 || state.mmuR > 1 ||
-            state.tlbRevision < 1 || state.tlbRevision > 15 || (arm926FcsePid & 0x1ffffff))
+            state.tlbRevision < 1 || state.tlbRevision > 15 || (fcsePid & 0x1ffffff))
             return false;
         for (size_t n = 0; n < state.tlb.size(); n += 2)
             if (state.tlb[n] >= (1u << 20) || (state.tlb[n + 1] >> 29) ||
@@ -1072,11 +1077,16 @@ bool ArmCP15MMU::Arm926State(T& helper) {
         for (auto& segment : state.instructionLines)
             for (auto& line : segment)
                 if (line.valid && (line.base & 31)) return false;
-        std::memcpy(state.icacheVictim, ic->arm920Victim, sizeof(state.icacheVictim));
-        std::memcpy(state.dcacheVictim, dataCache.victim, sizeof(state.dcacheVictim));
-        const auto prefetchFault = IFSR;
+        std::memcpy(state.icacheVictim, icacheVictims, sizeof(state.icacheVictim));
+        std::memcpy(state.dcacheVictim, dcacheVictims, sizeof(state.dcacheVictim));
+        std::memcpy(ic->arm920Victim, icacheVictims, sizeof(icacheVictims));
+        std::memcpy(dataCache.victim, dcacheVictims, sizeof(dcacheVictims));
+        arm926Tcm[0] = tcm[0];
+        arm926Tcm[1] = tcm[1];
+        arm926ContextId = contextId;
+        arm926FcsePid = fcsePid;
         cp15MMUArm920Apply(this, state);
-        IFSR = prefetchFault;
+        IFSR = ifsr;
         mmuArm920Apply(mmu, state);
         icacheArm920Apply(ic, state);
     }
@@ -1104,6 +1114,7 @@ void cp15MMULoad(struct ArmCP15MMU* cp15, T& loader) {
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
+    const uint32_t previous[7] = {cp15->control, cp15->ttb, cp15->FSR, cp15->FAR, cp15->CPAR, cp15->ACP, uint32_t(cp15->mmuSwitchCy)};
     cp15->DoSaveLoad(helper);
     uint32_t fetchState[ICACHE_FETCH_STATE_WORDS] = {};
     fetchState[1] = fetchState[10] = 0xffffffff;
@@ -1114,6 +1125,8 @@ void cp15MMULoad(struct ArmCP15MMU* cp15, T& loader) {
     }
 
     if (cp15->arm926 && (version != 2 || !cp15->Arm926State<true>(helper))) {
+        cp15->control = previous[0], cp15->ttb = previous[1], cp15->FSR = previous[2], cp15->FAR = previous[3];
+        cp15->CPAR = previous[4], cp15->ACP = previous[5], cp15->mmuSwitchCy = previous[6];
         loader.NotifyError();
         return;
     }
@@ -1221,9 +1234,10 @@ void cp15MMUEmitArm920Diagnostic(const ArmCP15MMU* cp, const ArmDiagnosticSink& 
     const auto& dc = cp->dataCache;
     const uint32_t guard[] = {dc.guard.address,dc.guard.size,uint32_t(dc.guard.write),uint32_t(dc.guard.active)};
     sink.emit("dcache-guard",guard,4);
-    const uint32_t replacement[] = {dc.random,dc.victim[0],dc.victim[1],dc.victim[2],dc.victim[3],
-        dc.victim[4],dc.victim[5],dc.victim[6],dc.victim[7]};
-    sink.emit("dcache-replacement",replacement,9);
+    uint32_t replacement[1 + sizeof(dc.victim)];
+    replacement[0] = dc.random;
+    for (unsigned set = 0; set < sizeof(dc.victim); ++set) replacement[1 + set] = dc.victim[set];
+    sink.emit("dcache-replacement",replacement,1 + sizeof(dc.victim));
     for (unsigned segment=0;segment<8;++segment) for (unsigned index=0;index<64;++index) {
         const auto& line = dc.lines[segment][index];
         if (!line.valid) continue;

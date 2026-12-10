@@ -18,6 +18,9 @@
 #if __has_include("input_trace.h")
 #define FROND_HAS_INPUT_TRACE 1
 #include "input_trace.h"
+#endif
+#if __has_include("SdlEventHandler.h")
+#define FROND_HAS_SDL_EVENTS 1
 #include "SdlEventHandler.h"
 #endif
 
@@ -170,9 +173,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_ZodiacPad_pushAxis(JNIEnv*, 
     SDL_PushEvent(&event);
 }
 
-#ifdef FROND_HAS_INPUT_TRACE
-// Input trace (input_trace.h), from InputTrace.kt on the UI thread: an Android input event as the activity
-// got it, with its own time (CLOCK_MONOTONIC, the trace's host clock), and Choreographer's frame times.
+#ifdef FROND_HAS_SDL_EVENTS
 // SDL reports a cancelled Android touch as FINGERUP. Queue the cancellation before it.
 extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_FrondActivity_cancelSliderTouch(JNIEnv*, jobject) {
     SDL_Event event{};
@@ -180,7 +181,11 @@ extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_FrondActivity_cancelSliderTo
     event.user.code = SdlEventHandler::sliderTouchCancelled;
     SDL_PushEvent(&event);
 }
+#endif
 
+#ifdef FROND_HAS_INPUT_TRACE
+// Input trace (input_trace.h), from InputTrace.kt on the UI thread: an Android input event as the activity
+// got it, with its own time (CLOCK_MONOTONIC, the trace's host clock), and Choreographer's frame times.
 extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_InputTrace_nativeOn(JNIEnv*, jclass) { return inputTrace::on; }
 
 extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_InputTrace_nativeEvent(JNIEnv* env, jclass, jstring kind, jlong eventUsec,

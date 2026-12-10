@@ -443,7 +443,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             string why;
             clieHheFirmware::RomImage image;
             if (!clieHheFirmware::Build(contents.nor.data(), contents.nor.size(), image, why, anySession)) {
-                cerr << "CLIÉ split ROM: " << why << endl;
+                if (namedClie) cerr << "CLIÉ split ROM: " << why << endl;
+                else cerr << "This ZIP isn't a Sony CLIÉ split ROM archive (" << why << "). Name the device with --device if it's firmware for another one." << endl;
                 return false;
             }
             const auto size = SocHhe::NandBytes(sessionDevice);
@@ -729,7 +730,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             clieHheFirmware::RomImage firmware;
             string why;
             if (!clieHheFirmware::Build(image, norOrSessionLen, firmware, why, namedClie && options.anyFirmware)) {
-                cerr << "CLIÉ split ROM: " << why << endl;
+                if (namedClie) cerr << "CLIÉ split ROM: " << why << endl;
+                else cerr << "This ZIP isn't a Sony CLIÉ split ROM archive (" << why << "). Name the device with --device if it's firmware for another one." << endl;
                 return false;
             }
             if ((namedClie && clieDevice(firmware.info.model) != requestedDevice) || options.nand) {

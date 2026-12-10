@@ -623,14 +623,18 @@ void SocHhe::Load(SavestateLoader<ChunkType>& loader) {
     std::string hash, cfId;
     LoadChunkHelper helper(*chunk);
     uint32_t savedHz = 0;
+    uint64_t elapsed = 0, fraction = 0, keysDown = 0;
     helper.DoString(hash, 64).DoString(cfId, SD_CARD_ID_MAX_LEN)
-        .Do64(clock.elapsed).Do64(clock.fraction).Do32(savedHz).Do64(uxKeysDown);
+        .Do64(elapsed).Do64(fraction).Do32(savedHz).Do64(keysDown);
     const auto currentCfId = CompactFlashInserted() ? sdCardStore(1).getId() : "";
     if (hash != archiveHash || (!cfSwapOnLoad && cfId != currentCfId) ||
-        !savedHz || clock.fraction >= savedHz || uxKeysDown >> 50) {
+        !savedHz || fraction >= savedHz || keysDown >> 50) {
         loader.NotifyError();
         return;
     }
+    clock.elapsed = elapsed;
+    clock.fraction = fraction;
+    uxKeysDown = keysDown;
     board->Load(loader);
     systemStateLoad(systemState, loader);
     if (nand) nandLoad(nand, loader);

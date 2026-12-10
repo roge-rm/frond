@@ -3,7 +3,7 @@
 #include "savestate/SavestateLoader.h"
 
 namespace {
-constexpr uint32_t omapStateVersion = 9;
+constexpr uint32_t omapStateVersion = 10;
 }
 
 void Omap1510::preserveRtcFrom(const Omap1510& previous) {
@@ -91,6 +91,13 @@ void Omap1510::DoSaveLoad(Helper& h, uint32_t version) {
             for (unsigned n = 4; n < ch.regs.size(); ++n) h.Do16(ch.regs[n]);
             h.Do32(ch.source).Do32(ch.destination).Do16(ch.elements).Do16(ch.frames);
         }
+    }
+    if (version >= 10) {
+        h.DoBool(state.inputChanged).Do64(state.idle.cycle).Do32(state.idle.cpsr).Do32(state.idle.spsr);
+        for (auto& reg : state.idle.regs) h.Do32(reg);
+    } else {
+        state.inputChanged = false;
+        state.idle = {};
     }
 }
 

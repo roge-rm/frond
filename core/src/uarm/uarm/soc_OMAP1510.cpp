@@ -883,6 +883,8 @@ struct Omap1510::Impl {
             return true;
         }
         if (index == 1 && write && (value & 0x80)) {
+            // The TRM leaves channel parameters undefined while a channel runs, so a write that
+            // keeps EN set on an enabled channel changes nothing. Writes that clear EN go through.
             if (ch.enabled()) return true;
             const unsigned request = value & 31;
             const bool transmit = request == 16;

@@ -6312,7 +6312,8 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                             cpu->flags = cpsr & 0xf0000000u;
                             cpu->Q = (cpsr & ARM_SR_Q) != 0;
                             run->pc = cpu->curInstrPC = pc + (clocks - 1) * size;
-                            run->instr = line->words[(run->pc & 31) / 4];
+                            const uint32_t word = line->words[(run->pc & 31) / 4];
+                            run->instr = thumb ? uint16_t(word >> ((run->pc & 2) * 8)) : word;
                             run->flags = before;
                             run->accBefore = acc + clocks - 1;
                             cycleAcc = acc += clocks;

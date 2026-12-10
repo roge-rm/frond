@@ -1385,11 +1385,14 @@ open class FrondActivity : SDLActivity() {
             menuModel?.acceptDanaView(state.view)
             keyboardButton?.contentDescription = if (state.resolved == DanaKeyboard.HIDDEN) "Show keyboard" else "Hide keyboard"
             if (previous != state.view) {
-                try {
-                    Sessions.forPath(this, sessionPath)?.let { session ->
-                        Sessions.updateSettings(this, session.id) { it.copy(danaView = state.view) }
-                    }
-                } catch (e: Exception) { Log.w(TAG, "couldn't save Dana view: ${e.message}") }
+                // The settings file write stays off the UI thread.
+                soundSender.execute {
+                    try {
+                        Sessions.forPath(this, sessionPath)?.let { session ->
+                            Sessions.updateSettings(this, session.id) { it.copy(danaView = state.view) }
+                        }
+                    } catch (e: Exception) { Log.w(TAG, "couldn't save Dana view: ${e.message}") }
+                }
             }
         }
     }
