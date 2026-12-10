@@ -52,6 +52,10 @@ enum SdDataReplyType vsdDataXferBlockFromCard(struct VSD *vsd, void *data, uint3
 void vsdMachineSave(struct VSD *vsd, std::vector<uint8_t> &out);
 bool vsdMachineLoad(struct VSD *vsd, const uint8_t *data, size_t size);
 
+// The first 15 bytes of the CSD and CID for the SPI front end.
+void vsdSDSCGeometry(uint32_t sectors, uint8_t* reply);
+void vsdSDIdentity(uint8_t* reply);
+
 // util
 uint8_t vsdCRC7(uint8_t *data, uint32_t sz);
 

@@ -46,6 +46,7 @@
 #include "PsionWindowFit.h"
 #include "Tg50WindowFit.h"
 #include "Treo650WindowFit.h"
+#include "TungstenTWindowFit.h"
 #include "ZaurusWindowFit.h"
 #include <QSpinBox>
 #include "LinkCommon.h"
@@ -250,7 +251,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool netBook = frondFirmware::isNetBook(selected);
         const bool bootNand = frondFirmware::singleNandDevice(selected);
         const bool none = treo || bootNand || ipaq210 || clieHhe || frondFirmware::profile(selected).nandSize == 0;
-        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !clieHhe && !frondFirmware::isPsion(selected));
+        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !clieHhe &&
+                           !frondFirmware::isPsion(selected) && !frondFirmware::isTungstenSlider(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
         // A Zaurus lists its NAND backup, the CF rows, then the CS0 dump; other devices list the firmware image first.
@@ -274,6 +276,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : ipaq210 ? tr("Firmware image (HPImage.bin)")
                                  : clieHhe ? tr("Split ROM archive (ZIP)")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
+                                 : frondFirmware::isTungstenSlider(selected) ? tr("Split ROM ZIP")
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
@@ -537,7 +540,7 @@ QString FirmwareDialog::importImages() {
     // Treo variants add side by side and an MDE image is stored by its own id, so only a device with one NOR is compared; the
     // Zodiac's update is compared by the ROM it holds.
     QTemporaryDir compareScratch;
-    const auto compareNor = (!nor->text().isEmpty() && frondFirmware::isZodiac(detected)) ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
+    const auto compareNor = (!nor->text().isEmpty() && (frondFirmware::isZodiac(detected) || frondFirmware::isTungstenSlider(detected))) ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
     if (!nor->text().isEmpty() && !compareNor.isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic &&
         !frondFirmware::isMde(detected) && !frondFirmware::isTreo(detected) &&
         frondFirmware::ready(root, detected) && !sameContents(compareNor, frondFirmware::storedPrimaryFirmware(root, detected)) &&
@@ -902,7 +905,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     screenOnly->setObjectName("screenOnly");
     screenOnly->setChecked(prefs.screenOnly);
     connect(screenOnly, &QCheckBox::toggled, this, [this](bool screen) {
-        showKeyboard->setDisabled(screen);
+        showKeyboard->setDisabled(screen && !frondFirmware::isTungstenSlider(device));
     });
     touchControlsLabel = new QLabel(tr("Touch controls"), display);
     touchControls = new QComboBox(display);
@@ -1469,6 +1472,12 @@ void fillJogPlacementBox(QComboBox* box, Device device) {
 QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait) {
     const auto& display = frondFirmware::profile(device).frontend;
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
+    if (frondFirmware::isTungstenSlider(device)) {
+        const auto model = device == frondFirmware::tungstenT2Device ? TungstenTFitModel::tungstenT2
+                                                                    : TungstenTFitModel::tungstenT;
+        const auto fit = tungstenTWindowFit(model, keyboard);
+        return {fit.width, fit.height - (screenOnly ? display.stripHeight : 0)};
+    }
     if (screenOnly) {
         // Only the LCD and a Palm's silkscreen; the Zaurus clamshell shows its panel turned a quarter.
         width = display.width;
@@ -1819,7 +1828,8 @@ void MachineSettings::setDevice(Device device) {
                                frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx ||
                                frondFirmware::isIpaq210(device) || frondFirmware::isSibo(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
-    showKeyboard->setDisabled(screenOnly->isChecked());
+    showKeyboard->setText(frondFirmware::isTungstenSlider(device) ? tr("Open slider") : tr("Show keyboard"));
+    showKeyboard->setDisabled(!frondFirmware::isTungstenSlider(device) && screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
     mdeScroll->setVisible(frondFirmware::isMde(device));
     mdeRam->setEnabled(newMachine);

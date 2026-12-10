@@ -199,7 +199,7 @@ data class Device internal constructor(
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 || (clieHhe && runs(HEADPHONES))
-    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210
+    val sdWriteProtection: Boolean get() = pxaPalm || zaurus || zodiac || zire31 || treo650 || h4350 || ipaq210 || tungstenSlider
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
     // A 68k grey LCD has a contrast setting; a colour one is shown as the guest draws it.
@@ -228,6 +228,7 @@ data class Device internal constructor(
         else -> "SD card"
     }
     val treo650: Boolean get() = id == "palm-treo650"
+    val tungstenSlider: Boolean get() = id == TungstenRom.deviceId || id == TungstenRom.t2DeviceId
     val nandBoot: Boolean get() = detectKind == 5
     val singleNand: Boolean get() = nandBoot || h4350
     val hasNand: Boolean get() = nandSize > 0
@@ -237,6 +238,7 @@ data class Device internal constructor(
         clieHhe -> "Split ROM ZIP archive"
         ipaq210 -> "HPImage.bin"
         treo650 -> "Firmware updater (ZIP or EXE)"
+        tungstenSlider -> "Split ROM ZIP"
         h4350 -> "DiskOnChip image"
         nandBoot -> "NAND image"
         psion5mxPro -> "Bootloader image (v1.09)"
@@ -285,7 +287,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX always runs Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || singleNand || deviceEmulator || ipaq210 || treo650 || clieHhe
+    val coreDefaultsFast: Boolean get() = zaurus || epoc || zire31 || singleNand || deviceEmulator || ipaq210 || treo650 || tungstenSlider || clieHhe
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

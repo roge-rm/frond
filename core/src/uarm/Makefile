@@ -35,8 +35,10 @@ SOURCE_CXX =		 					\
 	uarm/spitz_pcmcia.cpp \
 	uarm/spitz_cf_ethernet.cpp \
 	uarm/Dcf660w.cpp \
+	uarm/soc_OMAP1510.cpp                \
 	uarm/soc_PXA.cpp					\
 	uarm/soc_pv.cpp						\
+	uarm/soc_TungstenT.cpp				\
 	uarm/soc_IMX1.cpp					\
 	uarm/soc_ClieHhe.cpp					\
 	uarm/soc_HHE.cpp					\

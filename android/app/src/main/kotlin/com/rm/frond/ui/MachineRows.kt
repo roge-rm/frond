@@ -154,7 +154,8 @@ fun MachineDisplayRows(device: Device, settings: MachineSettings, listStyle: Boo
     MachineChoiceRow("Touch controls", settings.touchControls, listOf<TouchControls?>(null) + TouchControls.entries,
         { it?.label ?: "App setting" }, listStyle) { onChange(settings.copy(touchControls = it)) }
     if (device.keyboardChoice) {
-        MachineSwitchRow("Show keyboard", settings.showKeyboard, listStyle, enabled = !screenOnly,
+        MachineSwitchRow(if (device.tungstenSlider) "Open slider" else "Show keyboard", settings.showKeyboard, listStyle,
+            enabled = device.tungstenSlider || !screenOnly,
             reason = "Off while Screen only is on") {
             onChange(settings.copy(showKeyboard = it))
         }

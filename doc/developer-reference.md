@@ -35,6 +35,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--geofox-keyboard uk\|us` | The Geofox One's keyboard, taken at the next reset. |
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
 | `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72, CLIÉ Handheld Engine models or Zaurus. |
+| `--slider open\|closed` | Set the Tungsten T or T2 slider at startup. Defaults to the saved position or open on a cold boot. |
 | `--run-for SECONDS` | Exit after this many wall-clock seconds and print execution diagnostics. Not with `--script` or `--desktop-socket`. |
 | `--framebuffer-output FILE` | Save the unrotated LCD as a PNG at the end of `--run-for`. Needs `--run-for`. |
 | `--input-replay FILE` | Replay timed pen and key events and snapshots, see [Input replay](#input-replay). |
@@ -552,7 +553,7 @@ The SSD commands and `sibo-ssd-state` need a machine folder. They reply `ssd`, o
 
 ### Card commands
 
-On the T|X, Tungsten E2/E3, Zire 72 and Zodiac, `sd-protection` reads the SD card's write-protect setting. Eject the card before changing it with `sd-read-only on` or `sd-read-only off`. For the Zodiac's second slot, use `sd2-protection` and `sd2-read-only`. The reply code is `protection` with `read-only` or `writable`.
+On the T|X, Tungsten T/T2 and E2/E3, Zire 72 and Zodiac, `sd-protection` reads the SD card's write-protect setting. Eject the card before changing it with `sd-read-only on` or `sd-read-only off`. For the Zodiac's second slot, use `sd2-protection` and `sd2-read-only`. The reply code is `protection` with `read-only` or `writable`.
 
 | Command | Argument | Reply |
 | --- | --- | --- |
@@ -899,6 +900,10 @@ IR HotSync details: `irda-mode sync` (or `--irda sync`) puts a PC on the IR port
 Bluetooth phone (desktop only, any `bluetooth` device): the settings value `bluetooth` `phone` is This Frond's radio with `"phone": true` in the hub's `bt-attach`. While any machine asks for it the hub runs `bluetooth-opp-peer RADIO-SOCKET --dun` beside `btvirt` (`FROND_BT_PHONE`, else `../lib/frond/bluetooth-phone`, `bluetooth-phone` beside the binary, then the build tree; installed by `make deb` as `/usr/lib/frond/bluetooth-phone`). The hub's state is `nophone` when it's missing. The peer prints `DUN_STATE idle|dialling|online SPEED|off` lines; the hub passes the last one on as `call` in the attach status (`off` as `idle`). The peer is "Frond Phone" (class of device 0x52020C, address 02:46:52:4E:44:50 written with 0xfc01 at start, so a pairing holds whatever order radios join) with PIN 1234 and an SDP record for Dial-up Networking (0x1103, 0x1201) on RFCOMM channel 9. It takes one call at a time: another link's connect is ignored while a call is up, and the call ends on an RFCOMM DISC, L2CAP close or the link going. The channel's bytes go to `tools/bluetooth-dun.cpp`, a C shim over the same `HayesModem`, `PppServer` and `SlirpIp` on monotonic time, powered while the channel is open.
 
 For local HotSync over Bluetooth, run `bluetooth-opp-peer RADIO-SOCKET --spp-hotsync --sync-folder DIR` beside `btvirt`. Pair with **Frond HotSync** from a Palm connection set to PC via Bluetooth and use that connection in HotSync. The peer advertises Serial Port (0x1101) on RFCOMM channel 9 and runs the Sync Manager's serial protocol on it. The peer sends up to the negotiated RFCOMM frame size and waits for credits when the link uses credit-based flow control. Use `--sync-profile NAME` to select a profile and `--pin PIN` to set the passkey (default 1234).
+
+## Tungsten T and T2 slider
+
+The control socket sends a `slider` event with `open` or `closed` when the slider moves.
 
 ## Treo 650 phone
 

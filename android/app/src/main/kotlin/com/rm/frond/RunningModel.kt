@@ -1176,6 +1176,10 @@ class RunningModel(
     val printSources = listOfNotNull(printer?.jobs, irPrinter, plpPrinter, serialPrinterJobs)
 
     // The core's Dana view changed (keyboard button, pan, zoom); keeps the sheet's choices current.
+    fun acceptSliderState(open: Boolean) {
+        if (settings.showKeyboard != open) settings = settings.copy(showKeyboard = open)
+    }
+
     fun acceptDanaView(view: DanaView) {
         if (settings.danaView != view) settings = settings.copy(danaView = view)
     }

@@ -1,0 +1,500 @@
+// DSP/BIOS Bridge uses byte offsets in ARM shared memory. Wide control values
+// are sent high halfword first, with little-endian bytes in each halfword.
+struct OmapDsp {
+    static constexpr auto cpuHz = Omap1510::cpuHz;
+    static constexpr unsigned outputRate = 44100;
+    static constexpr uint32_t sampleArea = 0x80000;
+    static constexpr unsigned sampleBytes = 0x80000;
+    static constexpr unsigned heapHeader = 0x184, blockHeader = 12;
+    static constexpr unsigned maxSizeClasses = 17;
+    static constexpr unsigned messageInput = 0x1fef0, messageOutput = 0x1ff78;
+    static constexpr unsigned messageHeader = 8, messageSize = 16, messageSlots = 8;
+    static constexpr uint16_t captureFrames = 512;
+
+    struct Stream {
+        uint32_t rate = 44100, channels = 1, volume = 0x3fff;
+        uint16_t channel = 0;
+        bool running = false;
+    };
+    struct Playback {
+        Stream stream{};
+        uint32_t offset = 0, size = 0, rendered = 0;
+        uint64_t requestAt = 0;
+    };
+    struct Reply {
+        std::array<uint16_t, 8> words{};
+        uint16_t count = 0;
+    };
+
+    AudioQueue* queue = nullptr;
+    AudioInputSource input{};
+    bool microphoneFenced = false;
+    std::array<Reply, 16> replies{};
+    Stream capture{};
+    std::array<Playback, 16> playback{};
+    uint32_t nodeCount = 0;
+    bool ready = false, asleep = false, irq = false;
+    uint32_t playPhase = 0;
+    uint64_t nextRequest = UINT64_MAX;
+    uint64_t playAt = 0, captureAt = 0;
+    uint32_t toneFrames = 0, tonePhase = 0, toneFrequency = 0, toneVolume = 0;
+
+    void startTone(uint32_t frequency, uint32_t amplitude, uint32_t duration, uint64_t now) {
+        if (!frequency || frequency >= outputRate / 2 || !amplitude || amplitude > 64) return;
+        toneFrames = uint64_t(duration) * outputRate / 1000;
+        toneFrequency = frequency;
+        toneVolume = amplitude * 128;
+        tonePhase = 0;
+        if (toneFrames && !playAt) playAt = now + cpuHz / outputRate;
+    }
+
+    static uint16_t get(const uint8_t* p, unsigned offset) {
+        return p[offset] | uint16_t(p[offset + 1]) << 8;
+    }
+    static uint32_t wide(const uint8_t* p, unsigned offset) {
+        return uint32_t(get(p, offset)) << 16 | get(p, offset + 2);
+    }
+    static void put(uint8_t* p, unsigned offset, uint16_t value) {
+        p[offset] = value;
+        p[offset + 1] = value >> 8;
+    }
+
+    static void putWide(uint8_t* p, unsigned offset, uint32_t value) {
+        put(p, offset, value >> 16);
+        put(p, offset + 2, value);
+    }
+
+    static bool blockFits(unsigned offset, unsigned bytes) {
+        return offset >= heapHeader && offset <= sampleBytes && bytes <= sampleBytes - offset;
+    }
+
+    // Palm's shared heap keeps a doubly linked free list for each size class.
+    // The offsets are relative to the list. Leave a list alone while the ARM holds its lock.
+    static bool recycle(uint8_t* shared, unsigned offset) {
+        auto* heap = shared + sampleArea;
+        if (offset < blockHeader || !blockFits(offset - blockHeader, blockHeader)) return true;
+        auto* block = heap + offset - blockHeader;
+        const unsigned sizeClass = get(block, 8);
+        if (sizeClass >= std::min<unsigned>(get(heap, 0), maxSizeClasses)) return true;
+        const unsigned listOffset = 8 + sizeClass * 24;
+        auto* list = heap + listOffset;
+        if (get(list, 0)) return false;
+
+        if (offset - blockHeader <= listOffset) return true;
+        const unsigned relative = offset - blockHeader - listOffset;
+        const unsigned tail = wide(list, 12);
+        const unsigned count = get(list, 16);
+        if ((count && (!tail || tail > sampleBytes - listOffset ||
+                       !blockFits(listOffset + tail, blockHeader) || tail == relative ||
+                       wide(list + tail, 0))) || count == UINT16_MAX)
+            return true;
+        putWide(block, 0, 0);
+        putWide(block, 4, count ? tail : 0);
+        if (count) putWide(list + tail, 0, relative);
+        else putWide(list, 8, relative);
+        putWide(list, 12, relative);
+        put(list, 16, count + 1);
+        return true;
+    }
+
+    static unsigned allocateCapture(uint8_t* shared, unsigned bytes) {
+        auto* heap = shared + sampleArea;
+        const unsigned classes = std::min<unsigned>(get(heap, 0), maxSizeClasses);
+        for (unsigned sizeClass = 0; sizeClass < classes; ++sizeClass) {
+            const unsigned listOffset = 8 + sizeClass * 24;
+            auto* list = heap + listOffset;
+            const unsigned count = get(list, 16);
+            if (get(list, 0) || !count || get(heap, listOffset - 4) < bytes) continue;
+
+            const unsigned head = wide(list, 8);
+            if (!head || head > sampleBytes - listOffset ||
+                !blockFits(listOffset + head, blockHeader + bytes)) continue;
+            auto* block = list + head;
+            const unsigned next = wide(block, 0);
+            if (get(block, 8) != sizeClass ||
+                (next && (next > sampleBytes - listOffset || !blockFits(listOffset + next, blockHeader))))
+                continue;
+
+            if (next) putWide(list + next, 4, 0);
+            else putWide(list, 12, 0);
+            putWide(list, 8, next);
+            put(list, 16, count - 1);
+            return listOffset + head + blockHeader;
+        }
+        return 0;
+    }
+
+    static void initialiseMessages(uint8_t* shared) {
+        std::fill_n(shared + messageInput, messageHeader, 0);
+        std::fill_n(shared + messageOutput, messageHeader, 0);
+        put(shared, messageInput, 1);
+        put(shared, messageOutput, 1);
+    }
+
+    void exchangeMessages(uint8_t* shared) {
+        auto* out = shared + messageOutput;
+        const unsigned size = get(out, 4);
+        if (get(out, 0) || !size) return;
+        auto* in = shared + messageInput;
+        // Keep the ARM's message pending until it has read the previous reply.
+        if (!get(in, 0)) return;
+        unsigned replies = 0;
+        for (unsigned i = 0; i < std::min(size, messageSlots); ++i) {
+            const auto* message = out + messageHeader + i * messageSize;
+            const uint16_t command = get(message, 2);
+            // MSGQ dwords are little-endian. RMS_EXIT and RMS_KILLTASK use the
+            // same acknowledgement, with the exit status in arg1.
+            if (get(message, 0) || (command != 0x8000 && command != 0x1000)) continue;
+            auto* response = in + messageHeader + replies++ * messageSize;
+            std::fill_n(response, messageSize, 0);
+            put(response, 2, 0x4000);
+            std::copy_n(message + 12, 4, response + 12);
+        }
+        if (replies) {
+            put(in, 4, replies);
+            put(in, 2, 0);
+            put(in, 0, 0);
+        }
+        put(out, 2, 0);
+        put(out, 4, 0);
+        put(out, 0, 1);
+        irq = true;
+    }
+
+    void updateRequestDeadline() {
+        nextRequest = UINT64_MAX;
+        for (const auto& player : playback)
+            if (player.requestAt) nextRequest = std::min(nextRequest, player.requestAt);
+    }
+
+    void reset(uint8_t* shared, bool release) {
+        if (!release) {
+            ready = asleep = irq = false;
+            replies = {};
+            capture = {};
+            playback = {};
+            nodeCount = playPhase = 0;
+            nextRequest = UINT64_MAX;
+            playAt = captureAt = 0;
+            toneFrames = tonePhase = toneFrequency = toneVolume = 0;
+        } else if (get(shared, 2) == 0xffff) {
+            ready = true;
+            put(shared, 0, 0xffff);
+            put(shared, 2, 0);
+            initialiseMessages(shared);
+        }
+    }
+
+    void reply(unsigned channel, const Reply& response) {
+        if (channel < replies.size()) replies[channel] = response;
+    }
+
+    void send(uint8_t* shared) {
+        if (get(shared, 4)) return;
+        unsigned available = get(shared, 2);
+        while (available) {
+            const unsigned channel = __builtin_ctz(available);
+            auto& packet = replies[channel];
+            if (packet.count) {
+                for (unsigned i = 0; i < packet.count; ++i)
+                    put(shared, 24 + i * 2, packet.words[i]);
+                put(shared, 6, channel);
+                put(shared, 8, packet.count);
+                put(shared, 16, 0);
+                put(shared, 18, 0);
+                put(shared, 4, 1);
+                packet.count = 0;
+                irq = true;
+                return;
+            }
+            available &= available - 1;
+        }
+    }
+
+    void rms(const uint8_t* packet, unsigned bytes) {
+        // The updated library moves the RMS entry points. Both libraries use
+        // the same request and reply layout.
+        const uint32_t fn = wide(packet, 0);
+        switch (fn) {
+            case 0x1693c: case 0x2593c:
+                if (bytes >= 16) ++nodeCount;
+                reply(1, {{0, 0, uint16_t(nodeCount >> 16), uint16_t(nodeCount)}, 6});
+                break;
+            case 0x16df9: case 0x25df9:
+            case 0x16c4a: case 0x25c4a:
+            case 0x16eb7: case 0x25eb7:
+            case 0x16886: case 0x25886:
+            case 0x168a5: case 0x258a5:
+                reply(1, {{0, 0}, 6});
+                break;
+            default:
+                reply(1, {{0x8000, 0x4005}, 6});
+                break;
+        }
+    }
+
+    void stopPlayback(uint8_t* shared, Playback& player, uint64_t now) {
+        player.stream.running = false;
+        player.size = 0;
+        if (player.offset && recycle(shared, player.offset)) player.offset = 0;
+        player.requestAt = player.offset ? now + cpuHz / 1000 : 0;
+        if (replies[player.stream.channel].words[1] == 7)
+            replies[player.stream.channel].count = 0;
+        updateRequestDeadline();
+    }
+
+    void audio(uint8_t* shared, unsigned channel, const uint8_t* packet, unsigned bytes, uint64_t now) {
+        if (bytes < 8 || channel >= 15) return;
+        const unsigned direction = get(packet, 4);
+        if (direction > 1) return;
+        auto& player = playback[channel + 1];
+        auto& stream = direction ? capture : player.stream;
+        const auto command = get(packet, 2);
+        const auto tag = get(packet, 6);
+        stream.channel = channel + 1;
+        switch (command) {
+            case 1: {
+                if (bytes < 24) break;
+                if (!direction) stopPlayback(shared, player, now);
+                stream.rate = std::clamp<uint32_t>(get(packet, 12), 4000, 48000);
+                stream.channels = get(packet, 10) == 2 ? 2 : 1;
+                reply(stream.channel, {{10, 10, uint16_t(direction), tag, 1}, 5});
+                break;
+            }
+            case 2:
+                stream.running = false;
+                if (direction) captureAt = 0;
+                else stopPlayback(shared, player, now);
+                reply(stream.channel, {{10, 12, uint16_t(direction), tag}, 5});
+                break;
+            case 3:
+                stream.running = true;
+                if (direction) captureAt = now + uint64_t(cpuHz) * captureFrames / stream.rate;
+                else if (!player.requestAt) {
+                    player.requestAt = now + cpuHz / 1000;
+                    updateRequestDeadline();
+                }
+                break;
+            case 4:
+                stream.running = false;
+                if (direction) captureAt = 0;
+                else stopPlayback(shared, player, now);
+                break;
+            case 6:
+                if (!direction && bytes >= 14) {
+                    const uint32_t count = get(packet, 8);
+                    const uint32_t offset = wide(packet, 10);
+                    if (count >= stream.channels * 2 && offset && offset <= sampleBytes && count <= sampleBytes - offset) {
+                        player.offset = offset;
+                        player.size = count;
+                        player.rendered = 0;
+                        if (!playAt) playAt = now + cpuHz / outputRate;
+                    } else {
+                        reply(stream.channel, {{10, 7}, 5});
+                    }
+                }
+                break;
+            case 11:
+                if (bytes >= 12)
+                    stream.volume = std::min<uint32_t>(get(packet, 8), 0x3fff);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void receiveChannel(uint8_t* shared, uint64_t now) {
+        if (!get(shared, 10)) return;
+        const unsigned channel = get(shared, 12);
+        const unsigned bytes = get(shared, 14) * 2;
+        const auto* packet = shared + 0xff84;
+        if (bytes >= 4 && bytes <= 0xff6c) {
+            if (channel == 0) {
+                rms(packet, bytes);
+            } else {
+                // Leave a second playback buffer in the mailbox until the current
+                // one has been returned to the shared heap.
+                if (channel < 15 && bytes >= 14 && get(packet, 2) == 6 && get(packet, 4) == 0 &&
+                    playback[channel + 1].offset)
+                    return;
+                if (channel < 15 && bytes >= 8 && get(packet, 4) == 1) {
+                    const auto command = get(packet, 2);
+                    auto& pending = replies[capture.channel];
+                    if ((command == 1 || command == 2 || command == 4) &&
+                        pending.count && pending.words[1] == 6) {
+                        const unsigned offset = uint32_t(pending.words[5]) << 16 | pending.words[6];
+                        if (!recycle(shared, offset)) return;
+                        pending.count = 0;
+                    }
+                }
+                audio(shared, channel, packet, bytes, now);
+            }
+        }
+        put(shared, 10, 0);
+        irq = true;
+    }
+
+    void doorbell(uint8_t* shared, uint16_t data, uint16_t command, uint64_t now) {
+        if (!ready || data != 0x0f00) return;
+        if (command == 0x2000 || command == 0x2002 || command == 0x2001) {
+            asleep = command != 0x2001;
+            return;
+        }
+        if (command != 1) return;
+        receiveChannel(shared, now);
+        exchangeMessages(shared);
+        send(shared);
+    }
+
+    uint64_t deadline() const {
+        return std::min({playAt ? playAt : UINT64_MAX,
+                         captureAt ? captureAt : UINT64_MAX, nextRequest});
+    }
+
+    void tick(uint8_t* shared, uint64_t now, bool dacOn, bool adcOn) {
+        if (now >= nextRequest) {
+            for (auto& player : playback) {
+                if (!player.requestAt || now < player.requestAt) continue;
+                const auto& play = player.stream;
+                if (!player.size && player.offset && recycle(shared, player.offset)) {
+                    player.offset = 0;
+                    receiveChannel(shared, now);
+                }
+                if (!player.offset && play.running && !replies[play.channel].count) {
+                    reply(play.channel, {{10, 7}, 5});
+                    send(shared);
+                }
+                player.requestAt = play.running || player.offset ? now + uint64_t(cpuHz) * 256 / play.rate : 0;
+            }
+            updateRequestDeadline();
+        }
+        while (playAt && now >= playAt) {
+            int left = 0, right = 0;
+            bool audible = toneFrames != 0;
+            for (auto& player : playback) {
+                if (!player.size) continue;
+                audible = true;
+                const auto& play = player.stream;
+                const unsigned step = play.channels * 2;
+                const unsigned position = uint64_t(player.rendered++) * play.rate / outputRate * step;
+                const auto* data = shared + sampleArea + player.offset + position;
+                const auto scale = [&](uint16_t value) {
+                    return int32_t(int16_t(value)) * int32_t(play.volume) / 0x3fff;
+                };
+                const int sample = scale(get(data, 0));
+                left += sample;
+                right += play.channels == 2 ? scale(get(data, 2)) : sample;
+                if (uint64_t(player.rendered) * play.rate / outputRate * step + step > player.size) {
+                    player.size = 0;
+                    if (recycle(shared, player.offset)) {
+                        player.offset = 0;
+                        receiveChannel(shared, playAt);
+                        if (!player.offset) {
+                            reply(play.channel, {{10, 7}, 5});
+                            send(shared);
+                        }
+                    } else if (!player.requestAt) {
+                        player.requestAt = now + cpuHz / 1000;
+                        updateRequestDeadline();
+                    }
+                }
+            }
+            if (!audible) {
+                playAt = 0;
+                playPhase = 0;
+                break;
+            }
+            if (toneFrames) {
+                const int phase = std::min(tonePhase, outputRate - tonePhase);
+                const int tone = (phase * 4 - int(outputRate)) * int(toneVolume) / int(outputRate);
+                left += tone;
+                right += tone;
+                tonePhase = (tonePhase + toneFrequency) % outputRate;
+                --toneFrames;
+            }
+            if (queue && dacOn && !asleep) {
+                const auto l = uint16_t(std::clamp(left, -32768, 32767));
+                const auto r = uint16_t(std::clamp(right, -32768, 32767));
+                audioQueueMark(queue, uint64_t(__uint128_t(playAt) * 1000000000 / cpuHz));
+                audioQueuePush(queue, l | uint32_t(r) << 16);
+            }
+            playPhase += cpuHz % outputRate;
+            playAt += cpuHz / outputRate + playPhase / outputRate;
+            playPhase %= outputRate;
+        }
+        if (captureAt && now >= captureAt) {
+            receiveChannel(shared, now);
+            send(shared);
+            if (!captureAt || now < captureAt) return;
+            const unsigned bytes = captureFrames * capture.channels * 2;
+            const unsigned offset = replies[capture.channel].count ? 0 : allocateCapture(shared, bytes);
+            if (offset) {
+                auto* data = shared + sampleArea + offset;
+                for (unsigned i = 0; i < captureFrames; ++i) {
+                    const uint16_t sample = input.pull && adcOn && !asleep && !microphoneFenced ?
+                        input.pull(input.context, AudioInputRoute::internalMic, capture.rate, 1) : 0;
+                    put(data, i * capture.channels * 2, sample);
+                    if (capture.channels == 2) put(data, i * 4 + 2, sample);
+                }
+                reply(capture.channel, {{14, 6, 1, 0, uint16_t(bytes), uint16_t(offset >> 16),
+                                        uint16_t(offset)}, 7});
+                send(shared);
+            }
+            captureAt = now + uint64_t(cpuHz) * captureFrames / capture.rate;
+        }
+    }
+
+    template <typename Helper>
+    static void streamState(Helper& h, Stream& stream) {
+        h.Do32(stream.rate).Do32(stream.channels).Do32(stream.volume)
+            .Do16(stream.channel).DoBool(stream.running);
+    }
+
+    template <typename Helper>
+    void state(Helper& h, uint32_t version) {
+        h.DoBool(ready).DoBool(asleep).DoBool(irq).Do32(nodeCount);
+        if (version == 3) {
+            Playback old;
+            uint32_t oldCaptureSlot = 0;
+            h.Do32(old.offset).Do32(old.size).Do32(old.rendered).Do32(playPhase).Do32(oldCaptureSlot)
+                .Do64(playAt).Do64(captureAt).Do32(toneFrames).Do32(tonePhase)
+                .Do32(toneFrequency).Do32(toneVolume);
+            streamState(h, old.stream);
+            streamState(h, capture);
+            if (old.stream.channel < playback.size()) {
+                if (!old.size) old.offset = 0;
+                playback[old.stream.channel] = old;
+            }
+        } else {
+            h.Do32(playPhase).Do64(playAt).Do64(captureAt).Do32(toneFrames).Do32(tonePhase)
+                .Do32(toneFrequency).Do32(toneVolume);
+            streamState(h, capture);
+            for (auto& player : playback) {
+                streamState(h, player.stream);
+                h.Do32(player.offset).Do32(player.size).Do32(player.rendered).Do64(player.requestAt);
+            }
+        }
+        for (auto& packet : replies) {
+            h.Do16(packet.count);
+            for (auto& word : packet.words) h.Do16(word);
+        }
+    }
+
+    bool valid() const {
+        const auto validStream = [](const Stream& s) {
+            return s.rate >= 4000 && s.rate <= 48000 && (s.channels == 1 || s.channels == 2) &&
+                   s.volume <= 0x3fff && s.channel < 16;
+        };
+        return playPhase < outputRate && tonePhase < outputRate && toneFrequency < outputRate / 2 &&
+            toneVolume <= 8192 && validStream(capture) &&
+            std::all_of(playback.begin(), playback.end(), [&](const auto& player) {
+                const auto& play = player.stream;
+                return validStream(play) && player.offset <= sampleBytes &&
+                    player.size <= sampleBytes - player.offset &&
+                    (!player.size || (playAt && (uint64_t(player.rendered) * play.rate / outputRate + 1) *
+                                                play.channels * 2 <= player.size));
+            }) && std::all_of(replies.begin(), replies.end(), [](const auto& p) {
+                return p.count <= p.words.size();
+            });
+    }
+};

@@ -298,6 +298,8 @@ open class FrondActivity : SDLActivity() {
                 // The core turns capture off and on by itself too, around a TG50 sleep.
                 runOnUiThread { menuModel?.acceptMicrophone(state) }
             }
+            if (name == "slider" && launchDevice().tungstenSlider && state in listOf("open", "closed"))
+                runOnUiThread { acceptSliderState(state == "open") }
             if (name == "dana-view" && launchDevice().isDana()) {
                 DanaViewState.parse(state)?.let { acceptDanaState(it) }
             }
@@ -477,8 +479,9 @@ open class FrondActivity : SDLActivity() {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }
         if (device.coreDefaultsFast && machineSettings.engine == Engine.EXACT) arguments += listOf("--engine", "exact")
+        if (device.tungstenSlider) arguments += listOf("--slider", if (machineSettings.showKeyboard) "open" else "closed")
         arguments += machineSettings.arguments(
-            soundSupported = device.sound, tg50Controls = device.keyboardChoice, jogControls = device.jogControls,
+            soundSupported = device.sound, tg50Controls = device.keyboardChoice && !device.tungstenSlider, jogControls = device.jogControls,
             gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
             touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported, lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
@@ -858,6 +861,16 @@ open class FrondActivity : SDLActivity() {
     private val captureSticks = StickKeys()
     private val captureRight = RightStickAxes()
     private val captureHat = HatKeys()
+    private external fun cancelSliderTouch()
+
+    override fun createSDLSurface(context: android.content.Context): org.libsdl.app.SDLSurface =
+        if (launchDevice().tungstenSlider) object : org.libsdl.app.SDLSurface(context) {
+            override fun onTouch(view: android.view.View, event: android.view.MotionEvent): Boolean {
+                if (event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) cancelSliderTouch()
+                return super.onTouch(view, event)
+            }
+        } else super.createSDLSurface(context)
+
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         InputTrace.motion("touch", event)
         UnbufferedInput.touch(window.decorView, event)
@@ -1349,6 +1362,19 @@ open class FrondActivity : SDLActivity() {
     }
 
     // Native notifications update preferences directly, without echoing another setter.
+    private fun acceptSliderState(open: Boolean) {
+        if (destroyed) return
+        display = if (open) display.replace(" keyboard=off", " keyboard=on")
+                  else display.replace(" keyboard=on", " keyboard=off")
+        machineSettings = machineSettings.copy(showKeyboard = open)
+        menuModel?.acceptSliderState(open)
+        try {
+            Sessions.forPath(this, sessionPath)?.let { session ->
+                Sessions.updateSettings(this, session.id) { it.copy(showKeyboard = open) }
+            }
+        } catch (e: Exception) { Log.w(TAG, "couldn't save slider position: ${e.message}") }
+    }
+
     private fun acceptDanaState(state: DanaViewState) {
         danaState = state
         runOnUiThread {

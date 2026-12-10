@@ -315,6 +315,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     dependsOn(prepareCore)
     val jni = File(projectDir, "src/main/cpp/CardStorageJni.cpp")
     val zaurusJni = File(projectDir, "src/main/cpp/ZaurusCfJni.cpp")
+    val tungstenRomJni = File(projectDir, "src/main/cpp/TungstenRomJni.cpp")
     val treoMessagingJni = File(projectDir, "src/main/cpp/TreoMessagingJni.cpp")
     val h4350Jni = File(projectDir, "src/main/cpp/H4350FirmwareJni.cpp")
     val clieJni = File(projectDir, "src/main/cpp/ClieHheFirmwareJni.cpp")
@@ -323,13 +324,16 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
     val zaurusSources = listOf("TarStream", "Ext3Writer", "Fat32Writer", "ZaurusCf", "ZaurusLcFonts")
         .joinToString(" ") { "\"$common/storage/$it.cpp\"" }
-    val messagingSources = listOf("treo650_import", "ZipfileWalker", "radio/MessagingStore",
+    val messagingSources = listOf("treo650_import", "tungsten_import", "ZipfileWalker", "plp/PlpLink", "radio/MessagingStore",
         "radio/MessagingRouter", "radio/MmsService", "radio/SmsPdu").map { File(common, "$it.cpp") }
     val clieSources = listOf("clie_hhe_import", "sync/PalmDb").map { File(common, "$it.cpp") }
     val jdk = File(System.getProperty("java.home"))
     inputs.file(jni)
     inputs.file(zaurusJni)
     inputs.file(treoMessagingJni)
+    inputs.file(tungstenRomJni)
+    inputs.file(File(common, "tungsten_import.h"))
+    inputs.file(File(common, "plp/PlpLink.h"))
     inputs.file(h4350Jni)
     inputs.file(clieJni)
     inputs.files(clieSources)
@@ -357,7 +361,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "c++ -std=c++17 -O1 -g -fPIC -shared -Wall -Wextra -Wno-unused-parameter " +
         "-I\"$jdk/include\" -I\"$jdk/include/linux\" -I\"$common\" -I\"$uarm\" " +
         "\"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
-        "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" " +
+        "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" \"$tungstenRomJni\" " +
         "\"$clieJni\" " + (messagingSources + clieSources).joinToString(" ") { "\"$it\"" } + " " +
         "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +
         "-o \"$hostStorage/libfrondcard.so\"")

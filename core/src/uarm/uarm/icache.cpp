@@ -1038,6 +1038,7 @@ DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_MPU);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM920T);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM710T);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM926EJS);
+DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM925T);
 
 bool icacheArm920FetchHeld(struct icache* ic, uint32_t va, bool privileged, uint32_t* instr, uint32_t* decoded,
                            icache::Arm920Line** line) {

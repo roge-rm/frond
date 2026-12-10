@@ -98,6 +98,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "soc_PXA.h"
 #include "soc_pv.h"
 #include "soc_IMX1.h"
+#include "soc_TungstenT.h"
 #include "timeutil.h"
 #include "soc_PalmZ22.h"
 #include "soc_S3C2442.h"
@@ -143,6 +144,7 @@ struct Options {
     optional<float> windowScale;
     bool smoothLcd;
     bool hideKeyboard;
+    optional<bool> sliderOpen;
     // The button bar art and its keys start left out (a host using a controller).
     bool hideButtons;
     // The CLIÉ game controller at start (the machine setting); unset keeps the session's.
@@ -301,7 +303,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
     }
 
-    SDL_Window* initSdl(const char* title, DisplayConfiguration& displayConfiguration, float& scale, Rotation rotation,
+    SDL_Window* initSdl(const char* title, DisplayConfiguration displayConfiguration, float& scale, Rotation rotation,
                         const DeviceControlProfile& controls, const DeviceControlView& controlView, bool resizable,
                         bool hidden) {
         // The window is often not the focused one (embedded in the desktop app, or beside it), and SDL
@@ -325,6 +327,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 
         atexit(SDL_Quit);
 
+        if (controlView.sliderClosed) displayConfiguration.graffitiHeight = 0;
         const auto size = deviceControlSize(controls, windowWidth(displayConfiguration, rotation),
                                             windowHeight(displayConfiguration, rotation), controlView);
         SDL_Rect usable{};
@@ -341,8 +344,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         return window;
     }
 
-    void sdlResizeWindow(SDL_Window* window, DisplayConfiguration& displayConfiguration, float scale,
+    void sdlResizeWindow(SDL_Window* window, DisplayConfiguration displayConfiguration, float scale,
                          Rotation rotation, const DeviceControlProfile& controls, const DeviceControlView& controlView) {
+        if (controlView.sliderClosed) displayConfiguration.graffitiHeight = 0;
         const auto size = deviceControlSize(controls, windowWidth(displayConfiguration, rotation),
                                             windowHeight(displayConfiguration, rotation), controlView);
         SDL_SetWindowSize(window, scale * size.x, scale * size.y);
@@ -1316,8 +1320,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
-        const bool fastByDefault = spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || ipaq210 || clieHhe;
+        const bool tungstenT = deviceTypeIsTungstenSlider5(deviceType);
+        if (options.sliderOpen && !tungstenT) throw runtime_error("--slider requires a Tungsten T or T2");
+        const bool fastByDefault = tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || mde || h4350 || ipaq210 || clieHhe;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
+        if (tungstenT && (options.nand || options.gdbPort || options.lowLatencyQueue ||
+                          romInfo.GetDeviceType() != deviceType || !romInfo.HasSmallAndBigCards())) {
+            cerr << deviceProfile5(deviceType)->displayName << " requires its own NOR, with no NAND or debugger" << endl;
+            return false;
+        }
         if ((!spitz && (options.spitzProm || options.microdrive)) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
             (options.compactFlashProtected && !startWithCf) ||
@@ -1611,6 +1622,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         SoC* soc = nullptr;
         std::unique_ptr<SocHhe> clieMachine;
         unique_ptr<SocSibo> sibo;
+        unique_ptr<SocTungstenT> tungstenSoc;
         unique_ptr<deviceEmulator::Soc> mdeSoc;
         if (mde) {
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
@@ -1679,6 +1691,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             soc = clieMachine.get();
             if (!clieMachine->SetFastEngine(fastEngine)) cerr << "the Fast engine isn't built in here, running Exact" << endl;
+        } else if (tungstenT) {
+            tungstenSoc = make_unique<SocTungstenT>(static_cast<const uint8_t*>(nor.data), deviceType);
+            soc = tungstenSoc.get();
+            if (sessionDevice == deviceTypeInvalid) delete[] static_cast<uint8_t*>(nor.data);
+            else free(nor.data);
+            if (fastEngine && !tungstenSoc->EnableFast())
+                cerr << "Palm Tungsten T: Fast is unavailable, running Exact" << endl;
         } else if (board == DeviceBoard5::imx1Zodiac) {
             // The Zodiac's machine has its own options and no GDB stub, fast audio or replay yet.
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
@@ -1991,7 +2010,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "RAM size mismatch" << endl;
             return false;
         }
-        if ((sessionDevice == deviceTypeTX || sessionDevice == deviceTypeH4350 || deviceTypeIsZaurus5(sessionDevice)) &&
+        if ((sessionDevice == deviceTypeTX || sessionDevice == deviceTypeH4350 || deviceTypeIsTungstenSlider5(sessionDevice) ||
+             deviceTypeIsZaurus5(sessionDevice)) &&
             (memory.size != soc->GetMemoryData().size || !savestate.size)) {
             cerr << deviceProfile5(sessionDevice)->displayName
                  << " session requires complete RAM and CPU/peripheral state" << endl;
@@ -2312,6 +2332,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
         if (mde) controlView.deviceEmulator = mdeSoc->Skin();
         if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+        if (tungstenSoc) {
+            display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && tungstenSoc->SliderOpen());
+            controlView.sliderClosed = !display.keyboard;
+            tungstenSoc->SetSliderOpen(display.keyboard);
+        }
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
         controlView.bare = !display.buttons;
@@ -2774,6 +2799,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         mutex displayMutex;
         optional<DisplayChange> displayRequest;
         commandContext.changeDisplay = [&](const DisplayChange& change) {
+            if (tungstenSoc && change.keyboard) tungstenSoc->SetSliderOpen(*change.keyboard);
             {
                 lock_guard<mutex> lock(displayMutex);
                 if (displayRequest) displayRequest->Merge(change);
@@ -2781,6 +2807,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             link.Wake();
         };
+        if (tungstenSoc) sdlEventHandler.SetSliderSink([&](bool open) {
+            if (open == tungstenSoc->SliderOpen()) return;
+            DisplayChange change;
+            change.keyboard = open;
+            commandContext.changeDisplay(change);
+            if (desktop) desktop->event("slider", open ? "open" : "closed");
+        });
         audioDriver.SetDeviceThread([&](const function<void()>& work) { link.Call(work); });
 
         microphone.SetDeviceThread([&](const function<void()>& work) { link.Call(work); });
@@ -3014,6 +3047,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + zodiac->StopText());
                 if (rx1950Soc && rx1950Soc->Halted())
                     throw runtime_error("HP iPAQ rx1950: the machine stopped: " + rx1950Soc->StopText());
+                if (tungstenSoc && tungstenSoc->Halted())
+                    throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + tungstenSoc->StopText());
                 if (z22Soc && z22Soc->Halted())
                     throw runtime_error("Palm Z22: the machine stopped: " + z22Soc->StopText());
                 if (hplxSoc && hplxSoc->Halted())
@@ -3390,6 +3425,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.jogLandscape = display.jogLandscape;
                     }
                     if (revo || treo || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx) controlView.keyboard = display.keyboard;
+                    if (tungstenSoc) controlView.sliderClosed = !display.keyboard;
                     controlView.bare = !display.buttons;
                     arrangeForRotation(shownRotation);
                     const bool wasFitted = fitted;
@@ -3864,8 +3900,14 @@ int main(int argc, char** argv) {
         .default_value(false).implicit_value(true);
 
     program.add_argument("--hide-keyboard")
-        .help("hide the device keyboard panel")
+        .help("hide the device keyboard panel or close the Tungsten T slider")
         .default_value(false).implicit_value(true);
+    program.add_argument("--slider")
+        .help("Tungsten T slider: open or closed; default: the session's position")
+        .action([](const string& value) {
+            if (value != "open" && value != "closed") throw runtime_error("invalid --slider: " + value);
+            return value == "open";
+        });
     program.add_argument("--hide-buttons")
         .help("start without the device's button bar art and keys")
         .default_value(false).implicit_value(true);
@@ -4095,6 +4137,7 @@ int main(int argc, char** argv) {
                        .windowScale = program.present<float>("--window-scale"),
                        .smoothLcd = program.get<bool>("--smooth-lcd"),
                        .hideKeyboard = program.get<bool>("--hide-keyboard"),
+                       .sliderOpen = program.present<bool>("--slider"),
                        .hideButtons = program.get<bool>("--hide-buttons"),
                        .gamepad = program.present<bool>("--gamepad"),
                        .hideJogControls = program.get<bool>("--hide-jog-controls"),

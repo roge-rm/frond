@@ -72,11 +72,17 @@ enum DeviceType5 {
     deviceTypeClieUX40 = 67,
     deviceTypeClieTH55 = 68,
     deviceTypeClieVZ90 = 69,
+    deviceTypeTungstenT2 = 71,
+    deviceTypeTungstenT = 72,
     deviceTypeInvalid = -1
 };
 
 inline constexpr bool deviceTypeIsClieUx5(int deviceType) {
     return deviceType == deviceTypeClieUX40 || deviceType == deviceTypeClieUX50;
+}
+
+constexpr bool deviceTypeIsTungstenSlider5(int deviceType) {
+    return deviceType == deviceTypeTungstenT || deviceType == deviceTypeTungstenT2;
 }
 
 inline constexpr bool deviceTypeIsZaurus5(int deviceType) {

@@ -14,6 +14,7 @@ class BluetoothBootstrap {
     enum Stage : uint32_t { hciBeforeUpload, replyDelay, bootAckDelay, mini, patch, bootReadyDelay, hci, failed };
     explicit BluetoothBootstrap(bool e2=true):e2(e2){}
     void Reset() {stage=hciBeforeUpload;rxCount=wanted=head=count=0;due=0;rx={};out={};}
+    void ResetToHci() { Reset(); stage = hci; }
     bool Failed() const {return stage==failed;}
     bool InHci() const {return stage==hci || stage==hciBeforeUpload;}
     bool Ready() const {return stage==hci;}
@@ -37,7 +38,7 @@ class BluetoothBootstrap {
         if(!count && stage==bootAckDelay)due=now+150000000;
         return c;
     }
-    bool Write(uint8_t c,uint64_t now,const HciSink& sink) {
+    bool Write(uint8_t c,uint64_t now,const HciSink& sink,bool allowDownload=true) {
         if(Failed())return false;
         if(stage==replyDelay || stage==bootAckDelay || stage==bootReadyDelay)return Reject();
         if(stage==patch && !rxCount && c=='Z') {
@@ -57,7 +58,7 @@ class BluetoothBootstrap {
             else if(rx[0]==3 && rxCount==4)wanted=4+rx[3];
             if(wanted>rx.size())return Reject();
             if(wanted && rxCount==wanted) {
-                if(rx[0]==1 && wanted==4 && rx[1]==0x2e && rx[2]==0xfc) {
+                if(allowDownload && rx[0]==1 && wanted==4 && rx[1]==0x2e && rx[2]==0xfc) {
                     stage=replyDelay;due=now+10000000;
                 } else if(!sink || !sink(rx.data(),rxCount))return Reject();
                 ClearRx();

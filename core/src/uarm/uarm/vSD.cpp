@@ -205,8 +205,8 @@ static enum SdReplyType vsdRejectCmd(struct VSD *vsd, uint8_t cmd, uint32_t para
     return vsdPrepareR1resp(vsd, cmd, reply, 0, r1orr);
 }
 
-static void vsdGetCsdV1(struct VSD *vsd, uint8_t *reply) {
-    uint32_t cSizeMult, cSize, blLen, nSec = vsd->nSec, nShift = 0, sectorSize = 31;  // why not?;
+void vsdSDSCGeometry(uint32_t nSec, uint8_t* reply) {
+    uint32_t cSizeMult, cSize, blLen, nShift = 0, sectorSize = 31;  // why not?;
 
     // we need to sort out how to represent the card size. first fit in C_SIZE and get minimum
     // needed shift amount, round up as needed
@@ -279,7 +279,7 @@ static void vsdGetCsd(struct VSD *vsd, uint8_t *reply) {
     if (vsd->hcCard)
         vsdGetCsdV2(vsd, reply);
     else
-        vsdGetCsdV1(vsd, reply);
+        vsdSDSCGeometry(vsd->nSec, reply);
     if (vsd->legacyMmc) {
         reply[0] = 0x4c;  // MMC CSD structure 1, system specification 3.x
         reply[3] = 0x2a;  // 20 MHz
@@ -287,6 +287,24 @@ static void vsdGetCsd(struct VSD *vsd, uint8_t *reply) {
         reply[11] = 0;
     }
     if (vsd->writeProtected) reply[14] |= 0x10;  // TMP_WRITE_PROTECT
+}
+
+void vsdSDIdentity(uint8_t* reply) {
+    reply[0] = 'D';  // MID
+    reply[1] = 'G';  // OID
+    reply[2] = 'r';
+    reply[3] = ' ';  // PNM
+    reply[4] = 'v';
+    reply[5] = 'S';
+    reply[6] = 'D';
+    reply[7] = ' ';
+    reply[8] = 32;     // PRV
+    reply[9] = 0x00;  // PSN
+    reply[10] = 0x00;
+    reply[11] = 0x4A;
+    reply[12] = 0xEC;
+    reply[13] = 3;   // MDT.month = march
+    reply[14] = 20;  // MDT.year = 2020
 }
 
 enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t cmd, uint32_t param,
@@ -345,21 +363,7 @@ enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t cmd, uint32_t param,
 
         send_cid:
             reply[0] = cmd;
-            reply[1] = 'D';  // MID
-            reply[2] = 'G';  // OID
-            reply[3] = 'r';
-            reply[4] = ' ';  // PNM
-            reply[5] = 'v';
-            reply[6] = 'S';
-            reply[7] = 'D';
-            reply[8] = ' ';
-            reply[9] = 32;     // PRV
-            reply[10] = 0x00;  // PSN
-            reply[11] = 0x00;
-            reply[12] = 0x4A;
-            reply[13] = 0xEC;
-            reply[14] = 3;   // MDT.month = march
-            reply[15] = 20;  // MDT.year = 2020
+            vsdSDIdentity(reply + 1);
             if (vsd->legacyMmc) {
                 reply[0] = 0x3f;
                 reply[14] = 0;     // MMC PSN is a full 32 bits

@@ -5,6 +5,7 @@
 #include "soc_ClieHhe.h"
 #include "soc_S3C2442.h"
 #include "soc_PalmZ22.h"
+#include "soc_TungstenT.h"
 #include "net/DesktopLink.h"
 #include <cstdio>
 #include <cstring>
@@ -178,6 +179,21 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
             [clie] { return clie->GetTime(); },
             [] {},  // The HHE checks the USB host deadline on each CPU slice.
             [clie](const UsbHostHooks* hooks) { clie->SetUsbHostHooks(hooks); },
+            [] { return true; },
+            {}, {}, {}, {}
+        };
+        return Start(std::move(backend), config, error);
+    }
+    if (auto* tungsten = dynamic_cast<SocTungstenT*>(soc)) {
+        Backend backend{
+            [tungsten] { return tungsten->GetUsbPort(); },
+            [tungsten](bool attached) { tungsten->SetUsbCable(attached); },
+            [tungsten] { return tungsten->UsbCableAttached(); },
+            [] { return false; },
+            [tungsten] { return tungsten->UsbHostIoPaused(); },
+            [tungsten] { return tungsten->GetTime(); },
+            [] {},
+            [tungsten](const UsbHostHooks* hooks) { tungsten->SetUsbHostHooks(hooks); },
             [] { return true; },
             {}, {}, {}, {}
         };

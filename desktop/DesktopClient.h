@@ -35,6 +35,7 @@ class DesktopClient : public QObject {
     void closeRequested();
     void pointerPressed(quint32 time);
     void shortcut(const QString& name);  // a key pressed over the Palm that the app owns
+    void sliderState(bool open);
     void microphoneState(const QString& state);
     void cameraState(const QString& state);
     void serialState(const QString& state);  // pushed by the core on a change

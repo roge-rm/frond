@@ -13,7 +13,7 @@
 #include "pace_patch.h"
 
 struct ArmCpu;
-enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100, pxa310, arm926ejs };
+enum class ArmCpuModel { armv5te, arm920t, arm710t, arm7100, sa1100, pxa310, arm925t, arm926ejs };
 
 constexpr uint32_t arm7100CpuId = 0x41047100;
 constexpr uint32_t sa1100CpuId = 0x4401a11b;
@@ -75,7 +75,9 @@ void cpuSetEarlyAudioHook(ArmCpu*, EarlyAudioHook, void*, uint32_t readySite, ui
 #define ARM_MEMORY_SYSTEM_ARM920T 2
 // The ARM710T (ARMv4T with the ARM7 MMU and a unified cache): its own copy too.
 #define ARM_MEMORY_SYSTEM_ARM710T 3
-#define ARM_MEMORY_SYSTEM_ARM926EJS 4
+// ARM925T uses the regular MMU with ARMv4T decode.
+#define ARM_MEMORY_SYSTEM_ARM925T 4
+#define ARM_MEMORY_SYSTEM_ARM926EJS 5
 // The memory system an interpreter kind uses.
 constexpr int armMemorySystemOf(int kind) {
     return kind >= ARM_MEMORY_SYSTEM_ARM920T ? ARM_MEMORY_SYSTEM_MMU : kind;
@@ -84,7 +86,7 @@ constexpr bool armKindIsArm920(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM9
 constexpr bool armKindIsArm926(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM926EJS; }
 constexpr bool armKindIsArm710(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM710T; }
 // ARMv4T decode: no v5 instructions, and no interworking on loads to the PC.
-constexpr bool armKindIsV4T(int kind) { return kind == ARM_MEMORY_SYSTEM_ARM920T || kind == ARM_MEMORY_SYSTEM_ARM710T; }
+constexpr bool armKindIsV4T(int kind) { return kind >= ARM_MEMORY_SYSTEM_ARM920T && kind != ARM_MEMORY_SYSTEM_ARM926EJS; }
 
 typedef bool (*ArmCoprocRegXferF)(struct ArmCpu *cpu, void *userData, bool two /* MCR2/MRC2 ? */,
                                   bool MRC, uint8_t op1, uint8_t Rx, uint8_t CRn, uint8_t CRm,
@@ -214,6 +216,7 @@ void cpuWriteProtectHost(struct ArmCpu *cpu, const uint8_t *host, uint32_t size)
 // Engine for CPUs made from now on: Fast is the JIT where it's built in, Exact the interpreter.
 // FROND_JIT=1 or 0 in the environment overrides it. Returns false if Fast isn't built in.
 bool cpuSetFastEngine(bool fast);
+bool cpuArm925EnableJit(ArmCpu* cpu);
 // Fast engine's compiles for CPUs made from now on: sync waits for each where it was asked
 // for, so runs repeat exactly (tests and replays); otherwise they run on a thread of their
 // own. FROND_JIT_SYNC=1 or 0 overrides it.

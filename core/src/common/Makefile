@@ -28,6 +28,7 @@ SOURCE_CXX = 						\
 	rom_info5.cpp					\
 	treo650_import.cpp \
 	clie_hhe_import.cpp \
+	tungsten_import.cpp \
 	device_emulator_firmware.cpp \
 	session/rle.cpp					\
 	session/session_file5.cpp		\

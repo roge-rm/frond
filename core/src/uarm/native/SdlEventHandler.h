@@ -8,6 +8,7 @@
 #include <bitset>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include "DeviceControls.h"
 #include "Gamepad.h"
@@ -74,6 +75,10 @@ class SdlEventHandler {
     // Release the old replay's holds when it is replaced.
     void ReleaseReplayKeys();
 
+    // Called when the slider's seam is dragged far enough to change its position.
+    void SetSliderSink(std::function<void(bool)> sink) { sliderSink = std::move(sink); }
+    static constexpr Sint32 sliderTouchCancelled = 0x534c4944;
+
     void SetRotation(Rotation rotation);
     Rotation DrawnRotation() const { return rotation; }
     // A new set of shown controls and window scale; releases pointers and touches held on
@@ -97,6 +102,8 @@ class SdlEventHandler {
 
    private:
     void ReleasePointer();
+    bool SliderGripAt(int x, int y) const;
+    void FinishSliderDrag(float dx, float dy);
     void HandleFinger(const SDL_TouchFingerEvent& event);
     void ReleaseFingers();
     void Capture(bool on);
@@ -181,6 +188,7 @@ class SdlEventHandler {
         bool pad{false};
         Uint32 downAt{0};
         DialGesture dial{};
+        bool slider{false};
     };
     std::array<Finger,16> fingers{};
     // The shown profile; one made from the device follows the view's game controller.
@@ -244,11 +252,15 @@ class SdlEventHandler {
     bool fitted{false};
     bool directCapture{true};
     std::function<void(const std::string&)> shortcutSink;
+    std::function<void(bool)> sliderSink;
+    std::optional<SDL_Point> sliderPointer;
     std::atomic<bool> capture{false};
     WindowLayout layout;
 
     int width;
     int height;
+    int silkscreenHeight;
+    int PanelHeight() const;
     Rotation rotation;
 
    private:

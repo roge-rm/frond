@@ -1463,6 +1463,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         // A dialog in front owns the keys.
         if (const auto what = runningRules::shortcutFor(name); what && !QApplication::activeModalWidget()) runShortcut(*what);
     });
+    connect(&client, &DesktopClient::sliderState, this, [this](bool open) {
+        if (!frondFirmware::isTungstenSlider(currentDevice()) || runningPreferences.showKeyboard == open) return;
+        const auto before = runningPreferences;
+        runningPreferences.showKeyboard = open;
+        keyboardShow->setChecked(open);
+        followLayout(resolvedScale, before);
+        if (const auto error = frondSessions::writePreferences(sessionPath, runningPreferences); !error.isEmpty()) failure(error);
+    });
     connect(stopButton, &QPushButton::clicked, this, [this] { stop(false); });
     connect(forceButton, &QPushButton::clicked, this, [this] {
         if (QMessageBox::warning(this, tr("Force stop"), tr("Stop without saving? Changes since the last save will be lost."),
@@ -2696,11 +2704,13 @@ void MainWindow::refresh() {
     shown(embedded, {sizeLabel, sizeSlider});
     shown(runningRules::traitsFor(currentDevice()).keyboardChoice, {keyboardShow});
     shown(true, {screenOnlyToggle});
-    // Screen only and hidden touch controls leave out the keyboard.
-    const auto bareReason = runningPreferences.screenOnly ? tr("Off while Screen only is on")
+    const bool slider = frondFirmware::isTungstenSlider(currentDevice());
+    const auto bareReason = slider ? QString()
+                          : runningPreferences.screenOnly ? tr("Off while Screen only is on")
                           : touchHiddenNow ? tr("Off while the touch controls are hidden") : QString();
     keyboardShow->setEnabled(enabled && bareReason.isEmpty());
-    keyboardShow->setText(bareReason.isEmpty() ? tr("Show keyboard") : tr("Show keyboard (%1)").arg(bareReason));
+    keyboardShow->setText(slider ? tr("Open slider")
+                         : bareReason.isEmpty() ? tr("Show keyboard") : tr("Show keyboard (%1)").arg(bareReason));
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
     shown(caps.vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
@@ -2969,24 +2979,25 @@ void MainWindow::refresh() {
     hardResetButton->setEnabled(runningRules::hardResetEnabled(enabled, traits));
     hardResetButton->setToolTip(traits.hardReset ? QString() : frondFirmware::hardwareReason());
     const bool cfOnly = frondFirmware::hasCompactFlash(currentDevice()) && !supported;
-    // A device without a card slot has no card rows.
-    storageHeading->setVisible(!cfOnly && supported);
+    const bool pendingSd = frondFirmware::isTungstenSlider(currentDevice()) && !supported;
+    storageHeading->setVisible((!cfOnly && supported) || pendingSd);
     storageHeading->setEnabled(supported);
     sdStatus->setEnabled(supported);
     const bool known = sdKnown && running && supported;
     palmWifiCard->setVisible(known && (palmWifiAvailable || palmWifiInserted));
     palmWifiCard->setEnabled(enabled && !cardInserted);
     palmWifiCard->setText(palmWifiInserted ? tr("Eject Palm Wi-Fi Card") : tr("Insert Palm Wi-Fi Card"));
-    sdStatus->setText(!known ? tr("Not known") : !cardPresent ? tr("No card") : cardInserted ? tr("Inserted") : tr("Ejected"));
+    sdStatus->setToolTip(pendingSd ? frondFirmware::hardwareReason() : QString());
+    sdStatus->setText(pendingSd ? tr("SD card") : !known ? tr("Not known") : !cardPresent ? tr("No card") : cardInserted ? tr("Inserted") : tr("Ejected"));
     // The picker button already says "No card" or the card's name, and Eject shows it's in.
-    sdStatus->setVisible(!cfOnly && supported && (!known || (cardPresent && !cardInserted)));
+    sdStatus->setVisible(pendingSd || (!cfOnly && supported && (!known || (cardPresent && !cardInserted))));
     sdReinsert->setVisible(known && cardPresent && !cardInserted);
     sdExchange->setVisible(known && cardPresent && (!zaurus || !cardInserted));
     sdEject->setVisible(known && cardInserted);
     sdExport->setVisible(known && cardPresent && !cardInserted);
     const bool zodiac = frondFirmware::isZodiac(runningDevice);
     const bool sdWriteProtection = deviceProfileSdWriteProtection5(int(runningDevice));
-    sdRetry->setVisible(!known || ((memoryStick || sdWriteProtection) && cardPresent && !protectionKnown));
+    sdRetry->setVisible(!pendingSd && (!known || ((memoryStick || sdWriteProtection) && cardPresent && !protectionKnown)));
     cardPick->setVisible(known && (!pcCard || (!cardInserted && pcSlotFree)));
     const auto pickedName = known ? runningCardName() : QString();
     cardPick->setText(pickedName.isEmpty() || pickedName == tr("No card") ? tr("Insert card…") : pickedName);
@@ -4771,7 +4782,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         const QSignalBlocker blocked(contrast);
         contrast->setValue(runningPreferences.contrast);
     }
-    if (runningRules::traitsFor(startDevice).keyboardChoice && !runningPreferences.showKeyboard)
+    if (frondFirmware::isTungstenSlider(startDevice))
+        arguments << "--slider" << (runningPreferences.showKeyboard ? "open" : "closed");
+    else if (runningRules::traitsFor(startDevice).keyboardChoice && !runningPreferences.showKeyboard)
         arguments << "--hide-keyboard";
     if (startDevice == frondFirmware::deviceFromId("psion-revo-plus"))
         arguments << "--psion-model" << (runningPreferences.mako ? "mako" : "revo-plus");
