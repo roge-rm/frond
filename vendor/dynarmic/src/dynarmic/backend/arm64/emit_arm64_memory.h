@@ -28,5 +28,9 @@ template<size_t bitsize>
 void EmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
 template<size_t bitsize>
 void EmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
+// Frond: LDM and STM runs (A32::UserConfig::frond_memory_runs).
+void EmitFrondMemoryRun(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
+void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
+void EmitFrondWriteRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
 
 }  // namespace Dynarmic::Backend::Arm64

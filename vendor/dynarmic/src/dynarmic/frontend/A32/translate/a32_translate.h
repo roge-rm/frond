@@ -56,6 +56,9 @@ struct TranslationOptions {
     /// Frond: an A32FrondCheckDeadline before each instruction that follows one with a memory or
     /// coprocessor access (UserConfig::FrondDeadlineChecks).
     bool frond_deadline_checks = false;
+
+    /// Frond: ARM LDM and STM of two words or more do one page table lookup (IREmitter::FrondMemoryRun).
+    bool frond_memory_runs = false;
 };
 
 /**

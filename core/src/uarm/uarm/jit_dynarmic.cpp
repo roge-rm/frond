@@ -4311,6 +4311,12 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.mva = ((e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t) || j->xscaleFcse) &&
             cpuArm920JitFcseMva(j->cpu) && !e.lineBound && !fastmemOn && !noMva;
     conf.frond_fcse_mva = e.mva;
+    // ARM920T WinCE: an LDM or STM in one page looks the page up once (FROND_JIT_MEMORY_RUNS=0: once a word).
+    static const bool memoryRuns = [] {
+        const char *v = getenv("FROND_JIT_MEMORY_RUNS");
+        return !v || std::strcmp(v, "0") != 0;
+    }();
+    conf.frond_memory_runs = memoryRuns && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
     // WinCE on the ARM920T: code from 32 MB up (kernel, shared DLLs, the process slots' own MVAs) reads the same
     // under every PID, so its blocks are kept once under the tag no PID gets (kAbsentTag) and linked from every
     // PID's code. FROND_JIT_SHARED_HIGH=0 or FROND_WINCE_HLE=0 keep a copy per tag, for measuring.

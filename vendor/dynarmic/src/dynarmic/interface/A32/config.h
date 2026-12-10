@@ -271,6 +271,11 @@ struct UserConfig {
     /// owner's data cache model notes MVAs. x64, and arm64 with the split page tables.
     bool frond_fcse_mva = false;
 
+    /// Frond: ARM LDM and STM of two words or more look up the page table once for all their words, when
+    /// they are aligned and in one page, and go to the callbacks word by word otherwise. Without the cost
+    /// hint in effect (frond_cost_hint_on clear when a block is compiled) and without fastmem. x64 and arm64.
+    bool frond_memory_runs = false;
+
     /// Frond: a data cache hint in front of every page table load and store, emitted while
     /// *frond_cost_hint_on is set when a block is compiled. frond_cost_hint points at, by
     /// byte offset: 0, 1024 load entries by VA[14:5] (the entry is va & ~31 when the line

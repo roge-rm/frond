@@ -85,6 +85,21 @@ void EmitIR<IR::Opcode::A32WriteMemory64>(oaknut::CodeGenerator& code, EmitConte
 }
 
 template<>
+void EmitIR<IR::Opcode::A32FrondMemoryRun>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    EmitFrondMemoryRun(code, ctx, inst);
+}
+
+template<>
+void EmitIR<IR::Opcode::A32FrondReadRun32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    EmitFrondReadRun32(code, ctx, inst);
+}
+
+template<>
+void EmitIR<IR::Opcode::A32FrondWriteRun32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    EmitFrondWriteRun32(code, ctx, inst);
+}
+
+template<>
 void EmitIR<IR::Opcode::A32ExclusiveWriteMemory8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     EmitExclusiveWriteMemory<8>(code, ctx, inst);
 }

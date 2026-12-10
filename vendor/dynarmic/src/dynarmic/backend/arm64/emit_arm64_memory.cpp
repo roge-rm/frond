@@ -837,6 +837,121 @@ void EmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR:
     CallbackOnlyEmitExclusiveWriteMemory<bitsize>(code, ctx, inst);
 }
 
+// Frond: LDM and STM runs (A32::UserConfig::frond_memory_runs), split page tables only. The run's bias is the
+// host address of its first word less that word's address, or 0 when its words go to the callbacks: misaligned,
+// crossing a page, unmapped or write protected for a store, or with the cost hint or fastmem in effect.
+void EmitFrondMemoryRun(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    const u32 bytes = args[1].GetImmediateU32();
+    const bool write = args[2].GetImmediateU1();
+    const bool hint = ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    const bool on = ctx.conf.frond_memory_runs && ctx.conf.frond_split_page_tables && !ctx.conf.frond_split_write_table &&
+                    !ctx.conf.fastmem_pointer && ctx.conf.page_table_pointer != 0 && !hint && bytes != 0 && bytes <= page_size;
+    auto Xbias = ctx.reg_alloc.WriteX(inst);
+    if (!on) {
+        RegAlloc::Realize(Xbias);
+        code.MOV(Xbias, XZR);
+        return;
+    }
+    auto Xaddr = ctx.reg_alloc.ReadX(args[0]);
+    ctx.reg_alloc.SpillFlags();
+    RegAlloc::Realize(Xaddr, Xbias);
+
+    oaknut::Label none, end;
+    code.TST(Xaddr->toW(), 3);
+    code.B(NE, none);
+    code.AND(Wscratch0, Xaddr->toW(), static_cast<u32>(page_mask));
+    code.CMP(Wscratch0, static_cast<u32>(page_size - bytes));
+    code.B(HI, none);
+    const oaknut::XReg table = write ? Xfastmem : Xpagetable;
+    const size_t index_bits = ctx.conf.page_table_address_space_bits - page_bits;
+    if (ctx.conf.frond_fcse_pid_offset) {
+        // The entries are the host page less the MVA page, so the bias adds the PID below 32 MiB.
+        code.LDR(Wscratch1, Xstate, *ctx.conf.frond_fcse_pid_offset);
+        code.TST(Xaddr->toW(), 0xfe000000);
+        code.CSEL(Wscratch1, Wscratch1, WZR, EQ);
+        code.ORR(Wscratch0, Wscratch1, Xaddr->toW());
+        code.UBFX(Xscratch0, Xscratch0, page_bits, index_bits);
+        code.LDR(Xscratch0, table, Xscratch0, LSL, 3);
+        code.CBZ(Xscratch0, none);
+        code.ADD(Xbias, Xscratch0, Xscratch1);
+    } else {
+        code.UBFX(Xscratch0, Xaddr->toX(), page_bits, index_bits);
+        code.LDR(Xbias, table, Xscratch0, LSL, 3);
+    }
+    code.B(end);
+    code.l(none);
+    code.MOV(Xbias, XZR);
+    code.l(end);
+}
+
+void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    auto Xaddr = ctx.reg_alloc.ReadX(args[1]);
+    auto Xbias = ctx.reg_alloc.ReadX(args[2]);
+    auto Wvalue = ctx.reg_alloc.WriteW(inst);
+    const bool ordered = IsOrdered(args[3].GetImmediateAccType());
+    ctx.fpsr.Spill();
+    ctx.reg_alloc.SpillFlags();
+    RegAlloc::Realize(Xaddr, Xbias, Wvalue);
+
+    SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
+    const u32 through = FrondNoteThrough(ctx, inst);
+    ctx.frond_through = 0;
+    code.CBZ(Xbias, *fallback);
+    if (ordered) {
+        code.ADD(Xscratch0, Xbias, Xaddr->toW(), oaknut::AddSubExt::UXTW);
+        code.LDAR(Wvalue, Xscratch0);
+    } else {
+        code.LDR(Wvalue, Xbias, Xaddr->toW(), oaknut::IndexExt::UXTW);
+    }
+
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, ordered, fallback, end, through] {
+        code.l(*fallback);
+        FrondCyclesNow(code, ctx, through, true);
+        code.MOV(Xscratch0, Xaddr);
+        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(32));
+        if (ordered) {
+            code.DMB(oaknut::BarrierOp::ISH);
+        }
+        code.MOV(Wvalue.toX(), Xscratch0);
+        FrondCyclesNow(code, ctx, through, false);
+        ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
+        code.B(*end);
+    });
+
+    code.l(*end);
+}
+
+void EmitFrondWriteRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    auto Xaddr = ctx.reg_alloc.ReadX(args[1]);
+    auto Wvalue = ctx.reg_alloc.ReadW(args[2]);
+    auto Xbias = ctx.reg_alloc.ReadX(args[3]);
+    ctx.fpsr.Spill();
+    ctx.reg_alloc.SpillFlags();
+    RegAlloc::Realize(Xaddr, Wvalue, Xbias);
+
+    SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
+    const u32 through = FrondNoteThrough(ctx, inst);
+    ctx.frond_through = 0;
+    code.CBZ(Xbias, *fallback);
+    code.STR(Wvalue, Xbias, Xaddr->toW(), oaknut::IndexExt::UXTW);
+
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, fallback, end, through] {
+        code.l(*fallback);
+        FrondCyclesNow(code, ctx, through, true);
+        code.MOV(Xscratch0, Xaddr);
+        code.MOV(Xscratch1, Wvalue.toX());
+        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(32));
+        FrondCyclesNow(code, ctx, through, false);
+        ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
+        code.B(*end);
+    });
+
+    code.l(*end);
+}
+
 template void EmitReadMemory<8>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
 template void EmitReadMemory<16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
 template void EmitReadMemory<32>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);

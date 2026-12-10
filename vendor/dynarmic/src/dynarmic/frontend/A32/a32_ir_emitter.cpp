@@ -332,6 +332,20 @@ void IREmitter::WriteMemory32(const IR::U32& vaddr, const IR::U32& value, IR::Ac
     }
 }
 
+IR::U64 IREmitter::FrondMemoryRun(const IR::U32& vaddr, u32 bytes, bool write) {
+    return Inst<IR::U64>(Opcode::A32FrondMemoryRun, vaddr, Imm32(bytes), Imm1(write));
+}
+
+IR::U32 IREmitter::FrondReadRun32(const IR::U32& vaddr, const IR::U64& bias, IR::AccType acc_type) {
+    const auto value = Inst<IR::U32>(Opcode::A32FrondReadRun32, ImmCurrentLocationDescriptor(), vaddr, bias, IR::Value{acc_type});
+    return current_location.EFlag() ? ByteReverseWord(value) : value;
+}
+
+void IREmitter::FrondWriteRun32(const IR::U32& vaddr, const IR::U32& value, const IR::U64& bias) {
+    const auto v = current_location.EFlag() ? ByteReverseWord(value) : value;
+    Inst(Opcode::A32FrondWriteRun32, ImmCurrentLocationDescriptor(), vaddr, v, bias);
+}
+
 void IREmitter::WriteMemory64(const IR::U32& vaddr, const IR::U64& value, IR::AccType acc_type) {
     if (current_location.EFlag()) {
         const auto v = ByteReverseDual(value);
