@@ -187,6 +187,22 @@ void cpuJitMemoryOnly(ArmCpu *cpu, bool on);
 bool cpuJitRefused(const ArmCpu *cpu);
 // Whether the JIT may run the instruction at pc (word is the aligned word holding it).
 bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb);
+// WinCE slot HLE (wince_hle.h): the slot routine whose head is at pc when Fast may run it natively, 0 for none;
+// the host address of an instruction word (ARM920T Fast blocks), valid to the end of its 4 KB page; the calls run
+// natively since start (clears, of those with nothing to clear, restores) and those that ran the real code.
+int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t word);
+const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *pa = nullptr);  // pa: its physical address
+// Whether a word store at va now would land in plain memory with no abort (ARM920T Fast blocks); the physical
+// address the code map and jitCodeWrittenPa use for pa (RAM mirrors folded to their first copy).
+bool cpuJitStoreAllowed(ArmCpu *cpu, uint32_t va);
+uint32_t cpuJitFoldPa(const ArmCpu *cpu, uint32_t pa);
+void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks);
+// Data aborts whose handler and slot restore Fast ran natively (wincehle::rx1950::kAbortHead).
+uint64_t jitWinceHleAborts();
+// The slot cache's filled entries stashed by the HLE's clear, put back by its restore and dropped as changed.
+void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses);
+// WinCE slot gates: code pages the slot HLE's clear suspended, those its restore resumed and those it left.
+void jitWinceSlotGates(uint64_t *gated, uint64_t *resumed, uint64_t *misses);
 // Host address of the readable RAM or ROM page holding va, or null.
 uint8_t *cpuJitReadPage(ArmCpu *cpu, uint32_t va);
 // Host address of the RAM page holding va if the guest may store there now, marked dirty

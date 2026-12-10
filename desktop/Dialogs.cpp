@@ -1523,12 +1523,12 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
         // The whole HP strip is its keyboard: hidden, only the screen is left.
         height = display.height;
     } else if (frondSessions::jogBesideButtons(display)) {
-        // Hidden takes the tab off; beside the LCD the strip spans the tab and the LCD; beside the
-        // buttons the LCD spans the width and the silkscreen and strip shrink beside the tab,
-        // rounded as the core does: the silkscreen to whole rows, the strip up.
+        // Hidden takes the tab off; beside the LCD the jog column runs beside the strip, which
+        // keeps its height; beside the buttons the LCD spans the width and the silkscreen and strip
+        // shrink beside the tab, rounded as the core does: the silkscreen to whole rows, the strip up.
         if (jog == frondSessions::JogControls::hidden) width = display.width;
         if (jog == frondSessions::JogControls::screen)
-            height = display.height + display.silkscreenHeight + int(std::ceil(display.stripHeight * double(width) / display.width));
+            height = display.height + display.silkscreenHeight + display.stripHeight;
         if (jog == frondSessions::JogControls::keyboard) {
             const double scale = double(display.width - display.sideTabWidth) / display.width;
             width = display.width;

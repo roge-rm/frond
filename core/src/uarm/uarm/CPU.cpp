@@ -9,6 +9,7 @@
 #include "idle_loops.h"
 #include "delay_loops.h"
 #include "poll_loops.h"
+#include "wince_hle.h"
 #endif
 
 #include <cstdio>
@@ -8883,6 +8884,56 @@ static bool cpuPrvJitKernelWord(uint32_t word) {
     return jitCp15KernelWord920(word) && ((word >> 12) & 15) != 15;
 }
 
+// Fast's WinCE slot HLE (wince_hle.h). FROND_WINCE_HLE=0 turns it off, for measuring.
+static bool cpuPrvWinceHleOn = [] {
+    const char *v = getenv("FROND_WINCE_HLE");
+    return !(v && *v && !strcmp(v, "0"));
+}();
+
+void cpuSetWinceHle(bool on) { cpuPrvWinceHleOn = on; }
+bool cpuWinceHleOn() { return cpuPrvWinceHleOn; }
+
+// Which slot routine starts at pc (wincehle::headAt), when the WinCE HLE may run it: ARM920T Fast blocks
+// under the FCSE, and every word of the routine and what it calls as the table has them. 0 otherwise.
+int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t word) {
+    if (!cpuPrvWinceHleOn || !cpu->jitFcseMva || !cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks) return 0;
+    const int head = wincehle::headAt(pc, word);
+    if (!head) return 0;
+    uint32_t n;
+    const wincehle::Range *ranges = wincehle::rangesOf(head, &n);
+    for (uint32_t i = 0; i < n; i++)
+        for (uint32_t k = 0; k < ranges[i].count; k++) {
+            uint32_t w;
+            if (!cpuJitFetch(cpu, ranges[i].va + 4 * k, &w) || w != ranges[i].words[k]) return 0;
+        }
+    return head;
+}
+
+// Whether a word store at va in the current mode would land in plain memory with no abort (ARM920T Fast blocks).
+bool cpuJitStoreAllowed(ArmCpu *cpu, uint32_t va) {
+    if (!cpuPrvFastBlocksModel(cpu) || !cpu->leanPage || (va & 3)) return false;
+    const MMUTranslateResult r =
+        mmuTranslateInspectAccess(cpu->memorySystem.mmu, cpuPrvMva(cpu, va), cpu->privileged, true);
+    if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
+    bool counted;
+    return cpu->leanPage(cpu->leanContext, MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu, true, &counted) != nullptr;
+}
+
+uint32_t cpuJitFoldPa(const ArmCpu *cpu, uint32_t pa) { return cpuPrvArm920FoldPa(cpu, pa); }
+
+// The host address of the word at va as an instruction fetch would read it (ARM920T Fast blocks, RAM or
+// ROM the lean pages hold), valid up to the end of its 4 KB page. Null otherwise.
+const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *paOut) {
+    if (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage) return nullptr;
+    const MMUTranslateResult r = mmuTranslate(cpu->memorySystem.mmu, cpuPrvMva(cpu, va), cpu->privileged, false);
+    if (!MMU_TRANSLATE_RESULT_OK(r)) return nullptr;
+    bool counted;
+    const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r);
+    if (paOut) *paOut = pa;
+    const uint8_t *page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
+    return page ? page + (pa & 0xffcu) : nullptr;
+}
+
 bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     const uint32_t address = pc | uint32_t(thumb);
     if (unlikely(cpu->jitNativePcBreak && cpu->nativePc[0])) {
@@ -8890,6 +8941,8 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     }
     // A code hook's pc goes to the step.
     if (unlikely(cpu->codeHookCount) && cpuPrvCodeHookAt(cpu, pc)) return false;
+    // A WinCE slot routine's head: the JIT's interpreter fallback runs the routine natively (Env::Hle).
+    if (unlikely(cpu->jitFcseMva) && !thumb && cpuJitWinceHleHead(cpu, pc, word)) return false;
     if (cpuPrvArmOnly<ARM_KIND_ANY>(cpu)) return !thumb && !(pc & 3) && cpuPrvArm7100JitPlain(word);
     // A delay loop's head ends a run, for cpuPrvDelaySkip.
     if (cpuPrvDelayFirst(cpu, pc, word, thumb) && cpuPrvDelayLoopAt(cpu, pc, thumb)) {
