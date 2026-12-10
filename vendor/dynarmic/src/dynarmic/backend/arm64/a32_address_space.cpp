@@ -838,7 +838,8 @@ void A32AddressSpace::EmitPrelude() {
     prelude_info.exclusive_write_memory_32 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive32, u32>(code, conf);
     prelude_info.exclusive_write_memory_64 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive64, u64>(code, conf);
     prelude_info.call_svc = EmitCallTrampoline<&A32::UserCallbacks::CallSVC>(code, conf.callbacks);
-    prelude_info.interpreter_fallback = EmitCallTrampoline<&A32::UserCallbacks::InterpreterFallback>(code, conf.callbacks);
+    // Frond: the fallback may charge ticks in the run (the WinCE slot HLE), so Xticks goes through ticks_now.
+    prelude_info.interpreter_fallback = EmitReadCallTrampoline<&A32::UserCallbacks::InterpreterFallback>(code, conf.callbacks, &ticks_now);
     prelude_info.frond_page_guard_exit = EmitCallTrampoline<&A32::UserCallbacks::FrondPageGuardExit>(code, conf.callbacks);
     prelude_info.exception_raised = EmitCallTrampoline<&A32::UserCallbacks::ExceptionRaised>(code, conf.callbacks);
     prelude_info.isb_raised = EmitCallTrampoline<&A32::UserCallbacks::InstructionSynchronizationBarrierRaised>(code, conf.callbacks);
