@@ -443,8 +443,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             string why;
             clieHheFirmware::RomImage image;
             if (!clieHheFirmware::Build(contents.nor.data(), contents.nor.size(), image, why, anySession)) {
-                if (namedClie) cerr << "CLIÉ split ROM: " << why << endl;
-                else cerr << "This ZIP isn't a Sony CLIÉ split ROM archive (" << why << "). Name the device with --device if it's firmware for another one." << endl;
+                cerr << "CLIÉ split ROM: " << why << endl;
                 return false;
             }
             const auto size = SocHhe::NandBytes(sessionDevice);
