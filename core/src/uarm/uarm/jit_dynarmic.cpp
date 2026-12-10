@@ -110,6 +110,7 @@ struct Stats {
     // with their walk unchanged, and those it left to their guard.
     uint64_t slotGated = 0, slotGateResumes = 0, slotGateMisses = 0;
     uint64_t pidInRun = 0;  // ARM920T FCSE PID writes whose run went on under the new tag (Env::PidInRun)
+    uint64_t tlbInRun = 0;  // and TLB flushes whose run went on (Env::TlbFlushInRun)
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
     // on: it is by MVA), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
     uint64_t hintSoftClears = 0, hintHeldReads = 0, hintHeldWrites = 0;
@@ -237,7 +238,9 @@ struct Stats {
             fprintf(stderr, "jit: wince slot cache stashed %llu unstashed %llu misses %llu\n",
                     (unsigned long long)slotStashed, (unsigned long long)slotUnstashed,
                     (unsigned long long)slotStashMisses);
-        if (pidInRun) fprintf(stderr, "jit: pid writes in run %llu\n", (unsigned long long)pidInRun);
+        if (pidInRun || tlbInRun)
+            fprintf(stderr, "jit: pid writes in run %llu tlb flushes in run %llu\n", (unsigned long long)pidInRun,
+                    (unsigned long long)tlbInRun);
         if (slotGated)
             fprintf(stderr, "jit: wince slot gates gated %llu resumed %llu misses %llu\n",
                     (unsigned long long)slotGated, (unsigned long long)slotGateResumes,
@@ -3280,7 +3283,7 @@ struct Env final : public A32::UserCallbacks {
         }
         r[15] = lr;
         jit->SetCpsr((cpsr & 0x0fffffffu) | flags);
-        if (go) jit->HaltExecution(kStepped);  // the TLB flush, as Cp15Kernel ends the run
+        if (go && !TlbFlushInRun()) jit->HaltExecution(kStepped);  // the TLB flush, as Cp15Kernel ends the run
         return true;
     }
 
@@ -3579,9 +3582,27 @@ struct Env final : public A32::UserCallbacks {
             return 0;
         }
         if (e.mvaPid) *e.mvaPid = cpuGetPid(e.cpu);
-        if ((op.word & 0x0fff0fff) == 0x0e0d0f10 && e.PidInRun(op.pc)) return 0;
+        if ((op.word & 0x0fff0fff) == 0x0e0d0f10 ? e.PidInRun(op.pc) : e.TlbFlushInRun()) return 0;
         e.jit->HaltExecution(kStepped);
         return 0;
+    }
+
+    // After an ARM920T FCSE TLB flush in kernel code, the run goes on with the mapping checks the next run would
+    // start with (jitPrvRun). A check that drops code ends the run through the cache invalidation.
+    bool TlbFlushInRun() {
+        if (!fcse || !arm920 || lineBound || ttbTags || !cpuJitPrivileged(cpu)) return false;
+        CheckGen();
+        AfterFill();
+        if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
+            mapGen = g;
+            if (!code.empty()) CheckMappings();
+        } else if (watchTables && TablesMoved()) {
+            stats.tableMoves++;
+            CheckMappings();
+        }
+        CheckGen();
+        stats.tlbInRun++;
+        return true;
     }
 
     // An FCSE PID write from kernel code (FROND blocks there run the same under any tag) whose PID already has a
