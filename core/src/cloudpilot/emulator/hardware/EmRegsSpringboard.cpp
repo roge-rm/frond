@@ -134,35 +134,43 @@ void EmRegsSpringboard::Reset(Bool hardwareReset) {
     }
 }
 
-void EmRegsSpringboard::IdentifyCard() {
-    modem.reset();
-    network.reset();
-    gps.reset();
-    camera.reset();
-    miniJam.reset();
-    const auto matches = [this](const char* name, unsigned size) {
-        if (words.size() * 2 < 0x10 + size) return false;
+EmRegsSpringboard::CardParts EmRegsSpringboard::IdentifyWords(const std::vector<uint16>& image) const {
+    CardParts parts;
+    const auto matches = [&image](const char* name, unsigned size) {
+        if (image.size() * 2 < 0x10 + size) return false;
         for (unsigned i = 0; i < size; ++i) {
             const unsigned offset = i + 0x10;
-            const uint8 byte = words[offset / 2] >> ((offset & 1) ? 0 : 8);
+            const uint8 byte = image[offset / 2] >> ((offset & 1) ? 0 : 8);
             if (byte != name[i]) return false;
         }
         return true;
     };
-    innoPak = matches(innoPakName, sizeof innoPakName);
-    innoPakMotor = false;
-    if (matches(miniJamName, sizeof miniJamName)) miniJam = std::make_unique<SpringboardMiniJam>();
+    parts.innoPak = matches(innoPakName, sizeof innoPakName);
+    if (matches(miniJamName, sizeof miniJamName)) parts.miniJam = std::make_unique<SpringboardMiniJam>();
     if (matches(phoneName, sizeof phoneName))
-        network = std::make_unique<SpringboardNetwork>(SpringboardNetwork::Kind::phone);
+        parts.network = std::make_unique<SpringboardNetwork>(SpringboardNetwork::Kind::phone);
     if (matches(wirelessName, sizeof wirelessName))
-        network = std::make_unique<SpringboardNetwork>(SpringboardNetwork::Kind::wireless);
-    if (matches(modemName, sizeof modemName)) modem = std::make_unique<SpringPortModem>();
-    if (matches(gpsName, sizeof gpsName)) gps = std::make_unique<SpringboardGps>();
+        parts.network = std::make_unique<SpringboardNetwork>(SpringboardNetwork::Kind::wireless);
+    if (matches(modemName, sizeof modemName)) parts.modem = std::make_unique<SpringPortModem>();
+    if (matches(gpsName, sizeof gpsName)) parts.gps = std::make_unique<SpringboardGps>();
     if (matches(cameraName, sizeof cameraName)) {
-        camera = std::make_unique<SpringboardCamera>();
-        camera->SetSource(capture, encode);
+        parts.camera = std::make_unique<SpringboardCamera>();
+        parts.camera->SetSource(capture, encode);
     }
+    return parts;
 }
+
+void EmRegsSpringboard::ApplyParts(CardParts parts) {
+    modem = std::move(parts.modem);
+    network = std::move(parts.network);
+    gps = std::move(parts.gps);
+    camera = std::move(parts.camera);
+    miniJam = std::move(parts.miniJam);
+    innoPak = parts.innoPak;
+    innoPakMotor = false;
+}
+
+void EmRegsSpringboard::IdentifyCard() { ApplyParts(IdentifyWords(words)); }
 
 void EmRegsSpringboard::SetCameraSource(SpringboardCamera::Capture source, SpringboardCamera::Encode jpeg) {
     capture = std::move(source);
@@ -411,27 +419,31 @@ void EmRegsSpringboard::Load(SavestateLoader<ChunkType>& state) {
     }
     std::vector<uint16> loaded(FlashSize / 2);
     chunk->GetBuffer16(loaded.data(), loaded.size());
-    words.swap(loaded);
-    IdentifyCard();
-    if (modem && version == 2) modem->Load(*chunk);
-    if ((version == 5 && (!miniJam || !miniJam->Load(*chunk))) || (version != 5 && miniJam)) {
+    // Load into a new card and keep the current one if anything in the chunk is wrong.
+    auto parts = IdentifyWords(loaded);
+    if (parts.modem && version == 2) parts.modem->Load(*chunk);
+    if ((version == 5 && (!parts.miniJam || !parts.miniJam->Load(*chunk))) ||
+        (version != 5 && parts.miniJam)) {
         state.NotifyError();
         return;
     }
-    if ((version == 4 && (!camera || !camera->Load(*chunk))) || (version != 4 && camera)) {
+    if ((version == 4 && (!parts.camera || !parts.camera->Load(*chunk))) ||
+        (version != 4 && parts.camera)) {
         state.NotifyError();
         return;
     }
     const auto savedMotor = version == 6 ? chunk->Get32() : 0;
-    if ((version == 7) != bool(network) ||
-        (network && !network->Load(*chunk, (flags & 1) && !(flags & 4))) ||
-        (version == 6) != innoPak || savedMotor > 1 ||
+    if ((version == 7) != bool(parts.network) ||
+        (parts.network && !parts.network->Load(*chunk, (flags & 1) && !(flags & 4))) ||
+        (version == 6) != parts.innoPak || savedMotor > 1 ||
         (savedMotor && (!(flags & 1) || (flags & 4))) ||
-        (version == 3 && (!gps || !gps->Load(*chunk))) ||
-        !chunk->IsAtEnd() || (!modem && version == 2)) {
+        (version == 3 && (!parts.gps || !parts.gps->Load(*chunk))) ||
+        !chunk->IsAtEnd() || (!parts.modem && version == 2)) {
         state.NotifyError();
         return;
     }
+    words.swap(loaded);
+    ApplyParts(std::move(parts));
     chips = loadedChips;
     inserted = flags & 1;
     irq = modem ? modem->Irq() : bool(flags & 2);

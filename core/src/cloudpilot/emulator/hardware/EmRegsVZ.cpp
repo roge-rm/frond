@@ -1655,8 +1655,10 @@ uint32 EmRegsVZ::uart2Read(emuptr address, int size) {
         WRITE_REGISTER(u2Receive, uReceive);
     }
 
-    if (address == db_addressof(u2Transmit) || address == db_addressof(u2Transmit) + 1) {
-        // The TX data byte is write-only. Stock UART2 drivers OR new bytes into the status word.
+    const emuptr txAddress = db_addressof(u2Transmit);
+    if (HandspringBoard() && address <= txAddress + 1 && address + size > txAddress) {
+        // The TX data byte is write-only. Stock Handspring UART2 drivers OR new bytes into the
+        // status word, including through a long read from u2Receive.
         WRITE_REGISTER(u2Transmit, READ_REGISTER(u2Transmit) & ~hwrVZ328UTransmitData);
     }
     return EmRegsVZ::StdRead(address, size);
@@ -2050,7 +2052,9 @@ void EmRegsVZ::tmr1StatusWrite(emuptr address, int size, uint32 value) {
     WRITE_REGISTER(tmr1Status, tmr1Status);
 
     fLastTmr1Status = 0;
-    if ((tmr1Status & (hwrVZ328TmrStatusCompare | hwrVZ328TmrStatusCapture)) == 0) {
+    const uint16 keepsIrq =
+        HandspringBoard() ? hwrVZ328TmrStatusCompare | hwrVZ328TmrStatusCapture : hwrVZ328TmrStatusCompare;
+    if ((tmr1Status & keepsIrq) == 0) {
         uint16 intPendingLo = READ_REGISTER(intPendingLo) & ~hwrVZ328IntLoTimer;
         WRITE_REGISTER(intPendingLo, intPendingLo);
 
@@ -2600,7 +2604,7 @@ void EmRegsVZ::UpdatePortDInterrupts(void) {
     //	The bit is configured to be OR'd into the interrupt.
 
     if (!portDKbdIntEn || !gSession->GetDevice().EdgeHack()) {
-        const uint8 keyData = PortDPolarityInverts() ? portDData ^ (portDPolarity & 0x0f) : portDData;
+        const uint8 keyData = PortDPolarityInverts() && HandspringBoard() ? portDData ^ (portDPolarity & 0x0f) : portDData;
         uint8 KB = keyData & ~portDDir & portDKbdIntEn;
 
         if (KB)
@@ -3373,7 +3377,7 @@ void EmRegsVZ::spiIntCSWrite(emuptr address, int size, uint32 value) {
     uint16 oldValue = READ_REGISTER(spiIntCS);
 
     StdWrite(address, size, (oldValue & 0x00ff) | (value & 0xff00));
-    Spi1UpdateInterrupts();
+    if (HandspringBoard()) Spi1UpdateInterrupts();
 }
 
 uint32 EmRegsVZ::spiIntCSRead(emuptr address, int size) {

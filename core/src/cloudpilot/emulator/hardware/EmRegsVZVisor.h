@@ -53,6 +53,7 @@ class EmRegsVZVisor : public EmRegsVZ {
 
    protected:
     EmSPISlave* GetSPI2Slave() override;
+    bool HandspringBoard() const override { return true; }
 
    private:
     void SetExpansionBusWait(EmBusWait wait) override;

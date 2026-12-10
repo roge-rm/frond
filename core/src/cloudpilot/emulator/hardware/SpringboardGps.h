@@ -65,8 +65,8 @@ class SpringboardGps {
         chunk.GetBuffer(bytes.data(), bytes.size());
         command.assign(bytes.data(), commandLength);
         data = chunk.GetString(1024);
-        nextByte = 0;
-        ready = data.size();
+        nextByte = ready = 0;
+        restorePending = true;
         return true;
     }
 
@@ -87,6 +87,8 @@ class SpringboardGps {
     std::string data, command;
     size_t nextByte{}, ready{};
     uint64_t lastSecond{UINT64_MAX};
+    uint64_t paceStart{};
+    bool restorePending{}, drainingRestore{};
     uint16_t divisor{};
     uint8_t ier{}, lcr{}, mcr{}, scratch{}, fcr{}, efr{};
     bool txInterrupt{true}, replyPending{};

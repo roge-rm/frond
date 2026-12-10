@@ -93,6 +93,9 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     virtual EmSPISlave* GetSPI2Slave(void);
     virtual EmSPISlave* GetSPI1Slave(void);
     virtual bool Spi1ReceivesWord(uint16, uint16, uint16) { return true; }
+    // Visor and Treo boards: UART2 TX read clear, PDPOL on the keyboard IRQ, timer 1 capture
+    // IRQ and SPI1 IRQ update on spiIntCS writes. Other VZ boards keep Cloudpilot's behaviour.
+    virtual bool HandspringBoard() const { return false; }
 
     virtual void MarkScreen();
     virtual void UnmarkScreen();

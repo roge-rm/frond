@@ -112,6 +112,8 @@ void SpringboardGps::Reset() {
     replyPending = false;
     nextByte = ready = 0;
     lastSecond = UINT64_MAX;
+    paceStart = 0;
+    restorePending = drainingRestore = false;
     divisor = 0;
     ier = lcr = mcr = scratch = fcr = efr = 0;
     txInterrupt = true;
@@ -120,15 +122,24 @@ void SpringboardGps::Reset() {
 void SpringboardGps::Service(uint64_t now) {
     if (!(ier & 1)) return;
     const auto second = now / nsPerSecond;
-    if (second != lastSecond && nextByte == ready) {
+    if (restorePending) {
+        // Bytes saved mid-stream keep arriving at 4800 baud from the first service after a load.
+        restorePending = false;
+        drainingRestore = true;
+        paceStart = now;
+        lastSecond = second;
+    }
+    if (second != lastSecond && nextByte == ready && (!drainingRestore || ready == data.size())) {
         data = replyPending ? "$$\r\n" : "";
         replyPending = false;
         data += Sentences(second);
         ready = nextByte = 0;
         lastSecond = second;
+        paceStart = second * nsPerSecond;
+        drainingRestore = false;
     }
-    if (second == lastSecond)
-        ready = std::max(ready, std::min(data.size(), size_t(now % nsPerSecond * bytesPerSecond / nsPerSecond)));
+    if (second == lastSecond || drainingRestore)
+        ready = std::max(ready, std::min(data.size(), size_t((now - paceStart) * bytesPerSecond / nsPerSecond)));
 }
 
 uint8_t SpringboardGps::Interrupt() const {

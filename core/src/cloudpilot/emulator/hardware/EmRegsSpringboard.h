@@ -69,6 +69,16 @@ class EmRegsSpringboard : public EmRegs {
    private:
     template <typename T> void SaveCard(T& state);
     void ResetCard();
+    struct CardParts {
+        std::unique_ptr<SpringPortModem> modem;
+        std::unique_ptr<SpringboardNetwork> network;
+        std::unique_ptr<SpringboardGps> gps;
+        std::unique_ptr<SpringboardCamera> camera;
+        std::unique_ptr<SpringboardMiniJam> miniJam;
+        bool innoPak{false};
+    };
+    CardParts IdentifyWords(const std::vector<uint16>& image) const;
+    void ApplyParts(CardParts parts);
     void IdentifyCard();
     unsigned CardCapacity() const;
     unsigned InnoPakOffset(emuptr address) const;

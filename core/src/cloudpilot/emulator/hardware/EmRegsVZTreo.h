@@ -53,6 +53,7 @@ class EmRegsVZTreo : public EMPalmVZWithSD<EmRegsVZ> {
     bool SupportsImageInSlot(EmHAL::Slot slot, uint32 blocksTotal) override;
     uint8 GetKeyBits() override;
     bool PortDPolarityInverts() const override { return true; }
+    bool HandspringBoard() const override { return true; }
 
    private:
     template <typename T> void SaveRadio(T& state);

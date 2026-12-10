@@ -1582,6 +1582,22 @@ long EmDevice::HardwareID(void) const {
 
 bool EmDevice::HasGordonCard() const { return fDeviceID == kDevicePalmPilotGordon || fDeviceID == kDevicePilotGordon; }
 
+bool EmDevice::HasSpringboard() const {
+    switch (fDeviceID) {
+        case kDeviceVisor:
+        case kDeviceVisorDeluxe:
+        case kDeviceVisorSolo:
+        case kDeviceVisorPlatinum:
+        case kDeviceVisorEdge:
+        case kDeviceVisorPrism:
+        case kDeviceVisorNeo:
+        case kDeviceVisorPro:
+            return true;
+        default:
+            return false;
+    }
+}
+
 /***********************************************************************
  *
  * FUNCTION:    EmDevice::HardwareSubID

@@ -588,7 +588,6 @@ namespace {
         {sysTrapHwrBattery, HeadpatchHwrBattery, TailpatchHwrBattery},
         {sysTrapSysLibLoad, HeadpatchSysLibLoad, NULL},
         {sysTrapSysLibFind, HeadpatchSysLibFind, NULL},
-        {sysTrapWinDrawBitmap, HeadpatchMiniJamSplash, NULL},
         {sysTrapMemPtrNew, HeadpatchM520UsbReceiveAllocate, NULL},
         {sysTrapSerialDispatch, HeadpatchM520UsbReceiveBuffer, NULL},
         {sysTrapHwrIRQ4Handler, HeadpatchHwrIRQ4Handler, TailpatchHwrIRQ4Handler},
@@ -599,3 +598,7 @@ namespace {
 }  // namespace
 
 EmPatchModuleSys::EmPatchModuleSys() { LoadProtoPatchTable(protoPatchTable); }
+
+void EmPatchModuleSys::SetDevicePatches(bool springboard) {
+    SetHeadpatch(sysTrapWinDrawBitmap, springboard ? HeadpatchMiniJamSplash : NULL);
+}

@@ -83,6 +83,13 @@ void EmPatchModule::LoadProtoPatchTable(ProtoPatchTableEntry *protoPatchTable) {
     }
 }
 
+void EmPatchModule::SetHeadpatch(uint16 trapWord, HeadpatchProc proc) {
+    uint16 index = ::SysTrapIndex(trapWord);
+    if (::IsLibraryTrap(index)) index -= SysTrapIndex(sysLibTrapBase);
+    if (index >= fHeadpatches.size()) fHeadpatches.resize(index + 1);
+    fHeadpatches[index] = proc;
+}
+
 Err EmPatchModule::GetHeadpatch(uint16 index, HeadpatchProc &procP) {
     Err err = kPatchErrInvalidIndex;
     procP = NULL;
