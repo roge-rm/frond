@@ -6,7 +6,10 @@
 // Fast only: the WinCE kernel's slot clear and slot restore, run natively (Env::Hle in jit_dynarmic.cpp).
 // On each switch away from a process the kernel clears the L1 entries of every slot the new thread can't
 // reach (memset of 32 words a slot) and flushes the TLBs; the data abort handler puts a 4 MB block's four
-// coarse entries back when the process touches the slot again. The native code makes the same stores and
+// coarse entries back when the process touches the slot again. The abort itself is still taken by the
+// interpreter; the vector at ffff0010 then runs natively up to the handler's return (vector, branch,
+// handler, restore and ldm^) for a section fault above 32 MB from a non-Thumb mode other than abort.
+// The native code makes the same stores and
 // flushes, leaves the registers, flags and stack words the real code leaves, and charges the ticks of the
 // instructions the real path runs. Only the paths nearly every call takes; anything else runs the real code.
 // Matched by the routines' instruction words at their addresses, so an unknown kernel runs the real code.
@@ -81,7 +84,20 @@ constexpr uint32_t kRestore3[] = {0xe1a03384, 0xe1a03ea3, 0xe7903103, 0xe1b01003
                                   0xe5832000, 0xe2822b01, 0xe2844004, 0xe2511001, 0x1afffff9, 0xe3a00001, 0xe8bd4070,
                                   0xe12fff1e};
 
-constexpr uint32_t kClearHead = 0x800128e0, kRestoreHead = 0x800132b8;
+// The data abort entry: the high vector at ffff0010 loads pc from ffff03f0 (8004787c), which branches to the handler
+// at 8000f2a0. The handler pushes r0-r3, r12 and the aborted pc on the abort stack, reads FAR, FSR and the PID, and
+// for a translation fault (status 4, 5 or 7) calls the slot restore through lit 800101a4. When that maps the block it
+// returns to the aborted instruction with LDM^ (8000f2ec), which puts r0-r3 and r12 back and CPSR = SPSR.
+constexpr uint32_t kVector[] = {0xe59ff3d8};
+constexpr uint32_t kVectorLit[] = {0x8004787c};
+constexpr uint32_t kAbortBranch[] = {0xeaff1e87};
+constexpr uint32_t kAbort[] = {0xe24ee008, 0xe92d500f, 0xe28e0dd2, 0xe3500080, 0x3b00004b, 0xee160f10, 0xee151f10,
+                               0xee1d2f10, 0xe31004fe, 0x01800002, 0xe201300f, 0xe3530004, 0x13530005, 0x13530007,
+                               0x13a00000, 0x059fcec0, 0x01a0e00f, 0x012fff1c, 0xe1100000, 0x18fd900f};
+constexpr uint32_t kAbortLit[] = {0x800132b8};
+
+constexpr uint32_t kClearHead = 0x800128e0, kRestoreHead = 0x800132b8, kAbortHead = 0xffff0010;
+constexpr uint32_t kAbortReturn = 0x8000f2e8;  // the handler's lr while it calls the restore
 constexpr uint32_t kLitFlag = 0x80012a0c, kLitProcs = 0x80012a10, kLitMask = 0x80012a14;
 constexpr uint32_t kLitAttr = 0x80013440, kLitProcs2 = 0x80013448, kLitMask2 = 0x80013454;
 constexpr uint32_t kCurThread = 0xffffc894, kL1 = 0xfffd0000;
@@ -99,6 +115,11 @@ constexpr Range kRestoreRanges[] = {
     {0x800133a4, kRestore3, sizeof kRestore3 / 4},
 };
 
+constexpr Range kAbortRanges[] = {
+    {kAbortHead, kVector, 1},          {0xffff03f0, kVectorLit, 1}, {0x8004787c, kAbortBranch, 1},
+    {0x8000f2a0, kAbort, sizeof kAbort / 4}, {0x800101a4, kAbortLit, 1},
+};
+
 // The paths, piece by piece.
 enum SegId : uint8_t {
     clearA, clearA0, clearB, clearTestClear, clearTestSet, clearSet, clearAfter, clearTailMore, clearTailLast,
@@ -107,6 +128,7 @@ enum SegId : uint8_t {
     flush1, irqOffWasOn, irqOffWasOff, irqBackOn, irqStaysOff, flush2, flush3, flush4, flush5, flush6, tlbI, flush7,
     flush8, tlbD, flush9, flush10, flush11,
     restore1, restore2, restore3, restore4, restore5, restore6, restore7, restoreLoopMore, restoreLoopLast, restore8,
+    abortVector, abortBranch, abort1, abort2,
     segCount
 };
 constexpr Seg kSegs[segCount] = {
@@ -127,6 +149,9 @@ constexpr Seg kSegs[segCount] = {
     {0x80013308, 6, (1u << 1) | (1u << 3) | (1u << 5)}, {0x80013320, 10, 0},
     {0x800133a4, 13, (1u << 4) | (1u << 12)}, {0x800133d8, 14, 0}, {0x80013410, 6, 0}, {0x80013410, 6, 1u << 5},
     {0x80013428, 3, 0},
+    // A translation fault above slot 1: blcc, orreq, the cmpne after status 5 and movne fail.
+    {kAbortHead, 1, 0}, {0x8004787c, 1, 0}, {0x8000f2a0, 18, (1u << 4) | (1u << 9) | (1u << 13) | (1u << 14)},
+    {0x8000f2e8, 2, 0},
 };
 
 }  // namespace rx1950
@@ -138,10 +163,11 @@ inline uint32_t wordAt(const Range *ranges, uint32_t n, uint32_t pc) {
     return 0;
 }
 
-// Which routine starts at pc with this first word: 1 the clear, 2 the restore, 0 none.
+// Which routine starts at pc with this first word: 1 the clear, 2 the restore, 3 the data abort vector, 0 none.
 inline int headAt(uint32_t pc, uint32_t word) {
     if (pc == rx1950::kClearHead && word == rx1950::kClear[0]) return 1;
     if (pc == rx1950::kRestoreHead && word == rx1950::kRestore1[0]) return 2;
+    if (pc == rx1950::kAbortHead && word == rx1950::kVector[0]) return 3;
     return 0;
 }
 
@@ -149,6 +175,10 @@ inline const Range *rangesOf(int head, uint32_t *n) {
     if (head == 1) {
         *n = sizeof rx1950::kClearRanges / sizeof rx1950::kClearRanges[0];
         return rx1950::kClearRanges;
+    }
+    if (head == 3) {
+        *n = sizeof rx1950::kAbortRanges / sizeof rx1950::kAbortRanges[0];
+        return rx1950::kAbortRanges;
     }
     *n = sizeof rx1950::kRestoreRanges / sizeof rx1950::kRestoreRanges[0];
     return rx1950::kRestoreRanges;

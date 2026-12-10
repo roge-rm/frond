@@ -197,6 +197,8 @@ const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *pa = nullptr)
 bool cpuJitStoreAllowed(ArmCpu *cpu, uint32_t va);
 uint32_t cpuJitFoldPa(const ArmCpu *cpu, uint32_t pa);
 void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks);
+// Data aborts whose handler and slot restore Fast ran natively (wincehle::rx1950::kAbortHead).
+uint64_t jitWinceHleAborts();
 // The slot cache's filled entries stashed by the HLE's clear, put back by its restore and dropped as changed.
 void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses);
 // Host address of the readable RAM or ROM page holding va, or null.
