@@ -22,12 +22,12 @@ inline UpstreamAFitSize upstreamAWindowFit(UpstreamAModel model, bool jogHidden,
         case UpstreamAModel::s360: return clie(160, 299, 277, 292);
         // 320x320 LCD, 128 silkscreen rows, 108 strip rows.
         case UpstreamAModel::n600c:
-        case UpstreamAModel::n610c: return clie(320, 569, 529, 556);
+        case UpstreamAModel::n610c: return clie(320, 538, 504, 528);
         // The T615C's: 120 silkscreen rows, 102 strip rows.
         case UpstreamAModel::t600c:
         case UpstreamAModel::t625c: return clie(320, 555, 516, 542);
         // 120 silkscreen rows, 92 strip rows.
-        case UpstreamAModel::sj22: return clie(320, 543, 508, 532);
+        case UpstreamAModel::sj22: return clie(320, 539, 504, 528);
         // 160x160 LCD, 60 silkscreen rows and the strip at 2 units a pixel.
         case UpstreamAModel::palmVII:
         case UpstreamAModel::palmVIIx:

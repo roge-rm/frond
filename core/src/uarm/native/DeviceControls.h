@@ -1187,16 +1187,16 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdDown, {138,53,44,25}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {138,28,44,50}},
         clieJogKey(0,-448),clieJogKey(1,-448),clieJogKey(2,-448),clieJogKey(3,-448),
     };
-    // N600C and N610C under the 320-wide screen, 1 unit per pixel, from the N610C's front: the
-    // screen glass runs on under the silkscreen as a navy band, then a chrome band holds the S320's
-    // oval keys and an hourglass rocker. Power is below the band, left out with the chin.
+    // N600C and N610C under the 320-wide screen, 1 unit per pixel, from the N610C's front: a chrome
+    // band under the silkscreen holds the S320's oval keys and an hourglass rocker. The navy glass
+    // band with the logo between them is left out. Power is below the band, left out with the chin.
     static const DeviceButton clieN6xx[] = {
-        {keyIdHard1, {34,49,42,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {88,49,42,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {190,49,42,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {244,49,42,30}, "Memo Pad", DeviceControlIcon::memo, 15},
-        {keyIdUp, {137,40,46,26}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {137,40,46,52}},
-        {keyIdDown, {137,66,46,26}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {137,40,46,52}},
+        {keyIdHard1, {34,21,42,30}, "Date Book", DeviceControlIcon::calendar, 15},
+        {keyIdHard2, {88,21,42,30}, "Address", DeviceControlIcon::phone, 15},
+        {keyIdHard3, {190,21,42,30}, "To Do", DeviceControlIcon::tasks, 15},
+        {keyIdHard4, {244,21,42,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdUp, {137,12,46,26}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {137,12,46,52}},
+        {keyIdDown, {137,38,46,26}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {137,12,46,52}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
     };
     static const DeviceControlProfile s300Profile{320,112,clieS3xx,std::size(clieS3xx),{0,0,0,0},0,{0,0,0,0},
@@ -1205,7 +1205,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                   DeviceControlStyle::clieS320,0.5f,2,0,0,clieJogTab(-448,208),clieJogWidth,0,0,152};
     static const DeviceControlProfile s360Profile{320,112,clieS3xx,std::size(clieS3xx),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::clieS360,0.5f,2,0,0,clieJogTab(-448,208),clieJogWidth,0,0,152};
-    static const DeviceControlProfile n610cProfile{320,108,clieN6xx,std::size(clieN6xx),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile n610cProfile{320,80,clieN6xx,std::size(clieN6xx),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::n610c,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
     // CLIE PEG-T600C and T625C: the T615C's bar, the T600C in dark navy and the T625C a cooler silver.
     static const DeviceControlProfile t600cProfile=[] {auto p=t615cProfile;p.style=DeviceControlStyle::t600c;return p;}();
@@ -1213,18 +1213,18 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // CLIE PEG-SJ22 under its 320-wide screen, 1 unit per pixel, measured from a straight-on photo: the
     // black face carries on under the silkscreen, then a row of four flat silver keys with their icons
     // printed on them (Date Book, Address, To Do, Memo Pad) in two pairs either side of a square
-    // rocker split across its middle, then the silver lip. The Jog Dial and Back sit beside the
-    // upper LCD.
+    // rocker split across its middle, then the silver lip. The logo band above the keys is left out.
+    // The Jog Dial and Back sit beside the upper LCD.
     static const DeviceButton sj22[] = {
-        {keyIdHard1, {12,38,52,26}, "Date Book", DeviceControlIcon::calendar, 6},
-        {keyIdHard2, {68,38,54,26}, "Address", DeviceControlIcon::phone, 6},
-        {keyIdHard3, {198,38,54,26}, "To Do", DeviceControlIcon::tasks, 6},
-        {keyIdHard4, {256,38,52,26}, "Memo Pad", DeviceControlIcon::memo, 6},
-        {keyIdUp, {138,37,44,17}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {138,37,44,34}},
-        {keyIdDown, {138,54,44,17}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {138,37,44,34}},
+        {keyIdHard1, {12,22,52,26}, "Date Book", DeviceControlIcon::calendar, 6},
+        {keyIdHard2, {68,22,54,26}, "Address", DeviceControlIcon::phone, 6},
+        {keyIdHard3, {198,22,54,26}, "To Do", DeviceControlIcon::tasks, 6},
+        {keyIdHard4, {256,22,52,26}, "Memo Pad", DeviceControlIcon::memo, 6},
+        {keyIdUp, {138,20,44,15}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {138,20,44,30}},
+        {keyIdDown, {138,35,44,15}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {138,20,44,30}},
         clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
     };
-    static const DeviceControlProfile sj22Profile{320,92,sj22,std::size(sj22),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile sj22Profile{320,88,sj22,std::size(sj22),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::sj22,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
     // Palm VII and VIIx, and the TRGpro: the IIIx's keys, rocker and teal power key on the same body,
     // the VIIs in a mid charcoal and the TRGpro in a warm dark grey.
@@ -2518,9 +2518,7 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 
 // Printed silkscreen under the LCD. Taps on it reach the guest as pen input; these
 // rectangles only place the artwork.
-enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications,
-                             // A printed button with no glyph (the Acer s11's four small keys).
-                             blank };
+enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
 enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism,
                              tungstenT, clieMono, acerS11 };
@@ -2804,18 +2802,15 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     static const DeviceSilkscreen i705Silkscreen{320,120,i705,std::size(i705),{54,8,124,112},{178,8,88,112},
                                                  SilkscreenStyle::m125,2};
     // Acer s11: the ROM's SilkScreenSC 'silk' 19000, doubled from row 160: narrow Home, Menu, Calc
-    // and Find columns, contrast (0x123) in the writing area's top left corner, and four small keys
-    // (0x1801-0x1803, 0x1805) in a column left of it, printed as plain buttons (ASSUMPTION: what
-    // they launch isn't known). The panel ends at Palm OS row 230.
+    // and Find columns and contrast (0x123) in the writing area's top left corner. The table's four
+    // small keys left of the writing area (0x1801-0x1803, 0x1805: keyboard, keyboard, Zhuyin input
+    // and dictionary in the Acer system extension) aren't printed on the English s10/s11, so they
+    // stay unprinted tap spots. The panel ends at Palm OS row 230.
     static const SilkscreenButton acerS11[] = {
         {{0,22,34,42}, "Home", SilkscreenIcon::home},
         {{0,90,34,42}, "Menu", SilkscreenIcon::menu},
         {{286,22,34,42}, "Calc", SilkscreenIcon::calc},
         {{286,90,34,42}, "Find", SilkscreenIcon::find},
-        {{40,20,32,24}, "Acer key 1", SilkscreenIcon::blank},
-        {{40,50,32,24}, "Acer key 2", SilkscreenIcon::blank},
-        {{40,80,32,24}, "Acer key 3", SilkscreenIcon::blank},
-        {{40,110,32,24}, "Acer key 4", SilkscreenIcon::blank},
         {{76,16,18,16}, "Contrast", SilkscreenIcon::contrast},
         {{76,120,18,16}, "Letter keyboard", SilkscreenIcon::letters},
         {{262,120,18,16}, "Number keyboard", SilkscreenIcon::numbers},
