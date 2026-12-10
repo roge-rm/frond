@@ -176,6 +176,7 @@ class RunningModel(
             activity.runOnUiThread {
                 if (!waitingForGdb) return@runOnUiThread
                 waitingForGdb = false
+                springboardGps?.refresh()
                 readCard()
                 readZaurusSdFamily()
                 readCfNetworkCard()
@@ -581,6 +582,116 @@ class RunningModel(
                 Cards.putInFailed(sessions, dir, to, n)
                 throw e
             }
+        }
+    }
+
+    internal val springboardGps = if (device.springboard && link != null)
+        SpringboardLocation(activity.applicationContext, activity.lifecycleScope, link) else null
+
+    fun setGpsForeground(foreground: Boolean) {
+        springboardGps?.setForeground(foreground)
+    }
+
+    var springboardState by mutableStateOf<String?>(null)
+        private set
+
+    var springboardMmc by mutableStateOf<Pair<Long, Long>?>(null)
+        private set
+
+    fun readSpringboard() {
+        val l = link ?: return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("springboard-state") }
+            if (reply.ok) springboardState = reply.message
+            val mmc = withContext(Dispatchers.IO) { l.request("springboard-mmc-state") }
+            val sizes = mmc.message.split(' ')
+            springboardMmc = if (mmc.ok && sizes.size >= 4) {
+                (sizes[1].toLongOrNull() ?: 0L) to (sizes[3].toLongOrNull() ?: 0L)
+            } else null
+            val camera = withContext(Dispatchers.IO) { l.request("camera-state") }
+            cameraFromCore(if (camera.ok) camera.message else "unavailable")
+            springboardGps?.refresh()
+        }
+    }
+
+    fun attachSpringboard(uri: Uri, replace: Boolean = false) = device("Reading image", "Couldn't attach the Springboard image", false) { l ->
+        springboardImage("Couldn't read the Springboard image.") { image ->
+            val copied = activity.contentResolver.openInputStream(uri)?.use {
+                BoundedCardImage.copy(it, image, 8L * 1024 * 1024)
+            } == true
+            if (!copied) return@springboardImage "Choose a supported Springboard ROM or image."
+            val reply = l.request(if (replace) "springboard-replace" else "springboard-attach", image.path)
+            if (reply.ok) {
+                activity.lifecycleScope.launch { readSpringboard() }
+                null
+            } else reply.message
+        }
+    }
+
+    fun changeSpringboard(insert: Boolean) = device("Changing module", "Couldn't change the Springboard module", false) { l ->
+        val reply = l.request(if (insert) "springboard-insert" else "springboard-eject")
+        if (reply.ok) {
+            activity.lifecycleScope.launch { readSpringboard() }
+            null
+        } else reply.message
+    }
+
+    fun exportSpringboard(uri: Uri) = device("Exporting image", "Couldn't export the Springboard image", false) { l ->
+        springboardImage("Couldn't write the Springboard image.") { image ->
+            val reply = l.request("springboard-export", image.path)
+            if (!reply.ok) return@springboardImage reply.message
+            val output = activity.contentResolver.openOutputStream(uri, "wt")
+                ?: return@springboardImage "Couldn't open the chosen file."
+            output.use { out -> image.inputStream().use { it.copyTo(out) } }
+            null
+        }
+    }
+
+    fun mountMiniJamMmc(slot: String, uri: Uri) = device("Reading image", "Couldn't insert the MMC image", false) { l ->
+        springboardImage("Couldn't read the MMC image.") { image ->
+            val copied = activity.contentResolver.openInputStream(uri)?.use {
+                BoundedCardImage.copy(it, image, 64L * 1024 * 1024)
+            } == true
+            if (!copied) return@springboardImage "Choose a raw MMC image up to 64 MiB."
+            val reply = l.request("springboard-mmc-mount", "$slot ${image.path}")
+            if (reply.ok) {
+                activity.lifecycleScope.launch { readSpringboard() }
+                null
+            } else reply.message
+        }
+    }
+
+    fun ejectMiniJamMmc(slot: String) = device("Ejecting MMC", "Couldn't eject the MMC", false) { l ->
+        val reply = l.request("springboard-mmc-discard", slot)
+        if (reply.ok) {
+            activity.lifecycleScope.launch { readSpringboard() }
+            null
+        } else reply.message
+    }
+
+    fun exportMiniJamMmc(slot: String, uri: Uri) = device("Exporting image", "Couldn't export the MMC image", false) { l ->
+        springboardImage("Couldn't write the MMC image.") { image ->
+            val reply = l.request("springboard-mmc-export", "$slot ${image.path}")
+            if (!reply.ok) return@springboardImage reply.message
+            val output = activity.contentResolver.openOutputStream(uri, "wt")
+                ?: return@springboardImage "Couldn't open the chosen file."
+            output.use { out -> image.inputStream().use { it.copyTo(out) } }
+            null
+        }
+    }
+
+    private fun springboardImage(error: String, work: (File) -> String?): String? {
+        return try {
+            val image = File.createTempFile("springboard-", ".img", activity.cacheDir)
+            try {
+                work(image)
+            } finally {
+                image.delete()
+            }
+        } catch (_: java.io.IOException) {
+            error
+        } catch (_: SecurityException) {
+            error
         }
     }
 
@@ -1260,27 +1371,32 @@ class RunningModel(
     fun microphoneDenied() { changeMicrophone(false); microphone = "off Permission denied" }
 
     // The camera's source as the app chose it, and the core's camera-state.
+    private var springboardCameraFitted by mutableStateOf(false)
+    val cameraAvailable: Boolean get() = device.camera || springboardCameraFitted
+
     var camera by mutableStateOf(CameraFrames.Choice.PATTERN)
         private set
     var cameraState by mutableStateOf("pattern")
         private set
 
     fun readCamera() {
-        if (!device.camera) return
+        if (!device.camera && !device.springboard) return
         activity.lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) { link?.request("camera-state", timeoutSeconds = 10) }
             if (state?.ok == true) cameraFromCore(state.message)
+            else if (device.springboard) cameraFromCore("unavailable")
         }
     }
 
     // The core's state changed; anything but frames means the feed has stopped.
     fun cameraFromCore(state: String) {
-        cameraState = state
+        if (device.springboard) springboardCameraFitted = state != "unavailable"
+        cameraState = if (state == "unavailable") "pattern" else state
         if (!CameraFrames.stillFeeding(state)) camera = CameraFrames.Choice.PATTERN
     }
 
     fun chooseCamera(choice: CameraFrames.Choice, picture: android.net.Uri? = null) {
-        if (!device.camera || FrondActivity.running !== microphoneOwner) return
+        if (!cameraAvailable || FrondActivity.running !== microphoneOwner) return
         microphoneOwner?.chooseCamera(choice, picture)
     }
 
@@ -1919,6 +2035,24 @@ class RunningModel(
             val reply = withContext(Dispatchers.IO) { l.request("psion-case", timeoutSeconds = 5) }
             if (reply.ok && link === l) psionCase = reply.message
         }
+    }
+
+    var treoLid by mutableStateOf<String?>(null)
+        private set
+
+    fun readTreoLid() {
+        val l = link ?: return
+        if (!device.runs(Device.LID) || waitingForGdb) return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("treo-lid", timeoutSeconds = 5) }
+            if (reply.ok && link === l) treoLid = reply.message
+        }
+    }
+
+    fun changeTreoLid(open: Boolean) = device("Moving lid", "Couldn't move the lid", false) { l ->
+        val reply = l.request("treo-lid", if (open) "open" else "closed", timeoutSeconds = 5)
+        if (reply.ok) activity.runOnUiThread { treoLid = reply.message }
+        if (reply.ok) null else reply.message
     }
 
     fun changePsionCase(open: Boolean) = device("Moving case", "Couldn't move the case", false) { l ->

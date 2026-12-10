@@ -19,7 +19,7 @@ namespace frondRadio {
 // A local baseband. UART and radio time are provided by the board.
 class GsmModem {
 public:
-    enum class Protocol { broadcom, deviceEmulator, netPad };
+    enum class Protocol { broadcom, deviceEmulator, netPad, wavecom };
     explicit GsmModem(std::unique_ptr<frondNet::IpNetwork> network,
                       std::unique_ptr<CellularLink> link = {},
                       Protocol protocol = Protocol::broadcom);
@@ -50,6 +50,7 @@ public:
     static constexpr uint32_t voiceRate = 8000;
     bool PacketDataConnected() const;
     bool Pending() const { return !out.empty(); }
+    size_t BytesPending() const { return out.size(); }
     int Read();
     bool SetMessagingRouter(std::shared_ptr<MessagingRouter> router, std::string_view number, MessagingCapabilities capabilities);
     void SetTrace(bool enabled) { trace = enabled; }
@@ -70,6 +71,7 @@ public:
             dataChannel >= channelCount || operatorFormat > 2 ||
             startupValue > static_cast<uint8_t>(Startup::Registered) ||
             callValue > static_cast<uint8_t>(Call::Active) || !mux.State(helper)) return false;
+        if (protocol == Protocol::wavecom && !BufferState(helper, wavecomPacket, 2051)) return false;
         if (protocol == Protocol::deviceEmulator) {
             helper.Do8(caifChannel);
             if (caifChannel > 4 || !caif.State(helper)) return false;
@@ -113,6 +115,9 @@ private:
     }
 
     void Frame(const CmuxFrame& frame, uint64_t now);
+    void ReceiveWavecom(uint8_t byte, uint64_t now);
+    void SendWavecom(uint8_t type, const uint8_t* data, size_t size, uint8_t subtype = 0);
+    void WavecomCarrier(bool ready);
     void CaifPacket(const CaifFrame::Bytes& frame, uint64_t now);
     void SendCaif(uint8_t channel, const uint8_t* data, size_t size);
     void Control(const CmuxFrame& frame);
@@ -137,6 +142,8 @@ private:
 
     static constexpr unsigned maxPayload = 31, maxLine = 512;
     static constexpr unsigned channelCount = 64;
+    static constexpr unsigned rawDataChannel = channelCount - 1;
+    bool RawData() const { return protocol == Protocol::wavecom && dataChannel == rawDataChannel; }
     // N1 in the netPad EPOC multiplexer defaults.
     static constexpr unsigned netPadPayload = 20;
     unsigned PayloadLimit() const { return protocol == Protocol::netPad ? netPadPayload : maxPayload; }
@@ -149,6 +156,7 @@ private:
     const Protocol protocol;
     Cmux mux{PayloadLimit()};
     CaifFrame caif;
+    std::vector<uint8_t> wavecomPacket;
     uint8_t caifChannel = 0;
     std::array<std::string, channelCount> lines;
     std::array<unsigned, channelCount> smsLength{};

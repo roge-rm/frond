@@ -704,6 +704,17 @@ void UsbBusHost::EnumerationStep(Result result) {
                 step = 8;
                 return StartControl(0x21, 0x22, 1, 0, 0);  // Assert DTR to start the guest's serial handshake.
             }
+            // The Epson companion chip handles control requests itself. The Treo's pair of
+            // bulk FIFO endpoints identifies the HotSync connection in its descriptors.
+            if (vendor == 0x082d && product == 0x0200 && endpointMps[3] && endpointMps[0x84]) {
+                inEndpoint = 4;
+                outEndpoint = 3;
+                portFunction = "hotsync";
+                intEndpoint = 2;
+                intMps = interruptMps[2];
+                intRequestAt = now;
+                break;
+            }
             step = 6;
             // GET_EXT_CONNECTION_INFORMATION, as pilot-link and the Linux visor driver ask.
             return StartControl(0xc2, 4, 0, 0, 20);
@@ -843,14 +854,14 @@ bool UsbBusHost::StartTransaction() {
             StartControl(0xa1, 1, 0, rndisInterface, 1025, Completion::rndisResponse);
             return false;
         }
-        if (now >= intRequestAt) {
-            intRequestAt = (now / frameNs + 1) * frameNs;
-            inFlightEndpoint = uint8_t(0x80 | intEndpoint);
-            if (!Addressed()) return Begin(Token::intIn, unsigned(timeoutBits));
-            unsigned size = 0;
-            const R r = u.PeekIn(inFlightEndpoint, &size);
-            return Begin(Token::intIn, unsigned(r == R::Ack ? transactionBits(std::min<unsigned>(size, intMps)) : r == R::Timeout ? timeoutBits : nakBits));
-        }
+    }
+    if ((rndisMode || (vendor == 0x082d && product == 0x0200 && intMps)) && now >= intRequestAt) {
+        intRequestAt = (now / frameNs + 1) * frameNs;
+        inFlightEndpoint = uint8_t(0x80 | intEndpoint);
+        if (!Addressed()) return Begin(Token::intIn, unsigned(timeoutBits));
+        unsigned size = 0;
+        const R r = u.PeekIn(inFlightEndpoint, &size);
+        return Begin(Token::intIn, unsigned(r == R::Ack ? transactionBits(std::min<unsigned>(size, intMps)) : r == R::Timeout ? timeoutBits : nakBits));
     }
     if (!inEndpoint) {
         if (now < requeryAt) {

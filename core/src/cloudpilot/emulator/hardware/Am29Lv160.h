@@ -4,10 +4,11 @@
 #include <cstdint>
 #include <cstring>
 
-// AMD Am29LV160BB in x16 mode. Command addresses below are word addresses.
-class Am29Lv160 {
+// AMD Am29LV bottom-boot parts in x16 mode. Command addresses are word addresses.
+template <unsigned Size, uint16_t Id>
+class Am29LvBottomBoot {
    public:
-    static constexpr unsigned kSize = 2u << 20;
+    static constexpr unsigned kSize = Size;
     enum class State : uint8_t {
         array, unlock1, unlock2, id, query, idQuery, program, erase, erase1, erase2,
         bypass, bypassProgram, bypassExit, programError, bypassError
@@ -22,7 +23,7 @@ class Am29Lv160 {
             case State::id:
                 switch (word & 0xff) {
                     case 0: value = 0x0001; break;
-                    case 1: value = 0x2249; break;
+                    case 1: value = Id; break;
                     case 2: value = 0x0000; break;
                     default: value = 0xffff; break;
                 }
@@ -129,8 +130,8 @@ class Am29Lv160 {
         constexpr uint8_t geometry[] = {
             'Q', 'R', 'Y', 2, 0, 0x40, 0, 0, 0, 0, 0,
             0x27, 0x36, 0, 0, 4, 0, 10, 0, 5, 0, 4, 0,
-            21, 2, 0, 0, 0, 4,
-            0, 0, 0x40, 0, 1, 0, 0x20, 0, 0, 0, 0x80, 0, 30, 0, 0, 1
+            Size == (1u << 20) ? 20 : 21, 2, 0, 0, 0, 4,
+            0, 0, 0x40, 0, 1, 0, 0x20, 0, 0, 0, 0x80, 0, uint8_t((Size >> 16) - 2), 0, 0, 1
         };
         // Immediate erases, with no sector protection or suspend window.
         constexpr uint8_t extended[] = {'P', 'R', 'I', '1', '0', 0, 0, 0, 0, 0, 0, 0, 0};
@@ -139,5 +140,8 @@ class Am29Lv160 {
         return 0;
     }
 };
+
+using Am29Lv800 = Am29LvBottomBoot<1u << 20, 0x225b>;
+using Am29Lv160 = Am29LvBottomBoot<2u << 20, 0x2249>;
 
 #endif

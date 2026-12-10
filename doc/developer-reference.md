@@ -766,6 +766,8 @@ out/frond-68k iiix.frond --serial pty
 | `--tone-log` | Print each tone change (`tone: HZ Hz duty D at S s`). |
 | `--modem-sync off\|pty\|tcp:PORT\|unix:PATH\|sync` | frond-68k uses this endpoint for a modem call to 4687962. Use `sync` for Sync Manager or a host endpoint for pilot-link. Devices with the `modem` capability. |
 | `--serial off\|pty\|tcp:PORT\|unix:PATH\|modem`, `--irda off\|pty\|tcp:PORT\|unix:PATH\|phone` | Connect the serial port or infrared to a host PTY, a loopback TCP listener or a Unix socket. The PTY path is printed. `modem` puts the snap-on modem on the serial port (devices with the `modem` capability): any number dialled connects at 33600 to a PPP server with slirp behind it, guest 10.0.2.15, DNS 10.0.2.3. `phone` puts a mobile phone with the same modem on the IR port (devices with the `irPhone` capability, Palm OS 3.3 or later), reached over IrCOMM. |
+| `--springboard-attach FILE` | Fit a Springboard image at startup when the Visor has no module. |
+| `--springboard-location LAT,LON\|host` | Set the attached GPS module to manual coordinates in decimal degrees, or wait for a host fix. |
 | `--gdb PORT` | Start the GDB stub on 127.0.0.1:PORT, see below. |
 | `--desktop-socket PATH` | Connect to the desktop's control socket, see [Control socket](#control-socket). The console is off then. |
 | `--save-on-disconnect FILE` | As on the ARM core. |
@@ -823,6 +825,8 @@ Read from standard input, one per line, unless `--desktop-socket` is used. Paths
 The framing, the replies and the events are the same as for `frond`. `frond-68k` answers these: `keyboard-grab` (`on` or `off`), `device-state`, `guest-ready`, `replay-state`, `input-replay`, `save`, `install`, `export`, `export-db`, `db-list`, `launch-app`, `reset`, `hard-reset`, `quit`, `serial-state`, `serial-mode`, `irda-state`, `irda-mode`, `irda-stats`, `irda-sync-support`, `serial-stats`, `modem-sync`, `speed-state`, `display` (`contrast=` and `smooth=`), `sound-state`, `sound-mode`, `audio-on`, `audio-off`, and the 68k Palms' own `hotsync`, `speed` (`original` or `uncapped`), `backlight-state` and `gdb-start`, `gdb-stop`, `gdb-state`. `guest-ready` and the commands that need Palm OS answer `not-ready` until the UI is up. `install`, `export`, `export-db`, `db-list` and `launch-app` wait for the app's event loop as on the console, holding back later requests, and answer `not-ready` with the reason if it doesn't come, or `asleep` when the Palm is asleep (`db-list` without `wake` doesn't wake it), as on `frond`. `window-id` is answered as on `frond`. Events are `ready`, `close`, `shortcut`, `serial` and `infrared`.
 
 What a 68k Palm doesn't have answers as absent to the state queries the desktop asks every device (`network-state` `disabled`, `hold-state` `unavailable`, `keyboard-state` `detached` unless the Palm Portable Keyboard is on the serial port, `usb-state` `off`, `sd-state` `none`, `microphone-state` and `microphone-epoch` `off` and `0`; `sd-state` is `none` on the ones without a card slot) and with `unsupported` to the rest: `usb-mode`, `bluetooth-state`, `bluetooth-mode`, `hold`, `keyboard-attach`, `keyboard-key` (without the Palm Portable Keyboard), `microphone-mode`, `network-mode` (other than `disabled`), `guest-orientation`, `rotate`, `replay-snapshots`, `sd-*` and `ms-*`.
+
+Visor slot commands are `springboard-state`, `springboard-attach FILE`, `springboard-eject`, `springboard-insert` and `springboard-export FILE`. Export the ejected module and any mounted MMC images you want to keep before discarding them with `springboard-replace FILE`. `springboard-network` reports the module's PPP state. The GPS commands are `springboard-location-state`, `springboard-location manual LAT,LON`, `springboard-location host` and `springboard-host-fix LAT,LON`. Send `springboard-host-fix` without a position to clear the live fix. MiniJam commands are `springboard-mmc-state`, `springboard-mmc-mount SLOT FILE`, `springboard-mmc-discard SLOT` and `springboard-mmc-export SLOT FILE`, with slots A and B.
 
 ### Debugging 68k apps with GDB
 
@@ -931,6 +935,9 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_JIT_TTB_GUARD` | `0` makes the Zaurus Fast engine drop user code pages Linux unmaps instead of keeping them behind a page guard. |
 | `FROND_JIT_NO_KEEP` | Any value turns off the ARM920T (Zodiac) Fast engine's keeping of page table word records. |
 | `FROND_JIT_XSCALE_FULL_MAP` | Set to `1` to check all compiled code pages on XScale FCSE mapping checks. |
+| `FROND_JIT_NO_MVA` | Set to `1` to key ARM920T and XScale Fast maps by virtual address in FCSE mode and discard low entries on each FCSE PID change. |
+| `FROND_JIT_NO_SUBPAGED` | Set to `1` to disable XScale's Fast map entries for pages with 1 KiB subpages. |
+| `FROND_JIT_NO_STORE_WORDS` | Set to `1` to disable the ARM920T Fast path for stores to writable words on RAM pages that hold code. |
 | `FROND_JIT_FASTMEM` | Set to `1` on arm64 with 4 KiB pages to let generated code reach guest memory through the reserved arena directly. Off by default. |
 | `FROND_JIT_FASTMEM_VERIFY` | Any value but empty or `0` reserves that arena on any host and checks its mapping against the JIT's page tables, stopping on a mismatch. For tests. |
 | `FROND_PXA270_IRQ_MASK` | Set to `1` to check IRQ and FIQ against their own CPSR masks on PXA270 devices (the ARM920T checks them that way already). Used by the JIT differential test. |

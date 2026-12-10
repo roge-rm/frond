@@ -24,6 +24,7 @@ public:
 
     // Each end binds its own localhost port and accepts only the other end.
     static std::unique_ptr<CellularLink> Local(std::string_view ports);
+    static std::unique_ptr<CellularLink> TestLine();
 };
 
 }

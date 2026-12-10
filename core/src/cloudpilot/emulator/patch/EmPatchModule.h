@@ -34,6 +34,7 @@ class EmPatchModule {
 
    protected:
     void LoadProtoPatchTable(ProtoPatchTableEntry *protoPatchTable);
+    void SetHeadpatch(uint16 trapWord, HeadpatchProc proc);
 
    private:
     vector<HeadpatchProc> fHeadpatches;

@@ -31,7 +31,8 @@ void Trace(const char* direction, const uint8_t* bytes, size_t size) {
 }
 }
 
-CdmaModem::CdmaModem(std::unique_ptr<frondNet::IpNetwork> network) : network(std::move(network)) {
+CdmaModem::CdmaModem(std::unique_ptr<frondNet::IpNetwork> network, Protocol protocol)
+    : protocol(protocol), network(std::move(network)) {
     if (this->network)
         ppp = std::make_unique<frondModem::PppServer>(*this->network,
             frondModem::PppServer::Options{.loginPrompt = false});
@@ -45,6 +46,11 @@ void CdmaModem::SetPower(bool enabled, uint64_t) {
     online = dataActive = escaped = dropping = false;
     line.clear();
     frame.clear();
+    treo300EventSequence = 0;
+    treo300Provisioning = false;
+    treo300ProfileQueries = 0;
+    treo300CallResult = 0;
+    treo300CallAt = 0;
     out.clear();
     dataOut.clear();
     if (ppp) ppp->HangUp();
@@ -85,11 +91,14 @@ void CdmaModem::ReceiveData(uint8_t byte, uint64_t now) {
     else AtByte(byte, now);
 }
 
-void CdmaModem::Receive(uint8_t byte, uint64_t) {
-    if (!powered || IoPaused() || (frame.empty() && byte != control)) return;
+void CdmaModem::Receive(uint8_t byte, uint64_t now) {
+    const bool treo300 = protocol == Protocol::treo300;
+    if (!powered || IoPaused() || (frame.empty() && byte != (treo300 ? 0xc8 : control))) return;
     if (byte == flag) {
-        if (!dropping && !escaped && frame.size() >= 8 && Fcs(frame.data(), frame.size()) == 0xf0b8)
-            Command(frame.data() + 3, frame.size() - 5);
+        if (!dropping && !escaped && frame.size() >= 8 && Fcs(frame.data(), frame.size()) == 0xf0b8) {
+            if (treo300) Treo300Command(frame.data(), frame.size() - 2, now);
+            else Command(frame.data() + 3, frame.size() - 5);
+        }
         frame.clear();
         escaped = dropping = false;
         return;
@@ -99,7 +108,7 @@ void CdmaModem::Receive(uint8_t byte, uint64_t) {
         escaped = true;
         return;
     }
-    if (frame.size() == maxFrame) {
+    if (frame.size() == MaxFrame()) {
         dropping = true;
         return;
     }
@@ -108,7 +117,13 @@ void CdmaModem::Receive(uint8_t byte, uint64_t) {
 }
 
 void CdmaModem::Service(uint64_t now) {
-    if (!dataActive || IoPaused()) return;
+    if (IoPaused()) return;
+    if (treo300CallAt && now >= treo300CallAt) {
+        Treo300CallEvent(treo300CallResult == 1 ? 3 : 2, treo300CallResult == 1 ? 0 : 4);
+        treo300CallAt = 0;
+        if (treo300CallResult == 2) treo300CallResult = 0;
+    }
+    if (!dataActive) return;
     if (now >= nextNetworkPoll) {
         ppp->Service(now);
         nextNetworkPoll = now + 10'000'000;
@@ -153,13 +168,13 @@ void CdmaModem::Text(std::string_view text) {
 }
 
 void CdmaModem::DataStatus(uint8_t state) {
-    Send({0x66, 0, 0, state, 0, 0});
+    if (protocol == Protocol::treo650) Send({0x66, 0, 0, state, 0, 0});
 }
 
 void CdmaModem::SetSignal(uint32_t value) {
     if (value > 31 || signal == value) return;
     signal = value;
-    if (online) ReportSignal();
+    if (online && protocol == Protocol::treo650) ReportSignal();
 }
 
 uint8_t CdmaModem::SignalMagnitude() const {
@@ -190,10 +205,16 @@ void CdmaModem::Send(std::initializer_list<uint8_t> bytes) {
 }
 
 void CdmaModem::Send(const uint8_t* bytes, size_t size) {
-    if (out.size() + 2 * (size + 5) + 1 > maxOutput) return;
     if (trace) Trace("send", bytes, size);
     const uint8_t header[] = {control, 0, 0};
-    uint16_t fcs = Fcs(header, sizeof(header));
+    SendFrame(header, sizeof(header), bytes, size);
+}
+
+void CdmaModem::SendFrame(const uint8_t* header, size_t headerSize,
+                         const uint8_t* bytes, size_t size) {
+    if (out.size() + 2 * (size + headerSize + 2) + 2 > maxOutput) return;
+    if (protocol == Protocol::treo300) out.push_back(flag);
+    uint16_t fcs = Fcs(header, headerSize);
     auto append = [&](uint8_t byte) {
         if (byte == flag || byte == escape) {
             out.push_back(escape);
@@ -201,7 +222,7 @@ void CdmaModem::Send(const uint8_t* bytes, size_t size) {
         }
         out.push_back(byte);
     };
-    for (auto byte : header) append(byte);
+    for (size_t i = 0; i < headerSize; ++i) append(header[i]);
     for (size_t i = 0; i < size; ++i) {
         fcs = UpdateFcs(fcs, bytes[i]);
         append(bytes[i]);
@@ -210,6 +231,93 @@ void CdmaModem::Send(const uint8_t* bytes, size_t size) {
     append(static_cast<uint8_t>(fcs));
     append(static_cast<uint8_t>(fcs >> 8));
     out.push_back(flag);
+}
+
+void CdmaModem::Treo300Send(uint8_t token, uint8_t sequence, uint16_t group, uint8_t command,
+                            const uint8_t* data, size_t size) {
+    const uint8_t header[] = {0xc8, token, sequence, uint8_t(group), uint8_t(group >> 8), command};
+    if (trace) {
+        Trace("send header", header, sizeof(header));
+        if (size) Trace("send body", data, size);
+    }
+    SendFrame(header, sizeof(header), data, size);
+}
+
+void CdmaModem::Treo300Event(uint16_t group, uint8_t command, const uint8_t* data, size_t size) {
+    Treo300Send(0xff, treo300EventSequence, group, command, data, size);
+    // The guest exempts completion notices at 0xef and above from its sequence counter.
+    if (command < 0xef) treo300EventSequence = treo300EventSequence >= 254 ? 0 : treo300EventSequence + 1;
+}
+
+void CdmaModem::Treo300CallEvent(uint8_t command, uint8_t reason) {
+    // The stock call event reader accesses fields through byte 162, including its header.
+    const uint8_t call[160]{1, reason};
+    Treo300Event(0x0201, command, call, sizeof(call));
+}
+
+void CdmaModem::Treo300Command(const uint8_t* bytes, size_t size, uint64_t now) {
+    if (trace) Trace("receive", bytes, size);
+    const uint16_t group = bytes[3] | (uint16_t(bytes[4]) << 8);
+    const uint8_t command = bytes[5];
+    if (group == 0x0503 && command == 0 && size == 7) {
+        online = bytes[6] != 0;
+        if (!online) DisconnectData();
+        Treo300Send(bytes[1], bytes[2], 0x0504, command, nullptr, 0);
+    } else if (group == 0x0503 && command == 1 && size == 6) {
+        // The stock library checks the revision and reads all 154 preference bytes.
+        uint8_t preferences[154]{4, 0x0e, 0};
+        // The virtual NAM enables packet data through the stock serial driver.
+        preferences[7] = preferences[8] = 0xff;
+        constexpr std::string_view carrier = "Frond";
+        std::copy(carrier.begin(), carrier.end(), preferences + 23);
+        constexpr uint8_t lineNumber[]{2, 10, 2, 5, 5, 5, 10, 1, 10, 10};
+        preferences[133] = sizeof(lineNumber);
+        std::copy(std::begin(lineNumber), std::end(lineNumber), preferences + 134);
+        preferences[149] = treo300EventSequence;
+        Treo300Send(bytes[1], bytes[2], 0x0504, command, preferences, sizeof(preferences));
+    } else if (group == 0x0102 && command == 7 && size == 6) {
+        // The service event reports the radio mode, registration and the serving system.
+        const uint8_t service[14]{1, 3, uint8_t(online), 0, 0, 0, 0, 0, 1, 0};
+        Treo300Event(0x0101, 0x0f, service, sizeof(service));
+    } else if (group == 0x0703 && command == 3 && size == 6) {
+        if (treo300ProfileQueries < 2) ++treo300ProfileQueries;
+        // The 1x profile list has fixed 15-byte names after its status bytes.
+        uint8_t profiles[184]{};
+        constexpr std::string_view provisioning = "Provisioning", packetData = "Frond 1x";
+        std::copy(provisioning.begin(), provisioning.end(), profiles + 13);
+        std::copy(packetData.begin(), packetData.end(), profiles + 28);
+        Treo300Send(bytes[1], bytes[2], 0x0704, command, profiles, sizeof(profiles));
+    } else if (group == 0x0202 && command == 0 && size == 52 && online && bytes[6] <= 32) {
+        constexpr std::string_view testLine = "2025550101";
+        const bool testCall = bytes[6] == testLine.size() &&
+                              std::equal(testLine.begin(), testLine.end(), bytes + 7);
+        Treo300CallEvent(0, 0);
+        treo300CallResult = testCall ? 1 : 2;
+        treo300CallAt = now + 350'000'000;
+    } else if (group == 0x0202 && command == 2 && size == 6 && treo300CallResult) {
+        treo300CallResult = 0;
+        treo300CallAt = 0;
+        Treo300CallEvent(2, 0);
+    } else if (group == 0x0903 && command == 0 && size == 6) {
+        const uint8_t nam[]{0, treo300Nam};
+        Treo300Send(bytes[1], bytes[2], 0x0904, command, nam, sizeof(nam));
+    } else if (group == 0x0902 && online) {
+        if (command == 0 && size == 6) {
+            treo300Provisioning = true;
+        } else if (command == 1 && size == 7 && treo300Provisioning) {
+            treo300Provisioning = false;
+        } else if (command == 3 && size == 7 && bytes[6] <= 1 && treo300Provisioning) {
+            treo300Nam = bytes[6];
+        } else if (command == 2 && size == 6 && treo300Provisioning) {
+            const uint8_t accepted[]{1, 0};
+            Treo300Event(0x0901, 2, accepted, sizeof(accepted));
+            return;
+        } else {
+            return;
+        }
+        const uint8_t accepted[]{command, 0};
+        Treo300Event(0x0901, 0xf0, accepted, sizeof(accepted));
+    }
 }
 
 void CdmaModem::Command(const uint8_t* bytes, size_t size) {

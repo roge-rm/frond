@@ -107,6 +107,7 @@ void EmPatchMgr::Initialize(void) {
     if (!patchModuleSys) {
         patchModuleSys = new EmPatchModuleSys();
     }
+    static_cast<EmPatchModuleSys*>(patchModuleSys)->SetDevicePatches(gSession->GetDevice().HasSpringboard());
 
     if (!patchModuleHtal) {
         patchModuleHtal = new EmPatchModuleHtal();

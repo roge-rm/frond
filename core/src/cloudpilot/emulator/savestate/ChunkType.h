@@ -38,7 +38,13 @@ enum class ChunkType : uint32 {
     regsPa1Sound = 0x230,
     regsGordonUART = 0x240,
     pilotFlash = 0x250,
-    regs328Watchdog = 0x260
+    regs328Watchdog = 0x260,
+    prismEeprom = 0x270,
+    springboard = 0x280,
+    regsTreoDisplay = 0x290,
+    regsTreoUsb = 0x2a0,
+    regsTreoGsm = 0x2b0,
+    regsTreoCdma = 0x2c0
 };
 
 #endif  // _CHUNK_TYPE_H_

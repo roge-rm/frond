@@ -433,7 +433,7 @@ void EmPalmOS::InjectSystemEvent(CallROMType& callROM) {
         if (HasKeyboardEvent()) {
             KeyboardEvent evt = keyboardEventQueue.Get();
 
-            if (evt.GetKey() != 0) EvtEnqueueKey(evt.GetKey(), 0, 0);
+            if (evt.GetKey() != 0) EvtEnqueueKey(evt.GetKey(), 0, evt.GetModifiers());
         } else if (HasPenEvent()) {
             PenEvent evt = penEventQueue.Get();
             PointType point;

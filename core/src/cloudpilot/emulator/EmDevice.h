@@ -62,6 +62,7 @@ class EmDevice {
 
     long HardwareID(void) const;
     bool HasGordonCard() const;
+    bool HasSpringboard() const;
     long HardwareSubID(void) const;
 
     string GetMenuString(void) const;

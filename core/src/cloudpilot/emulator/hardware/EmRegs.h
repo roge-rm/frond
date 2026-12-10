@@ -42,7 +42,7 @@ class EmRegs {
     virtual void Load(SavestateLoader<ChunkType>&);
     virtual void Dispose(void);
 
-    void SetBankHandlers(EmAddressBank&);
+    virtual void SetBankHandlers(EmAddressBank&);
     virtual void SetSubBankHandlers(void) = 0;
 
     virtual uint32 GetLong(emuptr address);

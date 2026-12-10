@@ -16,7 +16,9 @@ namespace frondRadio {
 
 class CdmaModem {
 public:
-    explicit CdmaModem(std::unique_ptr<frondNet::IpNetwork> network);
+    enum class Protocol { treo650, treo300 };
+    explicit CdmaModem(std::unique_ptr<frondNet::IpNetwork> network,
+                       Protocol protocol = Protocol::treo650);
     ~CdmaModem();
 
     void SetPower(bool enabled, uint64_t now);
@@ -31,7 +33,11 @@ public:
     }
     void Receive(uint8_t byte, uint64_t now);
     void Service(uint64_t now);
+    uint64_t NextCallEvent() const { return treo300CallAt; }
+    bool Treo300ControlReady() const { return treo300ProfileQueries >= 2; }
     int Read();
+    size_t BytesPending() const { return IoPaused() ? 0 : out.size(); }
+    size_t DataBytesPending() const { return IoPaused() ? 0 : dataOut.size(); }
     void ReceiveData(uint8_t byte, uint64_t now);
     int ReadData();
     bool DataConnected() const { return dataActive; }
@@ -46,9 +52,28 @@ public:
     bool State(Helper& helper) {
         helper.DoBool(powered).DoBool(online).DoBool(dataActive)
             .DoBool(escaped).DoBool(dropping).DoString(line, maxLine);
-        if ((dataActive && (!powered || !online || !ppp)) || !BufferState(helper, frame, maxFrame))
+        if ((dataActive && (!powered || !online || !ppp)) || !BufferState(helper, frame, MaxFrame()))
             return false;
         return QueueState(helper, out) && QueueState(helper, dataOut);
+    }
+
+    template <typename Helper>
+    bool Treo300State(Helper& helper) {
+        helper.Do8(treo300EventSequence).DoBool(treo300Provisioning).Do8(treo300Nam);
+        return treo300EventSequence != 255 && treo300Nam <= 1;
+    }
+
+    template <typename Helper>
+    bool Treo300ProfileState(Helper& helper, bool present) {
+        if (present) helper.Do8(treo300ProfileQueries);
+        else treo300ProfileQueries = treo300EventSequence ? 2 : 0;
+        return treo300ProfileQueries <= 2;
+    }
+
+    template <typename Helper>
+    bool Treo300CallState(Helper& helper) {
+        helper.Do8(treo300CallResult).Do64(treo300CallAt);
+        return treo300CallResult <= 2 && (!treo300CallAt || treo300CallResult);
     }
 
 private:
@@ -71,6 +96,12 @@ private:
     }
 
     void Command(const uint8_t* bytes, size_t size);
+    void Treo300CallEvent(uint8_t command, uint8_t reason);
+    void Treo300Event(uint16_t group, uint8_t command, const uint8_t* data, size_t size);
+    void Treo300Command(const uint8_t* bytes, size_t size, uint64_t now);
+    void SendFrame(const uint8_t* header, size_t headerSize, const uint8_t* bytes, size_t size);
+    void Treo300Send(uint8_t token, uint8_t sequence, uint16_t group, uint8_t command,
+                     const uint8_t* data, size_t size);
     void AtByte(uint8_t byte, uint64_t now);
     void Text(std::string_view text);
     void DataStatus(uint8_t state);
@@ -81,7 +112,9 @@ private:
     void Send(std::initializer_list<uint8_t> bytes);
     void Send(const uint8_t* bytes, size_t size);
 
-    static constexpr size_t maxFrame = 192, maxLine = 256, maxOutput = 32768;
+    size_t MaxFrame() const { return protocol == Protocol::treo300 ? 1024 : 192; }
+    static constexpr size_t maxLine = 256, maxOutput = 32768;
+    const Protocol protocol;
     std::unique_ptr<frondNet::IpNetwork> network;
     std::unique_ptr<frondModem::PppServer> ppp;
     std::vector<uint8_t> frame;
@@ -90,6 +123,10 @@ private:
     bool powered = false, online = false, trace = false, escaped = false, dropping = false;
     bool dataActive = false;
     uint32_t signal = 24;
+    uint8_t treo300EventSequence = 0, treo300Nam = 0, treo300CallResult = 0;
+    uint64_t treo300CallAt = 0;
+    uint8_t treo300ProfileQueries = 0;
+    bool treo300Provisioning = false;
     uint64_t nextNetworkPoll = 0;
     unsigned ioCheckpoints = 0;
 };

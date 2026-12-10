@@ -774,7 +774,9 @@ void EmUARTDragonball::SettleDropForBaud(EmTransportSerial* transport, long newB
 
 EmTransportSerial* EmUARTDragonball::GetTransport(void) {
     EmUARTDeviceType type = EmHAL::GetUARTDevice(fUARTNum);
-
+    if (type == kUARTSerial && serialBridge) {
+        if (auto* transport = serialBridge()) return transport;
+    }
     return gSession->GetTransportSerial(type);
 }
 

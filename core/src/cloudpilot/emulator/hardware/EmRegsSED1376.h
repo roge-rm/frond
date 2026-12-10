@@ -102,11 +102,15 @@ class EmRegsSED1376VisorPrism : public EmRegsSED1376 {
 class EmRegsSED1376PalmGeneric : public EmRegsSED1376 {
    public:
     EmRegsSED1376PalmGeneric(emuptr baseRegsAddr, emuptr baseVideoAddr,
-                             EmRegsFrameBuffer& framebuffer);
+                             EmRegsFrameBuffer& framebuffer, bool prism = false);
     virtual ~EmRegsSED1376PalmGeneric(void);
 
-    virtual bool CopyLCDFrame(Frame& frame, bool fullRefresh);
-    virtual uint16 GetLCD2bitMapping();
+    bool CopyLCDFrame(Frame& frame, bool fullRefresh) override;
+    Bool GetLCDScreenOn() override;
+    uint16 GetLCD2bitMapping() override;
+
+   private:
+    const bool prism;
 };
 
 #endif /* EmRegsSED1376_h */

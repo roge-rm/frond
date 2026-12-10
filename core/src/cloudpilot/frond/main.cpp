@@ -5,6 +5,10 @@
 #include "EmBankRegs.h"
 #include "UsbDanaPort.h"
 #include "EmRegsUsbD12.h"
+#include "EmRegsEZVisor.h"
+#include "EmRegsVZVisor.h"
+#include "EmRegsTreoUsb.h"
+#include "EmRegsVZTreo.h"
 #include "EmRegsMediaQ11xx.h"
 #include "EmRegsFMSound.h"
 #include "EmRegsVZPegVenice.h"
@@ -53,6 +57,7 @@
 #include <vector>
 
 #include "../../uarm/native/DeviceControls.h"
+#include "../../uarm/native/HostCamera.h"
 #include "../../uarm/native/ShortcutKeys.h"
 #include "DanaX11Keys.h"
 #include "PortableKeyboardKeys.h"
@@ -62,6 +67,7 @@
 #include "ButtonEvent.h"
 #include "PeripheralGuards.h"
 #include "Chars.h"
+#include "SysEvent.h"
 #include "DbBackup.h"
 #include "DbExporter.h"
 #include "DbInstaller.h"
@@ -81,6 +87,7 @@
 #include "EmSession.h"
 #include "ExternalStorage.h"
 #include "RuntimeCards.h"
+#include "EmRegsSpringboard.h"
 #include "EmSPISlaveSD.h"
 #include "savestate/SavestateLoader.h"
 #include "EmSystemState.h"
@@ -208,7 +215,7 @@ struct Options {
     bool syncNetwork{false};
     string syncFolder, syncProfile, syncMachine, syncUser;
     string sdAttach[2];
-    string msAttach;
+    string msAttach, springboardAttach, springboardLocation, workFolder;
     bool cardSwap{false};
     uint16_t gdbPort{0};
     bool smooth{false};
@@ -237,6 +244,7 @@ void usage() {
             "                 [--irda off|pty|tcp:PORT|unix:PATH|phone|printer|sync] [--modem-sync off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--sync-folder DIR] [--sync-profile NAME] [--sync-machine KEY] [--sync-user NAME] [--sync-network]\n"
             "                 [--gdb PORT] [--smooth-lcd] [--desktop-socket PATH] [--save-on-disconnect FILE]\n"
+            "                 [--springboard-attach FILE] [--springboard-location LAT,LON|host]\n"
             "                 [--dana-view \"keyboard=auto zoom=2 pointer=touch\"]\n"
             "                 [--window-fit fit|whole|fill|fixed:SCALE] [--window-hidden] [--window-background RRGGBB] [--audio-period FRAMES]\n"
             "                 [--battery \"max|level N|host N [charging|battery]\"] (default max charging)\n"
@@ -245,11 +253,11 @@ void usage() {
          << endl;
 }
 
-bool readFile(const string& path, vector<uint8_t>& data) {
+bool readFile(const string& path, vector<uint8_t>& data, size_t limit = 600u << 20) {
     ifstream in(path, ios::binary | ios::ate);
     if (!in) return false;
     const auto end = in.tellg();
-    if (end <= 0 || end > (600 << 20)) return false;
+    if (end <= 0 || size_t(end) > limit) return false;
     data.resize(size_t(end));
     in.seekg(0);
     return bool(in.read(reinterpret_cast<char*>(data.data()), data.size()));
@@ -303,6 +311,19 @@ const char* cloudpilotDevice(const DeviceProfile5& profile) {
         case deviceTypeIIIx: return "PalmIIIx";
         case deviceTypeIIIe: return "PalmIIIe";
         case deviceTypeIIIxe: return "PalmIIIxe";
+        case deviceTypeVisor: return "Visor";
+        case deviceTypeVisorDeluxe: return "VisorDeluxe";
+        case deviceTypeVisorSolo: return "VisorSolo";
+        case deviceTypeVisorPlatinum: return "VisorPlatinum";
+        case deviceTypeVisorEdge: return "VisorEdge";
+        case deviceTypeVisorPrism: return "VisorPrism";
+        case deviceTypeVisorNeo: return "VisorNeo";
+        case deviceTypeVisorPro: return "VisorPro";
+        case deviceTypeTreo90: return "Treo90";
+        case deviceTypeTreo180: return "Treo180";
+        case deviceTypeTreo180g: return "Treo180g";
+        case deviceTypeTreo270: return "Treo270";
+        case deviceTypeTreo300: return "Treo300";
         case deviceTypeV: return "PalmV";
         case deviceTypeVx: return "PalmVx";
         case deviceTypeM100: return "PalmM100";
@@ -337,6 +358,8 @@ string checkRom(const uint8_t* rom, size_t size, const string& deviceName, const
     if (!header.hasHeader) return "not a 68k Palm ROM";
     // --any-firmware with --device takes the named profile for a ROM the identity checks don't know.
     const bool any = anyFirmware && !deviceName.empty();
+    if (header.visorPlatinumRom && !any)
+        return "Visor 3.52 is a Visor Platinum ROM. Use the Visor Deluxe 3.1H ROM.";
     if (!header.profile && !any)
         return "unsupported 68k ROM (card header version " + to_string(header.headerVersion) + ")";
     if (header.profile) {
@@ -812,7 +835,13 @@ optional<ButtonEvent::Button> buttonForKey(KeyId key) {
     }
 }
 
-optional<KeyId> keyNamed(const string& name) {
+static constexpr char treoCharacters[] = "qwertyuiopasdfghjkl\b\0zxcvbnm.\n\0" "0 ";
+
+optional<KeyId> keyNamed(const string& name, bool treoKeyboard) {
+    if (treoKeyboard && name.size() == 6 && name.compare(0, 5, "treo.") == 0 && name.back() >= 'a' && name.back() <= 'z') {
+        const auto index = string_view(treoCharacters, sizeof(treoCharacters) - 1).find(name.back());
+        if (index != string_view::npos) return treoKey(int(index));
+    }
     static const pair<const char*, KeyId> names[] = {
         {"hard1", keyIdHard1}, {"hard2", keyIdHard2}, {"hard3", keyIdHard3}, {"hard4", keyIdHard4},
         {"up", keyIdUp},       {"down", keyIdDown},   {"power", keyIdPower},
@@ -843,7 +872,7 @@ class Replay {
         string path;
     };
 
-    bool Load(const string& path, int width, int height, string& error, bool danaDevice=false) {
+    bool Load(const string& path, int width, int height, string& error, bool danaDevice, bool treoKeyboard) {
         ifstream file(path);
         if (!file) {
             error = "cannot open input replay: " + path;
@@ -876,7 +905,7 @@ class Replay {
             } else if (command == "key-down" || command == "key-up") {
                 string name;
                 if (!(tokens >> name)) return fail();
-                const auto key = keyNamed(name);
+                const auto key = keyNamed(name, treoKeyboard);
                 if (!key) {
                     if(!danaDevice || name.rfind("dana.",0)!=0 || !(event.dana=DanaScan5::Named(string_view(name).substr(5)))) return fail();
                 } else { event.key = *key; if(danaDevice) event.dana=danaForLegacyKey(*key); }
@@ -1113,8 +1142,155 @@ class Runner {
         if (audio) SDL_CloseAudioDevice(audio);
     }
 
+    struct Reply {
+        bool ok{false};
+        string code{"failed"}, message;
+    };
+
+    EmRegsSpringboard* Springboard() const {
+        if (!deviceTypeIsLego5(profile->deviceType) && !deviceTypeIsVzVisor5(profile->deviceType)) return nullptr;
+        return static_cast<EmRegsSpringboard*>(EmBankRegs::GetSubBank(EmRegsSpringboard::Base, 2));
+    }
+
+    bool CameraFitted() const {
+        const auto* slot = Springboard();
+        return slot && slot->Camera();
+    }
+
+    void ConfigureCamera() {
+        auto* slot = Springboard();
+        if (!slot) return;
+        hostCamera.attach = [this](const CameraSource*) { return CameraFitted() && gSession->IsPowerOn(); };
+        slot->SetCameraSource(
+            [this](unsigned w, unsigned h, uint64_t frame, vector<uint8_t>& rgb) {
+                if (!hostCamera.Pull(w, h, rgb.data())) cameraTestPattern(w, h, frame, rgb.data());
+            },
+            [](unsigned w, unsigned h, vector<uint8_t>& rgb) {
+                vector<uint8_t> jpeg(2 * 1024 * 1024);
+                auto* surface = SDL_CreateRGBSurfaceWithFormatFrom(rgb.data(), w, h, 24, w * 3, SDL_PIXELFORMAT_RGB24);
+                auto* writer = SDL_RWFromMem(jpeg.data(), jpeg.size());
+                const bool ok = surface && writer && IMG_SaveJPG_RW(surface, writer, 0, 60) == 0;
+                const auto size = ok ? SDL_RWtell(writer) : 0;
+                if (writer) SDL_RWclose(writer);
+                if (surface) SDL_FreeSurface(surface);
+                jpeg.resize(size > 0 ? size : 0);
+                return jpeg;
+            });
+    }
+
+    Reply CameraControl(const string& command, const string& path) {
+        if (!CameraFitted()) return {false, "unsupported", "Insert an Eyemodule2 first."};
+        if (command == "camera-state") return {true, "camera", hostCamera.State()};
+        bool ok = true;
+        if (path == "pattern") hostCamera.Pattern();
+        else if (path.rfind("picture:/", 0) == 0) ok = hostCamera.Picture(path.substr(8));
+        else if (path.rfind("webcam:/", 0) == 0) ok = hostCamera.Webcam(path.substr(7));
+        else if (path == "frames") {
+            ok = hostCamera.Frames(options.workFolder);
+            if (ok) return {true, "camera", hostCamera.FramesPath()};
+        } else return {false, "argument", "Use pattern, picture:PATH, webcam:DEVICE or frames."};
+        return {ok, "camera", hostCamera.State()};
+    }
+
+    Reply MiniJamControl(SpringboardMiniJam& card, const string& command, const string& argument) {
+        if (command == "springboard-mmc-state") {
+            const auto a = card.Image(1).size(), b = card.Image(0).size();
+            return {true, "mmc", "A " + to_string(a) + " B " + to_string(b) +
+                                " decoded " + to_string(card.DecodedFrames()) +
+                                (Springboard()->MiniJam() ? " module inserted" : " module ejected")};
+        }
+        if (argument.empty() || (argument[0] != 'A' && argument[0] != 'B') ||
+            (argument.size() > 1 && argument[1] != ' '))
+            return {false, "argument", "Choose MMC slot A or B."};
+        // The MiniJam driver numbers internal slot B first.
+        const unsigned slot = argument[0] == 'A' ? 1 : 0;
+        const string path = argument.size() > 2 ? argument.substr(2) : "";
+        if (command == "springboard-mmc-discard") {
+            card.Eject(slot);
+            return {true, "mmc", "MMC ejected."};
+        }
+        if (command == "springboard-mmc-mount") {
+            if (!card.Image(slot).empty()) return {false, "busy", "Eject the current MMC first."};
+            vector<uint8_t> image;
+            if (readFile(path, image, SpringboardMiniJam::maxImageSize) && card.Mount(slot, std::move(image)))
+                return {true, "mmc", "MMC image inserted."};
+            return {false, "image", "Choose a raw MMC image up to 64 MiB."};
+        }
+        if (command == "springboard-mmc-export") {
+            const auto& image = card.Image(slot);
+            if (!image.empty() && writeFile(path, image.data(), image.size())) return {true, "mmc", "MMC image saved."};
+            return {false, "write", "Could not write the MMC image."};
+        }
+        return {false, "command", "Unknown MiniJam control."};
+    }
+
+    Reply SpringboardControl(const string& command, const string& path) {
+        auto* slot = Springboard();
+        if (!slot) return {false, "unsupported", "This device has no Springboard slot."};
+        if (command.rfind("springboard-mmc-", 0) == 0) {
+            const bool readOnly = command == "springboard-mmc-state" || command == "springboard-mmc-export";
+            auto* miniJam = readOnly ? slot->MiniJamForExport() : slot->MiniJam();
+            if (!miniJam) return {false, "card", "Insert a MiniJam module first."};
+            return MiniJamControl(*miniJam, command, path);
+        }
+        if (command == "springboard-network")
+            return {true, "network", slot->ModemOnline() ? "ppp online" : "ppp offline"};
+        if (command == "springboard-location" || command == "springboard-location-state" ||
+            command == "springboard-host-fix") {
+            auto* gps = slot->Gps();
+            if (!gps) return {false, "card", "Insert a GPS module first."};
+            if (command == "springboard-location-state" || (command == "springboard-location" && path.empty())) {
+                const auto position = gps->ManualPosition();
+                if (gps->UsesHost()) return {true, "host", (gps->HasHostFix() ? "fix " : "waiting ") + position};
+                return {true, "manual", position};
+            }
+            if (path == "host" && command == "springboard-location") {
+                gps->UseHost();
+                return {true, "host", "Waiting for a host GPS fix."};
+            }
+            if (command == "springboard-host-fix" || path == "unavailable" || path.rfind("fix ", 0) == 0) {
+                const auto fix = command == "springboard-host-fix" ? path : path == "unavailable" ? "" : path.substr(4);
+                if (!gps->SetHostFix(fix)) return {false, "location", "Select host GPS and supply a valid fix."};
+                return {true, "host", fix.empty() ? "waiting" : "fix"};
+            }
+            const auto position = path.rfind("manual ", 0) == 0 ? path.substr(7) : path;
+            if (!gps->SetPosition(position)) return {false, "location", "Enter latitude,longitude as decimal degrees."};
+            return {true, "manual", "Springboard GPS position set."};
+        }
+        if (command == "springboard-state")
+            return {true, "card", slot->Inserted() ? "inserted" : slot->HasCard() ? "ejected" : "none"};
+        if (command == "springboard-eject" && slot->Inserted()) {
+            hostCamera.Pattern();
+            slot->SetInserted(false);
+            return {true, "ejected", "Springboard module ejected."};
+        }
+        if (command == "springboard-insert" && slot->HasCard() && !slot->Inserted()) {
+            slot->SetInserted(true);
+            return {true, "inserted", "Springboard module inserted."};
+        }
+        if (command == "springboard-attach" || command == "springboard-replace") {
+            if (slot->Inserted()) return {false, "busy", "Eject the current Springboard module first."};
+            const bool replace = command == "springboard-replace";
+            if (slot->HasCard() != replace)
+                return {false, "card", replace ? "There is no Springboard module to replace."
+                                                : "Export the current module and its MMC images before replacing it."};
+            vector<uint8_t> image;
+            if (!readFile(path, image, EmRegsSpringboard::FlashSize) || !slot->AttachImage(image, replace))
+                return {false, "image", "Choose a supported Springboard ROM or image."};
+            return {true, "inserted", "Springboard module inserted."};
+        }
+        if (command == "springboard-export" && slot->HasCard()) {
+            const auto image = slot->ExportFlash();
+            if (!writeFile(path, image.data(), image.size()))
+                return {false, "write", "Could not write the Springboard image."};
+            return {true, "exported", "Springboard image saved."};
+        }
+        return {false, "card", "The Springboard module cannot be used in its current state."};
+    }
+
     // Headless: runs for options.runFor guest seconds as fast as the host can.
     int RunHeadless() {
+        ConfigureCamera();
         headlessGuestSeconds = &guestSeconds;
         for (unsigned n=0; n<2; ++n) if (!options.sdAttach[n].empty()) {
             const auto reply=runtimeCards.Command(n,"attach",options.sdAttach[n]);
@@ -1125,6 +1301,18 @@ class Runner {
             const auto reply=runtimeCards.StickCommand("attach",options.msAttach);
             cout << "card: " << reply << endl;
             if (reply.rfind("error:",0)==0) return 1;
+        }
+        if (!options.springboardAttach.empty()) {
+            auto result = SpringboardControl("springboard-attach", options.springboardAttach);
+            cout << "springboard: " << result.message << endl;
+            if (!result.ok) return 1;
+        }
+        if (!options.springboardLocation.empty()) {
+            auto result = SpringboardControl("springboard-location", options.springboardLocation);
+            if (!result.ok) {
+                cerr << "springboard: " << result.message << endl;
+                return 1;
+            }
         }
         if (options.inputReplay && !LoadReplay(*options.inputReplay)) return 1;
         if (!OpenWav() || !OpenLinks()) return 1;
@@ -1146,6 +1334,7 @@ class Runner {
     }
 
     int RunWindow() {
+        ConfigureCamera();
         for (unsigned n=0; n<2; ++n) if (!options.sdAttach[n].empty()) {
             const auto reply=runtimeCards.Command(n,"attach",options.sdAttach[n]);
             cout << "card: " << reply << endl;
@@ -1155,6 +1344,18 @@ class Runner {
             const auto reply=runtimeCards.StickCommand("attach",options.msAttach);
             cout << "card: " << reply << endl;
             if (reply.rfind("error:",0)==0) return 1;
+        }
+        if (!options.springboardAttach.empty()) {
+            auto result = SpringboardControl("springboard-attach", options.springboardAttach);
+            cout << "springboard: " << result.message << endl;
+            if (!result.ok) return 1;
+        }
+        if (!options.springboardLocation.empty()) {
+            auto result = SpringboardControl("springboard-location", options.springboardLocation);
+            if (!result.ok) {
+                cerr << "springboard: " << result.message << endl;
+                return 1;
+            }
         }
         if (options.inputReplay && !LoadReplay(*options.inputReplay)) return 1;
         if (!OpenWav() || !OpenLinks()) return 1;
@@ -1605,9 +1806,21 @@ class Runner {
         usbCable=false;
     }
     void UpdateSerialCable() {
-        if (profile->deviceType != deviceTypeT415) return;
-        auto* venice = dynamic_cast<EmRegsVzPegVenice*>(EmBankRegs::GetSubBank(0xfffff900, 2));
-        if (venice) venice->SetSerialCable(serialLink.GetKind() != HostLink68k::Kind::off || serialTransport->DirectMode());
+        const bool attached = serialLink.GetKind() != HostLink68k::Kind::off || serialTransport->DirectMode();
+        const auto deviceType = profile->deviceType;
+        if (deviceType == deviceTypeT415) {
+            auto* venice = dynamic_cast<EmRegsVzPegVenice*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+            if (venice) venice->SetSerialCable(attached);
+        } else if (deviceTypeIsLego5(deviceType)) {
+            auto* visor = dynamic_cast<EmRegsEZVisor*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+            if (visor) visor->SetSerialCradle(attached);
+        } else if (deviceTypeIsVzVisor5(deviceType)) {
+            auto* visor = dynamic_cast<EmRegsVZVisor*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+            if (visor) visor->SetSerialCradle(attached);
+        } else if (deviceType == deviceTypeTreo90 || deviceTypeIsTreoGsm5(deviceType)) {
+            auto* treo = dynamic_cast<EmRegsVZTreo*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+            if (treo) treo->SetSerialCradle(attached);
+        }
     }
     void RestoreUsb() {
         UpdateSerialCable();
@@ -1728,6 +1941,19 @@ class Runner {
         emuptr address = 0x10400000;
         if (profile->deviceType == deviceTypeT415) address = 0x10900000;
         if (profile->deviceType == deviceTypeM125) address = 0x1f000000;
+        switch (profile->deviceType) {
+            case deviceTypeVisor:
+            case deviceTypeVisorDeluxe: address = 0x10e00000; break;
+            case deviceTypeVisorPrism: address = 0x10800000; break;
+            case deviceTypeVisorPlatinum:
+            case deviceTypeVisorEdge:
+            case deviceTypeVisorNeo:
+            case deviceTypeVisorPro:
+            case deviceTypeTreo180:
+            case deviceTypeTreo180g:
+            case deviceTypeTreo270: address = 0x11000000; break;
+            default: break;
+        }
         return dynamic_cast<EmRegsUsbD12*>(EmBankRegs::GetSubBank(address, 4));
     }
     EmRegsMediaQ11xx* MediaQCradle() const {
@@ -1736,14 +1962,20 @@ class Runner {
             return nullptr;
         return dynamic_cast<EmRegsMediaQ11xx*>(EmBankRegs::GetSubBank(MMIO_BASE, 4));
     }
+    EmRegsTreoUsb* TreoCradle() const {
+        if (profile->deviceType != deviceTypeTreo90) return nullptr;
+        return dynamic_cast<EmRegsTreoUsb*>(EmBankRegs::GetSubBank(EmRegsTreoUsb::Base, 2));
+    }
     UsbDevicePort UsbCradle() const {
+        if (auto* treo = TreoCradle()) return treo->Port();
         if (auto* mediaq = MediaQCradle()) return mediaq->UsbPort();
         if (auto* d12 = D12Cradle()) return d12->Port();
         return {};
     }
     void SetUsbCradleCable(bool attached) {
         usbCable = attached;
-        if (auto* mediaq = MediaQCradle()) mediaq->SetUsbCable(attached);
+        if (auto* treo = TreoCradle()) treo->SetCable(attached);
+        else if (auto* mediaq = MediaQCradle()) mediaq->SetUsbCable(attached);
         else if (auto* d12 = D12Cradle()) d12->SetCable(attached);
     }
     // usb-mode: the cradle cable to a host PTY, TCP or Unix socket for pilot-link; off unplugs it.
@@ -1809,6 +2041,8 @@ class Runner {
         return true;
     }
     void ServiceLinks() {
+        if (hostCamera.CurrentMode() != HostCamera::Mode::pattern && !gSession->IsPowerOn()) hostCamera.Disarm();
+        if (auto* slot = Springboard()) slot->Service(UsbTime());
         if (serialLink.GetKind() == HostLink68k::Kind::off && irLink.GetKind() == HostLink68k::Kind::off &&
             !serialTransport->ModemMode() && !serialTransport->DirectMode() && !serialTransport->KeyboardMode() &&
             !irTransport->PeerMode())
@@ -1868,10 +2102,15 @@ class Runner {
     // device queue is kept between 40 and 250 ms; samples past that are dropped.
     void Sound() {
         const bool toDevice = soundOn && audio && !hidden;
-        if (!wavOpen && !toDevice) return piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), nullptr);
-        const bool playing = piezo.Playing();
+        auto* slot = Springboard();
+        auto* miniJam = slot ? slot->MiniJam() : nullptr;
+        const bool music = miniJam && miniJam->Playing();
+        if (!wavOpen && !toDevice && !music)
+            return piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), nullptr);
+        const bool playing = piezo.Playing() || music;
         samples.clear();
         piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), &samples);
+        if (music) miniJam->Mix(samples);
         if (wavOpen) wav.Write(samples);
         if (!toDevice || samples.empty()) return;
         const uint32_t queued = SDL_GetQueuedAudioSize(audio) / 2;
@@ -1933,7 +2172,8 @@ class Runner {
     bool LoadReplay(const string& path) {
         string error;
         Replay replacement;
-        if (!replacement.Load(path, lcd.Width(), InputHeight(), error, deviceTypeIsDana5(profile->deviceType))) {
+        if (!replacement.Load(path, lcd.Width(), InputHeight(), error, deviceTypeIsDana5(profile->deviceType),
+                                  IsHandspringTreoKeyboard())) {
             cerr << error << endl;
             cout << error << endl;
             return false;
@@ -2025,6 +2265,11 @@ class Runner {
     }
 
     void SetKey(KeyId key, bool down) {
+        if (IsHandspringTreoKeyboard() &&
+            key >= treoKey(0) && key < treoKey(treoKeyCount)) {
+            SetTreoKey(key, down);
+            return;
+        }
         const auto button = buttonForKey(key);
         if (!button) return;
         gSession->QueueButtonEvent(ButtonEvent(*button, down ? ButtonEvent::Type::press : ButtonEvent::Type::release));
@@ -2107,6 +2352,14 @@ class Runner {
             const auto begin=args.find_first_not_of(" ");
             args=begin==string::npos ? "" : args.substr(begin);
             cout << "card: " << runtimeCards.Command(second,command.substr(second?4:3),args) << endl;
+        } else if (command == "camera-mode" || command == "camera-state") {
+            string mode;
+            getline(words >> ws, mode);
+            cout << "camera: " << CameraControl(command, mode).message << endl;
+        } else if (command.rfind("springboard-", 0) == 0) {
+            string argument;
+            getline(words >> ws, argument);
+            cout << "springboard: " << SpringboardControl(command, argument).message << endl;
         } else if (command.rfind("ms-",0)==0 && runtimeCards.StickSlot()) {
             string args; getline(words,args);
             const auto begin=args.find_first_not_of(" ");
@@ -2146,6 +2399,7 @@ class Runner {
                       << (pair.card[0]?(pair.inserted[0]?"inserted":"ejected"):"empty") << " SD2="
                       << (pair.card[1]?(pair.inserted[1]?"inserted":"ejected"):"empty") << endl;
         } else if (command == "save-session") {
+            hostCamera.Disarm();
             if (!argument(path)) return void(cout << "usage: save-session <file>" << endl);
             vector<uint8_t> data;
             if (!serializeSession(*profile, Saving(), data) || !writeFile(path, data.data(), data.size()))
@@ -2159,6 +2413,7 @@ class Runner {
             ReleaseInput();
             UsbReplaced();
             irTransport->DeviceReset();
+            hostCamera.Disarm();
             gSession->Reset(command == "reset"        ? EmSession::ResetType::soft
                             : command == "reset-hard" ? EmSession::ResetType::hard
                                                       : EmSession::ResetType::noext);
@@ -2229,6 +2484,20 @@ class Runner {
             if (serial ? !SetSerial(mode, error) : !SetInfrared(mode, error))
                 return void(cout << (serial ? "serial: " : "infrared: ") << "error " << error << endl);
             cout << (serial ? "serial: " + SerialState() : "infrared: " + InfraredState()) << endl;
+        } else if (command == "treo-key-down" || command == "treo-key-up") {
+            string key;
+            words >> key;
+            auto* treo = TreoKeyboard();
+            if (key.size() != 1 || !treo || !treo->SetKeyboardKey(key[0], command == "treo-key-down"))
+                cout << "treo-key: unavailable" << endl;
+            else cout << "treo-key: " << key << endl;
+        } else if (command == "treo-lid") {
+            string state;
+            words >> state;
+            auto* treo = dynamic_cast<EmRegsVZTreo*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+            if (state != "open" && state != "closed") cout << "usage: treo-lid open|closed" << endl;
+            else if (!treo || !treo->SetLidOpen(state == "open")) cout << "treo-lid: unavailable" << endl;
+            else cout << "treo-lid: " << state << endl;
         } else if (command == "serial-state") {
             cout << "serial: " << SerialState() << endl;
         } else if (command == "modem-sync") {
@@ -2427,10 +2696,11 @@ class Runner {
 
     void UpdateAttention() {
         const auto& caps = profile->capabilities;
-        if (!caps.ledColours && !caps.vibrate) return;
+        const bool vibrates = caps.vibrate || deviceTypeHasSpringboard5(profile->deviceType);
+        if (!caps.ledColours && !vibrates) return;
         const AttentionState current{
             uint8_t(caps.ledColours ? EmHAL::GetLEDState() & caps.ledColours : 0),
-            caps.vibrate && EmHAL::GetVibrateOn(),
+            vibrates && EmHAL::GetVibrateOn(),
         };
         bool changed = false;
         const uint8_t previousColour = attention.Shown().ledColour;
@@ -2447,13 +2717,19 @@ class Runner {
     // The desktop control socket: one request at a time, the machine's state changes pushed as
     // events. After quit, the core leaves once the reply is sent.
     void PollDesktop() {
+        if (Springboard()) StateChanged("camera", lastCamera, CameraFitted() ? hostCamera.State() : "unavailable");
         StateChanged("serial", lastSerial, SerialDescription());
         if (UsbCradle()) StateChanged("usb", lastUsb, UsbDescription());
         StateChanged("infrared", lastInfrared, InfraredDescription());
         if (syncUsbPending) {
             if (usbBridge.Host() && usbBridge.Host()->GetPhase() == UsbBusHost::Phase::running) {
                 syncUsbPending = false;
-                if (!MediaQCradle()) PressHotSync();
+                if (!syncUsbButtonPressed) PressHotSync();
+            } else if (usbCable && !syncUsbButtonPressed &&
+                       (TreoCradle() || deviceTypeIsLego5(profile->deviceType) ||
+                        deviceTypeIsVzVisor5(profile->deviceType))) {
+                PressHotSync();
+                syncUsbButtonPressed = true;
             } else if (std::chrono::steady_clock::now() > syncUsbReadyBy) {
                 syncUsbPending = false;
                 desktop->Event("sync", "failed usb: USB didn't come up.");
@@ -2560,14 +2836,10 @@ class Runner {
         return state == "off" && !error.empty() ? "off " + error : state;
     }
 
-    struct Reply {
-        bool ok{false};
-        string code{"failed"}, message;
-    };
-
     // A save request: the snapshot here, then the session encoded and written on saveJob while the
     // guest runs. False when the snapshot failed and nothing was started.
     bool StartSave(const string& path, const string& id) {
+        hostCamera.Disarm();
         // Tests: the whole save on this thread to FROND_SAVE_REFERENCE first, at the same instant,
         // to compare with what the background write gives.
         if (const char* reference = getenv("FROND_SAVE_REFERENCE")) {
@@ -2584,6 +2856,17 @@ class Runner {
         save->started = started;
         save->guestCycles = gSession->GetSystemCycles();
         save->snapshotLinked = save->snapshot.linked;
+        if (!options.workFolder.empty()) {
+            std::error_code error;
+            const auto folder = std::filesystem::canonical(options.workFolder, error);
+            const auto saveFolder = std::filesystem::canonical(cardFolderOf(path), error);
+            if (!error && folder == saveFolder) {
+                if (auto* slot = Springboard(); slot && slot->HasCard()) {
+                    save->springboardPath = (folder / "springboard.img").string();
+                    save->springboard = slot->ExportFlash();
+                }
+            }
+        }
         pendingSave = std::move(save);
         // The job reads and writes only *pendingSave, which nothing else touches until it finishes.
         auto* job = pendingSave.get();
@@ -2594,6 +2877,9 @@ class Runner {
             job->snapshot = {};
             const auto writing = chrono::steady_clock::now();
             job->ok = job->ok && writeFile(job->path, data.data(), data.size());
+            if (job->ok && !job->springboard.empty())
+                job->springboardOk = writeFile(job->springboardPath, job->springboard.data(), job->springboard.size());
+            job->springboard.clear();
             job->encodeMs = chrono::duration<double, milli>(writing - encoding).count();
             job->writeMs = saveTimingMs(writing);
         });
@@ -2611,6 +2897,8 @@ class Runner {
                  << saveTimingMs(waited) << " ms), whole save " << saveTimingMs(save->started) << " ms, guest cycles "
                  << save->guestCycles << " at snapshot, " << gSession->GetSystemCycles() << " when written" << endl;
         if (!save->ok) desktop->Reply(save->id, false, "save", "Could not save device state.");
+        else if (!save->springboardOk)
+            desktop->Reply(save->id, true, "saved", "Session saved. The separate Springboard image could not be written.");
         else desktop->Reply(save->id, true, "saved", save->snapshotLinked ? "Linked session saved. Keep both external SD backings and their generation files." : "Session saved.");
     }
 
@@ -2663,6 +2951,8 @@ class Runner {
             if(command=="dana-view"&&!SetDanaView(argument,error))return {false,"argument",error};
             return {true,"dana-view",DanaViewDescription()};
         }
+        if (command == "camera-mode" || command == "camera-state") return CameraControl(command, argument);
+        if (command.rfind("springboard-", 0) == 0) return SpringboardControl(command, argument);
         if (command.rfind("ms-",0)==0 && runtimeCards.StickSlot()) {
             auto reply=runtimeCards.StickCommand(command.substr(3),argument);
             return {reply.rfind("error:",0)!=0,"card",reply};
@@ -2735,7 +3025,8 @@ class Runner {
         if (command == "input-replay") {
             string error;
             Replay replacement;
-            if (!replacement.Load(argument, lcd.Width(), InputHeight(), error, deviceTypeIsDana5(profile->deviceType))) return {false, "replay", error};
+            if (!replacement.Load(argument, lcd.Width(), InputHeight(), error, deviceTypeIsDana5(profile->deviceType),
+                                  IsHandspringTreoKeyboard())) return {false, "replay", error};
             if(!ReplaceReplay(std::move(replacement))) return {false,"busy","Dana keyboard busy."};
             return {true, "loaded", "Input replay loaded."};
         }
@@ -2823,6 +3114,7 @@ class Runner {
             ReleaseInput();
             UsbReplaced();
             irTransport->DeviceReset();
+            hostCamera.Disarm();
             gSession->Reset(command == "reset" ? EmSession::ResetType::soft : EmSession::ResetType::hard);
             piezo.Restart(gSession->GetSystemCycles());
             return {true, "done", "Done."};
@@ -2862,7 +3154,8 @@ class Runner {
                 string error;
                 if (!StartUsbCradle("sync", error)) return {false, "usb", error};
                 // The MediaQ cradle joins the bus when HotSync starts.
-                if (MediaQCradle()) PressHotSync();
+                syncUsbButtonPressed = bool(MediaQCradle());
+                if (syncUsbButtonPressed) PressHotSync();
                 syncUsbPending = true;
                 syncUsbReadyBy = std::chrono::steady_clock::now() + std::chrono::seconds(20);
                 return {true, "sync", "Starting a HotSync over USB."};
@@ -2962,6 +3255,16 @@ class Runner {
         }
         if (command == "backlight-state")
             return {true, "backlight", gSession->IsPowerOn() && EmHAL::GetLCDBacklightOn() ? "on" : "off"};
+        if (command == "treo-lid") {
+            auto* treo = dynamic_cast<EmRegsVZTreo*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+            if (!treo || !deviceTypeIsTreoPhone5(int(profile->deviceType)))
+                return {false, "unsupported", string(profile->displayName) + " has no lid."};
+            if (!argument.empty()) {
+                if (argument != "open" && argument != "closed") return {false, "argument", "Use open or closed."};
+                treo->SetLidOpen(argument == "open");
+            }
+            return {true, "treo-lid", treo->LidOpen() ? "open" : "closed"};
+        }
         if (command == "sound-state") return {true, "sound", soundOn && audio ? "on" : "off"};
         if (command == "sound-mode") {
             if (argument != "on" && argument != "off") return {false, "argument", "Use on or off."};
@@ -3110,6 +3413,7 @@ class Runner {
             parsed.charging = false;
         }
         gBattery = parsed;
+        if (auto* slot = Springboard()) slot->SetLowBattery(!parsed.ExternalPower() && !parsed.Percent());
         return true;
     }
 
@@ -3439,6 +3743,11 @@ class Runner {
         DeviceStick artState;
         artState.lamp = attention.Shown().ledColour;
         artState.lampShown = profile->capabilities.ledColours != 0;
+        if (auto* treo = TreoKeyboard()) artState.keyboardLit = gSession->IsPowerOn() && treo->KeyboardLight();
+        if (artState.keyboardLit != shownKeyboardLit) {
+            shownKeyboardLit = artState.keyboardLit;
+            controlsDirty = true;
+        }
         const auto& controls = ShownControls();
         lcd.Update();
         SDL_RenderSetViewport(renderer, nullptr);
@@ -3771,6 +4080,80 @@ class Runner {
         return irTransport && irTransport->PrinterNeedsGuest();
     }
 
+    bool IsHandspringTreoKeyboard() const {
+        switch (profile->art) {
+            case DeviceArt::treo90: case DeviceArt::treo180: case DeviceArt::treo270:
+            case DeviceArt::treo300: return true;
+            default: return false;
+        }
+    }
+
+    // The phone boards scan the standard letters through their GPIO matrix. The Treo 90 and
+    // the remaining screen-key legends use Palm text input.
+    void SetTreoKey(KeyId key, bool down) {
+        const int index = key - treoKey(0);
+        if (down) pressed |= deviceKeyBit(key);
+        else pressed &= ~deviceKeyBit(key);
+        if (index == 20 || index == 30) {
+            if (down && index == 30 && std::exchange(treoOption, false)) {
+                gSession->QueueKeyboardEvent(KeyboardEvent(findChr, commandKeyMask));
+                treoShift = false;
+            } else if (down) {
+                auto& modifier = index == 20 ? treoOption : treoShift;
+                modifier = !modifier;
+            }
+            return;
+        }
+        constexpr char optionCharacters[] = "\0@$/*123#\"%()-+456'\0\0:!?'789";
+        const char letter = index < int(sizeof(treoCharacters) - 1) ? treoCharacters[index] : 0;
+        if (!down) {
+            if (treoMatrixKeys & deviceKeyBit(key)) {
+                if (auto* board = TreoKeyboard()) board->SetKeyboardKey(letter, false);
+                treoMatrixKeys &= ~deviceKeyBit(key);
+            }
+            return;
+        }
+        const bool option = std::exchange(treoOption, false);
+        const bool shift = std::exchange(treoShift, false);
+        uint16 value = letter;
+        if (key == treoKey(35)) {
+            gSession->QueueKeyboardEvent(KeyboardEvent(option || shift ? launchChr : menuChr, commandKeyMask));
+            return;
+        }
+        if (option && index == 0) {
+            gSession->QueueKeyboardEvent(KeyboardEvent(hardContrastChr, commandKeyMask));
+            return;
+        }
+        if (option && index < int(sizeof(optionCharacters) - 1) && optionCharacters[index])
+            value = optionCharacters[index];
+        else if (shift && letter >= 'a' && letter <= 'z')
+            value = letter - 'a' + 'A';
+        else if (!option && !shift && letter) {
+            if (auto* board = TreoKeyboard(); board && board->SetKeyboardKey(letter, true)) {
+                treoMatrixKeys |= deviceKeyBit(key);
+                return;
+            }
+        }
+        if (value) gSession->QueueKeyboardEvent(value);
+    }
+
+    EmRegsVZTreo* TreoKeyboard() const {
+        if (profile->deviceType != deviceTypeTreo180 && profile->deviceType != deviceTypeTreo270 &&
+            profile->deviceType != deviceTypeTreo300) return nullptr;
+        return dynamic_cast<EmRegsVZTreo*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+    }
+
+    static char TreoKeyboardCharacter(SDL_Scancode scan) {
+        if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z) return char('a' + scan - SDL_SCANCODE_A);
+        switch (scan) {
+            case SDL_SCANCODE_BACKSPACE: return '\b';
+            case SDL_SCANCODE_RETURN: return '\n';
+            case SDL_SCANCODE_PERIOD: return '.';
+            case SDL_SCANCODE_SPACE: return ' ';
+            default: return 0;
+        }
+    }
+
     // Lifts the pen and any held key, when the window loses focus or the app is hidden.
     // keepReplay leaves a replay that hasn't started yet, like one from --input-replay.
     void ReleaseInput(bool cancel=true, bool keepReplay=false) {
@@ -3783,7 +4166,13 @@ class Runner {
         penDown = false;
         mouseKey = keyInvalid;
         ReleaseHostKeyboard();
+        if (auto* treo = TreoKeyboard()) treo->ReleaseKeyboard();
         touch.ReleaseAll();
+        if (IsHandspringTreoKeyboard()) {
+            for (int i = 0; i < treoKeyCount; ++i) pressed &= ~deviceKeyBit(treoKey(i));
+            treoMatrixKeys = {};
+            treoOption = treoShift = false;
+        }
         keyHolds.Clear();
         controllers.Forget();
         for (KeyId key : {keyIdHard1, keyIdHard2, keyIdHard3, keyIdHard4, keyIdUp, keyIdDown, keyIdPower,
@@ -3896,6 +4285,7 @@ class Runner {
                     ResetRenderer();
                     break;
                 case SDL_APP_DIDENTERBACKGROUND:
+                    hostCamera.Disarm();
                     hidden = true;
                     ReleaseInput();
                     break;
@@ -3965,6 +4355,8 @@ class Runner {
                 case SDL_TEXTINPUT: {
                     const auto c = static_cast<unsigned char>(event.text.text[0]);
                     if (deviceTypeIsDana5(profile->deviceType) || serialTransport->KeyboardMode()) break;
+                    if (TreoKeyboard() && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                           c == ' ' || c == '.')) break;
                     if (c && c < 0x80) gSession->QueueKeyboardEvent(char(c));
                     break;
                 }
@@ -3994,6 +4386,15 @@ class Runner {
                     if (serialTransport->KeyboardMode() || hostKeyboardHeld[event.key.keysym.scancode]) {
                         if (event.key.repeat && portableKeyboardKey(event.key.keysym.scancode)) break;
                         if (HostKeyboardKey(event.key.keysym.scancode, keyDown)) break;
+                    }
+                    if (TreoKeyboard()) {
+                        const char letter = TreoKeyboardCharacter(event.key.keysym.scancode);
+                        if (letter) {
+                            const auto index = std::string_view(treoCharacters, sizeof(treoCharacters) - 1).find(letter);
+                            if (!event.key.repeat && index != std::string_view::npos)
+                                Key(treoKey(int(index)), keyDown);
+                            break;
+                        }
                     }
                     KeyId key = keyInvalid;
                     switch (event.key.keysym.sym) {
@@ -4071,7 +4472,10 @@ class Runner {
     float pixelsX{1}, pixelsY{1}, artScale{1};
     AttentionThrottle attention;
     bool controlsDirty{true};
+    DeviceKeyMask treoMatrixKeys{};
+    bool treoOption{false}, treoShift{false};
     DeviceKeyMask shownPressed{0};
+    bool shownKeyboardLit{false};  // the Treo keyboard backlight as last drawn
     // Android has the app in the background.
     bool hidden{false};
     DeviceKeyMask pressed{0};
@@ -4131,13 +4535,18 @@ class Runner {
         chrono::steady_clock::time_point started;
         double blockedMs{}, encodeMs{}, writeMs{};
         uint64_t guestCycles{};
-        bool snapshotLinked{}, ok{};
+        bool snapshotLinked{}, ok{}, springboardOk{true};
+        string springboardPath;
+        vector<uint8_t> springboard;
     };
     unique_ptr<PendingSave> pendingSave;
     BackgroundJob saveJob;
     bool desktopMode{false};
+    HostCamera hostCamera;
+    string lastCamera;
     string lastSerial, lastInfrared, lastUsb, lastSync, serialError, infraredError;
     bool syncUsbPending{false};  // sync-start waits for USB enumeration
+    bool syncUsbButtonPressed{false};
     std::chrono::steady_clock::time_point syncUsbReadyBy;
     HostLink68k serialLink, irLink, modemSyncLink;
     ModemTransport68k* serialTransport{nullptr};
@@ -4270,7 +4679,10 @@ bool parseOptions(int argc, char** argv, Options& options) {
             JogPlacement placement;
             if (!v || !parseJogPlacement(v, placement)) return false;
             options.jog = placement;
-        } else if (arg == "--work-folder" || arg == "--nand" || arg == "--engine" ||
+        } else if (arg == "--work-folder") {
+            const char* v = value(); if (!v) return false;
+            options.workFolder = v;
+        } else if (arg == "--nand" || arg == "--engine" ||
                    arg == "--bluetooth") {
             // The desktop's options for ARM devices and their cards; a IIIx has none of these.
             if (!value()) return false;
@@ -4278,6 +4690,14 @@ bool parseOptions(int argc, char** argv, Options& options) {
         } else if (arg == "--sd-attach" || arg == "--sd2-attach") {
             const char* v=value(); if (!v) return false;
             options.sdAttach[arg=="--sd2-attach"] = v;
+        } else if (arg == "--springboard-location") {
+            const char* v = value();
+            if (!v) return false;
+            options.springboardLocation = v;
+        } else if (arg == "--springboard-attach") {
+            const char* v = value();
+            if (!v) return false;
+            options.springboardAttach = v;
         } else if (arg == "--ms-attach") {
             const char* v=value(); if (!v) return false;
             options.msAttach = v;

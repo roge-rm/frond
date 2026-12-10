@@ -21,7 +21,7 @@
 #include <sys/sysmacros.h>
 #define FROND_HOST_V4L2 1
 #endif
-#include "camera_input.h"
+#include "../uarm/camera_input.h"
 
 // Host pictures for the Zire 72 camera: a picture file, a V4L2 webcam (Linux desktop) or frames
 // a frontend writes into a shared file in the machine folder (Android). The core scales and

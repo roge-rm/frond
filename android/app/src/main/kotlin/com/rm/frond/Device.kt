@@ -220,6 +220,9 @@ data class Device internal constructor(
     }
     val psionBootFiles: Boolean get() = psion5mxPro || netBook
     val psionWaveLan: Boolean get() = netBook || netPad
+    val springboard: Boolean get() = id == "visor" || id.startsWith("visor-")
+    // Visors have no motor; a vibrating Springboard card drives the same output.
+    val vibrateOutput: Boolean get() = vibrate || springboard
     val cardSupported: Boolean get() = sdSlot || memoryStick || storageSlot == "mmc" || psionSeries7Family
     val cardLabel: String get() = when {
         psionSeries7Family -> "PC Card"
@@ -316,6 +319,8 @@ data class Device internal constructor(
         const val SMAF = "smaf"
         const val PHS = "phs"
         const val WIRED_REMOTE = "wired-remote"
+        const val LID = "lid"
+        const val CALL_AUDIO = "call-audio"
         // The same words as the core's deviceHardwareReason5, deviceAbsentReason5 and deviceImageReason5.
         const val HARDWARE_REASON = "Not emulated yet"
         const val UNSUPPORTED_REASON = "Not supported yet"

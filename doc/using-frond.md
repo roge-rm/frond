@@ -42,6 +42,14 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Palm m505, m515 | 4.1 | 160×160 colour | SD or MMC | piezo | yes | | PPP | serial |
 | Palm m520 | 4.1 | 320×320 colour | SD or MMC | piezo | yes | | PPP | serial |
 | Sony CLIÉ T415 | 4.1 | 320×320 grey | Memory Stick | yes | yes | | PPP | USB, serial |
+| [Handspring Visor and Visor Deluxe](#handspring-visor-and-treo) | 3.1H | 160×160 grey | Springboard | piezo | yes | | PPP, Springboard | USB, serial |
+| Handspring Visor Solo | 3.1H2 | 160×160 grey | Springboard | piezo | yes | | PPP, Springboard | serial |
+| Handspring Visor Platinum, Edge, Neo and Pro | 3.5.2H | 160×160 grey | Springboard | piezo | yes | | PPP, Springboard | USB, serial |
+| Handspring Visor Prism | 3.5.2H | 160×160 colour | Springboard | piezo | yes | | PPP, Springboard | USB, serial |
+| Handspring Treo 90 | 4.1H | 160×160 colour | SD or MMC | piezo | yes | | PPP | USB, serial |
+| Handspring Treo 180 and 180g | 3.5.2H | 160×160 grey | | piezo | yes | | PPP | USB, serial |
+| Handspring Treo 270 | 3.5.2H | 160×160 colour | | piezo | yes | | GSM GPRS, PPP | USB, serial |
+| Handspring Treo 300 | 3.5.2H | 160×160 colour | | piezo | yes | | CDMA 1xRTT, PPP | USB, serial |
 | **Other** | | | | | | | | |
 | AlphaSmart Dana | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | USB Wi-Fi adapter | |
 | AlphaSmart Dana Wireless | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | built in | |
@@ -77,7 +85,7 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 
 - The ARM devices have two engines. Exact runs the device exactly and Fast is a JIT that runs quicker on a slow computer or phone. New machines start on Fast. Pick one in each machine's [Settings](#settings). The HP 360LX always runs Exact.
-- The 68k devices, from the Pilot 1000 to the m520, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
+- The 68k devices, from the Pilot 1000 to the m520, the Handsprings, the Danas and the CLIÉ T415, run in their own runner, `frond-68k`, with the Exact engine only. Models with networking use PPP over serial or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp).
 - The iPAQ h4350 runs Windows Mobile 2003 from a DiskOnChip image built from HP's updater. It installs CABs from its SD card. See [HP iPAQ h4350](#hp-ipaq-h4350).
 - The iPAQ rx1950 runs Windows Mobile 5. It installs CABs from its SD card and syncs over [ActiveSync](#activesync).
 - The iPAQ 210 runs Windows Mobile 6 from HP's stock update. It installs CABs from its SD card and syncs over USB ActiveSync. See [HP iPAQ 210](#hp-ipaq-210).
@@ -106,6 +114,8 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
 
+Visor sessions keep the attached Springboard image and whether the module is inserted or ejected. Keep the machine’s `springboard.img` with the session when moving it by hand.
+
 Series 7, netBook and netPad sessions keep the firmware, RAM size, C: drive and mounted cards. The netPad also keeps its panel and case orientation. Save and stop the machine before switching between Exact and Fast. Export the machine from the app to move it with its card files.
 
 The 6 MiB E2 de-NVFS image is imported as Tungsten E2, with 32 MiB RAM by default and no NAND file needed. Its databases live in RAM, so save the session to keep them. The NOR must have the rePalm/Dmitry.GR card header at 0x20000, with the card running to the end of the image. Power and automatic sleep are disabled for this firmware; it stays awake while running.
@@ -123,6 +133,8 @@ ROM choices for the 68k devices, Zodiac and Psion models
 - The m125 takes its OS 4.0.1 ROM (3 MiB), the m130 its OS 4.0 ROM (4 MiB), the m500 its OS 4.1 ROM (2,424,832 bytes) and the c500 the WorkPad ROM (2,621,440 bytes) or the m500's, so choose the c500 yourself.
 - The m505, m515 and m520 take their own OS 4.1 ROMs (4 MiB), and none of these four takes another's.
 - The CLIÉ T415 takes the retail T415 ROM, including the 8 MiB dump with two identical copies of its 4 MiB flash. The Sony T400 ROM from POSE also works.
+- The original Visor and Visor Deluxe share the 3.1H ROM. Detection picks Deluxe, so choose Visor yourself for the 2 MiB model. The image sometimes labelled Visor 3.52 belongs to the Platinum. The Neo and Pro share a ROM too. Choose Pro yourself for the 16 MiB model.
+- For the Treo 90, use the raw ROM from the 1.1 updater (4.1H3) if you have it. The 1.0 updater ROM and the POSE ROM also work. Choose the Treo 180g when using a shared 180 ROM with that model. Use the raw ROM image from the updater for the Treo 300.
 - Both Danas use the same ROM, so choose AlphaSmart Dana Wireless when you add one, as the ROM itself says Dana.
 - Zodiac 1 (32 MiB) and Zodiac 2 (128 MiB) use the same 1.1 ROM. Choose **Tapwave Zodiac 1** when adding that model. Automatic detection picks the Zodiac 2. For either model, pick Tapwave's `Zodiac_1.1_ROM_Update.zip` (or the `.prc` in it) as the NOR image and Frond takes the ROM out of it. `tools/zodiac-rom.py UPDATE OUT.rom` does the same on its own.
 - The Psion Revo and Revo Plus take an 8 MiB EPOC ROM file and the 618c a 16 MiB one. Frond picks the Revo for an 8 MiB ROM, so choose Psion Revo Plus yourself for that one. A ROM for another Psion is refused with the name of the right device.
@@ -163,6 +175,14 @@ Which file each device takes. The sections below cover the ones that need more.
 | Pilot and PalmPilot with Palm 2 MB Upgrade | the upgrade card's Palm OS 3.0 ROM, choose the original Pilot or PalmPilot case | none |
 | Palm III, IIIx, IIIe, IIIxe, IIIc, V, Vx, m100 and m105 | one ROM file, 1.2 to 2.1 MB | none |
 | Palm m125, m130, m500, m505, m515, m520 and IBM WorkPad c500 | one ROM file, 2.4 to 4.2 MB | none |
+| Handspring Visor and Visor Deluxe | shared 2 MiB 3.1H ROM | none |
+| Handspring Visor Solo | 2 MiB 3.1H2 ROM | none |
+| Handspring Visor Platinum, Edge and Prism | one stock ROM dump for the chosen model | none |
+| Handspring Visor Neo and Pro | shared 3.5.2H3.0 ROM dump | none |
+| Handspring Treo 90 | one raw 4.1H ROM, preferably the 1.1 updater ROM | none |
+| Handspring Treo 180 and 180g | stock 3.5.2H4.0 ROM for the chosen model | none |
+| Handspring Treo 270 | stock 3.5.2H5.7 ROM | none |
+| Handspring Treo 300 | raw 4 MiB 3.5.2H6.2 ROM from the updater | none |
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
 | HP iPAQ h4350 | [HP ROM 1.10.03 ENG](#hp-ipaq-h4350) | one staged DiskOnChip image made from the updater |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
@@ -581,6 +601,22 @@ The write-protect switch is only on the TG50's Memory Stick. On the Dana, the VZ
 Duplicate asks about the cards as for one card: Link, Copy or No card, for all of the machine's cards together. A machine's Export packs its cards, and importing makes a new card in the drawer for each, except on the Dana, the VZ Palms and the T415, where a machine saved with cards can't be exported or imported yet. Export each card on its own, or on the desktop use Export portable folder. A session saved before this update that has `sd2.frondsd` in it moves into Card 2 when it opens, and cards the older Dana, VZ and T415 saves kept in `dana-cards` move into the drawer.
 
 On the Dana, the VZ Palms and the T415, Files… takes the card out, saves, and puts it back when you close it. Export portable folder… (desktop, while the machine runs) writes the machine with its cards as one folder. Keep it together: moving it to another filesystem or copying its files one by one isn't supported. Android has no portable folder. Save a Copy there asks you to take the cards out first, and a session saved by an older version with independent cards can't be duplicated, exported or imported. Export each card on its own instead.
+
+### Visor Springboard modules
+
+While a Visor is running, open **Storage** in the running machine. Its Springboard section is the same on Linux and Android. Choose **Attach image…** and pick the module’s ROM or a previously exported image. The Visor sees it as inserted. Use **Eject** to remove the module, or **Reinsert** to put it back. To swap modules, export the ejected module and any mounted MiniJam MMC images you want to keep, then choose **Replace image…**. **Export image…** saves a copy with any changes the guest made to the module.
+
+| Module | What you can do |
+|---|---|
+| 8 MB Flash Module | Copy Palm databases in and out with the stock File Mover app. |
+| Xircom GlobalACCESS Modem56 | Use the stock modem software and a PPP service in Palm OS. |
+| Magellan GPS Companion | Supply manual coordinates or use the host GPS. |
+| IDEO Eyemodule2 | Use Frond’s Camera settings to pick an image or a host camera while the module is fitted. |
+| MiniJam | Use **Insert MMC A…**, **Eject MMC A** and **Export MMC A…**, and the same for B. Use the stock player to play MP3s. |
+| InnoPak 2/V | Use the module’s flash and stock vibration controls. |
+| VisorPhone and Xircom SpringPort Wireless | Use the Frond-built card images for a virtual phone line or PPP network. The images use Frond’s own card software. |
+
+With the Magellan inserted, the GPS rows show under the module's rows. Choose **Manual position…** and enter latitude and longitude in decimal degrees. To use a receiver, choose **Host GPS**. On Linux it reads gpsd running on the same computer, and on Android allow precise location while the machine is open. The line under Host GPS says whether it is waiting for a fix, the host GPS is off or the fix is in use. Host mode waits for a current fix, including after you reopen the machine.
 
 ### Dana USB port
 
@@ -1036,6 +1072,14 @@ What each device has, beyond the [Devices](#devices) table. The Zodiac and the D
 | Hold | | | | | | | yes | | | | | Silent switch |  |
 | Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) |
 
+| | Visor family | Treo 90 | Treo 180, 180g and 270 | Treo 300 |
+|---|---|---|---|---|
+| USB / serial | USB HotSync except Solo, serial | USB HotSync, serial | USB, serial | USB, serial |
+| Infrared | yes | yes | yes | yes |
+| Card | Springboard | SD or MMC | | |
+| Network | PPP and supported Springboard modules | PPP | PPP, GPRS tested on 270 | PPP, virtual CDMA 1xRTT |
+| Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
+
 | | h4350 | rx1950 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes |
@@ -1075,6 +1119,12 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 
 ### Device notes
 
+#### Handspring Visor and Treo
+
+The Handsprings use the Exact engine. The Treo 90 takes [SD or MMC](#zodiac-and-68k-palm-cards). The Treo 180g has a Graffiti area, and the other Treos have a keyboard strip. On the GSM Treos, call or text **202-555-0102** from the stock apps. Frond’s simulated test line answers the call or sends back a confirmation text. The CDMA Treo 300 can make a simulated outgoing call and run virtual IOTA activation. On the 180, 180g, 270 and 300, **Display → Open lid** or **Close lid** moves the flip lid, and the 270's keyboard lights up with its backlight. Call audio isn't emulated yet. For the Visor's Springboard slot see [Visor Springboard modules](#visor-springboard-modules).
+
+#### Pilot and PalmPilot
+
 Choose **Pilot 1000** for 128 KiB of RAM or **Pilot 5000** for 512 KiB. Both use the same Palm OS 1.0 ROM. The PalmPilot Personal has 512 KiB and the Professional has 1 MiB. Each uses its own Palm OS 2.0 ROM.
 
 All four have serial cradle HotSync, piezo sound and a greyscale screen with contrast. Hold the power button to toggle the backlight on the Personal or Professional. The Professional has the Palm OS Network panel for PPP.
@@ -1084,6 +1134,8 @@ On the Pilot 1000 and 5000, tap the Menu silkscreen button and choose **Edit →
 On Linux, set the serial port to PTY and use `PILOTRATE=57600 pilot-xfer -p /dev/pts/N -l`, then press the cradle HotSync button in Connections. For modem HotSync, assign a Sync Manager profile and set the serial port to **Modem**. On the Pilot 1000 and 5000, open **Modem Setup** in **HotSync**, select **Megahertz** and enter 4687962 in the phone number field. On the PalmPilot Personal or Professional, tap **Enter phone #** in **HotSync** and enter 4687962. Tap **Modem Sync** to start the backup.
 
 For the Palm 2 MB Upgrade, choose **Pilot 1000/5000 with 2 MB Upgrade** or **PalmPilot with 2 MB Upgrade** and use the Palm OS 3.0 ROM from the card's updater. Both have 2 MiB of RAM, infrared beaming and writable flash. Flash changes are kept in the session. The original Pilot has no backlight.
+
+#### Other Palm OS devices
 
 The T|X plays videos in Media. On a slower computer use the Fast engine for it. HotSync over its serial port isn't tested.
 

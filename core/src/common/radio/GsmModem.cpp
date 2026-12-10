@@ -43,7 +43,8 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     if (powered == enabled) return;
     powered = enabled;
     // The guest enables its serial callback after releasing the baseband reset.
-    readyAt = enabled && protocol == Protocol::broadcom ? now + 1'000'000'000 : 0;
+    readyAt = enabled && (protocol == Protocol::broadcom || protocol == Protocol::wavecom)
+                  ? now + 1'000'000'000 : 0;
     startup = Startup::None;
     if (trace) std::fprintf(stderr, "%s GSM power %u\n",
                             protocol == Protocol::deviceEmulator ? "Device Emulator" : "Treo", enabled);
@@ -51,6 +52,7 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     EndCall(true);
     mux.Reset();
     caif.Reset();
+    wavecomPacket.clear();
     caifChannel = 0;
     smsLength.fill(0);
     nextPeerPoll = nextMessagePoll = 0;
@@ -58,7 +60,7 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     for (auto& line : lines) line.clear();
     out.clear();
     multiplexed = false;
-    functionality = enabled && protocol == Protocol::netPad ? 1 : 0;
+    functionality = enabled && (protocol == Protocol::netPad || protocol == Protocol::wavecom) ? 1 : 0;
     registered = functionality == 1 && simInserted;
     attached = false;
     echo = false;
@@ -77,13 +79,14 @@ void GsmModem::RestoreLinks() {
     DisconnectPeer();
     if (ppp) ppp->HangUp();
     if (dataChannel) {
-        if (protocol == Protocol::deviceEmulator) {
+        WavecomCarrier(false);
+        if (protocol == Protocol::deviceEmulator || RawData()) {
             Text(dataChannel, "\r\nNO CARRIER\r\n");
         } else {
             open[dataChannel] = false;
             Send(dataChannel, Cmux::disc | 0x10, nullptr, 0, false);
         }
-        if (statusChannel != dataChannel) Text(statusChannel, "\r\nNO CARRIER\r\n");
+        if (!RawData() && statusChannel != dataChannel) Text(statusChannel, "\r\nNO CARRIER\r\n");
         dataChannel = 0;
     }
     if (call != Call::Idle) {
@@ -103,6 +106,10 @@ void GsmModem::Receive(uint8_t byte, uint64_t now) {
     if (!powered || IoPaused()) return;
     if (protocol == Protocol::deviceEmulator) {
         if (auto frame = caif.Receive(byte)) CaifPacket(*frame, now);
+    } else if (protocol == Protocol::wavecom && multiplexed) {
+        ReceiveWavecom(byte, now);
+    } else if (RawData()) {
+        ppp->FromModem(&byte, 1, now);
     } else if (multiplexed) {
         if (auto frame = mux.Receive(byte)) Frame(*frame, now);
     } else {
@@ -114,7 +121,13 @@ void GsmModem::Service(uint64_t now) {
     if (IoPaused()) return;
     if (readyAt && now >= readyAt) {
         readyAt = 0;
-        Text(0, "*MRDY: 1\r\n");
+        if (protocol == Protocol::wavecom) {
+            Text(0, "\r\n+WIND: 3\r\n");
+            Text(0, simInserted ? "\r\n+WIND: 1\r\n" : "\r\n+WIND: 0\r\n");
+            Text(0, "\r\n+WIND: 4\r\n");
+        } else {
+            Text(0, "*MRDY: 1\r\n");
+        }
         if (trace) std::fprintf(stderr, "Treo GSM ready\n");
     }
     if (now >= nextStatusAt) {
@@ -165,8 +178,50 @@ void GsmModem::Service(uint64_t now) {
     // Backpressure the modem's PPP output until the UART has drained.
     if (out.size() < 1024) {
         const auto size = ppp->ToModem(bytes, PayloadLimit(), now);
-        if (size) Send(dataChannel, Cmux::uih, bytes, size, false);
+        if (!size) return;
+        if (RawData() && multiplexed) SendWavecom(0xdd, bytes, size);
+        else if (RawData()) out.insert(out.end(), bytes, bytes + size);
+        else Send(dataChannel, Cmux::uih, bytes, size, false);
     }
+}
+
+// Wavecom uses a three-byte header and an eight-bit sum over the header and payload.
+void GsmModem::ReceiveWavecom(uint8_t byte, uint64_t now) {
+    if (wavecomPacket.empty() && byte != 0xaa && byte != 0xdd) return;
+    wavecomPacket.push_back(byte);
+    if (wavecomPacket.size() < 3) return;
+    const size_t size = wavecomPacket[1] | ((wavecomPacket[2] & 7u) << 8);
+    if (wavecomPacket.size() != size + 4) return;
+    uint8_t sum = 0;
+    for (size_t i = 0; i < size + 3; ++i) sum += wavecomPacket[i];
+    if (sum == wavecomPacket.back()) {
+        if (wavecomPacket[0] == 0xaa) {
+            for (size_t i = 0; i < size; ++i) AtByte(0, wavecomPacket[i + 3], now);
+        } else if (RawData() && !(wavecomPacket[2] & 0xf8)) {
+            ppp->FromModem(wavecomPacket.data() + 3, size, now);
+        }
+    }
+    wavecomPacket.clear();
+}
+
+void GsmModem::SendWavecom(uint8_t type, const uint8_t* data, size_t size, uint8_t subtype) {
+    const auto low = static_cast<uint8_t>(size);
+    const auto high = static_cast<uint8_t>((size >> 8) | subtype);
+    uint8_t sum = type + low + high;
+    out.push_back(type);
+    out.push_back(low);
+    out.push_back(high);
+    for (size_t i = 0; i < size; ++i) {
+        sum += data[i];
+        out.push_back(data[i]);
+    }
+    out.push_back(sum);
+}
+
+void GsmModem::WavecomCarrier(bool ready) {
+    if (!RawData() || !multiplexed) return;
+    const uint8_t carrier = ready ? 0x40 : 0;
+    SendWavecom(0xdd, &carrier, 1, 0x08);
 }
 
 bool GsmModem::PacketDataConnected() const {
@@ -338,6 +393,10 @@ void GsmModem::AtByte(unsigned channel, uint8_t byte, uint64_t now) {
 }
 
 void GsmModem::Text(unsigned channel, std::string_view text) {
+    if (protocol == Protocol::wavecom && multiplexed) {
+        SendWavecom(0xaa, reinterpret_cast<const uint8_t*>(text.data()), text.size());
+        return;
+    }
     if (!multiplexed) {
         out.insert(out.end(), text.begin(), text.end());
         return;
@@ -401,6 +460,18 @@ bool GsmModem::ApplySetting(std::string_view command) {
             return true;
     }
     // The stock initialization supplies these default audio and supplementary-service settings.
+    if (protocol == Protocol::wavecom &&
+        (command == "&W" || command == "+CSAS" || command == "+CRES" ||
+         command == "+WPCS=\"CUSTOM\"" || command == "+COLP=1" || command == "+CCWA=1" ||
+         command == "+CRC=1" || command == "+CMEE=1" || command == "+SPEAKER=0" ||
+         command == "+ECHO=1,5,30,8000,256,65535" || command == "+WSST=10" ||
+         command == "+STSF=2,\"1F7FFFFF1F\",30,0" || command == "+STSF=1" ||
+         command == "+VGR=80" || command == "+VGT=22" || command == "+CBST=0,0,1" ||
+         command == "+CNMI=2,1,0,0,0" || command == "+WIND=0" ||
+         command == "+CPHS=1,1" || command == "+CPHS=1,2" || command == "+WRIM=1" ||
+         command == "+SIDET=0" || command == "+W32K=1" || command == "+WMUX=1" ||
+         command == "+WIND=255" || command == "+SPEAKER=1" ||
+         command == "&D1" || command == "&S1" || command == "E0" || command == "E0H")) return true;
     return command == "+VGR=6" || command == "+VGT=4" || command == "*MVMIND=1" ||
            command == "*MVCHN=0" || command == "+CUSD=1" || command == "+CCWA=1" ||
            command == "+CCWE=0" || command == "+CSCS=\"GSM\"" || command == "+CSCS=\"PCCP437\"" ||
@@ -414,8 +485,73 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
     const auto first = command.find_first_not_of(' ');
     if (first == command.npos) return;
     command = command.substr(first, command.find_last_not_of(' ') - first + 1);
+    std::string wavecomCommand;
+    if (protocol == Protocol::wavecom) {
+        wavecomCommand.assign(command);
+        bool quoted = false;
+        for (char& character : wavecomCommand) {
+            if (character == '"') quoted = !quoted;
+            else if (!quoted && character >= 'a' && character <= 'z') character -= 'a' - 'A';
+        }
+        command = wavecomCommand;
+    }
     if (!StartsWith(command, "AT")) return;
     command.remove_prefix(2);
+    if (protocol == Protocol::wavecom) {
+        constexpr std::string_view dataSetup = "+WSST=15,15;";
+        if (StartsWith(command, "+WSST=15,15;DT*99")) command.remove_prefix(dataSetup.size());
+        const bool notify = command.find("+WIND=255") != command.npos;
+        const bool startMux = command.find("+WMUX=1") != command.npos;
+        if (command.find(';') != command.npos && command.front() != 'D') {
+            const bool updateRegistration = command.find("+CREG=") != command.npos;
+            const bool updatePacketRegistration = command.find("+CGREG=") != command.npos;
+            while (!command.empty()) {
+                const auto end = command.find(';');
+                if (!ApplySetting(command.substr(0, end))) {
+                    Text(channel, "\r\nERROR\r\n");
+                    return;
+                }
+                if (end == command.npos) break;
+                command.remove_prefix(end + 1);
+            }
+            Result(channel);
+            multiplexed |= startMux;
+            if (notify) {
+                Text(channel, simInserted ? "\r\n+WIND: 1\r\n" : "\r\n+WIND: 0\r\n");
+            }
+            if (registered && registrationMode && updateRegistration)
+                Text(channel, "\r\n+CREG: 1\r\n");
+            if (registered && packetRegistrationMode && updatePacketRegistration)
+                Text(channel, "\r\n+CGREG: 1\r\n");
+            return;
+        }
+        if (command == "+STSF?") {
+            Result(channel, "+STSF: 0");
+            return;
+        }
+        if (command == "+COPS=0") {
+            registered = functionality == 1 && simInserted;
+            Result(channel);
+            if (registered && registrationMode) Text(channel, "\r\n+CREG: 1\r\n");
+            return;
+        }
+        if (command == "+CPOF") {
+            registered = attached = false;
+            functionality = 0;
+            HangUp();
+            EndCall(true);
+            Result(channel);
+            return;
+        }
+        if (command == "+CGMI" || command == "I") {
+            Result(channel, "WAVECOM MODEM");
+            return;
+        }
+        if (command == "+CGMM" || command == "+CGMR") {
+            Result(channel, command == "+CGMM" ? "900P" : "430b");
+            return;
+        }
+    }
     if (protocol == Protocol::deviceEmulator) {
         if (command == "+CGATT=0;+CFUN=0") {
             attached = false;
@@ -468,6 +604,7 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         return;
     }
     const bool netPad = protocol == Protocol::netPad;
+    const bool packetContext = netPad || protocol == Protocol::wavecom;
     if (netPad && command == "+CMUX=?" && !multiplexed) {
         Result(channel, "+CMUX: (0),(0),(5),(20),(10),(3),(30),(10),(2)");
     } else if (!multiplexed && command == (netPad ? "+CMUX=0,0,5,20,10,3,30,10,2" :
@@ -492,7 +629,7 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         if (functionality == 1) {
             // BCM reports emergency mode, AT readiness and SIM insertion separately.
             statusChannel = channel;
-            if (netPad) {
+            if (netPad || protocol == Protocol::wavecom) {
                 registered = simInserted;
             } else {
                 startup = protocol == Protocol::deviceEmulator ? Startup::Registered : Startup::ModuleReady;
@@ -506,6 +643,11 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
             EndCall(true);
         }
         Result(channel);
+        if (protocol == Protocol::wavecom && functionality == 1) {
+            Text(channel, "\r\n+WIND: 4\r\n");
+            if (registered && registrationMode) Text(channel, "\r\n+CREG: 1\r\n");
+            if (registered && packetRegistrationMode) Text(channel, "\r\n+CGREG: 1\r\n");
+        }
     } else if (command == "+CPIN?") {
         Result(channel, simInserted ? "+CPIN: READY" : "+CPIN: SIM PIN not inserted");
     } else if (command == "+CIMI") {
@@ -572,11 +714,11 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         Result(channel, attached ? "+CGATT: 1" : "+CGATT: 0");
     } else if (command == "+CGATT=0" || command == "+CGATT=1") {
         attached = functionality == 1 && command.back() == '1' && (!netPad || registered);
-        if (netPad && !attached) HangUp();
+        if (packetContext && !attached) HangUp();
         Result(channel);
-    } else if (netPad && command == "+CGACT?") {
+    } else if (packetContext && command == "+CGACT?") {
         Result(channel, dataChannel ? "+CGACT: 1,1" : "+CGACT: 1,0");
-    } else if (netPad && command == "+CGACT=0,1") {
+    } else if (packetContext && command == "+CGACT=0,1") {
         HangUp();
         Result(channel);
     } else if (command == "+CGDCONT?") {
@@ -595,14 +737,15 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         auto value = command.substr(std::string_view("+CGDCONT=1,\"IP\",\"").size());
         apn = value.substr(0, value.find('"'));
         Result(channel);
-    } else if (channel && (StartsWith(command, "D*99") || StartsWith(command, "DT*99") || StartsWith(command, "+CGDATA="))) {
+    } else if ((channel || protocol == Protocol::wavecom) && (StartsWith(command, "D*99") || StartsWith(command, "DT*99") || StartsWith(command, "+CGDATA="))) {
         if (!registered || !ppp || dataChannel || (netPad && (!attached || apn.empty()))) {
             Text(channel, "\r\nNO CARRIER\r\n");
             return;
         }
         attached = true;
-        dataChannel = channel;
+        dataChannel = channel ? channel : rawDataChannel;
         Text(channel, "\r\nCONNECT\r\n");
+        WavecomCarrier(true);
         ppp->Answer(now);
         nextNetworkPoll = now;
     } else if (CallCommand(channel, command, now)) {
@@ -801,6 +944,11 @@ void GsmModem::Ring(uint64_t now) {
 }
 
 void GsmModem::CallStatus(unsigned state, std::string_view number) {
+    if (protocol == Protocol::wavecom) {
+        if (state == 1 || state == 6) Text(statusChannel, "\r\n+WIND: 5,1\r\n");
+        if (state == 0) Text(statusChannel, "\r\n+WIND: 6,1\r\n");
+        return;
+    }
     if (!callMonitoring || !registered) return;
     // The modem includes the dialled number on setup and the cause on release.
     if (protocol == Protocol::deviceEmulator) {
@@ -917,6 +1065,7 @@ bool GsmModem::CallCommand(unsigned channel, std::string_view command, uint64_t 
 
 void GsmModem::HangUp() {
     if (!dataChannel) return;
+    WavecomCarrier(false);
     ppp->HangUp();
     dataChannel = 0;
 }
