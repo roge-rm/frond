@@ -184,6 +184,12 @@ void cpuJitMemoryOnly(ArmCpu *cpu, bool on);
 bool cpuJitRefused(const ArmCpu *cpu);
 // Whether the JIT may run the instruction at pc (word is the aligned word holding it).
 bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb);
+// WinCE slot HLE (wince_hle.h): the slot routine whose head is at pc when Fast may run it natively, 0 for none;
+// the host address of an instruction word (ARM920T Fast blocks), valid to the end of its 4 KB page; the calls run
+// natively since start (clears, of those with nothing to clear, restores) and those that ran the real code.
+int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t word);
+const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va);
+void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks);
 // Host address of the readable RAM or ROM page holding va, or null.
 uint8_t *cpuJitReadPage(ArmCpu *cpu, uint32_t va);
 // Host address of the RAM page holding va if the guest may store there now, marked dirty
