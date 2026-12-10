@@ -109,6 +109,7 @@ struct Stats {
     // WinCE slot gates: code pages the slot HLE's clear suspended without a mapping check, those its restore resumed
     // with their walk unchanged, and those it left to their guard.
     uint64_t slotGated = 0, slotGateResumes = 0, slotGateMisses = 0;
+    uint64_t pidInRun = 0;  // ARM920T FCSE PID writes whose run went on under the new tag (Env::PidInRun)
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
     // on: it is by MVA), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
     uint64_t hintSoftClears = 0, hintHeldReads = 0, hintHeldWrites = 0;
@@ -236,6 +237,7 @@ struct Stats {
             fprintf(stderr, "jit: wince slot cache stashed %llu unstashed %llu misses %llu\n",
                     (unsigned long long)slotStashed, (unsigned long long)slotUnstashed,
                     (unsigned long long)slotStashMisses);
+        if (pidInRun) fprintf(stderr, "jit: pid writes in run %llu\n", (unsigned long long)pidInRun);
         if (slotGated)
             fprintf(stderr, "jit: wince slot gates gated %llu resumed %llu misses %llu\n",
                     (unsigned long long)slotGated, (unsigned long long)slotGateResumes,
@@ -458,7 +460,14 @@ bool CodeReadHook(bool thumb, bool arm920, A32::VAddr pc, A32::IREmitter &ir, Pl
     if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) {
         cp15Pc = ~0u;
     } else if (cp15Pc != ~0u && pc == cp15Pc + 4) {
-        ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
+        // After an ARM920T FCSE PID write the next block is looked up under the tag it may have switched to
+        // (Env::Cp15Kernel), so it isn't linked.
+        if (arm920 && (cp15Word & 0x0fff0fff) == 0x0e0d0f10) {
+            ir.BranchWritePC(ir.Imm32(pc));
+            ir.SetTerm(IR::Term::ReturnToDispatch{});
+        } else {
+            ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
+        }
         return false;
     }
     uint32_t w;
@@ -3570,8 +3579,32 @@ struct Env final : public A32::UserCallbacks {
             return 0;
         }
         if (e.mvaPid) *e.mvaPid = cpuGetPid(e.cpu);
+        if ((op.word & 0x0fff0fff) == 0x0e0d0f10 && e.PidInRun(op.pc)) return 0;
         e.jit->HaltExecution(kStepped);
         return 0;
+    }
+
+    // An FCSE PID write from kernel code (FROND blocks there run the same under any tag) whose PID already has a
+    // tag: the run goes on under it, as the next run would start. Its block ends with a dispatcher lookup, which
+    // takes the new tag. The page table gens and parked pages are taken as jitPrvRun takes them.
+    bool PidInRun(uint32_t pc) {
+        if (!fcse || !arm920 || lineBound || pc < 0x80000000u) return false;
+        const uint32_t slot = cpuGetPid(cpu) >> 25;
+        const uint8_t t = pidTags[slot];
+        if (slot && !t) return false;
+        CheckGen();
+        AfterFill();
+        if (slot != lastSlot) {
+            lastSlot = slot;
+            if (!parkedSlot[slot].empty()) ResumeSlot(slot);
+        }
+        CheckGen();
+        if (t != tag) {
+            tag = t;
+            jit->SetFpscr(jitPrvTagFpscr(t));
+        }
+        stats.pidInRun++;
+        return true;
     }
 
     // The privileged PXA270 line operations only update the data-cache model.
