@@ -1160,7 +1160,9 @@ struct Env final : public A32::UserCallbacks {
         if (!--n->second) accessPages.erase(n);
         if (fillWatch) fillWatch[PageOf(page)] &= ~watchBit;
         if (ttbTags) tagPages[page >> 20].erase(page);
-        if (it->second.gated) std::erase_if(gates[page >> 10].pages, [&](const GatePage &g) { return g.c == &it->second; });
+        // A page ever gated may still be listed (a resume elsewhere leaves its entry), so it leaves its gate here.
+        if (it->second.gateGen)
+            std::erase_if(gates[page >> 10].pages, [&](const GatePage &g) { return g.c == &it->second; });
         code.erase(it);
     }
 
@@ -2081,7 +2083,8 @@ struct Env final : public A32::UserCallbacks {
     // their walk memos and table line listings kept, and listed in their 4 MB block's gate. The restore that maps the
     // block again resumes each one whose walk's words all hold what they held, under the same DACR and TTB with no
     // live TLB entry for it, as a mapping check would. The rest wait at their guard (RevalidateGuard).
-    // A gated page: its code entry stays where it is while listed, as Forget takes it out of its gate.
+    // A gated page: its code entry stays where it is while listed, as Forget takes out every page with a gateGen.
+    // An entry whose page is no longer gated under its gen is stale; the clear drops those (one entry per page).
     struct GatePage {
         uint32_t page, gen;
         CodePage *c;
@@ -2101,6 +2104,8 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t ttb = cpuJitTtb(cpu);
         if (ttb == MMU_DISABLED_TTP) return;
         const uint32_t dacr = cpuJitGetDomain(cpu);
+        for (uint32_t b = mb0 >> 2; b < (mb0 + 32) >> 2; b++)
+            std::erase_if(gates[b].pages, [](const GatePage &p) { return !p.c->gated || p.c->gateGen != p.gen; });
         for (uint32_t pa = ttb + 4 * mb0; pa < ttb + 4 * (mb0 + 32); pa += 64) {
             const auto line = tableLineAt.find(pa >> 6);
             if (line == tableLineAt.end()) continue;
@@ -3588,9 +3593,10 @@ struct Env final : public A32::UserCallbacks {
     }
 
     // After an ARM920T FCSE TLB flush in kernel code, the run goes on with the mapping checks the next run would
-    // start with (jitPrvRun). A check that drops code ends the run through the cache invalidation.
+    // start with (jitPrvRun). A check that drops code ends the run through the cache invalidation. Off with
+    // FROND_WINCE_HLE=0.
     bool TlbFlushInRun() {
-        if (!fcse || !arm920 || lineBound || ttbTags || !cpuJitPrivileged(cpu)) return false;
+        if (!cpuWinceHleOn() || !fcse || !arm920 || lineBound || ttbTags || !cpuJitPrivileged(cpu)) return false;
         CheckGen();
         AfterFill();
         if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
@@ -3606,10 +3612,10 @@ struct Env final : public A32::UserCallbacks {
     }
 
     // An FCSE PID write from kernel code (FROND blocks there run the same under any tag) whose PID already has a
-    // tag: the run goes on under it, as the next run would start. Its block ends with a dispatcher lookup, which
+    // tag: the run goes on under it, as the next run would start. Off with FROND_WINCE_HLE=0, for measuring. Its block ends with a dispatcher lookup, which
     // takes the new tag. The page table gens and parked pages are taken as jitPrvRun takes them.
     bool PidInRun(uint32_t pc) {
-        if (!fcse || !arm920 || lineBound || pc < 0x80000000u) return false;
+        if (!cpuWinceHleOn() || !fcse || !arm920 || lineBound || pc < 0x80000000u) return false;
         const uint32_t slot = cpuGetPid(cpu) >> 25;
         const uint8_t t = pidTags[slot];
         if (slot && !t) return false;
