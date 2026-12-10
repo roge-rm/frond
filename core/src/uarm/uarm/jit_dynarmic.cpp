@@ -144,8 +144,10 @@ struct Stats {
     std::mutex highMutex;
     uint64_t highTranslated = 0;
     std::unordered_set<uint32_t> highPcs;
+    std::atomic<uint64_t> highAll{0};  // blocks translated at 32 MB and up, always counted (tests)
     void NoteTranslated(uint32_t pc) {
         translated++;
+        if (pc >= 0x02000000u) highAll++;
         if (!on || pc < 0x02000000u) return;
         std::lock_guard<std::mutex> lock(highMutex);
         highTranslated++;
@@ -367,6 +369,16 @@ struct Stats {
             fprintf(stderr, "jit: fault at %08x %llu\n", top[i].second, (unsigned long long)top[i].first);
     }
 } stats;
+
+// Shared high code for JITs made from now on: FROND_JIT_SHARED_HIGH=0 turns it off, jitSetSharedHigh (tests) sets it.
+std::atomic<int> gSharedHigh{-1};
+bool SharedHighOn() {
+    if (gSharedHigh.load() < 0) {
+        const char *v = getenv("FROND_JIT_SHARED_HIGH");
+        gSharedHigh = !v || std::strcmp(v, "0") != 0 ? 1 : 0;
+    }
+    return gSharedHigh.load() != 0;
+}
 
 // Tags ride in FPSCR bits that only VFP vector code reads, which the ARM920T has none of: Len (16-18) and
 // Stride (20-21). Neither reaches the host (MXCSR on x64; the arm64 prelude masks them out of FPCR). AHP,
@@ -4302,10 +4314,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     // WinCE on the ARM920T: code from 32 MB up (kernel, shared DLLs, the process slots' own MVAs) reads the same
     // under every PID, so its blocks are kept once under the tag no PID gets (kAbsentTag) and linked from every
     // PID's code. FROND_JIT_SHARED_HIGH=0 or FROND_WINCE_HLE=0 keep a copy per tag, for measuring.
-    static const bool sharedHighOn = [] {
-        const char *v = getenv("FROND_JIT_SHARED_HIGH");
-        return !v || std::strcmp(v, "0") != 0;
-    }();
+    const bool sharedHighOn = SharedHighOn();
     e.sharedHigh = e.mva && e.arm920 && e.guardBase && cpuGetModel(j->cpu) == ArmCpuModel::arm920t && sharedHighOn &&
                    cpuWinceHleOn();
     if (e.sharedHigh) {
@@ -4882,6 +4891,12 @@ void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
 }
 
 uint64_t jitTranslated() { return stats.translated.load(); }
+uint64_t jitHighTranslated() { return stats.highAll.load(); }
+bool jitSetSharedHigh(bool on) {
+    const bool was = SharedHighOn();
+    gSharedHigh = on ? 1 : 0;
+    return was;
+}
 
 void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses) {
     *stashed = stats.slotStashed;

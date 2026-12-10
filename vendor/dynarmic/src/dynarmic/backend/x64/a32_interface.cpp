@@ -134,6 +134,7 @@ struct Jit::Impl {
             jit_interface->is_executing = false;
         };
 
+        FrondFixTag();
         const HaltReason hr = block_of_code.StepCode(&jit_state, GetCurrentSingleStep());
 
         PerformRequestedCacheInvalidation(hr);

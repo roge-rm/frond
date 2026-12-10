@@ -225,7 +225,8 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
         message(FATAL_ERROR "frond.jitDifferential needs the dev/ checkout")
     endif()
     add_executable(jit-differential "${FROND_DEV}/tests/jit-differential.cpp")
-    target_compile_options(jit-differential PRIVATE -O2 -g)
+    # The test does its setup inside assert(), so it keeps asserts on.
+    target_compile_options(jit-differential PRIVATE -O2 -g -UNDEBUG -Wno-macro-redefined)
     target_link_libraries(jit-differential PRIVATE frondcore dynarmic log)
     # benchmark-replay too, for Bike and FrondBench speed and hashes on a device.
     add_executable(benchmark-replay "${FROND_DEV}/tools/benchmark-replay.cpp")

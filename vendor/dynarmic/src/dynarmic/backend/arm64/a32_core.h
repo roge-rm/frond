@@ -25,6 +25,7 @@ public:
     }
 
     HaltReason Step(A32AddressSpace& process, A32JitState& thread_ctx, volatile u32* halt_reason) {
+        process.FrondFixTag(thread_ctx);
         const auto location_descriptor = A32::LocationDescriptor{thread_ctx.GetLocationDescriptor()}.SetSingleStepping(true);
         const auto entry_point = process.GetOrEmitInPlace(location_descriptor);
 #ifdef __ANDROID__
