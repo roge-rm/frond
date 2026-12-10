@@ -454,7 +454,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.audioPreview) {
                     MachineAudioPreviewRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
                 }
-                if (draft.device.vibrate) MachineRumbleRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
+                if (draft.device.vibrateOutput) MachineRumbleRow(draft.device, draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.voiceKey) MachineRecordKeyRow(draft.settings, false) { model.changeMachineSettings(it) }
                 PendingAudioRows(draft.device)
                 if (draft.device.zodiac) MachineMusicRows(draft.settings, { model.changeMachineSettings(it) }) { model.importSoundFont(it) }

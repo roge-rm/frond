@@ -288,7 +288,7 @@ class DanaCardsTest {
         val m125 = Device.byId("palm-m125")!!
         assertFalse(Cards.hasSlot(m125, 1)); assertTrue(Cards.deviceTakes(m125, "mmc", 64))
         assertFalse(Cards.deviceTakes(Device.TX, "mmc", 64)); assertFalse(CardChoices.deviceTakesKind(Device.TX, "mmc"))
-        assertEquals(listOf("sd", "mmc", "ms", "ms-pro"), CardChoices.typesTaken())
+        assertEquals(listOf("sd", "mmc", "pc-card", "ms", "ms-pro"), CardChoices.typesTaken())
         assertFalse(Cards.hasSlot(Device.byId("palm-m100")!!, 1))
         val mmc = Cards.Card("x", "Old", "sd", "", null, 64L shl 20, ByteArray(32), false, type = "mmc")
         assertEquals("MMC · 64 MB", CardChoices.sizeText(mmc))

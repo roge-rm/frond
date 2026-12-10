@@ -157,7 +157,8 @@ class RunningSheetsTest {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650")
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210
-            assertEquals(device.id, supported || device.zaurus, AudioRow.HEADPHONES in RunningSheets.audioRows(device))
+            assertEquals(device.id, supported || device.zaurus || (device.clieHhe && device.runs(Device.HEADPHONES)),
+                AudioRow.HEADPHONES in RunningSheets.audioRows(device))
             assertEquals(device.id, supported || device.zodiac || device.zaurus || device.tungstenSlider,
                 device.sdWriteProtection)
             if (supported || device.tungstenSlider) {
@@ -265,7 +266,7 @@ class RunningSheetsTest {
         val visors = Device.entries.filter { it.springboard }.map { it.id }.toSet()
         assertEquals(setOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism",
             "visor-neo", "visor-pro"), visors)
-        assertEquals(setOf("palm-zire-72", "palm-treo650") + visors, cameras)
+        assertEquals(setOf("palm-zire-72", "palm-treo650", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55") + visors, cameras)
         assertEquals(DisplayRow.CAMERA, RunningSheets.displayRows(Device.ZIRE72).last())
     }
 
@@ -274,6 +275,8 @@ class RunningSheetsTest {
             "sony-clie-t415", "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
             "treo-180", "treo-180g", "treo-270", "treo-300")
+        // Visors have no motor; the row is for a vibrating Springboard card.
+        for (device in Device.entries.filter { it.springboard }) assertFalse(device.id, device.vibrate)
         for (device in Device.entries) {
             val rows = RunningSheets.audioRows(device)
             assertEquals(AudioRow.SOUND, rows.first())

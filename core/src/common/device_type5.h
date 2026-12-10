@@ -103,6 +103,11 @@ inline constexpr bool deviceTypeIsLego5(int deviceType) {
     return deviceType == deviceTypeVisor || deviceType == deviceTypeVisorDeluxe || deviceType == deviceTypeVisorSolo;
 }
 
+// Visors have no motor of their own; a vibrating Springboard card (InnoPak2V) drives the vibrate output.
+inline constexpr bool deviceTypeHasSpringboard5(int deviceType) {
+    return deviceTypeIsLego5(deviceType) || deviceTypeIsVzVisor5(deviceType);
+}
+
 inline constexpr bool deviceTypeIsClieUx5(int deviceType) {
     return deviceType == deviceTypeClieUX40 || deviceType == deviceTypeClieUX50;
 }

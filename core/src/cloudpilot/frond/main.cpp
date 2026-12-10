@@ -2696,10 +2696,11 @@ class Runner {
 
     void UpdateAttention() {
         const auto& caps = profile->capabilities;
-        if (!caps.ledColours && !caps.vibrate) return;
+        const bool vibrates = caps.vibrate || deviceTypeHasSpringboard5(profile->deviceType);
+        if (!caps.ledColours && !vibrates) return;
         const AttentionState current{
             uint8_t(caps.ledColours ? EmHAL::GetLEDState() & caps.ledColours : 0),
-            caps.vibrate && EmHAL::GetVibrateOn(),
+            vibrates && EmHAL::GetVibrateOn(),
         };
         bool changed = false;
         const uint8_t previousColour = attention.Shown().ledColour;

@@ -1895,7 +1895,8 @@ void MachineSettings::setDevice(Device device) {
     headphonesIn->setVisible((peripheralsShown || frondFirmware::isClieHhe(device)) && frondFirmware::headphonesSupported(device));
     updateCliePendingRows(this, device);
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
-    rumble->setVisible(known && frondFirmware::capabilities(device).vibrate);
+    rumble->setVisible(known && (frondFirmware::capabilities(device).vibrate ||
+                                   deviceTypeHasSpringboard5(frondFirmware::profile(device).deviceType)));
     showMusic();
     showMips->setVisible(!m68k);
     contrastLabel->setVisible(frondFirmware::lcdContrast(device));

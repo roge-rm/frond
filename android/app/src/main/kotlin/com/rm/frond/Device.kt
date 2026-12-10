@@ -221,6 +221,8 @@ data class Device internal constructor(
     val psionBootFiles: Boolean get() = psion5mxPro || netBook
     val psionWaveLan: Boolean get() = netBook || netPad
     val springboard: Boolean get() = id == "visor" || id.startsWith("visor-")
+    // Visors have no motor; a vibrating Springboard card drives the same output.
+    val vibrateOutput: Boolean get() = vibrate || springboard
     val cardSupported: Boolean get() = sdSlot || memoryStick || storageSlot == "mmc" || psionSeries7Family
     val cardLabel: String get() = when {
         psionSeries7Family -> "PC Card"

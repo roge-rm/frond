@@ -1009,7 +1009,7 @@ open class FrondActivity : SDLActivity() {
         if (launchDevice().zodiac) {
             zodiacPad = ZodiacPad(ControllerMap.load(this, machineId, launchDevice()), ZodiacPad::push)
         }
-        if (launchDevice().vibrate) {
+        if (launchDevice().vibrateOutput) {
             rumble = Rumble(this, notification = launchDevice().runs68k).also { it.enabled = machineSettings.rumble }
         }
         inputDevices = getSystemService(InputManager::class.java)
