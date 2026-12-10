@@ -103,6 +103,8 @@ struct Stats {
     // ARM920T Fast blocks: page table clears for PID changes and guest TLB invalidations alone (keepClears), the
     // entries they kept and dropped, the table line checks they made and the lines found changed.
     uint64_t keepClears = 0, keptPages = 0, keepDrops = 0, keepLineChecks = 0, keepLinesChanged = 0;
+    // WinCE slot cache: filled entries stashed by the slot HLE's clear, put back by its restore, and found changed.
+    uint64_t slotStashed = 0, slotUnstashed = 0, slotStashMisses = 0;
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
     // on: it is by MVA), and callbacks to a line or store half the data cache hint held just before the last of them and doesn't now.
     uint64_t hintSoftClears = 0, hintHeldReads = 0, hintHeldWrites = 0;
@@ -226,6 +228,10 @@ struct Stats {
             fprintf(stderr, "jit: wince hle clears %llu (empty %llu) restores %llu fallbacks %llu\n",
                     (unsigned long long)hleClears, (unsigned long long)hleClearsEmpty,
                     (unsigned long long)hleRestores, (unsigned long long)hleFallbacks);
+        if (slotStashed)
+            fprintf(stderr, "jit: wince slot cache stashed %llu unstashed %llu misses %llu\n",
+                    (unsigned long long)slotStashed, (unsigned long long)slotUnstashed,
+                    (unsigned long long)slotStashMisses);
         for (unsigned level = 0; level < 2; ++level) {
             const auto &m = mapping[level];
             fprintf(stderr, "jit: mapping profile %s same-table %llu new-table %llu pages %llu moved %llu "
@@ -1173,6 +1179,7 @@ struct Env final : public A32::UserCallbacks {
 
     // known: this level holds code from the page. True if the store dropped any.
     bool CodeWrittenPa(uint32_t pa, uint32_t offset, uint32_t size, const void *data) {
+        if (!hleMarks.empty()) HleWritten(pa, offset, size);
         if (watchTables) TableWordsWritten(pa, offset, size, data);
         if (!keepLineAt.empty()) KeepWordsWritten(pa, offset, size, data);
         const auto it = byPa.find(pa);
@@ -1197,10 +1204,12 @@ struct Env final : public A32::UserCallbacks {
     }
     void CodeWordsPa(uint32_t pa, uint64_t *words) {
         if (const auto it = byPa.find(pa); it != byPa.end()) CodeWords(it->second, true, pa, nullptr, words);
-        // The table words walks read stay watched too.
+        // The table words walks read stay watched too, and the slot HLE's routine words.
         for (const auto &l : tableLines)
             if (l->pa >> 6 == pa) words[(l->pa & 63) >> 2] |= uint64_t(l->words) << ((l->pa & 3) * 16);
         KeepWordsPa(pa, words);
+        if (const auto it = hleMarks.find(pa); it != hleMarks.end())
+            for (unsigned i = 0; i < 16; i++) words[i] |= it->second[i];
     }
 
     // A store to [offset, offset + size) of physical page pa hit a word marked in the CPU's code map: the table
@@ -1775,8 +1784,12 @@ struct Env final : public A32::UserCallbacks {
         for (auto &l : parkedSlot) l.clear();
         checkedTtb = ~0u;
         cpuJitForgetCode(cpu);
-        // The other level's kept entries lose their table word marks with the code map.
-        if (other) other->ClearPages();
+        // The other level's kept entries and slot HLE checks lose their marks with the code map.
+        HleForget();
+        if (other) {
+            other->ClearPages();
+            other->HleForget();
+        }
         gen = ~0ull;
         mapGen = cpuJitMapGen(cpu);
     }
@@ -1810,6 +1823,12 @@ struct Env final : public A32::UserCallbacks {
         keepLines.clear();
         keepLineAt.clear();
         keepFree.clear();
+        for (uint16_t b : stashUsed) {
+            stash[b].entries.clear();
+            stash[b].listed = false;
+        }
+        stashUsed.clear();
+        stashOld.clear();
     }
 
     // Drops a filled entry's page table entry and its writable listing and table lines.
@@ -1874,7 +1893,11 @@ struct Env final : public A32::UserCallbacks {
             const uint32_t to = std::min(offset + size, (line + 1) << 6) - (line << 6);
             uint16_t mask = 0;
             for (uint32_t w = from >> 2; w <= (to - 1) >> 2; w++) mask |= uint16_t(1u << w);
-            if (!(mask & l.words)) continue;
+            if (!(mask & l.words)) {
+                // No entry reads the word, so the copy (which only says whether to check entries) can take it.
+                if (data && size == 4 && !(offset & 3) && l.host) std::memcpy(l.copy + (offset & 63), data, 4);
+                continue;
+            }
             if (data && size == 4 && !(offset & 3)) {
                 uint32_t old, now;
                 std::memcpy(&old, l.host + (offset & 63), 4);
@@ -1892,11 +1915,135 @@ struct Env final : public A32::UserCallbacks {
                 if (at == kNoRecord) continue;
                 const uint32_t d = at >> 24, pos = at & 0xffffff;
                 if (!UsesLine(filled[d][pos], li)) continue;
+                if (page - stashFrom < stashPages) {
+                    StashFilled(d, pos);
+                    continue;
+                }
                 stats.keepDrops++;
                 if (stats.on) stats.keepDropWord[(pa << 12) | (offset & ~3u)]++;
                 RemoveFilled(d, pos);
             }
+            // No filled entry uses the line now (stashed ones check their words when put back), so with the stored
+            // word known the copy takes it and the next invalidation needn't check every entry.
+            if (data && size == 4 && !(offset & 3) && l.host) {
+                std::memcpy(l.copy, l.host, 64);
+                std::memcpy(l.copy + (offset & 63), data, 4);
+                l.changed = false;
+            }
         }
+    }
+
+    // WinCE slot cache (Fast slot HLE): while the HLE clears a slot's first-level entries (stashFrom, stashPages: the
+    // MVA pages of the slot), the filled entries those stores drop go to the stash of their 4 MB block instead, with
+    // their table lines held. The slot restore that maps the block again puts back each one whose walk's words all
+    // hold what they held when it was filled, under the same DACR and TTB, as a fill through the new entries would
+    // give the same entry. A writable one comes back writable only while its writable listing is still there (a
+    // write protect of its host page takes it away). ClearPages empties the stash.
+    struct Stashed {
+        Filled f;
+        uint8_t *entry;
+        uint8_t list;
+    };
+    struct StashBlock {
+        std::vector<Stashed> entries;
+        uint32_t dacr = 0, ttb = 0;
+        uint32_t clear = 0;   // the stashClear that stashed them
+        bool listed = false;  // in stashUsed
+    };
+    std::array<StashBlock, 1024> stash;  // by MVA >> 22
+    std::vector<uint16_t> stashUsed;     // blocks that may hold entries
+    uint32_t stashFrom = 0, stashPages = 0, stashClear = 0;
+    // A block's entries from an earlier clear, replaced by this one's: released once the clear's stores are done.
+    std::vector<Stashed> stashOld;
+
+    // Takes a writable entry's listing for page away unless the page's entry is that host page, writable.
+    void UnlistWritable(uint32_t page, uint8_t *host) {
+        if ((*pages)[page] == host) return;
+        const auto it = writable.find(host);
+        if (it == writable.end()) return;
+        std::erase(it->second, page);
+        if (it->second.empty()) writable.erase(it);
+    }
+
+    void ReleaseStashed(const Stashed &s) {
+        ReleaseWords(s.f);
+        if (!(uintptr_t(s.entry) & 1)) UnlistWritable(s.f.page, s.entry);
+    }
+    void ReleaseOldStash() {
+        for (const Stashed &s : stashOld) ReleaseStashed(s);
+        stashOld.clear();
+    }
+
+    // Moves the entry at index pos of filled[d] into its block's stash (KeepWordsWritten under stashFrom).
+    void StashFilled(uint32_t d, uint32_t pos) {
+        auto &list = filled[d];
+        const Filled f = list[pos];
+        if (pos + 1 != list.size()) {
+            list[pos] = list.back();
+            recordAt[list[pos].page] = d << 24 | pos;
+        }
+        list.pop_back();
+        uint8_t *const entry = (*pages)[f.page];
+        SetPage(f.page, nullptr);
+        recordAt[f.page] = kNoRecord;
+        if (f.words == kWordsNone || !entry) {
+            if (entry && !(uintptr_t(entry) & 1)) UnlistWritable(f.page, entry);
+            ReleaseWords(f);
+            stats.keepDrops++;
+            return;
+        }
+        StashBlock &b = stash[f.page >> 10];
+        if (b.clear != stashClear) {
+            stashOld.insert(stashOld.end(), b.entries.begin(), b.entries.end());
+            b.entries.clear();
+            b.clear = stashClear;
+            b.dacr = cpuJitGetDomain(cpu);
+            b.ttb = cpuJitTtb(cpu);
+        }
+        if (!b.listed) {
+            b.listed = true;
+            stashUsed.push_back(uint16_t(f.page >> 10));
+        }
+        b.entries.push_back({f, entry, uint8_t(d)});
+        stats.slotStashed++;
+    }
+
+    // The slot restore mapped 4 MB block (MVA >> 22) again: its stashed entries come back where still right.
+    void Unstash(uint32_t block) {
+        StashBlock &b = stash[block];
+        if (b.entries.empty()) return;
+        const bool same = b.dacr == cpuJitGetDomain(cpu) && b.ttb == cpuJitTtb(cpu) && keepOn && !recordAt.empty();
+        for (const Stashed &s : b.entries) {
+            const Filled &f = s.f;
+            bool ok = same && recordAt[f.page] == kNoRecord && !(*pages)[f.page];
+            for (uint8_t i = 0; ok && i < f.words; i++)
+                ok = !std::memcmp(keepLines[f.line[i]].host + f.offset[i], &f.value[i], 4);
+            if (!ok) {
+                stats.slotStashMisses++;
+                ReleaseStashed(s);
+                continue;
+            }
+            uint8_t *entry = s.entry;
+            if (!(uintptr_t(entry) & 1)) {
+                const auto it = writable.find(entry);
+                if (it == writable.end() || std::find(it->second.begin(), it->second.end(), f.page) == it->second.end())
+                    entry = ReadOnly(entry);
+            }
+            if (memoryCost && mva) cpuJitCostHintDropPage(cpu, f.page << 12);
+            SetPage(f.page, entry);
+            auto &list = filled[s.list];
+            list.push_back(f);
+            domainChecked[s.list] = false;
+            recordAt[f.page] = uint32_t(s.list) << 24 | uint32_t(list.size() - 1);
+            for (uint8_t i = 0; i < f.words; i++) {
+                KeepLine &l = keepLines[f.line[i]];
+                if (!l.pages.empty() && l.pages.back() == f.page) continue;
+                l.pages.push_back(f.page);
+                if (l.pages.size() > l.compactAt) CompactKeepPages(l, f.line[i]);
+            }
+            stats.slotUnstashed++;
+        }
+        b.entries.clear();
     }
 
     // The words of the keep lines in physical page pa, into words (16) as CodeWordsPa gives them.
@@ -2774,12 +2921,38 @@ struct Env final : public A32::UserCallbacks {
     void MemoryWrite64(A32::VAddr va, std::uint64_t v) override { MemoryWrite(va, v); }
 
     // WinCE slot HLE (wince_hle.h), from the interpreter fallback at a routine's head: the routine runs here and
-    // the run goes on at its return address. The ticks of each path piece under the run's tick model (hleModel),
-    // and each routine range's host words, checked against the table at every call.
+    // the run goes on at its return address. The ticks of each path piece under the run's tick model (hleModel).
+    // Each routine's words are compared with the table once, then marked in the CPU's code map with the first-level
+    // entries of the sections they are in (hleMarks), so a store to any of them comes back through CodeWrittenPa
+    // and the routine is compared again at its next call. Until then a call only checks the TTB. Marked only when
+    // every range is in a section mapping that a walk of the tables gives as the fetch does (no stale TLB entry),
+    // in RAM the code map takes; otherwise every call compares.
     TickModel hleModel;
     bool hleModelSet = false;
     uint64_t hleTicks[wincehle::rx1950::segCount] = {};
-    const uint8_t *hleHost[16] = {};
+    struct HleCheck {
+        bool marked = false;
+        uint32_t ttb = 0;
+    };
+    HleCheck hleCheck[2];  // clear, restore
+    // Marked words by folded physical page (pa >> 12): a bit per word, as CodeWordsPa gives them.
+    std::unordered_map<uint32_t, std::array<uint64_t, 16>> hleMarks;
+
+    void HleForget() {
+        hleCheck[0].marked = hleCheck[1].marked = false;
+        hleMarks.clear();
+    }
+
+    // A store hit marked words of physical page pa: the routines are compared again.
+    void HleWritten(uint32_t pa, uint32_t offset, uint32_t size) {
+        const auto it = hleMarks.find(pa);
+        if (it == hleMarks.end()) return;
+        for (uint32_t w = offset >> 2; w <= (offset + size - 1) >> 2 && w < 1024; w++)
+            if ((it->second[w >> 6] >> (w & 63)) & 1) {
+                HleForget();
+                return;
+            }
+    }
 
     void HleModel() {
         using namespace wincehle::rx1950;
@@ -2803,20 +2976,57 @@ struct Env final : public A32::UserCallbacks {
         }
     }
 
-    // The routine's words are where the table has them. first: hleHost index of its first range.
-    bool HleCode(const wincehle::Range *ranges, uint32_t n, unsigned first) {
+    void HleMark(uint32_t pa) {
+        const uint32_t folded = cpuJitFoldPa(cpu, pa), at = (folded & 0xfffu) >> 2;
+        hleMarks.try_emplace(folded >> 12).first->second[at >> 6] |= uint64_t(1) << (at & 63);
+    }
+
+    // The routine's words are where the table has them. which: 0 for the clear, 1 for the restore.
+    bool HleCode(const wincehle::Range *ranges, uint32_t n, unsigned which) {
+        HleCheck &k = hleCheck[which];
+        const uint32_t ttb = cpuJitTtb(cpu);
+        if (k.marked && ttb == k.ttb) return true;
+        k.marked = false;
+        uint32_t pas[16];
         for (uint32_t i = 0; i < n; i++) {
             const wincehle::Range &g = ranges[i];
-            const uint8_t *&host = hleHost[first + i];
-            if (host && !std::memcmp(host, g.words, 4 * g.count)) continue;
-            host = (g.va & 0xfffu) + 4 * g.count <= 0x1000 ? cpuJitHostWords(cpu, g.va) : nullptr;
-            if (!host || std::memcmp(host, g.words, 4 * g.count)) {
-                host = nullptr;
-                return false;
-            }
+            const uint8_t *host =
+                (g.va & 0xfffu) + 4 * g.count <= 0x1000 ? cpuJitHostWords(cpu, g.va, &pas[i]) : nullptr;
+            if (!host || std::memcmp(host, g.words, 4 * g.count)) return false;
         }
+        if (ttb == MMU_DISABLED_TTP || n > 16) return true;
+        for (uint32_t i = 0; i < n; i++) {
+            const wincehle::Range &g = ranges[i];
+            uint32_t section, pa, access;
+            if (!cpuJitFetchPa(cpu, ttb + 4 * (g.va >> 20), &section) || (section & 3) != 2 ||
+                !cpuJitCodePa(cpu, g.va, &pa, &access) || pa != pas[i] ||
+                !cpuJitWatchTableWord(cpu, ttb + 4 * (g.va >> 20)))
+                return true;
+            for (uint32_t w = 0; w < g.count; w++)
+                if (!cpuJitWatchTableWord(cpu, pa + 4 * w)) return true;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            HleMark(ttb + 4 * (ranges[i].va >> 20));
+            for (uint32_t w = 0; w < ranges[i].count; w++) HleMark(pas[i] + 4 * w);
+        }
+        k.ttb = ttb;
+        k.marked = true;
         return true;
     }
+
+    // A word store the routine makes is allowed now and lands in memory (no data abort, nothing the callbacks would
+    // refuse): through a writable page table entry or one with a store word mask (the MMU allowed a store there
+    // in this mode), else as the MMU has it.
+    bool HleWritable(uint32_t va) {
+        const uint32_t page = Mva(va) >> 12;
+        if (const uint8_t *e = (*pages)[page]) {
+            if (!(uintptr_t(e) & 1)) return true;
+            if (writeWords && (*writeWords)[page]) return true;
+        }
+        return cpuJitStoreAllowed(cpu, va);
+    }
+    // The same for every word of [from, to] (at most 1 KB apart, so at most two 1 KB subpages).
+    bool HleWritable(uint32_t from, uint32_t to) { return HleWritable(from) && HleWritable(to); }
 
     // A word the routine loads: through the page table, as generated code reads it, else as a fetch would.
     bool HleLoad(uint32_t va, uint32_t &v) {
@@ -2857,8 +3067,12 @@ struct Env final : public A32::UserCallbacks {
 
     bool Hle(uint32_t pc) {
         const uint32_t cpsr = jit->Cpsr();
+        // The real code runs instead with the memory cost model on (its loads and stores would be charged; no
+        // ARM920T runs it, as its caches are split) and with an interrupt waiting. Otherwise none can come up
+        // inside the routine: HleCharge runs it only when its ticks fit in the run's budget, which the board keeps
+        // short of the next event, and the routine touches no device.
         if (!cpuWinceHleOn() || !cpuArm920JitFcseMva(cpu) || !cpuJitPrivileged(cpu) || (cpsr & 0x20) ||
-            (jit->Regs()[14] & 3) || cpuArm920CodeHookAt(cpu, pc)) {
+            (jit->Regs()[14] & 3) || memoryCost || *cpuJitWaitingWord(cpu) || cpuArm920CodeHookAt(cpu, pc)) {
             stats.hleFallbacks++;
             return false;
         }
@@ -2904,6 +3118,12 @@ struct Env final : public A32::UserCallbacks {
                      t[flush5] + t[flush6] + t[tlbI] + t[flush7] + t[flush8] + t[tlbD] + t[flush9] + t[flush10] +
                      t[flush11] + (irqOn ? t[irqOffWasOn] + t[irqBackOn] : t[irqOffWasOff] + t[irqStaysOff]);
         }
+        // Every store the real code makes takes no abort, or the real code runs (and aborts where it does).
+        const uint32_t sp0 = r[13];
+        if (!HleWritable(go ? sp0 - 52 : sp0 - 32, sp0 - 4) || (go && !HleWritable(maskAt))) return false;
+        for (unsigned k = 1; k <= last; k++)
+            if (((go >> k) & 1) && !HleWritable((base[k] >> 20) * 4 + kL1, (base[k] >> 20) * 4 + kL1 + 124))
+                return false;
         if (!HleCharge(ticks)) return false;
         const uint32_t sp = r[13], lr = r[14];
         for (unsigned i = 0; i < 7; i++) HleStore(sp - 32 + 4 * i, r[4 + i]);
@@ -2919,10 +3139,16 @@ struct Env final : public A32::UserCallbacks {
             for (unsigned k = 1; k <= last; k++) {
                 if (!((go >> k) & 1)) continue;
                 const uint32_t at = (base[k] >> 20) * 4 + kL1;
+                // The slot's entries go to the stash (KeepWordsWritten), replacing what their blocks held.
+                stashClear++;
+                stashFrom = (base[k] >> 20) << 8;
+                stashPages = 32 << 8;
                 for (uint32_t w = 0; w < 32; w++) {
                     uint32_t old;
                     if (!HleLoad(at + 4 * w, old) || old) Write<uint32_t>(at + 4 * w, 0);
                 }
+                stashPages = 0;
+                ReleaseOldStash();
             }
             HleStore(maskAt, key & mask);
             const uint32_t sp2 = sp - 32;
@@ -2953,7 +3179,7 @@ struct Env final : public A32::UserCallbacks {
     // rx1950 slot restore (wince_hle.h): the common path that maps the block, else the real code.
     bool HleRestore(uint32_t cpsr) {
         using namespace wincehle::rx1950;
-        if (!HleCode(kRestoreRanges, sizeof kRestoreRanges / sizeof kRestoreRanges[0], 9)) return false;
+        if (!HleCode(kRestoreRanges, sizeof kRestoreRanges / sizeof kRestoreRanges[0], 1)) return false;
         auto &r = jit->Regs();
         const uint32_t addr = r[0], slot = addr >> 25;
         if ((addr & 0x80000000u) || slot < 2 || slot > 32) return false;
@@ -2968,6 +3194,7 @@ struct Env final : public A32::UserCallbacks {
             !HleLoad(attrAt, attr))
             return false;
         const uint32_t desc = (sect & 0xfff00001u) | (page & 0xff000u) | attr | 1;
+        if (!HleWritable(r[13] - 16, r[13] - 4) || !HleWritable(maskAt) || !HleWritable(at, at + 12)) return false;
         const uint64_t *t = hleTicks;
         if (!HleCharge(t[restore1] + t[restore2] + t[restore3] + t[restore4] + t[restore5] + t[restore6] +
                        t[restore7] + 3 * t[restoreLoopMore] + t[restoreLoopLast] + t[restore8]))
@@ -2979,6 +3206,7 @@ struct Env final : public A32::UserCallbacks {
         HleStore(sp - 4, lr);
         HleStore(maskAt, mask | bit);
         for (uint32_t i = 0; i < 4; i++) Write<uint32_t>(at + 4 * i, desc + 0x400 * i);
+        Unstash(((addr >> 20) & 0xffcu) >> 2);
         r[0] = 1;
         r[1] = 0;
         r[2] = desc + 0x1000;
@@ -4396,6 +4624,12 @@ void jitKernelCalls(uint64_t *psr, uint64_t *cp15) {
 }
 
 uint64_t jitTranslated() { return stats.translated.load(); }
+
+void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses) {
+    *stashed = stats.slotStashed;
+    *unstashed = stats.slotUnstashed;
+    *misses = stats.slotStashMisses;
+}
 
 void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks) {
     *clears = stats.hleClears;

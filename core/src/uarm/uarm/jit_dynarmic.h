@@ -191,8 +191,14 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb);
 // the host address of an instruction word (ARM920T Fast blocks), valid to the end of its 4 KB page; the calls run
 // natively since start (clears, of those with nothing to clear, restores) and those that ran the real code.
 int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t word);
-const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va);
+const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *pa = nullptr);  // pa: its physical address
+// Whether a word store at va now would land in plain memory with no abort (ARM920T Fast blocks); the physical
+// address the code map and jitCodeWrittenPa use for pa (RAM mirrors folded to their first copy).
+bool cpuJitStoreAllowed(ArmCpu *cpu, uint32_t va);
+uint32_t cpuJitFoldPa(const ArmCpu *cpu, uint32_t pa);
 void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks);
+// The slot cache's filled entries stashed by the HLE's clear, put back by its restore and dropped as changed.
+void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses);
 // Host address of the readable RAM or ROM page holding va, or null.
 uint8_t *cpuJitReadPage(ArmCpu *cpu, uint32_t va);
 // Host address of the RAM page holding va if the guest may store there now, marked dirty

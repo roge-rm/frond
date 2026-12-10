@@ -8909,14 +8909,27 @@ int cpuJitWinceHleHead(ArmCpu *cpu, uint32_t pc, uint32_t word) {
     return head;
 }
 
+// Whether a word store at va in the current mode would land in plain memory with no abort (ARM920T Fast blocks).
+bool cpuJitStoreAllowed(ArmCpu *cpu, uint32_t va) {
+    if (!cpuPrvFastBlocksModel(cpu) || !cpu->leanPage || (va & 3)) return false;
+    const MMUTranslateResult r =
+        mmuTranslateInspectAccess(cpu->memorySystem.mmu, cpuPrvMva(cpu, va), cpu->privileged, true);
+    if (!MMU_TRANSLATE_RESULT_OK(r)) return false;
+    bool counted;
+    return cpu->leanPage(cpu->leanContext, MMU_TRANSLATE_RESULT_PA(r) & ~0xfffu, true, &counted) != nullptr;
+}
+
+uint32_t cpuJitFoldPa(const ArmCpu *cpu, uint32_t pa) { return cpuPrvArm920FoldPa(cpu, pa); }
+
 // The host address of the word at va as an instruction fetch would read it (ARM920T Fast blocks, RAM or
 // ROM the lean pages hold), valid up to the end of its 4 KB page. Null otherwise.
-const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va) {
+const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *paOut) {
     if (!cpuPrvFastBlocksModel(cpu) || !cpu->jitBlocks || !cpu->leanPage) return nullptr;
     const MMUTranslateResult r = mmuTranslate(cpu->memorySystem.mmu, cpuPrvMva(cpu, va), cpu->privileged, false);
     if (!MMU_TRANSLATE_RESULT_OK(r)) return nullptr;
     bool counted;
     const uint32_t pa = MMU_TRANSLATE_RESULT_PA(r);
+    if (paOut) *paOut = pa;
     const uint8_t *page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
     return page ? page + (pa & 0xffcu) : nullptr;
 }
