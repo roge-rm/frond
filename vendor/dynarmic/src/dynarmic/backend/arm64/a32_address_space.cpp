@@ -367,6 +367,14 @@ void A32AddressSpace::ClearCacheHeld() {
     }
 }
 
+void A32AddressSpace::FrondFixTag(A32JitState& context) const {
+    if (!conf.frond_shared_from) {
+        return;
+    }
+    const u32 tag = conf.FrondShared(context.regs[15]) ? conf.frond_shared_tag : context.frond_low_tag;
+    context.upper_location_descriptor = (context.upper_location_descriptor & ~conf.frond_tag_mask) | tag;
+}
+
 // The run entry's lookup: the fast dispatch table, then GetOrEmitIfWanted.
 CodePtr A32AddressSpace::GetForRun(IR::LocationDescriptor descriptor) {
     if (fast_dispatch_table) {
@@ -991,7 +999,7 @@ void A32AddressSpace::EmitPrelude() {
         if (conf.HasOptimization(OptimizationFlag::FastDispatch)) {
             oaknut::Label miss;
             code.LDR(Xscratch1, l_fast_dispatch_table);
-            EmitA32FastDispatch(code, miss);
+            EmitA32FastDispatch(code, miss, conf.frond_shared_from ? &conf : nullptr);
             code.l(miss);
             fast_dispatch_miss = code.xptr<void*>();
         }
@@ -1003,6 +1011,7 @@ void A32AddressSpace::EmitPrelude() {
         code.BR(X0);
 
         const auto fn = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
+            self.FrondFixTag(context);
             const IR::LocationDescriptor descriptor = context.GetLocationDescriptor();
             const CodePtr entry = self.GetOrEmitIfWanted(descriptor);
             self.FillFastDispatch(descriptor, entry);

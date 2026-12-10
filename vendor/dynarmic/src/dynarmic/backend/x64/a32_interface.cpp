@@ -96,6 +96,7 @@ struct Jit::Impl {
             jit_interface->is_executing = false;
         };
 
+        FrondFixTag();
         const CodePtr current_codeptr = [this] {
             // RSB optimization
             const u32 new_rsb_ptr = (jit_state.rsb_ptr - 1) & A32JitState::RSBPtrMask;
@@ -233,7 +234,17 @@ private:
         return IR::LocationDescriptor{jit_state.GetUniqueHash()};
     }
 
+    // Frond: the upper location descriptor's tag bits as the PC's block is kept (UserConfig::frond_shared_from).
+    void FrondFixTag() {
+        if (!conf.frond_shared_from) {
+            return;
+        }
+        const u32 tag = conf.FrondShared(jit_state.Reg[15]) ? conf.frond_shared_tag : jit_state.frond_low_tag;
+        jit_state.upper_location_descriptor = (jit_state.upper_location_descriptor & ~conf.frond_tag_mask) | tag;
+    }
+
     CodePtr GetCurrentBlock() {
+        FrondFixTag();
         const IR::LocationDescriptor location = GetCurrentLocation();
         if (const auto block = emitter.GetBasicBlock(location)) {
             return block->entrypoint;
@@ -435,6 +446,7 @@ public:
         return {block_of_code.FrondTicksPtr(), &jit_state.frond_cycles_in_block, &jit_state.frond_block_guard};
     }
     u32* FrondFcsePidSlot() { return &jit_state.frond_fcse_pid; }
+    u32* FrondLowTagSlot() { return &jit_state.frond_low_tag; }
 
     Jit::CompileStats GetCompileStats() const {
         Jit::CompileStats stats = compile_thread ? compile_thread->GetStats() : Jit::CompileStats{};
@@ -672,6 +684,10 @@ Jit::FrondLiveState Jit::FrondLiveStateNow() {
 
 std::uint32_t* Jit::FrondFcsePidSlot() {
     return impl->FrondFcsePidSlot();
+}
+
+std::uint32_t* Jit::FrondLowTagSlot() {
+    return impl->FrondLowTagSlot();
 }
 
 std::uint32_t Jit::FrondBlockGuardNow() const {

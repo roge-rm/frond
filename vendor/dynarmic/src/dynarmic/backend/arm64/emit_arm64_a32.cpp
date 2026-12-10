@@ -92,7 +92,29 @@ static void EmitSetUpperLocationDescriptor(oaknut::CodeGenerator& code, EmitCont
     }
 }
 
+static void EmitFrondKeyTag(oaknut::CodeGenerator& code, const A32::UserConfig& conf);
+
+// Frond: a link target as its block is kept (UserConfig::frond_shared_from): at or above frond_shared_from under
+// the shared tag. down: a shared block (at initial) links to a lower PC, which goes through the dispatcher.
+static IR::LocationDescriptor FrondLinkKey(EmitContext& ctx, IR::LocationDescriptor next, IR::LocationDescriptor initial, bool& down) {
+    const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
+    down = false;
+    if (!a32 || !a32->frond_shared_from) {
+        return next;
+    }
+    const bool shared = a32->FrondShared(A32::LocationDescriptor{next}.PC());
+    down = !shared && a32->FrondShared(A32::LocationDescriptor{initial}.PC());
+    if (!shared) {
+        return next;
+    }
+    const u64 mask = u64(a32->frond_tag_mask) << 32;
+    return IR::LocationDescriptor{(next.Value() & ~mask) | (u64(a32->frond_shared_tag) << 32)};
+}
+
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::LinkBlock terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
+    bool down;
+    terminal.next = FrondLinkKey(ctx, terminal.next, initial_location, down);
+    is_single_step = is_single_step || down;
     EmitSetUpperLocationDescriptor(code, ctx, terminal.next, initial_location);
 
     oaknut::Label fail;
@@ -125,6 +147,9 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Li
 }
 
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::LinkBlockFast terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
+    bool down;
+    terminal.next = FrondLinkKey(ctx, terminal.next, initial_location, down);
+    is_single_step = is_single_step || down;
     EmitSetUpperLocationDescriptor(code, ctx, terminal.next, initial_location);
 
     oaknut::Label fail;
@@ -164,10 +189,13 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Po
         code.SUB(Wscratch2, Wscratch2, sizeof(RSBEntry));
         code.STR(Wscratch2, SP, offsetof(StackLayout, rsb_ptr));
 
-        code.LDP(Xscratch0, Xscratch1, X2, offsetof(StackLayout, rsb));
-
         static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
         code.LDUR(X0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
+        if (const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config; a32 && a32->frond_shared_from) {
+            EmitFrondKeyTag(code, *a32);
+        }
+
+        code.LDP(Xscratch0, Xscratch1, X2, offsetof(StackLayout, rsb));
 
         code.CMP(X0, Xscratch0);
         code.B(NE, fail);
@@ -179,13 +207,29 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Po
     EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
 }
 
-void EmitA32FastDispatch(oaknut::CodeGenerator& code, oaknut::Label& miss) {
+// Frond: X0 (the PC and the upper location descriptor) with the tag bits as the PC's block is kept
+// (UserConfig::frond_shared_from). Uses W1 and Xscratch0.
+static void EmitFrondKeyTag(oaknut::CodeGenerator& code, const A32::UserConfig& conf) {
+    ASSERT(std::has_single_bit(conf.frond_shared_from));
+    code.LDR(W1, Xstate, offsetof(A32JitState, frond_low_tag));
+    code.MOV(Wscratch0, conf.frond_shared_tag);
+    code.TST(W0, ~(conf.frond_shared_from - 1));
+    code.CSEL(W1, Wscratch0, W1, NE);
+    code.MOV(Xscratch0, u64(conf.frond_tag_mask) << 32);
+    code.BIC(X0, X0, Xscratch0);
+    code.ORR(X0, X0, X1, LSL, 32);
+}
+
+void EmitA32FastDispatch(oaknut::CodeGenerator& code, oaknut::Label& miss, const A32::UserConfig* shared) {
     static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
     static_assert(offsetof(AddressSpace::FastDispatchEntry, location_descriptor) == 0);
     static_assert(offsetof(AddressSpace::FastDispatchEntry, code_ptr) == 8);
 
     // The index as AddressSpace::FastDispatchIndex works it out.
     code.LDUR(X0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
+    if (shared) {
+        EmitFrondKeyTag(code, *shared);
+    }
     code.EOR(X1, X0, X0, LSR, 31);
     code.EOR(W1, W1, W1, LSR, 12);
     code.UBFX(W1, W1, 1, AddressSpace::fast_dispatch_bits);
@@ -208,7 +252,8 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::Fa
             code.B(LE, miss);
         }
         code.LDR(Xscratch1, SP, offsetof(StackLayout, fast_dispatch_table));
-        EmitA32FastDispatch(code, miss);
+        const A32::UserConfig* a32 = ctx.conf.frond_page_guard_config;
+        EmitA32FastDispatch(code, miss, a32 && a32->frond_shared_from ? a32 : nullptr);
         code.l(miss);
     }
 

@@ -19,6 +19,7 @@
 namespace Dynarmic::Backend::Arm64 {
 
 struct EmittedBlockInfo;
+struct A32JitState;
 
 class A32AddressSpace final : public AddressSpace {
 public:
@@ -36,6 +37,8 @@ public:
     // the run); then the dispatcher, which ends the run.
     CodePtr GetOrEmitIfWanted(IR::LocationDescriptor descriptor);
     CodePtr GetForRun(IR::LocationDescriptor descriptor);
+    // Frond: the upper location descriptor's tag bits as the PC's block is kept (UserConfig::frond_shared_from).
+    void FrondFixTag(A32JitState& context) const;
 
     // Frond: the compile thread (A32::Jit::SetCompileThread).
     void SetCompileThread(A32::Jit::CompileThread mode);

@@ -33,6 +33,7 @@ struct A32JitState {
     bool frond_fastmem_enabled = true;
     u32 frond_block_guard = 0;  // Frond: see Jit::FrondBlockGuardNow
     u32 frond_fcse_pid = 0;  // Frond: see Jit::FrondFcsePidSlot
+    u32 frond_low_tag = 0;  // Frond: see Jit::FrondLowTagSlot
     // Frond: A32::UserConfig::frond_cost_hint, set at each run, so blocks load it in one instruction.
     const u32* frond_cost_hint = nullptr;
 

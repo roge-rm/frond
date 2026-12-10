@@ -140,6 +140,17 @@ struct Stats {
     // left with code, pages with none left).
     uint64_t writesMissed = 0, remasks = 0, remaskFreed = 0;
     std::atomic<uint64_t> translated{0};  // blocks translated, on either thread
+    // Blocks translated at 32 MB and up, and their distinct PCs (FROND_JIT_STATS=1), on either thread.
+    std::mutex highMutex;
+    uint64_t highTranslated = 0;
+    std::unordered_set<uint32_t> highPcs;
+    void NoteTranslated(uint32_t pc) {
+        translated++;
+        if (!on || pc < 0x02000000u) return;
+        std::lock_guard<std::mutex> lock(highMutex);
+        highTranslated++;
+        highPcs.insert(pc);
+    }
     // Callback reads and writes by virtual page (bit 31 of the key set for writes).
     std::unordered_map<uint32_t, uint64_t> callbackPage;
     void NoteCallback(uint32_t va, bool write) {
@@ -325,6 +336,8 @@ struct Stats {
         fprintf(stderr, "jit: translated %llu writesMissed %llu remasks %llu remaskFreed %llu\n",
                 (unsigned long long)translated.load(), (unsigned long long)writesMissed, (unsigned long long)remasks,
                 (unsigned long long)remaskFreed);
+        fprintf(stderr, "jit: high translated %llu pcs %zu (%.3f a pc)\n", (unsigned long long)highTranslated,
+                highPcs.size(), highPcs.empty() ? 0.0 : double(highTranslated) / double(highPcs.size()));
         for (auto &[va, n] : writtenAt) top.push_back({n, va});
         std::sort(top.rbegin(), top.rend());
         for (size_t i = 0; i < top.size() && i < 12; i++)
@@ -458,14 +471,15 @@ void NoteAccessPc(bool thumb, uint32_t word, bool marked, bool startsBlock, A32:
 
 // PreCodeReadHook's work: the instruction at pc goes to the JIT if plain(pc, word) says
 // so (word gets the aligned word holding it); a p15 c3 access ends its block after it.
+// sharedHigh: Env::sharedHigh, under which a block from 32 MB up is the same under every tag.
 template <typename Plain>
-bool CodeReadHook(bool thumb, bool arm920, A32::VAddr pc, A32::IREmitter &ir, Plain plain) {
+bool CodeReadHook(bool thumb, bool arm920, bool sharedHigh, A32::VAddr pc, A32::IREmitter &ir, Plain plain) {
     if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) {
         cp15Pc = ~0u;
     } else if (cp15Pc != ~0u && pc == cp15Pc + 4) {
         // After an ARM920T FCSE PID write the next block is looked up under the tag it may have switched to
-        // (Env::Cp15Kernel), so it isn't linked.
-        if (arm920 && (cp15Word & 0x0fff0fff) == 0x0e0d0f10) {
+        // (Env::Cp15Kernel), so it isn't linked, unless it's shared high code.
+        if (arm920 && (cp15Word & 0x0fff0fff) == 0x0e0d0f10 && !(sharedHigh && pc >= 0x02000000u)) {
             ir.BranchWritePC(ir.Imm32(pc));
             ir.SetTerm(IR::Term::ReturnToDispatch{});
         } else {
@@ -569,6 +583,7 @@ struct Snapshot final : public A32::CodeSnapshot {
     uint32_t splitAt = ~0u;  // the marked pc the snapshot stopped before (startBlocks), which ends the block
     size_t next = 0;
     bool arm920 = false;
+    bool sharedHigh = false;  // Env::sharedHigh
     unsigned codeBoundaryShift = 0;
     bool startBlocks = false;  // cpuJitAccessPcsStartBlocks when fetched: a marked pc only ever starts the block
     uint32_t ttb = 0, firstPc = 0;
@@ -606,7 +621,7 @@ struct Snapshot final : public A32::CodeSnapshot {
     }
 
     bool PreCodeReadHook(bool thumb, A32::VAddr pc, A32::IREmitter &ir) override {
-        if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) stats.translated++;
+        if (pc == A32::LocationDescriptor{ir.block.Location()}.PC()) stats.NoteTranslated(pc);
         if (codeBoundaryShift && (pc >> codeBoundaryShift) != (base >> codeBoundaryShift)) {
             ir.SetTerm(IR::Term::LinkBlock{ir.current_location});
             return false;
@@ -614,7 +629,7 @@ struct Snapshot final : public A32::CodeSnapshot {
         const bool isMarked = pc == splitAt || std::find(marked.begin(), marked.end(), pc) != marked.end();
         if (!AccessPcSplit(startBlocks, isMarked && startBlocks, pc, ir)) return false;
         uint32_t word = 0;
-        const bool ok = CodeReadHook(thumb, arm920, pc, ir, [&](uint32_t at, uint32_t &w) {
+        const bool ok = CodeReadHook(thumb, arm920, sharedHigh, pc, ir, [&](uint32_t at, uint32_t &w) {
             while (next < plain.size() && plain[next].first != at) next++;
             if (next == plain.size()) {
                 overflow = true;
@@ -718,6 +733,10 @@ struct Env final : public A32::UserCallbacks {
     // kept by MVA. pidTags is the FrondJit's tag by PID >> 25, 0 for none yet; tag the one this JIT has now.
     const uint8_t *pidTags = nullptr;
     uint8_t tag = 0;
+    // Shared high code (A32::UserConfig::frond_shared_from): blocks from 32 MB up are kept under kAbsentTag for
+    // every PID, and lowTag (the fork's Jit::FrondLowTagSlot) holds tag's FPSCR bits for the blocks below.
+    bool sharedHigh = false;
+    uint32_t *lowTag = nullptr;
     // PXA270 user level with TTB tags (jitSetTtbTags): Linux maps each process's code at the same VAs, so
     // each run's TTB and iWMMXt permissions (CPAR & 3) pick a tag for the blocks' location (TtbTag), and
     // code pages are kept by tag and VA page, as key tag << 20 | page (PageOf). codeKey is the current
@@ -2749,7 +2768,7 @@ struct Env final : public A32::UserCallbacks {
 
     bool PreCodeReadHook(bool thumb, A32::VAddr pc, A32::IREmitter &ir) override {
         const auto start = A32::LocationDescriptor{ir.block.Location()}.PC();
-        if (pc == start) stats.translated++;
+        if (pc == start) stats.NoteTranslated(pc);
         if (arm926) {
             const auto word = MemoryReadCode(pc & ~3u);
             if (word && jitArm926Plain(*word, thumb, pc)) {
@@ -2768,7 +2787,7 @@ struct Env final : public A32::UserCallbacks {
         const bool startsBlock = marked && startBlocks;
         if (!AccessPcSplit(startBlocks, startsBlock, pc, ir)) return false;
         uint32_t word = 0;
-        const bool ok = CodeReadHook(thumb, arm920, pc, ir, [&](uint32_t at, uint32_t &w) {
+        const bool ok = CodeReadHook(thumb, arm920, sharedHigh, pc, ir, [&](uint32_t at, uint32_t &w) {
             const bool plain = cpuJitFetch(cpu, at & ~3u, &w) && cpuJitPlain(cpu, at, w, thumb) &&
                                TrackableCode(CodePageOf(at) << 12);
             if (plain && pc == A32::LocationDescriptor{ir.block.Location()}.PC()) blocks++;
@@ -2834,6 +2853,7 @@ struct Env final : public A32::UserCallbacks {
     std::unique_ptr<A32::CodeSnapshot> SnapshotCode(A32::VAddr pc, bool thumb, bool whole) override {
         auto s = std::make_unique<Snapshot>();
         s->arm920 = arm920;
+        s->sharedHigh = sharedHigh;
         s->codeBoundaryShift = codeBoundaryShift;
         s->startBlocks = arm920 && cpuJitAccessPcsStartBlocks(cpu);
         s->pid = fcse ? cpuGetPid(cpu) : 0;
@@ -3630,6 +3650,7 @@ struct Env final : public A32::UserCallbacks {
             tag = t;
             jit->SetFpscr(jitPrvTagFpscr(t));
         }
+        if (lowTag) *lowTag = jitPrvTagFpscr(t);
         stats.pidInRun++;
         return true;
     }
@@ -4278,6 +4299,20 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.mva = ((e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t) || j->xscaleFcse) &&
             cpuArm920JitFcseMva(j->cpu) && !e.lineBound && !fastmemOn && !noMva;
     conf.frond_fcse_mva = e.mva;
+    // WinCE on the ARM920T: code from 32 MB up (kernel, shared DLLs, the process slots' own MVAs) reads the same
+    // under every PID, so its blocks are kept once under the tag no PID gets (kAbsentTag) and linked from every
+    // PID's code. FROND_JIT_SHARED_HIGH=0 or FROND_WINCE_HLE=0 keep a copy per tag, for measuring.
+    static const bool sharedHighOn = [] {
+        const char *v = getenv("FROND_JIT_SHARED_HIGH");
+        return !v || std::strcmp(v, "0") != 0;
+    }();
+    e.sharedHigh = e.mva && e.arm920 && e.guardBase && cpuGetModel(j->cpu) == ArmCpuModel::arm920t && sharedHighOn &&
+                   cpuWinceHleOn();
+    if (e.sharedHigh) {
+        conf.frond_shared_from = 0x02000000u;
+        conf.frond_tag_mask = jitPrvTagFpscr(kPidTags - 1);
+        conf.frond_shared_tag = jitPrvTagFpscr(kAbsentTag);
+    }
     if (e.guardBase) {
         conf.frond_page_guard = e.guardBase;
         conf.frond_page_guard_end = e.guardEnd;
@@ -4304,6 +4339,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     l->jit = std::make_unique<A32::Jit>(conf);
     e.jit = l->jit.get();
     if (e.mva) e.mvaPid = e.jit->FrondFcsePidSlot();
+    if (e.sharedHigh) e.lowTag = e.jit->FrondLowTagSlot();
     e.maxInstructions = j->maxUnchecked;
     e.model = jitPrvTickModel(j->cpu);
     l->jit->SetCompileThread(e.lineBound ? A32::Jit::CompileThread::Off : j->mode);
@@ -4609,6 +4645,7 @@ static uint8_t jitPrvPidTag(FrondJit *j) {
 
 // The tag into the JIT's FPSCR.
 static void jitPrvSetTag(Env &e, A32::Jit &jit, uint8_t tag) {
+    if (e.lowTag) *e.lowTag = jitPrvTagFpscr(tag);  // a Reset clears it
     if (tag == e.tag) return;
     e.tag = tag;
     jit.SetFpscr(jitPrvTagFpscr(tag));

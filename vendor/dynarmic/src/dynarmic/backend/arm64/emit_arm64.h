@@ -205,7 +205,7 @@ void EmitBlockLinkRelocation(oaknut::CodeGenerator& code, EmitContext& ctx, cons
 oaknut::Label EmitA32Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
 // Frond: looks up the current location in the fast dispatch table at Xscratch1 and jumps to
 // its block, or goes to miss. Uses X0, X1 and both scratch registers.
-void EmitA32FastDispatch(oaknut::CodeGenerator& code, oaknut::Label& miss);
+void EmitA32FastDispatch(oaknut::CodeGenerator& code, oaknut::Label& miss, const A32::UserConfig* shared);
 oaknut::Label EmitA64Cond(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx);
 void EmitA64Terminal(oaknut::CodeGenerator& code, EmitContext& ctx);

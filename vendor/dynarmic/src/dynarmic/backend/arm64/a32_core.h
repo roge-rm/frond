@@ -15,6 +15,7 @@ public:
     explicit A32Core(const A32::UserConfig&) {}
 
     HaltReason Run(A32AddressSpace& process, A32JitState& thread_ctx, volatile u32* halt_reason) {
+        process.FrondFixTag(thread_ctx);
         const auto location_descriptor = thread_ctx.GetLocationDescriptor();
         const auto entry_point = process.GetForRun(location_descriptor);
 #ifdef __ANDROID__

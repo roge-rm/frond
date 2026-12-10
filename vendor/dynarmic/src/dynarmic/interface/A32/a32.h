@@ -138,6 +138,9 @@ public:
     /// Frond: where generated code reads the FCSE PID with UserConfig::frond_fcse_mva, valid for the Jit's life.
     /// Reset clears it; the owner sets it before each Run and whenever the PID changes in one.
     std::uint32_t* FrondFcsePidSlot();
+    /// Frond: the FPSCR tag bits of blocks below UserConfig::frond_shared_from, valid for the Jit's life. Reset
+    /// clears it; the owner sets it before each Run and whenever the tag changes in one.
+    std::uint32_t* FrondLowTagSlot();
 
     enum class FastmemFault { None, Retry, Unmapped, Capped, AlreadySlow };
     bool FrondFastmemFaultPending() const;

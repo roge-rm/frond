@@ -341,8 +341,16 @@ void A32EmitX64::GenTerminalHandlers() {
     const auto calculate_location_descriptor = [this] {
         // This calculation has to match up with IREmitter::PushRSB
         code.mov(ebx, dword[r15 + offsetof(A32JitState, upper_location_descriptor)]);
-        code.shl(rbx, 32);
         code.mov(ecx, MJitStateReg(A32::Reg::PC));
+        if (conf.frond_shared_from) {
+            // Frond: the tag bits as the PC's block is kept (UserConfig::frond_shared_from).
+            code.and_(ebx, ~conf.frond_tag_mask);
+            code.mov(eax, conf.frond_shared_tag);
+            code.cmp(ecx, conf.frond_shared_from);
+            code.cmovb(eax, dword[r15 + offsetof(A32JitState, frond_low_tag)]);
+            code.or_(ebx, eax);
+        }
+        code.shl(rbx, 32);
         code.mov(ebp, ecx);
         code.or_(rbx, rcx);
     };
@@ -1418,10 +1426,27 @@ void A32EmitX64::EmitSetUpperLocationDescriptor(IR::LocationDescriptor new_locat
     }
 }
 
+// Frond: a link target as its block is kept (UserConfig::frond_shared_from): at or above frond_shared_from under
+// the shared tag. Whether a shared block (at initial) links to a lower PC, which goes through the dispatcher.
+IR::LocationDescriptor A32EmitX64::FrondLinkKey(IR::LocationDescriptor next) const {
+    const A32::LocationDescriptor a{next};
+    if (!conf.FrondShared(a.PC())) {
+        return next;
+    }
+    const u64 mask = u64(conf.frond_tag_mask) << 32;
+    return IR::LocationDescriptor{(next.Value() & ~mask) | (u64(conf.frond_shared_tag) << 32)};
+}
+
+bool A32EmitX64::FrondLinkDown(IR::LocationDescriptor next, IR::LocationDescriptor initial) const {
+    return conf.FrondShared(A32::LocationDescriptor{initial}.PC()) && !conf.FrondShared(A32::LocationDescriptor{next}.PC());
+}
+
 void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
+    const bool down = FrondLinkDown(terminal.next, initial_location);
+    terminal.next = FrondLinkKey(terminal.next);
     EmitSetUpperLocationDescriptor(terminal.next, initial_location);
 
-    if (!conf.HasOptimization(OptimizationFlag::BlockLinking) || is_single_step) {
+    if (!conf.HasOptimization(OptimizationFlag::BlockLinking) || is_single_step || down) {
         code.mov(MJitStateReg(A32::Reg::PC), A32::LocationDescriptor{terminal.next}.PC());
         code.ReturnFromRunCode();
         return;
@@ -1472,9 +1497,11 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlock terminal, IR::LocationDesc
 }
 
 void A32EmitX64::EmitTerminalImpl(IR::Term::LinkBlockFast terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
+    const bool down = FrondLinkDown(terminal.next, initial_location);
+    terminal.next = FrondLinkKey(terminal.next);
     EmitSetUpperLocationDescriptor(terminal.next, initial_location);
 
-    if (!conf.HasOptimization(OptimizationFlag::BlockLinking) || is_single_step) {
+    if (!conf.HasOptimization(OptimizationFlag::BlockLinking) || is_single_step || down) {
         code.mov(MJitStateReg(A32::Reg::PC), A32::LocationDescriptor{terminal.next}.PC());
         code.ReturnFromRunCode();
         return;

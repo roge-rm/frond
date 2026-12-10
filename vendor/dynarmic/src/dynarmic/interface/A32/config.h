@@ -234,6 +234,17 @@ struct UserConfig {
         return frond_page_guard + (tag >> std::countr_zero(frond_page_guard_fpscr)) * (frond_page_guard_end >> 12);
     }
 
+    /// Frond: shared high code. Blocks at or above frond_shared_from (a power of two, 0 for off) are kept under
+    /// one FPSCR tag, frond_shared_tag (bits within frond_tag_mask), whatever tag runs, so code there is compiled
+    /// once for every tag. Blocks below it are kept under the tag at Jit::FrondLowTagSlot, which the owner keeps
+    /// right before each Run and whenever it changes in one. Lookups (the dispatcher, the fast dispatch table and
+    /// the RSB) take the tag bits by PC whatever the upper location descriptor holds, links to a PC at or above it
+    /// go to the shared block, and a shared block's links to lower PCs go through the dispatcher. x64 and arm64.
+    std::uint32_t frond_shared_from = 0;
+    std::uint32_t frond_tag_mask = 0;
+    std::uint32_t frond_shared_tag = 0;
+    bool FrondShared(std::uint32_t pc) const { return frond_shared_from && pc >= frond_shared_from; }
+
     /// Frond: when non-zero, a block holds at most this many instructions and every block
     /// link checks the cycles left (LinkBlockFast as well as LinkBlock), so a run goes at
     /// most this many cycles, less one, past its budget. Needs enable_cycle_counting.
