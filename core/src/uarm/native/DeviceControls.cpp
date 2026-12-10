@@ -8329,6 +8329,23 @@ void paintVz90Controls(Canvas& canvas, const DeviceControlProfile& profile, Devi
 }
 }  // namespace
 
+// The line the CLIE silkscreens draw along their top edge against the screen: a dark line, then a
+// faint lip, k units a silkscreen unit. Drawn along y=at going down (across) or x=at going left
+// (down the side), from a to b.
+void paintClieScreenEdge(Canvas& canvas, bool across, float at, float a, float b, float k, Rgb lip) {
+    canvas.clipLeft=-1e9f;canvas.clipRight=1e9f;
+    auto depth=[&](float x,float y) {return across ? y-at : at-x;};
+    const float x0=across ? a : at-4*k,x1=across ? b : at,y0=across ? at : a,y1=across ? at+4*k : b;
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(std::fabs(depth(x,y)-2.2f*k)-0.5f*k)*0.8f;},
+                 [&](float,float,Rgb) {return lip;});
+    canvas.paint(x0,y0,x1,y1,[&](float x,float y) {return canvas.edge(depth(x,y)-0.6f*k);},[](float,float,Rgb) {return Rgb{6,6,7};});
+}
+// The lip's colour: light on the S3xx's pale glass, grey on the dark silkscreens.
+inline Rgb clieScreenEdgeLip(DeviceControlStyle style) {
+    return style==DeviceControlStyle::clieS300 || style==DeviceControlStyle::clieS320 ||
+           style==DeviceControlStyle::clieS360 ? Rgb{150,153,156} : Rgb{86,88,94};
+}
+
 void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
     constexpr int size = 16;
     Canvas canvas(size, size, 1);
@@ -8459,6 +8476,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::rx5915: paintRx5915Controls(canvas,profile,width*u,pressed);break;
         default: paintTxControls(canvas,profile,width*u,pressed);
     }
+    // A CLIE with a side jog: the silkscreen's screen edge again along the strip's top, under the
+    // silkscreen.
+    if(profile.sideTabWidth>0 && profile.silkscreenHeight>0 && profile.keyboardHeight==0)
+        paintClieScreenEdge(canvas,true,0,-canvas.originX,canvas.w/canvas.s-canvas.originX,1,clieScreenEdgeLip(profile.style));
     if (stick.lampShown) {
         switch (profile.style) {
             case DeviceControlStyle::h4350:
@@ -8530,6 +8551,14 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
                                profile.style==DeviceControlStyle::n710c);
         else if(clieOvalStyle(profile.style))paintClieOvalBesideTab(tab,profile,pressed,stripTop,k);
         else paintTg50Controls(tab,profile,profile.width,pressed,view,transform,true);
+        // The screen's edge along the tab's top and the silkscreen's down its right side, as the
+        // silkscreen draws them.
+        {
+            const float left=-tab.originX,right=tab.w/tab.s-tab.originX,top=-tab.originY;
+            const Rgb lip=clieScreenEdgeLip(profile.style);
+            paintClieScreenEdge(tab,true,top,left,right,k,lip);
+            paintClieScreenEdge(tab,false,right,top,stripTop,k,lip);
+        }
         if(auto* texture=canvasTexture(renderer,tab)) {
             const SDL_Rect dest{0,int(std::lround(lcdBottom*scale)),tab.w,tab.h};
             SDL_RenderCopy(renderer,texture,nullptr,&dest);
@@ -8612,6 +8641,12 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
     else if(profile.style==DeviceControlStyle::th55)paintTh55Controls(canvas,profile,screenWidth*profile.unit,pressed,true);
     else if(profile.style==DeviceControlStyle::nx70v)paintNx70vControls(canvas,profile,pressed,view,transform,true);
     else paintTg50Controls(canvas,profile,profile.width,pressed,view,transform,true);
+    // The screen's and silkscreen's edge down the column's right side, as the silkscreen draws it
+    // along its top.
+    if(profile.sideTabWidth>0) {
+        const float right=canvas.w/canvas.s-canvas.originX;
+        paintClieScreenEdge(canvas,false,right,-canvas.originY,canvas.h/canvas.s-canvas.originY,1,clieScreenEdgeLip(profile.style));
+    }
     if(auto* texture=canvasTexture(renderer,canvas)) {
         const SDL_Rect dest{0,0,canvas.w,canvas.h};
         SDL_RenderCopy(renderer,texture,nullptr,&dest);
