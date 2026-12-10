@@ -77,7 +77,6 @@
 // On top of that, the border is only programmed on the left and right of the
 // of the overlay screen, not on the top and bottom.
 
-#define OVERLAY_IS_MAIN 1
 
 namespace {
     constexpr int SAVESTATE_VERSION = 2;
@@ -583,8 +582,8 @@ void EmRegsSED1376VisorPrism::reservedWrite(emuptr address, int size, uint32 val
 // ---------------------------------------------------------------------------
 
 EmRegsSED1376PalmGeneric::EmRegsSED1376PalmGeneric(emuptr baseRegsAddr, emuptr baseVideoAddr,
-                                                   EmRegsFrameBuffer& framebuffer)
-    : EmRegsSED1376(baseRegsAddr, baseVideoAddr, framebuffer) {}
+                                                   EmRegsFrameBuffer& framebuffer, bool prism)
+    : EmRegsSED1376(baseRegsAddr, baseVideoAddr, framebuffer), prism(prism) {}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsSED1376PalmGeneric::~EmRegsSED1376PalmGeneric
@@ -604,26 +603,27 @@ bool EmRegsSED1376PalmGeneric::CopyLCDFrame(Frame& frame, bool fullRefresh) {
     const bool mono = (fRegs.displayMode & sed1376MonoMask) != 0;
     const int32 bpp = 1 << ((fRegs.displayMode & sed1376BPPMask) >> sed1376BPPShift);
 
-#if !OVERLAY_IS_MAIN
-    int32 width = ((fRegs.horizontalPeriod + 1) * 8);
-    int32 height = ((fRegs.verticalPeriod1 << 8) | fRegs.verticalPeriod0) + 1;
-    int32 rowBytes = ((fRegs.mainLineAddressOffset1 << 8) | fRegs.mainLineAddressOffset0) * 4;
-    uint32 offset = (fRegs.mainStartAddress2 << 18) | (fRegs.mainStartAddress1 << 10) |
-                    (fRegs.mainStartAddress0 << 2);
-#else
-    const int32 left = ((fRegs.ovlyStartXPosition1 << 8) | fRegs.ovlyStartXPosition0) * 32 / bpp;
-    const int32 right = ((fRegs.ovlyEndXPosition1 << 8) | fRegs.ovlyEndXPosition0) * 32 / bpp;
-    const int32 top = ((fRegs.ovlyStartYPosition1 << 8) | fRegs.ovlyStartYPosition0);
-    const int32 bottom = ((fRegs.ovlyEndYPosition1 << 8) | fRegs.ovlyEndYPosition0);
-
-    const int32 width = right - left + (32 / bpp);
-    const int32 height = bottom - top + 1;
-    const uint32 offset = (fRegs.ovlyStartAddress2 << 18) | (fRegs.ovlyStartAddress1 << 10) |
-                          (fRegs.ovlyStartAddress0 << 2);
-#endif
-    if (width != 160 || height != 160) return false;
+    int32 width, height;
+    uint32 offset;
+    if (prism) {
+        // The Prism uses the main window with a descending start address.
+        width = (fRegs.horizontalPeriod + 1) * 8;
+        height = ((fRegs.verticalPeriod1 << 8) | fRegs.verticalPeriod0) + 1;
+        offset = 0;
+    } else {
+        const int32 left = ((fRegs.ovlyStartXPosition1 << 8) | fRegs.ovlyStartXPosition0) * 32 / bpp;
+        const int32 right = ((fRegs.ovlyEndXPosition1 << 8) | fRegs.ovlyEndXPosition0) * 32 / bpp;
+        const int32 top = (fRegs.ovlyStartYPosition1 << 8) | fRegs.ovlyStartYPosition0;
+        const int32 bottom = (fRegs.ovlyEndYPosition1 << 8) | fRegs.ovlyEndYPosition0;
+        width = right - left + 32 / bpp;
+        height = bottom - top + 1;
+        offset = (fRegs.ovlyStartAddress2 << 18) | (fRegs.ovlyStartAddress1 << 10) |
+                 (fRegs.ovlyStartAddress0 << 2);
+    }
+    if (width != 160 || height != 160 || bpp > 16) return false;
 
     const uint32 rowBytes = (bpp * width) / 8;
+    if (offset > FRAMEBUFFER_SIZE || rowBytes * height > FRAMEBUFFER_SIZE - offset) return false;
     const emuptr baseAddr = fBaseVideoAddr + offset;
 
     frame.bpp = 24;
@@ -726,6 +726,10 @@ bool EmRegsSED1376PalmGeneric::CopyLCDFrame(Frame& frame, bool fullRefresh) {
     }
 
     return true;
+}
+
+Bool EmRegsSED1376PalmGeneric::GetLCDScreenOn() {
+    return prism ? !(fRegs.displayMode & sed1376DisplayBlankMask) : EmRegsSED1376::GetLCDScreenOn();
 }
 
 uint16 EmRegsSED1376PalmGeneric::GetLCD2bitMapping() { return 0xfa50; }

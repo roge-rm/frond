@@ -69,6 +69,16 @@ SOURCE_CXX = \
 	emulator/hardware/EmRegsVZPalmM500.cpp \
 	emulator/hardware/EmRegsVZPalmM505.cpp \
 	emulator/hardware/EmRegsEZPalmV.cpp \
+	emulator/hardware/EmRegsEZVisor.cpp \
+	emulator/hardware/EmRegsSpringboard.cpp \
+	emulator/hardware/SpringPortModem.cpp \
+	emulator/hardware/SpringboardNetwork.cpp \
+	emulator/hardware/SpringboardGps.cpp \
+	emulator/hardware/SpringboardCamera.cpp \
+	emulator/hardware/SpringboardMiniJam.cpp \
+	emulator/hardware/EmRegsVZVisor.cpp \
+	emulator/hardware/EmRegsVZTreo.cpp \
+	emulator/hardware/EmRegsTreoUsb.cpp \
 	emulator/hardware/EmRegsEZPalmIIIc.cpp \
 	emulator/hardware/EmRegsMediaQ11xx.cpp \
 	emulator/hardware/EmRegsVZPalmM125.cpp \
@@ -172,6 +182,7 @@ SOURCE_CXX_FROND = \
 	frond/UsbBusHost.cpp \
 	frond/UsbHostBridge.cpp \
 	frond/HostByteLink.cpp \
+	../uarm/uarm/camera_pattern.cpp \
 	$(SOURCE_CXX) \
 	frond/main.cpp \
 	frond/DanaX11Keys.cpp \

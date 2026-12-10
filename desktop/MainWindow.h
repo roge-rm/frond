@@ -545,6 +545,7 @@ class MainWindow : public QMainWindow {
     QLabel* audioNote{nullptr};
     QComboBox* cameraBox; QLabel *cameraLabel, *cameraState;
     bool cameraRead{false};  // camera-state is to be asked once the running commands are done
+    bool springboardCameraFitted{false};
     QString cameraWebcam;  // the webcam last chosen
     void fillCamera();
     void showCamera(const QString& state);

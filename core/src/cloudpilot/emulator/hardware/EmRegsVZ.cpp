@@ -1655,8 +1655,10 @@ uint32 EmRegsVZ::uart2Read(emuptr address, int size) {
         WRITE_REGISTER(u2Receive, uReceive);
     }
 
-    // Finish up by doing a standard read.
-
+    if (address == db_addressof(u2Transmit) || address == db_addressof(u2Transmit) + 1) {
+        // The TX data byte is write-only. Stock UART2 drivers OR new bytes into the status word.
+        WRITE_REGISTER(u2Transmit, READ_REGISTER(u2Transmit) & ~hwrVZ328UTransmitData);
+    }
     return EmRegsVZ::StdRead(address, size);
 }
 
@@ -1734,6 +1736,7 @@ void EmRegsVZ::UpdateBusTiming(void) {
     }
 
     Memory::SetWaitStates(rom, ram);
+    SetExpansionBusWait(chipSelect(READ_REGISTER(csBSelect), 1));
 
     // The screen is in RAM (the DRAM chip select) when it sits below the ROM.
     const emuptr screen = READ_REGISTER(lcdStartAddr);
@@ -2013,6 +2016,20 @@ void EmRegsVZ::portDIntReqEnWrite(emuptr address, int size, uint32 value) {
 //		� EmRegsVZ::tmr1StatusWrite
 // ---------------------------------------------------------------------------
 
+void EmRegsVZ::CaptureTimer1(bool rising) {
+    const uint16 control = READ_REGISTER(tmr1Control);
+    const uint16 edge = rising ? hwrVZ328TmrControlCaptureEdgeRising
+                               : hwrVZ328TmrControlCaptureEdgeFalling;
+    if (!(control & hwrVZ328TmrControlEnable) || !(control & edge)) return;
+    UpdateTimers();
+    WRITE_REGISTER(tmr1Capture, READ_REGISTER(tmr1Counter));
+    WRITE_REGISTER(tmr1Status, READ_REGISTER(tmr1Status) | hwrVZ328TmrStatusCapture);
+    if (control & hwrVZ328TmrControlEnInterrupt) {
+        WRITE_REGISTER(intPendingLo, READ_REGISTER(intPendingLo) | hwrVZ328IntLoTimer);
+        UpdateInterrupts();
+    }
+}
+
 void EmRegsVZ::tmr1StatusWrite(emuptr address, int size, uint32 value) {
     UNUSED_PARAM(address)
 
@@ -2033,7 +2050,7 @@ void EmRegsVZ::tmr1StatusWrite(emuptr address, int size, uint32 value) {
     WRITE_REGISTER(tmr1Status, tmr1Status);
 
     fLastTmr1Status = 0;
-    if ((tmr1Status & hwrVZ328TmrStatusCompare) == 0) {
+    if ((tmr1Status & (hwrVZ328TmrStatusCompare | hwrVZ328TmrStatusCapture)) == 0) {
         uint16 intPendingLo = READ_REGISTER(intPendingLo) & ~hwrVZ328IntLoTimer;
         WRITE_REGISTER(intPendingLo, intPendingLo);
 
@@ -2583,7 +2600,8 @@ void EmRegsVZ::UpdatePortDInterrupts(void) {
     //	The bit is configured to be OR'd into the interrupt.
 
     if (!portDKbdIntEn || !gSession->GetDevice().EdgeHack()) {
-        uint8 KB = portDData & ~portDDir & portDKbdIntEn;
+        const uint8 keyData = PortDPolarityInverts() ? portDData ^ (portDPolarity & 0x0f) : portDData;
+        uint8 KB = keyData & ~portDDir & portDKbdIntEn;
 
         if (KB)
             intPendingLo |= hwrVZ328IntLoKbd;
@@ -3091,6 +3109,17 @@ int EmRegsVZ::GetPort(emuptr address) {
     return 0;
 }
 
+void EmRegsVZ::RequestSpi1Receive(uint16 word) {
+    constexpr uint16 enabledMasterAutomatic = 0x1600, exchange = 0x0100;
+    const uint16 control = READ_REGISTER(spiCont1);
+    if ((control & enabledMasterAutomatic) != enabledMasterAutomatic ||
+        spi1TransferInProgress || spi1TxFifo.Size() || spi1RxFifo.Size()) return;
+    for (unsigned i = 0; i < 8; ++i) spi1TxFifo.Push(word);
+    WRITE_REGISTER(spiCont1, control | exchange);
+    spi1Countdown = 0;
+    Spi1TransmitWord();
+}
+
 void EmRegsVZ::Spi1TransmitWord() {
     EmSPISlave* slave = GetSPI1Slave();
 
@@ -3104,12 +3133,13 @@ void EmRegsVZ::Spi1TransmitWord() {
              << flush;
 #endif
 
-        if (spi1RxFifo.Size() == 0) {
-            uint16 spiIntCS = READ_REGISTER(spiIntCS);
-            WRITE_REGISTER(spiIntCS, spiIntCS | 0x0040);
+        if (Spi1ReceivesWord(READ_REGISTER(spiCont1), dataOut, dataIn)) {
+            if (spi1RxFifo.Size() == 0) {
+                uint16 spiIntCS = READ_REGISTER(spiIntCS);
+                WRITE_REGISTER(spiIntCS, spiIntCS | 0x0040);
+            }
+            spi1RxFifo.Push(dataIn);
         }
-
-        spi1RxFifo.Push(dataIn);
         Spi1UpdateInterrupts();
     }
 
@@ -3343,6 +3373,7 @@ void EmRegsVZ::spiIntCSWrite(emuptr address, int size, uint32 value) {
     uint16 oldValue = READ_REGISTER(spiIntCS);
 
     StdWrite(address, size, (oldValue & 0x00ff) | (value & 0xff00));
+    Spi1UpdateInterrupts();
 }
 
 uint32 EmRegsVZ::spiIntCSRead(emuptr address, int size) {

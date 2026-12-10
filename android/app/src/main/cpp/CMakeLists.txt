@@ -57,10 +57,11 @@ string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2 -DNDEBUG")
 set(SDL_ASSERTIONS "release" CACHE STRING "" FORCE)
 add_subdirectory("${SDL2_SOURCE}" sdl2)
 
-# SDL2_image only needs PNG: stb_image loads it and the built-in miniz saves it.
-foreach(format AVIF BMP GIF JPG JXL LBM PCX PNM QOI SVG TGA TIF WEBP XCF XPM XV)
+# SDL2_image uses its built-in codecs for PNG and camera JPEGs.
+foreach(format AVIF BMP GIF JXL LBM PCX PNM QOI SVG TGA TIF WEBP XCF XPM XV)
     set(SDL2IMAGE_${format} OFF CACHE BOOL "" FORCE)
 endforeach()
+set(SDL2IMAGE_JPG ON CACHE BOOL "" FORCE)
 set(SDL2IMAGE_PNG ON CACHE BOOL "" FORCE)
 set(SDL2IMAGE_BACKEND_STB ON CACHE BOOL "" FORCE)
 set(SDL2IMAGE_VENDORED OFF CACHE BOOL "" FORCE)
@@ -308,7 +309,7 @@ endif()
 # ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
 set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
-add_library(frondcard SHARED CardToolJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
+add_library(frondcard SHARED CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
 target_include_directories(frondcard PRIVATE "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)

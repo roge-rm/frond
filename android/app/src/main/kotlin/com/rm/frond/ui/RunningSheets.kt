@@ -1,5 +1,6 @@
 package com.rm.frond.ui
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -37,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -83,6 +85,7 @@ import com.rm.frond.RunningSheets.DisplayRow
 import com.rm.frond.RunningSheets.Sheet
 import com.rm.frond.RunningSheets.ZaurusUsbMode
 import com.rm.frond.SdCard
+import com.rm.frond.SpringboardLocation
 import com.rm.frond.UsbLink
 
 private val Faded @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
@@ -340,7 +343,151 @@ private fun BarcodeRows(model: RunningModel) {
 }
 
 @Composable
+private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean) {
+    var editing by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        gps.useHost()
+    }
+    Header("GPS", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+    val hostEnabled = ready && gps.hostSupported
+    GpsSourceRow("Host GPS", gps.source == SpringboardLocation.Source.HOST, hostEnabled,
+        gps.status ?: if (!gps.hostSupported) "Unavailable" else null) {
+        if (gps.hasPermission) gps.useHost() else ask.launch(arrayOf(
+            android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+        ))
+    }
+    val manual = gps.source == SpringboardLocation.Source.MANUAL
+    GpsSourceRow("Manual location…", manual, ready,
+        if (manual) "${gps.latitude}, ${gps.longitude}" else null) { editing = true }
+    if (editing) {
+        var latitude by remember { mutableStateOf(gps.latitude) }
+        var longitude by remember { mutableStateOf(gps.longitude) }
+        val lat = latitude.trim().toDoubleOrNull()
+        val lon = longitude.trim().toDoubleOrNull()
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Manual location") },
+            text = {
+                Column {
+                    OutlinedTextField(latitude, { latitude = it }, singleLine = true, label = { Text("Latitude") })
+                    OutlinedTextField(longitude, { longitude = it }, singleLine = true, label = { Text("Longitude") })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (lat != null && lon != null) {
+                        gps.useManual(lat, lon)
+                        editing = false
+                    }
+                }, enabled = ready && lat != null && lat in -90.0..90.0 && lon != null && lon in -180.0..180.0) {
+                    Text("Use location")
+                }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun GpsSourceRow(title: String, selected: Boolean, enabled: Boolean, status: String?, action: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title, color = if (enabled) Color.Unspecified else Faded) },
+        supportingContent = status?.let { { Text(it) } },
+        leadingContent = { RadioButton(selected = selected, onClick = null, enabled = enabled) },
+        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = if (enabled) Modifier.clickableRow(onClick = action) else Modifier.semantics { disabled() },
+    )
+}
+
+@Composable
+private fun MiniJamMmcRows(model: RunningModel, slot: String, fitted: Boolean, ready: Boolean, inserted: Boolean) {
+    var discard by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.mountMiniJamMmc(slot, uri)
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.exportMiniJamMmc(slot, uri)
+    }
+    if (fitted) {
+        if (inserted) SheetAction("Eject MMC $slot", enabled = ready) { discard = true }
+        SheetAction("Export MMC $slot…", enabled = ready) { save.launch("minijam-$slot.img") }
+    } else if (inserted) {
+        SheetAction("Insert MMC $slot…", enabled = ready) { pick.launch(arrayOf("*/*")) }
+    }
+    if (discard) {
+        AlertDialog(
+            onDismissRequest = { discard = false },
+            title = { Text("Eject MMC $slot?") },
+            text = { Text("This discards the mounted copy. Export it first to keep it.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    discard = false
+                    model.ejectMiniJamMmc(slot)
+                }, enabled = ready && inserted && fitted) { Text("Eject") }
+            },
+            dismissButton = { TextButton(onClick = { discard = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
 private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
+    if (model.device.springboard) {
+        LaunchedEffect(model) { model.readSpringboard() }
+        var replaceImage by rememberSaveable { mutableStateOf<Uri?>(null) }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) model.attachSpringboard(uri)
+        }
+        val pickReplacement = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            replaceImage = uri
+        }
+        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri != null) model.exportSpringboard(uri)
+        }
+        Header("Springboard", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+        val ready = model.busy == null && model.springboardState != null
+        if (model.springboardState == "ejected") {
+            SheetAction("Replace image…", enabled = ready) { pickReplacement.launch(arrayOf("*/*")) }
+        } else {
+            SheetAction("Attach image…", enabled = ready && model.springboardState == "none") {
+                pick.launch(arrayOf("*/*"))
+            }
+        }
+        replaceImage?.let { uri ->
+            AlertDialog(
+                onDismissRequest = { replaceImage = null },
+                title = { Text("Replace the Springboard module?") },
+                text = { Text("This discards the ejected module and its mounted MMC images. Export them first to keep them.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        replaceImage = null
+                        model.attachSpringboard(uri, replace = true)
+                    }, enabled = ready && model.springboardState == "ejected") { Text("Replace") }
+                },
+                dismissButton = { TextButton(onClick = { replaceImage = null }) { Text("Cancel") } },
+            )
+        }
+        if (model.springboardState == "inserted") {
+            SheetAction("Eject", enabled = ready) { model.changeSpringboard(false) }
+        } else if (model.springboardState == "ejected") {
+            SheetAction("Reinsert", enabled = ready) { model.changeSpringboard(true) }
+        }
+        if (model.springboardState == "inserted" || model.springboardState == "ejected") {
+            SheetAction("Export image…", enabled = ready) { save.launch("springboard.img") }
+        }
+        model.springboardMmc?.let { (a, b) ->
+            val inserted = model.springboardState == "inserted"
+            MiniJamMmcRows(model, "A", a > 0, ready, inserted)
+            MiniJamMmcRows(model, "B", b > 0, ready, inserted)
+        }
+        model.springboardGps?.let { gps ->
+            if (model.springboardState == "inserted" && gps.source != null) {
+                SpringboardGpsRows(gps, ready && !gps.changing)
+            }
+        }
+        return
+    }
     if (model.device.tungstenSlider && !model.device.cardSupported) {
         ConnItem("SD card", false, Device.HARDWARE_REASON) { }
         return
@@ -791,7 +938,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 SheetAction("Increase contrast", enabled = ready) { model.pressHpPanelKey("contrast-up") }
             }
             if (DisplayRow.CAMERA in rows) {
-                if (device.camera) CameraRow(model)
+                if (model.cameraAvailable) CameraRow(model)
                 else UnavailableRow("Camera")
             }
             if (DisplayRow.PSION_CASE in rows) {

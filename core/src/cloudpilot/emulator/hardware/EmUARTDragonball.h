@@ -14,6 +14,7 @@
 #ifndef EmUARTDragonball_h
 #define EmUARTDragonball_h
 
+#include <functional>
 #include <optional>
 
 #include "EmThreadSafeQueue.h"  // EmByteQueue
@@ -143,6 +144,7 @@ class EmUARTDragonball {
     void SettleDropForBaud(EmTransportSerial*, long newBaud);
 
     EmTransportSerial* GetTransport(void);
+    void SetSerialBridge(std::function<EmTransportSerial*()> bridge) { serialBridge = std::move(bridge); }
 
     void SetModeSync(bool sync);
     bool GetModeSync() const;
@@ -159,6 +161,7 @@ class EmUARTDragonball {
     static void CycleThunk(void* ctx, uint64 systemCycles, bool isSleeping);
 
    private:
+    std::function<EmTransportSerial*()> serialBridge;
     int fUARTNum;
     State fState;
     EmByteQueue fRxFIFO;

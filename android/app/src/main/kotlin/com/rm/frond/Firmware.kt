@@ -544,7 +544,7 @@ object Firmware {
 
     // A 68k ROM's big-endian card header, read like common/device_profile5.h's deviceProfileInspect68kRom5:
     // only the header, so frond-68k still checks the ROM properly when it starts.
-    data class Rom68kInfo(val device: Device? = null, val hasHeader: Boolean = false)
+    data class Rom68kInfo(val device: Device? = null, val hasHeader: Boolean = false, val visorPlatinumRom: Boolean = false)
 
     // Card flags: 0x0001 RAM only, 0x0020 runs on the 68EZ328. The IIIx's flash part holds 2 MiB from 0x10c00000.
     private const val ROM68K_EZ_BASE = 0x10c00000L
@@ -569,6 +569,11 @@ object Firmware {
         val company = if (version >= 5) be32(0x7e) else 0L
         val hal = if (version >= 5) be32(0x82) else 0L
         val header = Rom68kInfo(hasHeader = true)
+        val handspring = "Handspring, Inc.\u0000".toByteArray(Charsets.US_ASCII)
+        if (h.copyOfRange(0x30, 0x30 + handspring.size).contentEquals(handspring)) {
+            val id = HandspringRom.identify(rom.path)
+            return@use Rom68kInfo(devices.firstOrNull { it.id == id }, true, id == "visor-3.52")
+        }
         if (version == 1) {
             val manufacturer = "Palm Computing\u0000".toByteArray(Charsets.US_ASCII)
             if (flags != 0 || size > ROM68K_MAX_SIZE || size % 0x1000 != 0L ||
@@ -693,10 +698,13 @@ object Firmware {
     // (its own HAL ID) takes only its own ROM and no other device takes it.
     private const val IIIC = "palm-iiic"
     private const val PALM_III = "palm-iii"
-    private fun isEz(device: Device) = device.cohort == "ez68k-rom" && !device.id.startsWith("pilot-")
+    private fun isHandspring(device: Device) = device.id == "visor" || device.id.startsWith("visor-") ||
+        device.id.startsWith("treo-")
+    private fun isEz(device: Device) = device.cohort == "ez68k-rom" &&
+        !device.id.startsWith("pilot-") && !isHandspring(device)
     // The VZ Palms (m125, m500, WorkPad c500) take a ROM with their company and HAL IDs, so the c500 takes
     // the m500's.
-    private fun isVzPalm(device: Device) = device.cohort == "vz68k-rom" && !device.isDana()
+    private fun isVzPalm(device: Device) = device.cohort == "vz68k-rom" && !device.isDana() && !isHandspring(device)
 
     // A picked NOR is copied here first, so the device can be found before the import.
     fun picked(context: Context) = File(File(context.filesDir, "firmware"), "picked-nor.bin")
@@ -924,6 +932,7 @@ object Firmware {
         if (!rom.canRead()) return "Couldn't read the ROM image. Choose the file again."
         val info = try { inspectRom68k(rom, Device.entries + device) } catch (e: IOException) { return "Couldn't read the ROM image. Choose the file again." }
         if (!info.hasHeader) return "This file isn't a ${device.label} ROM."
+        if (info.visorPlatinumRom) return "Choose an original Handspring Visor ROM or a full Visor Platinum dump."
         if (info.device == null) {
             if (unsupported?.tolerate() != true) return "This ROM isn't one the ${device.label} can run."
             return if (nand != null) "The ${device.label} has no NAND. Leave the NAND image empty." else null
@@ -936,7 +945,12 @@ object Firmware {
             device.companyId == info.device.companyId && device.halId == info.device.halId
         val pilotRom = device.id == "pilot-5000" && info.device.id == "pilot-1000"
         val gordonRom = device.id == "pilot-original-2mb-upgrade" && info.device.id == "pilot-2mb-upgrade"
-        if (info.device != device && !danaRom && !ezRom && !vzRom && !pilotRom && !gordonRom && unsupported?.tolerate() != true)
+        val visorRom = (device.id == "visor" && info.device.id == "visor-deluxe") ||
+            (device.id == "visor-pro" && info.device.id == "visor-neo")
+        val treo180 = listOf("treo-180", "treo-180g")
+        val treoRom = device.id in treo180 && info.device.id in treo180
+        if (info.device != device && !danaRom && !ezRom && !vzRom && !pilotRom && !gordonRom &&
+            !visorRom && !treoRom && unsupported?.tolerate() != true)
             return "This is ${aOrAn(info.device.label)} ${info.device.label} ROM. Choose ${info.device.label}."
         if (nand != null) return "The ${device.label} has no NAND. Leave the NAND image empty."
         return null

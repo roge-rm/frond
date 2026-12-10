@@ -1,4 +1,5 @@
 #include "HostBattery.h"
+#include "GpsdPosition.h"
 #include <QFutureWatcher>
 #include <QtConcurrent>
 #include "DimText.h"
@@ -1494,6 +1495,180 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     file->addAction(tr("Export settings…"), this, &MainWindow::exportSettings)->setObjectName("exportSettingsAction");
     file->addAction(tr("Import settings…"), this, &MainWindow::importSettingsDialog)->setObjectName("importSettingsAction");
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
+    auto* springboard = file->addMenu(tr("Springboard"));
+    const auto chooseSpringboardImage = [this] {
+        return QFileDialog::getOpenFileName(this, tr("Attach Springboard image"), runningMachineDir(),
+                                            tr("Springboard image (*.rom *.img *.bin);;All files (*)"));
+    };
+    auto* springboardAttach = springboard->addAction(tr("Attach image…"), this, [this, chooseSpringboardImage] {
+        if (const auto image = chooseSpringboardImage(); !image.isEmpty()) send("springboard-attach", image);
+    });
+    auto* springboardReplace = springboard->addAction(tr("Replace image…"), this, [this, chooseSpringboardImage] {
+        const auto image = chooseSpringboardImage();
+        if (image.isEmpty()) return;
+        if (QMessageBox::question(this, tr("Replace the Springboard module?"),
+                tr("This discards the ejected module and its mounted MMC images. Export them first to keep them."),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+            send("springboard-replace", image);
+    });
+    auto* springboardEject = springboard->addAction(tr("Eject"), this, [this] { send("springboard-eject"); });
+    auto* springboardInsert = springboard->addAction(tr("Reinsert"), this, [this] { send("springboard-insert"); });
+    auto* springboardExport = springboard->addAction(tr("Export image…"), this, [this] {
+        const auto image = QFileDialog::getSaveFileName(this, tr("Export Springboard image"),
+                                                       QDir::home().filePath("springboard.img"),
+                                                       tr("Springboard image (*.img)"));
+        if (!image.isEmpty()) send("springboard-export", image);
+    });
+    springboard->addSeparator();
+    auto* miniJam = springboard->addMenu(tr("MiniJam MMC"));
+    miniJam->menuAction()->setVisible(false);
+    const auto addMmcSlot = [this, miniJam](const QString& slot) {
+        auto* menu = miniJam->addMenu(tr("Slot %1").arg(slot));
+        auto* mount = menu->addAction(tr("Insert image…"), this, [this, slot] {
+            const auto image = QFileDialog::getOpenFileName(this, tr("Insert MiniJam MMC image"), runningMachineDir(),
+                                                         tr("MMC image (*.img *.bin);;All files (*)"));
+            if (!image.isEmpty()) send("springboard-mmc-mount", slot + " " + image);
+        });
+        auto* eject = menu->addAction(tr("Eject"), this, [this, slot] {
+            if (QMessageBox::question(this, tr("Eject MMC %1?").arg(slot),
+                    tr("This discards the mounted copy. Export it first to keep it."),
+                    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+                send("springboard-mmc-discard", slot);
+        });
+        auto* save = menu->addAction(tr("Export image…"), this, [this, slot] {
+            const auto path = QDir(runningMachineDir()).filePath("minijam-" + slot + ".img");
+            const auto image = QFileDialog::getSaveFileName(this, tr("Export MiniJam MMC image"), path,
+                                                         tr("MMC image (*.img)"));
+            if (!image.isEmpty()) send("springboard-mmc-export", slot + " " + image);
+        });
+        const auto update = [mount, eject, save](bool inserted, bool fitted) {
+            mount->setEnabled(inserted && !fitted);
+            eject->setEnabled(inserted && fitted);
+            save->setEnabled(fitted);
+        };
+        update(false, false);
+        return update;
+    };
+    const auto updateMmcA = addMmcSlot("A");
+    const auto updateMmcB = addMmcSlot("B");
+    connect(&client, &DesktopClient::result, this, [this](const auto& command, bool ok, const auto&, const auto&) {
+        if (ok && command.startsWith("springboard-") && command != "springboard-mmc-state")
+            client.requestBackground("springboard-mmc-state");
+    });
+    connect(springboard, &QMenu::aboutToShow, this, [this] {
+        if (!busy && !stopping) client.requestBackground("springboard-mmc-state");
+    });
+    connect(&client, &DesktopClient::backgroundResult, this,
+            [miniJam, updateMmcA, updateMmcB](const auto& command, bool ok, const auto& message) {
+        if (command != "springboard-mmc-state") return;
+        const auto fields = message.split(' ');
+        miniJam->menuAction()->setVisible(ok && fields.size() >= 4);
+        if (!ok || fields.size() < 4) return;
+        const bool inserted = fields.size() >= 8 && fields[7] == "inserted";
+        updateMmcA(inserted, fields[1].toULongLong() > 0);
+        updateMmcB(inserted, fields[3].toULongLong() > 0);
+    });
+    auto* gpsManual = springboard->addAction(tr("Manual GPS position…"));
+    auto* gpsHost = springboard->addAction(tr("Host GPS (gpsd)"));
+    gpsHost->setCheckable(true);
+    gpsManual->setEnabled(false);
+    gpsHost->setEnabled(false);
+    auto* gpsd = new GpsdPosition(this);
+    auto gpsManualPosition = std::make_shared<QString>();
+    auto gpsSent = std::make_shared<QString>();
+    connect(gpsManual, &QAction::triggered, this, [this, gpsManualPosition] {
+        bool accepted = false;
+        const auto position = QInputDialog::getText(this, tr("Manual GPS position"),
+                tr("Latitude, longitude (decimal degrees)"), QLineEdit::Normal, *gpsManualPosition, &accepted);
+        if (accepted) {
+            auto coordinates = position.split(',');
+            for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
+            send("springboard-location", "manual " + coordinates.join(','));
+        }
+    });
+    connect(gpsHost, &QAction::triggered, this, [this, gpsManualPosition](bool host) {
+        send("springboard-location", host ? "host" : "manual " + *gpsManualPosition);
+    });
+    auto* gpsTimer = new QTimer(this);
+    gpsTimer->setInterval(1000);
+    connect(&client, &DesktopClient::started, this, [this, gpsTimer] {
+        const auto type = int(currentDevice());
+        if (deviceTypeIsLego5(type) || deviceTypeIsVzVisor5(type)) gpsTimer->start();
+    });
+    connect(&client, &DesktopClient::finished, this, [gpsTimer, gpsd, gpsManual, gpsHost, gpsSent] {
+        gpsTimer->stop();
+        gpsd->stop();
+        gpsSent->clear();
+        gpsManual->setEnabled(false);
+        gpsHost->setEnabled(false);
+        gpsHost->setChecked(false);
+    });
+    connect(&client, &DesktopClient::backgroundResult, this,
+            [gpsd, gpsManual, gpsHost, gpsManualPosition, gpsSent]
+            (const QString& command, bool ok, const QString& result) {
+        if (command != "springboard-location-state") return;
+        gpsManual->setEnabled(ok);
+        gpsHost->setEnabled(ok);
+        const auto separator = result.indexOf(' ');
+        const bool host = ok && separator >= 0;
+        gpsHost->setChecked(host);
+        if (ok) *gpsManualPosition = host ? result.mid(separator + 1) : result;
+        if (!host) {
+            gpsd->stop();
+            gpsSent->clear();
+        }
+    });
+    connect(&client, &DesktopClient::result, this,
+            [gpsd, gpsHost, gpsSent](const QString& command, bool ok, const QString& code, const QString&) {
+        if (!ok || (command != "springboard-location" && command != "springboard-eject")) return;
+        const bool host = code == "host";
+        gpsHost->setChecked(host);
+        gpsSent->clear();
+        if (!host) gpsd->stop();
+    });
+    connect(gpsTimer, &QTimer::timeout, this, [this, gpsd, gpsHost, gpsSent] {
+        if (stopping) { gpsd->stop(); return; }
+        if (gpsHost->isChecked()) {
+            gpsd->poll();
+            const auto fix = gpsd->fix();
+            if (fix != *gpsSent && client.requestBackground("springboard-host-fix", fix)) {
+                *gpsSent = fix;
+                return;
+            }
+        }
+        client.requestBackground("springboard-location-state");
+    });
+    connect(file, &QMenu::aboutToShow, this, [this, springboard] {
+        const int type = int(currentDevice());
+        springboard->menuAction()->setVisible(client.running() && (deviceTypeIsLego5(type) || deviceTypeIsVzVisor5(type)));
+        springboard->setEnabled(!busy && !stopping);
+    });
+    springboardAttach->setEnabled(false);
+    springboardReplace->setEnabled(false);
+    springboardEject->setEnabled(false);
+    springboardInsert->setEnabled(false);
+    springboardExport->setEnabled(false);
+    connect(springboard, &QMenu::aboutToShow, this, [this] {
+        if (!busy && !stopping) client.requestBackground("springboard-state");
+    });
+    const auto updateSpringboard = [springboardAttach, springboardReplace, springboardEject, springboardInsert, springboardExport]
+                                    (const QString& command, bool ok, const QString& message) {
+        if (!ok || (command != "springboard-state" && command != "springboard-attach" &&
+                    command != "springboard-replace" && command != "springboard-eject" &&
+                    command != "springboard-insert")) return;
+        const bool inserted = command == "springboard-state" ? message == "inserted" : command != "springboard-eject";
+        const bool present = command != "springboard-state" || message != "none";
+        springboardAttach->setEnabled(!present);
+        springboardReplace->setEnabled(present && !inserted);
+        springboardEject->setEnabled(inserted);
+        springboardInsert->setEnabled(present && !inserted);
+        springboardExport->setEnabled(present);
+    };
+    connect(&client, &DesktopClient::backgroundResult, this, updateSpringboard);
+    connect(&client, &DesktopClient::result, this,
+            [updateSpringboard](const auto& command, bool ok, const auto&, const auto& message) {
+        updateSpringboard(command, ok, message);
+    });
     file->addAction(tr("&Paired Fronds…"), this, &MainWindow::showConnections)->setObjectName("connectionsAction");
     file->addAction(tr("Messaging Centre…"), this, [this] { showMessages(); })->setObjectName("messagingCentreAction");
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
@@ -1580,6 +1755,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(&client, &DesktopClient::started, this, [this] {
         microphoneArmed = false; microphoneState->clear();
+        springboardCameraFitted = false;
         fillCamera(); showCamera("pattern");
         busy = false; hardResetAfterSave = false;
         frondSessions::touchWork(sessionPath);
@@ -1599,7 +1775,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else endExchange();
         if (cardProgress) { cardProgress->hide(); cardProgress->deleteLater(); cardProgress = nullptr; }
         irSyncWorks = true; irSyncStartupPending = false;
-        holdKnown = holdOn = irdaQueued = serialQueued = false; gamepadState.clear(); cradleSetting.clear(); cradleStartupPending = false; showCamera("pattern");
+        holdKnown = holdOn = irdaQueued = serialQueued = false; gamepadState.clear(); cradleSetting.clear(); cradleStartupPending = false;
+        springboardCameraFitted = false; showCamera("pattern");
         mipsTimer->stop();
         batteryTimer->stop();
         palmHolder->release(); embedded = embedWanted = embedTried = panelWasOpen = fitOffPending = showPending = false;
@@ -1650,7 +1827,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         microphoneState->setText(state.startsWith("off ") ? state.mid(4) : QString());
         refresh();
     });
-    connect(&client, &DesktopClient::cameraState, this, [this](const QString& state) { showCamera(state); refresh(); });
+    connect(&client, &DesktopClient::cameraState, this, [this](const QString& state) {
+        if (deviceTypeIsLego5(int(currentDevice())) || deviceTypeIsVzVisor5(int(currentDevice())))
+            springboardCameraFitted = state != "unavailable";
+        showCamera(state);
+        refresh();
+    });
     connect(&client, &DesktopClient::serialState, this, [this](const QString& state) { showSerial(state); });
     connect(&client, &DesktopClient::usbState, this, [this](const QString& state) { showUsb(state); });
     connect(&client, &DesktopClient::syncState, this, &MainWindow::showSyncStatus);
@@ -2632,9 +2814,14 @@ void MainWindow::refresh() {
     saveCopyButton->setEnabled(enabled && !frondFirmware::isZaurus(currentDevice()));
     microphoneToggle->setEnabled(enabled && frondFirmware::runs(currentDevice(), DeviceHardware5::microphone));
     microphoneToggle->setChecked(running && microphoneArmed);
-    cameraBox->setEnabled(enabled && frondFirmware::runs(currentDevice(), DeviceHardware5::camera));
-    part(cameraBox, DeviceHardware5::camera, {});
-    part(cameraLabel, DeviceHardware5::camera, {});
+    cameraBox->setEnabled(enabled && (springboardCameraFitted || frondFirmware::runs(currentDevice(), DeviceHardware5::camera)));
+    if (springboardCameraFitted) {
+        cameraBox->setToolTip({});
+        cameraLabel->setToolTip({});
+    } else {
+        part(cameraBox, DeviceHardware5::camera, {});
+        part(cameraLabel, DeviceHardware5::camera, {});
+    }
     soundToggle->setEnabled(enabled && caps.sound);
     soundToggle->setChecked(caps.sound && runningPreferences.audio);
     const bool headphonesSupported = frondFirmware::headphonesSupported(currentDevice());
@@ -2695,8 +2882,9 @@ void MainWindow::refresh() {
     shown(has(DeviceHardware5::bluetooth), {bluetoothLabel, bluetooth, bluetoothSocket});
     shown(has(DeviceHardware5::microphone), {microphoneToggle});
     part(microphoneToggle, DeviceHardware5::microphone, {});
-    shown(has(DeviceHardware5::camera), {cameraLabel, cameraBox});
-    if (!has(DeviceHardware5::camera)) cameraState->setVisible(false);
+    const bool cameraPresent = has(DeviceHardware5::camera) || (running && springboardCameraFitted);
+    shown(cameraPresent, {cameraLabel, cameraBox});
+    if (!cameraPresent) cameraState->setVisible(false);
     if (!has(DeviceHardware5::usb) && !zaurus) usbState->setVisible(false);
     if (!has(DeviceHardware5::bluetooth)) bluetoothState->setVisible(false);
     shown(frondFirmware::lcdContrast(currentDevice()), {contrastLabel, contrast});
@@ -3556,7 +3744,7 @@ void MainWindow::showCamera(const QString& state) {
     const QSignalBlocker blocked(cameraBox);
     const auto word = state.section(' ', 0, 0);
     cameraState->setText(word == "pattern" ? state.mid(8) : QString());
-    if (word == "pattern") cameraBox->setCurrentIndex(0);
+    if (word == "pattern" || word == "unavailable") cameraBox->setCurrentIndex(0);
     else if (word == "picture") cameraBox->setCurrentIndex(1);
     else if (word == "webcam") {
         const auto index = cameraBox->findData("webcam:" + cameraWebcam);
@@ -4656,10 +4844,14 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     const auto caps = frondFirmware::capabilities(startDevice);
     const bool m68k = frondFirmware::runs68k(startDevice);
     if (m68k) {
-        // frond-68k runs from the one session file and has no NAND or card folder.
+        // frond-68k runs from the one session file. Give the Visor its image folder below.
         for (const auto* option : {"--nand", "--work-folder"})
             for (int i = arguments.indexOf(option); i >= 0; i = arguments.indexOf(option))
                 arguments.remove(i, std::min<qsizetype>(2, arguments.size() - i));
+    }
+    if (deviceTypeIsLego5(int(startDevice)) || deviceTypeIsVzVisor5(int(startDevice))) {
+        const auto folder = frondSessions::machineDirOf(sessionPath);
+        if (!folder.isEmpty()) arguments << "--work-folder" << folder;
     }
     sessionLock = std::make_unique<QLockFile>(sessionPath + ".lock");
     sessionLock->setStaleLockTime(0);

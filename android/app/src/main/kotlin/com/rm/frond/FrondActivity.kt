@@ -120,7 +120,7 @@ open class FrondActivity : SDLActivity() {
     // Picks the camera's source. The test pattern goes straight to the core; a picture is decoded here
     // and written once; the phone camera writes each frame after permission is granted.
     fun chooseCamera(choice: CameraFrames.Choice, picture: android.net.Uri?) {
-        if (leaving || !launchDevice().camera) return
+        if (leaving || !(menuModel?.cameraAvailable ?: launchDevice().camera)) return
         if ((choice == CameraFrames.Choice.PHONE || choice == CameraFrames.Choice.FRONT) &&
             checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             if (pendingCameraPermission == null) {
@@ -428,6 +428,7 @@ open class FrondActivity : SDLActivity() {
                 else extras?.getString(EXTRA_NOR)?.let { DeviceEmulator.identify(File(it)) }
                     ?: DeviceEmulator.installed(deviceEmulatorFolder!!).firstOrNull()
         } else null
+        if (device.springboard && machineFolder != null) arguments += listOf("--work-folder", machineFolder.path)
         val treoPair = if (device.treo650 && saved == null) TreoFirmware.pair(this) else null
         if (saved != null) {
             arguments += saved.path
@@ -1055,7 +1056,7 @@ open class FrondActivity : SDLActivity() {
         // Leaving the app stops the camera; it's back on the pattern on return.
         val paused = cameraModes.next()
         stopCameraFeed()
-        if (launchDevice().camera && link.connectedOnce) {
+        if ((menuModel?.cameraAvailable ?: launchDevice().camera) && link.connectedOnce) {
             menuModel?.cameraFromCore("pattern")
             cameraModes.send(paused, "pattern", 2)
         }
@@ -1169,6 +1170,7 @@ open class FrondActivity : SDLActivity() {
         super.onStart()
         IrLink.setPaused(false)
         SerialLink.setPaused(false)
+        menuModel?.setGpsForeground(true)
     }
 
     // Hidden: SDL pauses the core and its audio. Saving here means a process kill while away keeps
@@ -1179,6 +1181,7 @@ open class FrondActivity : SDLActivity() {
         // The core pauses in the background; a connection's far side sees the Palm paused.
         IrLink.setPaused(true)
         SerialLink.setPaused(true)
+        menuModel?.setGpsForeground(false)
         if (isFinishing || isChangingConfigurations) return
         saveInBackground()
     }
@@ -1517,6 +1520,7 @@ open class FrondActivity : SDLActivity() {
         model.watchBeam()
         model.watchBluetooth()
         model.watchLinks()
+        model.setGpsForeground(!stopped)
         readMenuState()
         val view = androidx.compose.ui.platform.ComposeView(this).apply {
             setViewTreeLifecycleOwner(owner)

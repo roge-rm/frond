@@ -17,6 +17,7 @@
 #include "ButtonEvent.h"
 #include "EmEvent.h"
 #include "EmHAL.h"             // EmHALHandler
+#include "EmMemory.h"
 #include "EmRegs.h"            // EmRegs
 #include "EmUARTDragonball.h"  // EmUARTDragonball::State
 #include "Fifo.h"
@@ -73,6 +74,7 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     virtual uint8 GetPortInputValue(int);
     virtual uint8 GetPortInternalValue(int);
     virtual void PortDataChanged(int, uint8, uint8);
+    virtual void SetExpansionBusWait(EmBusWait) {}
     virtual void GetKeyInfo(int* numRows, int* numCols, uint16* keyMap, Bool* rows) = 0;
 
     virtual uint32 CyclesToNextInterrupt(uint64 systemCycles);
@@ -90,6 +92,7 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     virtual uint16 ButtonToBits(ButtonEvent::Button btn);
     virtual EmSPISlave* GetSPI2Slave(void);
     virtual EmSPISlave* GetSPI1Slave(void);
+    virtual bool Spi1ReceivesWord(uint16, uint16, uint16) { return true; }
 
     virtual void MarkScreen();
     virtual void UnmarkScreen();
@@ -104,6 +107,8 @@ class EmRegsVZ : public EmRegs, public EmHALHandler {
     void UpdateRTCInterrupts(void);
     void UpdateIRQ2(uint8 oldBit);
     void UpdateIRQ3(uint8 oldBit);
+    void CaptureTimer1(bool rising);
+    void RequestSpi1Receive(uint16 word);
     bool IRQ3Settled(uint8 pin);
 
     void UARTStateChanged(Bool sendTxData, int uartNum);

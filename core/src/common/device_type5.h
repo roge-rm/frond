@@ -74,8 +74,29 @@ enum DeviceType5 {
     deviceTypeClieVZ90 = 69,
     deviceTypeTungstenT2 = 71,
     deviceTypeTungstenT = 72,
+    deviceTypeVisor = 73,
+    deviceTypeVisorDeluxe = 74,
+    deviceTypeVisorSolo = 75,
+    deviceTypeVisorPlatinum = 76,
+    deviceTypeVisorEdge = 77,
+    deviceTypeVisorPrism = 78,
+    deviceTypeVisorNeo = 79,
+    deviceTypeVisorPro = 80,
+    deviceTypeTreo90 = 81,
+    deviceTypeTreo180 = 82,
+    deviceTypeTreo180g = 83,
+    deviceTypeTreo270 = 84,
+    deviceTypeTreo300 = 85,
     deviceTypeInvalid = -1
 };
+
+inline constexpr bool deviceTypeIsVzVisor5(int deviceType) {
+    return deviceType >= deviceTypeVisorPlatinum && deviceType <= deviceTypeVisorPro;
+}
+
+inline constexpr bool deviceTypeIsLego5(int deviceType) {
+    return deviceType == deviceTypeVisor || deviceType == deviceTypeVisorDeluxe || deviceType == deviceTypeVisorSolo;
+}
 
 inline constexpr bool deviceTypeIsClieUx5(int deviceType) {
     return deviceType == deviceTypeClieUX40 || deviceType == deviceTypeClieUX50;

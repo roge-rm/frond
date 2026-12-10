@@ -17,6 +17,7 @@
 #include "ButtonEvent.h"
 #include "EmEvent.h"
 #include "EmHAL.h"             // EmHALHandler
+#include "EmMemory.h"
 #include "EmRegs.h"            // EmRegs
 #include "EmUARTDragonball.h"  // EmUARTDragonball::State
 
@@ -68,6 +69,7 @@ class EmRegsEZ : public EmRegs, public EmHALHandler {
     virtual uint8 GetPortInputValue(int);
     virtual uint8 GetPortInternalValue(int);
     virtual void PortDataChanged(int, uint8, uint8);
+    virtual void SetExpansionBusWait(EmBusWait) {}
     virtual void GetKeyInfo(int* numRows, int* numCols, uint16* keyMap, Bool* rows) = 0;
 
     virtual uint32 CyclesToNextInterrupt(uint64 systemCycles);

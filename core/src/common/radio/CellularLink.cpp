@@ -7,6 +7,7 @@
 #include <netinet/in.h>
 
 #include "PosixCompat.h"
+#include "SmsPdu.h"
 
 namespace frondRadio {
 namespace {
@@ -61,6 +62,41 @@ sockaddr_in Loopback(unsigned port) {
     return address;
 }
 
+class TestCellularLink final : public CellularLink {
+public:
+    bool Send(CellularSignal signal, const std::vector<uint8_t>&) override {
+        if (signal == CellularSignal::Call || signal == CellularSignal::HangUp) {
+            answering = signal == CellularSignal::Call;
+            return true;
+        }
+        if (signal == CellularSignal::Sms && smsReplies < 32) {
+            ++smsReplies;
+            return true;
+        }
+        return false;
+    }
+
+    bool Receive(CellularPacket& packet) override {
+        if (answering) {
+            answering = false;
+            packet = {CellularSignal::Answer, {}};
+        } else if (smsReplies) {
+            --smsReplies;
+            packet = {CellularSignal::Sms, MakeSmsText(PeerLine(), "Frond test line received your message.")};
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    std::string_view Line() const override { return firstLine; }
+    std::string_view PeerLine() const override { return secondLine; }
+
+private:
+    bool answering = false;
+    unsigned smsReplies = 0;
+};
+
 class LocalCellularLink final : public CellularLink {
 public:
     LocalCellularLink(HostSocket socket, bool first) : socket(socket), first(first) {}
@@ -94,6 +130,10 @@ private:
     bool first;
 };
 
+}
+
+std::unique_ptr<CellularLink> CellularLink::TestLine() {
+    return std::make_unique<TestCellularLink>();
 }
 
 std::unique_ptr<CellularLink> CellularLink::Local(std::string_view ports) {

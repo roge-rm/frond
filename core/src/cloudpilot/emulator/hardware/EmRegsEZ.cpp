@@ -1529,6 +1529,7 @@ void EmRegsEZ::UpdateWaitStates(void) {
     ram.dram = (csDSelect & 0x0200) != 0;
 
     Memory::SetWaitStates(rom, ram);
+    SetExpansionBusWait(chipSelect(READ_REGISTER(csBSelect)));
 
     // LCD DMA and DRAM refresh from the same registers (EmBusTiming.h).
     // The screen is in RAM (the DRAM chip select) when it sits below the ROM.

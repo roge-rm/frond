@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include "EmBankRegs.h"
 #include "EmBattery.h"
 #include "EmCPU.h"
 #include "EmCommon.h"
@@ -12,6 +13,7 @@
 #include "EmSession.h"
 #include "EmSystemState.h"
 #include "EmRegsFMSound.h"
+#include "EmRegsSpringboard.h"
 #include "Feature.h"
 #include "Logging.h"
 #include "Marshal.h"
@@ -316,6 +318,24 @@ namespace {
         return kExecuteROM;
     }
 
+    CallROMType HeadpatchMiniJamSplash() {
+        constexpr auto base = EmRegsSpringboard::Base;
+        const auto pc = gCPU->GetPC();
+        if (pc != base + 0xf506 && pc != base + 0xf604) return kExecuteROM;
+        auto* slot = dynamic_cast<EmRegsSpringboard*>(EmBankRegs::GetSubBank(base, 2));
+        if (!slot || !slot->MiniJam() || EmMemGet32(base + 0xf4ac) != 0x022a003f ||
+            EmMemGet32(base + 0xf5c0) != 0x022a003f || EmMemGet32(pc - 4) != 0x2f0a4e4f) return kExecuteROM;
+
+        // MiniJukeBox builds an inline splash bitmap but leaves flags set in reused heap memory.
+        // Only clear the flags in its two verified splash calls.
+        const auto bitmap = EmMemGet32(gCPU->GetSP());
+        if (bitmap > 0 && bitmap <= gSession->GetMemorySize() - 0x16b8 &&
+            EmMemGet32(bitmap) == 0x00a00091 && EmMemGet16(bitmap + 4) == 40 &&
+            EmMemGet16(bitmap + 8) == 0x0201 && EmMemGet16(bitmap + 10) == 0)
+            EmMemPut16(bitmap + 6, 0);
+        return kExecuteROM;
+    }
+
     CallROMType HeadpatchSysLibFind() {
         constexpr emuptr unregisterFind = 0x102d361a;
         // The stock m520's Bluetooth Exchange callback runs with HotSync's globals.
@@ -568,6 +588,7 @@ namespace {
         {sysTrapHwrBattery, HeadpatchHwrBattery, TailpatchHwrBattery},
         {sysTrapSysLibLoad, HeadpatchSysLibLoad, NULL},
         {sysTrapSysLibFind, HeadpatchSysLibFind, NULL},
+        {sysTrapWinDrawBitmap, HeadpatchMiniJamSplash, NULL},
         {sysTrapMemPtrNew, HeadpatchM520UsbReceiveAllocate, NULL},
         {sysTrapSerialDispatch, HeadpatchM520UsbReceiveBuffer, NULL},
         {sysTrapHwrIRQ4Handler, HeadpatchHwrIRQ4Handler, TailpatchHwrIRQ4Handler},

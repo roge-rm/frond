@@ -438,6 +438,136 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
+    {deviceTypeVisor, "visor", "Handspring Visor", DeviceGroup5::palmClassic, 199909,
+     DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::ez328, DeviceArt::visor,
+     {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .vibrate = true},
+     0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 16580608},
+    {deviceTypeVisorDeluxe, "visor-deluxe", "Handspring Visor Deluxe", DeviceGroup5::palmClassic, 199909,
+     DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::ez328, DeviceArt::visorDeluxe,
+     {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .vibrate = true},
+     0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 16580608},
+    {deviceTypeVisorSolo, "visor-solo", "Handspring Visor Solo", DeviceGroup5::palmClassic, 199911,
+     DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::ez328, DeviceArt::visorSolo,
+     {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .vibrate = true},
+     0, 0, 2u << 20, 2u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 16580608},
+    {deviceTypeVisorPlatinum, "visor-platinum", "Handspring Visor Platinum", DeviceGroup5::palmClassic, 200010,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::visorPlatinum,
+     {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .vibrate = true},
+     0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeVisorEdge, "visor-edge", "Handspring Visor Edge", DeviceGroup5::palmClassic, 200103,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::visorEdge,
+     {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 1, .vibrate = true},
+     0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "visor", 160, 160, 60, 63, "Date Book|Address|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeVisorPrism, "visor-prism", "Handspring Visor Prism", DeviceGroup5::palmClassic, 200010,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::visorPrism,
+     {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .vibrate = true},
+     0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeVisorNeo, "visor-neo", "Handspring Visor Neo", DeviceGroup5::palmClassic, 200109,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::visorNeo,
+     {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .vibrate = true},
+     0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeVisorPro, "visor-pro", "Handspring Visor Pro", DeviceGroup5::palmClassic, 200109,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::visorPro,
+     {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .vibrate = true},
+     0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeTreo90, "treo-90", "Handspring Treo 90", DeviceGroup5::palmClassic, 200205,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::romHeader68k,
+     0x68737072 /* hspr */, 0x73686570 /* shep */, DeviceBoard5::vz328, DeviceArt::treo90,
+     {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 1},
+     0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0x8000, false, 32u << 20, 1024ull << 20,
+     {true, "treo90", 160, 160, 0, 107, "Date Book|Contacts|To Do List|Memo Pad",
+      "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeTreo180, "treo-180", "Handspring Treo 180", DeviceGroup5::palmClassic, 200202,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::treo180,
+     {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 3, .vibrate = true},
+     0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
+     {true, "treo180", 160, 160, 0, 107, "Phone|Date Book|Blazer|SMS",
+      "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeTreo180g, "treo-180g", "Handspring Treo 180g", DeviceGroup5::palmClassic, 200202,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::treo180g,
+     {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 3, .vibrate = true},
+     0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
+     {true, "treo180g", 160, 160, 60, 39, "Phone|Date Book|Blazer|SMS",
+      "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeTreo270, "treo-270", "Handspring Treo 270", DeviceGroup5::palmClassic, 200205,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::treo270,
+     {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 3, .vibrate = true},
+     0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
+     {true, "treo270", 160, 160, 0, 107, "Phone|Date Book|Blazer|SMS",
+      "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
+    {deviceTypeTreo300, "treo-300", "Handspring Treo 300", DeviceGroup5::palmClassic, 200208,
+     DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::vz328, DeviceArt::treo300,
+     {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
+      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 3, .vibrate = true},
+     0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
+     DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
+     {true, "treo300", 160, 160, 0, 107, "Phone|Date Book|Blazer|SMS",
+      "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "visor"},
+     0, 0, 33161216},
     // Palm V: 2 MiB of RAM, the IIIx peripherals (the snap-on modem is the Palm V one) and no power key in the bar.
     {deviceTypeV, "palm-v", "Palm V", DeviceGroup5::palmClassic, 199902, DeviceCohort5::ez68k, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::none, 0, 0, DeviceBoard5::ez328, DeviceArt::v,
@@ -850,12 +980,17 @@ inline constexpr uint64_t rom68kVzMaxSize5 = 4u << 20;
 // 68k devices with a colour panel, whose controllers give Cloudpilot's 24-bit frames.
 inline bool deviceProfileColourLcd5(int32_t deviceType) {
     switch (deviceType) {
-        case deviceTypeIIIc: case deviceTypeM505: case deviceTypeM515: case deviceTypeM130: case deviceTypeM520: return true;
+        case deviceTypeIIIc: case deviceTypeM505: case deviceTypeM515: case deviceTypeM130: case deviceTypeM520:
+        case deviceTypeVisorPrism: case deviceTypeTreo90: case deviceTypeTreo270: case deviceTypeTreo300: return true;
         default: return false;
     }
 }
 
 // The Dana board: the Dana and the Dana Wireless.
+inline bool deviceTypeIsTreoGsm5(int32_t type) {
+    return type == deviceTypeTreo180 || type == deviceTypeTreo180g || type == deviceTypeTreo270;
+}
+
 inline bool deviceTypeIsDana5(int32_t deviceType) {
     return deviceType == deviceTypeDana || deviceType == deviceTypeDanaWireless;
 }
@@ -974,7 +1109,7 @@ inline bool deviceProfileHasHotSyncButton5(int32_t deviceType) {
     const auto* profile = deviceProfile5(deviceType);
     return profile && (profile->board == DeviceBoard5::pxa255E2 || profile->board == DeviceBoard5::imx1Zodiac ||
                        profile->board == DeviceBoard5::pxa270Tx || profile->board == DeviceBoard5::pxa270Treo650 ||
-                       profile->board == DeviceBoard5::ez328 ||
+                       (profile->board == DeviceBoard5::ez328) ||
                        (profile->board == DeviceBoard5::vz328 && !deviceTypeIsDana5(deviceType)));
 }
 
@@ -1076,6 +1211,7 @@ struct Device68kRomInfo5 {
     bool hasHeader{false};
     uint16_t headerVersion{0};
     uint32_t companyId{0}, halId{0};
+    bool visorPlatinumRom{false};
 };
 // Whether a text (without its nul) is in the file, read in 64 KiB pieces.
 template <typename Reader>
@@ -1108,6 +1244,70 @@ inline Device68kRomInfo5 deviceProfileInspect68kRom5(uint64_t size, Reader read)
     const uint16_t flags = be16(0x0e);
     const uint32_t reset = be32(4), cardBytes = be32(0x6c);
     if (info.headerVersion >= 5) info.companyId = be32(0x7e), info.halId = be32(0x82);
+    constexpr char handspring[] = "Handspring, Inc.";
+    if (std::memcmp(h + 0x30, handspring, sizeof(handspring)) == 0) {
+        // The Solo shares the original Visor's header and identifies itself as 3.1H2 inside the ROM.
+        if (info.headerVersion == 3 && flags == 0x0020 && size == 2u << 20 &&
+            cardBytes <= size && reset >= rom68kEzBase5 && reset - rom68kEzBase5 < size)
+            info.profile = deviceProfile5(rom68kHasText5(size, read, "v. 3.1H2")
+                                              ? deviceTypeVisorSolo : deviceTypeVisorDeluxe);
+        const auto* treo90 = deviceProfile5(deviceTypeTreo90);
+        if (info.headerVersion == 5 && flags == 0x0060 && reset == 0x10000262 &&
+            info.companyId == treo90->companyId && info.halId == treo90->halId &&
+            (size == 2u << 20 || size == 16u << 20) && cardBytes <= 0x8000) {
+            uint8_t big[0x100];
+            if (be32(0x68) == 0x10008000 && read(0x8000, big, sizeof(big)) &&
+                std::memcmp(big + 8, h + 8, 8) == 0 &&
+                std::memcmp(big + 0x10, name, sizeof(name)) == 0 &&
+                std::memcmp(big + 0x7e, h + 0x7e, 8) == 0)
+                info.profile = treo90;
+        }
+        if (info.headerVersion == 4 && flags == 0x0020 && reset == 0x10000262) {
+            // The VZ dumps share their header flags and vector. The timestamp and card checksum
+            // distinguish the Edge 3.5.2H3.0 from the Neo/Pro with the same OS version.
+            const uint32_t creation = be32(0x52);
+            const uint16_t checksum = be16(0x70);
+            int32_t type = deviceTypeInvalid;
+            uint32_t romBytes = 2u << 20;
+            if (creation == 0xb62db16e && checksum == 0x5f1f && size == 16u << 20)
+                type = deviceTypeVisorPlatinum;
+            else if (creation == 0xb62eddcd && checksum == 0xbc6b)
+                type = deviceTypeVisorPrism;
+            else if (creation == 0xb6077c41 && checksum == 0x50e7) {
+                type = deviceTypeVisorPrism;
+                romBytes = 4u << 20;
+            } else if (creation == 0xb7aac459 && checksum == 0x2478) {
+                type = deviceTypeVisorEdge;
+                romBytes = 4u << 20;
+            } else if ((creation == 0xb6c55d08 && checksum == 0x2bd9) ||
+                     (creation == 0xb6d65029 && checksum == 0x5659) ||
+                     (creation == 0xb6c565bb && checksum == 0x8273))
+                type = deviceTypeVisorEdge;
+            else if (creation == 0xb7739cc0 && checksum == 0xaf95)
+                type = deviceTypeVisorNeo;
+            else if (creation == 0xb885d5e2 && checksum == 0x53c3) {
+                // The 180 and 180g share the card headers. The updater can be used by
+                // either model and the 180g dump has a distinct resource at this offset.
+                uint8_t marker[8];
+                constexpr uint8_t graffiti[] = {0xe2, 0x00, 0x0a, 0x81, 0x41, 0x00, 0x07, 0x01};
+                type = read(0x13a100, marker, sizeof(marker)) &&
+                       std::memcmp(marker, graffiti, sizeof(marker)) == 0
+                           ? deviceTypeTreo180g : deviceTypeTreo180;
+                romBytes = 4u << 20;
+            } else if (creation == 0xb9deb640 && checksum == 0xb53a) {
+                type = deviceTypeTreo270;
+                romBytes = 4u << 20;
+            } else if (creation == 0xba9b7917 && checksum == 0xf0cc && size == 4u << 20) {
+                type = deviceTypeTreo300;
+                romBytes = 4u << 20;
+            }
+            if (type != deviceTypeInvalid && (size == romBytes || size == 16u << 20))
+                info.profile = deviceProfile5(type);
+            info.visorPlatinumRom = size == 2u << 20 &&
+                                    creation == 0xb62db16e && checksum == 0x5f1f;
+        }
+        return info;
+    }
     if (info.headerVersion == 1) {
         constexpr char manufacturer[] = "Palm Computing";
         if (flags || size > rom68kMaxSize5 || size % 0x1000 ||
@@ -1417,6 +1617,15 @@ inline bool deviceProfileTakes68kRom5(const DeviceProfile5& chosen, const Device
         return chosen.deviceType == deviceTypePilot5000 && info.profile->deviceType == deviceTypePilot1000;
     if (deviceTypeIsPilotUpgrade5(chosen.deviceType) || deviceTypeIsPilotUpgrade5(info.profile->deviceType))
         return deviceTypeIsPilotUpgrade5(chosen.deviceType) && deviceTypeIsPilotUpgrade5(info.profile->deviceType);
+    if (deviceTypeIsVzVisor5(chosen.deviceType) || deviceTypeIsVzVisor5(info.profile->deviceType))
+        return chosen.deviceType == deviceTypeVisorPro && info.profile->deviceType == deviceTypeVisorNeo;
+    if (deviceTypeIsLego5(chosen.deviceType) || deviceTypeIsLego5(info.profile->deviceType))
+        return chosen.deviceType == deviceTypeVisor && info.profile->deviceType == deviceTypeVisorDeluxe;
+    if (chosen.deviceType == deviceTypeTreo300 || info.profile->deviceType == deviceTypeTreo300)
+        return false;
+    if (deviceTypeIsTreoGsm5(chosen.deviceType) || deviceTypeIsTreoGsm5(info.profile->deviceType))
+        return deviceTypeIsTreoGsm5(chosen.deviceType) && deviceTypeIsTreoGsm5(info.profile->deviceType) &&
+               chosen.deviceType != deviceTypeTreo270 && info.profile->deviceType != deviceTypeTreo270;
     if (chosen.deviceType == deviceTypeDanaWireless) return info.profile->deviceType == deviceTypeDana;
     if (chosen.board == DeviceBoard5::vz328)
         return !deviceTypeIsDana5(chosen.deviceType) && info.profile->board == DeviceBoard5::vz328 &&

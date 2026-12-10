@@ -46,6 +46,7 @@
 
 #include <cstring>
 
+#include "EmRegsSpringboard.h"
 #include "EmBankRegs.h"  // AddSubBank
 #include "EmCPU68K.h"
 #include "EmCommon.h"
@@ -64,6 +65,10 @@
 #include "EmRegsEZPalmIIIx.h"
 #include "EmRegsEZPalmM100.h"
 #include "EmRegsEZPalmV.h"
+#include "EmRegsEZVisor.h"
+#include "EmRegsVZVisor.h"
+#include "EmRegsVZTreo.h"
+#include "EmRegsTreoUsb.h"
 #include "EmRegsEZPalmVII.h"
 #include "EmRegsEZPalmVIIx.h"
 #include "EmRegsEZPalmVx.h"
@@ -159,6 +164,7 @@ enum  // DeviceType
     kDeviceHandEra330,
     kDeviceHandEra330c,
     kDeviceVisor,
+    kDeviceVisorDeluxe,
     kDeviceVisorPrism,
     kDeviceVisorPlatinum,
     kDeviceVisorEdge,
@@ -178,6 +184,14 @@ enum  // DeviceType
     kDeviceDanaWireless,
     kDevicePalmPilotGordon,
     kDevicePilotGordon,
+    kDeviceVisorSolo,
+    kDeviceVisorNeo,
+    kDeviceVisorPro,
+    kDeviceTreo90,
+    kDeviceTreo180,
+    kDeviceTreo180g,
+    kDeviceTreo270,
+    kDeviceTreo300,
     kDeviceLast
 };
 
@@ -602,39 +616,20 @@ static const DeviceInfo kDeviceInfo[] = {
      0,
      0,
      {{'lgnd', 'p168'}}},
-#if 0
-    // ===== Handspring devices =====
-    {
-        kDeviceVisor,
-        "Visor",
-        {"Visor", "Lego"},
-        kSupports68EZ328,
-        2048,
-        halModelIDLego,
-        0,  // Hardware ID for first Visor
-    },
-    {kDeviceVisorPlatinum,
-     "Visor Platinum",
-     {"VisorPlatinum"},
-     kSupports68VZ328,
-     8192,
-     halModelIDVisorPlatinum,
-     0},
-    {kDeviceVisorPrism,
-     "Visor Prism",
-     {"VisorPrism"},
-     kSupports68VZ328,
-     8192,
-     halModelIDVisorPrism,
-     0},
-    {kDeviceVisorEdge,
-     "Visor Edge",
-     {"VisorEdge"},
-     kSupports68VZ328,
-     8192,
-     halModelIDVisorEdge,
-     0}
-#endif
+    {kDeviceVisor, "Visor", {"Visor", "Lego"}, kSupports68EZ328, 2048, 0, 0},
+    {kDeviceVisorDeluxe, "Visor Deluxe", {"VisorDeluxe"}, kSupports68EZ328, 8192, 0, 0},
+    {kDeviceVisorSolo, "Visor Solo", {"VisorSolo"}, kSupports68EZ328, 2048, 0, 0},
+    {kDeviceVisorPlatinum, "Visor Platinum", {"VisorPlatinum"}, kSupports68VZ328, 8192, 8, 0},
+    {kDeviceVisorEdge, "Visor Edge", {"VisorEdge"}, kSupports68VZ328, 8192, 9, 0},
+    {kDeviceVisorPrism, "Visor Prism", {"VisorPrism"}, kSupports68VZ328, 8192, 10, 0},
+    {kDeviceVisorNeo, "Visor Neo", {"VisorNeo"}, kSupports68VZ328, 8192, 0x8a, 0},
+    {kDeviceVisorPro, "Visor Pro", {"VisorPro"}, kSupports68VZ328, 16384, 0x8b, 0},
+    {kDeviceTreo90, "Treo 90", {"Treo90"}, kSupports68VZ328 | kHasFlash, 16384, 0x8c, 0,
+     {{'hspr', 'shep'}}},
+    {kDeviceTreo180, "Treo 180", {"Treo180"}, kSupports68VZ328 | kHasFlash, 16384, 11, 0},
+    {kDeviceTreo180g, "Treo 180g", {"Treo180g"}, kSupports68VZ328 | kHasFlash, 16384, 11, 0},
+    {kDeviceTreo270, "Treo 270", {"Treo270"}, kSupports68VZ328 | kHasFlash, 16384, 13, 0},
+    {kDeviceTreo300, "Treo 300", {"Treo300"}, kSupports68VZ328 | kHasFlash, 16384, 14, 0},
 };
 
 /***********************************************************************
@@ -798,6 +793,13 @@ Bool EmDevice::HasBogusEZFlag(void) const {
         case kDeviceVisorPrism:
         case kDeviceVisorPlatinum:
         case kDeviceVisorEdge:
+        case kDeviceVisorNeo:
+        case kDeviceVisorPro:
+        case kDeviceTreo90:
+        case kDeviceTreo180:
+        case kDeviceTreo180g:
+        case kDeviceTreo270:
+        case kDeviceTreo300:
         case kDeviceHandEra330:
         case kDevicePEGN700C:
             return true;
@@ -986,28 +988,25 @@ Bool EmDevice::SupportsROM(const EmROMReader& ROM) const {
             if (ROM.GetCardManufacturer() == "TRG Products") return true;
             break;
 
-#if 0
         case kDeviceVisor:
-            if ((ROM.GetCardManufacturer() == HANDSPRING_MANUF) && (ROM.Version() == 0x030100))
-                return true;
-            break;
+        case kDeviceVisorDeluxe:
+        case kDeviceVisorSolo:
+            return ROM.GetCardManufacturer() == HANDSPRING_MANUF && ROM.Version() == 0x030100;
 
         case kDeviceVisorPrism:
-            if ((ROM.GetCardManufacturer() == HANDSPRING_MANUF) && (ROM.Version() >= 0x030500))
-                return true;
-            break;
-
         case kDeviceVisorPlatinum:
-            if ((ROM.GetCardManufacturer() == HANDSPRING_MANUF) && (ROM.Version() >= 0x030500))
-                return true;
-            break;
-
         case kDeviceVisorEdge:
-            if ((ROM.GetCardManufacturer() == HANDSPRING_MANUF) && (ROM.Version() >= 0x030500))
-                return true;
-            break;
+        case kDeviceVisorNeo:
+        case kDeviceVisorPro:
+            return ROM.GetCardManufacturer() == HANDSPRING_MANUF && ROM.Version() >= 0x030500;
 
-#endif
+        case kDeviceTreo180:
+        case kDeviceTreo180g:
+        case kDeviceTreo270:
+        case kDeviceTreo300:
+            // The profile importer distinguishes these version 4 cards by their headers.
+            return ROM.GetCardManufacturer() == HANDSPRING_MANUF && ROM.GetCardVersion() == 4;
+
         case kDevicePEGS500C:
             if (!(ROM.GetCardManufacturer().compare(0, 16, "SONY Corporation")) && isColor)
                 return true;
@@ -1084,6 +1083,14 @@ static void AddPalmUsbCradle(Board* board, emuptr address) {
     usb->onCable = [board](bool attached) { board->SetUsbCradle(attached); };
     EmBankRegs::AddSubBank(board);
     EmBankRegs::AddSubBank(usb);
+}
+
+template <typename Board>
+static Board* AddSpringboard(Board* board) {
+    auto* slot = new EmRegsSpringboard;
+    board->BindSpringboard(*slot);
+    EmBankRegs::AddSubBank(slot);
+    return board;
 }
 
 void EmDevice::CreateRegs(void) const {
@@ -1458,30 +1465,74 @@ void EmDevice::CreateRegs(void) const {
             break;
         }
 
-#if 0
         case kDeviceVisor:
-            EmBankRegs::AddSubBank(new EmRegsEZVisor);
-            EmBankRegs::AddSubBank(new EmRegsUSBVisor);
+        case kDeviceVisorDeluxe:
+            AddPalmUsbCradle(AddSpringboard(new EmRegsEZVisor), 0x10e00000);
             break;
 
-        case kDeviceVisorPrism:
-            EmBankRegs::AddSubBank(new EmRegsVZVisorPrism);
-            EmBankRegs::AddSubBank(new EmRegsSED1376VisorPrism(0x11800000, 0x11820000));
-            EmBankRegs::AddSubBank(new EmRegsFrameBuffer(0x11820000, 80 * 1024L));
-            EmBankRegs::AddSubBank(new EmRegsUSBVisor);
+        case kDeviceVisorSolo:
+            EmBankRegs::AddSubBank(AddSpringboard(new EmRegsEZVisor));
+            // The mask ROM touches the D12 before starting the main card.
+            EmBankRegs::AddSubBank(new EmRegsUSBPhilipsPDIUSBD12(0x10e00000));
             break;
+
+        case kDeviceTreo180:
+        case kDeviceTreo180g: {
+            const auto model = fDeviceID == kDeviceTreo180 ? EmRegsVZTreo::Model::treo180
+                                                          : EmRegsVZTreo::Model::treo180g;
+            auto* board = new EmRegsVZTreo(model);
+            AddPalmUsbCradle(board, 0x11000000);
+            EmBankRegs::AddSubBank(new EmRegsTreoKeyboard(*board));
+            break;
+        }
+        case kDeviceTreo270: {
+            auto* framebuffer = new EmRegsFrameBuffer(EmRegsTreoDisplay::VideoBase);
+            auto* display = new EmRegsTreoDisplay(*framebuffer);
+            auto* board = new EmRegsVZTreo(EmRegsVZTreo::Model::treo270);
+            AddPalmUsbCradle(board, 0x11000000);
+            EmBankRegs::AddSubBank(new EmRegsTreoKeyboard(*board));
+            EmBankRegs::AddSubBank(display);
+            EmBankRegs::AddSubBank(framebuffer);
+            break;
+        }
+        case kDeviceTreo90:
+        case kDeviceTreo300: {
+            auto* framebuffer = new EmRegsFrameBuffer(EmRegsTreoDisplay::VideoBase);
+            auto* display = new EmRegsTreoDisplay(*framebuffer);
+            const bool is300 = fDeviceID == kDeviceTreo300;
+            auto* board = new EmRegsVZTreo(is300 ? EmRegsVZTreo::Model::treo300
+                                                : EmRegsVZTreo::Model::treo90);
+            auto* usb = new EmRegsTreoUsb;
+            usb->onInterrupt = [board](bool asserted) { board->SetUsbIrq3Line(!asserted); };
+            usb->onCable = [board](bool attached) { board->SetUsbCradle(attached); };
+            EmBankRegs::AddSubBank(board);
+            if (is300) EmBankRegs::AddSubBank(new EmRegsTreoKeyboard(*board));
+            EmBankRegs::AddSubBank(display);
+            EmBankRegs::AddSubBank(usb);
+            EmBankRegs::AddSubBank(framebuffer);
+            break;
+        }
+
+        case kDeviceVisorPrism: {
+            constexpr emuptr registers = 0x11800000, videoMemory = 0x11820000;
+            AddPalmUsbCradle(AddSpringboard(new EmRegsVZVisor(EmRegsVZVisor::Board::prism)), 0x10800000);
+            auto* framebuffer = new EmRegsFrameBuffer(videoMemory);
+            EmBankRegs::AddSubBank(new EmRegsSED1376PalmGeneric(registers, videoMemory, *framebuffer, true));
+            EmBankRegs::AddSubBank(framebuffer);
+            break;
+        }
 
         case kDeviceVisorPlatinum:
-            EmBankRegs::AddSubBank(new EmRegsVZVisorPlatinum);
-            EmBankRegs::AddSubBank(new EmRegsUSBVisor);
-            break;
-
         case kDeviceVisorEdge:
-            EmBankRegs::AddSubBank(new EmRegsVZVisorEdge);
-            EmBankRegs::AddSubBank(new EmRegsUSBVisor);
+        case kDeviceVisorNeo:
+        case kDeviceVisorPro: {
+            auto board = EmRegsVZVisor::Board::platinum;
+            if (fDeviceID == kDeviceVisorEdge) board = EmRegsVZVisor::Board::edge;
+            if (fDeviceID == kDeviceVisorNeo || fDeviceID == kDeviceVisorPro)
+                board = EmRegsVZVisor::Board::duplo2;
+            AddPalmUsbCradle(AddSpringboard(new EmRegsVZVisor(board)), 0x11000000);
             break;
-
-#endif
+        }
 
         default:
             break;
@@ -1713,6 +1764,12 @@ void EmDevice::ConfigureMemoryRegions() {
                                            EmRegsSED1375::FRAMEBUFFER_SIZE);
             break;
 
+        case kDeviceTreo90:
+        case kDeviceTreo270:
+        case kDeviceTreo300:
+            memoryRegionMap.AllocateRegion(MemoryRegion::framebuffer, EmRegsTreoDisplay::VideoSize);
+            break;
+
         case kDevicePalmM505:
         case kDevicePalmM515:
         case kDeviceVisorPrism:
@@ -1837,6 +1894,7 @@ bool EmDevice::BatteryChargingSupported() const {
     if (!EmulatesDockStatus()) return true;
 
     switch (fDeviceID) {
+        case kDeviceVisorEdge:  // External power on PD3
         case kDevicePalmIIIc:  // Adapter present on PD6
         case kDevicePalmV:  // Charger ID on the ADC
         case kDevicePalmVx:
