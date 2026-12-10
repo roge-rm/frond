@@ -84,9 +84,14 @@ struct DeviceControlProfile {
     int keyboardTop{-1};
 };
 // The CLIÉ Jog Dial and Back, the same on every Sony device: a side tab clieJogWidth units wide
-// with the jog up, press and down keys and Back at fixed places from its top. A device gives only
-// the tab's top (where it sits) and height; new CLIÉs use these as they are.
+// with the jog up, press and down keys and Back at fixed places from its top, then a slot for an
+// extra control (the N710C's Hold). A device gives only the tab's top and height; new CLIÉs use
+// these as they are. Beside the screen the tab's top is placed so jog up starts clieJogTopGap
+// units below the window's top: tabTop = clieJogTopGap - 6 - screen rows * unit.
 constexpr int clieJogWidth=38;
+constexpr int clieJogTopGap=30;
+// The extra control's place under Back, from the tab's top.
+constexpr int clieJogExtraY=174;
 constexpr SDL_Rect clieJogTab(int top,int height) {return {-clieJogWidth,top,clieJogWidth,height};}
 // Key i of the tab (0 jog up, 1 press, 2 jog down, 3 Back) for a tab whose top is at tabTop.
 constexpr DeviceButton clieJogKey(int i,int tabTop) {
@@ -94,7 +99,7 @@ constexpr DeviceButton clieJogKey(int i,int tabTop) {
     const char* const labels[]={"Jog up","Jog press","Jog down","Back"};
     const DeviceControlIcon icons[]={DeviceControlIcon::up,DeviceControlIcon::select,DeviceControlIcon::down,
                                      DeviceControlIcon::back};
-    const int y[]={6,38,108,150},h[]={26,64,26,26};
+    const int y[]={6,38,108,142},h[]={26,64,26,26};
     return {keys[i],{-34,tabTop+y[i],30,h[i]},labels[i],icons[i],6,DeviceControlSection::sideTab};
 }
 // Where a device with two arrangements puts its controls: in a strip under the screen, or in panels
@@ -1169,12 +1174,13 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdHard4, {260,33,46,30}, "Memo Pad", DeviceControlIcon::memo, 15},
         {keyIdUp, {132,19,56,29}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {132,19,56,58}},
         {keyIdDown, {132,48,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,19,56,58}},
-        clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
-        // The Hold slide under Back, as big as Back. Not wired yet: the core ignores keyIdHold here.
-        {keyIdHold, {-34,-424+182,30,26}, "Hold", DeviceControlIcon::legend, 6, DeviceControlSection::sideTab},
+        clieJogKey(0,-440),clieJogKey(1,-440),clieJogKey(2,-440),clieJogKey(3,-440),
+        // The Hold slide in the extra slot under Back, as big as Back. Not wired yet: the core ignores
+        // keyIdHold here.
+        {keyIdHold, {-34,-440+clieJogExtraY,30,26}, "Hold", DeviceControlIcon::legend, 6, DeviceControlSection::sideTab},
     };
     static const DeviceControlProfile n710cProfile{320,108,n710c,std::size(n710c),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::n710c,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,144};
+                                                   DeviceControlStyle::n710c,0.5f,1,0,0,clieJogTab(-440,208),clieJogWidth,0,0,144};
     // CLIE PEG-S300, S320 and S360 on a 160-wide screen, 2 units per pixel, measured from the S320's
     // front at about 0.5 units a photo pixel so the whole body width shows: under the silkscreen a
     // raised plate, then four oval keys in dark rings (Date Book, Address, To Do, Memo Pad) in a
@@ -1321,10 +1327,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {nx70vKey(39), {209,287,23,23}, "Page down", DeviceControlIcon::legend, 11.5f, kb},
         {nx70vKey(40), {239,287,23,23}, "Right", DeviceControlIcon::legend, 11.5f, kb},
         {nx70vKey(41), {270,287,23,23}, "Caps lock", DeviceControlIcon::legend, 11.5f, kb},
-        clieJogKey(0,-236),clieJogKey(1,-236),clieJogKey(2,-236),clieJogKey(3,-236),
+        clieJogKey(0,-456),clieJogKey(1,-456),clieJogKey(2,-456),clieJogKey(3,-456),
     };
     static const DeviceControlProfile nx70vProfile{320,330,nx70v,std::size(nx70v),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::nx70v,0.5f,1,0,214,clieJogTab(-236,208),clieJogWidth,
+                                                   DeviceControlStyle::nx70v,0.5f,1,0,214,clieJogTab(-456,208),clieJogWidth,
                                                    0,0,0,0,true};
     // CLIE PEG-UX50 and UX40: the pearl keyboard deck at real proportions measured off a photo
     // from above, scaled to the screen's width. The 50 round keys in five rows, then the front
@@ -1406,10 +1412,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         {keyIdHard2, {106,12,36,30}, "CLIE Memo", DeviceControlIcon::notes, 4},
         {keyIdHard3, {178,12,36,30}, "データ活用", DeviceControlIcon::tasks, 4},
         {keyIdHard4, {250,12,36,30}, "CLIE Organizer", DeviceControlIcon::memo, 4},
-        clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
+        clieJogKey(0,-456),clieJogKey(1,-456),clieJogKey(2,-456),clieJogKey(3,-456),
     };
     static const DeviceControlProfile th55Profile{320,54,th55,std::size(th55),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::th55,0.3f,1,0,0,clieJogTab(-424,208),clieJogWidth};
+                                                  DeviceControlStyle::th55,0.3f,1,0,0,clieJogTab(-456,208),clieJogWidth};
     // CLIE PEG-VZ90: the silver panel under the OLED at real proportions measured off Sony's
     // front view, scaled to the screen's width: Movie, Music, a small BACK, the disc jog, a small
     // Data key (データ活用), Photo and CLIE Organizer, each mark printed over its key. The disc
@@ -1611,10 +1617,38 @@ inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
            profile.style==DeviceControlStyle::deviceEmulatorSmartphone || profile.style==DeviceControlStyle::ux50 ||
            profile.style==DeviceControlStyle::ux40 || profile.style==DeviceControlStyle::vz90;
 }
-// Strips scaled to the window's width: every device with a side tab (the CLIEs'), so with the tab
-// beside the screen the strip and keyboard span the tab's column and the screen together.
+// Strips scaled to the window's width: the TG50's, so with the tab beside the screen the strip and
+// keyboard span the tab's column and the screen together.
 inline bool deviceControlsSpanWindow(const DeviceControlProfile& profile) {
-    return profile.style==DeviceControlStyle::tg50 || profile.sideTabWidth>0;
+    return profile.style==DeviceControlStyle::tg50;
+}
+// The CLIEs' Jog Dial column: wherever it shows it runs down to the strip's foot with the key bar
+// beside it, in the key bar's background. Every CLIE with a side tab but the TG50, whose keyboard
+// spans the window.
+inline bool deviceJogColumn(const DeviceControlProfile& profile) {
+    return profile.sideTabWidth>0 && profile.style!=DeviceControlStyle::tg50;
+}
+// The jog column beside the screen, from the window's top to the strip's foot.
+inline bool deviceJogColumnBesideScreen(const DeviceControlProfile& profile, const DeviceControlView& view) {
+    return deviceJogColumn(profile) && !deviceControlsAround(profile,view) && deviceScreenLeft(profile,view)>0;
+}
+// Strip row where the key bar's background ends at the strip's foot, over the bottom border. The
+// jog column's surface ends there too and its keys stay above it. units is the strip's height in
+// the view (deviceControlsUnits).
+inline float clieColumnFoot(const DeviceControlProfile& profile, int units) {
+    switch(profile.style) {
+        case DeviceControlStyle::t415: return 84;
+        case DeviceControlStyle::t615c:
+        case DeviceControlStyle::t600c:
+        case DeviceControlStyle::t625c: return 76;
+        case DeviceControlStyle::n710c: return 94;
+        case DeviceControlStyle::sj22: return 78;
+        case DeviceControlStyle::clieS300:
+        case DeviceControlStyle::clieS320:
+        case DeviceControlStyle::clieS360: return 89;
+        case DeviceControlStyle::nx70v: return float(units-3);
+        default: return float(units-6);
+    }
 }
 // Strip units to window pixels: x=left+sx*scale, y=screenHeight+top+sy*scale; the Zodiac's strip is
 // scaled to the screen's width so it fits at 90 and 270 too. Side tab units map
@@ -1645,9 +1679,11 @@ struct DeviceControlTransform {
                     ? float(profile.sideTabWidth/profile.unit)
                     : deviceScreenLeft(profile,view)+(deviceControlsSpanWindow(profile) ? 0
                     : (screenWidth*profile.unit-profile.width)/2/profile.unit)),
-          // Below the LCD the tab's keys are centred on a whole pixel: on the strip's height left of
-          // the keyboard, on the silkscreen's and strip's together beside the buttons.
-          sidebarTop(deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
+          // Below the LCD the tab's keys are centred on a whole pixel on the strip's height left of
+          // the keyboard; beside the buttons jog up starts 6 units under the LCD.
+          sidebarTop(deviceSideTabBesideButtons(profile,view) && deviceJogColumn(profile)
+                    ? -(profile.silkscreenHeight+deviceSideTabKeys(profile).first-6)/profile.unit
+                    : deviceSideTabBelowScreen(profile,view) || deviceSideTabBesideButtons(profile,view)
                     ? int(std::lround((deviceControlsUnits(profile,view)*scale+top-profile.silkscreenHeight/profile.unit*
                                            float(deviceSideTabBesideButtons(profile,view))-
                                        float(deviceSideTabKeys(profile).second+deviceSideTabKeys(profile).first)/profile.unit)*0.5f))
