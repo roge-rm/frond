@@ -2811,11 +2811,22 @@ struct Env final : public A32::UserCallbacks {
         return cpuJitFetch(cpu, va, &v);
     }
 
-    // A stack or kernel variable store: straight to a writable page table entry, as generated code does.
+    // A stack or kernel variable store: straight to a writable page table entry, or to a read-only one whose
+    // store word mask leaves the word clear, as generated code does (EmitFrondWriteWords).
     void HleStore(uint32_t va, uint32_t v) {
-        if (uint8_t *e = (*pages)[Mva(va) >> 12]; e && !(uintptr_t(e) & 1)) {
+        const uint32_t page = Mva(va) >> 12;
+        uint8_t *const e = (*pages)[page];
+        if (e && !(uintptr_t(e) & 1)) {
             std::memcpy(e + (va & 0xfffu), &v, 4);
             return;
+        }
+        if (e && writeWords && !memoryCost) {
+            const uint64_t *const words = (*writeWords)[page];
+            const uint32_t w = (va & 0xfffu) >> 2;
+            if (words && !((words[w >> 6] >> (w & 63)) & 1)) {
+                std::memcpy((uint8_t *)(uintptr_t(e) & ~uintptr_t(1)) + (va & 0xfffu), &v, 4);
+                return;
+            }
         }
         Write<uint32_t>(va, v);
     }
