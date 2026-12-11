@@ -597,7 +597,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
     ctx.frond_through = 0;
     EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through, apc] {
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
@@ -643,7 +643,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
     ctx.frond_through = 0;
     EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through, apc] {
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         if constexpr (bitsize == 128) {
@@ -731,7 +731,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
     ctx.frond_through = 0;
     const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location, through] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location, through, apc] {
         ctx.ebi.fastmem_patch_info.emplace(
             fastmem_location - ctx.ebi.entry_point,
             FastmemPatchInfo{
@@ -788,7 +788,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
     ctx.frond_through = 0;
     const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location, through] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location, through, apc] {
         ctx.ebi.fastmem_patch_info.emplace(
             fastmem_location - ctx.ebi.entry_point,
             FastmemPatchInfo{
@@ -928,7 +928,7 @@ void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst*
         code.LDR(Wvalue, Xbias, Xaddr->toW(), oaknut::IndexExt::UXTW);
     }
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, ordered, fallback, end, through] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, ordered, fallback, end, through, apc] {
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
@@ -961,7 +961,7 @@ void EmitFrondWriteRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst
     code.CBZ(Xbias, *fallback);
     code.STR(Wvalue, Xbias, Xaddr->toW(), oaknut::IndexExt::UXTW);
 
-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, fallback, end, through] {
+    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, fallback, end, through, apc] {
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
