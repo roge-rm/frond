@@ -45,6 +45,7 @@ public:
     void Service(uint64_t now);
     bool PollPeer(uint64_t now);
     bool VoiceActive() const { return call == Call::Active; }
+    bool Muted() const { return muted; }
     void SendVoice(int16_t sample);
     int16_t ReceiveVoice();
     static constexpr uint32_t voiceRate = 8000;
@@ -197,6 +198,8 @@ private:
     uint64_t nextRing = 0;
     uint64_t callDeadline = 0;
     unsigned pcmMode = 0;
+    // +CMUT, not saved: a call doesn't outlive a session load.
+    bool muted = false;
     std::vector<uint8_t> voiceTransmit;
     std::deque<int16_t> voiceReceive;
 };

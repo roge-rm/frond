@@ -51,6 +51,8 @@ void CdmaModem::SetPower(bool enabled, uint64_t) {
     treo300ProfileQueries = 0;
     treo300CallResult = 0;
     treo300CallAt = 0;
+    voiceEcho.clear();
+    echoing = false;
     out.clear();
     dataOut.clear();
     if (ppp) ppp->HangUp();
@@ -292,6 +294,8 @@ void CdmaModem::Treo300Command(const uint8_t* bytes, size_t size, uint64_t now) 
         const bool testCall = bytes[6] == testLine.size() &&
                               std::equal(testLine.begin(), testLine.end(), bytes + 7);
         Treo300CallEvent(0, 0);
+        voiceEcho.clear();
+        echoing = false;
         treo300CallResult = testCall ? 1 : 2;
         treo300CallAt = now + 350'000'000;
     } else if (group == 0x0202 && command == 2 && size == 6 && treo300CallResult) {
@@ -395,6 +399,27 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
             if (size == 3) ServiceStatus(0x0f);
             break;
     }
+}
+
+void CdmaModem::SendVoice(int16_t sample) {
+    if (IoPaused()) return;
+    if (!VoiceActive()) {
+        voiceEcho.clear();
+        echoing = false;
+        return;
+    }
+    // Keep at most 100 ms, as the GSM peer link does.
+    if (voiceEcho.size() >= voiceRate / 10) voiceEcho.pop_front();
+    voiceEcho.push_back(sample);
+    if (voiceEcho.size() >= voiceRate / 50) echoing = true;
+}
+
+int16_t CdmaModem::ReceiveVoice() {
+    if (IoPaused() || !VoiceActive() || !echoing || voiceEcho.empty()) return 0;
+    const auto sample = voiceEcho.front();
+    voiceEcho.pop_front();
+    if (voiceEcho.empty()) echoing = false;
+    return sample;
 }
 
 }

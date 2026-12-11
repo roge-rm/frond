@@ -533,7 +533,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo180,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 3, .vibrate = true},
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3,
+      .vibrate = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
      {true, "treo180", 160, 160, 0, 107, "Phone|Date Book|Blazer|SMS",
@@ -543,7 +544,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo180g,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 3, .vibrate = true},
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3,
+      .vibrate = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
      {true, "treo180g", 160, 160, 60, 39, "Phone|Date Book|Blazer|SMS",
@@ -553,7 +555,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo270,
      {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 3, .vibrate = true},
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3,
+      .vibrate = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
      {true, "treo270", 160, 160, 0, 107, "Phone|Date Book|Blazer|SMS",
@@ -563,7 +566,8 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo300,
      {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .ledColours = 3, .vibrate = true},
+      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .ledColours = 3,
+      .vibrate = true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 0, 0,
      {true, "treo300", 160, 160, 0, 107, "Phone|Date Book|Blazer|SMS",
@@ -1810,7 +1814,8 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(caps.serial && deviceProfileSerialKeyboard5(p.deviceType), DeviceHardware5::serialKeyboard) |
            bit(p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90, DeviceHardware5::compactFlash) |
            bit(p.deviceType == deviceTypeIpaq210, DeviceHardware5::usbHost) |
-           bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid);
+           bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid) |
+           bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::callAudio);
 }
 
 // What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
@@ -1850,7 +1855,6 @@ inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                    uint32_t(DeviceHardware5::internalMedia);
     if (deviceTypeIsClieUx5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::builtInKeyboard) | uint32_t(DeviceHardware5::internalMedia);
-    if (deviceTypeIsTreoPhone5(p.deviceType)) pending |= uint32_t(DeviceHardware5::callAudio);
     if (deviceTypeIsTungstenSlider5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::serial) | uint32_t(DeviceHardware5::usb) |
                    uint32_t(DeviceHardware5::infrared) | uint32_t(DeviceHardware5::bluetooth) |

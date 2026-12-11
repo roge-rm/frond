@@ -8,7 +8,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
-#include "audio_input.h"
+#include "../uarm/audio_input.h"
 
 // Callback frames are mono signed16 at 48 kHz. The emulator never waits for input.
 // A fixed 250 ms ring drops oldest frames on overflow. Guest time consumes at its

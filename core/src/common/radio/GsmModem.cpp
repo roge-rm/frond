@@ -67,6 +67,7 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     channelEcho.fill(false);
     band = 2;
     pcmMode = 0;
+    muted = false;
     operatorFormat = 0;
     callerIdEnabled = callMonitoring = smsDirect = false;
     phoneBook = "SM";
@@ -529,6 +530,16 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
             Result(channel, "+STSF: 0");
             return;
         }
+        // The phone app's Mute: the uplink carries silence until it's turned off or the call ends.
+        if (command == "+CMUT=0" || command == "+CMUT=1") {
+            muted = command.back() == '1';
+            Result(channel);
+            return;
+        }
+        if (command == "+CMUT?") {
+            Result(channel, muted ? "+CMUT: 1" : "+CMUT: 0");
+            return;
+        }
         if (command == "+COPS=0") {
             registered = functionality == 1 && simInserted;
             Result(channel);
@@ -983,6 +994,7 @@ void GsmModem::EndCall(bool tellPeer) {
     call = Call::Idle;
     incomingCall = false;
     callDeadline = 0;
+    muted = false;
     voiceTransmit.clear();
     voiceReceive.clear();
 }
@@ -995,6 +1007,7 @@ void GsmModem::DisconnectPeer() {
 
 void GsmModem::SendVoice(int16_t sample) {
     if (IoPaused() || !VoiceActive()) return;
+    if (muted) sample = 0;
     voiceTransmit.push_back(static_cast<uint8_t>(sample));
     voiceTransmit.push_back(static_cast<uint8_t>(static_cast<uint16_t>(sample) >> 8));
     // 20 ms of 8 kHz mono, low byte first.

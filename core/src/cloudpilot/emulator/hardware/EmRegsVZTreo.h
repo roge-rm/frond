@@ -27,6 +27,10 @@ class EmRegsVZTreo : public EMPalmVZWithSD<EmRegsVZ> {
     uint8 ReadKeyboardColumns();
     bool SetLidOpen(bool open);
     bool LidOpen() const { return lidOpen; }
+    // The radio's analogue call path, outside the DragonBall: true while a voice call is up.
+    bool CallVoiceActive() const;
+    // One 8 kHz sample each way: mic goes up the radio's uplink, the downlink sample comes back.
+    int16 ExchangeCallVoice(int16 mic);
     bool KeyboardLight();
     bool SetKeyboardKey(char key, bool down);
     void ReleaseKeyboard();
