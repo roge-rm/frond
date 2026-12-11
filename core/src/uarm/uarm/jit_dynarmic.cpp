@@ -3389,6 +3389,12 @@ struct Env final : public A32::UserCallbacks {
     // The same for every word of [from, to] (at most 1 KB apart, so at most two 1 KB subpages).
     bool HleWritable(uint32_t from, uint32_t to) { return HleWritable(from) && HleWritable(to); }
 
+    // HleClear reads the slot's first-level words straight through their page's entry. FROND_JIT_HLE_SCAN=0 reads
+    // each through HleLoad.
+    static bool HleScanOn() {
+        static const bool on = KeepEnv("FROND_JIT_HLE_SCAN", true);
+        return on;
+    }
     // A word the routine loads: through the page table, as generated code reads it, else as a fetch would.
     bool HleLoad(uint32_t va, uint32_t &v) {
         if (const uint8_t *e = (*pages)[Mva(va) >> 12]) {
@@ -3507,9 +3513,19 @@ struct Env final : public A32::UserCallbacks {
                 stashClear++;
                 stashFrom = (base[k] >> 20) << 8;
                 stashPages = 32 << 8;
+                // The 32 words are in one page (at is 128-byte aligned): read through its entry while it stays put,
+                // as HleLoad would, and most of them are 0 already.
+                const uint32_t page = Mva(at) >> 12;
                 for (uint32_t w = 0; w < 32; w++) {
                     uint32_t old;
-                    if (!HleLoad(at + 4 * w, old) || old) Write<uint32_t>(at + 4 * w, 0);
+                    const uint8_t *const e = (*pages)[page];
+                    if (e && HleScanOn()) {
+                        std::memcpy(&old, (const uint8_t *)(uintptr_t(e) & ~uintptr_t(1)) + ((at + 4 * w) & 0xfffu), 4);
+                        if (!old) continue;
+                        Write<uint32_t>(at + 4 * w, 0);
+                    } else if (!HleLoad(at + 4 * w, old) || old) {
+                        Write<uint32_t>(at + 4 * w, 0);
+                    }
                 }
                 stashPages = 0;
                 ReleaseOldStash();
