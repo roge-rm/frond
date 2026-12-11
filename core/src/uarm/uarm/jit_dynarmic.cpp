@@ -2085,6 +2085,8 @@ struct Env final : public A32::UserCallbacks {
 
     void ClearPages() {
         stats.pageClears++;
+        filledTtb = ~0u;
+        filledMixed = false;
         // The data cache hint is keyed by address (the MVA with frond_fcse_mva, else the VA) and assumes the
         // policy each page had when its entry was noted, so it goes with the mappings.
         cpuCostHintClear(cpu);
@@ -2250,6 +2252,8 @@ struct Env final : public A32::UserCallbacks {
     };
     std::vector<WordHide> wordHides;  // by MVA MB, made on first use
     std::vector<uint16_t> wordHideUsed;
+    uint32_t filledTtb = ~0u;  // the TTB entries were filled under since ClearPages; filledMixed: more than one
+    bool filledMixed = false;
     std::array<std::vector<uint32_t>, 128> codeHiddenAt;  // by slot: first-level words whose clear CheckHidden owes
     std::array<uint8_t, 128> mvaCodeSlot{};  // by slot: code was read at its MVA at some point (CodePage::mvaCode)
 
@@ -2304,6 +2308,19 @@ struct Env final : public A32::UserCallbacks {
         }
         stats.wordHides++;
         const uint8_t offset = uint8_t(at & 63);
+        if (!filledMixed && filledTtb == h.ttb) {
+            // Every entry was filled under this TTB, so the ones that read the word are in its MB.
+            for (uint32_t page = mb << 8; page != (mb + 1) << 8; page++) {
+                const uint32_t r = recordAt[page];
+                if (r == kNoRecord) continue;
+                const uint32_t d = r >> 24, pos = r & 0xffffff;
+                Filled &f = filled[d][pos];
+                if (f.hidden || !UsesWord(f, li, offset)) continue;
+                HideEntry(h, page, d, pos, f);
+            }
+            if (keepLines[li].host) std::memcpy(keepLines[li].copy + offset, &now, 4);
+            return;
+        }
         std::vector<uint32_t> &list = scratchKeepPages;
         list.clear();
         list.swap(keepLines[li].pages);
@@ -2315,20 +2332,12 @@ struct Env final : public A32::UserCallbacks {
             Filled &f = filled[d][pos];
             if (!UsesLine(f, li)) continue;
             if (!f.hidden && UsesWord(f, li, offset)) {
-                uint8_t *const entry = (*pages)[page];
-                if (page >> 8 != mb || !entry) {
+                if (page >> 8 != mb) {
                     stats.keepDrops++;
                     RemoveFilled(d, pos);
                     continue;
                 }
-                f.hidden = entry;
-                SetPage(page, nullptr);
-                if (!(uintptr_t(entry) & 1) && StashListedOn()) {
-                    if (unlisted.empty()) unlisted.assign(size_t(1) << 20, 1);
-                    unlisted[page] = 0;
-                }
-                h.pages.push_back(page);
-                stats.wordHidden++;
+                if (!HideEntry(h, page, d, pos, f)) continue;
             }
             // Entries that read other words of the line keep them as they are; hidden ones wait for ShowWord.
             KeepLine &l = keepLines[li];
@@ -2336,6 +2345,25 @@ struct Env final : public A32::UserCallbacks {
         }
         // No live entry reads the word now.
         if (keepLines[li].host) std::memcpy(keepLines[li].copy + offset, &now, 4);
+    }
+
+    // One entry reading the hidden word leaves the page table until ShowWord. False when it had none and went.
+    bool HideEntry(WordHide &h, uint32_t page, uint32_t d, uint32_t pos, Filled &f) {
+        uint8_t *const entry = (*pages)[page];
+        if (!entry) {
+            stats.keepDrops++;
+            RemoveFilled(d, pos);
+            return false;
+        }
+        f.hidden = entry;
+        SetPage(page, nullptr);
+        if (!(uintptr_t(entry) & 1) && StashListedOn()) {
+            if (unlisted.empty()) unlisted.assign(size_t(1) << 20, 1);
+            unlisted[page] = 0;
+        }
+        h.pages.push_back(page);
+        stats.wordHidden++;
+        return true;
     }
 
     // The word at at goes back to now (a valid entry) after HideWord: its hidden entries come back where right.
@@ -2850,6 +2878,10 @@ struct Env final : public A32::UserCallbacks {
                 if (!(uintptr_t(f.hidden) & 1)) UnlistWritable(page, f.hidden);
                 ReleaseWords(f);
             }
+        }
+        if (const uint32_t t = cpuJitTtb(cpu); t != filledTtb) {
+            filledMixed = filledTtb != ~0u;
+            filledTtb = t;
         }
         const int access = cpuJitPageClientAccess(cpu, page << 12, privileged);
         const uint32_t d = FilledList(access, page);
