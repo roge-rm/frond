@@ -2049,6 +2049,10 @@ class RunningModel(
         }
     }
 
+    fun treoLidChanged(open: Boolean) {
+        treoLid = if (open) "open" else "closed"
+    }
+
     fun changeTreoLid(open: Boolean) = device("Moving lid", "Couldn't move the lid", false) { l ->
         val reply = l.request("treo-lid", if (open) "open" else "closed", timeoutSeconds = 5)
         if (reply.ok) activity.runOnUiThread { treoLid = reply.message }

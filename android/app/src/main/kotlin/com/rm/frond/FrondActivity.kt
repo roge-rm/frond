@@ -799,6 +799,9 @@ open class FrondActivity : SDLActivity() {
         if (!leaving && foreground) rumble?.set(vibrate)
     }
 
+    // The core's guest thread: the Treo lid moved, from the drawn lid or a command.
+    fun onTreoLid(open: Boolean) = runOnUiThread { menuModel?.treoLidChanged(open) }
+
     // The core's MIDI out thread: one MIDI message for the Zodiac's music, due at timestampNs (System.nanoTime).
     fun onZodiacMidi(bytes: ByteArray, timestampNs: Long) {
         zodiacMidi?.send(bytes, timestampNs)

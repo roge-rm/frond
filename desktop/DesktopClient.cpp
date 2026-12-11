@@ -108,7 +108,7 @@ void DesktopClient::receive() {
             // An event name from a newer core is skipped; a known one that is malformed or out of order fails.
             static const QList<QByteArray> knownEvents{"ready", "close", "shortcut", "pointer-press", "slider", "microphone", "camera", "serial", "usb",
                                                        "infrared", "bluetooth", "dana-view", "card", "rumble", "sd-progress", "attention", "sync",
-                                                       "winmo-apps", "winmo-apps-error", "controller"};
+                                                       "winmo-apps", "winmo-apps-error", "controller", "treo-lid"};
             if (!knownEvents.contains(fields[2])) continue;
             if (fields[2] == "ready" && !ready) { ready = true; deadline.stop(); emit started(); }
             else if (fields[2] == "close" && ready) emit closeRequested();
@@ -163,6 +163,12 @@ void DesktopClient::receive() {
             else if (fields[2] == "controller" && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit controllerState(QString::fromUtf8(QByteArray::fromHex(fields[3])) == "on");
+            else if (fields[2] == "treo-lid" && ready) {
+                const auto state = QByteArray::fromHex(fields[3]);
+                if ((state != "open" && state != "closed") || state.toHex() != fields[3])
+                    return fail(tr("The emulator sent an invalid control event."));
+                emit treoLidState(QString::fromUtf8(state));
+            }
             else if (fields[2] == "rumble" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit rumbleState(QString::fromUtf8(QByteArray::fromHex(fields[3])) == "on");

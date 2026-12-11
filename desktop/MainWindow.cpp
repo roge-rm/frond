@@ -1681,6 +1681,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         // A dialog in front owns the keys.
         if (const auto what = runningRules::shortcutFor(name); what && !QApplication::activeModalWidget()) runShortcut(*what);
     });
+    connect(&client, &DesktopClient::treoLidState, this, &MainWindow::showTreoLid);
     connect(&client, &DesktopClient::sliderState, this, [this](bool open) {
         if (!frondFirmware::isTungstenSlider(currentDevice()) || runningPreferences.showKeyboard == open) return;
         const auto before = runningPreferences;

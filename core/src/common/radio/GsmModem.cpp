@@ -910,6 +910,7 @@ bool GsmModem::PollMessage(const CellularPacket& packet, uint64_t now) {
             }
             call = Call::Incoming;
             incomingCall = true;
+            muted = false;  // a Mute set while idle doesn't carry into the call
             peerCall = true;
             callDeadline = now + 30'000'000'000;
             CallStatus(6);
@@ -1056,6 +1057,7 @@ bool GsmModem::CallCommand(unsigned channel, std::string_view command, uint64_t 
             link->Send(CellularSignal::Call)) {
             call = Call::Outgoing;
             incomingCall = false;
+            muted = false;
             peerCall = true;
             callDeadline = now + 30'000'000'000;
             if (trace) std::fprintf(stderr, "Treo GSM dialling the local peer\n");

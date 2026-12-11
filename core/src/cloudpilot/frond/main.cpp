@@ -116,6 +116,7 @@ using namespace std;
 
 #ifdef __ANDROID__
 void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
+void frondTreoLidChanged(bool open);
 #endif
 
 namespace {
@@ -1382,6 +1383,7 @@ class Runner {
             while (!quit && !desktop && !guestCall && console.Next(line)) Command(line);
             if (window) PollWindow();
             ServiceMicrophone();
+            ServiceLid();
             if (desktop) PollDesktop();
             ExpireGuestCall();
             FinishDeferredDelete();
@@ -3012,7 +3014,7 @@ class Runner {
             "launch-app",  "delete-db", "db-list", "serial-mode", "irda-mode", "display",   "hold",           "keyboard-attach",
             "keyboard-key", "network-mode", "sound-mode", "speed", "microphone-mode", "usb-mode",
             "bluetooth-mode", "gdb-start", "usb-port", "printer", "irprinter", "battery", "sync-profile", "sync-start",
-            "modem-sync", "rumble"};
+            "modem-sync", "rumble", "treo-lid"};
         const bool card = command.rfind("sd-", 0) == 0 || command.rfind("ms-", 0) == 0;
         if(command=="dana-down" || command=="dana-up" || command=="dana-text") {
             const auto result=DanaInputCommand(command,argument);
@@ -3731,7 +3733,9 @@ class Runner {
         if (!dragging && (x < left || x >= left + lcd.Width())) return hit;
         hit.pen = true;
         hit.x = clamp(x - left, 0, lcd.Width() - 1);
-        hit.y = clamp(y, 0, InputHeight() - 1);
+        // A drag can't reach the Graffiti area under the 180g's closed lid.
+        const bool covered = shown.lidClosed && profile->art == DeviceArt::treo180g;
+        hit.y = clamp(y, 0, (covered ? lcd.Height() : InputHeight()) - 1);
         return hit;
     }
 
@@ -4207,6 +4211,20 @@ class Runner {
         return phone && !phone->LidOpen();
     }
 
+    // Tells the front end when the Treo lid moves, from the drawn lid, the console or the menu.
+    void ServiceLid() {
+        const auto* phone = TreoPhone();
+        if (!phone) return;
+        const string state = phone->LidOpen() ? "open" : "closed";
+        if (state == lastLid) return;
+        lastLid = state;
+#ifdef __ANDROID__
+        frondTreoLidChanged(state == "open");
+#else
+        if (desktop) desktop->Event("treo-lid", state);
+#endif
+    }
+
     // Host capture for the phone's microphone; a call pulls it at 8 kHz while one is up.
     void ServiceMicrophone() {
         if (!deviceTypeIsTreoPhone5(profile->deviceType)) return;
@@ -4223,6 +4241,9 @@ class Runner {
         if (command == "microphone-epoch") return {true, "microphone", to_string(microphone.Epoch())};
         if (command == "microphone-state") return {true, "microphone", microphone.State()};
         if (!profile->capabilities.microphone) return {false, "unsupported", "This device has no emulated microphone."};
+        // Capture needs SDL audio even with sound off, when OpenAudio() never ran.
+        if (argument != "off" && !SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
+            return {false, "microphone", string("No audio: ") + SDL_GetError()};
         if (argument.rfind("on-return:", 0) == 0) {
             const auto number = argument.substr(10);
             if (number.empty() || number.size() > 19 || number.find_first_not_of("0123456789") != string::npos)
@@ -4658,6 +4679,7 @@ class Runner {
     frondRadio::CallVoice callVoice{Piezo68k::kRate};
     double micToneHz{0}, micTonePhase{0};
     string lastMicrophone;
+    string lastLid;
     string lastSerial, lastInfrared, lastUsb, lastSync, serialError, infraredError;
     bool syncUsbPending{false};  // sync-start waits for USB enumeration
     bool syncUsbButtonPressed{false};
