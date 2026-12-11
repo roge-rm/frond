@@ -52,6 +52,41 @@ static_assert(JitFastmemArena::pageCount == A32::UserConfig::NUM_PAGE_TABLE_ENTR
 std::atomic<uint64_t> domainCalls{0};
 std::atomic<uint64_t> psrInterprets{0};
 
+// Lookup caches in front of the code page map and the store callback's page maps (Env::FindCode, Env::PageCount).
+// FROND_JIT_LOOKUP_CACHE=0 turns them off for comparisons.
+bool LookupCacheOn() {
+    static const bool on = [] {
+        const char *v = getenv("FROND_JIT_LOOKUP_CACHE");
+        return !(v && *v && !strcmp(v, "0"));
+    }();
+    return on;
+}
+
+// A direct-mapped cache of a map's lookups by key (pa >> 6 of a table line), in front of its find. Only hits are
+// kept; every erase of a key and clear of the map goes through Erase and Clear. none is a value no key maps to.
+template <typename V, V none>
+struct LineCache {
+    struct Slot {
+        uint32_t key = ~0u;
+        V value = none;
+    };
+    std::array<Slot, 1024> slots{};
+    Slot &At(uint32_t key) { return slots[(key * 0x9e3779b1u) >> 22]; }
+    template <typename M>
+    V Find(const M &map, uint32_t key) {
+        Slot &s = At(key);
+        if (s.key == key) return s.value;
+        const auto it = map.find(key);
+        if (it == map.end()) return none;
+        if (LookupCacheOn()) s = {key, it->second};
+        return it->second;
+    }
+    void Erase(uint32_t key) {
+        if (Slot &s = At(key); s.key == key) s = {};
+    }
+    void Clear() { slots.fill({}); }
+};
+
 // Counters for FROND_JIT_STATS=1.
 struct Stats {
     uint64_t reuseSaved = 0, reuseEvicted = 0, reuseMatch = 0, reuseChanged = 0, reuseShort = 0;
@@ -670,6 +705,17 @@ struct Env final : public A32::UserCallbacks {
     bool lineBound = false;
     unsigned codeBoundaryShift = 0;
     std::unordered_map<uint32_t, std::vector<uint32_t>> byPa;  // Fast blocks: virtual code pages by physical page
+    // How many keys of a page map fall on each hashed slot, so a store's callback skips the map's lookup for a
+    // page it can't hold (most stores that come there are to page tables). Off with FROND_JIT_LOOKUP_CACHE=0.
+    struct PageCount {
+        std::array<uint16_t, 4096> n{};
+        static uint32_t At(uint32_t page) { return (page * 0x9e3779b1u) >> 20; }
+        bool Maybe(uint32_t page) const { return !LookupCacheOn() || n[At(page)]; }
+        void Add(uint32_t page) { n[At(page)]++; }
+        void Remove(uint32_t page) { n[At(page)]--; }
+        void Clear() { n.fill(0); }
+    };
+    PageCount byPaCount;
     uint64_t blocks = 0, instructions = 0;
     A32::Jit *jit = nullptr;
     PageTable *pages = nullptr;
@@ -716,13 +762,40 @@ struct Env final : public A32::UserCallbacks {
         uint32_t uses = 0;
         uint16_t words = 0;
         bool changed = false;
+        bool listed = false;  // in keepTouched
         alignas(16) uint8_t copy[64];
         std::vector<uint32_t> pages;
         size_t compactAt = 32;
     };
     std::vector<KeepLine> keepLines;
     std::unordered_map<uint32_t, uint16_t> keepLineAt;  // by pa >> 6
+    static constexpr uint16_t kNoKeepLine = 0xffff;  // indices stop at 0xfffe
+    LineCache<uint16_t, kNoKeepLine> keepLineCache;
     std::vector<uint16_t> keepFree;
+    // Lines set changed since the last invalidation (TouchKeep), the only ones it compares with their copies: every
+    // store to a noted word comes through KeepWordsWritten, which drops or stashes the entries that read the line,
+    // so a line no one touched holds every noted word as its entries have it. FROND_JIT_KEEP_TOUCHED=0 compares every
+    // line instead; FROND_JIT_KEEP_VERIFY=1 checks every entry's words at each invalidation and aborts on a miss.
+    std::vector<uint16_t> keepTouched, scratchKeepTouched;
+    static bool KeepEnv(const char *name, bool fallback) {
+        const char *v = getenv(name);
+        return v && *v ? strcmp(v, "0") != 0 : fallback;
+    }
+    static bool KeepTouchedOn() {
+        static const bool on = KeepEnv("FROND_JIT_KEEP_TOUCHED", true);
+        return on;
+    }
+    static bool KeepVerify() {
+        static const bool on = KeepEnv("FROND_JIT_KEEP_VERIFY", false);
+        return on;
+    }
+    void TouchKeep(uint16_t li) {
+        KeepLine &l = keepLines[li];
+        l.changed = true;
+        if (l.listed || !KeepTouchedOn()) return;
+        l.listed = true;
+        keepTouched.push_back(li);
+    }
     // With keepOn, where each page's entry is in filled: its list << 24 | its index, kNoRecord for none.
     static constexpr uint32_t kNoRecord = ~0u;
     std::vector<uint32_t> recordAt;
@@ -920,6 +993,22 @@ struct Env final : public A32::UserCallbacks {
     std::unordered_map<uint32_t, uint32_t> accessPages;  // code pages by access
     uint64_t permContext = ~0ull;
     std::unordered_map<uint32_t, CodePage> code;
+    // A direct-mapped cache of code's lookups (FindCode), by key. code's nodes stay put until erased, so an entry
+    // stays right until its key leaves code (Forget) or code is cleared. FROND_JIT_LOOKUP_CACHE=0 turns it off.
+    struct CodeSlot {
+        uint32_t page = ~0u;
+        CodePage *c = nullptr;
+    };
+    std::array<CodeSlot, 2048> codeCache{};
+    CodeSlot &CodeCacheAt(uint32_t page) { return codeCache[(page * 0x9e3779b1u) >> 21]; }
+    CodePage *FindCode(uint32_t page) {
+        CodeSlot &s = CodeCacheAt(page);
+        if (s.page == page) return s.c;
+        const auto it = code.find(page);
+        if (it == code.end()) return nullptr;
+        if (LookupCacheOn()) s = {page, &it->second};
+        return &it->second;
+    }
     std::unordered_map<uint8_t *, std::vector<uint32_t>> byHost;
     std::vector<uint32_t> unwatched;
     uint32_t mapGen = 0, profileTtb = ~0u;
@@ -969,6 +1058,7 @@ struct Env final : public A32::UserCallbacks {
     uint32_t checkedTtb = ~0u, checkStamp = 0;
     std::vector<std::unique_ptr<TableLine>> tableLines;
     std::unordered_map<uint32_t, TableLine *> tableLineAt;  // by pa >> 6
+    LineCache<TableLine *, nullptr> tableLineCache;
     // Lines (pa >> 6) touched since the last watched check by a store to a walked word, a walk off the copy or a
     // newly watched word (WatchWalk): the only lines that can differ from their copies, as every store to a walked
     // word comes through TableWordsWritten (the words are marked in the CPU's code map).
@@ -1079,6 +1169,7 @@ struct Env final : public A32::UserCallbacks {
             });
             if (!l->pages.empty()) return false;
             tableLineAt.erase(l->pa);
+            tableLineCache.Erase(l->pa);
             return true;
         });
         stats.tableLines = std::max<uint64_t>(stats.tableLines, tableLines.size());
@@ -1141,7 +1232,9 @@ struct Env final : public A32::UserCallbacks {
             // A newly watched RAM page may have dropped the lean TLB; empty the page table now, as code
             // can run straight on after this compile. The probe's single-step mode (lineBound) has no lean
             // path, so its pages are watched by host page like the other cores'.
-            byPa[pa].push_back(page);
+            const auto [at, added] = byPa.try_emplace(pa);
+            if (added) byPaCount.Add(pa);
+            at->second.push_back(page);
             CheckGen();
         } else if (host) {
             byHost[host].push_back(page);
@@ -1194,6 +1287,7 @@ struct Env final : public A32::UserCallbacks {
         // A page ever gated may still be listed (a resume elsewhere leaves its entry), so it leaves its gate here.
         if (it->second.gateGen)
             std::erase_if(gates[page >> 10].pages, [&](const GatePage &g) { return g.c == &it->second; });
+        if (CodeSlot &s = CodeCacheAt(page); s.page == page) s = {};
         code.erase(it);
     }
 
@@ -1241,9 +1335,10 @@ struct Env final : public A32::UserCallbacks {
 
     // known: this level holds code from the page. True if the store dropped any.
     bool CodeWrittenPa(uint32_t pa, uint32_t offset, uint32_t size, const void *data) {
-        if (!hleMarks.empty()) HleWritten(pa, offset, size);
+        if (!hleMarks.empty() && hleMarkCount.Maybe(pa)) HleWritten(pa, offset, size);
         if (watchTables) TableWordsWritten(pa, offset, size, data);
         if (!keepLineAt.empty()) KeepWordsWritten(pa, offset, size, data);
+        if (!byPaCount.Maybe(pa)) return false;
         const auto it = byPa.find(pa);
         return it != byPa.end() && RangeWritten(it->second, offset, size, true, pa, nullptr);
     }
@@ -1285,9 +1380,9 @@ struct Env final : public A32::UserCallbacks {
         std::vector<std::pair<uint32_t, uint32_t>> &filled = scratchFills;
         filled.clear();
         for (uint32_t line = offset >> 6; line <= (offset + size - 1) >> 6; line++) {
-            const auto it = tableLineAt.find((pa << 6) | line);
-            if (it == tableLineAt.end() || !it->second->words) continue;
-            TableLine &l = *it->second;
+            TableLine *const lp = tableLineCache.Find(tableLineAt, (pa << 6) | line);
+            if (!lp || !lp->words) continue;
+            TableLine &l = *lp;
             if (data && size == 4 && !(offset & 3) && !l.dirty) {
                 if (!(l.words & (1u << ((offset & 63) >> 2)))) continue;
                 uint32_t old, now;
@@ -1318,6 +1413,7 @@ struct Env final : public A32::UserCallbacks {
         for (uint32_t page : it->second)
             if (const auto c = code.find(page); c != code.end() && c->second.pa == pa) Forget(page);
         byPa.erase(it);
+        byPaCount.Remove(pa);
     }
     void ForgetHost(uint8_t *host) {
         const auto it = byHost.find(host);
@@ -1539,9 +1635,9 @@ struct Env final : public A32::UserCallbacks {
         touched.clear();
         touched.swap(touchedLines);
         for (uint32_t key : touched) {
-            const auto at = tableLineAt.find(key);
-            if (at == tableLineAt.end()) continue;
-            TableLine &l = *at->second;
+            TableLine *const lp = tableLineCache.Find(tableLineAt, key);
+            if (!lp) continue;
+            TableLine &l = *lp;
             l.touched = false;
             if (!l.dirty && !l.Moved()) continue;
             std::memcpy(l.copy, l.host, 64);
@@ -1550,15 +1646,15 @@ struct Env final : public A32::UserCallbacks {
             // A suspended page with no code noted leaves the list: RevalidateGuard and NoteSuspended walk it again
             // before its code can run, and their CodePa puts it back (watched no longer matches walks).
             std::erase_if(l.pages, [&](uint32_t page) {
-                const auto c = code.find(page);
-                if (c == code.end() || !WalkUses(c->second, l.pa)) return true;
-                if (c->second.suspended && !c->second.noted) {
-                    if (c->second.gated) return false;  // stays listed for its gate (GateSlot)
-                    c->second.watched = c->second.walk.walks - 1;
+                CodePage *const c = FindCode(page);
+                if (!c || !WalkUses(*c, l.pa)) return true;
+                if (c->suspended && !c->noted) {
+                    if (c->gated) return false;  // stays listed for its gate (GateSlot)
+                    c->watched = c->walk.walks - 1;
                     return true;
                 }
-                if (c->second.stamp != checkStamp) {
-                    c->second.stamp = checkStamp;
+                if (c->stamp != checkStamp) {
+                    c->stamp = checkStamp;
                     pages.push_back(page);
                 }
                 return false;
@@ -1568,20 +1664,20 @@ struct Env final : public A32::UserCallbacks {
         again.clear();
         again.swap(recheck);
         for (uint32_t page : again) {
-            const auto c = code.find(page);
-            if (c == code.end()) continue;
-            c->second.rechecking = false;
-            if (c->second.stamp == checkStamp) continue;
-            c->second.stamp = checkStamp;
+            CodePage *const c = FindCode(page);
+            if (!c) continue;
+            c->rechecking = false;
+            if (c->stamp == checkStamp) continue;
+            c->stamp = checkStamp;
             pages.push_back(page);
         }
         for (uint32_t page : pages) {
-            const auto c = code.find(page);
-            if (c == code.end()) continue;
+            CodePage *const c = FindCode(page);
+            if (!c) continue;
             // RevalidateGuard walks a suspended page again before its code can run (a walk off its line's copy marks
             // the line dirty), and one with code noted is in recheck.
-            if (c->second.suspended && !c->second.noted) continue;
-            check(page, c->second);
+            if (c->suspended && !c->noted) continue;
+            check(page, *c);
         }
         return true;
     }
@@ -1641,9 +1737,9 @@ struct Env final : public A32::UserCallbacks {
     }
 
     CodePage *ParkedPage(const Parked &p) {
-        const auto it = code.find(p.first);
-        if (it == code.end() || !it->second.parked || it->second.parkGen != p.second) return nullptr;
-        return &it->second;
+        CodePage *const c = FindCode(p.first);
+        if (!c || !c->parked || c->parkGen != p.second) return nullptr;
+        return c;
     }
 
     // Resumes a parked page with its old walk as its memo and its table lines watched again, as RevalidateGuard
@@ -1832,16 +1928,19 @@ struct Env final : public A32::UserCallbacks {
                 if (c.suspended) PageGuard(page) = 0;
         for (Gate &g : gates) g.pages.clear();
         code.clear();
+        codeCache.fill({});
         // A clear or a session load starts the tags afresh, as a boot does.
         ResetTtbTags();
         accessPages.clear();
         permContext = cpuJitPermContext(cpu);
         byHost.clear();
         byPa.clear();
+        byPaCount.Clear();
         unwatched.clear();
         std::fill(guard.begin(), guard.end(), 0);
         tableLines.clear();
         tableLineAt.clear();
+        tableLineCache.Clear();
         touchedLines.clear();
         recheck.clear();
         parkedAt.clear();
@@ -1886,7 +1985,9 @@ struct Env final : public A32::UserCallbacks {
         writable.clear();
         keepLines.clear();
         keepLineAt.clear();
+        keepLineCache.Clear();
         keepFree.clear();
+        keepTouched.clear();
         for (uint16_t b : stashUsed) {
             stash[b].entries.clear();
             stash[b].listed = false;
@@ -1928,6 +2029,7 @@ struct Env final : public A32::UserCallbacks {
             KeepLine &l = keepLines[f.line[i]];
             if (--l.uses) continue;
             keepLineAt.erase(l.pa);
+            keepLineCache.Erase(l.pa);
             l.host = nullptr;
             l.words = 0;
             l.pages.clear();
@@ -1949,9 +2051,8 @@ struct Env final : public A32::UserCallbacks {
     // word the store changes, or may change, go now, so none outlives the mapping the guest makes there.
     void KeepWordsWritten(uint32_t pa, uint32_t offset, uint32_t size, const void *data) {
         for (uint32_t line = offset >> 6; line <= (offset + size - 1) >> 6; line++) {
-            const auto it = keepLineAt.find((pa << 6) | line);
-            if (it == keepLineAt.end()) continue;
-            const uint16_t li = it->second;
+            const uint16_t li = keepLineCache.Find(keepLineAt, (pa << 6) | line);
+            if (li == kNoKeepLine) continue;
             KeepLine &l = keepLines[li];
             const uint32_t from = std::max(offset, line << 6) & 63;
             const uint32_t to = std::min(offset + size, (line + 1) << 6) - (line << 6);
@@ -1969,7 +2070,7 @@ struct Env final : public A32::UserCallbacks {
                 if (old == now) continue;
             }
             stats.keepStoreDrops++;
-            l.changed = true;
+            TouchKeep(li);
             std::vector<uint32_t> &list = scratchKeepPages;
             list.clear();
             list.swap(l.pages);
@@ -2115,7 +2216,8 @@ struct Env final : public A32::UserCallbacks {
     // block again resumes each one whose walk's words all hold what they held, under the same DACR and TTB with no
     // live TLB entry for it, as a mapping check would. The rest wait at their guard (RevalidateGuard).
     // A gated page: its code entry stays where it is while listed, as Forget takes out every page with a gateGen.
-    // An entry whose page is no longer gated under its gen is stale; the clear drops those (one entry per page).
+    // An entry whose page is no longer gated under its gen is stale; OpenGate skips those, and the clear drops them once
+    // the list grows past compactAt.
     struct GatePage {
         uint32_t page, gen;
         CodePage *c;
@@ -2123,6 +2225,7 @@ struct Env final : public A32::UserCallbacks {
     struct Gate {
         std::vector<GatePage> pages;
         uint32_t dacr = 0, ttb = 0;
+        size_t compactAt = 32;  // stale entries are dropped once the list grows past this (OpenGate skips them)
     };
     std::array<Gate, 1024> gates;  // by MVA >> 22
     uint32_t gateGen = 0;
@@ -2135,16 +2238,23 @@ struct Env final : public A32::UserCallbacks {
         const uint32_t ttb = cpuJitTtb(cpu);
         if (ttb == MMU_DISABLED_TTP) return;
         const uint32_t dacr = cpuJitGetDomain(cpu);
-        for (uint32_t b = mb0 >> 2; b < (mb0 + 32) >> 2; b++)
-            std::erase_if(gates[b].pages, [](const GatePage &p) { return !p.c->gated || p.c->gateGen != p.gen; });
+        for (uint32_t b = mb0 >> 2; b < (mb0 + 32) >> 2; b++) {
+            Gate &g = gates[b];
+            if (LookupCacheOn() && g.pages.size() <= g.compactAt) continue;
+            std::erase_if(g.pages, [](const GatePage &p) { return !p.c->gated || p.c->gateGen != p.gen; });
+            g.compactAt = std::max<size_t>(32, 2 * g.pages.size());
+        }
         for (uint32_t pa = ttb + 4 * mb0; pa < ttb + 4 * (mb0 + 32); pa += 64) {
-            const auto line = tableLineAt.find(pa >> 6);
-            if (line == tableLineAt.end()) continue;
-            for (uint32_t page : line->second->pages) {
+            TableLine *const line = tableLineCache.Find(tableLineAt, pa >> 6);
+            if (!line) continue;
+            for (uint32_t page : line->pages) {
                 if (page >> 8 < mb0 || page >> 8 >= mb0 + 32 || !pidTags[page >> 13]) continue;
-                const auto it = code.find(page);
-                if (it == code.end()) continue;
-                CodePage &c = it->second;
+                // A page behind its guard is suspended already (Suspend and Resume keep the two in step), so it
+                // isn't looked up.
+                if (LookupCacheOn() && PageGuard(page)) continue;
+                CodePage *const cp = FindCode(page);
+                if (!cp) continue;
+                CodePage &c = *cp;
                 if (c.suspended || !c.trackable || c.stale || c.rechecking || !c.walk.n || c.walk.n == 0xff ||
                     c.walk.tlb || c.walk.ttb != ttb || c.watched != c.walk.walks)
                     continue;
@@ -2228,6 +2338,7 @@ struct Env final : public A32::UserCallbacks {
             if (added) {
                 if (keepFree.empty()) {
                     if (keepLines.size() > 0xfffe) {  // no line index left: this entry isn't kept
+                        keepLineCache.Erase(it->first);
                         keepLineAt.erase(it);
                         f.words = uint8_t(i);
                         ReleaseWords(f);
@@ -2262,7 +2373,7 @@ struct Env final : public A32::UserCallbacks {
                     watched = false;
             }
             // A word that moved on since the copy: the next check looks at this line's entries whatever it holds then.
-            if (std::memcmp(l.copy + f.offset[i], words[i], 4)) l.changed = true;
+            if (std::memcmp(l.copy + f.offset[i], words[i], 4)) TouchKeep(it->second);
         }
         f.words = uint8_t(n);
         if (!watched) {
@@ -2287,7 +2398,21 @@ struct Env final : public A32::UserCallbacks {
         stats.keepClears++;
         if (mva) pid = false;
         bool changed = false;
-        if (tlb) {
+        std::vector<uint16_t> &touched = scratchKeepTouched;
+        touched.clear();
+        const bool byTouch = KeepTouchedOn();
+        if (tlb && byTouch) {
+            touched.swap(keepTouched);
+            for (uint16_t li : touched) {
+                KeepLine &l = keepLines[li];
+                l.listed = false;
+                if (!l.host) continue;
+                stats.keepLineChecks++;
+                l.changed = l.changed || std::memcmp(l.copy, l.host, 64) != 0;
+                changed |= l.changed;
+            }
+            if (KeepVerify()) VerifyKeep();
+        } else if (tlb) {
             for (KeepLine &l : keepLines) {
                 if (!l.host) continue;
                 stats.keepLineChecks++;
@@ -2298,6 +2423,7 @@ struct Env final : public A32::UserCallbacks {
         // With no changed line and every entry noted, an invalidation leaves the entries at 32 MB and up as they are.
         const bool all = tlb && (changed || anyUnkept);
         if (all) anyUnkept = false;
+        if (!all && !pid) return;  // no list changes, and with no line changed none needs its copy taken
         for (size_t d = 0; d < filled.size(); d++) {
             const bool low = d & 1;
             if (!all && !(pid && low)) continue;
@@ -2329,13 +2455,34 @@ struct Env final : public A32::UserCallbacks {
             list.resize(kept);
         }
         if (changed) {
-            for (KeepLine &l : keepLines) {
-                if (!l.host || !l.changed) continue;
+            const auto refresh = [&](KeepLine &l) {
+                if (!l.host || !l.changed) return;
                 stats.keepLinesChanged++;
                 std::memcpy(l.copy, l.host, 64);
                 l.changed = false;
+            };
+            if (byTouch) {
+                for (uint16_t li : touched) refresh(keepLines[li]);
+            } else {
+                for (KeepLine &l : keepLines) refresh(l);
             }
         }
+    }
+
+    // FROND_JIT_KEEP_VERIFY: an entry whose noted word moved on while its line isn't marked changed would be kept by
+    // the touched lines' check where comparing every line would drop it.
+    void VerifyKeep() {
+        for (const auto &list : filled)
+            for (const Filled &f : list)
+                for (uint8_t i = 0; f.words != kWordsNone && i < f.words; i++) {
+                    const KeepLine &l = keepLines[f.line[i]];
+                    uint32_t now;
+                    std::memcpy(&now, l.host + f.offset[i], 4);
+                    if (now == f.value[i] || l.changed) continue;
+                    fprintf(stderr, "jit: keep verify: page %05x word %08x was %08x now %08x, line not touched\n",
+                            f.page, (l.pa << 6) | f.offset[i], f.value[i], now);
+                    abort();
+                }
     }
 
     static uint32_t FilledList(int access, uint32_t page) {
@@ -3080,10 +3227,12 @@ struct Env final : public A32::UserCallbacks {
     HleCheck hleCheck[3];  // clear, restore, abort entry
     // Marked words by folded physical page (pa >> 12): a bit per word, as CodeWordsPa gives them.
     std::unordered_map<uint32_t, std::array<uint64_t, 16>> hleMarks;
+    PageCount hleMarkCount;
 
     void HleForget() {
         hleCheck[0].marked = hleCheck[1].marked = hleCheck[2].marked = false;
         hleMarks.clear();
+        hleMarkCount.Clear();
     }
 
     // A store hit marked words of physical page pa: the routines are compared again.
@@ -3123,7 +3272,9 @@ struct Env final : public A32::UserCallbacks {
 
     void HleMark(uint32_t pa) {
         const uint32_t folded = cpuJitFoldPa(cpu, pa), at = (folded & 0xfffu) >> 2;
-        hleMarks.try_emplace(folded >> 12).first->second[at >> 6] |= uint64_t(1) << (at & 63);
+        const auto [it, added] = hleMarks.try_emplace(folded >> 12);
+        if (added) hleMarkCount.Add(folded >> 12);
+        it->second[at >> 6] |= uint64_t(1) << (at & 63);
     }
 
     // The routine's words are where the table has them. which: 0 for the clear, 1 for the restore, 2 the abort entry.
