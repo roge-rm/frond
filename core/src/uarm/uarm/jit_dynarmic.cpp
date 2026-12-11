@@ -146,6 +146,7 @@ struct Stats {
     // WinCE slot gates: code pages the slot HLE's clear suspended without a mapping check, those its restore resumed
     // with their walk unchanged, and those it left to their guard.
     uint64_t slotGated = 0, slotGateResumes = 0, slotGateMisses = 0;
+    uint64_t trapAborts = 0;  // WinCE API trap prefetch aborts taken inside the run (Env::TrapAbort)
     uint64_t pidInRun = 0;  // ARM920T FCSE PID writes whose run went on under the new tag (Env::PidInRun)
     uint64_t tlbInRun = 0;  // and TLB flushes whose run went on (Env::TlbFlushInRun)
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
@@ -288,6 +289,7 @@ struct Stats {
             fprintf(stderr, "jit: wince slot cache stashed %llu unstashed %llu misses %llu\n",
                     (unsigned long long)slotStashed, (unsigned long long)slotUnstashed,
                     (unsigned long long)slotStashMisses);
+        if (trapAborts) fprintf(stderr, "jit: wince api trap aborts in run %llu\n", (unsigned long long)trapAborts);
         if (pidInRun || tlbInRun)
             fprintf(stderr, "jit: pid writes in run %llu tlb flushes in run %llu\n", (unsigned long long)pidInRun,
                     (unsigned long long)tlbInRun);
@@ -3658,10 +3660,36 @@ struct Env final : public A32::UserCallbacks {
     }
 
 
+    // FROND_WINCE_API=0 leaves WinCE API traps to the run's end.
+    static bool WinceApiOn() {
+        static const bool on = KeepEnv("FROND_WINCE_API", true);
+        return on;
+    }
+    // A WinCE API trap: a call to f000xxxx, the kernel's trap area, which has no mapping. Its prefetch abort is taken
+    // here by the interpreter step the run's end would make (cpuJitFetchAbortInRun), charged as that step, and the
+    // run goes on at the vector.
+    bool TrapAbort(uint32_t pc) {
+        if (!WinceApiOn() || !cpuWinceHleOn() || !fcse || !model.shift || memoryCost) return false;
+        Live();
+        if (!live.ticks || *live.ticks < int64_t(model.Failed())) return false;
+        auto &r = jit->Regs();
+        r[15] = pc;
+        uint32_t cpsr = jit->Cpsr();
+        const uint32_t clocks = cpuJitFetchAbortInRun(cpu, r.data(), &cpsr);
+        if (!clocks) return false;
+        jit->SetCpsr(cpsr);
+        *live.ticks -= int64_t((uint64_t(clocks) << model.shift) | 1);
+        stats.trapAborts++;
+        AfterFill();
+        AfterPsr();
+        return true;
+    }
+
     // An in-place MSR CPSR that couldn't run in place (psrInterpret set, to its field mask << 1 | 1) has had its
     // tick counted, so it's taken back for the interpreter's. psrValue is the value it would write.
     uint32_t psrInterpret = 0, psrValue = 0;
     void InterpreterFallback(A32::VAddr pc, size_t) override {
+        if (arm920 && (pc >> 16) == 0xf000u && !psrInterpret && TrapAbort(pc)) return;
         if (arm920 &&
             (pc == wincehle::rx1950::kClearHead || pc == wincehle::rx1950::kRestoreHead ||
              pc == wincehle::rx1950::kAbortHead) &&
@@ -5143,6 +5171,7 @@ void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses)
 }
 
 uint64_t jitWinceHleAborts() { return stats.hleAborts; }
+uint64_t jitWinceTrapAborts() { return stats.trapAborts; }
 
 void jitWinceSlotGates(uint64_t *gated, uint64_t *resumed, uint64_t *misses) {
     *gated = stats.slotGated;

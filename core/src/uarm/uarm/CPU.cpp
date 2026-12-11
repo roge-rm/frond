@@ -9472,6 +9472,38 @@ static uint32_t cpuPrvArm920JitAbort(ArmCpu *cpu) {
     return ran;
 }
 
+// The prefetch abort of a fetch at regs[15] inside an ARM920T Fast run, by the same interpreter step
+// cpuPrvArm920JitAbort makes after the run ends there. regs and cpsr are the run's and hold the state after the
+// step on return. The step's clocks (costClock has them, as after the run), or 0 when it's left to the run's end.
+uint32_t cpuJitFetchAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr) {
+    if (cpu->model != ArmCpuModel::arm920t || cpu->T || (*cpsr & ARM_SR_T) || !cpuArm920StepSkipAllowed(cpu) ||
+        cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active || cpu->waitingIrqs || cpu->waitingFiqs ||
+        cpu->jitHint.pending)
+        return 0;
+    const uint32_t pc = regs[REG_NO_PC];
+    uint32_t word;
+    if (cpuArm920CodeHookAt(cpu, pc) || cpuJitFetch(cpu, pc, &word) ||
+        !icacheArm920FetchFault(cpu->ic, pc, 4, cpu->privileged))
+        return 0;
+    cpu->flags = *cpsr & 0xf0000000UL;
+    cpu->Q = !!(*cpsr & ARM_SR_Q);
+    memcpy(cpu->regs, regs, 16 * sizeof(uint32_t));
+    // As after the run (cpuArm920RunJit): the lean flags off and no access pc.
+    const bool leanRun = cpu->leanRun, leanJit = cpu->leanJit, leanExit = cpu->leanExit;
+    const uint32_t accessPc = cpu->jitAccessPc;
+    cpu->leanRun = cpu->leanJit = cpu->leanExit = false;
+    cpu->jitAccessPc = 0;
+    const uint32_t ran = cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(cpu, 1);
+    cpu->leanRun = leanRun;
+    cpu->leanJit = leanJit;
+    cpu->leanExit = leanExit;
+    cpu->jitAccessPc = accessPc;
+    if (ran) jitNoteAbortTaken(true);
+    memcpy(regs, cpu->regs, 16 * sizeof(uint32_t));
+    *cpsr = cpuPrvMaterializeCPSR(cpu);
+    return ran;
+}
+
 uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span, uint32_t *instructions) {
     *stop = arm920JitExit;
     if (instructions) *instructions = 0;

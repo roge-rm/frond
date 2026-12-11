@@ -203,6 +203,8 @@ uint32_t cpuJitFoldPa(const ArmCpu *cpu, uint32_t pa);
 void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uint64_t *fallbacks);
 // Data aborts whose handler and slot restore Fast ran natively (wincehle::rx1950::kAbortHead).
 uint64_t jitWinceHleAborts();
+// WinCE API trap prefetch aborts taken inside Fast runs (FROND_WINCE_API).
+uint64_t jitWinceTrapAborts();
 // The slot cache's filled entries stashed by the HLE's clear, put back by its restore and dropped as changed.
 void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses);
 // WinCE slot gates: code pages the slot HLE's clear suspended, those its restore resumed and those it left.
@@ -324,6 +326,9 @@ bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value);
 // cpsr the JIT's: enters SVC at the SWI vector, switching the banked r8-r14 in regs and
 // setting regs[15] to the vector. Returns the new CPSR.
 uint32_t cpuJitSwi(ArmCpu *cpu, uint32_t *regs, uint32_t cpsr);
+// ARM920T Fast blocks: the prefetch abort of the fetch at regs[15] taken inside a run, by the interpreter step the
+// run's end would make. regs and cpsr are the run's, updated. Its clocks, or 0 when it can't go here.
+uint32_t cpuJitFetchAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr);
 // ARM920T Fast blocks: whether an SWI returning to returnPc ends the run at the vector (cpuArm920SetJitSwiHalt).
 bool cpuJitSwiHalts(const ArmCpu *cpu, uint32_t returnPc);
 
