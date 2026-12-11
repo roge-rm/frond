@@ -149,7 +149,7 @@ struct Stats {
     // Word hide: fault stores that hid a first-level word's entries, entries hidden, shown again, dropped at the show
     // (a walk word moved) and dropped by another store; code-side stores left to CheckHidden and checks it marked.
     uint64_t wordHides = 0, wordHidden = 0, wordShown = 0, wordHideMisses = 0, wordHideDrops = 0, codeHides = 0,
-             codeHideChecks = 0, codeHideBacks = 0;
+             codeHideChecks = 0, codeHideBacks = 0, codeHideSyncs = 0;
     uint64_t trapAborts = 0;  // WinCE API trap prefetch aborts taken inside the run (Env::TrapAbort)
     // Data aborts of generated code's loads and stores taken inside the run (Env::AbortInRun): all of them, those
     // whose handler and slot restore then ran there and the access went again, and those that ended the run.
@@ -306,11 +306,11 @@ struct Stats {
             fprintf(stderr, "jit: pid writes in run %llu tlb flushes in run %llu\n", (unsigned long long)pidInRun,
                     (unsigned long long)tlbInRun);
         if (wordHides || codeHides)
-            fprintf(stderr, "jit: word hide stores %llu hidden %llu shown %llu misses %llu drops %llu code %llu checks %llu backs %llu\n",
+            fprintf(stderr, "jit: word hide stores %llu hidden %llu shown %llu misses %llu drops %llu code %llu checks %llu backs %llu syncs %llu\n",
                     (unsigned long long)wordHides, (unsigned long long)wordHidden, (unsigned long long)wordShown,
                     (unsigned long long)wordHideMisses, (unsigned long long)wordHideDrops,
                     (unsigned long long)codeHides, (unsigned long long)codeHideChecks,
-                    (unsigned long long)codeHideBacks);
+                    (unsigned long long)codeHideBacks, (unsigned long long)codeHideSyncs);
         if (slotGated)
             fprintf(stderr, "jit: wince slot gates gated %llu resumed %llu misses %llu\n",
                     (unsigned long long)slotGated, (unsigned long long)slotGateResumes,
@@ -1457,13 +1457,14 @@ struct Env final : public A32::UserCallbacks {
                     if (!parkedAt.empty()) filled.emplace_back((pa << 12) | offset, now);
                     continue;
                 }
-                if (!(now & 3) && HideCodeAt((pa << 12) | offset)) continue;
+                if (!(now & 3) && HideCodeAt(l, (pa << 12) | offset, old)) continue;
             } else if (data && size == 4 && !(offset & 3) && (l.words & (1u << ((offset & 63) >> 2)))) {
                 // A dirty line: the check that comes still leaves the word's pages to CheckHidden.
                 uint32_t old, now;
                 std::memcpy(&old, l.host + (offset & 63), 4);
                 std::memcpy(&now, data, 4);
-                if ((old & 3) && !(now & 3)) HideCodeAt((pa << 12) | offset);
+                // A check HideCodeAt makes on the way brings the line up to date.
+                if ((old & 3) && !(now & 3) && HideCodeAt(l, (pa << 12) | offset, old) && !l.dirty) continue;
             }
             l.dirty = true;
             Touch(l);
@@ -2421,14 +2422,22 @@ struct Env final : public A32::UserCallbacks {
 
     // TableWordsWritten: a store of a fault entry over the walked first-level word at physical address at. True when
     // its code side waits for CheckHidden (the word's slot isn't the running PID's and no code was read at its MVA).
-    bool HideCodeAt(uint32_t at) {
+    bool HideCodeAt(TableLine &l, uint32_t at, uint32_t old) {
         const uint32_t mb = HideMb(at);
         if (!mb) return false;
         const uint32_t slot = mb >> 5;
         if (slot == cpuGetPid(cpu) >> 25 || mvaCodeSlot[slot] || !pidTags[slot]) return false;
+        // The copy has to hold the word the pages were last checked against. A change no check saw yet (the word put
+        // back after a check took the clear) is checked now, before the store lands.
+        if (std::memcmp(l.copy + (at & 63), &old, 4)) {
+            if (checking || !watchTables) return false;
+            stats.codeHideSyncs++;
+            CheckMappings();
+            if (std::memcmp(l.copy + (at & 63), &old, 4)) return false;
+        }
         auto &v = codeHiddenAt[slot];
         if (std::find(v.begin(), v.end(), at) == v.end()) v.push_back(at);
-        if (TableLine *const l = tableLineCache.Find(tableLineAt, at >> 6)) l->hidden |= uint16_t(1u << ((at & 63) >> 2));
+        l.hidden |= uint16_t(1u << ((at & 63) >> 2));
         stats.codeHides++;
         return true;
     }
@@ -5252,7 +5261,7 @@ uint64_t jitTtbEvicts() { return stats.ttbEvicts; }
 uint64_t jitPageResumes() { return stats.resumes; }
 void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes) {
     *guardExits = stats.guardExits;
-    *parkedResumes = stats.fillResumes + stats.slotResumes;
+    *parkedResumes = stats.fillResumes + stats.slotResumes + stats.codeHideBacks;
 }
 
 void jitCodeWrittenPa(FrondJit *j, uint32_t pa, uint32_t size, const void *data) {
