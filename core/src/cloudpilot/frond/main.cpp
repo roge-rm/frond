@@ -2280,6 +2280,11 @@ class Runner {
             }
             return;
         }
+        // Tapping the drawn Treo lid opens or closes it; the guest only sees the lid switch.
+        if (key == keyIdLid) {
+            if (auto* phone = TreoPhone(); phone && down) phone->SetLidOpen(!phone->LidOpen());
+            return;
+        }
         if (down ? !keyHolds.Press(key) : !keyHolds.Release(key)) return;
         SetKey(key, down);
     }
@@ -3661,9 +3666,9 @@ class Runner {
 
     // A lost renderer (Android after its context goes) is made again with its textures.
     void ResetRenderer() {
-        for (auto* texture : {lcdTexture, silkscreenTexture, controlsTexture, deviceTexture})
+        for (auto* texture : {lcdTexture, silkscreenTexture, lidTexture, controlsTexture, deviceTexture})
             if (texture) SDL_DestroyTexture(texture);
-        lcdTexture = silkscreenTexture = controlsTexture = deviceTexture = nullptr;
+        lcdTexture = silkscreenTexture = lidTexture = controlsTexture = deviceTexture = nullptr;
         if (renderer) SDL_DestroyRenderer(renderer);
         renderer = nullptr;
         CreateRenderer();
@@ -3699,9 +3704,17 @@ class Runner {
     Hit HitAt(int x, int y, bool dragging = false) const {
         Hit hit;
         const auto& controls = ShownControls();
+        auto shown = view;
+        shown.lidClosed = LidClosed();
         if (!dragging && (y >= InputHeight() || controls.sideTabWidth > 0)) {
-            hit.key = deviceControlAt(controls, lcd.Width(), InputHeight(), x, y, view);
+            hit.key = deviceControlAt(controls, lcd.Width(), InputHeight(), x, y, shown);
             if (hit.key != keyInvalid) return hit;
+        }
+        // The 180g's closed lid covers its Graffiti area.
+        if (!dragging && shown.lidClosed && profile->art == DeviceArt::treo180g && y >= lcd.Height() &&
+            y < InputHeight() && x >= ScreenLeft() && x < ScreenLeft() + lcd.Width()) {
+            hit.key = keyIdLid;
+            return hit;
         }
         if (y >= InputHeight() && !dragging) return hit;
         const int left = ScreenLeft();
@@ -3753,6 +3766,9 @@ class Runner {
         const auto& silkscreen = deviceSilkscreen(profile->art);
         if (silkscreen.count) silkscreenTexture = createDeviceSilkscreen(renderer, silkscreen, artScale);
         if (silkscreenTexture && fit != WindowFit::none) SDL_SetTextureScaleMode(silkscreenTexture, SDL_ScaleModeLinear);
+        if (lidTexture) SDL_DestroyTexture(lidTexture);
+        lidTexture = profile->art == DeviceArt::treo180g ? createTreoLid(renderer, profile->art, artScale) : nullptr;
+        if (lidTexture && fit != WindowFit::none) SDL_SetTextureScaleMode(lidTexture, SDL_ScaleModeLinear);
         if (controlsTexture) SDL_DestroyTexture(controlsTexture);
         controlsTexture = nullptr;
         if (deviceTexture) SDL_DestroyTexture(deviceTexture);
@@ -3785,6 +3801,10 @@ class Runner {
         if (auto* treo = TreoKeyboard()) artState.keyboardLit = gSession->IsPowerOn() && treo->KeyboardLight();
         if (artState.keyboardLit != shownKeyboardLit) {
             shownKeyboardLit = artState.keyboardLit;
+            controlsDirty = true;
+        }
+        if (LidClosed() != view.lidClosed) {
+            view.lidClosed = !view.lidClosed;
             controlsDirty = true;
         }
         const auto& controls = ShownControls();
@@ -3824,11 +3844,12 @@ class Runner {
             SDL_UpdateTexture(lcdTexture, nullptr, lcd.Pixels(), lcd.Width() * 4);
             const SDL_Rect dest{int(ScreenLeft() * s), 0, int(lcd.Width() * s), int(lcd.Height() * s)};
             SDL_RenderCopy(renderer, lcdTexture, nullptr, &dest);
+            if (view.lidClosed) drawTreoLidWindow(renderer, profile->art, dest);
         }
         if (silkscreenTexture) {
             const auto rect = SilkscreenRect();
             const SDL_Rect dest{int(rect.x * s), int(rect.y * s), int(rect.w * s), int(rect.h * s)};
-            SDL_RenderCopy(renderer, silkscreenTexture, nullptr, &dest);
+            SDL_RenderCopy(renderer, view.lidClosed && lidTexture ? lidTexture : silkscreenTexture, nullptr, &dest);
         }
         if (StripHeight() <= 0) {
         } else if (!fitted) {
@@ -4180,6 +4201,10 @@ class Runner {
     EmRegsVZTreo* TreoPhone() const {
         if (!deviceTypeIsTreoPhone5(profile->deviceType)) return nullptr;
         return dynamic_cast<EmRegsVZTreo*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+    }
+    bool LidClosed() const {
+        const auto* phone = TreoPhone();
+        return phone && !phone->LidOpen();
     }
 
     // Host capture for the phone's microphone; a call pulls it at 8 kHz while one is up.
@@ -4545,6 +4570,7 @@ class Runner {
     SDL_Renderer* renderer{nullptr};
     SDL_Texture* lcdTexture{nullptr};
     SDL_Texture* silkscreenTexture{nullptr};
+    SDL_Texture* lidTexture{nullptr};
     SDL_Texture* controlsTexture{nullptr};
     // A fitted window's device, drawn at its output size and copied to devicePlace (output pixels).
     SDL_Texture* deviceTexture{nullptr};

@@ -170,6 +170,9 @@ struct DeviceControlView {
     // Tungsten T and T2: the slider is closed over the Graffiti silkscreen, so the strip sits right
     // under the LCD (deviceSilkscreenShown). The strip itself is the same either way.
     bool sliderClosed{false};
+    // Treo 180, 180g, 270 and 300: the flip lid is closed over the keyboard (the 180g's Graffiti
+    // area, drawn by the runner with createTreoLid). Same size either way; the lid hits keyIdLid.
+    bool lidClosed{false};
     std::optional<SiboVariant> sibo;
     // Set for the Device Emulator: picks its bar in place of the device's art.
     std::optional<DeviceEmulatorSkin> deviceEmulator;
@@ -465,6 +468,12 @@ inline const DeviceControlProfile& visorEdgeControls(VisorEdgeColour colour) {
 // Option 20, Z to M 21-27, full stop 28, Enter 29, Shift and Find 30, 0 31, space 32, Menu and
 // Home 35. Each key hits its rounded rectangle.
 enum class TreoModel { treo90, treo180, treo180g, treo270, treo300 };
+// The closed lid's lower edge on the keyboard models, in strip units: just under the keyboard's
+// last row, dipping 2 units in the middle, clear of the app keys' arch.
+inline float treoLidEdge(float x) {
+    const float u=(x-160)/160;
+    return 149+2*(1-u*u);
+}
 constexpr int treoKeyboardHeight=136;
 constexpr int treoStripHeight=214;
 // App and scroll key i (Hard1, Hard2, Up, Down, Hard3, Hard4) moved up by dy. The Treo 90 has
@@ -1542,6 +1551,12 @@ inline bool deviceControlsAround(const DeviceControlProfile& profile, const Devi
 inline bool deviceControlsBare(const DeviceControlProfile&, const DeviceControlView& view) {
     return view.bare;
 }
+// The closed Treo lid drawn over a keyboard model's keyboard (the 90 has no lid).
+inline bool treoLidShown(const DeviceControlProfile& profile, const DeviceControlView& view) {
+    return view.lidClosed && view.keyboard && !view.bare && profile.keyboardHeight>0 &&
+           (profile.style==DeviceControlStyle::treoSilver || profile.style==DeviceControlStyle::treoSlate ||
+            profile.style==DeviceControlStyle::treoLightSilver);
+}
 // Visible lower controls keep their authored aspect ratio across the full TG50 body.
 inline int deviceControlsUnits(const DeviceControlProfile& profile, const DeviceControlView& view) {
     if(deviceControlsAround(profile,view) || deviceControlsBare(profile,view))return 0;
@@ -1867,6 +1882,7 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
     const DeviceControlTransform transform(profile,screenWidth,view);
     const float sx=(x+0.5f-transform.left)/transform.scale,
                 sy=deviceAuthoredRow(profile,view,(y-screenHeight-transform.top+0.5f)/transform.scale);
+    if(treoLidShown(profile,view) && sx>=0 && sx<profile.width && sy>=0 && sy<treoLidEdge(sx))return keyIdLid;
     const auto part=deviceNavigatorAt(profile,sx,sy);
     if(part!=keyInvalid)return part;
     KeyId hit=keyInvalid;
@@ -2906,6 +2922,11 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceType5 device) {
 }
 // Draws the silkscreen at scale (device pixels per LCD pixel) into a new texture the caller owns.
 SDL_Texture* createDeviceSilkscreen(SDL_Renderer* renderer, const DeviceSilkscreen& silkscreen, float scale);
+// The Treo 180g's closed lid over its Graffiti silkscreen, the silkscreen's size.
+SDL_Texture* createTreoLid(SDL_Renderer* renderer, DeviceArt art, float scale);
+// The closed Treo lid's clear window over the screen, in render coordinates: a faint wash and a
+// hairline round it.
+void drawTreoLidWindow(SDL_Renderer* renderer, DeviceArt art, const SDL_Rect& screen);
 // Where the silkscreen goes in the window, screenHeight being the LCD's height plus its own as for
 // the strip: under the LCD at its width, or beside the side tab at the strip's scale, as many rows
 // as the strip's top moved up.

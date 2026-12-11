@@ -1872,7 +1872,8 @@ void paintTreoControls(Canvas& canvas, const DeviceControlProfile& profile, int 
         };
     };
 
-    if(keyboard) {
+    const bool lid=treoLidShown(profile,view);
+    if(keyboard && !lid) {
         const Rgb white=keyboardLit && look.backlit ? Rgb{206,240,252} : Rgb{238,240,242};
         const Rgb blue=keyboardLit && look.backlit ? Rgb{120,222,252} : Rgb{72,186,226};
         for(size_t i=0;i<profile.count;++i) {
@@ -1982,6 +1983,34 @@ void paintTreoControls(Canvas& canvas, const DeviceControlProfile& profile, int 
                 default: break;
             }
         }
+    }
+
+    // The closed lid over the keyboard, down to just above the app keys: the body's paint a touch
+    // lighter, rolling at the sides as the body does, a lit lip along its lower edge and a soft
+    // shadow under it. The glass line and moulding light along the top are drawn again over it.
+    if(lid) {
+        auto lidEdge=[&](float x) {return treoLidEdge(x-ox);};
+        canvas.paint(0,140,W,160,[&](float x,float y) {
+            const float e=y-lidEdge(x);
+            return e<0 ? 0.f : canvas.edge(outline(x,y))*0.5f*clamp01(1-e/4);
+        },[&](float,float,Rgb c) {return c*0.4f;});
+        canvas.paint(0,1,W,160,[&](float x,float y) {
+            return canvas.edge(outline(x,y))*canvas.edge(y-lidEdge(x))*canvas.edge(1.4f-y);
+        },[&](float x,float y,Rgb) {
+            Rgb c=mix(look.body*1.12f,look.body*0.94f,clamp01(y/150));
+            c=c+Rgb{1,1,1}*look.speck*speckle(x,y);
+            const float t=std::fabs(x-a)/a,roll=clamp01(1+outline(x,y)/7);
+            return c*(1-0.1f*t*t)*(1-0.45f*roll*roll);
+        });
+        canvas.paint(0,140,W,160,[&](float x,float y) {
+            return canvas.edge(std::fabs(y-lidEdge(x)+1.5f)-0.5f)*0.6f*canvas.edge(outline(x,y)+3);
+        },[&](float,float,Rgb) {return look.rim;});
+        canvas.paint(0,140,W,160,[&](float x,float y) {
+            return canvas.edge(std::fabs(y-lidEdge(x)+0.3f)-0.35f)*0.5f*canvas.edge(outline(x,y));
+        },[&](float,float,Rgb) {return look.wall;});
+        canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.4f);},[](float,float,Rgb) {return Rgb{14,15,17};});
+        canvas.paint(0,0,W,8,[&](float x,float y) {return canvas.edge(std::fabs(y-3.6f)-0.8f)*0.55f*canvas.edge(outline(x,y));},
+                     [&](float,float,Rgb) {return look.rim;});
     }
 
     // App keys: ovals in the body's paint, a little lighter, in an arch, the outer ones tilted most;
@@ -8598,6 +8627,43 @@ SDL_Texture* createDeviceSilkscreen(SDL_Renderer* renderer, const DeviceSilkscre
     Canvas canvas(silkscreen.width,silkscreen.height,scale/silkscreen.unit);
     paintSilkscreen(canvas,silkscreen);
     return canvasTexture(renderer,canvas);
+}
+
+namespace {
+const TreoLook& treoLidLook(DeviceArt art) {
+    return treoLook(art==DeviceArt::treo270 ? DeviceControlStyle::treoSlate :
+                    art==DeviceArt::treo300 ? DeviceControlStyle::treoLightSilver : DeviceControlStyle::treoSilver);
+}
+}
+
+SDL_Texture* createTreoLid(SDL_Renderer* renderer, DeviceArt art, float scale) {
+    // The 180g's lid over its 320x120-unit Graffiti silkscreen: the body's paint, rolling at the
+    // sides, a lit lip just above its lower edge and the dark gap under it.
+    const auto& look=treoLidLook(art);
+    const float W=320,H=120;
+    Canvas canvas(int(W),int(H),scale/2);
+    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
+        Rgb c=mix(look.body*1.1f,look.body*0.98f,y/H);
+        c=c+Rgb{1,1,1}*look.speck*speckle(x,y);
+        const float t=std::fabs(x-W/2)/(W/2),side=clamp01(1-std::min(x,W-x)/7);
+        return c*(1-0.1f*t*t)*(1-0.45f*side*side);
+    });
+    canvas.paint(0,H-6,W,H,[&](float,float y) {return canvas.edge(std::fabs(y-(H-3.2f))-0.5f)*0.6f;},
+                 [&](float,float,Rgb) {return look.rim;});
+    canvas.paint(0,H-3,W,H,[&](float,float y) {return canvas.edge(H-1.6f-y);},[&](float,float,Rgb) {return look.wall;});
+    return canvasTexture(renderer,canvas);
+}
+
+void drawTreoLidWindow(SDL_Renderer* renderer, DeviceArt art, const SDL_Rect& screen) {
+    const auto& look=treoLidLook(art);
+    SDL_BlendMode mode;
+    SDL_GetRenderDrawBlendMode(renderer,&mode);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer,Uint8(look.rim.r),Uint8(look.rim.g),Uint8(look.rim.b),26);
+    SDL_RenderFillRect(renderer,&screen);
+    SDL_SetRenderDrawColor(renderer,Uint8(look.wall.r),Uint8(look.wall.g),Uint8(look.wall.b),110);
+    SDL_RenderDrawRect(renderer,&screen);
+    SDL_SetRenderDrawBlendMode(renderer,mode);
 }
 
 const DanaKeyboardArt& danaKeyboardArt() {
