@@ -1472,7 +1472,7 @@ struct Env final : public A32::UserCallbacks {
                     std::memcpy(&was, l.copy + (offset & 63), 4);
                     if (!parkedAt.empty()) filled.emplace_back((pa << 12) | offset, now);
                     const uint16_t bit = uint16_t(1u << ((offset & 63) >> 2));
-                    if (was == now && WordHideOn()) {
+                    if (was == now && WordHideOn() && cpuArm920JitWordHide(cpu)) {
                         stats.codeHideBacks++;
                         continue;
                     }
@@ -2275,7 +2275,8 @@ struct Env final : public A32::UserCallbacks {
     // The code side: TableWordsWritten leaves such a store's table line untouched when the word's slot isn't the
     // running PID's and no code was read at the slot's MVA, so its code pages aren't suspended and resumed; before a
     // run or an in-run PID write puts that slot's PID back, CheckHidden marks the line dirty where the word moved,
-    // as the store would have. FROND_JIT_WORD_HIDE=0 turns both off.
+    // as the store would have. Only for machines that ask for it (cpuArm920SetJitWordHide: the Device Emulator, whose
+    // kernel the WinCE slot HLE doesn't cover); FROND_JIT_WORD_HIDE=0 turns both off.
     static bool WordHideOn() {
         static const bool on = KeepEnv("FROND_JIT_WORD_HIDE", true);
         return on;
@@ -2308,7 +2309,7 @@ struct Env final : public A32::UserCallbacks {
     // The MVA MB of the first-level word at physical address at in the current table, or 0 when it's none from
     // 32 MB to 2 GB or the word hide is off. Needs the page table by MVA (mva), where the MB's entries are its pages.
     uint32_t HideMb(uint32_t at) const {
-        if (!WordHideOn() || stashPages || !fcse || !arm920 || lineBound || !mva) return 0;
+        if (!WordHideOn() || !cpuArm920JitWordHide(cpu) || stashPages || !fcse || !arm920 || lineBound || !mva) return 0;
         const uint32_t ttb = cpuJitTtb(cpu);
         if (ttb == MMU_DISABLED_TTP || at - ttb >= 0x4000) return 0;
         const uint32_t mb = (at - ttb) >> 2;

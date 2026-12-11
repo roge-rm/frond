@@ -1966,6 +1966,7 @@ bool S3c2442Machine::setFastEngine(bool fast) {
     cpuArm920SetJitMixedBlockKeys(cpuCore, true);
     // WinCE runs its processes under FCSE PIDs; the Z22's Palm OS doesn't.
     cpuArm920SetJitFcseMva(cpuCore, !options.s3c2410);
+    cpuArm920SetJitWordHide(cpuCore, options.deviceEmulator);
     if (fast && !cpuArm920SetJit(cpuCore, true)) {
         cpuArm920SetLean(cpuCore, nullptr, nullptr, this);
         return false;

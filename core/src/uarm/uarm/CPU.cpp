@@ -479,6 +479,7 @@ struct ArmCpu {
     bool jitAccessPcsStartBlocks;  // each access pc starts its block (cpuArm920SetJitAccessPcs)
     bool jitMixedBlockKeys;  // cpuArm920SetJitMixedBlockKeys
     bool jitFcseMva;  // cpuArm920SetJitFcseMva
+    bool jitWordHide;  // cpuArm920SetJitWordHide
     // Fast: code hooks (cpuArm920SetCodeHooks). The lean path and translated code stop before these pcs and leave
     // them to the step. Host only, never saved.
     uint32_t codeHooks[ARM920_MAX_CODE_HOOKS];
@@ -7411,6 +7412,8 @@ bool cpuArm920JitMixedBlockKeys(const ArmCpu *cpu) { return cpu->jitMixedBlockKe
 
 void cpuArm920SetJitFcseMva(ArmCpu *cpu, bool on) { cpu->jitFcseMva = on; }
 bool cpuArm920JitFcseMva(const ArmCpu *cpu) { return cpu->jitFcseMva; }
+void cpuArm920SetJitWordHide(ArmCpu *cpu, bool on) { cpu->jitWordHide = on; }
+bool cpuArm920JitWordHide(const ArmCpu *cpu) { return cpu->jitWordHide; }
 
 bool cpuArm920UsrRegisters(const ArmCpu *cpu, uint32_t *sp, uint32_t *lr) {
     const unsigned mode = cpu->M & 31;

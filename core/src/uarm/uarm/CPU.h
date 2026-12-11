@@ -600,6 +600,10 @@ bool cpuArm920JitMixedBlockKeys(const ArmCpu*);
 // cpuArm920SetJit. XScale: set before the guest's first nonzero PID (the JIT's FCSE mode starts there).
 void cpuArm920SetJitFcseMva(ArmCpu*, bool on);
 bool cpuArm920JitFcseMva(const ArmCpu*);
+// Fast blocks hide a slot's entries and code mapping while WinCE clears its first-level word (the JIT's word hide),
+// for a kernel the WinCE slot HLE doesn't cover (the Device Emulator's). Off by default.
+void cpuArm920SetJitWordHide(ArmCpu*, bool on);
+bool cpuArm920JitWordHide(const ArmCpu*);
 // The USR/SYS bank's sp and lr, whatever the mode.
 bool cpuArm920UsrRegisters(const ArmCpu*, uint32_t* sp, uint32_t* lr);
 // Whether an IRQ or FIQ is raised, masked or not.
