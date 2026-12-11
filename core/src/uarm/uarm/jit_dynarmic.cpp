@@ -3669,7 +3669,7 @@ struct Env final : public A32::UserCallbacks {
     // here by the interpreter step the run's end would make (cpuJitFetchAbortInRun), charged as that step, and the
     // run goes on at the vector.
     bool TrapAbort(uint32_t pc) {
-        if (!WinceApiOn() || !cpuWinceHleOn() || !fcse || !model.shift || memoryCost) return false;
+        if (!WinceApiOn() || !cpuWinceHleOn() || !fcse || !model.shift || memoryCost || !cpuJitKernelOps(cpu)) return false;
         Live();
         if (!live.ticks || *live.ticks < int64_t(model.Failed())) return false;
         auto &r = jit->Regs();
