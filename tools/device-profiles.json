@@ -140,6 +140,7 @@
       "runs_68k": false,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -254,6 +255,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -367,6 +369,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -480,6 +483,7 @@
       "runs_68k": false,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -607,6 +611,7 @@
       "runs_68k": false,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -719,6 +724,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [],
       "hardware_supported": [],
@@ -801,6 +807,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -909,6 +916,7 @@
       "runs_68k": false,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -1024,6 +1032,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -1114,6 +1123,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -1230,6 +1240,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -1373,6 +1384,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -1514,6 +1526,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -1654,6 +1667,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -1792,6 +1806,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -1905,6 +1920,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -1993,6 +2009,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -2081,6 +2098,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "serial"
@@ -2167,6 +2185,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "serial"
@@ -2253,6 +2272,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -2344,6 +2364,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -2435,6 +2456,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -2526,6 +2548,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -2617,6 +2640,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -2708,6 +2732,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -2799,6 +2824,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -2891,6 +2917,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -2983,6 +3010,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -3073,6 +3101,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -3165,6 +3194,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -3257,6 +3287,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -3349,6 +3380,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -3441,6 +3473,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -3533,6 +3566,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -3661,6 +3695,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -3758,6 +3793,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -3855,6 +3891,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -3954,6 +3991,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -4053,6 +4091,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -4143,6 +4182,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -4233,6 +4273,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -4323,6 +4364,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -4413,6 +4455,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": false,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -4542,6 +4585,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -4671,6 +4715,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -4800,6 +4845,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -4891,6 +4937,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -5020,6 +5067,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -5149,6 +5197,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -5278,6 +5327,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -5407,6 +5457,7 @@
       "runs_68k": true,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "USB computer",
       "hardware_present": [
         "infrared"
@@ -5566,6 +5617,7 @@
       "runs_68k": true,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "USB computer",
       "hardware_present": [
         "infrared"
@@ -5725,6 +5777,7 @@
       "runs_68k": false,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -5853,6 +5906,7 @@
       "runs_68k": false,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -5981,6 +6035,7 @@
       "runs_68k": true,
       "hot_sync_button": true,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "infrared-keyboard",
@@ -6089,6 +6144,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -6215,6 +6271,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -6328,6 +6385,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "usb",
@@ -6438,6 +6496,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "usb",
@@ -6548,6 +6607,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "usb",
@@ -6658,6 +6718,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "usb",
@@ -6768,6 +6829,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -6856,6 +6918,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -6944,6 +7007,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -7032,6 +7096,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial"
@@ -7118,6 +7183,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial"
@@ -7204,6 +7270,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -7292,6 +7359,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -7380,6 +7448,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -7470,6 +7539,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -7560,6 +7630,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -7648,6 +7719,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial"
@@ -7734,6 +7806,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -7822,6 +7895,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -7914,6 +7988,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8004,6 +8079,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8096,6 +8172,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8188,6 +8265,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8280,6 +8358,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8372,6 +8451,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8481,6 +8561,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "USB",
       "hardware_present": [
         "serial",
@@ -8590,6 +8671,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8698,6 +8780,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": true,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "network",
@@ -8812,6 +8895,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "serial",
@@ -8903,6 +8987,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
+      "charging_emulated": true,
       "pending_usb": "",
       "hardware_present": [
         "microphone"

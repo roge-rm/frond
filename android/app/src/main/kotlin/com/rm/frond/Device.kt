@@ -120,6 +120,8 @@ data class Device internal constructor(
     val voiceKey: Boolean = false,
     // A connector the device has that isn't emulated yet, shown greyed out; empty for none.
     val pendingUsb: String = "",
+    // Whether Charging reaches the guest; the core's answer for the running machine is the same.
+    val chargingEmulated: Boolean = true,
     // A colour LCD, shown as the guest draws it: no contrast setting.
     val colourLcd: Boolean = false,
     // The OS it runs: "palm-os" or "windows-ce".

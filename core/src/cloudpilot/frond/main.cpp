@@ -302,49 +302,7 @@ string fourCc(uint32_t value) {
 }
 
 // The Cloudpilot device ID for a 68k profile.
-const char* cloudpilotDevice(const DeviceProfile5& profile) {
-    switch (profile.deviceType) {
-        case deviceTypePilotProfessional:
-        case deviceTypePilotPersonal: return "PalmPilot";
-        case deviceTypePilot1000:
-        case deviceTypePilot5000: return "Pilot";
-        case deviceTypePilot2MbUpgrade: return "PalmPilotGordon";
-        case deviceTypePilotOriginal2MbUpgrade: return "PilotGordon";
-        case deviceTypePalmIII: return "PalmIII";
-        case deviceTypeIIIx: return "PalmIIIx";
-        case deviceTypeIIIe: return "PalmIIIe";
-        case deviceTypeIIIxe: return "PalmIIIxe";
-        case deviceTypeVisor: return "Visor";
-        case deviceTypeVisorDeluxe: return "VisorDeluxe";
-        case deviceTypeVisorSolo: return "VisorSolo";
-        case deviceTypeVisorPlatinum: return "VisorPlatinum";
-        case deviceTypeVisorEdge: return "VisorEdge";
-        case deviceTypeVisorPrism: return "VisorPrism";
-        case deviceTypeVisorNeo: return "VisorNeo";
-        case deviceTypeVisorPro: return "VisorPro";
-        case deviceTypeTreo90: return "Treo90";
-        case deviceTypeTreo180: return "Treo180";
-        case deviceTypeTreo180g: return "Treo180g";
-        case deviceTypeTreo270: return "Treo270";
-        case deviceTypeTreo300: return "Treo300";
-        case deviceTypeV: return "PalmV";
-        case deviceTypeVx: return "PalmVx";
-        case deviceTypeM100: return "PalmM100";
-        case deviceTypeM105: return "PalmM105";
-        case deviceTypeM125: return "PalmM125";
-        // The WorkPad c500 is an m500 sold by IBM, on the same ROM.
-        case deviceTypeM500: case deviceTypeC500: return "PalmM500";
-        case deviceTypeIIIc: return "PalmIIIc";
-        case deviceTypeM505: return "PalmM505";
-        case deviceTypeM515: return "PalmM515";
-        case deviceTypeM130: return "PalmM130";
-        case deviceTypeM520: return "PalmM520";
-        case deviceTypeT415: return "PEG-T400";
-        case deviceTypeDana: return "AlphaSmartDana";
-        case deviceTypeDanaWireless: return "DanaWireless";
-        default: return nullptr;
-    }
-}
+const char* cloudpilotDevice(const DeviceProfile5& profile) { return deviceProfileCloudpilotId5(profile.deviceType); }
 
 // --any-firmware: with --device, a ROM that fails the identity checks is taken as that device's.
 static bool gAnyFirmware = false;

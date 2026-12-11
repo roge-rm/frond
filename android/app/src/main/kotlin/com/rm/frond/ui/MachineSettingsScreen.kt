@@ -460,7 +460,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 PendingAudioRows(draft.device)
                 if (draft.device.zodiac) MachineMusicRows(draft.settings, { model.changeMachineSettings(it) }) { model.importSoundFont(it) }
                 Header("Battery", Modifier.padding(top = 16.dp))
-                MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.externalPower) {
+                MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.externalPower, chargingEmulated = draft.device.chargingEmulated) {
                     model.changeMachineSettings(it)
                 }
                 if (rows.speed || rows.engine) Header("Speed", Modifier.padding(top = 16.dp))

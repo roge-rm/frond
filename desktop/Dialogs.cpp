@@ -1845,7 +1845,6 @@ void MachineSettings::setDevice(Device device) {
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
     const bool chargingEmulated = device == Device::automatic || deviceProfileChargingEmulated5(frondFirmware::profile(device));
     if (!chargingEmulated) {
-        batteryCharging->setChecked(false);
         batteryCharging->setText(greyedTitle(batteryCharging->text(), frondFirmware::hardwareReason()));
     }
     batteryCharging->setEnabled(chargingEmulated);

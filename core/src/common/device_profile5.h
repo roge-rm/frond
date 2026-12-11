@@ -1830,10 +1830,62 @@ inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
            deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType) || deviceType == deviceTypeTreo90 ||
            deviceTypeIsTreoPhone5(deviceType) || deviceTypeIsClieUx5(deviceType);
 }
-// Whether Charging reaches the guest. The Visors and Treos read their dock status from board inputs Frond
-// doesn't model, except the Visor Edge; the other devices take it.
+// The Cloudpilot device ID for a 68k device type, null for the others.
+inline const char* deviceProfileCloudpilotId5(int32_t deviceType) {
+    switch (deviceType) {
+        case deviceTypePilotProfessional:
+        case deviceTypePilotPersonal: return "PalmPilot";
+        case deviceTypePilot1000:
+        case deviceTypePilot5000: return "Pilot";
+        case deviceTypePilot2MbUpgrade: return "PalmPilotGordon";
+        case deviceTypePilotOriginal2MbUpgrade: return "PilotGordon";
+        case deviceTypePalmIII: return "PalmIII";
+        case deviceTypeIIIx: return "PalmIIIx";
+        case deviceTypeIIIe: return "PalmIIIe";
+        case deviceTypeIIIxe: return "PalmIIIxe";
+        case deviceTypeVisor: return "Visor";
+        case deviceTypeVisorDeluxe: return "VisorDeluxe";
+        case deviceTypeVisorSolo: return "VisorSolo";
+        case deviceTypeVisorPlatinum: return "VisorPlatinum";
+        case deviceTypeVisorEdge: return "VisorEdge";
+        case deviceTypeVisorPrism: return "VisorPrism";
+        case deviceTypeVisorNeo: return "VisorNeo";
+        case deviceTypeVisorPro: return "VisorPro";
+        case deviceTypeTreo90: return "Treo90";
+        case deviceTypeTreo180: return "Treo180";
+        case deviceTypeTreo180g: return "Treo180g";
+        case deviceTypeTreo270: return "Treo270";
+        case deviceTypeTreo300: return "Treo300";
+        case deviceTypeV: return "PalmV";
+        case deviceTypeVx: return "PalmVx";
+        case deviceTypeM100: return "PalmM100";
+        case deviceTypeM105: return "PalmM105";
+        case deviceTypeM125: return "PalmM125";
+        // The WorkPad c500 is an m500 sold by IBM, on the same ROM.
+        case deviceTypeM500: case deviceTypeC500: return "PalmM500";
+        case deviceTypeIIIc: return "PalmIIIc";
+        case deviceTypeM505: return "PalmM505";
+        case deviceTypeM515: return "PalmM515";
+        case deviceTypeM130: return "PalmM130";
+        case deviceTypeM520: return "PalmM520";
+        case deviceTypeT415: return "PEG-T400";
+        case deviceTypeDana: return "AlphaSmartDana";
+        case deviceTypeDanaWireless: return "DanaWireless";
+        default: return nullptr;
+    }
+}
+// Whether Charging reaches the guest. The 68k devices take it only where Cloudpilot's
+// EmDevice::BatteryChargingSupported does: the ones with a modelled charger input or dock status. The
+// Palm III, the Pilots, the Visors except the Edge, the Treos and the other 68k Palms don't. Devices run
+// by the other cores take it.
 inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
-    return p.group != DeviceGroup5::handspring || p.deviceType == deviceTypeVisorEdge;
+    if (!deviceProfileCloudpilotId5(p.deviceType)) return true;
+    switch (p.deviceType) {
+        case deviceTypeVisorEdge: case deviceTypeIIIc: case deviceTypeV: case deviceTypeVx: case deviceTypeM130:
+        case deviceTypeDana: case deviceTypeDanaWireless: case deviceTypeM500: case deviceTypeC500:
+        case deviceTypeM505: case deviceTypeM515: case deviceTypeM520: case deviceTypeT415: return true;
+        default: return false;
+    }
 }
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint32_t pending = p.deviceType == deviceTypeH4350 ? uint32_t(DeviceHardware5::usb) : 0;

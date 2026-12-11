@@ -2966,7 +2966,7 @@ void MainWindow::refresh() {
     {
         QStringList greyed;
         if (!caps.sound) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
-        if (fastAudioToggle->isVisibleTo(this) && !frondAudio::lowLatencyAvailable(currentDevice()))
+        if (!fastAudioToggle->isHidden() && !frondAudio::lowLatencyAvailable(currentDevice()))
             greyed << tr("Low-latency audio: %1").arg(runningRules::notOnDeviceReason());
         audioNote->setText(greyed.join('\n'));
         audioNote->setVisible(!greyed.isEmpty());
