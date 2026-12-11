@@ -9504,6 +9504,78 @@ uint32_t cpuJitFetchAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr) {
     return ran;
 }
 
+// The address, size and direction of a single access load or store (cpuPrvJitSingleAccess) at pc with the
+// registers regs and the C flag c, as the interpreter would make it. False for forms it doesn't work out.
+static bool cpuPrvJitSingleAccessAddress(uint32_t w, uint32_t pc, const uint32_t *regs, bool c, uint32_t *addr,
+                                         uint32_t *size, bool *write) {
+    if (!cpuPrvJitSingleAccess(w)) return false;
+    const auto reg = [&](uint32_t n) { return n == 15 ? pc + 8 : regs[n]; };
+    uint32_t offset;
+    if ((w & 0x0c000000) == 0x04000000) {
+        if (w & 0x02000000) {
+            const uint32_t m = reg(w & 15), amount = (w >> 7) & 31;
+            switch ((w >> 5) & 3) {
+            case 0: offset = m << amount; break;
+            case 1: offset = amount ? m >> amount : 0; break;
+            case 2: offset = amount ? uint32_t(int32_t(m) >> amount) : uint32_t(int32_t(m) >> 31); break;
+            default: offset = amount ? (m >> amount) | (m << (32 - amount)) : (uint32_t(c) << 31) | (m >> 1); break;
+            }
+        } else {
+            offset = w & 0xfff;
+        }
+        *size = (w & 0x00400000) ? 1 : 4;
+    } else {
+        offset = (w & 0x00400000) ? ((w >> 4) & 0xf0) | (w & 15) : reg(w & 15);
+        *size = (w & 0x60) == 0x40 ? 1 : 2;
+    }
+    const uint32_t base = reg((w >> 16) & 15);
+    *addr = (w & 0x00800000) ? base + offset : base - offset;
+    *write = !(w & 0x00100000);
+    return true;
+}
+
+// The data abort of a single access load or store at regs[15] inside an ARM920T Fast run, whose access at addr
+// the MMU faults (a refused access, as cpuPrvArm920JitAbort takes it), by the same interpreter step that makes
+// after the run ends there. The instruction must make exactly that access. regs and cpsr are the run's, holding
+// the state before the instruction, and the state after the step on return. Its clocks, or 0 when it's left to
+// the run's end.
+uint32_t cpuJitDataAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr, uint32_t addr, uint32_t size, bool write) {
+    if (cpu->model != ArmCpuModel::arm920t || cpu->T || (*cpsr & ARM_SR_T) || !cpuArm920StepSkipAllowed(cpu) ||
+        cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active || cpu->waitingIrqs || cpu->waitingFiqs ||
+        cpu->jitHint.pending || size > 4 || (addr & (size - 1)))
+        return 0;
+    const uint32_t pc = regs[REG_NO_PC];
+    uint32_t word, at, bytes;
+    bool store;
+    if ((pc & 3) || cpuArm920CodeHookAt(cpu, pc) || !cpuJitFetch(cpu, pc, &word) ||
+        !cpuPrvJitSingleAccessAddress(word, pc, regs, *cpsr & ARM_SR_C, &at, &bytes, &store) || at != addr ||
+        bytes != size || store != write)
+        return 0;
+    // The condition passed: the JIT made the access.
+    const uint32_t mva = cpuPrvMva(cpu, addr);
+    ArmMmu *mmu = cpu->memorySystem.mmu;
+    const MMUTranslateResult r = write ? mmuTranslateCached<true, true>(mmu, mva, cpu->privileged)
+                                       : mmuTranslateCached<false, true>(mmu, mva, cpu->privileged);
+    if (MMU_TRANSLATE_RESULT_OK(r)) return 0;
+    cpu->flags = *cpsr & 0xf0000000UL;
+    cpu->Q = !!(*cpsr & ARM_SR_Q);
+    memcpy(cpu->regs, regs, 16 * sizeof(uint32_t));
+    // As after the run (cpuArm920RunJit): the lean flags off and no access pc.
+    const bool leanRun = cpu->leanRun, leanJit = cpu->leanJit, leanExit = cpu->leanExit;
+    const uint32_t accessPc = cpu->jitAccessPc;
+    cpu->leanRun = cpu->leanJit = cpu->leanExit = false;
+    cpu->jitAccessPc = 0;
+    const uint32_t ran = cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(cpu, 1);
+    cpu->leanRun = leanRun;
+    cpu->leanJit = leanJit;
+    cpu->leanExit = leanExit;
+    cpu->jitAccessPc = accessPc;
+    if (ran) jitNoteAbortTaken(false);
+    memcpy(regs, cpu->regs, 16 * sizeof(uint32_t));
+    *cpsr = cpuPrvMaterializeCPSR(cpu);
+    return ran;
+}
+
 uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span, uint32_t *instructions) {
     *stop = arm920JitExit;
     if (instructions) *instructions = 0;

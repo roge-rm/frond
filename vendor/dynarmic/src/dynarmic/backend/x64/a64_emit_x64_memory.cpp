@@ -280,7 +280,8 @@ void A64EmitX64::GenFastmemFallbacks() {
 }
 
 static u32 FrondNoteThrough(A64EmitContext&, IR::Inst*) { return 0; }
-static void FrondCyclesNow(BlockOfCode&, A64EmitContext&, u32, bool) {}
+static void FrondCyclesNow(BlockOfCode&, A64EmitContext&, u32, bool, u64 = 0) {}
+static u64 FrondAccessPcOf(A64EmitContext&, IR::Inst*) { return 0; }
 static void FrondNoteDone(A64EmitContext&) {}
 
 #define Axx A64

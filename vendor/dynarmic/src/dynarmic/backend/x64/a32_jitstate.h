@@ -46,6 +46,7 @@ struct A32JitState {
     u32 frond_block_guard = 0;  // Frond: see Jit::FrondBlockGuardNow
     u32 frond_fcse_pid = 0;  // Frond: see Jit::FrondFcsePidSlot
     u32 frond_low_tag = 0;  // Frond: see Jit::FrondLowTagSlot
+    u32 frond_access_pc = 0;  // Frond: see Jit::FrondAccessPcSlot
 
     // Exclusive state
     u32 exclusive_state = 0;

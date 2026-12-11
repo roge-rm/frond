@@ -205,6 +205,9 @@ void jitWinceHleCalls(uint64_t *clears, uint64_t *empty, uint64_t *restores, uin
 uint64_t jitWinceHleAborts();
 // WinCE API trap prefetch aborts taken inside Fast runs (FROND_WINCE_API).
 uint64_t jitWinceTrapAborts();
+// Data aborts of generated code taken inside the run (Env::AbortInRun): all of them, those whose handler and slot
+// restore ran there with the access tried again, and those that ended the run at the vector.
+void jitWinceDataAbortsInRun(uint64_t *taken, uint64_t *restored, uint64_t *ended);
 // The slot cache's filled entries stashed by the HLE's clear, put back by its restore and dropped as changed.
 void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses);
 // WinCE slot gates: code pages the slot HLE's clear suspended, those its restore resumed and those it left.
@@ -329,6 +332,10 @@ uint32_t cpuJitSwi(ArmCpu *cpu, uint32_t *regs, uint32_t cpsr);
 // ARM920T Fast blocks: the prefetch abort of the fetch at regs[15] taken inside a run, by the interpreter step the
 // run's end would make. regs and cpsr are the run's, updated. Its clocks, or 0 when it can't go here.
 uint32_t cpuJitFetchAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr);
+// ARM920T Fast blocks: the data abort of the single access load or store at regs[15] whose access (addr, size,
+// write) the MMU faults, taken inside a run by the interpreter step the run's end would make. As
+// cpuJitFetchAbortInRun otherwise.
+uint32_t cpuJitDataAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr, uint32_t addr, uint32_t size, bool write);
 // ARM920T Fast blocks: whether an SWI returning to returnPc ends the run at the vector (cpuArm920SetJitSwiHalt).
 bool cpuJitSwiHalts(const ArmCpu *cpu, uint32_t returnPc);
 

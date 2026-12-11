@@ -443,6 +443,7 @@ public:
     void FrondChargeTicks(s64 ticks) { block_of_code.FrondChargeTicks(ticks); }
     u32 FrondCyclesInBlockNow() const { return jit_state.frond_cycles_in_block; }
     u32 FrondBlockGuardNow() const { return jit_state.frond_block_guard; }
+    const u32* FrondAccessPcSlot() const { return &jit_state.frond_access_pc; }
     Jit::FrondLiveState FrondLiveStateNow() {
         return {block_of_code.FrondTicksPtr(), &jit_state.frond_cycles_in_block, &jit_state.frond_block_guard};
     }
@@ -690,6 +691,10 @@ std::uint32_t* Jit::FrondFcsePidSlot() {
 
 std::uint32_t* Jit::FrondLowTagSlot() {
     return impl->FrondLowTagSlot();
+}
+
+const std::uint32_t* Jit::FrondAccessPcSlot() {
+    return impl->FrondAccessPcSlot();
 }
 
 std::uint32_t Jit::FrondBlockGuardNow() const {

@@ -410,8 +410,17 @@ static u32 FrondNoteThrough(A32EmitContext& ctx, IR::Inst* inst) {
 
 static void FrondNoteDone(A32EmitContext& ctx) { ctx.frond_through = 0; }
 
+// With UserConfig::frond_access_pc, the accessing instruction's PC with bit 32 set, stored before its callback
+// calls (FrondCyclesNow); 0 without.
+static u64 FrondAccessPcOf(A32EmitContext& ctx, IR::Inst* inst) {
+    if (!ctx.conf.frond_access_pc) return 0;
+    const A32::LocationDescriptor location{IR::LocationDescriptor{inst->GetArg(0).GetU64()}};
+    return (u64(1) << 32) | location.PC();
+}
+
 // With deadline checks the block's guard goes with it (Jit::FrondBlockGuardNow).
-static void FrondCyclesNow(BlockOfCode& code, A32EmitContext& ctx, u32 through, bool set) {
+static void FrondCyclesNow(BlockOfCode& code, A32EmitContext& ctx, u32 through, bool set, u64 access_pc = 0) {
+    if (set && access_pc) code.mov(dword[r15 + offsetof(A32JitState, frond_access_pc)], static_cast<u32>(access_pc));
     if (!through) return;
     code.mov(dword[r15 + offsetof(A32JitState, frond_cycles_in_block)], set ? through : 0);
     if (set && ctx.conf.FrondDeadlineChecks()) code.mov(dword[r15 + offsetof(A32JitState, frond_block_guard)], ctx.frond_guard);
@@ -516,6 +525,7 @@ void A32EmitX64::EmitA32FrondReadRun32(A32EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
     const u32 through = FrondNoteThrough(ctx, inst);
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     FrondNoteDone(ctx);
     const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[1]);
     const Xbyak::Reg64 bias = ctx.reg_alloc.UseGpr(args[2]);
@@ -527,7 +537,7 @@ void A32EmitX64::EmitA32FrondReadRun32(A32EmitContext& ctx, IR::Inst* inst) {
     code.mov(Xbyak::Reg32{value_idx}, dword[bias + vaddr]);
     ctx.deferred_emits.emplace_back([=, this, &ctx] {
         code.L(*abort);
-        FrondCyclesNow(code, ctx, through, true);
+        FrondCyclesNow(code, ctx, through, true, apc);
         code.call(wrapped_fn);
         FrondCyclesNow(code, ctx, through, false);
         EmitCheckMemoryAbort(ctx, inst, end.get());
@@ -540,6 +550,7 @@ void A32EmitX64::EmitA32FrondReadRun32(A32EmitContext& ctx, IR::Inst* inst) {
 void A32EmitX64::EmitA32FrondWriteRun32(A32EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const u32 through = FrondNoteThrough(ctx, inst);
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     FrondNoteDone(ctx);
     const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[1]);
     const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(args[2]);
@@ -551,7 +562,7 @@ void A32EmitX64::EmitA32FrondWriteRun32(A32EmitContext& ctx, IR::Inst* inst) {
     code.mov(dword[bias + vaddr], value.cvt32());
     ctx.deferred_emits.emplace_back([=, this, &ctx] {
         code.L(*abort);
-        FrondCyclesNow(code, ctx, through, true);
+        FrondCyclesNow(code, ctx, through, true, apc);
         code.call(wrapped_fn);
         FrondCyclesNow(code, ctx, through, false);
         EmitCheckMemoryAbort(ctx, inst, end.get());

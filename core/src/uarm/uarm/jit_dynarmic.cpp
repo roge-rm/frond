@@ -147,6 +147,9 @@ struct Stats {
     // with their walk unchanged, and those it left to their guard.
     uint64_t slotGated = 0, slotGateResumes = 0, slotGateMisses = 0;
     uint64_t trapAborts = 0;  // WinCE API trap prefetch aborts taken inside the run (Env::TrapAbort)
+    // Data aborts of generated code's loads and stores taken inside the run (Env::AbortInRun): all of them, those
+    // whose handler and slot restore then ran there and the access went again, and those that ended the run.
+    uint64_t dataAbortsInRun = 0, dataAbortRestores = 0, dataAbortEnds = 0;
     uint64_t pidInRun = 0;  // ARM920T FCSE PID writes whose run went on under the new tag (Env::PidInRun)
     uint64_t tlbInRun = 0;  // and TLB flushes whose run went on (Env::TlbFlushInRun)
     // With the memory cost model: full clears after PID changes and TLB invalidations alone (the soft path's, were it
@@ -199,6 +202,7 @@ struct Stats {
     // Refused accesses that ended a run, by virtual address, size and direction.
     std::unordered_map<uint64_t, uint64_t> faultAccess;
     std::unordered_map<uint32_t, uint64_t> faultPc;  // pc of the instruction a refused access ended the run on
+    std::unordered_map<uint32_t, uint32_t> faultWord;  // its word
     const bool on = [] {
         const char *v = getenv("FROND_JIT_STATS");
         return v && *v && strcmp(v, "0");
@@ -290,6 +294,10 @@ struct Stats {
                     (unsigned long long)slotStashed, (unsigned long long)slotUnstashed,
                     (unsigned long long)slotStashMisses);
         if (trapAborts) fprintf(stderr, "jit: wince api trap aborts in run %llu\n", (unsigned long long)trapAborts);
+        if (dataAbortsInRun)
+            fprintf(stderr, "jit: wince data aborts in run %llu restored %llu run ends %llu\n",
+                    (unsigned long long)dataAbortsInRun, (unsigned long long)dataAbortRestores,
+                    (unsigned long long)dataAbortEnds);
         if (pidInRun || tlbInRun)
             fprintf(stderr, "jit: pid writes in run %llu tlb flushes in run %llu\n", (unsigned long long)pidInRun,
                     (unsigned long long)tlbInRun);
@@ -408,7 +416,8 @@ struct Stats {
         for (auto &[pc, n] : faultPc) top.push_back({n, pc});
         std::sort(top.rbegin(), top.rend());
         for (size_t i = 0; i < top.size() && i < 12; i++)
-            fprintf(stderr, "jit: fault at %08x %llu\n", top[i].second, (unsigned long long)top[i].first);
+            fprintf(stderr, "jit: fault at %08x %llu word %08x\n", top[i].second, (unsigned long long)top[i].first,
+                    faultWord[top[i].second]);
     }
 } stats;
 
@@ -829,6 +838,10 @@ struct Env final : public A32::UserCallbacks {
     // every PID, and lowTag (the fork's Jit::FrondLowTagSlot) holds tag's FPSCR bits for the blocks below.
     bool sharedHigh = false;
     uint32_t *lowTag = nullptr;
+    // A32::UserConfig::frond_access_pc: the pc of the instruction whose access is in the callback (AbortInRun).
+    const uint32_t *accessPc = nullptr;
+    // AbortInRun ended the run with the abort taken: it goes on at rewindPc, as after a run that used its budget.
+    bool abortEnded = false;
     // PXA270 user level with TTB tags (jitSetTtbTags): Linux maps each process's code at the same VAs, so
     // each run's TTB and iWMMXt permissions (CPAR & 3) pick a tag for the blocks' location (TtbTag), and
     // code pages are kept by tag and VA page, as key tag << 20 | page (PageOf). codeKey is the current
@@ -2841,7 +2854,7 @@ struct Env final : public A32::UserCallbacks {
         }
     }
 
-    template <typename T>
+    template <typename T, bool fromCode = false>
     T Read(A32::VAddr va) {
         T v{};
         stats.reads++;
@@ -2863,7 +2876,12 @@ struct Env final : public A32::UserCallbacks {
         // The ARM920T's lean path refuses without setting fsr: that's an exit, not a guest abort.
         uint_fast8_t fsr = 0;
         if (!cpuJitRead(cpu, va, sizeof(T), &v, &fsr)) {
-            AccessFailed(va, sizeof(T), false, fsr);
+            // A data abort taken here: the access goes again, from the start, when the handler mapped it and came
+            // back to the instruction.
+            const InRun taken = fromCode && accessPc && !fsr && sizeof(T) <= 4 ? AbortInRun(va, sizeof(T), false)
+                                                                               : InRun::no;
+            if (taken == InRun::again) return Read<T>(va);
+            if (taken == InRun::no) AccessFailed(va, sizeof(T), false, fsr);
             return 0;
         }
         // Only aligned reads land here for pages the table could hold; fill it.
@@ -2889,7 +2907,7 @@ struct Env final : public A32::UserCallbacks {
         return v;
     }
 
-    template <typename T>
+    template <typename T, bool fromCode = false>
     void Write(A32::VAddr va, T v) {
         stats.writes++;
         stats.NoteCallback(va, true);
@@ -2929,7 +2947,10 @@ struct Env final : public A32::UserCallbacks {
         }
         uint_fast8_t fsr = 0;
         if (!cpuJitWrite(cpu, va, sizeof(T), &v, &fsr)) {
-            AccessFailed(va, sizeof(T), true, fsr);
+            const InRun taken = fromCode && accessPc && !fsr && sizeof(T) <= 4 ? AbortInRun(va, sizeof(T), true)
+                                                                               : InRun::no;
+            if (taken == InRun::again) return Write<T>(va, v);
+            if (taken == InRun::no) AccessFailed(va, sizeof(T), true, fsr);
             return;
         }
         // A RAM page the guest may store to in this mode: map it writable. Unaligned stores
@@ -3259,13 +3280,13 @@ struct Env final : public A32::UserCallbacks {
     }
     template <typename T>
     T MemoryRead(A32::VAddr va) {
-        const T value = Read<T>(va);
+        const T value = Read<T, true>(va);
         FinishFastmemFault(va, false);
         return value;
     }
     template <typename T>
     void MemoryWrite(A32::VAddr va, T value) {
-        Write(va, value);
+        Write<T, true>(va, value);
         FinishFastmemFault(va, true);
     }
     std::uint8_t MemoryRead8(A32::VAddr va) override { return MemoryRead<uint8_t>(va); }
@@ -3434,18 +3455,24 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
+    // The routine at pc may run natively with this CPSR and LR. The real code runs instead with the memory cost
+    // model on (its loads and stores would be charged; no ARM920T runs it, as its caches are split) and with an
+    // interrupt waiting. Otherwise none can come up inside the routine: HleCharge runs it only when its ticks fit
+    // in the run's budget, which the board keeps short of the next event, and the routine touches no device.
+    bool HleAllowed(uint32_t pc, uint32_t cpsr, uint32_t lr) {
+        if (!cpuWinceHleOn() || !cpuArm920JitFcseMva(cpu) || !cpuJitPrivileged(cpu) || (cpsr & 0x20) || (lr & 3) ||
+            memoryCost || *cpuJitWaitingWord(cpu) || cpuArm920CodeHookAt(cpu, pc))
+            return false;
+        HleModel();
+        return true;
+    }
+
     bool Hle(uint32_t pc) {
         const uint32_t cpsr = jit->Cpsr();
-        // The real code runs instead with the memory cost model on (its loads and stores would be charged; no
-        // ARM920T runs it, as its caches are split) and with an interrupt waiting. Otherwise none can come up
-        // inside the routine: HleCharge runs it only when its ticks fit in the run's budget, which the board keeps
-        // short of the next event, and the routine touches no device.
-        if (!cpuWinceHleOn() || !cpuArm920JitFcseMva(cpu) || !cpuJitPrivileged(cpu) || (cpsr & 0x20) ||
-            (jit->Regs()[14] & 3) || memoryCost || *cpuJitWaitingWord(cpu) || cpuArm920CodeHookAt(cpu, pc)) {
+        if (!HleAllowed(pc, cpsr, jit->Regs()[14])) {
             stats.hleFallbacks++;
             return false;
         }
-        HleModel();
         const bool done = pc == wincehle::rx1950::kClearHead     ? HleClear(cpsr)
                           : pc == wincehle::rx1950::kRestoreHead ? HleRestore(cpsr)
                                                                  : HleAbort(cpsr);
@@ -3621,12 +3648,22 @@ struct Env final : public A32::UserCallbacks {
     // with the handler's pushes, the restore and the LDM^ back to the aborted instruction, which runs again. Left as
     // the real code leaves it: r14_abt the handler's return address, CPSR the SPSR, the abort stack below SP.
     bool HleAbort(uint32_t cpsr) {
+        auto &r = jit->Regs();
+        uint32_t now;
+        if (!HleAbortOn(r.data(), cpsr, now)) return false;
+        jit->SetCpsr(now);
+        stats.hleAborts++;
+        AfterPsr();
+        return true;
+    }
+    // HleAbort on the registers r (the abort mode's view on entry, the aborted mode's on return) and CPSR cpsr,
+    // with the CPSR after the LDM^ in now; nothing done when false.
+    bool HleAbortOn(uint32_t *r, uint32_t cpsr, uint32_t &now) {
         using namespace wincehle::rx1950;
         if ((cpsr & 0x1f) != 0x17 ||
             !HleCode(kAbortRanges, sizeof kAbortRanges / sizeof kAbortRanges[0], 2) ||
             !HleCode(kRestoreRanges, sizeof kRestoreRanges / sizeof kRestoreRanges[0], 1))
             return false;
-        auto &r = jit->Regs();
         // Back to ARM code in another mode (a nested abort would return through the same banked registers).
         const uint32_t spsr = *cpuJitSpsr(cpu);
         if ((spsr & 0x20) || (spsr & 0x1f) == 0x17) return false;
@@ -3651,12 +3688,62 @@ struct Env final : public A32::UserCallbacks {
         r[14] = kAbortReturn;
         // The LDM^: r0-r3 and r12 come back as they were, CPSR = SPSR, pc the aborted instruction.
         // The abort mode flags before it (C from the restore, tst r0 clears N and Z) give way to the SPSR's.
-        const uint32_t now = cpuJitExceptionReturn(cpu, r.data(), (cpsr & 0x0fffffffu) | 0x20000000u, pc);
+        now = cpuJitExceptionReturn(cpu, r, (cpsr & 0x0fffffffu) | 0x20000000u, pc);
         r[15] = pc;
-        jit->SetCpsr(now);
-        stats.hleAborts++;
-        AfterPsr();
         return true;
+    }
+
+    // FROND_WINCE_ABORT_IN_RUN=0 leaves data aborts of generated code to the run's end.
+    static bool AbortInRunOn() {
+        static const bool on = KeepEnv("FROND_WINCE_ABORT_IN_RUN", true);
+        return on;
+    }
+    // What AbortInRun did: nothing (the fault goes to the run's end as before), the abort, handler and slot
+    // restore with the instruction to run again (its access goes again), or the abort with the run ended.
+    enum class InRun { no, again, ended };
+    // A load or store of generated code that the MMU faults (a refused access, va, size, write), at *accessPc. Its
+    // data abort is taken here by the interpreter step the run's end would make (cpuJitDataAbortInRun), charged as
+    // that step. Then, in privileged modes, the abort entry, handler and slot restore run as HleAbort runs them at
+    // the vector, and the LDM^ goes back to the instruction with every register and the CPSR as they were, so the
+    // block goes on with the access tried again. Otherwise the run ends at the vector, as after the step.
+    InRun AbortInRun(uint32_t va, uint32_t size, bool write) {
+        if (!AbortInRunOn() || !cpuWinceHleOn() || !fcse || !model.shift || memoryCost || !cpuJitKernelOps(cpu))
+            return InRun::no;
+        Live();
+        if (!live.ticks || *live.ticks < int64_t(model.Failed())) return InRun::no;
+        auto &jr = jit->Regs();
+        uint32_t r[16];
+        std::memcpy(r, jr.data(), sizeof r);
+        const uint32_t pc = *accessPc, before = jit->Cpsr();
+        r[15] = pc;
+        uint32_t cpsr = before;
+        const uint32_t clocks = cpuJitDataAbortInRun(cpu, r, &cpsr, va, size, write);
+        if (!clocks) return InRun::no;
+        *live.ticks -= int64_t((uint64_t(clocks) << model.shift) | 1);
+        stats.dataAbortsInRun++;
+        AfterFill();
+        using namespace wincehle::rx1950;
+        uint32_t now;
+        if (privileged && r[15] == kAbortHead && HleAllowed(kAbortHead, cpsr, r[14]) && HleAbortOn(r, cpsr, now)) {
+            stats.hleAborts++;
+            if (now == before && r[15] == pc && std::memcmp(r, jr.data(), 15 * sizeof(uint32_t)) == 0) {
+                stats.dataAbortRestores++;
+                CheckGen();
+                ClearSetChange();
+                AfterIo();
+                return InRun::again;
+            }
+            cpsr = now;
+        }
+        // The run ends with the state as it is now and goes on at r[15].
+        stats.dataAbortEnds++;
+        std::memcpy(jr.data(), r, sizeof r);
+        jit->SetCpsr(cpsr);
+        rewindPc = r[15];
+        abortEnded = true;
+        Fault();
+        AfterPsr();
+        return InRun::ended;
     }
 
 
@@ -4577,6 +4664,8 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         return !v || std::strcmp(v, "0") != 0;
     }();
     conf.frond_memory_runs = memoryRuns && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
+    // ARM920T WinCE: data aborts taken in the run need the accessing instruction's pc (Env::AbortInRun).
+    conf.frond_access_pc = Env::AbortInRunOn() && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
     // WinCE on the ARM920T: code from 32 MB up (kernel, shared DLLs, the process slots' own MVAs) reads the same
     // under every PID, so its blocks are kept once under the tag no PID gets (kAbsentTag) and linked from every
     // PID's code. FROND_JIT_SHARED_HIGH=0 or FROND_WINCE_HLE=0 keep a copy per tag, for measuring.
@@ -4615,6 +4704,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.jit = l->jit.get();
     if (e.mva) e.mvaPid = e.jit->FrondFcsePidSlot();
     if (e.sharedHigh) e.lowTag = e.jit->FrondLowTagSlot();
+    if (conf.frond_access_pc) e.accessPc = e.jit->FrondAccessPcSlot();
     e.maxInstructions = j->maxUnchecked;
     e.model = jitPrvTickModel(j->cpu);
     l->jit->SetCompileThread(e.lineBound ? A32::Jit::CompileThread::Off : j->mode);
@@ -5038,6 +5128,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.undo = 0;
     e.dataAbort.set = false;
     e.refused.set = false;
+    e.abortEnded = false;
     e.guardExitPage = ~0u;
     j->running = &e;
     e.queuedExit = false;
@@ -5066,15 +5157,22 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.instructions += j->lastInstructions;
     stats.runs++;
     stats.ran += j->lastInstructions;
-    if (Has(hr, kFault)) {
+    const bool abortEnded = std::exchange(e.abortEnded, false);
+    if (Has(hr, kFault) && !abortEnded) {
         stats.fault++;
-        if (stats.on) stats.faultPc[regs[15]]++;
+        if (stats.on && !stats.faultPc[regs[15]]++) {
+            uint32_t w = 0;
+            cpuJitFetch(j->cpu, regs[15] & ~3u, &w);
+            stats.faultWord[regs[15]] = w;
+        }
     }
     if (Has(hr, kInterpret)) stats.interpret++;
     if (Has(hr, kSlowPath)) stats.halt++;
-    j->refused = e.refused.set && !e.dataAbort.set ? e.refused.fault : FrondJitAbort{};
+    j->refused = e.refused.set && !e.dataAbort.set && !abortEnded ? e.refused.fault : FrondJitAbort{};
     e.refused.set = false;
-    if (e.dataAbort.set) {
+    if (abortEnded) {
+        stop = FROND_JIT_BUDGET;
+    } else if (e.dataAbort.set) {
         j->abort = e.dataAbort.fault;
         e.dataAbort.set = false;
         stop = FROND_JIT_ABORT;
@@ -5172,6 +5270,11 @@ void jitWinceSlotCache(uint64_t *stashed, uint64_t *unstashed, uint64_t *misses)
 
 uint64_t jitWinceHleAborts() { return stats.hleAborts; }
 uint64_t jitWinceTrapAborts() { return stats.trapAborts; }
+void jitWinceDataAbortsInRun(uint64_t *taken, uint64_t *restored, uint64_t *ended) {
+    *taken = stats.dataAbortsInRun;
+    *restored = stats.dataAbortRestores;
+    *ended = stats.dataAbortEnds;
+}
 
 void jitWinceSlotGates(uint64_t *gated, uint64_t *resumed, uint64_t *misses) {
     *gated = stats.slotGated;

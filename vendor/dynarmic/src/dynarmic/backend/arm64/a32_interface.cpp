@@ -195,6 +195,7 @@ struct Jit::Impl final {
     u32 FrondBlockGuardNow() const {
         return current_state.frond_block_guard;
     }
+    const u32* FrondAccessPcSlot() const { return &current_state.frond_access_pc; }
 
     // Frond: the generated code keeps it in the cost hint's word at 12300 (FrondCyclesNow).
     u32 FrondCyclesInBlockNow() const {
@@ -384,6 +385,10 @@ std::uint32_t* Jit::FrondFcsePidSlot() {
 
 std::uint32_t* Jit::FrondLowTagSlot() {
     return impl->FrondLowTagSlot();
+}
+
+const std::uint32_t* Jit::FrondAccessPcSlot() {
+    return impl->FrondAccessPcSlot();
 }
 
 std::uint32_t Jit::FrondBlockGuardNow() const {

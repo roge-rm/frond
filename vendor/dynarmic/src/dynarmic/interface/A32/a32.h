@@ -135,6 +135,9 @@ public:
         const std::uint32_t* block_guard;
     };
     FrondLiveState FrondLiveStateNow();
+    /// Frond: with UserConfig::frond_access_pc, the PC of the instruction whose access called the memory callback
+    /// now running; stale outside one. Valid for the Jit's life.
+    const std::uint32_t* FrondAccessPcSlot();
     /// Frond: where generated code reads the FCSE PID with UserConfig::frond_fcse_mva, valid for the Jit's life.
     /// Reset clears it; the owner sets it before each Run and whenever the PID changes in one.
     std::uint32_t* FrondFcsePidSlot();

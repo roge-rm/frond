@@ -141,7 +141,18 @@ u32 FrondNoteThrough(EmitContext& ctx, IR::Inst* inst) {
     return ctx.frond_through;
 }
 
-void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, bool set) {
+// With A32::UserConfig::frond_access_pc, the accessing instruction's PC with bit 32 set, stored before its callback
+// calls (FrondCyclesNow); 0 without.
+u64 FrondAccessPcOf(EmitContext& ctx, IR::Inst* inst) {
+    if (!ctx.conf.frond_page_guard_config || !ctx.conf.frond_page_guard_config->frond_access_pc) return 0;
+    return (u64(1) << 32) | static_cast<u32>(inst->GetArg(0).GetU64());
+}
+
+void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, bool set, u64 access_pc = 0) {
+    if (set && access_pc) {
+        code.MOV(Wscratch0, static_cast<u32>(access_pc));
+        code.STR(Wscratch0, Xstate, offsetof(A32JitState, frond_access_pc));
+    }
     if (!through) return;
     code.LDR(Xscratch1, Xstate, offsetof(A32JitState, frond_cost_hint));
     if (set) {
@@ -163,9 +174,10 @@ void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, I
     ctx.reg_alloc.PrepareForCall({}, args[1]);
     const bool ordered = IsOrdered(args[2].GetImmediateAccType());
     const u32 through = FrondNoteThrough(ctx, inst);
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     ctx.frond_through = 0;
 
-    FrondCyclesNow(code, ctx, through, true);
+    FrondCyclesNow(code, ctx, through, true, apc);
     EmitRelocation(code, ctx, ReadMemoryLinkTarget(bitsize));
     FrondCyclesNow(code, ctx, through, false);
     if (ordered) {
@@ -207,12 +219,13 @@ void CallbackOnlyEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, 
     ctx.reg_alloc.PrepareForCall({}, args[1], args[2]);
     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
     const u32 through = FrondNoteThrough(ctx, inst);
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     ctx.frond_through = 0;
 
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }
-    FrondCyclesNow(code, ctx, through, true);
+    FrondCyclesNow(code, ctx, through, true, apc);
     EmitRelocation(code, ctx, WriteMemoryLinkTarget(bitsize));
     FrondCyclesNow(code, ctx, through, false);
     if (ordered) {
@@ -578,13 +591,15 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
     const u32 through = FrondNoteThrough(ctx, inst);
+
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
     ctx.frond_through = 0;
     EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through] {
         code.l(*fallback);
-        FrondCyclesNow(code, ctx, through, true);
+        FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
         EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
         if (ordered) {
@@ -622,13 +637,15 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
     const u32 through = FrondNoteThrough(ctx, inst);
+
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     const auto [Xbase, Xoffset] = InlinePageTableEmitVAddrLookup<bitsize, true>(code, ctx, Xaddr, fallback);
     ctx.frond_through = 0;
     EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, through] {
         code.l(*fallback);
-        FrondCyclesNow(code, ctx, through, true);
+        FrondCyclesNow(code, ctx, through, true, apc);
         if constexpr (bitsize == 128) {
             code.MOV(Xscratch0, Xaddr);
             code.MOV(Q0.B16(), Rvalue.B16());
@@ -708,6 +725,8 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
     const u32 through = FrondNoteThrough(ctx, inst);
+
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
     ctx.frond_through = 0;
     const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
@@ -725,7 +744,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
             });
 
         code.l(*fallback);
-        FrondCyclesNow(code, ctx, through, true);
+        FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
         EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
         if (ordered) {
@@ -763,6 +782,8 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
 
     const u32 through = FrondNoteThrough(ctx, inst);
+
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize, true>(code, ctx, Xaddr, fallback);
     ctx.frond_through = 0;
     const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
@@ -780,7 +801,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
             });
 
         code.l(*fallback);
-        FrondCyclesNow(code, ctx, through, true);
+        FrondCyclesNow(code, ctx, through, true, apc);
         if constexpr (bitsize == 128) {
             code.MOV(Xscratch0, Xaddr);
             code.MOV(Q0.B16(), Rvalue.B16());
@@ -897,6 +918,7 @@ void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst*
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
     const u32 through = FrondNoteThrough(ctx, inst);
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     ctx.frond_through = 0;
     code.CBZ(Xbias, *fallback);
     if (ordered) {
@@ -908,7 +930,7 @@ void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst*
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, ordered, fallback, end, through] {
         code.l(*fallback);
-        FrondCyclesNow(code, ctx, through, true);
+        FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
         EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(32));
         if (ordered) {
@@ -934,13 +956,14 @@ void EmitFrondWriteRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst
 
     SharedLabel fallback = GenSharedLabel(), end = GenSharedLabel();
     const u32 through = FrondNoteThrough(ctx, inst);
+    const u64 apc = FrondAccessPcOf(ctx, inst);
     ctx.frond_through = 0;
     code.CBZ(Xbias, *fallback);
     code.STR(Wvalue, Xbias, Xaddr->toW(), oaknut::IndexExt::UXTW);
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, fallback, end, through] {
         code.l(*fallback);
-        FrondCyclesNow(code, ctx, through, true);
+        FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
         code.MOV(Xscratch1, Wvalue.toX());
         EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(32));

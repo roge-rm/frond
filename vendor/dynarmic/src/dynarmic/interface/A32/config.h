@@ -276,6 +276,10 @@ struct UserConfig {
     /// hint in effect (frond_cost_hint_on clear when a block is compiled) and without fastmem. x64 and arm64.
     bool frond_memory_runs = false;
 
+    /// Frond: every memory callback call from generated code stores the accessing instruction's PC first, for
+    /// the callback to read (Jit::FrondAccessPcSlot). x64 and arm64.
+    bool frond_access_pc = false;
+
     /// Frond: a data cache hint in front of every page table load and store, emitted while
     /// *frond_cost_hint_on is set when a block is compiled. frond_cost_hint points at, by
     /// byte offset: 0, 1024 load entries by VA[14:5] (the entry is va & ~31 when the line
