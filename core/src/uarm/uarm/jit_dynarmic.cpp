@@ -1254,6 +1254,12 @@ struct Env final : public A32::UserCallbacks {
     // va: an address in the code page (an MVA page on the ARM920T) at the code's offset. page: the code
     // page's key (with TTB tags, the tag above the page).
     void NoteCodeAt(uint32_t page, uint32_t va, bool atMva = false) {
+        // Code read at a slot's MVA while words of the slot are hidden: settle them as the slot's PID return would,
+        // and stop the run after this block for the mapping check.
+        if (atMva) {
+            const uint32_t slot = (PageOf(page) >> 13) & 127;
+            if (!codeHiddenAt[slot].empty() && CheckHidden(slot) && inRun) jit->HaltExecution(kCold);
+        }
         auto it = code.find(page);
         if (it == code.end()) it = NotePage(page);
         else if (it->second.suspended) it = NoteSuspended(it, page);
@@ -1464,9 +1470,22 @@ struct Env final : public A32::UserCallbacks {
                     // A word HideCodeAt left put back as the copy holds it changes nothing a check would see.
                     uint32_t was;
                     std::memcpy(&was, l.copy + (offset & 63), 4);
-                    if (was != now || !WordHideOn()) Touch(l);
-                    else stats.codeHideBacks++;
                     if (!parkedAt.empty()) filled.emplace_back((pa << 12) | offset, now);
+                    const uint16_t bit = uint16_t(1u << ((offset & 63) >> 2));
+                    if (was == now && WordHideOn()) {
+                        stats.codeHideBacks++;
+                        continue;
+                    }
+                    // A hidden word put back as another one: its pages weren't suspended at the clear, so this
+                    // is a mapping change like any other store.
+                    if (!(l.hidden & bit)) {
+                        Touch(l);
+                        continue;
+                    }
+                    l.hidden &= uint16_t(~bit);
+                    l.dirty = true;
+                    Touch(l);
+                    tablesWritten = true;
                     continue;
                 }
                 if (!(now & 3) && HideCodeAt(l, (pa << 12) | offset, old)) continue;
@@ -2077,6 +2096,8 @@ struct Env final : public A32::UserCallbacks {
         recheck.clear();
         parkedAt.clear();
         for (auto &l : parkedSlot) l.clear();
+        for (auto &v : codeHiddenAt) v.clear();
+        mvaCodeSlot.fill(0);
         checkedTtb = ~0u;
         cpuJitForgetCode(cpu);
         // The other level's kept entries and slot HLE checks lose their marks with the code map.
@@ -2876,6 +2897,8 @@ struct Env final : public A32::UserCallbacks {
             l.pages.push_back(f.page);
             if (l.pages.size() > l.compactAt) CompactKeepPages(l, f.line[i]);
         }
+        // An entry given its words here without SetPage (MapStoreWords) has to be in its MB's live list too.
+        if (f.page >> 8 < wordHides.size()) NoteLive(f.page);
     }
 
     // After PID changes (pid) and guest TLB invalidations (tlb) alone: entries below 32 MB go with a PID change
@@ -5383,9 +5406,8 @@ uint64_t jitKeepStoreDrops() { return stats.keepStoreDrops; }
 uint64_t jitMapDrops() { return stats.mapChanged; }
 uint64_t jitTtbEvicts() { return stats.ttbEvicts; }
 uint64_t jitPageResumes() { return stats.resumes; }
-void jitWordHideStats(uint64_t *hidden, uint64_t *shown) {
-    *hidden = stats.wordHidden;
-    *shown = stats.wordShown;
+JitWordHideStats jitWordHideStats() {
+    return {stats.wordHidden, stats.wordShown, stats.codeHides, stats.codeHideBacks, stats.codeHideSyncs};
 }
 void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes) {
     *guardExits = stats.guardExits;
