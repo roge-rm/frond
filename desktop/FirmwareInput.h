@@ -218,6 +218,7 @@ inline Capabilities capabilities(Device device) { return profile(device).capabil
 inline bool has(Device device, DeviceHardware5 part) { return deviceProfileHas5(profile(device), part); }
 inline bool runs(Device device, DeviceHardware5 part) { return deviceProfileRuns5(profile(device), part); }
 inline QString hardwareReason() { return QString::fromLatin1(deviceHardwareReason5); }
+inline QString imageReason() { return QString::fromLatin1(deviceImageReason5); }
 // The tooltip of a part's row: the reason when it's greyed, else tip.
 inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& tip = {}) {
     if (isH4350(device) && part == DeviceHardware5::usb) return QString::fromLatin1(h4350UsbReason5);
@@ -603,6 +604,7 @@ inline QString validateRom68k(Device device, QFile& rom, const QString& nandPath
     const auto info = inspectRom68k(rom);
     const auto name = deviceName(device);
     if (!info.hasHeader) return QStringLiteral("This file isn't a %1 ROM.").arg(name);
+    if (info.visorPlatinumRom) return QStringLiteral("Choose an original Handspring Visor ROM or a full Visor Platinum dump.");
     const bool tolerated = (!info.profile || !deviceProfileTakes68kRom5(profile(device), info)) && unsupported && unsupported->tolerate();
     if (!info.profile && !tolerated) return QStringLiteral("This ROM isn't one the %1 can run. To try it anyway, turn on Allow unsupported ROMs in Settings.").arg(name);
     // The Dana Wireless runs the Dana's ROM, and the EZ devices share ROMs the header can't tell apart.
@@ -727,7 +729,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     const auto header = norHeader(nor);
     const auto detected = inspectNor(nor).profile;
     if (detected && !detected->frontend.available)
-        return QStringLiteral("The %1 isn't supported yet.").arg(QString::fromUtf8(detected->displayName));
+        return QStringLiteral("The %1 isn't supported yet. Choose another device.").arg(QString::fromUtf8(detected->displayName));
     const auto epoc = epocRom(nor);
     if (epoc == DeviceEpocRom5::series5Early || epoc == DeviceEpocRom5::series7Patch)
         return validateEpocRom(chosen, epoc, nandPath);

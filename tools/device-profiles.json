@@ -3,6 +3,7 @@
   "groups": [
     "Palm OS 5",
     "Palm classic",
+    "Handspring",
     "Sony CLIÉ",
     "Tapwave",
     "HP",
@@ -1232,7 +1233,6 @@
       "pending_usb": "",
       "hardware_present": [
         "network",
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -1375,7 +1375,6 @@
       "voice_key": true,
       "pending_usb": "",
       "hardware_present": [
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -2785,7 +2784,7 @@
     {
       "name": "visor",
       "display_name": "Handspring Visor",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 199909,
       "cohort": "ez68k-rom",
       "status": "desktop",
@@ -2877,7 +2876,7 @@
     {
       "name": "visor-deluxe",
       "display_name": "Handspring Visor Deluxe",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 199909,
       "cohort": "ez68k-rom",
       "status": "desktop",
@@ -2969,7 +2968,7 @@
     {
       "name": "visor-solo",
       "display_name": "Handspring Visor Solo",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 199911,
       "cohort": "ez68k-rom",
       "status": "desktop",
@@ -3059,7 +3058,7 @@
     {
       "name": "visor-platinum",
       "display_name": "Handspring Visor Platinum",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200010,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3151,7 +3150,7 @@
     {
       "name": "visor-edge",
       "display_name": "Handspring Visor Edge",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200103,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3243,7 +3242,7 @@
     {
       "name": "visor-prism",
       "display_name": "Handspring Visor Prism",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200010,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3335,7 +3334,7 @@
     {
       "name": "visor-neo",
       "display_name": "Handspring Visor Neo",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200109,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3427,7 +3426,7 @@
     {
       "name": "visor-pro",
       "display_name": "Handspring Visor Pro",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200109,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3519,7 +3518,7 @@
     {
       "name": "treo-90",
       "display_name": "Handspring Treo 90",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200205,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3536,14 +3535,12 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
         "serial-keyboard"
       ],
       "hardware_supported": [
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared"
@@ -3649,7 +3646,7 @@
     {
       "name": "treo-180",
       "display_name": "Handspring Treo 180",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200202,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3666,7 +3663,6 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3676,7 +3672,6 @@
         "call-audio"
       ],
       "hardware_supported": [
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3748,7 +3743,7 @@
     {
       "name": "treo-180g",
       "display_name": "Handspring Treo 180g",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200202,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3765,7 +3760,6 @@
       "voice_key": false,
       "pending_usb": "",
       "hardware_present": [
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3846,7 +3840,7 @@
     {
       "name": "treo-270",
       "display_name": "Handspring Treo 270",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200205,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3864,7 +3858,6 @@
       "pending_usb": "",
       "hardware_present": [
         "network",
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3875,7 +3868,6 @@
       ],
       "hardware_supported": [
         "network",
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3947,7 +3939,7 @@
     {
       "name": "treo-300",
       "display_name": "Handspring Treo 300",
-      "group": "Palm classic",
+      "group": "Handspring",
       "released": 200208,
       "cohort": "vz68k-rom",
       "status": "desktop",
@@ -3965,7 +3957,6 @@
       "pending_usb": "",
       "hardware_present": [
         "network",
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -3976,7 +3967,6 @@
       ],
       "hardware_supported": [
         "network",
-        "infrared-keyboard",
         "serial",
         "usb",
         "infrared",
@@ -8382,7 +8372,7 @@
       "runs_68k": false,
       "hot_sync_button": false,
       "voice_key": false,
-      "pending_usb": "USB",
+      "pending_usb": "",
       "hardware_present": [
         "serial",
         "infrared",
@@ -8685,7 +8675,7 @@
       "built_in_wifi": false,
       "wifi_only_network": false,
       "clie_gamepad": false,
-      "keyboard_choice": true,
+      "keyboard_choice": false,
       "serial_keyboard": false,
       "direct_ppp": false,
       "firmware_variants": []

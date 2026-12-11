@@ -238,8 +238,8 @@ data class Device internal constructor(
     val clieHhe: Boolean get() = cohort == "clie-hhe"
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieHhe
     val firmwareLabel: String get() = when {
-        clieHhe -> "Split ROM ZIP archive"
-        ipaq210 -> "HPImage.bin"
+        clieHhe -> "Split ROM ZIP"
+        ipaq210 -> "Firmware image (HPImage.bin)"
         treo650 -> "Firmware updater (ZIP or EXE)"
         tungstenSlider -> "Split ROM ZIP"
         h4350 -> "DiskOnChip image"
@@ -247,6 +247,7 @@ data class Device internal constructor(
         psion5mxPro -> "Bootloader image (v1.09)"
         netBook -> "Boot flash (v011)"
         deviceEmulator -> "Image file"
+        netPad -> "ROM image or updater"
         runs68k || epoc || sibo || hp360lx -> "ROM image"
         else -> "NOR image"
     }

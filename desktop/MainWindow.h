@@ -466,7 +466,9 @@ class MainWindow : public QMainWindow {
     QCheckBox *psionPcModem{}, *netBookEthernet{};
     QString psionPcModemState, netBookEthernetState;
     QPushButton* netPadPower{};
-    QLabel* netPadDisplay{};
+    QGroupBox* keysGroup{};
+    QLabel* danaPending{};
+    QWidget* netPadConnections{};
     QWidget *hpPanelKeys{}, *hpCfSocketRow{}, *hpPcCardRow{};
     QCheckBox *hpCfAdapter{}, *hpPcModem{}, *hpPcEthernet{};
     QString hpCfSocketState, hpPcCardState;

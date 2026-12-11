@@ -713,7 +713,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "palm-os",
         vibrate = false,
-        hardwarePresent = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "built-in-keyboard", "hold-switch", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators", "atrac", "smaf"),
+        hardwarePresent = setOf("network", "serial", "usb", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "built-in-keyboard", "hold-switch", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators", "atrac", "smaf"),
         hardwareSupported = setOf("network", "serial", "usb", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "built-in-keyboard", "hold-switch", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
@@ -783,7 +783,7 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "palm-os",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "built-in-keyboard", "hold-switch", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators", "atrac", "smaf"),
+        hardwarePresent = setOf("serial", "usb", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "built-in-keyboard", "hold-switch", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators", "atrac", "smaf"),
         hardwareSupported = setOf("serial", "usb", "infrared", "bluetooth", "microphone", "camera", "display", "touch", "backlight", "buttons", "jog-dial", "built-in-keyboard", "hold-switch", "memory-stick", "internal-media", "speaker", "headphones", "battery", "indicators"),
         storageSlots = listOf(
             StorageSlot(1, 1, "memory-stick", listOf(
@@ -1663,7 +1663,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "visor",
         label = "Handspring Visor",
-        group = "Palm classic",
+        group = "Handspring",
         released = 199909,
         cohort = "ez68k-rom",
         norSize = 0L,
@@ -1729,7 +1729,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "visor-deluxe",
         label = "Handspring Visor Deluxe",
-        group = "Palm classic",
+        group = "Handspring",
         released = 199909,
         cohort = "ez68k-rom",
         norSize = 0L,
@@ -1795,7 +1795,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "visor-solo",
         label = "Handspring Visor Solo",
-        group = "Palm classic",
+        group = "Handspring",
         released = 199911,
         cohort = "ez68k-rom",
         norSize = 0L,
@@ -1861,7 +1861,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "visor-platinum",
         label = "Handspring Visor Platinum",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200010,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -1927,7 +1927,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "visor-edge",
         label = "Handspring Visor Edge",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200103,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -1993,7 +1993,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "visor-prism",
         label = "Handspring Visor Prism",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200010,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -2059,7 +2059,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "visor-neo",
         label = "Handspring Visor Neo",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200109,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -2125,7 +2125,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "visor-pro",
         label = "Handspring Visor Pro",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200109,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -2191,7 +2191,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "treo-90",
         label = "Handspring Treo 90",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200205,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -2251,8 +2251,8 @@ internal val deviceInventory = listOf(
         colourLcd = true,
         os = "palm-os",
         vibrate = false,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "serial-keyboard"),
-        hardwareSupported = setOf("infrared-keyboard", "serial", "usb", "infrared"),
+        hardwarePresent = setOf("serial", "usb", "infrared", "serial-keyboard"),
+        hardwareSupported = setOf("serial", "usb", "infrared"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
                 CardFamily("sdsc", 33554432L, 1073741824L, "legacy-csd-fixed-512", listOf(), listOf(33554432L)),
@@ -2263,7 +2263,7 @@ internal val deviceInventory = listOf(
     Device(
         id = "treo-180",
         label = "Handspring Treo 180",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200202,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -2323,13 +2323,13 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "palm-os",
         vibrate = true,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
-        hardwareSupported = setOf("infrared-keyboard", "serial", "usb", "infrared", "microphone", "lid", "call-audio"),
+        hardwarePresent = setOf("serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "lid", "call-audio"),
     ),
     Device(
         id = "treo-180g",
         label = "Handspring Treo 180g",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200202,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -2389,13 +2389,13 @@ internal val deviceInventory = listOf(
         colourLcd = false,
         os = "palm-os",
         vibrate = true,
-        hardwarePresent = setOf("infrared-keyboard", "serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
+        hardwarePresent = setOf("serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
         hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "lid", "call-audio"),
     ),
     Device(
         id = "treo-270",
         label = "Handspring Treo 270",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200205,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -2455,13 +2455,13 @@ internal val deviceInventory = listOf(
         colourLcd = true,
         os = "palm-os",
         vibrate = true,
-        hardwarePresent = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
-        hardwareSupported = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "microphone", "lid", "call-audio"),
+        hardwarePresent = setOf("network", "serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
+        hardwareSupported = setOf("network", "serial", "usb", "infrared", "microphone", "lid", "call-audio"),
     ),
     Device(
         id = "treo-300",
         label = "Handspring Treo 300",
-        group = "Palm classic",
+        group = "Handspring",
         released = 200208,
         cohort = "vz68k-rom",
         norSize = 0L,
@@ -2521,8 +2521,8 @@ internal val deviceInventory = listOf(
         colourLcd = true,
         os = "palm-os",
         vibrate = true,
-        hardwarePresent = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
-        hardwareSupported = setOf("network", "infrared-keyboard", "serial", "usb", "infrared", "microphone", "lid", "call-audio"),
+        hardwarePresent = setOf("network", "serial", "usb", "infrared", "microphone", "serial-keyboard", "lid", "call-audio"),
+        hardwareSupported = setOf("network", "serial", "usb", "infrared", "microphone", "lid", "call-audio"),
     ),
     Device(
         id = "palm-v",
@@ -5402,7 +5402,7 @@ internal val deviceInventory = listOf(
         runs68k = false,
         hotSyncButton = false,
         voiceKey = false,
-        pendingUsb = "USB",
+        pendingUsb = "",
         colourLcd = false,
         os = "epoc",
         vibrate = false,
@@ -5514,7 +5514,7 @@ internal val deviceInventory = listOf(
         builtInWifi = false,
         wifiOnlyNetwork = false,
         clieGamepad = false,
-        keyboardChoice = true,
+        keyboardChoice = false,
         serialKeyboard = false,
         directPpp = false,
         detectKind = 4,
@@ -5762,7 +5762,7 @@ internal val deviceInventory = listOf(
 )
 
 // The groups of the device picker, in order.
-internal val deviceGroups = listOf("Palm OS 5", "Palm classic", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft")
+internal val deviceGroups = listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft")
 internal val netPadMmcFamily = CardFamily("legacy-mmc-spi", 8388608L, 67108864L, "legacy-csd-fixed-512", listOf(), listOf())
 
 internal val psionProBootFlash = Firmware.KnownFile("s5mx_blge_v109.bin", 131072L, "5e7d7467eef1301589755747ea4d4dc64476df864c1003949d28f06514b17aa9")

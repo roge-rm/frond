@@ -33,6 +33,8 @@ int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessi
 void fillSpeedBox(QComboBox* box, bool m68k, const QString& name);
 void fillJogPlacementBox(QComboBox* box, frondFirmware::Device device);
 QString clieSerialSyncTip(frondFirmware::Device device);
+// A greyed row's title with its reason after it, shown dim beside the row.
+QString greyedTitle(const QString& title, const QString& reason);
 QLabel* cliePendingRow(QWidget* parent, const char* name);
 void updateCliePendingRows(QWidget* parent, frondFirmware::Device device);
 

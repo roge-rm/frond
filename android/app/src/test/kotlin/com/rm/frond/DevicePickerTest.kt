@@ -8,7 +8,7 @@ class DevicePickerTest {
     private fun ids(group: String) = DevicePicker.groups().first { it.first == group }.second.map { it.id }
 
     @Test fun groupsInOrder() {
-        assertEquals(listOf("Palm OS 5", "Palm classic", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft"), DevicePicker.groups().map { it.first })
+        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft"), DevicePicker.groups().map { it.first })
     }
 
     @Test fun everyDeviceHasAGroupAndADate() {
@@ -41,11 +41,14 @@ class DevicePickerTest {
         assertEquals(
             listOf("pilot-1000", "pilot-5000", "pilot-professional", "pilot-personal",
                 "pilot-2mb-upgrade", "pilot-original-2mb-upgrade", "palm-iii", "palm-iiix", "palm-v", "palm-iiie",
-                "visor", "visor-deluxe", "palm-vx", "visor-solo", "palm-iiixe", "palm-iiic", "palm-m100",
-                "visor-platinum", "visor-prism", "visor-edge", "palm-m105", "palm-m500", "palm-m505", "visor-neo",
-                "visor-pro", "palm-m125", "treo-180", "treo-180g", "palm-m515", "palm-m130", "treo-90", "treo-270",
-                "treo-300", "palm-m520"),
+                "palm-vx", "palm-iiixe", "palm-iiic", "palm-m100", "palm-m105", "palm-m500", "palm-m505", "palm-m125",
+                "palm-m515", "palm-m130", "palm-m520"),
             ids("Palm classic"),
+        )
+        assertEquals(
+            listOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-prism", "visor-edge", "visor-neo",
+                "visor-pro", "treo-180", "treo-180g", "treo-90", "treo-270", "treo-300"),
+            ids("Handspring"),
         )
     }
 

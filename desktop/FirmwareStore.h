@@ -219,7 +219,7 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
         return {};
     }
     if (split == tungstenFirmware::SplitRom::earlyT) {
-        if (error) *error = QStringLiteral("The early Tungsten T ROM is unsupported.");
+        if (error) *error = QStringLiteral("The early Tungsten T ROM is unsupported. Choose a later Tungsten T ROM.");
         return {};
     }
     if (!takesZodiacUpdate(device) || isTungstenSlider(device)) return path;

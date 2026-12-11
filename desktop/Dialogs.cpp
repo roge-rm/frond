@@ -251,7 +251,9 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool netBook = frondFirmware::isNetBook(selected);
         const bool bootNand = frondFirmware::singleNandDevice(selected);
         const bool none = treo || bootNand || ipaq210 || clieHhe || frondFirmware::profile(selected).nandSize == 0;
-        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !clieHhe &&
+        const bool noNand = selected != Device::automatic && !zaurus && frondFirmware::profile(selected).nandSize == 0 &&
+                            frondFirmware::profile(selected).board != DeviceBoard5::s3c2442Rx1950;
+        form->setRowVisible(nandLabel, !treo && !mde && !bootNand && !ipaq210 && !clieHhe && !noNand &&
                            !frondFirmware::isPsion(selected) && !frondFirmware::isTungstenSlider(selected));
         nand->setEnabled(!none);
         if (auto* choose = findChild<QPushButton*>("nandChoose")) choose->setEnabled(!none);
@@ -274,7 +276,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                     : c3000 ? tr("CS0 boot PROM (optional)") : tr("CS0 dump (optional)"))
                                  : mde ? tr("Image file")
                                  : ipaq210 ? tr("Firmware image (HPImage.bin)")
-                                 : clieHhe ? tr("Split ROM archive (ZIP)")
+                                 : clieHhe ? tr("Split ROM ZIP")
                                  : treo ? tr("Firmware updater (ZIP or EXE)")
                                  : frondFirmware::isTungstenSlider(selected) ? tr("Split ROM ZIP")
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
@@ -543,9 +545,16 @@ QString FirmwareDialog::importImages() {
     const auto compareNor = (!nor->text().isEmpty() && (frondFirmware::isZodiac(detected) || frondFirmware::isTungstenSlider(detected))) ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
     if (!nor->text().isEmpty() && !compareNor.isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic &&
         !frondFirmware::isMde(detected) && !frondFirmware::isTreo(detected) &&
-        frondFirmware::ready(root, detected) && !sameContents(compareNor, frondFirmware::storedPrimaryFirmware(root, detected)) &&
-        !confirmVerb(this, tr("Replace firmware"), tr("The %1 firmware is already stored. Replace it with this file?").arg(frondFirmware::deviceName(detected)), tr("Replace")))
-        return frondSessions::cancelledText();
+        frondFirmware::ready(root, detected) && !sameContents(compareNor, frondFirmware::storedPrimaryFirmware(root, detected))) {
+        // A file that isn't for the chosen device gets its error before the replace question.
+        frondFirmware::Unsupported unsupported{allowUnsupportedRoms()};
+        if (const auto error = frondFirmware::validateFiles(chosen, compareNor, nand->isEnabled() ? nand->text() : QString(), nullptr,
+                                                           allowUnsupportedRoms(), frondFirmware::storedPrimaryFirmware(root, chosen), &unsupported);
+            !error.isEmpty() && chosen != Device::automatic)
+            return error;
+        if (!confirmVerb(this, tr("Replace firmware"), tr("The %1 firmware is already stored. Replace it with this file?").arg(frondFirmware::deviceName(detected)), tr("Replace")))
+            return frondSessions::cancelledText();
+    }
     QString error;
     if (frondFirmware::isZaurus(chosen)) error = prepareZaurus();
     else {
@@ -1424,6 +1433,10 @@ void fillSpeedBox(QComboBox* box, bool m68k, const QString& name) {
     box->setCurrentIndex(std::max(0, box->findData(m68k && name == QLatin1String("8x") ? QStringLiteral("uncapped") : name)));
 }
 
+QString greyedTitle(const QString& title, const QString& reason) {
+    return QStringLiteral("%1 (%2)").arg(title, reason);
+}
+
 QLabel* cliePendingRow(QWidget* parent, const char* name) {
     auto* label = new QLabel(parent);
     label->setObjectName(name);
@@ -1442,16 +1455,17 @@ void updateCliePendingRows(QWidget* parent, Device device) {
         for (const auto& [part, title] : parts)
             if (frondFirmware::has(device, part) && !frondFirmware::runs(device, part))
                 pending << QCoreApplication::translate("CliePeripherals", title);
+        for (auto& line : pending) line = greyedTitle(line, frondFirmware::hardwareReason());
         label->setText(pending.join(QLatin1Char('\n')));
         label->setVisible(!pending.isEmpty());
     };
-    update("cliePendingAudio", {{Part::atrac, QT_TRANSLATE_NOOP("CliePeripherals", "ATRAC / OpenMG")},
-                               {Part::smaf, QT_TRANSLATE_NOOP("CliePeripherals", "SMF / SMAF")},
-                               {Part::wiredRemote, QT_TRANSLATE_NOOP("CliePeripherals", "Wired remote")},
+    update("cliePendingAudio", {{Part::atrac, QT_TRANSLATE_NOOP("CliePeripherals", "ATRAC/OpenMG")},
+                               {Part::smaf, QT_TRANSLATE_NOOP("CliePeripherals", "SMF/SMAF")},
+                               {Part::wiredRemote, QT_TRANSLATE_NOOP("CliePeripherals", "Headphone remote")},
                                {Part::callAudio, QT_TRANSLATE_NOOP("CliePeripherals", "Call audio")}});
     const auto usbDataImport = frondFirmware::isClieHhe(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")} : QStringList{};
-    update("cliePendingConnections", {{Part::phs, QT_TRANSLATE_NOOP("CliePeripherals", "PHS")}}, usbDataImport);
+    update("cliePendingConnections", {{Part::phs, QT_TRANSLATE_NOOP("CliePeripherals", "PHS card")}}, usbDataImport);
 }
 
 void fillJogPlacementBox(QComboBox* box, Device device) {
@@ -1829,6 +1843,12 @@ void MachineSettings::setDevice(Device device) {
                                frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx ||
                                frondFirmware::isIpaq210(device) || frondFirmware::isSibo(device);
     batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
+    const bool chargingEmulated = device == Device::automatic || deviceProfileChargingEmulated5(frondFirmware::profile(device));
+    if (!chargingEmulated) {
+        batteryCharging->setChecked(false);
+        batteryCharging->setText(greyedTitle(batteryCharging->text(), frondFirmware::hardwareReason()));
+    }
+    batteryCharging->setEnabled(chargingEmulated);
     showKeyboard->setText(frondFirmware::isTungstenSlider(device) ? tr("Open slider") : tr("Show keyboard"));
     showKeyboard->setDisabled(!frondFirmware::isTungstenSlider(device) && screenOnly->isChecked());
     const bool revoPlus = device == frondFirmware::deviceFromId("psion-revo-plus");
@@ -1935,6 +1955,7 @@ void MachineSettings::setDevice(Device device) {
     QStringList greyed;
     if (device != Device::automatic) {
         if (!soundSupported) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
+        if (fastAudio->isVisibleTo(this) && !supported) greyed << tr("Low-latency audio: %1").arg(runningRules::notOnDeviceReason());
     }
     audioNote->setText(greyed.join('\n'));
     audioNote->setVisible(!greyed.isEmpty());

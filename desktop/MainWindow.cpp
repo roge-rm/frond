@@ -457,9 +457,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (!image.isEmpty()) send("springboard-mmc-mount", slot + " " + image);
         });
         connect(mmcEject[i], &QPushButton::clicked, this, [this, slot] {
-            if (QMessageBox::question(this, tr("Eject MMC %1?").arg(slot),
-                    tr("This discards the mounted copy. Export it first to keep it."),
-                    QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+            if (confirmVerb(this, tr("Eject MMC %1?").arg(slot), tr("This discards the mounted copy. Export it first to keep it."), tr("Eject")))
                 send("springboard-mmc-discard", slot);
         });
         connect(mmcExport[i], &QPushButton::clicked, this, [this, slot] {
@@ -470,7 +468,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         });
     }
     auto* gpsHeading = new QLabel(tr("GPS"), springboardPanel);
-    auto* gpsHost = new QRadioButton(tr("Host GPS"), springboardPanel);
+    auto* gpsHost = new QRadioButton(tr("Computer location"), springboardPanel);
     gpsHost->setObjectName("springboardHostGps");
     auto* gpsHostState = new QLabel(springboardPanel);
     gpsHostState->setObjectName("springboardHostGpsState");
@@ -506,8 +504,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             gpsManual->setChecked(!sb->gpsHost);
         }
         const auto fix = gpsd->fix();
-        gpsHostState->setText(!fix.isEmpty() && fix == sb->sentFix ? tr("Using host GPS")
-                              : gpsd->connected() ? tr("Waiting for host GPS") : tr("Host GPS is off"));
+        gpsHostState->setText(!fix.isEmpty() && fix == sb->sentFix ? tr("Using computer location")
+                              : gpsd->connected() ? tr("Waiting for computer location") : tr("Computer location is off"));
         gpsHostState->setVisible(gps && sb->gpsHost);
         gpsManualState->setText(QString(sb->manualPosition).replace(',', ", "));
         gpsManualState->setVisible(gps && !sb->gpsHost && !sb->manualPosition.isEmpty());
@@ -522,9 +520,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(sbReplace, &QPushButton::clicked, this, [this, chooseSpringboardImage] {
         const auto image = chooseSpringboardImage();
         if (image.isEmpty()) return;
-        if (QMessageBox::question(this, tr("Replace the Springboard module?"),
-                tr("This discards the ejected module and its mounted MMC images. Export them first to keep them."),
-                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+        if (confirmVerb(this, tr("Replace the Springboard module?"),
+                tr("This discards the ejected module and its mounted MMC images. Export them first to keep them."), tr("Replace")))
             send("springboard-replace", image);
     });
     connect(sbEject, &QPushButton::clicked, this, [this] { send("springboard-eject"); });
@@ -726,16 +723,17 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(phoneSignal, &QSlider::sliderMoved, this, [this](int value) {
         phoneSignalValue->setText(QString::number(value));
     });
-    auto* danaPending = new QLabel(root);
+    danaPending = new QLabel(root);
     danaPending->setObjectName("danaPendingPeripherals"); danaPending->setEnabled(false); connectionsLayout->addWidget(danaPending);
-    connectionsLayout->addWidget(cliePendingRow(root, "cliePendingConnections"));
+    auto* cliePending = cliePendingRow(root, "cliePendingConnections");
+    connectionsLayout->addWidget(cliePending);
     waveLanCard = new QCheckBox(tr("WaveLAN Wi-Fi"), root);
     waveLanCard->setObjectName("waveLanCard");
     connectionsLayout->addWidget(waveLanCard);
     connect(waveLanCard, &QCheckBox::clicked, this, [this](bool inserted) {
         if (!send("wavelan-card", inserted ? "on" : "off")) refresh();
     });
-    auto* netPadConnections = new QWidget(root);
+    netPadConnections = new QWidget(root);
     netPadConnections->setObjectName("netPadPendingConnections");
     auto* netPadConnectionLayout = new QVBoxLayout(netPadConnections);
     netPadConnectionLayout->setContentsMargins(0, 0, 0, 0);
@@ -745,7 +743,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(netPadGsmCard, &QCheckBox::clicked, this, [this](bool inserted) {
         if (!send("netpad-gsm-card", inserted ? "on" : "off")) refresh();
     });
-    auto* fastIrDock = new QLabel(tr("Fast IR dock"), netPadConnections);
+    auto* fastIrDock = new QLabel(greyedTitle(tr("Fast IR dock"), frondFirmware::imageReason()), netPadConnections);
     fastIrDock->setToolTip(tr("The stock ROM supports only SIR for the dock."));
     fastIrDock->setEnabled(false);
     netPadConnectionLayout->addWidget(fastIrDock);
@@ -1086,14 +1084,22 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         displayLayout->addWidget(box);
         return box;
     };
-    QGridLayout *displayGrid, *audioGrid, *controllerGrid, *batteryGrid, *speedGrid;
+    QGridLayout *displayGrid, *audioGrid, *controllerGrid, *batteryGrid, *speedGrid, *keysGrid;
     settingsGroup(tr("Display"), &displayGrid);
     settingsGroup(tr("Audio"), &audioGrid);
     controllerGroup = settingsGroup(tr("Game controller"), &controllerGrid);
     settingsGroup(tr("Battery"), &batteryGrid);
     settingsGroup(tr("Speed"), &speedGrid);
+    keysGroup = settingsGroup(tr("Keys"), &keysGrid);
+    keysGroup->hide();
     auto* grid = new QGridLayout;  // the Connections panel
     connectionsLayout->addLayout(grid);
+    // Sync settings and the standard rows come first; the device's own dock and card rows follow them.
+    for (auto* w : {static_cast<QWidget*>(danaPending), static_cast<QWidget*>(cliePending), static_cast<QWidget*>(waveLanCard),
+                    static_cast<QWidget*>(netPadConnections), static_cast<QWidget*>(ipaqUsbHostPanel)}) {
+        connectionsLayout->removeWidget(w);
+        connectionsLayout->addWidget(w);
+    }
     grid->setHorizontalSpacing(12);
     displayGrid->addWidget(danaControls, 1, 0, 1, 3);
     auto label = [&](const QString& text, int row, QGridLayout* into = nullptr) {
@@ -1389,10 +1395,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     netPadPower->setObjectName("netPadPower");
     siboKeyLayout->addWidget(netPadPower);
     connect(netPadPower, &QPushButton::clicked, this, [this] { send("psion-power"); });
-    displayGrid->addWidget(siboKeys, 11, 0, 1, 3);
-    netPadDisplay = new QLabel(root);
-    netPadDisplay->setObjectName("netPadDisplay");
-    displayGrid->addWidget(netPadDisplay, 16, 0, 1, 3);
+    keysGrid->addWidget(siboKeys, 0, 0);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
     sizeSlider = new SizeBox(root);
@@ -1843,7 +1846,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         netPadGsmState.clear();
         psionPcModemState.clear();
         netBookEthernetState.clear();
-        netPadDisplay->clear();
         geofoxModemState.clear();
         zaurusUsbDriveKnown = zaurusUsbDriveAttached = zaurusUsbDriveStartup = false;
         ipaqUsbHostState.clear();
@@ -2032,12 +2034,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             return;
         }
         if (command == "netpad-display") {
-            if (ok) {
-                const bool portrait = message.section(' ', 1, 1) == "portrait";
-                netPadDisplay->setText(tr("%1 · %2").arg(message.startsWith("transflective") ? tr("Transflective") : tr("Reflective"),
-                                                        portrait ? tr("Portrait") : tr("Landscape")));
-                netPadDisplay->setVisible(frondFirmware::isNetPad(runningDevice));
-            }
             if (stopping) save();
             return;
         }
@@ -2807,9 +2803,8 @@ void MainWindow::refresh() {
     const bool linkedCards = frondFirmware::linkedCards(currentDevice());
     const QString pendingUsb = QString::fromLatin1(deviceProfilePendingUsb5(int(currentDevice())));
     auto* pending = findChild<QLabel*>("danaPendingPeripherals");
-    pending->setText(pendingUsb);
-    pending->setToolTip(int(currentDevice()) == deviceTypePsionSeries7 ? tr("This device has no USB port.") :
-                                                                  frondFirmware::hardwareReason());
+    pending->setText(pendingUsb.isEmpty() ? QString() : greyedTitle(pendingUsb, frondFirmware::hardwareReason()));
+    pending->setToolTip(frondFirmware::hardwareReason());
     pending->setVisible(!pendingUsb.isEmpty());
     updateCliePendingRows(this, currentDevice());
     const int psionModel = int(currentDevice());
@@ -2836,12 +2831,14 @@ void MainWindow::refresh() {
                            (waveLanIn || (netPad && !netPadGsmState.isEmpty() && !gsmInserted) || (netBook && pcSlotFree)));
     waveLanCard->setChecked(waveLanIn);
     waveLanCard->setText(waveLanState == "connected" ? tr("WaveLAN Wi-Fi (connected)") : tr("WaveLAN Wi-Fi"));
-    waveLanCard->setToolTip(series7 ? tr("The stock Series 7 ROM has no WaveLAN driver.") : QString());
+    if (series7) waveLanCard->setText(greyedTitle(tr("WaveLAN Wi-Fi"), frondFirmware::imageReason()));
+    waveLanCard->setToolTip(series7 ? frondFirmware::imageReason() : QString());
     netPadGsmCard->setEnabled(useConnection && (gsmInserted ||
                             (netPadGsmState == "off" && !waveLanState.isEmpty() && !waveLanIn)));
     netPadGsmCard->setChecked(gsmInserted);
     netPadGsmCard->setText(netPadGsmState == "connected" ? tr("GSM/GPRS (connected)") : tr("GSM/GPRS"));
-    netPadGsmCard->setToolTip(netPadGsmState == "unsupported" ? tr("Requires netPad ROM build 247.") : QString());
+    if (netPadGsmState == "unsupported") netPadGsmCard->setText(greyedTitle(tr("GSM/GPRS"), frondFirmware::imageReason()));
+    netPadGsmCard->setToolTip(netPadGsmState == "unsupported" ? tr("Needs netPad ROM build 247.") : QString());
     findChild<QWidget*>("netPadPendingConnections")->setVisible(psionModel == deviceTypePsionNetPad);
     printerPanel->setSupported(caps.usbPrinter, caps.usbWifi);
     printerPanel->setModuleSupported(caps.builtInWifi);
@@ -2964,6 +2961,8 @@ void MainWindow::refresh() {
     {
         QStringList greyed;
         if (!caps.sound) greyed << tr("Sound: %1").arg(frondFirmware::hardwareReason());
+        if (fastAudioToggle->isVisibleTo(this) && !frondAudio::lowLatencyAvailable(currentDevice()))
+            greyed << tr("Low-latency audio: %1").arg(runningRules::notOnDeviceReason());
         audioNote->setText(greyed.join('\n'));
         audioNote->setVisible(!greyed.isEmpty());
     }
@@ -3146,7 +3145,7 @@ void MainWindow::refresh() {
     const bool siena = int(currentDevice()) == deviceTypePsionSiena;
     siboKeys->setVisible(sibo || netPad);
     netPadPower->setVisible(netPad);
-    netPadDisplay->setVisible(netPad && !netPadDisplay->text().isEmpty());
+    keysGroup->setVisible(sibo || netPad);
     siboKeys->findChild<QPushButton*>("sibo-on")->setText(siena ? tr("On/Clear") : tr("On/Esc"));
     const bool workabout = deviceTypeIsWorkabout5(int(currentDevice()));
     siboKeys->findChild<QPushButton*>("sibo-backlight")->setVisible(workabout || deviceTypeSiboHasBacklight5(int(currentDevice())));
@@ -3397,10 +3396,16 @@ void MainWindow::setPanelOpen(bool open) {
             runArea->layout()->invalidate();
             centralWidget()->layout()->invalidate();
             if (layout()) { layout()->invalidate(); layout()->activate(); }
-            if (open) resize(runningRules::windowWidth(baseWidth, true, panelWidthNow()), height());
+            // The Palm follows the window, so a window that would pass the screen edge is held to it and the Palm shrinks to fit.
+            if (open) {
+                const auto* screen = windowHandle() && windowHandle()->screen() ? windowHandle()->screen() : QGuiApplication::primaryScreen();
+                const int room = screen ? screen->availableGeometry().width() - (frameGeometry().width() - width()) : INT_MAX;
+                resize(std::min(runningRules::windowWidth(baseWidth, true, panelWidthNow()), std::max(room, panelWidthNow() + 1)), height());
+            }
             else {
                 // The layout's minimum width settles after the panel is gone.
-                const int target = std::max(1, width() - panelWidthNow());
+                // A window held to the screen goes back to the width it had without the panel.
+                const int target = std::max(1, width() >= baseWidth + panelWidthNow() ? width() - panelWidthNow() : baseWidth);
                 QTimer::singleShot(0, this, [this, target] {
                     if (client.running() && embedded && !panelWasOpen && !isMaximized() && !isFullScreen()) resize(target, height());
                 });
@@ -4048,6 +4053,17 @@ QString MainWindow::sessionFile() const {
 frondSessions::Info MainWindow::infoFor(const QString& path) const { return frondSessions::describe(path); }
 
 namespace {
+// Calls back when the row's palette changes, such as a light or dark switch.
+class RowPaletteWatcher : public QObject {
+ public:
+    RowPaletteWatcher(QObject* parent, std::function<void()> changed) : QObject(parent), changed(std::move(changed)) {}
+    bool eventFilter(QObject*, QEvent* event) override {
+        if (event->type() == QEvent::PaletteChange) changed();
+        return false;
+    }
+ private:
+    std::function<void()> changed;
+};
 // Draws its text on one line, cut with an ellipsis when the row is narrower.
 class ElidedLabel : public QLabel {
  public:
@@ -4109,7 +4125,11 @@ void MainWindow::refreshSessions(const QString& select) {
         auto* second = new ElidedLabel(detail, line);
         second->setObjectName("sessionDetail");
         if (info.old) { name->setEnabled(false); second->setEnabled(false); }
-        else frondDimText::dim(second);
+        else {
+            // The detail follows the row's selection, so a palette change redoes the row's colours, not just the dim.
+            frondDimText::apply(second);
+            line->installEventFilter(new RowPaletteWatcher(line, [this] { QTimer::singleShot(0, this, [this] { updateRowColours(); }); }));
+        }
         name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         second->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         text->addWidget(name); text->addWidget(second);
@@ -4147,8 +4167,12 @@ void MainWindow::updateRowColours() {
             else if (label->objectName() == "sessionDetail" && !selected) frondDimText::apply(label);
             else if (selected && (label->objectName() == "sessionName" || label->objectName() == "sessionDetail")) {
                 auto palette = label->palette();
-                for (auto group : {QPalette::Active, QPalette::Inactive})
-                    palette.setColor(group, QPalette::WindowText, sessionList->palette().color(group, QPalette::HighlightedText));
+                // The label's text role is Text or WindowText depending on the parent's background, so both are set.
+                for (auto group : {QPalette::Active, QPalette::Inactive}) {
+                    const auto colour = sessionList->palette().color(group, QPalette::HighlightedText);
+                    palette.setColor(group, QPalette::WindowText, colour);
+                    palette.setColor(group, QPalette::Text, colour);
+                }
                 label->setPalette(palette);
             }
         }

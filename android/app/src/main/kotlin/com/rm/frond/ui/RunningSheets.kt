@@ -350,7 +350,7 @@ private fun SpringboardGpsRows(gps: SpringboardLocation, ready: Boolean) {
     }
     Header("GPS", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
     val hostEnabled = ready && gps.hostSupported
-    GpsSourceRow("Host GPS", gps.source == SpringboardLocation.Source.HOST, hostEnabled,
+    GpsSourceRow("Phone location", gps.source == SpringboardLocation.Source.HOST, hostEnabled,
         gps.status ?: if (!gps.hostSupported) "Unavailable" else null) {
         if (gps.hasPermission) gps.useHost() else ask.launch(arrayOf(
             android.Manifest.permission.ACCESS_FINE_LOCATION,
@@ -1194,11 +1194,10 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             }
         } else ConnItem("3Fax", false, "Choose a 3Fax ROM when adding the device.") { }
     }
-    if (device.clieHhe) UnavailableRow("USB Data Import", Device.UNSUPPORTED_REASON)
+    if (device.clieHhe) UnavailableRow("USB Data Import", Device.HARDWARE_REASON)
     device.reasonFor(Device.PHS)?.let { UnavailableRow("PHS card", it) }
     if (device.pendingUsb.isNotEmpty()) {
-        val reason = if (device.id == "psion-series7") "This device has no USB port." else Device.HARDWARE_REASON
-        ConnItem(device.pendingUsb, false, reason) { }
+        ConnItem(device.pendingUsb, false, Device.HARDWARE_REASON) { }
     }
     val psionCardIdle = model.busy == null && !model.waitingForGdb
     val psionStorageIn = device.psionSeries7Family && model.stateOf(0) == SdCard.State.INSERTED
@@ -1235,7 +1234,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             reason = if (gsmIn) "Eject the GSM card first." else null,
             onChange = model::changeWaveLan)
     } else if (device.series7) {
-        ConnItem("WaveLAN Wi-Fi", false, "The stock Series 7 ROM has no WaveLAN driver.") { }
+        ConnItem("WaveLAN Wi-Fi", false, Device.IMAGE_REASON) { }
     }
     if (device.netPad) {
         val gsm = model.netPadGsmState
@@ -1244,12 +1243,12 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             enabled = (inserted || gsm == "off" && !waveLanIn) && psionCardIdle,
             note = if (gsm == "connected") "Connected" else null,
             reason = when {
-                gsm == "unsupported" -> "Requires netPad ROM build 247."
+                gsm == "unsupported" -> Device.IMAGE_REASON
                 waveLanIn -> "Eject the WaveLAN card first."
                 else -> null
             },
             onChange = model::changeNetPadGsm)
-        ConnItem("Fast IR dock", false, "The stock ROM supports only SIR for the dock.") { }
+        ConnItem("Fast IR dock", false, Device.IMAGE_REASON) { }
     }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }
 }

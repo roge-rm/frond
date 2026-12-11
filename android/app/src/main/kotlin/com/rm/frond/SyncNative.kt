@@ -47,10 +47,8 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         fun serialHotSync(device: Device): Boolean =
             device.serialPort && (cradleHotSync(device) || device.id == "sony-clie-ux50")
 
-        fun serialChoiceLabel(device: Device, choice: String, label: String): String =
-            if (device.id == "sony-clie-ux50" && choice == InfraredChoice.SYNC_MANAGER)
-                "Sync Manager (Frond Serial helper required)"
-            else label
+        // The row names stay as they are; the Frond Serial helper isn't something the app can detect.
+        fun serialChoiceLabel(device: Device, choice: String, label: String): String = label
 
         fun usbHotSync(device: Device): Boolean = device.usb && (cradleHotSync(device) || device.nandBoot || device.clieHhe)
 

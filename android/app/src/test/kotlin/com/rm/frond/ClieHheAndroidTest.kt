@@ -15,7 +15,7 @@ class ClieHheAndroidTest {
         assertEquals(setOf("sony-clie-ux40", "sony-clie-ux50", "sony-clie-th55", "sony-clie-vz90"),
             clies.map { it.id }.toSet())
         for (device in clies) {
-            assertEquals(device.id, "Split ROM ZIP archive", device.firmwareLabel)
+            assertEquals(device.id, "Split ROM ZIP", device.firmwareLabel)
             assertFalse(device.id, device.hasSecondaryNand)
             assertTrue(device.id, device.headphonesSupported)
             assertEquals(device.id, Engine.FAST, device.defaultEngine)
