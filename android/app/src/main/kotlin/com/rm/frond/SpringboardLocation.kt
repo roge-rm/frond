@@ -120,7 +120,7 @@ internal class SpringboardLocation(
         if (!foreground || source != Source.HOST || gps == null || !hostSupported || !hasPermission) {
             stopListening()
             status = if (source == Source.HOST && foreground) {
-                if (hostSupported) "Precise location permission is needed" else "Host GPS unavailable"
+                if (hostSupported) "Precise location permission is needed" else "Phone location unavailable"
             } else null
             return
         }
@@ -129,11 +129,11 @@ internal class SpringboardLocation(
             gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, this, Looper.getMainLooper())
             listening = true
             providerEnabled = gps.isProviderEnabled(LocationManager.GPS_PROVIDER)
-            status = if (providerEnabled) "Waiting for host GPS" else "Host GPS is off"
+            status = if (providerEnabled) "Waiting for phone location" else "Phone location is off"
         } catch (_: SecurityException) {
             status = "Precise location permission is needed"
         } catch (_: IllegalArgumentException) {
-            status = "Host GPS unavailable"
+            status = "Phone location unavailable"
         }
     }
 
@@ -161,11 +161,11 @@ internal class SpringboardLocation(
                 if (!listening || !providerEnabled || source != Source.HOST) return@withLock
                 val reply = command("fix ${location.latitude},${location.longitude}")
                 if (reply.ok && listening && providerEnabled) {
-                    status = "Using host GPS"
+                    status = "Using phone location"
                     expires?.cancel()
                     expires = scope.launch {
                         delay(15_000L)
-                        status = "Waiting for host GPS"
+                        status = "Waiting for phone location"
                         clearFix()
                     }
                 }
@@ -176,13 +176,13 @@ internal class SpringboardLocation(
     override fun onProviderEnabled(provider: String) {
         if (!listening) return
         providerEnabled = true
-        status = "Waiting for host GPS"
+        status = "Waiting for phone location"
     }
 
     override fun onProviderDisabled(provider: String) {
         if (!listening) return
         providerEnabled = false
-        status = "Host GPS is off"
+        status = "Phone location is off"
         clearFix()
     }
 

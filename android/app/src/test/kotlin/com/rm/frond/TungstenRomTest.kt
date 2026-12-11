@@ -37,7 +37,7 @@ class TungstenRomTest {
         assertEquals(TungstenRom.Split.TUNGSTEN_T, TungstenRom.identify(picked))
         assertEquals("This is Palm Tungsten T firmware. Choose Palm Tungsten T.",
             TungstenRom.preparePicked(picked, Device.ZIRE72) { true })
-        assertEquals("The Palm Tungsten T isn't supported yet.", TungstenRom.preparePicked(picked, null) { false })
+        assertEquals("The Palm Tungsten T isn't supported yet. Choose another device.", TungstenRom.preparePicked(picked, null) { false })
         assertNull(TungstenRom.preparePicked(picked, null) { true })
         assertEquals(8L shl 20, picked.length())
         assertFalse(File(picked.path + ".rom").exists())
@@ -57,7 +57,7 @@ class TungstenRomTest {
 
     @Test fun earlySplitIsStillRejected() {
         val early = firmware("Tungsten-T/Palm-TungstenT_earlyOS.split_.zip")
-        assertEquals("The early Tungsten T ROM is unsupported.", TungstenRom.preparePicked(early, null) { true })
+        assertEquals("The early Tungsten T ROM is unsupported. Choose a later Tungsten T ROM.", TungstenRom.preparePicked(early, null) { true })
     }
 
     @Test fun t2SplitHasItsOwnFirmwareIdentity() {

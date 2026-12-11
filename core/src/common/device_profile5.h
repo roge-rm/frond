@@ -90,13 +90,14 @@ struct DeviceFrontend5 {
 };
 
 // The picker's groups, in the order it lists them. psion isn't listed until a Psion is offered.
-enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft };
-inline constexpr DeviceGroup5 deviceGroups5[] = {DeviceGroup5::palmOs5, DeviceGroup5::palmClassic, DeviceGroup5::sonyClie,
+enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft, handspring };
+inline constexpr DeviceGroup5 deviceGroups5[] = {DeviceGroup5::palmOs5, DeviceGroup5::palmClassic, DeviceGroup5::handspring, DeviceGroup5::sonyClie,
     DeviceGroup5::tapwave, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion, DeviceGroup5::microsoft};
 inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
     switch (group) {
         case DeviceGroup5::palmOs5: return "Palm OS 5";
         case DeviceGroup5::palmClassic: return "Palm classic";
+        case DeviceGroup5::handspring: return "Handspring";
         case DeviceGroup5::sonyClie: return "Sony CLIÉ";
         case DeviceGroup5::tapwave: return "Tapwave";
         case DeviceGroup5::hp: return "HP";
@@ -439,7 +440,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "iiix", 160, 160, 60, 55, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "iiix"},
      0, 0, 16580608},
-    {deviceTypeVisor, "visor", "Handspring Visor", DeviceGroup5::palmClassic, 199909,
+    {deviceTypeVisor, "visor", "Handspring Visor", DeviceGroup5::handspring, 199909,
      DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::ez328, DeviceArt::visor,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
@@ -449,7 +450,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 16580608},
-    {deviceTypeVisorDeluxe, "visor-deluxe", "Handspring Visor Deluxe", DeviceGroup5::palmClassic, 199909,
+    {deviceTypeVisorDeluxe, "visor-deluxe", "Handspring Visor Deluxe", DeviceGroup5::handspring, 199909,
      DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::ez328, DeviceArt::visorDeluxe,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
@@ -459,7 +460,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 16580608},
-    {deviceTypeVisorSolo, "visor-solo", "Handspring Visor Solo", DeviceGroup5::palmClassic, 199911,
+    {deviceTypeVisorSolo, "visor-solo", "Handspring Visor Solo", DeviceGroup5::handspring, 199911,
      DeviceCohort5::ez68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::ez328, DeviceArt::visorSolo,
      {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false,
@@ -469,7 +470,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 16580608},
-    {deviceTypeVisorPlatinum, "visor-platinum", "Handspring Visor Platinum", DeviceGroup5::palmClassic, 200010,
+    {deviceTypeVisorPlatinum, "visor-platinum", "Handspring Visor Platinum", DeviceGroup5::handspring, 200010,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorPlatinum,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
@@ -479,7 +480,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeVisorEdge, "visor-edge", "Handspring Visor Edge", DeviceGroup5::palmClassic, 200103,
+    {deviceTypeVisorEdge, "visor-edge", "Handspring Visor Edge", DeviceGroup5::handspring, 200103,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorEdge,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
@@ -489,7 +490,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "visor", 160, 160, 60, 63, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeVisorPrism, "visor-prism", "Handspring Visor Prism", DeviceGroup5::palmClassic, 200010,
+    {deviceTypeVisorPrism, "visor-prism", "Handspring Visor Prism", DeviceGroup5::handspring, 200010,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorPrism,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
@@ -499,7 +500,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeVisorNeo, "visor-neo", "Handspring Visor Neo", DeviceGroup5::palmClassic, 200109,
+    {deviceTypeVisorNeo, "visor-neo", "Handspring Visor Neo", DeviceGroup5::handspring, 200109,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorNeo,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
@@ -509,7 +510,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeVisorPro, "visor-pro", "Handspring Visor Pro", DeviceGroup5::palmClassic, 200109,
+    {deviceTypeVisorPro, "visor-pro", "Handspring Visor Pro", DeviceGroup5::handspring, 200109,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::visorPro,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
@@ -519,7 +520,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "visor", 160, 160, 60, 62, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeTreo90, "treo-90", "Handspring Treo 90", DeviceGroup5::palmClassic, 200205,
+    {deviceTypeTreo90, "treo-90", "Handspring Treo 90", DeviceGroup5::handspring, 200205,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::romHeader68k,
      0x68737072 /* hspr */, 0x73686570 /* shep */, DeviceBoard5::vz328, DeviceArt::treo90,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
@@ -529,7 +530,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "treo90", 160, 160, 0, 107, "Date Book|Contacts|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeTreo180, "treo-180", "Handspring Treo 180", DeviceGroup5::palmClassic, 200202,
+    {deviceTypeTreo180, "treo-180", "Handspring Treo 180", DeviceGroup5::handspring, 200202,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo180,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
@@ -540,7 +541,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "treo180", 160, 160, 0, 107, "Phone|Date Book|Blazer|SMS",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeTreo180g, "treo-180g", "Handspring Treo 180g", DeviceGroup5::palmClassic, 200202,
+    {deviceTypeTreo180g, "treo-180g", "Handspring Treo 180g", DeviceGroup5::handspring, 200202,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo180g,
      {.network = false, .keyboard = false, .serial = true, .usb = true, .fastAudio = false,
@@ -551,7 +552,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "treo180g", 160, 160, 60, 39, "Phone|Date Book|Blazer|SMS",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeTreo270, "treo-270", "Handspring Treo 270", DeviceGroup5::palmClassic, 200205,
+    {deviceTypeTreo270, "treo-270", "Handspring Treo 270", DeviceGroup5::handspring, 200205,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo270,
      {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
@@ -562,7 +563,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "treo270", 160, 160, 0, 107, "Phone|Date Book|Blazer|SMS",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, false, false, "", "visor"},
      0, 0, 33161216},
-    {deviceTypeTreo300, "treo-300", "Handspring Treo 300", DeviceGroup5::palmClassic, 200208,
+    {deviceTypeTreo300, "treo-300", "Handspring Treo 300", DeviceGroup5::handspring, 200208,
      DeviceCohort5::vz68k, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::vz328, DeviceArt::treo300,
      {.network = true, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
@@ -1026,7 +1027,7 @@ inline bool deviceKeyboardChoice5(int32_t deviceType) {
     return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeTG50 || deviceTypeIsClieUx5(deviceType) ||
            deviceType == deviceTypeTreo650 || deviceType == deviceTypeH4350 ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypeMicrosoftDeviceEmulator ||
-           deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType);
+           (deviceTypeIsPsionEpoc5(deviceType) && deviceType != deviceTypePsionNetPad) || deviceTypeIsSibo5(deviceType);
 }
 
 // Identify the Z22 by the IPL and SPL on the statically mapped boot pages. The user store
@@ -1128,7 +1129,7 @@ inline bool deviceProfileHasVoiceKey5(int32_t deviceType) {
 // The disabled USB entry in Connections. The Dana computer port and the remaining
 // VZ cradle ports need their USB device controllers.
 inline const char* deviceProfilePendingUsb5(int32_t deviceType) {
-    if (deviceTypeIsPsionThera5(deviceType)) return "USB";
+    if (deviceType == deviceTypePsionNetBook) return "USB";
     const auto* profile = deviceProfile5(deviceType);
     if (!profile || profile->board != DeviceBoard5::vz328 || profile->capabilities.usb) return "";
     return deviceTypeIsDana5(deviceType) ? "USB computer" : "USB HotSync";
@@ -1804,9 +1805,10 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(hhe, DeviceHardware5::battery) | bit(hhe && caps.ledColours, DeviceHardware5::indicators) |
            bit((caps.network || deviceProfileHasPalmSdioWifi5(p.deviceType)) && !deviceTypeIsZaurus5(p.deviceType),
                DeviceHardware5::network) |
-           // The Dana and the Treo have their own keyboards.
+           // The Dana and the Treos have their own keyboards.
            bit(palmOs && caps.keyboard && caps.infrared && !hhe && !deviceTypeIsDana5(p.deviceType) &&
-               p.board != DeviceBoard5::pxa270Treo650, DeviceHardware5::infraredKeyboard) |
+               p.board != DeviceBoard5::pxa270Treo650 && p.deviceType != deviceTypeTreo90 &&
+               !deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::infraredKeyboard) |
            bit(caps.serial, DeviceHardware5::serial) |
            bit(caps.usb && p.deviceType != deviceTypeH4350, DeviceHardware5::usb) |
            bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
@@ -1821,10 +1823,69 @@ inline uint32_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
 // What the device has that Frond doesn't run yet; anything else it doesn't run, it doesn't have. Palm made
 // the Portable Keyboard for the V, m100 and m500 connectors too, and Frond only runs the cradle-port one.
 // It never fit the Pilot 1000 and 5000. Every device with infrared can take an infrared keyboard, except
-// those with a full keyboard of their own: the Zaurus, the Psions, Osaris and Geofox, the HP 360LX and the Dana.
+// those with a full keyboard of their own: the Zaurus, the Psions, Osaris and Geofox, the HP 360LX, the Dana,
+// the Treo 90 to 300 and the CLIÉ UX40 and UX50.
 inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
     return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) || deviceTypeIsSibo5(deviceType) ||
-           deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType);
+           deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType) || deviceType == deviceTypeTreo90 ||
+           deviceTypeIsTreoPhone5(deviceType) || deviceTypeIsClieUx5(deviceType);
+}
+// The Cloudpilot device ID for a 68k device type, null for the others.
+inline const char* deviceProfileCloudpilotId5(int32_t deviceType) {
+    switch (deviceType) {
+        case deviceTypePilotProfessional:
+        case deviceTypePilotPersonal: return "PalmPilot";
+        case deviceTypePilot1000:
+        case deviceTypePilot5000: return "Pilot";
+        case deviceTypePilot2MbUpgrade: return "PalmPilotGordon";
+        case deviceTypePilotOriginal2MbUpgrade: return "PilotGordon";
+        case deviceTypePalmIII: return "PalmIII";
+        case deviceTypeIIIx: return "PalmIIIx";
+        case deviceTypeIIIe: return "PalmIIIe";
+        case deviceTypeIIIxe: return "PalmIIIxe";
+        case deviceTypeVisor: return "Visor";
+        case deviceTypeVisorDeluxe: return "VisorDeluxe";
+        case deviceTypeVisorSolo: return "VisorSolo";
+        case deviceTypeVisorPlatinum: return "VisorPlatinum";
+        case deviceTypeVisorEdge: return "VisorEdge";
+        case deviceTypeVisorPrism: return "VisorPrism";
+        case deviceTypeVisorNeo: return "VisorNeo";
+        case deviceTypeVisorPro: return "VisorPro";
+        case deviceTypeTreo90: return "Treo90";
+        case deviceTypeTreo180: return "Treo180";
+        case deviceTypeTreo180g: return "Treo180g";
+        case deviceTypeTreo270: return "Treo270";
+        case deviceTypeTreo300: return "Treo300";
+        case deviceTypeV: return "PalmV";
+        case deviceTypeVx: return "PalmVx";
+        case deviceTypeM100: return "PalmM100";
+        case deviceTypeM105: return "PalmM105";
+        case deviceTypeM125: return "PalmM125";
+        // The WorkPad c500 is an m500 sold by IBM, on the same ROM.
+        case deviceTypeM500: case deviceTypeC500: return "PalmM500";
+        case deviceTypeIIIc: return "PalmIIIc";
+        case deviceTypeM505: return "PalmM505";
+        case deviceTypeM515: return "PalmM515";
+        case deviceTypeM130: return "PalmM130";
+        case deviceTypeM520: return "PalmM520";
+        case deviceTypeT415: return "PEG-T400";
+        case deviceTypeDana: return "AlphaSmartDana";
+        case deviceTypeDanaWireless: return "DanaWireless";
+        default: return nullptr;
+    }
+}
+// Whether Charging reaches the guest. The 68k devices take it only where Cloudpilot's
+// EmDevice::BatteryChargingSupported does: the ones with a modelled charger input or dock status. The
+// Palm III, the Pilots, the Visors except the Edge, the Treos and the other 68k Palms don't. Devices run
+// by the other cores take it.
+inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
+    if (!deviceProfileCloudpilotId5(p.deviceType)) return true;
+    switch (p.deviceType) {
+        case deviceTypeVisorEdge: case deviceTypeIIIc: case deviceTypeV: case deviceTypeVx: case deviceTypeM130:
+        case deviceTypeDana: case deviceTypeDanaWireless: case deviceTypeM500: case deviceTypeC500:
+        case deviceTypeM505: case deviceTypeM515: case deviceTypeM520: case deviceTypeT415: return true;
+        default: return false;
+    }
 }
 inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     uint32_t pending = p.deviceType == deviceTypeH4350 ? uint32_t(DeviceHardware5::usb) : 0;
@@ -1862,7 +1923,7 @@ inline uint32_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.capabilities.infrared && !deviceProfileFullKeyboard5(p.deviceType))
         pending |= uint32_t(DeviceHardware5::infraredKeyboard);
     if (deviceProfileRuns68k5(p.deviceType) && p.capabilities.serial && !deviceTypeIsPilot5(p.deviceType) &&
-        (p.group == DeviceGroup5::palmClassic || p.group == DeviceGroup5::ibm))
+        (p.group == DeviceGroup5::palmClassic || p.group == DeviceGroup5::handspring || p.group == DeviceGroup5::ibm))
         pending |= uint32_t(DeviceHardware5::serialKeyboard);
     return pending & ~deviceProfileSupportedHardware5(p);
 }

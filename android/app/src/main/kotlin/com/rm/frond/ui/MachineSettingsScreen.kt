@@ -162,10 +162,10 @@ fun MachineSettingsScreen(model: HomeModel) {
                     val pick = draft.psionBoot
                     Header("Boot images")
                     if (draft.device.netBook) {
-                        SetupImagePicker("OS.IMG or nb_450uk.zip", pick.uri) { pickPsionBoot.launch(arrayOf("*/*")) }
-                        SetupImagePicker("Existing CompactFlash image (optional)", pick.existingCf) { pickPsionCf.launch(arrayOf("*/*")) }
+                        SetupImagePicker("OS image (OS.IMG or ZIP)", pick.uri) { pickPsionBoot.launch(arrayOf("*/*")) }
+                        SetupImagePicker("CompactFlash image (optional)", pick.existingCf) { pickPsionCf.launch(arrayOf("*/*")) }
                         if (pick.existingCf != null) TextButton(onClick = { model.choosePsionBoot { it.copy(existingCf = null) } }) {
-                            Text("Create a new CompactFlash card")
+                            Text("Clear CompactFlash image")
                         }
                     } else {
                         Choice("Boot source", pick.source, PsionProImages.Source.entries, { it.label }) { source ->
@@ -418,7 +418,8 @@ fun MachineSettingsScreen(model: HomeModel) {
                 }
                 if (!editing && draft.device.psionRamSizes.isNotEmpty()) {
                     val sizes = draft.device.psionRamSizes
-                    Choice("RAM", draft.settings.strongArmRamMib.takeIf { it in sizes } ?: sizes.first(), sizes, { "$it MiB" }) {
+                    Choice("RAM", draft.settings.strongArmRamMib.takeIf { it in sizes } ?: 0, listOf(0) + sizes,
+                        { if (it == 0) "Default" else "$it MiB" }) {
                         model.changeMachineSettings(draft.settings.copy(strongArmRamMib = it))
                     }
                 }
@@ -459,7 +460,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 PendingAudioRows(draft.device)
                 if (draft.device.zodiac) MachineMusicRows(draft.settings, { model.changeMachineSettings(it) }) { model.importSoundFont(it) }
                 Header("Battery", Modifier.padding(top = 16.dp))
-                MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.externalPower) {
+                MachineBatteryRows(draft.settings, false, null, externalPower = draft.device.externalPower, chargingEmulated = draft.device.chargingEmulated) {
                     model.changeMachineSettings(it)
                 }
                 if (rows.speed || rows.engine) Header("Speed", Modifier.padding(top = 16.dp))
@@ -468,14 +469,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe)
                     Header("Connections", Modifier.padding(top = 16.dp))
-                if (draft.device.clieHhe) {
-                    draft.device.reasonFor(Device.INFRARED)?.let { UnavailableRow("Infrared", it) }
-                    draft.device.reasonFor(Device.SERIAL)?.let { UnavailableRow("Serial port", it) }
-                    draft.device.reasonFor(Device.USB)?.let { UnavailableRow("USB HotSync", it) }
-                    draft.device.reasonFor(Device.BLUETOOTH)?.let { UnavailableRow("Bluetooth", it) }
-                    UnavailableRow("USB Data Import", Device.UNSUPPORTED_REASON)
-                    draft.device.reasonFor(Device.PHS)?.let { UnavailableRow("PHS card", it) }
-                }
+                if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
                 if (draft.device.infrared) {
                     val choices = remember(draft.device, draft.settings.infrared, draft.settings.irSync) {
                         InfraredChoice.infraredChoices(draft.settings.infrared, LinkStore.choices(InfraredChoice.folder(context)), draft.device.irPhone,
@@ -484,11 +478,20 @@ fun MachineSettingsScreen(model: HomeModel) {
                     val phoneGreyed = draft.device.irPhoneGreyed
                     val current = draft.settings.infrared.takeIf { value -> choices.any { it.first == value } &&
                         !(value == InfraredChoice.PHONE && phoneGreyed != null) } ?: InfraredChoice.OFF
-                    Choice("Infrared", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
+                    Choice("Infrared beaming", current, choices.map { it.first }, { v -> choices.first { it.first == v }.second },
                         { v -> phoneGreyed.takeIf { v == InfraredChoice.PHONE } }) {
                         model.changeMachineSettings(draft.settings.copy(infrared = it))
                     }
                     MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(infrared = it)) }
+                }
+                if (draft.device.bluetooth && th55Bluetooth == false) UnavailableRow("Bluetooth", Device.IMAGE_REASON)
+                if (draft.device.bluetooth && th55Bluetooth != false) {
+                    val choices = remember(draft.device, draft.settings.bluetooth) {
+                        BluetoothChoice.choices(draft.settings.bluetooth, LinkStore.choices(InfraredChoice.folder(context)))
+                    }
+                    Choice("Bluetooth", draft.settings.bluetooth, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
+                        model.changeMachineSettings(draft.settings.copy(bluetooth = it))
+                    }
                 }
                 val faxFitted = draft.device.threeFax && (draft.siboAccessories.fax != null ||
                     draft.sessionId?.let { com.rm.frond.SiboAccessories.faxFitted(com.rm.frond.Sessions.machine(context, it)) } == true)
@@ -509,15 +512,13 @@ fun MachineSettingsScreen(model: HomeModel) {
                     }
                     MachineListenFields(current) { model.changeMachineSettings(draft.settings.copy(serial = it)) }
                 }
-                if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
-                if (draft.device.bluetooth && th55Bluetooth == false) UnavailableRow("Bluetooth", Device.IMAGE_REASON)
-                if (draft.device.bluetooth && th55Bluetooth != false) {
-                    val choices = remember(draft.device, draft.settings.bluetooth) {
-                        BluetoothChoice.choices(draft.settings.bluetooth, LinkStore.choices(InfraredChoice.folder(context)))
-                    }
-                    Choice("Bluetooth", draft.settings.bluetooth, choices.map { it.first }, { v -> choices.first { it.first == v }.second }) {
-                        model.changeMachineSettings(draft.settings.copy(bluetooth = it))
-                    }
+                if (draft.device.clieHhe) {
+                    draft.device.reasonFor(Device.INFRARED)?.let { UnavailableRow("Infrared beaming", it) }
+                    draft.device.reasonFor(Device.SERIAL)?.let { UnavailableRow("Serial port", it) }
+                    draft.device.reasonFor(Device.USB)?.let { UnavailableRow("USB HotSync", it) }
+                    draft.device.reasonFor(Device.BLUETOOTH)?.let { UnavailableRow("Bluetooth", it) }
+                    UnavailableRow("USB Data Import", Device.HARDWARE_REASON)
+                    draft.device.reasonFor(Device.PHS)?.let { UnavailableRow("PHS card", it) }
                 }
             }
         }

@@ -118,6 +118,7 @@ int main() {
                   << ",\"runs_68k\":" << (deviceProfileRuns68k5(p.deviceType) ? "true" : "false")
                   << ",\"hot_sync_button\":" << (deviceProfileHasHotSyncButton5(p.deviceType) ? "true" : "false")
                   << ",\"voice_key\":" << (deviceProfileHasVoiceKey5(p.deviceType) ? "true" : "false")
+                  << ",\"charging_emulated\":" << (deviceProfileChargingEmulated5(p) ? "true" : "false")
                   << ",\"pending_usb\":" << std::quoted(deviceProfilePendingUsb5(p.deviceType))
                   << ",\"hardware_present\":" << hardwareList(deviceProfilePresentHardware5(p))
                   << ",\"hardware_supported\":" << hardwareList(deviceProfileSupportedHardware5(p))

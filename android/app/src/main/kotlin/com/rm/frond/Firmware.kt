@@ -800,10 +800,10 @@ object Firmware {
         val clieImage = clieHheImage(nor)
         if (device.clieHhe || clieImage != null) return when {
             clieImage == null -> CLIE_HHE_CHOOSE
-            clieImage.device.id != device.id -> "This firmware is for the ${clieImage.device.label}."
+            clieImage.device.id != device.id -> "This firmware is for the ${clieImage.device.label}. Choose ${clieImage.device.label}."
             nand != null -> "This machine takes one firmware archive."
             !clieImage.supported && unsupported?.tolerate() != true ->
-                "This Sony CLIÉ archive does not match the supported firmware."
+                "This Sony CLIÉ archive does not match the supported firmware. Choose the original split ROM ZIP."
             else -> null
         }
         val ipaqUpdate = ipaq210Update(nor)

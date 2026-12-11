@@ -17,7 +17,7 @@ class Ipaq210FirmwareTest {
 
     @Test fun pickerTakesOneUpdate() {
         assertTrue(device in Device.shown)
-        assertEquals("HPImage.bin", device.firmwareLabel)
+        assertEquals("Firmware image (HPImage.bin)", device.firmwareLabel)
         assertFalse(device.hasSecondaryNand)
         assertEquals(listOf("--device", "hp-ipaq-210"), device.coreFlags)
         assertEquals(Firmware.IPAQ210_IMAGE.bytes, Firmware.pickLimit(device))

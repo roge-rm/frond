@@ -258,7 +258,7 @@ fun MachineContrastRow(settings: MachineSettings, listStyle: Boolean, onChange: 
 // the core said about the running machine: nothing changes until it answers, and an unavailable battery greys all of
 // it; a machine that can't charge greys Charging, keeping the saved choice. Edit settings passes null.
 @Composable
-fun MachineBatteryRows(settings: MachineSettings, listStyle: Boolean, info: BatteryInfo?, externalPower: Boolean = false, onChange: (MachineSettings) -> Unit) {
+fun MachineBatteryRows(settings: MachineSettings, listStyle: Boolean, info: BatteryInfo?, externalPower: Boolean = false, chargingEmulated: Boolean = true, onChange: (MachineSettings) -> Unit) {
     val usable = info == null || (info.known && info.supported)
     val faded = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
     if (usable) {
@@ -270,7 +270,7 @@ fun MachineBatteryRows(settings: MachineSettings, listStyle: Boolean, info: Batt
     if (settings.batteryMode == BatteryMode.LEVEL) MachineBatteryLevelRow(settings, listStyle, usable, onChange)
     if (settings.batteryMode != BatteryMode.HOST) {
         MachineSwitchRow(if (externalPower) "External power" else "Charging", settings.batteryCharging, listStyle,
-            usable && (info?.chargingSupported ?: true),
+            usable && (info?.chargingSupported ?: chargingEmulated),
             reason = if (usable) Device.HARDWARE_REASON else null) {
             onChange(settings.copy(batteryCharging = it))
         }

@@ -21,13 +21,13 @@ internal object TungstenRom {
         Split.UNKNOWN -> null
         Split.TUNGSTEN_T -> prepareStock(file, device, offered, deviceId, "Palm Tungsten T")
         Split.TUNGSTEN_T2 -> prepareStock(file, device, offered, t2DeviceId, "Palm Tungsten T2")
-        Split.EARLY_T -> "The early Tungsten T ROM is unsupported."
+        Split.EARLY_T -> "The early Tungsten T ROM is unsupported. Choose a later Tungsten T ROM."
     }
 
     private fun prepareStock(file: File, device: Device?, offered: (String) -> Boolean, id: String, label: String): String? =
         when {
             device != null && device.id != id -> "This is $label firmware. Choose $label."
-            !offered(id) -> "The $label isn't supported yet."
+            !offered(id) -> "The $label isn't supported yet. Choose another device."
             else -> {
                 val rom = File(file.path + ".rom")
                 try {
