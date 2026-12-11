@@ -5383,6 +5383,10 @@ uint64_t jitKeepStoreDrops() { return stats.keepStoreDrops; }
 uint64_t jitMapDrops() { return stats.mapChanged; }
 uint64_t jitTtbEvicts() { return stats.ttbEvicts; }
 uint64_t jitPageResumes() { return stats.resumes; }
+void jitWordHideStats(uint64_t *hidden, uint64_t *shown) {
+    *hidden = stats.wordHidden;
+    *shown = stats.wordShown;
+}
 void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes) {
     *guardExits = stats.guardExits;
     *parkedResumes = stats.fillResumes + stats.slotResumes + stats.codeHideBacks;
