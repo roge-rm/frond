@@ -152,8 +152,14 @@ uint64_t jitMapDrops();
 uint64_t jitTtbEvicts();
 uint64_t jitPageResumes();
 // ARM920T FCSE page guard exits, and parked pages resumed without one (by the store that put their entry back or
-// their PID's return), all JITs (tests).
+// their PID's return) or kept live by the word hide (their entry put back as it was), all JITs (tests).
 void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes);
+// Word hide: entries hidden by slot clears and shown again, and the code side's hides, put-backs as the copy held
+// and stale-copy checks (both levels, all JITs; tests).
+struct JitWordHideStats {
+    uint64_t hidden, shown, codeHides, codeBacks, codeSyncs;
+};
+JitWordHideStats jitWordHideStats();
 // Sends stores to the RAM pages in [host, host + size) back through the callbacks.
 void jitWriteProtect(FrondJit *jit, const uint8_t *host, uint32_t size);
 // The same for the one RAM page at hostPage, after a line of it was flagged.

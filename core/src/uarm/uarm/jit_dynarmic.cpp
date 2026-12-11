@@ -81,6 +81,16 @@ struct LineCache {
         if (LookupCacheOn()) s = {key, it->second};
         return it->second;
     }
+    // Find that remembers a missing key too: every insert into map has to Erase its key.
+    template <typename M>
+    V FindOrNone(const M &map, uint32_t key) {
+        Slot &s = At(key);
+        if (s.key == key) return s.value;
+        const auto it = map.find(key);
+        const V v = it == map.end() ? none : it->second;
+        if (LookupCacheOn()) s = {key, v};
+        return v;
+    }
     void Erase(uint32_t key) {
         if (Slot &s = At(key); s.key == key) s = {};
     }
@@ -146,6 +156,10 @@ struct Stats {
     // WinCE slot gates: code pages the slot HLE's clear suspended without a mapping check, those its restore resumed
     // with their walk unchanged, and those it left to their guard.
     uint64_t slotGated = 0, slotGateResumes = 0, slotGateMisses = 0;
+    // Word hide: fault stores that hid a first-level word's entries, entries hidden, shown again, dropped at the show
+    // (a walk word moved) and dropped by another store; code-side stores left to CheckHidden and checks it marked.
+    uint64_t wordHides = 0, wordHidden = 0, wordShown = 0, wordHideMisses = 0, wordHideDrops = 0, codeHides = 0,
+             codeHideChecks = 0, codeHideBacks = 0, codeHideSyncs = 0, lazyReads = 0;
     uint64_t trapAborts = 0;  // WinCE API trap prefetch aborts taken inside the run (Env::TrapAbort)
     // Data aborts of generated code's loads and stores taken inside the run (Env::AbortInRun): all of them, those
     // whose handler and slot restore then ran there and the access went again, and those that ended the run.
@@ -301,6 +315,13 @@ struct Stats {
         if (pidInRun || tlbInRun)
             fprintf(stderr, "jit: pid writes in run %llu tlb flushes in run %llu\n", (unsigned long long)pidInRun,
                     (unsigned long long)tlbInRun);
+        if (wordHides || codeHides)
+            fprintf(stderr, "jit: word hide stores %llu hidden %llu shown %llu misses %llu drops %llu code %llu checks %llu backs %llu syncs %llu\n",
+                    (unsigned long long)wordHides, (unsigned long long)wordHidden, (unsigned long long)wordShown,
+                    (unsigned long long)wordHideMisses, (unsigned long long)wordHideDrops,
+                    (unsigned long long)codeHides, (unsigned long long)codeHideChecks,
+                    (unsigned long long)codeHideBacks, (unsigned long long)codeHideSyncs);
+        if (lazyReads) fprintf(stderr, "jit: word hide lazy reads %llu\n", (unsigned long long)lazyReads);
         if (slotGated)
             fprintf(stderr, "jit: wince slot gates gated %llu resumed %llu misses %llu\n",
                     (unsigned long long)slotGated, (unsigned long long)slotGateResumes,
@@ -759,6 +780,9 @@ struct Env final : public A32::UserCallbacks {
         uint8_t offset[kJitPageWords] = {};
         uint16_t line[kJitPageWords] = {};
         uint32_t value[kJitPageWords] = {};
+        // Word hide (HideWord): the page table entry, taken out while the first-level word its walk read is a fault
+        // entry; the entry stays in its list and keep lines. Null for a live entry.
+        uint8_t *hidden = nullptr;
     };
     // Two lists per domain (and one pair for an unknown domain): entries at 32 MB and up (even), below (odd).
     std::array<std::vector<Filled>, 2 * (MMU_DOMAIN_UNKNOWN + 1)> filled;
@@ -922,6 +946,7 @@ struct Env final : public A32::UserCallbacks {
         // A new fill with no record yet: NoteFilled marks its list straight after.
         const bool fresh = keepOn && !(*pages)[page] && (recordAt.empty() || recordAt[page] == kNoRecord);
         (*pages)[page] = entry;
+        if (entry && page >> 8 < wordHides.size()) NoteLive(page);
         if (entry && !(uintptr_t(entry) & 1) && !fresh) DomainGains(page);
         if (writeWords) (*writeWords)[page] = nullptr;
 #ifdef __aarch64__
@@ -1077,12 +1102,13 @@ struct Env final : public A32::UserCallbacks {
         bool dirty = false;
         bool touched = false;  // in touchedLines
         uint16_t words = 0;  // the words walks read, a bit per word; only these count as a change
+        uint16_t hidden = 0;  // words HideCodeAt left cleared, a bit per word; CheckHidden owes their pages a check
         uint8_t copy[64];
         std::vector<uint32_t> pages;
         // Whether a word walks read differs from the copy.
         bool Moved() const {
             if (std::memcmp(host, copy, sizeof(copy)) == 0) return false;
-            for (uint32_t m = words; m; m &= m - 1) {
+            for (uint32_t m = words & ~hidden; m; m &= m - 1) {
                 const unsigned at = unsigned(__builtin_ctz(m)) * 4;
                 if (std::memcmp(host + at, copy + at, 4)) return true;
             }
@@ -1228,10 +1254,19 @@ struct Env final : public A32::UserCallbacks {
     // va: an address in the code page (an MVA page on the ARM920T) at the code's offset. page: the code
     // page's key (with TTB tags, the tag above the page).
     void NoteCodeAt(uint32_t page, uint32_t va, bool atMva = false) {
+        // Code read at a slot's MVA while words of the slot are hidden: settle them as the slot's PID return would,
+        // and stop the run after this block for the mapping check.
+        if (atMva) {
+            const uint32_t slot = (PageOf(page) >> 13) & 127;
+            if (!codeHiddenAt[slot].empty() && CheckHidden(slot) && inRun) jit->HaltExecution(kCold);
+        }
         auto it = code.find(page);
         if (it == code.end()) it = NotePage(page);
         else if (it->second.suspended) it = NoteSuspended(it, page);
-        if (atMva) it->second.mvaCode = true;
+        if (atMva) {
+            it->second.mvaCode = true;
+            mvaCodeSlot[(PageOf(page) >> 13) & 127] = 1;
+        }
         // A suspended page with code noted is checked again at flushes, the next one included.
         if (it->second.suspended && !it->second.noted) {
             it->second.noted = true;
@@ -1432,10 +1467,35 @@ struct Env final : public A32::UserCallbacks {
                 if (old == now) continue;
                 if (!(old & 3)) {
                     stats.tableFaultFills++;
-                    Touch(l);
+                    // A word HideCodeAt left put back as the copy holds it changes nothing a check would see.
+                    uint32_t was;
+                    std::memcpy(&was, l.copy + (offset & 63), 4);
                     if (!parkedAt.empty()) filled.emplace_back((pa << 12) | offset, now);
+                    const uint16_t bit = uint16_t(1u << ((offset & 63) >> 2));
+                    if (was == now && WordHideOn() && cpuArm920JitWordHide(cpu)) {
+                        stats.codeHideBacks++;
+                        continue;
+                    }
+                    // A hidden word put back as another one: its pages weren't suspended at the clear, so this
+                    // is a mapping change like any other store.
+                    if (!(l.hidden & bit)) {
+                        Touch(l);
+                        continue;
+                    }
+                    l.hidden &= uint16_t(~bit);
+                    l.dirty = true;
+                    Touch(l);
+                    tablesWritten = true;
                     continue;
                 }
+                if (!(now & 3) && HideCodeAt(l, (pa << 12) | offset, old)) continue;
+            } else if (data && size == 4 && !(offset & 3) && (l.words & (1u << ((offset & 63) >> 2)))) {
+                // A dirty line: the check that comes still leaves the word's pages to CheckHidden.
+                uint32_t old, now;
+                std::memcpy(&old, l.host + (offset & 63), 4);
+                std::memcpy(&now, data, 4);
+                // A check HideCodeAt makes on the way brings the line up to date.
+                if ((old & 3) && !(now & 3) && HideCodeAt(l, (pa << 12) | offset, old) && !l.dirty) continue;
             }
             l.dirty = true;
             Touch(l);
@@ -1680,8 +1740,21 @@ struct Env final : public A32::UserCallbacks {
             if (!lp) continue;
             TableLine &l = *lp;
             l.touched = false;
+            // Hidden words still cleared keep their copies, and their pages wait for CheckHidden.
+            uint8_t keep[64];
+            if (l.hidden) {
+                for (uint32_t m = l.hidden; m; m &= m - 1) {
+                    const unsigned w = unsigned(__builtin_ctz(m));
+                    if (l.host[w * 4] & 3) l.hidden &= uint16_t(~(1u << w));
+                }
+                if (l.hidden) std::memcpy(keep, l.copy, 64);
+            }
             if (!l.dirty && !l.Moved()) continue;
             std::memcpy(l.copy, l.host, 64);
+            for (uint32_t m = l.hidden; m; m &= m - 1) {
+                const unsigned w = unsigned(__builtin_ctz(m));
+                std::memcpy(l.copy + w * 4, keep + w * 4, 4);
+            }
             l.dirty = false;
             stats.tableLinesChanged++;
             // A suspended page with no code noted leaves the list: RevalidateGuard and NoteSuspended walk it again
@@ -1694,6 +1767,7 @@ struct Env final : public A32::UserCallbacks {
                     c->watched = c->walk.walks - 1;
                     return true;
                 }
+                if (l.hidden && HiddenWalk(*c, l)) return false;
                 if (c->stamp != checkStamp) {
                     c->stamp = checkStamp;
                     pages.push_back(page);
@@ -1721,6 +1795,13 @@ struct Env final : public A32::UserCallbacks {
             check(page, *c);
         }
         return true;
+    }
+
+    // Whether a code page's walk reads a word of line l that HideCodeAt left cleared.
+    static bool HiddenWalk(const CodePage &c, const TableLine &l) {
+        for (uint8_t i = 0; i < c.walk.n; i++)
+            if (c.walkLines[i] == &l && (l.hidden >> ((c.walk.pa[i] & 63) >> 2) & 1)) return true;
+        return false;
     }
 
     uint8_t &GuardByte(uint8_t pidTag, uint32_t page) {
@@ -2015,6 +2096,8 @@ struct Env final : public A32::UserCallbacks {
         recheck.clear();
         parkedAt.clear();
         for (auto &l : parkedSlot) l.clear();
+        for (auto &v : codeHiddenAt) v.clear();
+        mvaCodeSlot.fill(0);
         checkedTtb = ~0u;
         cpuJitForgetCode(cpu);
         // The other level's kept entries and slot HLE checks lose their marks with the code map.
@@ -2036,6 +2119,8 @@ struct Env final : public A32::UserCallbacks {
 
     void ClearPages() {
         stats.pageClears++;
+        filledTtb = ~0u;
+        filledMixed = false;
         // The data cache hint is keyed by address (the MVA with frond_fcse_mva, else the VA) and assumes the
         // policy each page had when its entry was noted, so it goes with the mappings.
         cpuCostHintClear(cpu);
@@ -2064,11 +2149,17 @@ struct Env final : public A32::UserCallbacks {
         }
         stashUsed.clear();
         stashOld.clear();
+        for (uint16_t mb : wordHideUsed) {
+            wordHides[mb].hidden = {};
+            wordHides[mb].on = wordHides[mb].listed = wordHides[mb].back = wordHides[mb].scanned = false;
+            wordHides[mb].live.clear();
+        }
+        wordHideUsed.clear();
     }
 
     // Drops a filled entry's page table entry and its writable listing and table lines.
     void DropFilled(const Filled &f) {
-        uint8_t *const entry = (*pages)[f.page];
+        uint8_t *const entry = f.hidden ? f.hidden : (*pages)[f.page];
         if (entry && !(uintptr_t(entry) & 1)) {
             const auto it = writable.find(entry);
             if (it != writable.end()) {
@@ -2122,7 +2213,7 @@ struct Env final : public A32::UserCallbacks {
     // word the store changes, or may change, go now, so none outlives the mapping the guest makes there.
     void KeepWordsWritten(uint32_t pa, uint32_t offset, uint32_t size, const void *data) {
         for (uint32_t line = offset >> 6; line <= (offset + size - 1) >> 6; line++) {
-            const uint16_t li = keepLineCache.Find(keepLineAt, (pa << 6) | line);
+            const uint16_t li = keepLineCache.FindOrNone(keepLineAt, (pa << 6) | line);
             if (li == kNoKeepLine) continue;
             KeepLine &l = keepLines[li];
             const uint32_t from = std::max(offset, line << 6) & 63;
@@ -2139,6 +2230,7 @@ struct Env final : public A32::UserCallbacks {
                 std::memcpy(&old, l.host + (offset & 63), 4);
                 std::memcpy(&now, data, 4);
                 if (old == now) continue;
+                if (HideWordAt(pa, offset, old, now, li)) continue;
             }
             stats.keepStoreDrops++;
             TouchKeep(li);
@@ -2151,6 +2243,11 @@ struct Env final : public A32::UserCallbacks {
                 if (at == kNoRecord) continue;
                 const uint32_t d = at >> 24, pos = at & 0xffffff;
                 if (!UsesLine(filled[d][pos], li)) continue;
+                // A hidden entry stays: ShowWord checks its words.
+                if (filled[d][pos].hidden) {
+                    l.pages.push_back(page);
+                    continue;
+                }
                 if (page - stashFrom < stashPages) {
                     StashFilled(d, pos);
                     continue;
@@ -2167,6 +2264,337 @@ struct Env final : public A32::UserCallbacks {
                 l.changed = false;
             }
         }
+    }
+
+    // Word hide (ARM920T FCSE, no kernel words): a store of a fault entry over a first-level word of the current
+    // table from 32 MB to 2 GB (a WinCE slot clear) takes the page table entries of the filled pages whose walk read
+    // it out and leaves them hidden in their lists and keep lines, instead of dropping them. A store that puts the
+    // same word back under the same TTB and DACR shows each one again whose walk words all still hold what they held,
+    // as a fill through the word would give the same entry. Any other store to the word drops them. Hidden entries
+    // stay through stores to their other words (ShowWord checks them) and go with a fill of their page (NoteFilled).
+    // The code side: TableWordsWritten leaves such a store's table line untouched when the word's slot isn't the
+    // running PID's and no code was read at the slot's MVA, so its code pages aren't suspended and resumed; before a
+    // run or an in-run PID write puts that slot's PID back, CheckHidden marks the line dirty where the word moved,
+    // as the store would have. Only for machines that ask for it (cpuArm920SetJitWordHide: the Device Emulator, whose
+    // kernel the WinCE slot HLE doesn't cover); FROND_JIT_WORD_HIDE=0 turns both off.
+    static bool WordHideOn() {
+        static const bool on = KeepEnv("FROND_JIT_WORD_HIDE", true);
+        return on;
+    }
+    struct WordHide {
+        std::array<uint64_t, 4> hidden{};  // pages of the MB (by page & 255) whose entries may be hidden
+        uint32_t at = 0, value = 0, ttb = 0, dacr = 0;  // the word's physical address and its value at the clear
+        bool on = false, listed = false;                // listed: in wordHideUsed
+        bool back = false;  // the word holds its value again: hidden entries come back one by one (ShowEntry)
+        // After a scan of the MB, the pages given an entry since (SetPage), for the next HideWord instead of a scan.
+        bool scanned = false;
+        std::vector<uint32_t> live;
+        template <typename F>
+        void Each(F f) const {
+            for (uint32_t i = 0; i < 4; i++)
+                for (uint64_t m = hidden[i]; m; m &= m - 1) f(i * 64 + uint32_t(__builtin_ctzll(m)));
+        }
+        bool Has(uint32_t page) const { return hidden[(page >> 6) & 3] >> (page & 63) & 1; }
+        void Set(uint32_t page) { hidden[(page >> 6) & 3] |= uint64_t(1) << (page & 63); }
+        void Clear(uint32_t page) { hidden[(page >> 6) & 3] &= ~(uint64_t(1) << (page & 63)); }
+    };
+    std::vector<WordHide> wordHides;  // by MVA MB, made on first use
+    std::vector<uint16_t> wordHideUsed;
+    std::vector<uint32_t> scratchHidden;
+    uint32_t filledTtb = ~0u;  // the TTB entries were filled under since ClearPages; filledMixed: more than one
+    bool filledMixed = false;
+    std::array<std::vector<uint32_t>, 128> codeHiddenAt;  // by slot: first-level words whose clear CheckHidden owes
+    std::array<uint8_t, 128> mvaCodeSlot{};  // by slot: code was read at its MVA at some point (CodePage::mvaCode)
+
+    // The MVA MB of the first-level word at physical address at in the current table, or 0 when it's none from
+    // 32 MB to 2 GB or the word hide is off. Needs the page table by MVA (mva), where the MB's entries are its pages.
+    uint32_t HideMb(uint32_t at) const {
+        if (!WordHideOn() || !cpuArm920JitWordHide(cpu) || stashPages || !fcse || !arm920 || lineBound || !mva) return 0;
+        const uint32_t ttb = cpuJitTtb(cpu);
+        if (ttb == MMU_DISABLED_TTP || at - ttb >= 0x4000) return 0;
+        const uint32_t mb = (at - ttb) >> 2;
+        return mb >= 32 && mb < 2048 ? mb : 0;
+    }
+
+    static bool UsesWord(const Filled &f, uint16_t li, uint8_t offset) {
+        if (f.words == kWordsNone) return false;
+        for (uint8_t i = 0; i < f.words; i++)
+            if (f.line[i] == li && f.offset[i] == offset) return true;
+        return false;
+    }
+
+    // KeepWordsWritten: an aligned word store of now over old at offset of physical page pa, in keep line li, which
+    // a filled entry reads. True when the word hide took it.
+    bool HideWordAt(uint32_t pa, uint32_t offset, uint32_t old, uint32_t now, uint16_t li) {
+        if (!keepOn || recordAt.empty()) return false;
+        const uint32_t at = (pa << 12) | offset, mb = HideMb(at);
+        if (!mb) return false;
+        if (wordHides.empty()) wordHides.resize(2048);
+        WordHide &h = wordHides[mb];
+        if ((old & 3) && !(now & 3)) {
+            HideWord(li, h, mb, at, old, now);
+            return true;
+        }
+        if (!h.on) return false;
+        if (!(old & 3) && (now & 3) && h.at == at) {
+            ShowWord(li, h, at, now);
+            return true;
+        }
+        DropHidden(h);
+        return false;
+    }
+
+    void HideWord(uint16_t li, WordHide &h, uint32_t mb, uint32_t at, uint32_t old, uint32_t now) {
+        // Entries left hidden since the word came back stay hidden (ShowEntry checks their words), unless the TTB or
+        // DACR moved since.
+        if (h.on || (h.back && (h.ttb != cpuJitTtb(cpu) || h.dacr != cpuJitGetDomain(cpu)))) DropHidden(h);
+        h.on = true;
+        h.back = false;
+        h.at = at;
+        h.value = old;
+        h.ttb = cpuJitTtb(cpu);
+        h.dacr = cpuJitGetDomain(cpu);
+        if (!h.listed) {
+            h.listed = true;
+            wordHideUsed.push_back(uint16_t(mb));
+        }
+        stats.wordHides++;
+        const uint8_t offset = uint8_t(at & 63);
+        if (!filledMixed && filledTtb == h.ttb) {
+            // Every entry was filled under this TTB, so the ones that read the word are in its MB: the pages given an
+            // entry since the last scan, or all of them.
+            const auto hide = [&](uint32_t page) {
+                // Only hidden records have no entry (everything else that takes an entry takes its record too).
+                if (!(*pages)[page]) return;
+                const uint32_t r = recordAt[page];
+                if (r == kNoRecord) return;
+                const uint32_t d = r >> 24, pos = r & 0xffffff;
+                Filled &f = filled[d][pos];
+                if (f.hidden || !UsesWord(f, li, offset)) return;
+                HideEntry(h, page, d, pos, f);
+            };
+            if (h.scanned) {
+                std::vector<uint32_t> &list = scratchHidden;
+                list.swap(h.live);
+                h.live.clear();
+                for (uint32_t page : list) hide(page);
+                list.clear();
+            } else {
+                h.live.clear();
+                for (uint32_t page = mb << 8; page != (mb + 1) << 8; page++) hide(page);
+                h.scanned = true;
+            }
+            if (keepLines[li].host) std::memcpy(keepLines[li].copy + offset, &now, 4);
+            return;
+        }
+        std::vector<uint32_t> &list = scratchKeepPages;
+        list.clear();
+        list.swap(keepLines[li].pages);
+        keepLines[li].compactAt = 32;
+        for (uint32_t page : list) {
+            const uint32_t r = recordAt[page];
+            if (r == kNoRecord) continue;
+            const uint32_t d = r >> 24, pos = r & 0xffffff;
+            Filled &f = filled[d][pos];
+            if (!UsesLine(f, li)) continue;
+            if (!f.hidden && UsesWord(f, li, offset)) {
+                if (page >> 8 != mb) {
+                    stats.keepDrops++;
+                    RemoveFilled(d, pos);
+                    continue;
+                }
+                if (!HideEntry(h, page, d, pos, f)) continue;
+            }
+            // Entries that read other words of the line keep them as they are; hidden ones wait for ShowWord.
+            KeepLine &l = keepLines[li];
+            if (l.pages.empty() || l.pages.back() != page) l.pages.push_back(page);
+        }
+        // No live entry reads the word now.
+        if (keepLines[li].host) std::memcpy(keepLines[li].copy + offset, &now, 4);
+    }
+
+    void NoteLive(uint32_t page) {
+        WordHide &h = wordHides[page >> 8];
+        if (!h.scanned) return;
+        if (h.live.size() < 256) {
+            h.live.push_back(page);
+        } else {
+            h.scanned = false;
+            h.live.clear();
+        }
+    }
+
+    // One entry reading the hidden word leaves the page table until ShowWord. False when it had none and went.
+    bool HideEntry(WordHide &h, uint32_t page, uint32_t d, uint32_t pos, Filled &f) {
+        uint8_t *const entry = (*pages)[page];
+        if (!entry) {
+            stats.keepDrops++;
+            RemoveFilled(d, pos);
+            return false;
+        }
+        f.hidden = entry;
+        SetPage(page, nullptr);
+        if (!(uintptr_t(entry) & 1) && StashListedOn()) {
+            if (unlisted.empty()) unlisted.assign(size_t(1) << 20, 1);
+            unlisted[page] = 0;
+        }
+        h.Set(page);
+        stats.wordHidden++;
+        return true;
+    }
+
+    // The word at at goes back to now (a valid entry) after HideWord: its hidden entries come back where right.
+    void ShowWord(uint16_t li, WordHide &h, uint32_t at, uint32_t now) {
+        const bool same = now == h.value && h.ttb == cpuJitTtb(cpu) && h.dacr == cpuJitGetDomain(cpu);
+        const uint8_t offset = uint8_t(at & 63);
+        if (same && LazyShowOn()) {
+            // Only the entries an access asks for come back, at that access (ShowEntry).
+            h.on = false;
+            h.back = true;
+            if (keepLines[li].host) std::memcpy(keepLines[li].copy + offset, &now, 4);
+            return;
+        }
+        std::vector<uint32_t> &list = scratchHidden;
+        list.clear();
+        const uint32_t base = uint32_t(&h - wordHides.data()) << 8;
+        h.Each([&](uint32_t i) { list.push_back(base | i); });
+        h.hidden = {};
+        for (uint32_t page : list) {
+            const uint32_t r = recordAt[page];
+            if (r == kNoRecord) continue;
+            const uint32_t d = r >> 24, pos = r & 0xffffff;
+            Filled &f = filled[d][pos];
+            if (!f.hidden) continue;
+            bool ok = same;
+            for (uint8_t i = 0; ok && i < f.words; i++) {
+                uint32_t w;
+                // The store hasn't landed yet: its word is now.
+                if (f.line[i] == li && f.offset[i] == offset) w = now;
+                else std::memcpy(&w, keepLines[f.line[i]].host + f.offset[i], 4);
+                ok = w == f.value[i];
+            }
+            if (!ok) {
+                stats.wordHideMisses++;
+                RemoveFilled(d, pos);
+                continue;
+            }
+            uint8_t *entry = f.hidden;
+            if (!(uintptr_t(entry) & 1) && (unlisted.empty() || unlisted[page])) {
+                const auto it = writable.find(entry);
+                if (it == writable.end() || std::find(it->second.begin(), it->second.end(), page) == it->second.end())
+                    entry = ReadOnly(entry);
+            }
+            if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+            f.hidden = nullptr;
+            SetPage(page, entry);
+            domainChecked[d] = false;
+            stats.wordShown++;
+        }
+        h.on = false;
+        if (keepLines[li].host) std::memcpy(keepLines[li].copy + offset, &now, 4);
+    }
+
+    // The hidden entries of h go (the word changed some other way).
+    void DropHidden(WordHide &h) {
+        const uint32_t base = uint32_t(&h - wordHides.data()) << 8;
+        h.Each([&](uint32_t i) {
+            const uint32_t r = recordAt[base | i];
+            if (r == kNoRecord || !filled[r >> 24][r & 0xffffff].hidden) return;
+            stats.keepDrops++;
+            stats.wordHideDrops++;
+            RemoveFilled(r >> 24, r & 0xffffff);
+        });
+        h.hidden = {};
+        h.on = h.back = false;
+    }
+
+    // Lazy show (FROND_JIT_LAZY_SHOW=0 shows every hidden entry when the word comes back): an access that found no
+    // entry for page, whose entry is hidden behind a word that came back. It comes back when its walk words all hold
+    // what they held at its fill, under the TTB and DACR of the clear, as a fill would give the same entry. True when
+    // it's back.
+    static bool LazyShowOn() {
+        static const bool on = KeepEnv("FROND_JIT_LAZY_SHOW", true);
+        return on;
+    }
+    bool ShowEntry(uint32_t page) {
+        const uint32_t mb = page >> 8;
+        if (mb >= wordHides.size()) return false;
+        WordHide &h = wordHides[mb];
+        if (!h.back || !h.Has(page)) return false;
+        const uint32_t r = recordAt[page];
+        if (r == kNoRecord) return false;
+        const uint32_t d = r >> 24, pos = r & 0xffffff;
+        Filled &f = filled[d][pos];
+        if (!f.hidden) return false;
+        h.Clear(page);
+        bool ok = h.ttb == cpuJitTtb(cpu) && h.dacr == cpuJitGetDomain(cpu);
+        for (uint8_t i = 0; ok && i < f.words; i++) {
+            uint32_t w;
+            std::memcpy(&w, keepLines[f.line[i]].host + f.offset[i], 4);
+            ok = w == f.value[i];
+        }
+        if (!ok) {
+            stats.wordHideMisses++;
+            RemoveFilled(d, pos);
+            return false;
+        }
+        uint8_t *entry = f.hidden;
+        if (!(uintptr_t(entry) & 1) && (unlisted.empty() || unlisted[page])) {
+            const auto it = writable.find(entry);
+            if (it == writable.end() || std::find(it->second.begin(), it->second.end(), page) == it->second.end())
+                entry = ReadOnly(entry);
+        }
+        if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+        f.hidden = nullptr;
+        SetPage(page, entry);
+        domainChecked[d] = false;
+        stats.wordShown++;
+        return true;
+    }
+
+    // TableWordsWritten: a store of a fault entry over the walked first-level word at physical address at. True when
+    // its code side waits for CheckHidden (the word's slot isn't the running PID's and no code was read at its MVA).
+    bool HideCodeAt(TableLine &l, uint32_t at, uint32_t old) {
+        const uint32_t mb = HideMb(at);
+        if (!mb) return false;
+        const uint32_t slot = mb >> 5;
+        if (slot == cpuGetPid(cpu) >> 25 || mvaCodeSlot[slot] || !pidTags[slot]) return false;
+        // The copy has to hold the word the pages were last checked against. A change no check saw yet (the word put
+        // back after a check took the clear) is checked now, before the store lands.
+        if (std::memcmp(l.copy + (at & 63), &old, 4)) {
+            if (checking || !watchTables) return false;
+            stats.codeHideSyncs++;
+            CheckMappings();
+            if (std::memcmp(l.copy + (at & 63), &old, 4)) return false;
+        }
+        auto &v = codeHiddenAt[slot];
+        if (std::find(v.begin(), v.end(), at) == v.end()) v.push_back(at);
+        l.hidden |= uint16_t(1u << ((at & 63) >> 2));
+        stats.codeHides++;
+        return true;
+    }
+
+    // The PID of slot runs now: each first-level word of its slot HideCodeAt left that doesn't hold what its line's
+    // copy does marks the line dirty, as the store would have. True when there was one.
+    bool CheckHidden(uint32_t slot) {
+        auto &v = codeHiddenAt[slot & 127];
+        if (v.empty()) return false;
+        bool any = false;
+        for (uint32_t at : v) {
+            TableLine *const l = tableLineCache.Find(tableLineAt, at >> 6);
+            if (!l) continue;
+            l->hidden &= uint16_t(~(1u << ((at & 63) >> 2)));
+            if (!std::memcmp(l->copy + (at & 63), l->host + (at & 63), 4)) continue;
+            l->dirty = true;
+            Touch(*l);
+            any = true;
+        }
+        v.clear();
+        if (any) {
+            tablesWritten = true;
+            stats.codeHideChecks++;
+        }
+        return any;
     }
 
     // WinCE slot cache (Fast slot HLE): while the HLE clears a slot's first-level entries (stashFrom, stashPages: the
@@ -2417,6 +2845,7 @@ struct Env final : public A32::UserCallbacks {
             const uint8_t *const at = words[i] - (pas[i] & 63);
             auto [it, added] = keepLineAt.try_emplace(pas[i] >> 6, 0);
             if (added) {
+                keepLineCache.Erase(it->first);  // it may remember the line missing (FindOrNone)
                 if (keepFree.empty()) {
                     if (keepLines.size() > 0xfffe) {  // no line index left: this entry isn't kept
                         keepLineCache.Erase(it->first);
@@ -2469,6 +2898,8 @@ struct Env final : public A32::UserCallbacks {
             l.pages.push_back(f.page);
             if (l.pages.size() > l.compactAt) CompactKeepPages(l, f.line[i]);
         }
+        // An entry given its words here without SetPage (MapStoreWords) has to be in its MB's live list too.
+        if (f.page >> 8 < wordHides.size()) NoteLive(f.page);
     }
 
     // After PID changes (pid) and guest TLB invalidations (tlb) alone: entries below 32 MB go with a PID change
@@ -2517,8 +2948,9 @@ struct Env final : public A32::UserCallbacks {
             }
             size_t kept = 0;
             for (Filled &f : list) {
-                bool drop = f.words == kWordsNone;
-                for (uint8_t i = 0; i < f.words && !drop; i++) {
+                // A hidden entry's words are checked by ShowWord; its first-level word is a fault entry till then.
+                bool drop = f.words == kWordsNone && !f.hidden;
+                for (uint8_t i = 0; i < f.words && !drop && !f.hidden; i++) {
                     const KeepLine &l = keepLines[f.line[i]];
                     uint32_t now;
                     std::memcpy(&now, l.host + f.offset[i], 4);
@@ -2555,7 +2987,7 @@ struct Env final : public A32::UserCallbacks {
     void VerifyKeep() {
         for (const auto &list : filled)
             for (const Filled &f : list)
-                for (uint8_t i = 0; f.words != kWordsNone && i < f.words; i++) {
+                for (uint8_t i = 0; f.words != kWordsNone && !f.hidden && i < f.words; i++) {
                     const KeepLine &l = keepLines[f.line[i]];
                     uint32_t now;
                     std::memcpy(&now, l.host + f.offset[i], 4);
@@ -2574,6 +3006,28 @@ struct Env final : public A32::UserCallbacks {
         // Kept across PID changes and TLB invalidations with the memory cost model on, the data cache hint may hold
         // lines of this page noted under an earlier mapping with another policy; they go with the new entry.
         if (memoryCost && mva) cpuJitCostHintDropPage(cpu, page << 12);
+        // A hidden entry left for the page goes first (its word was mapped again with another entry, or its walk
+        // changed), keeping the page table entry the caller just set.
+        if (keepOn && !recordAt.empty() && recordAt[page] != kNoRecord) {
+            const uint32_t at = recordAt[page], d0 = at >> 24, pos = at & 0xffffff;
+            auto &old = filled[d0];
+            const Filled f = old[pos];
+            if (f.hidden) {
+                if (page >> 8 < wordHides.size()) wordHides[page >> 8].Clear(page);
+                if (pos + 1 != old.size()) {
+                    old[pos] = old.back();
+                    recordAt[old[pos].page] = d0 << 24 | pos;
+                }
+                old.pop_back();
+                recordAt[page] = kNoRecord;
+                if (!(uintptr_t(f.hidden) & 1)) UnlistWritable(page, f.hidden);
+                ReleaseWords(f);
+            }
+        }
+        if (const uint32_t t = cpuJitTtb(cpu); t != filledTtb) {
+            filledMixed = filledTtb != ~0u;
+            filledTtb = t;
+        }
         const int access = cpuJitPageClientAccess(cpu, page << 12, privileged);
         const uint32_t d = FilledList(access, page);
         auto &list = filled[d];
@@ -2650,9 +3104,10 @@ struct Env final : public A32::UserCallbacks {
         }
         auto &list = filled[d];
         size_t kept = 0;
-        for (const Filled &f : list) {
+        for (Filled &f : list) {
             const unsigned access = bits == 3 ? 3 : bits == 1 ? f.client : 0;
-            uint8_t *const entry = (*pages)[f.page];
+            // A hidden entry is changed where it waits (its page table entry is null).
+            uint8_t *const entry = f.hidden ? f.hidden : (*pages)[f.page];
             const bool writableEntry = entry && !(uintptr_t(entry) & 1);
             if (writeWords && !(access & 2)) (*writeWords)[f.page] = nullptr;
             if (!(access & 1) || (writableEntry && !(access & 2))) {
@@ -2665,7 +3120,8 @@ struct Env final : public A32::UserCallbacks {
                     }
                 }
                 if (access & 1) {
-                    SetPage(f.page, ReadOnly(entry));
+                    if (f.hidden) f.hidden = ReadOnly(entry);
+                    else SetPage(f.page, ReadOnly(entry));
                     stats.pageReadOnly++;
                 } else {
                     SetPage(f.page, nullptr);
@@ -2875,6 +3331,16 @@ struct Env final : public A32::UserCallbacks {
                 return v;
             }
         }
+        // An entry hidden behind a word that came back (ShowEntry): an aligned read goes to it as translated code's would.
+        if (!wordHides.empty()) {
+            const uint32_t page = Mva(va) >> 12;
+            if (!(*pages)[page] && ShowEntry(page) && !memoryCost && !(va & (sizeof(T) - 1))) {
+                stats.lazyReads++;
+                const uint8_t *host = reinterpret_cast<const uint8_t *>(uintptr_t((*pages)[page]) & ~uintptr_t(1));
+                std::memcpy(&v, host + (va & 0xfffu), sizeof(T));
+                return v;
+            }
+        }
         // The ARM920T's lean path refuses without setting fsr: that's an exit, not a guest abort.
         uint_fast8_t fsr = 0;
         if (!cpuJitRead(cpu, va, sizeof(T), &v, &fsr)) {
@@ -2947,6 +3413,8 @@ struct Env final : public A32::UserCallbacks {
                 return;
             }
         }
+        if (!wordHides.empty())
+            if (const uint32_t page = Mva(va) >> 12; !(*pages)[page]) ShowEntry(page);
         uint_fast8_t fsr = 0;
         if (!cpuJitWrite(cpu, va, sizeof(T), &v, &fsr)) {
             const InRun taken = fromCode && accessPc && !fsr && sizeof(T) <= 4 ? AbortInRun(va, sizeof(T), true)
@@ -4009,6 +4477,7 @@ struct Env final : public A32::UserCallbacks {
         if (slot && !t) return false;
         CheckGen();
         AfterFill();
+        if (CheckHidden(slot)) CheckMappings();
         if (slot != lastSlot) {
             lastSlot = slot;
             if (!parkedSlot[slot].empty()) ResumeSlot(slot);
@@ -4938,9 +5407,12 @@ uint64_t jitKeepStoreDrops() { return stats.keepStoreDrops; }
 uint64_t jitMapDrops() { return stats.mapChanged; }
 uint64_t jitTtbEvicts() { return stats.ttbEvicts; }
 uint64_t jitPageResumes() { return stats.resumes; }
+JitWordHideStats jitWordHideStats() {
+    return {stats.wordHidden, stats.wordShown, stats.codeHides, stats.codeHideBacks, stats.codeHideSyncs};
+}
 void jitPageGuardStats(uint64_t *guardExits, uint64_t *parkedResumes) {
     *guardExits = stats.guardExits;
-    *parkedResumes = stats.fillResumes + stats.slotResumes;
+    *parkedResumes = stats.fillResumes + stats.slotResumes + stats.codeHideBacks;
 }
 
 void jitCodeWrittenPa(FrondJit *j, uint32_t pa, uint32_t size, const void *data) {
@@ -5087,6 +5559,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     e.codeKey = e.ttbTags ? uint32_t(tag) << 20 : 0;
     e.CheckGen();
     e.AfterFill();
+    if (e.fcse && e.arm920) e.CheckHidden(cpuGetPid(j->cpu) >> 25);  // sets TablesMoved
     const uint32_t g = cpuJitMapGen(e.cpu);
     bool check = g != e.mapGen;
     if (check) {
