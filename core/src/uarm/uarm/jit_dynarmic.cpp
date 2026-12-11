@@ -842,6 +842,8 @@ struct Env final : public A32::UserCallbacks {
     const uint32_t *accessPc = nullptr;
     // AbortInRun ended the run with the abort taken: it goes on at rewindPc, as after a run that used its budget.
     bool abortEnded = false;
+    // Ticks of the current block not yet taken from *live.ticks while HLE runs inside a memory callback.
+    uint32_t hleHeld = 0;
     // PXA270 user level with TTB tags (jitSetTtbTags): Linux maps each process's code at the same VAs, so
     // each run's TTB and iWMMXt permissions (CPAR & 3) pick a tag for the blocks' location (TtbTag), and
     // code pages are kept by tag and VA page, as key tag << 20 | page (PageOf). codeKey is the current
@@ -3447,10 +3449,11 @@ struct Env final : public A32::UserCallbacks {
         Write<uint32_t>(va, v);
     }
 
-    // The ticks t fit in the run's budget: take them.
+    // The ticks t fit in the run's budget: take them. Inside a memory callback the block's ticks through the
+    // instruction (hleHeld) aren't taken from *live.ticks yet, so they count as spent.
     bool HleCharge(uint64_t t) {
         Live();
-        if (!live.ticks || *live.ticks < int64_t(t)) return false;
+        if (!live.ticks || *live.ticks - int64_t(hleHeld) < int64_t(t)) return false;
         *live.ticks -= int64_t(t);
         return true;
     }
@@ -3710,7 +3713,9 @@ struct Env final : public A32::UserCallbacks {
         if (!AbortInRunOn() || !cpuWinceHleOn() || !fcse || !model.shift || memoryCost || !cpuJitKernelOps(cpu))
             return InRun::no;
         Live();
-        if (!live.ticks || *live.ticks < int64_t(model.Failed())) return InRun::no;
+        // The block's ticks through this instruction are taken at its end, not yet from *live.ticks.
+        const uint32_t held = CyclesInBlock();
+        if (!live.ticks || *live.ticks - int64_t(held) < int64_t(model.Failed())) return InRun::no;
         auto &jr = jit->Regs();
         uint32_t r[16];
         std::memcpy(r, jr.data(), sizeof r);
@@ -3724,7 +3729,11 @@ struct Env final : public A32::UserCallbacks {
         AfterFill();
         using namespace wincehle::rx1950;
         uint32_t now;
-        if (privileged && r[15] == kAbortHead && HleAllowed(kAbortHead, cpsr, r[14]) && HleAbortOn(r, cpsr, now)) {
+        hleHeld = held;
+        const bool restored =
+            privileged && r[15] == kAbortHead && HleAllowed(kAbortHead, cpsr, r[14]) && HleAbortOn(r, cpsr, now);
+        hleHeld = 0;
+        if (restored) {
             stats.hleAborts++;
             if (now == before && r[15] == pc && std::memcmp(r, jr.data(), 15 * sizeof(uint32_t)) == 0) {
                 stats.dataAbortRestores++;
@@ -4665,7 +4674,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     }();
     conf.frond_memory_runs = memoryRuns && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
     // ARM920T WinCE: data aborts taken in the run need the accessing instruction's pc (Env::AbortInRun).
-    conf.frond_access_pc = Env::AbortInRunOn() && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
+    conf.frond_access_pc = Env::AbortInRunOn() && cpuWinceHleOn() && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
     // WinCE on the ARM920T: code from 32 MB up (kernel, shared DLLs, the process slots' own MVAs) reads the same
     // under every PID, so its blocks are kept once under the tag no PID gets (kAbsentTag) and linked from every
     // PID's code. FROND_JIT_SHARED_HIGH=0 or FROND_WINCE_HLE=0 keep a copy per tag, for measuring.
