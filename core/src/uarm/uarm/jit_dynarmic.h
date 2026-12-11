@@ -102,6 +102,10 @@ void jitStoreWordStats(uint64_t *maps, uint64_t *writes, uint64_t *codeDrops);
 uint64_t jitFaultExits();
 // Blocks translated so far, every JIT in the process.
 uint64_t jitTranslated();
+// Blocks translated at 32 MB and up so far, every JIT in the process (tests).
+uint64_t jitHighTranslated();
+// Shared high code (FROND_JIT_SHARED_HIGH) for JITs made from now on (tests); returns the setting before.
+bool jitSetSharedHigh(bool on);
 // Memory read and write callbacks, all JITs (tests).
 uint64_t jitMemoryCallbacks();
 // Whether JITs made from now on check the data cache hint (cpuJitCostHint) when memory is charged.

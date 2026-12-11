@@ -297,6 +297,7 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor) const {
 IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor, A32::TranslateCallbacks* tcb) const {
     A32::TranslationOptions options{conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions, conf.psr_coprocessor, conf.max_unchecked_instructions, conf.coprocessor_unscaled_offsets, conf.psr_inline_interrupt_mask, conf.no_q_flag};
     options.frond_deadline_checks = conf.FrondDeadlineChecks();
+    options.frond_memory_runs = conf.frond_memory_runs;
     IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
 
     Optimization::PolyfillPass(ir_block, {});
@@ -1103,6 +1104,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
         .frond_split_write_table = conf.fastmem_pointer ? mcl::bit_cast<u64>(conf.frond_write_page_table) : 0,
         .frond_fcse_pid_offset = conf.frond_fcse_mva ? std::optional<size_t>{offsetof(A32JitState, frond_fcse_pid)}
                                                      : std::nullopt,
+        .frond_memory_runs = conf.frond_memory_runs,
         .silently_mirror_page_table = true,
         .absolute_offset_page_table = conf.absolute_offset_page_table,
         .detect_misaligned_access_via_page_table = conf.detect_misaligned_access_via_page_table,

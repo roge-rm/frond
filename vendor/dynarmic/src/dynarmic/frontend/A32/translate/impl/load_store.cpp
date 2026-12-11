@@ -829,13 +829,15 @@ bool TranslatorVisitor::arm_STRH_reg(Cond cond, bool P, bool U, bool W, Reg n, R
 // registers are set as they load, as in the interpreter. Every mode goes from the lowest
 // register at the lowest address up, as the ARM920T and XScale do and the interpreter does,
 // so a fault part-way loads the same registers.
-static bool LDMHelper(A32::IREmitter& ir, bool W, Reg n, RegList list, IR::U32 start_address, IR::U32 writeback_address) {
+static bool LDMHelper(A32::IREmitter& ir, bool W, Reg n, RegList list, IR::U32 start_address, IR::U32 writeback_address, bool runs) {
     IR::U32 address = start_address;
+    const size_t count = mcl::bit::count_ones(list);
+    const std::optional<IR::U64> bias = runs && count >= 2 ? std::optional{ir.FrondMemoryRun(start_address, u32(4 * count), false)} : std::nullopt;
     std::optional<IR::U32> base_data;
     std::optional<IR::U32> pc_data;
     for (size_t i = 0; i <= 15; i++) {
         if (mcl::bit::get_bit(i, list)) {
-            const auto data = ir.ReadMemory32(address, IR::AccType::ATOMIC);
+            const auto data = bias ? ir.FrondReadRun32(address, *bias, IR::AccType::ATOMIC) : ir.ReadMemory32(address, IR::AccType::ATOMIC);
             if (i == 15) {
                 pc_data = data;
             } else if (static_cast<Reg>(i) == n) {
@@ -878,7 +880,7 @@ bool TranslatorVisitor::arm_LDM(Cond cond, bool W, Reg n, RegList list) {
 
     const auto start_address = ir.GetRegister(n);
     const auto writeback_address = ir.Add(start_address, ir.Imm32(u32(mcl::bit::count_ones(list) * 4)));
-    return LDMHelper(ir, W, n, list, start_address, writeback_address);
+    return LDMHelper(ir, W, n, list, start_address, writeback_address, options.frond_memory_runs);
 }
 
 // LDMDA <Rn>{!}, <reg_list>
@@ -896,7 +898,7 @@ bool TranslatorVisitor::arm_LDMDA(Cond cond, bool W, Reg n, RegList list) {
 
     const auto start_address = ir.Sub(ir.GetRegister(n), ir.Imm32(u32(4 * mcl::bit::count_ones(list) - 4)));
     const auto writeback_address = ir.Sub(start_address, ir.Imm32(4));
-    return LDMHelper(ir, W, n, list, start_address, writeback_address);
+    return LDMHelper(ir, W, n, list, start_address, writeback_address, options.frond_memory_runs);
 }
 
 // LDMDB <Rn>{!}, <reg_list>
@@ -914,7 +916,7 @@ bool TranslatorVisitor::arm_LDMDB(Cond cond, bool W, Reg n, RegList list) {
 
     const auto start_address = ir.Sub(ir.GetRegister(n), ir.Imm32(u32(4 * mcl::bit::count_ones(list))));
     const auto writeback_address = start_address;
-    return LDMHelper(ir, W, n, list, start_address, writeback_address);
+    return LDMHelper(ir, W, n, list, start_address, writeback_address, options.frond_memory_runs);
 }
 
 // LDMIB <Rn>{!}, <reg_list>
@@ -932,7 +934,7 @@ bool TranslatorVisitor::arm_LDMIB(Cond cond, bool W, Reg n, RegList list) {
 
     const auto start_address = ir.Add(ir.GetRegister(n), ir.Imm32(4));
     const auto writeback_address = ir.Add(ir.GetRegister(n), ir.Imm32(u32(4 * mcl::bit::count_ones(list))));
-    return LDMHelper(ir, W, n, list, start_address, writeback_address);
+    return LDMHelper(ir, W, n, list, start_address, writeback_address, options.frond_memory_runs);
 }
 
 bool TranslatorVisitor::arm_LDM_usr() {
@@ -945,12 +947,18 @@ bool TranslatorVisitor::arm_LDM_eret() {
 
 // Frond: written back after the last store, so a store that faults leaves the base. Every
 // mode stores from the lowest register at the lowest address up, as the interpreter does.
-static bool STMHelper(A32::IREmitter& ir, bool W, Reg n, RegList list, IR::U32 start_address, IR::U32 writeback_address) {
+static bool STMHelper(A32::IREmitter& ir, bool W, Reg n, RegList list, IR::U32 start_address, IR::U32 writeback_address, bool runs) {
     IR::U32 address = start_address;
+    const size_t count = mcl::bit::count_ones(list);
+    const std::optional<IR::U64> bias = runs && count >= 2 ? std::optional{ir.FrondMemoryRun(start_address, u32(4 * count), true)} : std::nullopt;
     for (size_t i = 0; i <= 15; i++) {
         if (mcl::bit::get_bit(i, list)) {
             const auto value = i == 15 ? ir.Imm32(ir.PC()) : ir.GetRegister(static_cast<Reg>(i));
-            ir.WriteMemory32(address, value, IR::AccType::ATOMIC);
+            if (bias) {
+                ir.FrondWriteRun32(address, value, *bias);
+            } else {
+                ir.WriteMemory32(address, value, IR::AccType::ATOMIC);
+            }
             address = ir.Add(address, ir.Imm32(4));
         }
     }
@@ -972,7 +980,7 @@ bool TranslatorVisitor::arm_STM(Cond cond, bool W, Reg n, RegList list) {
 
     const auto start_address = ir.GetRegister(n);
     const auto writeback_address = ir.Add(start_address, ir.Imm32(u32(mcl::bit::count_ones(list) * 4)));
-    return STMHelper(ir, W, n, list, start_address, writeback_address);
+    return STMHelper(ir, W, n, list, start_address, writeback_address, options.frond_memory_runs);
 }
 
 // STMDA <Rn>{!}, <reg_list>
@@ -987,7 +995,7 @@ bool TranslatorVisitor::arm_STMDA(Cond cond, bool W, Reg n, RegList list) {
 
     const auto start_address = ir.Sub(ir.GetRegister(n), ir.Imm32(u32(4 * mcl::bit::count_ones(list) - 4)));
     const auto writeback_address = ir.Sub(start_address, ir.Imm32(4));
-    return STMHelper(ir, W, n, list, start_address, writeback_address);
+    return STMHelper(ir, W, n, list, start_address, writeback_address, options.frond_memory_runs);
 }
 
 // STMDB <Rn>{!}, <reg_list>
@@ -1002,7 +1010,7 @@ bool TranslatorVisitor::arm_STMDB(Cond cond, bool W, Reg n, RegList list) {
 
     const auto start_address = ir.Sub(ir.GetRegister(n), ir.Imm32(u32(4 * mcl::bit::count_ones(list))));
     const auto writeback_address = start_address;
-    return STMHelper(ir, W, n, list, start_address, writeback_address);
+    return STMHelper(ir, W, n, list, start_address, writeback_address, options.frond_memory_runs);
 }
 
 // STMIB <Rn>{!}, <reg_list>
@@ -1017,7 +1025,7 @@ bool TranslatorVisitor::arm_STMIB(Cond cond, bool W, Reg n, RegList list) {
 
     const auto start_address = ir.Add(ir.GetRegister(n), ir.Imm32(4));
     const auto writeback_address = ir.Add(ir.GetRegister(n), ir.Imm32(u32(4 * mcl::bit::count_ones(list))));
-    return STMHelper(ir, W, n, list, start_address, writeback_address);
+    return STMHelper(ir, W, n, list, start_address, writeback_address, options.frond_memory_runs);
 }
 
 bool TranslatorVisitor::arm_STM_usr() {

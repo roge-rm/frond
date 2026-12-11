@@ -158,6 +158,8 @@ struct EmitConfig {
     u64 frond_split_write_table = 0;
     // Frond: A32::UserConfig::frond_fcse_mva, the JIT state's FCSE PID; split page tables only.
     std::optional<size_t> frond_fcse_pid_offset = std::nullopt;
+    // Frond: A32::UserConfig::frond_memory_runs.
+    bool frond_memory_runs = false;
     bool silently_mirror_page_table;
     bool absolute_offset_page_table;
     u8 detect_misaligned_access_via_page_table;

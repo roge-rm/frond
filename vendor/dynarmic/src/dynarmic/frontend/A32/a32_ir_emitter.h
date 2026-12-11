@@ -102,6 +102,13 @@ public:
     void WriteMemory8(const IR::U32& vaddr, const IR::U8& value, IR::AccType acc_type);
     void WriteMemory16(const IR::U32& vaddr, const IR::U16& value, IR::AccType acc_type);
     void WriteMemory32(const IR::U32& vaddr, const IR::U32& value, IR::AccType acc_type);
+    /// Frond: one page table lookup for bytes bytes from vaddr (TranslationOptions::frond_memory_runs). The
+    /// result is the host address of vaddr less vaddr when they are aligned, in one page and mapped (writable
+    /// with write), else 0. FrondReadRun32 and FrondWriteRun32 then access a word of the run through it, or
+    /// through the memory callbacks as ReadMemory32 and WriteMemory32 do when it is 0.
+    IR::U64 FrondMemoryRun(const IR::U32& vaddr, u32 bytes, bool write);
+    IR::U32 FrondReadRun32(const IR::U32& vaddr, const IR::U64& bias, IR::AccType acc_type);
+    void FrondWriteRun32(const IR::U32& vaddr, const IR::U32& value, const IR::U64& bias);
     void WriteMemory64(const IR::U32& vaddr, const IR::U64& value, IR::AccType acc_type);
     IR::U32 ExclusiveWriteMemory8(const IR::U32& vaddr, const IR::U8& value, IR::AccType acc_type);
     IR::U32 ExclusiveWriteMemory16(const IR::U32& vaddr, const IR::U16& value, IR::AccType acc_type);

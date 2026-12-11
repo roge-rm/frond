@@ -453,6 +453,113 @@ void A32EmitX64::EmitA32WriteMemory64(A32EmitContext& ctx, IR::Inst* inst) {
     EmitMemoryWrite<64, &A32::UserCallbacks::MemoryWrite64>(ctx, inst);
 }
 
+// Frond: LDM and STM runs (A32::UserConfig::frond_memory_runs). The run's bias is the host address of its first
+// word less that word's address, or 0 when its words go to the callbacks: misaligned, crossing a page, unmapped,
+// write protected for a store, or with the cost hint or fastmem in effect.
+static bool FrondRunsOn(A32EmitContext& ctx) {
+    const bool hint = ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    return ctx.conf.frond_memory_runs && ctx.conf.page_table && !ctx.conf.fastmem_pointer && !ctx.conf.page_table_writes_via_callbacks &&
+           !ctx.conf.absolute_offset_page_table && !hint;
+}
+
+void A32EmitX64::EmitA32FrondMemoryRun(A32EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    const u32 bytes = args[1].GetImmediateU32();
+    const bool write = args[2].GetImmediateU1();
+    if (!FrondRunsOn(ctx) || bytes == 0 || bytes > page_size || (write && conf.page_table_writes_via_callbacks)) {
+        const Xbyak::Reg64 bias = ctx.reg_alloc.ScratchGpr();
+        code.xor_(bias.cvt32(), bias.cvt32());
+        ctx.reg_alloc.DefineValue(inst, bias);
+        return;
+    }
+    const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[0]);
+    const Xbyak::Reg64 bias = ctx.reg_alloc.ScratchGpr();
+    const Xbyak::Reg32 tmp = ctx.reg_alloc.ScratchGpr().cvt32();
+    Xbyak::Label none, end;
+    code.test(vaddr.cvt32(), 3);
+    code.jnz(none);
+    code.mov(tmp, vaddr.cvt32());
+    code.and_(tmp, static_cast<u32>(page_mask));
+    code.cmp(tmp, static_cast<u32>(page_size - bytes));
+    code.ja(none);
+    code.mov(tmp, vaddr.cvt32());
+    if (conf.frond_fcse_mva) {
+        Xbyak::Label above;
+        code.cmp(tmp, 0x02000000);
+        code.jae(above);
+        code.or_(tmp, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
+        code.L(above);
+    }
+    code.shr(tmp, static_cast<int>(page_bits));
+    code.mov(bias, qword[r14 + tmp.cvt64() * sizeof(void*)]);
+    if (write && conf.page_table_write_protect_bit) {
+        code.test(bias.cvt8(), 1);
+        code.jnz(none);
+    }
+    if (conf.page_table_pointer_mask_bits == 0) {
+        code.test(bias, bias);
+    } else {
+        code.and_(bias, ~u32(0) << conf.page_table_pointer_mask_bits);
+    }
+    code.jz(none);
+    code.mov(tmp, vaddr.cvt32());
+    code.and_(tmp, ~static_cast<u32>(page_mask));
+    code.sub(bias, tmp.cvt64());
+    code.jmp(end);
+    code.L(none);
+    code.xor_(bias.cvt32(), bias.cvt32());
+    code.L(end);
+    ctx.reg_alloc.DefineValue(inst, bias);
+}
+
+void A32EmitX64::EmitA32FrondReadRun32(A32EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    const bool ordered = IsOrdered(args[3].GetImmediateAccType());
+    const u32 through = FrondNoteThrough(ctx, inst);
+    FrondNoteDone(ctx);
+    const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[1]);
+    const Xbyak::Reg64 bias = ctx.reg_alloc.UseGpr(args[2]);
+    const int value_idx = ctx.reg_alloc.ScratchGpr().getIdx();
+    const auto wrapped_fn = read_fallbacks[std::make_tuple(ordered, size_t(32), vaddr.getIdx(), value_idx)];
+    SharedLabel abort = GenSharedLabel(), end = GenSharedLabel();
+    code.test(bias, bias);
+    code.jz(*abort, code.T_NEAR);
+    code.mov(Xbyak::Reg32{value_idx}, dword[bias + vaddr]);
+    ctx.deferred_emits.emplace_back([=, this, &ctx] {
+        code.L(*abort);
+        FrondCyclesNow(code, ctx, through, true);
+        code.call(wrapped_fn);
+        FrondCyclesNow(code, ctx, through, false);
+        EmitCheckMemoryAbort(ctx, inst, end.get());
+        code.jmp(*end, code.T_NEAR);
+    });
+    code.L(*end);
+    ctx.reg_alloc.DefineValue(inst, Xbyak::Reg64{value_idx});
+}
+
+void A32EmitX64::EmitA32FrondWriteRun32(A32EmitContext& ctx, IR::Inst* inst) {
+    auto args = ctx.reg_alloc.GetArgumentInfo(inst);
+    const u32 through = FrondNoteThrough(ctx, inst);
+    FrondNoteDone(ctx);
+    const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[1]);
+    const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(args[2]);
+    const Xbyak::Reg64 bias = ctx.reg_alloc.UseGpr(args[3]);
+    const auto wrapped_fn = write_fallbacks[std::make_tuple(false, size_t(32), vaddr.getIdx(), value.getIdx())];
+    SharedLabel abort = GenSharedLabel(), end = GenSharedLabel();
+    code.test(bias, bias);
+    code.jz(*abort, code.T_NEAR);
+    code.mov(dword[bias + vaddr], value.cvt32());
+    ctx.deferred_emits.emplace_back([=, this, &ctx] {
+        code.L(*abort);
+        FrondCyclesNow(code, ctx, through, true);
+        code.call(wrapped_fn);
+        FrondCyclesNow(code, ctx, through, false);
+        EmitCheckMemoryAbort(ctx, inst, end.get());
+        code.jmp(*end, code.T_NEAR);
+    });
+    code.L(*end);
+}
+
 void A32EmitX64::EmitA32ClearExclusive(A32EmitContext&, IR::Inst*) {
     code.mov(code.byte[r15 + offsetof(A32JitState, exclusive_state)], u8(0));
 }

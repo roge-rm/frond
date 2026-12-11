@@ -134,6 +134,7 @@ struct Jit::Impl {
             jit_interface->is_executing = false;
         };
 
+        FrondFixTag();
         const HaltReason hr = block_of_code.StepCode(&jit_state, GetCurrentSingleStep());
 
         PerformRequestedCacheInvalidation(hr);
@@ -478,6 +479,7 @@ private:
     IR::Block Translate(IR::LocationDescriptor descriptor, A32::TranslateCallbacks* tcb) {
         A32::TranslationOptions options{conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions, conf.psr_coprocessor, conf.max_unchecked_instructions, conf.coprocessor_unscaled_offsets, conf.psr_inline_interrupt_mask, conf.no_q_flag};
         options.frond_deadline_checks = conf.FrondDeadlineChecks();
+        options.frond_memory_runs = conf.frond_memory_runs;
         IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
         Optimization::PolyfillPass(ir_block, polyfill_options);
         if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
