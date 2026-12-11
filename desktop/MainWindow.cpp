@@ -2766,7 +2766,12 @@ void MainWindow::refresh() {
             centralWidget()->layout()->activate();
             if (!listGeometry.isEmpty()) {
                 restoreGeometry(listGeometry);
-                QTimer::singleShot(0, this, [this, geometry = listGeometry] { if (!client.running()) restoreGeometry(geometry); });
+                // The rows were laid out while the window was still the running size, so their right edge, with the "..." button, would stay off the narrower list.
+                QTimer::singleShot(0, this, [this, geometry = listGeometry] {
+                    if (client.running()) return;
+                    restoreGeometry(geometry);
+                    sessionList->doItemsLayout();
+                });
             }
             listGeometry.clear();
         }
