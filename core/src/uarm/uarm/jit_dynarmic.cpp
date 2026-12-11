@@ -132,6 +132,8 @@ struct Stats {
     // ARM920T: of those suspends, pages parked under the fault word that unmapped them, and the resumes made by the
     // store that put the entry back (Env::ParkedFilled) and by their PID's return (Env::ResumeSlot).
     uint64_t parks = 0, fillResumes = 0, slotResumes = 0;
+    // ResumeSlot calls, list entries, kept, and kept with no walk (SlotMemoMisses)
+    uint64_t slotResumeCalls = 0, slotResumeItems = 0, slotResumeKept = 0, slotResumeSkips = 0;
     uint64_t guardExits = 0, guardAbsent = 0;
     // PXA270 TTB tags (jitSetTtbTags): tags handed out, tags taken back from the least recently run TTB with
     // their code pages dropped, the pages that took, and mapping checks of the incoming tag's pages.
@@ -336,6 +338,9 @@ struct Stats {
                 (unsigned long long)suspends, (unsigned long long)resumes, (unsigned long long)otherPidInstalls,
                 (unsigned long long)suspendedMvaDrops, (unsigned long long)parks, (unsigned long long)fillResumes,
                 (unsigned long long)slotResumes);
+        fprintf(stderr, "jit: slot resume calls %llu items %llu kept %llu skips %llu\n",
+                (unsigned long long)slotResumeCalls, (unsigned long long)slotResumeItems,
+                (unsigned long long)slotResumeKept, (unsigned long long)slotResumeSkips);
         fprintf(stderr,
                 "jit: fullMapChecks %llu mapPagesChecked %llu tableLinesChanged %llu tableLines %llu tlbLiveScans %llu "
                 "fillRechecks %llu fillDrops %llu fillSame %llu tableMoves %llu tableFaultFills %llu\n",
@@ -868,6 +873,17 @@ struct Env final : public A32::UserCallbacks {
     // page again (jitWriteProtect), and so does a code flag on any of its lines, so the
     // flag's check runs on stores. Writable entries by host page:
     std::unordered_map<uint8_t *, std::vector<uint32_t>> writable;
+    // Slot stash: set for a page when any writable listing of it goes, cleared when a writable entry of it is
+    // stashed. A writable page table entry is always listed, so a stashed one whose mark is still clear is listed
+    // still and Unstash needn't look it up. FROND_JIT_STASH_LISTED=0 always looks it up.
+    std::vector<uint8_t> unlisted;
+    static bool StashListedOn() {
+        static const bool on = KeepEnv("FROND_JIT_STASH_LISTED", true);
+        return on;
+    }
+    void Unlisted(uint32_t page) {
+        if (!unlisted.empty()) unlisted[page] = 1;
+    }
 
     static uint8_t *ReadOnly(uint8_t *host) { return (uint8_t *)(uintptr_t(host) | 1); }
 
@@ -931,8 +947,10 @@ struct Env final : public A32::UserCallbacks {
     void ProtectHost(uint8_t *host) {
         const auto it = writable.find(host);
         if (it == writable.end()) return;
-        for (uint32_t page : it->second)
+        for (uint32_t page : it->second) {
+            Unlisted(page);
             if ((*pages)[page] == host) SetPage(page, ReadOnly(host));
+        }
         stats.writeProtects++;
         writable.erase(it);
     }
@@ -940,8 +958,10 @@ struct Env final : public A32::UserCallbacks {
     void Protect(const uint8_t *host, uint32_t size) {
         for (auto it = writable.begin(); it != writable.end();) {
             if (it->first + 0x1000 > host && it->first < host + size) {
-                for (uint32_t page : it->second)
+                for (uint32_t page : it->second) {
+                    Unlisted(page);
                     if ((*pages)[page] == it->first) SetPage(page, ReadOnly(it->first));
+                }
                 stats.writeProtects++;
                 it = writable.erase(it);
             } else {
@@ -1135,15 +1155,19 @@ struct Env final : public A32::UserCallbacks {
         c.watched = c.walk.walks;
         for (uint8_t i = 0; i < c.walk.n; i++) {
             const uint32_t key = c.walk.pa[i] >> 6;
-            auto [at, added] = tableLineAt.try_emplace(key, nullptr);
-            if (added) {
-                TableLine &l = *tableLines.emplace_back(std::make_unique<TableLine>());
-                l.host = c.walk.word[i] - (c.walk.pa[i] & 63);
-                l.pa = key;
-                std::memcpy(l.copy, l.host, 64);
-                at->second = &l;
+            TableLine *lp = tableLineCache.Find(tableLineAt, key);
+            if (!lp) {
+                auto [at, added] = tableLineAt.try_emplace(key, nullptr);
+                if (added) {
+                    TableLine &l = *tableLines.emplace_back(std::make_unique<TableLine>());
+                    l.host = c.walk.word[i] - (c.walk.pa[i] & 63);
+                    l.pa = key;
+                    std::memcpy(l.copy, l.host, 64);
+                    at->second = &l;
+                }
+                lp = at->second;
             }
-            TableLine &l = *at->second;
+            TableLine &l = *lp;
             c.walkLines[i] = &l;
             const unsigned word = (c.walk.pa[i] & 63) >> 2;
             if (!(l.words & (1u << word))) {
@@ -1785,10 +1809,29 @@ struct Env final : public A32::UserCallbacks {
         if (list.empty()) parkedAt.erase(p);
     }
 
+    // ResumeSlot's skip of pages whose memo still says they aren't mapped as before. FROND_JIT_SLOT_SKIP=0 walks
+    // each one through its old walk every time.
+    static bool SlotSkipOn() {
+        static const bool on = KeepEnv("FROND_JIT_SLOT_SKIP", true);
+        return on;
+    }
+    // Whether page's walk memo is one mmuTranslateCodeAccessMemo would answer from now, with a result other than the
+    // page's mapping (pa and access).
+    bool SlotMemoMisses(uint32_t page, const CodePage &c) {
+        const MmuCodeWalkMemo &w = c.walk;
+        if (!w.n || w.n == 0xff || w.tlb || w.ttb != cpuJitTtb(cpu) || cpuJitTlbLive(cpu, PageOf(page) << 12))
+            return false;
+        for (uint8_t k = 0; k < w.n; k++)
+            if (std::memcmp(w.word[k], &w.value[k], 4)) return false;
+        return cpuJitMemoPage(cpu, &w) != c.pa || w.access != c.access;
+    }
+
     // The PID of slot runs now: its warm parked pages mapped as before resume. The rest stay parked for the store
     // that puts their entry back, or their guard.
     void ResumeSlot(uint32_t slot) {
         std::vector<Parked> &list = parkedSlot[slot];
+        stats.slotResumeCalls++;
+        stats.slotResumeItems += list.size();
         size_t kept = 0;
         for (size_t i = 0; i < list.size(); i++) {
             const uint32_t page = list[i].first;
@@ -1797,6 +1840,15 @@ struct Env final : public A32::UserCallbacks {
             if (!c->warm) continue;  // stays parked for its guard
             if (!c->suspended || c->stale || !c->trackable) {
                 c->parked = false;
+                continue;
+            }
+            // Its current memo (the walk that found it unmapped, or the last try here) answers as a walk would
+            // while its TTB and words hold and no live TLB entry does: one that doesn't map it as before keeps it
+            // parked with no walk. Only its table lines are watched again if a check took it off them.
+            if (SlotSkipOn() && SlotMemoMisses(page, *c)) {
+                if (c->watched != c->walk.walks && watchTables) WatchWalk(page, *c);
+                stats.slotResumeSkips++;
+                list[kept++] = list[i];
                 continue;
             }
             // Through the old walk as its memo: a compare while its words are as they were, else a walk. CodePa
@@ -1816,6 +1868,7 @@ struct Env final : public A32::UserCallbacks {
             list[kept++] = list[i];
         }
         list.resize(kept);
+        stats.slotResumeKept += kept;
     }
 
     // Called after the JIT returns. An absent mapping stays guarded so the guest can fault it in.
@@ -2003,6 +2056,7 @@ struct Env final : public A32::UserCallbacks {
             const auto it = writable.find(entry);
             if (it != writable.end()) {
                 std::erase(it->second, f.page);
+                Unlisted(f.page);
                 if (it->second.empty()) writable.erase(it);
             }
         }
@@ -2127,6 +2181,7 @@ struct Env final : public A32::UserCallbacks {
         const auto it = writable.find(host);
         if (it == writable.end()) return;
         std::erase(it->second, page);
+        Unlisted(page);
         if (it->second.empty()) writable.erase(it);
     }
 
@@ -2169,7 +2224,14 @@ struct Env final : public A32::UserCallbacks {
             b.listed = true;
             stashUsed.push_back(uint16_t(f.page >> 10));
         }
-        b.entries.push_back({f, entry, uint8_t(d)});
+        Stashed &s = b.entries.emplace_back();
+        s.f = f;
+        s.entry = entry;
+        s.list = uint8_t(d);
+        if (!(uintptr_t(entry) & 1) && StashListedOn()) {
+            if (unlisted.empty()) unlisted.assign(size_t(1) << 20, 1);
+            unlisted[f.page] = 0;
+        }
         stats.slotStashed++;
     }
 
@@ -2189,7 +2251,7 @@ struct Env final : public A32::UserCallbacks {
                 continue;
             }
             uint8_t *entry = s.entry;
-            if (!(uintptr_t(entry) & 1)) {
+            if (!(uintptr_t(entry) & 1) && (unlisted.empty() || unlisted[f.page])) {
                 const auto it = writable.find(entry);
                 if (it == writable.end() || std::find(it->second.begin(), it->second.end(), f.page) == it->second.end())
                     entry = ReadOnly(entry);
@@ -2581,6 +2643,7 @@ struct Env final : public A32::UserCallbacks {
                     const auto it = writable.find(entry);
                     if (it != writable.end()) {
                         std::erase(it->second, f.page);
+                        Unlisted(f.page);
                         if (it->second.empty()) writable.erase(it);
                     }
                 }
