@@ -2265,7 +2265,9 @@ struct Env final : public A32::UserCallbacks {
                 c.noted = false;
                 if (c.mvaCode && jit->HasCodeIn(page << 12, 4096)) jit->InvalidateCacheRange(page << 12, 4096);
                 c.gated = true;
-                c.gateGen = ++gateGen;
+                // Gen 0 means never gated, so a wrap skips it.
+                if (++gateGen == 0) ++gateGen;
+                c.gateGen = gateGen;
                 Gate &g = gates[page >> 10];
                 if (!g.pages.empty() && (g.dacr != dacr || g.ttb != ttb)) g.pages.clear();
                 g.dacr = dacr;
