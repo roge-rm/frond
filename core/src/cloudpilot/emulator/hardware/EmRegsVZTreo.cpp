@@ -629,6 +629,22 @@ bool EmRegsVZTreo::SetLidOpen(bool open) {
     return true;
 }
 
+bool EmRegsVZTreo::CallVoiceActive() const {
+    return (radio && radio->modem.VoiceActive()) || (cdma && cdma->modem.VoiceActive());
+}
+
+int16 EmRegsVZTreo::ExchangeCallVoice(int16 mic) {
+    if (cdma) {
+        cdma->modem.SendVoice(mic);
+        return cdma->modem.ReceiveVoice();
+    }
+    if (!radio) return 0;
+    // The peer's voice packets arrive between the guest's serial polls too; PollPeer waits 10 ms between reads.
+    radio->modem.PollPeer(RadioTime());
+    radio->modem.SendVoice(mic);
+    return radio->modem.ReceiveVoice();
+}
+
 void EmRegsVZTreo::Mount(EmHAL::Slot, CardImage&) { UpdateIrq6(true); }
 
 void EmRegsVZTreo::Unmount(EmHAL::Slot) { UpdateIrq6(false); }

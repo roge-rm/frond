@@ -58,6 +58,8 @@
 
 #include "../../uarm/native/DeviceControls.h"
 #include "../../uarm/native/HostCamera.h"
+#include "../../uarm/native/SdlMicrophone.h"
+#include "radio/CallVoice.h"
 #include "../../uarm/native/ShortcutKeys.h"
 #include "DanaX11Keys.h"
 #include "PortableKeyboardKeys.h"
@@ -114,6 +116,7 @@ using namespace std;
 
 #ifdef __ANDROID__
 void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
+void frondTreoLidChanged(bool open);
 #endif
 
 namespace {
@@ -1139,6 +1142,7 @@ class Runner {
         StopUsb();
         EmPalmOS::SetSafePointHandler(nullptr);
         EmHAL::onPwmChange.RemoveHandler(pwmHandler);
+        microphone.Disarm();
         if (audio) SDL_CloseAudioDevice(audio);
     }
 
@@ -1378,6 +1382,8 @@ class Runner {
             // A command waiting for the guest's event loop holds back the ones after it.
             while (!quit && !desktop && !guestCall && console.Next(line)) Command(line);
             if (window) PollWindow();
+            ServiceMicrophone();
+            ServiceLid();
             if (desktop) PollDesktop();
             ExpireGuestCall();
             FinishDeferredDelete();
@@ -2105,12 +2111,28 @@ class Runner {
         auto* slot = Springboard();
         auto* miniJam = slot ? slot->MiniJam() : nullptr;
         const bool music = miniJam && miniJam->Playing();
-        if (!wavOpen && !toDevice && !music)
+        auto* phone = TreoPhone();
+        const bool call = phone && phone->CallVoiceActive();
+        if (!call) callVoice.Reset();
+        // A call runs its voice exchange in guest time with sound off too, so the uplink keeps going.
+        if (!wavOpen && !toDevice && !music && !call)
             return piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), nullptr);
-        const bool playing = piezo.Playing() || music;
+        const bool playing = piezo.Playing() || music || call;
         samples.clear();
         piezo.Render(gSession->GetSystemCycles(), gSession->GetClocksPerSecond(), &samples);
         if (music) miniJam->Mix(samples);
+        if (call) {
+            const auto mic = microphone.Source();
+            callVoice.Mix(samples.data(), samples.size(),
+                          [&] {
+                              if (micToneHz <= 0)
+                                  return mic.pull(mic.context, AudioInputRoute::internalMic, frondRadio::CallVoice::voiceRate, 1);
+                              micTonePhase += micToneHz / frondRadio::CallVoice::voiceRate;
+                              micTonePhase -= std::floor(micTonePhase);
+                              return int16_t(std::lround(8192 * std::sin(2 * 3.141592653589793 * micTonePhase)));
+                          },
+                          [&](int16_t sample) { return phone->ExchangeCallVoice(sample); });
+        }
         if (wavOpen) wav.Write(samples);
         if (!toDevice || samples.empty()) return;
         const uint32_t queued = SDL_GetQueuedAudioSize(audio) / 2;
@@ -2258,6 +2280,11 @@ class Runner {
                 if(down)FlushDanaHost();
                 DanaKey(DanaSource5::screen,*scan,down);
             }
+            return;
+        }
+        // Tapping the drawn Treo lid opens or closes it; the guest only sees the lid switch.
+        if (key == keyIdLid) {
+            if (auto* phone = TreoPhone(); phone && down) phone->SetLidOpen(!phone->LidOpen());
             return;
         }
         if (down ? !keyHolds.Press(key) : !keyHolds.Release(key)) return;
@@ -2491,6 +2518,23 @@ class Runner {
             if (key.size() != 1 || !treo || !treo->SetKeyboardKey(key[0], command == "treo-key-down"))
                 cout << "treo-key: unavailable" << endl;
             else cout << "treo-key: " << key << endl;
+        } else if (command == "mic-tone") {
+            // A sine tone as the phone's microphone, for checks without a capture device: mic-tone HZ, or off.
+            string value;
+            words >> value;
+            const double hz = value == "off" ? 0 : atof(value.c_str());
+            if (value != "off" && hz <= 0) cout << "usage: mic-tone HZ|off" << endl;
+            else if (!profile->capabilities.microphone) cout << "mic-tone: unavailable" << endl;
+            else {
+                micToneHz = hz;
+                micTonePhase = 0;
+                auto* phone = TreoPhone();
+                cout << "mic-tone: " << (hz ? value + " Hz" : "off") << ", call "
+                     << (phone && phone->CallVoiceActive() ? "active" : "idle") << endl;
+            }
+        } else if (command == "call-audio-state") {
+            auto* phone = TreoPhone();
+            cout << "call-audio: " << (phone && phone->CallVoiceActive() ? "active" : "idle") << endl;
         } else if (command == "treo-lid") {
             string state;
             words >> state;
@@ -2718,6 +2762,7 @@ class Runner {
     // events. After quit, the core leaves once the reply is sent.
     void PollDesktop() {
         if (Springboard()) StateChanged("camera", lastCamera, CameraFitted() ? hostCamera.State() : "unavailable");
+        if (profile->capabilities.microphone) StateChanged("microphone", lastMicrophone, microphone.State());
         StateChanged("serial", lastSerial, SerialDescription());
         if (UsbCradle()) StateChanged("usb", lastUsb, UsbDescription());
         StateChanged("infrared", lastInfrared, InfraredDescription());
@@ -2969,7 +3014,7 @@ class Runner {
             "launch-app",  "delete-db", "db-list", "serial-mode", "irda-mode", "display",   "hold",           "keyboard-attach",
             "keyboard-key", "network-mode", "sound-mode", "speed", "microphone-mode", "usb-mode",
             "bluetooth-mode", "gdb-start", "usb-port", "printer", "irprinter", "battery", "sync-profile", "sync-start",
-            "modem-sync", "rumble"};
+            "modem-sync", "rumble", "treo-lid"};
         const bool card = command.rfind("sd-", 0) == 0 || command.rfind("ms-", 0) == 0;
         if(command=="dana-down" || command=="dana-up" || command=="dana-text") {
             const auto result=DanaInputCommand(command,argument);
@@ -3338,8 +3383,9 @@ class Runner {
             return {ok, ok ? "usb-port" : "argument", result};
         }
         if (command == "usb-state") return {true, "usb", "off"};
-        if (command == "microphone-state") return {true, "microphone", "off"};
-        if (command == "microphone-epoch") return {true, "microphone", "0"};
+        if (command == "microphone-state" || command == "microphone-epoch" ||
+            (command == "microphone-mode" && profile->capabilities.microphone))
+            return MicrophoneControl(command, argument);
         if (command == "sd-state" || command == "ms-state") return {true, "card", "none"};
         if (command == "wifi-module-state") return {true, "wifi-module", ModuleState()};
         if (command == "network-mode") {
@@ -3622,9 +3668,9 @@ class Runner {
 
     // A lost renderer (Android after its context goes) is made again with its textures.
     void ResetRenderer() {
-        for (auto* texture : {lcdTexture, silkscreenTexture, controlsTexture, deviceTexture})
+        for (auto* texture : {lcdTexture, silkscreenTexture, lidTexture, controlsTexture, deviceTexture})
             if (texture) SDL_DestroyTexture(texture);
-        lcdTexture = silkscreenTexture = controlsTexture = deviceTexture = nullptr;
+        lcdTexture = silkscreenTexture = lidTexture = controlsTexture = deviceTexture = nullptr;
         if (renderer) SDL_DestroyRenderer(renderer);
         renderer = nullptr;
         CreateRenderer();
@@ -3660,9 +3706,17 @@ class Runner {
     Hit HitAt(int x, int y, bool dragging = false) const {
         Hit hit;
         const auto& controls = ShownControls();
+        auto shown = view;
+        shown.lidClosed = LidClosed();
         if (!dragging && (y >= InputHeight() || controls.sideTabWidth > 0)) {
-            hit.key = deviceControlAt(controls, lcd.Width(), InputHeight(), x, y, view);
+            hit.key = deviceControlAt(controls, lcd.Width(), InputHeight(), x, y, shown);
             if (hit.key != keyInvalid) return hit;
+        }
+        // The 180g's closed lid covers its Graffiti area.
+        if (!dragging && shown.lidClosed && profile->art == DeviceArt::treo180g && y >= lcd.Height() &&
+            y < InputHeight() && x >= ScreenLeft() && x < ScreenLeft() + lcd.Width()) {
+            hit.key = keyIdLid;
+            return hit;
         }
         if (y >= InputHeight() && !dragging) return hit;
         const int left = ScreenLeft();
@@ -3679,7 +3733,9 @@ class Runner {
         if (!dragging && (x < left || x >= left + lcd.Width())) return hit;
         hit.pen = true;
         hit.x = clamp(x - left, 0, lcd.Width() - 1);
-        hit.y = clamp(y, 0, InputHeight() - 1);
+        // A drag can't reach the Graffiti area under the 180g's closed lid.
+        const bool covered = shown.lidClosed && profile->art == DeviceArt::treo180g;
+        hit.y = clamp(y, 0, (covered ? lcd.Height() : InputHeight()) - 1);
         return hit;
     }
 
@@ -3714,6 +3770,9 @@ class Runner {
         const auto& silkscreen = deviceSilkscreen(profile->art);
         if (silkscreen.count) silkscreenTexture = createDeviceSilkscreen(renderer, silkscreen, artScale);
         if (silkscreenTexture && fit != WindowFit::none) SDL_SetTextureScaleMode(silkscreenTexture, SDL_ScaleModeLinear);
+        if (lidTexture) SDL_DestroyTexture(lidTexture);
+        lidTexture = profile->art == DeviceArt::treo180g ? createTreoLid(renderer, profile->art, artScale) : nullptr;
+        if (lidTexture && fit != WindowFit::none) SDL_SetTextureScaleMode(lidTexture, SDL_ScaleModeLinear);
         if (controlsTexture) SDL_DestroyTexture(controlsTexture);
         controlsTexture = nullptr;
         if (deviceTexture) SDL_DestroyTexture(deviceTexture);
@@ -3746,6 +3805,10 @@ class Runner {
         if (auto* treo = TreoKeyboard()) artState.keyboardLit = gSession->IsPowerOn() && treo->KeyboardLight();
         if (artState.keyboardLit != shownKeyboardLit) {
             shownKeyboardLit = artState.keyboardLit;
+            controlsDirty = true;
+        }
+        if (LidClosed() != view.lidClosed) {
+            view.lidClosed = !view.lidClosed;
             controlsDirty = true;
         }
         const auto& controls = ShownControls();
@@ -3785,11 +3848,12 @@ class Runner {
             SDL_UpdateTexture(lcdTexture, nullptr, lcd.Pixels(), lcd.Width() * 4);
             const SDL_Rect dest{int(ScreenLeft() * s), 0, int(lcd.Width() * s), int(lcd.Height() * s)};
             SDL_RenderCopy(renderer, lcdTexture, nullptr, &dest);
+            if (view.lidClosed) drawTreoLidWindow(renderer, profile->art, dest);
         }
         if (silkscreenTexture) {
             const auto rect = SilkscreenRect();
             const SDL_Rect dest{int(rect.x * s), int(rect.y * s), int(rect.w * s), int(rect.h * s)};
-            SDL_RenderCopy(renderer, silkscreenTexture, nullptr, &dest);
+            SDL_RenderCopy(renderer, view.lidClosed && lidTexture ? lidTexture : silkscreenTexture, nullptr, &dest);
         }
         if (StripHeight() <= 0) {
         } else if (!fitted) {
@@ -4137,6 +4201,62 @@ class Runner {
         if (value) gSession->QueueKeyboardEvent(value);
     }
 
+    // The Treo 180, 180g, 270 and 300 boards: the radio and the lid.
+    EmRegsVZTreo* TreoPhone() const {
+        if (!deviceTypeIsTreoPhone5(profile->deviceType)) return nullptr;
+        return dynamic_cast<EmRegsVZTreo*>(EmBankRegs::GetSubBank(0xfffff900, 2));
+    }
+    bool LidClosed() const {
+        const auto* phone = TreoPhone();
+        return phone && !phone->LidOpen();
+    }
+
+    // Tells the front end when the Treo lid moves, from the drawn lid, the console or the menu.
+    void ServiceLid() {
+        const auto* phone = TreoPhone();
+        if (!phone) return;
+        const string state = phone->LidOpen() ? "open" : "closed";
+        if (state == lastLid) return;
+        lastLid = state;
+#ifdef __ANDROID__
+        frondTreoLidChanged(state == "open");
+#else
+        if (desktop) desktop->Event("treo-lid", state);
+#endif
+    }
+
+    // Host capture for the phone's microphone; a call pulls it at 8 kHz while one is up.
+    void ServiceMicrophone() {
+        if (!deviceTypeIsTreoPhone5(profile->deviceType)) return;
+        AudioInputDemand demand;
+        auto* phone = TreoPhone();
+        demand.active = phone && phone->CallVoiceActive();
+        demand.route = AudioInputRoute::internalMic;
+        demand.rateNumerator = frondRadio::CallVoice::voiceRate;
+        demand.rateDenominator = 1;
+        microphone.Service(demand);
+    }
+
+    Reply MicrophoneControl(const string& command, const string& argument) {
+        if (command == "microphone-epoch") return {true, "microphone", to_string(microphone.Epoch())};
+        if (command == "microphone-state") return {true, "microphone", microphone.State()};
+        if (!profile->capabilities.microphone) return {false, "unsupported", "This device has no emulated microphone."};
+        // Capture needs SDL audio even with sound off, when OpenAudio() never ran.
+        if (argument != "off" && !SDL_WasInit(SDL_INIT_AUDIO) && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
+            return {false, "microphone", string("No audio: ") + SDL_GetError()};
+        if (argument.rfind("on-return:", 0) == 0) {
+            const auto number = argument.substr(10);
+            if (number.empty() || number.size() > 19 || number.find_first_not_of("0123456789") != string::npos)
+                return {false, "argument", "Invalid capture request."};
+            if (!microphone.ArmOnForeground(stoull(number))) return {false, "expired", "Capture request expired."};
+            return {true, "microphone", "pending"};
+        }
+        if (argument != "on" && argument != "off") return {false, "argument", "Use on or off."};
+        if (argument == "off") microphone.Disarm();
+        else if (!microphone.Arm()) return {false, "microphone", microphone.State()};
+        return {true, "microphone", microphone.State()};
+    }
+
     EmRegsVZTreo* TreoKeyboard() const {
         if (profile->deviceType != deviceTypeTreo180 && profile->deviceType != deviceTypeTreo270 &&
             profile->deviceType != deviceTypeTreo300) return nullptr;
@@ -4206,6 +4326,16 @@ class Runner {
         if(deviceTypeIsDana5(profile->deviceType))RetryDanaReleases();
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            microphone.AppEventOnDeviceThread(event.type);
+#ifndef __ANDROID__
+            if (event.type == SDL_WINDOWEVENT) {
+                if (event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN)
+                    microphone.AppEventOnDeviceThread(SDL_APP_WILLENTERBACKGROUND);
+                if (event.window.event == SDL_WINDOWEVENT_RESTORED || event.window.event == SDL_WINDOWEVENT_SHOWN)
+                    microphone.AppEventOnDeviceThread(SDL_APP_DIDENTERFOREGROUND);
+            }
+#endif
+            if (event.type == SDL_AUDIODEVICEREMOVED && event.adevice.iscapture) microphone.Removed(event.adevice.which);
             if(deviceTypeIsDana5(profile->deviceType) && DanaPointerEvent(event))continue;
             switch (event.type) {
                 case SDL_QUIT:
@@ -4461,6 +4591,7 @@ class Runner {
     SDL_Renderer* renderer{nullptr};
     SDL_Texture* lcdTexture{nullptr};
     SDL_Texture* silkscreenTexture{nullptr};
+    SDL_Texture* lidTexture{nullptr};
     SDL_Texture* controlsTexture{nullptr};
     // A fitted window's device, drawn at its output size and copied to devicePlace (output pixels).
     SDL_Texture* deviceTexture{nullptr};
@@ -4544,6 +4675,11 @@ class Runner {
     bool desktopMode{false};
     HostCamera hostCamera;
     string lastCamera;
+    SdlMicrophone microphone;
+    frondRadio::CallVoice callVoice{Piezo68k::kRate};
+    double micToneHz{0}, micTonePhase{0};
+    string lastMicrophone;
+    string lastLid;
     string lastSerial, lastInfrared, lastUsb, lastSync, serialError, infraredError;
     bool syncUsbPending{false};  // sync-start waits for USB enumeration
     bool syncUsbButtonPressed{false};

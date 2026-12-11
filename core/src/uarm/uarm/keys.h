@@ -61,6 +61,8 @@ enum KeyId {
     keyIdPadHold = keyIdPadMenu + 1,
     keyIdVolumeUp = keyIdPadHold + 1,
     keyIdVolumeDown = keyIdVolumeUp + 1,
+    // The Treo 180, 180g, 270 and 300 flip lid as drawn closed: a press opens it.
+    keyIdLid = keyIdVolumeDown + 1,
     keyIdGeofoxKeyboard = keyIdKeyboard + 7 * 11,
     keyIdSiboKeyboard = keyIdGeofoxKeyboard + 8 * 12,
     keyIdAsic2Keyboard = keyIdSiboKeyboard + 8 * 11,

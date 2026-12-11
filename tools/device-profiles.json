@@ -3670,6 +3670,7 @@
         "serial",
         "usb",
         "infrared",
+        "microphone",
         "serial-keyboard",
         "lid",
         "call-audio"
@@ -3679,7 +3680,9 @@
         "serial",
         "usb",
         "infrared",
-        "lid"
+        "microphone",
+        "lid",
+        "call-audio"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -3723,7 +3726,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
-      "microphone": false,
+      "microphone": true,
       "vibrate": true,
       "serial": true,
       "keyboard": true,
@@ -3766,6 +3769,7 @@
         "serial",
         "usb",
         "infrared",
+        "microphone",
         "serial-keyboard",
         "lid",
         "call-audio"
@@ -3774,7 +3778,9 @@
         "serial",
         "usb",
         "infrared",
-        "lid"
+        "microphone",
+        "lid",
+        "call-audio"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -3818,7 +3824,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": false,
-      "microphone": false,
+      "microphone": true,
       "vibrate": true,
       "serial": true,
       "keyboard": false,
@@ -3862,6 +3868,7 @@
         "serial",
         "usb",
         "infrared",
+        "microphone",
         "serial-keyboard",
         "lid",
         "call-audio"
@@ -3872,7 +3879,9 @@
         "serial",
         "usb",
         "infrared",
-        "lid"
+        "microphone",
+        "lid",
+        "call-audio"
       ],
       "colour_lcd": true,
       "os": "palm-os",
@@ -3916,7 +3925,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": true,
-      "microphone": false,
+      "microphone": true,
       "vibrate": true,
       "serial": true,
       "keyboard": true,
@@ -3960,6 +3969,7 @@
         "serial",
         "usb",
         "infrared",
+        "microphone",
         "serial-keyboard",
         "lid",
         "call-audio"
@@ -3970,7 +3980,9 @@
         "serial",
         "usb",
         "infrared",
-        "lid"
+        "microphone",
+        "lid",
+        "call-audio"
       ],
       "colour_lcd": true,
       "os": "palm-os",
@@ -4014,7 +4026,7 @@
       "camera": false,
       "fast_audio_md5": "",
       "network": true,
-      "microphone": false,
+      "microphone": true,
       "vibrate": true,
       "serial": true,
       "keyboard": true,

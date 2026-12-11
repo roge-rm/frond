@@ -221,6 +221,19 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp) {
     env->DeleteLocalRef(activity);
 }
 
+// The core's guest thread, when the Treo lid opens or closes: tells FrondActivity, which updates the lid row.
+void frondTreoLidChanged(bool open) {
+    auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity) return;
+    jclass type = env->GetObjectClass(activity);
+    jmethodID method = env->GetMethodID(type, "onTreoLid", "(Z)V");
+    if (method) env->CallVoidMethod(activity, method, jboolean(open));
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+}
+
 // Tells FrondActivity when the Zodiac or Zaurus turns its screen. The activity can turn to match
 // when Orientation is Follow the program. 1 is portrait, 2 landscape, 3 reverse portrait, 4 reverse landscape.
 void frondGuestOrientationChanged(int orientation) {

@@ -41,6 +41,12 @@ public:
     void ReceiveData(uint8_t byte, uint64_t now);
     int ReadData();
     bool DataConnected() const { return dataActive; }
+    // A Treo 300 voice call to the test line, once it has connected. The test line echoes the
+    // caller's voice back in 20 ms blocks.
+    bool VoiceActive() const { return protocol == Protocol::treo300 && powered && treo300CallResult == 1 && !treo300CallAt; }
+    void SendVoice(int16_t sample);
+    int16_t ReceiveVoice();
+    static constexpr uint32_t voiceRate = 8000;
     void SetTrace(bool enabled) { trace = enabled; }
     void RestoreLinks();
     void BeforeReset();
@@ -129,6 +135,8 @@ private:
     bool treo300Provisioning = false;
     uint64_t nextNetworkPoll = 0;
     unsigned ioCheckpoints = 0;
+    std::deque<int16_t> voiceEcho;
+    bool echoing = false;
 };
 
 }
