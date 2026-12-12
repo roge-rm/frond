@@ -276,8 +276,9 @@ void EmRegsISPDana::Count(uint64 now, bool quiet) {
         regs[3]|=4; regs[0x24]|=1;
         // One bounded service pass, without replaying a backlog of external work.
         ExecuteHostFrame();
-        // A catch-up past the list's bus time completes it at once.
-        if(atlPending && remaining<=atlDoneAt) CompleteAtl();
+        // A catch-up past the list's bus time completes it at once: the list ran at the first
+        // frame start crossed, so with more than one its done is a frame or more ago.
+        if(atlPending && (frames>1 || remaining<=atlDoneAt)) CompleteAtl();
         RefreshHostInterrupt();
     }
     // A frame that can raise an interrupt (an armed ATL list, or SOF) wakes a sleeping CPU at its
@@ -362,7 +363,10 @@ void EmRegsISPDana::Commit(uint32 value) {
                 regs[3]|=4;
                 if(!(regs[0x0f]&0x7fff)) regs[3]|=0x20;
             }
-            regs[1] = value & 0x7ff; break;
+            regs[1] = value & 0x7ff;
+            // Leaving USBOperational ends the frame, so the list already run reports done.
+            if(atlPending && (regs[1]&0xc0)!=0x80) CompleteAtl();
+            break;
         case 0x82:
             if (value&1) {
                 CancelHostWork();
@@ -456,7 +460,7 @@ void EmRegsISPDana::Commit(uint32 value) {
                 DanaUnqualified("ISP invalid buffer length", "command 0x%02x, length %u", unsigned(command), unsigned(value));
                 return;
             }
-            regs[command & 0x7f] = value; hostArmed=false; hostCursor=0; hostWritten=0; regs[0x2c]=0; break;
+            regs[command & 0x7f] = value; hostArmed=false; atlPending=false; hostCursor=0; hostWritten=0; regs[0x2c]=0; break;
         default:
             DanaUnqualified("ISP unqualified register write", "command 0x%02x, value 0x%08x", unsigned(command), unsigned(value));
             return;
@@ -619,8 +623,9 @@ template <typename T> void EmRegsISPDana::SaveState(T& s) {
     PacketFields(h); CancellationFields(h); HostFields(h);
     for(auto& cycles:portResetCycles) h.Do64(cycles);
     h.Do32(hostWritten);
-    // Version 11: the pending ATL done in one word, bit 31 set while pending.
-    uint32 atl=atlPending ? 0x80000000u|atlDoneAt : 0;
+    // Version 11: the pending ATL done in one word, bit 31 set while pending, bit 30 when a new
+    // list is armed over it, bits 13-0 the remaining bit count it waits for.
+    uint32 atl=atlPending ? 0x80000000u|(hostArmed ? 0x40000000u : 0)|atlDoneAt : 0;
     h.Do32(atl);
 }
 void EmRegsISPDana::Load(SavestateLoader<ChunkType>& l) {
@@ -692,10 +697,11 @@ void EmRegsISPDana::LoadState(SavestateLoader<ChunkType>& l) {
     hostWritten=version>=6 ? (command==0xc1 ? std::min<unsigned>(hostCursor,regs[0x22]) : std::min<unsigned>(regs[0x22],regs[0x2b])) : 0;
     if(version>=10) h.Do32(hostWritten);
     atlPending=false; atlDoneAt=0;
+    uint32 atlWord=0;
     if(version>=11) {
-        uint32 atl=0; h.Do32(atl);
-        atlPending=atl&0x80000000u; atlDoneAt=atl&0x7fffffffu;
-        if((atl && !atlPending) || atlDoneAt>0x3fff ||
+        h.Do32(atlWord);
+        atlPending=atlWord&0x80000000u; atlDoneAt=atlWord&0x3fff;
+        if((atlWord && !atlPending) || (atlWord&~0xc0003fffu) ||
            (atlPending && ((regs[0x2c]&36)!=4 || (regs[1]&0xc0)!=0x80))) invalid=true;
     }
     if(hostWritten>regs[0x2b] ||
@@ -765,7 +771,7 @@ void EmRegsISPDana::LoadState(SavestateLoader<ChunkType>& l) {
     if(!invalid) {
         HostCancelled();
         // An armed list still runs at the next frame, or completes with errors if its port goes.
-        hostArmed=(regs[0x2c]&36)==4 && !atlPending; hostTargets={};
+        hostArmed=(regs[0x2c]&36)==4 && (!atlPending || (atlWord&0x40000000u)); hostTargets={};
         hostAttached={}; hostLowSpeed={};
         for(unsigned i=0;i<2;++i) {
             auto& p=regs[0x15+i];
@@ -976,10 +982,7 @@ uint16 EmRegsISPDana::HostWord(bool writing, uint16 value) {
     if(writing) hostWritten=std::min<unsigned>(hostCursor,count);
     if(hostCursor>=count) {
         regs[0x24]|=4;
-        if(writing) {
-            if(atlPending) CompleteAtl();
-            regs[0x2c]=(regs[0x2c]&~32u)|4; hostArmed=true;
-        } else { regs[0x2c]&=~36u; hostArmed=false; atlPending=false; }
+        if(writing) { regs[0x2c]=(regs[0x2c]&~32u)|4; hostArmed=true; } else { regs[0x2c]&=~36u; hostArmed=false; atlPending=false; }
     }
     return hostCursor>count ? result&255 : result;
 }
