@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <utility>
 
@@ -61,6 +62,7 @@
 #include "reschedule.h"
 #include "rom_info5.h"
 #include "syscall_dispatch.h"
+#include "native_boundary.h"
 #include "deviceSonyTG50.h"
 #include "md5.h"
 #include "sync/Sha256.h"
@@ -79,6 +81,229 @@
 
 #define ROM_BASE 0x00000000UL
 #define RAM_BASE 0xA0000000UL
+
+// The Treo 650's PACE, run in place like the ROM PACE of the Zodiac, Z22, T and CLIÉ (paceDiscoverZodiac sites), at
+// the virtual address Palm OS runs it from. Guest runs stop with the native pc break, which keeps Fast's translated
+// code out of the run, so Exact and Fast run a guest call the same way and the blocks stay valid.
+class SocPXA::TreoPace final : public RomPace {
+   public:
+    explicit TreoPace(SocPXA& soc) : soc(soc) {}
+
+    const ZodiacPaceSites& PaceSites() const override { return sites; }
+    bool GuestCallPending() const override { return guestCall; }
+
+    bool GuestRegisters(uint32_t (&registers)[16], uint32_t* cpsr = nullptr) const override {
+        std::memcpy(registers, cpuGetRegisters(soc.cpu), sizeof(registers));
+        if (cpuIsThumb(soc.cpu)) registers[15] |= 1;
+        if (cpsr) *cpsr = cpuGetRegExternal(soc.cpu, ARM_REG_NUM_CPSR);
+        return true;
+    }
+
+    bool SetGuestRegister(unsigned reg, uint32_t value) override {
+        if (!guestCall || cpuIsThumb(soc.cpu) || reg > ARM_REG_NUM_CPSR) return false;
+        // The call sites and the return stop are ARM. Flags and interrupt masks go back in the same mode.
+        if (reg == ARM_REG_NUM_CPSR) {
+            if ((value & 0x3f) != (cpuGetRegExternal(soc.cpu, ARM_REG_NUM_CPSR) & 0x3f)) return false;
+        } else if (reg == 15 && (value & 3)) {
+            return false;
+        }
+        cpuSetReg(soc.cpu, reg, value);
+        return true;
+    }
+
+    bool ReadGuest(uint32_t address, void* data, uint32_t size) override { return Access(address, data, size, false); }
+    bool WriteGuest(uint32_t address, const void* data, uint32_t size) override {
+        return Access(address, const_cast<void*>(data), size, true);
+    }
+    void SetTrap0Hook(std::function<bool()> hook) override { trap0Hook = std::move(hook); }
+    bool SkipTrap0Callout() override { return SetGuestRegister(15, sites.trap0Site + 4); }
+    // Runs to the DAL doze, which the kernel idle loop calls with the scheduler's idle flag set, and calls EvtWakeup
+    // there in its place, as an interrupt routine would, so a UI task waiting with no timeout gets a nilEvent.
+    // EvtWakeup returns to the idle loop. A CPU already dozing is let out first, as by a spurious wake, which the
+    // idle loop takes like any other. At most half a second of guest time; false with nothing changed past that wake
+    // if the code differs or the guest doesn't idle.
+    bool WakeIdle() override {
+        if (guestCall || !sites.entry || soc.PowerSleeping() || syscallDispatchInProgress(soc.syscallDispatch) ||
+            !FindDoze())
+            return false;
+        if (soc.sleeping) soc.Wakeup(0);
+        const uint64_t end = soc.GetTime() + 500000000;
+        while (RunTo(&doze, 1, end, 100000000)) {
+            const auto* r = cpuGetRegisters(soc.cpu);
+            // ARM, SVC mode, IRQs off, called from Thumb code in the OS.
+            if ((cpuGetRegExternal(soc.cpu, ARM_REG_NUM_CPSR) & 0xbf) != 0x93 || !(r[14] & 1) || !InOs(r[14] & ~1u, 2)) {
+                if (!Leave(doze, end, 100000000)) return false;
+                continue;
+            }
+            // The EvtWakeup entry from the Boot table r9 points at, while it is still the OS's ARM glue to its
+            // Thumb code (ldr ip, [pc, #4]; add ip, ip, pc; bx ip).
+            uint32_t boot = 0, hook = 0, glue[3]{};
+            if (!cpuInspectRead(soc.cpu, r[9] - 8, &boot, 4) || !cpuInspectRead(soc.cpu, boot + 0x2e8, &hook, 4) ||
+                (hook & 3) || !InOs(hook, sizeof(glue)) || !cpuInspectRead(soc.cpu, hook, glue, sizeof(glue)) ||
+                glue[0] != 0xe59fc004 || glue[1] != 0xe08cc00f || glue[2] != 0xe12fff1c)
+                return false;
+            if (std::getenv("FROND_TRACE_WAKE"))
+                std::fprintf(stderr, "treo wake: doze %08x lr %08x r9 %08x boot %08x hook %08x\n", doze, r[14], r[9],
+                             boot, hook);
+            cpuSetReg(soc.cpu, 15, hook);
+            return true;
+        }
+        return false;
+    }
+
+    // A reset or load: the guest is no longer at a call, and PACE may be elsewhere.
+    void Forget() { guestCall = false; }
+
+    // Whether PACE is where it was found, else looks for it again: one copy in RAM, mapped with the MMU.
+    bool Prepare() {
+        if (soc.PowerSleeping() || !mmuIsOn(cpuGetMMU(soc.cpu))) return false;
+        if (sites.entry) {
+            std::vector<uint8_t> now(code.size());
+            if (cpuInspectRead(soc.cpu, sites.entry, now.data(), uint32_t(now.size())) && now == code) return true;
+            sites = {};
+            code.clear();
+        }
+        ZodiacPaceSites physical;
+        const uint8_t* ram = soc.bufferMemory.buffer;
+        if (!paceDiscoverZodiac(&physical, 0, ram, soc.ramSize)) return false;
+        // The code from the entry to the syscall callout, and an RTS inside it for the stubs.
+        constexpr uint32_t span = 0x10000;
+        const uint32_t entry = physical.entry;
+        if (physical.calloutSyscall < entry || physical.calloutSyscall + 4 - entry > span || entry + span > soc.ramSize)
+            return false;
+        const uint32_t size = physical.calloutSyscall + 4 - entry;
+        // The virtual address it runs at: the same offset in some 1 MiB section, which maps it whole.
+        ArmMmu* mmu = cpuGetMMU(soc.cpu);
+        for (uint32_t section = 0; section < 4096; ++section) {
+            const uint32_t va = section << 20 | (entry & 0xfffff);
+            const auto mapping = mmuTranslateInspect(mmu, va, false);
+            if (!MMU_TRANSLATE_RESULT_OK(mapping) || MMU_TRANSLATE_RESULT_PA(mapping) != RAM_BASE + entry) continue;
+            std::vector<uint8_t> mapped(span);
+            if (!cpuInspectRead(soc.cpu, va, mapped.data(), span) || std::memcmp(mapped.data(), ram + entry, span))
+                continue;
+            ZodiacPaceSites found;
+            if (!paceDiscoverZodiac(&found, va, mapped.data(), span) || found.entry != va) continue;
+            if (std::getenv("FROND_TRACE_TREO_PACE"))
+                std::fprintf(stderr, "treo pace: entry %08x (RAM %08x) syscall %08x callout %08x trap0 %08x rts %08x\n",
+                             found.entry, entry, found.syscallSite, found.calloutSyscall, found.trap0Site, found.rts68k);
+            sites = found;
+            code.assign(mapped.begin(), mapped.begin() + size);
+            return true;
+        }
+        return false;
+    }
+
+    bool RunToSyscall(uint16_t trap, uint64_t maxCycles, uint64_t cyclesPerSecond) {
+        if (!sites.entry || !cyclesPerSecond || soc.PowerSleeping()) return false;
+        const uint64_t end = soc.GetTime() + std::max<uint64_t>(1, uint64_t(__uint128_t(maxCycles) * 1000000000 / cyclesPerSecond));
+        while (RunTo(&sites.syscallSite, 1, end, cyclesPerSecond)) {
+            uint32_t regs[16];
+            if (GuestRegisters(regs) && regs[15] == sites.syscallSite && (regs[1] & 0xffff) == trap && !(regs[0] & 3) &&
+                cpuInspectWritableRamRange(soc.cpu, regs[0], 0x4c, true)) {
+                guestCall = true;
+                return true;
+            }
+            if (!Leave(sites.syscallSite, end, cyclesPerSecond)) break;
+        }
+        guestCall = false;
+        return false;
+    }
+
+    bool Execute(uint64_t maxCycles, uint64_t cyclesPerSecond) {
+        if (!guestCall || !cyclesPerSecond) return false;
+        const uint64_t end = soc.GetTime() + std::max<uint64_t>(1, uint64_t(__uint128_t(maxCycles) * 1000000000 / cyclesPerSecond));
+        for (;;) {
+            const uint32_t stops[] = {injectedReturn, sites.trap0Site};
+            if (!RunTo(stops, trap0Hook ? 2 : 1, end, cyclesPerSecond)) return false;
+            if (cpuGetRegisters(soc.cpu)[15] == injectedReturn) return true;
+            // A host callback can run a nested call, which leaves the pc where it found it.
+            if (!trap0Hook() && !Leave(sites.trap0Site, end, cyclesPerSecond)) return false;
+        }
+    }
+
+   private:
+    bool Access(uint32_t address, void* data, uint32_t size, bool write) {
+        if (!size) return true;
+        if (!data || !guestCall ||
+            !(write ? cpuInspectWritableRamRange(soc.cpu, address, size, true) : cpuInspectRamRange(soc.cpu, address, size)))
+            return false;
+        auto* bytes = static_cast<uint8_t*>(data);
+        for (uint32_t i = 0; i < size;) {
+            const uint32_t at = address + i;
+            const uint_fast8_t width = !(at & 3) && size - i >= 4 ? 4 : !(at & 1) && size - i >= 2 ? 2 : 1;
+            if (!cpuMemOpExternal(soc.cpu, bytes + i, at, width, write)) return false;
+            i += width;
+        }
+        return true;
+    }
+
+    // Runs until the pc is at a stop (before it runs) or guest time reaches end (ns); false then, or once the
+    // Palm sleeps. RunToNativePc takes at most 50M cycles a run.
+    bool RunTo(const uint32_t* stops, unsigned count, uint64_t end, uint64_t cyclesPerSecond) {
+        while (!soc.PowerSleeping()) {
+            const uint64_t now = soc.GetTime();
+            if (now >= end) return false;
+            const uint64_t cycles = std::clamp<uint64_t>(uint64_t(__uint128_t(end - now) * cyclesPerSecond / 1000000000),
+                                                         1, 40000000);
+            if (soc.RunToNativePc(stops[0], count > 1 ? stops[1] : 0, cycles, cyclesPerSecond)) return true;
+            if (soc.GetTime() == now) return false;
+        }
+        return false;
+    }
+
+    // Past a stop on an ARM site: runs to a bl's target, or else to the next instruction (the stops that aren't a bl
+    // don't branch).
+    bool Leave(uint32_t site, uint64_t end, uint64_t cyclesPerSecond) {
+        uint32_t word;
+        if (!cpuInspectRead(soc.cpu, site, &word, 4)) return false;
+        const uint32_t next = (word >> 24) == 0xeb ? site + 8 + uint32_t(int32_t(word << 8) >> 6) : site + 4;
+        return RunTo(&next, 1, end, cyclesPerSecond);
+    }
+
+    // Palm OS runs from RAM at osBase once the MMU is on.
+    static constexpr uint32_t osBase = 0x20000000, osSize = 0x400000;
+    static bool InOs(uint32_t address, uint32_t size) { return address >= osBase && address - osBase + size <= osSize; }
+
+    // The DAL doze: saves SPSR and lr, sets the idle flag word, enters PXA idle (CP14 PWRMODE 1), then opens IRQs once.
+    // Found once in the OS image, checked again at each use.
+    bool FindDoze() {
+        static constexpr uint32_t pattern[] = {0xe14f2000, 0xe92d4004, 0, 0xe3a01001, 0xe5801000, 0xe3a00001, 0xee070e10};
+        const auto matches = [](const uint32_t* words) {
+            for (unsigned i = 0; i < std::size(pattern); ++i)
+                if (i == 2 ? (words[i] & 0xfffff000) != 0xe59f0000 : words[i] != pattern[i]) return false;
+            return true;
+        };
+        uint32_t words[std::size(pattern)];
+        if (doze) {
+            if (cpuInspectRead(soc.cpu, doze, words, sizeof(words)) && matches(words)) return true;
+            doze = 0;
+        }
+        std::vector<uint32_t> image(osSize / 4);
+        // Unmapped pages stay zero.
+        for (uint32_t at = 0; at < osSize; at += 0x1000)
+            if (!cpuInspectRead(soc.cpu, osBase + at, image.data() + at / 4, 0x1000))
+                std::fill_n(image.data() + at / 4, 0x400, 0u);
+        for (size_t i = 0; i + std::size(pattern) <= image.size(); ++i) {
+            if (!matches(image.data() + i)) continue;
+            if (doze) {
+                doze = 0;
+                return false;
+            }
+            doze = osBase + uint32_t(i * 4);
+        }
+        return doze != 0;
+    }
+
+    SocPXA& soc;
+    ZodiacPaceSites sites{};
+    // PACE's code from its entry to the syscall callout, as found.
+    std::vector<uint8_t> code;
+    std::function<bool()> trap0Hook;
+    // The DAL doze's entry, 0 until found.
+    uint32_t doze = 0;
+    bool guestCall = false;
+};
+
 
 #define PXA_I2C_BASE 0x40301680UL
 #define PXA_PWR_I2C_BASE 0x40F00180UL
@@ -488,6 +713,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         if (!sp.nand) ERR("cannot initialize Treo DiskOnChip");
         treoBoard = std::make_unique<Treo650BootBoard>(sp.nand);
         if (!treoBoard->Attach(mem, gpio, getEmuTime, rescheduleCb)) ERR("cannot map Treo boot board");
+        treoPace = std::make_unique<TreoPace>(*this);
+        syscallDispatchSetRomPace(syscallDispatch, treoPace.get());
         deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
         auto network = std::make_unique<TreoCellularNetwork>();
         treoNetwork = network.get();
@@ -1217,6 +1444,8 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
         case SCHEDULER_TASK_AUX_3:
             // Install the bridge before the first guest PACE invocation. Once
             // active, a slower check catches OS reloads after guest resets.
+            // The Treo's PACE is looked for only when a guest call asks (TreoPace::Prepare).
+            if (treoPace) return 1;
             return PrepareM68kSupport() ? 1000 : 1;
 
         default:
@@ -1478,6 +1707,7 @@ void SocPXA::EjectPalmWifi() {
 }
 
 bool SocPXA::Save() {
+    if (treoPace && syscallDispatchInProgress(syscallDispatch)) return false;
     // Ejection removes the chunk, and BAP records change its size.
     if (SupportsPalmWifi()) savestate->Reset();
     return SocGeneric<SocPXA>::Save();
@@ -1792,6 +2022,7 @@ void SocPXA::OnReset() {
         treoBoard->SetBattery(battery);
         ApplyHeadphones();
     }
+    if (treoPace) treoPace->Forget();
     resetSpitzMmcCard.reset();
     if (std::exchange(reinsertPalmWifi, false)) InsertPalmWifi();
     if (resetHold) deviceKey(dev, keyIdHold, true);
@@ -2449,6 +2680,7 @@ template void SocGeneric<SocPXA>::PumpEventQueues();
 bool SocPXA::PrepareM68kSupport() {
     if (GetDeviceType() == deviceTypeTG50)
         return pacePatchInitTg50(pacePatch, ROM_BASE, romGetData(rom), romGetPeepholeBuffer(rom), romGetSize(rom));
+    if (treoPace) return treoPace->Prepare();
     if (GetDeviceType() != DeviceType5::deviceTypeTX) return IsPacePatched();
 
     constexpr uint32_t virtualBase = 0x20000000;
@@ -2490,6 +2722,16 @@ bool SocPXA::PrepareM68kSupport() {
     return true;
 }
 
+
+bool SocPXA::RunToPaceSyscall(uint16_t syscall, uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    if (treoPace) return treoPace->RunToSyscall(syscall, maxCycles, cyclesPerSecond);
+    return SocGeneric<SocPXA>::RunToPaceSyscall(syscall, maxCycles, cyclesPerSecond);
+}
+
+bool SocPXA::ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    if (treoPace) return treoPace->Execute(maxCycles, cyclesPerSecond);
+    return SocGeneric<SocPXA>::ExecuteInjected(maxCycles, cyclesPerSecond);
+}
 
 // Read from the RAM window itself, since the patch record is cleared on load and on an OS reload
 // while the hooks may still be there. One pass over 16 MiB, at save only.

@@ -117,7 +117,10 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint32_t ResetCount() const { return resetCount; }
     bool SpitzUpdateModeAvailable();
 
-    bool GuestServicesSupported() const override { return !treoBoard && !h4350Board; }
+    bool GuestServicesSupported() const override { return !h4350Board; }
+    // The Treo 650 runs guest calls through its own PACE in RAM (TreoPace); the others through SocGeneric.
+    bool RunToPaceSyscall(uint16_t syscall, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
+    bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     Treo650BootBoard* TreoBoard() { return treoBoard.get(); }
     H4350Board* IpaqH4350Board() { return h4350Board.get(); }
     PxaUart* IpaqH4350DebugUart() { return h4350Board ? ffUart : nullptr; }
@@ -200,6 +203,14 @@ class SocPXA : public SocGeneric<SocPXA> {
     void Wakeup(uint8_t wakeupSource) override;
     bool PrepareM68kSupport() override;
     bool PaceHooksInRam() override;
+
+   private:
+    // The Treo 650's PACE: the amdc resource of Emul68K.prc, which Palm OS copies to RAM at boot. Read in place
+    // and never patched, so runs stay as they are; found again after a reset or load.
+    class TreoPace;
+    std::unique_ptr<TreoPace> treoPace;
+
+   public:
 
     // Current-session host source, never armed by loading portable state.
     AudioInputDemand MicrophoneDemand() override;

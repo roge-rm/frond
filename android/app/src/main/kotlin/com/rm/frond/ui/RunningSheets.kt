@@ -490,6 +490,7 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     }
     if (model.device.tungstenSlider && !model.device.cardSupported) {
         ConnItem("SD card", false, Device.HARDWARE_REASON) { }
+        InternalRows(model)
         return
     }
     if (model.device.sibo) {
@@ -554,11 +555,17 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
             }
             null -> SheetAction("Try again", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readUsbHost() }
         }
-    } else if (!model.device.epoc && !model.device.hp360lx && !model.device.treo650 && !model.device.ipaq210) {
-        Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
-        SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
-        if (model.canBackUp) PalmBackupRows(model)
     }
+    InternalRows(model)
+}
+
+// Storage's Internal group: Files… and, on a Palm, Back up… and Restore….
+@Composable
+private fun InternalRows(model: RunningModel) {
+    if (!RunningSheets.internalFiles(model.device)) return
+    Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+    SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
+    if (model.canBackUp) PalmBackupRows(model)
 }
 
 // Palm Internal: Back up… into a new folder of a picked folder, Restore… from one. Restore asks before it

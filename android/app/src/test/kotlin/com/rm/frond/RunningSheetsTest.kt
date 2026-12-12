@@ -31,7 +31,7 @@ class RunningSheetsTest {
 
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
-            val expected = if (device.sibo || device.treo650 || device.epoc && !device.serialPort)
+            val expected = if (device.sibo || device.epoc && !device.serialPort)
                 listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
             assertEquals(device.id, expected, RunningSheets.barSheets(device))
             assertEquals("Storage", RunningSheets.title(Sheet.CARD, device))
@@ -40,10 +40,25 @@ class RunningSheetsTest {
         assertTrue(RunningSheets.cardRows(slotless, SdCard.State.NONE, false, false).isEmpty())
     }
 
-    @Test fun treoOffersStorageWithoutDirectPalmDatabaseActions() {
+    @Test fun treoOffersApplicationsAndBackups() {
         val device = checkNotNull(Device.byId("palm-treo650"))
-        assertEquals(listOf(Sheet.CARD), RunningSheets.barSheets(device))
+        assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
         assertTrue(device.hardResetWorks)
+        assertTrue(RunningSheets.palmApplications(device) && RunningSheets.palmBackups(device) && RunningSheets.internalFiles(device))
+    }
+
+    // The same table the desktop's running-rules test checks (and writes, with FROND_WRITE_FIXTURES=1).
+    @Test fun palmPanelsMatchTheDesktop() {
+        val rows = javaClass.getResource("/com/rm/frond/palm-panels.tsv")!!.readText().lines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }.drop(1)
+            .associate { line -> line.split('\t').let { it[0] to it.drop(1).map { v -> v == "1" } } }
+        val palms = Device.entries.filter { it.palmOs }
+        assertEquals(rows.keys.sorted(), palms.map { it.id }.sorted())
+        for (device in palms) {
+            val backup = RunningSheets.palmBackups(device)
+            assertEquals(device.id, rows.getValue(device.id),
+                listOf(RunningSheets.palmApplications(device), backup, backup, RunningSheets.internalFiles(device)))
+        }
     }
 
     @Test fun tungstenSlidersOfferApplications() {

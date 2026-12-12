@@ -7,7 +7,14 @@ object RunningSheets {
 
     // The sheets with a button on the bar, in order.
     fun barSheets(device: Device): List<Sheet> =
-        if (device.sibo || device.treo650 || device.epoc && !device.serialPort) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
+        if (device.sibo || device.epoc && !device.serialPort) listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
+
+    // Storage's Internal group: Files… on these devices, and Back up… and Restore… on a Palm (desktop RunningRules.h
+    // internalFiles and palmBackups; palm-panels.tsv in the tests keeps them the same).
+    fun internalFiles(device: Device) = !device.sibo && !device.zaurus && !device.epoc && !device.hp360lx && !device.ipaq210
+    fun palmBackups(device: Device) = device.palmGuestServices && internalFiles(device)
+    // A Palm's Applications sheet lists, installs and launches through guest calls.
+    fun palmApplications(device: Device) = device.palmGuestServices && Sheet.APPLICATIONS in barSheets(device)
 
     // The sheet a menu row opens, if any.
     fun menuSheet(id: RunningMenu.Id): Sheet? = when (id) {

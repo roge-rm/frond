@@ -1511,7 +1511,7 @@ open class FrondActivity : SDLActivity() {
         val model = RunningModel(
             ModelHost(this, owner.lifecycleScope, { runOnUiThread(it) }, {}, ::syncState),
             device, SdCard(this, link, sessionPath, device),
-            if (device.treo650) null else PalmDatabases(this, link), link, session?.name ?: device.label,
+            PalmDatabases(this, link), link, session?.name ?: device.label,
         )
         menuModel = model
         // Once per launch: a recreated activity's intent no longer has them.
