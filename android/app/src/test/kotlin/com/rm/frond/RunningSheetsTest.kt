@@ -31,7 +31,7 @@ class RunningSheetsTest {
 
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
-            val expected = if (device.sibo || device.treo650 || device.tungstenSlider || device.epoc && !device.serialPort)
+            val expected = if (device.sibo || device.treo650 || device.epoc && !device.serialPort)
                 listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
             assertEquals(device.id, expected, RunningSheets.barSheets(device))
             assertEquals("Storage", RunningSheets.title(Sheet.CARD, device))
@@ -44,6 +44,14 @@ class RunningSheetsTest {
         val device = checkNotNull(Device.byId("palm-treo650"))
         assertEquals(listOf(Sheet.CARD), RunningSheets.barSheets(device))
         assertTrue(device.hardResetWorks)
+    }
+
+    @Test fun tungstenSlidersOfferApplications() {
+        for (id in listOf(TungstenRom.deviceId, TungstenRom.t2DeviceId)) {
+            val device = checkNotNull(Device.byId(id))
+            assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
+            assertTrue(device.palmGuestServices)
+        }
     }
 
     @Test fun menuRowsOpenTheirSheets() {
