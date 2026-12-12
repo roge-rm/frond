@@ -811,11 +811,13 @@ void EmRegsVZDana::TurnSoundOff() {
     DispatchPwmChange();
 }
 
-// Dana DrvControl 102e028c enables UART2 SIR and drives PG4 low.
+// Dana DrvControl 102e028c enables UART2 SIR and drives PG4 low. The transceiver is on while PG4 is a
+// low output and PJ4/PJ5 are UART2's pins. UMISC's IrDA enable stays out: the driver clears it for a moment
+// to change speed after the IrLAP connect, and the link must live through that.
 Bool EmRegsVZDana::GetLineDriverState(EmUARTDeviceType type) {
     return type==kUARTIR && (StdRead(0xfffff430,1)&0x10) &&
         (StdRead(0xfffff433,1)&0x10) && !(StdRead(0xfffff431,1)&0x10) &&
-        !(StdRead(0xfffff43b,1)&0x30) && (StdRead(0xfffff918,2)&0x20);
+        !(StdRead(0xfffff43b,1)&0x30);
 }
 EmUARTDeviceType EmRegsVZDana::GetUARTDevice(int uart) {
     return uart==1 && GetLineDriverState(kUARTIR) ? kUARTIR : kUARTNone;
