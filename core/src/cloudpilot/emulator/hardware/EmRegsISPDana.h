@@ -177,6 +177,13 @@ class EmRegsISPDana : public EmRegs {
     void SettleLoadedPorts();
     void HostCancelled(int port=-1);
     bool hostArmed=false;
+    // The list run at the last frame start, waiting for its bus time to pass before ATL done:
+    // done once the frame's remaining bit count falls to atlDoneAt, or at the next frame. A new
+    // list written meanwhile owns the buffer, so then only ATLInt is raised and Done stays clear.
+    bool atlPending=false;
+    uint32 atlDoneAt=0;
+    void CompleteAtl() { atlPending=false; if(!hostArmed) regs[0x2c]|=32; regs[0x24]|=2; }
+    bool FrameWake(uint64 left, uint64 frac, uint64 hz, uint64 now, uint64& target) const;
     void ExecuteHostFrame();
     void FailHostList(std::array<uint8,4096>&, unsigned written, unsigned size);
     void CancelHostWork(int port=-1);

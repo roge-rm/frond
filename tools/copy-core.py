@@ -62,6 +62,12 @@ def copy(destination, root=ROOT):
     if shim.is_file() and (not target.is_file() or target.read_bytes() != shim.read_bytes()):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(shim.read_bytes())
+    # SpringboardMiniJam includes ../../../../../vendor/minimp3/minimp3.h the same way.
+    for header in sorted((root / 'vendor' / 'minimp3').glob('*.h')):
+        target = destination.parent / 'vendor' / 'minimp3' / header.name
+        if not target.is_file() or target.read_bytes() != header.read_bytes():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(header.read_bytes())
     print(f'Copied core/ to {destination}')
 
 
