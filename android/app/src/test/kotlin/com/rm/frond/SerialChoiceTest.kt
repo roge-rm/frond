@@ -105,8 +105,13 @@ class SerialChoiceTest {
             assertEquals(device.id, true, InfraredChoice.offerIrSync(device, MachineSettings()))
         }
         assertEquals(true, SyncProtocol.cradleHotSync(Device.TX) && SyncProtocol.startsFromBar(Device.TX))
-        // The Dana's ROM has no IR connection for HotSync.
-        assertEquals(null, SyncProtocol.forDevice(requireNotNull(Device.byId("alphasmart-dana"))))
+        // The Danas HotSync over infrared only, with the ROM's Infrared connection.
+        for (id in listOf("alphasmart-dana", "alphasmart-dana-wireless")) {
+            val dana = requireNotNull(Device.byId(id))
+            assertEquals(id, SyncProtocol.HOT_SYNC, SyncProtocol.forDevice(dana))
+            assertEquals(id, false, SyncProtocol.cradleHotSync(dana))
+            assertEquals(id, true, InfraredChoice.offerIrSync(dana, MachineSettings()))
+        }
         val choice = InfraredChoice.SYNC_MANAGER
         assertEquals(choice, MachineSettings(infrared = choice).forDevice(Device.TX, Device.ZIRE72).infrared)
         // Serial Sync Manager stays on cradle HotSync devices.

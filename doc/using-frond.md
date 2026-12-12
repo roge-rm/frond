@@ -648,7 +648,7 @@ A session belongs to the device it was saved with, so a Dana session opens as a 
 
 ### Dana IR phone
 
-Both Danas can dial out through a mobile phone over infrared, as with Pollen. Set Infrared to **Mobile phone** in Connections (see [Mobile phone over infrared](#mobile-phone-over-infrared)), then in the Dana's Preferences:
+Both Danas can dial out through a mobile phone over infrared. Set Infrared to **Mobile phone** in Connections (see [Mobile phone over infrared](#mobile-phone-over-infrared)), then in the Dana's Preferences:
 
 1. Connection: tap New, set Connect to **Modem** and Via **Infrared**, then OK. The Dana's own Infrared connection is for a PC, so make this one. You can rename it from Custom.
 2. Network: pick a service such as Windows RAS, set Connection to the new one and tap Phone to enter any number, for example `5551234`.
@@ -1032,7 +1032,7 @@ python3 tools/link-irda.py 5030 5031
 
 ### IR HotSync
 
-Every Palm OS device with infrared can HotSync over infrared to its Sync Manager profile, the Zire 72 and TG50 included, which have no other HotSync in Frond. The Dana's ROM has no IR connection for HotSync. Assign the profile in **Sync settings** first, then pick **Sync Manager** in the Infrared list (Linux: the Infrared beaming row; Android: Infrared beaming in Connections, or the machine's settings). In the HotSync app choose **Local**, set the list under the icon to **IR to a PC/Handheld** and tap the icon. The Palm finds "Frond" and syncs as it would in the cradle, only slower, so a full backup of a T|X takes a while. IR HotSync is always started from the Palm; Frond's Sync button uses the cradle, so a device without one has no Sync button. It needs Palm OS 3.3 or later; the Palm III's 3.0 ROM has no IR HotSync, so Frond leaves Sync Manager out there once the machine has run. Detach the infrared keyboard first, as they share the port.
+Every Palm OS device with infrared can HotSync over infrared to its Sync Manager profile, the Zire 72, TG50 and Danas included, which have no other HotSync in Frond. Assign the profile in **Sync settings** first, then pick **Sync Manager** in the Infrared list (Linux: the Infrared beaming row; Android: Infrared beaming in Connections, or the machine's settings). In the HotSync app choose **Local**, set the list under the icon to **IR to a PC/Handheld** (**Infrared** on the Dana) and tap the icon. The Palm finds "Frond" and syncs as it would in the cradle, only slower, so a full backup of a T|X takes a while. IR HotSync is always started from the Palm; Frond's Sync button uses the cradle, so a device without one has no Sync button. It needs Palm OS 3.3 or later; the Palm III's 3.0 ROM has no IR HotSync, so Frond leaves Sync Manager out there once the machine has run. Detach the infrared keyboard first, as they share the port.
 
 ### Infrared keyboard
 

@@ -310,8 +310,7 @@ Protocol protocol(frondFirmware::Device device) {
         return Protocol::activeSync;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
     const auto caps = frondFirmware::capabilities(device);
-    // The Dana's ROM has no IR connection for HotSync.
-    const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared && !frondFirmware::isDana(device);
+    const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared;
     return serialHotSync(device) || usbHotSync(device) || irHotSync ? Protocol::hotSync : Protocol::none;
 }
 

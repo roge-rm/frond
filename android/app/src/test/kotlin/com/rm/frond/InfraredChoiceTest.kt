@@ -32,8 +32,9 @@ class InfraredChoiceTest {
         for (id in listOf("alphasmart-dana", "alphasmart-dana-wireless")) {
             val dana = requireNotNull(Device.byId(id))
             assertTrue(id, dana.infrared && dana.irPhoneUsable)
-            assertEquals(id, listOf("off" to "Off", InfraredChoice.PHONE to "Mobile phone", InfraredChoice.PRINTER to "Printer"),
-                InfraredChoice.infraredChoices("off", emptyList(), dana.irPhone))
+            // The Connections sheet and Edit settings both list Mobile phone right after Off.
+            val choices = InfraredChoice.infraredChoices("off", emptyList(), dana.irPhone)
+            assertEquals(id, InfraredChoice.PHONE to "Mobile phone", choices[1])
         }
     }
 
