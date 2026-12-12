@@ -225,7 +225,7 @@ Choose **Add machine → Palm Treo 650** and pick the Palm GSM 1.20 or Sprint 1.
 
 Follow the Palm OS setup and tap the calibration targets. On GSM, choose the language and press the physical Z when setup asks about the keyboard. **Settings… → Display → Show keyboard** opens the keys below the screen. The default engine is **Fast**.
 
-Open apps from the stock Palm launcher. Install PRC and PDB files through USB HotSync, infrared or Bluetooth beaming, or copy files from an SD card in Palm OS. Frond's direct Applications and internal Files controls need guest helpers that the stock Treo firmware does not have.
+Install PRC and PDB files from **Applications**, as on the other Palms, or through USB HotSync, infrared or Bluetooth beaming. **Storage → Internal** has Files, Back up and Restore.
 
 While the machine runs, choose **Phone…** from the running menu or open the **Phone** section in **Connections**. **Radio on** turns on the virtual phone, and **Signal** sets reception. On GSM, switch the radio off before changing **SIM inserted**. You can also hold the red Power/End key to switch the radio. GSM has GPRS data, SMS and picture messages. Sprint has 1x data. Use stock Messaging to send to another session's virtual number. See [Messaging Centre](#messaging-centre). GSM voice calls work between two [paired native cores](developer-reference.md#treo-650-phone).
 
