@@ -28,6 +28,15 @@ class InfraredChoiceTest {
         assertEquals(listOf("off" to "Off"), InfraredChoice.choices("off", emptyList()))
     }
 
+    @Test fun danasOfferTheMobilePhone() {
+        for (id in listOf("alphasmart-dana", "alphasmart-dana-wireless")) {
+            val dana = requireNotNull(Device.byId(id))
+            assertTrue(id, dana.infrared && dana.irPhoneUsable)
+            assertEquals(id, listOf("off" to "Off", InfraredChoice.PHONE to "Mobile phone", InfraredChoice.PRINTER to "Printer"),
+                InfraredChoice.infraredChoices("off", emptyList(), dana.irPhone))
+        }
+    }
+
     @Test fun aGoneConnectionActsAsOff() {
         assertEquals("aa11", InfraredChoice.active("link:aa11", paired))
         assertNull(InfraredChoice.active("link:cc33", paired))

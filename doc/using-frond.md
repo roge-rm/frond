@@ -51,8 +51,8 @@ How to run machines in Frond on Linux and Android. This guide covers both and sa
 | Handspring Treo 270 | 3.5.2H | 160×160 colour | | piezo | yes | | GSM GPRS, PPP | USB, serial |
 | Handspring Treo 300 | 3.5.2H | 160×160 colour | | piezo | yes | | CDMA 1xRTT, PPP | USB, serial |
 | **Other** | | | | | | | | |
-| AlphaSmart Dana | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | USB Wi-Fi adapter | |
-| AlphaSmart Dana Wireless | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | built in | |
+| AlphaSmart Dana | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | USB Wi-Fi adapter, IR phone | |
+| AlphaSmart Dana Wireless | 4.1 | 560×160 grey | two SD or MMC | yes | yes | | built in, IR phone | |
 | **Windows Mobile, ARM** | | | | | | | | |
 | HP iPAQ h4350 | Windows Mobile 2003 | 240×320 colour | SD | yes | yes | yes | virtual Wi-Fi | ActiveSync via native USB or serial |
 | HP iPAQ rx1950 | Windows Mobile 5 | 240×320 colour | SD | yes | yes | | virtual Wi-Fi | ActiveSync, USB and serial |
@@ -646,6 +646,17 @@ Connections has a Wi-Fi row with On and Off for the built-in module, and a reado
 
 A session belongs to the device it was saved with, so a Dana session opens as a Dana and a Wireless session as a Wireless. Frond doesn't turn one into the other.
 
+### Dana IR phone
+
+Both Danas can dial out through a mobile phone over infrared, as with Pollen. Set Infrared to **Mobile phone** in Connections (see [Mobile phone over infrared](#mobile-phone-over-infrared)), then in the Dana's Preferences:
+
+1. Connection: tap New, set Connect to **Modem** and Via **Infrared**, then OK. The Dana's own Infrared connection is for a PC, so make this one. You can rename it from Custom.
+2. Network: pick a service such as Windows RAS, set Connection to the new one and tap Phone to enter any number, for example `5551234`.
+3. In Details keep PPP, Query DNS on and IP address automatic.
+4. Tap Connect. The state line goes from "Mobile phone: idle" to "linked", "dialling" and "online at 33600", and the button turns into Disconnect.
+
+The Dana gets 10.0.2.15, the router is 10.0.2.2 and DNS is 10.0.2.3, as with Wi-Fi. Use 10.0.2.2 for a service on your computer. Network apps dial by themselves when the service isn't connected yet.
+
 ### Cards
 
 Open Cards from the main menu on Linux, or from the home menu on Android. SD cards and Memory Sticks are listed by name with their size, and the marker lights while a card is in a machine. A linked card lists its machines.
@@ -878,7 +889,7 @@ On Linux a machine without a profile can HotSync with pilot-link two ways. The s
 Devices with an infrared phone can use Mobile phone in the Infrared list (Linux, and Android in Edit settings and the Connections sheet) instead of Off or a connection. Frond then plays a phone with a modem, reached over IrCOMM, and the Palm gets the same internet as with the dial-up modem. Detach the infrared keyboard first, as they share the port. Mobile phone needs Palm OS 3.3 or later.
 
 1. Palm OS 3.5: in Prefs, Connection, make a new connection with Via IrCOMM to Modem. Use it from Network as above.
-2. Palm OS 4.1: use the built-in IR to Phone connection.
+2. Palm OS 4.1: use the built-in IR to Phone connection. The Danas have none, see [Dana IR phone](#dana-ir-phone).
 3. Dial any number, with PPP and Query DNS as above, and Connect.
 
 On a Zodiac, make a new connection in Prefs → Connection. Set **Connect to** to **Modem** and **Via** to **Infrared**, then select that connection in the Network panel.
@@ -910,7 +921,7 @@ Modem and phone by device:
 | T\|X, TG50, E2, Zire 72 | no | yes | yes, Android and Linux |
 | Zodiac 1 and 2 | no | yes | yes, Android and Linux |
 | Tungsten E3 | no | no | no |
-| Dana, Dana Wireless | no | no | no |
+| Dana, Dana Wireless | no | yes | no |
 
 ### USB HotSync
 
@@ -1060,7 +1071,7 @@ What each device has, beyond the [Devices](#devices) table. The Zodiac and the D
 | Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes, piezo | yes | yes | yes | yes |
 | Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | | | | | shorter queue |  |
 | Microphone | | | | | | yes | yes | | | | | yes | yes |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless) | GSM GPRS or Sprint 1x |  |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  |
 | Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | not offered | yes | yes |
 | USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes |
 | Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes |
@@ -1147,7 +1158,7 @@ The Tapwave Zodiac plays sound and takes two SD cards, see [Zodiac and 68k Palm 
 
 The 68k Palms, from the Palm III to the m520, the Dana and the CLIÉ T415, run in their own runner, `frond-68k`, on Linux and Android. They have a backlight, serial with the cradle's HotSync button, infrared and, on the grey ones, the screen contrast. Serial HotSync is tested with pilot-link on a 68k Palm (install, fetch, backup). Networking is PPP over the serial port or the dial-up modem, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp). They have no Fast engine and no Bluetooth or Wi-Fi, as on the real ones. The m125, m130, m500, m505, m515, m520, WorkPad c500 and CLIÉ T415 also support USB HotSync. The m520 can time out on writes larger than its 8 KiB HotSync queue. The m125, m130, m500, c500, m505, m515 and m520 have an SD or MMC slot, the others have no card. The IIIc, m130, m505, m515 and m520 have colour screens, the rest are grey. The grey ones show the backlight as a green panel. The debugger works with prc-tools' gdb, see [68k Palms](developer-reference.md#68k-palms-frond-68k).
 
-The AlphaSmart Dana has the wide screen, the built-in keyboard, sound, infrared beaming, two SD or MMC slots and a USB port for a printer or a USB Wi-Fi adapter, on Linux and Android. The Dana Wireless has the same, with Wi-Fi built in instead of the adapter. See [Dana screen and keyboard](#dana-screen-and-keyboard), [Dana USB port](#dana-usb-port) and [Dana Wireless](#dana-wireless). Its USB computer link is there through the native localhost debug path, and the app's USB computer controls stay greyed out. Peer to Peer (ad hoc) Wi-Fi finds nobody. On Android a Dana session with cards in it can't be copied or imported yet, but each card can still be exported.
+The AlphaSmart Dana has the wide screen, the built-in keyboard, sound, infrared beaming and the IR phone, two SD or MMC slots and a USB port for a printer or a USB Wi-Fi adapter, on Linux and Android. The Dana Wireless has the same, with Wi-Fi built in instead of the adapter. See [Dana screen and keyboard](#dana-screen-and-keyboard), [Dana USB port](#dana-usb-port), [Dana Wireless](#dana-wireless) and [Dana IR phone](#dana-ir-phone). Its USB computer link is there through the native localhost debug path, and the app's USB computer controls stay greyed out. Peer to Peer (ad hoc) Wi-Fi finds nobody. On Android a Dana session with cards in it can't be copied or imported yet, but each card can still be exported.
 
 The HP iPAQ rx1950 runs Windows Mobile 5, with sound, the microphone and an SD card. Its Wi-Fi joins Frond's access point in the Virtual Wi-Fi network mode, and infrared beams files to another rx1950 or a Palm OS device. It connects to Sync Manager over USB or the serial cable. On Linux, it can also use SynCE. See [ActiveSync](#activesync). It has no Bluetooth, same as the real one. The installed program list isn't done yet.
 
