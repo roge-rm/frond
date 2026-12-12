@@ -684,10 +684,11 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "iiix-hires", 320, 320, 120, 118, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix-hires"},
      0, 0, 33161216},
-    // Dana uses its built-in keyboard and two independent SD/MMC slots.
+    // Dana uses its built-in keyboard and two independent SD/MMC slots. Its IR phone needs a new Modem via
+    // Infrared connection, as the ROM's own Infrared connection is to a PC.
     {deviceTypeDana, "alphasmart-dana", "AlphaSmart Dana", DeviceGroup5::alphaSmart, 200206, DeviceCohort5::vz68k, DeviceSupport5::experimentalDesktop,
      DeviceDetect5::romHeader68k, 0x61736d74 /* asmt */, 0x44616e61 /* Dana */,
-     DeviceBoard5::vz328, DeviceArt::none, {false, true, false, false, false, true, false, true, false, false, false, false, true, true, false, 3},
+     DeviceBoard5::vz328, DeviceArt::none, {false, true, false, false, false, true, false, true, false, false, false, true, true, true, false, 3},
      6u << 20, 0, 8u << 20, 8u << 20, DisplayMode::mode_560x160, 1u << 9, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 32u << 20, 2048ull << 20,
      {true, "dana", 560, 160, 0, 0, "", "", -1, -1, -1, -1, false, true, false, "", "dana"},
@@ -697,7 +698,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     // already gives it Wi-Fi.
     {deviceTypeDanaWireless, "alphasmart-dana-wireless", "AlphaSmart Dana Wireless", DeviceGroup5::alphaSmart, 200309, DeviceCohort5::vz68k,
      DeviceSupport5::experimentalDesktop, DeviceDetect5::none, 0x61736d74 /* asmt */, 0x44616e61 /* Dana */,
-     DeviceBoard5::vz328, DeviceArt::none, {false, true, false, false, false, true, false, true, false, false, false, false, true, false, true, 3},
+     DeviceBoard5::vz328, DeviceArt::none, {false, true, false, false, false, true, false, true, false, false, false, true, true, false, true, 3},
      6u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_560x160, 1u << 9, false,
      DeviceNorLayout5::any, 0, 0x8000, false, 32u << 20, 2048ull << 20,
      {true, "dana", 560, 160, 0, 0, "", "", -1, -1, -1, -1, false, true, false, "", "dana"},
