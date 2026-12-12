@@ -795,8 +795,7 @@ namespace {
             return;
         }
 
-        // A sleeping Palm is woken with a power press first, as for an install.
-        if (!GuestDatabaseOps::Wake(*ctx->soc)) {
+        if (frondNative::guestAsleep(*ctx->soc)) {
             cout << "database list failed: the Palm is asleep" << endl;
             return;
         }

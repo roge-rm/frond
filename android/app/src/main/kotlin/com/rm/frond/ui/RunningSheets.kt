@@ -82,6 +82,7 @@ import com.rm.frond.RunningSheets.AudioRow
 import com.rm.frond.RunningSheets.CardRow
 import com.rm.frond.RunningSheets.ConnRow
 import com.rm.frond.RunningSheets.DisplayRow
+import com.rm.frond.RunningSheets.InternalRow
 import com.rm.frond.RunningSheets.Sheet
 import com.rm.frond.RunningSheets.ZaurusUsbMode
 import com.rm.frond.SdCard
@@ -125,7 +126,7 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     model.psion?.let { PsionApplications(it); return }
     if (model.device.epoc) return
     if (!model.device.palmOs) { WindowsCeApplications(model); return }
-    if (!model.device.palmGuestServices) {
+    if (!RunningSheets.palmApplications(model.device)) {
         UnavailableRow("Install…", Device.UNSUPPORTED_REASON)
         UnavailableRow("Export all…", Device.UNSUPPORTED_REASON)
         UnavailableRow("Other databases…", Device.UNSUPPORTED_REASON)
@@ -431,8 +432,16 @@ private fun MiniJamMmcRows(model: RunningModel, slot: String, fitted: Boolean, r
     }
 }
 
+// Storage: the device's own rows, then the Internal group on every device that has one. StorageRows may return early,
+// so the Internal group stays out here.
 @Composable
 private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
+    StorageRows(model, actions)
+    InternalRows(model)
+}
+
+@Composable
+private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
     if (model.device.springboard) {
         LaunchedEffect(model) { model.readSpringboard() }
         var replaceImage by rememberSaveable { mutableStateOf<Uri?>(null) }
@@ -490,7 +499,6 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
     }
     if (model.device.tungstenSlider && !model.device.cardSupported) {
         ConnItem("SD card", false, Device.HARDWARE_REASON) { }
-        InternalRows(model)
         return
     }
     if (model.device.sibo) {
@@ -556,16 +564,16 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
             null -> SheetAction("Try again", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.readUsbHost() }
         }
     }
-    InternalRows(model)
 }
 
-// Storage's Internal group: Files… and, on a Palm, Back up… and Restore….
+// Storage's Internal group: Files… and, on a Palm, Back up… and Restore… once the database list is there.
 @Composable
 private fun InternalRows(model: RunningModel) {
-    if (!RunningSheets.internalFiles(model.device)) return
+    val rows = RunningSheets.internalRows(model.device)
+    if (rows.isEmpty()) return
     Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
-    SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
-    if (model.canBackUp) PalmBackupRows(model)
+    if (InternalRow.FILES in rows) SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
+    if (InternalRow.BACK_UP in rows && model.canBackUp) PalmBackupRows(model)
 }
 
 // Palm Internal: Back up… into a new folder of a picked folder, Restore… from one. Restore asks before it

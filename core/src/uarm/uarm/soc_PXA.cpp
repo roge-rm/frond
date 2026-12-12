@@ -151,8 +151,13 @@ class SocPXA::TreoPace final : public RomPace {
         return false;
     }
 
-    // A reset or load: the guest is no longer at a call, and PACE may be elsewhere.
-    void Forget() { guestCall = false; }
+    // A reset or session load: the guest is no longer at a call, and PACE and the doze may be elsewhere.
+    void Forget() {
+        guestCall = false;
+        sites = {};
+        code.clear();
+        doze = 0;
+    }
 
     // Whether PACE is where it was found, else looks for it again: one copy in RAM, mapped with the MMU.
     bool Prepare() {
@@ -2070,6 +2075,7 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
     } checkpointCpuGuard{cpu,RestoringCheckpoint()};
     // Emulated time starts again from the loaded state; a checkpoint restores these with the input.
     if (!RestoringCheckpoint()) {
+        if (treoPace) treoPace->Forget();
         powerKeyDownAt = powerPressHeldSince = 0;
         // The update-mode Power deadline and its queued press are not saved.
         if (spitzUpdatePowerAt) keyEventQueue->Clear();

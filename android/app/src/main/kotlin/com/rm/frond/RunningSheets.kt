@@ -13,6 +13,14 @@ object RunningSheets {
     // internalFiles and palmBackups; palm-panels.tsv in the tests keeps them the same).
     fun internalFiles(device: Device) = !device.sibo && !device.zaurus && !device.epoc && !device.hp360lx && !device.ipaq210
     fun palmBackups(device: Device) = device.palmGuestServices && internalFiles(device)
+    enum class InternalRow { FILES, BACK_UP, RESTORE }
+
+    // The Internal group's rows, shown below every other Storage row (Back up and Restore wait for the database list).
+    fun internalRows(device: Device): List<InternalRow> = when {
+        palmBackups(device) -> listOf(InternalRow.FILES, InternalRow.BACK_UP, InternalRow.RESTORE)
+        internalFiles(device) -> listOf(InternalRow.FILES)
+        else -> emptyList()
+    }
     // A Palm's Applications sheet lists, installs and launches through guest calls.
     fun palmApplications(device: Device) = device.palmGuestServices && Sheet.APPLICATIONS in barSheets(device)
 
