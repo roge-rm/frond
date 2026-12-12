@@ -242,7 +242,7 @@ inline bool linkedCards(Device device) {
 inline bool lcdContrast(Device device) { return runs68k(device) && !deviceProfileColourLcd5(int(device)); }
 
 // Install, the application list and database access use guest calls. Callers also check palmOs.
-inline bool guestServices(Device device) { return !isTreo(device) && !isClieHhe(device); }
+inline bool guestServices(Device device) { return !isTreo(device); }
 // Palm OS device profiles use the core's Palm guest services.
 inline bool palmOs(Device device) {
     return device == Device::automatic || deviceProfileOs5(profile(device)) == DeviceOs5::palmOs;

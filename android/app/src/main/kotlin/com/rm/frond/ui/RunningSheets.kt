@@ -556,14 +556,8 @@ private fun CardSheet(model: RunningModel, actions: RunningBarActions) {
         }
     } else if (!model.device.epoc && !model.device.hp360lx && !model.device.treo650 && !model.device.ipaq210) {
         Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
-        if (model.device.clieHhe) {
-            UnavailableRow("Files…", Device.UNSUPPORTED_REASON)
-            UnavailableRow("Back up…", Device.UNSUPPORTED_REASON)
-            UnavailableRow("Restore…", Device.UNSUPPORTED_REASON)
-        } else {
-            SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
-            if (model.canBackUp) PalmBackupRows(model)
-        }
+        SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
+        if (model.canBackUp) PalmBackupRows(model)
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <utility>
@@ -35,6 +36,11 @@ constexpr uint32_t sleepSaveKind = HheSoc::sramBase + 0x1e0;
 constexpr uint32_t backupSaveKind = 0x5342414b;
 constexpr uint64_t ms = 1000000;
 constexpr uint64_t second = 1000000000;
+// Palm OS runs the ROM from here once the MMU is on, on every model.
+constexpr uint32_t romVirtualBase = 0x20000000;
+// The kernel idle loop's call to the DAL doze, which starts as below and waits for an interrupt.
+constexpr uint32_t idleSiteUx = romVirtualBase + 0x7c0, idleSiteTh55 = romVirtualBase + 0x784;
+constexpr uint32_t dozeStart[] = {0xe14f2000, 0xe92d4004, 0xe3a00000, 0xee070f90};
 
 std::string deviceSerial(bool repeatable) {
     std::string serial = "H00000000000";
@@ -88,6 +94,7 @@ SocHhe* SocHhe::Create(DeviceType5 device, const uint8_t* archive, size_t size,
     soc->archiveHash = frondSync::Sha256Hex(archive, size);
     if (!soc->InitNand(existing, repeatable, error) || !soc->InitMemory(std::move(image), error)) return nullptr;
     if (!repeatable) soc->board->setClock(uint32_t(palmEpochSeconds()));
+    soc->syscallDispatch = initSyscallDispatch(soc.get());
     return soc.release();
 }
 
@@ -128,6 +135,7 @@ bool SocHhe::InitNand(bool existing, bool repeatable, std::string& error) {
 
 bool SocHhe::InitMemory(clieHheFirmware::RomImage&& image, std::string& error) {
     model = image.info.model;
+    FindGuestSites(image.bytes);
     const bool ux40 = device == deviceTypeClieUX40;
     const uint32_t romBase = vz90 ? vz90RomBase : th55 ? 0 : sdramBase;
     resetEntry = romBase + (vz90 ? 0x4390c : th55 ? 0x3cd10 : ux40 ? 0x3e968 : 0x3e94c);
@@ -182,6 +190,7 @@ bool SocHhe::InitMemory(clieHheFirmware::RomImage&& image, std::string& error) {
 }
 
 SocHhe::~SocHhe() {
+    if (syscallDispatch) destroySyscallDispatch(syscallDispatch);
     if (stick) msCtrlrDestroy(stick);
     board.reset();
     if (nand) nandDestroy(nand);
@@ -225,10 +234,24 @@ uint64_t SocHhe::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
     clock.setRate(limitHz, FollowsCoreClock(), ClockMultiplierNum(), ClockMultiplierDen());
     const uint64_t start = clock.elapsed;
     const uint64_t wallNs = std::max<uint64_t>(1, __uint128_t(maxCycles) * second / cyclesPerSecond);
-    const uint64_t end = start + wallNs;
+    RunBoard(start + wallNs);
+    const __uint128_t consumed = __uint128_t(clock.elapsed - start) * cyclesPerSecond;
+    return std::min<uint64_t>(maxCycles, uint64_t((consumed + second - 1) / second));
+}
+
+// Runs the board until guest time end (ns), or until host input is waiting. With guest stops (a guest call), runs on
+// through host input and also ends when the pc is at a stop in ARM state, before that instruction runs, which
+// returns true; leave runs the instruction at a stop the run starts on. A guest call ends on sleep too. Exact and
+// Fast both stop exactly there: the runners end a slice before a stop, and Fast's blocks never span one.
+bool SocHhe::RunBoard(uint64_t end, const uint32_t* guestStops, unsigned guestStopCount, bool leave) {
     const auto view = cpuStepView(cpu);
-    const uint32_t stops[] = {HheSoc::docResetEntry, aliasHandoff, clieHheWait::timerDrainFor(model),
-                              clieHheWait::timerDelayFor(model), clieHheWait::uartDrainFor(model)};
+    std::array<uint32_t, 8> stops{HheSoc::docResetEntry, aliasHandoff, clieHheWait::timerDrainFor(model),
+                                  clieHheWait::timerDelayFor(model), clieHheWait::uartDrainFor(model)};
+    constexpr unsigned boardStops = 5;
+    if (guestStopCount > stops.size() - boardStops) return false;
+    std::copy(guestStops, guestStops + guestStopCount, stops.begin() + boardStops);
+    const unsigned stopCount = boardStops + guestStopCount;
+    bool hit = false;
     while (clock.elapsed < end) {
         // Bound slices so input and host peripherals get a turn even without a board event.
         const auto now = clock.elapsed + clock.nsAfter(clock.pending);
@@ -271,6 +294,12 @@ uint64_t SocHhe::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
             wasAsleep = asleep;
             RefreshAudio();
         }
+        if (guestStopCount && (asleep ||
+                               (!leave && !*view.t && std::find(guestStops, guestStops + guestStopCount, pc) !=
+                                                          guestStops + guestStopCount))) {
+            hit = !asleep;
+            break;
+        }
         const auto left = std::min(end, serviceAt) - now;
         const auto limit = std::max<uint32_t>(1, uint32_t(left * clock.hz / second));
         const uint32_t budget = uint32_t(std::min<uint64_t>(limit, clock.eventCycles()));
@@ -298,6 +327,7 @@ uint64_t SocHhe::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
                     const auto skipped = clieHheWait::pollCycles(model, cpu, mem, view, clock, budget);
                     if (skipped) {
                         runInstructions += skipped;
+                        leave = false;
                         continue;
                     }
                 }
@@ -306,7 +336,7 @@ uint64_t SocHhe::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
                 if (budget > 1 && !cpuStepInterruptDue(view)) {
                     clock.run = &state;
                     const auto run = fast ? cpuArm926RunFast : cpuArm926RunExact;
-                    cycles = run(cpu, budget, budget, stops, std::size(stops), 0, 0, CheckExactWord, nullptr, &state);
+                    cycles = run(cpu, budget, budget, stops.data(), stopCount, 0, 0, CheckExactWord, nullptr, &state);
                     clock.run = nullptr;
                 }
                 if (!cycles) {
@@ -314,17 +344,17 @@ uint64_t SocHhe::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
                     state.count = 1;
                 }
                 runInstructions += state.count;
+                leave = false;
                 clock.advance(cycles - clock.synced);
                 if (const auto access = board->takeUnknownAccess(); access && busErrors++ < 16)
                     std::fprintf(stderr, "CLIÉ: unsupported %s at %08x, size %u\n",
                                  access->write ? "write" : "read", access->address, access->size);
             }
         }
-        if (HostInputPending()) break;
+        if (!guestStopCount && HostInputPending()) break;
     }
     clock.sync();
-    const __uint128_t consumed = __uint128_t(clock.elapsed - start) * cyclesPerSecond;
-    return std::min<uint64_t>(maxCycles, uint64_t((consumed + second - 1) / second));
+    return hit;
 }
 
 void SocHhe::DumpMMU() { mmuDump(cpuGetMMU(cpu)); }
@@ -399,6 +429,8 @@ void SocHhe::ResetBoard(bool waking, bool hard) {
         memAccess<4, true>(mem, hardResetAddress, &flag);
     }
     board->resetFromIpl(waking);
+    // A reset ends any guest call and maps the ROM again.
+    guestCall = paceMapped = false;
     if (!waking && usb.replaced) usb.replaced(usb.context);
     if (waking) ++powerWakes;
     cpuReset(cpu, resetEntry);
@@ -649,6 +681,7 @@ void SocHhe::Load(SavestateLoader<ChunkType>& loader) {
 }
 
 bool SocHhe::Save() {
+    if (syscallDispatchInProgress(syscallDispatch)) return false;
     clock.sync();
     return savestate->Save(*this);
 }
@@ -659,7 +692,10 @@ bool SocHhe::Load(size_t size, void* data) {
     if (!loader.Load(data, size, *this)) return false;
     SetCompactFlashSwapOnLoad(false);
     if (usb.replaced) usb.replaced(usb.context);
-    ReleaseInput();
+    // A load ends any guest call. A guest call's checkpoint keeps the keys and pen held and their release times
+    // (CapturePeripheralInput has put those back).
+    guestCall = paceMapped = false;
+    if (!RestoringCheckpoint()) ReleaseInput();
     SetBattery(battery);
     SetHeadphones(headphones);
     wasAsleep = PowerSleeping();
@@ -667,4 +703,163 @@ bool SocHhe::Load(size_t size, void* data) {
     redraw = true;
     framePending = false;
     return true;
+}
+
+std::function<void()> SocHhe::CapturePeripheralInput() {
+    std::weak_ptr<int> lifetime = checkpointLifetime;
+    return [this, lifetime, releaseAt = keyReleaseAt, ux = uxKeysDown, next = nextInput, pen = penReleaseAt,
+            jam = jamUntil] {
+        if (lifetime.expired()) return;
+        keyReleaseAt = releaseAt;
+        uxKeysDown = ux;
+        nextInput = next;
+        penReleaseAt = pen;
+        jamUntil = jam;
+    };
+}
+
+// The PACE sites and the idle loop's doze call in the ROM image, at the addresses the ROM runs from.
+void SocHhe::FindGuestSites(const std::vector<uint8_t>& image) {
+    romSize = uint32_t(std::min<size_t>(image.size(), 0x10000000));
+    if (paceDiscoverZodiac(&paceSites, romVirtualBase, image.data(), romSize)) {
+        const auto first = image.begin() + (paceSites.entry - romVirtualBase);
+        paceCode.assign(first, image.begin() + (paceSites.calloutSyscall + 4 - romVirtualBase));
+    } else {
+        paceSites = {};
+    }
+    const uint32_t site = th55 ? idleSiteTh55 : idleSiteUx;
+    const auto word = [&](uint32_t address) {
+        uint32_t value = 0;
+        if (address >= romVirtualBase && address - romVirtualBase + 4 <= romSize)
+            std::memcpy(&value, image.data() + (address - romVirtualBase), 4);
+        return value;
+    };
+    const uint32_t call = word(site);
+    if ((call & 0xff000000) != 0xeb000000) return;
+    const uint32_t doze = site + 8 + uint32_t(int32_t(call << 8) >> 6);
+    for (unsigned i = 0; i < std::size(dozeStart); ++i)
+        if (word(doze + 4 * i) != dozeStart[i]) return;
+    for (unsigned i = 0; i < idleCode.size(); ++i) idleCode[i] = word(site - 24 + 4 * i);
+    idleSite = site;
+}
+
+bool SocHhe::PrepareM68kSupport() {
+    if (!paceSites.entry || PowerSleeping()) return false;
+    if (paceMapped) return true;
+    // The PACE code as the guest sees it once the MMU maps the ROM.
+    std::vector<uint8_t> code(paceCode.size());
+    paceMapped = cpuInspectRead(cpu, paceSites.entry, code.data(), uint32_t(code.size())) && code == paceCode;
+    return paceMapped;
+}
+
+bool SocHhe::GuestRegisters(uint32_t (&registers)[16], uint32_t* cpsr) const {
+    std::memcpy(registers, cpuGetRegisters(cpu), sizeof(registers));
+    if (cpuIsThumb(cpu)) registers[15] |= 1;
+    if (cpsr) *cpsr = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);
+    return true;
+}
+
+bool SocHhe::SetGuestRegister(unsigned reg, uint32_t value) {
+    if (!guestCall || cpuIsThumb(cpu) || reg > ARM_REG_NUM_CPSR) return false;
+    // The call sites and the return stop are ARM. Flags and interrupt masks go back in the same mode.
+    if (reg == ARM_REG_NUM_CPSR) {
+        const uint32_t current = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);
+        if ((value & 0x3f) != (current & 0x3f)) return false;
+    } else if (reg == 15 && (value & 3)) {
+        return false;
+    }
+    cpuSetReg(cpu, reg, value);
+    return true;
+}
+
+bool SocHhe::AccessGuest(uint32_t address, void* data, uint32_t size, bool write) {
+    if (!size) return true;
+    if (!data || !guestCall ||
+        !(write ? cpuInspectWritableRamRange(cpu, address, size, true) : cpuInspectRamRange(cpu, address, size)))
+        return false;
+    auto* bytes = static_cast<uint8_t*>(data);
+    for (uint32_t i = 0; i < size;) {
+        const uint32_t at = address + i;
+        const uint_fast8_t width = !(at & 3) && size - i >= 4 ? 4 : !(at & 1) && size - i >= 2 ? 2 : 1;
+        if (!cpuMemOpExternal(cpu, bytes + i, at, width, write)) return false;
+        i += width;
+    }
+    return true;
+}
+
+bool SocHhe::ReadGuest(uint32_t address, void* data, uint32_t size) { return AccessGuest(address, data, size, false); }
+
+bool SocHhe::WriteGuest(uint32_t address, const void* data, uint32_t size) {
+    return AccessGuest(address, const_cast<void*>(data), size, true);
+}
+
+// Guest time (ns) for maxCycles at cyclesPerSecond from now.
+uint64_t SocHhe::GuestRunEnd(uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    clock.sync();
+    return clock.elapsed + std::max<uint64_t>(1, uint64_t(__uint128_t(maxCycles) * second / cyclesPerSecond));
+}
+
+// Runs to the kernel idle loop's next doze and calls EvtWakeup there in its place, as an interrupt routine would, so
+// a UI task waiting with no timeout gets a nilEvent. EvtWakeup returns to the idle loop. At most half a second of
+// guest time; false with nothing changed if the code differs or the guest doesn't idle.
+bool SocHhe::WakeIdle() {
+    if (guestCall || !paceMapped || !idleSite || PowerSleeping() || syscallDispatchInProgress(syscallDispatch))
+        return false;
+    std::array<uint32_t, 8> code{};
+    if (!cpuInspectRead(cpu, idleSite - 24, code.data(), sizeof(code)) || code != idleCode) return false;
+    const uint64_t end = GuestRunEnd(1, 2);
+    bool leave = false;
+    while (RunBoard(end, &idleSite, 1, leave)) {
+        const auto* r = cpuGetRegisters(cpu);
+        // ARM, SVC mode, IRQs off.
+        if ((cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & 0xbf) != 0x93) {
+            leave = true;
+            continue;
+        }
+        // The EvtWakeup entry from the Boot table r9 points at, only while it is still the ROM's ARM code.
+        uint32_t boot = 0, hook = 0;
+        if (!cpuInspectRead(cpu, r[9] - 8, &boot, 4) || !cpuInspectRead(cpu, boot + 0x2e8, &hook, 4))
+            return false;
+        if (std::getenv("FROND_TRACE_WAKE")) {
+            uint32_t words[4]{};
+            cpuInspectRead(cpu, hook & ~3u, words, sizeof(words));
+            std::fprintf(stderr, "hhe wake: r9=%08x boot=%08x hook=%08x %08x %08x %08x %08x\n", r[9], boot, hook,
+                         words[0], words[1], words[2], words[3]);
+        }
+        if ((hook & 3) || hook < romVirtualBase || hook - romVirtualBase + 4 > romSize) return false;
+        cpuSetReg(cpu, 14, idleSite + 4);
+        cpuSetReg(cpu, 15, hook);
+        return true;
+    }
+    return false;
+}
+
+bool SocHhe::RunToPaceSyscall(uint16_t trap, uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    if (!paceMapped || !cyclesPerSecond || PowerSleeping()) return false;
+    const uint64_t end = GuestRunEnd(maxCycles, cyclesPerSecond);
+    bool leave = false;
+    while (RunBoard(end, &paceSites.syscallSite, 1, leave)) {
+        uint32_t regs[16];
+        if (GuestRegisters(regs) && (regs[1] & 0xffff) == trap && !(regs[0] & 3) &&
+            cpuInspectWritableRamRange(cpu, regs[0], 0x4c, true)) {
+            guestCall = true;
+            return true;
+        }
+        leave = true;
+    }
+    guestCall = false;
+    return false;
+}
+
+bool SocHhe::ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    if (!guestCall || !cyclesPerSecond) return false;
+    const uint64_t end = GuestRunEnd(maxCycles, cyclesPerSecond);
+    bool leave = false;
+    for (;;) {
+        const uint32_t stops[] = {injectedReturn, paceSites.trap0Site};
+        if (!RunBoard(end, stops, trap0Hook ? 2 : 1, leave)) return false;
+        if (cpuGetRegisters(cpu)[15] == injectedReturn) return true;
+        // A host callback can run a nested call, which leaves the pc where it found it.
+        leave = !trap0Hook();
+    }
 }

@@ -3080,10 +3080,7 @@ void MainWindow::refresh() {
     storageHeading->setText(second ? tr("Card 1") : memoryStick ? tr("Memory Stick")
                             : netPad ? tr("MMC") : pcCard ? tr("PC Card") : tr("SD card"));
     panels->setTitle(1, tr("Storage"));
-    const bool clieHhe = frondFirmware::isClieHhe(currentDevice());
-    const auto clieFilesTip = clieHhe ? QString::fromLatin1(deviceUnsupportedReason5) : QString();
-    internalButton->setEnabled(enabled && !internalFiles && !clieHhe);
-    internalButton->setToolTip(clieFilesTip);
+    internalButton->setEnabled(enabled && !internalFiles);
     auto traits = runningRules::traitsFor(currentDevice(), powerSupported);
     traits.syncManager = protocol != frondDesktopSync::Protocol::none;
     const bool guest = traits.guestServices;
@@ -3093,7 +3090,7 @@ void MainWindow::refresh() {
     appsPanel->setInstallOnly(!guest, !guest && traits.cardInstall && !h4350);
     appsPanel->setPackageQueue(zaurus);
     appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall
-                             ? QString() : clieHhe ? clieFilesTip : runningRules::notOnDeviceReason());
+                             ? QString() : runningRules::notOnDeviceReason());
     zaurusSdFamilyRow->setVisible(zaurus && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
@@ -3110,9 +3107,8 @@ void MainWindow::refresh() {
     const bool palmBackups = frondFirmware::palmOs(currentDevice()) && frondFirmware::guestServices(currentDevice()) &&
                              !frondFirmware::isTreo(currentDevice());
     for (auto* button : {palmBackupButton, palmRestoreButton}) {
-        button->setVisible(palmBackups || clieHhe);
-        button->setEnabled(palmBackups && enabled && !internalFiles && !internalJob.active && !palmBackup.active);
-        button->setToolTip(clieFilesTip);
+        button->setVisible(palmBackups);
+        button->setEnabled(enabled && !internalFiles && !internalJob.active && !palmBackup.active);
     }
     zaurusUsbDrivePanel->setVisible(zaurus);
     zaurusUsbDrivePanel->setEnabled(enabled);

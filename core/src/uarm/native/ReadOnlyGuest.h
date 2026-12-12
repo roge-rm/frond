@@ -33,6 +33,13 @@ class ReadOnlyGuest {
         }
         if (auto* ms = soc.GetMemoryStick())
             msPinned = msCtrlrSaveCheckpoint(ms, msPin, msProtect);
+        // The second card slot: the VZ90's CompactFlash, the W4200's second SD.
+        if (auto& second = sdCardStore(1); second.initialized()) {
+            secondPin = second.snapshot();
+            if (!secondPin) throw std::runtime_error("cannot checkpoint the second card");
+            secondPages = copy(second.dirtyPages());
+            secondDirty = second.isDirty();
+        }
         syscallDispatchBeginRecovery(soc.GetSyscallDispatch());
     }
     // Keep successful install/launch changes and end recovery/I/O freezing now.
@@ -63,6 +70,11 @@ class ReadOnlyGuest {
         }
         if (auto* ms = soc.GetMemoryStick(); msPinned && msCtrlrPresent(ms))
             msCtrlrRestoreCheckpoint(ms, msPin, msProtect);
+        if (auto& second = sdCardStore(1); secondPin) {
+            if (!second.restore(secondPin)) ERR("cannot restore the second card checkpoint");
+            restore(second.dirtyPages(), secondPages);
+            second.setDirty(secondDirty);
+        }
         soc.SetFramebufferDirty();
     }
     ReadOnlyGuest(const ReadOnlyGuest&) = delete;
@@ -84,8 +96,8 @@ class ReadOnlyGuest {
     NetworkSimulation::Checkpoint networkCheckpoint;
     bool sdDirty{false};
     NandCheckpoint nand;
-    std::vector<uint8_t> state, ram, ramPages, sdPages;
-    std::shared_ptr<const CardSnapshot> sdPin, msPin;
-    bool msProtect{false}, msPinned{false};
+    std::vector<uint8_t> state, ram, ramPages, sdPages, secondPages;
+    std::shared_ptr<const CardSnapshot> sdPin, msPin, secondPin;
+    bool msProtect{false}, msPinned{false}, secondDirty{false};
 };
 #endif
