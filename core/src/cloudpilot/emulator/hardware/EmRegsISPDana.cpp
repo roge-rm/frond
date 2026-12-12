@@ -48,13 +48,30 @@ void EmRegsISPDana::PlanNextEvent() {
         const uint64 needed=phase>fractional ? phase-fractional : 1;
         const uint64 frame=lastCycle+(needed+11999999)/12000000;
         next=std::min(next,frame);
-        if((regs[0x20]&1) && ((hostArmed && (regs[0x2c]&4) && (regs[0x25]&2)) || (regs[0x25]&1))) {
-            wakeArmed=true; wakeTarget=frame;
+        const uint64 left=regs[0x0e]&0x3fff;
+        if(atlPending) {
+            const uint64 p=(left>atlDoneAt ? left-atlDoneAt : 0)*cachedHz;
+            next=std::min(next,lastCycle+((p>fractional ? p-fractional : 1)+11999999)/12000000);
         }
+        uint64 target;
+        if(FrameWake(left,fractional,cachedHz,lastCycle,target)) { wakeArmed=true; wakeTarget=target; }
     }
     const bool active=(regs[0x20]&1) && (regs[0x24]&regs[0x25]&0x77);
     pinLevel=active ? bool(regs[0x20]&4) : !bool(regs[0x20]&4);
     nextEvent=next;
+}
+// The wake for the next frame event that can raise an interrupt, from the bits left in this frame
+// and the sub-bit phase: ATL done of the list run at this frame's start, else the frame end when an
+// armed list or SOF raises one there.
+bool EmRegsISPDana::FrameWake(uint64 left, uint64 frac, uint64 hz, uint64 now, uint64& target) const {
+    if(!(regs[0x20]&1)) return false;
+    uint64 bits;
+    if(atlPending && (regs[0x25]&2)) bits=left>atlDoneAt ? left-atlDoneAt : 0;
+    else if((hostArmed && (regs[0x2c]&4) && (regs[0x25]&2)) || (regs[0x25]&1)) bits=left+1;
+    else return false;
+    const uint64 p=bits*hz;
+    target=now+((p>frac ? p-frac : 1)+11999999)/12000000;
+    return true;
 }
 #ifdef FROND_ISP_TICK_VERIFY
 // Checks that the full path at this cycle would only count, and give the cached pin and wake.
@@ -81,11 +98,8 @@ void EmRegsISPDana::VerifyQuiet(uint64 now) const {
         const uint64 remaining=regs[0x0e]&0x3fff;
         if(bits>remaining) fail("frame");
         const uint64 left=remaining-bits;
-        if((regs[0x20]&1) && ((hostArmed && (regs[0x2c]&4) && (regs[0x25]&2)) || (regs[0x25]&1))) {
-            const uint64 p=(left+1)*hz;
-            const uint64 needed=p>frac ? p-frac : 1;
-            wake=true; target=now+(needed+11999999)/12000000;
-        }
+        if(atlPending && left<=atlDoneAt) fail("ATL done");
+        wake=FrameWake(left,frac,hz,now,target);
     }
     if(wake!=wakeArmed || (wake && target!=wakeTarget)) fail("wake");
     // Step the shadow as the old Tick would have, events excluded by the checks above.
@@ -147,7 +161,7 @@ void EmRegsISPDana::Reset(Bool hardware) {
     regs[0x12]=2; regs[0x20]=0x28;
     regs[0x27] = 0x6122; // Modelled datasheet revision; firmware checks only 0x61xx.
     command = 0; word = 0; latch = 0;
-    hostArmed=false; hostTargets={}; loadedPorts={};
+    hostArmed=false; atlPending=false; atlDoneAt=0; hostTargets={}; loadedPorts={};
     hostAttached={}; hostLowSpeed={}; portResetCycles={};
     hostRam.fill(0); hostCursor=0; hostWritten=0;
     ResetDevice();
@@ -229,7 +243,11 @@ void EmRegsISPDana::Count(uint64 now, bool quiet) {
         } else portResetCycles[i]-=delta;
     }
     if(!quiet) RefreshHostInterrupt();
-    if ((regs[1] & 0xc0)!=0x80) { fractional=0; return; }
+    if ((regs[1] & 0xc0)!=0x80) {
+        fractional=0;
+        if(atlPending) { CompleteAtl(); RefreshHostInterrupt(); }
+        return;
+    }
     uint64 hz=quiet ? cachedHz : ClockHz();
     if (!hz) throw std::runtime_error("ISP missing system clock");
     cachedHz=hz;
@@ -249,6 +267,8 @@ void EmRegsISPDana::Count(uint64 now, bool quiet) {
         if(bits>=interval) regs[0x0e]=(regs[0x0e]&0x3fff)|(regs[0x0d]&0x80000000);
     } else remaining-=bits;
     regs[0x0e]=(regs[0x0e]&0x80000000)|remaining;
+    // The last list's bus time has passed, or a new frame starts.
+    if(atlPending && (frames || remaining<=atlDoneAt)) { CompleteAtl(); RefreshHostInterrupt(); }
     if (frames) {
         uint64 number=regs[0x0f]&0xffff;
         if(frames>=0x8000 || ((number&0x7fff)+frames)>=0x8000) regs[3]|=0x20;
@@ -256,16 +276,15 @@ void EmRegsISPDana::Count(uint64 now, bool quiet) {
         regs[3]|=4; regs[0x24]|=1;
         // One bounded service pass, without replaying a backlog of external work.
         ExecuteHostFrame();
+        // A catch-up past the list's bus time completes it at once.
+        if(atlPending && remaining<=atlDoneAt) CompleteAtl();
         RefreshHostInterrupt();
     }
     // A frame that can raise an interrupt (an armed ATL list, or SOF) wakes a sleeping CPU at its
     // boundary, so the interrupt isn't late. A late one leaves the guest's handler running into the
     // next frame, which completes the list it just armed, and its clear then loses that interrupt.
-    if(!quiet && (regs[0x20]&1) && ((hostArmed && (regs[0x2c]&4) && (regs[0x25]&2)) || (regs[0x25]&1))) {
-        const uint64 phase=(remaining+1)*hz;
-        const uint64 needed=phase>fractional ? phase-fractional : 1;
-        EmHAL::WakeAt(now+(needed+11999999)/12000000,now);
-    }
+    uint64 target;
+    if(!quiet && FrameWake(remaining,fractional,hz,now,target)) EmHAL::WakeAt(target,now);
 }
 uint32 EmRegsISPDana::Read(emuptr address, int size) {
     Touch();
@@ -594,12 +613,15 @@ void EmRegsISPDana::Save(SavestateProbe<ChunkType>& s) { Sync(); SaveState(s); }
 template <typename T> void EmRegsISPDana::SaveState(T& s) {
 
     auto* c=s.GetChunk(ChunkType::regsISPDana); if(!c) return;
-    c->Put32(10); SaveChunkHelper h(*c); StateFields(h);
+    c->Put32(11); SaveChunkHelper h(*c); StateFields(h);
     h.Do16(dcAddress);
     for (auto& value : dcEndpoints) h.Do16(value);
     PacketFields(h); CancellationFields(h); HostFields(h);
     for(auto& cycles:portResetCycles) h.Do64(cycles);
     h.Do32(hostWritten);
+    // Version 11: the pending ATL done in one word, bit 31 set while pending.
+    uint32 atl=atlPending ? 0x80000000u|atlDoneAt : 0;
+    h.Do32(atl);
 }
 void EmRegsISPDana::Load(SavestateLoader<ChunkType>& l) {
     Touch();
@@ -614,9 +636,9 @@ void EmRegsISPDana::LoadState(SavestateLoader<ChunkType>& l) {
     auto* c=l.GetChunk(ChunkType::regsISPDana);
     if(!c) { l.NotifyError(); return; }
     uint32 version=c->Get32();
-    if(version!=2 && version!=3 && version!=4 && version!=5 && version!=6 && version!=7 && version!=8 && version!=9 && version!=10) { l.NotifyError(); return; }
-    auto fields=std::tie(lastCycle,fractional,resetCycles,regs,command,word,latch,dcEndpoints,dcAddress,dcCommand,dcMode,dcHardware,dcScratch,dcUnlocked,dcSuspended,dcInterrupt,dcInterruptEnable,dcLatch,dcWord,fifo,configNext,cursor,allocated,setupPending,effectiveAddress,vbus,deviceEnabled,flushed,accessCancelled,hostRam,hostCursor,portResetCycles,hostWritten);
-    auto before=std::make_tuple(lastCycle,fractional,resetCycles,regs,command,word,latch,dcEndpoints,dcAddress,dcCommand,dcMode,dcHardware,dcScratch,dcUnlocked,dcSuspended,dcInterrupt,dcInterruptEnable,dcLatch,dcWord,fifo,configNext,cursor,allocated,setupPending,effectiveAddress,vbus,deviceEnabled,flushed,accessCancelled,hostRam,hostCursor,portResetCycles,hostWritten);
+    if(version!=2 && version!=3 && version!=4 && version!=5 && version!=6 && version!=7 && version!=8 && version!=9 && version!=10 && version!=11) { l.NotifyError(); return; }
+    auto fields=std::tie(lastCycle,fractional,resetCycles,regs,command,word,latch,dcEndpoints,dcAddress,dcCommand,dcMode,dcHardware,dcScratch,dcUnlocked,dcSuspended,dcInterrupt,dcInterruptEnable,dcLatch,dcWord,fifo,configNext,cursor,allocated,setupPending,effectiveAddress,vbus,deviceEnabled,flushed,accessCancelled,hostRam,hostCursor,portResetCycles,hostWritten,atlPending,atlDoneAt);
+    auto before=std::make_tuple(lastCycle,fractional,resetCycles,regs,command,word,latch,dcEndpoints,dcAddress,dcCommand,dcMode,dcHardware,dcScratch,dcUnlocked,dcSuspended,dcInterrupt,dcInterruptEnable,dcLatch,dcWord,fifo,configNext,cursor,allocated,setupPending,effectiveAddress,vbus,deviceEnabled,flushed,accessCancelled,hostRam,hostCursor,portResetCycles,hostWritten,atlPending,atlDoneAt);
     bool invalid=false;
     LoadChunkHelper h(*c); StateFields(h);
     if(version<9) {
@@ -669,6 +691,13 @@ void EmRegsISPDana::LoadState(SavestateLoader<ChunkType>& l) {
     // Legacy images used the transfer counter as the submitted extent.
     hostWritten=version>=6 ? (command==0xc1 ? std::min<unsigned>(hostCursor,regs[0x22]) : std::min<unsigned>(regs[0x22],regs[0x2b])) : 0;
     if(version>=10) h.Do32(hostWritten);
+    atlPending=false; atlDoneAt=0;
+    if(version>=11) {
+        uint32 atl=0; h.Do32(atl);
+        atlPending=atl&0x80000000u; atlDoneAt=atl&0x7fffffffu;
+        if((atl && !atlPending) || atlDoneAt>0x3fff ||
+           (atlPending && ((regs[0x2c]&36)!=4 || (regs[1]&0xc0)!=0x80))) invalid=true;
+    }
     if(hostWritten>regs[0x2b] ||
        (version>=10 && command==0xc1 && hostWritten!=std::min<unsigned>(hostCursor,regs[0x22]))) invalid=true;
     for(unsigned i=0;i<2;++i) {
@@ -736,7 +765,7 @@ void EmRegsISPDana::LoadState(SavestateLoader<ChunkType>& l) {
     if(!invalid) {
         HostCancelled();
         // An armed list still runs at the next frame, or completes with errors if its port goes.
-        hostArmed=(regs[0x2c]&36)==4; hostTargets={};
+        hostArmed=(regs[0x2c]&36)==4 && !atlPending; hostTargets={};
         hostAttached={}; hostLowSpeed={};
         for(unsigned i=0;i<2;++i) {
             auto& p=regs[0x15+i];
@@ -947,8 +976,10 @@ uint16 EmRegsISPDana::HostWord(bool writing, uint16 value) {
     if(writing) hostWritten=std::min<unsigned>(hostCursor,count);
     if(hostCursor>=count) {
         regs[0x24]|=4;
-        if(writing) { regs[0x2c]=(regs[0x2c]&~32u)|4; hostArmed=true; }
-        else { regs[0x2c]&=~36u; hostArmed=false; }
+        if(writing) {
+            if(atlPending) CompleteAtl();
+            regs[0x2c]=(regs[0x2c]&~32u)|4; hostArmed=true;
+        } else { regs[0x2c]&=~36u; hostArmed=false; atlPending=false; }
     }
     return hostCursor>count ? result&255 : result;
 }
@@ -1058,6 +1089,12 @@ void EmRegsISPDana::ExecuteHostFrame() {
     hostArmed=false;
     std::array<unsigned,512> errors{}, attempts{};
     unsigned budget=128;
+    // Bus time in full-speed bit times, for when ATL done comes: the SOF, then each transaction's
+    // token, data and handshake packets with a turnaround after each. Packets are 35 bits plus
+    // 8 per data byte (sync, PID, CRC, EOP), handshakes 19, a turnaround about 8, and a device that
+    // doesn't answer costs the 18-bit timeout. Bit stuffing isn't counted.
+    constexpr uint64 kPacket=35, kHandshake=19, kGap=8, kTimeout=18;
+    uint64 busBits=kPacket+kGap;
     bool progress=true;
     while(budget && progress) {
         progress=false;
@@ -1078,6 +1115,14 @@ void EmRegsISPDana::ExecuteHostFrame() {
                     if(reply.result!=PacketResult::noAnswer) break;
                 }
             }
+            uint64 packetBits=kPacket+kGap;
+            if(p.direction!=2) packetBits+=kPacket+8*count+kGap;
+            if(reply.result==PacketResult::noAnswer) packetBits+=kTimeout;
+            else {
+                if(p.direction==2 && reply.result==PacketResult::ack) packetBits+=kPacket+8*reply.bytes.size()+kGap;
+                packetBits+=kHandshake+kGap;
+            }
+            busBits+=p.lowSpeed ? packetBits*8 : packetBits;
             unsigned cc=0; bool done=false;
             if(reply.result==PacketResult::nak) { attempts[n]=32; }
             else if(reply.result==PacketResult::stall) { cc=4; done=true; }
@@ -1101,7 +1146,11 @@ void EmRegsISPDana::ExecuteHostFrame() {
                 hostRam[i/2]=(hostRam[i/2]&~(255u<<((i&1)*8)))|(uint16(data[i])<<((i&1)*8));
         }
     }
-    regs[0x2c]|=32; regs[0x24]|=2;
+    // The ISP1161 raises ATL done once the frame's transactions are over (datasheet 9.5), not at
+    // the frame start. The Dana's USB driver relies on that: its ISR arms the next list up to
+    // about 100 cycles before a frame end and then clears the interrupt status it read.
+    const uint64 interval=regs[0x0d]&0x3fff;
+    atlPending=true; atlDoneAt=uint32(interval>busBits ? interval-busBits : 0);
 }
 
 // A list the model can't run completes at once: each readable active PTD before the first malformed
@@ -1141,6 +1190,7 @@ void EmRegsISPDana::ScaleCycles(uint32 factor) {
 // other port's run on. A controller reset or load completes every active PTD with cc 5.
 void EmRegsISPDana::CancelHostWork(int port) {
     HostCancelled(port);
+    if(port<0 && atlPending) CompleteAtl();
     if(port>=0 || !hostArmed) return;
     hostArmed=false;
     std::array<uint8,4096> data{};
