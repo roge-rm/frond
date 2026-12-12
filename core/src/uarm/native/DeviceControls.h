@@ -29,7 +29,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 visorEdgeSilver, visorEdgeBlue, visorEdgeRed,
                                 treoSilver, treoBlueSilver, treoSlate, treoLightSilver,
                                 tungstenT, tungstenT2, rx5915,
-                                clieS300, clieS320, clieS360, n610c, t600c, t625c, sj22, palmVII, i705, acerS11, trgPro };
+                                clieS300, clieS320, clieS360, n610c, t600c, t625c, sj22, palmVII, i705, acerS11, trgPro, sl10 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1243,6 +1243,22 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile sj22Profile{320,92,sj22,std::size(sj22),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::sj22,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
+    // CLIE PEG-SL10 under its 320-wide screen, 1 unit per pixel, measured from a straight-on photo
+    // with the key row drawn at 0.92 of the LCD's scale so it fits the strip: the black face carries on
+    // under the silkscreen, then two pill troughs each holding a pair of black keys (Date Book and
+    // Address, To Do and Memo Pad) either side of a rounded square rocker in its own trough, then the
+    // silver lip. The Jog Dial and Back sit beside the upper LCD.
+    static const DeviceButton sl10[] = {
+        {keyIdHard1, {9,38,50,30}, "Date Book", DeviceControlIcon::calendar, 8},
+        {keyIdHard2, {61,38,50,30}, "Address", DeviceControlIcon::phone, 8},
+        {keyIdHard3, {209,38,50,30}, "To Do", DeviceControlIcon::tasks, 8},
+        {keyIdHard4, {261,38,50,30}, "Memo Pad", DeviceControlIcon::memo, 8},
+        {keyIdUp, {134,38,52,16}, "Up", DeviceControlIcon::up, 8, DeviceControlSection::main, {134,38,52,32}},
+        {keyIdDown, {134,54,52,16}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {134,38,52,32}},
+        clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
+    };
+    static const DeviceControlProfile sl10Profile{320,92,sl10,std::size(sl10),{0,0,0,0},0,{0,0,0,0},
+                                                  DeviceControlStyle::sl10,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
     // Palm VII and VIIx, and the TRGpro: the IIIx's keys, rocker and teal power key on the same body,
     // the VIIs in a mid charcoal and the TRGpro in a warm dark grey.
     static const DeviceControlProfile palmVIIProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
@@ -1504,6 +1520,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::t600c: return t600cProfile;
         case DeviceArt::t625c: return t625cProfile;
         case DeviceArt::sj22: return sj22Profile;
+        case DeviceArt::sl10: return sl10Profile;
         case DeviceArt::palmVII:
         case DeviceArt::palmVIIx: return palmVIIProfile;
         case DeviceArt::palmI705: return i705Profile;
@@ -1657,7 +1674,8 @@ inline float clieColumnFoot(const DeviceControlProfile& profile, int units) {
         case DeviceControlStyle::t600c:
         case DeviceControlStyle::t625c: return 76;
         case DeviceControlStyle::n710c: return 94;
-        case DeviceControlStyle::sj22: return 78;
+        case DeviceControlStyle::sj22:
+        case DeviceControlStyle::sl10: return 78;
         case DeviceControlStyle::clieS300:
         case DeviceControlStyle::clieS320:
         case DeviceControlStyle::clieS360: return 89;
@@ -2892,7 +2910,8 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::iii: return palmIIISilkscreen;
         case DeviceArt::v: case DeviceArt::vx: return vSilkscreen;
         case DeviceArt::m500: case DeviceArt::c500: return m500Silkscreen;
-        case DeviceArt::t415: return t415Silkscreen;
+        // The SL10's SilkScreenVenice_enUS is the T400's (the T415's ROM) byte for byte.
+        case DeviceArt::t415: case DeviceArt::sl10: return t415Silkscreen;
         case DeviceArt::zire31: return zire31Silkscreen;
         case DeviceArt::palmZ22: return palmZ22Silkscreen;
         case DeviceArt::pilotProfessional:

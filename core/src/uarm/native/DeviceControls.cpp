@@ -3451,7 +3451,8 @@ inline Rgb clieT415Body(DeviceControlStyle style) {
 const Rgb clieBackground{26,26,28};
 // Strip row where the black surround below the silkscreen ends, on each style.
 inline float clieSurroundBottom(DeviceControlStyle style) {
-    return style==DeviceControlStyle::n710c ? 98.f : clieT615cBar(style) ? 2.f : style==DeviceControlStyle::sj22 ? 78.f : 84.f;
+    return style==DeviceControlStyle::n710c ? 98.f : clieT615cBar(style) ? 2.f
+         : style==DeviceControlStyle::sj22 || style==DeviceControlStyle::sl10 ? 78.f : 84.f;
 }
 // The strip's lower corners, as round as the surround's so the thin edge under it keeps its width.
 constexpr float clieFootRadius=12;
@@ -3870,7 +3871,81 @@ void paintClieOvalControls(Canvas& canvas, const DeviceControlProfile& profile, 
 // ending in rounded corners over a silver lip. Four flat light grey keys with dark printed icons
 // in a dark row either side of a square rocker in a silver housing. The side tab canvas (sidebar)
 // is the black face beside the LCD, its silver rim at the left edge.
-const Rgb sj22Body{172,174,178};
+// CLIE PEG-SL10: the same face and lip, with its own key row (paintSl10Keys).
+const Rgb sj22Body{172,174,178},sl10Body{164,166,170};
+inline Rgb clieBlackFaceBody(DeviceControlStyle style,float x,float y,float H) {
+    const Rgb b=style==DeviceControlStyle::sl10 ? sl10Body : sj22Body;
+    return mix(b,b*0.8f,std::pow(clamp01(y/H),1.3f))+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f);
+}
+
+// The SL10's key row on the black face: two pill troughs each holding a pair of black keys split
+// by a thin gap, round at their outer ends, either side of a rounded square rocker in its own
+// trough. Each trough has a raised dark grey rim, lit along its top. The keys are glossy black with a
+// lit top edge and light grey icons; the rocker carries a grey up triangle over a bar.
+void paintSl10Keys(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed) {
+    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
+    const SDL_Rect troughs[]={{ox+6,35,108,36},{ox+206,35,108,36},{ox+131,35,58,38}};
+    const float radii[]={18,18,11};
+    for(int i=0;i<3;++i) {
+        const SDL_Rect& t=troughs[i];
+        auto d=[&](float x,float y) {return deviceRoundedDistance(t,radii[i],x,y);};
+        canvas.paint(t.x-3,t.y-3,t.x+t.w+3,t.y+t.h+3,[&](float x,float y) {return canvas.edge(d(x,y)-1.8f);},
+                     [&](float x,float y,Rgb) {
+            const float u=clamp01((y-t.y+2)/(t.h+4));
+            return mix(Rgb{92,94,100},Rgb{42,44,48},u)+Rgb{3,3,3}*speckle(x,y);
+        });
+        canvas.paint(t.x,t.y,t.x+t.w,t.y+t.h,[&](float x,float y) {return canvas.edge(d(x,y));},
+                     [](float,float,Rgb) {return Rgb{7,7,8};});
+    }
+    // A black cap at distance d, lit along its top edge, darker when held.
+    auto cap=[&](float x,float y,float dist,float y0,float h,bool held) {
+        const float t=clamp01((y-y0)/h);
+        Rgb c=mix(Rgb{40,40,44},Rgb{14,14,16},std::sqrt(t));
+        c=c+Rgb{40,40,44}*clamp01(1-(y-y0)/2.5f)*clamp01(-dist/0.8f);
+        c=mix(c*0.6f,c,clamp01(-dist/1.4f));
+        (void)x;
+        return held ? c*0.55f : c;
+    };
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.section!=DeviceControlSection::main || b.key==keyIdUp || b.key==keyIdDown)continue;
+        const SDL_Rect r{b.bounds.x+ox,b.bounds.y,b.bounds.w,b.bounds.h};
+        const SDL_Rect& t=r.x<troughs[0].x+troughs[0].w ? troughs[0] : troughs[1];
+        const SDL_Rect inner{t.x+3,t.y+3,t.w-6,t.h-6};
+        const float divide=t.x+t.w*0.5f;
+        const bool leftKey=r.x+r.w*0.5f<divide,held=down(b.key);
+        const float sink=held ? 0.6f : 0;
+        auto d=[&](float x,float y) {
+            const float half=leftKey ? x-(divide-1) : (divide+1)-x;
+            return std::max(deviceRoundedDistance(inner,inner.h*0.5f,x,y-sink),half);
+        };
+        canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+2,[&](float x,float y) {return canvas.edge(d(x,y));},
+                     [&](float x,float y,Rgb) {return cap(x,y,d(x,y),r.y+sink,r.h,held);});
+        const float cx=r.x+r.w*0.5f+(leftKey ? 2.f : -2.f),cy=r.y+r.h*0.5f+sink,s=1.05f;
+        canvas.paint(cx-13,cy-13,cx+13,cy+13,[&](float x,float y) {
+            return canvas.edge(iconDistance(b.icon,(x-cx)/s,(y-cy)/s)*s-0.5f*s);
+        },[&](float,float,Rgb) {return held ? Rgb{140,142,146} : Rgb{200,202,206};});
+    }
+    const DeviceButton* up=nullptr;
+    for(size_t i=0;i<profile.count;++i)if(profile.buttons[i].key==keyIdUp)up=&profile.buttons[i];
+    if(!up)return;
+    const SDL_Rect shape{up->shape.x+ox,up->shape.y,up->shape.w,up->shape.h};
+    const bool upHeld=down(keyIdUp),downHeld=down(keyIdDown);
+    const float mid=shape.y+shape.h*0.5f,corner=deviceButtonCorner(profile,*up);
+    // A held half sinks: its side of the cap darkens.
+    auto d=[&](float x,float y) {return deviceRoundedDistance(shape,corner,x,y);};
+    canvas.paint(shape.x-1,shape.y-1,shape.x+shape.w+1,shape.y+shape.h+2,[&](float x,float y) {return canvas.edge(d(x,y));},
+                 [&](float x,float y,Rgb) {
+        const bool held=y<mid ? upHeld : downHeld;
+        return cap(x,y,d(x,y),float(shape.y),float(shape.h),held);
+    });
+    const float cx=shape.x+shape.w*0.5f;
+    const std::array<std::array<float,2>,3> tri{{{cx-6,mid-3},{cx+6,mid-3},{cx,mid-9}}};
+    canvas.paint(cx-8,mid-11,cx+8,mid-1,[&](float x,float y) {return canvas.edge(polygon(x,y,tri)-0.2f);},
+                 [&](float,float,Rgb) {return upHeld ? Rgb{110,112,116} : Rgb{160,162,168};});
+    canvas.paint(cx-8,mid+3,cx+8,mid+9,[&](float x,float y) {return canvas.edge(segment(x,y,cx-6,mid+6,cx+6,mid+6)-0.8f);},
+                 [&](float,float,Rgb) {return downHeld ? Rgb{110,112,116} : Rgb{160,162,168};});
+}
 
 void paintSj22Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
                        bool besideTab=false) {
@@ -3882,8 +3957,7 @@ void paintSj22Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     const float top=-canvas.originY,bottom=canvas.h/canvas.s-canvas.originY;
     const Rgb face{22,22,24};
     canvas.paint(left,top,right,bottom,[](float,float) {return 1.f;},[&](float x,float y,Rgb) {
-        Rgb c=mix(sj22Body,sj22Body*0.8f,std::pow(clamp01(y/H),1.3f));
-        return c+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f);
+        return clieBlackFaceBody(profile.style,x,y,H);
     });
     paintRoundFoot(canvas,left,right,H,clieFootRadius,clieBackground,!besideTab,true);
     const int sb0=int(clieSurroundBottom(profile.style));
@@ -3895,6 +3969,10 @@ void paintSj22Controls(Canvas& canvas, const DeviceControlProfile& profile, int 
     canvas.paint(left,0,right,H,[&](float x,float y) {return canvas.edge(ds(x,y));},[&](float x,float y,Rgb) {
         return face+Rgb{3,3,3}*speckle(x,y);
     });
+    if(profile.style==DeviceControlStyle::sl10) {
+        paintSl10Keys(canvas,profile,ox,pressed);
+        return;
+    }
     // The keys' dark row, a little lighter than the face at its rim.
     const SDL_Rect row{ox+8,35,profile.width-16,32};
     canvas.paint(row.x-2,row.y-2,row.x+row.w+2,row.y+row.h+2,[&](float x,float y) {
@@ -8246,8 +8324,7 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
     auto sy=[&](float y) {return (y-stripTop)/k;};
     // The strip's body at strip (x,y).
     auto body=[&](float x,float y) -> Rgb {
-        if(style==DeviceControlStyle::sj22)
-            return mix(sj22Body,sj22Body*0.8f,std::pow(clamp01(y/H),1.3f))+Rgb{4,4,4}*speckle(x*0.05f,y*1.5f);
+        if(style==DeviceControlStyle::sj22 || style==DeviceControlStyle::sl10)return clieBlackFaceBody(style,x,y,H);
         if(style==DeviceControlStyle::th55)return th55Metal(x,y,H);
         if(style==DeviceControlStyle::nx70v) {
             const Rgb c=nx70vBody*(1.02f-0.14f*std::pow(clamp01(y/H),1.3f));
@@ -8284,7 +8361,7 @@ void paintClieColumn(Canvas& canvas, const DeviceControlProfile& profile, Device
         panel(clieSurroundBottom(style),12,Rgb{240,241,243},52,20,[](float x,float y) {return Rgb{20,20,22}+Rgb{3,3,3}*speckle(x,y);});
         panel(foot,8,Rgb{},none,1,[](float x,float y) {return n710cFace(x,std::max(y,float(n710cFaceTop)+3));});
     }
-    else if(style==DeviceControlStyle::sj22)
+    else if(style==DeviceControlStyle::sj22 || style==DeviceControlStyle::sl10)
         panel(foot,8,Rgb{236,237,239},50,20,[](float x,float y) {return Rgb{22,22,24}+Rgb{3,3,3}*speckle(x,y);});
     else if(oval && !n6) {
         const ClieOvalLook& look=clieOvalLook(style);
@@ -8418,7 +8495,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::n610c:
             paintClieOvalControls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,beside);
             break;
-        case DeviceControlStyle::sj22: paintSj22Controls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,beside);break;
+        case DeviceControlStyle::sj22:
+        case DeviceControlStyle::sl10: paintSj22Controls(canvas,profile,beside || scaled ? profile.width : width*u,pressed,beside);break;
         case DeviceControlStyle::palmVII: paintIIIxControls(canvas,profile,width*u,pressed,palmVIILook);break;
         case DeviceControlStyle::trgPro: paintIIIxControls(canvas,profile,width*u,pressed,trgProLook);break;
         case DeviceControlStyle::i705: paintM515Controls(canvas,profile,width*u,pressed,i705Look);break;

@@ -5,7 +5,7 @@
 // which shrink to fit. A test checks them against deviceControlsWidth, deviceControlsHeight and the silkscreen's
 // height.
 
-enum class UpstreamAModel { s300, s320, s360, n600c, n610c, t600c, t625c, sj22, palmVII, palmVIIx, i705, acerS11, trgPro };
+enum class UpstreamAModel { s300, s320, s360, n600c, n610c, t600c, t625c, sj22, palmVII, palmVIIx, i705, acerS11, trgPro, sl10 };
 
 struct UpstreamAFitSize { int width, height; };
 
@@ -28,6 +28,8 @@ inline UpstreamAFitSize upstreamAWindowFit(UpstreamAModel model, bool jogHidden,
         case UpstreamAModel::t625c: return clie(320, 526, 502, 526);
         // 120 silkscreen rows, 92 strip rows.
         case UpstreamAModel::sj22: return clie(320, 532, 508, 532);
+        // The T415's 128 silkscreen rows, 92 strip rows.
+        case UpstreamAModel::sl10: return clie(320, 540, 515, 540);
         // 160x160 LCD, 60 silkscreen rows and the strip at 2 units a pixel.
         case UpstreamAModel::palmVII:
         case UpstreamAModel::palmVIIx:
