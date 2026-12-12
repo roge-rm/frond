@@ -219,13 +219,15 @@ Choose **Add machine**, select your model and pick its stock split ZIP. Frond bu
 
 Drag down from the centre of the button bar's top edge to open the slider and use Graffiti. Drag up from the same edge to close it. You can also use **Open slider** in **Display**. The session remembers the slider position.
 
+Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore.
+
 ### Palm Treo 650
 
 Choose **Add machine → Palm Treo 650** and pick the Palm GSM 1.20 or Sprint 1.12 updater as an EXE or its original ZIP. Frond takes the boot loader from the updater and builds the internal flash. Import both if you want to choose a variant when making a new machine. A saved machine keeps the firmware it started with.
 
 Follow the Palm OS setup and tap the calibration targets. On GSM, choose the language and press the physical Z when setup asks about the keyboard. **Settings… → Display → Show keyboard** opens the keys below the screen. The default engine is **Fast**.
 
-Open apps from the stock Palm launcher. Install PRC and PDB files through USB HotSync, infrared or Bluetooth beaming, or copy files from an SD card in Palm OS. Frond's direct Applications and internal Files controls need guest helpers that the stock Treo firmware does not have.
+Install PRC and PDB files from **Applications**, as on the other Palms, or through USB HotSync, infrared or Bluetooth beaming. **Storage → Internal** has Files, Back up and Restore.
 
 While the machine runs, choose **Phone…** from the running menu or open the **Phone** section in **Connections**. **Radio on** turns on the virtual phone, and **Signal** sets reception. On GSM, switch the radio off before changing **SIM inserted**. You can also hold the red Power/End key to switch the radio. GSM has GPRS data, SMS and picture messages. Sprint has 1x data. Use stock Messaging to send to another session's virtual number. See [Messaging Centre](#messaging-centre). GSM voice calls work between two [paired native cores](developer-reference.md#treo-650-phone).
 
@@ -237,7 +239,7 @@ For GSM data, open **Prefs → Network** in Palm OS. Tap **Modify** on the facto
 
 Pick the original split ZIP when adding the machine or importing firmware. Leave the files in the ZIP. The TH55 accepts the European AT-1.02 archive, labelled `TH55E_early`, or the English-only TH55U. Bluetooth is on the European model. The older European AT-1.01 archive needs **Allow unsupported ROMs**.
 
-For USB HotSync, choose Sync Manager in the USB connection settings, then start HotSync on the CLIÉ. Serial HotSync on the UX50 needs the Frond Serial helper. Install `FrondClieSerialSync.prc` over USB, run it on the CLIÉ and select **Frond Serial** in HotSync. Then choose Sync Manager for the serial port. The helper releases the shared infrared UART and switches the guest to serial HotSync. USB Data Import and direct access to Palm databases from the host are unavailable in the apps. Use HotSync to transfer Palm applications and databases.
+For USB HotSync, choose Sync Manager in the USB connection settings, then start HotSync on the CLIÉ. Serial HotSync on the UX50 needs the Frond Serial helper. Install `FrondClieSerialSync.prc` over USB, run it on the CLIÉ and select **Frond Serial** in HotSync. Then choose Sync Manager for the serial port. The helper releases the shared infrared UART and switches the guest to serial HotSync. Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. USB Data Import isn't in the apps.
 
 The UX50 and UX40 have a keyboard below the screen. **Show keyboard** folds away its keys. The TH55's jog controls go to the left of the screen or can be hidden. Turn the VZ90's disc dial by dragging around its centre. Each click sends one jog step.
 
@@ -702,7 +704,7 @@ A classic Memory Stick opens in Files only when its last write is finished; if n
 
 Internal lists the databases in the device's RAM by file name, with their type and creator, while the machine runs. Add files installs PRC and PDB files (on Linux a dropped folder installs the files in it), Export… writes the selected databases to a folder as PRC and PDB files, and Delete removes them. There are no folders, so Add folder, Cut, Copy, Paste, Rename and New folder aren't there. On Android a tap on a file selects it, and **Export** in the bottom bar saves one file under a name you choose or several into a folder. As in Applications, the Palm refuses a database that is open or in ROM.
 
-On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. Both are hidden where the device has no Internal storage to read, and the Treo doesn't have them.
+On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. Both are hidden where the device has no Internal storage to read.
 
 On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
 

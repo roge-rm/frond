@@ -2326,7 +2326,7 @@ class RunningModel(
     }
 
     // Back up… and Restore… for a Palm's RAM databases, in a picked folder.
-    val canBackUp: Boolean get() = databases != null && device.palmGuestServices && !device.treo650
+    val canBackUp: Boolean get() = databases != null && RunningSheets.palmBackups(device)
 
     class RestoreAsk(val tree: android.net.Uri, val files: Int, val present: List<String>)
     var restoreAsk by mutableStateOf<RestoreAsk?>(null)

@@ -7,9 +7,11 @@
 
 #include "SoC.h"
 #include "UsbHostHooks.h"
+#include "pace_patch.h"
 #include "soc_OMAP1510.h"
+#include "syscall_dispatch.h"
 
-class SocTungstenT final : public SoC {
+class SocTungstenT final : public SoC, public RomPace {
    public:
     explicit SocTungstenT(const uint8_t* nor, DeviceType5 device = deviceTypeTungstenT);
     ~SocTungstenT();
@@ -27,9 +29,20 @@ class SocTungstenT final : public SoC {
     bool Load(size_t size, void* data) override;
     Buffer GetRomData() override { return {firmware.size(), firmware.data()}; }
     Buffer GetMemoryData() override { return {ramSize, machine->sdram()}; }
-    bool GuestServicesSupported() const override { return false; }
-    bool RunToPaceSyscall(uint16_t, uint64_t, uint64_t) override { return false; }
-    bool ExecuteInjected(uint64_t, uint64_t) override { return false; }
+    // Guest calls go through the ROM's own PACE (paceDiscoverZodiac), which isn't patched.
+    bool GuestServicesSupported() const override { return paceSites.entry != 0; }
+    bool PrepareM68kSupport() override;
+    bool RunToPaceSyscall(uint16_t trap, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
+    bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
+    const ZodiacPaceSites& PaceSites() const override { return paceSites; }
+    bool GuestCallPending() const override { return guestCall; }
+    bool GuestRegisters(uint32_t (&registers)[16], uint32_t* cpsr = nullptr) const override;
+    bool SetGuestRegister(unsigned reg, uint32_t value) override;
+    bool ReadGuest(uint32_t address, void* data, uint32_t size) override;
+    bool WriteGuest(uint32_t address, const void* data, uint32_t size) override;
+    void SetTrap0Hook(std::function<bool()> hook) override { trap0Hook = std::move(hook); }
+    bool SkipTrap0Callout() override { return SetGuestRegister(15, paceSites.trap0Site + 4); }
+    bool WakeIdle() override;
     void DumpMMU() override;
     void JamKey(KeyId key, uint32_t durationMsec) override;
     uint32_t* GetPendingFrame(uint32_t& first, uint32_t& last) override;
@@ -74,7 +87,7 @@ class SocTungstenT final : public SoC {
    private:
     struct SerialPort;
     struct InfraredPort;
-    void AttachMachine();
+    void AttachMachine(bool checkpoint = false);
     void RestorePeripheralLinks(bool checkpoint);
     uint64_t ServiceUsb(uint64_t cycle);
     void DisarmMicrophone();
@@ -82,6 +95,8 @@ class SocTungstenT final : public SoC {
     void PumpInput(uint64_t now);
     void ReleaseInput();
     void SetKey(KeyId key, bool down);
+    bool RunToStop(const uint32_t* stops, unsigned count, bool leave, uint64_t end);
+    bool AccessGuest(uint32_t address, void* data, uint32_t size, bool write);
 
     static constexpr unsigned width = Omap1510::screenWidth, height = Omap1510::screenHeight;
     const DeviceType5 device;
@@ -101,6 +116,10 @@ class SocTungstenT final : public SoC {
     bool microphoneDisarmPending = false;
     uint64_t nextPen{}, nextInput{}, nextFrame{}, cycleRemainder{};
     bool redraw{true}, lcdOn{}, fast{}, outputFenced{};
+    // The ROM PACE's sites at their running (MMU) addresses, found in the image at construction.
+    ZodiacPaceSites paceSites{};
+    std::function<bool()> trap0Hook;
+    bool paceMapped{}, guestCall{};
 };
 
 #endif

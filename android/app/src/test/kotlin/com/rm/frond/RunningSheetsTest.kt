@@ -6,6 +6,7 @@ import com.rm.frond.RunningSheets.CardIcon
 import com.rm.frond.RunningSheets.CardRow
 import com.rm.frond.RunningSheets.ConnRow
 import com.rm.frond.RunningSheets.DisplayRow
+import com.rm.frond.RunningSheets.InternalRow
 import com.rm.frond.RunningSheets.Sheet
 import com.rm.frond.RunningSheets.ZaurusUsbMode
 import org.junit.Assert.assertEquals
@@ -31,7 +32,7 @@ class RunningSheetsTest {
 
     @Test fun everyMachineHasStorage() {
         for (device in Device.entries) {
-            val expected = if (device.sibo || device.treo650 || device.tungstenSlider || device.epoc && !device.serialPort)
+            val expected = if (device.sibo || device.epoc && !device.serialPort)
                 listOf(Sheet.CARD) else listOf(Sheet.APPLICATIONS, Sheet.CARD)
             assertEquals(device.id, expected, RunningSheets.barSheets(device))
             assertEquals("Storage", RunningSheets.title(Sheet.CARD, device))
@@ -40,10 +41,49 @@ class RunningSheetsTest {
         assertTrue(RunningSheets.cardRows(slotless, SdCard.State.NONE, false, false).isEmpty())
     }
 
-    @Test fun treoOffersStorageWithoutDirectPalmDatabaseActions() {
+    @Test fun treoOffersApplicationsAndBackups() {
         val device = checkNotNull(Device.byId("palm-treo650"))
-        assertEquals(listOf(Sheet.CARD), RunningSheets.barSheets(device))
+        assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
         assertTrue(device.hardResetWorks)
+        assertTrue(RunningSheets.palmApplications(device) && RunningSheets.palmBackups(device) && RunningSheets.internalFiles(device))
+    }
+
+    // The same table the desktop's running-rules test checks (and writes, with FROND_WRITE_FIXTURES=1).
+    @Test fun palmPanelsMatchTheDesktop() {
+        val rows = javaClass.getResource("/com/rm/frond/palm-panels.tsv")!!.readText().lines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }.drop(1)
+            .associate { line -> line.split('\t').let { it[0] to it.drop(1).map { v -> v == "1" } } }
+        val palms = Device.entries.filter { it.palmOs }
+        assertEquals(rows.keys.sorted(), palms.map { it.id }.sorted())
+        for (device in palms) {
+            val internal = RunningSheets.internalRows(device)
+            assertEquals(device.id, rows.getValue(device.id),
+                listOf(RunningSheets.palmApplications(device), InternalRow.BACK_UP in internal,
+                    InternalRow.RESTORE in internal, InternalRow.FILES in internal))
+        }
+    }
+
+    // The Storage sheet builds the Internal group after the device's own rows, outside every early return
+    // (a Springboard Visor or a Tungsten slider without card support still gets Files, Back up and Restore).
+    @Test fun storageSheetAlwaysEndsWithTheInternalGroup() {
+        val source = java.io.File("src/main/kotlin/com/rm/frond/ui/RunningSheets.kt").readText()
+        fun body(name: String) = Regex("private fun $name\\([^)]*\\) \\{\\n(.*?)\\n}\\n", RegexOption.DOT_MATCHES_ALL)
+            .find(source)!!.groupValues[1]
+        assertEquals(listOf("StorageRows(model, actions)", "InternalRows(model)"), body("CardSheet").lines().map { it.trim() })
+        assertFalse(body("StorageRows").contains("InternalRows("))
+        assertTrue(body("InternalRows").contains("RunningSheets.internalRows(model.device)"))
+        for (device in Device.entries.filter { it.springboard || it.tungstenSlider && !it.cardSupported }) {
+            if (device.palmOs) assertEquals(device.id, listOf(InternalRow.FILES, InternalRow.BACK_UP, InternalRow.RESTORE),
+                RunningSheets.internalRows(device))
+        }
+    }
+
+    @Test fun tungstenSlidersOfferApplications() {
+        for (id in listOf(TungstenRom.deviceId, TungstenRom.t2DeviceId)) {
+            val device = checkNotNull(Device.byId(id))
+            assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
+            assertTrue(device.palmGuestServices)
+        }
     }
 
     @Test fun menuRowsOpenTheirSheets() {

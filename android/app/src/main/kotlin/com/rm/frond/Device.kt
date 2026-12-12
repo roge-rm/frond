@@ -144,7 +144,7 @@ data class Device internal constructor(
     }
     // Palm OS device profiles use the core’s Palm guest services.
     val palmOs: Boolean get() = os == "palm-os"
-    val palmGuestServices: Boolean get() = palmOs && !clieHhe
+    val palmGuestServices: Boolean get() = palmOs
     // Windows CE installs through the SD card.
     val installsToCard: Boolean get() = rx1950 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
