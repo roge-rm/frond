@@ -58,7 +58,7 @@ class EmMobitexLink : public EmSPISlave {
         if (!pllAt || cycles < pllAt) return false;
         pllAt = 0;
         response.push_back(11);
-        if (std::exchange(secondTransmitEvent, false)) SchedulePll();
+        if (std::exchange(secondTransmitEvent, false)) SchedulePll(blockAirMicros);
         return true;
     }
 
@@ -274,6 +274,8 @@ class EmMobitexLink : public EmSPISlave {
     static constexpr uint8 ezRssiHigh = 0x24;
 
     static constexpr size_t maximumResponse = 1024;
+    // A 240-bit Mobitex block at 8 kbit/s. RadioMgr allows 7 ms plus 30 ms per block, plus 50 ms.
+    static constexpr uint64 blockAirMicros = 30000;
 
     enum class TransmitState : uint8 { idle, power, ready, sending };
     enum class I705Survey : uint8 { none, group, channel };
@@ -348,15 +350,15 @@ class EmMobitexLink : public EmSPISlave {
         station.Enable(false);
     }
 
-    void SchedulePll() {
+    // The default leaves time for the SPI command to return and the driver to arm its wait.
+    void SchedulePll(uint64 micros = 2000) {
         if (board != Board::palmI705) {
             pllTicks = 2;
             return;
         }
-        // Leave time for the SPI command to return and the driver to arm its wait.
         pllTicks = 0;
         const uint64 now = gCPU68K->CycleNow();
-        pllAt = now + uint64(gSession->GetClocksPerSecond()) * 2 / 1000;
+        pllAt = now + uint64(gSession->GetClocksPerSecond()) * micros / 1000000;
         EmHAL::WakeAt(pllAt, now);
     }
 
@@ -369,9 +371,15 @@ class EmMobitexLink : public EmSPISlave {
                     const bool first = transmitState == TransmitState::ready;
                     const bool last = frameTx.empty();
                     transmitState = last ? TransmitState::idle : TransmitState::sending;
-                    // RadioMgr waits once after the first block and again at the end.
+                    // RadioMgr waits once after the first block and again at the end. The end
+                    // event follows the last block's air time. RadioMgr drops events that arrive
+                    // before it arms a wait, and it arms the end wait only after waking from the
+                    // first one.
                     secondTransmitEvent = first && last;
-                    if (first || last) SchedulePll();
+                    if (first)
+                        SchedulePll();
+                    else if (last)
+                        SchedulePll(blockAirMicros);
                 } else if (transmitState == TransmitState::sending && frameTx.empty()) {
                     response.push_back(1);
                 }
